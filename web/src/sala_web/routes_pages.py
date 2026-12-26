@@ -1,7 +1,7 @@
 """The page routes, moved out of app.py's create_app: the root and each view's path, the redirects from /v3 and /old (addresses of before), the chat view's
 address /chat and the full-size terminal page (GET /, /overview ... /harness, /list, /s/{name}, the /old and /v3 redirects, /terminal, /chat).
 
-`routes(settings, owners, owned, _page)` takes the settings, the owner check, the owner-only wrapper and `_page`, the function that fills a page of
+`routes(settings, owners, owned, _page, ...)` takes the settings, the owner check, the owner-only wrapper and `_page`, the function that fills a page of
 static/ in and answers it, which stays in create_app because it reads `STATIC` and the page versions at each request (tests patch `app.STATIC`
 after the app is built). The route order in create_app is unchanged: app.py splats this list where the eleven Route lines were (18 routes, one of them written as a generator).
 """
@@ -17,6 +17,7 @@ from starlette.responses import RedirectResponse, Response
 from starlette.routing import Match, Route
 
 from . import applinks as AL
+from . import first_rows
 from . import pagetitle as PT
 from . import sessionref as SR
 from . import sessions as S
@@ -82,7 +83,7 @@ class _RootOnly(Route):
         return match, child
 
 
-def routes(settings, owners, owned, _page, prefs_path, lane_names) -> list[Route]:
+def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> list[Route]:
     registry = settings.sala_state_dir / "sessions.json"
 
     def page_name(request: Request, owner: bool) -> PT.Name:
@@ -103,11 +104,19 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names) -> list[Route
         attrs = AL.boards_attr(request.headers.get("user-agent", ""), settings.home_board, settings.stackshot_web) if owner else ""
         pfx = chat_root_prefix(request)
         # the Overview and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
-        late = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/").split("/")[0] in ("overview", "jobs")
+        view = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/")
+        late = view.split("/")[0] in ("overview", "jobs")
         title = await run_in_threadpool(page_name, request, owner)
         if pfx:   # the page is at the root of the address, outside the app's root: <base> names the root itself, so assets and the API stay under it
-            return _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late)
-        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late)
+            page = _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late)
+        else:
+            page = _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late)
+        # the two list views draw their first rows before the other scripts (first_rows.py); with Advanced off the Overview has no table of rows
+        if owner and view in ("overview", "jobs"):
+            advanced = (await run_in_threadpool(_read_prefs, prefs_path))["v3Advanced"] is True
+            if advanced or view == "jobs":
+                return await run_in_threadpool(first_rows.response, static(), page, view, advanced, request.headers)
+        return page
 
     async def session_page(request: Request, ui: str = "") -> Response:
         # the route takes any rest, since a name may hold "/" (sent as %2F, decoded before routing)

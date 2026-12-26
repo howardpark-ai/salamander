@@ -85,10 +85,7 @@
 
   /* ---- the fleet line on the Overview ---- */
   // the line holds its height from the start (a no-break space until the rows come): filled in later, it moves nothing below it
-  const line = el("p", { id: "v3-fleet", class: "sp-note", role: "status" });
-  line.textContent = "\u00a0";
-  const head = $("#overview-pane .sp-head");
-  if (head) head.after(line);
+  const line = fleetLine();   // shared.js: the first rows have it above them already (first-rows.js)
 
   // what the rows say: how many wait for the reader (the page's own status "needs input"), and the line's words for it
   function fleet(rows) {

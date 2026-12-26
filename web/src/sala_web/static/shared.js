@@ -1,6 +1,39 @@
 "use strict";
 /* Helpers app.js and sessions.js (the sessions overview) both use, and the pure text functions the tests run in node
    (linkTokens, splitFooter); loaded before either. */
+// one element: its attributes ("class", "text", "on<event>"; null or false leaves one out) and children
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids) if (c != null) n.append(c);
+  return n;
+};
+// the v3 sidebar's state on a wide screen with nothing opened on this page yet (v3-rail.js draws it; first-rows.js sets it ahead, so the rows do not move): this
+// browser's saved choice, else open from SIDE_WIDE and folded below
+const SIDE_KEY = "sala-v3-side", SIDE_WIDE = "(min-width: 1100px)";
+function savedSide() {
+  try { const v = localStorage.getItem(SIDE_KEY); if (v === "folded" || v === "open") return v; } catch { /* storage unavailable */ }
+  return window.matchMedia(SIDE_WIDE).matches ? "open" : "folded";
+}
+
+// the v3 Overview's fleet line under its head, made once, holding its height from the start: v3-advanced.js fills it, and first-rows.js makes it ahead, so that
+// the rows it draws do not move when v3-advanced.js runs
+function fleetLine() {
+  let line = document.getElementById("v3-fleet");
+  if (!line) {
+    line = el("p", { id: "v3-fleet", class: "sp-note", role: "status" });
+    line.textContent = "\u00a0";
+    document.querySelector("#overview-pane .sp-head")?.after(line);
+  }
+  return line;
+}
+
 // <lane-words> (the tests run what is between these two markers in node)
 // Lanes that were renamed: awsplatform became aws-platform, max became subscription-1 and team subscription-2.
 // An answer, a saved link (lane/max, or the older #lane=max), a saved view (the lane order in the prefs) or a pane that still carries the old word reads as the new one: the

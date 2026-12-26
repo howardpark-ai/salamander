@@ -1,7 +1,8 @@
 """Which side of sala-web answers each route: the screens, or the sessions.
 
 SCREEN needs no tmux, no transcript and no sala state, so a server that only draws the screens can answer it. SESSION is everything else, and the
-side of a path nobody declared. Nothing reads this yet; tests/test_sides.py fails until a new route is declared, as access.py's test does.
+side of a path nobody declared. split.py makes the front proxy's routes from this; tests/test_sides.py fails until a new route is declared,
+as access.py's test does.
 A SCREEN route still reads sala-web's own settings and files (the sign-in records, the saved prefs) on the machine that serves it.
 """
 
@@ -23,14 +24,14 @@ SIDES: dict[str, str] = {
         # App sign-in. /app-signin/link redeems a code `sala sign-in-link` writes on its own machine, so the link must be made where this side runs.
         "/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout",
         "/app-signin/link",
-        # Reads the request's sign-in cookie (asked of the sign-in proxy) and the saved display name in sala-web's prefs.
-        "/api/account",
         # Read the board over HTTP with its token and address files (and the boards file); the item also takes the saved language.
         "/api/v3/item/{key:path}", "/api/v3/canvas/{n}",
     ), SCREEN),
     **dict.fromkeys((
         # Reads sala's session registry (chat name, pictures), runs `sala --version`, and names this machine and its Shell session.
         "/api/config",
+        # Answers with the display name in sala-web's prefs, which PUT /api/account/name writes on the sessions' side.
+        "/api/account",
         # With Advanced off it reads the session registry to pick its redirect: with no registry every session's address lands on the chat.
         "/s/{name:path}",
         # The terminal and what the proxy asks before it hands over ttyd.

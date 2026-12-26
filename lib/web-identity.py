@@ -2,18 +2,19 @@
 """web-identity.py: the request headers a LOCAL caller of sala-web's unix socket sends so it is answered as the owner (docs/web-proxy.md, *Local callers*).
 
 `sala web-identity` prints them one per line, `Name: value`, for curl's `-H @file` (feed it a process substitution, never argv) or any client that reads lines.
-With SALA_REQUIRE_SIGNIN and SALA_SIGNIN_CHECK_DECIDES off and no SALA_OWNER_EMAILS it prints nothing: neither the sign-in guard nor the owner gate asks who it
-is. Nothing is printed either when
+With SALA_REQUIRE_SIGNIN and SALA_SIGNIN_CHECK_DECIDES off and neither SALA_SIGNIN_CHECK_URL nor SALA_OWNER_EMAILS set it prints nothing: neither the
+sign-in guard nor the owner gate asks who it is. Nothing is printed either when
 there is no identity door to use here: SALA_OWNER_IDENTITY_HEADER is unset, or SALA_TRUSTED_PROXY_KEY_FILE is set and the file is empty or unreadable
 (the identity header would be ignored without the key, so sending it only adds noise). Always exits 0; a caller treats an empty output as "no headers".
 
 The identity is the one the guard already accepts (web/src/sala_web/owner.py): the header SALA_OWNER_IDENTITY_HEADER names, carrying the address
-SALA_LOCAL_CALLER_EMAIL names, else the first address of SALA_OWNER_EMAILS (`sala@localhost` when neither gives one: with no owner list every signed-in
-request is the owner's), and, when SALA_TRUSTED_PROXY_KEY_FILE
-is set, the key header (SALA_TRUSTED_PROXY_KEY_HEADER, default X-Stackshot-Proxy-Key) with the file's secret. The socket is mode 0600, so reaching it is
-already the owner's. With SALA_SIGNIN_CHECK_DECIDES on, the board server is asked about that address like any other, so it must be one the board server
-allows. Settings are read the way sala-web reads them (the environment, else sala's config file), at each call. No value is logged or
-put in a command line. Standard library only."""
+SALA_LOCAL_CALLER_EMAIL names, else the first address of SALA_OWNER_EMAILS, and, when SALA_TRUSTED_PROXY_KEY_FILE is set, the key header
+(SALA_TRUSTED_PROXY_KEY_HEADER, default X-Stackshot-Proxy-Key) with the file's secret. The socket is mode 0600, so reaching it is already the owner's.
+
+Where neither gives an address: with SALA_SIGNIN_CHECK_URL set, nothing is printed (and a line on stderr says what to set), since the board server decides
+and would refuse a made-up one; without it, `sala@localhost` (with no owner list every signed-in request is the owner's). Where the board server decides,
+it is asked about this address like any other, so it must be one the board server allows. Settings are read the way sala-web reads them (the environment,
+else sala's config file), at each call. No value is logged or put in a command line. Standard library only."""
 from __future__ import annotations
 
 import os
@@ -58,16 +59,28 @@ def setting(name: str) -> str:
     return found
 
 
+def board_named() -> bool:
+    """A board server is named, so its answer decides who is let in (web/src/sala_web/config.py signin_board_named)."""
+    return bool(setting("SALA_SIGNIN_CHECK_URL").strip())
+
+
+def named_address() -> str:
+    """SALA_LOCAL_CALLER_EMAIL, else the first address of SALA_OWNER_EMAILS; "" when neither gives one."""
+    named = [setting("SALA_LOCAL_CALLER_EMAIL"), *re.split(r"[,\s]+", setting("SALA_OWNER_EMAILS"))]
+    return next((a for a in (p.strip() for p in named) if EMAIL_RE.fullmatch(a)), "")
+
+
 def headers() -> list[tuple[str, str]]:
-    owners = setting("SALA_OWNER_EMAILS")
-    asked = any(setting(n).strip().lower() in ON_VALUES for n in ("SALA_REQUIRE_SIGNIN", "SALA_SIGNIN_CHECK_DECIDES"))
-    if not asked and not re.search(r"[^,\s]", owners):
+    board = board_named()
+    asked = board or any(setting(n).strip().lower() in ON_VALUES for n in ("SALA_REQUIRE_SIGNIN", "SALA_SIGNIN_CHECK_DECIDES"))
+    if not asked and not re.search(r"[^,\s]", setting("SALA_OWNER_EMAILS")):
         return []
     name = setting("SALA_OWNER_IDENTITY_HEADER").strip()
     if not HEADER_RE.fullmatch(name):
         return []
-    named = [setting("SALA_LOCAL_CALLER_EMAIL"), *re.split(r"[,\s]+", owners)]
-    address = next((a for a in (p.strip() for p in named) if EMAIL_RE.fullmatch(a)), LOCAL_ADDRESS)
+    address = named_address() or ("" if board else LOCAL_ADDRESS)
+    if not address:
+        return []
     out = [(name, address)]
     key_file = setting("SALA_TRUSTED_PROXY_KEY_FILE").strip()
     if key_file:
@@ -86,6 +99,9 @@ def headers() -> list[tuple[str, str]]:
 def main() -> int:
     try:
         text = "".join(f"{n}: {v}\n" for n, v in headers())
+        if not text and board_named() and not named_address():
+            print("web-identity: SALA_SIGNIN_CHECK_URL is set and no address is named: set SALA_LOCAL_CALLER_EMAIL to an account the board server allows",
+                  file=sys.stderr)
     except Exception:
         text = ""
     sys.stdout.write(text)

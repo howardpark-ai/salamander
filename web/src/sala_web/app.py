@@ -79,7 +79,6 @@ from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
 from . import signin_guard as SG
-from . import signin_check as SIC
 from . import signin_gate as SIG
 from . import emergency as EM
 from . import routes_emergency as RE
@@ -109,7 +108,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting, signin_check_url
+from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -746,17 +745,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
     account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None)
-    signin_gate = SIG.SignInGate()        # off unless SALA_SIGNIN_CHECK_DECIDES: the board server's answer decides who may use this server
-    # off unless SALA_SIGNIN_CHECK_URL: compares each sign-in with the board server's answer, decides nothing; silent while the gate decides
-    signin_check = SIC.SignInCheck(url=lambda: "" if signin_gate.on() else signin_check_url())
-    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), compare=signin_check.observe, gate=signin_gate)
+    signin_gate = SIG.SignInGate()        # on where a board server is named: its answer decides who may use this server
+    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), gate=signin_gate)
 
     async def api_account(request: Request) -> Response:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account.answer, request.headers.get("cookie"), request.headers.get("user-agent"))
-        if signin_check.on():
-            await run_in_threadpool(owners.email_of, request)   # every page asks this route: the check hears of the identity it carries (owner.py)
         if not doc.get("email") and OW.proxy_key_matches(request.headers):
             # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). That page has
             # no sign-in of its own to leave, so the menu gets no sign-out and no switch link
@@ -811,7 +806,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"ok": True, "name": display_name(prefs, email)}, headers={"Cache-Control": "no-store"})
 
     emergency_links = EM.Store()      # `sala sign-in-link`: the way in that needs no board server (routes_emergency.py)
-    owners = OW.Owner(account, app_google, check=signin_check, emergency=emergency_links.signed_in, gate=signin_gate)
+    owners = OW.Owner(account, app_google, emergency=emergency_links.signed_in, gate=signin_gate)
 
     def owned(handler):
         """The owner's routes (owner.py): a request that is not the owner's gets 403 "owner only" and the handler does not run."""
@@ -844,7 +839,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
-        *routes_pages.routes(settings, owners, owned, _page, st.prefs_path, st.lane_names),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
+        *routes_pages.routes(settings, owners, owned, _page, st.prefs_path, st.lane_names, lambda: STATIC),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google, _drop_app_push),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *RE.routes(emergency_links),   # the emergency link's page (routes_emergency.py); links are issued from a shell only
@@ -971,7 +966,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.app_signin = app_signin
     app.state.app_google = app_google
     app.state.account = account
-    app.state.signin_check = signin_check
     app.state.signin_gate = signin_gate
     return app
 

@@ -11,7 +11,7 @@ The signing needs the `cryptography` package, which this app's own environment d
 No key, a key still waiting, a server that says no, a missing script or package, a timeout = None here; the form's calls then use the machine token as they always did.
 SALA_STACKSHOT_PASS=off skips the step (what the tests set); SALA_STACKSHOT_KEY_PY names the script (a test's stand-in).
 
-`web=True` asks for a pass of the web server's own key (`--web`, the sender `sala-web`): the sign-in check's alone (signin_check.py). There is no machine token behind it."""
+`web=True` asks for a pass of the web server's own key (`--web`, the sender `sala-web`): the sign-in question's alone (signin_check.py). There is no machine token behind it."""
 
 from __future__ import annotations
 

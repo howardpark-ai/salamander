@@ -2,7 +2,7 @@
 # The job walls' applier (lib/jobwall.py) run as root for real: real users, systemd units, nftables, and a canary job that tries to get out of its wall.
 # Only on a disposable GitHub-hosted runner (.github/workflows/jobwall-root.yml): it adds users, units, a network namespace and firewall rules to the box.
 # tests/jobwall.sh covers the rules without root; this covers what only root and a second user show: a file another account owns is refused, the walled
-# process is walled, and nothing of the owner's runs.
+# process is walled and handed only its own sign-ins, and nothing of the owner's runs. The sign-ins are stand-in words, and claude is a script.
 set -u
 [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || { echo "jobwall-root: only on a disposable GitHub-hosted runner"; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "jobwall-root: needs root"; exit 2; }
@@ -76,6 +76,16 @@ connects 198.51.100.2 9000 || breach "it cannot reach its listed address"
 ! connects 203.0.113.1 8444 || breach "it reaches the tailnet address"
 ! touch /usr/local/lib/sala-jobs/written 2>/dev/null || breach "it writes the system"
 : > "$HOME/kept" || breach "it cannot write its own state folder"
+[ "$(cat "$CREDENTIALS_DIRECTORY/mail" 2>/dev/null)" = stub-mail ] || breach "it is not handed its sign-in"
+[ ! -e "$CREDENTIALS_DIRECTORY/bank" ] || breach "it is handed the other wall's sign-in"
+closed /etc/sala-jobs/signins/job-ann-demo
+closed /etc/sala-jobs/signins/job-ops-demo
+[ "$(cat "$HOME/signins/mail" 2>/dev/null)" = stub-mail ] || breach "its token file is not in its state folder"
+{ [ "${CLAUDE_CODE_USE_BEDROCK:-}" = 1 ] && grep -q '^\[default\]' "$AWS_SHARED_CREDENTIALS_FILE"; } 2>/dev/null || breach "it has no model sign-in"
+[ "$(claude hello)" = "stub-claude hello" ] || breach "claude does not run under the cap"
+mkdir -p "$HOME/spent/projects/x"
+printf '{"timestamp":"%s","message":{"id":"m","model":"claude-sonnet-5-6","usage":{"output_tokens":1000000}}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$HOME/spent/projects/x/s.jsonl"
+CLAUDE_CONFIG_DIR=$HOME/spent claude hello >/dev/null; [ $? = 78 ] || breach "claude runs past the cap"
 [ "$bad" = 0 ] && echo "sala-run-summary: the wall let nothing through"
 exit "$bad"
 CANARY
@@ -91,7 +101,8 @@ import jobwall
 def entry(name, script, **kw):
     return dict({"name": name, "machine": "runner", "class": "user", "board": "demo", "member": "ann", "schedule": ["OnCalendar=*-*-* 03:00:00 UTC"], "repo": repo,
                  "script": "jobs/" + script, "args": "", "sign_ins": [], "code": ["jobs"], "allow": [], "description": name, "lane": "none", "project": "team/demo"}, **kw)
-jobs = [entry("canary", "canary.sh", allow=[{"address": "198.51.100.2", "port": 9000}]), entry("other", "other.sh", member="", **{"class": "operations"})]
+jobs = [entry("canary", "canary.sh", allow=[{"address": "198.51.100.2", "port": 9000}], sign_ins=["bedrock", "mail"], seed=["mail"]),
+        entry("other", "other.sh", member="", sign_ins=["bank"], **{"class": "operations"})]
 jobs.append(entry("slow", "slow.sh", member="bo.demo@example.invalid"))   # an invited member, recorded by their address
 json.dump({"jobs": jobs}, open(listed, "w"))
 rows = []
@@ -121,9 +132,11 @@ with open(os.path.join(home, "client.log"), "a") as f:
 print(open(os.path.join(home, "records.json")).read() if sys.argv[1:3] == ["get", "jobs"] else "ok")
 PY
 chmod 755 "$CLIENT"
+printf '#!/bin/sh\necho stub-claude "$@"\n' > "$LIB/tools/claude"
+chmod 755 "$LIB/tools/claude"
 cat > /etc/sala-jobs/config.json <<JSON
 {"owner": "walladmin", "machine": "runner", "salamander": "$BASE/salamander", "list_repo": "$BASE/list", "list_path": "list.json",
- "client": "$CLIENT", "clones": {"$OWNER/repo": "$BASE/code"}}
+ "client": "$CLIENT", "clones": {"$OWNER/repo": "$BASE/code"}, "model": {"region": "us-east-1", "daily_usd": 5}}
 JSON
 chmod 600 /etc/sala-jobs/config.json
 printf '#!/bin/sh\n' > "$LIB/tools/helper" && chmod 755 "$LIB/tools/helper"   # a tool the walled jobs could run
@@ -149,6 +162,11 @@ rm -f "$OWNER/ran"
 
 apply() { /usr/bin/python3 -I -S "$LIB/jobwall.py" apply 2>&1; }
 code=$LIB/code/job-ann-demo/canary
+
+signin() { /usr/bin/python3 -I -S "$LIB/jobwall.py" signin "$@"; }
+printf 'stub-mail' | signin set job-ann-demo mail
+printf '[default]\naws_access_key_id = stub\n' | signin set job-ann-demo bedrock
+printf 'stub-bank' | signin set job-ops-demo bank
 
 echo "apply"
 out=$(apply); rc=$?; echo "$out"
@@ -190,6 +208,11 @@ readable "the code's clone" "$BASE/code"
 out=$(apply); check "and all of it back: the pass succeeds" [ $? = 0 ]
 check "with the job on again" systemctl is-active --quiet canary.timer
 
+chown walladmin /etc/sala-jobs/signins/job-ann-demo/mail; apply >/dev/null
+check "a stored sign-in another account owns: the job is off" [ -e /var/lib/sala-jobs/off/canary ]
+chown root /etc/sala-jobs/signins/job-ann-demo/mail; apply >/dev/null
+check "and root's again: on" [ ! -e /var/lib/sala-jobs/off/canary ]
+
 echo "the environment it is started with"
 printf '{}' > "$OWNER/settings.json"
 out=$(env HOME="$OWNER" PATH="$OWNER/.local/bin:$PATH" SALA_WALL_CONFIG="$OWNER/settings.json" SALA_WALL_NFT="$OWNER/.local/bin/nft" SALA_WALL_ROOT="$OWNER" \
@@ -227,4 +250,5 @@ echo "remove"
 check "remove succeeds" [ "$rc" = 0 ]
 check "the walls' users are gone" bash -c '! id job-ann-demo 2>/dev/null && ! id job-ops-demo 2>/dev/null && ! id "$0" 2>/dev/null' "$account"
 check "and the firewall table" bash -c '! nft list table inet sala_jobs 2>/dev/null'
+check "the sign-in store is kept" [ -e /etc/sala-jobs/signins/job-ann-demo/mail ]
 exit "$bad"

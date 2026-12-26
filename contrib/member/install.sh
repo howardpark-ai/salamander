@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# contrib/member/install.sh — unattended install of sala for one person inside their own VM (contrib/member/README.md).
+# Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE --board NAME [--front NAME] [--back NAME]
+#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL]
+# --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
+# It asks nothing, needs no `gh` and no private file, and may be run again (same arguments: same result).
+# It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
+# merges sala's hooks into ~/.claude/settings.json, builds the web app, and enables the web units, the HTTPS listener and the update timer.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+die() { echo "member install: $1" >&2; exit 2; }
+
+EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""
+ARGS=("$@")
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --email|--proxy-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url)
+      [ $# -ge 2 ] || die "$1 takes a value"
+      case "$1" in
+        --email) EMAIL=$2 ;; --proxy-key-file) KEY=$2 ;; --tls-cert) CERT=$2 ;; --tls-key) TLSKEY=$2 ;; --board) BOARD=$2 ;;
+        --front) FRONT=$2 ;; --back) BACK=$2 ;; --listen) LISTEN=$2 ;; --port) PORT=$2 ;; --origin) ORIGIN=$2 ;; --mcp-url) MCP=$2 ;;
+      esac
+      shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac
+done
+
+# Every value goes into a file bash sources or a proxy reads, so each has one plain shape and nothing else gets through.
+shape() { [[ $2 =~ $3 ]] || die "$1 is missing or has a character it may not: $4"; }
+shape --email "$EMAIL" '^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$' "one address"
+for pair in "--proxy-key-file:$KEY" "--tls-cert:$CERT" "--tls-key:$TLSKEY"; do
+  shape "${pair%%:*}" "${pair#*:}" '^/[A-Za-z0-9._/-]+$' "an absolute path of letters, digits and . _ / -"
+  [ -s "${pair#*:}" ] || die "${pair%%:*}: ${pair#*:} is missing or empty"
+done
+shape "the home directory" "$HOME" '^/[A-Za-z0-9._/-]+$' "letters, digits and . _ / -"
+shape "the checkout path" "$ROOT" '^/[A-Za-z0-9._/-]+$' "letters, digits and . _ / -"
+[ -z "$BOARD" ] || shape --board "$BOARD" '^[a-z0-9][a-z0-9-]{0,38}$' "lowercase letters, digits and dashes, 39 at most"
+[ -n "$BOARD" ] || { [ -n "$FRONT" ] && [ -n "$BACK" ]; } || die "the two agents have no names: give --board NAME, or both --front and --back"
+FRONT=${FRONT:-$BOARD-cos}; BACK=${BACK:-$BOARD-cos-back}
+shape --front "$FRONT" '^[a-z0-9][a-z0-9-]{0,47}$' "lowercase letters, digits and dashes"
+shape --back "$BACK" '^[a-z0-9][a-z0-9-]{0,47}$' "lowercase letters, digits and dashes"
+[ "$FRONT" != "$BACK" ] || die "--front and --back are the same name"
+shape --listen "$LISTEN" '^[A-Za-z0-9.:-]+$' "an address"
+shape --port "$PORT" '^[0-9]{2,5}$' "a port number"
+[ -z "$ORIGIN" ] || shape --origin "$ORIGIN" '^https://[A-Za-z0-9.-]+(:[0-9]+)?$' "https://host"
+[ -z "$MCP" ] || shape --mcp-url "$MCP" '^https?://[A-Za-z0-9._~:/-]+$' "a plain http(s) address"
+
+missing=()
+for dep in tmux python3 git claude uv ttyd caddy; do command -v "$dep" >/dev/null || missing+=("$dep"); done
+[ ${#missing[@]} -eq 0 ] || die "missing programs: ${missing[*]}"
+SYSTEMCTL=${SALA_JOB_SYSTEMCTL:-systemctl}
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}
+CFG="$HOME/.config/salamander/config"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/salamander"
+UNITS="$CONF/systemd/user"
+
+chmod 600 "$KEY" "$TLSKEY"
+"$ROOT/install.sh" --web >/dev/null
+
+# The member block: replaced whole on a second run; lines outside it stay.
+tmp="$CFG.new"
+sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
+{
+  echo "# >>> member install >>>"
+  echo "SALA_CHAT_SESSION=$FRONT"
+  echo "SALA_OWNER_EMAILS=$EMAIL"
+  echo "SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email"
+  echo "SALA_TRUSTED_PROXY_KEY_FILE=$KEY"
+  echo "SALA_BACK_CWD=$HOME/cos/back"
+  [ -z "$ORIGIN" ] || echo "SALA_APP_ORIGINS=$ORIGIN"
+  if [ -n "$MCP" ]; then
+    # the two agents' stackshot keys are placed in $STATE/agent-keys/<name>.key by whoever makes the VM; nothing is issued from here
+    echo "SALA_AGENT_KEY_PLACED=on"
+    echo "SALA_AGENT_KEY_MCP_URL=$MCP"
+    echo "SALA_AGENT_KEY_PANES=\"$FRONT $BACK\""
+  fi
+  echo "# <<< member install <<<"
+} >>"$tmp"
+mv "$tmp" "$CFG"
+
+if [ -n "$MCP" ]; then
+  mkdir -p "$STATE/agent-keys"; chmod 700 "$STATE/agent-keys"
+  for n in "$FRONT" "$BACK"; do
+    if [ -s "$STATE/agent-keys/$n.key" ]; then chmod 600 "$STATE/agent-keys/$n.key"
+    else echo "member install: ⚠ no key for $n yet: place it at $STATE/agent-keys/$n.key (mode 600)"; fi
+  done
+fi
+
+# The old file goes first: ../../install.sh links some units into the checkout, and writing through a link would empty the tracked file.
+render() { rm -f "$2"; sed -e "s|@FRONT@|$FRONT|g" -e "s|@BACK@|$BACK|g" -e "s|@HOME@|$HOME|g" -e "s|@ROOT@|$ROOT|g" -e "s|@CERT@|$CERT|g" \
+  -e "s|@TLSKEY@|$TLSKEY|g" -e "s|@LISTEN@|$LISTEN|g" -e "s|@PORT@|$PORT|g" -e "s|%h/salamander|$ROOT|g" "$1" >"$2"; }
+mkdir -p "$HOME/cos/front" "$HOME/cos/back" "$CONF/sala-member" "$UNITS"
+render "$HERE/roles/cos-front.md" "$HOME/cos/front/CLAUDE.md"
+render "$HERE/roles/cos-back.md" "$HOME/cos/back/CLAUDE.md"
+python3 -I "$HERE/settings.py" "$HOME/.claude/settings.json"
+render "$HERE/Caddyfile" "$CONF/sala-member/Caddyfile"
+for u in sala-member-proxy.service sala-member-update.service sala-member-update.timer; do render "$HERE/systemd/$u" "$UNITS/$u"; done
+for u in sala-watch.service sala-watch.timer sala-job-failed@.service; do render "$ROOT/systemd/$u" "$UNITS/$u"; done   # this checkout in place of %h/salamander
+printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs this file again with them
+
+(cd "$ROOT/web" && uv sync --frozen --no-dev --quiet)
+"$SYSTEMCTL" --user daemon-reload
+"$SYSTEMCTL" --user enable --now sala-web.socket sala-web.service sala-web-ttyd.service sala-member-proxy.service sala-watch.timer sala-member-update.timer
+"$SYSTEMCTL" --user restart sala-web.service sala-member-proxy.service
+loginctl enable-linger "$(id -un)" || echo "member install: ⚠ linger is off: the units stop at logout until an administrator runs loginctl enable-linger for this user"
+git -C "$ROOT" rev-parse HEAD >"$CONF/sala-member/installed" 2>/dev/null || true   # update.sh: the commit a whole install ran on
+echo "member install: done. sala answers on https://$LISTEN:$PORT to $EMAIL behind the proxy key; roles in $HOME/cos."

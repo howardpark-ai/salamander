@@ -13,12 +13,13 @@ from helpers_back_button import tap
 from helpers_chat_boot_ui import until
 from starlette.responses import Response
 
-from sala_web import minify, routes_reads
+from sala_web import first_rows, minify, routes_reads
 
 LIBRARY = "*static/vendor/cm6-composer.min.js*"
 LATE = (LIBRARY, "*static/vendor/marked.min.js*", "*static/vendor/purify.min.js*", "*static/i18n-ko.js*")
 ROW = "#sp-table tbody tr td:first-child a"
-ROWS = "document.querySelectorAll('#sp-table tbody tr td:first-child a').length > 0"
+# rows that app.js has drawn: the first ones are up before it (test_first_rows_ui.py)
+ROWS = "performance.getEntriesByName('overview:painted').length > 0 && document.querySelectorAll('#sp-table tbody tr td:first-child a').length > 0"
 EDITOR = "!!document.querySelector('#composer-editor .cm-editor')"
 LANE = "subscription-2"
 # where the session rows show: the address, the rows, the count over them and the line that says a read failed
@@ -226,9 +227,15 @@ def fail_the_first(browser, url: str, fails: int) -> None:
     browser.send("Fetch.disable")
 
 
+@pytest.fixture
+def words_from_the_network(monkeypatch):
+    """/overview and /jobs carry the shown language's words written into them (first_rows.py); every other page asks for the file, as these two do here."""
+    monkeypatch.setattr(first_rows, "response", lambda static, page, *args: page)
+
+
 @pytest.mark.parametrize("fails", [1, 2])
 @pytest.mark.parametrize("page", ["overview", "jobs"])
-def test_korean_words_that_come_on_a_retry_leave_no_text_key(served, browser, advanced, page, fails):
+def test_korean_words_that_come_on_a_retry_leave_no_text_key(served, browser, advanced, words_from_the_network, page, fails):
     put_lang(served, "ko")
     end = time.time() + 60.0
     while json.load(urllib.request.urlopen(served["url"] + "/api/jobs", timeout=60)).get("pending"):   # a first reading draws no rows
@@ -242,7 +249,7 @@ def test_korean_words_that_come_on_a_retry_leave_no_text_key(served, browser, ad
     assert browser.evaluate(STILL_KOREAN)
 
 
-def test_korean_pressed_on_a_page_whose_korean_words_never_came_asks_again(served, browser, advanced):
+def test_korean_pressed_on_a_page_whose_korean_words_never_came_asks_again(served, browser, advanced, words_from_the_network):
     put_lang(served, "ko")
     browser.send("Network.enable")
     browser.send("Network.setBlockedURLs", {"urls": [KO_WORDS]})
