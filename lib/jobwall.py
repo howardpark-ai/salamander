@@ -2,14 +2,16 @@
 """lib/jobwall.py — job walls: the root applier that makes this machine match the job records inside an approved list (docs/units.md, "Walled jobs").
 
 Standard library only, no model call. It runs as root from a ROOT-OWNED COPY of this one file (it imports nothing else of this checkout), with the
-account that runs sala ("the owner") doing everything that needs the owner's sign-in or files.
+account that runs sala ("the owner") doing everything that needs the owner's sign-in or files. The approved list is read as root from list_repo, a
+clone only root can write (any other is refused): a list read from a clone of the owner's would be whatever the owner says it is.
 
   apply [--dry-run]   one pass, what the applier's timer runs: read the approved list and the job records, then make accounts, code, the firewall
                       rule, units and switches match. A list or a record read that fails changes nothing and exits 1; a list's repo that
                       is not fetched has the last fetched list applied, and the pass exits 1. A rejected entry or record raises one alert.
   guard JOB           a walled unit's ExecStartPre=+: load the firewall rule, and fail (so the job does not start) when it cannot
   after JOB           a walled unit's ExecStopPost=+: the run record, one retry, the failed-job item and a one-off's archive (`sala job alert walled`)
-  remove              undo: the units, the accounts, the code and state folders, the firewall rule
+  remove              undo: the units, the accounts, the code and state folders, the firewall rule. It leaves /etc/sala-jobs/removed, and apply
+                      builds nothing while that file is there
   account --board B [--member M]    the account name of a wall
 
 The approved list is JSON, {"jobs": [{name, machine, class, board, member, trigger, schedule, repo, script, args, sign_ins, code, allow, description,
@@ -20,10 +22,10 @@ Every value is held to one allow rule (RULES). The job of an entry that breaks o
 
 The settings are /etc/sala-jobs/config.json, written by whoever installs the applier: owner, salamander (that checkout), list_repo, list_ref,
 list_path, records (the argv that prints the records as JSON, `{machine}` replaced) or client (stackshot's client.py), and optionally machine, env,
-refuse_ports, refuse_nets. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
+refuse_ports, refuse_nets. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG,TRUST_UID} are for the
 tests and are ignored when this runs as root.
 """
-import fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, subprocess, sys, tarfile, tempfile, time
+import fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, time
 
 MARK = "# written by sala jobwall: edits here are overwritten"
 TABLE = "sala_jobs"
@@ -80,6 +82,10 @@ def at(path):
 
 def command(name, default):
     return shlex.split(test_env("SALA_WALL_" + name) or default)
+
+
+def removed_path():
+    return at("/etc/sala-jobs/removed")
 
 
 def config_path():
@@ -185,16 +191,56 @@ def as_owner(cfg, argv, timeout=60, data=None, env=None, binary=False):
 
 # ---- the approved list and the records -------------------------------------------------------------------------------------------------------
 
+def loose(repo):
+    """The first path by which someone other than root could change what the clone REPO says, or ''. Its folders up to /, and every file of its git
+    directory, are root's and not writable by group or others, with no link among them; no object is borrowed from another repository."""
+    trusted = {0, int(test_env("SALA_WALL_TRUST_UID") or 0)}
+
+    def bad(path, above=False):
+        try:
+            s = os.lstat(path)
+        except OSError:
+            return True
+        # in a sticky folder above the clone (/tmp) no one else can rename or replace it
+        return stat.S_ISLNK(s.st_mode) or s.st_uid not in trusted or bool(s.st_mode & 0o022) and not (above and s.st_mode & stat.S_ISVTX)
+
+    if not os.path.isabs(repo) or repo != os.path.realpath(repo) or bad(repo):
+        return repo
+    above = os.path.dirname(repo)
+    while True:
+        if bad(above, True):
+            return above
+        if above == os.path.dirname(above):
+            break
+        above = os.path.dirname(above)
+    dot = os.path.join(repo, ".git")
+    top = dot if os.path.lexists(dot) else repo      # a bare clone holds its git directory itself
+    if bad(top) or not os.path.isdir(top):
+        return top
+    for folder, dirs, files in os.walk(top):
+        for path in (os.path.join(folder, n) for n in dirs + files):
+            if bad(path) or path == os.path.join(top, "objects", "info", "alternates"):
+                return path
+    return ""
+
+
 def read_list(cfg):
     """-> (the entries, whether they are an older fetch's because this one failed)."""
+    path = loose(cfg["list_repo"])
+    if path:
+        raise Stop("the approved list is not read: root alone does not write %s, so list_repo is not a clone to trust" % path)
+
+    def as_root(argv):      # git runs as this process: the clone's settings, hooks and sign-in are root's
+        return run(argv, env=dict(os.environ, **(cfg.get("env") or {})))
+
     git = ["git", "-C", cfg["list_repo"]]
     stale = False
     if "/" in cfg["list_ref"]:
-        p = as_owner(cfg, git + ["fetch", "--quiet", cfg["list_ref"].split("/")[0]])
+        p = as_root(git + ["fetch", "--quiet", cfg["list_ref"].split("/")[0]])
         stale = p.returncode != 0
         if stale:
             say("the list's repo was not fetched: " + one_line(p.stderr))
-    p = as_owner(cfg, git + ["show", "%s:%s" % (cfg["list_ref"], cfg["list_path"])])
+    p = as_root(git + ["show", "%s:%s" % (cfg["list_ref"], cfg["list_path"])])
     if p.returncode != 0:
         raise Stop("the approved list was not read: " + one_line(p.stderr))
     try:
@@ -713,6 +759,9 @@ def alert_rejected(cfg, rejected):
 
 
 def apply(cfg, dry=False):
+    # read under the lock `remove` holds: a pass that waited for it sees the mark
+    if not dry and os.path.lexists(removed_path()):
+        raise Stop("the walls were removed (jobwall.py remove): delete %s and install the applier again" % removed_path())
     (entries, stale), records = read_list(cfg), read_records(cfg)
     jobs, refused, left, report, rejected = decide(cfg, entries, records)
     if stale:
@@ -871,7 +920,7 @@ def uninstall():
     if os.path.lexists(os.path.join(units_dir(), APPLIER_TIMER)):   # first, or the next pass builds it all again
         systemctl("disable", "--now", APPLIER_TIMER)
     # whatever installs the applier reads this and leaves it off: a removal holds until someone deletes the file and installs it again
-    write(at("/etc/sala-jobs/removed"), "removed by jobwall.py remove: delete this file to install the applier again\n")
+    write(removed_path(), "removed by jobwall.py remove: delete this file to install the applier again\n")
     names = walled_units()
     for name in sorted(names):
         systemctl("stop", name + ".service")
