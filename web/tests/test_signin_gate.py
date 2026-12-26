@@ -42,10 +42,12 @@ DECIDES = "SALA_SIGNIN_CHECK_DECIDES"
 
 
 class BoardServer:
-    """`answers[address]` is "yes", "no" or "down" (else `default`); `calls` is the addresses asked, in order; `delay` holds every reply."""
+    """`answers[address]` is "yes", "no" or "down" (else `default`); `reasons[address]` overrides the reason ("admin" for a yes, "unknown_address" for a no);
+    `calls` is the addresses asked, in order; `delay` holds every reply."""
 
     def __init__(self):
         self.answers: dict[str, str] = {}
+        self.reasons: dict[str, str] = {}
         self.default = "yes"
         self.calls: list[str] = []
         self.delay = 0.0
@@ -61,7 +63,7 @@ class BoardServer:
                 time.sleep(outer.delay)
                 word = outer.answers.get(address, outer.default)
                 yes = word == "yes"
-                reply = json.dumps({"allowed": yes, "reason": "admin" if yes else "unknown_address", "member": "Pat" if yes else None,
+                reply = json.dumps({"allowed": yes, "reason": outer.reasons.get(address, "admin" if yes else "unknown_address"), "member": "Pat" if yes else None,
                                     "expires_at": 4_000_000_000}).encode()
                 self.send_response(503 if word == "down" else 200)
                 self.send_header("Content-Length", str(len(reply)))

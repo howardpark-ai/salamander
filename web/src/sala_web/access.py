@@ -3,6 +3,10 @@
 With `SALA_OWNER_EMAILS` set, sala-web answers only the owner (owner.py), except the routes declared OPEN or APP_DOOR below. A route that is not
 declared is the owner's, and tests/test_access.py fails until it is declared. With no list every request is the owner's, so this gate passes all.
 
+ADMIN routes, the Machines and Usage analysis pages and their data, ask owner.Owner.is_admin: the owner's rule and, where a board server is named, its
+answer "admin" for the identity, so an ordinary member and a person whose role is not known are refused. It is asked with no owner list too. The Runners
+page is the board's own: the board refuses it and its data to anyone but its admin, and this server has no route of it.
+
 The sign-in guard (signin_guard.py) is a separate, earlier question, "is there an identity at all"; this one is "is it the owner's".
 """
 
@@ -22,6 +26,7 @@ from .door import is_app_door, is_key_door
 OPEN = "open"            # anyone the proxy and the sign-in guard let through: the pages and doors a sign-in itself needs, and the app's public files
 APP_DOOR = "app-door"    # open on the app-only door and on the key door with the proxy's key (door.py), else the owner's: the app's update
 OWNER = "owner"
+ADMIN = "admin"          # owner.Owner.is_admin: the owner's rule and, where a board server is named, the admin role
 
 WS_POLICY_CLOSE = 1008
 
@@ -36,16 +41,16 @@ LEVELS: dict[str, str] = {
         "/app-signin/signout", "/app-signin/link",
     ), OPEN),
     **dict.fromkeys(("/app-update/latest", "/app-update/apk"), APP_DOOR),
+    **dict.fromkeys(("/machines", "/usage", "/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies"), ADMIN),
     **dict.fromkeys((
-        "/", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
+        "/", "/overview", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
         "/jobs", "/search", "/find", "/list", "/schedules", "/s/{name:path}", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}", "/terminal",
         "/chat", "/sessions", "/mockup", "/mockup/{n:path}", "/op", "/op/{id:path}",
         "/api/tty-auth",
         "/api/chat", "/api/chat/open", "/api/chat/ready", "/api/chat/rendered", "/api/chat/replies", "/api/chat/session", "/api/chat/thread",
         "/api/config", "/api/avatar/{name}", "/api/account/name",
         "/api/sessions", "/api/resolve/{ref:path}", "/api/overview", "/api/lane-names", "/api/quota", "/api/credit", "/api/spend",
-        "/api/bedrock-key", "/api/schedules", "/api/schedules/{job}/runs", "/api/machines", "/api/harness", "/api/usage", "/api/usage/digest",
-        "/api/usage/replies",
+        "/api/bedrock-key", "/api/schedules", "/api/schedules/{job}/runs", "/api/harness",
         "/api/jobs", "/api/jobs/{job}/runs", "/api/jobs/{job}/switch", "/api/jobs/{job}/run",
         "/api/search", "/api/lanes/{lane}",
         "/api/board-items", "/api/v3/item/{key}/answer", "/api/v3/item/{key:path}", "/api/v3/canvas/{n}", "/api/colors/combos",
@@ -105,14 +110,18 @@ class AccessGate:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
-        if kind not in ("http", "websocket") or (OW.owners() is None and not self.owners.gated()):
+        if kind not in ("http", "websocket") or (OW.owners() is None and not self.owners.gated() and not self.owners.has_roles()):
             await self.app(scope, receive, send)
             return
         level = level_of(self.routes, scope)
-        if level == OPEN or (level == APP_DOOR and app_door(Headers(scope=scope))) or await run_in_threadpool(may_see, self.owners, HTTPConnection(scope)):
+        if level == ADMIN:
+            passes = await run_in_threadpool(self.owners.is_admin, HTTPConnection(scope))
+        else:
+            passes = level == OPEN or (level == APP_DOOR and app_door(Headers(scope=scope))) or await run_in_threadpool(may_see, self.owners, HTTPConnection(scope))
+        if passes:
             await self.app(scope, receive, send)
             return
-        log.warning("access refused: %r, owner only", scope["path"][:100])   # the path alone: who asked is never written
+        log.warning("access refused: %r, %s", scope["path"][:100], "admin only" if level == ADMIN else "owner only")   # the path alone: who asked is never written
         if kind == "websocket":
             await receive()   # the connect event; closing instead of accepting refuses the handshake
             await send({"type": "websocket.close", "code": WS_POLICY_CLOSE})

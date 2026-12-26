@@ -8,6 +8,9 @@
      when "owner"      shown with Advanced on, and with it off too for the owner's own account (any other account's page is marked data-owner="0", and its api answers 403)
      when "never"      no state shows it (no row uses it today: the New session page and its quick form are Advanced's, the owner's only)
 
+   A row with `admin: true` is a piece of the Machines or Usage analysis pages: absent in every state for an account the server marks data-admin="0" (access.py
+   refuses it those pages). Such an account is no "owner" to a `when: "owner"` row either: those are there for Usage analysis.
+
    Absent is not in the page: with Advanced off the element is taken out of the document (`replaceWith` a comment that holds its place) and is put back, the same
    node, when the switch goes on; nothing is hidden by a style or a zero size, and nothing is cloned, so every handler the page wired stays on it. A view in the table
    with its state off is not drawn: app.js's `route` asks `SalaV3Advanced.route(view)` first and, when the answer is an address, writes that address over the one it
@@ -34,29 +37,33 @@
     { name: "terminal-tab", kind: "element", at: "#menu-view .tabs", when: "advanced" },
     { name: "session-facts", kind: "element", at: "#menu-session", when: "advanced" },
     // the Sessions group's rows (v3-rail.js): Machines is Advanced's, Usage is the owner's
-    { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced" },
-    { name: "usage-row", kind: "element", at: "#v3-go-usage", when: "owner" },
+    { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced", admin: true },
+    { name: "usage-row", kind: "element", at: "#v3-go-usage", when: "owner", admin: true },
     { name: "shell-row", kind: "element", at: "#v3-go-shell", when: "advanced" },
     // the Overview's tab bar holds the Usage analysis tab and its Reload, so it is shown wherever that is; the other tabs and their Reload buttons are Advanced's
     { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "owner" },
     { name: "agents-tab", kind: "element", at: "#ov-tab-sessions", when: "advanced" },
-    { name: "machines-tab", kind: "element", at: "#ov-tab-machines", when: "advanced" },
-    { name: "machines-reload", kind: "element", at: "#mc-reload", when: "advanced" },
+    { name: "machines-tab", kind: "element", at: "#ov-tab-machines", when: "advanced", admin: true },
+    { name: "machines-reload", kind: "element", at: "#mc-reload", when: "advanced", admin: true },
+    // an admin's alone, also where the bar itself is shown (Advanced on): the last tab and its Reload
+    { name: "usage-tab", kind: "element", at: "#ov-tab-usage", when: "owner", admin: true },
+    { name: "usage-reload", kind: "element", at: "#us-reload", when: "owner", admin: true },
     { name: "agents-table", kind: "element", at: "#ov-agents", when: "advanced" },
-    { name: "machines-panel", kind: "element", at: "#ov-machines", when: "advanced" },
-    { name: "usage-panel", kind: "element", at: "#ov-usage", when: "owner" },
-    { name: "machines-view", kind: "view", at: "^#machines$", when: "advanced" },
-    { name: "usage-view", kind: "view", at: "^#usage$", when: "owner" },
+    { name: "machines-panel", kind: "element", at: "#ov-machines", when: "advanced", admin: true },
+    { name: "usage-panel", kind: "element", at: "#ov-usage", when: "owner", admin: true },
+    { name: "machines-view", kind: "view", at: "^#machines$", when: "advanced", admin: true },
+    { name: "usage-view", kind: "view", at: "^#usage$", when: "owner", admin: true },
     { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced" },
     { name: "new-view", kind: "view", at: "^#new$", when: "advanced" },
     { name: "side-view", kind: "view", at: "^#side=", when: "advanced" },
   ];
-  // is a row shown, given the switch and whether this is the owner's account (only a switch that is exactly on, and an owner that is exactly true, count)
-  const shown = (row, on, owner) => (row.when === "advanced" || row.when === "owner") && on === true || row.when === "owner" && owner === true;
+  // is a row shown, given the switch and whether this is the owner's account and an admin's (only a switch that is exactly on, and an owner and an admin that
+  // are exactly true, count; admin left out is true, as a page with no mark is)
+  const shown = (row, on, owner, admin = true) => (!row.admin || admin === true) && ((row.when === "advanced" || row.when === "owner") && on === true || row.when === "owner" && owner === true && admin === true);
   // the first view row an address falls under and is not shown: its row, or null
-  const closed = (view, on, owner) => GATE.find((r) => r.kind === "view" && new RegExp(r.at).test(view) && !shown(r, on, owner)) || null;
+  const closed = (view, on, owner, admin = true) => GATE.find((r) => r.kind === "view" && new RegExp(r.at).test(view) && !shown(r, on, owner, admin)) || null;
   // the Overview's tab it opens on when its address names none: Agents, or with Advanced off the one tab left, Usage analysis (when this account has it)
-  const home = (on, owner) => (shown(GATE.find((r) => r.name === "agents-table"), on, owner) || !shown(GATE.find((r) => r.name === "usage-panel"), on, owner) ? "sessions" : "usage");
+  const home = (on, owner, admin = true) => (shown(GATE.find((r) => r.name === "agents-table"), on, owner, admin) || !shown(GATE.find((r) => r.name === "usage-panel"), on, owner, admin) ? "sessions" : "usage");
   // </gate-table>
 
   // <leave-closed> (the tests run what is between these two markers in node)
@@ -82,6 +89,7 @@
 
   const on = () => { try { return state.prefs.v3Advanced === true; } catch { return false; } };
   const owner = () => root.dataset.owner !== "0";   // the server marks the page of any account that is not the owner's (owner.py)
+  const admin = () => root.dataset.admin !== "0";   // and of any the admin rule refuses (access.py)
 
   /* ---- the fleet line on the Overview ---- */
   // the line holds its height from the start (a no-break space until the rows come): filled in later, it moves nothing below it
@@ -122,7 +130,7 @@
       if (row.kind !== "element") continue;
       const h = keep(row), into = row.into && $(row.into);
       if (!h) continue;
-      if (shown(row, now, owner())) {
+      if (shown(row, now, owner(), admin())) {
         if (into) { if (h.node.parentElement !== into) { into.append(h.node); I.apply(h.node); } }
         else if (!h.node.isConnected && h.mark.isConnected) { h.mark.replaceWith(h.node); I.apply(h.node); }   // a language change while it was out of the page did not reach it
       } else if (h.node.isConnected) {
@@ -141,7 +149,7 @@
   // app.js route(): the pieces of the page in step with the switch, then null to draw `view`, or the address to draw in its place
   function route(view) {
     sync();
-    return closed(view, on(), owner()) ? chatAddress() : null;
+    return closed(view, on(), owner(), admin()) ? chatAddress() : null;
   }
 
   // the switch in the menu changed (v3-menu.js saves it with savePrefs, which sets the page's copy at once): the page follows now, and leaves a view that closed
@@ -149,7 +157,7 @@
     if (!e.target || e.target.id !== "v3-advanced") return;
     sync();
     const here = window.SalaAddress.here();
-    if (closed(here, on(), owner()) || here === "#sessions") window.route();   // app.js: draws what route() above answers; the Overview's own address opens on the tab that is left
+    if (closed(here, on(), owner(), admin()) || here === "#sessions") window.route();   // app.js: draws what route() above answers; the Overview's own address opens on the tab that is left
   });
 
   // the Search page asks with the scope that holds background agents' messages too (search.py); the page's own request has none until this wrapper adds it
@@ -159,5 +167,5 @@
     return real(input, init);
   };
 
-  window.SalaV3Advanced = { route, fleet, daily: () => !on(), home: () => home(on(), owner()), gate: GATE };
+  window.SalaV3Advanced = { route, fleet, daily: () => !on(), home: () => home(on(), owner(), admin()), gate: GATE };
 })();

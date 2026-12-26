@@ -1,0 +1,110 @@
+"""The Machines, Usage analysis and Runners entries are an admin's, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
+
+The server asks test_signin_gate's stand-in board server about the identity header the browser sends: a synthetic admin, an ordinary member and a person it
+gives no answer about. The board itself answers 200 to the runners page's data and a yes is kept in the browser from before, so nothing but the server's mark
+on the page keeps Runners out. Held wide, with the sidebar folded and on a phone (the drawer and the tab bar), Advanced on and off, and on the terminal
+page's own rail. The routes' refusals are test_admin_pages.py. All names are invented."""
+
+from __future__ import annotations
+
+import pytest
+
+from conftest import NAME
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, PHONE
+from helpers_v3_bar_ui import open_at, put_advanced
+from helpers_v3_rail_ui import SHOWN, open_drawer, press
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from test_runners_entry_ui import board, fronted  # noqa: F401  (the fixtures that put the board's runners page in front of the server)
+from test_signin_check import key  # noqa: F401  (key is a fixture)
+from test_signin_gate import HEADER, BoardServer
+
+ADMIN, MEMBER, STRANGE = "admin@example.test", "member@example.test", "nobody@example.test"
+ADMINS = ["v3-go-runners", "v3-go-machines", "v3-go-usage"]
+ROWS = f"[...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((e) => e.id)"
+EVERY = "[...document.querySelectorAll('[id^=v3-go-], [id^=v3-tab-], [id^=ov-tab-], [id^=term-go-]')].map((e) => e.id)"
+KEPT_YES = "try { localStorage.setItem('sala-v3-runners', '1') } catch (e) {}"
+
+
+@pytest.fixture
+def server():
+    s = BoardServer()
+    s.answers.update({MEMBER: "no", STRANGE: "down"})
+    s.reasons[MEMBER] = "not_admin"
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def signed(board, served, browser, monkeypatch, server, key):  # noqa: F811
+    """Opens `path` as `who` in a window of `size`."""
+    monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", server.url)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    monkeypatch.setenv("SALA_BOARD_URL", served["url"] + "/")
+
+    def at(who, size=DESKTOP, path="/chat", advanced=True, ready="!!document.getElementById('v3-go-overview')"):
+        put_advanced({"url": served["url"] + "/sessions"}, advanced)   # the front forwards the app's own paths under this prefix
+        browser.send("Network.enable")
+        browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: who}})
+        if path.endswith("/terminal"):   # the terminal page loads none of the app's scripts open_at waits for
+            browser.width, browser.height = size
+            browser.send("Page.enable")
+            browser.send("Page.navigate", {"url": served["url"] + path})
+            assert wait_for(browser, f"document.readyState === 'complete' && {ready}", 30.0), "the terminal page did not load"
+            return browser
+        open_at(browser, served, monkeypatch, path, size, ready=ready, scripts=[KEPT_YES], chat=NAME)
+        return browser
+
+    return at
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])
+@pytest.mark.parametrize("who", [MEMBER, STRANGE], ids=["member", "unknown-role"])
+def test_an_account_that_is_not_an_admin_has_no_row_for_the_three_pages(signed, size, who):
+    page = signed(who, size)
+    if size == PHONE:
+        open_drawer(page)
+    assert wait_for(page, "document.documentElement.hasAttribute('data-v3-advanced') && !!document.getElementById('v3-go-shell')")
+    assert page.evaluate(ROWS) == ["v3-go-overview", "v3-go-jobs", "v3-go-shell"]
+    if size == DESKTOP:
+        press(page, "#v3-side-fold")
+        assert wait_for(page, "document.documentElement.dataset.v3Side === 'folded'")
+        assert page.evaluate(ROWS) == ["v3-go-overview", "v3-go-jobs", "v3-go-shell"]
+    assert [i for i in page.evaluate(EVERY) if i in ADMINS] == []
+    assert page.evaluate("localStorage.getItem('sala-v3-runners')") is None
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])
+def test_an_admin_has_all_three(signed, size):
+    page = signed(ADMIN, size)
+    if size == PHONE:
+        open_drawer(page)
+    want = ["v3-go-overview", "v3-go-jobs", "v3-go-runners", "v3-go-machines", "v3-go-usage", "v3-go-shell"]
+    assert wait_for(page, f"JSON.stringify({ROWS}) === JSON.stringify({want})"), page.evaluate(ROWS)
+
+
+@pytest.mark.parametrize("advanced", [True, False], ids=["advanced", "daily"])
+def test_a_member_s_overview_has_no_machines_or_usage_tab_and_their_addresses_close(signed, advanced):
+    page = signed(MEMBER, path="/overview", advanced=advanced)
+    assert wait_for(page, "document.body.classList.contains('overview-open')")
+    assert [i for i in page.evaluate(EVERY) if i in ("ov-tab-machines", "ov-tab-usage", "v3-go-usage", "v3-go-machines")] == []
+    assert page.evaluate("document.getElementById('overview-pane').dataset.tab") == "sessions"
+    assert page.evaluate("['ov-machines', 'ov-usage', 'mc-reload', 'us-reload'].filter((i) => document.getElementById(i))") == []
+    for view in ("#machines", "#usage"):
+        page.evaluate(f"go('{view}'); ''")
+        assert wait_for(page, f"SalaAddress.here() !== '{view}'"), view
+        assert page.evaluate("document.getElementById('overview-pane').dataset.tab") == "sessions"
+
+
+def test_an_admin_s_overview_keeps_both_tabs(signed):
+    page = signed(ADMIN, path="/overview")
+    want = ["ov-tab-machines", "ov-tab-usage"]
+    assert wait_for(page, f"{want}.every((i) => !!document.getElementById(i))"), page.evaluate(EVERY)
+    assert page.evaluate("!!document.getElementById('us-reload') && !!document.getElementById('mc-reload')")
+
+
+@pytest.mark.parametrize("who,shown", [(MEMBER, False), (ADMIN, True)], ids=["member", "admin"])
+def test_the_terminal_page_s_rail(signed, who, shown):
+    page = signed(who, path="/sessions/terminal", ready="!!document.getElementById('term-go-jobs')")
+    assert page.evaluate(f"['term-go-machines', 'term-go-usage'].map((i) => {SHOWN}(document.getElementById(i)))") == [shown, shown]
+    assert page.evaluate(f"{SHOWN}(document.getElementById('term-go-jobs'))") is True

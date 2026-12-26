@@ -100,14 +100,15 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names) -> list[Route
         # counted on the path as sent, where a %2F inside a name is no step
         sent = request.scope.get("raw_path") or request.url.path.encode()
         owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
+        admin = await run_in_threadpool(owners.is_admin, request)   # data-admin="0": no Machines, Usage or Runners entry (access.ADMIN is the refusal)
         attrs = AL.boards_attr(request.headers.get("user-agent", ""), settings.home_board, settings.stackshot_web) if owner else ""
         pfx = chat_root_prefix(request)
         # the Overview and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
         late = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/").split("/")[0] in ("overview", "jobs")
         title = await run_in_threadpool(page_name, request, owner)
         if pfx:   # the page is at the root of the address, outside the app's root: <base> names the root itself, so assets and the API stay under it
-            return _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late)
-        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late)
+            return _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late, admin=admin)
+        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late, admin=admin)
 
     async def session_page(request: Request, ui: str = "") -> Response:
         # the route takes any rest, since a name may hold "/" (sent as %2F, decoded before routing)
@@ -187,7 +188,8 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names) -> list[Route
         # "/" (the proxy sends only /tty to ttyd, everything else here), and ?arg=<tmux session> is read by the page, not here.
         WS.note(request, settings)
         name = request.query_params.get("arg") or ("ui.hdr.terminal", {})   # the owner's route: the session it names is his to see
-        return _page("terminal.html", pages=bool(chat_root_prefix(request)), title=name)   # the terminal stays under the app's root; its links to the pages move
+        admin = await run_in_threadpool(owners.is_admin, request)   # its fixed rail has the Machines and Usage links
+        return _page("terminal.html", pages=bool(chat_root_prefix(request)), title=name, admin=admin)   # the terminal stays under the app's root; its links to the pages move
 
     return [
         Route("/", root_page),

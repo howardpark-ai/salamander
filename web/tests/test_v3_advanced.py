@@ -70,7 +70,7 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
 @needs_node
 def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off():
     rows = {r["name"]: r for r in run("console.log(JSON.stringify(GATE));")}
-    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-panel", "usage-view", "usage-row"}
+    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-tab", "usage-reload", "usage-panel", "usage-view", "usage-row"}
     for n in ("machines-row", "agents-tab", "machines-tab", "machines-reload", "agents-table", "machines-panel"):
         assert rows[n]["when"] == "advanced", n
     # (on, owner) -> is the row shown
