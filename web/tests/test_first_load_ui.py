@@ -110,6 +110,96 @@ def put_lang(served, lang: str) -> None:
     urllib.request.urlopen(req, timeout=30).read()
 
 
+def saved_lang(served) -> str:
+    return json.load(urllib.request.urlopen(served["url"] + "/api/prefs", timeout=30))["lang"]
+
+
+# the text keys the screen shows: in the visible text, the tab's title, and the tooltips and labels of what is drawn
+RAW_KEYS = """(() => {
+  const keys = new Set(Object.keys(window.SALA_I18N_KO).map((k) => k.replace(/\\.(one|other)$/, '')));
+  const said = [document.body.innerText, document.title];
+  for (const e of document.querySelectorAll('[title], [aria-label], [placeholder], [data-word]'))
+    if (e.getClientRects().length) for (const a of ['title', 'aria-label', 'placeholder', 'data-word']) said.push(e.getAttribute(a) || '');
+  return [...new Set(said.join(' ').split(/\\s+/).filter((w) => keys.has(w)))];
+})()"""
+EN_WORDS = "*static/i18n-en.js*"
+IN_ENGLISH = "SalaI18n.lang === 'en' && SalaI18n.t('common.search') === 'Search'"
+STILL_KOREAN = "SalaI18n.lang === 'ko' && document.documentElement.lang === 'ko'"
+
+
+def press_lang(browser, lang: str) -> None:
+    browser.evaluate(f"(document.querySelector('.side-lang [data-lang={lang}]').click(), '')")
+
+
+def korean_overview(served, browser) -> None:
+    put_lang(served, "ko")
+    arrive(browser, f"{served['url']}/overview")
+    until(browser, ROWS, 30.0)
+
+
+def test_no_text_key_shows_while_the_english_words_are_on_their_way(served, browser, advanced):
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": EN_WORDS}]})   # held
+    try:
+        korean_overview(served, browser)
+        press_lang(browser, "en")
+        assert browser.evaluate(RAW_KEYS) == []
+        assert browser.evaluate(STILL_KOREAN)
+    finally:
+        browser.send("Fetch.disable")
+    until(browser, IN_ENGLISH, 30.0)
+    assert browser.evaluate(RAW_KEYS) == []
+
+
+def test_korean_pressed_again_while_english_is_on_its_way_stays_korean(served, browser, advanced):
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": EN_WORDS}]})
+    try:
+        korean_overview(served, browser)
+        press_lang(browser, "en")
+        press_lang(browser, "ko")
+    finally:
+        browser.send("Fetch.disable")
+    until(browser, "!!window.SALA_I18N_EN && !window.SalaLate.waiting()", 30.0)
+    assert browser.evaluate(STILL_KOREAN)
+    end = time.time() + 30.0
+    while saved_lang(served) != "ko":
+        assert time.time() < end, "the last choice was not the one saved"
+        time.sleep(0.1)
+
+
+def test_english_words_that_failed_leave_korean_and_a_later_press_asks_again(served, browser, advanced):
+    browser.send("Network.enable")
+    browser.send("Network.setBlockedURLs", {"urls": [EN_WORDS]})
+    korean_overview(served, browser)
+    press_lang(browser, "en")
+    end = time.time() + 30.0
+    while not refused(browser, "static/i18n-en.js"):
+        assert time.time() < end, "the English words were never asked for"
+        time.sleep(0.1)
+    assert browser.evaluate(RAW_KEYS) == []
+    assert browser.evaluate(STILL_KOREAN)
+    time.sleep(4.0)   # past the page's own retries of a failed file (index.html)
+    browser.send("Network.setBlockedURLs", {"urls": []})
+    press_lang(browser, "en")
+    until(browser, IN_ENGLISH, 30.0)
+    assert browser.evaluate(RAW_KEYS) == []
+
+
+def test_a_failed_settings_read_leaves_a_korean_page_korean(served, browser, advanced):
+    browser.send("Network.enable")
+    browser.send("Network.setBlockedURLs", {"urls": ["*api/prefs*"]})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": EN_WORDS}]})
+    try:
+        put_lang(served, "ko")
+        arrive(browser, f"{served['url']}/overview")   # no rows to wait for: the setting that shows them is in the settings that cannot be read
+        until(browser, "performance.getEntriesByName('fetch:error').filter((m) => m.detail && m.detail.url === 'api/prefs').length >= 5", 30.0)   # every try made
+        until(browser, "performance.getEntriesByName('sessions:painted').length > 0", 30.0)
+        time.sleep(0.5)
+        assert browser.evaluate(RAW_KEYS) == []
+        assert browser.evaluate(STILL_KOREAN)
+    finally:
+        browser.send("Fetch.disable")
+
+
 def test_a_page_whose_composer_bundle_never_came_loads_the_next_one_whole(served, browser, advanced):
     browser.send("Network.enable")
     browser.send("Network.setBlockedURLs", {"urls": [LIBRARY]})   # never arrives on this page
