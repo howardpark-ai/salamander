@@ -265,8 +265,8 @@ GATE="$ROOT/.github/scripts/gate.sh"
 gate() {  # <label> <want: pass|fail> <changes> <suites-shard> <suites> <web-shard> <web> <sala> <web needed> [<fast-check: default skipped> [<fast: default false> [<regen-check: default skipped> [<regen needed: default false>]]]]]; an empty result is passed as unset
     local label=$1 want=$2 rc; shift 2
     local fc=${8-skipped} fast=${9-false} regen=${10-skipped} regenneeded=${11-false}
-    env -u GATE_CHANGES -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED -u GATE_FAST_CHECK -u GATE_FAST -u GATE_REGEN -u GATE_REGEN_NEEDED \
-        ${1:+GATE_CHANGES=$1} ${2:+GATE_SUITES_SHARD=$2} ${3:+GATE_SUITES=$3} ${4:+GATE_WEB_SHARD=$4} ${5:+GATE_WEB=$5} \
+    env -u GATE_CHANGES -u GATE_LINT -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED -u GATE_FAST_CHECK -u GATE_FAST -u GATE_REGEN -u GATE_REGEN_NEEDED \
+        ${1:+GATE_CHANGES=$1} GATE_LINT=${LINT-success} ${2:+GATE_SUITES_SHARD=$2} ${3:+GATE_SUITES=$3} ${4:+GATE_WEB_SHARD=$4} ${5:+GATE_WEB=$5} \
         ${6:+GATE_SALA=$6} ${7:+GATE_WEB_NEEDED=$7} ${fc:+GATE_FAST_CHECK=$fc} ${fast:+GATE_FAST=$fast} ${regen:+GATE_REGEN=$regen} ${regenneeded:+GATE_REGEN_NEEDED=$regenneeded} bash "$GATE" >"$HOME/gate.out" 2>&1; rc=$?
     if { [ "$want" = pass ] && [ "$rc" = 0 ]; } || { [ "$want" = fail ] && [ "$rc" = 1 ]; }; then ok "gate: $label → $want"
     else bad "gate: $label: wanted $want, rc=$rc: $(paste -sd'|' "$HOME/gate.out")"; fi
@@ -295,6 +295,9 @@ gate "suites missing from the inputs"                           fail  success su
 gate "web missing from the inputs"                              fail  success success success success ""      true  true
 gate "changes missing from the inputs"                          fail  ""      skipped skipped skipped skipped false false
 gate "an unknown result"                                        fail  success success weird   success success true  true
+LINT=failure gate "lint failure"                                 fail  success success success success success true  true
+LINT=skipped gate "lint skipped"                                 fail  success success success success success true  true
+LINT= gate "lint missing from the inputs"                        fail  success success success success success true  true
 gate "no input at all"                                          fail  ""      ""      ""      ""      ""      ""    ""
 # the fast lane: columns after webneeded are fast-check and fast (default skipped, false: every row above is the full path)
 gate "fast: fast-check passed, the four test jobs skipped"      pass  success skipped skipped skipped skipped false false success true
@@ -328,6 +331,33 @@ Y="$ROOT/.github/workflows/tests.yml"
 { grep -qF "    if: $cond" "$Y" && grep -qF "GATE_REGEN_NEEDED: \${{ $cond }}" "$Y" && grep -qE '^    needs: \[.*regen-check.*\]' "$Y" \
     && grep -qF 'bash .github/scripts/regen-check.sh origin/main "$PR_HEAD"' "$Y"; } \
     && ok "tests.yml: regen-check runs against main on the bot's branch, and gate needs it on the same condition" || bad "tests.yml: regen-check is not wired to gate"
+
+echo "== lint.py (the ratchet; ruff and shellcheck stand-ins on PATH)"
+L="$HOME/lint"; git init -q -b main "$L"; mkdir -p "$L/.github" "$HOME/lintbin"
+printf 'x = 1\n' > "$L/a.py"; printf '#!/bin/sh\n' > "$L/a.sh"; git -C "$L" add a.py a.sh
+printf '#!/bin/sh\ncat "%s/ruff.json"\nexit 1\n' "$HOME" > "$HOME/lintbin/ruff"
+printf '#!/bin/sh\necho %s\n' "'{\"comments\":[]}'" > "$HOME/lintbin/shellcheck"; chmod +x "$HOME/lintbin/ruff" "$HOME/lintbin/shellcheck"
+lint() {  # <findings of F401 in a.py> <want rc> <label>
+    local i sep=; { printf '['; for i in $(seq 1 "$1"); do printf '%s{"filename":"%s/a.py","code":"F401","message":"m","location":{"row":%s}}' "$sep" "$L" "$i"; sep=,; done; printf ']'; } > "$HOME/ruff.json"
+    (cd "$L" && PATH="$HOME/lintbin:$PATH" python3 "$ROOT/.github/scripts/lint.py" ${4-}) >"$HOME/lint.out" 2>&1; local rc=$?
+    [ "$rc" = "$2" ] && ok "lint.py: $3" || bad "lint.py: $3: rc=$rc: $(paste -sd'|' "$HOME/lint.out")"
+}
+lint 1 0 "--update records what is there" --update
+lint 1 0 "the recorded finding passes"
+lint 0 0 "fewer than recorded passes"
+lint 2 1 "one more than recorded fails"
+git -C "$L" add .github; git -C "$L" -c user.email=t@t -c user.name=t commit -qm base
+lint 2 0 "--update takes a raised count" --update
+lint 2 1 "a new finding with its count raised fails against the base" "--base HEAD"
+grep -q '^RAISED ruff F401: the baseline allows 2, the base branch 1' "$HOME/lint.out" && ok "lint.py: the raised rule is named" || bad "lint.py: the raised rule is not named: $(paste -sd'|' "$HOME/lint.out")"
+lint 1 0 "back to the recorded count" --update
+sed -i 's/\ta\.py\t/\tgone.py\t/' "$L/.github/lint-baseline.tsv"; git -C "$L" -c user.email=t@t -c user.name=t commit -qam moved-from
+lint 1 0 "--update after a move" --update
+lint 1 0 "findings moved to another file pass against the base" "--base HEAD"
+lint 4 0 "--update takes three more" --update
+printf 'ruff\tnofile.py\tF401\t-3\n' >> "$L/.github/lint-baseline.tsv"
+lint 4 1 "a negative line does not offset a raised count" "--base HEAD"
+grep -q 'has the count -3' "$HOME/lint.out" && ok "lint.py: the negative line is named" || bad "lint.py: the negative line is not named: $(paste -sd'|' "$HOME/lint.out")"
 
 echo "== fastlane.py (the fast lane's qualifier; every error and every doubt is fast=false)"
 FL="$ROOT/.github/scripts/fastlane.py"
