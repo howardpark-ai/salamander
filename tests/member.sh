@@ -31,7 +31,8 @@ mkdir -p "$H/.claude"
 printf '{"model": "keep-me", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}\n' >"$H/.claude/settings.json"
 
 run() { env -i HOME="$H" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$@" </dev/null; }
-ARGS=(--email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" --mcp-url https://board.example.test/mcp)
+BASE=(--email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" --mcp-url https://board.example.test/mcp)
+ARGS=("${BASE[@]}" --board acme)
 
 is "no gh on the test's PATH" '! run bash -c "command -v gh" >/dev/null'
 run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" >"$T/out" 2>&1; rc=$?
@@ -42,7 +43,7 @@ cp "$CFG" "$T/cfg1"; cp "$H/.claude/settings.json" "$T/settings1"
 run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" >"$T/out2" 2>&1; rc=$?
 is "a second run ends 0 and changes neither the config nor settings.json" '[ $rc = 0 ] && cmp -s "$T/cfg1" "$CFG" && cmp -s "$T/settings1" "$H/.claude/settings.json"'
 is "one member block" '[ "$(grep -c "^# >>> member install >>>" "$CFG")" = 1 ]'
-for line in SALA_CHAT_SESSION=cos-front SALA_OWNER_EMAILS=person@example.test SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email \
+for line in SALA_CHAT_SESSION=acme-cos SALA_OWNER_EMAILS=person@example.test SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email \
   "SALA_TRUSTED_PROXY_KEY_FILE=$T/secret/proxy.key" "SALA_BACK_CWD=$H/cos/back" SALA_AGENT_KEY_PLACED=on; do
   is "config: $line" 'grep -qxF "$line" "$CFG"'
 done
@@ -52,7 +53,7 @@ assert d[\"model\"]==\"keep-me\" and d[\"feedbackDrafts\"]==\"quiet\" and c.coun
 U="$H/.config/systemd/user"
 is "the timers' jobs run from this checkout and report a failure" '[ ! -L "$U/sala-job-failed@.service" ] && grep -q "^ExecStart=" "$ROOT/systemd/sala-job-failed@.service" && grep -qxF "ExecStopPost=-$ROOT/bin/salamander job alert ok %n" "$U/sala-member-update.service" && ! grep -q "%h/salamander" "$U/sala-watch.service" "$U/sala-job-failed@.service" "$U/sala-member-update.service"'
 is "the install's own hook warnings are answered" '! run "$ROOT/install.sh" 2>&1 | grep -q "hooks missing\|hook missing"'
-is "role files are rendered" 'grep -q "^# You are cos-front:" "$H/cos/front/CLAUDE.md" && grep -q "^# You are cos-back:" "$H/cos/back/CLAUDE.md" && ! grep -q "@[A-Z]*@" "$H/cos/front/CLAUDE.md" "$H/cos/back/CLAUDE.md"'
+is "role files are rendered" 'grep -q "^# You are acme-cos:" "$H/cos/front/CLAUDE.md" && grep -q "^# You are acme-cos-back:" "$H/cos/back/CLAUDE.md" && ! grep -q "@[A-Z]*@" "$H/cos/front/CLAUDE.md" "$H/cos/back/CLAUDE.md"'
 is "tracked role files name no address and no home path" '! grep -E "/home/|/Users/|[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\.[a-z]{2,}" "$ROOT"/contrib/member/roles/*.md'
 is "units are in place" '[ -s "$U/sala-web.service" ] && [ -s "$U/sala-web-ttyd.service" ] && [ -s "$U/sala-member-proxy.service" ] && [ -s "$U/sala-member-update.timer" ] && grep -qxF "ExecStart=$ROOT/contrib/member/update.sh" "$U/sala-member-update.service"'
 is "units are enabled" 'grep -q "^systemctl --user enable --now .*sala-web.socket .*sala-member-proxy.service .*sala-member-update.timer" "$T/calls"'
@@ -62,30 +63,38 @@ is "the proxy key is in no file the install wrote" '! grep -rq "proxy-key-for-te
 for bad_email in 'a@b.test$(touch x)' 'a b@c.test' ''; do
   is "refused: --email $bad_email" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --email "$bad_email" >/dev/null 2>&1'
 done
+for names in "" "--front one" "--back two"; do
+  out=$(run "$ROOT/contrib/member/install.sh" "${BASE[@]}" $names 2>&1); rc=$?
+  is "refused without --board: ${names:-no name}" '[ $rc != 0 ] && case "$out" in *"give --board NAME, or both --front and --back"*) true ;; *) false ;; esac'
+done
+is "refused: a --board too long for its agents' names" '! run "$ROOT/contrib/member/install.sh" "${BASE[@]}" --board "$(printf %040d 0)" >/dev/null 2>&1'
 is "a refused run leaves the config alone" 'cmp -s "$T/cfg1" "$CFG"'
+mkdir -p "$T/h2"
+H="$T/h2" run "$ROOT/contrib/member/install.sh" "${BASE[@]}" --front one --back two >"$T/out3" 2>&1; rc=$?
+is "--front and --back name the agents with no --board" '[ $rc = 0 ] && grep -qxF SALA_CHAT_SESSION=one "$T/h2/.config/salamander/config" && grep -q "^# You are two:" "$T/h2/cos/back/CLAUDE.md"'
 rm "$T/bin/caddy"
 is "a missing program is named" 'run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" 2>&1 | grep -q "missing programs: caddy"'
 
 # placed keys: a live registry row for the name (a key nobody issued here has no owner noted, which elsewhere means "stale, issue again")
 K="$H/.local/state/salamander/agent-keys"
-printf 'agent-key-for-tests\n' >"$K/cos-front.key"
-printf '{"sessions": {"11111111-1111-1111-1111-111111111111": {"name": "cos-front", "state": "live", "created": "1"}}}\n' >"$H/.local/state/salamander/sessions.json"
+printf 'agent-key-for-tests\n' >"$K/acme-cos.key"
+printf '{"sessions": {"11111111-1111-1111-1111-111111111111": {"name": "acme-cos", "state": "live", "created": "1"}}}\n' >"$H/.local/state/salamander/sessions.json"
 : >"$T/calls"
-out=$(run "$H/.local/bin/sala" agent-key ensure cos-front 2>&1); rc=$?
-is "ensure keeps a placed key and writes the config file" '[ $rc = 0 ] && [ "$out" = "already there" ] && [ "$(cat "$K/cos-front.key")" = agent-key-for-tests ] && [ -s "$K/cos-front.mcp.json" ]'
-run "$H/.local/bin/sala" agent-key revoke cos-front >/dev/null 2>&1; rc=$?
-is "revoke keeps a placed key" '[ $rc = 0 ] && [ -s "$K/cos-front.key" ]'
-out=$(run "$H/.local/bin/sala" agent-key ensure cos-back 2>&1); rc=$?
+out=$(run "$H/.local/bin/sala" agent-key ensure acme-cos 2>&1); rc=$?
+is "ensure keeps a placed key and writes the config file" '[ $rc = 0 ] && [ "$out" = "already there" ] && [ "$(cat "$K/acme-cos.key")" = agent-key-for-tests ] && [ -s "$K/acme-cos.mcp.json" ]'
+run "$H/.local/bin/sala" agent-key revoke acme-cos >/dev/null 2>&1; rc=$?
+is "revoke keeps a placed key" '[ $rc = 0 ] && [ -s "$K/acme-cos.key" ]'
+out=$(run "$H/.local/bin/sala" agent-key ensure acme-cos-back 2>&1); rc=$?
 is "a key that was not placed is refused" '[ $rc = 1 ] && case "$out" in *"no key is placed"*) true ;; *) false ;; esac'
 # the name renamed away and taken again: the key is not shared with a renamed session that still runs on it
-printf '{"sessions": {"11111111-1111-1111-1111-111111111111": {"name": "other", "aliases": ["cos-front"], "state": "live", "created": "1"}, "22222222-2222-2222-2222-222222222222": {"name": "cos-front", "state": "live", "created": "2"}}}\n' >"$H/.local/state/salamander/sessions.json"
-printf '#!/bin/sh\necho "claude --mcp-config %s"\n' "$K/cos-front.mcp.json" >"$T/bin/ps"; chmod +x "$T/bin/ps"
-run "$H/.local/bin/sala" agent-key ensure cos-front >/dev/null 2>&1; rc=$?
+printf '{"sessions": {"11111111-1111-1111-1111-111111111111": {"name": "other", "aliases": ["acme-cos"], "state": "live", "created": "1"}, "22222222-2222-2222-2222-222222222222": {"name": "acme-cos", "state": "live", "created": "2"}}}\n' >"$H/.local/state/salamander/sessions.json"
+printf '#!/bin/sh\necho "claude --mcp-config %s"\n' "$K/acme-cos.mcp.json" >"$T/bin/ps"; chmod +x "$T/bin/ps"
+run "$H/.local/bin/sala" agent-key ensure acme-cos >/dev/null 2>&1; rc=$?
 is "a new session does not share a key a renamed one runs on" '[ $rc = 3 ]'
 printf '#!/bin/sh\nexit 0\n' >"$T/bin/ps"
-out=$(run "$H/.local/bin/sala" agent-key ensure cos-front 2>&1); rc=$?
+out=$(run "$H/.local/bin/sala" agent-key ensure acme-cos 2>&1); rc=$?
 is "once it stopped, the new session has the key" '[ $rc = 0 ] && [ "$out" = "already there" ]'
-run env SALA_SESSION_ID=11111111-1111-1111-1111-111111111111 "$H/.local/bin/sala" agent-key header cos-front >/dev/null 2>&1; rc=$?
+run env SALA_SESSION_ID=11111111-1111-1111-1111-111111111111 "$H/.local/bin/sala" agent-key header acme-cos >/dev/null 2>&1; rc=$?
 is "and the renamed one gets none" '[ $rc != 0 ]'
 is "nothing was asked over ssh" '! grep -q "^ssh " "$T/calls"'
 

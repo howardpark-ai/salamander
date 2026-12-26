@@ -105,7 +105,7 @@ def member():
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SALA_", "XDG_", "TMUX"))}
         env.update(HOME=str(home), XDG_RUNTIME_DIR=str(run))
         installed = subprocess.run(
-            [str(ROOT / "contrib/member/install.sh"), "--email", EMAIL, "--proxy-key-file", str(top / "proxy.key"), "--tls-cert", str(top / "tls.crt"),
+            [str(ROOT / "contrib/member/install.sh"), "--board", "acme", "--email", EMAIL, "--proxy-key-file", str(top / "proxy.key"), "--tls-cert", str(top / "tls.crt"),
              "--tls-key", str(top / "tls.key"), "--listen", "127.0.0.1", "--port", str(port)],
             env=dict(env, PATH="%s:%s" % (stubs, env["PATH"]), SALA_JOB_SYSTEMCTL=str(stubs / "systemctl")),
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
