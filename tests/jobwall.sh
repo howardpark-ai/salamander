@@ -21,6 +21,7 @@ trap 'exec 8<&-; rm -rf "$T"' EXIT
 export W=$T WROOT=$ROOT
 export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state XDG_CONFIG_HOME=$T/home/.config
 export SALA_WALL_ROOT=$T/root SALA_WALL_CONFIG=$T/config.json SALA_WALL_PASSWD=$T/passwd SALA_WALL_STATE_DIR=$T/root/var/lib/sala-jobs
+export SALA_WALL_TRUST_UID=$(id -u)   # the uid that stands for root as the writer of the list's clone
 export SALA_WALL_SYSTEMCTL=$T/bin/systemctl SALA_WALL_SYSUSERS=$T/bin/sysusers SALA_WALL_NFT=$T/bin/nft SALA_WALL_IP=$T/bin/ip
 export SALA_WALL_JOURNALCTL=$T/bin/journalctl SALA_WALL_SYSTEMD_RUN=$T/bin/systemd-run SALA_WALL_USERDEL=$T/bin/userdel
 export SALA_JOB_USER_DIR=$T/u SALA_JOB_SYSTEM_DIR=$T/root/etc/systemd/system SALA_JOB_SYSTEMCTL=$T/bin/systemctl SALA_JOB_REPOS=$T/repos.tsv
@@ -529,6 +530,29 @@ records([record(e) for e in ALL])
 q = wall("apply")
 check("fetched again: exit 0, and the line is gone", q.returncode == 0 and "not fetched" not in read(r("var/lib/sala-jobs/status.json")), q.stdout)
 
+print("a list the owner could forge")
+forged = job("forged", member="mal")
+before = subprocess.run(["git", "-C", p("listco"), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+put(p("listco", "list.json"), json.dumps({"version": 1, "jobs": ALL + [forged]}))
+commit(p("listco"))
+git(p("listco"), "tag", "origin/main")          # a name of the clone's writer, which git takes before the fetched branch
+git(p("listco"), "update-ref", "refs/remotes/origin/main", "HEAD")
+records([record(e) for e in ALL + [forged]])
+owner = {"SALA_WALL_TRUST_UID": str(os.getuid() + 1)}   # the clone's writer is not root: it is the owner's
+q = wall("apply", env=owner)
+check("a list from a clone the owner can write builds nothing", q.returncode == 1 and not os.path.exists(r("etc/systemd/system/forged.service")), q.stdout + q.stderr)
+git(p("listco"), "tag", "-d", "origin/main")
+git(p("listco"), "reset", "-q", "--hard", before)
+git(p("listco"), "update-ref", "refs/remotes/origin/main", before)
+records([record(e) for e in ALL])
+config = p("listco", ".git", "config")
+mode = stat.S_IMODE(os.stat(config).st_mode)
+os.chmod(config, mode | 0o020)
+q = wall("apply")
+check("nor does a clone another group can write", q.returncode == 1 and "nothing was changed" in q.stdout, q.stdout + q.stderr)
+os.chmod(config, mode)
+check("the clone only root writes is read again", wall("apply").returncode == 0)
+
 print("the firewall")
 os.unlink(p("nft.loaded"))
 put(p("nft.fail"), "")
@@ -640,6 +664,12 @@ check("units, code, state and rule are gone", q.returncode == 0 and not os.path.
 check("every account it ever made is deleted", read(p("passwd")).strip() == "", read(p("passwd")))
 check("another's unit is left", os.path.exists(r("etc/systemd/system/theirs.service")))
 check("a removal is left on record, so that nothing installs it again by itself", os.path.isfile(r("etc/sala-jobs/removed")))
+q = wall("apply")
+check("a pass after the removal builds nothing", q.returncode == 1 and not os.path.exists(unit) and not os.path.exists(r("var/lib/sala-jobs"))
+      and read(p("passwd")).strip() == "" and not os.path.exists(p("nft.loaded")), q.stdout + q.stderr)
+os.unlink(r("etc/sala-jobs/removed"))
+q = wall("apply")
+check("and builds again once the mark is deleted", q.returncode == 0 and os.path.exists(unit), q.stdout + q.stderr)
 sys.exit(1 if bad else 0)
 PY
 python3 "$T/run.py" || fail=1
