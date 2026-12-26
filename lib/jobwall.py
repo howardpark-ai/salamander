@@ -15,7 +15,7 @@ account that runs sala ("the owner": the job records and the run reports) runs a
   account --board B [--member M]    the account name of a wall
   signin set WALL NAME (the value on stdin) | list [WALL] | rm WALL NAME    the sign-in store; no command prints a value
   seed NAME...        a walled unit's ExecStartPre=, as the wall: copy a token file the job rewrites into its state folder, once for each stored value
-  claude ...          what `claude` is inside a wall: run it unless the wall's model spend today has reached its daily cap
+  claude ...          what `claude` is inside a wall: run it only while the wall's model spend today is known and under its daily cap
 
 The approved list is JSON, {"jobs": [{name, machine, class, board, member, trigger, schedule, repo, script, args, sign_ins, code, allow, description,
 lane, project}]}: `repo` is the checkout as the record holds it, `code` the paths of it that are copied, `script` one file among them, `allow` the
@@ -56,6 +56,10 @@ UNIT_ENV = ("INVOCATION_ID", "SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")
 OUTPUT_LINES = 200
 LINK_HOPS = 40                   # as many as the kernel follows
 SIGN_IN_MAX = 64 * 1024          # a stored value's size
+CAP_WAIT = 600                   # seconds a `claude` waits for the wall's run before it
+# a wall's spend record before its first run: the applier makes it, `claude` never does, so a record that is not there is no first run
+NO_SPEND = '{"day": "", "replies": {}, "open": null}\n'
+CLAUDE_NO_MODEL = ("--version", "-v", "--help", "-h", "mcp", "plugin", "config", "doctor", "update", "install")   # a first word that calls no model
 # the model's key in the store and the Bedrock models a wall starts with (lib/common.sh's lane holds the same ids)
 MODEL_DEFAULTS = {"sign_in": "bedrock", "prefix": "global", "opus": "global.anthropic.claude-opus-5-5", "sonnet": "global.anthropic.claude-sonnet-5-5",
                   "haiku": "global.anthropic.claude-haiku-5-5"}
@@ -106,6 +110,10 @@ RULES = {
 
 class Stop(Exception):
     """Nothing can be decided: change nothing."""
+
+
+class Unknown(Exception):
+    """What a wall spent cannot be told: no paid run is let through."""
 
 
 def test_env(name):
@@ -610,9 +618,66 @@ def unmet(cfg, e, account):
     missing = [s for s in signs if not os.path.isfile(os.path.join(store_dir(), account, s)) or unsafe(os.path.join(store_dir(), account, s))]
     if missing:
         return "the store holds no sign-in %s for %s" % (", ".join(missing), account)
-    if model_sign_in(cfg) in signs and not model_of(cfg):
-        return "the settings' model section names no region and daily_usd that may be used"
+    readable = [s for s in signs if os.stat(os.path.join(store_dir(), account, s)).st_mode & (stat.S_IRWXG | stat.S_IRWXO)]
+    if readable:
+        return "the stored sign-in %s for %s can be read by another account than root" % (", ".join(readable), account)
+    # the model's key is never handed over without the Bedrock environment and the cap, whatever model.sign_in is set to
+    if MODEL_DEFAULTS["sign_in"] in signs or model_sign_in(cfg) in signs:
+        model = model_of(cfg)
+        if not model:
+            return "the settings' model section names no region and daily_usd that may be used"
+        if model["sign_in"] not in signs:
+            return "the settings' model.sign_in is not the model's key this job names"
     return ""
+
+
+def drop_seeded(account, keep):
+    """Delete the wall's copies of seeded sign-ins (seed) whose name KEEP does not keep. -> the names deleted. The wall writes the folder, so root
+    goes into it one opened folder at a time and follows no link."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        home = os.open(os.path.join(state_dir(), account), flags)
+        try:
+            folder = os.open("signins", flags, dir_fd=home)
+        finally:
+            os.close(home)
+    except FileNotFoundError:
+        return []
+    gone = []
+    try:
+        files = os.listdir(folder)
+        for stamp in files:
+            name = stamp[1:-len(".seeded")]
+            if not (stamp.startswith(".") and stamp.endswith(".seeded") and fits("sign_in", name)) or keep(name):
+                continue
+            # the stamp last: a pass that stops half way finds it again
+            for entry in [name] + [f for f in files if f.startswith(".%s.tmp." % name)] + [stamp]:
+                try:
+                    os.unlink(entry, dir_fd=folder)
+                except FileNotFoundError:
+                    pass
+            gone.append(name)
+    finally:
+        os.close(folder)
+    return gone
+
+
+def drop_copies(cfg, entries, left, accounts):
+    """The seeded copies no job should have: of a sign-in the store no longer holds, and, when no entry is bad (a bad one may name the wall wrongly
+    and the job's rewritten token would be lost), of one no entry of its wall seeds any more."""
+    wanted = {}
+    for e in entries:
+        member, board, seeds = e.get("member") or "", e.get("board"), e.get("seed")
+        if e.get("machine") == cfg["machine"] and isinstance(member, str) and isinstance(board, str) and isinstance(seeds, list):
+            wanted.setdefault(account_of(member, board), set()).update(s for s in seeds if isinstance(s, str))
+    for account in sorted(accounts):
+        def keep(name, account=account):
+            return os.path.isfile(os.path.join(store_dir(), account, name)) and (bool(left) or name in wanted.get(account, ()))
+        try:
+            for name in drop_seeded(account, keep):
+                say("%s: the copy of the sign-in %s is deleted" % (account, name))
+        except OSError as e:
+            say("%s: its copies of sign-ins were not checked: %s" % (account, one_line(e)))
 
 
 def signin(args):
@@ -631,7 +696,20 @@ def signin(args):
     wall, name = rest
     path = os.path.join(store_dir(), wall, name)
     if verb == "rm":
-        say("%s %s: %s" % (wall, name, "deleted" if remove(path) else "was not there"))
+        try:
+            os.unlink(path)
+            was = "deleted"
+        except FileNotFoundError:
+            was = "was not there"
+        except OSError as e:
+            say("%s %s: NOT deleted: %s" % (wall, name, one_line(e)))
+            return 1
+        say("%s %s: %s" % (wall, name, was))
+        try:
+            drop_seeded(wall, lambda n: n != name)
+        except OSError as e:
+            say("%s %s: the wall's own copy was NOT deleted: %s" % (wall, name, one_line(e)))
+            return 1
         return 0
     if sys.stdin.isatty():
         say("pipe the value in: a typed one would be echoed")
@@ -684,40 +762,218 @@ def price(model, tokens):
     return sum(t * r for t, r in zip(tokens, rates, strict=True)) / 1e6
 
 
-def spent_today(config_dir, now=None):
-    """What the wall's own transcripts say it spent since 00:00 KST, in US dollars at list price. A reply is several lines of one id whose counts grow:
-    each id counts once, at its largest."""
+def today(now=None):
+    """(the KST date of NOW, the time its 00:00 was)."""
     kst = datetime.timezone(datetime.timedelta(hours=9))
-    start = datetime.datetime.fromtimestamp(time.time() if now is None else now, kst).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    seen = {}
-    for folder, _, files in os.walk(os.path.join(config_dir, "projects")):
-        for path in [os.path.join(folder, f) for f in files if f.endswith(".jsonl")]:
-            try:
-                if os.path.getmtime(path) < start:
+    midnight = datetime.datetime.fromtimestamp(time.time() if now is None else now, kst).replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight.date().isoformat(), midnight.timestamp()
+
+
+def add_reply(replies, key, model, tokens):
+    """A reply is several lines of one id whose counts grow: each id counts once, at its largest."""
+    old = replies.get(key)
+    replies[key] = [model, [max(a, b) for a, b in zip(tokens, old[1], strict=True)] if old else tokens]
+
+
+def replies_since(config_dir, start):
+    """{reply id: [model, [five token counts]]} of the transcripts under CONFIG_DIR since START. No transcripts folder holds none; a folder, a file or
+    a line that cannot be read or parsed raises Unknown."""
+    replies = {}
+
+    def stop(error):
+        if not isinstance(error, FileNotFoundError):
+            raise error
+
+    try:
+        for folder, _, files in os.walk(os.path.join(config_dir, "projects"), onerror=stop):
+            for path in [os.path.join(folder, f) for f in files if f.endswith(".jsonl")]:
+                st = os.stat(path)
+                if st.st_mtime < start:
                     continue
-                with open(path, encoding="utf-8", errors="replace") as f:
+                if not stat.S_ISREG(st.st_mode):
+                    raise Unknown("%s is no file" % path)
+                with open(path, encoding="utf-8") as f:
                     for line in f:
-                        if '"usage"' not in line:
+                        if not line.strip():
                             continue
-                        try:
-                            row = json.loads(line)
-                            message, use = row["message"], row["message"]["usage"]
-                            when = datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
-                            split = use.get("cache_creation") or {}
-                            w5, w1 = split.get("ephemeral_5m_input_tokens"), split.get("ephemeral_1h_input_tokens")
-                            if w5 is None and w1 is None:
-                                w5, w1 = use.get("cache_creation_input_tokens"), 0
-                            tokens = [max(0, int(v or 0)) for v in (use.get("input_tokens"), w5, w1, use.get("cache_read_input_tokens"), use.get("output_tokens"))]
-                            key = message.get("id") or line
-                            model = message.get("model")
-                        except (ValueError, KeyError, TypeError, AttributeError):
+                        row = json.loads(line)
+                        message = row.get("message") if isinstance(row, dict) else None
+                        if not isinstance(message, dict) or "usage" not in message:
                             continue
+                        use = message["usage"]
+                        when = datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+                        split = use.get("cache_creation") or {}
+                        w5, w1 = split.get("ephemeral_5m_input_tokens"), split.get("ephemeral_1h_input_tokens")
+                        if w5 is None and w1 is None:
+                            w5, w1 = use.get("cache_creation_input_tokens"), 0
+                        counts = (use.get("input_tokens"), w5, w1, use.get("cache_read_input_tokens"), use.get("output_tokens"))
+                        if any(v is not None and (type(v) not in (int, float) or not v >= 0) for v in counts):
+                            raise Unknown("a token count of %s is no count" % path)
                         if when >= start:
-                            old = seen.get(key)
-                            seen[key] = (model, [max(a, b) for a, b in zip(tokens, old[1], strict=True)] if old else tokens)
-            except OSError:
-                continue
-    return sum(price(model, tokens) for model, tokens in seen.values())
+                            key = str(message.get("id") or hashlib.sha256(line.encode()).hexdigest())
+                            add_reply(replies, key, str(message.get("model")), [int(v or 0) for v in counts])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as e:
+        raise Unknown("the transcripts under %s were not read: %s" % (config_dir, one_line(e))) from e
+    return replies
+
+
+def cost(replies):
+    return sum(price(model, tokens) for model, tokens in replies.values())
+
+
+def spent_today(config_dir, now=None):
+    """What the transcripts under CONFIG_DIR say was spent since 00:00 KST, in US dollars at list price; raises Unknown."""
+    return cost(replies_since(config_dir, today(now)[1]))
+
+
+# A wall's spend record: {"day": the KST date, "replies": every reply counted that day (replies_since), "open": the run that was started and is not
+# counted yet, {"dir": its config folder, "model": whether it calls one}, or null}. It holds what a transcript said after the transcript is gone.
+# Its folder is root's, so the wall writes the file in place and can neither delete it nor put a new one there.
+
+def record_path(account):
+    return os.path.join(state_dir(), "spend", account)
+
+
+def ensure_records(ids):
+    """Make each wall's spend record when it has none; one that is there is left as it is, whatever it holds."""
+    folder = os.path.join(state_dir(), "spend")
+    os.makedirs(folder, exist_ok=True)
+    own(folder, 0o755, None)
+    for account, (uid, gid) in sorted(ids.items()):
+        path = record_path(account)
+        new = not os.path.lexists(path)
+        if new:
+            write(path + ".new", NO_SPEND, 0o600)
+        if os.geteuid() == 0:
+            os.chown(path + ".new" if new else path, uid, gid)
+        if new:
+            os.replace(path + ".new", path)
+
+
+def load_record(f):
+    try:
+        f.seek(0)
+        record = json.loads(f.read())
+        run = record["open"]
+        assert isinstance(record["day"], str)
+        assert run is None or isinstance(run["dir"], str) and isinstance(run["model"], bool)
+        for model, tokens in record["replies"].values():
+            assert isinstance(model, str) and len(tokens) == 5 and all(type(t) is int and t >= 0 for t in tokens)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, AssertionError, RecursionError) as e:
+        raise Unknown("the spend record %s is not what a record is" % f.name) from e
+    return record
+
+
+def save_record(f, record):
+    """In place (the folder is root's). A write that stops half way leaves a record that does not parse, which lets nothing through."""
+    f.seek(0)
+    f.write(json.dumps(record) + "\n")
+    f.truncate()
+    f.flush()
+    os.fsync(f.fileno())
+
+
+def count_run(record, ended_badly=False):
+    """Count the record's open run into it. A run that calls a model and left no reply has no usage record: it stays open, so nothing runs until the
+    next day, unless it ENDED_BADLY (it exited with an error of its own, as a run that never reached the model does). Raises Unknown."""
+    run = record["open"]
+    day, start = today()
+    crossed = record["day"] != day
+    if crossed:
+        record.update(day=day, replies={})
+    found = replies_since(run["dir"], start)
+    new = set(found) - set(record["replies"])
+    for key, (model, tokens) in found.items():
+        add_reply(record["replies"], key, model, tokens)
+    if crossed or new or not run["model"] or ended_badly:
+        record["open"] = None
+        return True
+    return False
+
+
+def lock_record(f):
+    """One run of a wall at a time, so each start sees what the run before it spent. -> False after CAP_WAIT seconds, and at once for a `claude`
+    started by the run that holds it, which would wait for itself."""
+    until = time.monotonic() + float(test_env("SALA_WALL_CAP_WAIT") or CAP_WAIT)
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if os.environ.get("SALA_WALL_CAP_HELD") or time.monotonic() >= until:
+                return False
+            time.sleep(0.2)
+
+
+def refuse(why):
+    say("claude: %s: not run" % why)
+    return 78          # EX_CONFIG: the failed run is posted at once, with no retry
+
+
+def run_child(argv):
+    """Run ARGV, hand it the signals that stop a unit, and wait for it. -> its return code; raises OSError."""
+    child = subprocess.Popen(argv, env=dict(os.environ, SALA_WALL_CAP_HELD="1"))
+    had = {s: signal.signal(s, lambda number, _: child.send_signal(number)) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)}
+    try:
+        return child.wait()
+    finally:
+        for s, handler in had.items():
+            signal.signal(s, handler)
+
+
+def capped(real, args, limit):
+    """Run REAL under the wall's daily cap: only while what the wall spent today is known and under LIMIT, and count the run once it ends."""
+    config_dir = os.path.abspath(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.environ.get("HOME", "/"), ".claude"))
+    try:
+        path = record_path(pwd.getpwuid(os.getuid()).pw_name)
+        f = open(path, "r+", encoding="utf-8")
+    except (OSError, KeyError) as e:
+        return refuse("this wall's spend record cannot be opened (%s; the applier makes it)" % one_line(e))
+    with f:
+        if not lock_record(f):
+            say("claude: another run of this wall is counting against its cap: not run")
+            return 75          # EX_TEMPFAIL: the unit's one retry may run it
+        try:
+            record = load_record(f)
+            day, start = today()
+            if record["day"] != day:
+                record = {"day": day, "replies": {}, "open": None}
+            if record["open"]:          # its `claude` was killed before it was counted
+                counted = count_run(record)
+                save_record(f, record)
+                if not counted:
+                    return refuse("an earlier run of this wall left no usage record, so today's spend is not known")
+            for key, (model, tokens) in replies_since(config_dir, start).items():
+                add_reply(record["replies"], key, model, tokens)
+            spent = cost(record["replies"])
+            if not spent < limit:
+                save_record(f, record)
+                return refuse("this wall's model spend today is $%.2f, at or over its cap of $%.2f" % (spent, limit))
+            record["open"] = {"dir": config_dir, "model": not (args and args[0] in CLAUDE_NO_MODEL)}
+            save_record(f, record)
+        except Unknown as e:
+            return refuse(str(e))
+        except OSError as e:
+            return refuse("the spend record was not written (%s)" % one_line(e))
+        sys.stdout.flush()
+        try:
+            code = run_child([real] + args)
+        except OSError as e:
+            record["open"] = None
+            save_record(f, record)
+            say("claude: it was not started: %s" % one_line(e))
+            return 126
+        # from here on the run is over: what goes wrong is said on stderr, beside the run's own output, and its exit code stands
+        try:
+            if not count_run(record, ended_badly=0 < code < 128):
+                print("jobwall: claude: this run left no usage record: nothing more runs in this wall until 00:00 KST", file=sys.stderr)
+            save_record(f, record)
+        except (Unknown, OSError) as e:
+            print("jobwall: claude: this run was not counted: %s" % one_line(e), file=sys.stderr)
+    if code < 0:      # end as it did
+        signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+    return code
 
 
 def claude(args):
@@ -726,27 +982,23 @@ def claude(args):
     if os.geteuid() == 0:
         say("claude: this is what a walled job runs, not root")
         return 2
+    real = next((r for r in (at(TOOLS + "/claude"), at("/usr/local/bin/claude")) if os.access(r, os.X_OK)), None)
     cap = os.environ.get("SALA_WALL_CAP_USD")
+    limit = None
     if cap or os.environ.get("CLAUDE_CODE_USE_BEDROCK"):
         if "--no-session-persistence" in args:
-            say("claude: --no-session-persistence is not run in a wall: the daily cap counts the transcripts")
-            return 78
-        config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.environ.get("HOME", "/"), ".claude")
+            return refuse("--no-session-persistence is refused in a wall: the daily cap counts the transcripts")
         try:
             limit = float(cap)
         except (TypeError, ValueError):
-            say("claude: this wall has no daily cap: not run")
-            return 78
-        spent = spent_today(config_dir)
-        if not spent < limit:
-            say("claude: this wall's model spend today is $%.2f, at or over its cap of $%.2f: not run" % (spent, limit))
-            return 78          # EX_CONFIG: the failed run is posted at once, with no retry
-    for real in (at(TOOLS + "/claude"), at("/usr/local/bin/claude")):
-        if os.access(real, os.X_OK):
-            sys.stdout.flush()
-            os.execv(real, [real] + args)
-    say("claude: no claude is installed for the walls")
-    return 127
+            return refuse("this wall has no daily cap")
+    if not real:
+        say("claude: no claude is installed for the walls")
+        return 127
+    if limit is not None:
+        return capped(real, args, limit)
+    sys.stdout.flush()
+    os.execv(real, [real] + args)
 
 
 # ---- accounts, code, firewall -----------------------------------------------------------------------------------------------------------------
@@ -939,6 +1191,7 @@ def sign_in_lines(e, account, model):
         env += [("ANTHROPIC_DEFAULT_%s_MODEL" % k.upper(), model[k]) for k in ("opus", "sonnet", "haiku")]
         env.append(("SALA_WALL_CAP_USD", "%g" % model["daily_usd"]))
         lines += ["Environment=%s=%s" % pair for pair in env]
+        lines.append("ReadWritePaths=-/var/lib/sala-jobs/spend/" + account)      # its spend record, under ProtectSystem=strict
     if seeded:
         lines.append("ExecStartPre=/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py seed " + " ".join(seeded))
     return lines
@@ -1159,6 +1412,7 @@ def apply(cfg, dry=False):
     os.makedirs(state_dir(), exist_ok=True)
     os.chmod(state_dir(), 0o755)
     ids = ensure_accounts({j["account"] for j in jobs.values()})
+    ensure_records(ids)
     write(os.path.join(lib_dir(), "bin", "claude"), "#!/bin/sh\nexec /usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py claude \"$@\"\n", 0o755)
     unbuilt = {}
     for name, j in list(jobs.items()):
@@ -1201,6 +1455,7 @@ def apply(cfg, dry=False):
     for name in gone:
         drop_unit(name)
         say("%s: removed" % name)
+    drop_copies(cfg, entries, left, set(made_accounts()))
     reload, restart = bool(gone), set()
     switch = {name: (j["on"], j["why"]) for name, j in jobs.items()}
     for name in kept:
