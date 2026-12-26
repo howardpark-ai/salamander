@@ -497,7 +497,9 @@ class CDP:
         msg: dict = {"id": self.seq, "method": method, "params": params or {}}
         if session:
             msg["sessionId"] = session
-        self.w.write(json.dumps(msg).encode() + b"\0")
+        data = memoryview(json.dumps(msg).encode() + b"\0")
+        while data:   # the pipe is unbuffered: one write may take only part of a large message, and Chromium waits for the rest
+            data = data[self.w.write(data):]
         while True:
             m = self._recv()
             if "id" not in m:

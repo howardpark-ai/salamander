@@ -459,6 +459,9 @@
 #SALA_HEARTBEAT_NAME=             # this machine's fleet name (the heartbeat's; else from SALA_FLEET_NAMES, else the hostname). The briefings
                                  #   (contrib/briefing) name this machine by it in their posts ("Details: <log> on <name>", "<name> runs <version>")
                                  #   and drop a CLAUDE.md echo line "On <name> (…" from a digest. Unset or empty: the hostname
+#SALA_SHARED_MACHINES=            # one sala on several machines: their board letters (this one's may be among them). `sala sessions` and `sala spawn --list` then show
+                                 #   the others' sessions too, each with its machine, from <SALA_HEARTBEAT_STATE_DIR>/<letter>/session-registry.json (sala reads it,
+                                 #   and does not copy it from the other machine), and spawn and rename refuse a name a live session holds there. Empty: off
 #SALA_HEARTBEAT_STALE=1800        # `heartbeat --check` fails when the last one is older than this (seconds)
 #SALA_AGENT_STATE=on             # the heartbeat also writes <live store>/<letter>/agent-state.json (each registered agent: busy | idle | unknown, its running subagents; never into git) and hands it to
                                  #   stackshot. off = neither. Needs the session registry (SALA_SESSIONS) and stackshot's checkout; docs/stackshot-contracts.md, interface 38
@@ -661,6 +664,7 @@
 # ---- a pane's own stackshot agent key (docs/agent-keys.md; sala agent-key --help). OFF while the address is empty: nothing below changes any pane or lane. ----
 #SALA_AGENT_KEY_MCP_URL=         # agent_key.mcp_url: the address of the stackshot MCP route a pane connects to directly (e.g. https://stackshot.example.test/mcp). Empty (the default): the whole feature is off
 #SALA_AGENT_KEY_PANES=           # agent_key.panes: the sessions it is on for: names or globs separated by spaces or commas, or * for every pane. Empty: none
+#SALA_AGENT_KEY_PLACED=          # agent_key.placed: on = the key files are put in <state>/agent-keys/ by someone else (contrib/member): nothing is issued, replaced or revoked from here
 #SALA_AGENT_KEY_BOARD_HOST=      # agent_key.board_host: the ssh host of the machine that issues the keys (the board host). No default
 #SALA_AGENT_KEY_ISSUE_CMD=       # agent_key.issue_cmd: what the board host runs to issue a key (the key alone on standard output). {agent} is the session, {board} its board (from stackshot's roster),
                                  #   {board_config} the board's entry of SALA_AGENT_KEY_BOARD_CONFIGS. An invented example: cd /srv/example-board && EXAMPLE_CONFIG={board_config} uv run python tools/agent_keys.py issue {agent}

@@ -63,6 +63,18 @@ pane map's bytes are the same with the registry on, off or broken (`tests/sessio
   `--dry-run` only reports (exit 1 when there is drift). It also brings `lane`/`model`/`effort` back to the tables' values, and
   notes (only) a pane-map conversation the row does not list.
 
+## One sala on several machines: the lists and the names
+
+`SALA_SHARED_MACHINES` holds the board letters of the machines one sala runs on; empty (the default) is one machine, and nothing below happens. Each machine keeps its
+own registry. The others' sessions are read from `<SALA_HEARTBEAT_STATE_DIR>/<letter>/session-registry.json`, the file each machine's heartbeat writes for itself
+(Phase 3, below). sala only reads it: something else has to put the other machine's copy there.
+
+- `sala sessions` adds their rows with a MACHINE column (`--json`: their rows too, every row with `machine`) and says when each list was written.
+- `sala spawn --list` adds one line per live session of theirs, `-` in the VERSION column.
+- `sala spawn` and `sala rename` refuse a name a live session holds on another machine, going by its last list. A list that cannot be read is said on stderr and
+  its names are not checked. Two spawns of one name before either list is written are not caught.
+- `resolve`, and every verb that acts on a session, see this machine alone.
+
 ## Side sessions: four display fields and `sala sessions transcript`
 
 A session made by `spawn --side` (docs/side-sessions.md) gets `side` (`"1"`), `side_origin` (the agent it was forked from, or empty),

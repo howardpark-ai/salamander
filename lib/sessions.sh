@@ -4,6 +4,8 @@
 #                                               conversation, or it sleeps); the live rows with nothing but a name are folded into one line (--full: one line each, with the id; --all: retired too; --json: the file's rows, whole). A SLEEPING
 #                                               session (its claude ended on purpose) says `sleeping` in STATE, its time on a line under the table, and in
 #                                               --json a `sleeping` key (the marker's ISO-Z time) on its row alone
+#                                               With SALA_SHARED_MACHINES (one sala on several machines) the listing adds the other machines' rows, each with a
+#                                               MACHINE cell, and says when each machine's list was written (--json: their rows too, every row with its `machine`)
 #   salamander sessions --check [--dry-run]     the registry against the pane map: a kill between ledger_write's two writes leaves a row missing,
 #                                               a rename not recorded or a retire not recorded; --check repairs the REGISTRY (never the map) and
 #                                               says what it did, --dry-run only reports. Exit 0 consistent or repaired, 1 drift left (or, with
@@ -169,7 +171,8 @@ done
 
 if [ "$MODE" = list ]; then
     lrec=(); [ -n "$JSON" ] || { record_file_r lrf projects || true; lrec=(--record "$lrf" --record-max-age "$SALA_PROJECT_RECORD_MAX_AGE"); }   # the text table's PROJECT column follows the project record for a row whose own project key the record no longer has (the JSON is the row as stored)
-    sessions_py list --sleeping "$SALA_SLEEP_DIR" --projects "$SALA_PROJECTS" ${lrec[@]+"${lrec[@]}"} ${ALL:+$ALL} ${FULL:+$FULL} ${JSON:+$JSON}; exit $?   # --sleeping: the markers' directory, for the STATE column's `sleeping` (display only, never in the JSON)
+    . "$SALA_ROOT/lib/machines.sh"   # one sala on several machines: sessions.py reads the other machines' lists with these settings
+    shared_env sessions_py list --sleeping "$SALA_SLEEP_DIR" --projects "$SALA_PROJECTS" ${lrec[@]+"${lrec[@]}"} ${ALL:+$ALL} ${FULL:+$FULL} ${JSON:+$JSON}; exit $?   # --sleeping: the markers' directory, for the STATE column's `sleeping` (display only, never in the JSON)
 fi
 
 # a dry run only reads; a repair or the migration writes the registry under the pane map's lock, on the fleet's tmux server only (the map is its)
