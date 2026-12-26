@@ -11,7 +11,8 @@ SALA_SIGNIN_CHECK_URL names) is yes. This server's own lists (SALA_OWNER_EMAILS,
 An answer is held in memory until it expires (10 minutes at most) and never on disk, so a restart holds none. A no answer is held SHORT_S, then asked again.
 Nothing runs past a yes's expiry. The web terminals are another program's (ttyd), reached through the proxy, so this server cannot tell whose each one is: when
 an admitted identity stops being admitted, and when a server starts with the gate on, all of them are ended. The tmux sessions stay, and a terminal opened
-again is judged at its open.
+again is judged at its open. Where live terminals go through a relay this is no guarantee (only an identity held here is acted on): stackshot's relay gives it.
+A terminal of an emergency sign-in has none.
 
 The emergency way in (routes_emergency.py) never asks.
 

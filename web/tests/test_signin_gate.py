@@ -426,13 +426,31 @@ def test_a_removed_accounts_notices_stop(app, c, env, monkeypatch):
     assert len(notifier.store.subscriptions()) == 3                     # none is dropped: they ring again when the answer is yes
 
 
-def test_with_the_setting_off_a_subscription_holds_no_address(c, env, monkeypatch):
+def test_with_the_setting_off_a_subscription_keeps_who_saved_it_and_every_one_is_sent_to(app, c, env, monkeypatch):
     monkeypatch.delenv(DECIDES)
+    monkeypatch.delenv("SALA_OWNER_IDENTITY_HEADER")
+    env.default = "no"                                                  # what the board server would say decides nothing
+    sent: list[str] = []
     monkeypatch.setattr(WP, "public_host", lambda parts: True)
-    b = Browser("https://push.example.test/send/x").sub
-    r = c.post("/api/push/subscribe", json={"subscription": {"endpoint": b["endpoint"], "keys": {"p256dh": b["p256dh"], "auth": b["auth"]}}}, headers=ME)
-    assert r.status_code == 200
-    assert ADDRESS not in (c.app.state.notifier.store.subs_path).read_text()
+    monkeypatch.setattr(WP, "send", lambda store, sub, payload, kind, **kw: sent.append(sub["endpoint"].rsplit("/", 1)[1]))
+    notifier = app.state.notifier
+    b = Browser("https://push.example.test/send/mine").sub
+    body = {"subscription": {"endpoint": b["endpoint"], "keys": {"p256dh": b["p256dh"], "auth": b["auth"]}, "who": OTHER}, "who": OTHER}
+
+    def saved_again() -> str | None:
+        r = c.post("/api/push/subscribe", json=body, headers=ME)
+        assert r.status_code == 200 and r.json()["saved"], r.text
+        (record,) = notifier.store.subscriptions()
+        return record.get("who")
+
+    assert saved_again() is None                    # a header this server is not told to trust, and the body's own word: neither is kept
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    assert saved_again() == ADDRESS                 # the page saving again what is held: the same record gains it
+    notifier.store.add({**Browser("https://push.example.test/send/unowned").sub, "device": "browser"})
+    notifier._ready_at = 0.0
+    notifier.tick([])
+    notifier.tick([item(1)])
+    assert sorted(sent) == ["mine", "unowned"]
 
 
 # --- the journal --------------------------------------------------------------------------------------------------------------------------------
