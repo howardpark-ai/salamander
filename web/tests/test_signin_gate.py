@@ -29,7 +29,7 @@ from sala_web import emergency as EM
 from sala_web import webpush as WP
 from test_app_google import Clock as GoogleClock
 from test_app_google import build, files, nonce_of, post_google, token  # noqa: F401  (files is a fixture)
-from test_app_signin import OWNER, STRANGER, board, board_start, clock, code_of, pickup, relay  # noqa: F401  (board and clock are fixtures)
+from test_app_signin import KEY_HEADER, OWNER, PROXY_KEY, STRANGER, board, board_start, clock, code_of, pickup, relay  # noqa: F401  (board and clock are fixtures)
 from test_live_stream import Stream, live  # noqa: F401  (live is a fixture)
 from test_push import Browser, item
 from test_signin_check import PASS, key  # noqa: F401  (key is a fixture)
@@ -285,6 +285,76 @@ def test_the_sign_in_through_the_boards_relay_follows_the_board(env, board, monk
         assert got.status_code == 303 and AG.COOKIE in got.headers["set-cookie"]
 
 
+# --- the two hand-kept lists and the board's answer -------------------------------------------------------------------------------------------
+
+def test_with_the_setting_off_the_lists_decide_the_apps_sign_in(c, env, monkeypatch):
+    monkeypatch.delenv(DECIDES)
+    env.default = "no"
+    assert app_sign_in(c, "alice@example.com").status_code == 204        # on the list
+    env.default = "yes"
+    r = app_sign_in(c, ADDRESS)                                          # not on it
+    assert r.status_code == 400 and "set-cookie" not in r.headers
+
+
+@pytest.fixture
+def unlisted(tmp_path, monkeypatch, env, files):
+    """A box behind the board's relay with no allow-list file at start; the owner list names ADDRESS alone."""
+    (files / "allowed").unlink()
+    (files / "key").write_text(PROXY_KEY + "\n")
+    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(files / "key"))
+    monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_HEADER", raising=False)
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    a = build(tmp_path, monkeypatch, GoogleClock())
+    quiet(a)
+    return a
+
+
+def relayed(email) -> dict:
+    return {HEADER: email, KEY_HEADER: PROXY_KEY}
+
+
+@pytest.mark.parametrize("word,status", [("yes", 204), ("no", 400), ("down", 503)])
+def test_with_the_gate_on_the_native_sign_in_needs_no_allow_list_file(unlisted, env, word, status):
+    env.default = word
+    with TestClient(unlisted) as c:
+        r = app_sign_in(c, OTHER)                                        # on neither list
+        assert r.status_code == status, r.text
+        assert ("set-cookie" in r.headers) == (word == "yes")
+
+
+@pytest.mark.parametrize("word,status", [("yes", 303), ("no", 403), ("down", 503)])
+def test_with_the_gate_on_the_relay_needs_no_allow_list_file(unlisted, env, word, status):
+    env.default = word
+    with TestClient(unlisted) as c:
+        r = board_start(c, relayed(OTHER))
+        assert r.status_code == status, r.text
+        if word == "yes":
+            got = pickup(c, code_of(r))
+            assert got.status_code == 303 and AG.COOKIE in got.headers["set-cookie"]
+
+
+def test_with_neither_the_gate_nor_an_allow_list_the_app_admits_nobody(unlisted, env, monkeypatch):
+    with TestClient(unlisted) as c:
+        cookie = app_cookie(c)                                           # made while the gate was on
+        assert get(c, headers=cookie).status_code == 200
+        monkeypatch.delenv(DECIDES)                                      # no restart
+        monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "1")
+        assert c.post("/app-signin/nonce").status_code == 404
+        assert c.post("/app-signin/google", data={"id_token": "a", "nonce": "b"}).status_code == 404
+        assert get(c, "/app-signin/verify", headers=cookie).status_code == 404
+        assert get(c, headers=cookie).status_code == 401
+        assert board_start(c, relayed(ADDRESS)).status_code == 403       # an owner, and still no app session
+        monkeypatch.setenv(DECIDES, "1")                                 # and back on, still no restart
+        assert get(c, "/app-signin/verify", headers=cookie).status_code == 200
+
+
+def test_an_allow_list_with_no_address_admits_nobody(app, c, env, files, monkeypatch):
+    monkeypatch.delenv(DECIDES)
+    (files / "allowed").write_text("# nobody\n")
+    r = app_sign_in(c, "alice@example.com")
+    assert r.status_code == 400 and "set-cookie" not in r.headers
+
+
 # --- the emergency way in -----------------------------------------------------------------------------------------------------------------------
 
 def test_the_emergency_link_works_with_the_board_blocked_and_never_asks_it(app, env):
@@ -486,3 +556,6 @@ def test_a_local_caller_is_told_who_to_say_it_is(tmp_path):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SALA_CONFIG": str(tmp_path / "no-config"), "SALA_OWNER_IDENTITY_HEADER": HEADER, DECIDES: "1"}
     out = subprocess.run([sys.executable, "-I", str(script)], env=env, capture_output=True, text=True, timeout=30, check=True).stdout
     assert out.startswith(f"{HEADER}: ")
+    out = subprocess.run([sys.executable, "-I", str(script)], env={**env, "SALA_LOCAL_CALLER_EMAIL": OTHER}, capture_output=True, text=True, timeout=30,
+                         check=True).stdout
+    assert out == f"{HEADER}: {OTHER}\n"

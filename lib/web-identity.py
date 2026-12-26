@@ -7,8 +7,9 @@ is. Nothing is printed either when
 there is no identity door to use here: SALA_OWNER_IDENTITY_HEADER is unset, or SALA_TRUSTED_PROXY_KEY_FILE is set and the file is empty or unreadable
 (the identity header would be ignored without the key, so sending it only adds noise). Always exits 0; a caller treats an empty output as "no headers".
 
-The identity is the one the guard already accepts (web/src/sala_web/owner.py): the header SALA_OWNER_IDENTITY_HEADER names, carrying the first address of
-SALA_OWNER_EMAILS (`sala@localhost` when no owner list is set: with none every signed-in request is the owner's), and, when SALA_TRUSTED_PROXY_KEY_FILE
+The identity is the one the guard already accepts (web/src/sala_web/owner.py): the header SALA_OWNER_IDENTITY_HEADER names, carrying the address
+SALA_LOCAL_CALLER_EMAIL names, else the first address of SALA_OWNER_EMAILS (`sala@localhost` when neither gives one: with no owner list every signed-in
+request is the owner's), and, when SALA_TRUSTED_PROXY_KEY_FILE
 is set, the key header (SALA_TRUSTED_PROXY_KEY_HEADER, default X-Stackshot-Proxy-Key) with the file's secret. The socket is mode 0600, so reaching it is
 already the owner's. With SALA_SIGNIN_CHECK_DECIDES on, the board server is asked about that address like any other, so it must be one the board server
 allows. Settings are read the way sala-web reads them (the environment, else sala's config file), at each call. No value is logged or
@@ -65,11 +66,8 @@ def headers() -> list[tuple[str, str]]:
     name = setting("SALA_OWNER_IDENTITY_HEADER").strip()
     if not HEADER_RE.fullmatch(name):
         return []
-    address = LOCAL_ADDRESS
-    for part in re.split(r"[,\s]+", owners):
-        if EMAIL_RE.fullmatch(part.strip()):
-            address = part.strip()
-            break
+    named = [setting("SALA_LOCAL_CALLER_EMAIL"), *re.split(r"[,\s]+", owners)]
+    address = next((a for a in (p.strip() for p in named) if EMAIL_RE.fullmatch(a)), LOCAL_ADDRESS)
     out = [(name, address)]
     key_file = setting("SALA_TRUSTED_PROXY_KEY_FILE").strip()
     if key_file:
