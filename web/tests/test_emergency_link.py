@@ -292,11 +292,11 @@ def test_sign_out_ends_it(web):
 
 def test_no_request_issues_a_link_and_tries_are_limited(web, tmp_path):
     for method in ("GET", "POST", "PUT", "DELETE", "PATCH"):
-        web.request(method, EM.ROUTE, headers={"x-forwarded-for": "203.0.113.7"})
-    for _ in range(4):
+        web.request(method, EM.ROUTE, headers={"x-forwarded-for": "203.0.113.6"})     # where the button exists, a POST with no code is its press
+    for _ in range(5):
         use(web, "a" * 43, addr="203.0.113.7")
     assert use(web, "a" * 43, addr="203.0.113.7").status_code == 429
-    assert not (web.store.directory / EM.STATE).exists()
+    assert not {"link", "issued"} & set(web.store._read())          # the button's count of tries may be kept, a link never
     code = web.store.issue()
     assert use(web, code, addr="203.0.113.7").status_code == 429          # the limited client's good code is not looked at
     assert use(web, code, addr="203.0.113.8").status_code == 303
