@@ -226,15 +226,15 @@ wait, then a log line), so the two are never held together. `--migrate` and `--c
 ## The folder follows the role
 
 A Claude session reads the instructions of the folder it runs in, so a background agent has to run in the background brief's folder. With
-`SALA_BACK_CWD` naming a directory (an absolute path, `~` allowed), every start of an existing conversation of a **project's back agent** runs
+`SALA_BACK_CWD` naming a directory (an absolute path, `~` allowed), every start of an existing conversation of a **back agent** runs
 there: `wake`, `revive` and all that goes through it (recycle, lane and model moves, the boot hook, the retry worker, the self-worker),
 `restore` and `unpark`. The relaunch is typed as `cd <directory> && <resume line>` and the pane-map row records the directory once the claude is
 up. A session tagged back (`sala sessions tag <name> --role back`) therefore moves at its next wake or relaunch; the tag itself moves nothing.
 One resume does not ask for the folder: an sdk-lane pane that resumes in place after an API credit refusal (`lib/sdk-pane.sh`) stays in the folder
 it runs in until the next relaunch.
 
-- A project's back agent is a live row with `role: back` and a `project`, and no `side`. Only the row is read (not stackshot's project record).
-- Every other session keeps its folder: a front agent, a side session, a row with no role or no project, and every session under
+- A back agent is a live row with `role: back`, of a project or of none, and no `side`. Only the row is read (not stackshot's project record).
+- Every other session keeps its folder: a front agent, a side session, a row with no role, and every session under
   `SALA_SESSIONS=off`.
 - `--cwd` wins, for the run it is given to; the next relaunch without it asks the setting again. With the setting unset, relative or naming no directory, a relaunch changes nothing (`spawn --role back` without `--cwd` is
   refused for a missing directory, as before).
@@ -254,9 +254,9 @@ imported by `--migrate`, a spawn without the flags) kept both `null`, and `resol
 - At least one field. **Only the given fields are written**; nothing else in the row changes (no transcript, no `lane`, no `aliases`).
   `--project` is the page key as `spawn --project` records it (no whitespace, for example `projects/demo-docs`).
   `--role` is `front` or `back`: the vocabulary of stackshot's interface 19, unchanged; `front` is refused for any session but the one `SALA_CHAT_SESSION` names while that is set. Anything else is refused.
-  `--role` also needs a project: given in the same command, or already on the row. A row with no project (a throwaway) is refused with a
-  one-line message that says to give it a project first, so a bare role can no longer turn a throwaway into a project agent. `--project` alone
-  and `tag --auto` are unchanged.
+  `--role` needs a project, with two exceptions: the chat session (`SALA_CHAT_SESSION`, role front), and an agent that its board's roster lists on no project (a board's front and back agents belong to none; the role must agree with the roster's front mark). A role given to a throwaway row ends the throwaway. A row with a
+  role and no project is shown with its role, is not reported as an unregistered agent, and, when `back`, wakes in `SALA_BACK_CWD`. It is in no
+  project's `role:<project>/<role>`, no `project-sessions` line and no project's idle sleep. `--project` alone and `tag --auto` are unchanged.
 - **`--project-key`**: the row has no field of that name. `project_key` exists only in the published `session-registry.json`, where
   `export_doc` writes it as a copy of `project` (phase 3, above) until stackshot ids exist. So `--project-key P` is `--project P` under its
   published name; giving both with different values is an error.

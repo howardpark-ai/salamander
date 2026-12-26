@@ -1447,14 +1447,15 @@ unreg_due() {  # <state key> <now> → rc 0 when a post is due (first seen at le
     [ "$last" = 0 ] || [ $((now - last)) -ge "$SALA_UNREGISTERED_BACKOFF" ] || return 1
     st_set "$k" "$first:$now"; return 0
 }
-unreg_tag_exempt() {  # <session> → rc 0 when its registry row tags it a side session, an auto-generated throwaway or a session with no agent role (the exceptions agent_gate_exempt takes as arguments); the one python process of this watch, asked only when the record has no answer for the pane
-    local row side tw
+unreg_tag_exempt() {  # <session> → rc 0 when its registry row tags it a side session, an auto-generated throwaway or a session with no agent role (the exceptions agent_gate_exempt takes as arguments), or gives it a front or back role and no project (an agent of no project has no agents map to be on); the one python process of this watch, asked only when the record has no answer for the pane
+    local row side tw nr bare
     sessions_on || return 1
     row=$(sessions_py resolve "$1" --live --json 2>/dev/null | python3 -I -c 'import json,sys
 try: r=json.load(sys.stdin)
 except Exception: sys.exit(0)
-print("%s\t%s\t%s" % ("1" if r.get("side") else "0", "1" if r.get("throwaway") else "0", "1" if r.get("no_role") else "0"))' 2>/dev/null)
-    IFS=$'\t' read -r side tw nr <<< "$row"
+print("%s\t%s\t%s\t%s" % ("1" if r.get("side") else "0", "1" if r.get("throwaway") else "0", "1" if r.get("no_role") else "0", "1" if r.get("role") and not r.get("project") else "0"))' 2>/dev/null)
+    IFS=$'\t' read -r side tw nr bare <<< "$row"
+    [ "${bare:-0}" != 1 ] || return 0
     agent_gate_exempt "$1" "${side:-0}" "${tw:-0}" "${nr:-0}" >/dev/null
 }
 unregistered_tick() {

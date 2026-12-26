@@ -81,3 +81,11 @@ def test_the_listing_endpoint_groups_and_counts_it(tmp_path, monkeypatch):
     assert [g["key"] for g in body["groups"]] == ["projects/alpha"]
     (s,) = body["groups"][0]["sessions"]
     assert s["name"] == "example-pink" and s["role"] is None and "unread_count" in s
+
+
+def test_an_agent_of_no_project_keeps_its_role_and_a_front_one_counts_for_unread():
+    got = grouped([row("example-front", role="front"), row("example-back", role="back")], ["example-front", "example-back"])
+    for name, role in (("example-front", "front"), ("example-back", "back")):
+        key, s = got[name]
+        assert key == S.UNREGISTERED and s["role"] == role and s["project"] is None
+    assert UR.counts_unread(got["example-front"][1]) and not UR.counts_unread(got["example-back"][1])
