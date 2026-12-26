@@ -437,7 +437,7 @@ if [ -n "$OPID" ]; then
 fi
 gone_f; rm -rf "$OPS"; mkdir -p "$OPS"
 
-echo "== a project's back agent starts in SALA_BACK_CWD on a wake and every relaunch; every other session keeps its folder (common.sh, THE FOLDER OF A BACK AGENT)"
+echo "== a back agent, of a project or of none, starts in SALA_BACK_CWD on a wake and every relaunch; every other session keeps its folder (common.sh, THE FOLDER OF A BACK AGENT)"
 BK="$HOME/back role"; FR="$HOME/front role"; mkdir -p "$BK" "$FR"; export SALA_BACK_CWD='~/back role'
 tagf() { "$SALA" sessions tag sala-test-f "$@" >/dev/null 2>&1 || bad "sessions tag $*"; }
 sleeper() { recreate_f "$FR"; sleeping_mark "$UF" sala-test-f; }                       # f asleep, its pane a bare shell in the front folder
@@ -448,7 +448,6 @@ keeps() { sleeper; wakef sala-test-f; kept && ok "$1: woken in its own folder" |
 keeps "no role"
 tagf --project projects/demo --role front; keeps "a front agent"
 tagf --role back   # tagged back, as a retag does it
-sessions_set sala-test-f project= >/dev/null 2>&1; keeps "the role word back with no project"
 sessions_set sala-test-f project=projects/demo side=1 >/dev/null 2>&1; keeps "a side session"
 sessions_set sala-test-f side= >/dev/null 2>&1
 SALA_BACK_CWD='' keeps "SALA_BACK_CWD unset"
@@ -457,6 +456,9 @@ sleeper; wakef sala-test-f --dry-run
 [ "$RC" = 0 ] && has "$OUT" "in $BK (a back agent: SALA_BACK_CWD)" && is_sleeping sala-test-f && untouched "$NEW2" && ok "wake --dry-run of a back agent names the folder and changes nothing" || bad "back wake dry: rc=$RC row='$(row sala-test-f)' — $OUT"
 wakef sala-test-f
 woken && moved && has "$OUT" "resumed conversation $UF in $BK" && ok "a plain wake of an agent tagged back: the same conversation in SALA_BACK_CWD, the row carries it" || bad "back wake: rc=$RC cwd='$(fcwd)' row='$(row sala-test-f)' — $OUT"
+sessions_set sala-test-f project= >/dev/null 2>&1; sleeper; wakef sala-test-f
+woken && moved && ok "a back agent of no project: woken in SALA_BACK_CWD" || bad "back wake, no project: rc=$RC cwd='$(fcwd)' row='$(row sala-test-f)' — $OUT"
+sessions_set sala-test-f project=projects/demo >/dev/null 2>&1
 down_f; wakef --only sala-test-f --cwd "$NEW"
 woken && [ "$(fcwd)" = "$NEW" ] && rowis "$NEW" && ok "wake --cwd of a back agent: the folder given wins" || bad "back wake --cwd: rc=$RC cwd='$(fcwd)' row='$(row sala-test-f)' — $OUT"
 run revive --force --only sala-test-f --dry-run

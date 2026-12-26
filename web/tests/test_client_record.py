@@ -90,7 +90,7 @@ def chat_env(env, monkeypatch):                                          # noqa:
 def test_a_send_from_a_known_client_types_one_sent_from_line_after_the_message(chat_env, ua, label):
     r = post(chat_env, ua)
     assert r.status_code == 200, r.text
-    assert chat_env.pane.submitted == [f"made up words\n\n<system-reminder>sent from: {label}</system-reminder>"]
+    assert chat_env.pane.submitted == [f"made up words\n\n<system-reminder>sent from: {label}; msg 1</system-reminder>"]   # msg: its chat store line
     assert r.json()["message"]["text"] == "made up words"                   # the page never sees the line
     assert [m["text"] for m in chat_env.msgs()] == ["made up words"]
 

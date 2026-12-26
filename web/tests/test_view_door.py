@@ -665,7 +665,7 @@ EPOCHS = {
     "/api/bedrock-key": {"fetchedAt": "ms", "weekStart": "s", "lastWeekStart": "s", "monthStart": "s", "lastMonthStart": "s"},
     "/api/s/1/usagecard": {"card.resetsAt": "s"},
     "/api/outbox/demo": {"messages.created": "ms", "messages.updated": "ms"},
-    "/api/machines": {"generated": "s", "updated": "s", "machines.ts": "s"},
+    "/api/machines": {"generated": "s", "updated": "s", "machines.ts": "s", "machines.cards.alerts.at": "s"},
     "/api/usage/replies": {"generated": "s"},
     "/api/schedules/nightly/runs": {"runs.start.epoch": "s", "runs.end.epoch": "s"},
     "/api/jobs/nightly/runs": {"runs.start.epoch": "s", "runs.end.epoch": "s"},

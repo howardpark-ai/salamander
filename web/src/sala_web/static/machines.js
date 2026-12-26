@@ -15,30 +15,66 @@ function agoText(s) {
 }
 
 /* ---------- the machine cards ---------- */
+/* the server sends facts (machines.py); the words are made here, in the page's language */
+const HM = zoneFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const DAY = zoneFormat(() => SalaI18n.locale(), { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const fullTime = (at) => DAY.format(new Date(at * 1000)) + " " + zoneLabel(new Date(at * 1000));
+/* "3 h ago (Wed, Nov 4, 10:43 UTC)"; the age is by the server's clock */
+const whenText = (at) => (at == null ? tl("mc.tip.noTime") : tl("mc.tip.when", { ago: relTime(at * 1000, mc.data.generated * 1000), date: fullTime(at) }));
+
+function rowText(r) {
+  if (r.state === "latest") return tl("mc.row.latest");
+  if (r.state === "offline") return tl("mc.status.offline");
+  if (r.state === "update") return r.latest ? "→ " + r.latest : "";
+  return tl("mc.row.unknown");
+}
 function versionRow(r) {
   return el("div", { class: "mc-vr" },
     el("span", { class: "mc-pk", text: r.package }),
     el("span", { class: "mc-vv", text: r.version }),
-    el("span", { class: "mc-vs mc-vs-" + r.state, text: r.text }));
+    el("span", { class: "mc-vs mc-vs-" + r.state, text: rowText(r) }));
 }
+const whatText = (what) => (what === "stackshot checkout" ? tl("mc.what.checkout") : what);
 function failLine(a) {
-  return el("div", { class: "mc-fail", title: a.tip || null },
-    el("span", { class: "mc-failw", text: tl("mc.failed", { kind: a.kind }) }), " ", el("span", { text: a.detail }));
+  const reason = a.reason || tl("mc.tip.noReason"), when = whenText(a.at);
+  let kind, detail, tip;
+  if (a.kind === "setup") {
+    kind = tl("mc.kind.setup");
+    detail = tl("mc.step", { step: a.step });
+    tip = tl("mc.tip.setup", { step: a.step, when, reason });
+  } else {
+    const what = whatText(a.what), versions = [a.from, a.to].filter(Boolean).join(" → ");
+    kind = tl("mc.kind.update");
+    detail = [what, a.to].filter(Boolean).join(" ");
+    tip = versions ? tl("mc.tip.updateVersions", { what, versions, when, reason }) : tl("mc.tip.update", { what, when, reason });
+  }
+  return el("div", { class: "mc-fail", title: tip },
+    el("span", { class: "mc-failw", text: tl("mc.failed", { kind }) }), " ", el("span", { text: detail }));
 }
-/* a card's status: retired (greyed, no dot), else online / offline / unknown by the dot; only "retired" and "unknown" are said in words */
+/* a card's status: online / offline / unknown by the dot; only "unknown" is said in words */
 function statusLine(c) {
-  const k = c.retired ? "retired" : c.online === true ? "online" : c.online === false ? "offline" : "unknown";
-  const word = k === "retired" ? tl("mc.status.retired") : k === "online" ? tl("mc.status.online") : k === "offline" ? tl("mc.status.offline") : tl("mc.status.unknown");
+  const k = c.online === true ? "online" : c.online === false ? "offline" : "unknown";
+  const word = k === "online" ? tl("mc.status.online") : k === "offline" ? tl("mc.status.offline") : tl("mc.status.unknown");
   return el("span", { class: "mc-st mc-st-" + k, title: word },
-    k === "retired" ? null : el("span", { class: "mc-dot mc-dot-" + k, "aria-hidden": "true" }),
-    k === "retired" || k === "unknown" ? el("span", { text: word }) : null);
+    el("span", { class: "mc-dot mc-dot-" + k, "aria-hidden": "true" }),
+    k === "unknown" ? el("span", { text: word }) : null);
+}
+/* the card's last line, how the machine stays current: { text, tip } */
+function followWords(f) {
+  if (f.kind === "publisher") return { text: tl("mc.follow.publisher") };
+  if (f.kind === "self") return { text: tl("mc.follow.self") };
+  if (f.kind === "unknown") return { text: tl("mc.follow.unknown"), tip: tl("mc.tip.followUnread") };
+  const source = f.source || tl("mc.follow.coordinator");
+  if (f.at == null) return { text: tl("mc.follow.follows", { source }), tip: tl("mc.tip.noFollow") };
+  return { text: tl("mc.follow.followsAt", { source, time: HM.format(new Date(f.at * 1000)) }), tip: tl("mc.tip.followed", { date: fullTime(f.at) }) };
 }
 function machineCard(c) {
-  const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : "") + (c.retired ? " mc-retired" : ""), "data-machine": c.name },
+  const follow = followWords(c.follow);
+  const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : ""), "data-machine": c.name },
     el("div", { class: "mc-head" }, el("b", { class: "mc-name", text: c.name }), statusLine(c)),
     ...c.rows.map(versionRow),
     ...c.alerts.map(failLine),
-    el("div", { class: "mc-fl", title: c.follow.tip || null, text: c.follow.text }));
+    el("div", { class: "mc-fl", title: follow.tip || null, text: follow.text }));
   return card;
 }
 
@@ -73,7 +109,7 @@ function render() {
   if (window.SalaV3Rail) SalaV3Rail.count("machines", m.ok ? m.cards.length : NaN);   // and the sidebar row's
   const none = $in("#mc-none");
   none.hidden = m.ok;
-  none.textContent = m.ok ? "" : tl("mc.noReading", { reason: m.reason });
+  none.textContent = m.ok ? "" : tl("mc.noReading");
   grid.replaceChildren(...(m.ok ? m.cards.map(machineCard) : []));
   showAge();
 }
