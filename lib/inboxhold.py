@@ -264,7 +264,7 @@ def ask_boards(client, verb, args):
         return [(names[0],) + ask(client, verb, args, names[0])] + bad
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(names), 8)) as ex:
         got = list(ex.map(lambda n: ask(client, verb, args, n), names))
-    return [(n,) + r for n, r in zip(names, got)] + bad
+    return [(n,) + r for n, r in zip(names, got, strict=False)] + bad
 
 
 def ask(client, verb, args, board=""):
@@ -273,7 +273,7 @@ def ask(client, verb, args, board=""):
         return NOANSWER, None, "no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR)"
     argv = ([client] if os.access(client, os.X_OK) else [sys.executable, client]) + list(CLIENT_VERBS[verb]) + list(args) + (["--board", board] if board else [])
     t = timeout()
-    for attempt in (1, 2):
+    for _ in (1, 2):
         try:
             p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=t)
         except subprocess.TimeoutExpired:
@@ -336,7 +336,7 @@ def take_back(client, taken):
         return
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(taken), 8)) as ex:
         got = list(ex.map(lambda t: ask(client, "release", t[1], t[0]), taken))
-    failed = [t[0] or "own" for t, r in zip(taken, got) if r[0] != OK]
+    failed = [t[0] or "own" for t, r in zip(taken, got, strict=False) if r[0] != OK]
     if failed:
         log("a hold that failed on one board could not be taken back on board %s (it ends on its own)" % ", ".join(dict.fromkeys(failed)))
 

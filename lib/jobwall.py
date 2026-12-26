@@ -33,7 +33,7 @@ everything under it must be root's and writable by no one else, as must the tool
 clones and a folder here that one of those fetches from give other accounts no permission at all. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
 tests and are ignored when this runs as root.
 """
-import datetime, fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, time
+import datetime, fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, socket, stat, subprocess, sys, tarfile, tempfile, time
 
 MARK = "# written by sala jobwall: edits here are overwritten"
 TABLE = "sala_jobs"
@@ -300,7 +300,7 @@ def load_config():
         with open(config_path(), encoding="utf-8") as f:
             cfg = json.load(f)
     except (OSError, ValueError) as e:
-        raise Stop("the settings %s cannot be read: %s" % (config_path(), one_line(e)))
+        raise Stop("the settings %s cannot be read: %s" % (config_path(), one_line(e))) from e
     why = unsafe(config_path()) or exposed(config_path())
     if why:
         raise Stop("the settings are not used: " + why)
@@ -422,8 +422,8 @@ def read_list(cfg, fetched):
     try:
         jobs = json.loads(p.stdout)["jobs"]
         assert isinstance(jobs, list) and all(isinstance(j, dict) for j in jobs)
-    except (ValueError, KeyError, TypeError, AssertionError):
-        raise Stop("the approved list is not {\"jobs\": [{...}]}")
+    except (ValueError, KeyError, TypeError, AssertionError) as e:
+        raise Stop("the approved list is not {\"jobs\": [{...}]}") from e
     return jobs, stale
 
 
@@ -442,8 +442,8 @@ def read_records(cfg):
     try:
         rows = json.loads(p.stdout)["jobs"]
         assert isinstance(rows, list)
-    except (ValueError, KeyError, TypeError, AssertionError):
-        raise Stop("the records command did not print {\"jobs\": [...]}")
+    except (ValueError, KeyError, TypeError, AssertionError) as e:
+        raise Stop("the records command did not print {\"jobs\": [...]}") from e
     return {r["name"]: held(r) for r in rows if isinstance(r, dict) and fits("name", r.get("name"))}
 
 
@@ -1070,7 +1070,7 @@ def decide(cfg, entries, records):
         refused.pop(name)
         rejected.pop(name, None)
     walls = {}
-    for name, j in jobs.items():
+    for j in jobs.values():
         walls.setdefault(j["account"], set()).add((j["e"].get("member") or "", j["e"]["board"]))
     for name in [n for n, j in jobs.items() if len(walls[j["account"]]) > 1]:
         refused[name] = rejected[name] = "account %s would be shared by two walls" % jobs.pop(name)["account"]
@@ -1234,7 +1234,7 @@ def apply(cfg, dry=False):
         systemctl("daemon-reload")
     timers = sorted(n for n in switch if os.path.exists(os.path.join(units_dir(), n + ".timer")))
     active = systemctl("is-active", *[n + ".timer" for n in timers]).stdout.split() if timers else []
-    for name, state in zip(timers, active + ["unknown"] * len(timers)):
+    for name, state in zip(timers, active + ["unknown"] * len(timers), strict=False):
         on = switch[name][0]
         if not enabled(name):
             systemctl("enable", name + ".timer")
@@ -1376,7 +1376,7 @@ def main(argv):
         if verb == "seed" and args and all(fits("sign_in", a) for a in args):
             return seed(args)
         if verb == "account":
-            opts = dict(zip(args[::2], args[1::2]))
+            opts = dict(zip(args[::2], args[1::2], strict=False))
             if "--board" in opts and len(args) % 2 == 0 and set(opts) <= {"--board", "--member"}:
                 print(account_of(opts.get("--member", ""), opts["--board"]))
                 return 0

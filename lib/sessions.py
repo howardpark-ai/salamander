@@ -163,7 +163,7 @@ class Registry:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
         except Exception as e:  # a corrupt file is never overwritten: the caller gets the reason, the file stays as it is
-            raise RegistryError("%s is not readable JSON (%s) - left as it is; restore a copy from %s or delete it" % (self.path, e, self.history))
+            raise RegistryError("%s is not readable JSON (%s) - left as it is; restore a copy from %s or delete it" % (self.path, e, self.history)) from e
         if not isinstance(d, dict) or not isinstance(d.get("sessions"), dict):
             raise RegistryError("%s has no \"sessions\" object - left as it is" % self.path)
         for r in d["sessions"].values():   # a surface other than sala or slack is no row this version can read: say which, never guess
@@ -576,9 +576,9 @@ def load_record(path, max_age, keys_out=None):
     except RecordUnavailable:
         raise
     except OSError as e:
-        raise RecordUnavailable("no project record at %s (%s)" % (path, e.strerror or e))
+        raise RecordUnavailable("no project record at %s (%s)" % (path, e.strerror or e)) from e
     except Exception as e:
-        raise RecordUnavailable("the project record %s is unreadable (%s)" % (path, e))
+        raise RecordUnavailable("the project record %s is unreadable (%s)" % (path, e)) from e
     out = {}
     for p in projects.values():
         if not isinstance(p, dict) or p.get("retired") is True or not isinstance(p.get("key"), str) or not isinstance(p.get("agents"), dict):
@@ -625,9 +625,9 @@ def load_roles(path, max_age):
     except RecordUnavailable:
         raise
     except OSError as e:
-        raise RecordUnavailable("no roles file at %s (%s)" % (path, e.strerror or e))
+        raise RecordUnavailable("no roles file at %s (%s)" % (path, e.strerror or e)) from e
     except Exception as e:
-        raise RecordUnavailable("the roles file %s is unreadable (%s)" % (path, e))
+        raise RecordUnavailable("the roles file %s is unreadable (%s)" % (path, e)) from e
     out = {}
     for name, e in sessions.items():
         if isinstance(e, dict) and e.get("role") in ("front", "back") and e.get("retired") is not True:
@@ -917,7 +917,7 @@ def export_doc(path, machine, written, sleeping_dir=""):
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
     except Exception as e:
-        raise RegistryError("%s is not readable JSON (%s)" % (path, e))
+        raise RegistryError("%s is not readable JSON (%s)" % (path, e)) from e
     if not isinstance(d, dict) or not isinstance(d.get("sessions"), dict):
         raise RegistryError("%s has no \"sessions\" object" % path)
     rows = []
@@ -1422,7 +1422,7 @@ def cmd_aliases(R, a):
     backup = os.path.join(bdir, "sessions.%s.%d.aliases.json" % (stamp, os.getpid()))
     shutil.copy2(R.path, backup)   # a copy that cannot be made stops the run before anything is written
     dropped = R.data.setdefault("dropped_aliases", {})
-    for r, al, at in drops:
+    for r, al, _ in drops:
         r["aliases"].remove(al)
         dropped[al] = now()
         R.note("aliases", r.get("name"), r.get("id"), "dropped alias %s" % al)

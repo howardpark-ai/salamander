@@ -108,8 +108,8 @@ def read_json(path, default=None):
             return json.load(f)
     except FileNotFoundError:
         return default
-    except (OSError, ValueError):
-        raise StateError("%s is unreadable or not JSON" % path)
+    except (OSError, ValueError) as e:
+        raise StateError("%s is unreadable or not JSON" % path) from e
 
 
 def journal(paths, ev, **kw):
