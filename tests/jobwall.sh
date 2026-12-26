@@ -175,7 +175,9 @@ ALL = [canary, ops, demand, once]
 publish(ALL)
 clone(p("listsrc"), p("listco"))
 records([record(e) for e in ALL])
-put(p("config.json"), json.dumps({"owner": "owner-account", "salamander": ROOT, "list_repo": p("listco"), "list_path": "list.json", "list_ref": "origin/main",
+# the applier's copy of sala is a copy, as an install makes: a checkout may hold links that lead where others can write (a .venv into a shared tool folder)
+for part in ("bin", "lib"): shutil.copytree(os.path.join(ROOT, part), p("sala", part), ignore=shutil.ignore_patterns("__pycache__"))
+put(p("config.json"), json.dumps({"owner": "owner-account", "salamander": p("sala"), "list_repo": p("listco"), "list_path": "list.json", "list_ref": "origin/main",
                                   "client": p("bin/client"), "clones": {REPO: CODECO}, "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}))
 
 print("account")
@@ -421,11 +423,15 @@ def bad_entry(field, payload):
     elif field == "port": e["allow"] = [{"address": "198.51.100.9", "port": "9443" + payload}]
     else: e[field] = e.get(field, "repeating" if field == "trigger" else "") + payload
     return e
-# a description is prose: it is escaped where it is written, not refused (checked below)
+# a description is prose: it is escaped where it is written, not refused (checked below). A member is the name as the record has it: it is written nowhere,
+# and the account name is made from a hash of it
 PROSE = ("a specifier", "a quote", "an apostrophe", "a backslash", "a variable")
 for field in FIELDS:
-    through = [label for label, payload in BAD if not (field == "description" and label in PROSE) and not jobwall.refusals(bad_entry(field, payload), {})]
+    free = {"description": PROSE, "member": PROSE + ("a step up",)}.get(field, ())
+    through = [label for label, payload in BAD if label not in free and not jobwall.refusals(bad_entry(field, payload), {})]
     check(field + " holds none of them", not through, through)
+odd = [jobwall.account_of("ann" + payload, "demo") for label, payload in BAD]
+check("a member name of any shape gives a plain account name with nothing of it", all(re.fullmatch(r"job--demo-[0-9a-f]{12}", n) for n in odd), odd)
 plain = dict(solo, schedule=["OnCalendar=Mon..Fri *-*-* 03:00:00"], description="caf" + chr(0xE9) + " report (weekly): a+b, c/d " + chr(0x2014) + " done...", args="")
 check("and plain values pass", not jobwall.refusals(solo, {}) and not jobwall.refusals(plain, {}), jobwall.refusals(solo, {}) + jobwall.refusals(plain, {}))
 
