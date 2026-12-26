@@ -253,14 +253,15 @@ briefing_sessions() {
   if [ -n "${BRIEFING_SESSIONS_CMD:-}" ]; then timeout 5 $BRIEFING_SESSIONS_CMD 2>/dev/null || true; return 0; fi
   out=$(timeout 10 ${BRIEFING_REGISTRY_CMD:-sala sessions --json} 2>/dev/null | python3 -c '
 import json, sys
-try: rows = json.load(sys.stdin).get("sessions", [])
+try: doc = json.load(sys.stdin); rows = doc.get("sessions", [])
 except Exception: sys.exit(0)
+own = doc.get("machine")   # there only where one sala runs on several: a session of another machine has no page on this one
 for r in rows if isinstance(rows, list) else []:
-    n = r.get("name") if isinstance(r, dict) else None
+    n = r.get("name") if isinstance(r, dict) and (not own or r.get("machine") == own) else None
     if isinstance(n, str) and n and len(n.split()) == 1 and r.get("state") != "retired": print(n, "-", "-")
 ' 2>/dev/null) || true
   if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
-  timeout "${BRIEFING_SPAWN_LIST_CAP:-20}" ${BRIEFING_SPAWN_LIST_CMD:-sala spawn --list} 2>/dev/null || true
+  timeout "${BRIEFING_SPAWN_LIST_CAP:-20}" ${BRIEFING_SPAWN_LIST_CMD:-sala spawn --list} 2>/dev/null | awk '$1 == "NAME" && ++n == 2 {exit} {print}' || true   # a second heading: the other machines' sessions
 }
 
 # briefing_config_value <config file> <VAR>  — the value of the last plain `VAR=value` line of a sala config, READ, never sourced:
