@@ -6,7 +6,8 @@
 #   the roles      both CLAUDE.md files rendered with the names; the tracked role files name no address and no home path
 #   the units      web units, the HTTPS listener, the update timer; enabled through systemctl
 #   a node         --node links its units, makes no roles and no update timer; only --home-jobs enables the once-only jobs, and a run
-#                  without it stops them; a key file another user owns is left as it is
+#                  without it stops them, first of all; a key file another user owns is left as it is, and refused when everyone may
+#                  read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
 # Usage: bash tests/member.sh   (exit 0 = pass; seconds)
 set -u
@@ -110,6 +111,14 @@ node() { env -i HOME="$NH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" L
   --node --board acme --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert /etc/hosts --tls-key /etc/hosts "$@" </dev/null; }
 HOMEUNITS="sala-bg-agents.timer release-daily.timer sala-timings-refresh.timer sala-pr-watcher-cleanup.timer sala-unit-gaps.path"
 enabled() { grep '^systemctl --user enable --now' "$T/calls" | grep -qF -- " $1"; }
+# gh and the push to origin are stubs ($T/noauth and $T/nopush make them fail; nothing real is contacted), and stat calls /etc/hosts
+# closed to others while $T/closed is there
+rm "$T/bin/git" "$T/bin/stat"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != push ] || { echo "git $*" >>"%s/calls"; [ ! -e "%s/nopush" ]; exit; }; done\nexec %s "$@"\n' "$T" "$T" "$(command -v git)" >"$T/bin/git"
+printf '#!/bin/sh\n[ "$*" != "-Lc %%a /etc/hosts" ] || [ ! -e "%s/closed" ] || { echo 640; exit; }\nexec %s "$@"\n' "$T" "$(command -v stat)" >"$T/bin/stat"
+printf '#!/bin/sh\necho "gh $*" >>"%s/calls"\n[ ! -e "%s/noauth" ]\n' "$T" "$T" >"$T/bin/gh"
+chmod +x "$T/bin/git" "$T/bin/stat" "$T/bin/gh"
+DENY="$NH/.config/salamander/clean-text-deny"; mkdir -p "${DENY%/*}"; printf 'zzqx-private-word\n' >"$DENY"; touch "$T/closed"
 : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
 is "a node install ends 0 and leaves another user's key file alone" '[ $rc = 0 ]'
 [ $rc = 0 ] || sed 's/^/    /' "$T/node"
@@ -124,6 +133,36 @@ done
 : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
 is "a run without --home-jobs ends 0" '[ $rc = 0 ]'
 for u in $HOMEUNITS; do is "and stops $u" 'grep -qxF "systemctl --user disable --now $u" "$T/calls" && ! enabled "$u"'; done
+# what the home's jobs need is asked for before anything changes
+cp "$NCFG" "$T/ncfg"
+refused() {  # <what the refusal says> [install options]: refused with those words, the config and the units as they were
+  local say=$1; shift; : >"$T/calls"
+  ! node "$@" >"$T/node" 2>&1 && grep -qF -- "$say" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && ! grep -q "^systemctl" "$T/calls"
+}
+touch "$T/noauth"; is "--home-jobs is refused without a signed-in gh" 'refused "gh is not installed or not signed in" --home-jobs'; rm "$T/noauth"
+touch "$T/nopush"; is "--home-jobs is refused without push access to origin" 'refused "no push access to origin" --home-jobs'; rm "$T/nopush"
+mv "$DENY" "$T/deny"; is "--home-jobs is refused without a deny list" 'refused "no deny list" --home-jobs'
+printf '# only a comment\n\n' >"$DENY"; is "--home-jobs is refused with a deny list that holds no pattern" 'refused "no deny list" --home-jobs'
+mv "$T/deny" "$DENY"
+touch "$T/noauth" "$T/nopush"; is "the other machine needs none of them" 'node >"$T/node" 2>&1'; rm "$T/noauth" "$T/nopush"
+
+# a key file another user owns: refused when everyone may read it or this user may not; its content is never printed
+cp "$NCFG" "$T/ncfg"; rm "$T/closed"
+for opt in --proxy-key-file --tls-key; do
+  is "refused: another user's world-readable $opt" 'refused "$opt: /etc/hosts belongs to another user" "$opt" /etc/hosts && ! grep -q localhost "$T/node"'
+done
+touch "$T/closed"
+if [ -e /etc/shadow ] && [ ! -r /etc/shadow ]; then
+  is "refused: a key file this user cannot read" 'refused "--proxy-key-file: /etc/shadow is not readable" --proxy-key-file /etc/shadow'
+fi
+
+# moving the home: the jobs stop before anything that can fail, so a failed run does not leave them running
+node --home-jobs >"$T/node" 2>&1 || bad "the home install before the failing run"
+cp "$NH/.claude/settings.json" "$T/nsettings"; printf 'not json\n' >"$NH/.claude/settings.json"
+: >"$T/calls"; node >"$T/node" 2>&1; rc=$?
+is "the failing run fails" '[ $rc != 0 ]'
+for u in $HOMEUNITS; do is "and has stopped $u" 'grep -qxF "systemctl --user disable --now $u" "$T/calls"'; done
+cp "$T/nsettings" "$NH/.claude/settings.json"
 mkdir -p "$NH/.config/mergequeue"; printf 'mode = "on"\n' >"$NH/.config/mergequeue/o__r.toml"
 cp "$NCFG" "$T/ncfg"; : >"$T/calls"
 is "a merge queue left on is refused away from home, before any change" '! node >"$T/node" 2>&1 && grep -q "merge queue" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && [ ! -s "$T/calls" ]'
