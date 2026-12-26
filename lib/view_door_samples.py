@@ -136,14 +136,13 @@ def _lane(lane: str) -> dict:
 
 def _machines(now: int) -> dict:
     def card(name: str, online: bool, alerts: list) -> dict:
-        state, word = ("update", "→ 2.0.0") if alerts else ("latest", "latest ✓")
-        return {"name": name, "retired": False, "online": online, "alert": bool(alerts), "alerts": alerts,
-                "rows": [{"package": "SAMPLE package", "version": "1.0.0", "state": state, "text": word}],
-                "follow": {"kind": "self", "text": "SAMPLE: follows nothing", "tip": ""}}
+        return {"name": name, "online": online, "alert": bool(alerts), "alerts": alerts,
+                "rows": [{"package": "SAMPLE package", "version": "1.0.0", "state": "update" if alerts else "latest", "latest": "2.0.0" if alerts else "1.0.0"}],
+                "follow": {"kind": "self", "source": "", "at": None}}
 
-    failed = [{"kind": "update", "detail": "SAMPLE package 2.0.0", "tip": "SAMPLE: an invented failure"}]
+    failed = [{"kind": "update", "what": "SAMPLE package", "from": "1.0.0", "to": "2.0.0", "at": now - 3600, "reason": "SAMPLE: an invented failure"}]
     cards = [card("SAMPLE box-one", True, []), card("SAMPLE box-two", False, failed)]
-    return {"generated": now, "tzLabel": "UTC", "updated": now - 60, "machines": {"ok": True, "reason": "", "ts": now - 60, "cards": cards}}
+    return {"generated": now, "tzLabel": "UTC", "updated": now - 60, "machines": {"ok": True, "ts": now - 60, "cards": cards}}
 
 
 def _harness() -> dict:
