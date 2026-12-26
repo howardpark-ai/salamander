@@ -6,6 +6,7 @@
 #  - on: revive resumes this machine's session, and leaves another machine's, a moving one and one with no record at their shells, each with the reason;
 #  - stackshot not answering: the answer of this boot still restarts a session; after a reboot (another boot id) nothing starts;
 #  - restore makes no tmux session, wake leaves the sleeper asleep, the watch revives only this machine's bare pane, sdk-pane does not start;
+#  - unpark leaves another machine's parked pane as it is, and revive --self schedules no worker for it;
 #  - spawn claims a new name and makes no pane for a name another machine owns;
 #  - rename moves the record with the session, and renames nothing when the new name is taken.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is this suite's compiled fake claude; the tmux server is a private socket (tmux -L sala-owner-<pid> -f /dev/null),
@@ -116,6 +117,33 @@ OUT=$("$SALA" wake "$N-b" 2>&1); rc=$?
 sleeping_clear "$(uuid 2)"
 OUT=$("$SALA" sdk-pane "$(uuid 2)" "$N-b" 2>&1); rc=$?
 [ "$rc" = 1 ] && has "$OUT" box-two && ok "sdk-pane refuses" || bad "sdk-pane (rc=$rc): $OUT"
+
+echo "== unpark and revive --self ask too: another machine's session keeps its claude as it is"
+waitfor 'hasclaude a' 40
+APANE=$($T list-panes -t "=$N-a" -F '#{pane_id}' | head -1)
+AROW="$HOME/.claude/sessions/$(claude_pid_under "$($T list-panes -t "=$N-a" -F '#{pane_pid}' | head -1)").json"
+parked() {  # <conversation id, or -> : a's registry row says its conversation is parked on that fork (the older CLI's whole id)
+    python3 - "$AROW" "$1" <<'EOF'
+import json, sys
+path, fork = sys.argv[1:]
+d = json.load(open(path))
+if fork == "-": d.pop("parkedJobId", None)
+else: d["parkedJobId"] = fork
+json.dump(d, open(path, "w"))
+EOF
+}
+: > "$HOME/.claude/projects/x/$(uuid 9).jsonl"; parked "$(uuid 9)"
+record a box-two owned
+OUT=$("$SALA" unpark "$N-a" 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "not unparked" && has "$OUT" box-two && hasclaude a && ok "unpark refuses, the pane's claude stays" || bad "unpark (rc=$rc): $OUT"
+OUT=$(TMUX_PANE=$APANE "$SALA" revive --self 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "--self refused" && has "$OUT" box-two && ! has "$OUT" "self-relaunch scheduled" && ok "revive --self refuses, no worker" || bad "revive --self (rc=$rc): $OUT"
+record a box-one owned
+OUT=$("$SALA" unpark "$N-a" --dry-run 2>&1)
+has "$OUT" "would end fork" && ok "unpark goes on for this machine's session" || bad "unpark, own: $OUT"
+OUT=$(TMUX_PANE=$APANE "$SALA" revive --self --dry-run 2>&1)
+has "$OUT" "would schedule the self-relaunch" && ok "revive --self goes on for this machine's session" || bad "revive --self, own: $OUT"
+parked -
 
 echo "== restore makes no session for another machine's row"
 $T kill-session -t "=$N-b"
