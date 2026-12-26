@@ -10,7 +10,8 @@ account that runs sala ("the owner": the job records and the run reports) runs a
                       is not fetched has the last fetched list applied, and the pass exits 1. A rejected entry or record raises one alert.
   guard JOB           a walled unit's ExecStartPre=+: load the firewall rule, and fail (so the job does not start) when it cannot
   after JOB           a walled unit's ExecStopPost=+: the run record, one retry, the failed-job item and a one-off's archive (`sala job alert walled`)
-  remove              undo: the units, the accounts, the code and state folders, the firewall rule. The sign-in store is kept
+  remove              undo: the units, the accounts, the code and state folders, the firewall rule. The sign-in store is kept.
+                      It leaves /etc/sala-jobs/removed, and apply builds nothing while that file is there
   account --board B [--member M]    the account name of a wall
   signin set WALL NAME (the value on stdin) | list [WALL] | rm WALL NAME    the sign-in store; no command prints a value
   seed NAME...        a walled unit's ExecStartPre=, as the wall: copy a token file the job rewrites into its state folder, once for each stored value
@@ -117,6 +118,10 @@ def at(path):
 
 def command(name, default):
     return shlex.split(test_env("SALA_WALL_" + name) or default)
+
+
+def removed_path():
+    return at("/etc/sala-jobs/removed")
 
 
 def config_path():
@@ -349,8 +354,10 @@ def sala(cfg, args, timeout=90, data=None, env=None):
 # ---- root's own clones -----------------------------------------------------------------------------------------------------------------------
 
 def root_git(repo, args, binary=False):
-    env = {"HOME": os.environ.get("HOME", "/") if os.geteuid() else "/root", "PATH": ROOT_PATH, "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
-    return run(["git", "-C", repo] + args, 120, None, env, binary)
+    """git on REPO's own .git with none of the caller's environment: GIT_DIR, HOME or GIT_CONFIG_* would each name something else to read."""
+    env = {"HOME": pwd.getpwuid(os.geteuid()).pw_dir, "PATH": ROOT_PATH, "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
+    # --git-dir: of a .git that is no repository git would read the one around it. -C keeps a remote's relative path where unsafe_clone reads it
+    return run(["git", "-C", repo, "--git-dir=.git"] + args, 120, None, env, binary)
 
 
 def unsafe_clone(repo, remote):
@@ -363,7 +370,15 @@ def unsafe_clone(repo, remote):
         return why
     if any(os.path.exists(os.path.join(repo, ".git", f)) for f in ("commondir", "objects/info/alternates")):
         return "%s borrows another repo's objects" % repo
+    p = root_git(repo, ["config", "--no-includes", "--show-scope", "--name-only", "--list", "-z"])
+    if p.returncode != 0:
+        return "the git settings of %s were not read: %s" % (repo, one_line(p.stderr))
+    fields = p.stdout.split("\0")      # scope, name, scope, name
+    if any(fields[i] in ("local", "worktree") and fields[i + 1].startswith(("include.", "includeif.")) for i in range(0, len(fields) - 1, 2)):
+        return "%s has git settings that include another file" % repo
     url = root_git(repo, ["remote", "get-url", remote]).stdout.strip() if remote else ""
+    if url.startswith("file://") and "%" in url:      # git decodes it, so the folder checked below would not be the one read
+        return "%s fetches from an escaped file URL" % repo
     url = url[len("file://"):] if url.startswith("file://") else url
     if url and (url.startswith(("/", ".")) or ":" not in url):      # a folder on this machine
         folder = os.path.join(repo, url)
@@ -375,17 +390,18 @@ def released(cfg, repo, fetched):
     """-> (the commit at list_ref of the root-owned clone REPO, whether its fetch failed), fetched once in a pass into FETCHED; raises ValueError."""
     if repo not in fetched:
         ref = cfg["list_ref"]
-        remote = ref.split("/")[0] if "/" in ref else ""
+        remote, _, branch = ref.partition("/")
+        if not branch:
+            raise ValueError("list_ref is not <remote>/<branch>")
         why = unsafe_clone(repo, remote)
         if why:
             raise ValueError(why)
-        failed = False
-        if remote:
-            p = root_git(repo, ["fetch", "--quiet", remote])
-            failed = p.returncode != 0
-            if failed:
-                say("%s was not fetched: %s" % (repo, one_line(p.stderr)))
-        p = root_git(repo, ["rev-parse", "--verify", "--quiet", ref + "^{commit}"])
+        p = root_git(repo, ["fetch", "--quiet", "--no-tags", remote])
+        failed = p.returncode != 0
+        if failed:
+            say("%s was not fetched: %s" % (repo, one_line(p.stderr)))
+        # the fetched branch by its full name: the short name would take a tag of the same name first
+        p = root_git(repo, ["show-ref", "--verify", "--hash", "refs/remotes/" + ref])
         if p.returncode != 0:
             raise ValueError("%s has no %s" % (repo, ref))
         fetched[repo] = (p.stdout.strip(), failed)
@@ -1123,6 +1139,9 @@ def alert_rejected(cfg, rejected):
 
 
 def apply(cfg, dry=False):
+    # read under the lock `remove` holds: a pass that waited for it sees the mark
+    if not dry and os.path.lexists(removed_path()):
+        raise Stop("the walls were removed (jobwall.py remove): delete %s and install the applier again" % removed_path())
     why = unsafe_programs(cfg)
     if why:
         raise Stop(why)
@@ -1293,7 +1312,7 @@ def uninstall():
     if os.path.lexists(os.path.join(units_dir(), APPLIER_TIMER)):   # first, or the next pass builds it all again
         systemctl("disable", "--now", APPLIER_TIMER)
     # whatever installs the applier reads this and leaves it off: a removal holds until someone deletes the file and installs it again
-    write(at("/etc/sala-jobs/removed"), "removed by jobwall.py remove: delete this file to install the applier again\n")
+    write(removed_path(), "removed by jobwall.py remove: delete this file to install the applier again\n")
     names = walled_units()
     for name in sorted(names):
         systemctl("stop", name + ".service")

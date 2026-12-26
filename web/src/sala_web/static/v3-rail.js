@@ -12,7 +12,7 @@
                      address for it is known) and, with Advanced on and for the board's admin, Audits; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
      Sessions        Overview, Jobs, Runners, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js; Runners the board admin's, and a page
                      of the board drawn in the shell's frame); the open one is marked (aria-current).
-                     Overview carries no number (the session list is not on this page); Machines carries the number its tab has read. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
+                     Overview carries no number (the session list is not on this page); Machines carries the number its tab has read. Folded: icons only; the name is the aria-label, shown beside the icon on hover and keyboard focus (rail-tip.js; no native title), a click follows the link
      the foot        Account, Theme, Language, the Advanced switch, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
@@ -124,7 +124,7 @@
   /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Jobs, Machines, Usage; Machines is Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
      the board's views, each a link to the board's address (the greyed ones no link): with the board on this page's origin the link is the shell's own address (/board or the board page's own path, the page in the shell's frame), else a plain link (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
-     name as aria-label (no hover text); a click on one always goes where the link goes ---- */
+     name as aria-label (shown beside the icon: rail-tip.js); a click on one always goes where the link goes ---- */
   // a small heading over each group, drawn only when there are two (the Sessions group alone needs none: the menu is then as it was, one list at the same places)
   // the board's links: on an origin the board's pages are served on too (the page's data-origins on #v3-board: SALA_BOARD_ORIGINS and the board's own), a link is the
   // board's path on the page's own origin, so a sign-in held there is the one it meets; on any other origin (this app's own address) it keeps the configured address
@@ -403,12 +403,10 @@
   };
 
   /* ---- the fold: "open" (260 px) or "folded" (56 px, icons) on a wide screen; a phone has the drawer. The saved choice is this browser's (localStorage, like the
-     theme); with none, open from 1100 px and folded below. `forced`: the icon rail opened for this page only ---- */
-  const SIDE_KEY = "sala-v3-side";
-  const wideMq = window.matchMedia("(min-width: 1100px)");
+     theme); with none, open from 1100 px and folded below (shared.js savedSide). `forced`: the icon rail opened for this page only ---- */
+  const wideMq = window.matchMedia(SIDE_WIDE);
   let forced = false;
-  const saved = () => { try { const v = localStorage.getItem(SIDE_KEY); return v === "folded" || v === "open" ? v : null; } catch { return null; } };
-  const sideState = () => (forced ? "open" : saved() || (wideMq.matches ? "open" : "folded"));
+  const sideState = () => (forced ? "open" : savedSide());   // shared.js
   const narrowNow = () => window.matchMedia("(max-width: 760px)").matches;
   // the toggle says whether the sidebar is open: on a wide screen the docked one, on a phone the drawer
   function syncFold() {
@@ -433,6 +431,8 @@
   searchIc.addEventListener("click", () => { showSearch(); const q = $("#side-q"); if (q) q.focus({ preventScroll: true }); });
   if (wideMq.addEventListener) wideMq.addEventListener("change", applySide);
   applySide();
+  // the folded rail's icons say their names on hover and focus; a phone's drawer has them written out
+  SalaRailTip(side, "#v3-side-fold, .v3-nav, #v3-acc-row", () => !narrowNow() && sideState() === "folded");
 
   // the open Screen, and where Chat goes: the chat session's own view (#chat); with none named, the root, which the address opens as the chat
   function paintScreens() {
