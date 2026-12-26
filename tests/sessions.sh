@@ -657,7 +657,7 @@ ls "$SALA_SESSIONS_HISTORY" 2>/dev/null | grep -q . && ok "the write went the re
 res2() { RES=$("$SALA" sessions resolve "$@" 2>"$HOME/res2.err"); RRC=$?; RERR=$(<"$HOME/res2.err"); }
 res2 role:projects/general/front; [ "$RRC" = 0 ] && echo "$RES" | grep -q "^id: *$TID$" && ok "resolve role:projects/general/front finds it afterwards" || bad "resolve: rc=$RRC $RES $RERR"
 out=$("$SALA" sessions tag "${EID:0:8}" --role back 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(q tage role)" = '"back"' ] && [ "$(q tage project)" = null ] && ok "by the 8-character id prefix; --role alone on a row with no project sets the role, no project" || bad "by prefix: rc=$rc $out"
+[ "$rc" != 0 ] && [ "$(q tage role)" = null ] && [ "$(q tage project)" = null ] && ok "by the 8-character id prefix; --role alone on a row with no project is refused, nothing set" || bad "by prefix: rc=$rc $out"
 out=$("$SALA" sessions tag "$EID" --project-key projects/general --role back 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(q tage project)" = '"projects/general"' ] && [ "$(q tage role)" = '"back"' ] && ok "by id, --project-key with --role sets the row's project (project_key is derived from it) and the role" || bad "project-key: rc=$rc $out"
 res2 role:projects/general/back; [ "$RRC" = 0 ] && echo "$RES" | grep -q "^id: *$EID$" && ok "resolve role:projects/general/back finds the second row" || bad "resolve back: rc=$RRC $RES $RERR"

@@ -160,7 +160,8 @@ else bad "no session made by spawn --role none: $SPOUT"; fi
 echo "== e: an agent of no project (a role on its row, no project) is on no agents map and is not posted"
 BA=delta-demo-board; mk "$BA" aaaaaaaa-1111-4000-8000-00000000000b; fake_up "$BA" 2>/dev/null
 ledger_write add "$BA" aaaaaaaa-1111-4000-8000-00000000000b "$BA" "$HOME" >/dev/null 2>&1
-"$SALA" sessions tag "$BA" --role back >/dev/null 2>&1 || bad "tag $BA failed"
+printf '{"schema": 1, "generated": "%s", "board": "main", "projects": {}, "agents": {"%s": {"board": "main", "front": false, "projects": []}}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$BA" > "$HOME/roster.json"
+SALA_ROSTER_FILE="$HOME/roster.json" "$SALA" sessions tag "$BA" --role back >/dev/null 2>&1 || bad "tag $BA failed"
 reset; uw SALA_UNREGISTERED_GRACE=0
 [ "$(nmiss)" = 1 ] && ! grep -q "$BA" "$POSTS" && [ "$(nkeys)" = 1 ] && ok "the board agent '$BA' is not posted and has no key (only $B is)" || bad "board agent: posts=$(nmiss) keys=$(nkeys): $(slurp "$POSTS")"
 $T kill-session -t "=$BA"

@@ -35,8 +35,8 @@
 #                                               needs the front role, given or on the row); --surface sala is the default and takes the mark off (the row
 #                                               stores the field only when it is slack). while SALA_CHAT_SESSION is set, --role front is refused for any session
 #                                               but that one or the front agent stackshot's roster gives the project's board (a project's lead is --role back). The row has one project value (the published project_key is derived from it), so
-#                                               --project-key P is the same field under that name. --role needs no project (a board's
-#                                               front and back agents belong to none); a role ends a row's throwaway tag. A bad --role, a retired row, an unknown session or
+#                                               --project-key P is the same field under that name. --role needs a project, except for the chat session (front) and an agent
+#                                               its board's roster lists on no project (a board's front and back agents); a role ends a row's throwaway tag. A bad --role, a retired row, an unknown session or
 #                                               no field: the reason on stderr, exit 1, nothing written. --dry-run reads only. SALA_SESSIONS=off: exit 1,
 #                                               nothing written. One `tag` line in sessions.log. Afterwards `resolve role:<project>/<role>` finds the row
 #   salamander sessions tag --auto [<id|name>] [--dry-run]

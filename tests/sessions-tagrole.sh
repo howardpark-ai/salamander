@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# `sala sessions tag --role` on a row with no project (a board's front or back agent belongs to none): the role is written, the
-# project stays empty, a throwaway tag ends, and a back one is a back agent (`sessions back-agent`). A role with a project works as
-# before. On the old code the bare role was refused. A sandbox HOME and state dir; no tmux server, no claude.
+# `sala sessions tag --role` on a row with no project: taken for an agent its board's roster lists on no project (the role agreeing
+# with the roster's front mark; any board of boards.toml) and for the chat session as front, refused for every other row. A role with
+# a project works as before. A sandbox HOME and state dir; no tmux server, no claude, no stackshot client (the roster is a file).
 # Usage: bash tests/sessions-tagrole.sh   (exit 0 = pass)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME
@@ -26,18 +26,49 @@ q() { python3 "$HOME/regq.py" "$REG" "$@"; }   # q <name> <field>
 mk() { ledger_write add "$1" "$2" "$1" "$HOME/$1" >/dev/null 2>&1; }
 
 echo "== tag --role on a row with no project"
+export SALA_ROSTER_FILE="$HOME/roster.json"
+cat > "$SALA_ROSTER_FILE" <<J
+{"schema": 1, "generated": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "board": "main", "projects": {}, "agents": {
+ "thrw": {"board": "main", "front": false, "projects": []},
+ "lead": {"board": "main", "front": true, "projects": []},
+ "worker": {"board": "main", "front": false, "projects": [{"project": "projects/general"}]}}}
+J
+tag() { out=$("$SALA" sessions tag "$@" 2>&1); rc=$?; }
+refused() {  # <label> <name> <tag args…>
+    local label=$1 name=$2; shift 2; cp "$REG" "$HOME/reg.before"; tag "$name" "$@"
+    [ "$rc" != 0 ] && cmp -s "$REG" "$HOME/reg.before" && case "$out" in *"give the row a project first"*) true ;; *) false ;; esac && ok "$label: refused, nothing written" || bad "$label: rc=$rc $out"
+}
 mk thrw 33333333-0000-4000-8000-000000000001
 sessions_set thrw throwaway=1 >/dev/null 2>&1
 [ "$(q thrw throwaway)" = '"1"' ] || bad "no throwaway tag to start from"
-cp "$REG" "$HOME/reg.before"
-out=$("$SALA" sessions tag thrw --role front --dry-run 2>&1); rc=$?
+mk lead 33333333-0000-4000-8000-000000000003
+mk worker 33333333-0000-4000-8000-000000000004
+mk stray 33333333-0000-4000-8000-000000000005
+mk chat 33333333-0000-4000-8000-000000000006
+refused "a name no roster lists, back" stray --role back
+refused "a name no roster lists, front" stray --role front
+refused "a project's agent with --project forgotten" worker --role back
+refused "a listed back agent as front" thrw --role front
+refused "a listed front agent as back" lead --role back
+cp "$REG" "$HOME/reg.before"; tag thrw --role back --dry-run
 [ "$rc" = 0 ] && cmp -s "$REG" "$HOME/reg.before" && ok "--dry-run writes nothing" || bad "dry run: rc=$rc $out"
-for r in front back; do
-    out=$("$SALA" sessions tag thrw --role $r 2>&1); rc=$?
-    [ "$rc" = 0 ] && [ "$(q thrw role)" = "\"$r\"" ] && [ "$(q thrw project)" = null ] && ok "--role $r on a no-project row: set, still no project" || bad "--role $r: rc=$rc $out"
-done
+tag thrw --role back
+[ "$rc" = 0 ] && [ "$(q thrw role)" = '"back"' ] && [ "$(q thrw project)" = null ] && ok "a listed back agent: set, still no project" || bad "--role back: rc=$rc $out"
 [ "$(q thrw throwaway)" = null ] && ok "the throwaway tag ended" || bad "throwaway: $(q thrw throwaway)"
 python3 "$ROOT/lib/sessions.py" back-agent thrw --file "$REG" >/dev/null 2>&1 && ok "a back agent of no project is a back agent" || bad "back-agent refused thrw"
+SALA_CHAT_SESSION=chat tag lead --role front
+[ "$rc" = 0 ] && [ "$(q lead role)" = '"front"' ] && ok "the board's own front takes front while another session is the chat" || bad "board front: rc=$rc $out"
+SALA_CHAT_SESSION=chat tag chat --role front
+[ "$rc" = 0 ] && [ "$(q chat role)" = '"front"' ] && ok "the chat session takes front without a roster entry" || bad "chat: rc=$rc $out"
+mkdir -p "$HOME/.config/stackshot"; printf '[boards.other]\nurl = "http://127.0.0.1:1"\n' > "$HOME/.config/stackshot/boards.toml"
+cat > "$HOME/other.py" <<'PY'
+import datetime, json
+print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "other", "projects": {},
+                  "agents": {"far": {"board": "other", "front": True, "projects": []}}}))
+PY
+mk far 33333333-0000-4000-8000-000000000007
+SALA_CHAT_SESSION=chat SALA_STACKSHOT_CLIENT="$HOME/other.py" tag far --role front
+[ "$rc" = 0 ] && [ "$(q far role)" = '"front"' ] && ok "another board's front of no project takes front" || bad "other board: rc=$rc $out"
 
 echo "== a role with a project still works"
 out=$("$SALA" sessions tag thrw --project projects/general --role back 2>&1); rc=$?

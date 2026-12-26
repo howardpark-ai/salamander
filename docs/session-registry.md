@@ -214,7 +214,7 @@ wait, then a log line), so the two are never held together. `--migrate` and `--c
 ## The folder follows the role
 
 A Claude session reads the instructions of the folder it runs in, so a background agent has to run in the background brief's folder. With
-`SALA_BACK_CWD` naming a directory (an absolute path, `~` allowed), every start of an existing conversation of a **project's back agent** runs
+`SALA_BACK_CWD` naming a directory (an absolute path, `~` allowed), every start of an existing conversation of a **back agent** runs
 there: `wake`, `revive` and all that goes through it (recycle, lane and model moves, the boot hook, the retry worker, the self-worker),
 `restore` and `unpark`. The relaunch is typed as `cd <directory> && <resume line>` and the pane-map row records the directory once the claude is
 up. A session tagged back (`sala sessions tag <name> --role back`) therefore moves at its next wake or relaunch; the tag itself moves nothing.
@@ -242,7 +242,7 @@ imported by `--migrate`, a spawn without the flags) kept both `null`, and `resol
 - At least one field. **Only the given fields are written**; nothing else in the row changes (no transcript, no `lane`, no `aliases`).
   `--project` is the page key as `spawn --project` records it (no whitespace, for example `projects/demo-docs`).
   `--role` is `front` or `back`: the vocabulary of stackshot's interface 19, unchanged; `front` is refused for any session but the one `SALA_CHAT_SESSION` names while that is set. Anything else is refused.
-  `--role` needs no project: a board's front and back agents belong to none. A role given to a throwaway row ends the throwaway. A row with a
+  `--role` needs a project, with two exceptions: the chat session (`SALA_CHAT_SESSION`, role front), and an agent that its board's roster lists on no project (a board's front and back agents belong to none; the role must agree with the roster's front mark). A role given to a throwaway row ends the throwaway. A row with a
   role and no project is shown with its role, is not reported as an unregistered agent, and, when `back`, wakes in `SALA_BACK_CWD`. It is in no
   project's `role:<project>/<role>`, no `project-sessions` line and no project's idle sleep. `--project` alone and `tag --auto` are unchanged.
 - **`--project-key`**: the row has no field of that name. `project_key` exists only in the published `session-registry.json`, where

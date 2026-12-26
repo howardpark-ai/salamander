@@ -449,11 +449,15 @@ def cmd_record(R, a):
 ROLES = ("front", "back")   # `tag`: the role vocabulary of stackshot-contracts.md interface 19 (spawn --role takes the same two)
 
 
-def board_front(project):
-    """The front agent the roster gives PROJECT's board, "" when it cannot say (lib/roster.py, common.sh one_front_refuse)."""
+def seats(reader):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import roster
-    return roster.Seats("one_front").board_front(project)
+    return roster.Seats(reader)
+
+
+def board_front(project):
+    """The front agent the roster gives PROJECT's board, "" when it cannot say (lib/roster.py, common.sh one_front_refuse)."""
+    return seats("one_front").board_front(project)
 
 
 def cmd_tag(R, a):
@@ -485,7 +489,13 @@ def cmd_tag(R, a):
     if role == "back" and surface != "sala" and row_surface(row):
         raise RegistryError("%s is a slack agent, and a slack agent is a front agent: --role back needs --surface sala too" % row.get("name"))
     chat = os.environ.get("SALA_CHAT_SESSION", "")
-    if role == "front" and chat and row.get("name") != chat and row.get("name") != board_front(proj or row.get("project") or ""):
+    loose = None   # the roster's entry for an agent of no project: the only agent, with the chat session, that takes a role without one
+    if role is not None and not (proj or row.get("project")) and not (role == "front" and row.get("name") == chat):
+        loose = seats("tag").loose(row.get("name"))
+        if loose is None or bool(loose.get("front")) != (role == "front"):
+            raise RegistryError("refused: %s has no project, so --role %s is not set: give the row a project first (--project <page key>, in the same command or before); "
+                                "without one only the chat session (front) or an agent its board's roster lists on no project takes its role" % (row.get("name"), role))
+    if role == "front" and chat and loose is None and row.get("name") != chat and row.get("name") != board_front(proj or row.get("project") or ""):
         raise RegistryError("refused: SALA_CHAT_SESSION=%s is set, so only %s or the board's front agent may take --role front; a project's lead is --role back" % (chat, chat))
     ch = apply_tag(R, row, proj, role, a.dry_run, surface)
     if not ch:
