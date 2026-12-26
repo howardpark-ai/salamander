@@ -396,6 +396,7 @@ TOKENS = [   # (path regex, tokens removed from a line before it is judged)
     (r"^lib/watch\.sh$", ["SALA_MASTER", "master_retired_warned"]),
     (r"^lib/heartbeat\.sh$", ["master_session", '"master"', "`master`", "= master ]"]),
     (r"^config\.example$", ["`master`"]),
+    (r"^\.github/lint-baseline\.tsv$", ["nomaster"]),
     (r"^docs/heartbeat-store\.md$", ["master_session", "`master`", "checked, master,"]),
     (r"^docs/(subcommands/.*|subcommands|design-notes)\.md$", ["SALA_MASTER", "master_retired_warned"]),
     (r"^CONTRIBUTING\.md$", ["SALA_MASTER", "not-master", "nomaster"]),

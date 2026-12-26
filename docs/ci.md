@@ -43,6 +43,13 @@ variables, so a variable is never a place for anything private: the clean-text d
   run cancelled by a newer run of the same commit (a reopened PR, an edited body for `clean-text`) is superseded by it. The one gap is the moment between the two on one commit: a cancelled check with no newer one yet reads as `cancel`, which `release.sh`
   reports as a failed check, and a release started again a minute later passes. The release also waits while the CI-run poller's file shows any run of the head not completed, which covers it once the newer run is listed there.
 
+**Lint.** The `lint` job runs ruff (rules `F`, `B`, `E9`, `PLE`, `ruff.toml`) over the Python and ShellCheck (warnings and errors,
+less SC2034 and SC2154) over the shell outside `web/`, and `gate` requires it. It is a ratchet: `.github/lint-baseline.tsv` holds how
+many findings of each rule each file had, so those pass and one more fails. CI also holds each rule's total in the baseline to the base
+branch's, so raising a count does not let a finding in (moving findings between files does not change a total). Fix a new finding, or disable it on its line with the reason
+(`# noqa: <rule>`, `# shellcheck disable=<code>`). After removing findings, or moving a file that has some, rewrite the baseline:
+`uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py --update`.
+
 Several things keep CI small:
 
 - **`tests.yml` runs only what a change needs.** Its first job, `changes`, sorts the files the change touches
