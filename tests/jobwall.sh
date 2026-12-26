@@ -286,6 +286,19 @@ def spelled():      # everything the applier wrote, printed or posted, file name
 check("no unit, path, account or log spells the address", "cy.demo" not in spelled() and "example.invalid" not in spelled())
 publish(ALL); records([record(e) for e in ALL]); wall("apply"); wall("apply")
 
+print("a member who leaves")
+put(p("systemctl.log"), "")
+records([record(canary, member_left=True)] + [record(e) for e in ALL[1:]])
+q = wall("apply")
+log = read(p("systemctl.log")).splitlines()
+check("their job is off, and its run in flight is stopped with its timer", q.returncode == 0 and os.path.exists(off) and "stop canary.service" in log and "canary.timer" not in read(p("active")).split(), log)
+check("nobody else's run is", not [l for l in log if l.startswith("stop ") and l.endswith(".service") and l != "stop canary.service"], log)
+put(p("stop.fail"), "")
+q = wall("apply")
+check("a run that was not stopped is said, and tried again", "canary: its member left and its run was not stopped" in q.stdout and "stop canary.service" in read(p("systemctl.log")), q.stdout)
+os.unlink(p("stop.fail"))
+records([record(e) for e in ALL]); wall("apply"); wall("apply")
+
 print("forged records")
 before = read(unit)
 for label, kw in (("another member", {"member": "bo"}), ("another board", {"board": "other"}), ("another script", {"script": REPO + "/jobs/helper.py"}),

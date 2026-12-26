@@ -953,6 +953,10 @@ def apply(cfg, dry=False):
             systemctl("restart", name + ".timer")
         elif not on and state == "active":
             systemctl("stop", name + ".timer")
+    # a member who left: the off file and the stopped timer keep a new run away, and a run already in flight is stopped too
+    for name in sorted(switch):
+        if (records.get(name) or {}).get("member_left") and not stop_run(name):
+            report.append("%s: its member left and its run was not stopped; the next pass tries again" % name)
     alert_rejected(cfg, rejected)
     write(os.path.join(state_dir(), "status.json"), json.dumps({"jobs": {n: {"account": j["account"], "on": j["on"], "why": j["why"]} for n, j in jobs.items()},
                                                                "report": report}, indent=1, sort_keys=True) + "\n")
