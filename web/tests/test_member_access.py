@@ -1,0 +1,179 @@
+"""Who gets into a member install (contrib/member): the install runs into an empty temporary home with stubs, then the real sala-web runs on the
+config it wrote. Only the person's address sent with the proxy key is answered; anything else gets 403. Where `caddy` is on PATH (or named in
+SALA_TEST_CADDY) the same is asked through the HTTPS listener the install wrote, the terminal included."""
+
+from __future__ import annotations
+
+import datetime
+import fcntl
+import http.client
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+EMAIL = "person@example.test"
+KEY = "proxy-key-for-tests"
+GOOD = {"X-Stackshot-Proxy-Key": KEY, "X-Auth-Request-Email": EMAIL}
+REFUSED = {
+    "nothing": {},
+    "no key": {"X-Auth-Request-Email": EMAIL},
+    "wrong key": {"X-Stackshot-Proxy-Key": "not-the-key", "X-Auth-Request-Email": EMAIL},
+    "key, no address": {"X-Stackshot-Proxy-Key": KEY},
+    "another address": {"X-Stackshot-Proxy-Key": KEY, "X-Auth-Request-Email": "other@example.test"},
+}
+PATHS = ("/", "/chat", "/api/sessions", "/api/chat/thread", "/api/tty-auth")
+
+
+def _certificate(cert: Path, key: Path) -> None:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    k = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "member")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    c = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key()).serial_number(1)
+         .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+         .add_extension(x509.SubjectAlternativeName([x509.DNSName("member")]), critical=False).sign(k, hashes.SHA256()))
+    cert.write_bytes(c.public_bytes(serialization.Encoding.PEM))
+    key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+
+def _port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class _Unix(http.client.HTTPConnection):
+    def __init__(self, path: str):
+        super().__init__("localhost", timeout=30)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(30)
+        self.sock.connect(self.path)
+
+
+def _status(conn: http.client.HTTPConnection, path: str, headers: dict) -> int:
+    try:
+        conn.request("GET", path, headers=headers)
+        return conn.getresponse().status
+    finally:
+        conn.close()
+
+
+def _wait(ready, proc: subprocess.Popen, log: Path) -> None:
+    end = time.monotonic() + 60
+    while time.monotonic() < end and proc.poll() is None:
+        try:
+            if ready():
+                return
+        except OSError:
+            pass
+        time.sleep(0.2)
+    pytest.fail("did not come up:\n" + log.read_text()[-3000:])
+
+
+@pytest.fixture(scope="module")
+def member():
+    """An installed temporary home with its sala-web running; yields (dir, environment, port of the HTTPS listener)."""
+    top = Path(tempfile.mkdtemp(prefix="member-", dir="/tmp"))   # short: unix socket paths have a length limit
+    lock = os.open(top, os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    procs, tmux_name = [], "member-%d" % os.getpid()
+    try:
+        home, run, stubs = top / "home", top / "run", top / "bin"
+        for d in (home, run, stubs):
+            d.mkdir(mode=0o700)
+        for name in ("claude", "uv", "caddy", "ttyd", "systemctl", "loginctl"):
+            (stubs / name).write_text("#!/bin/sh\nexit 0\n")
+            (stubs / name).chmod(0o755)
+        (top / "proxy.key").write_text(KEY + "\n")
+        _certificate(top / "tls.crt", top / "tls.key")
+        port = _port()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SALA_", "XDG_", "TMUX"))}
+        env.update(HOME=str(home), XDG_RUNTIME_DIR=str(run))
+        installed = subprocess.run(
+            [str(ROOT / "contrib/member/install.sh"), "--board", "acme", "--email", EMAIL, "--proxy-key-file", str(top / "proxy.key"), "--tls-cert", str(top / "tls.crt"),
+             "--tls-key", str(top / "tls.key"), "--listen", "127.0.0.1", "--port", str(port)],
+            env=dict(env, PATH="%s:%s" % (stubs, env["PATH"]), SALA_JOB_SYSTEMCTL=str(stubs / "systemctl")),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        log = top / "web.log"
+        with log.open("w") as out:
+            procs.append(subprocess.Popen([sys.executable, "-m", "sala_web.app", "--tmux-socket", tmux_name], env=env, stdout=out, stderr=out))
+        sock = str(run / "sala-web" / "sala-web.sock")
+        _wait(lambda: _status(_Unix(sock), "/api/account", {}) == 200, procs[-1], log)
+        yield top, env, port
+    finally:
+        for p in procs:
+            p.terminate()
+            try:
+                p.wait(20)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        if shutil.which("tmux"):
+            subprocess.run(["tmux", "-L", tmux_name, "kill-server"], capture_output=True)
+        os.close(lock)
+        shutil.rmtree(top, ignore_errors=True)
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_only_the_person_with_the_proxy_key_is_answered(member, path):
+    sock = str(member[0] / "run" / "sala-web" / "sala-web.sock")
+    assert _status(_Unix(sock), path, GOOD) in (200, 204)
+    for why, headers in REFUSED.items():
+        assert _status(_Unix(sock), path, headers) == 403, why
+
+
+def test_the_https_listener(member):
+    caddy = os.environ.get("SALA_TEST_CADDY") or shutil.which("caddy")
+    ttyd = shutil.which("ttyd")
+    if not caddy or not ttyd:
+        pytest.skip("caddy and ttyd are needed")
+    top, env, port = member
+    (top / "run" / "sala-web-ttyd").mkdir(mode=0o700, exist_ok=True)
+    env = dict(env, XDG_CONFIG_HOME=str(top / "caddy-config"), XDG_DATA_HOME=str(top / "caddy-data"))
+    tls = ssl.create_default_context(cafile=str(top / "tls.crt"))
+    tls.check_hostname = False   # the caller pins the certificate and may send any name, or none
+
+    def https():
+        return http.client.HTTPSConnection("127.0.0.1", port, context=tls, timeout=30)
+
+    procs, log = [], top / "proxy.log"
+    try:
+        with log.open("w") as out:
+            procs.append(subprocess.Popen([ttyd, "--interface", str(top / "run/sala-web-ttyd/ttyd.sock"), "--base-path", "/tty", "true"], env=env, stdout=out, stderr=out))
+            procs.append(subprocess.Popen([caddy, "run", "--config", str(top / "home/.config/sala-member/Caddyfile"), "--adapter", "caddyfile"], env=env, stdout=out, stderr=out))
+        _wait(lambda: _status(https(), "/tty/", GOOD) == 200, procs[-1], log)
+        upgrade = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+        for path in ("/", "/api/sessions", "/api/account", "/static/app.js", "/tty/", "/tty/ws"):
+            for why, headers in REFUSED.items():
+                assert _status(https(), path, headers) == 403, (path, why)
+        for why, headers in REFUSED.items():
+            assert _status(https(), "/tty/ws", {**headers, **upgrade}) == 403, why
+        assert _status(https(), "/api/sessions", GOOD) == 200
+        assert _status(https(), "/tty/ws", {**GOOD, **upgrade, "Sec-WebSocket-Protocol": "tty"}) == 101   # the person's terminal does open
+        procs[0].terminate()   # the terminal server is down: the error the listener logs must not hold the key
+        procs[0].wait(20)
+        assert _status(https(), "/tty/", GOOD) == 502
+        end = time.monotonic() + 10
+        while "ttyd.sock" not in log.read_text() and time.monotonic() < end:
+            time.sleep(0.1)
+        assert "ttyd.sock" in log.read_text() and KEY not in log.read_text()
+    finally:
+        for p in procs:
+            p.terminate()
+            p.wait(20)
