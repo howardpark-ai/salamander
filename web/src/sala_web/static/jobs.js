@@ -84,7 +84,7 @@ function labels(r) {
   if (!d) return { title: r.name, sub: "", lang: "" };
   return { title: d, sub: r.name, lang: korean() && d === r.use ? "en" : "" };
 }
-const RANK = { failed: 0, stale: 1, unknown: 2, stopped: 3, skipped: 4, held: 5, none: 6, running: 7, ok: 8 };
+const RANK = { failed: 0, retry: 1, stale: 2, unknown: 3, stopped: 4, skipped: 5, held: 6, none: 7, running: 8, ok: 9 };
 const SORT_KEY = {   // a column's sort value; null sorts last whichever way the column goes
   onoff: (r) => (r.state === "on" ? 1 : 0),
   job: (r) => labels(r).title.toLowerCase(),
@@ -171,7 +171,7 @@ function filters() {
   box.replaceChildren(
     field("onoff", "jobs.col.onoff", sel("onoff", [any, ["on", tl("jobs.sw.on")], ["off", tl("jobs.sw.off")]])),
     field("job", "ui.sc.job", txt("job")), field("schedule", "ui.sc.schedule", txt("schedule")),
-    field("result", "jobs.col.result", sel("result", [any, ["failed", tl(RESULT_WORD.failed)], ["stale", tl("jobs.res.stale")], ["ok", tl(RESULT_WORD.ok)], ["skipped", tl(RESULT_WORD.skipped)], ["running", tl(RESULT_WORD.running)], ["stopped", tl(RESULT_WORD.stopped)], ["held", tl("jobs.res.held")], ["unknown", tl(RESULT_WORD.unknown)], ["none", tl("jobs.res.none")]])),
+    field("result", "jobs.col.result", sel("result", [any, ["failed", tl(RESULT_WORD.failed)], ["retry", tl(RESULT_WORD.retry)], ["stale", tl("jobs.res.stale")], ["ok", tl(RESULT_WORD.ok)], ["skipped", tl(RESULT_WORD.skipped)], ["running", tl(RESULT_WORD.running)], ["stopped", tl(RESULT_WORD.stopped)], ["held", tl("jobs.res.held")], ["unknown", tl(RESULT_WORD.unknown)], ["none", tl("jobs.res.none")]])),
     el("div", { class: "jb-f jb-sortphone" }, el("label", { class: "jb-fl", for: "jb-sortsel", text: tl("jobs.sort.by") }), el("span", { class: "jb-sortrow" }, sortSel, dir)), clear);
   syncControls();
 }

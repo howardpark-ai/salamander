@@ -188,6 +188,20 @@ def test_the_switch_sends_the_change_and_shows_it(served, browser, monkeypatch):
     assert browser.evaluate("window.__sw.length") == 1, "nothing is sent for it"
 
 
+def test_a_job_waiting_for_its_retry_sorts_beside_the_failed_ones_and_has_its_own_filter(served, browser, monkeypatch):
+    extra = {**FAKE["jobs"][0], "name": "flaky-pull", "use": "Pulls the feed", "last": {"result": "retry", "summary": "", "when": "today 08:00"}}
+    fake = {**FAKE, "jobs": [*FAKE["jobs"], extra]}
+    open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[stub_for(fake)], ready="")
+    assert wait_for(browser, count_at(DESKTOP, 5), 20.0)
+    care = "[...document.querySelector('#jb-sections .jb-table').querySelectorAll('.jb-row')].map((e) => e.dataset.key.split('/')[1])"
+    browser.evaluate("document.querySelector('#jb-sections .jb-sort[data-col=\\\"result\\\"]').click(); ''")
+    assert browser.evaluate(care) == ["weekly-report", "flaky-pull", "nightly-backup"], "failed, then the retry, then ok"
+    browser.evaluate("document.querySelector('#jb-sections .jb-sort[data-col=\\\"result\\\"]').click(); ''")
+    assert browser.evaluate(care) == ["nightly-backup", "flaky-pull", "weekly-report"]
+    browser.evaluate("(() => { const s = document.getElementById('jb-f-result'); s.value = 'retry'; s.dispatchEvent(new Event('change')); })(); ''")
+    assert browser.evaluate(names_at(DESKTOP)) == ["flaky-pull"], "the filter offers the retry and shows only those jobs"
+
+
 def test_a_column_name_opens_its_help_on_a_click_and_a_second_click_or_escape_shuts_it(served, browser, monkeypatch):
     jobs_at(browser, served, monkeypatch, DESKTOP)
     btn = "document.querySelector('#jb-sections .jb-c-schedule .jb-th')"
