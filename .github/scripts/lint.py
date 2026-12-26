@@ -62,7 +62,11 @@ def shellcheck(files):
 
 def parse_baseline(text):
     rows = (line.split("\t") for line in text.splitlines() if line.strip() and not line.startswith("#"))
-    return {(tool, path, code): int(n) for tool, path, code, n in rows}
+    counts = {(tool, path, code): int(n) for tool, path, code, n in rows}
+    for key, n in counts.items():
+        if n < 1:   # a negative line would offset a raised one in the rule's total
+            sys.exit("lint: the baseline line for %s %s %s has the count %d; a count is 1 or more" % (*key, n))
+    return counts
 
 
 def read_baseline():

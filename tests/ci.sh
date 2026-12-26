@@ -354,6 +354,10 @@ lint 1 0 "back to the recorded count" --update
 sed -i 's/\ta\.py\t/\tgone.py\t/' "$L/.github/lint-baseline.tsv"; git -C "$L" -c user.email=t@t -c user.name=t commit -qam moved-from
 lint 1 0 "--update after a move" --update
 lint 1 0 "findings moved to another file pass against the base" "--base HEAD"
+lint 4 0 "--update takes three more" --update
+printf 'ruff\tnofile.py\tF401\t-3\n' >> "$L/.github/lint-baseline.tsv"
+lint 4 1 "a negative line does not offset a raised count" "--base HEAD"
+grep -q 'has the count -3' "$HOME/lint.out" && ok "lint.py: the negative line is named" || bad "lint.py: the negative line is not named: $(paste -sd'|' "$HOME/lint.out")"
 
 echo "== fastlane.py (the fast lane's qualifier; every error and every doubt is fast=false)"
 FL="$ROOT/.github/scripts/fastlane.py"
