@@ -1,8 +1,9 @@
 """A message sent from the chat session's page while its turn runs is on the screen exactly once at every stage: held, waiting in the terminal's queue,
-read by Claude; and not at all once it is cancelled. With words alone and with an image, at a phone and a desktop size.
+read by Claude; and not at all once it is cancelled. With words alone and with an image, typed and pasted, at a phone and a desktop size.
 
 The real server takes the message: it writes the chat store's line, keeps the outbox entry and types into a made-up pane (helpers_outbox_send.Pane, no tmux);
-the transcript gets the lines Claude Code writes. A recorder in the page counts the copies on screen at every change, so a second copy, or a gap, that shows
+the transcript gets the lines Claude Code writes, and what reaches the session is given to the chat store as its UserPromptSubmit hook does,
+a long paste inside the tags Claude Code wraps it in. A recorder in the page counts the copies on screen at every change, so a second copy, or a gap, that shows
 for one frame fails too. Runs in a headless Chromium when one is installed (conftest.py), else is skipped; names and texts are invented."""
 
 from __future__ import annotations
@@ -17,9 +18,10 @@ from datetime import datetime, timezone
 import pytest
 
 import sala_web.app as AP
+from sala_web import chatstore as CS
 from sala_web import outbox as OB
 from sala_web import tmuxio as T
-from conftest import SID
+from conftest import NAME, SID
 from helpers_board_items_ui import wait_for
 from helpers_chat_layer_ui import append, write
 from helpers_chat_session_view_ui import PHONE, SIZES, open_page
@@ -28,6 +30,11 @@ from test_chatturns import assistant, human, tool_result
 from test_composer_attach import PNG, WAIT_CHIPS, pick
 
 TEXT = "Please also check the demo footer."
+# four lines: Claude Code takes a paste of these as one chip and wraps it (helpers_outbox_send.Pane.folded)
+PASTED = TEXT + "\n- the made up links\n- the made up year\n- the made up logo"
+MESSAGES = pytest.mark.parametrize("message", [TEXT, PASTED], ids=["typed", "pasted"])
+# the hooks that run before the store's can take this long; two lines of the same words closer than chatview.DUP_MS are drawn once, claimed or not
+HOOK_AFTER_MS = 13_000
 BUSY = pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
 
 # Before any script of the page: the thread's reads are counted as their answers arrive.
@@ -60,6 +67,17 @@ def stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+def as_prompt(served, typed: str) -> str:
+    """The prompt Claude Code makes of what was typed into it: a pasted image path is a chip, a long paste is wrapped."""
+    if typed.startswith(str(served["settings"].uploads_dir)):
+        return "[Image #1] " + Pane().written(typed.split(" ", 1)[1])
+    return Pane().written(typed)
+
+
+def queue_line(served, op: str, content: str) -> None:
+    append(served, {"type": "queue-operation", "operation": op, "content": content, "timestamp": stamp(), "sessionId": SID})
+
+
 @pytest.fixture
 def pane(served, monkeypatch):
     """The busy session's pane: what is typed into it and entered waits in Claude Code's queue, which the transcript records."""
@@ -76,8 +94,13 @@ def pane(served, monkeypatch):
 
     async def send_enter(_s, _pane):
         if pane.draft:
-            pane.submitted.append(pane.draft)
-            pane.draft = ""
+            typed, pane.draft = pane.draft, ""
+            pane.submitted.append(typed)
+            pane.queue.append(typed)
+            prompt = as_prompt(served, typed)
+            CS.write_input(served["settings"].sala_state_dir, NAME, prompt, "hook-prompt",     # the hook runs as the prompt is submitted
+                           ts_ms=int(time.time() * 1000) + HOOK_AFTER_MS)
+            queue_line(served, "enqueue", prompt)
 
     async def send_key(_s, _pane, key):
         pane.keys.append(key)
@@ -86,8 +109,14 @@ def pane(served, monkeypatch):
         if key == "C-u":
             pane.draft = ""
 
+    async def send_take_back_key(_s, _pane, _key):     # Up: every queued message comes back into the box
+        for typed in pane.queue:
+            queue_line(served, "popAll", as_prompt(served, typed))
+        pane.draft = "\n".join(pane.drawn(t) for t in pane.queue)
+        pane.queue = []
+
     for name, fn in (("pane_pid", pane_pid), ("capture", capture), ("paste", paste), ("send_enter", send_enter), ("send_key", send_key),
-                     ("send_edit_key", send_edit_key)):
+                     ("send_edit_key", send_edit_key), ("send_take_back_key", send_take_back_key)):
         monkeypatch.setattr(T, name, fn)
     monkeypatch.setattr(AP, "OUTBOX_TICK", 0.1)
     return pane
@@ -101,12 +130,12 @@ def open_mid_turn(browser, served, monkeypatch, size) -> None:
     assert wait_for(browser, "document.body.classList.contains('chat-layer') && window.__read > 0", 20.0)
 
 
-def send(browser, image: bool) -> None:
+def send(browser, image: bool, message: str = TEXT) -> None:
     if image:
         pick(browser, "shot.png", "image/png", PNG)
         assert browser.evaluate(WAIT_CHIPS % 1)["uploading"] == 0
     assert browser.evaluate(RECORD)
-    browser.evaluate(f"setText({json.dumps(TEXT)}); refreshSendButton(); document.querySelector('#send').click(); ''")
+    browser.evaluate(f"setText({json.dumps(message)}); refreshSendButton(); document.querySelector('#send').click(); ''")
 
 
 def reread(browser) -> None:
@@ -120,12 +149,9 @@ def reread(browser) -> None:
 
 def claude_reads(served, typed: str, image: bool) -> None:
     """The lines Claude Code writes when it takes a queued message into the running turn."""
-    if image:     # a pasted image path is a chip in the transcript, and the picture is a block of its own
-        path, typed = typed.split(" ", 1)
-        assert path.startswith(str(served["settings"].uploads_dir)), path
-        typed = "[Image #1] " + typed
-    prompt = [{"type": "text", "text": typed}]
-    if image:
+    assert typed.startswith(str(served["settings"].uploads_dir)) == image, typed
+    prompt = [{"type": "text", "text": as_prompt(served, typed)}]
+    if image:     # the picture is a block of its own
         prompt.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(PNG).decode()}})
     sent = stamp()
     append(served,
@@ -138,13 +164,26 @@ def states(browser) -> str:
     return "state.pending.map((p) => p.state || p.status).join()"
 
 
+def press(browser, label: str) -> None:
+    browser.evaluate(f"[...document.querySelectorAll('#chat > .msg.local button')].find((b) => b.textContent.trim() === {json.dumps(label)}).click(); ''")
+
+
+def opened_again(browser, served, monkeypatch, size) -> list:
+    """The copies a page opened later shows: it has no bubble of its own to hide behind."""
+    open_page(browser, served, monkeypatch, size, hash_="chat", layer=True)
+    assert wait_for(browser, "window.__read > 0", 20.0)
+    reread(browser)
+    return browser.evaluate(SHOWN)
+
+
 @BUSY
 @pytest.mark.parametrize("image", [False, True], ids=["words", "image"])
+@MESSAGES
 @pytest.mark.parametrize("size", SIZES)
-def test_a_message_sent_mid_turn_is_on_screen_once_while_it_waits_and_once_when_claude_has_read_it(served, browser, monkeypatch, pane, size, image):
+def test_a_message_sent_mid_turn_is_on_screen_once_while_it_waits_and_once_when_claude_has_read_it(served, browser, monkeypatch, pane, size, message, image):
     open_mid_turn(browser, served, monkeypatch, size)
     pane.mode = "dialog"          # nothing can be typed yet: the message is held
-    send(browser, image)
+    send(browser, image, message)
     assert wait_for(browser, f"{states(browser)} === 'held'", 20.0), browser.evaluate(states(browser))
     reread(browser)
     held = browser.evaluate(SHOWN)
@@ -163,6 +202,8 @@ def test_a_message_sent_mid_turn_is_on_screen_once_while_it_waits_and_once_when_
     sent = browser.evaluate(SHOWN)
     assert [(c["waiting"], c["images"]) for c in sent] == [(False, int(image))], sent
     assert browser.evaluate("window.__seen") == [0, 1], browser.evaluate("window.__seen")
+    again = opened_again(browser, served, monkeypatch, size)
+    assert [c["waiting"] for c in again] == [False], again
 
 
 @BUSY
@@ -202,7 +243,53 @@ def test_a_cancelled_message_is_not_drawn_as_sent(served, browser, monkeypatch, 
     assert wait_for(browser, "state.pending.length === 0", 20.0), browser.evaluate(states(browser))
     reread(browser)
     assert browser.evaluate(SHOWN) == []
-    open_page(browser, served, monkeypatch, size, hash_="chat", layer=True)   # a page opened later has no bubble to hide behind
-    assert wait_for(browser, "window.__read > 0", 20.0)
+    again = opened_again(browser, served, monkeypatch, size)
+    assert again == [], again
+
+
+@BUSY
+@pytest.mark.parametrize("button", ["Cancel", "Edit"])
+@pytest.mark.parametrize("size", SIZES)
+def test_a_pasted_message_taken_back_from_the_queue_leaves_no_copy(served, browser, monkeypatch, pane, size, button):
+    open_mid_turn(browser, served, monkeypatch, size)
+    send(browser, False, PASTED)
+    assert wait_for(browser, f"{states(browser)} === 'queued'", 20.0), browser.evaluate(states(browser))
+    press(browser, button)
+    assert wait_for(browser, "state.pending.length === 0", 20.0), browser.evaluate(states(browser))
     reread(browser)
     assert browser.evaluate(SHOWN) == [], browser.evaluate(SHOWN)
+    if button == "Edit":     # the words are back in the composer: changed, sent again and read
+        browser.evaluate("setText(getText() + ' and the demo header'); refreshSendButton(); document.querySelector('#send').click(); ''")
+        assert wait_for(browser, f"{states(browser)} === 'queued'", 20.0), browser.evaluate(states(browser))
+        claude_reads(served, pane.submitted[-1], False)
+        assert wait_for(browser, "state.pending.length === 0", 20.0), browser.evaluate(states(browser))
+        reread(browser)
+    once = [False] if button == "Edit" else []
+    assert [c["waiting"] for c in browser.evaluate(SHOWN)] == once, browser.evaluate(SHOWN)
+    again = opened_again(browser, served, monkeypatch, size)
+    assert [c["waiting"] for c in again] == once, again
+
+
+@BUSY
+@pytest.mark.parametrize("size", SIZES)
+def test_a_pasted_message_typed_again_after_another_is_cancelled_is_on_screen_once(served, browser, monkeypatch, pane, size):
+    """One Up pulls the whole queue, so the message that stays is typed again and the hook gets it a second time."""
+    other = "Skip this made up note.\n- one\n- two\n- three"
+    open_mid_turn(browser, served, monkeypatch, size)
+    send(browser, False, other)
+    assert wait_for(browser, f"{states(browser)} === 'queued'", 20.0), browser.evaluate(states(browser))
+    assert wait_for(browser, "!state.sending", 20.0)     # the page takes one send at a time
+    send(browser, False, PASTED)
+    assert wait_for(browser, f"{states(browser)} === 'queued,queued'", 20.0), browser.evaluate(states(browser))
+    press(browser, "Cancel")     # the first bubble's
+    assert wait_for(browser, f"{states(browser)} === 'queued'", 30.0), browser.evaluate(states(browser))
+    assert len(pane.submitted) == 3, pane.submitted
+    reread(browser)
+    assert [c["waiting"] for c in browser.evaluate(SHOWN)] == [True], browser.evaluate(SHOWN)
+    claude_reads(served, pane.submitted[-1], False)
+    assert wait_for(browser, "state.pending.length === 0", 20.0), browser.evaluate(states(browser))
+    reread(browser)
+    assert [c["waiting"] for c in browser.evaluate(SHOWN)] == [False], browser.evaluate(SHOWN)
+    again = opened_again(browser, served, monkeypatch, size)
+    assert [c["waiting"] for c in again] == [False], again
+    assert "Skip this made up note." not in browser.evaluate("document.querySelector('#chat').textContent")
