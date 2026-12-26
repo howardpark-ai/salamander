@@ -12,7 +12,7 @@ so two writers never take the same number. A file kept under a name moves to the
   v, id ("r:<session>:<seq>"), seq, from ("user", the session's name, or "other" for a message that was delivered to it), to ("user", a session's name, or
   "sessions": a reply the session marked as for sessions only), kind ("text"; card, file, question, interrupt and command output are reserved for later stages),
   status ("ok" or "refused"), label ("pre-answer", "answer" or null: read off the reply when it is written), bg (the background tasks and crons running at the Stop:
-  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt", "web", "reconcile" or "send"). A reply the reconcile job filled in (`append_recovered`: the session died before its Stop hook ran, the words come from its transcript) also holds `recovered`: true. A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it.
+  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt", "web", "reconcile" or "send"). A reply the reconcile job filled in (`append_recovered`: the session died before its Stop hook ran, the words come from its transcript) also holds `recovered`: true. A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it. A web line whose body was cut at CT.TEXT_MAX also holds `digest`, of all its words, read by the claim match alone.
 Two kinds of control line sit in the same file and take a number too: {"kind": "void", "ref": id} (the reply `ref` was refused after it was stored) and
 {"kind": "claim", "ref": id} (the terminal's copy of a web message already stored as `ref`). `lines` folds them in: a voided line reads as status "refused", a claim is
 dropped. A line is never rewritten. A third kind, {"kind": "turn_end"}, is the Stop hook's mark that the session's turn is over (`write_turn_end`, bg as at that Stop); it
@@ -75,6 +75,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 import zlib
 from pathlib import Path
 
@@ -1457,6 +1458,17 @@ def _norm(text: str) -> str:
     return " ".join(CK.unstamp(text or "").split())
 
 
+def _claim_words(text: str) -> str:
+    """`text` as the claim match compares it: `_norm`, with Claude Code's paste tags, the characters a terminal draws as nothing and NFC differences out
+    too (modbox.normalize)."""
+    kept = "".join(c for c in TR.PASTED_RE.sub("", text or "") if c in "\n\t\r" or unicodedata.category(c) not in ("Cc", "Cf"))
+    return _norm(unicodedata.normalize("NFC", kept))
+
+
+def _digest(words: str) -> str:
+    return hashlib.sha256(words.encode("utf-8", "surrogatepass")).hexdigest()
+
+
 CHIP = re.compile(r"\[Image #\d+\](?=\s|\Z)")
 
 
@@ -1465,16 +1477,18 @@ def _carries(prompt: str, web: dict) -> bool:
     typed line is the paths, a space, the text (sendcore); the pane turns an image's path into an "[Image #N]" chip, so an image's token is its path or a chip, a
     file's its path. A path is taken whole, spaces in it included (it is matched as the upload's own text, never split on a space). A message with no text is its
     tokens alone. Never a bare suffix: a short message must not claim a longer prompt that happens to end with it. Unsure is no match (a duplicate line, never
-    a lost message)."""
-    body = _norm(web.get("body"))
-    ups = _uploads_of(web)
+    a lost message). `prompt` is `_claim_words`' output. A body cut in the store is matched by the line's `digest`, never by its cut words."""
+    body, digest = _claim_words(web.get("body")), web.get("digest")
+    ups = [{**u, "path": _claim_words(u["path"])} for u in _uploads_of(web)]
     if not body and not ups:
         return False
-    if body and prompt == body:
+
+    def same(words: str | None) -> bool:
+        return words is not None and (_digest(words) == digest if digest else words == body)
+
+    if body and same(prompt):
         return True
-    if not ups:
-        return False
-    return after_uploads(prompt, ups) == body
+    return bool(ups) and same(after_uploads(prompt, ups))
 
 
 def _uploads_of(web: dict) -> list[dict]:
@@ -1500,28 +1514,33 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
                 uploads: list | None = None, noted=None) -> str | None:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
     message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that is a web message arriving
-    puts in only a claim; any other is the terminal's own input, the words of a voided (cancelled) web line included. Which web line arrives is read from the
-    number in the stamp that ends the prompt (`CK.ref_of`), so it holds however Claude Code wraps a paste; the same line typed again before its turn ended (a
-    take-back types the messages that stay once more) is claimed again. A prompt with no number (a client nobody knows, a slash command, files with no words) is
-    paired by its words with an unclaimed web line of the last hours. `uploads`: (path, is_image) of a web
+    puts in only a claim; any other is the terminal's own input, the words of a voided (cancelled) web line included. A web line arrives only when the prompt
+    carries its words (`_carries`). The number in the stamp that ends the prompt (`CK.ref_of`) chooses among lines with the same words: the line it names is
+    claimed at any age, again while its turn has not ended (a take-back types the messages that stay once more), and after that turn the prompt is one of its own.
+    With no number (a client nobody knows, a slash command, files with no words), or one that names no line with these words, the newest unclaimed web line of the
+    last hours that carries them is claimed. `uploads`: (path, is_image) of a web
     message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words. A web message with files and
     no text is stored too (an empty body), so one upload message is one line. `noted`: `append`'s, for a web line."""
     if not isinstance(text, str) or not (text.strip() or (src == "web" and uploads)):
         return None
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     if src == "web":
-        return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone, uploads=uploads, noted=noted)
+        body = CK.unstamp(text).strip()
+        cut = {"digest": _digest(_claim_words(body))} if len(body) > CT.TEXT_MAX else None
+        return append(root, session, frm="user", to=session, body=body, src="web", ts_ms=ts_ms, zone=zone, uploads=uploads, noted=noted, extra=cut)
     if looks_delivered(text):
         return append(root, session, frm="other", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
     raw = _raw(root, session, stem=adopted_stem(root, session))
     claimed = {r["ref"] for r in raw if r.get("kind") == "claim"}
     over = max((i for i, r in enumerate(raw) if r.get("kind") == "turn_end"), default=-1)
     done = {r["ref"] for r in raw[:over + 1] if r.get("kind") == "claim"}      # claimed in a turn that has ended
-    bare = TR.PASTED_RE.sub("", text)      # a paste arrives inside tags, the stamp inside them too
-    number, want = CK.ref_of(bare), _norm(bare)
+    number, want = CK.ref_of(TR.PASTED_RE.sub("", text)), _claim_words(text)      # a paste arrives inside tags, the stamp inside them too
     web = [r for r in reversed(lines(root, session)) if r["src"] == "web" and r["from"] == "user" and r["status"] == "ok"]
-    hit = next((r for r in web if number is not None and r.get("seq") == number and r["id"] not in done), None)
-    hit = hit or next((r for r in web if r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r)), None)
+    named = next((r for r in web if number is not None and r.get("seq") == number and _carries(want, r)), None)
+    if named:
+        hit = None if named["id"] in done else named
+    else:
+        hit = next((r for r in web if r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r)), None)
     if hit:
         return append(root, session, frm="user", to=session, kind="claim", ref=hit["id"], src=src, ts_ms=ts_ms, zone=zone)
     return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)

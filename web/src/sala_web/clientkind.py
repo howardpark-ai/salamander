@@ -5,7 +5,7 @@ when the page sends it (header X-Sala-Build, the `sala-web-version` the page was
 
 The result is told to the session in one line after the owner's message,
 `<system-reminder>sent from: Android app 0.5.2; msg 41</system-reminder>` (`stamp`; `msg` is the number of the chat store line that holds the message, left out
-when there is none): the hook that stores the terminal's copy reads it (`ref_of`) to pair the two by number. The transcript shows a system-reminder to the model and the chat page,
+when there is none): the hook that stores the terminal's copy reads it (`ref_of`) to choose among lines with the same words. The transcript shows a system-reminder to the model and the chat page,
 the chat record and the search cut it from the text (transcript.REMINDER_RE), and `unstamp` takes it off where sala compares texts (outbox.norm_text, outbox.public).
 Only the owner's own typed messages are stamped (outbox_post, outbox_edit): never a slash command or a `!` command, which the line would break, and never
 a message of a peer. No IP, cookie or token is read here.
