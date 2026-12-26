@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import atexit
 import base64
+import fcntl
 import glob
 import json
 import os
@@ -346,6 +347,39 @@ CHAT_READY = ("document.querySelectorAll('#chat > .msg').length >= 1 && !!state.
 # that needs an outside address answers it itself (Fetch.fulfillRequest), which is asked before the request leaves.
 OFFLINE_ARGS = ["--proxy-server=http://127.0.0.1:9"]
 
+# A Chromium given no --user-data-dir makes a `scoped_dir*` profile of its own under ~/.config and ~/.cache and leaves the cache there when it
+# closes (both folders when it is killed). Each launch gets its own temporary folder instead: close() removes it, and the next launch removes
+# one whose test process was killed before it could.
+PROFILE_PREFIX = "sala-chrome-"
+PROFILE_YOUNG = 60   # seconds: a folder this new may not be locked yet
+
+
+def _sweep_profiles() -> None:
+    """Remove the profile folders no live test process holds locked."""
+    for d in Path(tempfile.gettempdir()).glob(PROFILE_PREFIX + "*"):
+        try:
+            if time.time() - d.lstat().st_mtime < PROFILE_YOUNG:
+                continue
+            fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:   # gone, or another account's
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.rmtree(d, ignore_errors=True)
+        except BlockingIOError:
+            pass
+        finally:
+            os.close(fd)
+
+
+def _new_profile() -> tuple[str, int]:
+    """A new profile folder and the locked descriptor that says this process is using it."""
+    _sweep_profiles()
+    path = tempfile.mkdtemp(prefix=PROFILE_PREFIX)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return path, fd
+
 
 def _page_font_script() -> str:
     """JS for every new document of a test browser: the page's own text face. Its stylesheet is on the CDN, which a test browser does not
@@ -402,9 +436,10 @@ class CDP:
                 raise
             self._add_page_font()
             return
+        self.profile, self.profile_lock = _new_profile()
         r_in, w_in = os.pipe()
         r_out, w_out = os.pipe()
-        args = [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--remote-debugging-pipe",
+        args = [binary, f"--user-data-dir={self.profile}", "--headless=new", "--disable-gpu", "--no-sandbox", "--remote-debugging-pipe",
                 *([] if scrollbars else ["--hide-scrollbars"]), f"--window-size={width},{height}",
                 *([] if outside else OFFLINE_ARGS), "about:blank"]
         # A small python puts the pipe ends on 3 and 4 and execs chromium: pass_fds alone leaves them at whatever
@@ -620,6 +655,8 @@ class CDP:
         finally:
             self.w.close()
             self.r.close()
+            shutil.rmtree(self.profile, ignore_errors=True)
+            os.close(self.profile_lock)
 
 
 class SharedChromium:
