@@ -393,6 +393,7 @@ while [ $# -gt 0 ]; do
             ss=$(tmux display -p -t "$TMUX_PANE" '#{session_name}')
             no_relaunch "$ss" && die "$(no_relaunch_line "$ss") — --self refused; $(no_relaunch_fix "$ss" "relaunch it the way it was launched")"
             ops_guard revive "$ss" $([ "$DRY" = 1 ] && echo --dry-run)
+            owner_start_ok "$ss" || die "$ss: --self refused — $OWNER_WHY"
             # the lane line, before anything is scheduled (the header, THE LANE LINE); the self-worker checks it again when it fires
             scpid=$(claude_pid_registered "$(tmux display -p -t "$TMUX_PANE" '#{pane_pid}' 2>/dev/null)")
             lane_plan "$ss" "$scpid" || die "$ss: $([ "$DRY" = 1 ] && echo "[dry-run] --self would be refused" || echo "--self refused") — $LANE_WHY ($LANE_LINE)"
@@ -803,6 +804,7 @@ if [ "$SELF_WORKER" = 1 ]; then
     done
     why=$(is_idle_reason "$cpid")   # the loop ends on a sleep: one last look, so a pane that went idle in its final seconds is not handed off
     if [ -n "$why" ]; then inbox_release "$uuid" "$hname"; self_handoff "$why — it was not idle once its inbox was held"; fi
+    owner_start_ok "$label" || wabort "$OWNER_WHY — /exit not sent, the session stays on its version"   # asked here, after the waits: the record may have changed in them
     draft=$(pane_exit "$SELF_PANE" "$cpid"); rc=$?   # the mod first, else /exit typed (lib/common.sh)
     for ((i=0; rc==4 && i<SALA_SELF_WAIT; i+=5)); do [ $((i % 60)) -eq 0 ] && inbox_touch "$uuid" "$hname"; sleep 5; draft=$(pane_exit "$SELF_PANE" "$cpid"); rc=$?; done   # a turn started after the idle check: wait it out
     [ "$rc" = 4 ] && wabort "a turn is still running after $((SALA_SELF_WAIT/60)) min${draft:+ (held by $draft)} — /exit not sent, the session stays on its version"
@@ -1007,6 +1009,7 @@ check_pane() {
         if rest_applies && rest=$(recycle_rest_left "$cpid") && [ -n "$rest" ]; then
             skip "$label: relaunched only $(( (SALA_RECYCLE_REST - rest) / 60 )) min ago (on $ver) — resting until $(local_clock $(( $(date +%s) + rest ))); sala relaunches it then (SALA_RECYCLE_REST $(dur_words "$SALA_RECYCLE_REST"))"; return
         fi
+        owner_start_ok "$sess" || { SKIPPED+=("$label: not relaunched — $OWNER_WHY"); return; }   # before the pause and the /exit (common.sh, THE OWNER RECORD)
         # the lane line (the header, THE LANE LINE): a mismatch with no row refuses this pane, dry run and real alike
         lane_plan "$sess" "$cpid" || { SKIPPED+=("$label: not relaunched — $LANE_WHY ($LANE_LINE)"); return; }
         why=$(is_idle_reason "$cpid"); mh=""
@@ -1048,6 +1051,7 @@ check_pane() {
         fi
         [ -n "$(pgrep -P "$panepid" 2>/dev/null)" ] && { SKIPPED+=("$label: shell busy with a child process"); return; }
         lane_plan "$sess" ""   # a shell runs on no lane: never refused, the line still said
+        owner_start_ok "$sess" || { SKIPPED+=("$label: not resumed — $OWNER_WHY"); return; }
         if [ "$DRY" = 1 ]; then folder_plan "$sess"; emit ECHO "[dry-run] $label: would resume $uuid on $CURRENT_VER (post-restore shell) · $LANE_LINE$FPLAN"; emit WOULD ""; return; fi
         dedupe_ok "$uuid" "$label" || return 0
         # --name <session> always: a shell pane has no live registry row to read (a wake, a restore, a post-restore shell), and a resume without it registers the

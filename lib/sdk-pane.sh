@@ -49,6 +49,11 @@ case "$UUID" in *[!0-9a-fA-F-]*) echo "sala-sdk: '$UUID' is not a conversation i
 [ -z "$MODEL" ] || model_valid "$MODEL" || { echo "sala-sdk: bad model '$MODEL'" >&2; exit 2; }
 [ -z "$EFFORT" ] || effort_known "$EFFORT" || { echo "sala-sdk: bad effort '$EFFORT'" >&2; exit 2; }
 
+if owner_gate_on; then
+    own=$SESS; [ -n "$own" ] || own=$(tmux display -p -t "${TMUX_PANE:-}" '#{session_name}' 2>/dev/null)
+    owner_start_ok "$own" || { echo "sala-sdk: not started — $OWNER_WHY" >&2; exit 1; }
+fi
+
 # 1. the name the pane's readers see (the header)
 if [ "$RUN" = 0 ]; then
     exec -a sala-sdk "${BASH:-bash}" "$SALA_BIN" sdk-pane --run "$UUID" "${SESS:--}" ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"}

@@ -78,6 +78,10 @@ wake_one() {
         [ -z "$CWD" ] || { echo "✗ $n: awake — its claude (pid $lpid) was already running and the sleeping marker is off, but it was not relaunched, so the pane-map folder is unchanged (it is moved with: $move)"; return 1; }
         echo "✅ $n: awake — its claude (pid $lpid) was already running; the sleeping marker is off"; return 0
     fi
+    if ! owner_start_ok "$n"; then   # the marker stays: nothing here may start it (common.sh, THE OWNER RECORD)
+        if [ "$DRY" = 1 ]; then dry "would refuse: $n: $OWNER_WHY"; else echo "✗ $n: left asleep — $OWNER_WHY"; fi
+        return 1
+    fi
     if [ -n "$CWD" ]; then   # the row that takes the folder; refused with the marker still on
         row=$(ledger_row "$n")
         [ -n "$row" ] || { echo "$([ "$DRY" = 1 ] && echo "[dry-run] would refuse:" || echo "✗") $n: not in the pane map, so no row can carry the folder; nothing done"; return 1; }

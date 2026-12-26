@@ -274,6 +274,7 @@
 #   salamander version | --version   print `sala <version>`: the release tag of this checkout (`v0.1.0`, or `v0.1.0-<n>-g<sha>` n commits after it), `sala unknown` with no tag (lib/version.sh)
 #   salamander web-identity      print the request headers a local caller of sala-web's socket sends so it is answered as the owner (nothing with SALA_REQUIRE_SIGNIN and SALA_SIGNIN_CHECK_DECIDES off and no SALA_OWNER_EMAILS; lib/web-identity.py)
 #   salamander view-door exec [--lang ko] -- <command>   run <command> with a read-only, loopback-only door to sala-web's signed-in pages for a headless render, only while it runs (lib/view-door.py)
+#   salamander owner [claim NAME…|--all]   the owner record: which machine may run each session (the start gate, SALA_OWNER_GATE, is off by default)
 #   salamander config            print the effective configuration
 #
 # Config: ~/.config/salamander/config (sourced bash; see config.example).
@@ -296,7 +297,7 @@ case "$sub" in view-door) exec python3 -I "$SALA_ROOT/lib/view-door.py" "$@" ;; 
 case "$sub" in version|--version) . "$SALA_ROOT/lib/version.sh"; version_main "$@"; exit $? ;; esac   # read from the checkout's git tags: no config, no network
 . "$SALA_ROOT/lib/common.sh"
 case "$sub" in
-    spawn|revive|rc|map|feedback|snapshot|watch|retire|close-shell|forget-row|update|provision|heartbeat|ready|unpark|reboot|note|rename|follow|adopt|restore|sleep|wake|reauth|alert|lane|model|sdk-pane|sessions|side|job|notice|where). "$SALA_ROOT/lib/$sub.sh" ;;
+    spawn|revive|rc|map|feedback|snapshot|watch|retire|close-shell|forget-row|update|provision|heartbeat|ready|unpark|reboot|note|rename|follow|adopt|restore|sleep|wake|reauth|alert|lane|model|sdk-pane|sessions|side|job|notice|where|owner). "$SALA_ROOT/lib/$sub.sh" ;;
     recycle) case " $* " in *" --when-idle "*) . "$SALA_ROOT/lib/recycle-request.sh"; rr_main "$@" ;;   # a request, from any pane: no guard, no lock
                  *) set -- --all "$@"; . "$SALA_ROOT/lib/revive.sh" ;; esac ;;
     op) . "$SALA_ROOT/lib/op.sh"; op_main "$@" ;;   # the operation queue: queue, plan, list, cancel; --run/--settle inside its unit
