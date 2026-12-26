@@ -319,6 +319,51 @@ SALA_OP_DIR="$SALA_STATE_DIR/ops"; SALA_OP_DONE="$SALA_OP_DIR/done"; SALA_OP_LOG
 SALA_MANDATE_DIR="$SALA_STATE_DIR/mandates"   # a queued spawn's TEXT mandate, as a file the session reads (THE MANDATE'S TRANSPORT, the header)
 SALA_AUTO_DIR="$SALA_STATE_DIR/auto"; SALA_AUTO_TSV="$SALA_STATE_DIR/autospawn.tsv"; SALA_AUTO_TEMPLATE="${SALA_ROOT:-${BASH_SOURCE[0]%/*}/..}/lib/templates/auto-engineer-mandate.md"   # THE AUTO SPAWN DOOR: a marker per engineer, one TSV line per spawn, the mandate's template
 SALA_OP_VERBS="recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot poweroff"
+# THE FLAGS OF THE QUEUE VERBS (SALA_OP_VERBS), one line per verb. First field: the flags the queue takes (`sala op <verb> …`).
+# Second: the flags on the verb's usage line in `salamander --help` that only a direct call takes, so the queue refuses them.
+# A name ending in = takes a value. A flag added to a verb goes on its line here; tests/op.sh holds this table, the queue, the
+# help and the parsers together. For a verb whose queued flags are all switches, op_shape accepts from this table and words its
+# refusal from it; a verb with value flags or positional rules keeps its own branch there.
+# op_verb_flags_r <verb> → 0 with OP_FLAGS_QUEUED and OP_FLAGS_DIRECT (space-separated); 1 for a verb with no line here
+op_verb_flags_r() {
+    case "$1" in
+        recycle)        _op_flags "--update --force"  "--when-idle --from= --change= --list --cancel" ;;
+        update)         _op_flags "--fleet"  "--check" ;;
+        revive)         _op_flags "--only= --force --cwd="  "--dry-run --lane-default --rescue --save-map --map-history --self" ;;
+        restore)        _op_flags "--only="  "--missing --dry-run" ;;
+        sleep)          _op_flags "--only= --project="  "--dry-run --list --json --candidates --pin= --why= --unpin= --pins" ;;
+        wake)           _op_flags "--only= --cwd="  "--dry-run" ;;
+        retire)         _op_flags "--id= --keep-web --busy --skip-writeup --self --leave-items"  "--dry-run" ;;
+        retire-machine) _op_flags "--also="  "--dry-run" ;;
+        close-shell)    _op_flags "--busy"  "--dry-run" ;;
+        forget-row)     _op_flags ""  "--dry-run" ;;
+        rename)         _op_flags ""  "--dry-run" ;;
+        lane)           _op_flags "--all"  "--dry-run --rescue --json --write --migrate" ;;
+        model)          _op_flags "--effort= --clear"  "--dry-run" ;;
+        provision)      _op_flags "--only="  "--check --settle --waiting --sets" ;;
+        spawn)          _op_flags "--project= --role= --surface= --mandate= --brief= --prompt= --lane= --model= --effort= --cwd= --no-confirm --side --fork-of= --item= --agents="  "--dry-run --fork= --suggest-name --prefix= --new --list" ;;
+        reboot)         _op_flags ""  "--dry-run --go --poweroff --status --resume" ;;
+        poweroff)       _op_flags ""  "" ;;
+        *) return 1 ;;
+    esac
+}
+_op_flags() { OP_FLAGS_QUEUED=$1; OP_FLAGS_DIRECT=$2; }
+# op_takes <arg> → 0 when <arg> is a switch among OP_FLAGS_QUEUED (one word starting --; a value flag's name is not a switch)
+op_takes() {
+    case "$1" in *[[:space:]=]*) return 1 ;; --*) ;; *) return 1 ;; esac
+    case " $OP_FLAGS_QUEUED " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+# op_switches_r → OP_SWITCHES, the switches of OP_FLAGS_QUEUED as a refusal words them: "--a, --b and --c only", or "no flags"
+op_switches_r() {
+    local f last="" head=""
+    for f in $OP_FLAGS_QUEUED; do
+        case "$f" in *=) continue ;; esac
+        [ -z "$last" ] || head="${head:+$head, }$last"
+        last=$f
+    done
+    if [ -z "$last" ]; then OP_SWITCHES="no flags"; else OP_SWITCHES="${head:+$head and }$last only"; fi
+}
 op_is_reboot_family() { [ "${1:-}" = reboot ] || [ "${1:-}" = poweroff ]; }   # the two verbs that take the whole box down through the reboot protocol: one rule for both
 
 op_log() { local _t; [ -d "$SALA_LOG_DIR" ] || mkdir -p "$SALA_LOG_DIR"; _iso_now_r _t; echo "[$_t] $*" >> "$SALA_OP_LOG"; }   # (no mkdir and date process on every line)
@@ -1156,7 +1201,11 @@ op_shape() {
     OP_RUN=(); OP_PLAN=(); OP_PLAN_NOTE=""; OP_LOCK=hold; OP_SET=""; OP_KIND=""; OP_TARGETS=""; OP_BAD=""; OP_PAR=solo; OP_KEYS=""; me=$_SALA_HN
     case "$verb" in
     recycle)
-        for a in "$@"; do case "$a" in --update|--force) case " ${flags[*]-} " in *" $a "*) ;; *) flags+=("$a");; esac;; *) op_bad "recycle takes --update and --force only, not '$a'"; return 1;; esac; done
+        op_verb_flags_r "$verb"
+        for a in "$@"; do
+            op_takes "$a" || { op_switches_r; op_bad "recycle takes $OP_SWITCHES, not '$a'"; return 1; }
+            case " ${flags[*]-} " in *" $a "*) ;; *) flags+=("$a");; esac
+        done
         OP_RUN=(recycle ${flags[@]+"${flags[@]}"}); OP_LOCK=own; OP_SET=1
         case " ${flags[*]-} " in *" --force "*) OP_PLAN=(revive --dry-run --force);; *) OP_PLAN=(revive --dry-run);; esac   # the sweep's verdicts, in line (recycle --dry-run detaches and prints one line)
         case " ${flags[*]-} " in *" --update "*) OP_PLAN_NOTE="would update the CLI first: $(claude_ver) → the latest release (claude update), then the sweep below";; esac ;;
@@ -1236,11 +1285,12 @@ op_shape() {
             [ $# -ge 2 ] || { op_bad "retire --id needs a conversation id"; return 1; }
             byid="$2"; shift 2
         else op_session_ok "$1" || return 1; name="$1"; shift; fi
-        while [ $# -gt 0 ]; do case "$1" in
-            --keep-web|--busy|--skip-writeup|--self|--leave-items) flags+=("$1") ;;
-            --force) op_bad "retire has no --force any more: use --busy (retire a session that is not idle) or --skip-writeup (retire a side session before \`sala side done\`)"; return 1 ;;
-            *) op_bad "retire takes --keep-web, --busy, --skip-writeup, --self and --leave-items only, not '$1'"; return 1 ;;
-        esac; shift; done
+        op_verb_flags_r "$verb"
+        while [ $# -gt 0 ]; do
+            [ "$1" != --force ] || { op_bad "retire has no --force any more: use --busy (retire a session that is not idle) or --skip-writeup (retire a side session before \`sala side done\`)"; return 1; }
+            op_takes "$1" || { op_switches_r; op_bad "retire takes $OP_SWITCHES, not '$1'"; return 1; }
+            flags+=("$1"); shift
+        done
         if [ -n "$byid" ]; then
             # the session is resolved from the conversation id only at run time (retire's registry_resolve), so what it touches is not known here: solo, no target named
             case "$byid" in ''|-*|*[[:space:]]*) op_bad "'$byid' is not a conversation id"; return 1 ;; esac
@@ -1253,10 +1303,11 @@ op_shape() {
     close-shell|forget-row)
         [ $# -ge 1 ] || { op_bad "$verb needs a session name"; return 1; }
         op_session_ok "$1" || return 1; name="$1"; shift
-        while [ $# -gt 0 ]; do case "$1" in
-            --busy) [ "$verb" = close-shell ] || { op_bad "forget-row takes no flags, not '$1'"; return 1; }; flags+=("$1") ;;
-            *) op_bad "$verb takes $([ "$verb" = close-shell ] && echo '--busy only' || echo 'no flags'), not '$1'"; return 1 ;;
-        esac; shift; done
+        op_verb_flags_r "$verb"
+        while [ $# -gt 0 ]; do
+            op_takes "$1" || { op_switches_r; op_bad "$verb takes $OP_SWITCHES, not '$1'"; return 1; }
+            flags+=("$1"); shift
+        done
         OP_RUN=("$verb" "$name" ${flags[@]+"${flags[@]}"}); OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_TARGETS="$name"
         # PARALLEL: yes, the name is a tmux session name or a pane-map row as it stands
         { tmux has-session -t "=$name" 2>/dev/null || [ -n "$(ledger_row "$name")" ]; } && OP_PAR=par ;;
