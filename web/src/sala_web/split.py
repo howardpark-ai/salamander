@@ -1,7 +1,8 @@
 """The split between the screens and the sessions: a Caddy configuration for the machine that draws the screens, made from sides.py.
 
     python -m sala_web.split --name <name> --port <port> --bind <private address> --cert <pem> --tls-key <pem> --key-file <file> \\
-        --socket <sala-web's socket> --session-address <private address:port> --session-name <name> [--session-ca <pem>]
+        --socket <sala-web's socket> --session-address <private address:port> --session-name <name> --relay-address <private address> \\
+        [--session-ca <pem>]
 
 The site is a key door (docs/web-proxy.md): a call without the trusted-proxy key is a bare 401 before any route is chosen. A SCREEN route goes to the
 sala-web on this machine. Everything else, the terminal and any path or method nobody placed included, goes to the listener the session machine
@@ -61,6 +62,7 @@ class Door:
     socket: str             # this machine's sala-web
     session_address: str    # the sessions' listener, address:port
     session_name: str       # the certificate name of that listener
+    relay_address: str      # where the relay calls from: its X-Forwarded-For is appended to, anyone else's is replaced
     session_ca: str = ""    # empty: the system's trust store
 
 
@@ -163,7 +165,9 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
     signout = SIGNOUT in screens
     if signout:
         matchers.append(matcher("signout", "GET", [SIGNOUT]))
+        # the screens' answer holds the cookie deletions: copied first, so the browser gets them when the sessions' side gives no answer
         routes.append(here("@signout", "\t@ended status 303", "\thandle_response @ended {",
+                           "\t\tcopy_response_headers {", "\t\t\tinclude Set-Cookie", "\t\t}",
                            *("\t\t" + line for line in there("", "").splitlines()), "\t}"))
     for label, methods, paths, extra in (
         # the sign-in routes keep X-Forwarded-For: their per-client limits count by it
@@ -186,6 +190,8 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
         "\tgrace_period 3s\n"
         "\tservers {\n"
         "\t\tprotocols h1 h2\n"
+        # the sign-in limits count by the caller's address, which the relay wrote: without this Caddy puts the relay's own in its place
+        f"\t\ttrusted_proxies static {_private(door.relay_address)}\n"
         "\t}\n"
         f"{LOG_FILTER}"
         "}\n"
@@ -209,7 +215,7 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m sala_web.split", description=__doc__.split("\n", 1)[0])
-    for flag in ("name", "bind", "cert", "tls-key", "key-file", "socket", "session-address", "session-name"):
+    for flag in ("name", "bind", "cert", "tls-key", "key-file", "socket", "session-address", "session-name", "relay-address"):
         parser.add_argument(f"--{flag}", required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--session-ca", default="")

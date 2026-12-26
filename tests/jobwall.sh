@@ -2,10 +2,13 @@
 # tests/jobwall.sh — job walls (lib/jobwall.py, and what `sala job` does with a walled job; docs/units.md "Walled jobs"). Nothing here runs as root or
 # touches this machine: the applier's files go under $T/root (SALA_WALL_ROOT), and systemctl, systemd-sysusers, nft, ip, journalctl, systemd-run and
 # userdel are stubs that log their arguments; the approved list and the code are temporary git repos; the records are a file; stackshot's client is a stub.
+# What the applier reads there stands for root's own clones, and the test's user stands for root (the applier counts it as such when it is not root).
 #   account  the name of a wall: job-<member>-<board>, job-ops-<board>, at most 31 characters
 #   apply    units, code, the firewall rule and switches made to match the list; a second pass changes nothing; a failed read changes nothing
 #   forged   a record that names another member, script, argument, sign-in name or account runs nothing
 #   refused  what the list may not ask for, whoever approved it
+#   trust    nothing another account can write is read or run: the owner's checkout, settings file and programs; a path others can write is refused
+#   sign-ins the root-only store; a unit is handed the names of its entry and no other; a missing one keeps the job off; the model's environment; the daily cap
 #   after    a walled run reported as a user job's: the run record, one retry, the failed-job item, job-ok, a one-off archived
 #   sala job on/off writes the record; list reads the applier's off file; remove refuses
 #   remove   the undo
@@ -15,6 +18,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
 # as root the applier ignores every test override and would act on this machine
 [ "$(id -u)" != 0 ] || { echo "jobwall: not run as root"; exit 1; }
+umask 022   # a folder its group can write is one the applier refuses, unless the group is the running one
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-jobwall.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 trap 'exec 8<&-; rm -rf "$T"' EXIT
@@ -32,7 +36,7 @@ mkdir -p "$HOME" "$T/bin" "$T/u" "$T/log" "$SALA_JOB_SYSTEM_DIR" "$XDG_CONFIG_HO
 
 # one stub for every system command, told apart by its own name
 cat > "$T/bin/stub" <<'PY'
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 import glob, json, os, re, sys
 T = os.environ["W"]; me = os.path.basename(sys.argv[0]); a = sys.argv[1:]
 open(os.path.join(T, me + ".log"), "a").write(" ".join(a) + "\n")
@@ -121,7 +125,7 @@ def read(f):
     return open(f).read() if os.path.exists(f) else ""
 def sh(*a, env=None, data=None):
     return subprocess.run(a, capture_output=True, text=True, env={**os.environ, **(env or {})}, input=data if data is not None else "", timeout=60)
-def wall(*a, env=None): return sh(sys.executable, "-I", "-S", os.path.join(ROOT, "lib", "jobwall.py"), *a, env=env)
+def wall(*a, env=None, data=None): return sh(sys.executable, "-I", "-S", os.path.join(ROOT, "lib", "jobwall.py"), *a, env=env, data=data)
 def sala(*a, env=None, data=None): return sh("bash", os.path.join(ROOT, "bin", "salamander"), "job", *a, env=env, data=data)
 def git(d, *a): subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
 def commit(d):
@@ -131,14 +135,20 @@ def put(f, text, mode=0o644):
     open(f, "w").write(text); os.chmod(f, mode)
 
 HOST = socket.gethostname().split(".")[0].lower()
-REPO = os.path.realpath(p("repo"))
-os.makedirs(REPO); git(REPO, "init", "-q")
-put(REPO + "/jobs/run.sh", "#!/bin/bash\necho hello\n", 0o755)
-put(REPO + "/jobs/helper.py", "print()\n")
-put(REPO + "/projects/secret.txt", "private\n")
-put(REPO + "/other/unlisted.txt", "not listed\n")
-os.makedirs(REPO + "/linked"); os.symlink("/etc/hostname", REPO + "/linked/out"); put(REPO + "/linked/run.sh", "#!/bin/bash\n", 0o755)
-commit(REPO)
+def clone(a, b): subprocess.run(["git", "clone", "-q", a, b], check=True, capture_output=True)
+# SRC is what was released (the remote), CODECO root's clone of it, REPO the owner's checkout: the path the list and the records name, never read
+SRC, CODECO, REPO = p("released"), p("codeco"), os.path.realpath(p("repo"))
+os.makedirs(SRC); git(SRC, "init", "-q", "-b", "main")
+put(SRC + "/jobs/run.sh", "#!/bin/bash\necho hello\n", 0o755)
+put(SRC + "/jobs/helper.py", "print()\n")
+put(SRC + "/projects/secret.txt", "private\n")
+put(SRC + "/other/unlisted.txt", "not listed\n")
+os.makedirs(SRC + "/linked"); os.symlink("/etc/hostname", SRC + "/linked/out"); put(SRC + "/linked/run.sh", "#!/bin/bash\n", 0o755)
+commit(SRC)
+clone(SRC, CODECO)
+clone(SRC, REPO)
+put(REPO + "/jobs/run.sh", "#!/bin/bash\necho committed by the owner\n", 0o755); commit(REPO)
+put(REPO + "/jobs/helper.py", "print('not committed')\n")
 os.makedirs(p("listsrc")); git(p("listsrc"), "init", "-q", "-b", "main")
 
 def job(name, **kw):
@@ -164,10 +174,17 @@ demand = job("by-hand", trigger="on-demand", schedule=[])
 once = job("once", trigger="one-off", member="bo")
 ALL = [canary, ops, demand, once]
 publish(ALL)
-subprocess.run(["git", "clone", "-q", p("listsrc"), p("listco")], check=True)
+clone(p("listsrc"), p("listco"))
 records([record(e) for e in ALL])
-put(p("config.json"), json.dumps({"owner": "owner-account", "salamander": ROOT, "list_repo": p("listco"), "list_path": "list.json", "list_ref": "origin/main",
-                                  "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}))
+# the applier's copy of sala is a copy, as an install makes: a checkout may hold links that lead where others can write (a .venv into a shared tool folder)
+for part in ("bin", "lib"): shutil.copytree(os.path.join(ROOT, part), p("sala", part), ignore=shutil.ignore_patterns("__pycache__"))
+put(p("config.json"), json.dumps({"owner": "owner-account", "salamander": p("sala"), "list_repo": p("listco"), "list_path": "list.json", "list_ref": "origin/main",
+                                  "client": p("bin/client"), "clones": {REPO: CODECO}, "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}), 0o600)
+# as an install makes them: what root alone reads (the settings, its clones, what they fetch from) is closed to every other account
+for d in (SRC, CODECO, p("listsrc"), p("listco")): os.chmod(d, 0o700)
+# every job above names the sign-in "mail": each wall the cases build has one stored
+for account in ("job-ann-demo", "job-ops-demo", "job-bo-demo", "job-cy-demo", "job-cy-other"):
+    put(r("etc/sala-jobs/signins", account, "mail"), "stub\n", 0o600)
 
 print("account")
 check("a member's wall", jobwall.account_of("ann", "demo") == "job-ann-demo")
@@ -178,23 +195,37 @@ check("a character a user name cannot hold", re.fullmatch(r"job--ann-de-mo-[0-9a
 for label, one, two in (("a hyphen in one name or the other", ("a-b", "c"), ("a", "b-c")), ("a member who reads as the operations wall", ("ops-x", "y"), ("", "x-y"))):
     check("two walls never get one user: " + label, jobwall.account_of(*one) != jobwall.account_of(*two), (jobwall.account_of(*one), jobwall.account_of(*two)))
 check("the verb prints it", wall("account", "--board", "demo", "--member", "ann").stdout.strip() == "job-ann-demo")
+ADDRESS = "Cy.Demo+jobs@example.invalid"      # an invited member is recorded by their address
+hidden = jobwall.account_of(ADDRESS, "demo")
+check("a member recorded by an address gets the board's name and a hash, and no part of the address", re.fullmatch(r"job--demo-[0-9a-f]{12}", hidden) and len(hidden) <= 31, hidden)
+check("two such members get two walls", hidden != jobwall.account_of("bo@example.invalid", "demo"))
 
 print("as root")
 # guard and after run as root under the walled unit's PATH: acted out here with the user id and the run stubbed, nothing is run
 import pwd
-seen, real = [], (os.geteuid, pwd.getpwnam, jobwall.run, os.environ["PATH"])
+seen, envs, real, real_env = [], [], (os.geteuid, pwd.getpwnam, jobwall.run), dict(os.environ)
 unit_path = next(w for w in jobwall.service_text(job("x"), "job-ann-demo", "/c", []).split() if w.startswith("PATH="))[5:]
-os.environ["PATH"] = unit_path
+hook = {"INVOCATION_ID": "abc123", "SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "0"}
+os.environ.update(hook, PATH=unit_path, SALA_WALL_NFT="/srv/demo/o/nft", SALA_WALL_CONFIG="/srv/demo/o/c.json", GIT_SSH_COMMAND="/srv/demo/o/ssh",
+                  BASH_ENV="/srv/demo/o/env", PYTHONPATH="/srv/demo/o", HOME="/srv/demo/o")
 os.geteuid = lambda: 0
 pwd.getpwnam = lambda n: type("P", (), {"pw_dir": "/srv/demo/o", "pw_uid": 1, "pw_gid": 1})()
-jobwall.run = lambda argv, *a, **k: seen.append(argv)
+jobwall.run = lambda argv, timeout=60, data=None, env=None: (seen.append(argv), envs.append(env))
 try:
     with contextlib.redirect_stdout(io.StringIO()):
         jobwall.main(["account", "--board", "demo"])
-    jobwall.as_owner({"owner": "o"}, ["git", "status"])
+    started = dict(os.environ)
+    jobwall.as_owner({"owner": "o", "client": "/usr/bin/true"}, ["/usr/bin/true"])
 finally:
-    os.geteuid, pwd.getpwnam, jobwall.run, os.environ["PATH"] = real
+    os.geteuid, pwd.getpwnam, jobwall.run = real
+    os.environ.clear(); os.environ.update(real_env)
+check("as root, only what systemd hands a hook is kept of the environment it was started with",
+      started == dict(hook, PATH=jobwall.ROOT_PATH, HOME="/root", LANG="C.UTF-8"), started)
 check("the owner is reached through runuser by its full path", seen and os.path.isabs(seen[0][0]) and seen[0][0].endswith("/runuser"), (seen, unit_path))
+env = envs[0] if envs else {}
+check("nothing of the owner's is on the PATH there", env.get("PATH") and not [d for d in env["PATH"].split(":") if d.startswith("/srv/demo")], env)
+check("nor is a settings file, a stackshot checkout or a uv of the owner's used", (env.get("SALA_CONFIG"), env.get("SALA_STACKSHOT_CLIENT"), env.get("SALA_STACKSHOT_DIR"), env.get("SALA_STACKSHOT_UV"), env.get("PYTHONNOUSERSITE"))
+      == ("/dev/null", "/usr/bin/true", "", "/usr/local/lib/sala-jobs/tools/uv", "1") and env.get("HOME") == "/srv/demo/o" and not {"BASH_ENV", "PYTHONPATH", "SALA_ROOT"} & set(env), env)
 
 print("apply")
 q = wall("apply")
@@ -210,6 +241,8 @@ code = r("usr/local/lib/sala-jobs/code/job-ann-demo/canary")
 check("ExecStart is the copied script and its arguments, each quoted", 'ExecStart="%s/jobs/run.sh" "--say" "hello" "--n=3,4"' % code in s.splitlines(), s)
 check("the listed code is copied", os.path.isfile(code + "/jobs/run.sh") and os.path.isfile(code + "/jobs/helper.py"))
 check("nothing else of the repo is", not os.path.exists(code + "/projects") and not os.path.exists(code + "/other"))
+check("the code is the released one, not the owner's checkout", read(code + "/jobs/run.sh") == "#!/bin/bash\necho hello\n" and read(code + "/jobs/helper.py") == "print()\n",
+      read(code + "/jobs/run.sh") + read(code + "/jobs/helper.py"))
 check("the copy is not readable by others", stat.S_IMODE(os.stat(code + "/jobs/run.sh").st_mode) == 0o750 and stat.S_IMODE(os.stat(code).st_mode) == 0o750)
 check("the operations job runs as the board's operations user", "User=job-ops-demo" in read(r("etc/systemd/system/ops-report.service")))
 check("an on-demand job has a service and no timer", os.path.isfile(r("etc/systemd/system/by-hand.service")) and not os.path.exists(r("etc/systemd/system/by-hand.timer")))
@@ -244,6 +277,35 @@ records([record(e) for e in ALL[1:]])
 wall("apply")
 check("no record: off", os.path.exists(off) and "canary.timer" not in read(p("active")).split())
 records([record(e) for e in ALL]); wall("apply")
+
+print("a member recorded by an address")
+invited = job("invited", member=ADDRESS, sign_ins=[])
+publish(ALL + [invited]); records([record(e) for e in ALL + [invited]])
+put(p("client.log"), "")
+q = wall("apply")
+made = read(r("etc/systemd/system/invited.service"))
+check("their job is walled, under the account with no address in it", q.returncode == 0 and "User=" + hidden in made.splitlines() and os.path.isfile(r("usr/local/lib/sala-jobs/code", hidden, "invited/jobs/run.sh")), q.stdout + made)
+def spelled():      # everything the applier wrote, printed or posted, file names included
+    out = q.stdout + q.stderr + read(p("client.log")) + read(p("passwd"))
+    for base in (r("etc"), r("var"), r("usr")):
+        for d, _, files in os.walk(base):
+            out += d + " ".join(files) + "".join(read(os.path.join(d, f)) for f in files)
+    return out.lower()
+check("no unit, path, account or log spells the address", "cy.demo" not in spelled() and "example.invalid" not in spelled())
+publish(ALL); records([record(e) for e in ALL]); wall("apply"); wall("apply")
+
+print("a member who leaves")
+put(p("systemctl.log"), "")
+records([record(canary, member_left=True)] + [record(e) for e in ALL[1:]])
+q = wall("apply")
+log = read(p("systemctl.log")).splitlines()
+check("their job is off, and its run in flight is stopped with its timer", q.returncode == 0 and os.path.exists(off) and "stop canary.service" in log and "canary.timer" not in read(p("active")).split(), log)
+check("nobody else's run is", not [l for l in log if l.startswith("stop ") and l.endswith(".service") and l != "stop canary.service"], log)
+put(p("stop.fail"), "")
+q = wall("apply")
+check("a run that was not stopped is said, and tried again", "canary: its member left and its run was not stopped" in q.stdout and "stop canary.service" in read(p("systemctl.log")), q.stdout)
+os.unlink(p("stop.fail"))
+records([record(e) for e in ALL]); wall("apply"); wall("apply")
 
 print("forged records")
 before = read(unit)
@@ -367,11 +429,15 @@ def bad_entry(field, payload):
     elif field == "port": e["allow"] = [{"address": "198.51.100.9", "port": "9443" + payload}]
     else: e[field] = e.get(field, "repeating" if field == "trigger" else "") + payload
     return e
-# a description is prose: it is escaped where it is written, not refused (checked below)
+# a description is prose: it is escaped where it is written, not refused (checked below). A member is the name as the record has it: it is written nowhere,
+# and the account name is made from a hash of it
 PROSE = ("a specifier", "a quote", "an apostrophe", "a backslash", "a variable")
 for field in FIELDS:
-    through = [label for label, payload in BAD if not (field == "description" and label in PROSE) and not jobwall.refusals(bad_entry(field, payload), {})]
+    free = {"description": PROSE, "member": PROSE + ("a step up",)}.get(field, ())
+    through = [label for label, payload in BAD if label not in free and not jobwall.refusals(bad_entry(field, payload), {})]
     check(field + " holds none of them", not through, through)
+odd = [jobwall.account_of("ann" + payload, "demo") for label, payload in BAD]
+check("a member name of any shape gives a plain account name with nothing of it", all(re.fullmatch(r"job--demo-[0-9a-f]{12}", n) for n in odd), odd)
 plain = dict(solo, schedule=["OnCalendar=Mon..Fri *-*-* 03:00:00"], description="caf" + chr(0xE9) + " report (weekly): a+b, c/d " + chr(0x2014) + " done...", args="")
 check("and plain values pass", not jobwall.refusals(solo, {}) and not jobwall.refusals(plain, {}), jobwall.refusals(solo, {}) + jobwall.refusals(plain, {}))
 
@@ -455,10 +521,10 @@ passes()
 check("and both are closed once they are right", sorted(posts("job-ok")) == ["sala-wall-refused-canary.service", "sala-wall-refused-rogue.service"], read(p("client.log")))
 quiet()
 put(p("config.json.good"), read(p("config.json")))
-put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json"))), salamander=p("no-checkout"))))
+put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json"))), salamander=p("no-checkout"))), 0o600)
 publish(ALL + [new]); records([record(e) for e in ALL] + [record(new)])
 q = wall("apply")
-put(p("config.json"), read(p("config.json.good")))
+put(p("config.json"), read(p("config.json.good")), 0o600)
 passes()
 check("an alert that could not be run is tried at the next pass", posts() == ["sala-wall-refused-newbie.service"], q.stdout + read(p("client.log")))
 publish(ALL); records([record(e) for e in ALL]); wall("apply")
@@ -528,6 +594,150 @@ git(p("listco"), "remote", "set-url", "origin", url)
 records([record(e) for e in ALL])
 q = wall("apply")
 check("fetched again: exit 0, and the line is gone", q.returncode == 0 and "not fetched" not in read(r("var/lib/sala-jobs/status.json")), q.stdout)
+
+print("nothing another account can write is read or run")
+had = snapshot()
+@contextlib.contextmanager
+def open_to_all(path):
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    os.chmod(path, mode | 0o002)
+    try:
+        yield
+    finally:
+        os.chmod(path, mode)
+put(p("sala-copy/bin/salamander"), "#!/bin/bash\n", 0o755)
+def config_with(**kw): put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json.good"))), **kw)), 0o600)
+for label, path, extra in (("the settings file", p("config.json"), {}), ("a file of the list's clone", p("listco/list.json"), {}),
+                           ("the list's clone's git settings", p("listco/.git/config"), {}), ("a folder of sala", p("sala-copy/bin"), {"salamander": p("sala-copy")}),
+                           ("stackshot's client", p("bin/client"), {}), ("what the records command reads", p("records.json"), {})):
+    config_with(**extra)
+    with open_to_all(path):
+        q = wall("apply")
+    check(label + " others can write: exit 1, nothing changed", q.returncode == 1 and snapshot() == had and "can be changed by another account" in q.stdout
+          and "nothing was changed" in q.stdout, q.stdout + q.stderr[-600:])
+config_with()
+def code_refused(label, q, why):
+    check(label + ": its jobs are refused, their units stay, switched off",
+          q.returncode == 0 and "canary: refused: " in q.stdout and why in q.stdout and read(unit) == had[unit] and os.path.exists(off) and "canary.timer" not in read(p("active")).split(),
+          q.stdout + q.stderr[-600:])
+    config_with(); wall("apply")
+with open_to_all(CODECO + "/jobs/run.sh"):
+    q = wall("apply")
+code_refused("a file of the code's clone others can write", q, "can be changed by another account")
+config_with(clones={})
+code_refused("a repo with no clone", wall("apply"), "no root-owned clone")
+config_with(clones={REPO: p("nowhere")})
+code_refused("a clone that is not there", wall("apply"), "is no clone")
+put(CODECO + "/.git/objects/info/alternates", REPO + "/.git/objects\n")
+q = wall("apply")
+os.unlink(CODECO + "/.git/objects/info/alternates")
+code_refused("a clone that borrows another repo's objects", q, "borrows")
+os.makedirs(p("shared")); os.chmod(p("shared"), 0o777)
+clone(SRC, p("shared/released"))
+git(CODECO, "remote", "set-url", "origin", p("shared/released"))
+q = wall("apply")
+git(CODECO, "remote", "set-url", "origin", SRC)
+code_refused("a clone that fetches from a folder others can write", q, "can be changed by another account")
+os.symlink(p("shared/released/jobs/run.sh"), CODECO + "/.git/way-out")
+q = wall("apply")
+os.unlink(CODECO + "/.git/way-out")
+code_refused("a link that leads where others can write", q, "can be changed by another account")
+
+@contextlib.contextmanager
+def readable(path):
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    os.chmod(path, mode | (0o005 if os.path.isdir(path) else 0o004))
+    try:
+        yield
+    finally:
+        os.chmod(path, mode)
+had = snapshot()
+for label, path in (("the settings file", p("config.json")), ("the list's clone", p("listco")), ("what the list's clone fetches from", p("listsrc"))):
+    with readable(path):
+        q = wall("apply")
+    check(label + " others can read, a walled job among them: exit 1, nothing changed", q.returncode == 1 and snapshot() == had and "can be read by another account" in q.stdout
+          and "nothing was changed" in q.stdout, q.stdout + q.stderr[-600:])
+for label, path in (("a code clone", CODECO), ("what a code clone fetches from", SRC)):
+    with readable(path):
+        q = wall("apply")
+    code_refused(label + " others can read", q, "can be read by another account")
+
+# a link is followed hop by hop, and a folder it leads to is checked like the tree it is in
+for d in ("elsewhere", "linked-folder", "linked-hop", "linked-gone", "linked-fine"): os.makedirs(p(d))
+put(p("elsewhere/loose"), "x"); os.chmod(p("elsewhere/loose"), 0o666)
+os.symlink(p("elsewhere"), p("linked-folder/out"))
+check("a link to a folder that holds a file others can write is refused", "elsewhere/loose can be changed" in jobwall.unsafe(p("linked-folder"), tree=True), jobwall.unsafe(p("linked-folder"), tree=True))
+put(p("kept-file"), "x")
+os.symlink(p("kept-file"), p("shared/middle"))
+os.symlink(p("shared/middle"), p("linked-hop/a"))
+check("a chain of links with a middle hop in a folder others can write is refused", "shared can be changed" in jobwall.unsafe(p("linked-hop"), tree=True)
+      and "shared can be changed" in jobwall.unsafe(p("linked-hop/a")), (jobwall.unsafe(p("linked-hop"), tree=True), jobwall.unsafe(p("linked-hop/a"))))
+os.makedirs(p("sticky")); os.chmod(p("sticky"), 0o1777)
+os.symlink(p("sticky/nothing"), p("linked-gone/a"))
+check("a link to a name anyone could make is refused", "sticky" in jobwall.unsafe(p("linked-gone"), tree=True), jobwall.unsafe(p("linked-gone"), tree=True))
+os.makedirs(p("fine/sub")); put(p("fine/sub/f"), "x")
+os.symlink("../fine", p("linked-fine/folder")); os.symlink("folder/sub/f", p("linked-fine/file")); os.symlink(".", p("fine/sub/itself"))
+check("links that lead only where root alone can write pass", not jobwall.unsafe(p("linked-fine"), tree=True), jobwall.unsafe(p("linked-fine"), tree=True))
+os.symlink("round", p("linked-gone/round"))
+os.unlink(p("linked-gone/a"))
+check("a link that leads back to itself is refused", jobwall.unsafe(p("linked-gone"), tree=True), "passed")
+
+tool = r("usr/local/lib/sala-jobs/tools/uv")
+put(tool, "#!/bin/sh\n", 0o755)
+had = snapshot()
+with open_to_all(tool):
+    q = wall("apply")
+check("a tool the walled jobs run that others can write: exit 1, nothing changed", q.returncode == 1 and snapshot() == had and "tools/uv can be changed by another account" in q.stdout
+      and "nothing was changed" in q.stdout, q.stdout + q.stderr[-600:])
+os.unlink(tool)
+
+lock = r("run/sala-jobs.lock")
+for label, before in (("one that is there already", 0o644), ("a new one", None)):
+    if before is None: os.unlink(lock)
+    else: os.chmod(lock, before)
+    q = wall("apply")
+    check("the applier's lock is root's alone, so no walled job can hold it: " + label, q.returncode == 0 and stat.S_IMODE(os.stat(lock).st_mode) == 0o600, oct(os.stat(lock).st_mode))
+
+had = snapshot()
+put(p("applier/jobwall.py"), read(os.path.join(ROOT, "lib", "jobwall.py")))
+with open_to_all(p("applier/jobwall.py")):
+    for verb in (["apply"], ["remove"], ["guard", "canary"], ["after", "canary"]):
+        q = sh(sys.executable, "-I", "-S", p("applier/jobwall.py"), *verb)
+        check("an applier others can write does not run " + verb[0], q.returncode == 1 and "this applier is not run" in q.stdout and snapshot() == had, q.stdout + q.stderr[-600:])
+check("a path that is no full path, or is not there", "not a full path" in jobwall.unsafe("listco") and "is not there" in jobwall.unsafe(p("nowhere")) and not jobwall.unsafe(p("nowhere"), missing_ok=True))
+check("and a root-owned one passes", not jobwall.unsafe("/usr/bin/env"), jobwall.unsafe("/usr/bin/env"))
+
+git(CODECO, "remote", "set-url", "origin", p("nowhere"))
+q = wall("apply")
+check("a code clone not fetched: exit 1, the last fetched code, and said so", q.returncode == 1 and not os.path.exists(off) and "the last fetched code is used" in q.stdout
+      and "not fetched" in read(r("var/lib/sala-jobs/status.json")), q.stdout)
+git(CODECO, "remote", "set-url", "origin", SRC)
+put(SRC + "/jobs/helper.py", "print('released later')\n"); commit(SRC)
+q = wall("apply")
+check("code released later is copied at the next pass", q.returncode == 0 and read(r("usr/local/lib/sala-jobs/code/job-ann-demo/canary/jobs/helper.py")) == "print('released later')\n", q.stdout)
+put(SRC + "/jobs/helper.py", "print()\n"); commit(SRC); wall("apply")
+
+print("nothing of the owner's runs: its settings file, its programs, its python files")
+ran = p("ran")
+trap = "#!/bin/sh\necho \"$0\" >> %s\nexit 1\n" % ran
+for name in ("uv", "python3", "python", "bash", "cat", "git", "systemctl", "runuser", "claude", "nft", "flock", "jq", "env"):
+    put(p("home/.local/bin", name), trap, 0o755)
+put(p("home/.config/salamander/config"), "echo settings >> %s\n" % ran)
+site = sh(sys.executable, "-c", "import site; print(site.getusersitepackages())").stdout.strip()
+put(os.path.join(site, "usercustomize.py"), "open(%r, 'a').write('python files\\n')\n" % ran)
+theirs = {"PATH": p("home/.local/bin") + ":" + os.environ["PATH"], "SALA_CONFIG": p("home/.config/salamander/config"), "SALA_STACKSHOT_CLIENT": p("home/.local/bin/uv"),
+          "SALA_STACKSHOT_UV": p("home/.local/bin/uv")}
+quiet()
+for _ in range(2):
+    put(p("journal"), "boom\n")
+    q = wall("after", "canary", env=dict(theirs, SERVICE_RESULT="exit-code", EXIT_CODE="exited", EXIT_STATUS="2", INVOCATION_ID="abc123"))
+publish(ALL + [new]); records([record(e) for e in ALL] + [record(new)])
+r2 = wall("apply", env=theirs)
+check("a run and a rejection are reported", sorted(posts()) == ["canary.service", "sala-wall-refused-newbie.service"], q.stdout + r2.stdout + read(p("client.log")))
+check("and nothing of the owner's ran", not read(ran), read(ran))
+shutil.rmtree(p("home/.local")); shutil.rmtree(p("home/.config/salamander")); os.makedirs(p("home/.config/salamander"))
+publish(ALL); records([record(e) for e in ALL]); wall("apply")
+put(p("journal"), "all done\n"); wall("after", "canary", env={"SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "0", "INVOCATION_ID": "abc123"})
 
 print("the firewall")
 os.unlink(p("nft.loaded"))
@@ -623,6 +833,146 @@ q = sala("run", "canary")
 check("run refuses a walled job", q.returncode == 1, q.stdout + q.stderr)
 records([record(e) for e in ALL]); wall("apply")
 
+print("the sign-in store")
+store = lambda *a: r("etc/sala-jobs/signins", *a)
+q = wall("signin", "set", "job-ann-demo", "bank", data="s3cret-value\n")
+check("set stores what comes in on stdin, and prints no value", q.returncode == 0 and read(store("job-ann-demo", "bank")) == "s3cret-value\n" and "s3cret" not in q.stdout + q.stderr
+      and "job-ann-demo bank: stored" in q.stdout, q.stdout + q.stderr)
+check("the value is mode 600 and its folders 700", stat.S_IMODE(os.stat(store("job-ann-demo", "bank")).st_mode) == 0o600
+      and stat.S_IMODE(os.stat(store("job-ann-demo")).st_mode) == 0o700 and stat.S_IMODE(os.stat(store()).st_mode) == 0o700)
+q = wall("signin", "list", "job-ann-demo")
+check("list names them and prints no value", q.returncode == 0 and q.stdout.split("\n")[:2] == ["job-ann-demo bank", "job-ann-demo mail"] and "s3cret" not in q.stdout, q.stdout)
+check("list with no wall names every wall's", "job-bo-demo mail" in wall("signin", "list").stdout)
+for label, args, data in (("no verb prints a value", ("get", "job-ann-demo", "bank"), "x"), ("an account that is no wall", ("set", "hp", "bank"), "x"),
+                          ("a wall that is a path", ("set", "job-a/../x", "bank"), "x"), ("a name that is a path", ("set", "job-ann-demo", "../bank"), "x")):
+    q = wall("signin", *args, data=data)
+    check(label + ": refused", q.returncode == 2 and "s3cret" not in q.stdout + q.stderr and not os.path.exists(store("hp")), q.stdout + q.stderr)
+for label, data in (("an empty value", ""), ("a value over the limit", "x" * (jobwall.SIGN_IN_MAX + 1))):
+    q = wall("signin", "set", "job-ann-demo", "bank", data=data)
+    check(label + ": nothing stored", q.returncode == 1 and read(store("job-ann-demo", "bank")) == "s3cret-value\n", q.stdout + q.stderr)
+q = wall("signin", "rm", "job-ann-demo", "bank")
+check("rm deletes one", q.returncode == 0 and not os.path.exists(store("job-ann-demo", "bank")) and os.path.exists(store("job-ann-demo", "mail")), q.stdout)
+
+print("a unit is handed the sign-ins its entry names, and no other")
+creds = lambda s: [l for l in s.splitlines() if l.startswith("LoadCredential=")]
+MODEL_ENV = ("CLAUDE_CODE_USE_BEDROCK", "AWS_", "ANTHROPIC_", "SALA_WALL_CAP_USD")
+model_env = lambda s: [l[len("Environment="):] for l in s.splitlines() if l.startswith("Environment=") and l[len("Environment="):].startswith(MODEL_ENV)]
+check("canary is handed mail, from its own wall's folder", creds(read(unit)) == ["LoadCredential=mail:/etc/sala-jobs/signins/job-ann-demo/mail"], read(unit))
+none = job("plain", sign_ins=[])
+listed(ALL + [none]); q = wall("apply")
+plain_unit = r("etc/systemd/system/plain.service")
+check("a job that names none is handed none", os.path.isfile(plain_unit) and not creds(read(plain_unit)) and not model_env(read(plain_unit)), q.stdout)
+signed = job("signed", sign_ins=["mail", "bank"])
+signed_unit, signed_off = r("etc/systemd/system/signed.service"), r("var/lib/sala-jobs/off/signed")
+quiet(); listed(ALL + [signed]); q = passes()
+check("a sign-in the store does not hold: the job is off, and said so", os.path.exists(signed_off) and "signed.timer" not in read(p("active")).split(), q.stdout)
+check("and posted once", posts() == ["sala-wall-refused-signed.service"] and "holds no sign-in bank" in read(p("state/salamander/job-runs/sala-wall-refused-signed.jsonl")), read(p("client.log")))
+check("another wall's copy of it does not count", wall("signin", "set", "job-bo-demo", "bank", data="x").returncode == 0 and "no sign-in bank" in wall("apply").stdout)
+wall("signin", "rm", "job-bo-demo", "bank")
+wall("signin", "set", "job-ann-demo", "bank", data="x"); quiet(); q = passes()
+check("stored: the job is on, and the alert closed", not os.path.exists(signed_off) and "signed.timer" in read(p("active")).split() and posts("job-ok") == ["sala-wall-refused-signed.service"], q.stdout)
+check("and handed both", creds(read(signed_unit)) == ["LoadCredential=%s:/etc/sala-jobs/signins/job-ann-demo/%s" % (s, s) for s in ("bank", "mail")], read(signed_unit))
+with open_to_all(store("job-ann-demo", "bank")):
+    q = wall("apply")
+check("a stored value others can write counts as not there", os.path.exists(signed_off) and "no sign-in bank" in q.stdout, q.stdout)
+listed(ALL); wall("apply")
+
+print("the model")
+thinker = job("thinker", sign_ins=["bedrock"])
+thinker_unit, thinker_off = r("etc/systemd/system/thinker.service"), r("var/lib/sala-jobs/off/thinker")
+wall("signin", "set", "job-ann-demo", "bedrock", data="[default]\naws_access_key_id = stub\n")
+listed(ALL + [thinker]); q = wall("apply")
+check("with no model section in the settings a model job is off", os.path.exists(thinker_off) and "names no region and daily_usd" in q.stdout, q.stdout)
+MODEL = {"region": "us-east-1", "daily_usd": 5}
+config_with(model=MODEL); q = wall("apply")
+s = read(thinker_unit)
+check("with one it is on", not os.path.exists(thinker_off) and "thinker.timer" in read(p("active")).split(), q.stdout)
+check("its unit holds the Bedrock environment, the key by its credentials path, and the cap", model_env(s) == [
+    "CLAUDE_CODE_USE_BEDROCK=1", "AWS_SHARED_CREDENTIALS_FILE=%d/bedrock", "AWS_REGION=us-east-1", "ANTHROPIC_BEDROCK_REGION_PREFIX=global",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL=global.anthropic.claude-opus-5-5", "ANTHROPIC_DEFAULT_SONNET_MODEL=global.anthropic.claude-sonnet-5-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL=global.anthropic.claude-haiku-5-5", "SALA_WALL_CAP_USD=5"] and creds(s) == ["LoadCredential=bedrock:/etc/sala-jobs/signins/job-ann-demo/bedrock"], s)
+check("a job beside it that does not name the key gets none of it", not model_env(read(unit)), read(unit))
+lane = read(os.path.join(ROOT, "lib", "common.sh"))
+check("the model ids are the Bedrock lane's", all(":=%s}" % jobwall.MODEL_DEFAULTS[k] in lane for k in ("opus", "sonnet", "haiku")))
+wrapper = r("usr/local/lib/sala-jobs/bin/claude")
+check("claude on a wall's PATH is the capped one", os.access(wrapper, os.X_OK) and read(wrapper).splitlines()[1] == 'exec /usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py claude "$@"'
+      and " PATH=/usr/local/lib/sala-jobs/bin:" in s, read(wrapper) + s)
+for label, kw in (("a region that adds a line", {"region": "us-east-1\nUser=root"}), ("no cap", {"daily_usd": None}), ("a cap of nothing", {"daily_usd": 0}),
+                  ("a cap that is text", {"daily_usd": "5"}), ("a cap that is a flag", {"daily_usd": True}), ("an unknown prefix", {"prefix": "x y"}),
+                  ("a model id with a space", {"opus": "a b"}), ("a key name that is a path", {"sign_in": "../x"})):
+    check("the settings may not hold " + label, jobwall.model_of({"model": dict(MODEL, **kw)}) is None)
+config_with(); listed(ALL); wall("apply")
+
+print("the daily cap")
+import ast, datetime
+table = next(n.value for n in ast.parse(read(os.path.join(ROOT, "web", "src", "sala_web", "spend.py"))).body
+             if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PRICES")
+check("the prices are the usage page's", jobwall.PRICES == ast.literal_eval(table), sorted(set(jobwall.PRICES.items()) ^ set(ast.literal_eval(table).items())))
+def reply(out, when=None, model="global.anthropic.claude-sonnet-5-6-v1:0", mid="m1", **use):
+    when = when or datetime.datetime.now(datetime.timezone.utc)
+    return json.dumps({"timestamp": when.isoformat().replace("+00:00", "Z"), "message": {"id": mid, "model": model, "usage": dict(use, output_tokens=out)}}) + "\n"
+def transcript(folder, *lines): put(os.path.join(folder, "projects", "x", "s.jsonl"), "".join(lines))
+cfg_dir = p("claude-config")
+M = 1000000
+KST = datetime.timezone(datetime.timedelta(hours=9))
+noon = datetime.datetime(2026, 1, 15, 12, 0, tzinfo=KST)
+at_kst = lambda day, hour: datetime.datetime(2026, 1, day, hour, 30, tzinfo=KST).astimezone(datetime.timezone.utc)
+transcript(cfg_dir, reply(M, at_kst(15, 0), mid="a"), reply(M, at_kst(14, 23), mid="b"), "not json \"usage\"\n")
+check("the day starts at 00:00 KST", jobwall.spent_today(cfg_dir, noon.timestamp()) == 10, jobwall.spent_today(cfg_dir, noon.timestamp()))
+transcript(cfg_dir, reply(10, at_kst(15, 1), mid="a"), reply(M, at_kst(15, 1), mid="a"), reply(M, at_kst(15, 2), mid="a"))
+check("a reply written in several lines counts once, at its largest", jobwall.spent_today(cfg_dir, noon.timestamp()) == 10, jobwall.spent_today(cfg_dir, noon.timestamp()))
+check("every kind of token is priced", jobwall.price("claude-sonnet-5-6", [M, M, M, M, M]) == 2 + 2.5 + 4 + 0.10 + 10)
+check("a model with no price costs what the dearest does", jobwall.price("claude-next-9", [0, 0, 0, 0, M]) == 50)
+
+os.makedirs(r("usr/local/lib/sala-jobs/tools"), exist_ok=True)
+put(r("usr/local/lib/sala-jobs/tools/claude"), '#!/bin/sh\necho "$@" >> "$W/claude.log"\n', 0o755)
+walled_env = {"CLAUDE_CODE_USE_BEDROCK": "1", "SALA_WALL_CAP_USD": "20", "CLAUDE_CONFIG_DIR": cfg_dir}
+def claude(*a, **env):
+    put(p("claude.log"), "")
+    return wall("claude", *a, env=dict(walled_env, **env))
+transcript(cfg_dir, reply(M))
+q = claude("-p", "hello world")
+check("under the cap claude runs, with its arguments", q.returncode == 0 and read(p("claude.log")) == "-p hello world\n", q.stdout + q.stderr)
+q = claude("-p", "hello", SALA_WALL_CAP_USD="10")
+check("at the cap it does not run, and says what was spent", q.returncode == 78 and not read(p("claude.log")) and "$10.00" in q.stdout, q.stdout + q.stderr)
+q = claude("-p", "hello", "--no-session-persistence")
+check("a run that would leave no transcript is not run", q.returncode == 78 and not read(p("claude.log")), q.stdout + q.stderr)
+q = claude("-p", "hello", SALA_WALL_CAP_USD="")
+check("Bedrock with no cap is not run", q.returncode == 78 and not read(p("claude.log")), q.stdout + q.stderr)
+home_env = {"SALA_WALL_CAP_USD": "1", "CLAUDE_CONFIG_DIR": "", "HOME": p("wall-home")}
+transcript(os.path.join(p("wall-home"), ".claude"), reply(M))
+check("with no CLAUDE_CONFIG_DIR the wall's home is read", claude("-p", "x", **home_env).returncode == 78)
+q = claude("--version", CLAUDE_CODE_USE_BEDROCK="", SALA_WALL_CAP_USD="", CLAUDE_CONFIG_DIR=cfg_dir)
+check("a wall with no model key runs claude as it is", q.returncode == 0 and read(p("claude.log")) == "--version\n", q.stdout + q.stderr)
+real_uid = os.geteuid
+os.geteuid = lambda: 0
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        as_root = jobwall.claude(["-p", "x"])
+finally:
+    os.geteuid = real_uid
+check("root is not what claude runs as", as_root == 2)
+
+print("a token file the job rewrites")
+seeded = job("seeded", seed=["mail"])
+listed(ALL + [seeded]); q = wall("apply")
+lines = read(r("etc/systemd/system/seeded.service")).splitlines()
+guard_at = next(i for i, l in enumerate(lines) if " guard seeded" in l)
+check("its unit copies the token after the guard, as the wall", lines.index("ExecStartPre=/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py seed mail") > guard_at, lines)
+check("a seeded name that is not one of its sign-ins is refused", jobwall.refusals(job("x", seed=["bank"]), {}) and jobwall.refusals(job("x", seed="mail"), {})
+      and not jobwall.refusals(seeded, {}))
+listed(ALL); wall("apply")
+cred, state = p("cred"), p("wall-state")
+put(os.path.join(cred, "mail"), "token-1", 0o400); os.makedirs(state)
+copy = os.path.join(state, "signins", "mail")
+def seed(): return wall("seed", "mail", env={"CREDENTIALS_DIRECTORY": cred, "STATE_DIRECTORY": state})
+q = seed()
+check("seed copies the credential into the state folder, mode 600", q.returncode == 0 and read(copy) == "token-1" and stat.S_IMODE(os.stat(copy).st_mode) == 0o600, q.stdout + q.stderr)
+put(copy, "token-1-rewritten", 0o600); seed()
+check("what the job rewrote stays", read(copy) == "token-1-rewritten")
+os.chmod(os.path.join(cred, "mail"), 0o600); put(os.path.join(cred, "mail"), "token-2", 0o400); seed()
+check("a value stored again replaces it", read(copy) == "token-2")
+
 print("dry run and remove")
 publish(ALL + [job("new-one")]); records([record(e) for e in ALL] + [record(job("new-one"))])
 had = snapshot()
@@ -638,6 +988,7 @@ check("remove stops the applier's own timer first", read(p("systemctl.log")).spl
 check("units, code, state and rule are gone", q.returncode == 0 and not os.path.exists(unit) and not os.path.exists(r("var/lib/sala-jobs"))
       and not os.path.exists(r("usr/local/lib/sala-jobs/code")) and not os.path.exists(p("nft.loaded")), q.stdout)
 check("every account it ever made is deleted", read(p("passwd")).strip() == "", read(p("passwd")))
+check("the sign-in store is kept, and said so", os.path.isfile(r("etc/sala-jobs/signins/job-ann-demo/mail")) and "are kept" in q.stdout and not os.path.exists(r("usr/local/lib/sala-jobs/bin")), q.stdout)
 check("another's unit is left", os.path.exists(r("etc/systemd/system/theirs.service")))
 check("a removal is left on record, so that nothing installs it again by itself", os.path.isfile(r("etc/sala-jobs/removed")))
 sys.exit(1 if bad else 0)

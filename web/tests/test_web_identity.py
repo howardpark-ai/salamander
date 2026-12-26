@@ -4,7 +4,8 @@ Held, with the real app and a throwaway key file:
   - guard on, the helper's headers: a route that needs a sign-in answers 200; the same request without them answers 401; a wrong key answers 401;
   - guard off: the helper prints nothing, so a caller adds no header (and the app answers the bare request as before);
   - no identity header setting, an unreadable or empty key file: nothing is printed (no door to use);
-  - the owner list's first address is the identity, `sala@localhost` when there is no list; the key header name follows its setting;
+  - SALA_LOCAL_CALLER_EMAIL is the identity when it holds an address; else the owner list's first, else `sala@localhost`; the key header name follows
+    its setting;
   - the command (`bin/salamander web-identity` and the script itself) prints the same lines, and a value is never in its error output.
 All addresses and keys are invented."""
 
@@ -34,7 +35,8 @@ KEY_HEADER = "X-Stackshot-Proxy-Key"
 PATH = "/api/prefs"   # not on the guard's allow-list: it needs an identity
 
 SETTINGS = ("SALA_REQUIRE_SIGNIN", "SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER", "SALA_TRUSTED_PROXY_KEY_FILE", "SALA_TRUSTED_PROXY_KEY_HEADER",
-            "SALA_ACCOUNT_SOURCE", "SALA_BOARD_URL")
+            "SALA_ACCOUNT_SOURCE", "SALA_BOARD_URL", "SALA_LOCAL_CALLER_EMAIL", "SALA_SIGNIN_CHECK_DECIDES",
+            "SALA_SIGNIN_CHECK_URL")
 
 
 @pytest.fixture
@@ -136,6 +138,49 @@ def test_the_first_owner_address_is_the_identity_and_no_list_gives_the_local_one
     env["mp"].delenv("SALA_OWNER_EMAILS")
     assert sent()[HEADER] == "sala@localhost"
     assert env["client"].get(PATH, headers=sent()).status_code == 200
+
+
+def test_the_local_caller_s_own_setting_names_the_identity_and_an_unusable_one_falls_back(env):
+    guard_on(env, owners="")
+    env["mp"].setenv("SALA_LOCAL_CALLER_EMAIL", "scripts@example.test")
+    assert sent()[HEADER] == "scripts@example.test"
+    assert env["client"].get(PATH, headers=sent()).status_code == 200
+    env["mp"].setenv("SALA_OWNER_EMAILS", OWNER)
+    env["mp"].setenv("SALA_LOCAL_CALLER_EMAIL", "not an address")
+    assert sent()[HEADER] == OWNER
+
+
+def test_a_local_caller_address_off_the_owner_list_gets_no_owner_s_route(env):
+    guard_on(env)
+    env["mp"].setenv("SALA_LOCAL_CALLER_EMAIL", "scripts@example.test")
+    assert sent()[HEADER] == "scripts@example.test"
+    assert env["client"].get(PATH, headers=sent()).status_code == 403
+
+
+def test_the_local_caller_setting_alone_adds_no_header_and_is_read_from_the_config_file(env):
+    cfg = env["dir"] / "config"
+    cfg.write_text(f"SALA_OWNER_IDENTITY_HEADER={HEADER}\nSALA_LOCAL_CALLER_EMAIL=scripts@example.test\n")
+    env["mp"].setenv("SALA_CONFIG", str(cfg))
+    assert WI.headers() == []
+    cfg.write_text(cfg.read_text() + "SALA_REQUIRE_SIGNIN=1\n")
+    assert sent() == {HEADER: "scripts@example.test"}
+
+
+@pytest.mark.parametrize("guard", [False, True])
+def test_with_a_board_server_named_no_address_is_made_up(env, guard):
+    env["mp"].setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    env["mp"].setenv("SALA_SIGNIN_CHECK_URL", "https://board.example.test")
+    if guard:
+        env["mp"].setenv("SALA_REQUIRE_SIGNIN", "1")
+    assert WI.headers() == []
+    r = run_cli(env, sys.executable, "-I", str(ROOT / "lib" / "web-identity.py"))
+    assert r.returncode == 0 and r.stdout == "" and "set SALA_LOCAL_CALLER_EMAIL" in r.stderr and "@" not in r.stderr
+    env["mp"].setenv("SALA_OWNER_EMAILS", OWNER)                        # the list still says who a local script is, never who gets in
+    assert sent() == {HEADER: OWNER}
+    env["mp"].setenv("SALA_LOCAL_CALLER_EMAIL", "scripts@example.test")
+    assert sent() == {HEADER: "scripts@example.test"}
+    r = run_cli(env, sys.executable, "-I", str(ROOT / "lib" / "web-identity.py"))
+    assert r.stdout == f"{HEADER}: scripts@example.test\n" and r.stderr == ""
 
 
 def test_the_key_header_name_follows_its_setting(env):

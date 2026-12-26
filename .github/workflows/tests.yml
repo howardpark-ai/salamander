@@ -166,6 +166,30 @@ jobs:
             exit 0
           fi
           .github/scripts/changed.sh "$from" "$to" ${wargs[@]+"${wargs[@]}"} | tee -a "$GITHUB_OUTPUT"
+  lint:
+    # ruff (ruff.toml) and ShellCheck over everything outside web/, against .github/lint-baseline.tsv: what was there passes, a new finding
+    # fails (.github/scripts/lint.py; CONTRIBUTING.md, *Lint*). Hosted, so the memory ShellCheck needs on the large files is known and the
+    # suites are not held up. Like the suites it does not run again on a push to main: the job passes with its steps skipped.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUN: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.RUN == 'true'
+        with:
+          fetch-depth: 2   # HEAD^1, the base of a PR's merge commit and of a queue entry
+      - name: on a GitHub-hosted runner only, set the bare image up (uv)
+        if: env.RUN == 'true'
+        uses: ./.github/actions/hosted-tools
+        with:
+          uv: "true"
+      - name: no finding beyond the baseline, and the baseline no higher than the base branch's (the tools at pinned versions)
+        if: env.RUN == 'true'
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then git fetch -q --no-tags --depth=1 origin main; base=FETCH_HEAD   # sala's queue, a push to queue/**
+          else base=HEAD^1; fi
+          uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py --base "$base"
   suites-shard:
     # The shell suites, tests/*.sh, in two shards that run side by side. Each runs its share of the suites, dealt by their recorded
     # times (tests/run.sh --shard K/N → .github/scripts/deal.py, tests/timings.json: SHARDING BY RECORDED TIMES above), the longest first,
@@ -404,7 +428,7 @@ jobs:
     # THE FAST LANE: with fast=true, `changes` says sala=false and web=false, so the four test jobs are skipped by design, and `fast-check` must be success; with
     # anything else in `fast` (empty included) `fast-check` must be skipped and every other job is judged exactly as before: a skipped need never passes the gate
     # on the full path. A failed or cancelled fast-check fails it; so does a failed `changes`. The table is tests/ci.sh.
-    needs: [changes, suites-shard, suites, web-shard, web, fast-check, regen-check]
+    needs: [changes, lint, suites-shard, suites, web-shard, web, fast-check, regen-check]
     if: always()
     runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}   # a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER, every other event hosted; see WHERE THE JOBS RUN above
     timeout-minutes: 5
@@ -415,6 +439,7 @@ jobs:
       - name: every job that was needed passed
         env:
           GATE_CHANGES: ${{ needs.changes.result }}
+          GATE_LINT: ${{ needs.lint.result }}
           GATE_SUITES_SHARD: ${{ needs.suites-shard.result }}
           GATE_SUITES: ${{ needs.suites.result }}
           GATE_WEB_SHARD: ${{ needs.web-shard.result }}

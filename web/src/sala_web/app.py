@@ -79,7 +79,6 @@ from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
 from . import signin_guard as SG
-from . import signin_check as SIC
 from . import signin_gate as SIG
 from . import emergency as EM
 from . import routes_emergency as RE
@@ -110,7 +109,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting, signin_check_url
+from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -315,11 +314,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         board_doc = await st.board.get([x.name for x in rows], lang)
         your_move = st.your_move_cache.items(lang)   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
+        statuses = st.your_move_cache.statuses(lang)   # read here, not in the thread below: a list that has fallen due starts its refresh on the event loop
         return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=PF.chat_name(settings.sala_state_dir / "sessions.json"), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
-            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)}),
+            not_reached=B.not_reached(board_doc, {"boards": statuses}),
             unseen=st.read_state.unseen_ids(sess.name, sess.agent_id) if sess else None))
 
 
@@ -746,17 +746,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
     account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None)
-    signin_gate = SIG.SignInGate()        # off unless SALA_SIGNIN_CHECK_DECIDES: the board server's answer decides who may use this server
-    # off unless SALA_SIGNIN_CHECK_URL: compares each sign-in with the board server's answer, decides nothing; silent while the gate decides
-    signin_check = SIC.SignInCheck(url=lambda: "" if signin_gate.on() else signin_check_url())
-    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), compare=signin_check.observe, gate=signin_gate)
+    signin_gate = SIG.SignInGate()        # on where a board server is named: its answer decides who may use this server
+    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), gate=signin_gate)
 
     async def api_account(request: Request) -> Response:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account.answer, request.headers.get("cookie"), request.headers.get("user-agent"))
-        if signin_check.on():
-            await run_in_threadpool(owners.email_of, request)   # every page asks this route: the check hears of the identity it carries (owner.py)
         if not doc.get("email") and OW.proxy_key_matches(request.headers):
             # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). That page has
             # no sign-in of its own to leave, so the menu gets no sign-out and no switch link
@@ -811,7 +807,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"ok": True, "name": display_name(prefs, email)}, headers={"Cache-Control": "no-store"})
 
     emergency_links = EM.Store()      # `sala sign-in-link`: the way in that needs no board server (routes_emergency.py)
-    owners = OW.Owner(account, app_google, check=signin_check, emergency=emergency_links.signed_in, gate=signin_gate)
+    owners = OW.Owner(account, app_google, emergency=emergency_links.signed_in, gate=signin_gate)
 
     def owned(handler):
         """The owner's routes (owner.py): a request that is not the owner's gets 403 "owner only" and the handler does not run."""
@@ -914,7 +910,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
     @contextlib.asynccontextmanager
     async def lifespan(app):
         if screen:   # no loop, no tmux: the sessions' server does that work
+            warning = asyncio.create_task(signin_gate.warn_at_start())   # beside the start: getting a pass may take a while
             yield
+            await warning
             st.shutting_down.set()
             return
         await run_in_threadpool(prune_uploads)
@@ -978,7 +976,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.app_signin = app_signin
     app.state.app_google = app_google
     app.state.account = account
-    app.state.signin_check = signin_check
     app.state.signin_gate = signin_gate
     return app
 

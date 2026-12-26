@@ -5,7 +5,7 @@ gate's session cookie) home through a one-time code, the way an OAuth client wit
 
   GET  /app-signin/start?c=<challenge>&s=<state>   with a gate cookie: stores the cookie under a random code for 60 s, 303 to the app's scheme
                                                     or, with no cookie, from the board's relay (the proxy key plus the identity header, an owner on the
-                                                    app's list): stores the address; pickup then mints the app's own __Host-sala_app cookie for it
+                                                    app's list, or one the board server answers yes for while its answer decides): stores the address; pickup then mints the app's own __Host-sala_app cookie for it
   POST /app-signin/pickup                           the app gives the code and its verifier; answers the cookies once
 
 start sits behind the gate like every other path. pickup has NO sign-in in front of it (the app has no cookie yet), so it is the one open
@@ -38,8 +38,8 @@ from starlette.routing import Route
 
 from . import owner as OW
 from . import wheresight
-from .config import path_prefix, sala_setting
-from .door import is_key_door
+from .config import path_prefix
+from .door import is_key_door, left_of_hops
 from .owner import proxy_key_matches
 
 log = logging.getLogger("sala_web")
@@ -139,31 +139,18 @@ class AppSignin:
             return True
 
 
-HOPS_ENV = "SALA_KEY_DOOR_HOPS"
-HOPS_MAX = 8
-
-
-def trusted_hops() -> int:
-    """How many right-most X-Forwarded-For entries a key-door request carries from trusted hops (SALA_KEY_DOOR_HOPS, default 1, 1 to 8; anything else is 1)."""
-    raw = sala_setting(HOPS_ENV).strip()
-    return int(raw) if raw.isascii() and raw.isdigit() and 1 <= int(raw) <= HOPS_MAX else 1
-
-
 def client_of(request: Request) -> str:
     """The client's address for the per-client limits.
 
     On the key door with the right key (a relay on another box, the trusted hop), the trusted hops each added one entry on the right, so the client is
     the entry left of them: the hops' entries are skipped (trusted_hops(), default 1) and the next one is read; anything further left is whatever the
     caller sent and is never read. A header with no entry left of the hops, or whose entry there is not an IP address, is read as on any other request.
-    Every other request keeps wheresight.py's rule: the right-most entry, which the local proxy adds, else the peer's address."""
+    Every other request reads the right-most entry, which the local proxy adds, else the peer's address."""
     header = request.headers.get("x-forwarded-for")
     if is_key_door(request.headers) and proxy_key_matches(request.headers):
-        entries = (header or "").split(",")
-        i = len(entries) - 1 - trusted_hops()
-        if i >= 0:
-            found = wheresight.address_of(entries[i])
-            if found:
-                return found
+        found = wheresight.address_of(left_of_hops(header))
+        if found:
+            return found
     return wheresight.address_of(header) or (request.client.host if request.client else "-")
 
 
@@ -189,14 +176,14 @@ def refuse(status: int, text: str, reason: str, **headers: str) -> Response:
 
 async def board_identity(request: Request, owners, app_google) -> str | None:
     """The owner the board's relay vouches for: the identity header counts only with a matching proxy key (owner.py reads the header, never this
-    file), and the address must be on the owner list and on the app's allow list, since the cookie minted for it is checked against that list."""
+    file), and the address must be on the owner list and on the app's allow list, since the cookie minted for it is checked against that list. While the
+    board server's answer decides, neither list is read: its yes is the whole admission."""
     if owners is None or app_google is None or not getattr(app_google, "on", False) or not OW.proxy_key_matches(request.headers):
         return None
     email = await run_in_threadpool(owners.email_of, request)
     if not email:
         return None
     admitted = await run_in_threadpool(owners.is_owner, request) and (owners.gated() or email.lower() in app_google.allowed())   # gated: the board's answer alone
-    owners.compare("app", email, admitted)      # the sign-in check hears what was decided (signin_check.py); it changes nothing
     return email.lower() if admitted else None
 
 

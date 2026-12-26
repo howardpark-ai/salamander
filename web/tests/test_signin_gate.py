@@ -1,4 +1,5 @@
-"""The board server's answer decides who may use the web server (signin_gate.py, web/readme/217-the-sign-in-check.md), behind SALA_SIGNIN_CHECK_DECIDES.
+"""The board server's answer decides who may use the web server (signin_gate.py, web/readme/217-the-sign-in-check.md), on where SALA_SIGNIN_CHECK_URL names a board
+server or SALA_SIGNIN_CHECK_DECIDES is on.
 
 The board server is a stand-in on loopback that answers yes, no or nothing (503) per address; the pass is test_signin_check.py's stand-in script. The
 gate's clock is moved, so nothing sleeps through an answer's life. The web terminals are stand-in processes. Addresses are made up.
@@ -29,7 +30,7 @@ from sala_web import emergency as EM
 from sala_web import webpush as WP
 from test_app_google import Clock as GoogleClock
 from test_app_google import build, files, nonce_of, post_google, token  # noqa: F401  (files is a fixture)
-from test_app_signin import OWNER, STRANGER, board, board_start, clock, code_of, pickup, relay  # noqa: F401  (board and clock are fixtures)
+from test_app_signin import KEY_HEADER, OWNER, PROXY_KEY, STRANGER, board, board_start, clock, code_of, pickup, relay  # noqa: F401  (board and clock are fixtures)
 from test_live_stream import Stream, live  # noqa: F401  (live is a fixture)
 from test_push import Browser, item
 from test_signin_check import PASS, key  # noqa: F401  (key is a fixture)
@@ -39,6 +40,7 @@ OTHER = "second@example.test"
 HEADER = "X-Test-Identity"
 ME = {HEADER: ADDRESS}
 DECIDES = "SALA_SIGNIN_CHECK_DECIDES"
+URL = "SALA_SIGNIN_CHECK_URL"
 
 
 class BoardServer:
@@ -86,8 +88,14 @@ def server():
 
 
 def turn_on(monkeypatch, server) -> None:
-    monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", server.url)
+    monkeypatch.setenv(URL, server.url)
     monkeypatch.setenv(DECIDES, "1")
+
+
+def turn_off(monkeypatch) -> None:
+    """An install with no board server: its own lists decide."""
+    monkeypatch.delenv(URL, raising=False)
+    monkeypatch.delenv(DECIDES, raising=False)
 
 
 @pytest.fixture
@@ -141,23 +149,99 @@ def lines(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == "sala_web.signin_gate"]
 
 
+def said(caplog, words: str) -> bool:
+    """A warning of the gate holds `words`, within five seconds: the watcher's first look runs beside the server's start."""
+    for _ in range(250):
+        if any(words in r.getMessage() for r in list(caplog.records) if r.name == "sala_web.signin_gate" and r.levelno == logging.WARNING):
+            return True
+        time.sleep(0.02)
+    return False
+
+
 def get(c, path="/api/prefs", headers=ME, **kw):
     return c.get(path, headers=headers, follow_redirects=False, **kw)
 
 
-# --- off ---------------------------------------------------------------------------------------------------------------------------------------
+# --- no board server named: the lists, as before -------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("value", [None, "", "0", "off"])
-def test_with_the_setting_off_nothing_changes(app, env, monkeypatch, value):
+def test_with_no_board_server_named_and_the_setting_off_nothing_changes(app, env, monkeypatch, journal, value):
     env.default = "no"
-    if value is None:
-        monkeypatch.delenv(DECIDES)
-    else:
+    turn_off(monkeypatch)
+    if value is not None:
         monkeypatch.setenv(DECIDES, value)
     with TestClient(app) as c:
         assert get(c).status_code == 200
         assert get(c, headers={}).status_code == 200
         assert c.get("/api/tty-auth").status_code == 204
+    assert env.calls == [] and lines(journal) == []
+
+
+def test_with_no_board_server_named_the_owner_list_decides(c, env, monkeypatch):
+    env.default = "no"                                                  # what a board server would say is not asked
+    turn_off(monkeypatch)
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    assert get(c, "/api/tty-auth").status_code == 204
+    r = get(c, "/api/tty-auth", headers={HEADER: OTHER})
+    assert r.status_code == 403 and r.text == "owner only"
+    assert env.calls == []
+
+
+# --- a named board server decides ------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("word,status", [("yes", 204), ("no", 403), ("down", 503)])
+@pytest.mark.parametrize("value", [None, "0", "off"])
+def test_a_named_board_server_decides_whatever_the_setting_says(c, env, monkeypatch, value, word, status):
+    env.default = word
+    if value is None:
+        monkeypatch.delenv(DECIDES)
+    else:
+        monkeypatch.setenv(DECIDES, value)
+    for _ in range(2):                                                  # a refused account stays refused
+        assert get(c, "/api/tty-auth").status_code == status
+    assert get(c, "/api/tty-auth", headers={}).status_code == 401
+    assert env.calls[0] == ADDRESS
+
+
+def test_a_named_board_server_is_followed_past_both_lists(c, env, monkeypatch):
+    monkeypatch.delenv(DECIDES)
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)                    # the owner list names ADDRESS, the app's allow list alice
+    env.answers.update({ADDRESS: "no", "alice@example.com": "no"})
+    assert get(c, "/api/tty-auth").status_code == 403
+    assert app_sign_in(c, "alice@example.com").status_code == 400
+    assert get(c, "/api/tty-auth", headers={HEADER: OTHER}).status_code == 204     # on neither list: the board's yes makes an owner
+    assert app_sign_in(c, OTHER).status_code == 204
+
+
+@pytest.mark.parametrize("value", ["board.example.test", "ftp://board.example.test", "https://board.example.test/#x"])
+def test_a_setting_that_is_no_web_address_refuses_everyone_rather_than_read_the_lists(app, env, monkeypatch, journal, value):
+    monkeypatch.delenv(DECIDES)
+    monkeypatch.setenv(URL, value)
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    with TestClient(app) as c:
+        assert said(journal, "names no http or https address")
+        assert get(c, "/api/tty-auth").status_code == 503
+    assert env.calls == []
+
+
+def test_with_no_approved_key_it_says_what_to_approve_and_only_the_emergency_link_gets_in(app, env, monkeypatch, journal):
+    monkeypatch.delenv(DECIDES)
+    monkeypatch.setenv("STANDIN_MODE", "none")                          # no pass to give: not enrolled, or not approved yet
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    origin = "https://web.example.test"
+    with TestClient(app, base_url=origin) as c:
+        assert said(journal, "sala stackshot-key enroll --web")
+        assert said(journal, "approve the sala-web key")
+        assert get(c).status_code == 503
+        code = EM.Store().issue()
+        r = c.post(EM.ROUTE, data={"code": code}, headers={"content-type": "application/x-www-form-urlencoded", "origin": origin}, follow_redirects=False)
+        assert r.status_code == 303
+        cookie = {"cookie": r.headers["set-cookie"].split(";")[0]}
+        c.cookies.clear()
+        assert get(c, "/api/tty-auth", headers=cookie).status_code == 204
+    assert env.calls == []
+    everything = "\n".join(r.getMessage() for r in journal.records)
+    assert ADDRESS not in everything and code not in everything
 
 
 # --- the answer decides ------------------------------------------------------------------------------------------------------------------------
@@ -283,6 +367,76 @@ def test_the_sign_in_through_the_boards_relay_follows_the_board(env, board, monk
     if word == "yes":
         got = pickup(board, code_of(r))
         assert got.status_code == 303 and AG.COOKIE in got.headers["set-cookie"]
+
+
+# --- the two hand-kept lists and the board's answer -------------------------------------------------------------------------------------------
+
+def test_with_no_board_server_named_the_lists_decide_the_apps_sign_in(c, env, monkeypatch):
+    turn_off(monkeypatch)
+    env.default = "no"
+    assert app_sign_in(c, "alice@example.com").status_code == 204        # on the list
+    env.default = "yes"
+    r = app_sign_in(c, ADDRESS)                                          # not on it
+    assert r.status_code == 400 and "set-cookie" not in r.headers
+
+
+@pytest.fixture
+def unlisted(tmp_path, monkeypatch, env, files):
+    """A box behind the board's relay with no allow-list file at start; the owner list names ADDRESS alone."""
+    (files / "allowed").unlink()
+    (files / "key").write_text(PROXY_KEY + "\n")
+    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(files / "key"))
+    monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_HEADER", raising=False)
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    a = build(tmp_path, monkeypatch, GoogleClock())
+    quiet(a)
+    return a
+
+
+def relayed(email) -> dict:
+    return {HEADER: email, KEY_HEADER: PROXY_KEY}
+
+
+@pytest.mark.parametrize("word,status", [("yes", 204), ("no", 400), ("down", 503)])
+def test_with_the_gate_on_the_native_sign_in_needs_no_allow_list_file(unlisted, env, word, status):
+    env.default = word
+    with TestClient(unlisted) as c:
+        r = app_sign_in(c, OTHER)                                        # on neither list
+        assert r.status_code == status, r.text
+        assert ("set-cookie" in r.headers) == (word == "yes")
+
+
+@pytest.mark.parametrize("word,status", [("yes", 303), ("no", 403), ("down", 503)])
+def test_with_the_gate_on_the_relay_needs_no_allow_list_file(unlisted, env, word, status):
+    env.default = word
+    with TestClient(unlisted) as c:
+        r = board_start(c, relayed(OTHER))
+        assert r.status_code == status, r.text
+        if word == "yes":
+            got = pickup(c, code_of(r))
+            assert got.status_code == 303 and AG.COOKIE in got.headers["set-cookie"]
+
+
+def test_with_neither_the_gate_nor_an_allow_list_the_app_admits_nobody(unlisted, env, monkeypatch):
+    with TestClient(unlisted) as c:
+        cookie = app_cookie(c)                                           # made while the gate was on
+        assert get(c, headers=cookie).status_code == 200
+        turn_off(monkeypatch)                                            # no restart
+        monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "1")
+        assert c.post("/app-signin/nonce").status_code == 404
+        assert c.post("/app-signin/google", data={"id_token": "a", "nonce": "b"}).status_code == 404
+        assert get(c, "/app-signin/verify", headers=cookie).status_code == 404
+        assert get(c, headers=cookie).status_code == 401
+        assert board_start(c, relayed(ADDRESS)).status_code == 403       # an owner, and still no app session
+        turn_on(monkeypatch, env)                                        # and back on, still no restart
+        assert get(c, "/app-signin/verify", headers=cookie).status_code == 200
+
+
+def test_an_allow_list_with_no_address_admits_nobody(app, c, env, files, monkeypatch):
+    turn_off(monkeypatch)
+    (files / "allowed").write_text("# nobody\n")
+    r = app_sign_in(c, "alice@example.com")
+    assert r.status_code == 400 and "set-cookie" not in r.headers
 
 
 # --- the emergency way in -----------------------------------------------------------------------------------------------------------------------
@@ -426,8 +580,8 @@ def test_a_removed_accounts_notices_stop(app, c, env, monkeypatch):
     assert len(notifier.store.subscriptions()) == 3                     # none is dropped: they ring again when the answer is yes
 
 
-def test_with_the_setting_off_a_subscription_keeps_who_saved_it_and_every_one_is_sent_to(app, c, env, monkeypatch):
-    monkeypatch.delenv(DECIDES)
+def test_with_no_board_server_named_a_subscription_keeps_who_saved_it_and_every_one_is_sent_to(app, c, env, monkeypatch):
+    turn_off(monkeypatch)
     monkeypatch.delenv("SALA_OWNER_IDENTITY_HEADER")
     env.default = "no"                                                  # what the board server would say decides nothing
     sent: list[str] = []
@@ -476,7 +630,6 @@ def test_every_change_and_every_refusal_is_a_line_with_no_address(app, c, env, j
     assert lines(journal)[-1] == "sign-in gate: refused: door=tailnet no identity"
     everything = "\n".join(r.getMessage() for r in journal.records)
     assert ADDRESS not in everything and PASS not in everything
-    assert not [r for r in journal.records if r.name == "sala_web.signin_check"]      # nothing left to compare
 
 
 # --- a local caller -----------------------------------------------------------------------------------------------------------------------------
@@ -486,3 +639,6 @@ def test_a_local_caller_is_told_who_to_say_it_is(tmp_path):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SALA_CONFIG": str(tmp_path / "no-config"), "SALA_OWNER_IDENTITY_HEADER": HEADER, DECIDES: "1"}
     out = subprocess.run([sys.executable, "-I", str(script)], env=env, capture_output=True, text=True, timeout=30, check=True).stdout
     assert out.startswith(f"{HEADER}: ")
+    out = subprocess.run([sys.executable, "-I", str(script)], env={**env, "SALA_LOCAL_CALLER_EMAIL": OTHER}, capture_output=True, text=True, timeout=30,
+                         check=True).stdout
+    assert out == f"{HEADER}: {OTHER}\n"

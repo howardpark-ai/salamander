@@ -19,6 +19,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from sala_web import screenrole as SR
 from sala_web import sides as SD
+from sala_web import signin_gate as SIG
 from sala_web import split as SP
 from sala_web.app import create_app
 
@@ -141,6 +142,14 @@ def test_with_the_role_unset_every_loop_runs_and_nothing_is_refused(machine, rol
         assert not [m for m in client.app.user_middleware if m.cls is SR.ScreenOnly]
         assert client.get("/api/config").status_code == 200
     assert machine.ran.exists()   # the start-up asked tmux for the Shell session
+
+
+def test_a_board_server_with_no_pass_is_warned_about(machine, monkeypatch, caplog):
+    monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", "https://board.invalid")
+    monkeypatch.setattr(SIG, "web_key_pass", lambda base: False)
+    with machine("screen"):
+        pass
+    assert SIG.NO_PASS in caplog.text
 
 
 def test_the_role_is_read_from_sala_s_config_file_too(machine, tmp_path, monkeypatch):

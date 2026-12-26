@@ -6,7 +6,9 @@ Held:
     sessions reach the sessions; sign-out runs on both;
   - the event stream arrives as it is written, and the terminal's websocket passes;
   - without the key every call is a bare 401 that reaches neither side;
-  - the headers each side is handed;
+  - the headers each side is handed, the relay's X-Forwarded-For appended to and anyone else's replaced;
+  - sign-out clears the browser's cookies when the sessions' side is down;
+  - the screens' app answers the proxy only with the key file set, and the document names the settings that machine needs;
   - the key is in no log line when a side is down, and would be without the log filter;
   - a method added to a screen route has to be placed.
 
@@ -39,9 +41,11 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.routing import Mount
 from starlette.testclient import TestClient
 
+from sala_web import appsignin, owner, signin_guard
 from sala_web import sides as SD
 from sala_web import split as SP
 from sala_web.app import create_app
@@ -116,7 +120,7 @@ class Stand(BaseHTTPRequestHandler):
             self.send_header("Connection", "Upgrade")
             self.send_header("Sec-WebSocket-Accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")   # the answer to the client's fixed key
             self.end_headers()
-            self.wfile.write(b"echo:" + self.rfile.read1(64))
+            self.wfile.write(b"echo:" + self.rfile.read(4))   # all of b"ping", however many pieces it arrives in
             self.close_connection = True
             return
         if self.path.endswith("?live"):
@@ -130,6 +134,9 @@ class Stand(BaseHTTPRequestHandler):
             return
         self.send_response(303 if self.path == "/app-signin/signout" else 200)
         self.send_header("X-Stub-Side", self.server.side)
+        if self.path == "/app-signin/signout":
+            for name in ("one", "two"):
+                self.send_header("Set-Cookie", f"{self.server.side}-{name}=; Max-Age=0")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -163,7 +170,7 @@ def door_in(folder: Path, session_port: int) -> SP.Door:
     (folder / "key").write_text(KEY + "\n")
     return SP.Door(name=SCREENS, port=free_port(), bind="127.0.0.1", cert=str(folder / f"{SCREENS}.pem"), tls_key=str(folder / f"{SCREENS}.key"),
                    key_file=str(folder / "key"), socket=str(folder / "s"), session_address=f"127.0.0.1:{session_port}", session_name=SESSIONS,
-                   session_ca=str(folder / "ca.pem"))
+                   session_ca=str(folder / "ca.pem"), relay_address="127.0.0.1")   # the client here stands for the relay
 
 
 @contextlib.contextmanager
@@ -325,6 +332,22 @@ def test_sign_out_runs_on_both_and_the_sessions_answer(split):
     status, headers, _ = split.client.call("GET", "/app-signin/signout")
     assert [side for side, *_ in split.seen] == ["screen", "session"]
     assert (status, headers["X-Stub-Side"]) == (303, "session")
+    assert set(headers.get_all("Set-Cookie")) == {f"{side}-{name}=; Max-Age=0" for side in ("screen", "session") for name in ("one", "two")}
+
+
+def test_sign_out_clears_the_cookies_when_the_sessions_side_is_down(caddy):
+    seen: list = []
+    with scratch() as folder:
+        certificates(folder)
+        door = door_in(folder, free_port())   # nothing listens there
+        with serving(UnixServer(door.socket, Stand), "screen", seen, threading.Event()):
+            with running(caddy, folder, SP.caddyfile(door), door.port) as log:
+                status, headers, _ = Client(folder, door.port).call("GET", "/app-signin/signout")
+            written = log.read_text()
+    assert [side for side, *_ in seen] == ["screen"]
+    assert status == 502
+    assert headers.get_all("Set-Cookie") == ["screen-one=; Max-Age=0", "screen-two=; Max-Age=0"]
+    assert KEY not in written
 
 
 @pytest.mark.parametrize("path", ["/api/stream?live", "/api/s/1/stream?live"])
@@ -380,7 +403,7 @@ def test_an_empty_or_missing_key_file_lets_nobody_in(split):
         keyfile.write_text(KEY + "\n")
 
 
-def test_what_each_side_is_handed(split):
+def test_what_each_side_is_handed(split, monkeypatch):
     sent = {"X-Sala-Door": "app", "Origin": f"https://{SCREENS}", "X-Forwarded-For": "203.0.113.5"}
 
     def handed(method, path, **more):
@@ -393,13 +416,29 @@ def test_what_each_side_is_handed(split):
 
     side, headers = handed("GET", "/api/sessions")
     assert (side, headers["Host"], headers["Origin"]) == ("session", SESSIONS, f"https://{SESSIONS}")
+    assert headers["X-Forwarded-For"] == "203.0.113.5, 127.0.0.1"
     side, headers = handed("GET", "/api/sessions", Origin="https://elsewhere.example.test")
     assert headers["Origin"] == "https://elsewhere.example.test"   # only this machine's own name is rewritten: the listener still judges any other
     side, headers = handed("GET", "/chat")
     assert (side, headers["Host"], headers["Origin"], headers["X-Forwarded-For"]) == ("screen", SCREENS, f"https://{SCREENS}", None)
     for method, path in (("GET", "/app-signin/verify"), ("POST", "/app-signin/nonce")):
         side, headers = handed(method, path)
-        assert (side, headers["X-Forwarded-For"]) == ("screen", "127.0.0.1")   # the proxy's own word for the caller, not the one sent
+        assert (side, headers["X-Forwarded-For"]) == ("screen", "203.0.113.5, 127.0.0.1")   # the relay's word, then the relay
+    # and the sign-in limits of the screens' app count the caller from it, not the relay
+    monkeypatch.setenv(owner.KEY_FILE_ENV, str(split.folder / "key"))
+    received = [(name.lower().encode(), value.encode()) for name, value in headers.items()]
+    assert appsignin.client_of(Request({"type": "http", "headers": received, "client": None})) == "203.0.113.5"
+
+
+def test_only_the_relay_s_x_forwarded_for_is_kept(caddy):
+    seen: list = []
+    with scratch() as folder:
+        certificates(folder)
+        door = dataclasses.replace(door_in(folder, free_port()), relay_address="192.0.2.9")   # so this caller is not the relay
+        with serving(UnixServer(door.socket, Stand), "screen", seen, threading.Event()), running(caddy, folder, SP.caddyfile(door), door.port):
+            Client(folder, door.port).call("POST", "/app-signin/nonce", headers={"X-Forwarded-For": "203.0.113.5"})
+    [(_, _, _, headers)] = seen
+    assert headers["X-Forwarded-For"] == "127.0.0.1"
 
 
 # --- the log -------------------------------------------------------------------------------------------------------------------------------
@@ -427,6 +466,28 @@ def test_the_key_is_in_no_log_line_when_a_side_is_down(caddy, filtered):
         assert "query-for-the-test" not in written
 
 
+# --- what the second machine needs ------------------------------------------------------------------------------------------------------------
+
+
+def test_the_screens_app_answers_the_proxy_only_with_the_key_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv(owner.KEY_FILE_ENV, raising=False)
+    client = TestClient(create_app(), base_url="https://testserver", follow_redirects=False)
+    headers = {"X-Sala-Door": "key", KEY_HEADER: KEY}
+    assert client.get("/app-signin/signout", headers=headers).status_code == 401
+    (tmp_path / "key").write_text(KEY + "\n")
+    monkeypatch.setenv(owner.KEY_FILE_ENV, str(tmp_path / "key"))
+    assert client.get("/app-signin/signout", headers=headers).status_code == 303
+
+
+def test_the_document_names_the_settings_the_second_machine_needs():
+    document = (Path(__file__).resolve().parents[2] / "docs" / "web-proxy.md").read_text()
+    section = document.split("## Screens on one machine, sessions on another")[1].split("\n## ")[0]
+    for name in (owner.KEY_FILE_ENV, owner.OWNERS_ENV, owner.HEADER_ENV, signin_guard.SETTING, "--relay-address"):
+        assert name in section, name
+
+
 # --- the table and the generator -------------------------------------------------------------------------------------------------------------
 
 
@@ -449,12 +510,12 @@ def test_a_method_added_to_a_screen_route_has_to_be_placed(tmp_path, monkeypatch
 
 def a_door() -> SP.Door:
     return SP.Door(name=SCREENS, port=8445, bind="192.0.2.1", cert="/x/cert.pem", tls_key="/x/key.pem", key_file="/x/proxy-key",
-                   socket="/x/sala-web.sock", session_address="192.0.2.2:8445", session_name=SESSIONS)
+                   socket="/x/sala-web.sock", session_address="192.0.2.2:8445", session_name=SESSIONS, relay_address="192.0.2.3")
 
 
 @pytest.mark.parametrize("field, value", [
     ("bind", "0.0.0.0"), ("bind", "::"), ("bind", "8.8.8.8"), ("session_address", "8.8.8.8:8445"), ("session_address", "sessions:8445"),
-    ("name", "a b"), ("session_name", "x.test {"), ("key_file", "/x/a key"), ("socket", "relative.sock"), ("port", 0)])
+    ("relay_address", "8.8.8.8"), ("relay_address", "0.0.0.0"), ("relay_address", "192.0.2.0/24"), ("name", "a b"), ("session_name", "x.test {"), ("key_file", "/x/a key"), ("socket", "relative.sock"), ("port", 0)])
 def test_a_value_that_would_open_or_break_the_door_is_refused(field, value):
     with pytest.raises(ValueError):
         SP.caddyfile(dataclasses.replace(a_door(), **{field: value}))
