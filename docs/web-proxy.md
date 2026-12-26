@@ -466,7 +466,8 @@ it, in `web/`:
 ```sh
 uv run --frozen python -m sala_web.split --name screens.example.test --port 8445 --bind <this machine's private address> \
   --cert /etc/sala/screens.pem --tls-key /etc/sala/screens.key --key-file /etc/sala/proxy-key --socket <sala-web's socket> \
-  --session-address <private address of the sessions' listener>:8445 --session-name sessions.example.test > Caddyfile
+  --session-address <private address of the sessions' listener>:8445 --session-name sessions.example.test \
+  --relay-address <private address the relay calls from> > Caddyfile
 ```
 
 Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What it does:
@@ -476,12 +477,19 @@ Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What
 - **A screen route goes to `--socket`**, by GET and HEAD, plus the POSTs of the app sign-in. Everything else goes to the sessions' listener:
   their routes, `/tty/` with its websocket, and any path or method nobody placed. That listener sees its own name in `Host` and, for this
   machine's name, in `Origin`.
-- **Sign-out runs on both**, since each holds part of what it ends.
+- **Sign-out runs on both**, since each holds part of what it ends. The browser's cookies are cleared even when the sessions' side does not
+  answer; the call then returns that error.
+- **The caller's address is kept.** `X-Forwarded-For` from `--relay-address` is appended to, so the app sign-in counts its limits per client
+  (`web/readme/250-hosts.md`); from any other address it is replaced.
 - **The key is in no Caddy log line.** Caddy's errors carry the request's headers, so the configuration deletes them from every log line.
 - Both addresses must be private ones: `--bind 0.0.0.0` and a public address are refused.
 
 What the second machine needs of its own, and what is lost:
 
+- `SALA_TRUSTED_PROXY_KEY_FILE`, naming the file given as `--key-file`: sala-web there checks the key again, and answers this proxy 401 to
+  everything without it.
+- The first machine's `SALA_OWNER_EMAILS`, `SALA_OWNER_IDENTITY_HEADER` and `SALA_REQUIRE_SIGNIN` (environment or sala's config file). With
+  no owner list, a request that reaches it is the owner's.
 - The same app sign-in secret and allow list as the first machine, or an app cookie made on one is refused on the other.
 - An emergency sign-in link's session is made and held there: a call that reaches the sessions' side with only its cookie is not signed in.
 - The pages read the language and the Advanced switch from that machine's prefs, while `/api/prefs` writes on the sessions' machine.
