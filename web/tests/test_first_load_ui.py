@@ -200,6 +200,65 @@ def test_a_failed_settings_read_leaves_a_korean_page_korean(served, browser, adv
         browser.send("Fetch.disable")
 
 
+KO_WORDS = "*static/i18n-ko.js*"
+# the page has run its scripts, so a file answered from here on comes after everything that was drawn without it
+SCRIPTS_RUN = "document.readyState !== 'loading' && typeof SalaI18n === 'object'"
+
+
+def fail_the_first(browser, url: str, fails: int) -> None:
+    """Goes to `url` failing the first `fails` requests for the Korean words; the next one is answered once the page's scripts have run."""
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": KO_WORDS}]})
+    arrive(browser, url)
+    end, answered = time.time() + 30.0, 0
+    while answered <= fails:
+        assert time.time() < end, f"the Korean words were asked for {answered} times"
+        browser.evaluate("1")   # reads what the browser has sent
+        paused = [e["params"]["requestId"] for e in browser.events if e.get("method") == "Fetch.requestPaused"]
+        if len(paused) <= answered:
+            time.sleep(0.05)
+        elif answered < fails:
+            browser.send("Fetch.failRequest", {"requestId": paused[answered], "errorReason": "ConnectionFailed"})
+            answered += 1
+        else:
+            until(browser, SCRIPTS_RUN, 30.0)
+            browser.send("Fetch.continueRequest", {"requestId": paused[answered]})
+            answered += 1
+    browser.send("Fetch.disable")
+
+
+@pytest.mark.parametrize("fails", [1, 2])
+@pytest.mark.parametrize("page", ["overview", "jobs"])
+def test_korean_words_that_come_on_a_retry_leave_no_text_key(served, browser, advanced, page, fails):
+    put_lang(served, "ko")
+    end = time.time() + 60.0
+    while json.load(urllib.request.urlopen(served["url"] + "/api/jobs", timeout=60)).get("pending"):   # a first reading draws no rows
+        assert time.time() < end
+        time.sleep(0.2)
+    fail_the_first(browser, f"{served['url']}/{page}", fails)
+    until(browser, f"!!window.SALA_I18N_KO && !window.SalaLate.waiting() && performance.getEntriesByName('{page}:painted').length + "
+                   f"performance.getEntriesByName('sessions:painted').length > 0", 30.0)
+    time.sleep(0.5)
+    assert browser.evaluate(RAW_KEYS) == []
+    assert browser.evaluate(STILL_KOREAN)
+
+
+def test_korean_pressed_on_a_page_whose_korean_words_never_came_asks_again(served, browser, advanced):
+    put_lang(served, "ko")
+    browser.send("Network.enable")
+    browser.send("Network.setBlockedURLs", {"urls": [KO_WORDS]})
+    arrive(browser, f"{served['url']}/overview")
+    until(browser, f"{ROWS} && !!window.SALA_I18N_EN", 30.0)
+    time.sleep(4.0)   # past the page's own retries of a failed file (index.html)
+    browser.send("Network.setBlockedURLs", {"urls": []})
+    assert browser.evaluate("!window.SALA_I18N_KO")
+    press_lang(browser, "ko")
+    until(browser, "!!window.SALA_I18N_KO", 30.0)
+    time.sleep(0.5)
+    assert browser.evaluate(RAW_KEYS) == []
+    assert browser.evaluate("/[^\\x00-\\x7f]/.test(document.querySelector('#sp-table thead th').textContent)"), "drawn again in Korean"
+    assert browser.evaluate(STILL_KOREAN)
+
+
 def test_a_page_whose_composer_bundle_never_came_loads_the_next_one_whole(served, browser, advanced):
     browser.send("Network.enable")
     browser.send("Network.setBlockedURLs", {"urls": [LIBRARY]})   # never arrives on this page
