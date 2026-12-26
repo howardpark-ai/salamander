@@ -282,11 +282,11 @@ jobs:
           echo "shard $SHARD of $SHARDS: $(echo "$share" | grep -c .) test files"
           if [ -n "$share" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; fi
           if echo "$share" | grep -qx "$BOARD_TEST"; then echo "board=true" >> "$GITHUB_OUTPUT"; fi
-      - name: on a GitHub-hosted runner only, set the bare image up (Python 3.14, uv, tmux, ttyd 1.7.7, and a check that Chrome is there)
+      - name: on a GitHub-hosted runner only, set the bare image up (Python 3.14, uv, tmux, ttyd 1.7.7, Caddy, and a check that Chrome is there)
         if: steps.plan.outputs.run == 'true'
         uses: ./.github/actions/hosted-tools
         with:
-          tools: tmux ttyd chrome
+          tools: tmux ttyd caddy chrome
           python: "3.14"
           uv: "true"
       - name: what the web app needs (uv; node for the syntax check of its scripts)

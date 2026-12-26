@@ -1,0 +1,207 @@
+"""The split between the screens and the sessions: a Caddy configuration for the machine that draws the screens, made from sides.py.
+
+    python -m sala_web.split --name <name> --port <port> --bind <private address> --cert <pem> --tls-key <pem> --key-file <file> \\
+        --socket <sala-web's socket> --session-address <private address:port> --session-name <name> [--session-ca <pem>]
+
+The site is a key door (docs/web-proxy.md): a call without the trusted-proxy key is a bare 401 before any route is chosen. A SCREEN route goes to the
+sala-web on this machine. Everything else, the terminal and any path or method nobody placed included, goes to the listener the session machine
+already has, which checks the key again. The key is the caller's own header, passed on; this configuration never adds it.
+
+What Caddy would log about a request carries its headers, the key among them, so LOG_FILTER deletes them for every logger.
+
+No flush_interval: Caddy flushes an event stream as it is written by itself, and -1 would keep the call to a side open after the browser left.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import re
+from dataclasses import dataclass
+
+from . import sides as SD
+
+KEY_HEADER = "X-Stackshot-Proxy-Key"   # owner.KEY_HEADER_DEFAULT, the header the relay sends
+MOUNTS = ("/static",)                  # the routes that hold everything below them
+# The screen routes that also take a POST. Every other screen route takes GET and HEAD; any other method goes to the sessions' listener.
+WRITES = ("/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link")
+SIGNIN = "/app-signin/"
+# Sign-out has work on both machines: an emergency link's session ends where the link was made (here), the app's push subscription is held by the
+# sessions' side. It runs here first, then on the sessions' side, whose answer the caller gets.
+SIGNOUT = "/app-signin/signout"
+
+LOG_FILTER = """\
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>tls delete
+				resp_headers delete
+				headers delete
+				request>uri regexp \\?.* ""
+			}
+		}
+	}
+"""
+
+
+@dataclass(frozen=True)
+class Door:
+    name: str               # the certificate name the relay calls this machine by
+    port: int
+    bind: str               # a private address of this machine
+    cert: str
+    tls_key: str
+    key_file: str           # the trusted-proxy key, the same one the sessions' listener checks
+    socket: str             # this machine's sala-web
+    session_address: str    # the sessions' listener, address:port
+    session_name: str       # the certificate name of that listener
+    session_ca: str = ""    # empty: the system's trust store
+
+
+def _name(value: str) -> str:
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    if not re.fullmatch(rf"{label}(?:\.{label})*", value):
+        raise ValueError(f"not a host name: {value!r}")
+    return value
+
+
+def _file(value: str) -> str:
+    if not re.fullmatch(r"/[A-Za-z0-9._+/-]+", value):
+        raise ValueError(f"not an absolute path of plain characters: {value!r}")
+    return value
+
+
+def _private(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    address = ipaddress.ip_address(value)
+    if address.is_global or address.is_unspecified or address.is_multicast:
+        raise ValueError(f"not a private address: {value!r}")
+    return address
+
+
+def _port(value: int) -> int:
+    if not 0 < value < 65536:
+        raise ValueError(f"not a port: {value!r}")
+    return value
+
+
+def _upstream(value: str) -> str:
+    host, _, port = value.rpartition(":")
+    address = _private(host.removeprefix("[").removesuffix("]"))
+    host = f"[{address}]" if address.version == 6 else str(address)
+    return f"{host}:{_port(int(port))}"
+
+
+def pattern(path: str) -> str:
+    """The regular expression for the route written `path` in sides.SIDES."""
+    if path in MOUNTS:
+        return re.escape(path) + "(?:/.*)?"
+    kinds = {"": "[^/]+", "int": "[0-9]+", "path": ".*"}
+    parts = re.split(r"\{\w+(?::(\w+))?\}", path)   # literal, converter, literal, ...
+    return "".join(kinds[part or ""] if i % 2 else re.escape(part) for i, part in enumerate(parts))
+
+
+def _any(paths: list[str]) -> str:
+    return "`^(?:" + "|".join(pattern(path) for path in paths) + ")$`"
+
+
+def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
+    """The whole configuration. `sides` is the route table; a test passes one with more in it."""
+    name, session_name = _name(door.name), _name(door.session_name)
+    screens = [path for path, side in sides.items() if side == SD.SCREEN]
+    sessions = [path for path, side in sides.items() if side == SD.SESSION]
+
+    def matcher(label: str, methods: str, paths: list[str]) -> str:
+        # A sessions' route wins where the two overlap. A path with a "." or ".." step is the sessions' whatever it looks like.
+        return (f"\t@{label} {{\n"
+                f"\t\tmethod {methods}\n"
+                f"\t\tpath_regexp {label} {_any(paths)}\n"
+                f"\t\tnot path_regexp {label}_sessions {_any(sessions)}\n"
+                f"\t\tnot vars_regexp {label}_dots {{http.request.uri.path}} `(?:^|/)\\.\\.?(?:/|$)`\n"
+                f"\t}}\n")
+
+    def here(match: str, *extra: str) -> str:
+        lines = [f"reverse_proxy {match} unix/{_file(door.socket)} {{", "\theader_up X-Sala-Door key", *extra, "}"]
+        return "".join(f"\t\t{line}\n" for line in lines)
+
+    def there(match: str, indent: str) -> str:
+        trust = [f"\t\ttls_trust_pool file {_file(door.session_ca)}"] if door.session_ca else []
+        lines = [
+            f"reverse_proxy {match}https://{_upstream(door.session_address)} {{",
+            f"\theader_up Host {session_name}",
+            # the relay writes Origin in this machine's name; the sessions' listener knows its own
+            f"\theader_up Origin `^https://{re.escape(name)}$` https://{session_name}",
+            "\theader_up X-Sala-Door key",
+            "\ttransport http {",
+            f"\t\ttls_server_name {session_name}",
+            *trust,
+            "\t}",
+            "}",
+        ]
+        return "".join(f"{indent}{line}\n" for line in lines)
+
+    matchers, routes = [], []
+    signout = SIGNOUT in screens
+    if signout:
+        matchers.append(matcher("signout", "GET", [SIGNOUT]))
+        routes.append(here("@signout", "\t@ended status 303", "\thandle_response @ended {",
+                           *("\t\t" + line for line in there("", "").splitlines()), "\t}"))
+    for label, methods, paths, extra in (
+        # the sign-in routes keep X-Forwarded-For: their per-client limits count by it
+        ("signin", "GET HEAD", [p for p in screens if p.startswith(SIGNIN)], ()),   # sign-out's GET is taken above
+        ("signin_write", "POST", [p for p in screens if p in WRITES], ()),
+        # a page load notes the caller's box for `sala where` from X-Forwarded-For, which here is the relay's address: not passed on
+        ("pages", "GET HEAD", [p for p in screens if not p.startswith(SIGNIN)], ("\theader_up -X-Forwarded-For",)),
+    ):
+        if paths:
+            matchers.append(matcher(label, methods, paths))
+            routes.append(here(f"@{label}", *extra))
+
+    key = "{file." + _file(door.key_file) + "}"
+    return (
+        "# Made by `python -m sala_web.split` from sala_web/sides.py. Do not edit: make it again.\n"
+        "{\n"
+        "\tadmin off\n"
+        "\tauto_https off\n"
+        "\tpersist_config off\n"
+        "\tgrace_period 3s\n"
+        "\tservers {\n"
+        "\t\tprotocols h1 h2\n"
+        "\t}\n"
+        f"{LOG_FILTER}"
+        "}\n"
+        "\n"
+        f"https://{name}:{_port(door.port)} {{\n"
+        f"\tbind {_private(door.bind)}\n"
+        f"\ttls {_file(door.cert)} {_file(door.tls_key)}\n"
+        f"\t@nokey not header {KEY_HEADER} {key}\n"
+        f"\t@emptykey not vars_regexp {key} .\n"
+        + "".join(matchers)
+        + "\troute {\n"
+        "\t\trequest_header -X-Sala-Door\n"
+        "\t\trespond @emptykey 401\n"
+        "\t\trespond @nokey 401\n"
+        + "".join(routes)
+        + there("", "\t\t")
+        + "\t}\n"
+        "}\n"
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m sala_web.split", description=__doc__.split("\n", 1)[0])
+    for flag in ("name", "bind", "cert", "tls-key", "key-file", "socket", "session-address", "session-name"):
+        parser.add_argument(f"--{flag}", required=True)
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--session-ca", default="")
+    args = parser.parse_args(argv)
+    try:
+        text = caddyfile(Door(**vars(args)))
+    except ValueError as err:
+        parser.error(str(err))
+    print(text, end="")
+
+
+if __name__ == "__main__":
+    main()

@@ -574,10 +574,10 @@ A hosted runner is a bare image, so a job that needs tools asks the local action
 |---|---|
 | `changes`, `clean-text` | nothing (git, bash, gh and python3 are on the image) |
 | `suites-shard` (each of the two shards; the `suites` gate installs nothing) | Python 3.14 (`actions/setup-python`), uv (`astral-sh/setup-uv`, its cache keyed on `web/uv.lock`), tmux and lsof (apt), then `uv sync --frozen` in `web/` for `tests/neutral-install.sh`'s offline web check |
-| `web-shard` (each of the eight shards; the `web` gate installs nothing; a self-hosted runner installs nothing and must already have uv, node, tmux, ttyd and Chrome) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
+| `web-shard` (each of the eight shards; the `web` gate installs nothing; a self-hosted runner installs nothing and must already have uv, node, tmux, ttyd and Chrome, and skips the tests that need Caddy when it has none) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), Caddy 2.11.9 (the release's tarball, its sha512 pinned there), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
 | `smoke-linux` | tmux and lsof |
 
-`.github/scripts/hosted-setup.sh <tmux|lsof|ttyd|chrome>...` does the installing and exits 0 at once unless the runner sets
+`.github/scripts/hosted-setup.sh <tmux|lsof|ttyd|caddy|chrome>...` does the installing and exits 0 at once unless the runner sets
 `RUNNER_ENVIRONMENT=github-hosted`. A pull request from a fork runs with a read-only token and no secrets but can read repository
 variables, so a variable is never a place for anything private: the clean-text deny list is a repository secret, which a fork's pull request does not receive, and that part of the check is skipped there.
 

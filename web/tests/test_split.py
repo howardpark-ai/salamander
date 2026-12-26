@@ -1,0 +1,465 @@
+"""The split between the screens and the sessions (split.py), run in a real Caddy between this test and two stand-ins: the screens' sala-web on a unix
+socket, and the sessions' listener over TLS. No session, tmux or network beyond loopback; the names are example.test and the key is invented.
+
+Held:
+  - every route of sides.py, by every method, reaches its side; the terminal, a path nobody declared and a route under /static declared for the
+    sessions reach the sessions; sign-out runs on both;
+  - the event stream arrives as it is written, and the terminal's websocket passes;
+  - without the key every call is a bare 401 that reaches neither side;
+  - the headers each side is handed;
+  - the key is in no log line when a side is down, and would be without the log filter;
+  - a method added to a screen route has to be placed.
+
+Needs `caddy` (hosted-setup.sh installs it on a GitHub-hosted runner, where its absence fails); elsewhere the tests that run it are skipped."""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import datetime as dt
+import fcntl
+import http.client
+import os
+import re
+import shutil
+import socket
+import socketserver
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from starlette.applications import Starlette
+from starlette.routing import Mount
+from starlette.testclient import TestClient
+
+from sala_web import sides as SD
+from sala_web import split as SP
+from sala_web.app import create_app
+
+KEY = "fake-key-for-tests-0041"
+KEY_HEADER = "X-Stackshot-Proxy-Key"
+SCREENS = "screens.example.test"
+SESSIONS = "sessions.example.test"
+METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+# written out apart from split.py's own list: what the screens' side takes besides GET and HEAD
+SIGNIN_WRITES = {"/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link"}
+HELD = "/static/held-by-sessions"   # a route a later change could declare under /static
+
+
+# --- the pieces: scratch, certificates, the two stand-ins, Caddy, a client ----------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def scratch():
+    """A short-named temp folder (a unix socket's path has a length limit), locked while in use and removed at the end."""
+    folder = Path(tempfile.mkdtemp(prefix="split-"))
+    lock = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield folder
+    finally:
+        os.close(lock)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def certificates(folder: Path) -> None:
+    """A throwaway CA (ca.pem) and one certificate for each name (<name>.pem, <name>.key)."""
+    now = dt.datetime.now(dt.UTC)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test ca")])
+
+    def issue(subject, public, extensions):
+        builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(ca_name).public_key(public)
+                   .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(minutes=5)).not_valid_after(now + dt.timedelta(days=1)))
+        for value, critical in extensions:
+            builder = builder.add_extension(value, critical)
+        return builder.sign(ca_key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+    usage = dict.fromkeys(("content_commitment", "key_encipherment", "data_encipherment", "key_agreement", "encipher_only", "decipher_only"), False)
+    (folder / "ca.pem").write_bytes(issue(ca_name, ca_key.public_key(), [
+        (x509.BasicConstraints(ca=True, path_length=None), True),
+        (x509.KeyUsage(digital_signature=True, key_cert_sign=True, crl_sign=True, **usage), True),
+        (x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), False)]))
+    for name in (SCREENS, SESSIONS):
+        key = ec.generate_private_key(ec.SECP256R1())
+        (folder / f"{name}.pem").write_bytes(issue(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]), key.public_key(), [
+            (x509.SubjectAlternativeName([x509.DNSName(name)]), False),
+            (x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), False)]))
+        (folder / f"{name}.key").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+
+class Stand(BaseHTTPRequestHandler):
+    """Either side: notes what it was handed and answers with its own name."""
+
+    protocol_version = "HTTP/1.1"
+    timeout = 30
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.server.seen.append((self.server.side, self.command, self.path, self.headers))
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")   # the answer to the client's fixed key
+            self.end_headers()
+            self.wfile.write(b"echo:" + self.rfile.read1(64))
+            self.close_connection = True
+            return
+        if self.path.endswith("?live"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"data: one\n\n")
+            self.server.release.wait(20)
+            self.wfile.write(b"data: two\n\n")
+            return
+        self.send_response(303 if self.path == "/app-signin/signout" else 200)
+        self.send_header("X-Stub-Side", self.server.side)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = answer
+
+
+class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextlib.contextmanager
+def serving(server, side: str, seen: list, release: threading.Event):
+    server.side, server.seen, server.release = side, seen, release
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+
+
+def door_in(folder: Path, session_port: int) -> SP.Door:
+    (folder / "key").write_text(KEY + "\n")
+    return SP.Door(name=SCREENS, port=free_port(), bind="127.0.0.1", cert=str(folder / f"{SCREENS}.pem"), tls_key=str(folder / f"{SCREENS}.key"),
+                   key_file=str(folder / "key"), socket=str(folder / "s"), session_address=f"127.0.0.1:{session_port}", session_name=SESSIONS,
+                   session_ca=str(folder / "ca.pem"))
+
+
+@contextlib.contextmanager
+def running(caddy: str, folder: Path, text: str, port: int):
+    """Caddy serving `text`; yields the file its log goes to. Stopped at the end."""
+    (folder / "Caddyfile").write_text(text)
+    log = folder / "caddy.log"
+    env = {**os.environ, "HOME": str(folder), "XDG_CONFIG_HOME": str(folder / "config"), "XDG_DATA_HOME": str(folder / "data")}
+    with log.open("wb") as out:
+        proc = subprocess.Popen([caddy, "run", "--config", str(folder / "Caddyfile"), "--adapter", "caddyfile"], env=env, stdout=out, stderr=out)
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            assert proc.poll() is None and time.monotonic() < deadline, log.read_text()
+            try:
+                socket.create_connection(("127.0.0.1", port), 0.2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        yield log
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+class Client:
+    """What the relay is to the screens' machine: TLS to its address under its name, with the key."""
+
+    def __init__(self, folder: Path, port: int):
+        self.port = port
+        self.tls = ssl.create_default_context(cafile=str(folder / "ca.pem"))
+
+    def connect(self) -> ssl.SSLSocket:
+        return self.tls.wrap_socket(socket.create_connection(("127.0.0.1", self.port), timeout=10), server_hostname=SCREENS)
+
+    @contextlib.contextmanager
+    def open(self, method: str, path: str, headers: dict | None = None, key: str | None = KEY):
+        sent = {"Host": SCREENS, **({} if key is None else {KEY_HEADER: key}), **(headers or {})}
+        conn = http.client.HTTPSConnection(SCREENS, self.port, context=self.tls)
+        conn.sock = self.connect()
+        try:
+            conn.request(method, path, headers=sent)
+            yield conn.getresponse()
+        finally:
+            conn.close()
+
+    def call(self, method: str, path: str, headers: dict | None = None, key: str | None = KEY):
+        with self.open(method, path, headers, key) as r:
+            return r.status, r.headers, r.read()
+
+    def upgrade(self, path: str, key: str | None = KEY) -> tuple[bytes, bytes]:
+        """A websocket upgrade -> (the answer's head, what came back for b"ping" once upgraded)."""
+        lines = [f"GET {path} HTTP/1.1", f"Host: {SCREENS}", "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13",
+                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", f"Origin: https://{SCREENS}", *([] if key is None else [f"{KEY_HEADER}: {key}"])]
+        with self.connect() as s:
+            s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+            got = b""
+            while b"\r\n\r\n" not in got:
+                more = s.recv(4096)
+                assert more, got
+                got += more
+            head, _, rest = got.partition(b"\r\n\r\n")
+            if not head.startswith(b"HTTP/1.1 101"):
+                return head, b""
+            s.sendall(b"ping")
+            while b"echo:ping" not in rest:
+                more = s.recv(4096)
+                assert more, rest
+                rest += more
+            return head, rest
+
+
+@pytest.fixture(scope="module")
+def caddy():
+    found = shutil.which("caddy")
+    if found is None:
+        assert os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted", "hosted-setup.sh installs caddy; a skip here would read as a pass"
+        pytest.skip("no caddy on this machine")
+    return found
+
+
+@dataclasses.dataclass
+class Split:
+    client: Client
+    seen: list              # (side, method, path, headers), in the order the stand-ins were called
+    release: threading.Event
+    folder: Path
+
+
+@pytest.fixture(scope="module")
+def running_split(caddy):
+    seen: list = []
+    release = threading.Event()
+    with scratch() as folder:
+        certificates(folder)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(folder / f"{SESSIONS}.pem", folder / f"{SESSIONS}.key")
+        sessions = ThreadingHTTPServer(("127.0.0.1", 0), Stand)
+        sessions.socket = tls.wrap_socket(sessions.socket, server_side=True)
+        door = door_in(folder, sessions.server_address[1])
+        with serving(sessions, "session", seen, release), serving(UnixServer(door.socket, Stand), "screen", seen, release):
+            with running(caddy, folder, SP.caddyfile(door, {**SD.SIDES, HELD: SD.SESSION}), door.port):
+                yield Split(Client(folder, door.port), seen, release, folder)
+
+
+@pytest.fixture
+def split(running_split):
+    running_split.seen.clear()
+    running_split.release.clear()
+    return running_split
+
+
+def sides_called(split, method: str, path: str, **kw) -> list[str]:
+    split.seen.clear()
+    split.client.call(method, path, **kw)
+    assert [(m, p) for _, m, p, _ in split.seen] == [(method, path)] * len(split.seen)   # passed on as asked
+    return [side for side, *_ in split.seen]
+
+
+def concrete(path: str) -> str:
+    if path == "/static":
+        return "/static/app.js"
+    return re.sub(r"\{\w+(?::(\w+))?\}", lambda m: {"int": "1", "path": "a/b"}.get(m.group(1), "x"), path)
+
+
+# --- which side answers ------------------------------------------------------------------------------------------------------------------
+
+
+def test_every_route_reaches_its_side_by_every_method(split):
+    wrong = {}
+    for path, side in SD.SIDES.items():
+        for method in METHODS:
+            if path == "/app-signin/signout" and method == "GET":
+                expected = ["screen", "session"]
+            elif side == SD.SCREEN and (method in ("GET", "HEAD") or (method == "POST" and path in SIGNIN_WRITES)):
+                expected = ["screen"]
+            else:
+                expected = ["session"]
+            got = sides_called(split, method, concrete(path))
+            if got != expected:
+                wrong[method, path] = got
+    assert wrong == {}
+
+
+@pytest.mark.parametrize("path", [
+    "/tty", "/tty/", "/tty/token", "/brand-new", "/chat/", "/Chat", "/staticx", HELD, "/api/v3/item/1/answer",
+    "/static/../api/sessions", "/static/%2e%2e/api/sessions", "/old/x/../../api/sessions"])
+def test_the_terminal_and_whatever_nobody_placed_reach_the_sessions(split, path):
+    assert sides_called(split, "GET", path) == ["session"]
+
+
+def test_sign_out_runs_on_both_and_the_sessions_answer(split):
+    status, headers, _ = split.client.call("GET", "/app-signin/signout")
+    assert [side for side, *_ in split.seen] == ["screen", "session"]
+    assert (status, headers["X-Stub-Side"]) == (303, "session")
+
+
+@pytest.mark.parametrize("path", ["/api/stream?live", "/api/s/1/stream?live"])
+def test_the_stream_arrives_as_it_is_written(split, path):
+    with split.client.open("GET", path) as r:
+        assert r.status == 200
+        assert r.readline() == b"data: one\n"   # held back until the second event, this would time out
+        split.release.set()
+        assert b"data: two" in r.read()
+    assert [side for side, *_ in split.seen] == ["session"]
+
+
+def test_the_terminal_s_websocket_passes(split):
+    head, echoed = split.client.upgrade("/tty/ws?arg=s1")
+    assert head.startswith(b"HTTP/1.1 101"), head
+    assert echoed == b"echo:ping"
+    [(side, _, path, headers)] = split.seen
+    assert (side, path) == ("session", "/tty/ws?arg=s1")
+    assert (headers["Host"], headers["Origin"]) == (SESSIONS, f"https://{SESSIONS}")
+
+
+# --- who gets in, and with what ------------------------------------------------------------------------------------------------------------
+
+
+CALLS = [("GET", "/chat"), ("GET", "/static/app.js"), ("GET", "/api/sessions"), ("GET", "/tty/"), ("POST", "/app-signin/nonce"),
+         ("GET", "/app-signin/signout"), ("DELETE", "/brand-new")]
+
+
+def refused(split, key: str | None) -> None:
+    for method, path in CALLS:
+        status, _, body = split.client.call(method, path, key=key)
+        assert (status, body) == (401, b""), (method, path, key)
+    head, _ = split.client.upgrade("/tty/ws", key=key)
+    assert head.startswith(b"HTTP/1.1 401"), head
+    assert split.seen == []
+
+
+@pytest.mark.parametrize("key", [None, "", "wrong-key"])
+def test_without_the_key_nothing_is_reached(split, key):
+    refused(split, key)
+
+
+def test_an_empty_or_missing_key_file_lets_nobody_in(split):
+    keyfile = split.folder / "key"
+    try:
+        keyfile.write_text("")
+        refused(split, "")
+        refused(split, KEY)
+        keyfile.unlink()
+        refused(split, "")
+        refused(split, KEY)
+    finally:
+        keyfile.write_text(KEY + "\n")
+
+
+def test_what_each_side_is_handed(split):
+    sent = {"X-Sala-Door": "app", "Origin": f"https://{SCREENS}", "X-Forwarded-For": "203.0.113.5"}
+
+    def handed(method, path, **more):
+        split.seen.clear()
+        split.client.call(method, path, headers={**sent, **more})
+        [(side, _, _, headers)] = split.seen
+        assert headers.get_all("X-Sala-Door") == ["key"], (path, headers.get_all("X-Sala-Door"))
+        assert headers[KEY_HEADER] == KEY
+        return side, headers
+
+    side, headers = handed("GET", "/api/sessions")
+    assert (side, headers["Host"], headers["Origin"]) == ("session", SESSIONS, f"https://{SESSIONS}")
+    side, headers = handed("GET", "/api/sessions", Origin="https://elsewhere.example.test")
+    assert headers["Origin"] == "https://elsewhere.example.test"   # only this machine's own name is rewritten: the listener still judges any other
+    side, headers = handed("GET", "/chat")
+    assert (side, headers["Host"], headers["Origin"], headers["X-Forwarded-For"]) == ("screen", SCREENS, f"https://{SCREENS}", None)
+    for method, path in (("GET", "/app-signin/verify"), ("POST", "/app-signin/nonce")):
+        side, headers = handed(method, path)
+        assert (side, headers["X-Forwarded-For"]) == ("screen", "127.0.0.1")   # the proxy's own word for the caller, not the one sent
+
+
+# --- the log -------------------------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("filtered", [True, False], ids=["as-made", "without-the-filter"])
+def test_the_key_is_in_no_log_line_when_a_side_is_down(caddy, filtered):
+    """Both sides are down, so Caddy logs each failed call with the request. The unfiltered run shows that this test would see the key."""
+    with scratch() as folder:
+        certificates(folder)
+        door = door_in(folder, free_port())   # nothing listens there, and no socket is made
+        text = SP.caddyfile(door)
+        if not filtered:
+            assert text.count(SP.LOG_FILTER) == 1
+            text = text.replace(SP.LOG_FILTER, "")
+        client = Client(folder, door.port)
+        with running(caddy, folder, text, door.port) as log:
+            for path in ("/chat?code=query-for-the-test", "/api/sessions?code=query-for-the-test", "/app-signin/signout"):
+                assert client.call("GET", path)[0] == 502
+            assert client.upgrade("/tty/ws")[0].startswith(b"HTTP/1.1 502")
+        written = log.read_text()
+    assert written.count('"http.log.error') >= 4, written
+    assert (KEY in written) is (not filtered), "the key in Caddy's log" if filtered else written
+    if filtered:
+        assert "query-for-the-test" not in written
+
+
+# --- the table and the generator -------------------------------------------------------------------------------------------------------------
+
+
+def test_a_method_added_to_a_screen_route_has_to_be_placed(tmp_path, monkeypatch):
+    """A method split.py does not send to the screens goes to the sessions' listener; a route that grows one is named here."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    routes = create_app().routes
+    assert SP.MOUNTS == tuple(r.path for r in routes if isinstance(r, Mount))
+    assert set(SP.WRITES) == SIGNIN_WRITES
+    for route in routes:
+        # the canvas forwarding takes every method, and its writes are meant for the sessions' listener
+        if SD.side_of(route.path) != SD.SCREEN or isinstance(route, Mount) or route.path.startswith("/mockup"):
+            continue
+        extra = set(route.methods) - {"GET", "HEAD"}
+        if route.path.startswith("/app-signin/"):   # registered with every method, refused inside
+            alone = TestClient(Starlette(routes=[route]), base_url="https://testserver", raise_server_exceptions=False, follow_redirects=False)
+            extra = {method for method in extra if alone.request(method, route.path).status_code != 405}
+        assert extra == ({"POST"} if route.path in SIGNIN_WRITES else set()), route.path
+
+
+def a_door() -> SP.Door:
+    return SP.Door(name=SCREENS, port=8445, bind="192.0.2.1", cert="/x/cert.pem", tls_key="/x/key.pem", key_file="/x/proxy-key",
+                   socket="/x/sala-web.sock", session_address="192.0.2.2:8445", session_name=SESSIONS)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("bind", "0.0.0.0"), ("bind", "::"), ("bind", "8.8.8.8"), ("session_address", "8.8.8.8:8445"), ("session_address", "sessions:8445"),
+    ("name", "a b"), ("session_name", "x.test {"), ("key_file", "/x/a key"), ("socket", "relative.sock"), ("port", 0)])
+def test_a_value_that_would_open_or_break_the_door_is_refused(field, value):
+    with pytest.raises(ValueError):
+        SP.caddyfile(dataclasses.replace(a_door(), **{field: value}))
+
+
+def test_the_command_prints_the_same_configuration(capsys):
+    door = a_door()
+    argv = [word for name, value in dataclasses.asdict(door).items() if value for word in (f"--{name.replace('_', '-')}", str(value))]
+    SP.main(argv)
+    assert capsys.readouterr().out == SP.caddyfile(door)
+    assert "tls_trust_pool" not in SP.caddyfile(door)
