@@ -1,0 +1,33 @@
+# Read for web/Containerfile, with the repository root as the context. Only what is named here goes in. The folders
+# go in whole, so the common kinds of stray file are excluded again below. That list is by name: any other untracked
+# file lying in one of these folders does enter a locally built image.
+**
+!bin
+!lib
+!contrib/login-card.py
+!web/uv.lock
+!web/README.md
+!web/src
+!web/contrib
+# caches, dot files (.env, .venv, editor folders and swap files), editor leftovers, logs, keys, config files
+**/__pycache__
+**/*.pyc
+**/.*
+**/*~
+**/#*
+**/*.bak
+**/*.orig
+**/*.rej
+**/*.log
+**/*.env
+**/*.key
+**/*.pem
+**/*.conf
+**/*.cfg
+**/*.ini
+**/*.json
+**/*.toml
+**/*.yaml
+**/*.yml
+# named after the exclusions, which would drop it
+!web/pyproject.toml

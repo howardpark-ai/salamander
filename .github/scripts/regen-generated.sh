@@ -3,7 +3,7 @@
 # pull request runs after it adds or edits a part file, and the one the single-writer check (single-writer.sh) runs on the pull request's tree:
 #   docs/subcommands.md   from docs/subcommands/*.md          (.github/scripts/combine_parts.py)
 #   web/README.md         from web/readme/*.md                (.github/scripts/combine_parts.py)
-#   tests/help-snapshot.txt and tests/help-snapshots/*.txt    from sala's own help (tests/help-snapshot.sh --update)
+#   tests/help-snapshots/*.txt                                from sala's own help (tests/help-snapshot.sh --update)
 # Usage: bash .github/scripts/regen-generated.sh      from anywhere; it works on the checkout it sits in.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
