@@ -11,10 +11,11 @@ agent in `~/.local/state/salamander/agent-keys/<name>.key` (mode 600).
 
 ## Install
 
-    contrib/member/install.sh --email person@example.com --proxy-key-file /path/proxy.key \
+    contrib/member/install.sh --board example --email person@example.com --proxy-key-file /path/proxy.key \
         --tls-cert /path/tls.crt --tls-key /path/tls.key --mcp-url https://board.example.com/mcp
 
-`--front` and `--back` name the two agents (default `cos-front`, `cos-back`); `--listen` and `--port` place the HTTPS listener (default
+`--board NAME` names the two agents `NAME-cos` (the chat session) and `NAME-cos-back` (the background agent); `--front` and `--back`
+name them instead, and without `--board` both are needed. `--listen` and `--port` place the HTTPS listener (default
 `0.0.0.0:8443`); `--origin https://host` is the address the browser uses, when the front server rewrites `Host`.
 
 ## Who gets in
@@ -33,7 +34,7 @@ checkout and runs the install again.
 
 One person's sala can run on two VMs. Install each with `--node`, and exactly one of them also with `--home-jobs`:
 
-    ~/salamander/contrib/member/install.sh --node --home-jobs --email person@example.com \
+    ~/salamander/contrib/member/install.sh --node --home-jobs --board example --email person@example.com \
         --proxy-key-file /path/proxy.key --tls-cert /path/tls.crt --tls-key /path/tls.key
 
 The machine with `--home-jobs` (the home) names the chat session and runs the jobs that must run once: the background-agent starter,

@@ -314,11 +314,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         board_doc = await st.board.get([x.name for x in rows], lang)
         your_move = st.your_move_cache.items(lang)   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
+        statuses = st.your_move_cache.statuses(lang)   # read here, not in the thread below: a list that has fallen due starts its refresh on the event loop
         return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=PF.chat_name(settings.sala_state_dir / "sessions.json"), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
-            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)}),
+            not_reached=B.not_reached(board_doc, {"boards": statuses}),
             unseen=st.read_state.unseen_ids(sess.name, sess.agent_id) if sess else None))
 
 

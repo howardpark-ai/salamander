@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # contrib/member/install.sh — unattended install of sala for one person inside their own VM (contrib/member/README.md).
-# Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE [--front NAME] [--back NAME]
+# Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE --board NAME [--front NAME] [--back NAME]
 #                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs]]
+# --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
 # It asks nothing, needs no `gh` and no private file, and may be run again (same arguments: same result).
 # It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
 # merges sala's hooks into ~/.claude/settings.json, builds the web app, and enables the web units, the HTTPS listener and the update timer.
@@ -12,16 +13,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 die() { echo "member install: $1" >&2; exit 2; }
 
-EMAIL=""; KEY=""; CERT=""; TLSKEY=""; FRONT=cos-front; BACK=cos-back; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0
+EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0
 ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    --email|--proxy-key-file|--tls-cert|--tls-key|--front|--back|--listen|--port|--origin|--mcp-url)
+    --email|--proxy-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url)
       [ $# -ge 2 ] || die "$1 takes a value"
       case "$1" in
-        --email) EMAIL=$2 ;; --proxy-key-file) KEY=$2 ;; --tls-cert) CERT=$2 ;; --tls-key) TLSKEY=$2 ;; --front) FRONT=$2 ;;
-        --back) BACK=$2 ;; --listen) LISTEN=$2 ;; --port) PORT=$2 ;; --origin) ORIGIN=$2 ;; --mcp-url) MCP=$2 ;;
+        --email) EMAIL=$2 ;; --proxy-key-file) KEY=$2 ;; --tls-cert) CERT=$2 ;; --tls-key) TLSKEY=$2 ;; --board) BOARD=$2 ;;
+        --front) FRONT=$2 ;; --back) BACK=$2 ;; --listen) LISTEN=$2 ;; --port) PORT=$2 ;; --origin) ORIGIN=$2 ;; --mcp-url) MCP=$2 ;;
       esac
       shift 2 ;;
     --node) NODE=1; shift ;;
@@ -39,6 +40,9 @@ for pair in "--proxy-key-file:$KEY" "--tls-cert:$CERT" "--tls-key:$TLSKEY"; do
 done
 shape "the home directory" "$HOME" '^/[A-Za-z0-9._/-]+$' "letters, digits and . _ / -"
 shape "the checkout path" "$ROOT" '^/[A-Za-z0-9._/-]+$' "letters, digits and . _ / -"
+[ -z "$BOARD" ] || shape --board "$BOARD" '^[a-z0-9][a-z0-9-]{0,38}$' "lowercase letters, digits and dashes, 39 at most"
+[ -n "$BOARD" ] || { [ -n "$FRONT" ] && [ -n "$BACK" ]; } || die "the two agents have no names: give --board NAME, or both --front and --back"
+FRONT=${FRONT:-$BOARD-cos}; BACK=${BACK:-$BOARD-cos-back}
 shape --front "$FRONT" '^[a-z0-9][a-z0-9-]{0,47}$' "lowercase letters, digits and dashes"
 shape --back "$BACK" '^[a-z0-9][a-z0-9-]{0,47}$' "lowercase letters, digits and dashes"
 [ "$FRONT" != "$BACK" ] || die "--front and --back are the same name"

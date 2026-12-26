@@ -143,7 +143,7 @@ printf 'SALA_OWNER_NAME="Sam Example"\n' > "$T/config-owner"
 out=$(sh_in "$EMPTY" 'echo "$SALA_FALLBACK_WORDS"')
 if deny_have && [ "$(echo "$out" | deny_count)" != 0 ]; then bad "the fallback words hit the deny source"; else case "$out" in "the owner's standing pick"*"until the owner or a session moves them back."*) ok "SALA_FALLBACK_WORDS reads naturally with the neutral default";; *) bad "fallback words: $out";; esac; fi
 out=$(sh_in "$T/config-owner" 'echo "$SALA_FALLBACK_WORDS"'); case "$out" in "Sam Example's standing pick"*"until Sam Example or a session moves them back."*) ok "and follows the setting";; *) bad "fallback words with a name: $out";; esac
-if deny_have; then n=$(deny_count "$ROOT/tests/help-snapshot.txt"); [ "$n" = 0 ] && ok "no help text hits the deny source" || bad "the help snapshot hits the deny source on $n line(s): $(deny_at "$ROOT/tests/help-snapshot.txt")"; fi
+if deny_have; then n=$(cat "$ROOT"/tests/help-snapshots/*.txt | deny_count); [ "$n" = 0 ] && ok "no help text hits the deny source" || bad "the help snapshot hits the deny source on $n line(s), numbered over the screens joined: $(cat "$ROOT"/tests/help-snapshots/*.txt | deny_at)"; fi
 # the scan: every shipped runtime string, not a comment or a docstring (tracked files only, so a stray local file is not read)
 cat > "$T/runtime_scan.py" <<'PYEOF'
 import ast, io, os, re, subprocess, sys, tokenize
@@ -396,6 +396,7 @@ TOKENS = [   # (path regex, tokens removed from a line before it is judged)
     (r"^lib/watch\.sh$", ["SALA_MASTER", "master_retired_warned"]),
     (r"^lib/heartbeat\.sh$", ["master_session", '"master"', "`master`", "= master ]"]),
     (r"^config\.example$", ["`master`"]),
+    (r"^\.github/lint-baseline\.tsv$", ["nomaster"]),
     (r"^docs/heartbeat-store\.md$", ["master_session", "`master`", "checked, master,"]),
     (r"^docs/(subcommands/.*|subcommands|design-notes)\.md$", ["SALA_MASTER", "master_retired_warned"]),
     (r"^CONTRIBUTING\.md$", ["SALA_MASTER", "not-master", "nomaster"]),
@@ -410,7 +411,7 @@ def offenders(lines):
     for l in lines:
         if not l.strip(): continue
         f, n, body = l.split(":", 2)
-        if f in WHOLE or f.startswith("docs/test-coverage/"): continue
+        if f in WHOLE: continue
         for rx, toks in TOKENS:
             if re.search(rx, f):
                 for t in toks: body = body.replace(t, "")
