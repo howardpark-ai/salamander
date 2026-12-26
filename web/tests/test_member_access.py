@@ -166,6 +166,13 @@ def test_the_https_listener(member):
             assert _status(https(), "/tty/ws", {**headers, **upgrade}) == 403, why
         assert _status(https(), "/api/sessions", GOOD) == 200
         assert _status(https(), "/tty/ws", {**GOOD, **upgrade, "Sec-WebSocket-Protocol": "tty"}) == 101   # the person's terminal does open
+        procs[0].terminate()   # the terminal server is down: the error the listener logs must not hold the key
+        procs[0].wait(20)
+        assert _status(https(), "/tty/", GOOD) == 502
+        end = time.monotonic() + 10
+        while "ttyd.sock" not in log.read_text() and time.monotonic() < end:
+            time.sleep(0.1)
+        assert "ttyd.sock" in log.read_text() and KEY not in log.read_text()
     finally:
         for p in procs:
             p.terminate()

@@ -57,6 +57,7 @@ is "units are in place" '[ -s "$U/sala-web.service" ] && [ -s "$U/sala-web-ttyd.
 is "the timers' jobs run from this checkout and report a failure" '[ -s "$U/sala-job-failed@.service" ] && grep -qxF "ExecStopPost=-$ROOT/bin/salamander job alert ok %n" "$U/sala-member-update.service" && ! grep -q "%h/salamander" "$U/sala-watch.service" "$U/sala-job-failed@.service" "$U/sala-member-update.service"'
 is "units are enabled" 'grep -q "^systemctl --user enable --now .*sala-web.socket .*sala-member-proxy.service .*sala-member-update.timer" "$T/calls"'
 is "the Caddyfile has no placeholder left and asks sala-web first" '! grep -q "@[A-Z]*@" "$H/.config/sala-member/Caddyfile" && grep -q "forward_auth" "$H/.config/sala-member/Caddyfile"'
+is "the listener's log leaves the proxy key out" 'grep -q "request>headers>X-Stackshot-Proxy-Key delete" "$H/.config/sala-member/Caddyfile"'
 is "the proxy key is in no file the install wrote" '! grep -rq "proxy-key-for-tests" "$H" "$T/out" "$T/out2"'
 for bad_email in 'a@b.test$(touch x)' 'a b@c.test' ''; do
   is "refused: --email $bad_email" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --email "$bad_email" >/dev/null 2>&1'
@@ -76,6 +77,16 @@ run "$H/.local/bin/sala" agent-key revoke cos-front >/dev/null 2>&1; rc=$?
 is "revoke keeps a placed key" '[ $rc = 0 ] && [ -s "$K/cos-front.key" ]'
 out=$(run "$H/.local/bin/sala" agent-key ensure cos-back 2>&1); rc=$?
 is "a key that was not placed is refused" '[ $rc = 1 ] && case "$out" in *"no key is placed"*) true ;; *) false ;; esac'
+# the name renamed away and taken again: the key is not shared with a renamed session that still runs on it
+printf '{"sessions": {"11111111-1111-1111-1111-111111111111": {"name": "other", "aliases": ["cos-front"], "state": "live", "created": "1"}, "22222222-2222-2222-2222-222222222222": {"name": "cos-front", "state": "live", "created": "2"}}}\n' >"$H/.local/state/salamander/sessions.json"
+printf '#!/bin/sh\necho "claude --mcp-config %s"\n' "$K/cos-front.mcp.json" >"$T/bin/ps"; chmod +x "$T/bin/ps"
+run "$H/.local/bin/sala" agent-key ensure cos-front >/dev/null 2>&1; rc=$?
+is "a new session does not share a key a renamed one runs on" '[ $rc = 3 ]'
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/ps"
+out=$(run "$H/.local/bin/sala" agent-key ensure cos-front 2>&1); rc=$?
+is "once it stopped, the new session has the key" '[ $rc = 0 ] && [ "$out" = "already there" ]'
+run env SALA_SESSION_ID=11111111-1111-1111-1111-111111111111 "$H/.local/bin/sala" agent-key header cos-front >/dev/null 2>&1; rc=$?
+is "and the renamed one gets none" '[ $rc != 0 ]'
 is "nothing was asked over ssh" '! grep -q "^ssh " "$T/calls"'
 
 [ $FAILED = 0 ] && echo "member: all checks passed"

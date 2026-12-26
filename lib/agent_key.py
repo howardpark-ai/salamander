@@ -302,6 +302,10 @@ def cmd_ensure(s):
         now = holder(s)
         if placed() and not have:
             raise Refused("no key is placed for %s" % s)
+        if placed():   # never issued anew, so the holder is noted: a renamed session still running on the key is not joined, and later gets none
+            keep_renamed(s)
+            if now:
+                write_private(owner_file(s), (now + "\n").encode("utf-8"))
         if have and now and read_owner(s) != now and not placed():
             keep_renamed(s)
             drop_stale(s)
@@ -430,6 +434,8 @@ def carried_names():
 
 
 def cmd_orphans():
+    if placed():   # nothing here is ever revoked
+        return
     held = carried_names()
     for n in key_names():
         if n not in held and renamed_away(n):

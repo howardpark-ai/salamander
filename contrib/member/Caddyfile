@@ -5,6 +5,15 @@
 	# a caller that sends no server name, or an unknown one, still gets the placed certificate (the caller pins it)
 	default_sni member
 	fallback_sni member
+	# an error line (an upstream that is down) carries the request's headers: the proxy key is left out of it
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Stackshot-Proxy-Key delete
+			}
+		}
+	}
 }
 
 https://:@PORT@ {

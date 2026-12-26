@@ -101,4 +101,5 @@ printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs 
 "$SYSTEMCTL" --user enable --now sala-web.socket sala-web.service sala-web-ttyd.service sala-member-proxy.service sala-watch.timer sala-member-update.timer
 "$SYSTEMCTL" --user restart sala-web.service sala-member-proxy.service
 loginctl enable-linger "$(id -un)" || echo "member install: ⚠ linger is off: the units stop at logout until an administrator runs loginctl enable-linger for this user"
+git -C "$ROOT" rev-parse HEAD >"$CONF/sala-member/installed" 2>/dev/null || true   # update.sh: the commit a whole install ran on
 echo "member install: done. sala answers on https://$LISTEN:$PORT to $EMAIL behind the proxy key; roles in $HOME/cos."

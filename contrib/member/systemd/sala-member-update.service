@@ -2,7 +2,7 @@
 Description=Move the sala checkout to the newest release of its main branch (contrib/member/update.sh)
 X-Model-Lane=none
 X-Project=sala/salamander
-X-Runs-With=sessions
+X-Runs-With=servers
 OnFailure=sala-job-failed@%n.service
 
 [Service]
