@@ -29,3 +29,20 @@ op_verb_flags_r() {
     esac
 }
 _op_flags() { OP_FLAGS_QUEUED=$1; OP_FLAGS_DIRECT=$2; }
+
+# op_takes <arg> → 0 when <arg> is a switch among OP_FLAGS_QUEUED (one word starting --; a value flag's name is not a switch)
+op_takes() {
+    case "$1" in *[[:space:]=]*) return 1 ;; --*) ;; *) return 1 ;; esac
+    case " $OP_FLAGS_QUEUED " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+# op_switches_r → OP_SWITCHES, the switches of OP_FLAGS_QUEUED as a refusal words them: "--a, --b and --c only", or "no flags"
+op_switches_r() {
+    local f last="" head=""
+    for f in $OP_FLAGS_QUEUED; do
+        case "$f" in *=) continue ;; esac
+        [ -z "$last" ] || head="${head:+$head, }$last"
+        last=$f
+    done
+    if [ -z "$last" ]; then OP_SWITCHES="no flags"; else OP_SWITCHES="${head:+$head and }$last only"; fi
+}

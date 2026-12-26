@@ -1157,7 +1157,11 @@ op_shape() {
     OP_RUN=(); OP_PLAN=(); OP_PLAN_NOTE=""; OP_LOCK=hold; OP_SET=""; OP_KIND=""; OP_TARGETS=""; OP_BAD=""; OP_PAR=solo; OP_KEYS=""; me=$_SALA_HN
     case "$verb" in
     recycle)
-        for a in "$@"; do case "$a" in --update|--force) case " ${flags[*]-} " in *" $a "*) ;; *) flags+=("$a");; esac;; *) op_bad "recycle takes --update and --force only, not '$a'"; return 1;; esac; done
+        op_verb_flags_r "$verb"
+        for a in "$@"; do
+            op_takes "$a" || { op_switches_r; op_bad "recycle takes $OP_SWITCHES, not '$a'"; return 1; }
+            case " ${flags[*]-} " in *" $a "*) ;; *) flags+=("$a");; esac
+        done
         OP_RUN=(recycle ${flags[@]+"${flags[@]}"}); OP_LOCK=own; OP_SET=1
         case " ${flags[*]-} " in *" --force "*) OP_PLAN=(revive --dry-run --force);; *) OP_PLAN=(revive --dry-run);; esac   # the sweep's verdicts, in line (recycle --dry-run detaches and prints one line)
         case " ${flags[*]-} " in *" --update "*) OP_PLAN_NOTE="would update the CLI first: $(claude_ver) → the latest release (claude update), then the sweep below";; esac ;;
@@ -1237,11 +1241,12 @@ op_shape() {
             [ $# -ge 2 ] || { op_bad "retire --id needs a conversation id"; return 1; }
             byid="$2"; shift 2
         else op_session_ok "$1" || return 1; name="$1"; shift; fi
-        while [ $# -gt 0 ]; do case "$1" in
-            --keep-web|--busy|--skip-writeup|--self|--leave-items) flags+=("$1") ;;
-            --force) op_bad "retire has no --force any more: use --busy (retire a session that is not idle) or --skip-writeup (retire a side session before \`sala side done\`)"; return 1 ;;
-            *) op_bad "retire takes --keep-web, --busy, --skip-writeup, --self and --leave-items only, not '$1'"; return 1 ;;
-        esac; shift; done
+        op_verb_flags_r "$verb"
+        while [ $# -gt 0 ]; do
+            [ "$1" != --force ] || { op_bad "retire has no --force any more: use --busy (retire a session that is not idle) or --skip-writeup (retire a side session before \`sala side done\`)"; return 1; }
+            op_takes "$1" || { op_switches_r; op_bad "retire takes $OP_SWITCHES, not '$1'"; return 1; }
+            flags+=("$1"); shift
+        done
         if [ -n "$byid" ]; then
             # the session is resolved from the conversation id only at run time (retire's registry_resolve), so what it touches is not known here: solo, no target named
             case "$byid" in ''|-*|*[[:space:]]*) op_bad "'$byid' is not a conversation id"; return 1 ;; esac
@@ -1254,10 +1259,11 @@ op_shape() {
     close-shell|forget-row)
         [ $# -ge 1 ] || { op_bad "$verb needs a session name"; return 1; }
         op_session_ok "$1" || return 1; name="$1"; shift
-        while [ $# -gt 0 ]; do case "$1" in
-            --busy) [ "$verb" = close-shell ] || { op_bad "forget-row takes no flags, not '$1'"; return 1; }; flags+=("$1") ;;
-            *) op_bad "$verb takes $([ "$verb" = close-shell ] && echo '--busy only' || echo 'no flags'), not '$1'"; return 1 ;;
-        esac; shift; done
+        op_verb_flags_r "$verb"
+        while [ $# -gt 0 ]; do
+            op_takes "$1" || { op_switches_r; op_bad "$verb takes $OP_SWITCHES, not '$1'"; return 1; }
+            flags+=("$1"); shift
+        done
         OP_RUN=("$verb" "$name" ${flags[@]+"${flags[@]}"}); OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_TARGETS="$name"
         # PARALLEL: yes, the name is a tmux session name or a pane-map row as it stands
         { tmux has-session -t "=$name" 2>/dev/null || [ -n "$(ledger_row "$name")" ]; } && OP_PAR=par ;;
