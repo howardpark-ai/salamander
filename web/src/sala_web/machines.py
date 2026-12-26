@@ -196,20 +196,27 @@ def card_order(s: Settings) -> list[Entry]:
     live: list[Entry] = []
     seen: set[str] = set()
     letters: set[str] = set()
+    gone: set[str] = set()   # retired machines' names in the list
     for m in listed:
         letter = m.get("letter") or ""
+        if m["name"] not in shown:   # a retired machine's letter is taken, so its old fleet state makes no card and names no other machine
+            gone.add(m["name"].casefold())
+            if letter:
+                letters.add(letter)
+            continue
         name = state.get(letter) or m["name"]
         if name.casefold() in seen:
             continue
-        seen.add(name.casefold())   # a retired machine's name and letter are taken too: its old fleet state makes no card
+        seen.add(name.casefold())
         if letter:
             letters.add(letter)
-        if m["name"] in shown:
-            live.append(Entry(name, letter))
+        live.append(Entry(name, letter))
     for letter, name in state.items():
         if letter in letters:
             continue
         if name.casefold() not in seen:
+            if name.casefold() in gone:
+                continue
             seen.add(name.casefold())
             live.append(Entry(name, letter))
             continue

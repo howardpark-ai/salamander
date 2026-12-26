@@ -142,6 +142,19 @@ def test_a_live_row_outweighs_an_old_retired_comment_of_the_same_name():
     assert "beta-box" in [c["name"] for c in d["machines"]["cards"]]
 
 
+def test_a_retired_letters_old_fleet_state_never_hides_a_live_machine_of_the_same_name():
+    with world() as w:
+        w.names.write_text(w.names.read_text() + "# g = ghost-box, retired (its letter stays reserved)\n")
+        ssh = w.names.parent / "ssh" / "fleet.conf"   # spare-box is live and has no row in the names file
+        ssh.parent.mkdir(parents=True, exist_ok=True)
+        ssh.write_text((ssh.read_text() if ssh.exists() else "") + "\nHost spare-box\n")
+        (w.state / "clients" / "fleet" / "g").mkdir()
+        (w.state / "clients" / "fleet" / "g" / "machine.json").write_text(json.dumps({"letter": "g", "fleet": "spare-box"}))
+        d = collect(w)
+    names = [c["name"] for c in d["machines"]["cards"]]
+    assert "spare-box" in names and "ghost-box" not in names
+
+
 def test_the_puller_decides_online_when_it_and_the_list_disagree():
     with world() as w:
         list_file(w, "a", [listed("alpha-box", w.now, online=False), listed("delta-box", w.now, online=True), listed("beta-box", w.now, online=None)])
