@@ -563,7 +563,7 @@ function chipState(a, known) {  // a: the card's answer (quota or credit); known
   return "active";
 }
 // the line under a dormant head: the reason as a sentence, then the day since, "Usage check refused since Tue Jan 6th"
-const REASON_WORDS = { "credit used up": "ov.reason.creditUsedUp", "usage check refused": "ov.reason.usageCheckRefused" };   // sala's reason (watch.sh ld_limit_tick) as a sentence, by lower-case key
+const REASON_WORDS = { "credit used up": "ov.reason.creditUsedUp", "usage check refused": "ov.reason.usageCheckRefused", "login no longer reports max": "ov.reason.loginNotMax", "monthly api usage cap": "ov.reason.monthlyCap", "no seat": "ov.reason.noSeat", "set by hand": "ov.reason.setByHand" };   // the reasons sala writes itself (watch.sh ld_signal, lane.sh by hand), by lower-case key
 // A reason set by hand can end in its own "(who, day)" (sala lane dormant api --reason "… (Alex, Tue Jan 6th)"); the card
 // says the day itself, so that last parenthesised part goes, once: "Usage check refused (…)" reads "Usage check refused".
 function reasonText(reason) {
