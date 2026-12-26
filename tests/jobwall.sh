@@ -585,7 +585,7 @@ check("a job name with a newline is no argument", wall("guard", "canary\n").retu
 
 print("the list's repo not fetched")
 url = subprocess.run(["git", "-C", p("listco"), "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
-git(p("listco"), "remote", "set-url", "origin", p("nowhere"))
+git(p("listco"), "remote", "set-url", "origin", "https://127.0.0.1:1/list")      # nothing listens there
 records([record(canary, enabled=False)] + [record(e) for e in ALL[1:]])
 q = wall("apply")
 check("exit 1, and the last fetched list still switches", q.returncode == 1 and os.path.exists(off) and "canary.timer" not in read(p("active")).split(), q.stdout)
@@ -707,7 +707,7 @@ with open_to_all(p("applier/jobwall.py")):
 check("a path that is no full path, or is not there", "not a full path" in jobwall.unsafe("listco") and "is not there" in jobwall.unsafe(p("nowhere")) and not jobwall.unsafe(p("nowhere"), missing_ok=True))
 check("and a root-owned one passes", not jobwall.unsafe("/usr/bin/env"), jobwall.unsafe("/usr/bin/env"))
 
-git(CODECO, "remote", "set-url", "origin", p("nowhere"))
+git(CODECO, "remote", "set-url", "origin", "https://127.0.0.1:1/code")
 q = wall("apply")
 check("a code clone not fetched: exit 1, the last fetched code, and said so", q.returncode == 1 and not os.path.exists(off) and "the last fetched code is used" in q.stdout
       and "not fetched" in read(r("var/lib/sala-jobs/status.json")), q.stdout)
@@ -808,6 +808,36 @@ for key in ("include.path", "includeIf.gitdir:/**.path"):
     q = wall("apply")
     git(listco, "config", "--unset", key)
     not_built("a clone whose settings include a file (%s) is not read" % key.split(".")[0], q, 1, "nothing was changed")
+# evil is open to others here, and git would read it (or could be made to) under each of these names
+def set_remote(u): git(listco, "remote", "set-url", "origin", u)
+clone(evil, p("sib.git")); os.chmod(p("sib.git"), 0o700); os.makedirs(p("hollow")); os.chmod(p("hollow"), 0o700); clone(evil, p("hollow.git")); os.chmod(p("hollow.git"), 0o700)
+put(p("pointer/.git"), "gitdir: %s\n" % os.path.join(evil, ".git")); os.chmod(p("pointer"), 0o700)
+with open_to_all(os.path.join(evil, ".git", "config")), open_to_all(p("sib.git/.git/config")), open_to_all(p("hollow.git/.git/config")):
+    for label, u, why in (("a file URL with a host", "file://localhost" + evil, "neither a network URL nor a full path"),
+                          ("a path from a home folder", "~nobody/evil", "neither a network URL nor a full path"),
+                          ("a relative path with a colon", "./a:b", "neither a network URL nor a full path"),
+                          ("a relative path with a colon further in", "sub/a:b", "neither a network URL nor a full path"),
+                          ("a bare relative name", "evil", "neither a network URL nor a full path"),
+                          ("a remote helper", "ext::true", "neither a network URL nor a full path"),
+                          ("a path that is not there, beside its .git sibling", p("sib"), "is not there"),
+                          ("a folder that is no repository, beside its .git sibling", p("hollow"), "is no repository itself"),
+                          ("a folder whose .git is a pointer", p("pointer"), "is no repository itself"),
+                          ("a file", p("kept-remote"), "was not checked")):
+        if label == "a file": put(p("kept-remote"), "gitdir: %s\n" % os.path.join(evil, ".git"), 0o600)
+        set_remote(u)
+        q = wall("apply")
+        set_remote(url)
+        not_built(label + " is not read", q, 1, why)
+subprocess.run(["git", "clone", "-q", "--bare", listsrc, p("bare")], check=True); os.chmod(p("bare"), 0o700)
+for label, u in (("a full path to a bare repository", p("bare")), ("a file URL of a full path", "file://" + listsrc)):
+    set_remote(u)
+    q = wall("apply")
+    check(label + " is read", q.returncode == 0, q.stdout)
+for u in ("https://example.invalid/r.git", "ssh://git@example.invalid:22/r.git", "git@example.invalid:r.git", "example.invalid:o/r", "git@[2001:db8::1]:r"):
+    set_remote(u)
+    check("a network URL passes: " + u, jobwall.unsafe_clone(listco, "origin") == "", jobwall.unsafe_clone(listco, "origin"))
+set_remote(url)
+check("a remote the clone does not have is not read", "has no remote" in jobwall.unsafe_clone(listco, "nope"), jobwall.unsafe_clone(listco, "nope"))
 check("the clone is read again", wall("apply").returncode == 0)
 records([record(e) for e in ALL]); wall("apply")
 
@@ -1054,6 +1084,14 @@ publish([e for e in ALL if e is not ops]); records([record(e) for e in ALL])
 q = wall("apply")
 check("a job taken out of the list is removed", not os.path.exists(r("etc/systemd/system/ops-report.timer")) and "ops-report: removed" in q.stdout, q.stdout)
 put(r("etc/systemd/system/sala-job-walls.timer"), "[Timer]\nOnUnitActiveSec=1min\n")
+put(p("stop.fail"), "")
+q = wall("remove")
+kept_uid = next((l.split(":")[2] for l in read(p("passwd")).split() if l.startswith("job-ann-demo:")), "none")
+check("a run that is not stopped: remove exits 1, its unit and code stay, switched off with no timer",
+      q.returncode == 1 and "was not stopped" in q.stdout and os.path.exists(unit) and os.path.isfile(r("usr/local/lib/sala-jobs/code/job-ann-demo/canary/jobs/run.sh"))
+      and os.path.exists(off) and "canary.timer" not in read(p("active")).split(), q.stdout)
+check("and its user and the firewall rule stay", kept_uid != "none" and kept_uid in read(p("nft.loaded")).split("\n", 1)[0].split(), q.stdout + read(p("passwd")))
+os.unlink(p("stop.fail"))
 put(p("systemctl.log"), "")
 q = wall("remove")
 check("remove stops the applier's own timer first", read(p("systemctl.log")).splitlines()[0] == "disable --now sala-job-walls.timer", read(p("systemctl.log")))
