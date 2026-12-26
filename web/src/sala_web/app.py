@@ -843,7 +843,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
-        *routes_pages.routes(settings, owners, owned, _page, st.prefs_path, st.lane_names),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
+        *routes_pages.routes(settings, owners, owned, _page, st.prefs_path, st.lane_names, lambda: STATIC),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google, _drop_app_push),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *RE.routes(emergency_links),   # the emergency link's page (routes_emergency.py); links are issued from a shell only

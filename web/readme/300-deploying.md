@@ -44,6 +44,12 @@ What open browser windows see:
   (`SalaLate`) runs them once the view is drawn, at the first press or key, or after 6 s. A view gone on to before they are
   in is drawn in place once they are; if they are not in after 8 s, its address is loaded as its own page. The Overview's first ask is `api/overview?cached=1`: the newest answer the server
   holds, at once, with `asOf`; a fresh read follows it, and rows older than 10 s say "as of" their time until it is in.
+- **The first rows come before the scripts.** On `/overview` (with Advanced on) and `/jobs`, for the owner, the server writes the few scripts that draw a row
+  into the page, above every `<script src>` of the body, with `static/first-rows.js` after them (`first_rows.py`): the same `sessions.js` and `jobs.js`, so there
+  is one renderer. No data is in the page. `first-rows.js` draws from the answers the top of the page already asked the API for, and `app.js` draws the same
+  rows again from those answers when it takes over. Nothing is drawn early when the saved language is not the page's, the Overview is grouped by project, the
+  address carries a `#`, or the API refuses. The rows are not controls until `app.js` is in (a link is followed as a link). Such a page carries an `ETag`, so a
+  load that finds it unchanged is answered 304. The web font is asked for after the page's `load` on a browser's first visit.
 - **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (while its
   stream is up: when the stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old

@@ -1,0 +1,140 @@
+"""The rows of /overview and /jobs are on screen before any script file has run, and the app leaves them where they are when it takes the page over.
+
+A headless Chromium (skipped when none is installed): the request for every script file at the end of the body is held back, so only the files in the head and
+what is written into the page can have drawn. All names are invented."""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.request
+
+import pytest
+
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, PHONE
+from helpers_v3_bar_ui import put_advanced
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from sala_web.app import STATIC
+from test_jobs_page_ui import STUB as JOBS, rows_of
+from test_overview_columns import STUB as AGENTS
+
+AGENT_ROWS = "#sp-table tbody tr"
+MIDDLE = (900, 800)   # a wide screen narrow enough for the sidebar to start folded
+# the first rows of a moment: what each says it is (its first cell, or a job's key) and its box. The Agents table's "Loading…" line is no row
+ROWS_JS = """(selector) => [...document.querySelectorAll(selector)].filter((e) => !e.querySelector('.sp-empty')).slice(0, 8).map((e) => { const r = e.getBoundingClientRect();
+  return [e.dataset.key || e.children[0].textContent.trim(), Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; })"""
+# every different arrangement the rows had in a frame, from the first frame that had any
+FRAMES_JS = """window.__frames = [];
+(function look() { const now = JSON.stringify((%s)(%s));
+  if (now !== '[]' && window.__frames[window.__frames.length - 1] !== now) window.__frames.push(now);
+  requestAnimationFrame(look); })();"""
+BODY_SCRIPTS = re.findall(r'<script src="static/([^"?]+)\?', (STATIC / "index.html").read_text().split("<body>")[1])
+
+
+def save(served, **prefs):
+    req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps(prefs).encode(), method="PUT", headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=10).read()
+
+
+def open_held(browser, served, view, size):
+    """The page with the body's script files held back: what is on screen was drawn by what the page holds itself."""
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS if view == "overview" else JOBS})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": FRAMES_JS % (ROWS_JS, json.dumps(selector(view)))})
+    browser.width, browser.height = size
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": f"*/static/{name}\\?*"} for name in BODY_SCRIPTS]})
+    browser.send("Page.navigate", {"url": served["url"] + "/" + view})
+
+
+def release(browser, view):
+    browser.send("Fetch.disable")   # the held requests go on
+    browser.wait_ready(f"performance.getEntriesByName('{view}:painted').length === 1")
+
+
+def rows(browser, view):
+    return browser.evaluate(f"({ROWS_JS})({json.dumps(selector(view))})")
+
+
+def selector(view):
+    return AGENT_ROWS if view == "overview" else f"{rows_of(DESKTOP)}, {rows_of(PHONE)}"   # the pane's own width picks the table or the list
+
+
+def heads(browser, view):
+    """The column names over the rows, in the page's language."""
+    table = "#sp-table" if view == "overview" else "#jb-sections"
+    return browser.evaluate(f"[...document.querySelectorAll('{table} thead')].slice(0, 1).map((e) => e.textContent)")
+
+
+@pytest.mark.parametrize("size", [DESKTOP, MIDDLE, PHONE])
+@pytest.mark.parametrize("view, group, advanced, lang", [("overview", "", True, "en"), ("overview", "lane", True, "en"), ("overview", "", True, "ko"),
+                                                         ("jobs", "", True, "en"), ("jobs", "", False, "en"), ("jobs", "", True, "ko")])
+def test_the_rows_show_before_any_script_file_runs_and_stay_where_they_are(served, browser, view, group, advanced, lang, size):
+    put_advanced(served, advanced)
+    save(served, agentsGroup=group, lang=lang)
+    open_held(browser, served, view, size)
+    try:
+        assert wait_for(browser, f"performance.getEntriesByName('{view}:rows').length === 1", 20.0), browser.evaluate("document.body && document.body.className")
+        assert browser.evaluate("typeof loadSessions === 'undefined' && performance.getEntriesByName('app.js start').length === 0"), "the app has not run"
+        early = rows(browser, view)
+        assert early and early[0][3] > 0 and early[0][4] > 0, early
+        assert size != PHONE or early[0][2] < size[1], ("on a phone's first screen", early)
+        named = heads(browser, view)
+        assert browser.evaluate("document.querySelector('link[href*=\"pretendard\"]') === null"), "a first visit asks for the web font after its load"
+    finally:
+        release(browser, view)
+    browser.settle()
+    seen = [json.loads(f) for f in browser.evaluate("window.__frames")]
+    assert seen == [early], "no frame has the rows moved or changed as the app takes the page over"
+    assert rows(browser, view) == early and heads(browser, view) == named
+    assert wait_for(browser, "!!document.querySelector('link[href*=\"pretendard\"][media=\"all\"]')", 20.0)
+    marks = browser.evaluate(f"['{view}:rows', 'app.js start', '{view}:painted'].map((n) => performance.getEntriesByName(n).map((e) => e.startTime))")
+    assert [len(m) for m in marks] == [1, 1, 1] and marks[0] < marks[1] < marks[2], marks
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_rows_grouped_by_project_wait_for_the_app(served, browser, size):
+    """Their grouping needs app.js: nothing is drawn ungrouped first."""
+    put_advanced(served, True)
+    save(served, agentsGroup="project")
+    open_held(browser, served, "overview", size)
+    try:
+        assert wait_for(browser, "!!document.body && document.body.classList.contains('overview-open')", 20.0)
+        browser.evaluate("new Promise((res) => setTimeout(res, 1500))")
+        assert rows(browser, "overview") == [] and browser.evaluate("performance.getEntriesByName('overview:rows').length") == 0
+    finally:
+        release(browser, "overview")
+    assert rows(browser, "overview"), "the app draws them grouped"
+
+
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_a_page_scrolled_before_the_app_runs_stays_where_it_was(served, browser, view):
+    put_advanced(served, True)
+    open_held(browser, served, view, PHONE)
+    pane = f"document.getElementById('{view}-pane')"
+    try:
+        assert wait_for(browser, f"performance.getEntriesByName('{view}:rows').length === 1", 20.0)
+        scrolled = browser.evaluate(f"{pane}.scrollTop = 60, {pane}.scrollTop")
+        assert scrolled > 0
+    finally:
+        release(browser, view)
+    browser.settle()
+    assert browser.evaluate(f"{pane}.scrollTop") == scrolled
+
+
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_no_rows_are_drawn_for_a_browser_the_api_refuses(served, browser, view):
+    """A sign-in that ended between the page and its reads: nothing is drawn from a refusal."""
+    put_advanced(served, True)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": """(() => { const real = window.fetch.bind(window);
+      window.fetch = (u, o) => String(u).startsWith('api/') ? Promise.resolve(new Response('owner only', { status: 403 })) : real(u, o); })();"""})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": f"*/static/{name}\\?*"} for name in BODY_SCRIPTS]})
+    browser.send("Page.navigate", {"url": served["url"] + "/" + view})
+    try:
+        assert wait_for(browser, f"!!document.body && document.body.classList.contains('{view}-open')", 20.0)
+        browser.evaluate("new Promise((res) => setTimeout(res, 1500))")
+        assert rows(browser, view) == [] and browser.evaluate(f"performance.getEntriesByName('{view}:rows').length") == 0
+    finally:
+        browser.send("Fetch.disable")
