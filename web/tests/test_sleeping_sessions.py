@@ -58,7 +58,6 @@ from helpers_sleeping_sessions import (
 
 OTHER_UUID = "a1b2c3d4-0000-4000-8000-000000000001"
 ROOT = STATIC.parent.parent.parent         # web/
-README = (ROOT / "README.md").read_text()
 APP_JS = (STATIC / "app.js").read_text()
 NODE = shutil.which("node")
 
@@ -178,11 +177,9 @@ def test_wake_argv_and_words_shape():
 
 
 # ── the page's own text ─────────────────────────────────────────────────────────────────────────────────────
-def test_the_readme_and_the_app_name_the_wake_route():
-    assert "POST /api/wake" in README
+def test_the_app_names_the_wake_route():
     assert 'Route("/api/wake"' in (STATIC.parent / "routes_spawn.py").read_text()
     assert 'nsPost("api/wake"' in APP_JS
-    assert "sleeping" in README
 
 
 @pytest.mark.skipif(not NODE, reason="node is not installed")

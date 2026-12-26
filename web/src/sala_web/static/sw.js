@@ -42,7 +42,7 @@ self.addEventListener("notificationclick", (event) => {
   const data = event.notification.data || {};
   const url = new URL(data.url || "./", self.registration.scope).href;
   const at = (href) => href.split("#")[0].replace(/\?notice=[^&]*$/, "");
-  // with the pages at the root of the address (web/readme/250-hosts.md) the chat's window is at /chat and a session's at /s/<name>, outside the scope
+  // with the pages at the root of the address (web/docs/spec/hosts.md) the chat's window is at /chat and a session's at /s/<name>, outside the scope
   const top = new URL(self.registration.scope).pathname, to = new URL(at(url));
   const rest = to.pathname.startsWith(top) ? to.pathname.slice(top.length) : "";
   const atRoot = /^(chat$|board$|s\/.)/.test(rest) ? new URL("/" + rest + to.search, to.origin).href : "";

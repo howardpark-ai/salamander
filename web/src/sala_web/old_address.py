@@ -1,4 +1,4 @@
-"""The old direct address sends a page request to the new one (web/readme/250-hosts.md).
+"""The old direct address sends a page request to the new one (web/docs/spec/hosts.md).
 
 With SALA_REDIRECT_OLD_ADDRESS_TO set to a base URL (config.redirect_old_address_to; read on each request, so no restart), a GET or HEAD page request is
 answered 302 to `<base>/sessions<path><?query>`. Off by default: with the setting empty the middleware passes every request on untouched.

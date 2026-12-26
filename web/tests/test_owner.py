@@ -1,4 +1,4 @@
-"""The owner's accounts only (owner.py, web/readme/046-the-owner.md): who is the owner, and the routes and the page that are theirs.
+"""The owner's accounts only (owner.py, web/docs/spec/owner.md): who is the owner, and the routes and the page that are theirs.
 
 Held, no browser (the page's side is test_v3_advanced_ui.py):
   - no SALA_OWNER_EMAILS: every request is the owner's (a single-user install), whatever identity it has or lacks;

@@ -222,7 +222,7 @@ def test_the_log_line_names_the_account_that_called_through_sudo(env, monkeypatc
 
 
 def test_the_readme_installs_the_door_the_page_calls():
-    assert f"NOPASSWD: {JB.DOOR}" in (ROOT / "web" / "readme" / "101-jobs-read-only.md").read_text()
+    assert f"NOPASSWD: {JB.DOOR}" in (ROOT / "web" / "docs" / "spec" / "jobs-read-only.md").read_text()
 
 
 @pytest.mark.parametrize("name,kind", [("stackshot-fence-a", "fencing"), ("stackshot-standby-a", "standby"), ("x-standin-watch", "standby"),

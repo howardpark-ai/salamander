@@ -1,4 +1,4 @@
-"""The server half of the sala Android app's sign-in (web/readme/215-the-app-sign-in.md).
+"""The server half of the sala Android app's sign-in (web/docs/spec/app-sign-in.md).
 
 The app is a WebView, where Google's sign-in refuses to run, so it opens the sign-in in a Chrome Auth Tab and takes the finished sala sign-in (the
 gate's session cookie) home through a one-time code, the way an OAuth client with PKCE does:

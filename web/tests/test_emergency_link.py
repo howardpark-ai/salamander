@@ -1,4 +1,4 @@
-"""The emergency sign-in link (emergency.py, routes_emergency.py, `sala sign-in-link`; web/readme/218-the-emergency-link.md): a one-time link issued in a shell on
+"""The emergency sign-in link (emergency.py, routes_emergency.py, `sala sign-in-link`; web/docs/spec/emergency-link.md): a one-time link issued in a shell on
 the web server's machine signs one browser in as the owner with no board server.
 
 Every file is under a temporary state folder, the clock is a fake the test moves, and the command line runs against an isolated HOME.

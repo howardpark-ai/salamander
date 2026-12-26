@@ -526,7 +526,7 @@ or change a part never conflict (the same idea as `docs/test-coverage/`, whose e
 | generated file | made from | by |
 |---|---|---|
 | `docs/subcommands.md` | `docs/subcommands/NNN-<words>.md`, one per row of the table (a row's bullets stay with it) | `.github/scripts/combine_parts.py` |
-| `web/README.md` | `web/readme/NNN-<words>.md`, one per `##` section (its `###` parts stay in it) | `.github/scripts/combine_parts.py` |
+| `web/README.md` | `web/readme/NNN-<words>.md`, the short guide only, under 20 KB; behavior rules are `web/docs/spec/`, one page a subject, the rest `web/docs/` | `.github/scripts/combine_parts.py` |
 | `tests/help-snapshot.txt` | `tests/help-snapshots/<screen>.txt`, one per help screen | `tests/help-snapshot.sh --update`, from sala's own help |
 
 **To change one,** edit the part that holds the text, or add a new part file (`NNN` is its place: parts are joined in the order of

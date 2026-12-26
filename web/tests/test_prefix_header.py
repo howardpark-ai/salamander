@@ -1,4 +1,4 @@
-"""The path prefix per request (prefix_header.py, web/readme/250-hosts.md): a trusted proxy sends X-Forwarded-Prefix and that request builds its links
+"""The path prefix per request (prefix_header.py, web/docs/spec/hosts.md): a trusted proxy sends X-Forwarded-Prefix and that request builds its links
 and redirects under it; every other request builds them as SALA_WEB_PATH_PREFIX says.
 
   - the header counts only with SALA_TRUSTED_PROXY_KEY_FILE set and the key header right; without the key, with a wrong key or with the setting off it is ignored;

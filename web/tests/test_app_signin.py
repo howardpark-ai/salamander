@@ -1,4 +1,4 @@
-"""The server half of the Android app's sign-in (appsignin.py, web/readme/215-the-app-sign-in.md): a one-time code that carries the gate's cookie home.
+"""The server half of the Android app's sign-in (appsignin.py, web/docs/spec/app-sign-in.md): a one-time code that carries the gate's cookie home.
 
 The app is served in-process (starlette's TestClient) with sala's settings isolated in a temporary folder that pytest removes when a test ends; the
 clock the codes and the rate limits read is a fake the test moves, so nothing sleeps. A client address is told apart by X-Forwarded-For, the way the

@@ -1,4 +1,4 @@
-# lib/sign-in-link.sh — `sala sign-in-link`: the one-time link that signs a browser in to sala-web without the board server (web/readme/218-the-emergency-link.md).
+# lib/sign-in-link.sh — `sala sign-in-link`: the one-time link that signs a browser in to sala-web without the board server (web/docs/spec/emergency-link.md).
 # Sourced by bin/salamander; the work is web/src/sala_web/emergency.py (standard library, run by its path). The link is printed here and nowhere else.
 sign_in_link_usage() {
     cat <<'USAGE'

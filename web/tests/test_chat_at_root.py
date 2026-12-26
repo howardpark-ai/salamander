@@ -1,4 +1,4 @@
-"""The pages at the root of the address (prefix_header.chat_root_prefix, web/readme/250-hosts.md): a trusted front server that serves the app under a
+"""The pages at the root of the address (prefix_header.chat_root_prefix, web/docs/spec/hosts.md): a trusted front server that serves the app under a
 prefix and sends `X-Forwarded-Chat-Root: 1` has every page at the root of its own address; assets, the API, the service worker and the terminal stay
 under the prefix.
 

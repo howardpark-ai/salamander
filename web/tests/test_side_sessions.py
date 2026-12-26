@@ -19,7 +19,7 @@ import json
 import pytest
 
 from helpers_board_items_ui import wait_for
-from helpers_new_session import APP_JS, FAKE, INDEX, OP, README, STATIC, WORDS_RE, click, open_page, set_value  # noqa: F401
+from helpers_new_session import APP_JS, FAKE, INDEX, OP, STATIC, WORDS_RE, click, open_page, set_value  # noqa: F401
 from helpers_new_session import env, sala  # noqa: F401  (fixtures)
 from helpers_side_sessions import form, open_hash, settle
 
@@ -148,7 +148,6 @@ def test_the_markup_and_the_rules_the_code_keeps():
     assert ".innerHTML" not in section and "insertAdjacentHTML" not in section
     assert 'nsPost("api/spawn", body)' in section
     assert "\"from:\"" in APP_JS and "const sideHash" in APP_JS
-    assert "Quick session" in README and "Side conversations" not in README
 
 
 ITEMS = {"demo-builder": {"items": [{"id": "board#38", "subject": "Side chat basics"}, {"id": "board#39", "subject": "Form layout"}]},

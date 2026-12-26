@@ -34,7 +34,6 @@ from helpers_new_session import (
     INDEX,
     OP,
     PAGES,
-    README,
     sala,  # noqa: F401  (fixture)
     WORDS_RE,
 )
@@ -351,4 +350,3 @@ def test_the_markup_and_the_rules_the_code_keeps():
     assert 'nsPost("api/spawn", ' in section and 'fetch(url, { method: "POST"' in section   # every step is a POST that is never repeated on its own
     assert "ADD-TO-PAGE" not in section and "ns-copy" not in section and "ns-copy" not in INDEX   # the block is never shown or used again
     assert 'id="ns-scopes"' in INDEX and 'id="ns-picked"' in INDEX and 'id="ns-newproj"' not in INDEX and 'id="ns-newslug"' not in INDEX
-    assert "It never creates, kills" not in README and "New session form" in README

@@ -1,4 +1,4 @@
-"""The server half of the sala Android app's native Google sign-in (web/readme/216-the-app-google-sign-in.md).
+"""The server half of the sala Android app's native Google sign-in (web/docs/spec/app-google-sign-in.md).
 
 The app shows Google's own account picker (Credential Manager), gets a Google ID token and sends it here; this module verifies it and answers its own
 signed session cookie, which the app puts in its WebView. The gate (oauth2-proxy) cannot mint a cookie from a token, so the gate asks /app-signin/verify
