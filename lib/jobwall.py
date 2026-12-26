@@ -191,9 +191,23 @@ def as_owner(cfg, argv, timeout=60, data=None, env=None, binary=False):
 
 # ---- the approved list and the records -------------------------------------------------------------------------------------------------------
 
+def git_dir(repo):
+    """The git directory of the clone REPO itself: its .git, or REPO for a bare clone."""
+    dot = os.path.join(repo, ".git")
+    return dot if os.path.lexists(dot) else repo
+
+
+def local_folder(url):
+    """The folder of this machine a remote's URL names, read as git reads it, or '' for a remote over the network."""
+    if url.startswith("file://"):
+        return url if "%" in url else url[len("file://"):]      # an escaped one is not decoded here, so it is refused
+    colon, slash = url.find(":"), url.find("/")
+    return url if "://" not in url and (colon < 0 or 0 <= slash < colon) else ""
+
+
 def loose(repo):
     """The first path by which someone other than root could change what the clone REPO says, or ''. Its folders up to /, and every file of its git
-    directory, are root's and not writable by group or others, with no link among them; no object is borrowed from another repository."""
+    directory, are root's and not writable by group or others, with no link among them; nothing is taken from another repository's folder."""
     trusted = {0, int(test_env("SALA_WALL_TRUST_UID") or 0)}
 
     def bad(path, above=False):
@@ -213,34 +227,56 @@ def loose(repo):
         if above == os.path.dirname(above):
             break
         above = os.path.dirname(above)
-    dot = os.path.join(repo, ".git")
-    top = dot if os.path.lexists(dot) else repo      # a bare clone holds its git directory itself
+    top = git_dir(repo)
     if bad(top) or not os.path.isdir(top):
         return top
     for folder, dirs, files in os.walk(top):
         for path in (os.path.join(folder, n) for n in dirs + files):
-            if bad(path) or path == os.path.join(top, "objects", "info", "alternates"):
+            if bad(path) or path in (os.path.join(top, "commondir"), os.path.join(top, "objects", "info", "alternates")):
                 return path
     return ""
 
 
 def read_list(cfg):
     """-> (the entries, whether they are an older fetch's because this one failed)."""
-    path = loose(cfg["list_repo"])
+    def refuse(why):
+        raise Stop("the approved list is not read: " + why)
+
+    repo, ref = cfg["list_repo"], cfg["list_ref"]
+    path = loose(repo)
     if path:
-        raise Stop("the approved list is not read: root alone does not write %s, so list_repo is not a clone to trust" % path)
+        refuse("root alone does not write %s, so list_repo is not a clone to trust" % path)
+    top = git_dir(repo)
+    if not os.path.isfile(os.path.join(top, "HEAD")):      # a folder inside a clone: git would read the clone around it, which was not looked at
+        refuse("list_repo %s is not a clone itself" % repo)
+    remote, _, branch = ref.partition("/")
+    if not branch:
+        refuse("list_ref is not <remote>/<branch>")
 
-    def as_root(argv):      # git runs as this process: the clone's settings, hooks and sign-in are root's
-        return run(argv, env=dict(os.environ, **(cfg.get("env") or {})))
+    def git(*args):
+        # nothing of the caller's environment: GIT_DIR, HOME or GIT_CONFIG_* would each name another list
+        env = {"HOME": pwd.getpwuid(os.geteuid()).pw_dir, "PATH": ROOT_PATH, "LANG": "C.UTF-8"}
+        env.update(cfg.get("env") or {})
+        return run(["git", "--git-dir=" + top, *args], env=env)
 
-    git = ["git", "-C", cfg["list_repo"]]
-    stale = False
-    if "/" in cfg["list_ref"]:
-        p = as_root(git + ["fetch", "--quiet", cfg["list_ref"].split("/")[0]])
-        stale = p.returncode != 0
-        if stale:
-            say("the list's repo was not fetched: " + one_line(p.stderr))
-    p = as_root(git + ["show", "%s:%s" % (cfg["list_ref"], cfg["list_path"])])
+    p = git("config", "--no-includes", "--show-scope", "--name-only", "--list", "-z")
+    if p.returncode != 0:
+        refuse("the settings of list_repo were not read: " + one_line(p.stderr))
+    fields = p.stdout.split("\0")
+    if any(fields[i] in ("local", "worktree") and fields[i + 1].startswith(("include.", "includeif.")) for i in range(0, len(fields) - 1, 2)):   # scope, name
+        refuse("the settings of list_repo include another file")
+    folder = local_folder(git("ls-remote", "--get-url", remote).stdout.rstrip("\n"))
+    if folder and (loose(folder) or not os.path.isfile(os.path.join(git_dir(folder), "HEAD"))):
+        refuse("list_repo fetches from %s, which is no clone that root alone writes" % folder)
+
+    p = git("fetch", "--quiet", "--no-tags", remote)
+    stale = p.returncode != 0
+    if stale:
+        say("the list's repo was not fetched: " + one_line(p.stderr))
+    # the fetched branch by its full name: the short name would take a tag of the same name first
+    p = git("show-ref", "--verify", "--hash", "refs/remotes/" + ref)
+    if p.returncode == 0:
+        p = git("show", "%s:%s" % (p.stdout.strip(), cfg["list_path"]))
     if p.returncode != 0:
         raise Stop("the approved list was not read: " + one_line(p.stderr))
     try:
