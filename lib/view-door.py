@@ -86,7 +86,7 @@ BOARD_PAGES = tuple(re.compile(p) for p in (
     r"/fragment-routes\.json",                                  # the list of pages the shell draws as fragments
     r"/items/" + NAME + r"(?:/brief)?/?",
     r"/(?:projects|infra)/" + NAME + r"/?",                     # a project page, in the folders the shell knows (static/address.js BOARD_PAGE)
-    r"/(?:runners|closed|projects|audits|search|open)/?",
+    r"/(?:runners|closed|projects|canvas|audits|search|open)/?",
     r"/canvas/\d{1,9}/?",
 ))
 # What those pages load by the board's own address, which the board writes without BOARD_MOUNT: also answered at that address on the door.
@@ -152,7 +152,7 @@ redirect that would leave the door is refused.
 --board         also show the board's pages inside the shell. The page's Board link is made the door's own address (/_board), and the door forwards GET
                 and HEAD of these, and no other, to the board at SALA_BOARD_URL with the board's read-only render cookie:
                   under /_board: / (the home), fragment-routes.json, items/<id>, items/<id>/brief, projects/<page>, infra/<page>, runners, closed,
-                  projects, audits, search, open and canvas/<n>;
+                  projects, canvas, audits, search, open and canvas/<n>;
                   under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css and fonts/<file>.
                 A board at its host's root also answers these behind "/<name>", its own name only: the door asks the board for /<name>/ once, and takes the
                 name only when that page is the board's home at that address. Otherwise the address is refused.
