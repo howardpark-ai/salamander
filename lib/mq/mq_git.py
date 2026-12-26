@@ -91,10 +91,10 @@ class Git:
             ident = [] if args and args[0] in NO_IDENT else self.ident
             r = subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "merge.autoStash=false"] + ident + list(args), cwd=cwd or self.work, capture_output=True, text=True,
                                timeout=timeout, env=self.env, input=input)
-        except subprocess.TimeoutExpired:
-            raise GitError("git %s: timed out after %ds" % (" ".join(args[:2]), timeout))
+        except subprocess.TimeoutExpired as err:
+            raise GitError("git %s: timed out after %ds" % (" ".join(args[:2]), timeout)) from err
         except OSError as e:
-            raise GitError("git %s: %s" % (" ".join(args[:2]), e))
+            raise GitError("git %s: %s" % (" ".join(args[:2]), e)) from e
         if check and r.returncode != 0:
             tail = " ".join((r.stderr or r.stdout or "").strip().splitlines()[-2:])
             raise GitError("git %s: %s" % (" ".join(args[:2]), tail[:300]))

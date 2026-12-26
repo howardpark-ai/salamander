@@ -52,7 +52,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -143,7 +143,7 @@ def load_machines(path: Path) -> tuple[str, list[Machine]]:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as e:
-        raise ConfigError(f"{path}: {e}")
+        raise ConfigError(f"{path}: {e}") from e
     run_on = data.get("run_on")
     if not isinstance(run_on, str) or not run_on:
         raise ConfigError(f"{path}: run_on (the host this runs on) is missing")

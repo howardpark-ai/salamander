@@ -38,7 +38,6 @@ Not covered (later): the rerun of a flaky check, the sweep of stale queue branch
 
     bash tests/mq.sh  (runs this file)  → exit 0 / 1"""
 import fcntl
-import hashlib
 import json
 import os
 import shutil
@@ -452,7 +451,7 @@ def sc_entry_passes():
     check("wait: tested in shadow mode is exit 3 (nothing was merged)", wr.returncode == 3 and "tested" in wr.stdout, (wr.returncode, wr.stdout, wr.stderr))
     check("no worktree is left", not os.path.exists(os.path.join(w.sdir(), "worktrees", "g1")))
     check("the driver left no lock and no info", w.lock_free() and not os.path.exists(os.path.join(w.sdir(), "driver.json")))
-    r2 = w.mq("add", "4")
+    w.mq("add", "4")
     check("a second add with no driver alive asks for a driver again", w.ncalls("systemd-run") == 2, w.calls())
     fd = os.open(os.path.join(w.sdir(), "driver.lock"), os.O_RDWR | os.O_CREAT)
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

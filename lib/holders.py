@@ -430,7 +430,7 @@ def subagent_stop():
     if not running:
         return                                          # nothing in flight to stop: the common case
     back, tasks = False, {}
-    for i in range(4):                                  # the transcript is written asynchronously and may lag the hook
+    for _ in range(4):                                  # the transcript is written asynchronously and may lag the hook
         back, tasks = read_transcript(path)
         if back and any(k in running for k in tasks):
             break

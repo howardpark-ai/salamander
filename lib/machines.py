@@ -175,7 +175,7 @@ def _names_items(lines: list[str]):
 def names_rows(fleet_names) -> list[dict]:
     """The names file's rows (no comment, no other file) as {hostname, name, letter, status, tags}, in file order; [] for no path or a file that cannot be read.
     What the shell side and the heartbeat read of the names file goes through here or through machine_list, never through a parser of their own."""
-    return [dict(zip(("hostname", "name", "letter", "status", "tags"), f)) for kind, *f in _names_items(_lines(_path(fleet_names)) or []) if kind == "row"]
+    return [dict(zip(("hostname", "name", "letter", "status", "tags"), f, strict=False)) for kind, *f in _names_items(_lines(_path(fleet_names)) or []) if kind == "row"]
 
 
 def machine_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None) -> list[dict]:

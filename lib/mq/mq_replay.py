@@ -19,7 +19,6 @@ What `replay` changes (the hooks are in mq_config, mq_driver, mq_gh, mq_git and 
 Standard library only.
 """
 import json
-import os
 import re
 
 import mq_config as C

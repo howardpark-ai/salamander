@@ -783,7 +783,7 @@ def test_a_failing_or_empty_live_command_is_unreadable_like_a_missing_bun_lock_a
     home, _ = real_things
     monkeypatch.setenv("MACHINE_FOLLOW_STATE", str(home / "state"))
     m = mf.Machine("beta-box", ["gbrain"], ["main"], 15)
-    f = live_command(home, monkeypatch, "0.60.9\n")
+    live_command(home, monkeypatch, "0.60.9\n")
     mf.record_success(m, {"gbrain": mf.fingerprint("gbrain")})
     live_command(home, monkeypatch, None)                                                               # the command fails (exit 3)
     assert mf.fingerprint("gbrain") == "unreadable"

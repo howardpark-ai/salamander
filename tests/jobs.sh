@@ -568,6 +568,9 @@ cut=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0,
 d = unitjob.gap_detail({"unit": "x.timer", "scope": "system", "code": "no-lane", "text": "y" * 3000, "repo": "*", "path": "/etc/systemd/system/x.timer", "script": None})
 print(len(d), "\n" in d, d.endswith("Rule: docs/units.md of salamander."), "Fix: " in d)' "$ROOT/lib")
 [ "$cut" = "600 False True True" ] && ok "gap_detail: 600 characters at most, one line, the fix kept whole when the head is huge" || bad "gap_detail cut: $cut"
+one=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
+print(repr(unitjob.one_line(None)), repr(unitjob.one_line("  a\n\t b  ")))' "$ROOT/lib" 2>&1)
+[ "$one" = "'' 'a b'" ] && ok "one_line: None is an empty line, whitespace runs are one space" || bad "one_line: $one"
 # a repo table without the github column falls back to SALA_JOB_GITHUB (empty when unset); the column is read when present
 printf 'a\t-\t-\t-\tpr\tp/a\tab\tn\nb\t-\t-\t-\tpr\tp/b\tbb\tn\tfoo/bar\n' > "$T/repos8.tsv"
 col=$(SALA_JOB_REPOS=$T/repos8.tsv PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
