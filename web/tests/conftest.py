@@ -351,14 +351,15 @@ OFFLINE_ARGS = ["--proxy-server=http://127.0.0.1:9"]
 # closes (both folders when it is killed). Each launch gets its own temporary folder instead: close() removes it, and the next launch removes
 # one whose test process was killed before it could.
 PROFILE_PREFIX = "sala-chrome-"
+PROFILE_MARK = "sala-test-profile"   # a file in each folder made here, written once it is locked: the sweep removes no other folder
 PROFILE_YOUNG = 60   # seconds: a folder this new may not be locked yet
 
 
 def _sweep_profiles() -> None:
-    """Remove the profile folders no live test process holds locked."""
+    """Remove the profile folders made here that no live test process holds locked."""
     for d in Path(tempfile.gettempdir()).glob(PROFILE_PREFIX + "*"):
         try:
-            if time.time() - d.lstat().st_mtime < PROFILE_YOUNG:
+            if time.time() - d.lstat().st_mtime < PROFILE_YOUNG or not (d / PROFILE_MARK).is_file():
                 continue
             fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:   # gone, or another account's
@@ -378,6 +379,7 @@ def _new_profile() -> tuple[str, int]:
     path = tempfile.mkdtemp(prefix=PROFILE_PREFIX)
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     fcntl.flock(fd, fcntl.LOCK_EX)
+    Path(path, PROFILE_MARK).touch()
     return path, fd
 
 
@@ -437,6 +439,14 @@ class CDP:
             self._add_page_font()
             return
         self.profile, self.profile_lock = _new_profile()
+        self.p = self.w = self.r = None
+        try:
+            self._launch(binary, width, height, scrollbars, outside)
+        except BaseException:
+            self.close()   # the caller gets no object to close
+            raise
+
+    def _launch(self, binary: str, width: int, height: int, scrollbars: bool, outside: bool) -> None:
         r_in, w_in = os.pipe()
         r_out, w_out = os.pipe()
         args = [binary, f"--user-data-dir={self.profile}", "--headless=new", "--disable-gpu", "--no-sandbox", "--remote-debugging-pipe",
@@ -447,12 +457,14 @@ class CDP:
         # "Bad fd number"), and os.dup makes non-inheritable fds (PEP 446), so 3 and 4 are made inheritable by hand.
         wrap = ("import os, sys; a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2])); os.dup2(a, 3); os.dup2(b, 4); "
                 "os.set_inheritable(3, True); os.set_inheritable(4, True); os.execv(sys.argv[3], sys.argv[3:])")
-        self.p = subprocess.Popen([sys.executable, "-c", wrap, str(r_in), str(w_out), *args],
-                                  pass_fds=(r_in, w_out), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL)
-        os.close(r_in)
-        os.close(w_out)
         self.w, self.r = os.fdopen(w_in, "wb", 0), os.fdopen(r_out, "rb", 0)
+        try:
+            self.p = subprocess.Popen([sys.executable, "-c", wrap, str(r_in), str(w_out), *args],
+                                      pass_fds=(r_in, w_out), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
+        finally:
+            os.close(r_in)
+            os.close(w_out)
         self.seq = 0
         self.buf = b""
         self.events: list[dict] = []   # DevTools events (messages with no id), kept for a test that reads them (test_look_browser.py)
@@ -642,21 +654,25 @@ class CDP:
                     pass   # a Chromium that is gone is replaced for the next test (SharedChromium.get)
                 self.context = None
             return
+        if self.profile_lock is None:
+            return   # closed already
         try:
-            try:
-                self.call("Browser.close")
-            except Exception:
-                self.p.kill()
-            try:
-                self.p.wait(timeout=self.EXIT_WAIT)
-            except subprocess.TimeoutExpired:
-                self.p.kill()   # this handle only, never a process by name
-                self.p.wait(timeout=self.KILL_WAIT)
+            if self.p is not None:
+                try:
+                    self.call("Browser.close")
+                except Exception:
+                    self.p.kill()
+                try:
+                    self.p.wait(timeout=self.EXIT_WAIT)
+                except subprocess.TimeoutExpired:
+                    self.p.kill()   # this handle only, never a process by name
+                    self.p.wait(timeout=self.KILL_WAIT)
         finally:
             self.w.close()
             self.r.close()
             shutil.rmtree(self.profile, ignore_errors=True)
             os.close(self.profile_lock)
+            self.profile_lock = None
 
 
 class SharedChromium:

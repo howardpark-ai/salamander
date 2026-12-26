@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import conftest
-from conftest import CDP, PROFILE_PREFIX, chromium_binary
+from conftest import CDP, PROFILE_MARK, PROFILE_PREFIX, chromium_binary
 
 # A test process of its own that starts a browser and then waits to be killed; it prints the browser's pid.
 RUN = """import sys, time
@@ -52,10 +52,29 @@ def test_close_removes_the_profile(box):
     c = CDP(binary, 390, 844)
     try:
         [profile] = tmp.glob(PROFILE_PREFIX + "*")
+        assert {f.name for f in profile.iterdir()} - {PROFILE_MARK}, "Chromium wrote nothing into the profile it was given"
     finally:
         c.close()
+    c.close()
     assert not profile.exists()
     assert not list(home.rglob("scoped_dir*"))
+
+
+@pytest.mark.parametrize("binary", ["/bin/false", "/nonexistent"])   # the browser dies at once; the launcher cannot exec it
+def test_a_failed_launch_removes_its_profile(box, binary):
+    _, _, tmp = box
+    with pytest.raises((RuntimeError, OSError)):
+        CDP(binary, 390, 844)
+    assert not list(tmp.glob(PROFILE_PREFIX + "*"))
+
+
+def test_the_sweep_leaves_a_folder_it_did_not_make(box):
+    _, _, tmp = box
+    other = tmp / (PROFILE_PREFIX + "someone-elses")
+    other.mkdir()
+    os.utime(other, (0, 0))
+    conftest._sweep_profiles()
+    assert other.exists()
 
 
 def test_the_next_launch_removes_a_killed_runs_profile(box):
