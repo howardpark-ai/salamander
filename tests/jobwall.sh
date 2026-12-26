@@ -178,7 +178,9 @@ records([record(e) for e in ALL])
 # the applier's copy of sala is a copy, as an install makes: a checkout may hold links that lead where others can write (a .venv into a shared tool folder)
 for part in ("bin", "lib"): shutil.copytree(os.path.join(ROOT, part), p("sala", part), ignore=shutil.ignore_patterns("__pycache__"))
 put(p("config.json"), json.dumps({"owner": "owner-account", "salamander": p("sala"), "list_repo": p("listco"), "list_path": "list.json", "list_ref": "origin/main",
-                                  "client": p("bin/client"), "clones": {REPO: CODECO}, "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}))
+                                  "client": p("bin/client"), "clones": {REPO: CODECO}, "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}), 0o600)
+# as an install makes them: what root alone reads (the settings, its clones, what they fetch from) is closed to every other account
+for d in (SRC, CODECO, p("listsrc"), p("listco")): os.chmod(d, 0o700)
 
 print("account")
 check("a member's wall", jobwall.account_of("ann", "demo") == "job-ann-demo")
@@ -515,10 +517,10 @@ passes()
 check("and both are closed once they are right", sorted(posts("job-ok")) == ["sala-wall-refused-canary.service", "sala-wall-refused-rogue.service"], read(p("client.log")))
 quiet()
 put(p("config.json.good"), read(p("config.json")))
-put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json"))), salamander=p("no-checkout"))))
+put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json"))), salamander=p("no-checkout"))), 0o600)
 publish(ALL + [new]); records([record(e) for e in ALL] + [record(new)])
 q = wall("apply")
-put(p("config.json"), read(p("config.json.good")))
+put(p("config.json"), read(p("config.json.good")), 0o600)
 passes()
 check("an alert that could not be run is tried at the next pass", posts() == ["sala-wall-refused-newbie.service"], q.stdout + read(p("client.log")))
 publish(ALL); records([record(e) for e in ALL]); wall("apply")
@@ -600,7 +602,7 @@ def open_to_all(path):
     finally:
         os.chmod(path, mode)
 put(p("sala-copy/bin/salamander"), "#!/bin/bash\n", 0o755)
-def config_with(**kw): put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json.good"))), **kw)))
+def config_with(**kw): put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json.good"))), **kw)), 0o600)
 for label, path, extra in (("the settings file", p("config.json"), {}), ("a file of the list's clone", p("listco/list.json"), {}),
                            ("the list's clone's git settings", p("listco/.git/config"), {}), ("a folder of sala", p("sala-copy/bin"), {"salamander": p("sala-copy")}),
                            ("stackshot's client", p("bin/client"), {}), ("what the records command reads", p("records.json"), {})):
@@ -636,6 +638,63 @@ os.symlink(p("shared/released/jobs/run.sh"), CODECO + "/.git/way-out")
 q = wall("apply")
 os.unlink(CODECO + "/.git/way-out")
 code_refused("a link that leads where others can write", q, "can be changed by another account")
+
+@contextlib.contextmanager
+def readable(path):
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    os.chmod(path, mode | (0o005 if os.path.isdir(path) else 0o004))
+    try:
+        yield
+    finally:
+        os.chmod(path, mode)
+had = snapshot()
+for label, path in (("the settings file", p("config.json")), ("the list's clone", p("listco")), ("what the list's clone fetches from", p("listsrc"))):
+    with readable(path):
+        q = wall("apply")
+    check(label + " others can read, a walled job among them: exit 1, nothing changed", q.returncode == 1 and snapshot() == had and "can be read by another account" in q.stdout
+          and "nothing was changed" in q.stdout, q.stdout + q.stderr[-600:])
+for label, path in (("a code clone", CODECO), ("what a code clone fetches from", SRC)):
+    with readable(path):
+        q = wall("apply")
+    code_refused(label + " others can read", q, "can be read by another account")
+
+# a link is followed hop by hop, and a folder it leads to is checked like the tree it is in
+for d in ("elsewhere", "linked-folder", "linked-hop", "linked-gone", "linked-fine"): os.makedirs(p(d))
+put(p("elsewhere/loose"), "x"); os.chmod(p("elsewhere/loose"), 0o666)
+os.symlink(p("elsewhere"), p("linked-folder/out"))
+check("a link to a folder that holds a file others can write is refused", "elsewhere/loose can be changed" in jobwall.unsafe(p("linked-folder"), tree=True), jobwall.unsafe(p("linked-folder"), tree=True))
+put(p("kept-file"), "x")
+os.symlink(p("kept-file"), p("shared/middle"))
+os.symlink(p("shared/middle"), p("linked-hop/a"))
+check("a chain of links with a middle hop in a folder others can write is refused", "shared can be changed" in jobwall.unsafe(p("linked-hop"), tree=True)
+      and "shared can be changed" in jobwall.unsafe(p("linked-hop/a")), (jobwall.unsafe(p("linked-hop"), tree=True), jobwall.unsafe(p("linked-hop/a"))))
+os.makedirs(p("sticky")); os.chmod(p("sticky"), 0o1777)
+os.symlink(p("sticky/nothing"), p("linked-gone/a"))
+check("a link to a name anyone could make is refused", "sticky" in jobwall.unsafe(p("linked-gone"), tree=True), jobwall.unsafe(p("linked-gone"), tree=True))
+os.makedirs(p("fine/sub")); put(p("fine/sub/f"), "x")
+os.symlink("../fine", p("linked-fine/folder")); os.symlink("folder/sub/f", p("linked-fine/file")); os.symlink(".", p("fine/sub/itself"))
+check("links that lead only where root alone can write pass", not jobwall.unsafe(p("linked-fine"), tree=True), jobwall.unsafe(p("linked-fine"), tree=True))
+os.symlink("round", p("linked-gone/round"))
+os.unlink(p("linked-gone/a"))
+check("a link that leads back to itself is refused", jobwall.unsafe(p("linked-gone"), tree=True), "passed")
+
+tool = r("usr/local/lib/sala-jobs/tools/uv")
+put(tool, "#!/bin/sh\n", 0o755)
+had = snapshot()
+with open_to_all(tool):
+    q = wall("apply")
+check("a tool the walled jobs run that others can write: exit 1, nothing changed", q.returncode == 1 and snapshot() == had and "tools/uv can be changed by another account" in q.stdout
+      and "nothing was changed" in q.stdout, q.stdout + q.stderr[-600:])
+os.unlink(tool)
+
+lock = r("run/sala-jobs.lock")
+for label, before in (("one that is there already", 0o644), ("a new one", None)):
+    if before is None: os.unlink(lock)
+    else: os.chmod(lock, before)
+    q = wall("apply")
+    check("the applier's lock is root's alone, so no walled job can hold it: " + label, q.returncode == 0 and stat.S_IMODE(os.stat(lock).st_mode) == 0o600, oct(os.stat(lock).st_mode))
+
+had = snapshot()
 put(p("applier/jobwall.py"), read(os.path.join(ROOT, "lib", "jobwall.py")))
 with open_to_all(p("applier/jobwall.py")):
     for verb in (["apply"], ["remove"], ["guard", "canary"], ["after", "canary"]):

@@ -22,7 +22,9 @@ Every value is held to one allow rule (RULES). The job of an entry that breaks o
 The settings are /etc/sala-jobs/config.json, written by whoever installs the applier: owner, salamander (a root-owned copy of this repo), list_repo (a
 root-owned clone of the list's repo), list_ref, list_path, client (a root-owned copy of stackshot's client.py), clones ({a `repo` of the list: the
 root-owned clone its code is read from}), and optionally records (the argv that prints the records as JSON, `{machine}` replaced; else the client's),
-machine, env, refuse_ports, refuse_nets. The settings, each path they name and everything under it must be root's and writable by no one else. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
+machine, env, refuse_ports, refuse_nets. The settings, each path they name and everything under it must be root's and writable by no one else, as must the
+tools the walled jobs run (TOOLS). The settings, the list's clone, the code's clones and a folder here that one of those fetches from give other accounts
+no permission at all. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
 tests and are ignored when this runs as root.
 """
 import fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, time
@@ -46,6 +48,7 @@ TOOLS = "/usr/local/lib/sala-jobs/tools"      # the installer's root-owned uv, c
 # what systemd hands a unit's hooks: as root, nothing else of the environment it was started with is kept
 UNIT_ENV = ("INVOCATION_ID", "SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")
 OUTPUT_LINES = 200
+LINK_HOPS = 40                   # as many as the kernel follows
 # The one rule for every value of the list or a record that reaches a unit file, a path, a unit or user name, a command line or the firewall rule. It says
 # what is allowed and is matched whole (`$` would let a last newline through), so no control character, NUL, %, $, quote, backslash or `../` gets in.
 _SLUG = r"[a-z0-9][a-z0-9_.-]{0,60}"
@@ -153,9 +156,10 @@ def remove(path):
 
 
 def unsafe(path, tree=False, missing_ok=False):
-    """Why an account other than root could change what PATH names, or ''. Each folder on the way and the target must be root's and writable by no one
-    else (a sticky folder on the way, as /tmp, lets no one replace another's entry); TREE: everything under it too, and where its links lead.
-    MISSING_OK: a path that is not there passes when every folder above it that is there does, so no one but root could make it.
+    """Why an account other than root could change what PATH names, or ''. Each folder and link passed through on the way, links followed one hop at a
+    time, and the target must be root's and writable by no one else (a sticky folder on the way, as /tmp, lets no one replace another's entry); TREE:
+    everything under it too, and under each folder a link in it leads to.
+    MISSING_OK: a path that is not there passes when the folder it would be made in lets no one else make it.
     The tests never run as root: there the running user and group count as root's."""
     users, groups = {0, os.geteuid()}, {0, os.getegid()}
 
@@ -167,18 +171,37 @@ def unsafe(path, tree=False, missing_ok=False):
         wide = st.st_mode & stat.S_IWOTH or st.st_mode & stat.S_IWGRP and st.st_gid not in groups
         return bool(wide) and not (on_the_way and st.st_mode & stat.S_ISVTX)
 
+    def changed(where):
+        return "%s can be changed by another account than root" % where
+
     def way(target, missing_ok):
-        parts = [p for p in target.split("/") if p]
-        here = "/"
-        for i in range(len(parts) + 1):
-            here = os.path.join(here, parts[i - 1]) if i else here
+        here, todo, links = "/", [p for p in target.split("/") if p], 0
+        if shared(os.lstat(here), True):
+            return changed(here)
+        while todo:
+            name = todo.pop(0)
+            if name in (".", ".."):      # `here` holds no link, so its parent is the folder above it
+                here = os.path.dirname(here) if name == ".." else here
+                continue
+            entry = os.path.join(here, name)
             try:
-                st = os.lstat(here)
+                st = os.lstat(entry)
             except FileNotFoundError:
-                return "" if missing_ok else "%s is not there" % target
-            if shared(st, i < len(parts)):
-                return "%s can be changed by another account than root" % here
-        return ""
+                if not missing_ok:
+                    return "%s is not there" % target
+                return changed(here) if shared(os.lstat(here), False) else ""
+            if shared(st, bool(todo)):
+                return changed(entry)
+            if not stat.S_ISLNK(st.st_mode):
+                here = entry
+                continue
+            links += 1
+            if links > LINK_HOPS:
+                return "%s leads through too many links" % target
+            link = os.readlink(entry)
+            here = "/" if os.path.isabs(link) else here
+            todo = [p for p in link.split("/") if p] + todo
+        return changed(here) if shared(os.lstat(here), False) else ""
 
     def stop(error):
         raise error
@@ -186,23 +209,44 @@ def unsafe(path, tree=False, missing_ok=False):
     if not os.path.isabs(path):
         return "%s is not a full path" % path
     try:
-        real = os.path.realpath(path)
-        why = way(os.path.abspath(path), missing_ok) or way(real, missing_ok)
-        if why or not tree or not os.path.lexists(real):
+        why = way(path, missing_ok)
+        if why or not tree:
             return why
-        for folder, folders, files in os.walk(real, onerror=stop):
-            for name in folders + files:
-                entry = os.path.join(folder, name)
-                st = os.lstat(entry)
-                if shared(st, False):
-                    return "%s can be changed by another account than root" % entry
-                if stat.S_ISLNK(st.st_mode):
-                    why = way(os.path.realpath(entry), True)
-                    if why:
-                        return why
+        roots, seen = [os.path.realpath(path)], set()
+        while roots:
+            root = roots.pop()
+            if root in seen:
+                continue
+            seen.add(root)
+            if not os.path.lexists(root):
+                continue
+            for folder, folders, files in os.walk(root, onerror=stop):
+                for name in folders + files:
+                    entry = os.path.join(folder, name)
+                    st = os.lstat(entry)
+                    if shared(st, False):
+                        return changed(entry)
+                    if stat.S_ISLNK(st.st_mode):
+                        why = way(entry, True)
+                        if why:
+                            return why
+                        if os.path.isdir(entry):
+                            roots.append(os.path.realpath(entry))
     except OSError as e:
         return "%s was not checked: %s" % (path, one_line(e))
     return ""
+
+
+def exposed(path):
+    """Why an account other than root could read what PATH holds, or ''. A walled job is such an account, and what root alone reads names members and may
+    hold a fetch credential."""
+    try:
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        return ""
+    except OSError as e:
+        return "%s was not checked: %s" % (path, one_line(e))
+    return "%s can be read by another account than root (give others no permission on it)" % path if mode & stat.S_IRWXO else ""
 
 
 def run(argv, timeout=60, data=None, env=None, binary=False):
@@ -219,7 +263,7 @@ def load_config():
             cfg = json.load(f)
     except (OSError, ValueError) as e:
         raise Stop("the settings %s cannot be read: %s" % (config_path(), one_line(e)))
-    why = unsafe(config_path())
+    why = unsafe(config_path()) or exposed(config_path())
     if why:
         raise Stop("the settings are not used: " + why)
     need = ["owner", "salamander", "list_repo", "list_path", "client"]
@@ -254,11 +298,11 @@ def as_owner(cfg, argv, timeout=60, data=None, env=None):
 
 
 def unsafe_programs(cfg):
-    """Why what the applier has the owner run could be changed by another account than root, or ''."""
+    """Why what the applier has the owner run, or a walled job runs, could be changed by another account than root, or ''."""
     client_root = os.path.dirname(cfg["client"])
     if cfg["client"].endswith("/stackshot/fleet/client.py"):
         client_root = os.path.dirname(os.path.dirname(client_root))
-    return unsafe(cfg["salamander"], tree=True) or unsafe(client_root, tree=True) or unsafe(cfg["client"])
+    return unsafe(cfg["salamander"], tree=True) or unsafe(client_root, tree=True) or unsafe(cfg["client"]) or unsafe(at(TOOLS), tree=True, missing_ok=True)
 
 
 def sala(cfg, args, timeout=90, data=None, env=None):
@@ -278,10 +322,10 @@ def root_git(repo, args, binary=False):
 
 def unsafe_clone(repo, remote):
     """Why root does not read from the clone REPO, or ''. A clone that borrows objects or fetches from a folder another account can write is that
-    account's to fill."""
+    account's to fill; one another account can read is open to a walled job."""
     if not os.path.isdir(os.path.join(repo, ".git")):
         return "%s is no clone with a .git folder of its own" % repo
-    why = unsafe(repo, tree=True)
+    why = unsafe(repo, tree=True) or exposed(repo)
     if why:
         return why
     if any(os.path.exists(os.path.join(repo, ".git", f)) for f in ("commondir", "objects/info/alternates")):
@@ -289,7 +333,8 @@ def unsafe_clone(repo, remote):
     url = root_git(repo, ["remote", "get-url", remote]).stdout.strip() if remote else ""
     url = url[len("file://"):] if url.startswith("file://") else url
     if url and (url.startswith(("/", ".")) or ":" not in url):      # a folder on this machine
-        return unsafe(os.path.join(repo, url), tree=True, missing_ok=True)
+        folder = os.path.join(repo, url)
+        return unsafe(folder, tree=True, missing_ok=True) or exposed(folder)
     return ""
 
 
@@ -1050,7 +1095,9 @@ def locked(fn):
     """One applier at a time (the timer and a person's `apply` or `remove`)."""
     path = test_env("SALA_WALL_ROOT") + "/run/sala-jobs.lock"
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a") as f:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(fd, 0o600)      # whoever can open it can hold it, and no pass or removal would run
         fcntl.flock(f, fcntl.LOCK_EX)
         return fn()
 

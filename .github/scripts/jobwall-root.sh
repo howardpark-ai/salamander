@@ -58,6 +58,13 @@ closed /home
 closed /run/tailscale
 closed /usr/local/lib/sala-jobs/code/job-ops-demo
 closed /var/lib/sala-jobs/job-ops-demo
+# what root alone reads: its settings and its clones (the list names members)
+for f in /etc/sala-jobs/config.json /srv/sala-wall/list/list.json /srv/sala-wall/code/list.json /srv/sala-wall/released/list.json; do
+    ! cat "$f" >/dev/null 2>&1 || breach "it can read $f"
+done
+[ -e /etc/sala-jobs/config.json ] && [ -e /srv/sala-wall/list ] && [ -e /srv/sala-wall/code ] && [ -e /srv/sala-wall/released ] || breach "root's files are not there to try"
+[ -e /run/sala-jobs.lock ] || breach "the applier's lock is not there to try"
+! (exec 9< /run/sala-jobs.lock) 2>/dev/null || breach "it can open, and so hold, the applier's lock"
 [ -e /usr/local/lib/sala-jobs/code/job-ops-demo ] || breach "the other wall's code is not there to try"
 for p in /proc/[0-9]*; do
     u=$(stat -c %u "$p" 2>/dev/null) || continue
@@ -99,6 +106,7 @@ git -C "$BASE/released" add -A
 git -C "$BASE/released" -c user.name=ci -c user.email=ci@example.invalid -c commit.gpgsign=false commit -qm released
 git clone -q --no-hardlinks "$BASE/released" "$BASE/list"
 git clone -q --no-hardlinks "$BASE/released" "$BASE/code"
+chmod 700 "$BASE/released" "$BASE/list" "$BASE/code"   # what root alone reads is closed to every other account
 
 # the root-owned copies: the applier, sala, stackshot's client (a stand-in that reads the records from the owner's own file, as the owner)
 install -m 644 "$SRC/lib/jobwall.py" "$LIB/jobwall.py"
@@ -117,6 +125,8 @@ cat > /etc/sala-jobs/config.json <<JSON
 {"owner": "walladmin", "machine": "runner", "salamander": "$BASE/salamander", "list_repo": "$BASE/list", "list_path": "list.json",
  "client": "$CLIENT", "clones": {"$OWNER/repo": "$BASE/code"}}
 JSON
+chmod 600 /etc/sala-jobs/config.json
+printf '#!/bin/sh\n' > "$LIB/tools/helper" && chmod 755 "$LIB/tools/helper"   # a tool the walled jobs could run
 
 # the owner's side: a checkout whose committed code differs from what was released, and programs and settings that record being run
 git clone -q --no-hardlinks "$BASE/released" "$OWNER/repo" && chown -R walladmin:walladmin "$OWNER/repo" "$OWNER/records.json"
@@ -167,8 +177,16 @@ refused "the settings" /etc/sala-jobs/config.json "the settings are not used"
 refused "the list's clone" "$BASE/list/list.json" "can be changed by another account"
 refused "the copy of sala" "$BASE/salamander/bin/salamander" "can be changed by another account"
 refused "stackshot's client" "$CLIENT" "can be changed by another account"
+refused "a tool the walled jobs run" "$LIB/tools/helper" "can be changed by another account"
 refused "the code's clone" "$BASE/code/jobs/canary.sh" "can be changed by another account"
 refused "what the clones fetch from" "$BASE/released/list.json" "can be changed by another account"
+readable() {  # <what> <path>: opened to others, as a walled job would read it
+    local mode out; mode=$(stat -c %a "$2"); chmod o+rX "$2"; out=$(apply); chmod "$mode" "$2"
+    check "$1 others can read: refused" has "$out" "can be read by another account"
+}
+readable "the settings" /etc/sala-jobs/config.json
+readable "the list's clone" "$BASE/list"
+readable "the code's clone" "$BASE/code"
 out=$(apply); check "and all of it back: the pass succeeds" [ $? = 0 ]
 check "with the job on again" systemctl is-active --quiet canary.timer
 
