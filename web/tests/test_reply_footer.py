@@ -618,6 +618,8 @@ def test_a_footer_link_is_marked_again_when_a_web_font_swaps_in(served, advanced
     and only that, carries .wrapped."""
     transcript_file(served).write_text(TRANSCRIPT)
     browser.fallback_face()   # the face arrives late here, from the answers below
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": "localStorage.setItem('sala.font', '1')"})   # a browser that has had it: a first visit swaps none in
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": CDN + "*"}]})
     held: list[str] = []
     seen = 0

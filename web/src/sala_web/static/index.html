@@ -106,6 +106,11 @@
     answers.set(new URL(u, document.baseURI).href, real(u, { cache: "no-store", signal: signal }).then(function (r) { return r.ok ? r : null; }, function () { return null; }));
   });
   if (answers.size) window.fetch = earlyFetch(real, document.baseURI, answers, Date.now(), Date.now);
+  // a copy of an early answer's data, for the first rows (first-rows.js): asked for before the app's read takes the answer itself
+  window.SalaEarly = function (u) {
+    var got = answers.get(new URL(u, document.baseURI).href);
+    return got ? got.then(function (r) { return r ? r.clone().json() : null; }) : null;
+  };
 })();
 </script>
 <!-- installable as an app (the manifest, the icons, sw.js registered by app.js). use-credentials: the manifest is
@@ -124,9 +129,34 @@
 <meta name="sala-icon-slack" content="static/icons/slack-logo.svg?v={{v}}">
 <!-- the tab icon is stackshot's recipe (its dark tile and orange stroke, the same heavy line) drawn as sala's >_ glyph; the PNG icons match (tools/make_icons.py) -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f1f21'/%3E%3Cpath d='M9 11l6 5-6 5M18 22h6' stroke='%23f0a06a' stroke-width='4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<!-- the text face, from a CDN. It is asked for as a print sheet and switched to every medium when it arrives: a sheet for the screen holds back the first
-     paint and every script after it, so a slow or silent CDN would leave the whole app waiting. Until then the machine's own face draws the text -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
+<!-- the text face, from a CDN, asked for by script, so it holds back neither the first paint nor a script, and a slow or silent CDN leaves nothing waiting.
+     A browser that has not had it yet draws the whole visit in the machine's own face: a face that came in under a drawn page would move it. After the
+     load, the files that draw this page's text are fetched into its cache under a family name nothing is drawn in; later visits ask at once, from there -->
+<script>
+(function () {
+  var href = "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css", had = false;
+  try { had = localStorage.getItem("sala.font") === "1"; } catch (e) { /* storage unavailable */ }
+  if (had) {
+    var link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.crossOrigin = "anonymous";   // asked as the fetch below asked, so the cache answers
+    link.media = "all";
+    link.href = href;
+    window.SalaFont = new Promise(function (done) { link.onload = link.onerror = done; });   // the first rows wait a moment for it (first-rows.js)
+    document.head.appendChild(link);
+    return;
+  }
+  window.addEventListener("load", function () {
+    fetch(href, { credentials: "omit" }).then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); }).then(function (css) {
+      var style = document.createElement("style");
+      style.textContent = css.replace(/Pretendard Variable/g, "sala warm")
+        .replace(/url\(["']?([^)"']+)["']?\)/g, function (m, u) { return "url(" + new URL(u, href).href + ")"; });
+      document.head.appendChild(style);
+      return document.fonts.load("14px 'sala warm'", document.body.innerText);
+    }).then(function () { localStorage.setItem("sala.font", "1"); }).catch(function () { /* the next visit tries again */ });
+  });
+})();
+</script>
 <link rel="stylesheet" href="static/style.css?v={{sv}}">
 <link rel="stylesheet" href="static/attach.css?v={{sv}}">
 <link rel="stylesheet" href="static/sessions.css?v={{sv}}">
@@ -146,7 +176,7 @@
 <!--v3--><link rel="stylesheet" href="static/v3-menu.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-push.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-strip.css?v={{sv}}"><!--/v3-->
-<!--v3--><link rel="stylesheet" href="static/v3-rail.css?v={{sv}}"><!--/v3-->
+<!--v3--><link rel="stylesheet" href="static/v3-rail.css?v={{sv}}"><link rel="stylesheet" href="static/rail-tip.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-profile.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-item.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-choice.css?v={{sv}}"><!--/v3-->
@@ -790,6 +820,7 @@
 </div>
 <div id="drop-hint" data-i18n="ui.cmp.drop">Drop files to attach</div>
 <!-- the vendor libraries, for the scripts below only: here and not in the head, where they held the first paint back (the composer's bundle is the biggest file but app.js) -->
+<!--first-rows-->
 <!-- data-late: the Overview and Jobs pages are drawn before this script and run it afterwards (app.js SalaLate); ="en": only on an English page; ="ko": only on a Korean one -->
 <script src="static/vendor/marked.min.js?v={{v}}" data-late></script>
 <script src="static/vendor/marked-cjk-friendly.js?v={{v}}" data-late></script>
@@ -825,7 +856,7 @@
 <!--v3--><script src="static/v3-strip.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/board-open-count.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-profile.js?v={{v}}"></script><!--/v3-->
-<!--v3--><script src="static/v3-rail.js?v={{v}}"></script><!--/v3-->
+<!--v3--><script src="static/rail-tip.js?v={{v}}"></script><script src="static/v3-rail.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-item.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-choice.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-legend.js?v={{v}}"></script><!--/v3-->
