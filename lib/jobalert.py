@@ -16,6 +16,8 @@ Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> â
   alert ok UNIT       what a job's ExecStopPost= runs after every run: nothing, unless the run succeeded (SERVICE_RESULT) and the marker exists. A marker that
                       says `retrying` is removed and nothing is posted; after a posted failure it posts `client.py job-ok UNIT HOST TIME` (TIME = now) and
                       removes the marker (a failed post keeps the marker: the next success tries again)
+  A job that fails often (lib/jobrun.py FLAP_EPISODES separate failures in a day, by its run record) is not run again before the post, and its good runs post no `job-ok`
+  until the count falls below that, so a failure that every other run mends is still reported.
   A post that stackshot refuses or that does not go rewrites the marker as `TIME TAB PROJECT TAB unsent TAB the refusal`, tells every live session once (`sala notice`), and is
   posted again by `alert sweep` an hour after the last try (the log line names the refusal of the try before); a success removes an `unsent` marker with nothing posted.
   check-alerts [--quiet]   offline, for every scheduled job (the `sala job list` rows): the X-Project= it would post, the project page that names and the agent that takes
@@ -345,6 +347,16 @@ def schedule_retry(unit, delay):
     return "" if p.returncode == 0 else "systemd-run did not schedule it, exit %s: %s" % (p.returncode, u.one_line(p.stderr)[:200])
 
 
+def flapping(unit):
+    """'' while UNIT fails now and then, else what says it fails often: FLAP_EPISODES separate failures in a day, by its run records. A job with no record never counts.
+    Nor does the wall's report of a refused job (lib/jobwall.py alert_rejected): it stands for a state, not a run, and is closed as soon as the job is accepted."""
+    if unit.startswith("sala-wall-refused-"):
+        return ""
+    import jobrun
+    n = jobrun.failure_episodes(jobrun.read_records(jobrun.job_of(unit)))
+    return "%d separate failures in 24 h" % n if n >= jobrun.FLAP_EPISODES else ""
+
+
 def send_failed(unit, when, project):
     """Post one failure and log the answer. -> (True, '') when it went, else (False, the refusal in one line)."""
     sent, note = sent_project(project)
@@ -401,7 +413,7 @@ def alert_failed(unit):
         log("%s failed at %s: no stackshot client.py on this box, nothing posted" % (unit, when))
         return
     if read_marker(unit) is None:   # a first failure; with a marker, the retry failed too, or the failure is reported already
-        why = no_retry_reason(unit)
+        why = flapping(unit) or no_retry_reason(unit)
         if not why:
             delay = os.environ.get("SALA_JOB_RETRY_DELAY") or RETRY_DELAY
             # the marker first: the timer starts the unit only when it finds `retrying`
@@ -495,6 +507,10 @@ def alert_ok(unit):
         remove_marker(unit)
         log("%s succeeded after a failure that stackshot never took (%s): nothing to close" % (unit, refusal_of(marker) or "no reason kept"))
         return
+    often = flapping(unit)
+    if often:   # a success here and there closes nothing: the report stands until the job stops failing often
+        log("%s succeeded, but %s: the failure stays reported" % (unit, often))
+        return
     rc, said = client_call("ok", unit, socket.gethostname(), iso_z())
     if rc != 0:
         log("%s succeeded after a failure: the post to stackshot did not go (client exit %s%s); the marker stays, the next success tries again" % (unit, rc, ": " + said if said else ""))
@@ -540,7 +556,7 @@ def alert_walled(unit):
         if code == EX_CONFIG:
             why = "it exited %d: another run is no use" % EX_CONFIG
         else:
-            why = flow_refusal(unit)
+            why = flapping(unit) or flow_refusal(unit)
         if not why and uj().run(uj().systemctl_argv("--user", "is-active", "--quiet", timer), 10).returncode != 0:
             why = "%s is not active: nothing would report a retry that is lost" % timer
         if not why and write_marker(unit, iso_z(end), project_of(unit), RETRYING):

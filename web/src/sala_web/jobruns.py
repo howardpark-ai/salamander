@@ -93,6 +93,17 @@ def last_record(runs_dir: Path | None, job: str) -> dict | None:
     return out
 
 
+def retry_waiting(runs_dir: Path | None, unit: str) -> bool:
+    """The one retry of UNIT's failed run is waiting: lib/jobalert.py's marker, beside the run records, ends in `retrying`."""
+    if runs_dir is None:
+        return False
+    try:
+        fields = (runs_dir.parent / "failed" / unit).read_text(encoding="utf-8").rstrip("\n").split("\t")
+    except (OSError, UnicodeError):
+        return False
+    return fields[2:3] == ["retrying"]
+
+
 def previous_run(scope: str, service: str, current: str, run: Callable[[list[str]], tuple[int, str]], now: float | None = None) -> dict | None:
     """The newest run before the one under way (`current`: its invocation id), as the journal shows it: {"result", "summary", "start"}.
     None when the journal holds no earlier run or not its end: an older run never stands for it."""

@@ -1031,6 +1031,7 @@ window.SALA_I18N_KO = {
   "jobs.res.failedOn": "{machine}\uc5d0\uc11c \uc2e4\ud328",
   "jobs.res.running": "\uc2e4\ud589 \uc911",
   "jobs.res.stopped": "\uc911\uc9c0\ub428",
+  "jobs.res.retry": "\ud55c \ubc88 \uc2e4\ud328, \ub2e4\uc2dc \uc2e4\ud589",
   "jobs.sw.failed": "\ubc14\uafb8\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4: {error}",
   "jobs.sw.copy": "{machine}\uc758 {name}",
   "jobs.run.now": "\uc9c0\uae08 \uc2e4\ud589",
