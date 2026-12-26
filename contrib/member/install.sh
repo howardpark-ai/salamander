@@ -86,14 +86,14 @@ if [ -n "$MCP" ]; then
 fi
 
 render() { sed -e "s|@FRONT@|$FRONT|g" -e "s|@BACK@|$BACK|g" -e "s|@HOME@|$HOME|g" -e "s|@ROOT@|$ROOT|g" -e "s|@CERT@|$CERT|g" \
-  -e "s|@TLSKEY@|$TLSKEY|g" -e "s|@LISTEN@|$LISTEN|g" -e "s|@PORT@|$PORT|g" "$1" >"$2"; }
+  -e "s|@TLSKEY@|$TLSKEY|g" -e "s|@LISTEN@|$LISTEN|g" -e "s|@PORT@|$PORT|g" -e "s|%h/salamander|$ROOT|g" "$1" >"$2"; }
 mkdir -p "$HOME/cos/front" "$HOME/cos/back" "$CONF/sala-member" "$UNITS"
 render "$HERE/roles/cos-front.md" "$HOME/cos/front/CLAUDE.md"
 render "$HERE/roles/cos-back.md" "$HOME/cos/back/CLAUDE.md"
 python3 -I "$HERE/settings.py" "$HOME/.claude/settings.json"
 render "$HERE/Caddyfile" "$CONF/sala-member/Caddyfile"
 for u in sala-member-proxy.service sala-member-update.service sala-member-update.timer; do render "$HERE/systemd/$u" "$UNITS/$u"; done
-cp "$ROOT/systemd/sala-watch.service" "$ROOT/systemd/sala-watch.timer" "$UNITS/"
+for u in sala-watch.service sala-watch.timer sala-job-failed@.service; do render "$ROOT/systemd/$u" "$UNITS/$u"; done   # this checkout in place of %h/salamander
 printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs this file again with them
 
 (cd "$ROOT/web" && uv sync --frozen --no-dev --quiet)

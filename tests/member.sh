@@ -54,6 +54,7 @@ is "role files are rendered" 'grep -q "^# You are cos-front:" "$H/cos/front/CLAU
 is "tracked role files name no address and no home path" '! grep -E "/home/|/Users/|[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\.[a-z]{2,}" "$ROOT"/contrib/member/roles/*.md'
 U="$H/.config/systemd/user"
 is "units are in place" '[ -s "$U/sala-web.service" ] && [ -s "$U/sala-web-ttyd.service" ] && [ -s "$U/sala-member-proxy.service" ] && [ -s "$U/sala-member-update.timer" ] && grep -qxF "ExecStart=$ROOT/contrib/member/update.sh" "$U/sala-member-update.service"'
+is "the timers' jobs run from this checkout and report a failure" '[ -s "$U/sala-job-failed@.service" ] && grep -qxF "ExecStopPost=-$ROOT/bin/salamander job alert ok %n" "$U/sala-member-update.service" && ! grep -q "%h/salamander" "$U/sala-watch.service" "$U/sala-job-failed@.service" "$U/sala-member-update.service"'
 is "units are enabled" 'grep -q "^systemctl --user enable --now .*sala-web.socket .*sala-member-proxy.service .*sala-member-update.timer" "$T/calls"'
 is "the Caddyfile has no placeholder left and asks sala-web first" '! grep -q "@[A-Z]*@" "$H/.config/sala-member/Caddyfile" && grep -q "forward_auth" "$H/.config/sala-member/Caddyfile"'
 is "the proxy key is in no file the install wrote" '! grep -rq "proxy-key-for-tests" "$H" "$T/out" "$T/out2"'
