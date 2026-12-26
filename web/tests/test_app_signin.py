@@ -498,7 +498,7 @@ def test_an_owner_taken_off_the_apps_list_is_refused(board, tmp_path):
 
 
 def test_the_app_sign_in_off_refuses_the_relay(board, monkeypatch):
-    board.app.state.app_google.on = False
+    board.app.state.app_google._configured = False
     assert board_start(board, relay()).status_code == 403
 
 

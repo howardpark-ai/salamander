@@ -5,7 +5,7 @@ gate's session cookie) home through a one-time code, the way an OAuth client wit
 
   GET  /app-signin/start?c=<challenge>&s=<state>   with a gate cookie: stores the cookie under a random code for 60 s, 303 to the app's scheme
                                                     or, with no cookie, from the board's relay (the proxy key plus the identity header, an owner on the
-                                                    app's list): stores the address; pickup then mints the app's own __Host-sala_app cookie for it
+                                                    app's list, or one the board server answers yes for while its answer decides): stores the address; pickup then mints the app's own __Host-sala_app cookie for it
   POST /app-signin/pickup                           the app gives the code and its verifier; answers the cookies once
 
 start sits behind the gate like every other path. pickup has NO sign-in in front of it (the app has no cookie yet), so it is the one open
@@ -189,7 +189,8 @@ def refuse(status: int, text: str, reason: str, **headers: str) -> Response:
 
 async def board_identity(request: Request, owners, app_google) -> str | None:
     """The owner the board's relay vouches for: the identity header counts only with a matching proxy key (owner.py reads the header, never this
-    file), and the address must be on the owner list and on the app's allow list, since the cookie minted for it is checked against that list."""
+    file), and the address must be on the owner list and on the app's allow list, since the cookie minted for it is checked against that list. While the
+    board server's answer decides, neither list is read: its yes is the whole admission."""
     if owners is None or app_google is None or not getattr(app_google, "on", False) or not OW.proxy_key_matches(request.headers):
         return None
     email = await run_in_threadpool(owners.email_of, request)
