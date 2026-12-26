@@ -1,0 +1,14 @@
+[Unit]
+Description=HTTPS listener in front of sala-web and ttyd (Caddy; contrib/member/Caddyfile)
+After=network-online.target sala-web.socket sala-web-ttyd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=XDG_RUNTIME_DIR=%t
+ExecStart=/usr/bin/caddy run --config %E/sala-member/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

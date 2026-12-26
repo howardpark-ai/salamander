@@ -78,6 +78,11 @@ def enabled(s):
     return any(fnmatch.fnmatchcase(s, p) for p in re.split(r"[\s,]+", env("PANES").strip()) if p)
 
 
+def placed():
+    """Keys are put in the key folder by someone else (a VM made for one person, contrib/member): nothing is issued, replaced or revoked from here."""
+    return env("PLACED").strip().lower() in ("1", "on", "true", "yes")
+
+
 def private_dir(path):
     os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
     try:
@@ -295,7 +300,9 @@ def cmd_ensure(s):
         fcntl.flock(lock, fcntl.LOCK_EX)   # one issue at a time: issue replaces an earlier key, so a second one would break the first
         have = os.path.lexists(kf)
         now = holder(s)
-        if have and now and read_owner(s) != now:
+        if placed() and not have:
+            raise Refused("no key is placed for %s" % s)
+        if have and now and read_owner(s) != now and not placed():
             keep_renamed(s)
             drop_stale(s)
             have = False
@@ -369,6 +376,9 @@ def cmd_header(s):
 
 def cmd_revoke(s):
     check_name(s)
+    if placed():   # the name's next session needs the same key, and only its issuer can revoke it
+        print("placed key, kept")
+        return
     kf = key_file(s)
     if not os.path.lexists(kf):
         drop_files(s)

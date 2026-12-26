@@ -10,6 +10,7 @@ When it is on for a session, that pane's Claude Code connects to stackshot's MCP
 |---|---|
 | `SALA_AGENT_KEY_MCP_URL` (`agent_key.mcp_url`) | the MCP address. Empty: the whole feature is off. No default is built in |
 | `SALA_AGENT_KEY_PANES` (`agent_key.panes`) | session names or globs (spaces or commas), or `*`. The feature is on for a session only when the address is set **and** the session matches |
+| `SALA_AGENT_KEY_PLACED` (`agent_key.placed`) | `on`: the key files are put on the machine from outside ([contrib/member](../contrib/member/README.md)). `ensure` never asks the board host, keeps a key whatever its owner note says, and refuses when the file is missing; `revoke` leaves the file |
 | `SALA_AGENT_KEY_BOARD_HOST` (`agent_key.board_host`) | the ssh host that issues keys (the board host) |
 | `SALA_AGENT_KEY_ISSUE_CMD`, `SALA_AGENT_KEY_REVOKE_CMD` | what the board host runs, with `{agent}`, `{board}` and `{board_config}` filled in. `issue` prints the key alone on standard output (a message goes to standard error) |
 | `SALA_AGENT_KEY_BOARD_CONFIGS` | `board=path` pairs: the config path of each board on the board host |

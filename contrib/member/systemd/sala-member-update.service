@@ -1,0 +1,7 @@
+[Unit]
+Description=Move the sala checkout to the newest release of its main branch (contrib/member/update.sh)
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@ROOT@/contrib/member/update.sh

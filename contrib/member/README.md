@@ -1,0 +1,30 @@
+# sala for one person in their own VM
+
+An unattended install: one VM, one person, two agents (a chat session and a background agent). Nothing here needs `gh` or a private file.
+
+## Before it
+
+Whoever makes the VM installs `tmux python3 git caddy ttyd` (`/usr/bin/caddy`, `/usr/bin/ttyd`), `uv` and `claude` for an ordinary user
+without administrator rights, clones this repository as that user, and places three files only that user can read: the proxy key (a random
+line shared with the front server), and the HTTPS certificate and its private key. With `--mcp-url`, also one stackshot agent key per
+agent in `~/.local/state/salamander/agent-keys/<name>.key` (mode 600).
+
+## Install
+
+    contrib/member/install.sh --email person@example.com --proxy-key-file /path/proxy.key \
+        --tls-cert /path/tls.crt --tls-key /path/tls.key --mcp-url https://board.example.com/mcp
+
+`--front` and `--back` name the two agents (default `cos-front`, `cos-back`); `--listen` and `--port` place the HTTPS listener (default
+`0.0.0.0:8443`); `--origin https://host` is the address the browser uses, when the front server rewrites `Host`.
+
+## Who gets in
+
+The listener answers a request only when it carries `X-Stackshot-Proxy-Key` with the key file's line and `X-Auth-Request-Email` with
+the person's address; anything else gets 403, the terminal included. The front server adds both headers and removes any the browser sent.
+Keep the port closed to everyone but that server.
+
+## After it
+
+The install starts no agent and signs nobody in. The person runs `claude auth login` once, in the VM's shell. The agents are then started
+with `sala spawn` (the chat session in `~/cos/front`, the background agent in `~/cos/back`). A daily timer (`update.sh`) fast-forwards the
+checkout and runs the install again.

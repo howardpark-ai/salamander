@@ -37,6 +37,8 @@ full .claude/skills/verify-sala/*.sh
 # unmapped until it is listed here or a suite opens it, so --check makes its author decide. docs/principles.md is read only by a web test (web/tests), which no tests/*.sh suite runs.
 # tests/destination.sh scans every docs page and CONTRIBUTING.md for a stale channel name, so those pages are measured on its line, not none.
 none docs/principles.md docs/test-coverage.md docs/test-coverage/* LICENSE .gitignore */.gitignore launchd/*
+# The member install's page: prose for the person installing, no suite opens it.
+none contrib/member/README.md
 # The verify-sala skill's pages: prose that an agent reads and no suite parses.
 none .claude/skills/verify-sala/*.md
 # text: the suites that read most of the repo as data.
@@ -198,5 +200,6 @@ suite webinstall .github/scripts/clean_text.py config.example contrib/compact.ts
 suite webshard .github/scripts/deal.py .github/scripts/web-shard.sh web/tests/timings.json
 suite wrapup lib/adopt.sh lib/barepane.sh lib/continuedin.sh lib/holders.py lib/hook.sh lib/lanewords.py lib/note.sh lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/roster.py lib/sessions.py lib/sessions.sh lib/settings-apply.sh lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite where lib/machines.py lib/notice.py lib/where.py lib/where.sh
+suite member config.example install.sh lib/agent-key.sh lib/agent_key.py contrib/member/Caddyfile contrib/member/install.sh contrib/member/settings.py contrib/member/update.sh contrib/member/roles/cos-back.md contrib/member/roles/cos-front.md contrib/member/systemd/sala-member-proxy.service contrib/member/systemd/sala-member-update.service contrib/member/systemd/sala-member-update.timer systemd/sala-watch.service systemd/sala-watch.timer web/contrib/sala-web.service web/contrib/sala-web.socket web/contrib/sala-web-ttyd.service web/contrib/sala-web-ttyd-attach
 suite agentkey lib/agent-key.sh lib/agent_key.py lib/retire.sh lib/roster.py lib/spawn.sh lib/stackshot_record.py
 suite agentkey-rename lib/agent-key.sh lib/agent_key.py lib/rename.sh lib/watch.sh

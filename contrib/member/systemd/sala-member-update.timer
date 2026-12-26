@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily update of the sala checkout
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
