@@ -82,6 +82,7 @@ from . import signin_guard as SG
 from . import signin_check as SIC
 from . import signin_gate as SIG
 from . import emergency as EM
+from . import emergency_button as EB
 from . import routes_emergency as RE
 from .old_address import OldAddress
 from .drain_refused import DrainRefused
@@ -811,7 +812,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"ok": True, "name": display_name(prefs, email)}, headers={"Cache-Control": "no-store"})
 
     emergency_links = EM.Store()      # `sala sign-in-link`: the way in that needs no board server (routes_emergency.py)
-    owners = OW.Owner(account, app_google, check=signin_check, emergency=emergency_links.signed_in, gate=signin_gate)
+    emergency_button = EB.Button(emergency_links, signin_gate, account)     # the way in with only a phone, while the board server does not answer
+    signin_gate.on_answer = emergency_button.answered
+    owners = OW.Owner(account, app_google, check=signin_check, emergency=emergency_links.signed_in, gate=signin_gate, button=emergency_button.session)
 
     def owned(handler):
         """The owner's routes (owner.py): a request that is not the owner's gets 403 "owner only" and the handler does not run."""
@@ -828,6 +831,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         """A sign-out ends the request's emergency session; by an identified owner it ends the app's notifications too (a request with no identity
         removes none)."""
         emergency_links.sign_out(request.headers.get("cookie"))
+        emergency_button.tick()      # the button's session ended: its web terminals too
         email = owners.email_of(request)
         if email is None:
             return
@@ -847,7 +851,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_pages.routes(settings, owners, owned, _page, st.prefs_path, st.lane_names),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google, _drop_app_push),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
-        *RE.routes(emergency_links),   # the emergency link's page (routes_emergency.py); links are issued from a shell only
+        *RE.routes(emergency_links, emergency_button),   # the emergency page (routes_emergency.py): the link's, issued from a shell only, and the button
         *AS.routes(app_signin, owners, app_google),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),
         Route("/sw.js", service_worker),
@@ -921,11 +925,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
         capture_task = asyncio.create_task(CCAP.capture_loop(st, settings))   # received information into the chat record as it arrives (chatcapture.py)
         reconcile_task = asyncio.create_task(CRC.reconcile_loop(st, settings, TZ.zone))   # fills in the last reply of a session that died before its Stop hook ran (chatreconcile.py)
         promise_task = asyncio.create_task(PW.watch_loop(st, settings, _live_and_sleeping))   # closes a promise record the chat has answered, alerts the lead about a late one (promisewatch.py)
+        button_task = asyncio.create_task(emergency_button.watch())   # ends the emergency button's session on time (emergency_button.py)
         gate_task = asyncio.create_task(signin_gate.watch())   # ends the web terminals of a removed account (signin_gate.py); with the gate off it does nothing
         yield
         gate_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await gate_task
+        button_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await button_task
         st.shutting_down.set()
         st.outbox_kick.set()
         st.vouch_stop.set()
@@ -952,7 +960,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after it (access.py)
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after it (access.py)
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
@@ -973,6 +981,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.account = account
     app.state.signin_check = signin_check
     app.state.signin_gate = signin_gate
+    app.state.emergency_button = emergency_button
     return app
 
 
