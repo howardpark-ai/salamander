@@ -1,7 +1,7 @@
 """Who each route answers, decided here and nowhere else (web/readme/046-the-owner.md).
 
-With `SALA_OWNER_EMAILS` set, sala-web answers only the owner (owner.py), except the routes declared OPEN or APP_DOOR below. A route that is not
-declared is the owner's, and tests/test_access.py fails until it is declared. With no list every request is the owner's, so this gate passes all.
+With `SALA_OWNER_EMAILS` set, or where the board server decides (signin_gate.py), sala-web answers only the owner (owner.py), except the routes declared OPEN or APP_DOOR below. A route that is not
+declared is the owner's, and tests/test_access.py fails until it is declared. With no list and no board server deciding, every request is the owner's, so this gate passes all.
 
 ADMIN routes, the Machines and Usage analysis pages and their data, ask owner.Owner.is_admin: the owner's rule and, where a board server is named, its
 answer "admin" for the identity, so an ordinary member and a person whose role is not known are refused. It is asked with no owner list too. The Runners
@@ -78,7 +78,7 @@ LEVELS: dict[str, str] = {
 def may_see(owners: OW.Owner, conn) -> bool:
     """True for the owner, and for everyone while no owner list is set and the board server does not decide (signin_gate.py). Blocking (may ask the
     proxy): call it in a thread."""
-    return (OW.owners() is None and not owners.gated()) or owners.is_owner(conn)
+    return (not owners.gated() and OW.owners() is None) or owners.is_owner(conn)
 
 
 def level_of(routes, scope: Scope) -> str:
@@ -110,7 +110,7 @@ class AccessGate:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
-        if kind not in ("http", "websocket") or (OW.owners() is None and not self.owners.gated() and not self.owners.has_roles()):
+        if kind not in ("http", "websocket") or (not self.owners.gated() and OW.owners() is None):
             await self.app(scope, receive, send)
             return
         level = level_of(self.routes, scope)

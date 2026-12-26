@@ -1,7 +1,8 @@
 """The Machines and Usage analysis pages and their data are an admin's (access.ADMIN, owner.Owner.is_admin).
 
 The board server is test_signin_gate's stand-in on loopback: a synthetic admin (yes, "admin"), an ordinary member (no, "not_admin") and people whose role
-is not known (no answer, an address it does not know, no identity, a yes that does not say admin). Addresses are made up.
+is not known (no answer, an address it does not know, no identity, a yes that does not say admin). Addresses are made up. The no, the no answer and the
+missing identity are refused before the admin rule, as on every route; the admin rule itself is what a yes that does not say admin meets.
 
 What a wrong answer costs: a member who reads the machines and what was spent; the owner locked out of them on a server with no board at all.
 
@@ -38,7 +39,7 @@ def server():
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, server, key):
-    """A server with a board server named and its answer compared, not deciding, and no owner list: only the admin rule refuses anyone."""
+    """A server with a board server named, whose answer therefore decides, and no owner list."""
     for name in ("SALA_OWNER_EMAILS", "SALA_ACCOUNT_SOURCE", "SALA_REQUIRE_SIGNIN", "SALA_TRUSTED_PROXY_KEY_FILE", DECIDES):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
@@ -69,35 +70,42 @@ def passes(env, who) -> set:
     return {path for path in PAGES + DATA if not refused(get(env, path, who))}
 
 
-@pytest.mark.parametrize("listed", ["", f"{ADMIN},{MEMBER},{STRANGE}"], ids=["no-list", "on-the-list"])
+def codes(env, who) -> set:
+    return {get(env, path, who).status_code for path in PAGES + DATA}
+
+
+def let_in_without_admin(env) -> str:
+    """A yes that does not say admin: the board lets this account in, and only the admin rule keeps it off the three pages."""
+    env["server"].reasons[STRANGE] = "member"
+    return STRANGE
+
+
+@pytest.mark.parametrize("listed", ["", f"{MEMBER},{STRANGE}"], ids=["no-list", "a-list-without-the-admin"])
 def test_an_admin_has_the_pages_and_their_data_and_an_ordinary_member_has_neither(env, listed):
-    env["mp"].setenv("SALA_OWNER_EMAILS", listed)
+    env["mp"].setenv("SALA_OWNER_EMAILS", listed)          # not read while a board server is named: it admits and refuses no one
     assert passes(env, ADMIN) == set(PAGES + DATA)
     assert passes(env, MEMBER) == set()
-    assert [p for p in KEPT if get(env, p, MEMBER).status_code >= 300] == []
+    assert codes(env, MEMBER) == {403}
 
 
-@pytest.mark.parametrize("answer", ["down", "no"], ids=["no-answer", "unknown-address"])
-def test_an_unknown_role_is_refused(env, answer):
+@pytest.mark.parametrize("answer,code", [("down", 503), ("no", 403)], ids=["no-answer", "unknown-address"])
+def test_an_unknown_role_is_refused(env, answer, code):
     env["server"].answers[STRANGE] = answer
-    assert passes(env, STRANGE) == set()
+    assert codes(env, STRANGE) == {code}
 
 
 def test_no_identity_is_refused(env):
-    assert passes(env, None) == set()
+    assert codes(env, None) == {401}
 
 
-@pytest.mark.parametrize("deciding", ["", "1"], ids=["compared", "deciding"])
+@pytest.mark.parametrize("deciding", ["", "1"], ids=["decides-unset", "decides-on"])
 def test_a_yes_that_does_not_say_admin_is_refused(env, deciding):
     env["mp"].setenv(DECIDES, deciding)
-    env["server"].reasons[STRANGE] = "member"
-    assert passes(env, STRANGE) == set()
+    who = let_in_without_admin(env)
+    assert passes(env, who) == set()
+    assert codes(env, who) == {403}
+    assert [p for p in KEPT if get(env, p, who).status_code >= 300] == []
     assert passes(env, ADMIN) == set(PAGES + DATA)
-
-
-def test_the_admin_role_never_widens_the_owner_list(env):
-    env["mp"].setenv("SALA_OWNER_EMAILS", MEMBER)
-    assert passes(env, ADMIN) == set()
 
 
 def test_an_emergency_session_is_an_admin(env):
@@ -116,29 +124,20 @@ def test_with_no_board_server_named_the_owner_s_rule_is_all(env):
 
 def test_a_refusal_is_one_log_line_with_no_address(env, caplog):
     caplog.set_level(logging.DEBUG)
-    assert refused(get(env, "/api/usage", MEMBER))
+    who = let_in_without_admin(env)
+    assert refused(get(env, "/api/usage", who))
     got = [r.getMessage() for r in caplog.records if r.getMessage().startswith("access refused")]
     assert got == ["access refused: '/api/usage', admin only"]
-    assert not any(MEMBER in r.getMessage() for r in caplog.records if r.name.startswith("sala_web"))
+    assert not any(who in r.getMessage() for r in caplog.records if r.name.startswith("sala_web"))
 
 
 @pytest.mark.parametrize("path", ["/", "/overview", "/jobs", "/chat"])
 def test_the_served_page_is_marked_for_anyone_the_rule_refuses(env, monkeypatch, path):
     monkeypatch.setenv("SALA_CHAT_SESSION", "my-chat")   # with none set, /chat only redirects
-    assert ' data-admin="0"' in get(env, path, MEMBER).text
+    assert ' data-admin="0"' in get(env, path, let_in_without_admin(env)).text
     assert "data-admin=" not in get(env, path, ADMIN).text.split(">", 2)[1]
 
 
 def test_the_terminal_page_is_marked_too(env):
-    assert '<html lang="en" data-admin="0"' in get(env, "/terminal", MEMBER).text
+    assert '<html lang="en" data-admin="0"' in get(env, "/terminal", let_in_without_admin(env)).text
     assert '<html lang="en">' in get(env, "/terminal", ADMIN).text
-
-
-def test_asking_with_the_gate_off_ends_no_terminal(env):
-    assert not refused(get(env, "/api/usage", ADMIN))
-    env["server"].answers[ADMIN] = "no"
-    gate = env["app"].state.signin_gate
-    before = gate.clock
-    gate.clock = lambda: before() + 3600          # past the held answer's life: asked again
-    assert refused(get(env, "/api/usage", ADMIN))
-    assert env["ended"] == []

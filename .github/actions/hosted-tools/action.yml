@@ -1,10 +1,10 @@
 name: hosted-tools
 description: >-
-  Sets a bare GitHub-hosted Ubuntu runner up for a job (Python, uv, tmux, lsof, ttyd, a Chrome check). Every step asks
+  Sets a bare GitHub-hosted Ubuntu runner up for a job (Python, uv, tmux, lsof, ttyd, Caddy, a Chrome check). Every step asks
   runner.environment, so a job calls this unconditionally. CONTRIBUTING.md, *CI*.
 inputs:
   tools:
-    description: "Space-separated tools for .github/scripts/hosted-setup.sh: tmux, lsof, ttyd, chrome. Empty: none."
+    description: "Space-separated tools for .github/scripts/hosted-setup.sh: tmux, lsof, ttyd, caddy, chrome. Empty: none."
     default: ""
   python:
     description: "A Python version for actions/setup-python (python3 on PATH). Empty: the image's own."

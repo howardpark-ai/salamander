@@ -22,7 +22,8 @@
    A crontab line is a row too (kind "cron"): it has no switch and keeps no run record, so its switch place and its open row say so in words, and the row has no runs.
    An open row and the job's page also hold, only when the job has them, its flags, failure flow and lane note; the reason behind a
    flag or a failure flow opens on a click, like a column's explanation.
-   `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace`, `expEl` and `scheduleWords` come from app.js, shared.js, i18n.js and schedules-words.js (used at call time).
+   `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace`, `expEl` and `scheduleWords` come from app.js, shared.js, i18n.js and schedules-words.js (used at call time; the
+   first rows are drawn before app.js, by early(), which needs no `apiFetch`).
    Everything else stays in this closure. */
 const jobsPage = (() => {
 const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", view: "mine", tab: "recurring", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), swTip: new Set(), ask: new Map(), ran: new Set(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
@@ -583,7 +584,7 @@ function render() {
   }
   box.replaceChildren(...sections(rows).map((s, i) => sectionEl(s, i, narrow)));
   if (!rows.length && !noRows) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }   // not when the reading failed: the note above says so, an empty list would be a false answer
-  if (jb.active && !jb.data.pending && typeof perfShown === "function") perfShown("jobs:painted");
+  if (jb.active && !jb.data.pending && typeof perfShown === "function") { perfShown("jobs:rows"); perfShown("jobs:painted"); }
 }
 
 /* which of the two layouts jobs.css shows now: its container query sets --jb-narrow */
@@ -663,8 +664,16 @@ function bind() {
   $in("#jb-reload").addEventListener("click", () => { jb.error = null; load(true); });
 }
 function show(job = null, machine = "") { bind(); jb.active = true; jb.job = job; jb.jobOn = machine; if (job !== null) jb.runs.clear(); filters(); render(); load(); }   // read again each time the page opens
+// first-rows.js: the server's answer, drawn before app.js is in. The reading, the tips and the Reload button come with show().
+function early(data) {
+  if (jb.data || jb.job !== null || data.pending || !data.jobs?.length) return false;
+  jb.data = data;
+  filters();
+  render();
+  return true;
+}
 function hide() { jb.active = false; jb.ask.clear(); jb.ran.clear(); jb.seq++; clearTimeout(jb.timer); for (const b of openTips()) tip(b, false); }
 SalaI18n.onChange(() => { if (jb.bound) { filters(); render(); } });
 function reload() { jb.error = null; jb.runs.clear(); return load(true); }   // the page's Reload; an open row's runs are read again too
-return { show, hide, reload };
+return { show, hide, reload, early };
 })();

@@ -22,7 +22,7 @@ are kept per address (lowercase) in the machine's `prefs.json` under `displayNam
 Tests: `web/tests/test_display_name.py`.
 
 The Android app's WebView has no gate cookie: it carries the app's own session cookie (`__Host-sala_app`, *The app's Google sign-in*). With no gate
-cookie that answers, `GET /api/account` reads the address of that cookie (signed, unexpired, still on the allow list), so the row shows the same account
+cookie that answers, `GET /api/account` reads the address of that cookie (signed, unexpired and, with no board server named, still on the allow list), so the row shows the same account
 the app signed in with. The gate's answer wins when there is one. A request with neither, a forged or expired app cookie, or a server with no app sign-in
 has no address, and with no account source the section stays off as before.
 

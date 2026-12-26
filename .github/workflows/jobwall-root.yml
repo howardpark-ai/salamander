@@ -1,0 +1,18 @@
+name: jobwall-root
+# The job walls' applier run as root for real, with a second user and a canary job (.github/scripts/jobwall-root.sh). Always a disposable hosted runner:
+# it adds users, units and firewall rules to the box, so it never runs on a self-hosted one.
+on:
+  pull_request:
+    paths: [lib/jobwall.py, bin/salamander, lib/common.sh, lib/jobalert.py, lib/jobrun.py, .github/scripts/jobwall-root.sh, .github/workflows/jobwall-root.yml]
+permissions:
+  contents: read
+jobs:
+  jobwall-root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: the applier as root
+        run: sudo GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" bash .github/scripts/jobwall-root.sh

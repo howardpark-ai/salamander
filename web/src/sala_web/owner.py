@@ -21,14 +21,12 @@ A source that fails or is not set is "no identity", never an error.
 
 A browser signed in by the emergency link (`sala sign-in-link`, routes_emergency.py) is the owner's and counts as signed in, with no address.
 
-With SALA_SIGNIN_CHECK_DECIDES on (signin_gate.py) the board server's answer for that identity decides instead of the list and the app's allow list, for
-every request: an identity is the owner's only while the answer is yes. An emergency session stays the owner's and nothing is asked for it.
+Where SALA_SIGNIN_CHECK_URL names a board server (or SALA_SIGNIN_CHECK_DECIDES is on; signin_gate.py) the board server's answer for that identity decides
+instead of the list and the app's allow list, which are then not read, for every request: an identity is the owner's only while the answer is yes. An
+emergency session stays the owner's and nothing is asked for it.
 
-Each identity 2 or 3 answers is also told to the sign-in check (signin_check.py, off unless set), which compares it with the board server's answer off this
-path and decides no sign-in.
-
-The admin pages (the Machines and Usage analysis pages and their data: access.ADMIN) ask one question more, `is_admin`, whether or not the gate decides: with
-a board server named (SALA_SIGNIN_CHECK_URL) the owner's rule above and the board server's yes with the reason "admin". With none named there are no roles.
+The admin pages (the Machines and Usage analysis pages and their data: access.ADMIN) ask one question more, `is_admin`: where a board server is named
+(SALA_SIGNIN_CHECK_URL), its yes must also carry the reason "admin". With none named there are no roles.
 
 A trusted proxy on another box can send the identity header together with a shared secret. SALA_TRUSTED_PROXY_KEY_FILE names a file that holds
 the secret (read at startup and again whenever its mtime changes); SALA_TRUSTED_PROXY_KEY_HEADER names the header that carries it (default
@@ -129,14 +127,12 @@ def owners() -> frozenset[str] | None:
 
 
 class Owner:
-    """`account` is account.Account (the gate's cookie, asked of the proxy); `app_google` is appgoogle.AppGoogle (the app's cookie). `check` is
-    signin_check.SignInCheck; `emergency` says whether a Cookie header holds a live emergency session (emergency.py); `gate` is signin_gate.SignInGate.
+    """`account` is account.Account (the gate's cookie, asked of the proxy); `app_google` is appgoogle.AppGoogle (the app's cookie). `emergency` says whether a Cookie header holds a live emergency session (emergency.py); `gate` is signin_gate.SignInGate.
     Unset = not there."""
 
-    def __init__(self, account, app_google, check=None, emergency=None, gate=None):
+    def __init__(self, account, app_google, emergency=None, gate=None):
         self.account = account
         self.app_google = app_google
-        self.check = check
         self.emergency = emergency
         self.gate = gate
 
@@ -174,19 +170,9 @@ class Owner:
         if name and HEADER_RE.fullmatch(name) and _proxy_state(request) in ("off", "ok"):
             v = (request.headers.get(name) or "").strip()
             if EMAIL_RE.fullmatch(v):
-                return self._carried(request, v.lower())
+                return v.lower()
         email = self.account.email_of(cookie)
-        return self._carried(request, email.lower()) if email else None
-
-    def _carried(self, request: Request, email: str) -> str:
-        if self.check is not None:
-            self.check.request_identity(request, email)
-        return email
-
-    def compare(self, door: str, email: str, admitted: bool) -> None:
-        """Tell the sign-in check of one decision made at a sign-in."""
-        if self.check is not None:
-            self.check.observe(door, email, admitted)
+        return email.lower() if email else None
 
     def emergency_session(self, request: Request) -> bool:
         return self.emergency is not None and self.emergency(request.headers.get("cookie"))

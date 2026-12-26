@@ -35,7 +35,8 @@ KEY_HEADER = "X-Stackshot-Proxy-Key"
 PATH = "/api/prefs"   # not on the guard's allow-list: it needs an identity
 
 SETTINGS = ("SALA_REQUIRE_SIGNIN", "SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER", "SALA_TRUSTED_PROXY_KEY_FILE", "SALA_TRUSTED_PROXY_KEY_HEADER",
-            "SALA_ACCOUNT_SOURCE", "SALA_BOARD_URL", "SALA_LOCAL_CALLER_EMAIL", "SALA_SIGNIN_CHECK_DECIDES")
+            "SALA_ACCOUNT_SOURCE", "SALA_BOARD_URL", "SALA_LOCAL_CALLER_EMAIL", "SALA_SIGNIN_CHECK_DECIDES",
+            "SALA_SIGNIN_CHECK_URL")
 
 
 @pytest.fixture
@@ -163,6 +164,23 @@ def test_the_local_caller_setting_alone_adds_no_header_and_is_read_from_the_conf
     assert WI.headers() == []
     cfg.write_text(cfg.read_text() + "SALA_REQUIRE_SIGNIN=1\n")
     assert sent() == {HEADER: "scripts@example.test"}
+
+
+@pytest.mark.parametrize("guard", [False, True])
+def test_with_a_board_server_named_no_address_is_made_up(env, guard):
+    env["mp"].setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    env["mp"].setenv("SALA_SIGNIN_CHECK_URL", "https://board.example.test")
+    if guard:
+        env["mp"].setenv("SALA_REQUIRE_SIGNIN", "1")
+    assert WI.headers() == []
+    r = run_cli(env, sys.executable, "-I", str(ROOT / "lib" / "web-identity.py"))
+    assert r.returncode == 0 and r.stdout == "" and "set SALA_LOCAL_CALLER_EMAIL" in r.stderr and "@" not in r.stderr
+    env["mp"].setenv("SALA_OWNER_EMAILS", OWNER)                        # the list still says who a local script is, never who gets in
+    assert sent() == {HEADER: OWNER}
+    env["mp"].setenv("SALA_LOCAL_CALLER_EMAIL", "scripts@example.test")
+    assert sent() == {HEADER: "scripts@example.test"}
+    r = run_cli(env, sys.executable, "-I", str(ROOT / "lib" / "web-identity.py"))
+    assert r.stdout == f"{HEADER}: scripts@example.test\n" and r.stderr == ""
 
 
 def test_the_key_header_name_follows_its_setting(env):

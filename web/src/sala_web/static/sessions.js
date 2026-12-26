@@ -261,7 +261,8 @@ function emptyRow(text) {
 // GROUP BY (the buttons above the list; shared.js agentGroups holds the order). The choice and the folded groups are api/prefs' agentsGroup ("" is the plain
 // list, the default) and agentsFolded (keys "<by>:<value>", so a fold belongs to the way of grouping it was made in); a value the page does not know reads as "".
 // A group is a heading row (a button, aria-expanded) that folds and unfolds its rows; the header's sort works inside each group.
-const prefsNow = () => (typeof state !== "undefined" && state.prefs) || {};
+let earlyPrefs = null;   // the saved choices the first rows are drawn by, before app.js holds them (early, below)
+const prefsNow = () => earlyPrefs || (typeof state !== "undefined" && state.prefs) || {};
 const groupBy = () => (AGENT_GROUPS.includes(prefsNow().agentsGroup) ? prefsNow().agentsGroup : "");
 const foldedGroups = () => (Array.isArray(prefsNow().agentsFolded) ? prefsNow().agentsFolded : []);
 // The projects "Group by project" draws, from the sessions app.js holds (api/sessions: state.scopes), so the groups, their titles and the
@@ -385,19 +386,35 @@ function renderNote() {
 // Kept rows whose fresh read failed say their time however young they are, on the Overview and on a lane's page, beside the failure (load)
 function takeOverview(data) {
   if (data.asOf !== undefined && sp.loaded && !sp.kept) return;   // a fresh answer is on screen already
-  sp.kept = data.asOf !== undefined;
-  sp.keptAt = data.asOf || 0;
-  sp.asOf = data.stale ? data.asOf : 0;
-  sp.rows = data.sessions || [];
+  holdRows(data);
   sp.loaded = true;
   sp.loadedAt = sp.asOf || Date.now();
-  sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
   window.SalaLate?.drawn();   // runs after the drawing below is painted (app.js)
   renderNote();
   render();
   laneRender();
-  if (!sp.lane && agentsShown() && typeof perfShown === "function") perfShown("overview:painted");
+  if (!sp.lane && agentsShown() && typeof perfShown === "function") { perfShown("overview:rows"); perfShown("overview:painted"); }
 }
+// an answer of api/overview into what render and renderNote draw from
+function holdRows(data) {
+  sp.kept = data.asOf !== undefined;
+  sp.keptAt = data.asOf || 0;
+  sp.asOf = data.stale ? data.asOf : 0;
+  sp.rows = data.sessions || [];
+  sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
+}
+// first-rows.js: the rows of the server's kept answer, drawn before app.js is in, in the saved grouping and folds. False, and nothing drawn, when they cannot
+// be drawn as app.js will draw them: grouped by project, whose groups are app.js's. The list is not "loaded" yet: start() reads it as it always does.
+function early(data, prefs) {
+  earlyPrefs = prefs;
+  if (sp.loaded || groupBy() === "project" || !data.sessions?.length) return false;
+  if (!sp.ccard) placeholders();   // the lane cards' slots, so the rows stand where they will stay
+  holdRows(data);
+  renderNote();
+  render();
+  return true;
+}
+const hand = () => { earlyPrefs = null; };   // app.js is in: its prefs decide from here
 async function load() {
   const done = window.SalaLive?.reading?.("overview");
   try {
@@ -1123,7 +1140,7 @@ function cardRank(card) {
    come from app.js (used at call time). */
 const cardLane = (card) => { const m = /\blane-([\w-]+)/.exec(card.className); return m ? m[1] : ""; };
 // the saved order is read through laneNorm (a view saved before the rename says max and team) and is never rewritten for it: the next drag saves the new codes
-const laneOrderPref = () => (typeof state !== "undefined" && state.prefs && Array.isArray(state.prefs.laneOrder) ? [...new Set(state.prefs.laneOrder.map(laneNorm))] : []);
+const laneOrderPref = () => (Array.isArray(prefsNow().laneOrder) ? [...new Set(prefsNow().laneOrder.map(laneNorm))] : []);
 function saveLaneOrder() {
   const shown = [...document.querySelectorAll("#q-cards > .q-card")].map(cardLane);
   saveList("laneOrder", (cur) => mergeOrder(shown, shown, [...new Set(cur.map(laneNorm))], 20));
@@ -1491,5 +1508,5 @@ function redraw() { if (sp.loaded) render(); }
 function recards() { if (sp.ccard) { buildCards(); drawCards(); } }
 // a pull to refresh (v3-pull.js): the rows, the cards and, on a lane's page, its record
 const refresh = () => Promise.all([load(), loadCards(), laneLoad()]).then(() => {});
-return { start, stop, back, refresh, showLane, laneId, redraw, regroup, recards, watch };
+return { start, stop, back, refresh, showLane, laneId, redraw, regroup, recards, watch, early, hand };
 })();

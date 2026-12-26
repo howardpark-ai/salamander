@@ -133,13 +133,11 @@ def _read(env: str) -> bytes | None:
 class AppGoogle:
     """Nonces, the key cache, the allow list and the cookie. `clock` is epoch seconds, `fetch` returns (jwks, ttl); a test hands in its own."""
 
-    def __init__(self, clock=time.time, fetch=fetch_jwks, record: Callable[[str], None] | None = None, compare: Callable[[str, str, bool], None] | None = None,
-                 gate=None):
+    def __init__(self, clock=time.time, fetch=fetch_jwks, record: Callable[[str], None] | None = None, gate=None):
         self.gate = gate                        # signin_gate.SignInGate: while it is on, the board server's answer replaces the allow list
         self.clock = clock
         self.fetch = fetch
         self.record = record or (lambda email: None)
-        self.compare = compare or (lambda door, email, admitted: None)      # the sign-in check (signin_check.py): queues, decides nothing
         self._lock = threading.Lock()
         self._nonces: dict[str, float] = {}
         self._keys: dict[str, dict] = {}
@@ -289,9 +287,7 @@ class AppGoogle:
                 return email, ""
             self.gate.refused("app", decision, "sign-in")
             return None, NO_ANSWER if decision.allowed is None else "not allowed"
-        listed = email in self.allowed()
-        self.compare("app", email, listed)
-        if not listed:
+        if email not in self.allowed():
             return None, "not allowed"
         return email, ""
 

@@ -8,17 +8,19 @@ owner's too.
 
 **The admin pages.** `/machines`, `/usage`, `GET /api/machines` and `GET /api/usage` (with `/api/usage/digest` and `/api/usage/replies`) ask the owner's
 rule first and then the person's role. Where a board server is named (`SALA_SIGNIN_CHECK_URL`, 217), only its yes with the reason `admin` for the
-request's identity passes, with `SALA_SIGNIN_CHECK_DECIDES` off too and with no owner list too: an ordinary member, an address it does not know, a
-request with no identity and no answer at all get `403`, and the served page has no Machines, Usage or Runners entry (`<html data-admin="0">`). The role
+request's identity passes: a yes with any other reason gets `403`, and the served page has no Machines, Usage or Runners entry (`<html data-admin="0">`).
+An account it answers no, a request it gives no answer for and a request with no identity are refused before this, as on every page (217). The role
 is not read from an address list. With no board server named there are no roles, and the owner's rule is all. An emergency session is an admin's. The
-Runners page is the board's own: the board refuses it and its data to anyone but its admin. A refusal is one log line, `access refused: '<path>', admin only`.
+Runners page is the board's own: the board refuses it and its data to anyone but its admin. The refusal of a yes that is not an admin's is one log line,
+`access refused: '<path>', admin only`.
 
 **The Usage analysis is the one fleet piece the owner keeps with Advanced off.** The Overview's tab bar then holds the Usage analysis tab alone (Reload at its
 right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Machines tab
 and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage`, and the gate row says `when: "owner"`
 (`static/v3-advanced.js`), shown with Advanced on or for the owner's page.
 
-With `SALA_SIGNIN_CHECK_DECIDES` on (217, off by default) the board server's answer decides instead, and this list is not consulted.
+**Where `SALA_SIGNIN_CHECK_URL` names a board server (217), the board server's answer decides instead and this list is not read** for who gets in: an account
+it allows is the owner, any other is refused. The rest of this page is for an install with no board server named.
 
 **Who is the owner.** `SALA_OWNER_EMAILS` (the environment, else sala's config file; addresses split by commas, spaces or new lines, any case; read on each
 request, so no restart). **With no list set, every request is the owner's**: that is the single-user install, and it cannot lock the owner out of his own
@@ -26,7 +28,7 @@ machine. Set the list as soon as a second account can sign in. With a list set, 
 identity is not. No address is in the repository.
 
 **The identity of a request**, the first that answers: the app's own session cookie (`__Host-sala_app`, *The app's Google sign-in*: signature, expiry and the
-allow list are checked); the identity header the gate forwards, **only when `SALA_OWNER_IDENTITY_HEADER` names it** (for example `X-Auth-Request-Email`; off by
+allow list are checked, the list only with no board server named); the identity header the gate forwards, **only when `SALA_OWNER_IDENTITY_HEADER` names it** (for example `X-Auth-Request-Email`; off by
 default, because a gate that does not overwrite that header on every request would let any client write it, and the example gate in `docs/web-proxy.md` does not
 set it); the gate's own cookie, asked of the sign-in proxy the way the account row is (*The account in the menu*, `SALA_ACCOUNT_SOURCE`). With only the gate's
 cookie (the example gate) set `SALA_ACCOUNT_SOURCE` too, or no request has an identity and nobody is the owner once a list is set.

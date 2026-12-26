@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# The page contract (docs/page-bridge.md): the names and message shapes in it are the web code's, so a rename on either side fails.
-# Checks: the user agent pattern is the one static/v3.js and clientkind.py match with, and static/address.js looks for the token;
-# every use of window.salaApp and window.SalaAppBridge is written under the name the doc gives; the messages the page sends, the
-# answer fields it reads, the update bridge's methods, the state fields and the update words are the ones the doc lists.
+# The page contract (docs/page-bridge.md): a text match between that page and the web code, at the spots listed here.
+# It catches a change on one side only to: the user agent pattern in static/v3.js and clientkind.py and the token in static/address.js;
+# the bridge's name at each use listed below; the call text; the push key order and words; the answer's field names, type word and
+# `blocked`; the subscription fields webpush.py reads; the update bridge's method names, the state fields read and the update words.
+# It does not catch what the code does with them (waits, length limits, rounding, the order messages are sent in, how an answer is
+# handled), a new use of a bridge under another name, or the other readers of the user agent. Behavior is for the tests in web/tests.
 # It reads files only: nothing is written, no process is started beyond python3.
 # Usage: bash tests/pagebridge.sh   (exit 0 = pass; seconds)
 set -u
@@ -15,8 +17,8 @@ import json, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 web = root / "web/src/sala_web"
 doc = (root / "docs/page-bridge.md").read_text()
-v3, bar, push, app, address, kind = (
-    (web / p).read_text() for p in ("static/v3.js", "static/v3-bar.js", "static/v3-push.js", "static/app.js", "static/address.js", "clientkind.py"))
+v3, bar, push, app, address, kind, webpush = (
+    (web / p).read_text() for p in ("static/v3.js", "static/v3-bar.js", "static/v3-push.js", "static/app.js", "static/address.js", "clientkind.py", "webpush.py"))
 failed = False
 
 
@@ -71,6 +73,12 @@ answer = json.loads(block("### App to page")[0])
 read = set(re.findall(r"\breply\.(\w+)", push)) | set(re.findall(r'\(await ask\("status"\)\)\.(\w+)', push))
 check("the answer's fields are the ones the page reads", read == set(answer), sorted(read))
 check("the page listens on onmessage", "app.onmessage = " in push)
+kinds = re.findall(r'reply\.type === "(\w+)"', push)
+check("the answer's type word is the doc's", kinds == [answer["type"]], kinds)
+sub = answer["subscription"]
+check("the page drops a subscription by its endpoint", "subscription.endpoint" in push and "endpoint" in sub)
+server = set(re.findall(r'doc(?:\["keys"\])?\.get\("(endpoint|keys|p256dh|auth)"\)', webpush))
+check("the subscription's fields are the ones the server reads", server == set(sub) | set(sub["keys"]), sorted(server))
 errors = re.findall(r'reply\.error === "(\w+)"', push)
 check("the error word is the doc's", bool(errors) and all(f"`{w}`" in section("### App to page") for w in errors), errors)
 

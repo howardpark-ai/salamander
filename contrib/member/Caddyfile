@@ -1,0 +1,33 @@
+{
+	# no admin port (any local user could reconfigure through it) and no certificate of Caddy's own: the VM's maker placed one
+	admin off
+	auto_https off
+	# a caller that sends no server name, or an unknown one, still gets the placed certificate (the caller pins it)
+	default_sni member
+	fallback_sni member
+	# an error line (an upstream that is down) carries the request's headers: the proxy key is left out of it
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Stackshot-Proxy-Key delete
+			}
+		}
+	}
+}
+
+https://:@PORT@ {
+	bind @LISTEN@
+	tls @CERT@ @TLSKEY@
+	route {
+		# every request, the pages and the terminal alike, is asked of sala-web first: 204 only for the owner's address sent with the proxy key, else 403
+		forward_auth unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock {
+			uri /api/tty-auth
+			header_up -Upgrade
+			header_up -Connection
+		}
+		@tty path /tty /tty/*
+		reverse_proxy @tty unix/{$XDG_RUNTIME_DIR}/sala-web-ttyd/ttyd.sock
+		reverse_proxy unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock
+	}
+}

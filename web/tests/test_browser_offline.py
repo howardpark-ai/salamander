@@ -1,5 +1,6 @@
-"""A test browser asks nothing of an outside server. The app's page links a font stylesheet on a CDN, and a CDN that does not answer holds
-the page's load event, so `document.readyState` stays 'interactive' and every wait for a ready page runs out (conftest.py: OFFLINE_ARGS).
+"""A test browser asks nothing of an outside server. The app's page, in a browser that has had its font before, links the font's stylesheet on a
+CDN in its head, and a CDN that does not answer then holds the page's load event, so `document.readyState` stays 'interactive' and every wait for
+a ready page runs out (conftest.py: OFFLINE_ARGS).
 
 Here the outside network is a proxy, named in the environment, that takes each connection and never answers it."""
 
@@ -50,6 +51,8 @@ def open_app(served, outside: bool) -> CDP:
     if not binary:
         pytest.skip("no headless Chromium")
     c = CDP(binary, 390, 844, outside=outside)   # a Chromium of its own: the proxy is read from the environment it starts in
+    c.send("Page.enable")
+    c.send("Page.addScriptToEvaluateOnNewDocument", {"source": "localStorage.setItem('sala.font', '1')"})   # the stylesheet is linked in the head
     c.open(served["url"] + "/")
     return c
 

@@ -1,7 +1,7 @@
 """The Machines, Usage analysis and Runners entries are an admin's, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
 
-The server asks test_signin_gate's stand-in board server about the identity header the browser sends: a synthetic admin, an ordinary member and a person it
-gives no answer about. The board itself answers 200 to the runners page's data and a yes is kept in the browser from before, so nothing but the server's mark
+The server asks test_signin_gate's stand-in board server about the identity header the browser sends: a synthetic admin, and a member it says yes to without
+saying admin (an account it answers no, or gives no answer about, gets no page at all: test_admin_pages.py). The board itself answers 200 to the runners page's data and a yes is kept in the browser from before, so nothing but the server's mark
 on the page keeps Runners out. Held wide, with the sidebar folded and on a phone (the drawer and the tab bar), Advanced on and off, and on the terminal
 page's own rail. The routes' refusals are test_admin_pages.py. All names are invented."""
 
@@ -19,7 +19,7 @@ from test_runners_entry_ui import board, fronted  # noqa: F401  (the fixtures th
 from test_signin_check import key  # noqa: F401  (key is a fixture)
 from test_signin_gate import HEADER, BoardServer
 
-ADMIN, MEMBER, STRANGE = "admin@example.test", "member@example.test", "nobody@example.test"
+ADMIN, MEMBER = "admin@example.test", "member@example.test"
 ADMINS = ["v3-go-runners", "v3-go-machines", "v3-go-usage"]
 ROWS = f"[...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((e) => e.id)"
 EVERY = "[...document.querySelectorAll('[id^=v3-go-], [id^=v3-tab-], [id^=ov-tab-], [id^=term-go-]')].map((e) => e.id)"
@@ -29,8 +29,7 @@ KEPT_YES = "try { localStorage.setItem('sala-v3-runners', '1') } catch (e) {}"
 @pytest.fixture
 def server():
     s = BoardServer()
-    s.answers.update({MEMBER: "no", STRANGE: "down"})
-    s.reasons[MEMBER] = "not_admin"
+    s.reasons[MEMBER] = "member"        # a yes that does not say admin
     yield s
     s.close()
 
@@ -59,9 +58,8 @@ def signed(board, served, browser, monkeypatch, server, key):  # noqa: F811
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])
-@pytest.mark.parametrize("who", [MEMBER, STRANGE], ids=["member", "unknown-role"])
-def test_an_account_that_is_not_an_admin_has_no_row_for_the_three_pages(signed, size, who):
-    page = signed(who, size)
+def test_an_account_that_is_not_an_admin_has_no_row_for_the_three_pages(signed, size):
+    page = signed(MEMBER, size)
     if size == PHONE:
         open_drawer(page)
     assert wait_for(page, "document.documentElement.hasAttribute('data-v3-advanced') && !!document.getElementById('v3-go-shell')")

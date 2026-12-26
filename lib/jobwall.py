@@ -1,29 +1,38 @@
 #!/usr/bin/env python3
 """lib/jobwall.py — job walls: the root applier that makes this machine match the job records inside an approved list (docs/units.md, "Walled jobs").
 
-Standard library only, no model call. It runs as root from a ROOT-OWNED COPY of this one file (it imports nothing else of this checkout), with the
-account that runs sala ("the owner") doing everything that needs the owner's sign-in or files.
+Standard library only, no model call. It runs as root from a ROOT-OWNED COPY of this one file (it imports nothing else of this checkout). Root
+trusts nothing another account can write: the approved list and the code are read, by root, from root-owned clones, and what needs the sign-in of the
+account that runs sala ("the owner": the job records and the run reports) runs as that account, from root-owned programs only.
 
   apply [--dry-run]   one pass, what the applier's timer runs: read the approved list and the job records, then make accounts, code, the firewall
                       rule, units and switches match. A list or a record read that fails changes nothing and exits 1; a list's repo that
                       is not fetched has the last fetched list applied, and the pass exits 1. A rejected entry or record raises one alert.
   guard JOB           a walled unit's ExecStartPre=+: load the firewall rule, and fail (so the job does not start) when it cannot
   after JOB           a walled unit's ExecStopPost=+: the run record, one retry, the failed-job item and a one-off's archive (`sala job alert walled`)
-  remove              undo: the units, the accounts, the code and state folders, the firewall rule
+  remove              undo: the units, the accounts, the code and state folders, the firewall rule. The sign-in store is kept
   account --board B [--member M]    the account name of a wall
+  signin set WALL NAME (the value on stdin) | list [WALL] | rm WALL NAME    the sign-in store; no command prints a value
+  seed NAME...        a walled unit's ExecStartPre=, as the wall: copy a token file the job rewrites into its state folder, once for each stored value
+  claude ...          what `claude` is inside a wall: run it unless the wall's model spend today has reached its daily cap
 
 The approved list is JSON, {"jobs": [{name, machine, class, board, member, trigger, schedule, repo, script, args, sign_ins, code, allow, description,
 lane, project}]}: `repo` is the checkout as the record holds it, `code` the paths of it that are copied, `script` one file among them, `allow` the
-{"address", "port"} pairs the wall may reach besides DNS. A record only switches a listed job on or off. A record that differs from the list in what
+{"address", "port"} pairs the wall may reach besides DNS, `sign_ins` the names it is handed from the store (and `seed` those among them that are token files
+the job rewrites). A record only switches a listed job on or off. A record that differs from the list in what
 runs (class, board, member, repo, script, args, sign_ins, account) leaves the job off; a difference in schedule or wording is reported, not applied.
 Every value is held to one allow rule (RULES). The job of an entry that breaks one is left as it was built: its record can switch it off, nothing else moves.
 
-The settings are /etc/sala-jobs/config.json, written by whoever installs the applier: owner, salamander (that checkout), list_repo, list_ref,
-list_path, records (the argv that prints the records as JSON, `{machine}` replaced) or client (stackshot's client.py), and optionally machine, env,
-refuse_ports, refuse_nets. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
+The settings are /etc/sala-jobs/config.json, written by whoever installs the applier: owner, salamander (a root-owned copy of this repo), list_repo (a
+root-owned clone of the list's repo), list_ref, list_path, client (a root-owned copy of stackshot's client.py), clones ({a `repo` of the list: the
+root-owned clone its code is read from}), and optionally records (the argv that prints the records as JSON, `{machine}` replaced; else the client's),
+machine, env, refuse_ports, refuse_nets, and for jobs that call a model model: {region, daily_usd (the soft cap of each wall, in US dollars a day),
+and optionally sign_in (the name of the model's key in the store, `bedrock`), prefix, opus, sonnet, haiku}. The settings, each path they name and
+everything under it must be root's and writable by no one else, as must the tools the walled jobs run (TOOLS). The settings, the list's clone, the code's
+clones and a folder here that one of those fetches from give other accounts no permission at all. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
 tests and are ignored when this runs as root.
 """
-import fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, subprocess, sys, tarfile, tempfile, time
+import datetime, fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, time
 
 MARK = "# written by sala jobwall: edits here are overwritten"
 TABLE = "sala_jobs"
@@ -40,7 +49,30 @@ NETS6 = ("::1/128", "fc00::/7", "fe80::/10", "ff00::/8")
 RETRY_DELAY = "5min"
 # guard and after inherit the walled unit's PATH, which holds no /usr/sbin, where nft and runuser are
 ROOT_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+TOOLS = "/usr/local/lib/sala-jobs/tools"      # the installer's root-owned uv, claude and the like
+# what systemd hands a unit's hooks: as root, nothing else of the environment it was started with is kept
+UNIT_ENV = ("INVOCATION_ID", "SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")
 OUTPUT_LINES = 200
+LINK_HOPS = 40                   # as many as the kernel follows
+SIGN_IN_MAX = 64 * 1024          # a stored value's size
+# the model's key in the store and the Bedrock models a wall starts with (lib/common.sh's lane holds the same ids)
+MODEL_DEFAULTS = {"sign_in": "bedrock", "prefix": "global", "opus": "global.anthropic.claude-opus-5-5", "sonnet": "global.anthropic.claude-sonnet-5-5",
+                  "haiku": "global.anthropic.claude-haiku-5-5"}
+# $ per MTok: input, cache write 5m, cache write 1h, cache read, output. The rows of web/src/sala_web/spend.py PRICES, which this file cannot import
+# (root runs it alone); tests/jobwall.sh holds the two in step.
+PRICES = {
+    "claude-opus-5-6": (4, 5, 8, 0.20, 20),
+    "claude-opus-5-5": (4, 5, 8, 0.20, 20),
+    "claude-fable-5-2": (8, 10, 16, 0.20, 40),
+    "claude-fable-5-1": (10, 12.5, 20, 0.25, 50),
+    "claude-sonnet-5-6": (2, 2.5, 4, 0.10, 10),
+    "claude-sonnet-5-5": (2, 2.5, 4, 0.10, 10),
+    "claude-opus-5": (5, 6.25, 10, 0.50, 25),
+    "claude-opus-4-8": (5, 6.25, 10, 0.50, 25),
+    "claude-sonnet-5": (2, 2.5, 4, 0.20, 10),
+    "claude-haiku-5-5": (0.1, 0.125, 0.2, 0.01, 0.5),
+    "claude-haiku-4-5": (1, 1.25, 2, 0.10, 5),
+}
 # The one rule for every value of the list or a record that reaches a unit file, a path, a unit or user name, a command line or the firewall rule. It says
 # what is allowed and is matched whole (`$` would let a last newline through), so no control character, NUL, %, $, quote, backslash or `../` gets in.
 _SLUG = r"[a-z0-9][a-z0-9_.-]{0,60}"
@@ -52,7 +84,7 @@ RULES = {
     "class": "|".join(CLASSES),
     "trigger": "|".join(TRIGGERS),
     "board": _SLUG,
-    "member": _SLUG,
+    "member": r"\S(.{0,252}\S)?",                    # as the record has it (an invited member's is an email address); only account_of reads it
     "sign_in": r"[a-z0-9][a-z0-9_.-]{0,47}",
     "schedule": r"(?!.*\.\./)(OnCalendar|OnBootSec|OnStartupSec|OnUnitActiveSec|OnUnitInactiveSec|OnActiveSec)=[A-Za-z0-9 *:/.,~+_-]{1,120}",
     "repo": r"(/[A-Za-z0-9_.@+-]+)+",
@@ -63,6 +95,11 @@ RULES = {
     "project": r"(?=.{1,80}\Z)[a-z][a-z0-9-]*/[a-z0-9][a-z0-9._-]*",
     # prose, written only as a unit's Description= (head_lines). A last backslash would join the next line to it, so it is refused.
     "description": r"(?!.*\.\./)(?!.*\\\s*\Z).{1,300}",
+    "wall": r"job-[a-z0-9_-]{1,27}",                   # account_of
+    # the settings' model section, written into a unit's Environment=
+    "region": r"[a-z]{2}(-[a-z]+)+-[0-9]",
+    "prefix": r"global|us|eu|apac|jp|au",
+    "model_id": r"[A-Za-z0-9][A-Za-z0-9._:-]{0,120}",
 }
 
 
@@ -96,6 +133,10 @@ def lib_dir():
 
 def state_dir():
     return at("/var/lib/sala-jobs")
+
+
+def store_dir():
+    return at("/etc/sala-jobs/signins")
 
 
 def sysusers_conf():
@@ -147,6 +188,100 @@ def remove(path):
         return False
 
 
+def unsafe(path, tree=False, missing_ok=False):
+    """Why an account other than root could change what PATH names, or ''. Each folder and link passed through on the way, links followed one hop at a
+    time, and the target must be root's and writable by no one else (a sticky folder on the way, as /tmp, lets no one replace another's entry); TREE:
+    everything under it too, and under each folder a link in it leads to.
+    MISSING_OK: a path that is not there passes when the folder it would be made in lets no one else make it.
+    The tests never run as root: there the running user and group count as root's."""
+    users, groups = {0, os.geteuid()}, {0, os.getegid()}
+
+    def shared(st, on_the_way):
+        if st.st_uid not in users:
+            return True
+        if stat.S_ISLNK(st.st_mode):
+            return False      # a link's own mode means nothing
+        wide = st.st_mode & stat.S_IWOTH or st.st_mode & stat.S_IWGRP and st.st_gid not in groups
+        return bool(wide) and not (on_the_way and st.st_mode & stat.S_ISVTX)
+
+    def changed(where):
+        return "%s can be changed by another account than root" % where
+
+    def way(target, missing_ok):
+        here, todo, links = "/", [p for p in target.split("/") if p], 0
+        if shared(os.lstat(here), True):
+            return changed(here)
+        while todo:
+            name = todo.pop(0)
+            if name in (".", ".."):      # `here` holds no link, so its parent is the folder above it
+                here = os.path.dirname(here) if name == ".." else here
+                continue
+            entry = os.path.join(here, name)
+            try:
+                st = os.lstat(entry)
+            except FileNotFoundError:
+                if not missing_ok:
+                    return "%s is not there" % target
+                return changed(here) if shared(os.lstat(here), False) else ""
+            if shared(st, bool(todo)):
+                return changed(entry)
+            if not stat.S_ISLNK(st.st_mode):
+                here = entry
+                continue
+            links += 1
+            if links > LINK_HOPS:
+                return "%s leads through too many links" % target
+            link = os.readlink(entry)
+            here = "/" if os.path.isabs(link) else here
+            todo = [p for p in link.split("/") if p] + todo
+        return changed(here) if shared(os.lstat(here), False) else ""
+
+    def stop(error):
+        raise error
+
+    if not os.path.isabs(path):
+        return "%s is not a full path" % path
+    try:
+        why = way(path, missing_ok)
+        if why or not tree:
+            return why
+        roots, seen = [os.path.realpath(path)], set()
+        while roots:
+            root = roots.pop()
+            if root in seen:
+                continue
+            seen.add(root)
+            if not os.path.lexists(root):
+                continue
+            for folder, folders, files in os.walk(root, onerror=stop):
+                for name in folders + files:
+                    entry = os.path.join(folder, name)
+                    st = os.lstat(entry)
+                    if shared(st, False):
+                        return changed(entry)
+                    if stat.S_ISLNK(st.st_mode):
+                        why = way(entry, True)
+                        if why:
+                            return why
+                        if os.path.isdir(entry):
+                            roots.append(os.path.realpath(entry))
+    except OSError as e:
+        return "%s was not checked: %s" % (path, one_line(e))
+    return ""
+
+
+def exposed(path):
+    """Why an account other than root could read what PATH holds, or ''. A walled job is such an account, and what root alone reads names members and may
+    hold a fetch credential."""
+    try:
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        return ""
+    except OSError as e:
+        return "%s was not checked: %s" % (path, one_line(e))
+    return "%s can be read by another account than root (give others no permission on it)" % path if mode & stat.S_IRWXO else ""
+
+
 def run(argv, timeout=60, data=None, env=None, binary=False):
     try:
         # a job's output is any bytes: what is not UTF-8 is replaced, never a reason to stop
@@ -161,7 +296,10 @@ def load_config():
             cfg = json.load(f)
     except (OSError, ValueError) as e:
         raise Stop("the settings %s cannot be read: %s" % (config_path(), one_line(e)))
-    need = ["owner", "salamander", "list_repo", "list_path"] + ([] if cfg.get("records") else ["client"])
+    why = unsafe(config_path()) or exposed(config_path())
+    if why:
+        raise Stop("the settings are not used: " + why)
+    need = ["owner", "salamander", "list_repo", "list_path", "client"]
     missing = [k for k in need if not cfg.get(k)]
     if missing:
         raise Stop("the settings %s name no %s" % (config_path(), ", ".join(missing)))
@@ -170,31 +308,99 @@ def load_config():
     return cfg
 
 
-def as_owner(cfg, argv, timeout=60, data=None, env=None, binary=False):
-    """ARGV as the owner, with a clean environment: the owner's files and sign-in are never read by root."""
+def owner_path():
+    """Where a program is looked for when it runs as the owner: folders only root can change. The owner's own (~/.local/bin) are not among them."""
+    return [d for d in [at(TOOLS), "/usr/local/bin"] + ROOT_PATH.split(":") if not unsafe(d)]
+
+
+def as_owner(cfg, argv, timeout=60, data=None, env=None):
+    """ARGV, a program only root can change, as the owner: for what needs the owner's sign-in. The environment points it at no program or settings file
+    of the owner's: those would be run too."""
     if os.geteuid() == 0:
         pw = pwd.getpwnam(cfg["owner"])
-        base = {"HOME": pw.pw_dir, "PATH": "%s/.local/bin:/usr/local/bin:/usr/bin:/bin" % pw.pw_dir, "XDG_RUNTIME_DIR": "/run/user/%d" % pw.pw_uid, "LANG": "C.UTF-8"}
+        base = {"HOME": pw.pw_dir, "XDG_RUNTIME_DIR": "/run/user/%d" % pw.pw_uid, "LANG": "C.UTF-8"}
         argv = [shutil.which("runuser") or "runuser", "-u", cfg["owner"], "--"] + argv      # named in full: the clean PATH below does not hold it
     else:
         base = dict(os.environ)
+    # SALA_CONFIG is sourced by the shell, and sala falls back to ~/stackshot and ~/.local/bin/uv
+    base.update({"PATH": ":".join(owner_path()), "SALA_CONFIG": "/dev/null", "SALA_STACKSHOT_CLIENT": cfg.get("client") or "", "SALA_STACKSHOT_DIR": "",
+                 "SALA_STACKSHOT_UV": at(TOOLS + "/uv"), "PYTHONNOUSERSITE": "1"})
     base.update(cfg.get("env") or {})
     base.update(env or {})
-    return run(argv, timeout, data, base, binary)
+    return run(argv, timeout, data, base)
+
+
+def unsafe_programs(cfg):
+    """Why what the applier has the owner run, or a walled job runs, could be changed by another account than root, or ''."""
+    client_root = os.path.dirname(cfg["client"])
+    if cfg["client"].endswith("/stackshot/fleet/client.py"):
+        client_root = os.path.dirname(os.path.dirname(client_root))
+    return unsafe(cfg["salamander"], tree=True) or unsafe(client_root, tree=True) or unsafe(cfg["client"]) or unsafe(at(TOOLS), tree=True, missing_ok=True)
+
+
+def sala(cfg, args, timeout=90, data=None, env=None):
+    """`sala ARGS` as the owner, from the root-owned copy."""
+    why = unsafe_programs(cfg)
+    if why:
+        return subprocess.CompletedProcess(args, 126, "", why)
+    return as_owner(cfg, [os.path.join(cfg["salamander"], "bin", "salamander")] + args, timeout, data, env)
+
+
+# ---- root's own clones -----------------------------------------------------------------------------------------------------------------------
+
+def root_git(repo, args, binary=False):
+    env = {"HOME": os.environ.get("HOME", "/") if os.geteuid() else "/root", "PATH": ROOT_PATH, "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
+    return run(["git", "-C", repo] + args, 120, None, env, binary)
+
+
+def unsafe_clone(repo, remote):
+    """Why root does not read from the clone REPO, or ''. A clone that borrows objects or fetches from a folder another account can write is that
+    account's to fill; one another account can read is open to a walled job."""
+    if not os.path.isdir(os.path.join(repo, ".git")):
+        return "%s is no clone with a .git folder of its own" % repo
+    why = unsafe(repo, tree=True) or exposed(repo)
+    if why:
+        return why
+    if any(os.path.exists(os.path.join(repo, ".git", f)) for f in ("commondir", "objects/info/alternates")):
+        return "%s borrows another repo's objects" % repo
+    url = root_git(repo, ["remote", "get-url", remote]).stdout.strip() if remote else ""
+    url = url[len("file://"):] if url.startswith("file://") else url
+    if url and (url.startswith(("/", ".")) or ":" not in url):      # a folder on this machine
+        folder = os.path.join(repo, url)
+        return unsafe(folder, tree=True, missing_ok=True) or exposed(folder)
+    return ""
+
+
+def released(cfg, repo, fetched):
+    """-> (the commit at list_ref of the root-owned clone REPO, whether its fetch failed), fetched once in a pass into FETCHED; raises ValueError."""
+    if repo not in fetched:
+        ref = cfg["list_ref"]
+        remote = ref.split("/")[0] if "/" in ref else ""
+        why = unsafe_clone(repo, remote)
+        if why:
+            raise ValueError(why)
+        failed = False
+        if remote:
+            p = root_git(repo, ["fetch", "--quiet", remote])
+            failed = p.returncode != 0
+            if failed:
+                say("%s was not fetched: %s" % (repo, one_line(p.stderr)))
+        p = root_git(repo, ["rev-parse", "--verify", "--quiet", ref + "^{commit}"])
+        if p.returncode != 0:
+            raise ValueError("%s has no %s" % (repo, ref))
+        fetched[repo] = (p.stdout.strip(), failed)
+    return fetched[repo]
 
 
 # ---- the approved list and the records -------------------------------------------------------------------------------------------------------
 
-def read_list(cfg):
+def read_list(cfg, fetched):
     """-> (the entries, whether they are an older fetch's because this one failed)."""
-    git = ["git", "-C", cfg["list_repo"]]
-    stale = False
-    if "/" in cfg["list_ref"]:
-        p = as_owner(cfg, git + ["fetch", "--quiet", cfg["list_ref"].split("/")[0]])
-        stale = p.returncode != 0
-        if stale:
-            say("the list's repo was not fetched: " + one_line(p.stderr))
-    p = as_owner(cfg, git + ["show", "%s:%s" % (cfg["list_ref"], cfg["list_path"])])
+    try:
+        commit, stale = released(cfg, cfg["list_repo"], fetched)
+    except ValueError as e:
+        raise Stop("the approved list was not read: %s" % e) from e
+    p = root_git(cfg["list_repo"], ["show", "%s:%s" % (commit, cfg["list_path"])])
     if p.returncode != 0:
         raise Stop("the approved list was not read: " + one_line(p.stderr))
     try:
@@ -206,8 +412,15 @@ def read_list(cfg):
 
 
 def read_records(cfg):
-    argv = cfg.get("records") or ["python3", cfg.get("client"), "get", "jobs", "--machine", "{machine}", "--json"]
-    p = as_owner(cfg, [a.replace("{machine}", cfg["machine"]) for a in argv])
+    argv = [a.replace("{machine}", cfg["machine"]) for a in cfg.get("records") or ["python3", cfg["client"], "get", "jobs", "--machine", "{machine}", "--json"]]
+    program = shutil.which(argv[0], path=":".join(owner_path()))
+    if not program:
+        raise Stop("the job records were not read: %s is in no folder only root can change" % argv[0])
+    for word in [program] + [a for a in argv[1:] if os.path.isabs(a)]:
+        why = unsafe(word)
+        if why:
+            raise Stop("the job records were not read: " + why)
+    p = as_owner(cfg, [program] + argv[1:])
     if p.returncode != 0:
         raise Stop("the job records were not read: " + one_line(p.stderr or p.stdout))
     try:
@@ -228,10 +441,12 @@ def held(r):
 
 def account_of(member, board):
     """job-<member>-<board>, or job-ops-<board>. No two walls get one name: where that could be read two ways (a `-` in the member's name), is too long or holds
-    a character a user name cannot, the name is `job--` (no plain one starts so), its start and a hash of member and board kept apart."""
-    base = "job-%s-%s" % (member or "ops", board)
+    a character a user name cannot, the name is `job--` (no plain one starts so), its start and a hash of member and board kept apart. A member who is no plain
+    name (an invited member is recorded as an email address) gives no part of it: the start is the board's, so no address reaches a unit, a path or a log."""
+    plain = not member or bool(re.fullmatch(_SLUG, member))
+    base = "job-%s-%s" % (member or "ops", board) if plain else "job-" + board
     clean = re.sub(r"[^a-z0-9_-]", "-", base)
-    if clean == base and len(clean) <= ACCOUNT_MAX and "-" not in member:
+    if plain and clean == base and len(clean) <= ACCOUNT_MAX and "-" not in member:
         return clean
     digest = hashlib.sha256(json.dumps([member, board]).encode()).hexdigest()[:12]
     return "job--%s-%s" % (clean[4:ACCOUNT_MAX - 14].rstrip("-"), digest)
@@ -297,6 +512,10 @@ def refusals(e, cfg):
     signs = value("sign_ins", [])
     if not isinstance(signs, list) or not all(fits("sign_in", s) for s in signs):
         out.append("a sign-in name is not a plain name")
+    else:
+        seed = value("seed", [])
+        if not isinstance(seed, list) or not all(s in signs for s in seed):
+            out.append("a seeded sign-in is not one of its sign-ins")
     for key in ("description", "lane", "project"):
         if value(key) != "" and not fits(key, value(key)):
             out.append("its %s holds what it may not" % key)
@@ -348,6 +567,172 @@ def differences(e, account, record, machine):
     return runs, other
 
 
+# ---- sign-ins and the model ----------------------------------------------------------------------------------------------------------------
+
+def model_of(cfg):
+    """The settings' model section with the defaults filled in, or None when a value is missing or may not be written into a unit."""
+    m = cfg.get("model")
+    if not isinstance(m, dict):
+        return None
+    m = dict(MODEL_DEFAULTS, **m)
+    cap = m.get("daily_usd")
+    if type(cap) not in (int, float) or not 0 < cap < 100000:
+        return None
+    if not (fits("sign_in", m.get("sign_in")) and fits("region", m.get("region")) and fits("prefix", m.get("prefix"))):
+        return None
+    return m if all(fits("model_id", m.get(k)) for k in ("opus", "sonnet", "haiku")) else None
+
+
+def model_sign_in(cfg):
+    m = cfg.get("model")
+    return (m.get("sign_in") if isinstance(m, dict) else None) or MODEL_DEFAULTS["sign_in"]
+
+
+def unmet(cfg, e, account):
+    """Why a job of this entry cannot have what it names, or ''."""
+    signs = e.get("sign_ins") or []
+    missing = [s for s in signs if not os.path.isfile(os.path.join(store_dir(), account, s)) or unsafe(os.path.join(store_dir(), account, s))]
+    if missing:
+        return "the store holds no sign-in %s for %s" % (", ".join(missing), account)
+    if model_sign_in(cfg) in signs and not model_of(cfg):
+        return "the settings' model section names no region and daily_usd that may be used"
+    return ""
+
+
+def signin(args):
+    """The store: <wall>/<name>, root's, mode 600. A value comes in on stdin only, and no command prints one."""
+    verb, rest = (args[0] if args else ""), args[1:]
+    if verb == "list" and len(rest) <= 1 and all(fits("wall", w) for w in rest):
+        for wall in rest or sorted(os.listdir(store_dir()) if os.path.isdir(store_dir()) else []):
+            folder = os.path.join(store_dir(), wall)
+            for name in sorted(os.listdir(folder) if os.path.isdir(folder) else []):
+                if fits("sign_in", name):
+                    print(wall, name)
+        return 0
+    if verb not in ("set", "rm") or len(rest) != 2 or not fits("wall", rest[0]) or not fits("sign_in", rest[1]):
+        print("usage: jobwall.py signin set WALL NAME (value on stdin) | list [WALL] | rm WALL NAME", file=sys.stderr)
+        return 2
+    wall, name = rest
+    path = os.path.join(store_dir(), wall, name)
+    if verb == "rm":
+        say("%s %s: %s" % (wall, name, "deleted" if remove(path) else "was not there"))
+        return 0
+    if sys.stdin.isatty():
+        say("pipe the value in: a typed one would be echoed")
+        return 2
+    value = sys.stdin.buffer.read(SIGN_IN_MAX + 1)
+    if not value or len(value) > SIGN_IN_MAX:
+        say("nothing stored: the value is empty or over %d bytes" % SIGN_IN_MAX)
+        return 1
+    for folder in (store_dir(), os.path.join(store_dir(), wall)):
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        os.chmod(folder, 0o700)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        f.write(value)
+    os.replace(tmp, path)
+    say("%s %s: stored" % (wall, name))
+    return 0
+
+
+def seed(names):
+    """As the wall, before its job: copy each named credential into the state folder when the stored value is not the one copied last. The job rewrites
+    the copy (a token file); a value stored again replaces it."""
+    source, state = os.environ.get("CREDENTIALS_DIRECTORY"), os.environ.get("STATE_DIRECTORY")
+    if not source or not state:
+        say("seed runs inside a walled unit")
+        return 1
+    folder = os.path.join(state, "signins")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    for name in names:
+        with open(os.path.join(source, name), "rb") as f:
+            value = f.read()
+        digest, stamp = hashlib.sha256(value).hexdigest(), os.path.join(folder, "." + name + ".seeded")
+        if read(stamp) == digest and os.path.exists(os.path.join(folder, name)):
+            continue
+        tmp = os.path.join(folder, ".%s.tmp.%d" % (name, os.getpid()))
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            f.write(value)
+        os.replace(tmp, os.path.join(folder, name))
+        write(stamp, digest, 0o600)
+    return 0
+
+
+def price(model, tokens):
+    """US dollars at list price for [input, cache write 5m, cache write 1h, cache read, output] tokens; a model with no row costs what the dearest does."""
+    name = str(model or "").lower().replace("[1m]", "").rsplit("/", 1)[-1]
+    name = re.sub(r"^(global|us|eu|apac|jp|au)\.", "", name)
+    name = re.sub(r"^anthropic\.", "", name)
+    name = re.sub(r"-\d{8}$", "", re.sub(r"(-v\d+(:\d+)?|:\d+)$", "", name))
+    rates = PRICES.get(name) or [max(r) for r in zip(*PRICES.values(), strict=True)]
+    return sum(t * r for t, r in zip(tokens, rates, strict=True)) / 1e6
+
+
+def spent_today(config_dir, now=None):
+    """What the wall's own transcripts say it spent since 00:00 KST, in US dollars at list price. A reply is several lines of one id whose counts grow:
+    each id counts once, at its largest."""
+    kst = datetime.timezone(datetime.timedelta(hours=9))
+    start = datetime.datetime.fromtimestamp(time.time() if now is None else now, kst).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    seen = {}
+    for folder, _, files in os.walk(os.path.join(config_dir, "projects")):
+        for path in [os.path.join(folder, f) for f in files if f.endswith(".jsonl")]:
+            try:
+                if os.path.getmtime(path) < start:
+                    continue
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        if '"usage"' not in line:
+                            continue
+                        try:
+                            row = json.loads(line)
+                            message, use = row["message"], row["message"]["usage"]
+                            when = datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+                            split = use.get("cache_creation") or {}
+                            w5, w1 = split.get("ephemeral_5m_input_tokens"), split.get("ephemeral_1h_input_tokens")
+                            if w5 is None and w1 is None:
+                                w5, w1 = use.get("cache_creation_input_tokens"), 0
+                            tokens = [max(0, int(v or 0)) for v in (use.get("input_tokens"), w5, w1, use.get("cache_read_input_tokens"), use.get("output_tokens"))]
+                            key = message.get("id") or line
+                            model = message.get("model")
+                        except (ValueError, KeyError, TypeError, AttributeError):
+                            continue
+                        if when >= start:
+                            old = seen.get(key)
+                            seen[key] = (model, [max(a, b) for a, b in zip(tokens, old[1], strict=True)] if old else tokens)
+            except OSError:
+                continue
+    return sum(price(model, tokens) for model, tokens in seen.values())
+
+
+def claude(args):
+    """The `claude` of a wall's PATH: the soft daily stop. It counts before a run starts, so one long run can end past the cap, and a job that calls
+    the model another way is not stopped; deleting the wall's model key is what cuts a person off."""
+    if os.geteuid() == 0:
+        say("claude: this is what a walled job runs, not root")
+        return 2
+    cap = os.environ.get("SALA_WALL_CAP_USD")
+    if cap or os.environ.get("CLAUDE_CODE_USE_BEDROCK"):
+        if "--no-session-persistence" in args:
+            say("claude: --no-session-persistence is not run in a wall: the daily cap counts the transcripts")
+            return 78
+        config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.environ.get("HOME", "/"), ".claude")
+        try:
+            limit = float(cap)
+        except (TypeError, ValueError):
+            say("claude: this wall has no daily cap: not run")
+            return 78
+        spent = spent_today(config_dir)
+        if not spent < limit:
+            say("claude: this wall's model spend today is $%.2f, at or over its cap of $%.2f: not run" % (spent, limit))
+            return 78          # EX_CONFIG: the failed run is posted at once, with no retry
+    for real in (at(TOOLS + "/claude"), at("/usr/local/bin/claude")):
+        if os.access(real, os.X_OK):
+            sys.stdout.flush()
+            os.execv(real, [real] + args)
+    say("claude: no claude is installed for the walls")
+    return 127
+
+
 # ---- accounts, code, firewall -----------------------------------------------------------------------------------------------------------------
 
 def account_ids(name):
@@ -383,17 +768,21 @@ def ensure_accounts(accounts):
     return {a: ids for a in accounts for ids in [account_ids(a)] if ids}
 
 
-def ensure_code(cfg, e, account, gid):
-    """The listed paths of the released commit (the checkout's HEAD), in a root-owned folder only the wall reads. -> the folder; raises ValueError."""
+def ensure_code(cfg, e, account, gid, fetched):
+    """The listed paths of the released commit (list_ref of the root-owned clone of the entry's repo), in a root-owned folder only the wall reads.
+    -> the folder; raises ValueError."""
     dest = os.path.join(lib_dir(), "code", account, e["name"])
-    git = ["git", "-C", e["repo"]]
-    p = as_owner(cfg, git + ["rev-parse"] + ["HEAD:" + c for c in e["code"]])
+    clone = (cfg.get("clones") or {}).get(e["repo"])
+    if not clone:
+        raise ValueError("the settings name no root-owned clone of its repo")
+    commit = released(cfg, clone, fetched)[0]
+    p = root_git(clone, ["rev-parse"] + [commit + ":" + c for c in e["code"]])
     if p.returncode != 0:
         raise ValueError("its code is not in the released commit: " + one_line(p.stderr))
     stamp = json.dumps({"code": e["code"], "script": e["script"], "objects": p.stdout.split(), "gid": gid})
     if read(os.path.join(dest, ".tree")) == stamp:
         return dest
-    p = as_owner(cfg, git + ["archive", "--format=tar", "HEAD", "--"] + e["code"], binary=True)
+    p = root_git(clone, ["archive", "--format=tar", commit, "--"] + e["code"], binary=True)
     if p.returncode != 0:
         raise ValueError("its code was not read: " + one_line(p.stderr.decode("utf-8", "replace")))
     for d, mode, group in ((lib_dir(), 0o755, None), (os.path.join(lib_dir(), "code"), 0o755, None), (os.path.dirname(dest), 0o750, gid)):
@@ -524,7 +913,22 @@ def interpreter(script, path):
     raise ValueError("its script is not executable and is neither .py nor .sh")
 
 
-def service_text(e, account, code, runner):
+def sign_in_lines(e, account, model):
+    """The sign-ins the entry names, handed over by systemd (%d is the unit's credentials folder), and for the model's key the Bedrock environment."""
+    signs, seeded = sorted(set(e.get("sign_ins") or [])), sorted(set(e.get("seed") or []))
+    lines = ["LoadCredential=%s:/etc/sala-jobs/signins/%s/%s" % (s, account, s) for s in signs]
+    if model and model["sign_in"] in signs:
+        env = [("CLAUDE_CODE_USE_BEDROCK", "1"), ("AWS_SHARED_CREDENTIALS_FILE", "%d/" + model["sign_in"]), ("AWS_REGION", model["region"]),
+               ("ANTHROPIC_BEDROCK_REGION_PREFIX", model["prefix"])]
+        env += [("ANTHROPIC_DEFAULT_%s_MODEL" % k.upper(), model[k]) for k in ("opus", "sonnet", "haiku")]
+        env.append(("SALA_WALL_CAP_USD", "%g" % model["daily_usd"]))
+        lines += ["Environment=%s=%s" % pair for pair in env]
+    if seeded:
+        lines.append("ExecStartPre=/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py seed " + " ".join(seeded))
+    return lines
+
+
+def service_text(e, account, code, runner, model=None):
     home = "/var/lib/sala-jobs/" + account
     applier = "/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py"
     allow = " ".join("%s#%d" % pair for pair in pairs(e))
@@ -534,9 +938,10 @@ def service_text(e, account, code, runner):
         "After=network-online.target nftables.service", "Wants=network-online.target",
         "", "[Service]", "Type=oneshot", "User=" + account, "Group=" + account, "WorkingDirectory=" + code,
         "StateDirectory=sala-jobs/" + account, "StateDirectoryMode=0700",
-        "Environment=HOME=%s PATH=/usr/local/lib/sala-jobs/tools:/usr/local/bin:/usr/bin:/bin" % home,
+        "Environment=HOME=%s PATH=/usr/local/lib/sala-jobs/bin:/usr/local/lib/sala-jobs/tools:/usr/local/bin:/usr/bin:/bin" % home,
         "ProtectHome=yes", "ProtectProc=invisible", "ProtectSystem=strict", "PrivateTmp=yes", "NoNewPrivileges=yes", "InaccessiblePaths=-/run/tailscale",
         "ExecStartPre=+%s guard %s" % (applier, e["name"]),
+    ] + sign_in_lines(e, account, model) + [
         "ExecStart=" + " ".join('"%s"' % w for w in runner + [os.path.join(code, e["script"])] + (e.get("args") or "").split()),
         "ExecStopPost=+%s after %s" % (applier, e["name"]),
     ]
@@ -669,6 +1074,11 @@ def decide(cfg, entries, records):
             else:
                 j["on"] = row_of(record, machine).get("enabled") is True
                 j["why"] = "" if j["on"] else "switched off"
+                why = unmet(cfg, e, j["account"]) if j["on"] else ""
+                if why:
+                    j["on"], j["why"] = False, why
+                    rejected[name] = why
+                    report.append("%s: %s, so it is off" % (name, why))
     for name, record in records.items():
         if name not in names and any(m.get("machine") == machine and str(m.get("account")).startswith("job-") for m in record.get("machines") or []):
             report.append("%s: a record names a wall account, but the list does not hold the job" % name)
@@ -679,8 +1089,8 @@ def decide(cfg, entries, records):
 
 
 def report_run(cfg, unit, lines, env):
-    """A run of UNIT, or what stands for one, given to the owner's `sala job alert walled`, which keeps the record and posts and closes the failure."""
-    p = as_owner(cfg, [os.path.join(cfg["salamander"], "bin", "salamander"), "job", "alert", "walled", unit], 90, lines, env)
+    """A run of UNIT, or what stands for one, given to `sala job alert walled` as the owner, which keeps the record and posts and closes the failure."""
+    p = sala(cfg, ["job", "alert", "walled", unit], 90, lines, env)
     for line in (p.stderr or "").splitlines():
         say(line)
     if p.returncode != 0:
@@ -713,7 +1123,11 @@ def alert_rejected(cfg, rejected):
 
 
 def apply(cfg, dry=False):
-    (entries, stale), records = read_list(cfg), read_records(cfg)
+    why = unsafe_programs(cfg)
+    if why:
+        raise Stop(why)
+    fetched = {}
+    (entries, stale), records = read_list(cfg, fetched), read_records(cfg)
     jobs, refused, left, report, rejected = decide(cfg, entries, records)
     if stale:
         report.insert(0, "the list's repo was not fetched: the last fetched list is applied, so a later change to it has not taken effect")
@@ -726,17 +1140,22 @@ def apply(cfg, dry=False):
     os.makedirs(state_dir(), exist_ok=True)
     os.chmod(state_dir(), 0o755)
     ids = ensure_accounts({j["account"] for j in jobs.values()})
+    write(os.path.join(lib_dir(), "bin", "claude"), "#!/bin/sh\nexec /usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py claude \"$@\"\n", 0o755)
     unbuilt = {}
     for name, j in list(jobs.items()):
         try:
             if j["account"] not in ids:
                 raise ValueError("account %s was not made" % j["account"])
-            j["code"] = ensure_code(cfg, j["e"], j["account"], ids[j["account"]][1])
+            j["code"] = ensure_code(cfg, j["e"], j["account"], ids[j["account"]][1], fetched)
             j["runner"] = interpreter(j["e"]["script"], os.path.join(j["code"], j["e"]["script"]))
         except (ValueError, OSError, tarfile.TarError) as e:
             refused[name] = rejected[name] = one_line(e)
             report.append("%s: refused: %s" % (name, refused[name]))
             unbuilt[name] = jobs.pop(name)
+    for repo, (_, failed) in sorted(fetched.items()):
+        if failed and repo != cfg["list_repo"]:
+            stale = True
+            report.append("%s was not fetched: the last fetched code is used, so a later change to it has not taken effect" % repo)
     # only a job the list no longer holds (or a finished one-off, or an archived one) loses its units; a refused one keeps its last good ones, switched off.
     # A run of a unit that goes, or moves to another wall, is stopped while its code and its user's place in the rule are still there.
     built = {name: wall_of(name) for name in walled_units()}
@@ -780,7 +1199,7 @@ def apply(cfg, dry=False):
         elif write(off, why + "\n"):
             say("%s: switched off (%s)" % (name, why))
     for name, j in sorted(jobs.items()):
-        service = write(os.path.join(units_dir(), name + ".service"), service_text(j["e"], j["account"], j["code"], j["runner"]))
+        service = write(os.path.join(units_dir(), name + ".service"), service_text(j["e"], j["account"], j["code"], j["runner"], model_of(cfg)))
         timer = False
         if j["e"].get("schedule") and j["e"].get("trigger") != "on-demand":
             timer = write(os.path.join(units_dir(), name + ".timer"), timer_text(j["e"], j["account"]))
@@ -804,6 +1223,10 @@ def apply(cfg, dry=False):
             systemctl("restart", name + ".timer")
         elif not on and state == "active":
             systemctl("stop", name + ".timer")
+    # a member who left: the off file and the stopped timer keep a new run away, and a run already in flight is stopped too
+    for name in sorted(switch):
+        if (records.get(name) or {}).get("member_left") and not stop_run(name):
+            report.append("%s: its member left and its run was not stopped; the next pass tries again" % name)
     alert_rejected(cfg, rejected)
     write(os.path.join(state_dir(), "status.json"), json.dumps({"jobs": {n: {"account": j["account"], "on": j["on"], "why": j["why"]} for n, j in jobs.items()},
                                                                "report": report}, indent=1, sort_keys=True) + "\n")
@@ -851,7 +1274,6 @@ def after(cfg, job):
     started = run(command("SYSTEMCTL", "systemctl") + ["show", "--timestamp=unix", "-p", "ExecMainStartTimestamp", "--value", unit], 10).stdout.strip()
     env = {k: os.environ.get(k, "") for k in ("SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")}
     env["SALA_WALL_STARTED"] = started.lstrip("@")
-    sala = os.path.join(cfg["salamander"], "bin", "salamander")
     p = report_run(cfg, unit, lines, env)
     if "retry" in (p.stdout or "").splitlines():
         q = run(command("SYSTEMD_RUN", "systemd-run") + ["--quiet", "--collect", "--unit=sala-wall-retry-" + job, "--on-active=" + RETRY_DELAY, "--timer-property=AccuracySec=1s",
@@ -861,7 +1283,7 @@ def after(cfg, job):
     skipped = any(l.strip().startswith("sala-run-skipped:") for l in lines.splitlines())
     if env["SERVICE_RESULT"] == "success" and unit_value(text, "X-Job-Trigger") == "one-off" and not skipped:
         write(state_file("done", job), unit_value(text, "X-Sala-Entry") + "\n")      # the applier removes its timer, whatever the record says
-        p = as_owner(cfg, [sala, "job", "archive", job], 90)
+        p = sala(cfg, ["job", "archive", job])
         if p.returncode != 0:
             say("%s: the one-off ran but its record was not archived: %s" % (job, one_line(p.stderr)))
     return 0
@@ -889,8 +1311,11 @@ def uninstall():
         return 1
     remove(sysusers_conf())
     shutil.rmtree(os.path.join(lib_dir(), "code"), ignore_errors=True)
+    shutil.rmtree(os.path.join(lib_dir(), "bin"), ignore_errors=True)
     shutil.rmtree(state_dir(), ignore_errors=True)
     say("removed: units, accounts, code, state and the firewall rule")
+    if os.path.isdir(store_dir()) and os.listdir(store_dir()):
+        say("the sign-ins in %s are kept: `signin rm` deletes one" % store_dir())
     return 0
 
 
@@ -898,15 +1323,26 @@ def locked(fn):
     """One applier at a time (the timer and a person's `apply` or `remove`)."""
     path = test_env("SALA_WALL_ROOT") + "/run/sala-jobs.lock"
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a") as f:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(fd, 0o600)      # whoever can open it can hold it, and no pass or removal would run
         fcntl.flock(f, fcntl.LOCK_EX)
         return fn()
 
 
 def main(argv):
     verb, args = (argv[0] if argv else ""), argv[1:]
-    if os.geteuid() == 0:
-        os.environ["PATH"] = ROOT_PATH
+    if verb == "claude":      # a walled job's own run: its environment is what the job works in, and stays
+        return claude(args)
+    if os.geteuid() == 0:      # whoever started it, no variable of theirs reaches what root runs
+        kept = {k: os.environ[k] for k in UNIT_ENV if k in os.environ}
+        os.environ.clear()
+        os.environ.update(kept, HOME="/root", LANG="C.UTF-8")
+    os.environ["PATH"] = ROOT_PATH
+    why = "" if verb == "account" else unsafe(os.path.abspath(__file__))      # `account` only prints a name
+    if why:
+        say("this applier is not run: %s; nothing was changed" % why)
+        return 1
     try:
         if verb == "apply" and args in ([], ["--dry-run"]):
             return apply(load_config(), True) if args else locked(lambda: apply(load_config()))
@@ -916,6 +1352,10 @@ def main(argv):
             return after(load_config(), args[0])
         if verb == "remove" and not args:
             return locked(uninstall)
+        if verb == "signin":
+            return signin(args)
+        if verb == "seed" and args and all(fits("sign_in", a) for a in args):
+            return seed(args)
         if verb == "account":
             opts = dict(zip(args[::2], args[1::2]))
             if "--board" in opts and len(args) % 2 == 0 and set(opts) <= {"--board", "--member"}:
@@ -924,7 +1364,8 @@ def main(argv):
     except Stop as e:
         say("%s; nothing was changed" % e)
         return 1
-    print("usage: jobwall.py apply [--dry-run] | guard JOB | after JOB | remove | account --board B [--member M]", file=sys.stderr)
+    print("usage: jobwall.py apply [--dry-run] | guard JOB | after JOB | remove | account --board B [--member M] | signin set|list|rm | seed NAME... | claude ...",
+          file=sys.stderr)
     return 2
 
 
