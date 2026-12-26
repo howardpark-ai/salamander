@@ -8,14 +8,32 @@ when the proxy does that. With no such proxy nothing sends the header and every 
 not: `App`, `APP`, `app,x`, ` app` and an empty value are all the normal door).
 
 `is_key_door` is the same question for the value `key`: the address a relay on another box uses, which key_door_guard.py answers only with the
-proxy key. The proxy sets `X-Sala-Door: key` there (overriding any client value) and deletes the header on every other address.
+proxy key. The proxy sets `X-Sala-Door: key` there (overriding any client value) and deletes the header on every other address. A request on
+it was made by the relay's server, so the right-most X-Forwarded-For entry is that server; `left_of_hops` is the client the relay forwarded.
 """
 
 from __future__ import annotations
 
+from .config import sala_setting
+
 HEADER = "x-sala-door"
 APP = "app"
 KEY = "key"
+HOPS_ENV = "SALA_KEY_DOOR_HOPS"
+HOPS_MAX = 8
+
+
+def trusted_hops() -> int:
+    """How many right-most X-Forwarded-For entries a key-door request carries from trusted hops (SALA_KEY_DOOR_HOPS, default 1, 1 to 8; anything else is 1)."""
+    raw = sala_setting(HOPS_ENV).strip()
+    return int(raw) if raw.isascii() and raw.isdigit() and 1 <= int(raw) <= HOPS_MAX else 1
+
+
+def left_of_hops(header: str | None) -> str | None:
+    """The X-Forwarded-For entry left of the trusted hops' own entries, as sent: the client a relay forwarded. None when there is none."""
+    entries = (header or "").split(",")
+    i = len(entries) - 1 - trusted_hops()
+    return entries[i] if i >= 0 else None
 
 
 def is_app_door(headers) -> bool:
