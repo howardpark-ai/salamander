@@ -410,7 +410,7 @@ def offenders(lines):
     for l in lines:
         if not l.strip(): continue
         f, n, body = l.split(":", 2)
-        if f in WHOLE or f.startswith("docs/test-coverage/"): continue
+        if f in WHOLE: continue
         for rx, toks in TOKENS:
             if re.search(rx, f):
                 for t in toks: body = body.replace(t, "")

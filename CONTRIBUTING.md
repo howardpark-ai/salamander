@@ -304,15 +304,7 @@ without raising the minimum here, in the README and in that check. On macOS that
 | `tests/prwatcher.sh` | the PR-watcher cleanup job (`lib/pr_watcher_cleanup.py`, `systemd/sala-pr-watcher-cleanup.{service,timer}`, `docs/units.md`) as its own command in a locked temporary folder against a fake API (a local http server: the scheduled-task list in two pages, the sessions, the delete), a fake `gh` and a fake message command, the clock injected: a done task (fired and off, a merged or closed pull request, an archived session) of an archived, missing or not-connected creator deleted at once with its log line and no message; of a live creator asked ONCE and deleted 24 h after the ask (never twice, a failed message retried, deletion 24 h after first seen done when it never goes); an active task, a task it cannot place, another account's, a recurring routine and a task with no pull request left alone; API errors (list, session, GitHub, delete) leaving that task and exiting 1; `--dry-run` changing nothing; an expired token touching nothing; the token in no output | ~3 s |
 | `tests/machinefollow.sh` | machine-follow, the fleet-follow dispatcher (`lib/machine-follow.py`, `systemd/machine-follow.{path,timer,service}`, `systemd/machine-follow@.service`, `docs/units.md`) imported by `tests/machinefollow_scenario.py` and driven with the steps, the ssh probe and the systemd calls faked, under made-up machine names, in a locked temporary tree: the data file (a wrong entry named, a `before_command` that is not a list of strings, the setting that finds the file: environment, then sala's config file with `~` expanded, then the default under the config folder; a missing file one line and exit 2); the units against the script (the path unit's four watched files, the 10 min timer, the dispatcher's and the template's `ExecStart`, the template's `TimeoutStartSec` above the largest step plus the settle wait); who is due (never followed, a followed thing changed, the catch-up, `--force`, `--dry-run` changing nothing, the wrong host refused with 64, a second run of one machine doing nothing); the dispatcher starting only the due machines and never an active instance, with no step, probe or wait of its own; the settle rule; 75 as a skip and any other failure as a failure while the other machines still run; the state file written on success only; `retry_minutes`; the two steps of one entry (both always run, the worse result, the first capped); the real runner (`~/` expansion, a kill at the limit, 127), the real `systemctl` calls against a stub, the real fingerprints against throwaway git repositories, and the real script as a command with an isolated HOME. Nothing reads the real data file, the real state folder or the user's systemd | ~3 s |
 
-What each suite keeps and drops, and why: [`docs/test-coverage.md`](docs/test-coverage.md).
-
-**Adding a test-coverage entry.** The page's head (the rule, the totals, what the suites share) is
-[`docs/test-coverage.md`](docs/test-coverage.md); each entry is its own file in `docs/test-coverage/`, named
-`YYYY-MM-DD-<suite or topic>.md` with the date of the change. Add your entry as a new file, starting with a `###` heading that
-names the change and ends with its date, and leave `docs/test-coverage.md` alone unless the rule, the totals or the shared
-costs change. Two open pull requests that each add a file never conflict, which is the point: one file for every entry made
-every merge dirty every other open pull request. Edit an old entry's file when you change that suite's checks. Do not add an index or
-list of entries anywhere; it would be one more file every pull request edits.
+The rule for what a suite keeps and drops, and why: [`docs/test-coverage.md`](docs/test-coverage.md).
 
 The times are each suite's own when all run side by side; the wall time is the slowest suite's, so a suite that grows
 past the others is split in two files (`lanes` / `lanes-revive`, `ledger` / `ledger-recycle`). Run them from your
@@ -522,7 +514,7 @@ need either. Change the skills in the skills repository in the same release as t
 ## Generated files
 
 The pages and help screens below are made by a generator: two pages that most pull requests used to edit are made from part files, one file per entry, so two pull requests that each add
-or change a part never conflict (the same idea as `docs/test-coverage/`, whose entries nothing combines):
+or change a part never conflict:
 
 | generated file | made from | by |
 |---|---|---|
@@ -708,8 +700,7 @@ Two rules keep the suites from growing without anyone looking:
 
 - **A PR that retires a feature deletes that feature's tests in the same PR.** The suites, and the check lines inside a shared suite,
   that only exercised the retired behaviour go with it, not in a later cleanup (a test of a feature that is gone either fails or, worse,
-  keeps passing against nothing, and every run pays for it). Its entry in `tests/suites.map` and its row in
-  `docs/test-coverage/` go with a deleted suite. The PR text names the tests that went: the suites by name, and the check lines
+  keeps passing against nothing, and every run pays for it). Its entry in `tests/suites.map` goes with a deleted suite. The PR text names the tests that went: the suites by name, and the check lines
   removed from shared suites (the suite and what the lines checked).
 - **Size is watched by a weekly report, and a cleanup pass runs only when the report asks for one.** `python3 -I
   .github/scripts/trim_report.py` (standard library only, it changes nothing in the checkout; run from a checkout or with `--root`)
