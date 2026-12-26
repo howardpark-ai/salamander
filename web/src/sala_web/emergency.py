@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The way into sala-web that needs no board server: a one-time link issued in a shell on this machine (web/readme/218-the-emergency-link.md).
+"""The way into sala-web that needs no board server: a one-time link issued in a shell on this machine (web/docs/spec/emergency-link.md).
 
 `sala sign-in-link` (lib/sign-in-link.sh runs this file) prints a link. Opening it signs that one browser in as the owner for SESSION_S. The link works once,
 for LINK_S; a new one replaces the one before, and at most ISSUE_MAX are issued in ISSUE_WINDOW_S. No request over the network issues one: the web app only

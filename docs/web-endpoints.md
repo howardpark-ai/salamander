@@ -244,7 +244,7 @@ none itself):
                                   `end`. One of before, around and after; each cursor is checked the same way (400 when bad).
                                   For the chat session (SALA_CHAT_SESSION) alone, and not with ?all=1 (the plain session view at
                                   /s/<name> asks every turn, as for any session), the turns its owner did not start are kept back
-                                  (chatkeep.py; web/README.md, *The chat session in sala's own view*): each is ONE message {uuid,
+                                  (chatkeep.py; web/docs/spec/chat-session.md, *The chat session in sala's own view*): each is ONE message {uuid,
                                   role "kept", ts, blocks [], kept: {src: {kind, name}, what, did, open}} in place of its lines, a page holds
                                   whole turns (every cursor is the start of a turn), and a turn he started is whole. A page may also
                                   hold {uuid, role "kept", gone: true}: the line of that uuid is withdrawn (its reply was for him).

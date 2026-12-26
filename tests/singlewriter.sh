@@ -138,8 +138,8 @@ p=$(ls "$C/docs/subcommands"/*.md | sed -n 3p)
 printf 'one more line in the part\n' >> "$p"; regen
 has "$(cat "$C/docs/subcommands.md")" "one more line in the part" && ok "an edited part: the page holds the text" || bad "edited part missing from the page"
 printf '## A new section\n\nAdded as its own file.\n' > "$C/web/readme/015-new-section.md"; regen
-n=$(grep -n '^## A new section$' "$C/web/README.md" | cut -d: -f1); pre=$(grep -n '^## The composer$' "$C/web/README.md" | cut -d: -f1)
-{ [ -n "$n" ] && [ -n "$pre" ] && [ "$n" -lt "$pre" ]; } && ok "a new part: its section sits at its number (before 020)" || bad "new part: n=$n pre=$pre"
+n=$(grep -n '^## A new section$' "$C/web/README.md" | cut -d: -f1); pre=$(grep -n '^## Run$' "$C/web/README.md" | cut -d: -f1)
+{ [ -n "$n" ] && [ -n "$pre" ] && [ "$n" -lt "$pre" ]; } && ok "a new part: its section sits at its number (before 270)" || bad "new part: n=$n pre=$pre"
 rm -f "$C/web/readme/015-new-section.md"
 
 echo "== 6. wrong inputs of the generator"

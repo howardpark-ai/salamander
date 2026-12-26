@@ -1,6 +1,6 @@
 # dompurify: the source of `static/vendor/purify.min.js`
 
-DOMPurify turns the HTML that `marked` writes for a reply into the nodes the page shows (`web/README.md`, *Develop*). Only
+DOMPurify turns the HTML that `marked` writes for a reply into the nodes the page shows (`web/docs/develop.md`, *Develop*). Only
 `static/vendor/purify.min.js` is used by the app; this directory is the recipe that reproduces it and is not wired into CI or
 the deploy. The file is the release's own `dist/purify.min.js`, copied byte for byte: the repo builds nothing, and nothing is
 loaded from a CDN at runtime. A reply keeps the library's defaults but for what `static/shared.js` takes out (`MD_PURIFY`,
@@ -32,7 +32,7 @@ cp node_modules/dompurify/dist/purify.min.js <repo>/web/src/sala_web/static/vend
 
 To move the version, read its release notes, change it in `package.json`, `npm install --save-exact --ignore-scripts`, commit
 the lockfile with the new file, and update `LICENSE` and `LICENSE-MPL`, the table, size and sha256 above, the version in
-`web/README.md` and `VERSION` and `SHA256` in `web/tests/test_md_rules.py`. Then run that file and `test_md_rules_ui.py`.
+`web/docs/develop.md` and `VERSION` and `SHA256` in `web/tests/test_md_rules.py`. Then run that file and `test_md_rules_ui.py`.
 
 ## License
 

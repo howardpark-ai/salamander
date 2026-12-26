@@ -287,7 +287,7 @@ echo "== the tracked defaults carry no owner address, and every setting is docum
 if deny_have; then
     # the owner's web address, AWS profile, account, session and machine names are the deny source's lines, never written here; only file names are printed
     hits=$(cd "$ROOT" && grep -rIl --exclude-dir=.git --exclude-dir=tests --exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=docs --exclude=README.md --exclude=CONTRIBUTING.md --exclude=clean_text.py -e '' lib bin systemd .github config.example install.sh 2>/dev/null | sort | deny_files)
-    hits2=$(cd "$ROOT" && grep -rIl --exclude-dir=.git --exclude-dir=tests --exclude-dir=node_modules --exclude-dir=.venv -e '' lib bin systemd web/src web/contrib config.example install.sh README.md docs/overview.md docs/install.md docs/subcommands.md docs/design-notes.md docs/notices-and-hooks.md docs/recycle.md docs/lanes.md docs/models.md docs/heartbeat-store.md docs/running-without-stackshot.md docs/setup-notes.md web/README.md 2>/dev/null | sort | deny_files)
+    hits2=$(cd "$ROOT" && grep -rIl --exclude-dir=.git --exclude-dir=tests --exclude-dir=node_modules --exclude-dir=.venv -e '' lib bin systemd web/src web/contrib config.example install.sh README.md docs/overview.md docs/install.md docs/subcommands.md docs/design-notes.md docs/notices-and-hooks.md docs/recycle.md docs/lanes.md docs/models.md docs/heartbeat-store.md docs/running-without-stackshot.md docs/setup-notes.md web/README.md web/readme web/docs 2>/dev/null | sort | deny_files)
     [ -z "$hits2" ] && ok "no deny-source hit in the code, units, docs or config.example" || bad "deny-source hits in: $(echo $hits2)"
     [ -z "$hits" ] && ok "no deny-source hit (owner web address, AWS profile, machine or session name) in lib/, bin/, systemd/, .github/, config.example, install.sh" || bad "deny-source hits in: $(echo $hits)"
     # README.md, the docs pages the README's old sections moved to, and config.example name no owner: no owner address, no AWS profile, account, org or reseller
@@ -402,7 +402,7 @@ TOKENS = [   # (path regex, tokens removed from a line before it is judged)
     (r"^CONTRIBUTING\.md$", ["SALA_MASTER", "not-master", "nomaster"]),
     (r"^tests/", TESTS),
     (r"^tests/smoke\.sh$", ["SALA_HEARTBEAT_GIT=master", "git=master"]),
-    (r"^web/(README\.md|readme/.*\.md)$", ["`main` or `master`"]),
+    (r"^web/(README\.md|readme/.*\.md|docs/spec/schedules\.md)$", ["`main` or `master`"]),
     (r"^web/src/sala_web/schedules\.py$", ["main or master", '"master"']),
     (r"^web/tests/machines_world\.py$", ['"master"', "master_session"]),
 ]

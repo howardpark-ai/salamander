@@ -1,5 +1,5 @@
 """The New session form: the one way the page makes a session, through
-sala's operation queue (`web/README.md`, *New session*).
+sala's operation queue (`web/docs/spec/new-session.md`, *New session*).
 
 What a wrong answer costs here is a session the owner did not ask for, or one he asked for that never comes: a spawn sent
 with another project, role, name or mandate than the form showed; a mandate that reaches sala changed (a Korean text
@@ -34,7 +34,6 @@ from helpers_new_session import (
     INDEX,
     OP,
     PAGES,
-    README,
     sala,  # noqa: F401  (fixture)
     WORDS_RE,
 )
@@ -351,4 +350,3 @@ def test_the_markup_and_the_rules_the_code_keeps():
     assert 'nsPost("api/spawn", ' in section and 'fetch(url, { method: "POST"' in section   # every step is a POST that is never repeated on its own
     assert "ADD-TO-PAGE" not in section and "ns-copy" not in section and "ns-copy" not in INDEX   # the block is never shown or used again
     assert 'id="ns-scopes"' in INDEX and 'id="ns-picked"' in INDEX and 'id="ns-newproj"' not in INDEX and 'id="ns-newslug"' not in INDEX
-    assert "It never creates, kills" not in README and "New session form" in README

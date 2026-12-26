@@ -1,4 +1,4 @@
-"""The boards the page of the Android app is told of, for static/applinks.js, which points its board links at the board that serves the page (web/readme/250-hosts.md)."""
+"""The boards the page of the Android app is told of, for static/applinks.js, which points its board links at the board that serves the page (web/docs/spec/hosts.md)."""
 
 from __future__ import annotations
 

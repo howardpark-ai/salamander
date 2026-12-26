@@ -1,4 +1,4 @@
-"""The app's native Google sign-in (appgoogle.py, web/readme/216-the-app-google-sign-in.md): a Google ID token in, sala's own session cookie out.
+"""The app's native Google sign-in (appgoogle.py, web/docs/spec/app-google-sign-in.md): a Google ID token in, sala's own session cookie out.
 
 The app is served in-process (starlette's TestClient) with sala's settings isolated in a temporary folder. There is no network and no real Google: the test
 makes an RSA key, serves its public half as the JWKS through the injectable key fetch, and mints the tokens itself. The clock the nonces, the token checks, the

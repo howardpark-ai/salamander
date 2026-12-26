@@ -315,7 +315,7 @@ case "$sub" in
     retire-machine) . "$SALA_ROOT/lib/retire-machine.sh"; retire_machine_main "$@"; exit $? ;;   # a retired machine leaves no trace: the places in docs/machine-places.tsv backed up and cleared (docs/subcommands.md)
     agent-key) . "$SALA_ROOT/lib/agent-key.sh" ;;   # a pane's own stackshot agent key for a direct MCP connection (docs/agent-keys.md)
     stackshot-key) . "$SALA_ROOT/lib/stackshot-key.sh" ;;   # sala's own key for stackshot and the pass it trades for (docs/stackshot-contracts.md)
-    sign-in-link) . "$SALA_ROOT/lib/sign-in-link.sh" ;;   # the one-time link into sala-web that needs no board server (web/readme/218-the-emergency-link.md)
+    sign-in-link) . "$SALA_ROOT/lib/sign-in-link.sh" ;;   # the one-time link into sala-web that needs no board server (web/docs/spec/emergency-link.md)
     chat) . "$SALA_ROOT/lib/chat.sh" ;;   # what the chat view put on the owner's screen: the delivered log (docs/subcommands.md)
     config) cs_print_config ;;
     -h|--help|'') sed -n '2,/^#   salamander config/p' "$SALA_BIN" | sed 's/^# \{0,1\}//'; [ -n "$sub" ] || exit 2 ;;

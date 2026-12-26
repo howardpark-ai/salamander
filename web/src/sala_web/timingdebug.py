@@ -3,7 +3,7 @@
 Why: after the update banner's Reload following a deploy, a page could show an empty
 session list for minutes and then a session's history that took a minute or two, while the server answered every
 request in milliseconds. The page, when its
-flag is on (?debug=timing once; static/timing-debug.js, loaded by the block at the top of app.js; README "Timing"),
+flag is on (?debug=timing once; static/timing-debug.js, loaded by the block at the top of app.js; web/docs/spec/composer.md "Timing"),
 posts to POST /api/debug/timing, batched: the performance.mark()s app.js leaves at each step (app.js start, the session
 list requested, rendered and painted, a session restored, the stream opened, its reset received, the history rendered
 and painted, a reload and its cause, the service worker's lifecycle), the browser's navigation and resource timings,

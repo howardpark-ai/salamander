@@ -1,4 +1,4 @@
-"""The path prefix per request, from a trusted proxy (web/readme/250-hosts.md).
+"""The path prefix per request, from a trusted proxy (web/docs/spec/hosts.md).
 
 SALA_WEB_PATH_PREFIX (config.path_prefix) is one value for the whole process. A front server that serves the app under a prefix on one door only
 (and the root on the others) sends the prefix with each request in `X-Forwarded-Prefix` instead. The header counts only on a request that passes the
@@ -34,7 +34,7 @@ def trusted_prefix(conn: HTTPConnection) -> str | None:
 
 def chat_root_prefix(conn: HTTPConnection) -> str | None:
     """The request's prefix when the trusted front server also serves the pages at the root of its address (`X-Forwarded-Chat-Root: 1`), else None.
-    The header chooses addresses only (web/readme/250-hosts.md): no check reads it."""
+    The header chooses addresses only (web/docs/spec/hosts.md): no check reads it."""
     if conn.headers.get(CHAT_ROOT_HEADER) != "1":
         return None
     return trusted_prefix(conn) or None

@@ -1,4 +1,4 @@
-"""Which account a request belongs to, asked of the sign-in proxy (web/readme/045-the-account.md).
+"""Which account a request belongs to, asked of the sign-in proxy (web/docs/spec/account.md).
 
 sala-web has no sign-in of its own: a proxy in front of it (oauth2-proxy, web-proxy.md) signs the browser in and keeps the session in a cookie. The ⋯ menu
 shows the signed-in account, so sala-web asks that proxy: it forwards the request's own gate cookie(s) to the proxy's `/oauth2/userinfo` and reads the

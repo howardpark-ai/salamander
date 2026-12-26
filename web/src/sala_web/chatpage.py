@@ -1,4 +1,4 @@
-"""The data behind the chat session's entry and strip (GET /api/chat; web/README.md, *The chat session in sala's own view*).
+"""The data behind the chat session's entry and strip (GET /api/chat; web/docs/spec/chat-session.md, *The chat session in sala's own view*).
 
 Pure functions over what the server already reads, so each can be tested alone:
 

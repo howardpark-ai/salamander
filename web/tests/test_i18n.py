@@ -204,7 +204,7 @@ def test_the_korean_text_is_in_one_file_written_as_escapes_and_no_other_file_hol
     assert b"\\u" in ko
     text = {".py", ".js", ".html", ".css", ".md", ".json", ".txt", ".toml", ".tsv", ".svg", ".webmanifest"}
     shipped = [p for p in (REPO / "web" / "src").rglob("*") if p.is_file() and p.name != "i18n-ko.js" and p.suffix in text]
-    docs = [p for p in (REPO / "docs").rglob("*.md")] + [REPO / "README.md", REPO / "web" / "README.md"]
+    docs = [p for d in ("docs", "web/docs", "web/readme") for p in (REPO / d).rglob("*.md")] + [REPO / "README.md", REPO / "web" / "README.md"]
     mine = [Path(__file__), STATIC.parents[2] / "tests" / "i18n_node.py", Path(__file__).with_name("test_i18n_browser.py")]
     for p in shipped + docs + mine:
         if not p.is_file():

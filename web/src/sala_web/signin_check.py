@@ -1,4 +1,4 @@
-"""Ask the board server "may this address sign in?" beside each sign-in, and log whether it agrees with what this server did (web/readme/217-the-sign-in-check.md).
+"""Ask the board server "may this address sign in?" beside each sign-in, and log whether it agrees with what this server did (web/docs/spec/sign-in-check.md).
 
 The comparison decides nothing. This server's own lists (the sign-in proxy's, SALA_APP_ALLOWED_EMAILS_FILE, SALA_OWNER_EMAILS) still decide every outcome. A
 caller here only queues the question; one thread of its own asks it, so a slow or failed answer delays, changes and breaks nothing.

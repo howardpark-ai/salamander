@@ -1,4 +1,4 @@
-"""The sign-in check (signin_check.py, web/readme/217-the-sign-in-check.md): beside each sign-in the board server is asked whether the address may sign in, and
+"""The sign-in check (signin_check.py, web/docs/spec/sign-in-check.md): beside each sign-in the board server is asked whether the address may sign in, and
 one log line says whether that agrees with what this server did.
 
 The board server is a stand-in on loopback or a function handed in; the pass is a stand-in script's (SALA_STACKSHOT_KEY_PY). Addresses are made up.

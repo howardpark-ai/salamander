@@ -24,7 +24,7 @@
    two-segment paths s/<name>, lane/<id> and jobs/<name>; app.py _page); this script fixes it to the root's full address before the page's address
    changes, so "api/…", "static/…" and the links keep resolving against the root whatever view is shown.
 
-   With <base data-pages> (the front server serves the pages at the root of its address, web/readme/250-hosts.md) the addresses above are "/<path>",
+   With <base data-pages> (the front server serves the pages at the root of its address, web/docs/spec/hosts.md) the addresses above are "/<path>",
    outside the app's root, and search is find (/search is the board's there). "api/…" and "static/…" stay under the app's root, which <base> names.
 
    A board page's own path is one address for two documents: the whole tab gets this page, a frame gets the board's page. The board server tells them apart by
@@ -160,7 +160,7 @@
     setTimeout(back, 30000);
     window.addEventListener("pageshow", back, { once: true });
   };
-  // listened to only while the address is a board page's own path, so no other view has a beforeunload (readme/070-back.md); app.js calls this after the address changes
+  // listened to only while the address is a board page's own path, so no other view has a beforeunload (docs/spec/back.md); app.js calls this after the address changes
   const watch = () => window[boardHere() ? "addEventListener" : "removeEventListener"]("beforeunload", leaving);
 
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat

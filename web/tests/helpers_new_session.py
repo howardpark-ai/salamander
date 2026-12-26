@@ -19,8 +19,6 @@ INDEX = (STATIC / "index.html").read_text()
 
 APP_JS = (STATIC / "app.js").read_text()
 
-README = (ROOT / "README.md").read_text()
-
 FAKE = "pytest-fake"
 
 OP = "1760500000-4242"

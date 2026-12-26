@@ -1,4 +1,4 @@
-"""Who each route answers, decided here and nowhere else (web/readme/046-the-owner.md).
+"""Who each route answers, decided here and nowhere else (web/docs/spec/owner.md).
 
 With `SALA_OWNER_EMAILS` set, sala-web answers only the owner (owner.py), except the routes declared OPEN or APP_DOOR below. A route that is not
 declared is the owner's, and tests/test_access.py fails until it is declared. With no list every request is the owner's, so this gate passes all.

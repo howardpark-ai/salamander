@@ -5,7 +5,7 @@ POST /api/debug/timing when ?debug=timing was opened once, the log state_dir/tim
 an empty session list for minutes and then a history that took a minute or two, while the server answered in
 milliseconds and nothing said where the time went.
 
-Also the history render the measurement led to (tools/measure_load.py, README "Timing"): a reset's messages are built in
+Also the history render the measurement led to (tools/measure_load.py, web/docs/spec/composer.md "Timing"): a reset's messages are built in
 a fragment and swapped in at once, a result finds its tool call through the fragment's own map, the copy icon is cloned
 and the sanitized markdown is appended as nodes; what the page shows must be what it showed before, so the render is
 checked on a long transcript (tests/bigfixture.py): every result in its call's slot, a result without its call as its
