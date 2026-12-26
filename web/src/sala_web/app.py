@@ -80,6 +80,7 @@ from . import account as ACC
 from . import owner as OW
 from . import signin_guard as SG
 from . import signin_check as SIC
+from . import signin_gate as SIG
 from . import emergency as EM
 from . import routes_emergency as RE
 from .old_address import OldAddress
@@ -108,7 +109,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting, signin_check_url
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -744,8 +745,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
     account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None)
-    signin_check = SIC.SignInCheck()      # off unless SALA_SIGNIN_CHECK_URL: compares each sign-in with the board server's answer, decides nothing
-    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), compare=signin_check.observe)
+    signin_gate = SIG.SignInGate()        # off unless SALA_SIGNIN_CHECK_DECIDES: the board server's answer decides who may use this server
+    # off unless SALA_SIGNIN_CHECK_URL: compares each sign-in with the board server's answer, decides nothing; silent while the gate decides
+    signin_check = SIC.SignInCheck(url=lambda: "" if signin_gate.on() else signin_check_url())
+    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), compare=signin_check.observe, gate=signin_gate)
 
     async def api_account(request: Request) -> Response:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
@@ -807,7 +810,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"ok": True, "name": display_name(prefs, email)}, headers={"Cache-Control": "no-store"})
 
     emergency_links = EM.Store()      # `sala sign-in-link`: the way in that needs no board server (routes_emergency.py)
-    owners = OW.Owner(account, app_google, check=signin_check, emergency=emergency_links.signed_in)
+    owners = OW.Owner(account, app_google, check=signin_check, emergency=emergency_links.signed_in, gate=signin_gate)
 
     def owned(handler):
         """The owner's routes (owner.py): a request that is not the owner's gets 403 "owner only" and the handler does not run."""
@@ -818,15 +821,22 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return view
 
     notifier = NF.Notifier(settings, WP.Store(settings.state_dir), NF.Presence(), step_of=st.item_reader.owner_step,
-                           opened_upto=st.read_state.opened_upto)   # Web Push (notify.py)
+                           opened_upto=st.read_state.opened_upto, may=signin_gate.may_notify)   # Web Push (notify.py)
 
     def _drop_app_push(request: Request) -> None:
         """A sign-out ends the request's emergency session; by an identified owner it ends the app's notifications too (a request with no identity
         removes none)."""
         emergency_links.sign_out(request.headers.get("cookie"))
-        if owners.email_of(request) is None or not owners.is_owner(request):
+        email = owners.email_of(request)
+        if email is None:
             return
-        if gone := notifier.store.remove_device("app"):
+        if owners.gated():        # its own subscriptions only, so a refused account's sign-out ends no one else's and asks nothing
+            who = email
+        elif owners.is_owner(request):
+            who = None
+        else:
+            return
+        if gone := notifier.store.remove_device("app", who):
             log.info("push: app subscription dropped on sign-out: count=%d", gone)
 
     reads = routes_reads.docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset)   # the Overview's answers: its routes and the page's stream
@@ -858,7 +868,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
         *routes_item.routes(st, _live_and_sleeping, read_json_post, owned),   # the board items, v3 item and canvas, color combos (routes_item.py)
-        *routes_transcript.routes(st, settings, _session, _own_pane, page_versions),   # the transcript and stream routes (routes_transcript.py)
+        *routes_transcript.routes(st, settings, _session, _own_pane, page_versions, still=lambda request: owners.holds(request, "stream")),   # the transcript and stream routes (routes_transcript.py)
         *routes_stream.routes(st, settings, owners, notifier, _own_pane, page_versions, live_and_sleeping=_live_and_sleeping, chat_doc=_chat_doc,
                               config_doc=config_doc, session_named=_session_named,
                               reads=reads, lane_doc=lane_doc),   # the page's one stream (routes_stream.py)
@@ -880,7 +890,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_appupdate.routes(settings, owned),   # the Android app's update: which version is published, and its package (routes_appupdate.py)
         *routes_shell.routes(st, settings, owned),   # the Shell drawer (routes_shell.py)
         *routes_prefs.routes(st, owners),   # the saved page settings (routes_prefs.py)
-        *routes_push.routes(notifier, owned, read_json_post),   # notifications: the key, the subscriptions, which pages are visible (routes_push.py)
+        *routes_push.routes(notifier, owned, read_json_post, owners),   # notifications: the key, the subscriptions, which pages are visible (routes_push.py)
         Route("/api/read", post_read, methods=["POST"]),
         *routes_spawn.routes(st, settings, owners, owned, spawn_lanes, read_json_post),   # the New session form and the wake (routes_spawn.py)
         *routes_debug.routes(st, owned),   # the temporary debug logs (routes_debug.py)
@@ -910,7 +920,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         capture_task = asyncio.create_task(CCAP.capture_loop(st, settings))   # received information into the chat record as it arrives (chatcapture.py)
         reconcile_task = asyncio.create_task(CRC.reconcile_loop(st, settings, TZ.zone))   # fills in the last reply of a session that died before its Stop hook ran (chatreconcile.py)
         promise_task = asyncio.create_task(PW.watch_loop(st, settings, _live_and_sleeping))   # closes a promise record the chat has answered, alerts the lead about a late one (promisewatch.py)
+        gate_task = asyncio.create_task(signin_gate.watch())   # ends the web terminals of a removed account (signin_gate.py); with the gate off it does nothing
         yield
+        gate_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await gate_task
         st.shutting_down.set()
         st.outbox_kick.set()
         st.vouch_stop.set()
@@ -937,7 +951,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.signed_in), Middleware(ACS.AccessGate, routes=routes, owners=owners)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after it (access.py)
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after it (access.py)
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
@@ -957,6 +971,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.app_google = app_google
     app.state.account = account
     app.state.signin_check = signin_check
+    app.state.signin_gate = signin_gate
     return app
 
 

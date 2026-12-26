@@ -21,6 +21,9 @@ A source that fails or is not set is "no identity", never an error.
 
 A browser signed in by the emergency link (`sala sign-in-link`, routes_emergency.py) is the owner's and counts as signed in, with no address.
 
+With SALA_SIGNIN_CHECK_DECIDES on (signin_gate.py) the board server's answer for that identity decides instead of the list and the app's allow list, for
+every request: an identity is the owner's only while the answer is yes. An emergency session stays the owner's and nothing is asked for it.
+
 Each identity 2 or 3 answers is also told to the sign-in check (signin_check.py, off unless set), which compares it with the board server's answer off this
 path and decides nothing.
 
@@ -124,13 +127,35 @@ def owners() -> frozenset[str] | None:
 
 class Owner:
     """`account` is account.Account (the gate's cookie, asked of the proxy); `app_google` is appgoogle.AppGoogle (the app's cookie). `check` is
-    signin_check.SignInCheck; `emergency` says whether a Cookie header holds a live emergency session (emergency.py). Both unset = neither is there."""
+    signin_check.SignInCheck; `emergency` says whether a Cookie header holds a live emergency session (emergency.py); `gate` is signin_gate.SignInGate.
+    Unset = not there."""
 
-    def __init__(self, account, app_google, check=None, emergency=None):
+    def __init__(self, account, app_google, check=None, emergency=None, gate=None):
         self.account = account
         self.app_google = app_google
         self.check = check
         self.emergency = emergency
+        self.gate = gate
+
+    def gated(self) -> bool:
+        """The board server's answer decides (signin_gate.py)."""
+        return self.gate is not None and self.gate.on()
+
+    def verdict(self, request: Request):
+        """While gated: (signin_gate.Decision, the door); the decision is None for a request with no identity. Blocking: call it in a thread."""
+        if self.emergency_session(request):
+            return self.gate.EMERGENCY, "emergency"
+        return self.gate.for_request(request, self.email_of(request))
+
+    def holds(self, request: Request, what: str) -> bool:
+        """Whether something already open (`what`) may go on. True while not gated: its own checks decide then. Blocking."""
+        if not self.gated():
+            return True
+        decision, door = self.verdict(request)
+        if decision is not None and decision.allowed is True:
+            return True
+        self.gate.refused(door, decision, what)
+        return False
 
     def email_of(self, request: Request) -> str | None:
         cookie = request.headers.get("cookie")
@@ -172,6 +197,9 @@ class Owner:
         it in a thread."""
         if self.emergency_session(request):
             return True
+        if self.gated():
+            decision, _ = self.gate.for_request(request, self.email_of(request))
+            return decision is not None and decision.allowed is True
         listed = owners()
         if listed is None:
             return _proxy_state(request) != "bad"

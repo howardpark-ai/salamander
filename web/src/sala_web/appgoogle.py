@@ -54,6 +54,7 @@ COOKIE = "__Host-sala_app"
 NONCE_LIFETIME_S = 300
 MAX_NONCES = 50
 SESSION_S = 2592000
+NO_ANSWER = "no answer"      # check_token's reason when the board server gave none (signin_gate.py)
 IAT_LEEWAY_S = 60
 NBF_LEEWAY_S = 60
 MIN_SECRET = 32
@@ -131,7 +132,9 @@ def _read(env: str) -> bytes | None:
 class AppGoogle:
     """Nonces, the key cache, the allow list and the cookie. `clock` is epoch seconds, `fetch` returns (jwks, ttl); a test hands in its own."""
 
-    def __init__(self, clock=time.time, fetch=fetch_jwks, record: Callable[[str], None] | None = None, compare: Callable[[str, str, bool], None] | None = None):
+    def __init__(self, clock=time.time, fetch=fetch_jwks, record: Callable[[str], None] | None = None, compare: Callable[[str, str, bool], None] | None = None,
+                 gate=None):
+        self.gate = gate                        # signin_gate.SignInGate: while it is on, the board server's answer replaces the allow list
         self.clock = clock
         self.fetch = fetch
         self.record = record or (lambda email: None)
@@ -273,11 +276,21 @@ class AppGoogle:
         if not isinstance(email, str):
             return None, "not allowed"
         email = email.strip().lower()
+        if self.decides():
+            decision = self.gate.decide(email, "app")
+            if decision.allowed is True:
+                return email, ""
+            self.gate.refused("app", decision, "sign-in")
+            return None, NO_ANSWER if decision.allowed is None else "not allowed"
         listed = email in self.allowed()
         self.compare("app", email, listed)
         if not listed:
             return None, "not allowed"
         return email, ""
+
+    def decides(self) -> bool:
+        """The board server's answer decides who may use the app (signin_gate.py)."""
+        return self.gate is not None and self.gate.on()
 
     # --- the cookie -----------------------------------------------------------------------------------------------------------------------
 
@@ -294,7 +307,8 @@ class AppGoogle:
         return good[0] if good else None
 
     def session_of_cookie(self, value: str) -> tuple[str, int] | None:
-        """(address, expiry in epoch seconds) of a good, unexpired cookie whose address is still on the list; None otherwise."""
+        """(address, expiry in epoch seconds) of a good, unexpired cookie whose address is still on the list; None otherwise. While the board server
+        decides, the list is not asked: whoever uses the address asks the gate."""
         if not COOKIE_PART_RE.fullmatch(value) or len(value) > 1024:
             return None
         part, _, sig = value.partition(".")
@@ -305,7 +319,7 @@ class AppGoogle:
             expiry = int(exp)
         except (ValueError, UnicodeDecodeError):
             return None
-        if expiry <= self.clock() or email not in self.allowed():
+        if expiry <= self.clock() or (not self.decides() and email not in self.allowed()):
             return None
         return email, expiry
 
@@ -347,6 +361,8 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
         token, n = form.get("id_token", ""), form.get("nonce", "")
         email, reason = await run_in_threadpool(g.check_token, token, n if NONCE_RE.fullmatch(n) else "")
         if not email:
+            if reason == NO_ANSWER:
+                return refuse(503, "unavailable", reason)
             return refuse(400, appsignin.FAILED, reason)
         g.record(email)
         log.info("app-google: signed in")
@@ -360,6 +376,11 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
         if not good:
             return Response(status_code=401, headers=appsignin.HEADERS)
         email, expiry = good
+        if g.decides():          # this is a proxy's forward_auth target: the board server's answer, not the cookie alone
+            decision, door = await run_in_threadpool(g.gate.for_request, request, email)
+            if decision.allowed is not True:
+                g.gate.refused(door, decision)
+                return g.gate.refusal(decision)
         return Response(status_code=200, headers={**appsignin.HEADERS, "X-Auth-Request-Email": email, "X-Auth-Request-Expires": str(expiry)})
 
     async def signout(request: Request) -> Response:

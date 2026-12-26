@@ -320,8 +320,9 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
 
 
 class Notifier:
-    def __init__(self, settings, store: WP.Store, presence: Presence, *, now=time.time, grace: float = START_GRACE_S, step_of=None, opened_upto=None):
+    def __init__(self, settings, store: WP.Store, presence: Presence, *, now=time.time, grace: float = START_GRACE_S, step_of=None, opened_upto=None, may=None):
         self.settings, self.store, self.presence, self.now = settings, store, presence, now
+        self.may = may or (lambda sub: True)      # whether a saved subscription is sent to now (signin_gate.SignInGate.may_notify)
         self.step_of = step_of or (lambda item_id, other_board: None)     # itempanel.ItemReader.owner_step
         self.opened_upto = opened_upto or (lambda name, agent_id: 0)      # unread.ReadState.opened_upto
         self.path = settings.state_dir / STATE_FILE
@@ -458,7 +459,7 @@ class Notifier:
         for tag, entry in withdrawn:
             payload = json.dumps(PW.message(state, tag)).encode()
             for sub in self.store.subscriptions():
-                if sub.get("withdraw"):
+                if sub.get("withdraw") and self.may(sub):
                     WP.send(self.store, sub, payload, "withdraw", topic=PW.topic(entry["slot"]), urgency="normal")
 
     def gone(self) -> list[str]:
@@ -468,6 +469,8 @@ class Notifier:
     def _send(self, batch: list[dict], preview: str, combined: bool, silent: bool = False, gone: list[str] | tuple = (), topic: str | None = None) -> None:
         kind = "combined" if combined else batch[0]["kind"]
         for sub in self.store.subscriptions():
+            if not self.may(sub):
+                continue
             message = render(batch, preview, sub.get("lang", "en"), combined, sub.get("framed", True))
             if silent:
                 message["silent"] = True
