@@ -11,8 +11,9 @@ signed session cookie, which the app puts in its WebView. The gate (oauth2-proxy
 nonce and google are open doors (the app has no cookie yet), so they are strict: the same rate limits as pickup, one 400 text for every failure, the
 nonce consumed whether the token is right or wrong. Nothing but a short reason is logged; a token, nonce, secret or cookie never is.
 
-The feature is OFF (all three routes answer 404) unless the files named by SALA_APP_GOOGLE_CLIENT_ID_FILE (the web client id), SALA_APP_ALLOWED_EMAILS_FILE
-(one address per line) and SALA_APP_SESSION_SECRET_FILE (at least 32 bytes) are all there at start.
+The feature is OFF (all three routes answer 404) unless the files named by SALA_APP_GOOGLE_CLIENT_ID_FILE (the web client id) and
+SALA_APP_SESSION_SECRET_FILE (at least 32 bytes) are there at start, and either the file named by SALA_APP_ALLOWED_EMAILS_FILE (one address per line) was
+there at start too or the board server's answer decides (signin_gate.py, read on each request). With neither, nothing is admitted.
 """
 
 from __future__ import annotations
@@ -161,7 +162,13 @@ class AppGoogle:
                 azp_ok = False                  # a list that was asked for but cannot be read fails closed (the feature stays off)
             else:
                 self.azp = frozenset(x for x in (ln.strip() for ln in raw.decode("utf-8", "replace").splitlines()) if x and not x.startswith("#"))
-        self.on = azp_ok and bool(self.client_id) and len(self._secret) >= MIN_SECRET and bool(self._allowed_file) and Path(self._allowed_file).is_file()
+        self._configured = azp_ok and bool(self.client_id) and len(self._secret) >= MIN_SECRET
+        self._listed = bool(self._allowed_file) and Path(self._allowed_file).is_file()
+
+    @property
+    def on(self) -> bool:
+        """Read on each request: the gate is turned on and off without a restart, and it stands in for the allow list only while it is on."""
+        return self._configured and (self._listed or self.decides())
 
     # --- nonces ---------------------------------------------------------------------------------------------------------------------------
 
