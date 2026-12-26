@@ -401,7 +401,7 @@ TOKENS = [   # (path regex, tokens removed from a line before it is judged)
     (r"^CONTRIBUTING\.md$", ["SALA_MASTER", "not-master", "nomaster"]),
     (r"^tests/", TESTS),
     (r"^tests/smoke\.sh$", ["SALA_HEARTBEAT_GIT=master", "git=master"]),
-    (r"^web/(README\.md|readme/.*\.md)$", ["`main` or `master`"]),
+    (r"^web/(README\.md|readme/.*\.md|docs/spec/schedules\.md)$", ["`main` or `master`"]),
     (r"^web/src/sala_web/schedules\.py$", ["main or master", '"master"']),
     (r"^web/tests/machines_world\.py$", ['"master"', "master_session"]),
 ]
