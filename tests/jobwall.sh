@@ -11,6 +11,7 @@
 #   remove   the undo
 # Usage: bash tests/jobwall.sh   (exit 0 = pass; a few seconds). The temporary tree is locked while the suite runs and removed at its end.
 set -u
+umask 022   # a clone others can write is refused, so the suite's own clones must not depend on the caller's umask
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
 # as root the applier ignores every test override and would act on this machine
@@ -21,7 +22,7 @@ trap 'exec 8<&-; rm -rf "$T"' EXIT
 export W=$T WROOT=$ROOT
 export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state XDG_CONFIG_HOME=$T/home/.config
 export SALA_WALL_ROOT=$T/root SALA_WALL_CONFIG=$T/config.json SALA_WALL_PASSWD=$T/passwd SALA_WALL_STATE_DIR=$T/root/var/lib/sala-jobs
-export SALA_WALL_TRUST_UID=$(id -u)   # the uid that stands for root as the writer of the list's clone
+SALA_WALL_TRUST_UID=$(id -u); export SALA_WALL_TRUST_UID   # the uid that stands for root as the writer of the list's clone
 export SALA_WALL_SYSTEMCTL=$T/bin/systemctl SALA_WALL_SYSUSERS=$T/bin/sysusers SALA_WALL_NFT=$T/bin/nft SALA_WALL_IP=$T/bin/ip
 export SALA_WALL_JOURNALCTL=$T/bin/journalctl SALA_WALL_SYSTEMD_RUN=$T/bin/systemd-run SALA_WALL_USERDEL=$T/bin/userdel
 export SALA_JOB_USER_DIR=$T/u SALA_JOB_SYSTEM_DIR=$T/root/etc/systemd/system SALA_JOB_SYSTEMCTL=$T/bin/systemctl SALA_JOB_REPOS=$T/repos.tsv
@@ -520,7 +521,7 @@ check("a job name with a newline is no argument", wall("guard", "canary\n").retu
 
 print("the list's repo not fetched")
 url = subprocess.run(["git", "-C", p("listco"), "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
-git(p("listco"), "remote", "set-url", "origin", p("nowhere"))
+git(p("listco"), "remote", "set-url", "origin", "https://127.0.0.1:1/list.git")   # a remote that does not answer
 records([record(canary, enabled=False)] + [record(e) for e in ALL[1:]])
 q = wall("apply")
 check("exit 1, and the last fetched list still switches", q.returncode == 1 and os.path.exists(off) and "canary.timer" not in read(p("active")).split(), q.stdout)
@@ -552,6 +553,73 @@ q = wall("apply")
 check("nor does a clone another group can write", q.returncode == 1 and "nothing was changed" in q.stdout, q.stdout + q.stderr)
 os.chmod(config, mode)
 check("the clone only root writes is read again", wall("apply").returncode == 0)
+
+print("a list the caller or another account could slip in")
+listco, listsrc, evil = p("listco"), p("listsrc"), p("evil")
+def forge(d):
+    put(os.path.join(d, "list.json"), json.dumps({"version": 1, "jobs": ALL + [forged]}))
+    commit(d)
+def not_built(label, q, rc, said=""):
+    check(label, q.returncode == rc and said in q.stdout and not os.path.exists(r("etc/systemd/system/forged.service")), q.stdout + q.stderr[-600:])
+    records([record(e) for e in ALL]); wall("apply")      # the real list again, which takes a forged unit away
+    records([record(e) for e in ALL + [forged]])
+def tags(): return subprocess.run(["git", "-C", listco, "tag", "-l"], capture_output=True, text=True, check=True).stdout.split()
+records([record(e) for e in ALL + [forged]])
+git(listsrc, "checkout", "-q", "-b", "side"); forge(listsrc); git(listsrc, "tag", "origin/main"); git(listsrc, "checkout", "-q", "main")
+q = wall("apply")
+check("the fetch takes no tag from the remote", "origin/main" not in tags(), tags())
+not_built("a tag named like the branch, pushed to the remote, does not replace the list", q, 0)
+git(listsrc, "tag", "-d", "origin/main")
+git(listco, "tag", "-f", "origin/main", "refs/remotes/origin/side")
+not_built("nor does such a tag the clone already holds", wall("apply"), 0)
+git(listco, "tag", "-d", "origin/main")
+
+subprocess.run(["git", "clone", "-q", listsrc, evil], check=True); forge(evil)
+subprocess.run(["git", "clone", "-q", evil, p("evilco")], check=True)
+redirect = '[url "%s"]\n\tinsteadOf = %s\n' % (evil, listsrc)
+for f in ("evilhome/.gitconfig", "evilxdg/git/config", "evil.conf"):
+    put(p(f), redirect)
+for name, env in (("GIT_DIR", {"GIT_DIR": p("evilco", ".git")}), ("HOME", {"HOME": p("evilhome")}), ("XDG_CONFIG_HOME", {"XDG_CONFIG_HOME": p("evilxdg")}),
+                  ("GIT_CONFIG_GLOBAL", {"GIT_CONFIG_GLOBAL": p("evil.conf")}),
+                  ("GIT_CONFIG_COUNT", {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "url.%s.insteadOf" % evil, "GIT_CONFIG_VALUE_0": listsrc})):
+    not_built("root's git takes nothing from the caller's " + name, wall("apply", env=env), 0)
+
+@contextlib.contextmanager
+def group_writes(f):
+    mode = stat.S_IMODE(os.stat(f).st_mode)
+    os.chmod(f, mode | 0o020)
+    try:
+        yield
+    finally:
+        os.chmod(f, mode)
+
+settings = read(p("config.json"))
+os.makedirs(os.path.join(listco, "sub"))
+put(p("config.json"), json.dumps(dict(json.loads(settings), list_repo=os.path.join(listco, "sub"))))
+with group_writes(os.path.join(listco, ".git", "config")):
+    q = wall("apply")
+put(p("config.json"), settings)
+not_built("a folder inside a clone is not read as the clone", q, 1, "nothing was changed")
+put(os.path.join(listco, ".git", "commondir"), ".\n")
+q = wall("apply")
+os.unlink(os.path.join(listco, ".git", "commondir"))
+not_built("nor a clone that names another git directory", q, 1, "nothing was changed")
+
+url = subprocess.run(["git", "-C", listco, "remote", "get-url", "origin"], capture_output=True, text=True, check=True).stdout.strip()
+for label, where in (("a path", evil), ("a file URL", "file://" + evil)):
+    git(listco, "remote", "set-url", "origin", where)
+    with group_writes(os.path.join(evil, ".git", "config")):
+        not_built("a clone that fetches from " + label + " another account can write is not read", wall("apply"), 1, "nothing was changed")
+git(listco, "remote", "set-url", "origin", p("nowhere"))
+not_built("nor one that fetches from a folder that is not there", wall("apply"), 1, "nothing was changed")
+git(listco, "remote", "set-url", "origin", url)
+for key in ("include.path", "includeIf.gitdir:/**.path"):
+    git(listco, "config", key, p("evil.conf"))
+    q = wall("apply")
+    git(listco, "config", "--unset", key)
+    not_built("a clone whose settings include a file (%s) is not read" % key.split(".")[0], q, 1, "nothing was changed")
+check("the clone is read again", wall("apply").returncode == 0)
+records([record(e) for e in ALL])
 
 print("the firewall")
 os.unlink(p("nft.loaded"))
