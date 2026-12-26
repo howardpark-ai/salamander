@@ -2,10 +2,12 @@
 # tests/jobwall.sh — job walls (lib/jobwall.py, and what `sala job` does with a walled job; docs/units.md "Walled jobs"). Nothing here runs as root or
 # touches this machine: the applier's files go under $T/root (SALA_WALL_ROOT), and systemctl, systemd-sysusers, nft, ip, journalctl, systemd-run and
 # userdel are stubs that log their arguments; the approved list and the code are temporary git repos; the records are a file; stackshot's client is a stub.
+# What the applier reads there stands for root's own clones, and the test's user stands for root (the applier counts it as such when it is not root).
 #   account  the name of a wall: job-<member>-<board>, job-ops-<board>, at most 31 characters
 #   apply    units, code, the firewall rule and switches made to match the list; a second pass changes nothing; a failed read changes nothing
 #   forged   a record that names another member, script, argument, sign-in name or account runs nothing
 #   refused  what the list may not ask for, whoever approved it
+#   trust    nothing another account can write is read or run: the owner's checkout, settings file and programs; a path others can write is refused
 #   after    a walled run reported as a user job's: the run record, one retry, the failed-job item, job-ok, a one-off archived
 #   sala job on/off writes the record; list reads the applier's off file; remove refuses
 #   remove   the undo
@@ -15,6 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
 # as root the applier ignores every test override and would act on this machine
 [ "$(id -u)" != 0 ] || { echo "jobwall: not run as root"; exit 1; }
+umask 022   # a folder its group can write is one the applier refuses, unless the group is the running one
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-jobwall.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 trap 'exec 8<&-; rm -rf "$T"' EXIT
@@ -32,7 +35,7 @@ mkdir -p "$HOME" "$T/bin" "$T/u" "$T/log" "$SALA_JOB_SYSTEM_DIR" "$XDG_CONFIG_HO
 
 # one stub for every system command, told apart by its own name
 cat > "$T/bin/stub" <<'PY'
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 import glob, json, os, re, sys
 T = os.environ["W"]; me = os.path.basename(sys.argv[0]); a = sys.argv[1:]
 open(os.path.join(T, me + ".log"), "a").write(" ".join(a) + "\n")
@@ -131,14 +134,20 @@ def put(f, text, mode=0o644):
     open(f, "w").write(text); os.chmod(f, mode)
 
 HOST = socket.gethostname().split(".")[0].lower()
-REPO = os.path.realpath(p("repo"))
-os.makedirs(REPO); git(REPO, "init", "-q")
-put(REPO + "/jobs/run.sh", "#!/bin/bash\necho hello\n", 0o755)
-put(REPO + "/jobs/helper.py", "print()\n")
-put(REPO + "/projects/secret.txt", "private\n")
-put(REPO + "/other/unlisted.txt", "not listed\n")
-os.makedirs(REPO + "/linked"); os.symlink("/etc/hostname", REPO + "/linked/out"); put(REPO + "/linked/run.sh", "#!/bin/bash\n", 0o755)
-commit(REPO)
+def clone(a, b): subprocess.run(["git", "clone", "-q", a, b], check=True, capture_output=True)
+# SRC is what was released (the remote), CODECO root's clone of it, REPO the owner's checkout: the path the list and the records name, never read
+SRC, CODECO, REPO = p("released"), p("codeco"), os.path.realpath(p("repo"))
+os.makedirs(SRC); git(SRC, "init", "-q", "-b", "main")
+put(SRC + "/jobs/run.sh", "#!/bin/bash\necho hello\n", 0o755)
+put(SRC + "/jobs/helper.py", "print()\n")
+put(SRC + "/projects/secret.txt", "private\n")
+put(SRC + "/other/unlisted.txt", "not listed\n")
+os.makedirs(SRC + "/linked"); os.symlink("/etc/hostname", SRC + "/linked/out"); put(SRC + "/linked/run.sh", "#!/bin/bash\n", 0o755)
+commit(SRC)
+clone(SRC, CODECO)
+clone(SRC, REPO)
+put(REPO + "/jobs/run.sh", "#!/bin/bash\necho committed by the owner\n", 0o755); commit(REPO)
+put(REPO + "/jobs/helper.py", "print('not committed')\n")
 os.makedirs(p("listsrc")); git(p("listsrc"), "init", "-q", "-b", "main")
 
 def job(name, **kw):
@@ -164,10 +173,10 @@ demand = job("by-hand", trigger="on-demand", schedule=[])
 once = job("once", trigger="one-off", member="bo")
 ALL = [canary, ops, demand, once]
 publish(ALL)
-subprocess.run(["git", "clone", "-q", p("listsrc"), p("listco")], check=True)
+clone(p("listsrc"), p("listco"))
 records([record(e) for e in ALL])
 put(p("config.json"), json.dumps({"owner": "owner-account", "salamander": ROOT, "list_repo": p("listco"), "list_path": "list.json", "list_ref": "origin/main",
-                                  "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}))
+                                  "client": p("bin/client"), "clones": {REPO: CODECO}, "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}))
 
 print("account")
 check("a member's wall", jobwall.account_of("ann", "demo") == "job-ann-demo")
@@ -182,19 +191,29 @@ check("the verb prints it", wall("account", "--board", "demo", "--member", "ann"
 print("as root")
 # guard and after run as root under the walled unit's PATH: acted out here with the user id and the run stubbed, nothing is run
 import pwd
-seen, real = [], (os.geteuid, pwd.getpwnam, jobwall.run, os.environ["PATH"])
+seen, envs, real, real_env = [], [], (os.geteuid, pwd.getpwnam, jobwall.run), dict(os.environ)
 unit_path = next(w for w in jobwall.service_text(job("x"), "job-ann-demo", "/c", []).split() if w.startswith("PATH="))[5:]
-os.environ["PATH"] = unit_path
+hook = {"INVOCATION_ID": "abc123", "SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "0"}
+os.environ.update(hook, PATH=unit_path, SALA_WALL_NFT="/srv/demo/o/nft", SALA_WALL_CONFIG="/srv/demo/o/c.json", GIT_SSH_COMMAND="/srv/demo/o/ssh",
+                  BASH_ENV="/srv/demo/o/env", PYTHONPATH="/srv/demo/o", HOME="/srv/demo/o")
 os.geteuid = lambda: 0
 pwd.getpwnam = lambda n: type("P", (), {"pw_dir": "/srv/demo/o", "pw_uid": 1, "pw_gid": 1})()
-jobwall.run = lambda argv, *a, **k: seen.append(argv)
+jobwall.run = lambda argv, timeout=60, data=None, env=None: (seen.append(argv), envs.append(env))
 try:
     with contextlib.redirect_stdout(io.StringIO()):
         jobwall.main(["account", "--board", "demo"])
-    jobwall.as_owner({"owner": "o"}, ["git", "status"])
+    started = dict(os.environ)
+    jobwall.as_owner({"owner": "o", "client": "/usr/bin/true"}, ["/usr/bin/true"])
 finally:
-    os.geteuid, pwd.getpwnam, jobwall.run, os.environ["PATH"] = real
+    os.geteuid, pwd.getpwnam, jobwall.run = real
+    os.environ.clear(); os.environ.update(real_env)
+check("as root, only what systemd hands a hook is kept of the environment it was started with",
+      started == dict(hook, PATH=jobwall.ROOT_PATH, HOME="/root", LANG="C.UTF-8"), started)
 check("the owner is reached through runuser by its full path", seen and os.path.isabs(seen[0][0]) and seen[0][0].endswith("/runuser"), (seen, unit_path))
+env = envs[0] if envs else {}
+check("nothing of the owner's is on the PATH there", env.get("PATH") and not [d for d in env["PATH"].split(":") if d.startswith("/srv/demo")], env)
+check("nor is a settings file, a stackshot checkout or a uv of the owner's used", (env.get("SALA_CONFIG"), env.get("SALA_STACKSHOT_CLIENT"), env.get("SALA_STACKSHOT_DIR"), env.get("SALA_STACKSHOT_UV"), env.get("PYTHONNOUSERSITE"))
+      == ("/dev/null", "/usr/bin/true", "", "/usr/local/lib/sala-jobs/tools/uv", "1") and env.get("HOME") == "/srv/demo/o" and not {"BASH_ENV", "PYTHONPATH", "SALA_ROOT"} & set(env), env)
 
 print("apply")
 q = wall("apply")
@@ -210,6 +229,8 @@ code = r("usr/local/lib/sala-jobs/code/job-ann-demo/canary")
 check("ExecStart is the copied script and its arguments, each quoted", 'ExecStart="%s/jobs/run.sh" "--say" "hello" "--n=3,4"' % code in s.splitlines(), s)
 check("the listed code is copied", os.path.isfile(code + "/jobs/run.sh") and os.path.isfile(code + "/jobs/helper.py"))
 check("nothing else of the repo is", not os.path.exists(code + "/projects") and not os.path.exists(code + "/other"))
+check("the code is the released one, not the owner's checkout", read(code + "/jobs/run.sh") == "#!/bin/bash\necho hello\n" and read(code + "/jobs/helper.py") == "print()\n",
+      read(code + "/jobs/run.sh") + read(code + "/jobs/helper.py"))
 check("the copy is not readable by others", stat.S_IMODE(os.stat(code + "/jobs/run.sh").st_mode) == 0o750 and stat.S_IMODE(os.stat(code).st_mode) == 0o750)
 check("the operations job runs as the board's operations user", "User=job-ops-demo" in read(r("etc/systemd/system/ops-report.service")))
 check("an on-demand job has a service and no timer", os.path.isfile(r("etc/systemd/system/by-hand.service")) and not os.path.exists(r("etc/systemd/system/by-hand.timer")))
@@ -528,6 +549,93 @@ git(p("listco"), "remote", "set-url", "origin", url)
 records([record(e) for e in ALL])
 q = wall("apply")
 check("fetched again: exit 0, and the line is gone", q.returncode == 0 and "not fetched" not in read(r("var/lib/sala-jobs/status.json")), q.stdout)
+
+print("nothing another account can write is read or run")
+had = snapshot()
+@contextlib.contextmanager
+def open_to_all(path):
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    os.chmod(path, mode | 0o002)
+    try:
+        yield
+    finally:
+        os.chmod(path, mode)
+put(p("sala-copy/bin/salamander"), "#!/bin/bash\n", 0o755)
+def config_with(**kw): put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json.good"))), **kw)))
+for label, path, extra in (("the settings file", p("config.json"), {}), ("a file of the list's clone", p("listco/list.json"), {}),
+                           ("the list's clone's git settings", p("listco/.git/config"), {}), ("a folder of sala", p("sala-copy/bin"), {"salamander": p("sala-copy")}),
+                           ("stackshot's client", p("bin/client"), {}), ("what the records command reads", p("records.json"), {})):
+    config_with(**extra)
+    with open_to_all(path):
+        q = wall("apply")
+    check(label + " others can write: exit 1, nothing changed", q.returncode == 1 and snapshot() == had and "can be changed by another account" in q.stdout
+          and "nothing was changed" in q.stdout, q.stdout + q.stderr[-600:])
+config_with()
+def code_refused(label, q, why):
+    check(label + ": its jobs are refused, their units stay, switched off",
+          q.returncode == 0 and "canary: refused: " in q.stdout and why in q.stdout and read(unit) == had[unit] and os.path.exists(off) and "canary.timer" not in read(p("active")).split(),
+          q.stdout + q.stderr[-600:])
+    config_with(); wall("apply")
+with open_to_all(CODECO + "/jobs/run.sh"):
+    q = wall("apply")
+code_refused("a file of the code's clone others can write", q, "can be changed by another account")
+config_with(clones={})
+code_refused("a repo with no clone", wall("apply"), "no root-owned clone")
+config_with(clones={REPO: p("nowhere")})
+code_refused("a clone that is not there", wall("apply"), "is no clone")
+put(CODECO + "/.git/objects/info/alternates", REPO + "/.git/objects\n")
+q = wall("apply")
+os.unlink(CODECO + "/.git/objects/info/alternates")
+code_refused("a clone that borrows another repo's objects", q, "borrows")
+os.makedirs(p("shared")); os.chmod(p("shared"), 0o777)
+clone(SRC, p("shared/released"))
+git(CODECO, "remote", "set-url", "origin", p("shared/released"))
+q = wall("apply")
+git(CODECO, "remote", "set-url", "origin", SRC)
+code_refused("a clone that fetches from a folder others can write", q, "can be changed by another account")
+os.symlink(p("shared/released/jobs/run.sh"), CODECO + "/.git/way-out")
+q = wall("apply")
+os.unlink(CODECO + "/.git/way-out")
+code_refused("a link that leads where others can write", q, "can be changed by another account")
+put(p("applier/jobwall.py"), read(os.path.join(ROOT, "lib", "jobwall.py")))
+with open_to_all(p("applier/jobwall.py")):
+    for verb in (["apply"], ["remove"], ["guard", "canary"], ["after", "canary"]):
+        q = sh(sys.executable, "-I", "-S", p("applier/jobwall.py"), *verb)
+        check("an applier others can write does not run " + verb[0], q.returncode == 1 and "this applier is not run" in q.stdout and snapshot() == had, q.stdout + q.stderr[-600:])
+check("a path that is no full path, or is not there", "not a full path" in jobwall.unsafe("listco") and "is not there" in jobwall.unsafe(p("nowhere")) and not jobwall.unsafe(p("nowhere"), missing_ok=True))
+check("and a root-owned one passes", not jobwall.unsafe("/usr/bin/env"), jobwall.unsafe("/usr/bin/env"))
+
+git(CODECO, "remote", "set-url", "origin", p("nowhere"))
+q = wall("apply")
+check("a code clone not fetched: exit 1, the last fetched code, and said so", q.returncode == 1 and not os.path.exists(off) and "the last fetched code is used" in q.stdout
+      and "not fetched" in read(r("var/lib/sala-jobs/status.json")), q.stdout)
+git(CODECO, "remote", "set-url", "origin", SRC)
+put(SRC + "/jobs/helper.py", "print('released later')\n"); commit(SRC)
+q = wall("apply")
+check("code released later is copied at the next pass", q.returncode == 0 and read(r("usr/local/lib/sala-jobs/code/job-ann-demo/canary/jobs/helper.py")) == "print('released later')\n", q.stdout)
+put(SRC + "/jobs/helper.py", "print()\n"); commit(SRC); wall("apply")
+
+print("nothing of the owner's runs: its settings file, its programs, its python files")
+ran = p("ran")
+trap = "#!/bin/sh\necho \"$0\" >> %s\nexit 1\n" % ran
+for name in ("uv", "python3", "python", "bash", "cat", "git", "systemctl", "runuser", "claude", "nft", "flock", "jq", "env"):
+    put(p("home/.local/bin", name), trap, 0o755)
+put(p("home/.config/salamander/config"), "echo settings >> %s\n" % ran)
+site = sh(sys.executable, "-c", "import site; print(site.getusersitepackages())").stdout.strip()
+put(os.path.join(site, "usercustomize.py"), "open(%r, 'a').write('python files\\n')\n" % ran)
+theirs = {"PATH": p("home/.local/bin") + ":" + os.environ["PATH"], "SALA_CONFIG": p("home/.config/salamander/config"), "SALA_STACKSHOT_CLIENT": p("home/.local/bin/uv"),
+          "SALA_STACKSHOT_UV": p("home/.local/bin/uv")}
+quiet()
+for _ in range(2):
+    put(p("journal"), "boom\n")
+    q = wall("after", "canary", env=dict(theirs, SERVICE_RESULT="exit-code", EXIT_CODE="exited", EXIT_STATUS="2", INVOCATION_ID="abc123"))
+publish(ALL + [new]); records([record(e) for e in ALL] + [record(new)])
+r2 = wall("apply", env=theirs)
+check("a run and a rejection are reported", sorted(posts()) == ["canary.service", "sala-wall-refused-newbie.service"], q.stdout + r2.stdout + read(p("client.log")))
+check("and nothing of the owner's ran", not read(ran), read(ran))
+shutil.rmtree(p("home/.local")); shutil.rmtree(p("home/.config/salamander")); os.makedirs(p("home/.config/salamander"))
+publish(ALL); records([record(e) for e in ALL]); wall("apply")
+put(p("journal"), "all done\n"); wall("after", "canary", env={"SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "0", "INVOCATION_ID": "abc123"})
 
 print("the firewall")
 os.unlink(p("nft.loaded"))

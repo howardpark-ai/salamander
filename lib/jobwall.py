@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """lib/jobwall.py — job walls: the root applier that makes this machine match the job records inside an approved list (docs/units.md, "Walled jobs").
 
-Standard library only, no model call. It runs as root from a ROOT-OWNED COPY of this one file (it imports nothing else of this checkout), with the
-account that runs sala ("the owner") doing everything that needs the owner's sign-in or files.
+Standard library only, no model call. It runs as root from a ROOT-OWNED COPY of this one file (it imports nothing else of this checkout). Root
+trusts nothing another account can write: the approved list and the code are read, by root, from root-owned clones, and what needs the sign-in of the
+account that runs sala ("the owner": the job records and the run reports) runs as that account, from root-owned programs only.
 
   apply [--dry-run]   one pass, what the applier's timer runs: read the approved list and the job records, then make accounts, code, the firewall
                       rule, units and switches match. A list or a record read that fails changes nothing and exits 1; a list's repo that
@@ -18,12 +19,13 @@ lane, project}]}: `repo` is the checkout as the record holds it, `code` the path
 runs (class, board, member, repo, script, args, sign_ins, account) leaves the job off; a difference in schedule or wording is reported, not applied.
 Every value is held to one allow rule (RULES). The job of an entry that breaks one is left as it was built: its record can switch it off, nothing else moves.
 
-The settings are /etc/sala-jobs/config.json, written by whoever installs the applier: owner, salamander (that checkout), list_repo, list_ref,
-list_path, records (the argv that prints the records as JSON, `{machine}` replaced) or client (stackshot's client.py), and optionally machine, env,
-refuse_ports, refuse_nets. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
+The settings are /etc/sala-jobs/config.json, written by whoever installs the applier: owner, salamander (a root-owned copy of this repo), list_repo (a
+root-owned clone of the list's repo), list_ref, list_path, client (a root-owned copy of stackshot's client.py), clones ({a `repo` of the list: the
+root-owned clone its code is read from}), and optionally records (the argv that prints the records as JSON, `{machine}` replaced; else the client's),
+machine, env, refuse_ports, refuse_nets. The settings, each path they name and everything under it must be root's and writable by no one else. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
 tests and are ignored when this runs as root.
 """
-import fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, subprocess, sys, tarfile, tempfile, time
+import fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, time
 
 MARK = "# written by sala jobwall: edits here are overwritten"
 TABLE = "sala_jobs"
@@ -40,6 +42,9 @@ NETS6 = ("::1/128", "fc00::/7", "fe80::/10", "ff00::/8")
 RETRY_DELAY = "5min"
 # guard and after inherit the walled unit's PATH, which holds no /usr/sbin, where nft and runuser are
 ROOT_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+TOOLS = "/usr/local/lib/sala-jobs/tools"      # the installer's root-owned uv, claude and the like
+# what systemd hands a unit's hooks: as root, nothing else of the environment it was started with is kept
+UNIT_ENV = ("INVOCATION_ID", "SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")
 OUTPUT_LINES = 200
 # The one rule for every value of the list or a record that reaches a unit file, a path, a unit or user name, a command line or the firewall rule. It says
 # what is allowed and is matched whole (`$` would let a last newline through), so no control character, NUL, %, $, quote, backslash or `../` gets in.
@@ -147,6 +152,59 @@ def remove(path):
         return False
 
 
+def unsafe(path, tree=False, missing_ok=False):
+    """Why an account other than root could change what PATH names, or ''. Each folder on the way and the target must be root's and writable by no one
+    else (a sticky folder on the way, as /tmp, lets no one replace another's entry); TREE: everything under it too, and where its links lead.
+    MISSING_OK: a path that is not there passes when every folder above it that is there does, so no one but root could make it.
+    The tests never run as root: there the running user and group count as root's."""
+    users, groups = {0, os.geteuid()}, {0, os.getegid()}
+
+    def shared(st, on_the_way):
+        if st.st_uid not in users:
+            return True
+        if stat.S_ISLNK(st.st_mode):
+            return False      # a link's own mode means nothing
+        wide = st.st_mode & stat.S_IWOTH or st.st_mode & stat.S_IWGRP and st.st_gid not in groups
+        return bool(wide) and not (on_the_way and st.st_mode & stat.S_ISVTX)
+
+    def way(target, missing_ok):
+        parts = [p for p in target.split("/") if p]
+        here = "/"
+        for i in range(len(parts) + 1):
+            here = os.path.join(here, parts[i - 1]) if i else here
+            try:
+                st = os.lstat(here)
+            except FileNotFoundError:
+                return "" if missing_ok else "%s is not there" % target
+            if shared(st, i < len(parts)):
+                return "%s can be changed by another account than root" % here
+        return ""
+
+    def stop(error):
+        raise error
+
+    if not os.path.isabs(path):
+        return "%s is not a full path" % path
+    try:
+        real = os.path.realpath(path)
+        why = way(os.path.abspath(path), missing_ok) or way(real, missing_ok)
+        if why or not tree or not os.path.lexists(real):
+            return why
+        for folder, folders, files in os.walk(real, onerror=stop):
+            for name in folders + files:
+                entry = os.path.join(folder, name)
+                st = os.lstat(entry)
+                if shared(st, False):
+                    return "%s can be changed by another account than root" % entry
+                if stat.S_ISLNK(st.st_mode):
+                    why = way(os.path.realpath(entry), True)
+                    if why:
+                        return why
+    except OSError as e:
+        return "%s was not checked: %s" % (path, one_line(e))
+    return ""
+
+
 def run(argv, timeout=60, data=None, env=None, binary=False):
     try:
         # a job's output is any bytes: what is not UTF-8 is replaced, never a reason to stop
@@ -161,7 +219,10 @@ def load_config():
             cfg = json.load(f)
     except (OSError, ValueError) as e:
         raise Stop("the settings %s cannot be read: %s" % (config_path(), one_line(e)))
-    need = ["owner", "salamander", "list_repo", "list_path"] + ([] if cfg.get("records") else ["client"])
+    why = unsafe(config_path())
+    if why:
+        raise Stop("the settings are not used: " + why)
+    need = ["owner", "salamander", "list_repo", "list_path", "client"]
     missing = [k for k in need if not cfg.get(k)]
     if missing:
         raise Stop("the settings %s name no %s" % (config_path(), ", ".join(missing)))
@@ -170,31 +231,98 @@ def load_config():
     return cfg
 
 
-def as_owner(cfg, argv, timeout=60, data=None, env=None, binary=False):
-    """ARGV as the owner, with a clean environment: the owner's files and sign-in are never read by root."""
+def owner_path():
+    """Where a program is looked for when it runs as the owner: folders only root can change. The owner's own (~/.local/bin) are not among them."""
+    return [d for d in [at(TOOLS), "/usr/local/bin"] + ROOT_PATH.split(":") if not unsafe(d)]
+
+
+def as_owner(cfg, argv, timeout=60, data=None, env=None):
+    """ARGV, a program only root can change, as the owner: for what needs the owner's sign-in. The environment points it at no program or settings file
+    of the owner's: those would be run too."""
     if os.geteuid() == 0:
         pw = pwd.getpwnam(cfg["owner"])
-        base = {"HOME": pw.pw_dir, "PATH": "%s/.local/bin:/usr/local/bin:/usr/bin:/bin" % pw.pw_dir, "XDG_RUNTIME_DIR": "/run/user/%d" % pw.pw_uid, "LANG": "C.UTF-8"}
+        base = {"HOME": pw.pw_dir, "XDG_RUNTIME_DIR": "/run/user/%d" % pw.pw_uid, "LANG": "C.UTF-8"}
         argv = [shutil.which("runuser") or "runuser", "-u", cfg["owner"], "--"] + argv      # named in full: the clean PATH below does not hold it
     else:
         base = dict(os.environ)
+    # SALA_CONFIG is sourced by the shell, and sala falls back to ~/stackshot and ~/.local/bin/uv
+    base.update({"PATH": ":".join(owner_path()), "SALA_CONFIG": "/dev/null", "SALA_STACKSHOT_CLIENT": cfg.get("client") or "", "SALA_STACKSHOT_DIR": "",
+                 "SALA_STACKSHOT_UV": at(TOOLS + "/uv"), "PYTHONNOUSERSITE": "1"})
     base.update(cfg.get("env") or {})
     base.update(env or {})
-    return run(argv, timeout, data, base, binary)
+    return run(argv, timeout, data, base)
+
+
+def unsafe_programs(cfg):
+    """Why what the applier has the owner run could be changed by another account than root, or ''."""
+    client_root = os.path.dirname(cfg["client"])
+    if cfg["client"].endswith("/stackshot/fleet/client.py"):
+        client_root = os.path.dirname(os.path.dirname(client_root))
+    return unsafe(cfg["salamander"], tree=True) or unsafe(client_root, tree=True) or unsafe(cfg["client"])
+
+
+def sala(cfg, args, timeout=90, data=None, env=None):
+    """`sala ARGS` as the owner, from the root-owned copy."""
+    why = unsafe_programs(cfg)
+    if why:
+        return subprocess.CompletedProcess(args, 126, "", why)
+    return as_owner(cfg, [os.path.join(cfg["salamander"], "bin", "salamander")] + args, timeout, data, env)
+
+
+# ---- root's own clones -----------------------------------------------------------------------------------------------------------------------
+
+def root_git(repo, args, binary=False):
+    env = {"HOME": os.environ.get("HOME", "/") if os.geteuid() else "/root", "PATH": ROOT_PATH, "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
+    return run(["git", "-C", repo] + args, 120, None, env, binary)
+
+
+def unsafe_clone(repo, remote):
+    """Why root does not read from the clone REPO, or ''. A clone that borrows objects or fetches from a folder another account can write is that
+    account's to fill."""
+    if not os.path.isdir(os.path.join(repo, ".git")):
+        return "%s is no clone with a .git folder of its own" % repo
+    why = unsafe(repo, tree=True)
+    if why:
+        return why
+    if any(os.path.exists(os.path.join(repo, ".git", f)) for f in ("commondir", "objects/info/alternates")):
+        return "%s borrows another repo's objects" % repo
+    url = root_git(repo, ["remote", "get-url", remote]).stdout.strip() if remote else ""
+    url = url[len("file://"):] if url.startswith("file://") else url
+    if url and (url.startswith(("/", ".")) or ":" not in url):      # a folder on this machine
+        return unsafe(os.path.join(repo, url), tree=True, missing_ok=True)
+    return ""
+
+
+def released(cfg, repo, fetched):
+    """-> (the commit at list_ref of the root-owned clone REPO, whether its fetch failed), fetched once in a pass into FETCHED; raises ValueError."""
+    if repo not in fetched:
+        ref = cfg["list_ref"]
+        remote = ref.split("/")[0] if "/" in ref else ""
+        why = unsafe_clone(repo, remote)
+        if why:
+            raise ValueError(why)
+        failed = False
+        if remote:
+            p = root_git(repo, ["fetch", "--quiet", remote])
+            failed = p.returncode != 0
+            if failed:
+                say("%s was not fetched: %s" % (repo, one_line(p.stderr)))
+        p = root_git(repo, ["rev-parse", "--verify", "--quiet", ref + "^{commit}"])
+        if p.returncode != 0:
+            raise ValueError("%s has no %s" % (repo, ref))
+        fetched[repo] = (p.stdout.strip(), failed)
+    return fetched[repo]
 
 
 # ---- the approved list and the records -------------------------------------------------------------------------------------------------------
 
-def read_list(cfg):
+def read_list(cfg, fetched):
     """-> (the entries, whether they are an older fetch's because this one failed)."""
-    git = ["git", "-C", cfg["list_repo"]]
-    stale = False
-    if "/" in cfg["list_ref"]:
-        p = as_owner(cfg, git + ["fetch", "--quiet", cfg["list_ref"].split("/")[0]])
-        stale = p.returncode != 0
-        if stale:
-            say("the list's repo was not fetched: " + one_line(p.stderr))
-    p = as_owner(cfg, git + ["show", "%s:%s" % (cfg["list_ref"], cfg["list_path"])])
+    try:
+        commit, stale = released(cfg, cfg["list_repo"], fetched)
+    except ValueError as e:
+        raise Stop("the approved list was not read: %s" % e)
+    p = root_git(cfg["list_repo"], ["show", "%s:%s" % (commit, cfg["list_path"])])
     if p.returncode != 0:
         raise Stop("the approved list was not read: " + one_line(p.stderr))
     try:
@@ -206,8 +334,15 @@ def read_list(cfg):
 
 
 def read_records(cfg):
-    argv = cfg.get("records") or ["python3", cfg.get("client"), "get", "jobs", "--machine", "{machine}", "--json"]
-    p = as_owner(cfg, [a.replace("{machine}", cfg["machine"]) for a in argv])
+    argv = [a.replace("{machine}", cfg["machine"]) for a in cfg.get("records") or ["python3", cfg["client"], "get", "jobs", "--machine", "{machine}", "--json"]]
+    program = shutil.which(argv[0], path=":".join(owner_path()))
+    if not program:
+        raise Stop("the job records were not read: %s is in no folder only root can change" % argv[0])
+    for word in [program] + [a for a in argv[1:] if os.path.isabs(a)]:
+        why = unsafe(word)
+        if why:
+            raise Stop("the job records were not read: " + why)
+    p = as_owner(cfg, [program] + argv[1:])
     if p.returncode != 0:
         raise Stop("the job records were not read: " + one_line(p.stderr or p.stdout))
     try:
@@ -383,17 +518,21 @@ def ensure_accounts(accounts):
     return {a: ids for a in accounts for ids in [account_ids(a)] if ids}
 
 
-def ensure_code(cfg, e, account, gid):
-    """The listed paths of the released commit (the checkout's HEAD), in a root-owned folder only the wall reads. -> the folder; raises ValueError."""
+def ensure_code(cfg, e, account, gid, fetched):
+    """The listed paths of the released commit (list_ref of the root-owned clone of the entry's repo), in a root-owned folder only the wall reads.
+    -> the folder; raises ValueError."""
     dest = os.path.join(lib_dir(), "code", account, e["name"])
-    git = ["git", "-C", e["repo"]]
-    p = as_owner(cfg, git + ["rev-parse"] + ["HEAD:" + c for c in e["code"]])
+    clone = (cfg.get("clones") or {}).get(e["repo"])
+    if not clone:
+        raise ValueError("the settings name no root-owned clone of its repo")
+    commit = released(cfg, clone, fetched)[0]
+    p = root_git(clone, ["rev-parse"] + [commit + ":" + c for c in e["code"]])
     if p.returncode != 0:
         raise ValueError("its code is not in the released commit: " + one_line(p.stderr))
     stamp = json.dumps({"code": e["code"], "script": e["script"], "objects": p.stdout.split(), "gid": gid})
     if read(os.path.join(dest, ".tree")) == stamp:
         return dest
-    p = as_owner(cfg, git + ["archive", "--format=tar", "HEAD", "--"] + e["code"], binary=True)
+    p = root_git(clone, ["archive", "--format=tar", commit, "--"] + e["code"], binary=True)
     if p.returncode != 0:
         raise ValueError("its code was not read: " + one_line(p.stderr.decode("utf-8", "replace")))
     for d, mode, group in ((lib_dir(), 0o755, None), (os.path.join(lib_dir(), "code"), 0o755, None), (os.path.dirname(dest), 0o750, gid)):
@@ -679,8 +818,8 @@ def decide(cfg, entries, records):
 
 
 def report_run(cfg, unit, lines, env):
-    """A run of UNIT, or what stands for one, given to the owner's `sala job alert walled`, which keeps the record and posts and closes the failure."""
-    p = as_owner(cfg, [os.path.join(cfg["salamander"], "bin", "salamander"), "job", "alert", "walled", unit], 90, lines, env)
+    """A run of UNIT, or what stands for one, given to `sala job alert walled` as the owner, which keeps the record and posts and closes the failure."""
+    p = sala(cfg, ["job", "alert", "walled", unit], 90, lines, env)
     for line in (p.stderr or "").splitlines():
         say(line)
     if p.returncode != 0:
@@ -713,7 +852,11 @@ def alert_rejected(cfg, rejected):
 
 
 def apply(cfg, dry=False):
-    (entries, stale), records = read_list(cfg), read_records(cfg)
+    why = unsafe_programs(cfg)
+    if why:
+        raise Stop(why)
+    fetched = {}
+    (entries, stale), records = read_list(cfg, fetched), read_records(cfg)
     jobs, refused, left, report, rejected = decide(cfg, entries, records)
     if stale:
         report.insert(0, "the list's repo was not fetched: the last fetched list is applied, so a later change to it has not taken effect")
@@ -731,12 +874,16 @@ def apply(cfg, dry=False):
         try:
             if j["account"] not in ids:
                 raise ValueError("account %s was not made" % j["account"])
-            j["code"] = ensure_code(cfg, j["e"], j["account"], ids[j["account"]][1])
+            j["code"] = ensure_code(cfg, j["e"], j["account"], ids[j["account"]][1], fetched)
             j["runner"] = interpreter(j["e"]["script"], os.path.join(j["code"], j["e"]["script"]))
         except (ValueError, OSError, tarfile.TarError) as e:
             refused[name] = rejected[name] = one_line(e)
             report.append("%s: refused: %s" % (name, refused[name]))
             unbuilt[name] = jobs.pop(name)
+    for repo, (_, failed) in sorted(fetched.items()):
+        if failed and repo != cfg["list_repo"]:
+            stale = True
+            report.append("%s was not fetched: the last fetched code is used, so a later change to it has not taken effect" % repo)
     # only a job the list no longer holds (or a finished one-off, or an archived one) loses its units; a refused one keeps its last good ones, switched off.
     # A run of a unit that goes, or moves to another wall, is stopped while its code and its user's place in the rule are still there.
     built = {name: wall_of(name) for name in walled_units()}
@@ -851,7 +998,6 @@ def after(cfg, job):
     started = run(command("SYSTEMCTL", "systemctl") + ["show", "--timestamp=unix", "-p", "ExecMainStartTimestamp", "--value", unit], 10).stdout.strip()
     env = {k: os.environ.get(k, "") for k in ("SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")}
     env["SALA_WALL_STARTED"] = started.lstrip("@")
-    sala = os.path.join(cfg["salamander"], "bin", "salamander")
     p = report_run(cfg, unit, lines, env)
     if "retry" in (p.stdout or "").splitlines():
         q = run(command("SYSTEMD_RUN", "systemd-run") + ["--quiet", "--collect", "--unit=sala-wall-retry-" + job, "--on-active=" + RETRY_DELAY, "--timer-property=AccuracySec=1s",
@@ -861,7 +1007,7 @@ def after(cfg, job):
     skipped = any(l.strip().startswith("sala-run-skipped:") for l in lines.splitlines())
     if env["SERVICE_RESULT"] == "success" and unit_value(text, "X-Job-Trigger") == "one-off" and not skipped:
         write(state_file("done", job), unit_value(text, "X-Sala-Entry") + "\n")      # the applier removes its timer, whatever the record says
-        p = as_owner(cfg, [sala, "job", "archive", job], 90)
+        p = sala(cfg, ["job", "archive", job])
         if p.returncode != 0:
             say("%s: the one-off ran but its record was not archived: %s" % (job, one_line(p.stderr)))
     return 0
@@ -905,8 +1051,15 @@ def locked(fn):
 
 def main(argv):
     verb, args = (argv[0] if argv else ""), argv[1:]
-    if os.geteuid() == 0:
-        os.environ["PATH"] = ROOT_PATH
+    if os.geteuid() == 0:      # whoever started it, no variable of theirs reaches what root runs
+        kept = {k: os.environ[k] for k in UNIT_ENV if k in os.environ}
+        os.environ.clear()
+        os.environ.update(kept, HOME="/root", LANG="C.UTF-8")
+    os.environ["PATH"] = ROOT_PATH
+    why = "" if verb == "account" else unsafe(os.path.abspath(__file__))      # `account` only prints a name
+    if why:
+        say("this applier is not run: %s; nothing was changed" % why)
+        return 1
     try:
         if verb == "apply" and args in ([], ["--dry-run"]):
             return apply(load_config(), True) if args else locked(lambda: apply(load_config()))
