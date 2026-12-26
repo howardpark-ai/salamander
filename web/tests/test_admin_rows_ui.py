@@ -7,12 +7,15 @@ page's own rail. The routes' refusals are test_admin_pages.py. All names are inv
 
 from __future__ import annotations
 
+import json
+import urllib.request
+
 import pytest
 
 from conftest import NAME
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
-from helpers_v3_bar_ui import open_at, put_advanced
+from helpers_v3_bar_ui import open_at
 from helpers_v3_rail_ui import SHOWN, open_drawer, press
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from test_runners_entry_ui import board, fronted  # noqa: F401  (the fixtures that put the board's runners page in front of the server)
@@ -34,6 +37,13 @@ def server():
     s.close()
 
 
+def save_advanced(served, on: bool) -> None:
+    """The saved Advanced switch, sent as the admin: with a board server named, a request with no identity is refused."""
+    req = urllib.request.Request(served["url"] + "/sessions/api/prefs",   # the front forwards the app's own paths under this prefix
+                                 data=json.dumps({"v3Advanced": on}).encode(), method="PUT", headers={"Content-Type": "application/json", HEADER: ADMIN})
+    urllib.request.urlopen(req, timeout=10).read()
+
+
 @pytest.fixture
 def signed(board, served, browser, monkeypatch, server, key):  # noqa: F811
     """Opens `path` as `who` in a window of `size`."""
@@ -42,7 +52,7 @@ def signed(board, served, browser, monkeypatch, server, key):  # noqa: F811
     monkeypatch.setenv("SALA_BOARD_URL", served["url"] + "/")
 
     def at(who, size=DESKTOP, path="/chat", advanced=True, ready="!!document.getElementById('v3-go-overview')"):
-        put_advanced({"url": served["url"] + "/sessions"}, advanced)   # the front forwards the app's own paths under this prefix
+        save_advanced(served, advanced)
         browser.send("Network.enable")
         browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: who}})
         if path.endswith("/terminal"):   # the terminal page loads none of the app's scripts open_at waits for
