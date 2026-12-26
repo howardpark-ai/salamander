@@ -74,6 +74,8 @@ PRICES = {
     "claude-haiku-5-5": (0.1, 0.125, 0.2, 0.01, 0.5),
     "claude-haiku-4-5": (1, 1.25, 2, 0.10, 5),
 }
+# a clone's remote served over the network: a scheme git speaks itself, or [user@]host:path. Not `file:`, another scheme or `helper::address`.
+NETWORK_URL = r"(https?|ssh|git)://[^/]+(/.*)?|(?![A-Za-z0-9+.-]+://)([^/:\[]*@)?(\[[^/\]]*\]|[^/:]+):(?!:).*"
 # The one rule for every value of the list or a record that reaches a unit file, a path, a unit or user name, a command line or the firewall rule. It says
 # what is allowed and is matched whole (`$` would let a last newline through), so no control character, NUL, %, $, quote, backslash or `../` gets in.
 _SLUG = r"[a-z0-9][a-z0-9_.-]{0,60}"
@@ -353,11 +355,11 @@ def sala(cfg, args, timeout=90, data=None, env=None):
 
 # ---- root's own clones -----------------------------------------------------------------------------------------------------------------------
 
-def root_git(repo, args, binary=False):
+def root_git(repo, args, binary=False, git_dir=".git"):
     """git on REPO's own .git with none of the caller's environment: GIT_DIR, HOME or GIT_CONFIG_* would each name something else to read."""
     env = {"HOME": pwd.getpwuid(os.geteuid()).pw_dir, "PATH": ROOT_PATH, "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
-    # --git-dir: of a .git that is no repository git would read the one around it. -C keeps a remote's relative path where unsafe_clone reads it
-    return run(["git", "-C", repo, "--git-dir=.git"] + args, 120, None, env, binary)
+    # --git-dir: of a .git that is no repository git would read the one around it
+    return run(["git", "-C", repo, "--git-dir=" + git_dir] + args, 120, None, env, binary)
 
 
 def unsafe_clone(repo, remote):
@@ -376,13 +378,23 @@ def unsafe_clone(repo, remote):
     fields = p.stdout.split("\0")      # scope, name, scope, name
     if any(fields[i] in ("local", "worktree") and fields[i + 1].startswith(("include.", "includeif.")) for i in range(0, len(fields) - 1, 2)):
         return "%s has git settings that include another file" % repo
-    url = root_git(repo, ["remote", "get-url", remote]).stdout.strip() if remote else ""
+    p = root_git(repo, ["remote", "get-url", remote])
+    if p.returncode != 0:      # git would take the name itself for a path
+        return "%s has no remote %s" % (repo, remote)
+    url = p.stdout.rstrip("\n")
     if url.startswith("file://") and "%" in url:      # git decodes it, so the folder checked below would not be the one read
         return "%s fetches from an escaped file URL" % repo
-    url = url[len("file://"):] if url.startswith("file://") else url
-    if url and (url.startswith(("/", ".")) or ":" not in url):      # a folder on this machine
-        folder = os.path.join(repo, url)
-        return unsafe(folder, tree=True, missing_ok=True) or exposed(folder)
+    folder = url[len("file://"):] if url.startswith("file://") else url
+    if not folder.startswith("/"):
+        return "" if re.fullmatch(NETWORK_URL, url) else "%s fetches from neither a network URL nor a full path" % repo
+    why = unsafe(folder, tree=True) or exposed(folder)
+    if why:
+        return why
+    # git goes on to <folder>.git, or where a .git file points, when the folder itself holds no repository: what was checked must be what is read
+    dot = os.path.join(folder, ".git")
+    own_dir = ".git" if os.path.lexists(dot) else "."
+    if os.path.lexists(dot) and not os.path.isdir(dot) or root_git(folder, ["rev-parse", "--git-dir"], git_dir=own_dir).returncode != 0:
+        return "%s fetches from a path that is no repository itself" % repo
     return ""
 
 
@@ -1314,12 +1326,21 @@ def uninstall():
     # whatever installs the applier reads this and leaves it off: a removal holds until someone deletes the file and installs it again
     write(removed_path(), "removed by jobwall.py remove: delete this file to install the applier again\n")
     names = walled_units()
+    running = []
     for name in sorted(names):
-        systemctl("stop", name + ".service")
+        if not stop_run(name):     # it keeps its units, code, user and place in the rule, and nothing starts it again
+            if os.path.exists(os.path.join(units_dir(), name + ".timer")):
+                systemctl("disable", "--now", name + ".timer")
+            write(state_file("off", name), "removing: its run was not stopped\n")
+            running.append(name)
+            continue
         drop_unit(name)
         say("%s: removed" % name)
     if names:
         systemctl("daemon-reload")
+    if running:
+        say("not removed, run this again: the run of %s was not stopped; the users, code and firewall rule stay" % ", ".join(running))
+        return 1
     run(command("NFT", "nft") + ["delete", "table", "inet", TABLE])
     failed = []
     for account in made_accounts():
