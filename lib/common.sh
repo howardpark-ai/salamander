@@ -21,7 +21,7 @@ SALA_CONFIG="${SALA_CONFIG:-$HOME/.config/salamander/config}"
 : "${SALA_RC_CAPACITY:=32}"                       # served sessions (CLI default 32)
 : "${SALA_RC_RESTART_DELAY:=30}"                  # seconds between server relaunches
 : "${SALA_TZ:=}"                                  # timezone for names/logs and every time sala shows (an IANA name); empty = this machine's local time
-: "${SALA_BACK_CWD:=}"                            # the background brief's folder: `spawn --role back` starts there without --cwd (empty = $HOME), and every wake and relaunch of a project's back agent runs there (empty = it keeps its folder; back_cwd_r; the exception is under THE FOLDER OF A BACK AGENT)
+: "${SALA_BACK_CWD:=}"                            # the background brief's folder: `spawn --role back` starts there without --cwd (empty = $HOME), and every wake and relaunch of a back agent runs there (empty = it keeps its folder; back_cwd_r; the exception is under THE FOLDER OF A BACK AGENT)
 : "${SALA_SLACK_CWD:=}"                           # where `spawn --role front --surface slack` starts without --cwd (the directory of the Slack brief); empty = the spawn is refused (no fallback)
 : "${SALA_SCOPES:=}"                              # the scopes sessions are named by (<scope>-<project>-…), space-separated; empty = none. The web UI takes them from this first, and from stackshot's own settings file only when this is empty or unset
 : "${SALA_DEFAULT_SCOPE:=}"                       # the scope a page outside every scope's directory is named in; empty = the first of SALA_SCOPES
@@ -4519,7 +4519,7 @@ ledger_cwd() {
     CWD_SAID="pane-map folder ${old:-none} → $dir"
     ! ledger_frozen || CWD_SAID="$CWD_SAID (recorded when the freeze lifts)"
 }
-# back_cwd_r <var> <session> → 0, <var> = SALA_BACK_CWD's real path: <session> is a project's back agent (sessions.py back-agent) and the
+# back_cwd_r <var> <session> → 0, <var> = SALA_BACK_CWD's real path: <session> is a back agent (sessions.py back-agent) and the
 # setting names a folder a relaunch can be put in. 1, <var> empty, otherwise (unset, no such folder, a relative path, SALA_SESSIONS=off, any
 # other session): the session keeps its folder
 back_cwd_r() {
