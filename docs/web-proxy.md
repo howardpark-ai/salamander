@@ -483,9 +483,9 @@ Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What
 What the second machine needs of its own, and what is lost:
 
 - The same app sign-in secret and allow list as the first machine, or an app cookie made on one is refused on the other.
-- An emergency sign-in link made there is good for the screens only: the sessions' side does not know its session.
+- An emergency sign-in link's session is made and held there: a call that reaches the sessions' side with only its cookie is not signed in.
 - The pages read the language and the Advanced switch from that machine's prefs, while `/api/prefs` writes on the sessions' machine.
-- Page loads no longer tell `sala where` which machine the visit came from.
+- A page load answered there records nothing for `sala where`.
 - Until sala-web can be told to serve the screen routes only, the process there is the whole app. This proxy sends it nothing else.
 
 ## Check it
