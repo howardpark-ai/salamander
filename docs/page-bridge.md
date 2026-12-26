@@ -37,6 +37,7 @@ It calls `postMessage(string)` and hears answers on `onmessage`.
 
 - The page matches `type` and `id` to its question, and ignores any other message, text that is not JSON included.
 - The page hands `subscription` to the server as it is, and names its `endpoint` to drop it.
+- The server reads `endpoint`, `keys.p256dh` and `keys.auth` from it (`webpush.py`).
 - A `withdraw` that is true is passed to the server with the subscription.
 - When `on` was asked, an `error` of `blocked` shows the blocked line, and any other error or a missing `subscription` shows the failed one.
 - The page waits 10 seconds for `status` and `off`, 120 seconds for `on` after a press of the switch, and 30 seconds for `on` as the page opens.
