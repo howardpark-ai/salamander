@@ -29,3 +29,19 @@ Keep the port closed to everyone but that server.
 The install starts no agent and signs nobody in. The person runs `claude auth login` once, in the VM's shell. The agents are then started
 with `sala spawn` (the chat session in `~/cos/front`, the background agent in `~/cos/back`). A daily timer (`update.sh`) fast-forwards the
 checkout and runs the install again.
+
+## Two machines, one person (`--node`)
+
+One person's sala can run on two VMs. Install each with `--node`, and exactly one of them also with `--home-jobs`:
+
+    ~/salamander/contrib/member/install.sh --node --home-jobs --board example --email person@example.com \
+        --proxy-key-file /path/proxy.key --tls-cert /path/tls.crt --tls-key /path/tls.key
+
+The machine with `--home-jobs` (the home) names the chat session and runs the jobs that must run once: the background-agent starter,
+the daily release, the timings refresh, the PR-watcher cleanup and the unit-gap check. The other machine runs none of them, names no chat
+session, and refuses to install while a merge queue file there says `mode = "on"`. Without `--home-jobs` anywhere, those jobs run nowhere.
+
+A node gets no role files and no agent keys (`--mcp-url` is refused), and its checkout is `~/salamander` on both machines. It has no
+update timer: bring both checkouts to one commit and run the install again. The release and timings jobs need `gh` signed in on the home.
+
+To move the home, run the install again on the old home without `--home-jobs` (it stops the jobs there), then on the new one with it.
