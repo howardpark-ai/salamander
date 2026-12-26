@@ -4519,7 +4519,7 @@ ledger_cwd() {
     CWD_SAID="pane-map folder ${old:-none} → $dir"
     ! ledger_frozen || CWD_SAID="$CWD_SAID (recorded when the freeze lifts)"
 }
-# back_cwd_r <var> <session> → 0, <var> = SALA_BACK_CWD's real path: <session> is a project's back agent (sessions.py back-agent) and the
+# back_cwd_r <var> <session> → 0, <var> = SALA_BACK_CWD's real path: <session> is a back agent (sessions.py back-agent) and the
 # setting names a folder a relaunch can be put in. 1, <var> empty, otherwise (unset, no such folder, a relative path, SALA_SESSIONS=off, any
 # other session): the session keeps its folder
 back_cwd_r() {

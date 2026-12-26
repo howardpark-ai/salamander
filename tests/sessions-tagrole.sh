@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# `sala sessions tag --role` on a row with no project (a throwaway): refused with a one-line message that says to give the row a
-# project first, and nothing is written. A role that comes with a project (the same command, or a project already on the row) still
-# works, `--project` alone still works, and a row that already has project and role can change its role. On the old code the bare role
-# was written, and the row then looked like a project agent. A sandbox HOME and state dir; no tmux server, no claude.
+# `sala sessions tag --role` on a row with no project (a board's front or back agent belongs to none): the role is written, the
+# project stays empty, a throwaway tag ends, and a back one is a back agent (`sessions back-agent`). A role with a project works as
+# before. On the old code the bare role was refused. A sandbox HOME and state dir; no tmux server, no claude.
 # Usage: bash tests/sessions-tagrole.sh   (exit 0 = pass)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME
@@ -28,17 +27,17 @@ mk() { ledger_write add "$1" "$2" "$1" "$HOME/$1" >/dev/null 2>&1; }
 
 echo "== tag --role on a row with no project"
 mk thrw 33333333-0000-4000-8000-000000000001
+sessions_set thrw throwaway=1 >/dev/null 2>&1
+[ "$(q thrw throwaway)" = '"1"' ] || bad "no throwaway tag to start from"
 cp "$REG" "$HOME/reg.before"
+out=$("$SALA" sessions tag thrw --role front --dry-run 2>&1); rc=$?
+[ "$rc" = 0 ] && cmp -s "$REG" "$HOME/reg.before" && ok "--dry-run writes nothing" || bad "dry run: rc=$rc $out"
 for r in front back; do
     out=$("$SALA" sessions tag thrw --role $r 2>&1); rc=$?
-    [ "$rc" != 0 ] && [ "$(echo "$out" | wc -l)" = 1 ] && echo "$out" | grep -q "give the row a project first" \
-        && ok "--role $r on a no-project row: refused, one line ($out)" || bad "--role $r: rc=$rc $out"
+    [ "$rc" = 0 ] && [ "$(q thrw role)" = "\"$r\"" ] && [ "$(q thrw project)" = null ] && ok "--role $r on a no-project row: set, still no project" || bad "--role $r: rc=$rc $out"
 done
-[ "$(q thrw role)" = null ] && [ "$(q thrw project)" = null ] && cmp -s "$REG" "$HOME/reg.before" && ok "nothing written: role and project stay empty, the file is byte-identical" || bad "row changed: $(q thrw role) $(q thrw project)"
-out=$("$SALA" sessions tag thrw --role front --dry-run 2>&1); rc=$?
-[ "$rc" != 0 ] && cmp -s "$REG" "$HOME/reg.before" && ok "--dry-run refuses too" || bad "dry run: rc=$rc $out"
-out=$("$SALA" sessions tag thrw --role front --surface slack 2>&1); rc=$?
-[ "$rc" != 0 ] && [ "$(q thrw role)" = null ] && ok "--role front --surface slack on a no-project row: refused" || bad "slack: rc=$rc $out"
+[ "$(q thrw throwaway)" = null ] && ok "the throwaway tag ended" || bad "throwaway: $(q thrw throwaway)"
+python3 "$ROOT/lib/sessions.py" back-agent thrw --file "$REG" >/dev/null 2>&1 && ok "a back agent of no project is a back agent" || bad "back-agent refused thrw"
 
 echo "== a role with a project still works"
 out=$("$SALA" sessions tag thrw --project projects/general --role back 2>&1); rc=$?

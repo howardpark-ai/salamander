@@ -47,7 +47,7 @@ class Session:
     aliases: tuple[str, ...] = ()  # the names the agent had before (the registry row's aliases)
     surface: str | None = None  # "slack" for a front agent that answers the owner on Slack (the registry row's or the roles entry's surface); None is a sala session
     own_project: str | None = None  # the project the registry row names, when the row is marked no_role or carries a role (the fallback when stackshot's roles map misses the session), else None
-    row_role: str | None = None  # the role the registry row carries (the fallback when the roles map misses the session; None for a no_role row), else None
+    row_role: str | None = None  # the role the registry row carries, with a project or without (the fallback when the roles map misses the session; None for a no_role row), else None
     sleeping: str | None = None  # the ISO-Z time a sleeping session went to sleep (sala's marker); None for every live one. A sleeper has no process: pid 0, status "sleeping"
 
     @property
@@ -818,11 +818,11 @@ def attach_agent_ids(sessions: list[Session], rows: list[dict]) -> None:
         s.aliases = tuple(a for a in row.get("aliases") or [] if isinstance(a, str) and a)
         if row.get("surface") == "slack":
             s.surface = "slack"
-        if isinstance(row.get("project"), str) and row["project"]:
-            if isinstance(row.get("role"), str) and row["role"]:
-                s.own_project, s.row_role = row["project"], row["role"]   # an agent the roles map may miss (its project page moved or became a redirect): the row still names project and role
-            elif row.get("no_role"):
-                s.own_project = row["project"]   # `spawn --role none`: the row, not stackshot's roles map, knows the project
+        project = row["project"] if isinstance(row.get("project"), str) and row["project"] else None
+        if isinstance(row.get("role"), str) and row["role"]:
+            s.own_project, s.row_role = project, row["role"]   # an agent the roles map may miss (an agent of no project; a project page that moved or became a redirect): the row still names role and any project
+        elif row.get("no_role"):
+            s.own_project = project   # `spawn --role none`: the row, not stackshot's roles map, knows the project
 
     for s in sessions:   # the conversation first, for every session, so a name match never takes a row another session owns by it
         take(s, by_sid.get(s.session_id))
@@ -933,7 +933,7 @@ def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[s
         r = role_entry(s, roles, by_id)
         s.role = r.get("role")
         s.project = r.get("project")
-        if not s.project and s.own_project:   # the roles map misses the session (a no_role session is on no agents map; an agent's page may be a redirect): its registry row gives the project, and the role when the map has none
+        if not s.project:   # the roles map misses the session (a no_role session or an agent of no project is on no agents map; an agent's page may be a redirect): its registry row gives the project, and the role when the map has none
             s.project = s.own_project
             s.role = s.role or s.row_role
         if r.get("surface") == "slack":   # the roles file's entry says so too (only when slack); the registry row's mark, set by attach_agent_ids, stays

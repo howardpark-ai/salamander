@@ -480,8 +480,6 @@ def cmd_tag(R, a):
     row = find_session(R, a.args[0])
     if row.get("state") != "live":
         raise RegistryError("session '%s' (%s) is retired: a retired row is not tagged" % (row.get("name"), row["id"]))
-    if role is not None and not (proj or row.get("project")):   # a role on a row with no project would make a throwaway look like a project agent
-        raise RegistryError("refused: %s has no project, so --role %s is not set: give the row a project first (--project <page key>, in the same command or before)" % (row.get("name"), role))
     if surface == "slack" and (role or row.get("role")) != "front":
         raise RegistryError("a slack agent is a front agent: give --surface slack with --role front (the row's role is %s)" % (role or row.get("role") or "not set"))
     if role == "back" and surface != "sala" and row_surface(row):
@@ -891,12 +889,12 @@ def cmd_front_names(R, a):
 
 
 def cmd_back_agent(R, a):
-    """Read-only: exit 0 when the one live row named <name> is a project's background agent by its own row (role back, a project, no side
+    """Read-only: exit 0 when the one live row named <name> is a background agent by its own row (role back, of a project or of none, no side
     session), else 1. A relaunch asks it which folder to start in (lib/common.sh back_cwd_r), so nothing is read from the project record."""
     if len(a.args) != 1:
         raise RegistryError("back-agent needs exactly one session name")
     rows = [r for r in R.rows.values() if r.get("state") == "live" and r.get("name") == a.args[0]]
-    if len(rows) != 1 or rows[0].get("side") or rows[0].get("role") != "back" or not str(rows[0].get("project") or "").strip():
+    if len(rows) != 1 or rows[0].get("side") or rows[0].get("role") != "back":
         return 1
     return 0
 
