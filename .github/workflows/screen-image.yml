@@ -1,0 +1,55 @@
+# The screen server's container image (web/Containerfile): build it, then start it with no tmux and no home data and
+# ask it for a page, a script and the service worker over its unix socket. Hosted runner only; not a required check.
+name: screen-image
+on:
+  pull_request:
+    paths:
+      - 'web/Containerfile*'
+      - 'web/pyproject.toml'
+      - 'web/uv.lock'
+      - 'web/src/**'
+      - 'web/contrib/**'
+      - 'bin/**'
+      - 'lib/**'
+      - 'contrib/login-card.py'
+      - '.github/workflows/screen-image.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  screen-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: build the image
+        run: docker build -f web/Containerfile -t sala-web:ci .
+      - name: start it and ask for /, a static file and /sw.js
+        run: |
+          # empty folders: the socket, config and keys (read-only), state
+          dir=$(mktemp -d "$RUNNER_TEMP/screen.XXXXXX")
+          mkdir "$dir/run" "$dir/config" "$dir/state"
+          trap 'docker logs screen || true; docker rm -f screen >/dev/null || true' EXIT
+          docker run -d --name screen --network none --user "$(id -u):$(id -g)" \
+            -v "$dir/run:/run/sala-web" \
+            -v "$dir/config:/srv/sala/.config:ro" \
+            -v "$dir/state:/srv/sala/.local/state" \
+            sala-web:ci
+          sock="$dir/run/sala-web.sock"
+          for _ in $(seq 60); do
+            [ -S "$sock" ] && break
+            sleep 1
+          done
+          [ -S "$sock" ] || { echo "::error::no socket after 60 seconds"; exit 1; }
+          bad=0
+          for path in / /static/app.js /sw.js; do
+            code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' --unix-socket "$sock" "http://localhost$path") || code=failed
+            echo "$path $code"
+            [ "$code" = 200 ] || bad=1
+          done
+          exit "$bad"

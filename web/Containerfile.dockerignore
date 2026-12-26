@@ -1,0 +1,13 @@
+# Read for web/Containerfile, with the repository root as the context. Everything stays out unless it is named here,
+# so no key, config or state file lying in a checkout reaches the image.
+**
+!bin
+!lib
+!contrib/login-card.py
+!web/pyproject.toml
+!web/uv.lock
+!web/README.md
+!web/src
+!web/contrib
+**/__pycache__
+**/*.pyc
