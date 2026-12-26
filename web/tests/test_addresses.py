@@ -27,6 +27,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import first_rows
 from sala_web import wheresight as WS
 from sala_web.config import Settings
 
@@ -75,7 +76,9 @@ def headers(r) -> dict:
 
 # ── every view is a path under the root ──────────────────────────────────────
 @pytest.mark.parametrize("path", VIEWS)
-def test_a_view_s_path_serves_the_same_page_as_the_root_and_only_its_base_and_title_differ(client, visits, path):
+def test_a_view_s_path_serves_the_same_page_as_the_root_and_only_its_base_and_title_differ(client, visits, monkeypatch, path):
+    # leaving aside the scripts written into the two pages that draw their rows first (test_first_rows.py)
+    monkeypatch.setattr(first_rows, "response", lambda static, page, *args: page)
     root = client.get("/", follow_redirects=False)
     r = client.get(path, follow_redirects=False)
     assert r.status_code == root.status_code == 200

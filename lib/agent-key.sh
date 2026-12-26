@@ -32,7 +32,7 @@ case "${1:-}" in
     ''|-h|--help|help) agent_key_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
 esac
 # the config file's variables are not exported: hand the feature's settings (and the state folder) to the Python, with the roster's own environment (roster_run)
-for _ak in MCP_URL PANES BOARD_HOST ISSUE_CMD REVOKE_CMD BOARD_CONFIGS HEADER_NAME HEADER_FORMAT EXTRA_HEADERS TIMEOUT; do export "SALA_AGENT_KEY_$_ak"; done
+for _ak in PLACED MCP_URL PANES BOARD_HOST ISSUE_CMD REVOKE_CMD BOARD_CONFIGS HEADER_NAME HEADER_FORMAT EXTRA_HEADERS TIMEOUT; do export "SALA_AGENT_KEY_$_ak"; done
 export SALA_BIN SALA_LOG_DIR SALA_STATE_DIR SALA_SESSIONS_FILE SALA_HEARTBEAT_STATE_DIR
 roster_run python3 -I "$SALA_ROOT/lib/agent_key.py" "$@"
 exit $?

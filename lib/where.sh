@@ -18,7 +18,8 @@ usage: sala where [--json]
              as above (via ssh). Any failure (no tmux, no tailscale, an unknown address) is silent and changes nothing. The watch tick runs it.
   clear      removes the record and its notice.
   The web UI is a third source: a page request that came through the local proxy with the owner's tailnet address records that box (via web;
-  `where.py seen <address>`, run by sala-web). A "told" record under 12 hours old wins over a sighting of another box; ssh and web are equals, the newest wins.
+  `where.py seen <address>`, run by sala-web). Through a relay (the key door) only the visitor's address it forwarded counts, never the
+  relay's own; a server, proxy, headless or render agent is no visit. A "told" record under 12 hours old wins over a sighting of another box; ssh and web are equals, the newest wins.
   The record is $SALA_STATE_DIR/where.json: {"box","at","via":"told"|"ssh"|"web","by"}.
 USAGE
 }

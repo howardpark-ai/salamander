@@ -48,7 +48,7 @@ let openedView = "";
   if (document.documentElement.dataset.owner === "0") return;
   try { if (localStorage.getItem("sala.debug.timing") === "1") return; } catch { /* no storage: recorded */ }   // the recorder above has it all
   const STEPS = ["app.js start", "init", "sessions:request", "sessions:response", "sessions:rendered", "sessions:painted", "stream:open",
-    "stream:opened", "stream:reset", "history:rendered", "history:painted", "overview:painted", "jobs:painted"];
+    "stream:opened", "stream:reset", "history:rendered", "history:painted", "overview:rows", "overview:painted", "jobs:rows", "jobs:painted"];
   const load = Math.random().toString(36).slice(2, 8);
   const controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   const ms = (x) => Math.round(x || 0);
@@ -98,19 +98,6 @@ let openedView = "";
 })();
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const el = (tag, attrs = {}, ...kids) => {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === "class") n.className = v;
-    else if (k === "text") n.textContent = v;
-    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else n.setAttribute(k, v === true ? "" : v);
-  }
-  for (const c of kids) if (c != null) n.append(c);
-  return n;
-};
-
 const state = {
   byName: new Map(),
   listRead: false,      // a read of the sessions, the list's or the chat view's rows, has answered once (failed included)
@@ -3038,6 +3025,7 @@ function route() {
     // the list is here: a session named in the address gets its own address (its id), then the view is drawn
     if (wait) { read.then(() => { if (hashName() !== null && SalaAddress.path(here())) navWrite(nav.cur, here(), false); route(); }); return; }
   }
+  window.SalaFirstRows?.hand();   // the first rows were drawn before this script (first-rows.js): the view is shown the usual way from here
   if (newPageHash()) { showNewPage(); sdMode(); }
   else if (searchHash()) showSearchPage();
   else if (harnessHash()) showHarnessPage();

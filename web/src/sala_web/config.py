@@ -127,9 +127,15 @@ def board_url() -> str:
 
 
 def signin_check_url() -> str:
-    """SALA_SIGNIN_CHECK_URL: the address of the main board's server, asked at each sign-in whether the address may sign in (signin_check.py). Empty (the
-    default) = nothing is asked."""
+    """SALA_SIGNIN_CHECK_URL: the address of the main board's server, asked whether an address may use this server (signin_gate.py). Empty (the
+    default, or a value that is not an http or https address) = nothing to ask."""
     return _web_address("SALA_SIGNIN_CHECK_URL")
+
+
+def signin_board_named() -> bool:
+    """SALA_SIGNIN_CHECK_URL holds a value: the board server's answer decides who may use this server (signin_gate.py), and this server's own lists
+    are not read. The value as written, so one that is not an address refuses everyone rather than going back to the lists."""
+    return bool(sala_setting("SALA_SIGNIN_CHECK_URL").strip())
 
 
 def redirect_old_address_to() -> str:

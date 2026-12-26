@@ -230,9 +230,10 @@ Temporary: a load that is slow on a phone while the server answers every request
 page. So `app.js` leaves a `performance.mark()` at each step of a load (`perfMark`, first thing in
 the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `sessions:rendered`, `sessions:painted`,
 `restore`, `select`, `stream:open`, `stream:opened`, `stream:first-event`, `stream:reset` (count, bytes),
-`history:rendered` (count, bytes, ms), `history:painted`, `overview:painted` (the Overview's list drawn from an answer; with
-Advanced off, when its usage figures are),
-`jobs:painted` (the Jobs table drawn), `stream:append`, `version` (the server's and the page's),
+`history:rendered` (count, bytes, ms), `history:painted`, `overview:rows` and `jobs:rows` (the list's first rows on screen,
+before the scripts that work it when they are drawn early, *The first rows come before the scripts* under *Deploying*),
+`overview:painted` (the Overview's list drawn from an answer by the page's scripts, so its controls work; with Advanced off,
+when its usage figures are), `jobs:painted` (the same of the Jobs table), `stream:append`, `version` (the server's and the page's),
 `reload` with its cause (`auto`, `banner`, `menu`, `overview`, `late`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
 stays in the page.

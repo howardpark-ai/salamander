@@ -1,12 +1,13 @@
-"""The board server's answer decides who may use this server (web/docs/spec/sign-in-check.md). Off unless SALA_SIGNIN_CHECK_DECIDES.
+"""The board server's answer decides who may use this server (web/docs/spec/sign-in-check.md). On where SALA_SIGNIN_CHECK_URL names a board
+server, or SALA_SIGNIN_CHECK_DECIDES is on.
 
 With it on, an identity (owner.Owner.email_of) is admitted only while the board server's answer to `POST /client/may-sign-in` (signin_check.ask, the server
 SALA_SIGNIN_CHECK_URL names) is yes. This server's own lists (SALA_OWNER_EMAILS, SALA_APP_ALLOWED_EMAILS_FILE) are then not consulted.
 
   - yes: admitted.
   - no: 403 "owner only" (400 at the app's native sign-in, as for any account it refuses).
-  - no answer (unreachable, slow, any status but 200, unreadable, no server named): 503 "unavailable". Never an entry, and never a sign-out: no cookie is
-    expired, so the Android app and a browser keep their session and get back in with the next yes.
+  - no answer (unreachable, slow, any status but 200, unreadable, no pass for this server's key, no server named): 503 "unavailable". Never an entry, and
+    never a sign-out: no cookie is expired, so the Android app and a browser keep their session and get back in with the next yes.
 
 An answer is held in memory until it expires (10 minutes at most) and never on disk, so a restart holds none. A no answer is held SHORT_S, then asked again.
 Nothing runs past a yes's expiry. The web terminals are another program's (ttyd), reached through the proxy, so this server cannot tell whose each one is: when
@@ -16,6 +17,7 @@ A terminal of an emergency sign-in has none.
 
 The emergency way in (routes_emergency.py) never asks.
 
+When the gate comes on and there is nothing to ask with (no address in the setting, or no pass for this server's `sala-web` key), a warning says what to do.
 One log line per change of an identity's answer and one per refusal, with the door, the answer, its reason and the member's name. No address, token or key.
 """
 
@@ -34,9 +36,10 @@ from typing import Callable, NamedTuple
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import PlainTextResponse, Response
 
+from . import formpass as FP
 from . import owner as OW
 from . import signin_check as SIC
-from .config import sala_setting, signin_check_url
+from .config import sala_setting, signin_board_named, signin_check_url
 
 log = logging.getLogger("sala_web.signin_gate")
 
@@ -47,6 +50,10 @@ SHORT_S = 5                     # a no answer (or an answer already past its exp
 WATCH_S = 15                    # how often the watcher looks
 UNAVAILABLE = "unavailable"
 ATTACH = Path(__file__).resolve().parents[2] / "contrib" / "sala-web-ttyd-attach"      # what contrib/sala-web-ttyd.service runs for each web terminal
+CLOSED = "Everyone is refused (503), an emergency link (`sala sign-in-link`) aside."
+NO_URL = "SALA_SIGNIN_CHECK_URL names no http or https address. " + CLOSED
+NO_PASS = ("no pass for this server's sala-web key (not enrolled, not approved, or the board server does not answer: salamander-stackshot-key.log says "
+           "which). " + CLOSED + " Run `sala stackshot-key enroll --web` on this machine and approve the sala-web key on the board server.")
 
 
 class Decision(NamedTuple):
@@ -102,6 +109,11 @@ def web_terminals(attach: Path = ATTACH) -> list[int]:
     return sorted(found)
 
 
+def web_key_pass(base: str) -> bool:
+    """Whether this server's `sala-web` key gets a pass from the board server now. Blocking."""
+    return bool(FP.form_pass(base, web=True))
+
+
 def end_web_terminals(attach: Path = ATTACH) -> None:
     """Hang up each web terminal (SIGHUP): a tmux client detaches and its session stays."""
     ended = 0
@@ -116,12 +128,13 @@ def end_web_terminals(attach: Path = ATTACH) -> None:
 
 
 class SignInGate:
-    """The held answers. `url`, `ask`, `clock`, `wait`, `terminals` and `end_terminals` are what a test hands in."""
+    """The held answers. `url`, `ask`, `clock`, `wait`, `has_pass`, `terminals` and `end_terminals` are what a test hands in."""
 
     def __init__(self, url: Callable[[], str] = signin_check_url, ask: Callable = SIC.ask, clock: Callable[[], float] = time.time):
         self.url, self.ask, self.clock = url, ask, clock
         self.wait = WAIT_S
         self.EMERGENCY = EMERGENCY
+        self.has_pass: Callable[[str], bool] = web_key_pass
         self.terminals: Callable[[], list[int]] = web_terminals
         self.end_terminals: Callable[[], None] = end_web_terminals
         self._lock = threading.Lock()
@@ -129,7 +142,8 @@ class SignInGate:
         self._was_on = False
 
     def on(self) -> bool:
-        return sala_setting(SETTING).strip().lower() in ON_VALUES
+        """Read on each request. Where a board server is named it decides, whatever SALA_SIGNIN_CHECK_DECIDES says."""
+        return signin_board_named() or sala_setting(SETTING).strip().lower() in ON_VALUES
 
     # --- the answer ---------------------------------------------------------------------------------------------------------------------------
 
@@ -229,7 +243,7 @@ class SignInGate:
     # --- the watcher --------------------------------------------------------------------------------------------------------------------------
 
     def tick(self) -> None:
-        """One look. The first with the gate on ends the web terminals (none was judged by it). After that, while one is open, an admitted identity whose
+        """One look. The first with the gate on ends the web terminals (none was judged by it) and warns when nobody can get in. After that, while one is open, an admitted identity whose
         answer has expired is asked about again, so a removal ends it with no request made."""
         if not self.on():
             self._was_on = False
@@ -237,6 +251,7 @@ class SignInGate:
         if not self._was_on:
             self._was_on = True
             self.end_terminals()
+            self.warn_if_closed()
             return
         if not self.terminals():
             return
@@ -245,6 +260,14 @@ class SignInGate:
             due = [(h.address, h.door) for h in self._held.values() if h.decision is not None and h.decision.allowed is True and h.until <= now]
         for address, door in due:
             self.decide(address, door)
+
+    def warn_if_closed(self) -> None:
+        """Say what to do when there is nothing to ask the board server with. Blocking."""
+        base = self.url()
+        if not base:
+            log.warning("sign-in gate: %s", NO_URL)
+        elif not self.has_pass(base):
+            log.warning("sign-in gate: %s", NO_PASS)
 
     async def watch(self) -> None:
         while True:

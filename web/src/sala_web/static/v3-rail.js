@@ -403,12 +403,10 @@
   };
 
   /* ---- the fold: "open" (260 px) or "folded" (56 px, icons) on a wide screen; a phone has the drawer. The saved choice is this browser's (localStorage, like the
-     theme); with none, open from 1100 px and folded below. `forced`: the icon rail opened for this page only ---- */
-  const SIDE_KEY = "sala-v3-side";
-  const wideMq = window.matchMedia("(min-width: 1100px)");
+     theme); with none, open from 1100 px and folded below (shared.js savedSide). `forced`: the icon rail opened for this page only ---- */
+  const wideMq = window.matchMedia(SIDE_WIDE);
   let forced = false;
-  const saved = () => { try { const v = localStorage.getItem(SIDE_KEY); return v === "folded" || v === "open" ? v : null; } catch { return null; } };
-  const sideState = () => (forced ? "open" : saved() || (wideMq.matches ? "open" : "folded"));
+  const sideState = () => (forced ? "open" : savedSide());   // shared.js
   const narrowNow = () => window.matchMedia("(max-width: 760px)").matches;
   // the toggle says whether the sidebar is open: on a wide screen the docked one, on a phone the drawer
   function syncFold() {

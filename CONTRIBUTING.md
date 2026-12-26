@@ -231,7 +231,7 @@ Part files are plainly not code, so `tests/suites.map` lists them as `none`: a c
 
 ## CI
 
-Where jobs run, **CI layout**, **Which suites a PR runs**, the rule for a changed `lib/` or `bin/` file, **The fast lane**,
+Where jobs run, **CI layout**, **Lint**, **Which suites a PR runs**, the rule for a changed `lib/` or `bin/` file, **The fast lane**,
 **Timings** and the other workflows: [`docs/ci.md`](docs/ci.md). Keep `tests/suites.map` with `bash tests/suitemap.sh --measure
 <name>`; its lines are never written by hand.
 

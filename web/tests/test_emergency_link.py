@@ -214,15 +214,15 @@ def test_the_commands_refusals(shell):
 
 # --- the web app -------------------------------------------------------------------------------------------------------------------------------
 
-@pytest.fixture
-def web(tmp_path, monkeypatch):
+@pytest.fixture(params=["http://127.0.0.1:9", ""], ids=["board-not-there", "no-board"])
+def web(tmp_path, monkeypatch, request):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
     monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "1")
     monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", IDENT)
     monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_FILE", raising=False)
-    monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", "http://127.0.0.1:9")     # a board server that is not there
+    monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", request.param)            # a board server that is not there, or none named (the owner list decides)
     claude = tmp_path / "claude"
     (claude / "sessions").mkdir(parents=True)
     (claude / "projects").mkdir()
@@ -231,6 +231,7 @@ def web(tmp_path, monkeypatch):
     app = create_app(settings)
     with TestClient(app, base_url=ORIGIN) as c:
         c.store = EM.Store()
+        c.other_identity = 503 if request.param else 403     # a board that cannot be asked admits nobody; the list refuses one it does not name
         yield c
 
 
@@ -261,7 +262,7 @@ def test_a_code_signs_one_browser_in_as_the_owner_once_and_no_log_holds_it(web, 
     assert web.get("/api/config").status_code == 401
     assert web.get("/api/config", headers={"cookie": cookie(session)}).status_code == 200
     assert web.get(ROSTER, headers={"cookie": cookie(session)}).status_code != 403
-    assert web.get(ROSTER, headers={IDENT: OTHER}).status_code == 403          # the owner's routes are still the owner's
+    assert web.get(ROSTER, headers={IDENT: OTHER}).status_code == web.other_identity     # the owner's routes are still the owner's
     again = use(web, code)
     assert again.status_code == 400 and again.text == "sign-in failed" and "set-cookie" not in again.headers
     ours = "\n".join(x.getMessage() for x in caplog.records if x.name.startswith("sala_web"))

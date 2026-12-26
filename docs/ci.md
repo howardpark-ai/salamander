@@ -21,10 +21,10 @@ A hosted runner is a bare image, so a job that needs tools asks the local action
 |---|---|
 | `changes`, `clean-text` | nothing (git, bash, gh and python3 are on the image) |
 | `suites-shard` (each of the two shards; the `suites` gate installs nothing) | Python 3.14 (`actions/setup-python`), uv (`astral-sh/setup-uv`, its cache keyed on `web/uv.lock`), tmux and lsof (apt), then `uv sync --frozen` in `web/` for `tests/neutral-install.sh`'s offline web check |
-| `web-shard` (each of the eight shards; the `web` gate installs nothing; a self-hosted runner installs nothing and must already have uv, node, tmux, ttyd and Chrome) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
+| `web-shard` (each of the eight shards; the `web` gate installs nothing; a self-hosted runner installs nothing and must already have uv, node, tmux, ttyd and Chrome, and skips the tests that need Caddy when it has none) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), Caddy 2.11.9 (the release's tarball, its sha512 pinned there), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
 | `smoke-linux` | tmux and lsof |
 
-`.github/scripts/hosted-setup.sh <tmux|lsof|ttyd|chrome>...` does the installing and exits 0 at once unless the runner sets
+`.github/scripts/hosted-setup.sh <tmux|lsof|ttyd|caddy|chrome>...` does the installing and exits 0 at once unless the runner sets
 `RUNNER_ENVIRONMENT=github-hosted`. A pull request from a fork runs with a read-only token and no secrets but can read repository
 variables, so a variable is never a place for anything private: the clean-text deny list is a repository secret, which a fork's pull request does not receive, and that part of the check is skipped there.
 
@@ -42,6 +42,13 @@ variables, so a variable is never a place for anything private: the clean-text d
   `release.sh` reads the check runs of the PR's current head commit only, and a cancelled run of an older head sits on that older commit, so it never counts against the new head; on one commit the newest run of a check name decides, so a
   run cancelled by a newer run of the same commit (a reopened PR, an edited body for `clean-text`) is superseded by it. The one gap is the moment between the two on one commit: a cancelled check with no newer one yet reads as `cancel`, which `release.sh`
   reports as a failed check, and a release started again a minute later passes. The release also waits while the CI-run poller's file shows any run of the head not completed, which covers it once the newer run is listed there.
+
+**Lint.** The `lint` job runs ruff (rules `F`, `B`, `E9`, `PLE`, `ruff.toml`) over the Python and ShellCheck (warnings and errors,
+less SC2034 and SC2154) over the shell outside `web/`, and `gate` requires it. It is a ratchet: `.github/lint-baseline.tsv` holds how
+many findings of each rule each file had, so those pass and one more fails. CI also holds each rule's total in the baseline to the base
+branch's, so raising a count does not let a finding in (moving findings between files does not change a total). Fix a new finding, or disable it on its line with the reason
+(`# noqa: <rule>`, `# shellcheck disable=<code>`). After removing findings, or moving a file that has some, rewrite the baseline:
+`uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py --update`.
 
 Several things keep CI small:
 

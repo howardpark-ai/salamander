@@ -38,8 +38,8 @@ from starlette.routing import Route
 
 from . import owner as OW
 from . import wheresight
-from .config import path_prefix, sala_setting
-from .door import is_key_door
+from .config import path_prefix
+from .door import is_key_door, left_of_hops
 from .owner import proxy_key_matches
 
 log = logging.getLogger("sala_web")
@@ -139,31 +139,18 @@ class AppSignin:
             return True
 
 
-HOPS_ENV = "SALA_KEY_DOOR_HOPS"
-HOPS_MAX = 8
-
-
-def trusted_hops() -> int:
-    """How many right-most X-Forwarded-For entries a key-door request carries from trusted hops (SALA_KEY_DOOR_HOPS, default 1, 1 to 8; anything else is 1)."""
-    raw = sala_setting(HOPS_ENV).strip()
-    return int(raw) if raw.isascii() and raw.isdigit() and 1 <= int(raw) <= HOPS_MAX else 1
-
-
 def client_of(request: Request) -> str:
     """The client's address for the per-client limits.
 
     On the key door with the right key (a relay on another box, the trusted hop), the trusted hops each added one entry on the right, so the client is
     the entry left of them: the hops' entries are skipped (trusted_hops(), default 1) and the next one is read; anything further left is whatever the
     caller sent and is never read. A header with no entry left of the hops, or whose entry there is not an IP address, is read as on any other request.
-    Every other request keeps wheresight.py's rule: the right-most entry, which the local proxy adds, else the peer's address."""
+    Every other request reads the right-most entry, which the local proxy adds, else the peer's address."""
     header = request.headers.get("x-forwarded-for")
     if is_key_door(request.headers) and proxy_key_matches(request.headers):
-        entries = (header or "").split(",")
-        i = len(entries) - 1 - trusted_hops()
-        if i >= 0:
-            found = wheresight.address_of(entries[i])
-            if found:
-                return found
+        found = wheresight.address_of(left_of_hops(header))
+        if found:
+            return found
     return wheresight.address_of(header) or (request.client.host if request.client else "-")
 
 
@@ -197,7 +184,6 @@ async def board_identity(request: Request, owners, app_google) -> str | None:
     if not email:
         return None
     admitted = await run_in_threadpool(owners.is_owner, request) and (owners.gated() or email.lower() in app_google.allowed())   # gated: the board's answer alone
-    owners.compare("app", email, admitted)      # the sign-in check hears what was decided (signin_check.py); it changes nothing
     return email.lower() if admitted else None
 
 

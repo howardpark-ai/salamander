@@ -12,7 +12,8 @@ right end), its panel is drawn under the lane cards and the Overview opens on it
 and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage`, and the gate row says `when: "owner"`
 (`static/v3-advanced.js`), shown with Advanced on or for the owner's page.
 
-With `SALA_SIGNIN_CHECK_DECIDES` on (217, off by default) the board server's answer decides instead, and this list is not consulted.
+**Where `SALA_SIGNIN_CHECK_URL` names a board server (217), the board server's answer decides instead and this list is not read** for who gets in: an account
+it allows is the owner, any other is refused. The rest of this page is for an install with no board server named.
 
 **Who is the owner.** `SALA_OWNER_EMAILS` (the environment, else sala's config file; addresses split by commas, spaces or new lines, any case; read on each
 request, so no restart). **With no list set, every request is the owner's**: that is the single-user install, and it cannot lock the owner out of his own
@@ -20,7 +21,7 @@ machine. Set the list as soon as a second account can sign in. With a list set, 
 identity is not. No address is in the repository.
 
 **The identity of a request**, the first that answers: the app's own session cookie (`__Host-sala_app`, *The app's Google sign-in*: signature, expiry and the
-allow list are checked); the identity header the gate forwards, **only when `SALA_OWNER_IDENTITY_HEADER` names it** (for example `X-Auth-Request-Email`; off by
+allow list are checked, the list only with no board server named); the identity header the gate forwards, **only when `SALA_OWNER_IDENTITY_HEADER` names it** (for example `X-Auth-Request-Email`; off by
 default, because a gate that does not overwrite that header on every request would let any client write it, and the example gate in `docs/web-proxy.md` does not
 set it); the gate's own cookie, asked of the sign-in proxy the way the account row is (*The account in the menu*, `SALA_ACCOUNT_SOURCE`). With only the gate's
 cookie (the example gate) set `SALA_ACCOUNT_SOURCE` too, or no request has an identity and nobody is the owner once a list is set.

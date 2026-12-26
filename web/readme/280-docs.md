@@ -35,7 +35,7 @@ Behavior rules, one page a screen or subject, each with its status and the tests
 - [A sign-in that ends](docs/spec/sign-in-that-ends.md)
 - [The app sign-in](docs/spec/app-sign-in.md)
 - [The app's native Google sign-in](docs/spec/app-google-sign-in.md)
-- [The sign-in check against the board server](docs/spec/sign-in-check.md)
+- [The board server decides who may sign in](docs/spec/sign-in-check.md)
 - [The emergency sign-in link](docs/spec/emergency-link.md)
 - [Install as an app](docs/spec/install-as-an-app.md)
 - [Notifications](docs/spec/notifications.md)

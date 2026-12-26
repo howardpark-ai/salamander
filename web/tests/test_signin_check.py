@@ -1,61 +1,27 @@
-"""The sign-in check (signin_check.py, web/docs/spec/sign-in-check.md): beside each sign-in the board server is asked whether the address may sign in, and
-one log line says whether that agrees with what this server did.
+"""The question to the board server (signin_check.py, web/docs/spec/sign-in-check.md): what is sent, how the reply is read, which door a request came
+in by and how a member's name is written in a log line. What is done with the answer is test_signin_gate.py's.
 
-The board server is a stand-in on loopback or a function handed in; the pass is a stand-in script's (SALA_STACKSHOT_KEY_PY). Addresses are made up.
+The board server is a stand-in on loopback; the pass is a stand-in script's (SALA_STACKSHOT_KEY_PY). Addresses are made up.
 
-What a wrong answer costs: a sign-in that waits on, or changes with, the board server; an address, a token or a pass in the journal; a comparison that says
-agree when the two differ.
+What a wrong answer costs: a reply read as yes that is not the contract's; an address or a pass in what is returned; a redirect or a refused status taken for
+an answer.
 
 Not covered: the board server's own rules (its contract's tests), a real key and its approval."""
 
 from __future__ import annotations
 
 import json
-import logging
 import stat
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from starlette.testclient import TestClient
 
-from sala_web import appgoogle as AG
 from sala_web import signin_check as SIC
-from test_app_google import build, sign_in
-from test_app_google import Clock as GoogleClock
-from test_app_google import files  # noqa: F401  (a fixture)
-from test_app_signin import OWNER, STRANGER, board, board_start, clock, relay  # noqa: F401  (board and clock are fixtures)
 
 ADDRESS = "user@example.test"
 PASS = "ssp_standin-pass-for-the-test"
-YES = SIC.Answer(True, "admin", "Pat", 4_000_000_000.0)
-NO = SIC.Answer(False, "unknown_address", None, 4_000_000_000.0)
-
-
-class Board:
-    """A stand-in for the function that asks: records the questions, answers `answer`, and holds every call while `gate` is cleared."""
-
-    def __init__(self, answer=YES):
-        self.answer = answer
-        self.asked: list[tuple[str, str, str]] = []
-        self.gate = threading.Event()
-        self.gate.set()
-
-    def __call__(self, base, address, door):
-        assert self.gate.wait(10), "the test never let the board answer"
-        self.asked.append((base, address, door))
-        return self.answer
-
-
-def lines(caplog) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.name == "sala_web.signin_check"]
-
-
-@pytest.fixture
-def journal(caplog):
-    caplog.set_level(logging.DEBUG)
-    return caplog
 
 
 # --- the reply ---------------------------------------------------------------------------------------------------------------------------------
@@ -187,35 +153,7 @@ def test_no_pass_and_no_server_are_no_answer(server, key, monkeypatch):
     assert SIC.ask(server.url, ADDRESS, "app").why == "no_pass"
 
 
-# --- the comparison ----------------------------------------------------------------------------------------------------------------------------
-
-def check_of(answer=YES, url="http://board.example.test", **kw):
-    fake = Board(answer)
-    return SIC.SignInCheck(url=lambda: url, ask=fake, **kw), fake
-
-
-@pytest.mark.parametrize("answer,admitted,said", [
-    (YES, True, "old=yes board=yes reason=admin result=agree member=\"Pat\""),
-    (YES, False, "old=no board=yes reason=admin result=differ member=\"Pat\""),
-    (NO, True, "old=yes board=no reason=unknown_address result=differ member=-"),
-    (NO, False, "old=no board=no reason=unknown_address result=agree member=-"),
-    (SIC.no_answer("http_500"), True, "old=yes board=none reason=no_answer result=none member=- why=http_500"),
-])
-def test_one_line_per_comparison(journal, answer, admitted, said):
-    check, fake = check_of(answer)
-    check.observe("app", "  User@Example.test ", admitted)
-    check.flush()
-    assert fake.asked == [("http://board.example.test", ADDRESS, "app")]
-    assert lines(journal) == [f"sign-in check: door=app {said}"]
-    assert ADDRESS not in journal.text.lower()
-
-
-def test_with_no_setting_nothing_is_asked_and_no_thread_starts(journal):
-    check, fake = check_of(url="")
-    check.observe("app", ADDRESS, True)
-    check.flush()
-    assert fake.asked == [] and check._thread is None and lines(journal) == []
-
+# --- the member's name and the door ----------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", ["user@example.test", "someone else <x@example.test>", None, "", "  "])
 def test_a_member_name_that_is_an_address_or_empty_is_not_written(name):
@@ -224,174 +162,6 @@ def test_a_member_name_that_is_an_address_or_empty_is_not_written(name):
 
 def test_a_member_name_is_one_line():
     assert SIC.member_word("Pat\nsign-in check: door=app", ADDRESS) == '"Patsign-in check: door=app"'
-
-
-def test_observe_returns_at_once_while_the_board_is_silent():
-    check, fake = check_of()
-    fake.gate.clear()
-    began = time.monotonic()
-    try:
-        for i in range(SIC.QUEUE_MAX + 5):               # past the queue's length too: dropped, never waited for
-            check.observe("app", f"user{i}@example.test", True)
-        assert time.monotonic() - began < 2
-    finally:
-        fake.gate.set()
-    check.flush()
-    assert 0 < len(fake.asked) <= SIC.QUEUE_MAX + 1
-
-
-def test_an_asker_that_raises_costs_a_line_and_the_thread_goes_on(journal):
-    def boom(base, address, door):
-        raise RuntimeError(f"held {address}")
-    check = SIC.SignInCheck(url=lambda: "http://board.example.test", ask=boom)
-    check.observe("app", ADDRESS, True)
-    check.observe("app", ADDRESS, True)
-    check.flush()
-    assert lines(journal) == ["sign-in check: comparison failed (RuntimeError)"] * 2
-    assert ADDRESS not in journal.text
-
-
-def test_an_identity_every_request_carries_is_asked_once_in_an_answers_lifetime():
-    t = GoogleClock()
-    check, fake = check_of(YES._replace(expires_at=t.now + 120), clock=t)
-    say = lambda: (check.observe("tailnet", ADDRESS, True, once=True), check.flush())
-    say(); say()
-    assert len(fake.asked) == 1
-    t.now += 119
-    say()
-    assert len(fake.asked) == 1
-    t.now += 2                        # past the answer's own end
-    say()
-    assert len(fake.asked) == 2
-    check.observe("app", ADDRESS, True, once=True)          # another door is another question
-    check.flush()
-    assert len(fake.asked) == 3
-
-
-def test_no_answer_is_asked_again_after_a_minute_and_a_far_end_holds_ten_minutes():
-    t = GoogleClock()
-    check, fake = check_of(SIC.no_answer("slow"), clock=t)
-    say = lambda: (check.observe("app", ADDRESS, True, once=True), check.flush())
-    say()
-    t.now += SIC.RETRY_S - 1
-    say()
-    assert len(fake.asked) == 1
-    t.now += 2
-    fake.answer = YES                 # expires far in the future
-    say()
-    assert len(fake.asked) == 2
-    t.now += SIC.LIFE_S - 1
-    say()
-    assert len(fake.asked) == 2
-    t.now += 2
-    say()
-    assert len(fake.asked) == 3
-
-
-def test_a_sign_in_itself_is_compared_every_time():
-    check, fake = check_of()
-    check.observe("app", ADDRESS, True)
-    check.observe("app", ADDRESS, True)
-    check.flush()
-    assert len(fake.asked) == 2
-
-
-# --- the doors and the sign-ins of the app ---------------------------------------------------------------------------------------------------------
-
-def outcome(r):
-    return r.status_code, r.text, "set-cookie" in r.headers
-
-
-def on(app, monkeypatch, fake):
-    monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", "http://board.example.test/")
-    app.state.signin_check.ask = fake
-
-
-@pytest.mark.parametrize("email,admitted", [("Alice@example.com", True), ("mallory@example.test", False)])
-def test_the_native_google_sign_in_is_compared_and_answers_as_before(tmp_path, monkeypatch, files, journal, email, admitted):
-    t = GoogleClock()
-    app = build(tmp_path, monkeypatch, t)
-    fake = Board(NO)
-    with TestClient(app) as c:
-        app.state.signin_check.ask = fake
-        before = outcome(sign_in(c, t, email=email))          # the setting unset
-        app.state.signin_check.flush()
-        assert fake.asked == []
-        on(app, monkeypatch, fake)
-        fake.gate.clear()
-        began = time.monotonic()
-        try:
-            during = outcome(sign_in(c, t, email=email))      # the board says nothing yet
-            assert time.monotonic() - began < 5
-        finally:
-            fake.gate.set()
-        app.state.signin_check.flush()
-    assert during == before and (before[0] < 400) == admitted
-    assert fake.asked == [("http://board.example.test", email.lower(), "app")]
-    assert [x for x in lines(journal)] == [f"sign-in check: door=app old={'yes' if admitted else 'no'} board=no reason=unknown_address "
-                                           f"result={'differ' if admitted else 'agree'} member=-"]
-    assert email.lower() not in "\n".join(lines(journal)).lower()       # (the account log has lines of its own, as before)
-
-
-def test_a_refused_token_is_not_compared(tmp_path, monkeypatch, files):
-    t = GoogleClock()
-    app = build(tmp_path, monkeypatch, t)
-    fake = Board()
-    with TestClient(app) as c:
-        on(app, monkeypatch, fake)
-        assert sign_in(c, t, email_verified=False).status_code == 400
-        app.state.signin_check.flush()
-    assert fake.asked == []
-
-
-@pytest.mark.parametrize("who,admitted", [(OWNER, True), (STRANGER, False)])
-def test_the_relays_app_sign_in_is_compared_once_with_what_it_decided(board, monkeypatch, who, admitted):
-    fake = Board()
-    on(board.app, monkeypatch, fake)
-    r = board_start(board, relay(who))
-    assert (r.status_code == 303) == admitted
-    board.app.state.signin_check.flush()
-    assert fake.asked == [("http://board.example.test", who, "app")]
-
-
-def test_a_gate_identity_is_compared_at_its_first_request_and_named_by_its_door(board, monkeypatch, journal):
-    fake = Board()
-    on(board.app, monkeypatch, fake)
-    for headers in (relay(), relay(), {**relay(), "x-sala-door": "app"}):
-        assert board.get("/api/account", headers=headers).status_code == 200
-    board.app.state.signin_check.flush()
-    assert [door for _, _, door in fake.asked] == ["relay", "app"]
-    assert all(" old=yes " in x for x in lines(journal))
-    assert OWNER not in journal.text
-
-
-def test_with_no_proxy_key_a_gate_identity_is_the_tailnets(tmp_path, monkeypatch, files):
-    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", "X-Forwarded-User")
-    monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_FILE", raising=False)
-    app = build(tmp_path, monkeypatch, GoogleClock())
-    fake = Board()
-    with TestClient(app) as c:
-        h = {"X-Forwarded-User": ADDRESS}
-        before = c.get("/api/account", headers=h).json()
-        app.state.signin_check.ask = fake
-        on(app, monkeypatch, fake)
-        assert c.get("/api/account", headers=h).json() == before
-        c.get("/api/account", headers={**h, "user-agent": "Mozilla/5.0 (Linux; Android 15) salaapp/1.0"})
-        app.state.signin_check.flush()
-    assert fake.asked == [("http://board.example.test", ADDRESS, "tailnet"), ("http://board.example.test", ADDRESS, "app")]
-
-
-def test_a_request_with_the_apps_own_cookie_is_not_a_new_sign_in(tmp_path, monkeypatch, files):
-    t = GoogleClock()
-    app = build(tmp_path, monkeypatch, t)
-    fake = Board()
-    with TestClient(app) as c:
-        cookie = sign_in(c, t).headers["set-cookie"].split(";")[0]
-        assert cookie.startswith(AG.COOKIE + "=")
-        on(app, monkeypatch, fake)
-        assert c.get("/api/account", headers={"cookie": cookie}).status_code == 200
-        app.state.signin_check.flush()
-    assert fake.asked == []
 
 
 @pytest.mark.parametrize("headers,path,door", [
