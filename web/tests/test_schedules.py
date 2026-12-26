@@ -1067,16 +1067,18 @@ def _runs(path, *results, at):
     (path / "flaky.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 
-@pytest.mark.parametrize("results, due_in, retrying", [
-    (("ok", "failed"), 300, True),
-    (("ok", "failed", "failed"), 300, False),               # the next run failed too
-    (("ok", "failed"), 6 * 3600, False),                    # nothing runs it again soon: it stands as failed
-    (("ok", "failed") * 5, 300, False),                     # it fails often
-], ids=["once", "twice in a row", "not due soon", "often"])
-def test_one_failed_run_after_a_good_one_reads_as_a_retry(box, tmp_path, results, due_in, retrying):
-    now = float(NEXT - due_in)
+@pytest.mark.parametrize("marker, retrying", [
+    ("retrying", True),
+    (None, False),                      # no retry was scheduled, or it failed too and the failure is posted
+    ("", False),                        # posted: the marker stays, without `retrying`
+    ("unsent\trefused", False),
+], ids=["waiting", "no marker", "posted", "unsent"])
+def test_a_failed_run_reads_as_a_retry_only_while_its_retry_waits(box, tmp_path, marker, retrying):
     box.add("flaky", result="exit-code", status="1", active="failed")
-    _runs(tmp_path / "runs", *results, at=now)
-    t = by_name(SCH.collect(box, now=now, runs_dir=tmp_path / "runs"), "flaky.timer")
+    _runs(tmp_path / "job-runs", "ok", "failed", at=float(NEXT - 300))
+    if marker is not None:
+        (tmp_path / "failed").mkdir()
+        (tmp_path / "failed" / "flaky.service").write_text("\t".join(f for f in ("2026-01-01T00:00:00Z", "team/demo", marker) if f) + "\n")
+    t = by_name(SCH.collect(box, now=float(NEXT - 300), runs_dir=tmp_path / "job-runs"), "flaky.timer")
     assert t["record"]["result"] == ("retry" if retrying else "failed")
     assert ("failed" in codes(t)) is not retrying

@@ -424,7 +424,7 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
   ```
 - **A job that fails often is reported even though its retries succeed.** Five separate failures in 24 hours (failed runs in a row count once), by the job's run record,
   post the next failure at once, with no retry, and the good runs after it post no `job-ok`: the report stands, so stackshot files it once its grace period is over.
-  The first good run after the count falls below five closes it. The Jobs page shows one failed run after a good one, of a timer due again within the hour, as "failed once, retrying" and not as a failed job.
+  The first good run after the count falls below five closes it. A walled job's refusal report (`sala-wall-refused-*`) is no job run and is never counted. The Jobs page shows a failed run whose one retry is waiting (the marker says `retrying`) as "failed once, retrying" and not as a failed job.
 - **The journal** of `sala-job-failed@UNIT.service` has one line for each decision: the retry is scheduled, there is none and why, or the failure was posted
   and what stackshot answered. What the retry did is in the journal of the transient unit that `systemd-run` made, and what the watch picked up is in
   `salamander-watch.log` (`job-retries:`).

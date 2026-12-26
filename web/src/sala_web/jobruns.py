@@ -15,7 +15,6 @@ Nothing here starts a job, writes a file or calls out; the journal is read with 
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
 from pathlib import Path
@@ -24,7 +23,6 @@ from typing import Callable
 from . import schedules as SCH
 
 MAX_RUNS = 100          # runs in an answer
-RUNS_JUDGED = 500       # records read to judge whether a failure is a single one (all lib/jobrun.py keeps)
 LOG_LINES = 1500        # journal lines read for a job with no record
 LOG_RUNS = 30           # runs made of them
 TEXT_MAX = 300
@@ -95,21 +93,15 @@ def last_record(runs_dir: Path | None, job: str) -> dict | None:
     return out
 
 
-def _jobrun_lib():
-    """lib/jobrun.py of the sala checkout this app runs from: the one rule for "failed once" and "fails often" is there. None when it is not there."""
-    path = Path(__file__).resolve().parents[3] / "lib" / "jobrun.py"
-    if not path.is_file():
-        return None
-    spec = importlib.util.spec_from_file_location("sala_lib_jobrun", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def failed_once(runs_dir: Path | None, job: str, now: float | None = None) -> bool:
-    """The job's newest record is a failure between good runs, of a job that does not fail often."""
-    lib = _jobrun_lib()
-    return bool(lib and runs_dir is not None and lib.failed_once(read_records(runs_dir, job, RUNS_JUDGED), now))
+def retry_waiting(runs_dir: Path | None, unit: str) -> bool:
+    """The one retry of UNIT's failed run is waiting: lib/jobalert.py's marker, beside the run records, ends in `retrying`."""
+    if runs_dir is None:
+        return False
+    try:
+        fields = (runs_dir.parent / "failed" / unit).read_text(encoding="utf-8").rstrip("\n").split("\t")
+    except (OSError, UnicodeError):
+        return False
+    return fields[2:3] == ["retrying"]
 
 
 def previous_run(scope: str, service: str, current: str, run: Callable[[list[str]], tuple[int, str]], now: float | None = None) -> dict | None:

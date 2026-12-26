@@ -348,7 +348,10 @@ def schedule_retry(unit, delay):
 
 
 def flapping(unit):
-    """'' while UNIT fails now and then, else what says it fails often: FLAP_EPISODES separate failures in a day, by its run records. A job with no record never counts."""
+    """'' while UNIT fails now and then, else what says it fails often: FLAP_EPISODES separate failures in a day, by its run records. A job with no record never counts.
+    Nor does the wall's report of a refused job (lib/jobwall.py alert_rejected): it stands for a state, not a run, and is closed as soon as the job is accepted."""
+    if unit.startswith("sala-wall-refused-"):
+        return ""
     import jobrun
     n = jobrun.failure_episodes(jobrun.read_records(jobrun.job_of(unit)))
     return "%d separate failures in 24 h" % n if n >= jobrun.FLAP_EPISODES else ""

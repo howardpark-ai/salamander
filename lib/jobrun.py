@@ -142,12 +142,6 @@ def failure_episodes(records, now=None):
     return sum(1 for i, r in enumerate(runs) if r["result"] == "failed" and r["start"] >= since and (i + 1 == len(runs) or runs[i + 1]["result"] != "failed"))
 
 
-def failed_once(records, now=None):
-    """The newest run failed, the one before it did not, and the job does not fail often: what another run is expected to mend."""
-    runs = [r for r in records if r["result"] != "skipped"]
-    return len(runs) > 1 and runs[0]["result"] == "failed" and runs[1]["result"] == "ok" and failure_episodes(runs, now) < FLAP_EPISODES
-
-
 # ---- the wrapper -------------------------------------------------------------------------------------------------------------------------
 
 class Tail:
