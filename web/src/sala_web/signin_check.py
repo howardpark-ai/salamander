@@ -1,48 +1,31 @@
-"""Ask the board server "may this address sign in?" beside each sign-in, and log whether it agrees with what this server did (web/readme/217-the-sign-in-check.md).
-
-The comparison decides nothing. This server's own lists (the sign-in proxy's, SALA_APP_ALLOWED_EMAILS_FILE, SALA_OWNER_EMAILS) still decide every outcome. A
-caller here only queues the question; one thread of its own asks it, so a slow or failed answer delays, changes and breaks nothing.
+"""The question to the board server, "may this address sign in?", and how its answer is read (web/readme/217-the-sign-in-check.md). signin_gate.py
+asks it and acts on the answer.
 
 The question is stackshot's `POST /client/may-sign-in` (its client contract, *May this address sign in?*): sender `sala-web`, a pass of this server's own key
 (`sala stackshot-key enroll --web`; formpass.py), the door `relay` | `app` | `tailnet`, 3 s to answer. A timeout, any status but 200 and a reply that cannot be
-read are `no_answer`. Where the answer decides (ask_late), a no is also taken when it comes late, within LATE_S.
-
-One log line per comparison: the door, the old decision, the board's answer and reason, agree or differ, the member's name. The address is held in memory until
-asked and is never logged; neither is a token or a key.
-
-Off unless SALA_SIGNIN_CHECK_URL names the board server (read on each sign-in, so no restart).
+read are `no_answer`. Where the answer decides (ask_late), a no is also taken when it comes late, within LATE_S. Nothing here logs: neither the address, the pass nor a key leaves this module's return values and the one request.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
-import logging
 import math
-import queue
 import re
-import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Callable, NamedTuple
+from typing import NamedTuple
 
-from . import appsignin
 from . import clientkind as CK
 from . import formpass as FP
-from .config import signin_check_url
 from .door import is_app_door
 from .owner import proxy_key_matches
-
-log = logging.getLogger("sala_web.signin_check")
 
 SENDER = "sala-web"
 WAIT_S = 3.0                 # the contract's wait; a yes later than this is no answer
 LATE_S = 10.0                # how long the question that decides (ask_late) still listens: a no that comes late is still a no
-LIFE_S = 600                 # a yes or a no holds this long: an identity that requests carry is asked about once in it
-RETRY_S = 60                 # ... and after no answer (or an answer already past its end), this long
-QUEUE_MAX = 64               # questions waiting; past it one is dropped (the next request of that identity asks again)
-SEEN_MAX = 512
+LIFE_S = 600                 # a yes is held this long at most, whatever its own end says
+SEEN_MAX = 512               # identities whose answer is held
 ANSWER_MAX = 4096            # bytes of a reply that are read
 MEMBER_MAX = 60
 REASON_RE = re.compile(r"[a-z_]{1,40}")
@@ -133,85 +116,3 @@ def member_word(member: str | None, address: str) -> str:
     if not name or "@" in name or name.lower() == address:
         return "-"
     return json.dumps(name, ensure_ascii=False)
-
-
-class SignInCheck:
-    """The queue, the one thread that asks, and which identities were asked about lately. `url`, `ask` and `clock` are what a test hands in."""
-
-    def __init__(self, url: Callable[[], str] = signin_check_url, ask: Callable[[str, str, str], Answer] = ask, clock: Callable[[], float] = time.time):
-        self.url, self.ask, self.clock = url, ask, clock
-        self._queue: queue.Queue = queue.Queue(maxsize=QUEUE_MAX)
-        self._lock = threading.Lock()
-        self._seen: dict[tuple[str, str], float] = {}     # (door, SHA-256 of the address) -> not asked again before this
-        self._thread: threading.Thread | None = None
-
-    def on(self) -> bool:
-        return bool(self.url())
-
-    def observe(self, door: str, address: str, admitted: bool, once: bool = False) -> None:
-        """Queue one comparison of `admitted` (what this server did) with the board's answer. `once`: an identity that every request carries, asked about
-        once per answer's lifetime. Returns at once and never raises."""
-        try:
-            base = self.url()
-            if not base:
-                return
-            address = address.strip().lower()
-            key = (door, hashlib.sha256(address.encode("utf-8", "replace")).hexdigest()) if once else None
-            with self._lock:
-                if key:
-                    if self._seen.get(key, 0.0) > self.clock():
-                        return
-                    self._seen.pop(key, None)
-                    self._seen[key] = self.clock() + LIFE_S
-                    while len(self._seen) > SEEN_MAX:
-                        del self._seen[next(iter(self._seen))]
-                if self._thread is None:
-                    thread = threading.Thread(target=self._work, name="signin-check", daemon=True)
-                    thread.start()
-                    self._thread = thread
-            try:
-                self._queue.put_nowait((base, door, address, admitted, key))
-            except queue.Full:
-                with self._lock:
-                    self._seen.pop(key, None)
-                log.warning("sign-in check: too many questions waiting, one dropped")
-        except Exception as e:
-            log.warning("sign-in check: not queued (%s)", type(e).__name__)
-
-    def request_identity(self, request, address: str) -> None:
-        """The identity a request carried (the forwarded header or the sign-in proxy's cookie). This server admitted it."""
-        try:
-            if not self.on():
-                return
-            path = request.scope.get("path", "")
-            if path == "/app-signin/start" and not appsignin.gate_cookies(request.headers.get("cookie")):
-                return       # the relay's app sign-in: appsignin.board_identity decides it, and says so itself
-            self.observe(door_of(request.headers, path), address, True, once=True)
-        except Exception as e:
-            log.warning("sign-in check: not queued (%s)", type(e).__name__)
-
-    def flush(self) -> None:
-        """Wait until every queued comparison is done (a test's)."""
-        self._queue.join()
-
-    def _work(self) -> None:
-        while True:
-            base, door, address, admitted, key = self._queue.get()
-            try:
-                self._compare(base, door, address, admitted, key)
-            except Exception as e:
-                log.warning("sign-in check: comparison failed (%s)", type(e).__name__)
-            finally:
-                self._queue.task_done()
-
-    def _compare(self, base: str, door: str, address: str, admitted: bool, key: tuple[str, str] | None) -> None:
-        a = self.ask(base, address, door)
-        if key:
-            now = self.clock()
-            until = min(a.expires_at, now + LIFE_S) if a.allowed is not None else 0.0
-            with self._lock:
-                self._seen[key] = until if until > now else now + RETRY_S
-        board = "none" if a.allowed is None else "yes" if a.allowed else "no"
-        result = "none" if a.allowed is None else "agree" if a.allowed == admitted else "differ"
-        log.info("sign-in check: door=%s old=%s board=%s reason=%s result=%s member=%s%s", door, "yes" if admitted else "no", board, a.reason, result,
-                 member_word(a.member, address), f" why={a.why}" if a.why else "")

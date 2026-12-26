@@ -592,12 +592,18 @@ def test_the_page_alone_opens_nothing(web):
     assert web.client.put(EM.ROUTE, headers=ME).status_code != 303
 
 
-@pytest.mark.parametrize("unset", ["SALA_SIGNIN_CHECK_DECIDES", "SALA_SIGNIN_CHECK_URL", "SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER"])
+@pytest.mark.parametrize("unset", ["SALA_SIGNIN_CHECK_URL", "SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER"])
 def test_without_what_it_needs_there_is_no_button(web, monkeypatch, unset):
     monkeypatch.delenv(unset)
     assert web.page() == ""
     r = web.post("")
     assert r.status_code == 400 and r.text == "sign-in failed" and web.store.button_row() is None       # the link's answer, as before
+
+
+def test_a_named_board_server_is_enough(web, monkeypatch):
+    monkeypatch.delenv("SALA_SIGNIN_CHECK_DECIDES")
+    session = session_of(web.press())
+    assert web.get("/api/config", session).status_code == 200
 
 
 def test_the_old_address_redirect_leaves_an_emergency_session_here(web, monkeypatch):
