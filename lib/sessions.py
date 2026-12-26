@@ -1223,7 +1223,8 @@ def cmd_list(R, a):
                 o["machine"] = R.machine
             out.append(o)
         out += [r for _, r in there]
-        print(json.dumps({"schema": 1, "sessions": out}, indent=2, ensure_ascii=False))   # `surface` only on a slack row
+        own = {"machine": R.machine} if others else {}   # which rows are this box's, for a reader that may only act on those
+        print(json.dumps({"schema": 1, **own, "sessions": out}, indent=2, ensure_ascii=False))   # `surface` only on a slack row
         return
     if not rows and not others:
         print("the session registry is empty (%s)" % R.path)

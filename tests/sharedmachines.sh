@@ -9,7 +9,7 @@ unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SHARED_MACHINES SALA_HEARTBEAT_STATE_DI
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # ok/bad
 fail=0
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
+HOME=$(mktemp -d); export HOME SALA_CONFIG=/dev/null
 exec 9< "$HOME"; command -v flock >/dev/null 2>&1 && flock -n 9   # held while the suite runs, so tmpfiles ageing leaves it
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/share/tmux/resurrect"
 export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_LEDGER_CALLER=sharedmachines-test SALA_TZ=Asia/Seoul
@@ -66,6 +66,12 @@ printf '%s' "$OUT" | python3 -c 'import json,sys; d={r["name"]:r.get("machine") 
 OUT=$("$SALA" spawn --list 2>&1)
 grep -q '^demo-there  *-  *on beta-box (list written 20:00 KST Mon Jan 5th)$' <<< "$OUT" && ok "spawn --list shows the other machine's session" || bad "spawn --list: $OUT"
 [ -z "$(awk 'NR>1 && $2 ~ /^[0-9]/ {print $1}' <<< "$OUT")" ] && ok "no line of another machine reads as a pane with a version here (update and recycle parse it)" || bad "version column: $OUT"
+echo "== the session linker of dm and the briefing posts"
+linked() { ( . "$ROOT/contrib/briefing/lib.sh"; BRIEFING_REGISTRY_CMD="$1" BRIEFING_SPAWN_LIST_CMD="$SALA spawn --list" briefing_sessions ) | awk 'NR>0 && $1 != "NAME" && $1 != "?" {print $1}' | sort | tr '\n' ' '; }
+N=$(linked "$SALA sessions --json")
+[ "$N" = "demo-here demo-plain " ] && ok "it links this machine's sessions only (another machine's has no page here)" || bad "linker: $N"
+N=$(linked false)
+grep -qwE "the|demo-there|demo-asleep" <<< "$N" && bad "the --list fallback reads another machine or a heading: $N" || ok "the --list fallback stops before the other machines"
 grep -q 'demo-gone' <<< "$OUT" && bad "spawn --list names a retired row: $OUT" || ok "spawn --list leaves retired rows out"
 
 echo "== unique names"

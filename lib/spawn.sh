@@ -179,7 +179,7 @@ if d.get('tmux'): print('%-24s %-10s %s%s%s' % (d.get('name','?'), d.get('versio
     done | sort
     if shared_on; then   # the other machines' sessions; VERSION stays `-`, so no reader of this list takes one for a pane here
         _here=$(shared_py label)
-        printf 'the sessions above are on %s; on the other machines:\n' "$_here"
+        printf '%-24s %-10s %s (on the other machines; the sessions above are on %s)\n' NAME VERSION BRIDGE "$_here"   # a second heading: readers skip NAME, and stop at it for this box only
         shared_py rows | while IFS=$'\t' read -r _n _m _w; do
             _at="at an unknown time"; [ -z "$_w" ] || _at=$(local_human "$_w")
             printf '%-24s %-10s %s\n' "$_n" - "on $_m (list written $_at)"
