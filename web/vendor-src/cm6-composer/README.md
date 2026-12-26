@@ -1,6 +1,6 @@
 # cm6-composer: the source of `static/vendor/cm6-composer.min.js`
 
-CodeMirror 6 bundled as one classic script for sala's composer (`web/README.md`, *The composer*). Only the
+CodeMirror 6 bundled as one classic script for sala's composer (`web/docs/spec/composer.md`, *The composer*). Only the
 bundled output is used by the app; this directory is the recipe that reproduces it and is not wired into CI or the deploy.
 The repo has no npm build, so the bundle is built in a scratch directory and the output committed, the way `marked.min.js`
 and `purify.min.js` are vendored. Nothing is loaded from a CDN at runtime.

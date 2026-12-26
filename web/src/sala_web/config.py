@@ -440,7 +440,7 @@ class Settings:
     socket: Path = field(default_factory=lambda: Path(
         _web_setting("SALA_WEB_SOCKET") or _runtime_dir() / "sala-web" / "sala-web.sock"))
     state_dir: Path = field(default_factory=web_state_dir)
-    # THE OLD SOCKET PATHS, kept working for one release after the units were renamed (README, *Renamed units*): at start
+    # THE OLD SOCKET PATHS, kept working for one release after the units were renamed (web/docs/renamed-units.md): at start
     # each is made a symlink to the socket it stands for, when its parent directory exists. install.sh --web and deploy.sh
     # set them (a drop-in of sala-web.service) on an install that ran the units under their old name; unset = nothing.
     compat_socket: Path | None = field(default_factory=lambda: _optional_path("SALA_WEB_COMPAT_SOCKET"))

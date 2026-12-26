@@ -55,7 +55,7 @@ again; it overwrites the three files, so change a unit with a drop-in (`systemct
 Set `SALA_WEB_SOCKET` (the environment or sala's config file) before `install.sh --web` to pin the app's socket elsewhere: it is
 written as `sala-web.socket`'s `ListenStream=`, and the proxy below must name the same path.
 
-**An install from before the units were renamed** is migrated by `install.sh` or `deploy.sh` (`web/README.md`,
+**An install from before the units were renamed** is migrated by `install.sh` or `deploy.sh` (`web/docs/renamed-units.md`,
 *Renamed units*). The proxy is not edited: for one release the old socket paths are symlinks to the new sockets, so a
 Caddyfile or a cloudflared config that still names them keeps working. Point it at the paths below before the next release.
 

@@ -100,7 +100,7 @@ threshold, the API tier it was set from, and the instant API use is paused until
 ```
 
 atomically. The web app reads the file at each `GET /api/spend` and the aws-platform card on the Overview shows one line from it
-(`web/README.md`, *The AWS lanes' spend cards*). It reads the mailbox exactly as the lean summary does (`gmail_fetch.py`'s `Portal`: the five read-only
+(`web/docs/spec/sidebar.md`, *The AWS lanes' spend cards*). It reads the mailbox exactly as the lean summary does (`gmail_fetch.py`'s `Portal`: the five read-only
 Gmail reads through the portal, the login Claude Code already holds, never a refresh) and calls no model.
 
 - **Which email.** The subject, a From address at `anthropic.com` (or a subdomain of it), and the organization the email names, which must be

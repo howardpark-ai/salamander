@@ -2,7 +2,7 @@
 
 A button in a one-line row (the composer's Send, the update strip's Reload) is drawn 30 px under a finger with a 44 px tap area that
 takes no room: an `::after` box with `inset: -7px`. That was written twice in index.html's own `look` style and left a second page (since retired) with a
-tall Send of its own; Reload had got its own copy before. The style guide (web/README.md, *The slim touch control*) says it is
+tall Send of its own; Reload had got its own copy before. The style guide (web/docs/spec/look.md, *The slim touch control*) says it is
 fixed once: the class `.slim-touch` in style.css, which every page loads.
 
 Held here, from the files:

@@ -1,4 +1,4 @@
-"""What Back does (revised Wed Dec 23rd 2026). The rules (`app.js`, "selection, address, history"; `web/README.md`, *Back*):
+"""What Back does (revised Wed Dec 23rd 2026). The rules (`app.js`, "selection, address, history"; `web/docs/spec/back.md`, *Back*):
 
 - every view is an entry, on every screen and width (a phone and the installed app too): Back and Forward walk the views
   seen; Back leaves sala only from the first one; nothing intercepts that Back (no beforeunload);

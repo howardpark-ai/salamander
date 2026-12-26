@@ -1,4 +1,4 @@
-"""Quick sessions in the web UI (quick side conversations, renamed Quick session in lib/spawn.sh A SIDE SESSION, web/README.md,
+"""Quick sessions in the web UI (quick side conversations, renamed Quick session in lib/spawn.sh A SIDE SESSION, web/docs/spec/quick-sessions.md,
 *Quick sessions*). A quick session goes through the New session page's queue (`POST /api/spawn` -> `sala op spawn NAME
 --side …`), with its own form at the address `side?…`:
   · the Discuss link of stackshot, https://sala.example.test/side?<id> (or the older /#side=<id>), where the id is the first part of the query in any form the

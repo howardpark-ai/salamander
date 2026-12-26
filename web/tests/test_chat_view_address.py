@@ -1,4 +1,4 @@
-"""The chat session's chat view and its plain session view have addresses of their own (static/address.js, app.py, app.js; web/README.md,
+"""The chat session's chat view and its plain session view have addresses of their own (static/address.js, app.py, app.js; web/docs/spec/addresses.md,
 *Addresses* and *The chat session*), without a browser (test_chat_view_address_ui.py holds the page).
 
 The rule: `/chat` (the view form `#chat`) is the chat view, with the strip and panel, the kept-back replies, the chat layer, the header's label and the

@@ -1,5 +1,5 @@
 """The New session form: the one way the page makes a session, through
-sala's operation queue (`web/README.md`, *New session*).
+sala's operation queue (`web/docs/spec/new-session.md`, *New session*).
 
 What a wrong answer costs here is a session the owner did not ask for, or one he asked for that never comes: a spawn sent
 with another project, role, name or mandate than the form showed; a mandate that reaches sala changed (a Korean text
