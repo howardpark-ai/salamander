@@ -144,7 +144,7 @@ def test_the_title_is_in_the_saved_language(env):
     form = ko["app.tab.title"]
     save(env, lang="ko", v3Advanced=True)
     with TestClient(A.create_app(env)) as client:
-        for address, key in (("/overview", "common.overview"), ("/jobs", "jobs.title"), (f"/s/{NOBODY}", "app.tab.session"), ("/board?/quay/closed", "v3.board.done")):
+        for address, key in (("/overview", "common.overview"), ("/jobs", "jobs.title"), (f"/s/{NOBODY}", "app.tab.session"), ("/board?/quay/closed", "v3.board.done"), ("/board?/quay/canvas", "v3.board.canvas")):
             assert title(client, address) == form.replace("{page}", ko[key]) != form.replace("{page}", table("en")[key]), address
         assert title(client, "/lane/api") == form.replace("{page}", ko["app.laneTitle"].replace("{name}", "metered"))
 

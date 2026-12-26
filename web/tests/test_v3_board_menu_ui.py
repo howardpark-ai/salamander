@@ -4,7 +4,7 @@
 Held, at 1280 and at 390 px (the rail and the drawer):
   - Closed, Projects, a project's page, Audits (the anchor cards are a section of it), Runners, Open items, Search, a canvas, an item and its brief: the board's
     page is all there is in its pane, with the board's name in the address and without it, under a path prefix and at the origin's root;
-  - the Projects row is a link to the board's projects, by the board's name where the bare address does not answer with that page, and greyed while the name is unknown;
+  - the Projects and Canvas rows are links to the board's lists, by the board's name where the bare address does not answer with that page, and greyed while the name is unknown;
   - the Audits row is there with Advanced on and for the board's admin alone."""
 
 from __future__ import annotations
@@ -88,9 +88,11 @@ def rows(browser, size, want) -> None:
     assert wait_for(browser, f"JSON.stringify({ROWS}) === JSON.stringify({json.dumps(want)})", 10.0), browser.evaluate(ROWS)
 
 
-def menu(prefix: str, projects: str | None, audits: bool) -> list:
+def menu(prefix: str, projects: str | None, audits: bool, canvas: str | None = None) -> list:
     here = lambda p: f"/board?{p}"
-    out = [["Open items", here("/open")], ["Closed", here("/closed")], ["Projects", None if projects is None else here(projects)], ["Canvas (in preparation)", None]]
+    if projects is not None and canvas is None:
+        canvas = projects.replace("/projects", "/canvas")
+    out = [["Open items", here("/open")], ["Closed", here("/closed")], ["Projects", None if projects is None else here(projects)], ["Canvas", None if canvas is None else here(canvas)]]
     return out + ([["Audits", here("/audits")]] if audits else [])
 
 
@@ -114,12 +116,37 @@ def test_the_projects_row_at_the_origins_root_names_the_readers_own_board(served
     drawn(browser, "/projects?board=team")
 
 
-def test_the_projects_row_stays_greyed_while_the_boards_name_is_unknown(served, browser, monkeypatch):
-    monkeypatch.setattr(helpers_board_stub, "OWN_NAME", "")   # the count feed names no board, and the bare /projects goes home
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("root", [False, True], ids=["prefix", "root"])
+def test_a_tap_on_canvas_opens_the_boards_canvas_list_in_the_shell(served, browser, monkeypatch, size, root):
+    want = "/canvas?board=team" if root else "/canvas"
+    at(browser, served, monkeypatch, size, root=root)
+    if size == PHONE:
+        open_drawer(browser)
+    assert wait_for(browser, "document.getElementById('v3-board-canvas').hasAttribute('href')", 10.0), browser.evaluate(ROWS)
+    press(browser, "#v3-board-canvas")
+    drawn(browser, want)
+    assert browser.evaluate("location.pathname.endsWith('/board') && location.search") == "?" + want
+    assert wait_for(browser, "document.getElementById('v3-board-canvas').getAttribute('aria-current') === 'page'", 5.0)
+
+
+def test_the_projects_and_canvas_rows_stay_greyed_while_the_boards_name_is_unknown(served, browser, monkeypatch):
+    monkeypatch.setattr(helpers_board_stub, "OWN_NAME", "")   # the count feed names no board, and the bare /projects and /canvas go home
     at(browser, served, monkeypatch, WIDE, root=True)
     time.sleep(1.5)
     rows(browser, WIDE, menu("", None, False))
-    assert browser.evaluate("document.getElementById('v3-board-projects').getAttribute('aria-disabled')") == "true"
+    for name in ("projects", "canvas"):   # no link: no tab stop, no hover look, and a click goes nowhere
+        sel = f"document.getElementById('v3-board-{name}')"
+        assert browser.evaluate(f"[{sel}.tagName, {sel}.getAttribute('aria-disabled'), {sel}.getAttribute('role'), {sel}.tabIndex]") == ["SPAN", "true", "link", -1]
+        before = browser.evaluate("[location.href, history.length]")
+        x, y = browser.evaluate(f"(() => {{ const r = {sel}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+        browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        assert browser.evaluate(f"getComputedStyle({sel}).backgroundColor") in ("rgba(0, 0, 0, 0)", "transparent"), "no hover look"
+        for kind in ("mousePressed", "mouseReleased"):
+            browser.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
+        assert browser.evaluate("[location.href, history.length]") == before, "a click on a greyed row goes nowhere"
+        assert browser.evaluate(f"getComputedStyle({sel}).cursor") == "default"
+        assert float(browser.evaluate(f"getComputedStyle({sel}).opacity")) < 1, "greyed"
 
 
 def test_a_reader_the_board_refuses_the_audit_status_has_no_audits_row(served, browser, monkeypatch):

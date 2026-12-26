@@ -8,9 +8,8 @@
 
    The feed's address is built by SalaAddress (address.js board.at): never by hand here. setFeed(url) swaps in a full address (a test's stub); setFeed(null) goes back. */
 (function () {
-  // THE addresses: the board's open-items page, its signed-in count feed, its closed list, its projects and its audits. When the canvas list ships, its path is added here and the
-  // greyed row of the Board group (v3-rail.js BOARD) is given it in the same change.
-  const ADDR = { feed: "/open-counts.json", open: "/open", closed: "/closed", projects: "/projects", audits: "/audits" };
+  // THE addresses: the board's open-items page, its signed-in count feed, its closed list, its projects, its canvas list and its audits.
+  const ADDR = { feed: "/open-counts.json", open: "/open", closed: "/closed", projects: "/projects", canvas: "/canvas", audits: "/audits" };
   const KEEP_MS = 30000;
   let stub = null, kept = null;   // kept: { at, value, key }
 

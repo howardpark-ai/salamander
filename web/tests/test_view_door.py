@@ -487,7 +487,7 @@ def test_a_path_off_the_board_list_is_refused(env, board, path):
     assert status == 403 and board["stub"].seen == []
 
 
-LISTED = ["/fragment-routes.json", "/items/a1", "/items/a1/brief", "/projects/alpha-page", "/infra/alpha-box", "/runners", "/closed", "/projects", "/audits",
+LISTED = ["/fragment-routes.json", "/items/a1", "/items/a1/brief", "/projects/alpha-page", "/infra/alpha-box", "/runners", "/closed", "/projects", "/canvas", "/audits",
           "/search", "/open", "/canvas/7", "/canvas/7/raw", "/static/0123456789ab.js", "/static/0123456789ab.css", "/fonts/a.woff2",
           "/demo-board/", "/demo-board/items/a1", "/demo-board/fragment-routes.json", "/demo-board/projects/alpha-page"]
 FILES = ["/canvas/7/raw?fit=1", "/static/0123456789ab.js", "/static/0123456789ab.css", "/fonts/a.woff2", "/demo-board/canvas/7/raw"]

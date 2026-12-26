@@ -1122,7 +1122,7 @@ window.SALA_I18N_EN = {
   "ui.hx.where": "Where",
   "ui.side.harness": "Harness",
   "ui.side.harnessTip": "The rules sessions follow and what enforces each",
-  "v3.board.canvas": "Canvas (in preparation)",
+  "v3.board.canvas": "Canvas",
   "v3.board.done": "Closed",
   "v3.board.signin": "Sign in to see the board.",
   "v3.board.signin.go": "Sign in",

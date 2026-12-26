@@ -8,8 +8,8 @@
                      drawer has the same row, so the button of the bar that opens it and the toggle that closes it are one spot
      Search          the box of the old sidebar, moved by v3-menu.js, as wide as the entries. Folded: an icon that opens the sidebar and puts the cursor in the box
      Chat            the chat's own entry, directly under Search. It carries one number, what waits in the chat: the answers in preparation and the unread replies beside them
-     Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, Projects (greyed until the board's projects
-                     address is known), Canvas (greyed until its page is ready) and, with Advanced on and for the board's admin, Audits; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
+     Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, Projects and Canvas (each greyed until the board's
+                     address for it is known) and, with Advanced on and for the board's admin, Audits; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
      Sessions        Overview, Jobs, Runners, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js; Runners the board admin's, and a page
                      of the board drawn in the shell's frame); the open one is marked (aria-current).
                      Overview carries no number (the session list is not on this page); Machines carries the number its tab has read. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
@@ -174,10 +174,9 @@
   const boardLink = $("#v3-board");
   const boardHref = boardLink && boardLink.getAttribute("href") ? boardLink.getAttribute("href") : "";
   // the Board group: ONE link to the open items (the board's home until that page has an address; board-open-count.js holds every address and the count), Closed at its own
-  // address, Projects and Canvas greyed (no address: a path of null). Projects becomes a link once its address is known (askProjects below); when the canvas list ships, its path
-  // goes into ADDR (board-open-count.js) and its row is given it in the same change. A greyed row is a span, not a link: no href, no tab stop, aria-disabled, no hover, and a click does nothing
+  // address, Projects and Canvas greyed at first (a path of null). Each becomes a link once its address is known (askNamed below). A greyed row is a span, not a link: no href, no tab stop, aria-disabled, no hover, and a click does nothing
   const BO = window.SalaBoardOpen;
-  const ADDR = BO ? BO.ADDR : { open: "/", closed: "/closed", projects: "/projects", audits: "/audits" };
+  const ADDR = BO ? BO.ADDR : { open: "/", closed: "/closed", projects: "/projects", canvas: "/canvas", audits: "/audits" };
   const BOARD = [["open", "v3.board.open", ADDR.open, true], ["done", "v3.board.done", ADDR.closed], ["projects", "app.tab.projects", null], ["canvas", "v3.board.canvas", null]];
   const boardNav = boardHref ? groupNav("v3-board-group", "v3.menu.board") : null;
   const B = {};
@@ -198,29 +197,33 @@
     }
     boardNav.append(...Object.values(B));
   }
-  /* ---- Projects: a server that offers boards by name sends the bare /projects home, so the row asks by the board's name, which the count feed reports. A feed with no name
-     (one board, or a server from before it named it) leaves the bare address, taken only once it has answered with that page. Until then the row stays greyed ---- */
-  let projectsAsked = false;   // the bare address has given its answer, or is being asked
-  async function projectsPath(own) {
-    if (own) return ADDR.projects + "?board=" + encodeURIComponent(own);
-    const url = addr && addr.board ? addr.board.at(ADDR.projects) : null;
-    if (!url || projectsAsked) return "";
-    projectsAsked = true;
+  /* ---- Projects and Canvas: a server that offers boards by name sends the bare /projects or /canvas home, so the row asks by the board's name, which the count feed reports.
+     A feed with no name (one board, or a server from before it named it) leaves the bare address, taken only once it has answered with that page. Until then the row stays greyed ---- */
+  const NAMED_ROWS = { projects: "app.tab.projects", canvas: "v3.board.canvas" };
+  const bareAsked = new Set();   // the rows whose bare address has given its answer, or is being asked
+  async function namedPath(name, own) {
+    const bare = ADDR[name];
+    if (own) return bare + "?board=" + encodeURIComponent(own);
+    const url = addr && addr.board ? addr.board.at(bare) : null;
+    if (!url || bareAsked.has(name)) return "";
+    bareAsked.add(name);
     try {
       const r = await fetch(url, { method: "HEAD", headers: { "X-Sala-Shell": "1" }, credentials: "same-origin", cache: "no-store" });
-      if (r.status === 401 || r.status >= 500) projectsAsked = false;   // signed out, or the board away: asked again
-      return r.ok && new URL(r.url).pathname.replace(/\/+$/, "").endsWith(ADDR.projects) ? ADDR.projects : "";
-    } catch { projectsAsked = false; return ""; }
+      if (r.status === 401 || r.status >= 500) bareAsked.delete(name);   // signed out, or the board away: asked again
+      return r.ok && new URL(r.url).pathname.replace(/\/+$/, "").endsWith(bare) ? bare : "";
+    } catch { bareAsked.delete(name); return ""; }
   }
-  function askProjects(own) {
-    if (!B.projects || B.projects.hasAttribute("href")) return;
-    projectsPath(own).then((path) => {
-      if (!path || B.projects.hasAttribute("href")) return;
-      const row = boardRow("projects", "app.tab.projects", path);
-      B.projects.replaceWith(row);
-      B.projects = row;
-      paintScreens();
-    });
+  function askNamed(own) {
+    for (const [name, key] of Object.entries(NAMED_ROWS)) {
+      if (!B[name] || B[name].hasAttribute("href")) continue;
+      namedPath(name, own).then((path) => {
+        if (!path || B[name].hasAttribute("href")) return;
+        const row = boardRow(name, key, path);
+        B[name].replaceWith(row);
+        B[name] = row;
+        paintScreens();
+      });
+    }
   }
   /* ---- Audits: the group's last row, with Advanced on and for the board's admin alone (the board's audit status answers nobody else) ---- */
   if (boardNav) B.audits = boardRow("audits", "app.tab.audits", ADDR.audits);
@@ -277,7 +280,7 @@
     clearTimeout(countRetry);
     if (retrying !== true) countTries = 0;
     BO.count(changed === true).then((c) => {
-      if (c) { askRunners(); askAudits(); askProjects(c.board); }
+      if (c) { askRunners(); askAudits(); askNamed(c.board); }
       if (!c &&countTries < COUNT_RETRY_MS.length && window.SalaLive?.serving()) {
         clearTimeout(countRetry);
         countRetry = setTimeout(() => { if (!document.hidden) paintOpen(true, true); }, COUNT_RETRY_MS[countTries++]);
