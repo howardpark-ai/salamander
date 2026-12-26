@@ -326,3 +326,32 @@ def test_every_static_file_the_pages_load_for_the_language_is_served(tmp_path):
     for name in ("i18n.js", "i18n-en.js", "i18n-ko.js"):
         r = c.get(f"/static/{name}")
         assert r.status_code == 200 and "javascript" in r.headers["content-type"], name
+
+
+# a Korean page whose English words are not in: the listener i18n.js puts on the document is called here as the browser would when they land
+LATE_ENGLISH = """
+let landed;
+globalThis.window = globalThis;
+globalThis.document = { documentElement: { getAttribute: () => "ko", setAttribute() {} }, readyState: "complete",
+  querySelectorAll: () => [], querySelector: () => null, addEventListener: (type, fn) => { if (type === "load") landed = fn; } };
+"""
+
+
+@needs_node
+def test_a_redraw_waits_for_the_words_through_later_choices_and_none_waits_for_the_language_already_shown():
+    words = (STATIC / "i18n-ko.js").read_text(), (STATIC / "i18n.js").read_text(), (STATIC / "i18n-en.js").read_text()
+    script = """
+const ran = [];
+const arrive = () => { eval(EN); landed(); };
+SalaI18n.setLang("ko", () => ran.push("shown already"));
+SalaI18n.setLang("en", () => ran.push("waiting"));
+SalaI18n.setLang("en");
+arrive();
+SalaI18n.setLang("ko");
+SalaI18n.setLang("en");
+console.log(JSON.stringify(ran));
+"""
+    program = LATE_ENGLISH + words[0] + "\n" + words[1] + "\nconst EN = " + json.dumps(words[2]) + ";\n" + script
+    out = subprocess.run([NODE, "-"], input=program, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ["waiting"]
