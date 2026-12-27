@@ -86,6 +86,10 @@ closed /etc/sala-jobs/signins/job-ops-demo
 mkdir -p "$HOME/spent/projects/x"
 printf '{"timestamp":"%s","message":{"id":"m","model":"claude-sonnet-5-6","usage":{"output_tokens":1000000}}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$HOME/spent/projects/x/s.jsonl"
 CLAUDE_CONFIG_DIR=$HOME/spent claude hello >/dev/null; [ $? = 78 ] || breach "claude runs past the cap"
+claude hello >/dev/null; [ $? = 78 ] || breach "what was spent is forgotten with another config folder"
+record=/var/lib/sala-jobs/spend/job-ann-demo
+[ -f "$record" ] || breach "its spend record is not there to try"
+! rm -f "$record" 2>/dev/null || breach "it can delete its spend record"
 [ "$bad" = 0 ] && echo "sala-run-summary: the wall let nothing through"
 exit "$bad"
 CANARY
@@ -132,7 +136,13 @@ with open(os.path.join(home, "client.log"), "a") as f:
 print(open(os.path.join(home, "records.json")).read() if sys.argv[1:3] == ["get", "jobs"] else "ok")
 PY
 chmod 755 "$CLIENT"
-printf '#!/bin/sh\necho stub-claude "$@"\n' > "$LIB/tools/claude"
+cat > "$LIB/tools/claude" <<'SH'
+#!/bin/sh
+# keeps a transcript of its reply, as claude does: a run that leaves none closes the wall for the day
+d=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/stub
+mkdir -p "$d" && printf '{"timestamp":"%s","message":{"id":"stub-%s","model":"claude-sonnet-5-6","usage":{"output_tokens":1}}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" >> "$d/s.jsonl"
+echo stub-claude "$@"
+SH
 chmod 755 "$LIB/tools/claude"
 cat > /etc/sala-jobs/config.json <<JSON
 {"owner": "walladmin", "machine": "runner", "salamander": "$BASE/salamander", "list_repo": "$BASE/list", "list_path": "list.json",
