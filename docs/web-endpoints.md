@@ -265,7 +265,9 @@ none itself):
                                   only when the transcript has the command's <bash-input> record) whenever the text changes, and
                                   {"running": false} when the pane no longer shows it. A reply or a model's own Bash call that
                                   shows "esc to interrupt" is not one. A stream that opens or reconnects during a command sends
-                                  it right after its "reset"; a client that does not know the event ignores it
+                                  it right after its "reset"; a client that does not know the event ignores it.
+                                  An open stream is asked every 2 s what /api/stream asks (the sign-in, the proxy key on the key
+                                  door, the owner check), and ends on a no
   GET  /api/stream?watch=<topics>&page=<id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>][&lane=<id>]
                                   SSE: an open page's one stream, in place of its timers (static/live.js). With pid it
                                   carries that session's events as GET /api/s/<pid>/stream does. For each watched topic it says

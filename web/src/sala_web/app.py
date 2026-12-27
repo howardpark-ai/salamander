@@ -869,7 +869,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
         *routes_item.routes(st, _live_and_sleeping, read_json_post, owned),   # the board items, v3 item and canvas, color combos (routes_item.py)
-        *routes_transcript.routes(st, settings, _session, _own_pane, page_versions, still=lambda request: owners.holds(request, "stream")),   # the transcript and stream routes (routes_transcript.py)
+        *routes_transcript.routes(st, settings, _session, _own_pane, page_versions, still=lambda request: routes_stream.admitted(owners, request)),   # the transcript and stream routes (routes_transcript.py)
         *routes_stream.routes(st, settings, owners, notifier, _own_pane, page_versions, live_and_sleeping=_live_and_sleeping, chat_doc=_chat_doc,
                               config_doc=config_doc, session_named=_session_named,
                               reads=reads, lane_doc=lane_doc),   # the page's one stream (routes_stream.py)
