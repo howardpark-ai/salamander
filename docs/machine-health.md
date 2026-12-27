@@ -14,12 +14,20 @@ task was stalled on memory at once 10% of the time or more (PSI memory `full`). 
 ## Collecting
 
 `lib/machinehealth.py sample` reads every machine the tab lists: this box's `/proc` directly, the others over ssh (`BatchMode`, the
-`Host` alias of the fleet's ssh file). Nothing is installed on them and no page view runs ssh. Register it on the box that runs sala:
+`Host` alias of the fleet's ssh file). Nothing is installed on them and no page view runs ssh.
+
+Register it once, on the box that runs sala, after the change is deployed. salamander takes unit files by branch and pull request,
+so `--checkout` is a fresh worktree of the deployed main:
 
 ```bash
-sala job add machine-health --repo salamander --script ~/salamander/lib/machinehealth.py --args sample --schedule 'OnCalendar=*:0/5' \
-  --description "Reads each machine's CPU and memory for the Machines tab" --lane none --project sala/salamander
+sala job add machine-health --class server --repo salamander --script ~/salamander/lib/machinehealth.py --args sample --schedule '*:0/5' \
+  --description "Reads each machine's CPU and memory for the Machines tab" --lane none --project infra/salamander --runs-with home \
+  --checkout <worktree>
 ```
+
+The command writes `systemd/machine-health.service` and `.timer` into the worktree, links them and starts the timer. Run
+`bash tests/suitemap.sh --measure units` there, commit the files, open the pull request, and after its release run
+`sala job relink machine-health` so the links point at the production checkout ([units.md](units.md)).
 
 `lib/machinehealth.py sample --dry-run` says whom it would ask. History starts with the first run; a machine that was asleep or not
 reached shows a gap. On a Windows machine reached through WSL the figures are the WSL side's, and the page says so.

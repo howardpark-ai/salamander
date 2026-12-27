@@ -91,7 +91,7 @@ function graph(h, kind) {
     return d;
   };
   const shade = h.points.filter((p) => p[wait] != null && p[wait] >= limit)
-    .map((p) => `<rect class="mc-over" x="${x(p[0] - h.step)}" y="0" width="${(x(p[0]) - x(p[0] - h.step)).toFixed(1)}" height="${GH}"/>`).join("");
+    .map((p) => `<rect class="mc-over" x="${x(p[0] - p[5])}" y="0" width="${(x(p[0]) - x(p[0] - p[5])).toFixed(1)}" height="${GH}"/>`).join("");
   const t = document.createElement("template");
   t.innerHTML = `<svg class="mc-graph" viewBox="0 0 ${GW} ${GH}" preserveAspectRatio="none" aria-hidden="true">${shade}`
     + `<path class="mc-use" d="${line(use)}"/><path class="mc-wait" d="${line(wait)}"/></svg>`;

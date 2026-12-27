@@ -16,9 +16,9 @@ pytestmark = pytest.mark.usefixtures("advanced")
 
 def readings(now: float) -> dict[str, dict]:
     start = int(now) - 20 * 3600
-    calm = [[start + i * 300, 30.0, 5.0, 40.0, 0.0] for i in range(100)]
-    hot = [[start + i * 300, 97.0, 75.0, 60.0, 0.0] for i in range(150, 156)]          # after a gap of four hours
-    busy = [[start + i * 300, 95.0, 20.0, 93.0, 1.0] for i in range(100)]
+    calm = [[start + i * 300, 30.0, 5.0, 40.0, 0.0, 300] for i in range(100)]
+    hot = [[start + i * 300, 97.0, 75.0, 60.0, 0.0, 300] for i in range(150, 156)]          # after a gap of four hours
+    busy = [[start + i * 300, 95.0, 20.0, 93.0, 1.0, 300] for i in range(100)]
     return {"alpha-box": {"schema": 1, "side": "linux", "points": calm + hot}, "beta-box": {"schema": 1, "side": "wsl", "points": busy}}
 
 

@@ -41,7 +41,7 @@ def reading(busy=0, idle=0, cpu_us=0, mem_us=0, boot="boot-1", release="6.0.0-ge
 def test_a_point_is_the_interval_between_two_readings():
     a = H.parse(reading(busy=100, idle=100), 1000)
     b = H.parse(reading(busy=190, idle=110, cpu_us=180_000_000, mem_us=30_000_000), 1300)
-    assert H.point(a, b) == [1300, 90.0, 60.0, 75.0, 10.0]
+    assert H.point(a, b) == [1300, 90.0, 60.0, 75.0, 10.0, 300]
 
 
 def test_no_point_where_there_is_nothing_to_say():
@@ -77,23 +77,43 @@ def test_record_adds_points_and_drops_old_ones(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["alpha-box.json"]
 
 
+def test_what_is_malformed_in_a_file_is_skipped_and_the_machine_recovers(tmp_path):
+    good = [1000, 1.0, None, 2.0, None, 300]
+    bad = [[], "x", [1, 2], [None, 1, 1, 1, 1, 300], [1000, "9", 1, 1, 1, 300], good]
+    (tmp_path / "alpha-box.json").write_text(json.dumps({"schema": 1, "points": bad, "last": {"boot": "boot-1", "t": "x"}}))
+    assert H.view(H.read_doc(tmp_path / "alpha-box.json"), 1000)["points"] == [good]
+    H.record(tmp_path, "alpha-box", H.parse(reading(busy=1, idle=1), 1300))
+    H.record(tmp_path, "alpha-box", H.parse(reading(busy=2, idle=2), 1600))
+    assert [p[0] for p in H.read_doc(tmp_path / "alpha-box.json")["points"]] == [1000, 1600]
+
+
+def test_one_machines_failed_write_does_not_stop_the_others(tmp_path, monkeypatch, capsys):
+    (tmp_path / "alpha-box.json").mkdir()                                                    # its write fails
+    monkeypatch.setattr(H, "_lib", lambda *a: type("F", (), {"sala_setting": {"SALA_MACHINE_HEALTH_DIR": str(tmp_path)}.get}))
+    monkeypatch.setattr(H, "targets", lambda setting: [("alpha-box", ""), ("beta-box", "")])
+    monkeypatch.setattr(H, "probe", lambda target: reading(busy=1, idle=1))
+    assert H.sample() == 0
+    assert H.read_doc(tmp_path / "beta-box.json")["side"] == "linux"
+    assert "1 of 2 read; not read: alpha-box" in capsys.readouterr().out
+
+
 def doc(points, side="linux"):
     return {"schema": 1, "side": side, "points": points}
 
 
 def test_high_use_is_not_overload_and_waiting_is():
     now = 100_000
-    busy = H.view(doc([[now - 600, 99.0, 20.0, 92.0, 0.0], [now - 300, 40.0, 10.0, 50.0, 0.0]]), now)
+    busy = H.view(doc([[now - 600, 99.0, 20.0, 92.0, 0.0, 300], [now - 300, 40.0, 10.0, 50.0, 0.0, 300]]), now)
     assert busy["cpu"] == {"limit": 50.0, "use": [now - 600, 99.0, False], "wait": [now - 600, 20.0], "overS": 0}
     assert busy["mem"]["overS"] == 0 and busy["mem"]["use"] == [now - 600, 92.0, False]
-    over = H.view(doc([[now - 600, 80.0, 50.0, 60.0, 10.0], [now - 300, 95.0, 70.0, 55.0, 2.0]]), now)
-    assert over["cpu"]["use"] == [now - 300, 95.0, True] and over["cpu"]["overS"] == 600 and over["mem"]["overS"] == 300
+    over = H.view(doc([[now - 600, 80.0, 50.0, 60.0, 10.0, 420], [now - 300, 95.0, 70.0, 55.0, 2.0, 300]]), now)
+    assert over["cpu"]["use"] == [now - 300, 95.0, True] and over["cpu"]["overS"] == 720 and over["mem"]["overS"] == 420
 
 
 def test_a_view_holds_the_last_day_only_and_none_is_no_view():
     now = 200_000
-    assert H.view(doc([[now - H.WINDOW_S - 1, 1, 1, 1, 1]]), now) is None and H.view({}, now) is None
-    got = H.view(doc([[now - 60, 1.0, None, 2.0, None]], side="wsl"), now)
+    assert H.view(doc([[now - H.WINDOW_S - 1, 1, 1, 1, 1, 300]]), now) is None and H.view({}, now) is None
+    got = H.view(doc([[now - 60, 1.0, None, 2.0, None, 300]], side="wsl"), now)
     assert got["side"] == "wsl" and got["cpu"]["wait"] is None and got["from"] == now - H.WINDOW_S
 
 
@@ -110,8 +130,23 @@ def test_the_machines_answer_carries_each_cards_day_and_none_where_there_is_no_r
     with world() as w:
         folder = w.root / "health"
         folder.mkdir()
-        (folder / "alpha-box.json").write_text(json.dumps(doc([[int(w.now) - 300, 10.0, 1.0, 20.0, 0.0]])))
+        (folder / "alpha-box.json").write_text(json.dumps(doc([[int(w.now) - 300, 10.0, 1.0, 20.0, 0.0, 300]])))
         from sala_web import machines as M
         cards = {c["name"]: c for c in M.collect(settings(w), toml={}, now=w.now)["machines"]["cards"]}
-    assert cards["alpha-box"]["health"]["points"] == [[int(w.now) - 300, 10.0, 1.0, 20.0, 0.0]]
+    assert cards["alpha-box"]["health"]["points"] == [[int(w.now) - 300, 10.0, 1.0, 20.0, 0.0, 300]]
     assert cards["beta-box"]["health"] is None
+
+
+def test_a_card_named_by_the_fleet_state_still_finds_the_lists_file():
+    with world() as w:
+        folder = w.root / "health"
+        folder.mkdir()
+        (folder / "alpha-box.json").write_text(json.dumps(doc([[int(w.now) - 300, 10.0, 1.0, 20.0, 0.0, 300]])))
+        from sala_web import machines as M
+        s = settings(w)
+        letter = next(m["letter"] for m in M.machine_list(s) if m["name"] == "alpha-box")
+        state = s.stackshot_state / "clients" / "fleet" / letter
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "machine.json").write_text(json.dumps({"fleet": "other-name"}))
+        cards = {c["name"]: c for c in M.collect(s, toml={}, now=w.now)["machines"]["cards"]}
+    assert cards["other-name"]["health"]["points"]

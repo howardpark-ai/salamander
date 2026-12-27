@@ -460,6 +460,7 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
     server = server_commit(s.stackshot_state)
     listed = list_readings(s, now)
     minutes = online_minutes(toml)
+    listed_names = {m["letter"]: m["name"] for m in _machines_lib().shown(machine_list(s), s.fleet_names_file) if m.get("letter")} if _machines_lib() else {}
     cards = []
     for e in order:
         m = _json(s.stackshot_state / "clients" / "fleet" / e.letter / "machine.json") if e.letter else None
@@ -470,7 +471,7 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         heard = puller is not None or isinstance(m, dict) or bool(own)
         cards.append({"name": e.name, "online": resolve_online(Signals(puller, lr)), "alert": bool(alerts), "rows": _list_rows(own, lr),
                       "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard),
-                      "health": health(s, e.name, now)})
+                      "health": health(s, listed_names.get(e.letter, e.name), now)})   # the collector files under the list's name
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 
 

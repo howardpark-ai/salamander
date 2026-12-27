@@ -7,13 +7,13 @@
 
 One file a machine, `<dir>/<name in lower case>.json` (SALA_MACHINE_HEALTH_DIR, else $XDG_STATE_HOME/machine-health):
 
-  {"schema": 1, "side": "linux" | "wsl", "last": {the last reading's raw counters}, "points": [[t, cpu, cpu_wait, mem, mem_wait], ...]}
+  {"schema": 1, "side": "linux" | "wsl", "last": {the last reading's raw counters}, "points": [[t, cpu, cpu_wait, mem, mem_wait, seconds], ...]}
 
-A point is the interval that ends at t (epoch s), in percent: cpu = time the CPUs were busy (/proc/stat), cpu_wait = time at least one
+A point is the interval of `seconds` that ends at t (epoch s), its figures in percent: cpu = time the CPUs were busy (/proc/stat), cpu_wait = time at least one
 task waited for a CPU (PSI cpu `some`), mem = memory not available at t (MemTotal - MemAvailable), mem_wait = time every non-idle task
 was stalled on memory at once (PSI memory `full`). A wait is null on a kernel without PSI. Both waits come from PSI's cumulative
 `total=`, so nothing between two readings is missed. A machine that was not reached, restarted, or was last read more than MAX_STEP_S
-ago gets no point: a gap, never a zero. Points older than KEEP_S are dropped.
+ago gets no point: a gap, never a zero. Points older than KEEP_S are dropped; a malformed stored point or reading is skipped.
 
 THE OVERLOAD RULE (work falling behind, as apart from high use): cpu_wait >= CPU_LIMIT or mem_wait >= MEM_LIMIT over one point.
 `some` and `full` are as the Linux kernel defines them (Documentation/accounting/psi, J. Weiner, April 2018,
@@ -105,18 +105,37 @@ def point(last: dict | None, raw: dict) -> list | None:
         return None if a is None or b is None or b < a else round(min(100.0, (b - a) / (dt * 10_000)), 1)
 
     cpu = round(max(0.0, min(100.0, 100 * (raw["busy"] - last["busy"]) / ticks)), 1)
-    return [raw["t"], cpu, wait("cpu_us"), raw["mem"], wait("mem_us")]
+    return [raw["t"], cpu, wait("cpu_us"), raw["mem"], wait("mem_us"), dt]
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float))
+
+
+def _good_point(p) -> bool:
+    return isinstance(p, list) and len(p) == 6 and all(_num(p[i]) for i in (0, 1, 3, 5)) and all(p[i] is None or _num(p[i]) for i in (2, 4))
+
+
+def _good_last(r) -> bool:
+    return (isinstance(r, dict) and isinstance(r.get("boot"), str) and all(_num(r.get(k)) for k in ("t", "total", "busy", "mem"))
+            and all(r.get(k) is None or _num(r[k]) for k in ("cpu_us", "mem_us")))
 
 
 def read_doc(path: Path) -> dict:
-    """A machine's file; {} when it is missing, too big or not one."""
+    """A machine's file; {} when it is missing, too big or not one. What is malformed inside it is left out."""
     try:
         if path.stat().st_size > MAX_BYTES:
             return {}
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return doc if isinstance(doc, dict) and doc.get("schema") == 1 else {}
+    if not isinstance(doc, dict) or doc.get("schema") != 1:
+        return {}
+    points = doc.get("points")
+    doc["points"] = [p for p in points if _good_point(p)] if isinstance(points, list) else []
+    if not _good_last(doc.get("last")):
+        doc.pop("last", None)
+    return doc
 
 
 def doc_path(folder: Path, name: str) -> Path | None:
@@ -149,21 +168,18 @@ def _over(p: list, i: int, limit: float) -> bool:
 def view(doc: dict, now: float) -> dict | None:
     """What the page draws for one machine: the last 24 hours' points and, for cpu and mem, the peak of use ([t, %, overloaded then]),
     the peak of waiting ([t, %] or null without PSI) and the seconds spent overloaded. None when there is no point in the window."""
-    try:
-        points = [p for p in doc.get("points", []) if len(p) == 5 and now - WINDOW_S < p[0] <= now + PERIOD_S]
-        if not points:
-            return None
-        out = {"side": "wsl" if doc.get("side") == "wsl" else "linux", "from": now - WINDOW_S, "to": now, "step": PERIOD_S,
-               "maxStep": MAX_STEP_S, "points": points}
-        for key, use, wait, limit in (("cpu", 1, 2, CPU_LIMIT), ("mem", 3, 4, MEM_LIMIT)):
-            top = max(points, key=lambda p: p[use])
-            waited = [p for p in points if p[wait] is not None]
-            worst = max(waited, key=lambda p: p[wait]) if waited else None
-            out[key] = {"limit": limit, "use": [top[0], top[use], _over(top, wait, limit)], "wait": [worst[0], worst[wait]] if worst else None,
-                        "overS": PERIOD_S * sum(_over(p, wait, limit) for p in points)}
-        return out
-    except (TypeError, IndexError):
+    points = [p for p in doc.get("points", []) if now - WINDOW_S < p[0] <= now + PERIOD_S]
+    if not points:
         return None
+    out = {"side": "wsl" if doc.get("side") == "wsl" else "linux", "from": now - WINDOW_S, "to": now,
+           "maxStep": MAX_STEP_S, "points": points}
+    for key, use, wait, limit in (("cpu", 1, 2, CPU_LIMIT), ("mem", 3, 4, MEM_LIMIT)):
+        top = max(points, key=lambda p: p[use])
+        waited = [p for p in points if p[wait] is not None]
+        worst = max(waited, key=lambda p: p[wait]) if waited else None
+        out[key] = {"limit": limit, "use": [top[0], top[use], _over(top, wait, limit)], "wait": [worst[0], worst[wait]] if worst else None,
+                    "overS": sum(p[5] for p in points if _over(p, wait, limit))}
+    return out
 
 
 # ---- the job ---------------------------------------------------------------------------------------------------------
@@ -222,13 +238,18 @@ def sample(dry: bool = False) -> int:
         def one(item: tuple[str, str | None]) -> bool:
             name, target = item
             raw = parse(probe(target), time.time()) if target is not None else None
-            if raw:
+            if not raw:
+                return False
+            try:
                 record(folder, name, raw)
-            return raw is not None
+            except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as e:  # a bad file or a failed write is this machine's alone
+                print(f"machine-health: {name}: not recorded ({type(e).__name__})", file=sys.stderr)
+                return False
+            return True
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             read = list(pool.map(one, listed))
-    missed = [name for (name, _), ok in zip(listed, read) if not ok]
+    missed = [name for (name, _), ok in zip(listed, read, strict=True) if not ok]
     print(f"machine-health: {sum(read)} of {len(listed)} read" + (f"; not read: {', '.join(missed)}" if missed else ""))
     return 0
 
