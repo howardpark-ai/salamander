@@ -20,11 +20,23 @@ fail=0
 STATE="$HOME/.local/state/salamander"; ST="$STATE/chat-record/store"
 row() { printf '{"pid":%s,"sessionId":"%s","name":"%s","status":"idle","statusUpdatedAt":%s000,"version":"9.9.9"}\n' "$1" "$2" "$3" "$(date +%s)" > "$HOME/.claude/sessions/$1.json"; }
 hook() { printf '%s' "$2" | "$SALA" hook "$1"; }
+# sala's registry rows: register NAME [CONVERSATION]. A session with no row is one sala never registered; its hooks write nothing. The id is the name here, so the file is <name>.jsonl.
+register() { python3 -I - "$STATE/sessions.json" "$1" "${2:-}" <<'PY'
+import json, os, sys
+path, name, conv = sys.argv[1:]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+try: doc = json.load(open(path))
+except OSError: doc = {"schema": 1, "sessions": {}}
+doc["sessions"][name] = {"id": name, "name": name, "aliases": [], "state": "live", "transcripts": [{"id": conv}] if conv else []}
+json.dump(doc, open(path, "w"))
+PY
+}
 n() { { grep -v '"kind":"turn_end"' "$ST/$1.jsonl" 2>/dev/null || true; } | wc -l; }   # the lines but the turn_end marks
 ends() { { grep '"kind":"turn_end"' "$ST/$1.jsonl" 2>/dev/null || true; } | wc -l; }
 field() { python3 -I -c 'import json,sys; print(json.loads([l for l in open(sys.argv[1]).read().splitlines() if "\"turn_end\"" not in l][int(sys.argv[3])])[sys.argv[2]])' "$ST/$1.jsonl" "$2" "${3:--1}"; }   # <name> <key> [line]
 U1=$(uuid 1); U2=$(uuid 2); U3=$(uuid 3)
 row 101 "$U1" alpha
+register alpha
 
 echo "== Stop: the final reply is a store line (no web server, no network)"
 out=$(hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"[pre-answer] Looking.\",\"background_tasks\":[{\"id\":\"t\"}],\"session_crons\":[]}"); rc=$?
@@ -52,6 +64,7 @@ PY
 
 echo "== Stop with stop_hook_active: the reply before it was blocked"
 row 102 "$U2" beta
+register beta
 hook stop "{\"session_id\":\"$U2\",\"last_assistant_message\":\"First try.\",\"background_tasks\":[]}" >/dev/null
 hook stop "{\"session_id\":\"$U2\",\"stop_hook_active\":true,\"last_assistant_message\":\"Second try.\",\"background_tasks\":[]}" >/dev/null
 python3 -I - "$ST/beta.jsonl" <<'PY' && ok "first try voided by the next line, then the second try" || bad "void: $(cat "$ST/beta.jsonl")"
@@ -75,6 +88,7 @@ rm -f "$STATE/notices.tsv"
 
 echo "== the hooks as they were: failures never reach the turn"
 row 103 "$U3" gamma
+register gamma
 mv "$STATE/chat-record" "$HOME/cr.saved"; echo "a file in the folder's place" > "$STATE/chat-record"
 out=$(hook stop "{\"session_id\":\"$U3\",\"last_assistant_message\":\"x\",\"background_tasks\":[]}"); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && [ -s "$STATE/busy/$U3" ] && [ -s "$STATE/replyclass/$U3.jsonl" ] && ok "Stop, store unwritable: exit 0, silent, busy and class records as before" || bad "stop unwritable rc=$rc out='$out'"
@@ -86,6 +100,15 @@ out=$(hook prompt 'not json {'); rc=$?; [ "$rc" = 0 ] && [ -z "$out" ] && ok "pr
 before=$(find "$ST" -type f | sort | tr '\n' ' ')
 hook stop '{"session_id":"nobody","last_assistant_message":"x","background_tasks":[]}' >/dev/null; hook prompt '{"session_id":"../x","prompt":"x"}' >/dev/null
 [ "$(find "$ST" -type f | sort | tr '\n' ' ')" = "$before" ] && ok "no registry name, or a session id with a slash: nothing written" || bad "wrote for a nameless session"
+echo "== a session sala never registered writes nothing; a registered one is known by its conversation too"
+U5=$(uuid 5); row 105 "$U5" "Demo throwaway reply"
+before=$(find "$ST" -type f | sort | tr '\n' ' ')
+hook prompt "{\"session_id\":\"$U5\",\"prompt\":\"say the word\"}" >/dev/null
+out=$(hook stop "{\"session_id\":\"$U5\",\"last_assistant_message\":\"The word.\",\"background_tasks\":[]}"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && [ "$(find "$ST" -type f | sort | tr '\n' ' ')" = "$before" ] && ok "unregistered: no store file from the prompt or the reply" || bad "unregistered wrote: $(ls "$ST")"
+U6=$(uuid 6); row 106 "$U6" "renamed inside"; register delta "$U6"
+hook stop "{\"session_id\":\"$U6\",\"last_assistant_message\":\"known by id\",\"background_tasks\":[]}" >/dev/null
+ls "$ST"/\~renamed_inside-*.jsonl >/dev/null 2>&1 && ok "registered by its conversation, under another name: written" || bad "by conversation: $(ls "$ST")"
 b=$(n alpha); SALA_CHAT_STORE=off hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"off\",\"background_tasks\":[]}" >/dev/null; SALA_CHAT_STORE=off hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"off\"}" >/dev/null
 [ "$(n alpha)" = "$b" ] && ok "SALA_CHAT_STORE=off: nothing written" || bad "off still wrote"
 [ ! -e "$ST/alpha.sends-only.shown" ] && ok "off, no session under the send-only rule: no span kept" || bad "span kept with no rule"
@@ -96,6 +119,7 @@ SALA_CHAT_STORE=off hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\
 rm -f "$ST/alpha.sends-only" "$ST/alpha.sends-only.shown"
 echo "== a name outside the name rule has a file; an old line rolls to a gz and the reply is still written"
 U4=$(uuid 4); row 104 "$U4" "odd one"
+register "odd one"
 hook stop "{\"session_id\":\"$U4\",\"last_assistant_message\":\"first\",\"background_tasks\":[]}" >/dev/null
 f=$(ls "$ST"/\~odd_one-*.jsonl 2>/dev/null | head -1)
 [ -n "$f" ] && [ "$(wc -l < "$f")" = 2 ] && grep -q '"id":"r:odd one:1"' "$f" && ok "a name with a space: one stable file, the id keeps the name" || bad "odd name: $(ls "$ST")"

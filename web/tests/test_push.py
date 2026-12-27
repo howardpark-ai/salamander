@@ -128,7 +128,14 @@ class Rig:
         self.presence = NF.Presence(clock=lambda: self.clock)
         self.notifier = NF.Notifier(self.settings, self.store, self.presence, now=lambda: self.clock, grace=0)
         self.browser = Browser(f"http://127.0.0.1:{service.server.server_port}/send/secret-endpoint-token")
+        self.register()
         self.session("idle")
+
+    def register(self, name=NAME, conversation=SID):
+        """sala's registry row of the session; its id is the name here, so tags and store files read by name."""
+        self.settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
+        (self.settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {NAME: {
+            "id": NAME, "name": name, "aliases": [], "state": "live", "transcripts": [{"id": conversation}]}}}))
 
     def subscribe(self):
         self.store.add(self.browser.sub)
@@ -535,6 +542,29 @@ def test_the_final_answer_to_a_typed_turn_is_pushed_once(rig):
     got = rig.answered("[answer] **Two** things are left.\n\nThe first is the form.")
     assert got == [{"title": NAME, "body": "Two things are left.", "tag": "sala-chat:demo-id-1", "url": f"s/demo-id-1?notice={got[0]['id']}#m={got[0]['id']}", "id": got[0]["id"]}]   # the id both in the tag and the url, not the name
     assert rig.tick() == []
+
+
+@pytest.mark.parametrize("replies", ["chat", "mine", "all"])
+def test_a_session_sala_never_registered_is_never_pushed(rig, replies):
+    """A claude nobody registered (another tmux server, a throwaway): a typed turn, a reply and a question card ring nothing, the registered session beside it rings."""
+    rig.set(replies=replies)
+    sid, pid = "99999999-8888-7777-6666-555555555555", os.getppid()
+    (rig.registry.parent / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": sid, "name": "Demo throwaway reply", "cwd": CWD, "status": "idle",
+                                                                 "tmux": "throwaway:@0.%0", "procStart": S.proc_start(pid)}))
+    stamp = datetime.fromtimestamp(rig.clock, timezone.utc).isoformat().replace("+00:00", "Z")
+    other = rig.transcript.with_name(f"{sid}.jsonl")
+    other.write_text("".join(json.dumps({"timestamp": stamp, **d}) + "\n" for d in (
+        {"uuid": "o-1", "type": "user", "origin": {"kind": "human"}, "promptSource": "typed", "message": {"role": "user", "content": "say the word"}},
+        {"uuid": "o-2", "type": "assistant", "message": {"role": "assistant", "id": "m-o", "model": "claude-x", "stop_reason": "end_turn",
+                                                        "content": [{"type": "text", "text": "[answer] The word."}]}})))
+    os.utime(other, (rig.clock, rig.clock))
+    assert [m["title"] for m in rig.answered("[answer] Two things are left.")] == [NAME]
+
+
+@pytest.mark.parametrize("row", [{"conversation": "an-earlier-conversation"}, {"name": "the-new-name"}], ids=["new-conversation", "renamed"])
+def test_a_registered_session_is_pushed_after_a_new_conversation_or_a_rename(rig, row):
+    rig.register(**row)
+    assert len(rig.answered("[answer] Two things are left.")) == 1
 
 
 def test_the_chat_session_is_called_by_its_name_and_opens_the_chat(rig, monkeypatch):
