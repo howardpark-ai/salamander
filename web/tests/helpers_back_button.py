@@ -36,7 +36,8 @@ LINKS = """document.addEventListener("DOMContentLoaded", () => {
 });""" % json.dumps(list(NAMES))
 
 # the sessions read (the list, where the view reads it), no layers of an earlier page still being walked back over (a reload with layers), the test's links in the sidebar,
-# and the Overview's late scripts in (app.js SalaLate): until then a step changes the address at once and draws its view only when they arrive
+# and the Overview's late scripts in (app.js SalaLate): until then a step changes the address at once and draws its view
+# only when they arrive
 READY = """typeof nav !== 'undefined' && !!nav.cur && nav.reload === 0 && !window.SalaLate?.waiting() && state.listRead === true && (!listWanted() || state.byName.size >= %d)
   && document.querySelectorAll('%s').length === %d""" % (len(NAMES), PEERS, len(NAMES))
 
