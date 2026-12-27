@@ -9,19 +9,25 @@ Called by lib/common.sh (owner_py), which hands it SALA_OWNER_CLIENT (stackshot'
   rename-check <old> <new>     would a rename of the record go through?
   rename <old> <new>           move the record to the new name
   list                         every record, as the server answers now
+  unanswered <session>         may a person start it by hand? (`salamander owner start`, before it asks for the typed confirmation)
 
 Exit 0 yes or done; 3 another machine owns it, or it is moving (the reason on stdout); 4 no record, or no answer; 2 misuse.
 
 The answer a start is judged by is the server's. When it does not answer, `check` alone falls back on the last answer of THIS boot: a crashed session restarts, and a machine
-that rebooted starts nothing until the server answers. Everything that writes a record, or decides whether one may be written, needs the server's answer now."""
+that rebooted starts nothing until the server answers. Everything that writes a record, or decides whether one may be written, needs the server's answer now.
+
+One exception, a person's: while the server does not answer, `check` passes for the session a running `salamander owner start` names, to that command's own children. It never
+passes against a server that answers (any 4xx is an answer too; a 5xx, a timeout or no connection is none), or against a kept answer of any boot that says another machine owns the session."""
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
 CALL_TIMEOUT_S = 30
+COMMAND = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "salamander"))   # the SALA_BIN of this checkout, never the caller's
 
 
 class No(Exception):
@@ -51,10 +57,11 @@ def answer(raw: str) -> dict | None:
     return a if ok else None
 
 
-def fetch() -> dict | None:
-    """The server's answer now, kept for this boot; None when it does not give one."""
+def heard() -> tuple[dict | None, str]:
+    """(the server's answer now, kept for this boot, or None; the 4xx status client.py reports, "" when there is none)."""
     rc, out, _ = client("get", "owners")
     a = answer(out) if rc == 0 else None
+    refused = re.match(r"\[(4\d\d)\]", out) if rc != 0 else None
     cache = os.environ.get("SALA_OWNER_CACHE", "")
     if a and cache:
         tmp = f"{cache}.{os.getpid()}"
@@ -65,10 +72,15 @@ def fetch() -> dict | None:
             os.replace(tmp, cache)
         except OSError:
             pass
-    return a
+    return a, refused[1] if refused else ""
 
 
-def cached() -> dict | None:
+def fetch() -> dict | None:
+    return heard()[0]
+
+
+def kept(this_boot: bool) -> dict | None:
+    """The last answer written down here: of this boot, or of any."""
     boot = os.environ.get("SALA_OWNER_BOOT", "")
     try:
         with open(os.environ.get("SALA_OWNER_CACHE", ""), encoding="utf-8") as f:
@@ -76,7 +88,7 @@ def cached() -> dict | None:
         same = bool(boot) and json.loads(raw).get("boot") == boot
     except (OSError, ValueError, AttributeError):
         return None
-    return answer(raw) if same else None
+    return answer(raw) if same or not this_boot else None
 
 
 def now() -> dict:
@@ -95,15 +107,74 @@ def mine(a: dict, rec: dict) -> bool:
     return rec.get("machine") == a["machine"] and rec.get("state") == "owned"
 
 
+def elsewhere(name: str) -> str:
+    """What the last answer kept here, of any boot, says when it gives the session to another machine or has it moving; "" otherwise."""
+    a = kept(this_boot=False)
+    rec = a["owners"].get(name) if a else None
+    return stands(name, rec) if rec is not None and not mine(a, rec) else ""
+
+
+def by_hand(name: str) -> bool:
+    """A person's start: an ancestor of this call is bash running COMMAND with exactly `owner start <name>` (lib/owner.sh), which starts anything only after a person at a
+    terminal typed the confirmation. A command line that only ends in those words (`bash -c '…' salamander owner start <name>`) is not it. Nothing is written down, so a
+    watch run, a retry worker or a pane's shell, none of them its child, gets nothing from it. This stops accidents: the same user can imitate the process."""
+    pid = os.getppid()
+    while pid > 1:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv = f.read().split(b"\0")[:-1]
+            with open(f"/proc/{pid}/stat", "rb") as f:
+                parent = int(f.read().rsplit(b")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+        if len(argv) == 5 and argv[2:] == [b"owner", b"start", name.encode()] and runs_command(pid, os.fsdecode(argv[1])):
+            return True
+        pid = parent
+    return False
+
+
+def runs_command(pid: int, script: str) -> bool:
+    """Is this process bash, and its script COMMAND?"""
+    try:
+        exe, cwd = os.readlink(f"/proc/{pid}/exe"), os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        return False
+    return os.path.basename(exe) == "bash" and os.path.realpath(os.path.join(cwd, script)) == COMMAND
+
+
 def check(name: str) -> None:
-    a = fetch() or cached()
+    live, refused = heard()
+    silent = live is None and not refused
+    if silent and by_hand(name):
+        other = elsewhere(name)
+        if other:
+            raise No(3, f"owner record: {other}")
+        return
+    a = live or kept(this_boot=True)
+    hint = f" (a person at a terminal: salamander owner start {name})" if silent else ""
     if a is None:
-        raise No(4, "owner record: stackshot did not answer, and this machine has no answer from this boot")
+        raise No(4, f"owner record: stackshot did not answer, and this machine has no answer from this boot{hint}")
     rec = a["owners"].get(name)
     if rec is None:
-        raise No(4, f"owner record: '{name}' has no owner record (salamander owner claim {name})")
+        raise No(4, f"owner record: '{name}' has no owner record (salamander owner claim {name}){hint}")
     if not mine(a, rec):
         raise No(3, f"owner record: {stands(name, rec)}")
+
+
+def unanswered(name: str) -> None:
+    live, refused = heard()
+    if refused:
+        raise No(3, f"owner record: the owner read came back [{refused}], and any 4xx counts as an answer; a start by hand is only for no answer or a 5xx")
+    if live is not None:
+        rec = live["owners"].get(name)
+        said = stands(name, rec) if rec else f"'{name}' has no owner record"
+        raise No(3, f"owner record: stackshot answers ({said}); a start by hand is only for when it does not answer")
+    other = elsewhere(name)
+    if other:
+        raise No(3, f"owner record: the last answer kept on this machine says {other}")
+    a = kept(this_boot=False)
+    rec = a["owners"].get(name) if a else None
+    print(f"the last answer kept here: {stands(name, rec)} (this machine)" if rec else "no answer kept here names it")
 
 
 def free(name: str) -> None:
@@ -169,7 +240,8 @@ def listing() -> None:
         print(f"{name}\t{rec.get('machine')}\t{rec.get('state')}\tepoch {rec.get('epoch')}")
 
 
-VERBS = {"check": (check, 1), "free": (free, 1), "claim": (claim, 1), "release": (release, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0)}
+VERBS = {"check": (check, 1), "free": (free, 1), "claim": (claim, 1), "release": (release, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0),
+         "unanswered": (unanswered, 1)}
 
 
 def main(argv: list[str]) -> int:
