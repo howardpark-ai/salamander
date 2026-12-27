@@ -162,17 +162,18 @@ class Button:
             return ""
 
     def press(self, request, ticket: str, allow=lambda: True) -> tuple[str, str | None]:
-        """(the outcome's word, the session cookie's value when it is "opened"). Every press and what came of it is logged; no address, ticket or cookie is.
+        """(the outcome's word, the session cookie's value when it is "opened"). Every press and what came of it is in the journal, and in events.log
+        as Store.note_refusal bounds it for a caller who is not the owner; no address, ticket or cookie is in either.
         `allow` is the per-client limit for a request that is not the owner's. Blocking. OSError when nothing can be counted or kept."""
-        heard = ""
+        heard, note = "", self.store.note
         if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
-            word, session = "cross-origin", None                      # not counted: another site cannot use up the owner's tries
+            word, session, note = "cross-origin", None, self.store.note_refusal      # not counted: another site cannot use up the owner's tries
         elif emergency.cookie_value(request.headers.get("cookie")) and (self.store.signed_in(request.headers.get("cookie")) or self.session(request)):
             word, session = "already", None
             if address := self.identity(request):
                 self.gate.recheck(address, "tailnet", 0)            # a press asks: a no heard ends the button's session
         elif not (address := self.identity(request)):
-            word, session = "not-owner", None
+            word, session, note = "not-owner", None, self.store.note_refusal
             if not allow() or self.store.try_button("other", "", "") == "limit":
                 word = "limit"
         else:
@@ -182,7 +183,7 @@ class Button:
                 "answers": f"refused: the board server answers ({heard})", "busy": "refused: another browser is signed in"}[word]
         log.warning("emergency button: %s", said)
         if word != "opened":                  # the store logged the opening as it saved it
-            self.store.note(f"button: {said}")
+            note(f"button: {said}")
         return word, session
 
     def _owners_press(self, address: str, ticket: str) -> tuple[str, str | None, str]:
