@@ -1,0 +1,304 @@
+# lib/move.sh — carry a session to another machine (and back, run on the machine that has it then), so that stopping at any step leaves one owner.
+#
+#   salamander move NAME --to MACHINE [--dry-run]
+#   salamander move --settle [NAME]       finish or undo a move that stopped half way, here (either side)
+#   salamander move-recv check|stage|finish|discard NAME …     the receiving side; the transport runs it, never a hand
+#
+# THE ONE OWNER is stackshot's owner record (common.sh, THE OWNER RECORD), so a move needs SALA_OWNER_GATE=on on both machines. The steps, and who may start
+# the session after a stop at each:
+#   1 check     the destination answers, same salamander, claude and work folder commit, lane ready, name free; nothing in flight here; work committed and pushed
+#   2 moving    the record says this machine, moving: NOBODY starts it
+#   3 stop      `salamander sleep`, with every one of its checks but the front agent and the settle time
+#   4 carry     transcripts (subagents too), registry row, lane, model, chat record, uploads: one bundle, staged apart at the destination
+#   5 aside     the source's transcripts leave SALA_PROJECTS
+#   6 commit    the record says the destination, owned: ONLY the destination starts it from here
+#   7 finish    the destination installs the bundle and resumes the session (or leaves it asleep, as it was); the source drops its pane and rows
+# A failure or a stop before 6 is undone (the record comes back to this machine at a later epoch, the transcripts too); after 6 it is only ever carried forward.
+# The journal $SALA_STATE_DIR/moves/NAME says which half applies, and `--settle` reads the record, never the journal's step, to decide.
+# NOT CARRIED: background shells, monitors, crons, the scratchpad; the work folder (committed and pushed, the same commit there); memory goes by its own git repo.
+#
+# THE TRANSPORT: SALA_MOVE_TRANSPORT is a command, run as `$SALA_MOVE_TRANSPORT MACHINE VERB ARGS…`, that runs `salamander move-recv VERB ARGS…` on MACHINE with
+# the caller's stdin and stdout. Unset (the default): move refuses. salamander ships none.
+# SALA_MOVE_STOP_AT=<point> kills the run at that point (the suite's forced stops).
+
+usage="usage: salamander move NAME --to MACHINE [--dry-run] | --settle [NAME]
+  carries an idle session to another machine: stops its claude here, takes its transcripts, chat record and settings along, makes that machine its owner and resumes it there
+  to bring it back, run the same command on the machine that owns it then
+  --settle [NAME]: finish a move that had already changed owner, or undo one that had not (either machine)
+  needs SALA_OWNER_GATE=on on both machines and SALA_MOVE_TRANSPORT"
+
+MV_OUT="$SALA_STATE_DIR/moves"; MV_IN="$SALA_STATE_DIR/moves-in"; MV_KEPT="$SALA_STATE_DIR/moved-away"
+MV_CHAT="$SALA_WEB_STATE_DIR/chat-record"; MV_UPLOADS="$SALA_WEB_STATE_DIR/uploads"
+mv_py() { python3 -I "$SALA_ROOT/lib/movebundle.py" "$@"; }
+mv_stop() { [ "${SALA_MOVE_STOP_AT:-}" != "$1" ] || kill -9 "$$"; }
+mv_name_ok() { case "$1" in ''|[.-]*|*[!A-Za-z0-9._-]*) return 1 ;; esac; return 0; }
+mv_commit_id() { git -C "$1" rev-parse HEAD 2>/dev/null || echo none; }
+# mv_record <name> → 0 with R_HERE R_MACHINE R_EPOCH R_STATE from the server now; 1 with R_WHY
+mv_record() {
+    local out k v
+    R_HERE=""; R_MACHINE=""; R_EPOCH=""; R_STATE=""
+    out=$(owner_py record "$1" 2>&1) || { R_WHY=${out##*$'\n'}; return 1; }
+    while IFS='=' read -r k v; do case "$k" in here) R_HERE=$v ;; machine) R_MACHINE=$v ;; epoch) R_EPOCH=$v ;; state) R_STATE=$v ;; esac; done <<< "$out"
+}
+mv_send() {  # <machine> <verb> <args…>: the transport, with the caller's stdin and stdout
+    local t=()
+    read -ra t <<< "${SALA_MOVE_TRANSPORT:-}"
+    [ "${#t[@]}" -gt 0 ] || { echo "SALA_MOVE_TRANSPORT is not set" >&2; return 1; }
+    "${t[@]}" "$@"
+}
+# one run per session at a time: the run re-executes itself under flock (-o: no child inherits the lock, so a tmux server it starts never holds it)
+mv_locked() {  # <lock file> <argv of this verb…>
+    local lock=$1; shift
+    if [ "${SALA_MOVE_LOCKED:-}" != "$lock" ]; then
+        mkdir -p "${lock%/*}" || die "cannot make ${lock%/*}"
+        local rc=0
+        SALA_MOVE_LOCKED=$lock flock -n -o -E 75 "$lock" "$SALA_BIN" "$@" || rc=$?
+        [ "$rc" != 75 ] || die "another move of this session is running here"
+        exit "$rc"
+    fi
+    unset SALA_MOVE_LOCKED
+}
+mv_journal_write() {  # <name> <step>: the move's facts, from the MVJ_ variables, atomically
+    local d="$MV_OUT/$1"
+    mkdir -p "$d" && printf 'step=%s\nto=%s\ndest=%s\nuuid=%s\ncwd=%s\nawake=%s\nxfer=%s\n' "$2" "$MVJ_TO" "$MVJ_DEST" "$MVJ_UUID" "$MVJ_CWD" "$MVJ_AWAKE" "$MVJ_XFER" > "$d/journal.new" &&
+        mv -f "$d/journal.new" "$d/journal"
+}
+mv_journal_read() {  # <name> → 0 with the MVJ_ variables
+    local k v
+    MVJ_TO=""; MVJ_DEST=""; MVJ_UUID=""; MVJ_CWD=""; MVJ_AWAKE=""; MVJ_XFER=""
+    [ -r "$MV_OUT/$1/journal" ] || return 1
+    while IFS='=' read -r k v; do case "$k" in to) MVJ_TO=$v ;; dest) MVJ_DEST=$v ;; uuid) MVJ_UUID=$v ;; cwd) MVJ_CWD=$v ;; awake) MVJ_AWAKE=$v ;; xfer) MVJ_XFER=$v ;; esac; done < "$MV_OUT/$1/journal"
+}
+# mv_git_pushed <folder> <what> → 0 clean and on a remote branch; else the reason on stdout
+mv_git_pushed() {
+    local s
+    s=$(git -C "$1" status --porcelain 2>&1) || { echo "git cannot read $2 $1"; return 1; }
+    [ -z "$s" ] || { echo "$2 $1 has uncommitted changes"; return 1; }
+    [ -n "$(git -C "$1" branch -r --contains HEAD 2>/dev/null)" ] || { echo "$2 $1: its commit is not pushed"; return 1; }
+}
+mv_memory_dir() { local s=${1//[^A-Za-z0-9]/-}; echo "$SALA_PROJECTS/$s/memory"; }   # the CLI's folder for a cwd
+
+# ── the source ────────────────────────────────────────────────────────────────────────────────────────────────────────
+mv_run() {  # <name> <machine> <dry>
+    local name=$1 to=$2 dry=$3 row uuid cwd awake=1 mem why lane ml="" me="" answer caller size spec
+    refuse() { if [ "$dry" = 1 ]; then echo "[dry-run] would refuse: $1"; echo "[dry-run] nothing was changed"; exit 1; fi; die "'$name': not moved — $1"; }
+    owner_gate_on || refuse "the owner record is off (SALA_OWNER_GATE): without it nothing keeps the two machines from both running the session"
+    [ -n "${SALA_MOVE_TRANSPORT:-}" ] || refuse "no transport: SALA_MOVE_TRANSPORT names the command that reaches the other machine"
+    [ ! -e "$MV_OUT/$name/journal" ] || refuse "an earlier move of it has not finished: salamander move --settle $name"
+    ledger_frozen && refuse "the pane map is $(ledger_freeze_line)"
+    caller=$(ancestry_session 2>/dev/null || true); [ -n "$caller" ] || caller=${SALA_OP_FROM:-}
+    [ "$name" != "$caller" ] || refuse "it is the session that asks, and a move would end the call that made it"
+    [ "$name" != "${SALA_RC_SESSION:-}" ] && ! is_shell_session "$name" || refuse "not a Claude session that sala moves"
+    case " ${SALA_NO_RELAUNCH//[$'\t\n']/ } " in *" $name "*) refuse "managed outside sala (SALA_NO_RELAUNCH)" ;; esac
+    row=$(ledger_row "$name"); [ -n "$row" ] || refuse "not in the pane map"
+    IFS=$'\t' read -r _ uuid _ cwd <<< "$row"
+    [ -n "$uuid" ] && [ -d "$cwd" ] || refuse "its pane-map row has no conversation or its folder '$cwd' is gone"
+    mv_record "$name" || refuse "$R_WHY"
+    [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || refuse "this machine is not its owner: the record says ${R_MACHINE:-nothing}${R_STATE:+, $R_STATE}"
+    lane=$(lane_for_session "$name"); [ "$lane" != sdk ] || refuse "on the sdk lane"
+    if is_sleeping "$name"; then awake=0
+    else
+        why=$(SALA_MOVE=1 "$SALA_BIN" sleep "$name" --dry-run 2>&1) || refuse "$(printf '%s\n' "$why" | grep -m1 'would refuse' | sed 's/.*would refuse: //')"
+    fi
+    if git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1; then why=$(mv_git_pushed "$cwd" "the work folder") || refuse "$why"
+    else echo "ℹ $cwd is not a git checkout: no file of it is carried"; fi
+    mem=$(mv_memory_dir "$cwd")
+    if [ -e "$mem/.git" ]; then why=$(mv_git_pushed "$mem" "the memory folder") || refuse "$why"
+    elif [ -d "$mem" ]; then echo "ℹ $mem is not a git checkout: memory is not carried"; fi
+    size=$(du -sck "$SALA_PROJECTS"/*/"$uuid".jsonl "$SALA_PROJECTS"/*/"$uuid" 2>/dev/null | tail -1 | cut -f1)
+    [ "$to" != "$R_HERE" ] || refuse "$to is this machine"
+    spec=$(printf 'uuid=%s\ncwd=%s\ncommit=%s\nsala=%s\nclaude=%s\nlane=%s\nkb=%s\n' "$uuid" "$cwd" "$(mv_commit_id "$cwd")" "$(mv_commit_id "$SALA_ROOT")" "$(claude_ver)" "$lane" "${size:-0}")
+    answer=$(printf '%s\n' "$spec" | mv_send "$to" check "$name") || answer=${answer:-"no $to did not answer"}
+    answer=${answer##*$'\n'}
+    case "$answer" in "ok "?*) ;; *) refuse "$to: ${answer#no }" ;; esac
+    MVJ_TO=$to; MVJ_DEST=${answer#ok }; MVJ_UUID=$uuid; MVJ_CWD=$cwd; MVJ_AWAKE=$awake; MVJ_XFER=$(cat /proc/sys/kernel/random/uuid)
+    [ "$MVJ_DEST" != "$R_HERE" ] || refuse "$to is this machine"
+    if [ "$dry" = 1 ]; then
+        echo "[dry-run] would move '$name' ($([ "$awake" = 1 ] && echo awake || echo asleep), conversation $uuid) from $R_HERE to $MVJ_DEST; nothing was changed"; return 0
+    fi
+
+    mv_journal_write "$name" begun || die "'$name': not moved — its journal could not be written"
+    mv_stop after-journal
+    owner_py set "$name" "$R_EPOCH" "$R_HERE" moving >/dev/null 2>&1 || true   # the record, not this call's answer, says whether it took
+    mv_record "$name" && [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = moving ] || mv_fail "$name" "the record did not take 'moving'"
+    mv_journal_write "$name" moving; mv_stop after-moving
+    if [ "$awake" = 1 ]; then
+        why=$(SALA_MOVE=1 "$SALA_BIN" sleep "$name" 2>&1) || mv_fail "$name" "its claude was not stopped: ${why##*$'\n'}"
+    fi
+    ! live_pane_for_uuid "$uuid" >/dev/null || mv_fail "$name" "its conversation is still running"
+    mv_journal_write "$name" stopped; mv_stop after-stop
+    ml=$(model_row "$name")
+    if [ -n "$ml" ]; then IFS=$'\t' read -r ml me <<< "$ml"; fi
+    why=$(mv_py pack --out "$MV_OUT/$name/bundle" --name "$name" --uuid "$uuid" --cwd "$cwd" --awake "$awake" --lane "$(lane_row "$name")" --model "$ml" --effort "$me" \
+        --xfer "$MVJ_XFER" --sessions "$SALA_SESSIONS_FILE" --projects "$SALA_PROJECTS" --chat "$MV_CHAT" --uploads "$MV_UPLOADS" 2>&1) || mv_fail "$name" "${why##*$'\n'}"
+    mv_journal_write "$name" packed; mv_stop after-pack
+    why=$(mv_send "$to" stage "$name" "$MVJ_XFER" < "$MV_OUT/$name/bundle") || mv_fail "$name" "$to did not take the bundle: ${why##*$'\n'}"
+    [ "${why##*$'\n'}" = "$(sha256sum < "$MV_OUT/$name/bundle" | cut -d' ' -f1)" ] || mv_fail "$name" "the bundle at $to is not the one sent"
+    mv_journal_write "$name" staged; mv_stop after-stage
+    mv_py aside --bundle "$MV_OUT/$name/bundle" --projects "$SALA_PROJECTS" --into "$MV_OUT/$name/aside" || mv_fail "$name" "its transcripts could not be set aside"
+    mv_journal_write "$name" aside; mv_stop after-aside
+    mv_record "$name" || mv_fail "$name" "$R_WHY"
+    owner_py set "$name" "$R_EPOCH" "$MVJ_DEST" owned >/dev/null 2>&1 || true
+    mv_record "$name" || die "'$name': $R_WHY, so it is not known whether $MVJ_DEST owns it now; nothing starts it until then: salamander move --settle $name"
+    [ "$R_MACHINE" = "$MVJ_DEST" ] || mv_fail "$name" "the record did not go to $MVJ_DEST"
+    mv_stop after-commit
+    mv_forward "$name"
+}
+mv_fail() {  # <name> <why>: a move that has not changed owner is undone
+    echo "✗ $1: not moved — $2" >&2
+    mv_settle_out "$1"
+    exit 1
+}
+mv_forward() {  # <name>: the record names the destination. Finish there, then drop what is left here
+    local name=$1 out pp
+    mv_journal_write "$name" committed
+    out=$(mv_send "$MVJ_TO" finish "$name" "$MVJ_XFER" 2>&1) || die "'$name': $MVJ_DEST owns it now but has not finished taking it (${out##*$'\n'}): salamander move --settle $name"
+    mv_stop after-finish
+    if tmux has-session -t "=$name" 2>/dev/null; then
+        while read -r pp; do
+            [ -z "$pp" ] || [ -z "$(claude_pid_under "$pp" || true)" ] || die "'$name': moved, but a claude runs in its tmux session here; end it by hand, then: salamander move --settle $name"
+        done < <(tmux list-panes -s -t "$(tmux_win_t "$name")" -F '#{pane_pid}')
+        tmux kill-session -t "=$name" || die "'$name': moved, but its tmux session here could not be closed: salamander move --settle $name"
+    fi
+    if [ -n "$(ledger_row "$name")" ]; then ledger_write retire "$name" || die "'$name': moved, but its pane-map row here stays: salamander move --settle $name"; fi
+    sleeping_clear "$MVJ_UUID"; lane_drop "$name" || true; model_drop "$name" || true
+    mkdir -p "$MV_KEPT" && [ -d "$MV_OUT/$name/aside" ] && mv "$MV_OUT/$name/aside" "$MV_KEPT/$name.$MVJ_XFER"
+    rm -rf "${MV_OUT:?}/${name:?}"
+    echo "✅ $name: moved — $MVJ_DEST owns it now; its transcripts here are kept, not resumable, under $MV_KEPT"
+}
+mv_settle_out() {  # <name>: by the record, carry the journaled move forward or undo it
+    local name=$1
+    mv_journal_read "$name" || return 0
+    mv_record "$name" || { echo "✗ $name: $R_WHY — the move stays as it is: salamander move --settle $name" >&2; return 1; }
+    if [ "$R_MACHINE" = "$MVJ_DEST" ]; then mv_forward "$name"; return; fi
+    [ "$R_MACHINE" = "$R_HERE" ] || { echo "✗ $name: the record names $R_MACHINE, neither end of this move — left as it is" >&2; return 1; }
+    mv_send "$MVJ_TO" discard "$name" "$MVJ_XFER" >/dev/null 2>&1 || true   # a staged copy left there is never installed: finish asks the record
+    mv_py restore --from "$MV_OUT/$name/aside" --projects "$SALA_PROJECTS" || { echo "✗ $name: its transcripts could not be put back: salamander move --settle $name" >&2; return 1; }
+    if [ "$R_STATE" = moving ]; then
+        owner_py set "$name" "$R_EPOCH" "$R_HERE" owned >/dev/null 2>&1 || true
+        mv_record "$name" && [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || { echo "✗ $name: the record is still 'moving': salamander move --settle $name" >&2; return 1; }
+    fi
+    if [ "$MVJ_AWAKE" = 1 ] && is_sleeping "$name"; then
+        "$SALA_BIN" wake "$name" || { echo "✗ $name: the move is undone but it did not wake: salamander wake $name" >&2; }
+    fi
+    rm -rf "${MV_OUT:?}/${name:?}"
+    echo "• $name: the move to $MVJ_DEST is undone — it is this machine's, as before"
+}
+
+# ── the destination ───────────────────────────────────────────────────────────────────────────────────────────────────
+mv_recv_check() {  # <name>, the spec on stdin → `ok <this machine's name on the record>` or `no <why>`
+    local name=$1 k v uuid="" cwd="" commit="" sala="" claude="" lane="" kb=0 free why
+    while IFS='=' read -r k v; do case "$k" in uuid) uuid=$v ;; cwd) cwd=$v ;; commit) commit=$v ;; sala) sala=$v ;; claude) claude=$v ;; lane) lane=$v ;; kb) kb=$v ;; esac; done
+    no() { echo "no $*"; exit 1; }
+    owner_gate_on || no "the owner record is off there (SALA_OWNER_GATE)"
+    ledger_frozen && no "its pane map is frozen"
+    [ ! -e "$MV_OUT/$name/journal" ] || no "a move of '$name' away from there has not finished (salamander move --settle $name there)"
+    [ -z "$(ledger_row "$name")" ] || no "its pane map already has '$name'"
+    ! tmux has-session -t "=$name" 2>/dev/null || no "a tmux session '$name' is already there"
+    tmux_server_up || no "its tmux server is not running"
+    [ "$sala" = "$(mv_commit_id "$SALA_ROOT")" ] || no "another salamander version"
+    [ "$claude" = "$(claude_ver)" ] || no "claude $(claude_ver) there, $claude here"
+    [ -d "$cwd" ] || no "no folder $cwd there"
+    [ "$commit" = "$(mv_commit_id "$cwd")" ] || no "$cwd is at another commit there: pull it first"
+    why=$(lane_check "$lane") || no "$why"
+    case "$kb" in ''|*[!0-9]*) kb=0 ;; esac
+    free=$(df -Pk "$HOME" | awk 'NR==2 {print $4}')
+    [ "${free:-0}" -gt "$((kb * 3 + 102400))" ] || no "not enough free disk"
+    [ -z "$(live_pane_for_uuid "$uuid" || true)" ] || no "its conversation already runs there"
+    mv_record "$name" || no "$R_WHY"
+    echo "ok $R_HERE"
+}
+mv_recv_stage() {  # <name> <xfer>, the bundle on stdin → its sha256, once every member matched its manifest
+    local name=$1 d="$MV_IN/$1"
+    mkdir -p "$d" || die "cannot make $d"
+    cat > "$d/bundle.new" && mv_py verify --bundle "$d/bundle.new" && [ "$(mv_py get --bundle "$d/bundle.new" xfer)" = "$2" ] &&
+        [ "$(mv_py get --bundle "$d/bundle.new" name)" = "$name" ] && mv -f "$d/bundle.new" "$d/bundle" || { rm -f "$d/bundle.new"; die "the bundle of '$name' is not whole"; }
+    sha256sum < "$d/bundle" | cut -d' ' -f1
+}
+mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it. Safe to run again after a stop anywhere in it
+    local name=$1 xfer=$2 d="$MV_IN/$1" b="$MV_IN/$1/bundle" uuid cwd awake lane model effort mem n=0
+    mv_record "$name" || die "$R_WHY"
+    [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || die "'$name': the record does not name this machine, so it is not installed"
+    if [ ! -e "$b" ]; then [ -n "$(ledger_row "$name")" ] && { echo "$name: already here"; return 0; }; die "'$name': nothing is staged here"; fi
+    [ "$(mv_py get --bundle "$b" xfer)" = "$xfer" ] || die "'$name': what is staged here is another transfer"
+    uuid=$(mv_py get --bundle "$b" uuid); cwd=$(mv_py get --bundle "$b" cwd); awake=$(mv_py get --bundle "$b" awake)
+    lane=$(mv_py get --bundle "$b" lane); model=$(mv_py get --bundle "$b" model); effort=$(mv_py get --bundle "$b" effort)
+    mv_stop dest-before-install
+    mv_py install --bundle "$b" --projects "$SALA_PROJECTS" --chat "$MV_CHAT" --uploads "$MV_UPLOADS" || die "'$name': its files could not be written"
+    mv_stop dest-mid-install
+    [ "$(cut -f2 <<< "$(ledger_row "$name")")" = "$uuid" ] || ledger_write add "$name" "$uuid" "$name" "$cwd" || die "'$name': its pane-map row could not be written"
+    if sessions_on && mv_py row --bundle "$b" --out "$d/row.json"; then
+        ( flock -w 30 6 || exit 1; sessions_py import "$d/row.json" ) 6>>"$SALA_SIDECAR.lock" || die "'$name': its registry row could not be written"
+    fi
+    [ -z "$lane" ] || lane_write "$name" "$lane" || die "'$name': its lane could not be written"
+    [ -z "$model" ] || model_write "$name" "$model" "${effort:--}" || die "'$name': its model could not be written"
+    mem=$(mv_memory_dir "$cwd")
+    [ ! -e "$mem/.git" ] || git -C "$mem" pull --ff-only -q || echo "⚠ $name: memory was not pulled ($mem)"
+    mv_stop dest-after-install
+    if [ "$awake" = 1 ]; then
+        if ! tmux has-session -t "=$name" 2>/dev/null; then restore_session "$name" >&2 || true
+        elif ! live_pane_for_uuid "$uuid" >/dev/null; then "$SALA_BIN" revive --only "$name" >&2 || true; fi
+        while ! live_pane_for_uuid "$uuid" >/dev/null; do
+            n=$((n + 1)); [ "$n" -le 30 ] || die "'$name': installed, not resumed yet (salamander move --settle $name)"; sleep 1
+        done
+    else
+        tmux has-session -t "=$name" 2>/dev/null || tmux new-session -d -s "$name" -c "$cwd" || die "'$name': no tmux session could be made"
+        sleeping_mark "$uuid" "$name" || die "'$name': its sleeping marker could not be written"
+    fi
+    rm -rf "${d:?}"
+    echo "$name: here now$([ "$awake" = 1 ] || echo ", asleep as it was")"
+}
+
+# ── the verbs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+if [ "${sub:-}" = move-recv ]; then
+    rv=${1:-}; rn=${2:-}; rx=${3:-}
+    case "$rv" in check|stage|finish|discard) ;; *) die "usage: salamander move-recv check|stage|finish|discard NAME [TRANSFER]" ;; esac
+    mv_name_ok "$rn" || die "'$rn' is not a session name"
+    ops_guard move "$rn"
+    mv_locked "$MV_IN/$rn.lock" move-recv "$@"
+    case "$rv" in
+        check) mv_recv_check "$rn" ;;
+        stage) mv_recv_stage "$rn" "$rx" ;;
+        finish) mv_recv_finish "$rn" "$rx" ;;
+        discard) [ ! -e "$MV_IN/$rn/bundle" ] || [ "$(mv_py get --bundle "$MV_IN/$rn/bundle" xfer)" != "$rx" ] || rm -rf "${MV_IN:?}/${rn:?}" ;;
+    esac
+    exit
+fi
+
+name=""; to=""; dry=0; settle=0; args=("$@")
+while [ $# -gt 0 ]; do case "$1" in
+    --to) [ $# -gt 1 ] || die "$usage"; to=$2; shift ;;
+    --to=*) to=${1#--to=} ;;
+    --dry-run) dry=1 ;;
+    --settle) settle=1 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    -*) die "unknown option: $1
+$usage" ;;
+    *) [ -z "$name" ] || die "move takes one name
+$usage"; name=$1 ;;
+esac; shift; done
+[ -z "$name" ] || mv_name_ok "$name" || die "'$name' is not a session name"
+if [ "$settle" = 1 ]; then
+    [ -z "$to" ] && [ "$dry" = 0 ] || die "$usage"
+    ops_guard move "${name:---settle}"
+    if [ -z "$name" ]; then
+        bad=0
+        for d in "$MV_OUT"/*/ "$MV_IN"/*/; do
+            [ -d "$d" ] || continue
+            d=${d%/}; "$SALA_BIN" move --settle "${d##*/}" || bad=1
+        done
+        exit "$bad"
+    fi
+    mv_locked "$MV_OUT/$name.lock" move "${args[@]}"
+    if [ -e "$MV_OUT/$name/journal" ]; then mv_settle_out "$name"
+    elif [ -e "$MV_IN/$name/bundle" ]; then
+        mv_record "$name" || die "$R_WHY"
+        [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || { echo "• $name: a copy is staged here and this machine does not own it — left as it is"; exit 0; }
+        "$SALA_BIN" move-recv finish "$name" "$(mv_py get --bundle "$MV_IN/$name/bundle" xfer)"
+    else rm -rf "${MV_OUT:?}/${name:?}"; echo "• $name: no unfinished move here"; fi
+    exit
+fi
+[ -n "$name" ] && [ -n "$to" ] || die "$usage"
+case "$to" in -*|*[[:space:]]*) die "'$to' is not a machine" ;; esac
+if [ "$dry" = 0 ]; then ops_guard move "$name"; mv_locked "$MV_OUT/$name.lock" move "${args[@]}"; fi
+mv_run "$name" "$to" "$dry"

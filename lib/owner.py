@@ -9,6 +9,8 @@ Called by lib/common.sh (owner_py), which hands it SALA_OWNER_CLIENT (stackshot'
   rename-check <old> <new>     would a rename of the record go through?
   rename <old> <new>           move the record to the new name
   list                         every record, as the server answers now
+  record <session>             this machine and the session's record, as the server answers now: `here=`, `machine=`, `epoch=`, `state=` (empty values when there is no record)
+  set <session> <epoch> <machine> <owned|moving>   the move's write (lib/move.sh): only the owner, at the record's epoch
 
 Exit 0 yes or done; 3 another machine owns it, or it is moving (the reason on stdout); 4 no record, or no answer; 2 misuse.
 
@@ -169,7 +171,20 @@ def listing() -> None:
         print(f"{name}\t{rec.get('machine')}\t{rec.get('state')}\tepoch {rec.get('epoch')}")
 
 
-VERBS = {"check": (check, 1), "free": (free, 1), "claim": (claim, 1), "release": (release, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0)}
+def record(name: str) -> None:
+    a = now()
+    rec = a["owners"].get(name) or {}
+    print(f"here={a['machine']}")
+    for key in ("machine", "epoch", "state"):
+        print(f"{key}={rec.get(key, '')}")
+
+
+def put(name: str, epoch: str, machine: str, state: str) -> None:
+    write("set", name, epoch, machine, state)
+    fetch()
+
+
+VERBS = {"record": (record, 1), "set": (put, 4), "check": (check, 1), "free": (free, 1), "claim": (claim, 1), "release": (release, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0)}
 
 
 def main(argv: list[str]) -> int:

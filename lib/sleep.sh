@@ -216,6 +216,9 @@ else
     fi
 fi
 
+# A MOVE'S STOP (lib/move.sh, SALA_MOVE=1): every check but the two a move answers itself, the front agent and the settle time
+[ "${SALA_MOVE:-}" != 1 ] || [ -n "$PROJ" ] || { SMODE=move; SLEEP_SETTLE_WAIVE=all; }
+
 # sleep_one <name> → 0 asleep (or, in a dry run, could be) · 1 refused or not done; its one line on stdout, the refusal on stderr in a dry run's form
 sleep_one() {
     local n="$1" pane ppid pid uuid i rc scr why

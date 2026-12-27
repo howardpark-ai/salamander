@@ -232,6 +232,8 @@
                                  #   Default: the owner's wording, in lib/common.sh
 #SALA_OWNER_GATE=off             # the start gate of a fleet whose sessions can run on more than one machine (docs/stackshot-contracts.md, interface 46): OFF by default; on = a claude is
                                  #   started only for a session whose owner record in stackshot names this machine. Claim the records first (`sala owner claim --all`)
+#SALA_MOVE_TRANSPORT=            # `salamander move`: the command that reaches another machine, run as `<command> MACHINE VERB ARGS…` with stdin and stdout; it runs `salamander
+                                 #   move-recv VERB ARGS…` there. Empty (the default): move refuses. salamander ships none
 #SALA_DRAIN=on                   # drain mode (`salamander hook pre-tool`; docs/recycle.md): while a relaunch waits for a session, the session's OWN turn may not start a
                                  #   background subagent (Agent/Task with run_in_background), a Monitor or a background Bash call: each is refused (never asked) with the way out in
                                  #   the reason. A call inside a subagent is never refused. Needs the hook in settings.json (PreToolUse, matcher "Bash|Agent|Task|Monitor"). Each refusal is

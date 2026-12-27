@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""A fake stackshot client.py for tests/owner.sh: the calls lib/owner.py makes, `get owners` and `post owner claim|release|rename`, with the real ones' exit codes
-(0 done, 3 the server refused, 1 no answer). `post project-agent` (the spawn gate's registration) is always refused. Records live in $FAKE_OWNER_DIR/owners.json; this machine is `box-one`. A file $FAKE_OWNER_DIR/down stands for a server
+"""A fake stackshot client.py for tests/owner.sh and tests/move.sh: the calls lib/owner.py makes, `get owners` and `post owner claim|release|rename|set`, with the real ones' exit codes
+(0 done, 3 the server refused, 1 no answer). `post project-agent` (the spawn gate's registration) is always refused. Records live in $FAKE_OWNER_DIR/owners.json; this machine is $FAKE_OWNER_ME (`box-one` when unset). A file $FAKE_OWNER_DIR/down stands for a server
 that does not answer, $FAKE_OWNER_DIR/norelease for one that has no release. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
 import json
 import os
 import sys
 
-ME = "box-one"
+ME = os.environ.get("FAKE_OWNER_ME", "box-one")
 DIR = os.environ["FAKE_OWNER_DIR"]
 STORE = os.path.join(DIR, "owners.json")
 
@@ -49,6 +49,12 @@ def main(argv):
             print(f"stackshot: owner record not written [409] '{name}' cannot be renamed", file=sys.stderr)
             return 3
         owners[new] = {**owners.pop(name), "epoch": epoch + 1}
+    elif op == "set":
+        epoch, to, state = int(rest[1]), rest[2], rest[3]
+        if not rec or rec["machine"] != ME or rec["epoch"] != epoch or state not in ("owned", "moving"):
+            print(f"stackshot: owner record not written [409] '{name}' cannot be set", file=sys.stderr)
+            return 3
+        owners[name] = {"machine": to, "epoch": epoch + 1, "state": state}
     else:
         return 2
     with open(STORE, "w") as f:
