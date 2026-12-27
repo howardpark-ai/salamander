@@ -766,9 +766,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # paths the menu's rows go to when there are rows. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account_of, request)
         if not doc.get("email") and OW.proxy_key_matches(request.headers):
-            # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). A browser there
-            # holds the board's sign-in, not one of sala's, so it gets no sign-out and no switch link. The Android app's own session is at the board's app
-            # address, which passes sign-out through at its root (never under the page's prefix); the app watches for that exact path and signs itself out
+            # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key
+            # (owner.py checks both). A browser there holds the board's sign-in, not one of sala's, so it gets no
+            # sign-out and no switch link. The Android app's own session is at the board's app address, which passes
+            # sign-out through at its root (never under the page's prefix); the app watches for that exact path and
+            # signs itself out
             ident = await run_in_threadpool(owners.email_of, request)   # only after the key matched: with no key set the header is anyone's to send
             if ident:
                 doc = {"email": ident, "source": True}

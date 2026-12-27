@@ -301,22 +301,27 @@ def relayed(own_signin, tmp_path, monkeypatch):
 def relayed_menu(browser, served, ua):
     browser.send("Network.enable")
     browser.send("Network.setUserAgentOverride", {"userAgent": ua})
-    browser.send("Network.setExtraHTTPHeaders", {"headers": {"X-Forwarded-User": "user@example.test",
-                                                             "X-Stackshot-Proxy-Key": "k" * 40, "X-Forwarded-Prefix": "/sessions"}})
+    headers = {"X-Forwarded-User": "user@example.test", "X-Stackshot-Proxy-Key": "k" * 40,
+               "X-Forwarded-Prefix": "/sessions"}
+    browser.send("Network.setExtraHTTPHeaders", {"headers": headers})
     browser.width, browser.height = PHONE
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": PHONE[0], "height": PHONE[1], "deviceScaleFactor": 1, "mobile": True})
+    metrics = {"width": PHONE[0], "height": PHONE[1], "deviceScaleFactor": 1, "mobile": True}
+    browser.send("Emulation.setDeviceMetricsOverride", metrics)
     browser.send("Page.enable")
     browser.open(served["url"] + "/")
     assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('v3-rail-open')"
                     " && !!document.getElementById('v3-acc-pop')", 30.0)
     open_menu(browser)
-    assert wait_for(browser, "document.querySelector('#v3-sec-account').textContent.includes('user@example.test')", 10.0)
+    named = "document.querySelector('#v3-sec-account').textContent.includes('user@example.test')"
+    assert wait_for(browser, named, 10.0)
 
 
 def test_the_app_through_the_boards_relay_signs_out_at_the_address_it_watches_for(browser, relayed, served, caplog):
     relayed_menu(browser, served, APP_UA)
-    assert wait_for(browser, "(() => { const a = document.getElementById('v3-acc-out'); if (!a || !a.getClientRects().length) return false;"
-                    " a.scrollIntoView({ block: 'center' }); return true; })()", 5.0), "no Sign out row"
+    row_shown = ("(() => { const a = document.getElementById('v3-acc-out');"
+                 " if (!a || !a.getClientRects().length) return false;"
+                 " a.scrollIntoView({ block: 'center' }); return true; })()")
+    assert wait_for(browser, row_shown, 5.0), "no Sign out row"
     # the app acts on exactly this path at the root of its address, never under the page's prefix
     for row in ("v3-acc-out", "v3-acc-switch"):
         assert browser.evaluate(f"document.getElementById('{row}').href") == served["url"] + "/app-signin/signout"
