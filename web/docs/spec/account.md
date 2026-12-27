@@ -29,7 +29,14 @@ cookie that answers, `GET /api/account` reads the address of that cookie (signed
 the app signed in with. The gate's answer wins when there is one. A request with neither, a forged or expired app cookie, or a server with no app sign-in
 has no address, and with no account source the section stays off as before.
 
-When the address came from the app's cookie, or the request's User-Agent carries the app's `salaapp/<version>` token (the browser sign-in leaves only gate cookies in the WebView), `signOut` and `switch` are both `/app-signin/signout` and not the proxy's paths: the gate's sign-in cannot run in
+A browser's two rows are `/app-signin/signout?to=sign-out` and `?to=switch`: this server's own sign-out, then a 303 to the configured path below
+(`SALA_ACCOUNT_SIGN_OUT_PATH`, `SALA_ACCOUNT_SWITCH_PATH`), where the proxy ends its session. So a browser's sign-out reaches this server: it ends the
+request's emergency session and, for the owner, the web terminals (*What is already open* in [sign-in-check.md](sign-in-check.md)). It expires the app's
+and the emergency cookie, leaves the gate's cookies to the proxy and leaves the app's notifications. The target comes from the settings alone, never from
+the request, and the redirect happens with no identity, under any sign-in requirement, and when closing something failed. A sign-out made at the proxy's
+own address never reaches this server and ends nothing here.
+
+When the address came from the app's cookie, or the request's User-Agent carries the app's `salaapp/<version>` token (the browser sign-in leaves only gate cookies in the WebView), `signOut` and `switch` are both `/app-signin/signout`, with no `?to=`, and go on to no proxy path: the gate's sign-in cannot run in
 a WebView (Google refuses it there) and the proxy's sign-out would leave the app's cookie in place. That path (`GET`, behind the gate) expires `__Host-sala_app` and the gate's own cookies
 that the request carries (`CF_Authorization`, `__Host-sala_signin*`, each with `Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=0` and no Domain),
 and answers a 303 to `/` whether or not the app sign-in is on (it does not answer 404), where the app has no session and shows its own sign-in with Google's account picker, so **Switch
@@ -40,8 +47,8 @@ Settings (the environment, else a line `NAME=value` of sala's config file; read 
 | Setting | Default | What it is |
 |---|---|---|
 | `SALA_ACCOUNT_SOURCE` | unset = off | the proxy's unix socket (an absolute path, e.g. `/run/user/1000/oauth2-proxy/oauth2-proxy.sock`, asked for `/oauth2/userinfo`), or the http(s) URL of its userinfo endpoint. Anything else is off. The socket's owner must be the user that runs sala-web: the shipped unit has no sandbox that would stop it |
-| `SALA_ACCOUNT_SIGN_OUT_PATH` | `/oauth2/sign_out` | where **Sign out** goes: a path on this site (`GET`; the proxy clears its cookie and answers a 302) |
-| `SALA_ACCOUNT_SWITCH_PATH` | `/oauth2/sign_out?rd=%2Foauth2%2Fstart` | where **Switch account** goes: the same sign-out, then the proxy's sign-in page. A value that is not a path of this site (a full address, `//host`) is ignored for the default |
+| `SALA_ACCOUNT_SIGN_OUT_PATH` | `/oauth2/sign_out` | where a browser's **Sign out** ends up: a path on this site (`GET`; the proxy clears its cookie and answers a 302) |
+| `SALA_ACCOUNT_SWITCH_PATH` | `/oauth2/sign_out?rd=%2Foauth2%2Fstart` | where a browser's **Switch account** ends up: the same sign-out, then the proxy's sign-in page. A value that is not a path of this site (a full address, `//host`) is ignored for the default |
 
 What is kept: the answer for a cookie, in memory for 60 s (a failure for 5 s), under a SHA-256 of the gate cookies as forwarded, at most 256. The cookie and
 its hash are never written to disk, never logged and never answered.

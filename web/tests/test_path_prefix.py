@@ -135,9 +135,10 @@ def test_the_sign_out_rows_start_with_the_prefix(site):
     c, where, _ = site
     doc = c.get(where + "/api/account", headers={"Accept": "*/*"}).json()
     assert doc["source"] is True
-    assert doc["signOut"] == where + "/oauth2/sign_out"
+    assert doc["signOut"] == where + "/app-signin/signout?to=sign-out" and doc["switch"] == where + "/app-signin/signout?to=switch"
     rd = "%2F" if not where else "%2Fpfx%2F"
-    assert doc["switch"] == f"{where}/oauth2/sign_out?rd={rd}oauth2%2Fstart"
+    assert c.get(doc["signOut"], follow_redirects=False).headers["location"] == where + "/oauth2/sign_out"
+    assert c.get(doc["switch"], follow_redirects=False).headers["location"] == f"{where}/oauth2/sign_out?rd={rd}oauth2%2Fstart"
     app_ua = c.get(where + "/api/account", headers={"Accept": "*/*", "User-Agent": "Mozilla/5.0 salaapp/1.2.3"}).json()
     assert app_ua["signOut"] == app_ua["switch"] == where + "/app-signin/signout"
 
@@ -190,6 +191,7 @@ def test_without_a_prefix_every_value_is_what_a_root_served_app_always_sent(tmp_
     with TestClient(app, base_url=f"https://{HOST}") as c:
         assert c.get("/api/config", headers={"Accept": "*/*"}).json()["terminalUrl"] == "/tty/?arg="
         doc = c.get("/api/account", headers={"Accept": "*/*"}).json()
-        assert doc["signOut"] == "/oauth2/sign_out" and doc["switch"] == "/oauth2/sign_out?rd=%2Foauth2%2Fstart"
+        assert doc["signOut"] == "/app-signin/signout?to=sign-out" and doc["switch"] == "/app-signin/signout?to=switch"
+        assert c.get(doc["switch"], follow_redirects=False).headers["location"] == "/oauth2/sign_out?rd=%2Foauth2%2Fstart"
         assert c.get("/?arg=x", follow_redirects=False).headers["location"] == "/terminal?arg=x"
         assert c.get("/app-signin/signout", follow_redirects=False).headers["location"] == "/"

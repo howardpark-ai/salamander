@@ -309,7 +309,8 @@ What to expect once it runs:
   again once. If it is refused after that too, it stays as it is and shows what it shows for a lost connection.
 - A connection already open (a session's live chat, a terminal) is not cut when the sign-in ends: it lasts until it drops. To shut
   someone out at once, take the address off the list, change the cookie secret and restart both `oauth2-proxy.service` and
-  `sala-web-proxy.service`.
+  `sala-web-proxy.service`. The owner's own **Sign out** or **Switch account** in the page's menu (below) does hang up the web
+  terminals; a sign-out made at `/oauth2/sign_out` directly does not.
 - A browser that sends no `Sec-Fetch-Dest` (Safari before 16.4) gets the 401 for a page load too; it signs in at
   `https://sala.example.com/oauth2/sign_in`.
 
@@ -320,8 +321,9 @@ is: in sala's config file (the socket of the unit above, as an absolute path, si
 SALA_ACCOUNT_SOURCE=/run/user/1000/oauth2-proxy/oauth2-proxy.sock
 ```
 
-sala-web then sends the request's own gate cookie to `/oauth2/userinfo` of that socket and shows the `email` it answers; the two rows are `GET /oauth2/sign_out` and
-`GET /oauth2/sign_out?rd=%2Foauth2%2Fstart` (oauth2-proxy answers a 302 to the relative `rd`, and ignores a full address there). Caddy already sends `/oauth2/*` to the proxy.
+sala-web then sends the request's own gate cookie to `/oauth2/userinfo` of that socket and shows the `email` it answers; the two rows go to sala-web's own sign-out
+(`/app-signin/signout?to=sign-out` and `?to=switch`), which hangs up the web terminals and redirects to `/oauth2/sign_out` and
+`/oauth2/sign_out?rd=%2Foauth2%2Fstart` (oauth2-proxy answers a 302 to the relative `rd`, and ignores a full address there). Caddy already sends `/oauth2/*` to the proxy.
 It adds a line to `signins.log` in sala-web's state folder for each cookie it sees for the first time (not the login moment: the proxy's own journal has that).
 
 ## Only the owner
@@ -374,7 +376,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
 the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
-`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it).
+`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it). `GET /app-signin/signout?to=sign-out` or `?to=switch` (a browser's Sign out and Switch account) is answered with no identity too, so it always reaches the proxy's sign-out.
 
 Allowed with no identity on the app-only door (*The app door*, below) and on the key door with the right proxy key (*The key door*, below): `GET /app-update/latest` and
 `GET /app-update/apk`. The same paths on any other door are not on the list.
@@ -452,7 +454,7 @@ What the proxy must do:
 - **Send the terminal to ttyd.** The terminal frame loads `<prefix>/tty/` (the default of `SALA_WEB_TERMINAL_URL` becomes `/sessions/tty/?arg=`), so give `/sessions/tty/*` its own rule, in front of the strip-prefix one, that reaches ttyd (started with `--base-path /sessions/tty`, so its own websocket address is under the prefix too; not checked here against a real ttyd). A value of `SALA_WEB_TERMINAL_URL` that you set yourself is used as written.
 
 What the app adds the prefix to: the links and redirects it builds with an absolute path (`/?arg=` to `<prefix>/terminal?arg=`, the app sign-in's sign-out back to `<prefix>/`), the Sign out and Switch account rows
-of the menu (`<prefix>/oauth2/sign_out`, and `<prefix>/app-signin/signout` for the app's own session; `SALA_ACCOUNT_SIGN_OUT_PATH` and `SALA_ACCOUNT_SWITCH_PATH`, when set, are used as written, so write the
+of the menu (`<prefix>/app-signin/signout`, which for a browser redirects on to `<prefix>/oauth2/sign_out`; `SALA_ACCOUNT_SIGN_OUT_PATH` and `SALA_ACCOUNT_SWITCH_PATH`, when set, are used as written, so write the
 prefix in them if the sign-in proxy sits under it), and the terminal address. The script of the page takes its own two root links from the page's `<base>`, so nothing is set twice.
 
 Two things stay as they are:
