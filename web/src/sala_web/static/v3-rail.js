@@ -528,5 +528,5 @@
   // a count the Machines panel has read (machines.js calls this after a load that holds one); the row draws no count until then
   const count = (name, n) => { if (L[name]) setCount(L[name], n); };
   window.SalaV3Rail = { paint, railModel, showSearch, count, rel, pill, hueOf };
-  try { if (state.current) pill(sessKey(state.current), ($("#title .name") || {}).textContent, state.current.name); } catch { /* no session is open yet: app.js updateHeader draws the pill when one is */ }
+  try { if (typeof state !== "undefined" && state.current) pill(sessKey(state.current), ($("#title .name") || {}).textContent, state.current.name); } catch { /* no session is open yet: app.js updateHeader draws the pill when one is */ }
 })();

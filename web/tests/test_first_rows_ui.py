@@ -15,12 +15,13 @@ import pytest
 
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
+from helpers_overview_columns import row
 from helpers_v3_bar_ui import put_advanced
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from sala_web.app import STATIC
 from test_first_load_ui import KO_WORDS, RAW_KEYS, STILL_KOREAN
 from test_jobs_page_ui import STUB as JOBS, rows_of
-from test_overview_columns import STUB as AGENTS
+from test_overview_columns import ROWS as AGENT_STUB_ROWS, STUB as AGENTS
 from test_pull_refresh_ui import COUNT_FETCHES, drag, pull
 
 AGENT_ROWS = "#sp-table tbody tr"
@@ -56,10 +57,10 @@ def save(served, **prefs):
     urllib.request.urlopen(req, timeout=10).read()
 
 
-def open_held(browser, served, view, size, scripts=BODY_SCRIPTS):
+def open_held(browser, served, view, size, scripts=BODY_SCRIPTS, stub=None):
     """The page with the body's script files held back (`scripts`: only these): what is on screen was drawn by what the page holds itself."""
     browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS if view == "overview" else JOBS})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub or (AGENTS if view == "overview" else JOBS)})
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": FRAMES_JS % (ROWS_JS, json.dumps(selector(view)))})
     browser.width, browser.height = size
     browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
@@ -109,6 +110,118 @@ def test_the_rows_show_before_any_script_file_runs_and_stay_where_they_are(serve
     assert browser.evaluate("document.querySelector('link[href*=\"pretendard\"]') === null"), "a first visit puts no web font under the drawn page"
     marks = browser.evaluate(f"['{view}:rows', 'app.js start', '{view}:painted'].map((n) => performance.getEntriesByName(n).map((e) => e.startTime))")
     assert [len(m) for m in marks] == [1, 1, 1] and marks[0] < marks[1] < marks[2], marks
+
+
+# sessions that differ in lane, status and role, so that each way of grouping them makes several groups
+MIXED_ROWS = [row(f"s-{n}", "claude-opus-5-5", "high") | {"lane": lane, "status": status, "role": role} for n, (lane, status, role) in enumerate(
+    [("subscription-1", "idle", "front"), ("subscription-2", "working", "builder"), ("api", "needs input", "front"),
+     ("bedrock", "idle", "builder"), ("subscription-2", "idle", "front")])]
+MIXED = AGENTS.replace(json.dumps(AGENT_STUB_ROWS), json.dumps(MIXED_ROWS))
+LANE_ORDER = ["bedrock", "subscription-2", "subscription-1", "api", "aws-platform"]   # not the order the cards have by default
+CARDS_JS = "[...document.querySelectorAll('#q-cards > .q-card')].map((c) => (/\\blane-([\\w-]+)/.exec(c.className) || [])[1] || '')"
+GROUPS_JS = "[...document.querySelectorAll('#sp-table button[data-gkey]')].map((b) => [b.dataset.gkey, b.getAttribute('aria-expanded')])"
+# the links to a lane's page
+LINKS_JS = "[...document.querySelectorAll('#q-cards a, #sp-table a[href*=lane]')].map((a) => a.getAttribute('href'))"
+# answers the sessions only once every script before app.js has run (the last of them sets this): the first rows are then drawn with those scripts in
+SLOW = """(() => { const real = window.fetch.bind(window);
+  window.fetch = (u, o) => String(u).startsWith('api/overview') ? new Promise((done) => (function wait() {
+    window.SalaV3Advanced ? done(real(u, o)) : setTimeout(wait, 20); })()) : real(u, o); })();"""
+# the browser's own saved choices, the ones the first rows read: the sidebar folded (a wide screen opens it by default), and the web font had before
+STORED_JS = "localStorage.setItem('sala-v3-side', 'folded'); localStorage.setItem('sala.font', '1');"
+
+
+def complaints(browser):
+    """What the page threw and did not catch, and what it warned of or logged as an error."""
+    browser.send("Browser.getVersion")   # reads what the browser has sent so far, events included
+    out = []
+    for e in browser.events:
+        p = e.get("params", {})
+        if e.get("method") == "Runtime.exceptionThrown":
+            out.append(p["exceptionDetails"].get("exception", {}).get("description") or p["exceptionDetails"].get("text"))
+        elif e.get("method") == "Runtime.consoleAPICalled" and p.get("type") in ("warning", "error"):
+            out.append(" ".join(str(a.get("description") or a.get("value")) for a in p["args"]))
+    return out
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+@pytest.mark.parametrize("group, folded, lang", [("", [], "en"), ("lane", ["lane:subscription-2"], "en"),
+                                                 ("status", ["status:idle"], "ko"), ("role", ["role:front"], "en")])
+@pytest.mark.parametrize("scripts", [BODY_SCRIPTS, ["app.js"]], ids=["no-script", "all-but-app"])
+def test_the_first_rows_follow_every_saved_choice(served, browser, scripts, group, folded, lang, size):
+    put_advanced(served, True)
+    save(served, laneOrder=LANE_ORDER, agentsGroup=group, agentsFolded=folded, lang=lang)
+    browser.send("Runtime.enable")
+    browser.send("Network.enable")
+    browser.send("Network.setBlockedURLs", {"urls": [CDN + "*"]})   # the saved web font is not to be had here
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STORED_JS})
+    open_held(browser, served, "overview", size, scripts=scripts, stub=MIXED if scripts == BODY_SCRIPTS else MIXED + SLOW)
+    try:
+        assert wait_for(browser, "performance.getEntriesByName('overview:rows').length === 1", 20.0), complaints(browser)
+        assert browser.evaluate("performance.getEntriesByName('app.js start').length === 0"), "the app has not run"
+        early, cards, groups = rows(browser, "overview"), browser.evaluate(CARDS_JS), browser.evaluate(GROUPS_JS)
+        assert early
+        links = browser.evaluate(LINKS_JS)
+        saved = [lane for lane in LANE_ORDER if lane in cards]
+        assert len(saved) >= 4 and cards[:len(saved)] == saved, ("the lane cards in the saved order", cards)
+        assert [key for key, open_ in groups if open_ == "false"] == folded, groups
+        if group == "lane":
+            keys = [key.split(":", 1)[1] for key, _ in groups]
+            assert keys == [lane for lane in LANE_ORDER if lane in keys], ("the lane groups in the cards' order", keys)
+        assert bool(groups) == bool(group), groups
+        assert browser.evaluate("[document.documentElement.lang, document.documentElement.getAttribute('data-v3-side')]") == [lang, "folded"]
+    finally:
+        release(browser, "overview")
+    browser.settle()
+    assert [json.loads(f) for f in browser.evaluate("window.__frames")] == [early], "no frame has the rows moved or changed as the app takes the page over"
+    assert [lane for lane in browser.evaluate(CARDS_JS) if lane in cards] == cards, "the cards stay in their order"
+    assert browser.evaluate(GROUPS_JS) == groups
+    assert browser.evaluate(LINKS_JS) == links, "a lane's link to its page is there from the first rows on"
+    assert complaints(browser) == []
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_no_script_reads_what_app_js_has_not_defined_yet(served, browser, size):
+    """With app.js held: nothing is thrown, not even something a script catches for itself."""
+    put_advanced(served, True)
+    save(served, laneOrder=LANE_ORDER)
+    browser.send("Debugger.enable")
+    browser.send("Debugger.setPauseOnExceptions", {"state": "all"})
+    open_held(browser, served, "overview", size, scripts=["app.js"])
+    thrown, end = [], time.time() + 6
+    try:
+        while time.time() < end:
+            browser.send("Browser.getVersion")
+            for e in [e for e in browser.events if e.get("method") == "Debugger.paused"]:
+                browser.events.remove(e)
+                thrown.append(e["params"].get("data", {}).get("description"))
+                browser.send("Debugger.resume")
+            time.sleep(0.05)
+    finally:
+        browser.send("Debugger.disable")   # lets the page go on, if a throw holds it
+        browser.send("Fetch.disable")
+    assert [t for t in thrown if "ReferenceError" in str(t)] == []
+
+
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_a_failure_to_draw_the_first_rows_is_warned_of_and_the_app_draws_them(served, browser, view):
+    put_advanced(served, True)
+    browser.send("Runtime.enable")
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": """(() => { const real = Element.prototype.setAttribute;
+      Element.prototype.setAttribute = function (name, value) {
+        if (name === 'data-v3-side' && !window.__threw) { window.__threw = true; throw new Error('made to fail'); }
+        return real.call(this, name, value); }; })();"""})
+    open_held(browser, served, view, DESKTOP)
+    try:
+        assert wait_for(browser, "!!window.__threw", 20.0)
+        browser.evaluate("new Promise((res) => setTimeout(res, 500))")
+        warned = complaints(browser)
+        assert len(warned) == 1 and f"the first rows of /{view} were not drawn" in warned[0] and "made to fail" in warned[0], warned
+    finally:
+        release(browser, view)
+    browser.settle()
+    assert rows(browser, view), "the app draws them"
 
 
 @pytest.mark.parametrize("view", ["overview", "jobs"])
