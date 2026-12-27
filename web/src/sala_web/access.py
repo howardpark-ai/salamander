@@ -38,7 +38,7 @@ LEVELS: dict[str, str] = {
         "/manifest.webmanifest", "/sw.js", "/static",
         "/api/account",   # the signed-out screen asks it; it says only who the caller is
         "/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify",
-        "/app-signin/signout", "/app-signin/link",
+        "/app-signin/signout", "/app-signin/link", "/oauth2/callback",
     ), OPEN),
     **dict.fromkeys(("/app-update/latest", "/app-update/apk"), APP_DOOR),
     **dict.fromkeys(("/machines", "/usage", "/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies"), ADMIN),

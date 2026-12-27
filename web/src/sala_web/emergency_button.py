@@ -1,7 +1,8 @@
 """The button on the emergency page: the owner's way in with only a phone, while the board server does not answer (web/docs/spec/emergency-link.md).
 
 This decides; emergency.py keeps what is counted and issued; routes_emergency.py is the page. The button exists only where the board server's answer decides who
-may use this server (signin_gate.py), SALA_OWNER_EMAILS names the owner, and a proxy in front says who is asking. A press opens a session only when
+may use this server (signin_gate.py), SALA_OWNER_EMAILS names the owner, and something says who is asking: sala-web's own Google sign-in (owner_signin.py),
+or a proxy in front. A press opens a session only when
   - the request's identity is on that list, and it did not come in through the board server's own relay (the key door) or the Android app's own address;
   - it came from a page of this address holding a ticket that was never used and is less than emergency.PRESS_S old;
   - it is one of emergency.TRY_MAX in emergency.TRY_WINDOW_S;
@@ -84,22 +85,27 @@ def probe(base: str, wait: float = PROBE_S) -> str | None:
 class Button:
     """`store` is emergency.Store, `gate` signin_gate.SignInGate, `account` account.Account; `probe` is what a test hands in."""
 
-    def __init__(self, store: emergency.Store, gate, account, probe=probe):
+    def __init__(self, store: emergency.Store, gate, account, probe=probe, signin=None):
         self.store, self.gate, self.account, self.probe = store, gate, account, probe
+        self.signin = signin        # owner_signin.OwnerSignin
         self._address = ""          # the identity last seen with the open session, in memory only, so the watcher can ask about it
         self._open = ""             # the hash of the button's session, whose end ends the web terminals
         self._linked = ""           # the same for a link's session
         self._lock = threading.Lock()
 
     def enabled(self) -> bool:
-        source = ACC.source() or OW.HEADER_RE.fullmatch(sala_setting(OW.HEADER_ENV).strip())
+        source = (self.signin and self.signin.ready) or ACC.source() or OW.HEADER_RE.fullmatch(sala_setting(OW.HEADER_ENV).strip())
         return bool(self.gate.on() and self.gate.url() and OW.owners() and source)
 
     def identity(self, request) -> str:
-        """The owner's address this request carries, "" for anyone else. The gate's cookie, asked of the sign-in proxy, when that is set up, and then no header is
-        read; else the header the proxy forwards. Never the Android app's cookie: the app does not open while the board server is down."""
+        """The owner's address this request carries, "" for anyone else. sala-web's own cookie first; else the gate's cookie, asked of the sign-in proxy, when
+        that is set up, and then no header is read; else the header the proxy forwards. Never the Android app's cookie: the app does not open while the board server is down."""
         if is_app_door(request.headers) or is_key_door(request.headers) or on_key_door(request.scope):
             return ""
+        owners = OW.owners() or ()
+        own = (self.signin.email_of(request.headers.get("cookie")) or "").lower() if self.signin else ""
+        if own in owners and own:
+            return own
         email = None
         if ACC.source():
             email = self.account.email_of(request.headers.get("cookie"))
@@ -109,7 +115,13 @@ class Button:
                 value = (request.headers.get(name) or "").strip()
                 email = value if OW.EMAIL_RE.fullmatch(value) else None
         email = (email or "").lower()
-        return email if email in (OW.owners() or ()) else ""
+        return email if email in owners else ""
+
+    def sign_in(self, request) -> tuple[str, str] | None:
+        """For a page whose request names no owner: where to send the browser to say who it is, and the cookie to set on the way (owner_signin.py)."""
+        if not self.signin or not self.enabled() or is_app_door(request.headers) or is_key_door(request.headers) or on_key_door(request.scope):
+            return None
+        return None if self.identity(request) else self.signin.start(request)
 
     def session(self, request) -> bool:
         """Whether this request holds the button's live session. Blocking."""

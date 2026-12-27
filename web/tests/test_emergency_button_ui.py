@@ -7,12 +7,18 @@ Not held here: the rules of the button (test_emergency_button.py), a real sign-i
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import socket
+import time
 
+import jwt
 import pytest
 
 from helpers_board_items_ui import wait_for
 from helpers_v3_menu_ui import click
+from sala_web import appgoogle as AG
+from test_app_google import KEY, PEM
 
 OWNER = "owner@example.test"
 IDENT = "X-Forwarded-User"
@@ -50,3 +56,37 @@ def test_on_a_phone_one_tap_on_the_address_alone_opens_sala(browser, silent_boar
     click(browser, "#go")
     assert wait_for(browser, "location.pathname === '/' && !!document.getElementById('sidebar')", 30.0), browser.evaluate("document.body.innerText")
     assert wait_for(browser, "fetch('/api/harness').then((r) => { window.__harness = r.status }), window.__harness === 200", 10.0)
+
+
+@pytest.fixture
+def no_proxy(silent_board, monkeypatch, tmp_path):
+    """The sign-in gate switched off: no identity header, only the app sign-in's files; Google's keys are the test's."""
+    monkeypatch.delenv("SALA_OWNER_IDENTITY_HEADER")
+    (tmp_path / "client").write_text("1234-example.apps.example.invalid\n")
+    (tmp_path / "secret").write_bytes(b"k" * 40)
+    monkeypatch.setenv(AG.CLIENT_ID_ENV, str(tmp_path / "client"))
+    monkeypatch.setenv(AG.SECRET_ENV, str(tmp_path / "secret"))
+    monkeypatch.setattr(AG.AppGoogle, "key_for", lambda self, kid: KEY.public_key())
+
+
+def test_with_no_proxy_the_page_sends_to_google_and_one_tap_opens_sala(browser, no_proxy, served):
+    browser.send("Network.enable")
+    browser.send("Network.setBlockedURLs", {"urls": ["*accounts.google.com*"]})      # no real Google: the test is its answer
+    browser.send("Page.enable")
+    browser.open(served["url"] + ROUTE)
+    tried = None
+    for _ in range(100):                  # the page tries to leave for Google, which the block turns into an error page
+        tried = next((c["value"] for c in browser.send("Network.getAllCookies")["cookies"] if c["name"] == "__Host-sala_owner_try"), None)
+        if tried and browser.evaluate("!location.href.startsWith(%r)" % served["url"]):
+            break
+        time.sleep(0.1)
+    assert tried and browser.evaluate("!location.href.startsWith(%r)" % served["url"]), "the page did not leave for Google"
+    now = int(time.time())
+    token = jwt.encode({"iss": "https://accounts.google.com", "aud": "1234-example.apps.example.invalid", "email": OWNER, "email_verified": True,
+                        "nonce": base64.urlsafe_b64encode(hashlib.sha256(tried.encode()).digest()).rstrip(b"=").decode(), "iat": now, "exp": now + 600}, PEM, algorithm="RS256", headers={"kid": "k1"})
+    browser.open(f"{served['url']}/oauth2/callback#id_token={token}")
+    assert wait_for(browser, "location.pathname === '/app-signin/link' && !!document.getElementById('press') && !!document.getElementById('press').value", 15.0), \
+        browser.evaluate("document.body.innerText")
+    assert browser.evaluate(BUTTON)["text"] == "Sign in"
+    click(browser, "#go")
+    assert wait_for(browser, "location.pathname === '/' && !!document.getElementById('sidebar')", 30.0), browser.evaluate("document.body.innerText")

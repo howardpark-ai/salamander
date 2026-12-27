@@ -69,6 +69,7 @@ ALLOWED: dict[str, tuple[str, ...]] = {
     "/app-signin/nonce": ("POST",),
     "/app-signin/google": ("POST",),
     "/app-signin/link": ("GET", "POST"),
+    "/oauth2/callback": ("GET", "POST"),
 }
 
 
