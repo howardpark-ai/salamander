@@ -26,6 +26,9 @@ Where SALA_SIGNIN_CHECK_URL names a board server (or SALA_SIGNIN_CHECK_DECIDES i
 instead of the list and the app's allow list, which are then not read, for every request: an identity is the owner's only while the answer is yes. An
 emergency session stays the owner's and nothing is asked for it.
 
+The admin pages (the Machines and Usage analysis pages and their data: access.ADMIN) ask one question more, `is_admin`: where a board server is named
+(SALA_SIGNIN_CHECK_URL), its yes must also carry the reason "admin". With none named there are no roles.
+
 A trusted proxy on another box can send the identity header together with a shared secret. SALA_TRUSTED_PROXY_KEY_FILE names a file that holds
 the secret (read at startup and again whenever its mtime changes); SALA_TRUSTED_PROXY_KEY_HEADER names the header that carries it (default
 X-Stackshot-Proxy-Key). With the file setting on, the identity header counts only on a request whose key header matches (constant-time compare).
@@ -182,6 +185,21 @@ class Owner:
     def signed_in(self, request: Request) -> bool:
         """An identity or an emergency session: what the require-a-sign-in guard asks. Blocking: call it in a thread."""
         return self.emergency_session(request) or self.email_of(request) is not None
+
+    def has_roles(self) -> bool:
+        """A board server is named (SALA_SIGNIN_CHECK_URL), so a person's role can be asked."""
+        return self.gate is not None and bool(self.gate.url())
+
+    def is_admin(self, request: Request) -> bool:
+        """The one rule of the admin pages (access.ADMIN). The owner's rule first, so never wider than it. Then, where a board server is named, its answer
+        for this identity must be yes with the reason "admin": no identity, no answer and any other answer are no. An emergency session is the owner's and
+        an admin's, and nothing is asked for it. With no board server named there are no roles and the owner's rule is all. Blocking: call it in a thread."""
+        if not self.is_owner(request):
+            return False
+        if self.emergency_session(request) or not self.has_roles():
+            return True
+        decision, _ = self.gate.for_request(request, self.email_of(request))
+        return decision is not None and decision.allowed is True and decision.reason == "admin"
 
     def is_owner(self, request: Request) -> bool:
         """True for an emergency session; else True when no list is configured, else when the request's identity is on it. Blocking (may ask the proxy): call
