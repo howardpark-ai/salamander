@@ -19,6 +19,6 @@ conf=${SALA_MOVE_SSH_CONFIG:-$HOME/.config/salamander/move-ssh}
 exec ssh -F "$conf" -T -a -x \
     -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
     -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes -o Tunnel=no -o GSSAPIDelegateCredentials=no \
-    -o ControlMaster=no -o ControlPath=none -o PermitLocalCommand=no -o RemoteCommand=none \
+    -o ControlPath=none -o PermitLocalCommand=no -o RemoteCommand=none \
     -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
     -- "sala-move-$machine" "$@"

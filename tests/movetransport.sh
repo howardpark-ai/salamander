@@ -97,7 +97,7 @@ send() { rm -f "$BASE/argv"; PATH="$BASE/path:$PATH" SALA_MOVE_SSH_CONFIG="$BASE
 out=$(echo bytes | send box-2 stage s "$U"); rc=$?; argv=$(tr '\n' ' ' < "$BASE/argv")
 [ "$rc" = 0 ] && [ "$out" = answer ] && [ "$(cat "$BASE/stdin")" = bytes ] && [[ $argv == "-F $BASE/conf -T -a -x "*" -- sala-move-box-2 stage s $U " ]] && ok "ssh gets the configuration, the host and the words" || bad "send (rc=$rc): $out / $argv"
 miss=""
-for o in BatchMode=yes StrictHostKeyChecking=yes IdentitiesOnly=yes IdentityAgent=none ForwardAgent=no ForwardX11=no ClearAllForwardings=yes Tunnel=no ControlMaster=no ControlPath=none PermitLocalCommand=no; do
+for o in BatchMode=yes StrictHostKeyChecking=yes IdentitiesOnly=yes IdentityAgent=none ForwardAgent=no ForwardX11=no ClearAllForwardings=yes Tunnel=no ControlPath=none PermitLocalCommand=no; do
     has "$argv" "-o $o " || miss="$miss $o"
 done
 [ -z "$miss" ] && ok "no agent, forwarding, shared connection or unknown host key" || bad "missing:$miss"
