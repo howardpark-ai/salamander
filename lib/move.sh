@@ -15,7 +15,8 @@
 #   6 commit    the record says the destination, owned: ONLY the destination starts it from here
 #   7 finish    the destination installs the bundle and resumes the session (or leaves it asleep, as it was); the source drops its pane and rows
 # A failure or a stop before 6 is undone (the record comes back to this machine at a later epoch, the transcripts too); after 6 it is only ever carried forward.
-# The journal $SALA_STATE_DIR/moves/NAME says which half applies, and `--settle` reads the record, never the journal's step, to decide.
+# The journal $SALA_STATE_DIR/moves/NAME says which half applies, and `--settle` reads the record, never the journal's step, to decide. While it is here, sala-web
+# refuses a message for the session (web/src/sala_web/moving.py): one held on this machine would never reach a session that has left.
 # NOT CARRIED: background shells, monitors, crons, the scratchpad; the work folder (committed and pushed, the same commit there); memory goes by its own git repo.
 #
 # THE TRANSPORT (MACHINE is the other machine's name on the owner record): SALA_MOVE_TRANSPORT is a command, run as `$SALA_MOVE_TRANSPORT MACHINE VERB ARGS…`, that runs `salamander move-recv VERB ARGS…` on MACHINE with
@@ -252,14 +253,19 @@ mv_forward() {  # <name>: the record names the destination. Finish there, then d
         mkdir -p "$MV_KEPT" && mv "$MV_OUT/$name/aside" "$MV_KEPT/$name.$MVJ_XFER" || die "'$name': moved, but its set-aside transcripts could not be kept under $MV_KEPT: salamander move --settle $name"
     fi
     rm -rf "${MV_OUT:?}/${name:?}"
-    echo "✅ $name: moved — $MVJ_DEST owns it now; its transcripts here are kept, not resumable, under $MV_KEPT"
+    echo "✅ $name: moved to $MVJ_DEST; its transcripts here are kept, not resumable, under $MV_KEPT"
 }
 mv_settle_out() {  # <name>: by the record, carry the journaled move forward or undo it
     local name=$1
     mv_journal_read "$name" || return 0
     mv_record "$name" || { echo "✗ $name: $R_WHY — the move stays as it is: salamander move --settle $name" >&2; return 1; }
     if [ "$R_MACHINE" = "$MVJ_DEST" ]; then mv_forward "$name"; return; fi
-    [ "$R_MACHINE" = "$R_HERE" ] || { echo "✗ $name: the record names $R_MACHINE, neither end of this move — left as it is" >&2; return 1; }
+    if [ "$R_MACHINE" != "$R_HERE" ]; then
+        # nothing (renamed there) or a third machine (moved on): only the destination's own word that it finished this transfer lets the source drop it
+        mv_send "$MVJ_TO" finish "$name" "$MVJ_XFER" >/dev/null 2>&1 || {
+            echo "✗ $name: the record names ${R_MACHINE:-nothing} and $MVJ_DEST has not confirmed that it finished this move — left as it is: salamander move --settle $name" >&2; return 1; }
+        mv_forward "$name"; return
+    fi
     mv_send "$MVJ_TO" discard "$name" "$MVJ_XFER" >/dev/null 2>&1 || true   # a staged copy left there is never installed: finish asks the record
     mv_py restore --from "$MV_OUT/$name/aside" --projects "$SALA_PROJECTS" || { echo "✗ $name: its transcripts could not be put back: salamander move --settle $name" >&2; return 1; }
     if [ "$R_STATE" = moving ]; then
@@ -318,7 +324,10 @@ mv_runs() {
 mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
     local name=$1 xfer=$2 d="$MV_IN/$1" b="$MV_IN/$1/bundle" uuid cwd awake lane model effort mem n=0
     # this transfer finished here before: whatever became of the session since (retired here, say), the source may drop what it kept
-    if [ "$(cat "$MV_IN/$name.done" 2>/dev/null)" = "$xfer" ]; then rm -rf "${d:?}"; echo "$name: already here"; return 0; fi
+    if [ "$(cat "$MV_IN/$name.done" 2>/dev/null)" = "$xfer" ]; then
+        [ -e "$b" ] && [ "$(mv_py get --bundle "$b" xfer 2>/dev/null)" != "$xfer" ] || rm -rf "${d:?}"   # a later transfer of the name, staged since, is left
+        echo "$name: already here"; return 0
+    fi
     mv_record "$name" || die "$R_WHY"
     [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || die "'$name': the record does not name this machine, so it is not installed"
     if [ ! -e "$b" ]; then [ -n "$(ledger_row "$name")" ] && { echo "$name: already here"; return 0; }; die "'$name': nothing is staged here"; fi
