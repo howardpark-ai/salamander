@@ -3,6 +3,7 @@
 
   pack --out F --name N --uuid U --cwd D --awake 0|1 --lane L --model M --effort E --xfer X --sessions F --projects D --chat D --uploads D
   verify --bundle F                  every member is the one its manifest names
+  held --name N --sessions F --outbox D              how many messages the web outbox still holds for the session
   get --bundle F KEY                 one value of the bundle's meta
   row --bundle F --out F             the session's registry row, 1 when it has none
   install --bundle F --projects D --chat D --uploads D     write every file in place, each one atomically
@@ -16,10 +17,12 @@ from __future__ import annotations
 import argparse
 import errno
 import glob
+import gzip
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -49,6 +52,28 @@ def registry_row(path: str, name: str) -> dict | None:
     return live[-1] if live else None
 
 
+def chat_files(chat: str, stems: list) -> list[str]:
+    """The chat store's files of a session (chatstore.py: under its registry id, else its name), and no other session's whose name begins the same."""
+    out = []
+    for stem in filter(None, stems):
+        own = re.compile(re.escape(stem) + r"\.(jsonl|sends-only|sends-only\.shown|\d{4}-\d\d-\d\d\.\d+\.jsonl\.gz)")
+        store = os.path.join(chat, "store")
+        out += [os.path.join("store", n) for n in (os.listdir(store) if os.path.isdir(store) else []) if own.fullmatch(n)]
+    return out
+
+
+def held(a) -> None:
+    """Messages sala-web has not handed over (outbox.py: held, typing), under the session's id or, before it had one, its name."""
+    n = 0
+    for key in filter(None, [(registry_row(a.sessions, a.name) or {}).get("id"), a.name]):
+        try:
+            with open(os.path.join(a.outbox, key + ".json"), encoding="utf-8") as f:
+                n += sum(m.get("state") in ("held", "typing") for m in json.load(f)["messages"])
+        except FileNotFoundError:
+            pass
+    print(n)
+
+
 def collect(a) -> tuple[dict, list[tuple[str, str]]]:
     row = registry_row(a.sessions, a.name)
     ids = [a.uuid] + [t.get("id") for t in (row or {}).get("transcripts") or [] if t.get("id") and t.get("id") != a.uuid]
@@ -58,19 +83,17 @@ def collect(a) -> tuple[dict, list[tuple[str, str]]]:
             found += [("projects", r) for r in files_under(a.projects, path)]
     if not any(r.endswith(a.uuid + ".jsonl") for _, r in found):
         raise SystemExit(f"no transcript of conversation {a.uuid} under {a.projects}")
-    stem = (row or {}).get("id") or a.name
-    for path in glob.glob(os.path.join(glob.escape(a.chat), "store", glob.escape(stem) + ".*")):
-        if not path.endswith(".lock"):
-            found += [("chat", r) for r in files_under(a.chat, path)]
+    found += [("chat", r) for r in chat_files(a.chat, [(row or {}).get("id"), a.name])]
     if os.path.isdir(a.uploads):
         roots = {"projects": a.projects, "chat": a.chat}
         texts = []
         for root, rel in found:
             with open(os.path.join(roots[root], rel), "rb") as f:
-                texts.append(f.read())
+                texts.append(gzip.decompress(f.read()) if rel.endswith(".gz") else f.read())
+        # an image is uploads/<name>, every other file uploads/<random folder>/<its name>
         for n in sorted(os.listdir(a.uploads)):
-            if os.path.isfile(os.path.join(a.uploads, n)) and any(n.encode() in t for t in texts):
-                found.append(("uploads", n))
+            if any(n.encode() in t for t in texts):
+                found += [("uploads", r) for r in files_under(a.uploads, os.path.join(a.uploads, n))]
     meta = {"name": a.name, "uuid": a.uuid, "cwd": a.cwd, "awake": a.awake, "lane": a.lane, "model": a.model, "effort": a.effort, "xfer": a.xfer, "row": row}
     return meta, sorted(set(found))
 
@@ -84,7 +107,7 @@ def pack(a) -> None:
             mtime = os.fstat(f.fileno()).st_mtime_ns
         manifest.append({"root": root, "path": rel, "sha256": hashlib.sha256(data).hexdigest(), "mtime_ns": mtime})
         blobs.append(data)
-    with tarfile.open(a.out, "w:gz") as t:
+    with open(a.out, "wb", opener=lambda p, flags: os.open(p, flags, 0o600)) as out, tarfile.open(fileobj=out, mode="w:gz") as t:
         def add(name: str, data: bytes) -> None:
             info = tarfile.TarInfo(name)
             info.size = len(data)
@@ -191,13 +214,13 @@ def restore(a) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="movebundle.py")
-    p.add_argument("cmd", choices=["pack", "verify", "get", "row", "install", "aside", "restore"])
+    p.add_argument("cmd", choices=["pack", "verify", "get", "row", "install", "aside", "restore", "held"])
     p.add_argument("key", nargs="?")
-    for opt in ("out", "bundle", "name", "uuid", "cwd", "awake", "lane", "model", "effort", "xfer", "sessions", "projects", "chat", "uploads", "into"):
+    for opt in ("out", "bundle", "name", "uuid", "cwd", "awake", "lane", "model", "effort", "xfer", "sessions", "projects", "chat", "uploads", "into", "outbox"):
         p.add_argument("--" + opt, default="")
     p.add_argument("--from", dest="from_", default="")
     a = p.parse_args()
-    {"pack": pack, "verify": verify, "get": get, "row": row, "install": install, "aside": aside, "restore": restore}[a.cmd](a)
+    {"pack": pack, "verify": verify, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held}[a.cmd](a)
 
 
 if __name__ == "__main__":

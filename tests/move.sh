@@ -59,6 +59,8 @@ cat > "$BASE/transport" <<EOF
 #!/bin/bash
 m=\$1; shift
 [ ! -e "$BASE/unreachable" ] || { echo "no route" >&2; exit 255; }
+[ "\$1" != stage ] || [ ! -e "$BASE/at-stage" ] || . "$BASE/at-stage"
+[ "\$m" != alias-2 ] || m=box-2
 SALA_MOVE_STOP_AT="\${DEST_STOP:-}" exec "$BASE/on" "\${m#box-}" "$ROOT/bin/salamander" move-recv "\$@"
 EOF
 chmod +x "$BASE/on" "$BASE/transport"
@@ -124,8 +126,30 @@ tm 2 new-session -d -s "$N-r"
 refused "the name is taken there" "already there" sala 1 move $N-r --to box-2
 tm 2 kill-session -t "=$N-r"
 refused "this machine" "this machine" sala 1 move $N-r --to box-1
+refused "the machine reached calls itself another name" "calls itself box-2" sala 1 move $N-r --to alias-2 --dry-run
+OB="$BASE/h1/.local/state/sala-web/outbox"; mkdir -p "$OB"
+echo "{\"name\":\"$N-r\",\"messages\":[{\"state\":\"held\",\"text\":\"hi\"}]}" > "$OB/$(rowid 1 $N-r).json"
+refused "a message held in the outbox" "held" sala 1 move $N-r --to box-2 --dry-run
+rm -f "$OB/$(rowid 1 $N-r).json"
+tm 1 new-window -d -t "=$N-r:" "sleep 300"
+refused "a command in a second window" "sleep" sala 1 move $N-r --to box-2 --dry-run
+tm 1 kill-window -a -t "$(tm 1 list-windows -t "=$N-r" -F '#{window_id}' | head -1)"
+tm 1 new-window -d -t "=$N-r:" -n bg; tm 1 send-keys -t "=$N-r:bg" 'sleep 300 &' Enter
+waitfor "pgrep -P \"\$(tm 1 display -p -t '=$N-r:bg' '#{pane_pid}')\" >/dev/null" 40
+refused "a background command in a shell" "sleep" sala 1 move $N-r --to box-2 --dry-run
+tm 1 kill-window -t "=$N-r:bg"
+P=$(on 1 bash -c 'for f in "$HOME/.claude/sessions/"*.json; do grep -q "\"$1\"" "$f" && { f=${f##*/}; echo "${f%.json}"; }; done' _ "$(uuid 1)")
+REG="$BASE/h1/.claude/sessions/$P.json"; cp "$REG" "$BASE/reg.bak"; sed -i "s/$(uuid 1)/$(uuid 90)/" "$REG"
+OUT=$(sala 1 move $N-r --to box-2 --dry-run 2>&1); rc=$?
+cp "$BASE/reg.bak" "$REG"
+[ "$rc" != 0 ] && has "$OUT" "another conversation" && ok "a claude on a newer conversation than its row" || bad "newer conversation (rc=$rc): $OUT"
 OUT=$(sala 2 move $N-r --to box-1 2>&1); [ "$?" != 0 ] && [ "$(record $N-r)" = "box-1 owned" ] && ok "a machine without the session does not move it" || bad "from box-2: $OUT"
 OUT=$(sala 1 move $N-r --to box-2 --dry-run 2>&1); [ "$?" = 0 ] && has "$OUT" "would move" && [ "$(record $N-r)" = "box-1 owned" ] && [ -z "$(left)" ] && ok "the dry run says it would and changes nothing" || bad "dry run: $OUT"
+echo "echo '{\"name\":\"$N-r\",\"messages\":[{\"state\":\"held\"}]}' > '$OB/$(rowid 1 $N-r).json'" > "$BASE/at-stage"
+OUT=$(sala 1 move $N-r --to box-2 2>&1); rc=$?
+rm -f "$BASE/at-stage" "$OB/$(rowid 1 $N-r).json"
+[ "$rc" != 0 ] && has "$OUT" "held" && waitfor "[ \"\$(claudes 1 $(uuid 1))\" = 1 ]" 40 && [ "$(record $N-r)" = "box-1 owned" ] && [ -z "$(left)" ] &&
+    ok "a message held while it moves undoes the move" || bad "held mid-move (rc=$rc): $OUT $(state r 1)"
 drop r
 
 echo "== there and back"
@@ -133,11 +157,18 @@ new a 2 || exit 1
 U=$(uuid 2)
 sala 1 lane subscription-1 $N-a >/dev/null 2>&1; sala 1 model opus $N-a >/dev/null 2>&1
 ID=$(rowid 1 $N-a)
-CHAT1="$BASE/h1/.local/state/sala-web/chat-record/store"; mkdir -p "$CHAT1" "$BASE/h1/.local/state/sala-web/uploads"
-echo '{"m":"hello"}' > "$CHAT1/$ID.jsonl"; echo picture > "$BASE/h1/.local/state/sala-web/uploads/shot-1.png"; echo '{"file":"shot-1.png"}' >> "$(tfile 1 "$U")"
+CHAT1="$BASE/h1/.local/state/salamander/chat-record/store"; mkdir -p "$BASE/h1/.local/state/sala-web/uploads"
+said() { echo "$1" | on 1 env SALA_STATE_DIR="$BASE/h1/.local/state/salamander" SALA_REG_DIR="$BASE/h1/.claude/sessions" python3 -I -S "$ROOT/lib/chatstore.py" "$2"; }
+FOLDER=0123456789abcdef0123456789abcdef; mkdir -p "$BASE/h1/.local/state/sala-web/uploads/$FOLDER"
+echo report > "$BASE/h1/.local/state/sala-web/uploads/$FOLDER/report.pdf"
+said "{\"session_id\":\"$U\",\"prompt\":\"hello $BASE/h1/.local/state/sala-web/uploads/$FOLDER/report.pdf\"}" prompt
+said "{\"session_id\":\"$U\",\"last_assistant_message\":\"a reply\"}" stop
+grep -q 'a reply' "$CHAT1/$ID.jsonl" || bad "the chat store was not written: $(ls "$CHAT1")"
+echo picture > "$BASE/h1/.local/state/sala-web/uploads/shot-1.png"; echo '{"file":"shot-1.png"}' >> "$(tfile 1 "$U")"
 OUT=$(sala 1 move $N-a --to box-2 2>&1); rc=$?
 [ "$rc" = 0 ] && settled a 2 2 && ok "moved: box-2 owns it and runs it, box-1 keeps nothing resumable" || bad "move (rc=$rc): $OUT $(state a 2)"
-[ -f "$BASE/h2/.claude/projects/$SLUG/$U/subagents/agent-a.jsonl" ] && [ -f "$BASE/h2/.local/state/sala-web/chat-record/store/$ID.jsonl" ] && [ -f "$BASE/h2/.local/state/sala-web/uploads/shot-1.png" ] &&
+[ -f "$BASE/h2/.claude/projects/$SLUG/$U/subagents/agent-a.jsonl" ] && grep -q 'a reply' "$BASE/h2/.local/state/salamander/chat-record/store/$ID.jsonl" && [ -f "$BASE/h2/.local/state/sala-web/uploads/shot-1.png" ] &&
+    [ -f "$BASE/h2/.local/state/sala-web/uploads/$FOLDER/report.pdf" ] &&
     [ -n "$ID" ] && [ "$(rowid 2 $N-a)" = "$ID" ] && grep -q "$N-a" "$BASE/h2/.local/state/salamander/models.tsv" && ok "subagent file, chat record, upload, model and the registry id went along" || bad "carried: id '$ID' there '$(rowid 2 $N-a)' $(ls -R "$BASE/h2/.local/state" | head -20)"
 ! tm 1 has-session -t "=$N-a" 2>/dev/null && ! grep -q "^$N-a$(printf '\t')" "$BASE/h1/.local/state/salamander/pane-map.tsv" && ok "box-1 dropped its pane and row" || bad "left on box-1"
 echo '{"more":"on box-2"}' >> "$(tfile 2 "$U")"
@@ -211,6 +242,41 @@ tm 1 kill-session -t "=$N-h" 2>/dev/null
 OUT=$(sala 1 forget-row $N-h 2>&1); [ "$?" != 0 ] && has "$OUT" "move --settle" && ok "forget-row is refused" || bad "forget-row during a move: $OUT"
 sala 1 move --settle $N-h >/dev/null 2>&1   # undone: the checks below see no journal of it
 drop h
+
+echo "== the bundles are the owner's alone"
+new m 46 || exit 1
+( umask 022; SALA_MOVE_STOP_AT=after-stage sala 1 move $N-m --to box-2 >/dev/null 2>&1 )
+M=""; for d in "$BASE/h1/.local/state/salamander/moves/$N-m" "$BASE/h2/.local/state/salamander/moves-in/$N-m"; do M+="$(stat -c %a "$d") $(stat -c %a "$d/bundle") "; done
+[ "$M" = "700 600 700 600 " ] && ok "0600 in 0700 folders, on both machines" || bad "modes: $M"
+sala 1 move --settle $N-m >/dev/null 2>&1; drop m
+
+echo "== retired on the destination before the source settled: the source still settles"
+new q 47 || exit 1
+SALA_MOVE_STOP_AT=after-finish sala 1 move $N-q --to box-2 >/dev/null 2>&1
+waitfor "[ \"\$(claudes 2 $(uuid 47))\" = 1 ]" 40
+OUT=$(sala 2 retire $N-q 2>&1) || bad "retire on box-2: $OUT"
+OUT=$(sala 1 move --settle $N-q 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$(left)" ] && ! tm 1 has-session -t "=$N-q" 2>/dev/null && ! tm 2 has-session -t "=$N-q" 2>/dev/null &&
+    ok "box-1 drops what it kept" || bad "settle after a retire there (rc=$rc): $OUT $(state q 47)"
+drop q
+
+echo "== a bundle whose conversation id is not one is refused"
+badbundle() {  # <file> <name>
+    python3 -I - "$1" "$2" <<'PY'
+import io, json, sys, tarfile
+data = json.dumps({"name": sys.argv[2], "uuid": "x; touch pwned", "xfer": "t1", "files": [], "cwd": "/", "awake": "1"}).encode()
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    i = tarfile.TarInfo("meta.json"); i.size = len(data); t.addfile(i, io.BytesIO(data))
+PY
+}
+badbundle "$BASE/bad.tgz" $N-bad
+OUT=$(sala 2 move-recv stage $N-bad t1 < "$BASE/bad.tgz" 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "conversation id" && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-bad/bundle" ] && ok "stage refuses it" || bad "stage (rc=$rc): $OUT"
+mkdir -p "$BASE/h2/.local/state/salamander/moves-in/$N-bad"; cp "$BASE/bad.tgz" "$BASE/h2/.local/state/salamander/moves-in/$N-bad/bundle"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":"box-2","epoch":3,"state":"owned"}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" $N-bad
+OUT=$(sala 2 move-recv finish $N-bad t1 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "conversation id" && ! tm 2 has-session -t "=$N-bad" 2>/dev/null && ok "finish refuses it" || bad "finish (rc=$rc): $OUT"
+rm -rf "${BASE:?}/h2/.local/state/salamander/moves-in/$N-bad"
 
 echo "== a plain sleep does not take the move's waivers"
 new g 44 || exit 1
