@@ -87,7 +87,8 @@ class Button:
     def __init__(self, store: emergency.Store, gate, account, probe=probe):
         self.store, self.gate, self.account, self.probe = store, gate, account, probe
         self._address = ""          # the identity last seen with the open session, in memory only, so the watcher can ask about it
-        self._open = ""             # the hash of the session whose web terminals are to be ended when it ends
+        self._open = ""             # the hash of the button's session, whose end ends the web terminals
+        self._linked = ""           # the same for a link's session
         self._lock = threading.Lock()
 
     def enabled(self) -> bool:
@@ -201,25 +202,43 @@ class Button:
                 log.warning("emergency button: cut: the board server said no")
                 self.tick()
 
+    def sign_out(self, cookie_header: str | None, close: bool) -> None:
+        """End the emergency session this request holds (Store.sign_out). With `close` False (another site's link may have sent it) that end ends no web
+        terminal."""
+        with self._lock:          # tick reads under it: it sees the sign-out and the forgetting together, or neither
+            self.store.sign_out(cookie_header)
+            value = emergency.cookie_value(cookie_header)
+            if close or not value:
+                return
+            gone = emergency._hash(value)
+            if gone in (self._open, self._linked):
+                log.warning("emergency: signed out, not by this site's own page; web terminals left open")
+            self._open = "" if self._open == gone else self._open
+            self._linked = "" if self._linked == gone else self._linked
+
     def tick(self) -> float | None:
-        """One look at the session: the seconds it has left, or None. When the one seen before is over (its hour, a sign-out, a no, another in its place), the web
-        terminals are ended: ttyd's connections outlive the cookie that opened them. The tmux sessions stay."""
+        """One look at both emergency sessions, the button's and a link's: the seconds until the first of them ends, or None. When one seen before is over (its
+        hour, a sign-out, a no to the button's, another in its place), the web terminals are ended: ttyd's connections outlive the cookie that opened them.
+        The tmux sessions stay."""
         with self._lock:
             row = self.store.button_row()
             if row and not (self.enabled() and row["who"] in {emergency.who_hash(a) for a in OW.owners() or ()} and not self.store.refused(row["who"])):
                 row = None
-            now = row["hash"] if row else ""
-            ended = bool(self._open) and now != self._open
-            self._open = now
-        if ended:
-            log.warning("emergency button: the session has ended")
-            self.store.note("button: the session has ended")
-            self.gate.end_terminals()
-        if not row:
-            return None
-        if self._address and emergency.who_hash(self._address) == row["who"]:
-            self.gate.recheck(self._address, "tailnet", WATCH_S)
-        return self.store.seconds_left(row)
+            link = self.store.link_row()
+            now, linked = row["hash"] if row else "", link["hash"] if link else ""
+            over = [what for what, before, after in (("button", self._open, now), ("link", self._linked, linked)) if before and before != after]
+            self._open, self._linked = now, linked
+        for what in over:
+            log.warning("emergency %s: the session has ended", what)
+            self.store.note(f"{what}: the session has ended")
+        if over:
+            self.gate.close_terminals(f"emergency {' and '.join(over)} session ended")
+        left = [link["expires"] - self.store.clock()] if link else []
+        if row:
+            if self._address and emergency.who_hash(self._address) == row["who"]:
+                self.gate.recheck(self._address, "tailnet", WATCH_S)
+            left.append(self.store.seconds_left(row))
+        return min(left, default=None)
 
     async def watch(self) -> None:
         while True:

@@ -95,6 +95,8 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
             log.info("emergency sign-in: refused: no such live link")
             return PlainTextResponse(appsignin.FAILED, status_code=400, headers=HEADERS)
         log.warning("emergency sign-in: a link was used, one browser is signed in")
+        if button:
+            await run_in_threadpool(button.tick)      # the watcher knows the session before a sign-out can end it
         return _signed_in(session)
 
     return [Route(emergency.ROUTE, view, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])]

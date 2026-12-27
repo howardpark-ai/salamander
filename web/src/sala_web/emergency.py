@@ -214,6 +214,13 @@ class Store:
         value = cookie_value(cookie_header)
         return bool(value) and bool(TOKEN_RE.fullmatch(value)) and self._live(self._read().get("session"), value)
 
+    def link_row(self) -> dict | None:
+        """The link's live session, whoever's browser holds it."""
+        row = self._read().get("session")
+        if not isinstance(row, dict) or not isinstance(row.get("hash"), str) or not isinstance(row.get("expires"), (int, float)):
+            return None
+        return row if row["expires"] > self.clock() else None
+
     def sign_out(self, cookie_header: str | None) -> None:
         """End the session this request holds. Never raises."""
         if not (self.signed_in(cookie_header) or self.button_who(cookie_header)):
