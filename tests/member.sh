@@ -196,8 +196,10 @@ is "refused: --node from a checkout elsewhere" '! run "$ROOT/contrib/member/inst
 UP="$T/up"; CO="$T/co"; UH="$T/u"
 gitc() { "$GIT" -C "$UP" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
 commit() { gitc add -A && gitc commit -qm "$1"; }
-mkdir -p "$UP/contrib" "$UP/web" "$UH/.config/sala-member"
-cp -r "$ROOT/contrib/member" "$UP/contrib/"; cp -r "$ROOT/systemd" "$UP/"; : >"$UP/web/.keep"
+mkdir -p "$UP/contrib/member" "$UP/systemd" "$UP/web" "$UH/.config/sala-member"
+# only what an install on one machine opens: tests/suites.map is measured from what this suite reads
+cp -r "$ROOT"/contrib/member/{install.sh,update.sh,settings.py,Caddyfile,roles,systemd} "$UP/contrib/member/"
+cp "$ROOT"/systemd/{sala-watch.service,sala-watch.timer,sala-job-failed@.service} "$UP/systemd/"; : >"$UP/web/.keep"
 printf '#!/bin/sh\nmkdir -p "$HOME/.config/salamander" && touch "$HOME/.config/salamander/config"\n' >"$UP/install.sh"; chmod +x "$UP/install.sh"
 "$GIT" init -q -b main "$UP"; commit one; "$GIT" clone -q "$UP" "$CO"
 echo two >"$UP/two"; commit two
