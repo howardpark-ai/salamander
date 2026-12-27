@@ -51,8 +51,8 @@ def load(path):
         d = json.loads(text) if text.strip() else {}
     except FileNotFoundError:
         d = {}
-    except ValueError:
-        raise SystemExit("member install: %s is not valid JSON: left untouched, fix or remove it and run this again" % path)
+    except ValueError as err:
+        raise SystemExit("member install: %s is not valid JSON: left untouched, fix or remove it and run this again" % path) from err
     if not isinstance(d, dict):
         raise SystemExit("member install: %s is not a JSON object" % path)
     return d
