@@ -205,7 +205,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             if owners.gated():                        # the board server's answer can change under an open stream (signin_gate.py)
                 if not owners.holds(request, "stream"):
                     return None
-            elif SG.required() and not owners.signed_in(request):
+            elif SG.stands(request.headers) and not owners.signed_in(request):
                 return None
             if is_key_door(request.headers) and not proxy_key_matches(request.headers):   # asked at the open (key_door_guard.py); the key can change under an open stream
                 return None

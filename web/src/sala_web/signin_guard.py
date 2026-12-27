@@ -5,7 +5,9 @@ reaches the server by a door that skips the proxy carried no identity and was st
 the whole app, so the HTTP routes and the websockets, and any route added later, are covered with no line of their own.
 
   - SALA_REQUIRE_SIGNIN (the environment, else sala's config file; 1, true, on or yes turns it on; read on each request, so no restart). Off by default:
-    with it off the guard passes every request on untouched.
+    with it off the guard passes every request on untouched, save one that names the emergency cookie (next).
+  - A request whose Cookie headers name the emergency cookie (emergency.py) is judged as if the setting were on. A front server may keep such a
+    request here on the cookie's name alone, so a value that is no live session must open nothing, whatever else is set.
   - On: a request is served only when its method and path are on ALLOWED below, or the identity lookup the owner check uses (owner.Owner.email_of: the
     app's cookie, the forwarded header when SALA_OWNER_IDENTITY_HEADER names it, the gate's cookie asked of the sign-in proxy, which keeps its answer
     in memory for 60 s) finds an address, or the request holds an emergency session (owner.Owner.signed_in). Whether SALA_OWNER_EMAILS is set does not
@@ -36,6 +38,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from . import emergency
 from .config import board_url, path_prefix, sala_setting
 from .door import is_app_door, is_key_door
 from .owner import proxy_key_matches
@@ -77,6 +80,11 @@ APP_DOOR_ALLOWED: dict[str, tuple[str, ...]] = {
 
 def required() -> bool:
     return sala_setting(SETTING).strip().lower() in ON_VALUES
+
+
+def stands(headers: Headers) -> bool:
+    """Whether this request needs an identity or an emergency session while the board server does not decide."""
+    return required() or emergency.named(headers.getlist("cookie"))
 
 
 def is_allowed(method: str, path: str) -> bool:
@@ -124,7 +132,7 @@ class SigninGuard:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
         gated = kind in ("http", "websocket") and self.owners is not None and self.owners.gated()
-        if kind not in ("http", "websocket") or not (gated or required()):
+        if kind not in ("http", "websocket") or not (gated or stands(Headers(scope=scope))):
             await self.app(scope, receive, send)
             return
         if kind == "http" and (is_allowed(scope["method"], scope["path"]) or is_allowed_at_door(scope["method"], scope["path"], Headers(scope=scope))
