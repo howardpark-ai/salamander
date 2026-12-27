@@ -287,6 +287,7 @@ SALA_RECYCLE_GATHER=0 gate $TT auto k1 >/dev/null && SALA_RECYCLE_GATHER_MAX=0 g
 gather_clear; : > "$POSTS"; gate $TT auto k1 >/dev/null; gather_note "line one"; gather_note "line one"
 [ "$(nposts "line one")" = 1 ] && ok "one short post per gathering" || bad "posts: $(<"$POSTS")"
 _set_put "$SJ" closed 1; gate $((TT+5)) auto k9 >/dev/null && [ -z "$(_job_get gather_first)" ] && ok "no unfinished job: a flag starts it at once, and the gathering is forgotten" || bad "gate with a finished job gathered"
+# shellcheck source=/dev/null
 . "$LIB_FILE"   # the real _now_r and _set_pane_read again
 
 echo "== 9. the rest: startedAt, a pane that relaunched less than SALA_RECYCLE_REST ago"
