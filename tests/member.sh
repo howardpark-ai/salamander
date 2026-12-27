@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The member install (contrib/member): one person's sala in their own VM. Runs in an empty temporary HOME with a PATH that holds stubs
-# for claude, uv, caddy, ttyd, tmux, systemctl and loginctl, links to the plain tools, and NO gh. Nothing real is installed or started.
+# for claude, uv, caddy, ttyd, tmux, systemctl, loginctl and pkcheck, links to the plain tools, and NO gh. Nothing real is installed or started.
 #   the install    ends 0 with nothing to answer; a second run gives the same files; a value that is not its plain shape is refused
 #   the settings   the member block of the config once, the hooks merged beside what settings.json already held
 #   the roles      both CLAUDE.md files rendered with the names; the tracked role files name no address and no home path
@@ -35,7 +35,7 @@ for c in bash sh env sed grep awk cat cp mv rm ln ls mkdir chmod readlink dirnam
   p=$(command -v "$c") && ln -s "$p" "$T/bin/$c"
 done
 REALTMUX=$(command -v tmux) || REALTMUX=tmux
-for c in claude uv caddy ttyd tmux systemctl loginctl ssh; do
+for c in claude uv caddy ttyd tmux systemctl loginctl pkcheck ssh; do
   printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$c" "$T" >"$T/bin/$c"; chmod +x "$T/bin/$c"
 done
 # caddy refuses the option 2.6.2 does not know; systemctl shows the proxy as systemd would after starting that caddy on the rendered file,
@@ -74,7 +74,7 @@ run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" >"$T/out2" 2>&1; rc=$?
 is "a second run ends 0 and changes neither the config nor settings.json" '[ $rc = 0 ] && cmp -s "$T/cfg1" "$CFG" && cmp -s "$T/settings1" "$H/.claude/settings.json"'
 is "one member block" '[ "$(grep -c "^# >>> member install >>>" "$CFG")" = 1 ]'
 for line in SALA_CHAT_SESSION=acme-cos SALA_OWNER_EMAILS=person@example.test SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email \
-  "SALA_TRUSTED_PROXY_KEY_FILE=$T/secret/proxy.key" "SALA_BACK_CWD=$H/cos/back" SALA_AGENT_KEY_PLACED=on; do
+  "SALA_TRUSTED_PROXY_KEY_FILE=$T/secret/proxy.key" "SALA_BACK_CWD=$H/cos/back" 'SALA_MEMBER_AGENTS="acme-cos acme-cos-back"' SALA_AGENT_KEY_PLACED=on; do
   is "config: $line" 'grep -qxF "$line" "$CFG"'
 done
 is "settings.json: what was there is kept, sala's hooks are added once" 'python3 -I -c "
@@ -163,6 +163,7 @@ DENY="$NH/.config/salamander/clean-text-deny"; mkdir -p "${DENY%/*}"; printf 'zz
 is "a node install ends 0 and leaves another user's key file alone" '[ $rc = 0 ]'
 [ $rc = 0 ] || sed 's/^/    /' "$T/node"
 is "a node: no chat session, no unit-gap pass" 'grep -qxF "SALA_CHAT_SESSION=" "$NCFG" && grep -qxF SALA_UNIT_GAPS=off "$NCFG"'
+is "a node: no member agents, so spawn accepts no name from the board's record" '! grep -q "^SALA_MEMBER_AGENTS=" "$NCFG"'
 is "a node: units are linked to the checkout, no roles, no update timer" '[ "$(readlink "$NU/sala-watch.timer")" = "$NH/salamander/systemd/sala-watch.timer" ] && [ -L "$NU/sala-follow.service" ] && [ ! -e "$NH/cos" ] && [ ! -e "$NU/sala-member-update.timer" ]'
 # sala-follow on a fresh account: Claude Code has not run, so there is no ~/.claude/sessions yet
 env -i HOME="$NH" PATH="$T/bin" LANG=C.UTF-8 timeout 3 "$UB/sala" follow >"$T/follow" 2>&1; rc=$?
@@ -270,7 +271,12 @@ node >"$T/node" 2>&1; rc=$?
 is "an account with no user manager installs: linger comes first" '[ $rc = 0 ] && [ -e "$T/linger" ]'
 rm "$T/linger"; touch "$T/nolinger"; : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
 is "a linger that cannot be enabled is one line naming the command" '[ $rc != 0 ] && [ "$(wc -l <"$T/node")" = 1 ] && grep -qF "sudo loginctl enable-linger $(id -un)" "$T/node" && ! grep -q "^systemctl" "$T/calls"'
-rm "$T/nolinger"; cp "$T/loginctl.plain" "$T/bin/loginctl"
+printf '#!/bin/sh\n[ ! -e "%s/nolinger" ]\n' "$T" >"$T/bin/pkcheck"
+node --check >"$T/check" 2>&1; rc=$?
+is "--check refuses it with the same line" '[ $rc != 0 ] && cmp -s "$T/node" "$T/check"'
+rm "$T/nolinger"
+is "--check passes where linger can be enabled, and does not enable it" 'node --check >"$T/check" 2>&1 && [ ! -e "$T/linger" ]'
+cp "$T/loginctl.plain" "$T/bin/loginctl"
 # the old home: disabling a linked timer that still runs leaves it failed, until reset-failed
 mkdir -p "$T/failed" "$T/stopped"
 cat >"$T/bin/systemctl" <<STUB

@@ -200,6 +200,14 @@ class Seats:
         except Exception as e:  # noqa: BLE001
             return "", type(e).__name__
 
+    def board_side(self, name):
+        """-> ("front" | "back", "") when the default board's record names NAME as its own front or back agent, ("", "") when it does not, ("", why) when the roster cannot be read."""
+        d, why = self._read("")
+        if d is None:
+            return "", why
+        fields = d.get("fields")
+        return next((side for side in ("front", "back") if isinstance(fields, dict) and fields.get(side) == name), ""), ""
+
     def of(self, key, p):
         """The Seat of the project with page key KEY; P is its entry in the project record, the fallback."""
         # the record's own reading: a -main agent (SALA_CHAT_SESSION set: any but that front session; unset: one listed front), and its one background agent
@@ -250,8 +258,12 @@ def _main(argv):
     if len(argv) == 2 and argv[0] == "board-of":
         print(Seats("board_of").board_of(argv[1]))
         return 0
+    if len(argv) == 2 and argv[0] == "board-side":   # 0 the side on stdout, 3 not named, 1 cannot answer (why)
+        side, why = Seats("board_side").board_side(argv[1])
+        print(side or why)
+        return 0 if side else 1 if why else 3
     if not argv or argv[0] != "board-front" or len(argv) > 2:
-        print("usage: roster.py board-front [PAGE KEY] | board-of SESSION", file=sys.stderr)
+        print("usage: roster.py board-front [PAGE KEY] | board-of SESSION | board-side SESSION", file=sys.stderr)
         return 2
     print(Seats("one_front").board_front(argv[1] if len(argv) > 1 else ""))
     return 0

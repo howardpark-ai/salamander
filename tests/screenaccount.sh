@@ -36,6 +36,7 @@ case "$*" in
 esac
 F
 fake getent <<F
+[ "\$1" != shadow ] || { echo "\$2:!:20000:0:99999:7::\$(cat "\$FAKE/expiry-\$2" 2>/dev/null):"; exit; }
 shell=\$(cat "\$FAKE/shell-\$2" 2>/dev/null || echo /usr/sbin/nologin)
 case "\$2" in
     operator) [ ! -e "\$FAKE/no-operator" ] || exit 2
@@ -47,6 +48,10 @@ esac
 F
 fake useradd <<'F'
 touch "$FAKE/account-${!#}"
+F
+# the date is taken as the real one stores it, in days; a case can have it change nothing
+fake usermod <<'F'
+[ -e "$FAKE/expiry-stays" ] || [ "$*" != "--expiredate 1970-01-02 ${!#}" ] || echo 1 > "$FAKE/expiry-${!#}"
 F
 fake userdel <<F
 rm -rf "\$FAKE/account-\$2" "\$([ "\$2" = sala-screen ] && echo "$ACC" || echo "$OPT")"
@@ -339,6 +344,26 @@ run_unit "$F" && ok "with the rules it starts" || bad "firewall unit: $(cat "$CA
 rm -f "$FAKE/table"; : > "$NFT"
 ! run_unit "$F" && ok "with an empty rules file it fails, and what needs it does not start" || bad "an empty rules file passed"
 cp "$T/kept.nft" "$NFT"
+
+echo "== both accounts end up expired"
+fresh; touch "$FAKE/account-sala-screen" "$FAKE/account-sala-screen-build"; run install
+[ "$rc" = 0 ] && ! did useradd && [ "$(cat "$FAKE/expiry-sala-screen" "$FAKE/expiry-sala-screen-build" 2>/dev/null)" = $'1\n1' ] \
+    && ok "accounts that were there without an expiry get one" || bad "expiry: rc=$rc $out $(cat "$CALLS")"
+rm "$FAKE"/expiry-*; touch "$FAKE/expiry-stays"; run install
+[ "$rc" = 1 ] && [[ $out == *"sala-screen could not be expired"* ]] && ! did "systemctl " && ok "an expiry that did not take stops the install" || bad "expiry not taken: rc=$rc $out"
+rm "$FAKE/expiry-stays"
+
+echo "== nftables.service does not take the limits away"
+D="$SYSTEMD/nftables.service.d/50-sala-screen.conf"
+fresh; run install
+[ "$rc" = 0 ] && cmp -s "$CONTRIB/sala-screen-nftables.conf" "$D" && [ "$(/usr/bin/stat -c %a "$D")" = 644 ] && [[ $out == *"$D"* ]] \
+    && ok "install places the drop-in and names it" || bad "drop-in: rc=$rc $out"
+grep -qx 'ExecStartPost=-systemctl --no-block try-reload-or-restart sala-screen-firewall.service' "$CONTRIB/sala-screen-nftables.conf" \
+    && grep -qx 'PartOf=nftables.service' "$CONTRIB/sala-screen-firewall.service" && grep -qx 'ReloadPropagatedFrom=nftables.service' "$CONTRIB/sala-screen-firewall.service" \
+    && ok "a start, a restart and a reload of it each reach the limits' unit" || bad "nftables wiring"
+: > "${D%/*}/other.conf"; run remove
+[ "$rc" = 0 ] && [ ! -e "$D" ] && [ -e "${D%/*}/other.conf" ] && ok "remove takes the drop-in and leaves another's" || bad "remove drop-in: rc=$rc $out"
+fresh; run install
 
 echo "== an account that could do more is refused"
 mkdir -p "$T/other-product"

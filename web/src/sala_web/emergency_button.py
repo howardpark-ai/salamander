@@ -143,6 +143,11 @@ class Button:
         self.gate.recheck(address, "tailnet", WATCH_S)
         return True
 
+    def own_address(self, request) -> str:
+        """The owner's address from sala-web's own owner cookie while the request holds the button's session, else "". Blocking."""
+        own = (self.signin.email_of(request.headers.get("cookie")) or "").lower() if self.signin else ""
+        return own if own in (OW.owners() or ()) and self.session(request) else ""
+
     def page_ticket(self, request) -> str:
         """A ticket for the page the owner is being shown, "" for anyone else."""
         if not self.enabled():

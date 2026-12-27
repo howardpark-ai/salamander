@@ -508,6 +508,12 @@ if [ "$CWD_GIVEN" = 0 ] && [ -n "${SALA_SPAWN_CWD:-}" ] && [ -z "$FORK" ]; then 
     CWD="${SALA_SPAWN_CWD/#\~/$HOME}"
     [ -d "$CWD" ] || die "a session starts in a directory which does not exist here: $CWD (SALA_SPAWN_CWD names it). Create it, fix SALA_SPAWN_CWD, or pass --cwd DIR"
 fi
+# A MEMBER'S OWN AGENT (common.sh member_agent_side): a plain spawn of one takes its side from the board's record and starts in that side's role folder
+MEMBER_SIDE=""; MEMBER_RC=3; MEMBER_SAID=""
+if [ "$SIDE" = 0 ] && [ -z "$PROJECT$REG_ROLE" ] && [ "$GENERATED" = 0 ]; then
+    MEMBER_SAID=$(member_agent_side "$NAME"); MEMBER_RC=$?
+    if [ "$MEMBER_RC" = 0 ]; then MEMBER_SIDE=$MEMBER_SAID; [ "$CWD_GIVEN" = 1 ] || CWD="$HOME/cos/$MEMBER_SIDE"; fi
+fi
 if [ "$ROLE" = back ] && [ "$CWD_GIVEN" = 0 ] && [ -n "${SALA_BACK_CWD:-}" ]; then   # a background agent starts where the background brief is (the header); --cwd always wins
     BACK_DIR="${SALA_BACK_CWD/#\~/$HOME}"
     [ -d "$BACK_DIR" ] || die "a back agent starts in the background brief's directory, which does not exist here: $BACK_DIR (SALA_BACK_CWD names it; it loads the background brief from there, not the front rules from \$HOME). Create or clone the directory, fix SALA_BACK_CWD, or pass --cwd DIR"
@@ -729,7 +735,11 @@ else
     # A PLAIN SPAWN (THE SPAWN GATE): an exception (the closed list, common.sh agent_gate_exempt) skips the check; any other name is decided from the record alone.
     # Listed = yes. Not listed: spawned with --role <word> and --mandate it is registered (the project the one whose name the NAME starts with), else refused with the reason and the
     # register command. A record that cannot answer fails closed (exit 6, no pane), as a project spawn's does. A box with no stackshot at all (no record, no client) has nothing to ask.
-    if exempt=$(agent_gate_exempt "$NAME" 0 "$GENERATED"); then spawn_log "gate: '$NAME' is exempt ($exempt)"
+    if [ -n "$MEMBER_SIDE" ]; then GATE_NOTE="the board's own $MEMBER_SIDE agent on its record"; spawn_log "gate: '$NAME' is $GATE_NOTE"
+    elif [ "$MEMBER_RC" = 1 ] && [ "${SALA_AGENT_CHECK:-on}" != off ]; then
+        spawn_log "board record: no answer for '$NAME' ($MEMBER_SAID)"
+        spawn_gate_refuse 6 "'$NAME' is one of this machine's two member agents, and stackshot's board record cannot answer ($MEMBER_SAID), so no pane is started: install stackshot's client for this account (stackshot client install) and try again"
+    elif exempt=$(agent_gate_exempt "$NAME" 0 "$GENERATED"); then spawn_log "gate: '$NAME' is exempt ($exempt)"
     elif [ "${SALA_AGENT_CHECK:-on}" != off ] && stackshot_present; then
         rec=$(project_record_agent "" "$NAME"); rrc=$?
         case "$rrc" in
@@ -910,7 +920,8 @@ if [ -n "$LANE_OPT" ]; then lane_write "$NAME" "$LANE_OPT" && LANE_ROW=1; fi   #
 if [ -n "$PROJECT" ] && [ -n "$MAPPED" ]; then
     if [ "$ROLE" = none ]; then sessions_set "$NAME" "project=$PROJECT" "no_role=1"; else sessions_set "$NAME" "project=$PROJECT" "role=$ROLE" ${SURFACE:+"surface=$SURFACE"}; fi
 fi   # the session registry's row (phase 1): never fails the spawn
-if [ -z "$PROJECT" ] && [ "$SIDE" = 0 ] && [ -n "$MAPPED" ]; then
+if [ -n "$MEMBER_SIDE" ] && [ -n "$MAPPED" ]; then sessions_set "$NAME" "role=$MEMBER_SIDE"; fi   # an agent with no project: its role, and no throwaway tag
+if [ -z "$PROJECT$MEMBER_SIDE" ] && [ "$SIDE" = 0 ] && [ -n "$MAPPED" ]; then
     # a bare spawn of a name a project lists (its agents map, through stackshot's project record) is that project's agent: its row takes the project and
     # role from the record (sessions.py tag --auto), so the back agents' lane rule and the published registry count it. Any other bare spawn is a
     # throwaway: its row carries the throwaway tag and records the Claude session that started it (common.sh, A THROWAWAY'S SPAWNER)

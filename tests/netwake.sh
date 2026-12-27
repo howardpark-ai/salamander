@@ -17,16 +17,12 @@
 # revive's summary counts the resumed panes that stopped on it ("1 resumed, 1 of them stopped on a network error; woken once
 # the network is back"). Usage: bash tests/netwake.sh   (exit 0 = pass)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_TZ ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_TEAM_DIR
-unset SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
+unset SALA_TZ ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_TEAM_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+sandbox_init --tmux --fake-claude
 as_op_unit
-P="$HOME/.claude/projects/x"; mkdir -p "$HOME/.claude/sessions" "$P" "$HOME/.local/bin" "$HOME/work" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" -lpthread || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
+P="$HOME/.claude/projects/x"; mkdir -p "$HOME/work"
 cat > "$HOME/.local/bin/getent" <<EOF
 #!/bin/bash
 # stub: answers for a host while $HOME/dns.up exists (the lookups are counted), else fails as a resolver with no DNS does (exit 2)
@@ -38,21 +34,9 @@ cat > "$HOME/.local/bin/systemctl" <<'EOF'
 #!/bin/bash
 case "$*" in *is-active*) exit 3 ;; *is-system-running*) echo running; exit 0 ;; *cat*tmux.service*) exit 1 ;; *) exit 0 ;; esac
 EOF
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"
-chmod +x "$HOME/.local/bin/getent" "$HOME/.local/bin/systemctl" "$HOME/.local/bin/systemd-run"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$HOME/sock.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
+chmod +x "$HOME/.local/bin/getent" "$HOME/.local/bin/systemctl"
+export FAKE_SOCK_LOG="$HOME/sock.log"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off   # the other watches: not under test
-SALA="$ROOT/bin/salamander"; SOCK="sala-netwake-$$"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    command tmux -L "$SOCK" kill-server 2>/dev/null; tmux_socket_rm; sleep 0.5
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
 mk() {  # <letter> <uuid>: a fake claude pane (its registry row carries the conversation id and a messaging socket)
     local n="sala-test-$1" u="$2"; shift 2
     tmux new-session -d -s "$n" -c "$HOME/work" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_SOCK_LOG="$FAKE_SOCK_LOG" "$@"
@@ -61,7 +45,9 @@ mk() {  # <letter> <uuid>: a fake claude pane (its registry row carries the conv
 UA=$(uuid 11) UB=$(uuid 12) UC=$(uuid 13) UD=$(uuid 14) UE=$(uuid 15) UF=$(uuid 16) UG=$(uuid 17) UH=$(uuid 18) UI=$(uuid 19) UJ=$(uuid 20) UK=$(uuid 21) US=$(uuid 22)
 mk a "$UA"; mk b "$UB"; mk c "$UC"; mk d "$UD"; mk e "$UE"; mk f "$UF"; mk g "$UG"; mk h "$UH"
 fake_up sala-test-a sala-test-b sala-test-c sala-test-d sala-test-e sala-test-f sala-test-g sala-test-h || exit 1
-. "$ROOT/lib/common.sh"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 NOW=$(date +%s)
 user_rec() { printf '{"type":"user","uuid":"%s","timestamp":"%s","message":{"role":"user","content":"a message"}}\n' "$(rid)" "$(iso "$2")" >> "$P/$1.jsonl"; }   # <uuid> <epoch>
 ok_rec() { printf '{"parentUuid":null,"isSidechain":false,"type":"assistant","uuid":"%s","timestamp":"%s","cwd":"%s","message":{"model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"done"}]},"sessionId":"%s"}\n' "$(rid)" "$(iso "$2")" "$HOME/work" "$1" >> "$P/$1.jsonl"; }   # <uuid> <epoch>

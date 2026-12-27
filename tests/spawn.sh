@@ -1108,6 +1108,54 @@ done
 echo allbad > "$HOME/namecheck-mode"; run --project projects/foo --role back --mandate "m" --dry-run
 [ "$RC" != 0 ] && has "$OUT" "no free agent name for projects/foo" && ok "a spawn with no NAME and no valid candidate stops (nonzero), no unchecked name used" || bad "spawn no name, none valid: rc=$RC — $OUT"
 unset SALA_AGENT_NAME_CMD; rm -f "$HOME/namecheck-mode"
+echo "== a member's own two agents (SALA_MEMBER_AGENTS, contrib/member): on no project's map, taken from the board record's front and back"
+# the stub answers `get roster` with the board record's named agents in $HOME/member-fields (none: the client cannot answer) and refuses anything else
+cat > "$HOME/member-client.py" <<'PY'
+import datetime, json, os, sys
+home = os.environ["HOME"]; a = sys.argv[1:]
+if a[:2] != ["get", "roster"] or not os.path.exists(home + "/member-fields"):
+    sys.stderr.write("stackshot: not reached [0] connection refused\n"); sys.exit(1)
+print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "agents": {}, "projects": {}, "fields": json.load(open(home + "/member-fields"))}))
+PY
+mkrec 5 "$REC"; creset; mkdir -p "$HOME/cos/front" "$HOME/cos/back"; S0=$(sessions)
+export SALA_STACKSHOT_CLIENT="$HOME/member-client.py"
+echo '{"front": "acme-cos", "back": "acme-cos-back"}' > "$HOME/member-fields"
+# mrow <name> → "<role> <throwaway>" of its registry row
+mrow() { python3 -I -c '
+import json, sys
+def rows(x):
+    if isinstance(x, dict):
+        if x.get("name") == sys.argv[2]: yield x
+        for v in x.values(): yield from rows(v)
+    elif isinstance(x, list):
+        for v in x: yield from rows(v)
+for r in rows(json.load(open(sys.argv[1]))): print(r.get("role") or "-", r.get("throwaway") or "-")
+' "$SALA_SESSIONS_FILE" "$1"; }
+run acme-cos --lane subscription-1
+[ "$RC" = 3 ] && [ "$(sessions)" = "$S0" ] && ok "a machine with no SALA_MEMBER_AGENTS: the board record naming a front changes nothing, the gate refuses the name (exit 3)" || bad "member unset: rc=$RC — $OUT"
+export SALA_MEMBER_AGENTS="acme-cos acme-cos-back"
+n=80
+for side in front back; do
+    name=acme-cos; [ "$side" = back ] && name=acme-cos-back; n=$((n + 1))
+    fakeenv "$(uuid $n)" "$name"; run "$name" --lane subscription-1
+    at=$(tmux display -p -t "$name:0" '#{pane_current_path}' 2>/dev/null)
+    [ "$RC" = 0 ] && [ "$at" = "$(cd "$HOME/cos/$side" && pwd -P)" ] && [ "$(mrow "$name")" = "$side -" ] \
+        && ok "member $side agent: spawns with no project, in ~/cos/$side, role $side and no throwaway tag" || bad "member $side: rc=$RC cwd=$at row=$(mrow "$name") — $OUT"
+    tmux kill-session -t "=$name" 2>/dev/null
+done
+S0=$(sessions)
+run acme-other
+[ "$RC" = 3 ] && ok "a member machine: a name that is not one of its two is refused as before" || bad "member other: rc=$RC — $OUT"
+echo '{"front": "acme-cos", "back": "acme-cos-back", "builder": "acme-build"}' > "$HOME/member-fields"
+run acme-build
+[ "$RC" = 3 ] && ok "a member machine: another agent the board record names is refused" || bad "member builder: rc=$RC — $OUT"
+echo '{"front": "someone-else"}' > "$HOME/member-fields"
+run acme-cos
+[ "$RC" = 3 ] && ok "a name in SALA_MEMBER_AGENTS that the board record names as neither front nor back is refused" || bad "member not named: rc=$RC — $OUT"
+rm -f "$HOME/member-fields" "$SALA_PROJECT_RECORD"; rm -f "${SALA_ROSTER_FILE:-$(dirname "$SALA_PROJECT_RECORD")/roster.json}"
+run acme-cos
+[ "$RC" = 6 ] && has "$OUT" "stackshot client install" && [ "$(sessions)" = "$S0" ] && ok "a member agent with a board record that cannot answer: refused (exit 6), no pane, the client's install is named" || bad "member no record: rc=$RC — $OUT"
+unset SALA_MEMBER_AGENTS; rm -f "$HOME/member-client.py"
 unset SALA_STACKSHOT_CLIENT SALA_READBACK_WAIT SALA_READBACK_POLL SALA_PROJECT_RECORD
 # ONE FRONT AGENT: with SALA_CHAT_SESSION set, a front spawn of any other name is refused before a pane is made; back and none are not
 SALA_CHAT_SESSION=gamma-chat run gamma-foo-two --project projects/foo --role front --dry-run
