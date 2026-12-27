@@ -1,5 +1,5 @@
 # The job command of a second user (web/src/sala_web/job_door.py), for the login user alone. A system unit, installed by an
-# administrator on the peer machine with @LOGIN_USER@ filled in (web/README.md, *Jobs of a second user*).
+# administrator on the peer machine with @LOGIN_USER@ filled in (web/docs/spec/jobs-read-only.md, *Jobs of a second user*).
 [Unit]
 Description=Socket of the second user's job command (sala-job-door)
 

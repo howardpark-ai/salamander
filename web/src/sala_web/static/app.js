@@ -3,7 +3,7 @@
    (/overview) in the same main area. No build step. laneLabel and modelLabel come from shared.js, overview from
    sessions.js. */
 
-/* ---------- timing (temporary, Wed Oct 14th 2026; README "Timing"; remove with static/timing-debug.js) ----------
+/* ---------- timing (temporary, Wed Oct 14th 2026; web/docs/spec/composer.md "Timing"; remove with static/timing-debug.js) ----------
    perfMark puts a performance.mark() at each step of a page load (this file starting, the session list requested,
    rendered and painted, a session restored, the stream opened, its reset received, the history rendered and painted,
    a reload and its cause, the service worker's lifecycle). Always on: a mark costs microseconds, stays in the page
@@ -38,7 +38,7 @@ const perfShown = (name) => requestAnimationFrame(() => requestAnimationFrame(()
 })();
 /* ---------- end timing loader ---------- */
 
-/* ---------- the open record (README "Timing") ----------
+/* ---------- the open record (web/docs/spec/composer.md "Timing") ----------
    Always on, for the owner: one record a page load in the timing log, so a slow open can be read after the fact. Numbers, fixed step
    names, the build, the page's route name, phone or desktop and whether the browser is a headless one: no address, query, session or item name, or page text. Sent once: when the
    history has painted (the Overview's list, the Jobs table on their own pages), when the page is hidden or left, or after 60 s. */

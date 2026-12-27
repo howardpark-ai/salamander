@@ -1,4 +1,4 @@
-"""The open record (README "Timing") says when the Overview and the Jobs page were shown, and that the browser was a headless one.
+"""The open record (web/docs/spec/composer.md "Timing") says when the Overview and the Jobs page were shown, and that the browser was a headless one.
 
 A headless Chromium (skipped when none is installed). All names are invented."""
 

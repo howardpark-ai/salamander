@@ -1,4 +1,4 @@
-"""The question to the board server, "may this address sign in?", and how its answer is read (web/readme/217-the-sign-in-check.md). signin_gate.py
+"""The question to the board server, "may this address sign in?", and how its answer is read (web/docs/spec/sign-in-check.md). signin_gate.py
 asks it and acts on the answer.
 
 The question is stackshot's `POST /client/may-sign-in` (its client contract, *May this address sign in?*): sender `sala-web`, a pass of this server's own key

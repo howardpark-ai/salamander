@@ -93,6 +93,18 @@ def _refreshing(doc: object) -> bool:
     return isinstance(doc, dict) and bool(doc.get("refreshing") or any(isinstance(x, dict) and x.get("refreshing") for x in doc.get("lanes") or []))
 
 
+def admitted(owners, request: Request) -> bool:
+    """Whether an open stream may go on, this one or the per-session one (routes_transcript.py): what was asked at the open, asked again. Blocking."""
+    if owners.gated():                        # the board server's answer can change under an open stream (signin_gate.py)
+        if not owners.holds(request, "stream"):
+            return False
+    elif SG.stands(request.headers) and not owners.signed_in(request):
+        return False
+    if is_key_door(request.headers) and not proxy_key_matches(request.headers):   # asked at the open (key_door_guard.py); the key can change under an open stream
+        return False
+    return ACS.may_see(owners, request)       # asked at the open (access.py); the owner list can change under an open stream
+
+
 def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_sleeping, chat_doc, config_doc, session_named,
            reads, lane_doc) -> list[Route]:
     hub = LH.Hub()
@@ -202,14 +214,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
 
         def guards() -> tuple[bool, list[str]] | None:
             """(the owner's request, the watched topics it may hear now), None when it is signed in no more."""
-            if owners.gated():                        # the board server's answer can change under an open stream (signin_gate.py)
-                if not owners.holds(request, "stream"):
-                    return None
-            elif SG.stands(request.headers) and not owners.signed_in(request):
-                return None
-            if is_key_door(request.headers) and not proxy_key_matches(request.headers):   # asked at the open (key_door_guard.py); the key can change under an open stream
-                return None
-            if not ACS.may_see(owners, request):      # asked at the open (access.py); the owner list can change under an open stream
+            if not admitted(owners, request):
                 return None
             owner = owners.is_owner(request)
             return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]

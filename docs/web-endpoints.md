@@ -244,7 +244,7 @@ none itself):
                                   `end`. One of before, around and after; each cursor is checked the same way (400 when bad).
                                   For the chat session (SALA_CHAT_SESSION) alone, and not with ?all=1 (the plain session view at
                                   /s/<name> asks every turn, as for any session), the turns its owner did not start are kept back
-                                  (chatkeep.py; web/README.md, *The chat session in sala's own view*): each is ONE message {uuid,
+                                  (chatkeep.py; web/docs/spec/chat-session.md, *The chat session in sala's own view*): each is ONE message {uuid,
                                   role "kept", ts, blocks [], kept: {src: {kind, name}, what, did, open}} in place of its lines, a page holds
                                   whole turns (every cursor is the start of a turn), and a turn he started is whole. A page may also
                                   hold {uuid, role "kept", gone: true}: the line of that uuid is withdrawn (its reply was for him).
@@ -265,7 +265,9 @@ none itself):
                                   only when the transcript has the command's <bash-input> record) whenever the text changes, and
                                   {"running": false} when the pane no longer shows it. A reply or a model's own Bash call that
                                   shows "esc to interrupt" is not one. A stream that opens or reconnects during a command sends
-                                  it right after its "reset"; a client that does not know the event ignores it
+                                  it right after its "reset"; a client that does not know the event ignores it.
+                                  An open stream is asked every 2 s what /api/stream asks (the sign-in, the proxy key on the key
+                                  door, the owner check), and ends on a no
   GET  /api/stream?watch=<topics>&page=<id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>][&lane=<id>]
                                   SSE: an open page's one stream, in place of its timers (static/live.js). With pid it
                                   carries that session's events as GET /api/s/<pid>/stream does. For each watched topic it says

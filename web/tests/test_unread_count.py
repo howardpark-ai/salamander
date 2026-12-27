@@ -584,12 +584,3 @@ def test_a_hidden_page_marks_nothing(served, browser):
     assert browser.evaluate("window.__reads") == []
     browser.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); ''")
     assert wait_for(browser, "window.__reads.includes('example-alpha-quiet')", 5.0)
-
-
-def test_the_sidebar_text_describes_the_count():
-    """The text that teaches a mark changes with the mark."""
-    import pathlib
-    readme = (pathlib.Path(__file__).parent.parent / "README.md").read_text()
-    assert "The unread reply count" in readme and "unread_count" in readme and "read-state.json" in readme and "POST /api/read" in readme
-    assert "The New chip" not in readme
-

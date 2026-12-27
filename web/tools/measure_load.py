@@ -1,5 +1,5 @@
 """Measure a page load of sala in a headless Chromium with a phone's CPU and network: where the milliseconds go
-between the navigation and the history on screen (temporary, Wed Oct 14th 2026; README "Timing").
+between the navigation and the history on screen (temporary, Wed Oct 14th 2026; web/docs/spec/composer.md "Timing").
 
 Serves the app on a loopback port with a fleet of fake sessions (tests/bigfixture.py: 44 sessions over the three
 scopes, their pids live `sleep`s) and one session whose transcript gives a reset of 200 messages sized to a byte

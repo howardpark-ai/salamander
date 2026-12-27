@@ -151,7 +151,7 @@ world() {  # [file the PR changes] [its content]
     "$REAL_GIT" init -q --bare -b main "$ORIGIN"
     "$REAL_GIT" clone -q "$ORIGIN" "$CO" 2>/dev/null
     mkdir -p "$CO/lib" "$CO/.github/scripts"
-    cp "$ROOT/release.sh" "$ROOT/release.toml" "$ROOT/deploy.sh" "$CO/"; cp "$ROOT/lib/webunits.sh" "$ROOT/lib/stackshot-path.sh" "$CO/lib/"
+    cp "$ROOT/release.sh" "$ROOT/release.toml" "$ROOT/deploy.sh" "$CO/"; cp "$ROOT/lib/webunits.sh" "$ROOT/lib/screen.sh" "$ROOT/lib/stackshot-path.sh" "$CO/lib/"
     cp "$ROOT/.github/scripts/after-release.sh" "$ROOT/.github/scripts/fastlane.py" "$CO/.github/scripts/"; cp "$ROOT/.github/single-writer-files" "$CO/.github/"
     printf '#!/usr/bin/env bash\ntouch "$FAKE_DIR/regen-ran"\n' > "$CO/.github/scripts/regen-pr.sh"; chmod +x "$CO/.github/scripts/regen-pr.sh"
     "$REAL_GIT" -C "$CO" add -A; "$REAL_GIT" -C "$CO" commit -qm base; "$REAL_GIT" -C "$CO" push -q origin HEAD:main

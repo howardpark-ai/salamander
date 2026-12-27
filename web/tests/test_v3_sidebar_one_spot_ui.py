@@ -1,4 +1,4 @@
-"""The /v3 sidebar's toggle keeps one spot, open or closed (static/v3-rail.css, v3-rail.js, v3-bar.css; web/readme/030-sidebar.md), in a headless Chromium (skipped
+"""The /v3 sidebar's toggle keeps one spot, open or closed (static/v3-rail.css, v3-rail.js, v3-bar.css; web/docs/spec/sidebar.md), in a headless Chromium (skipped
 when none is installed; GitHub CI runs it). All names are invented.
 
 Positions are measured as boxes, in window pixels, at 1280 x 800 (docked sidebar) and 390 x 844 (a phone), in the light and the dark scheme:

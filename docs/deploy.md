@@ -16,7 +16,7 @@ deploy step failed):
   `bin/salamander` is a symlink, not a copy, so a change to it needs no install;
 - **the web step**, when a file under `web/` changed (the web app, sala-web; *web/* below): after the fast-forward,
   `uv sync --frozen` in `web/`, then `systemctl --user restart sala-web.service` (systemd holds the socket, so the restart
-  drops no request), the way sala-web's own README deploys it. Nothing of it runs for a change elsewhere, and a web-only
+  drops no request), the way sala-web's own `web/docs/deploying.md` deploys it. Nothing of it runs for a change elsewhere, and a web-only
   change runs nothing of sala's install. Without a `web/pyproject.toml` it is one line and nothing else. When it fails
   the deploy exits 1 with sala's side landed, and `./deploy.sh --web` in the production checkout runs the step alone
   once the cause is fixed;

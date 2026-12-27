@@ -28,7 +28,7 @@ unix sockets only (mode 0600, in a 0700 directory), never on a TCP port: a loopb
   The app's `/terminal` page (the Shell drawer's *Open full size*, a full-window frame of the same `/tty/`) needs no route of its own: the
   proxy sends everything except `/tty` to the app, so the login that covers `/` covers it. Do not route it to ttyd.
 - One path is meant to be let through without a login: `POST /app-signin/pickup`, where the Android app trades a one-time code and its verifier
-  for the cookie of a sign-in made at `/app-signin/start` (`web/readme/215-the-app-sign-in.md`). The app has no cookie yet, so a proxy that
+  for the cookie of a sign-in made at `/app-signin/start` (`web/docs/spec/app-sign-in.md`). The app has no cookie yet, so a proxy that
   carries that app skips its login for this one path and no other (`start` stays behind the login). The route guards itself: single-use codes, a 60 s life, a verifier check, a rate limit, one answer for every failure.
 - Serve it over HTTPS only. A login over plain HTTP is a password in the clear.
 - Check it from outside the machine when you are done (*Check it*, below). A route that answers without asking for credentials is a bug
@@ -55,7 +55,7 @@ again; it overwrites the three files, so change a unit with a drop-in (`systemct
 Set `SALA_WEB_SOCKET` (the environment or sala's config file) before `install.sh --web` to pin the app's socket elsewhere: it is
 written as `sala-web.socket`'s `ListenStream=`, and the proxy below must name the same path.
 
-**An install from before the units were renamed** is migrated by `install.sh` or `deploy.sh` (`web/README.md`,
+**An install from before the units were renamed** is migrated by `install.sh` or `deploy.sh` (`web/docs/renamed-units.md`,
 *Renamed units*). The proxy is not edited: for one release the old socket paths are symlinks to the new sockets, so a
 Caddyfile or a cloudflared config that still names them keeps working. Point it at the paths below before the next release.
 
@@ -313,7 +313,7 @@ What to expect once it runs:
 - A browser that sends no `Sec-Fetch-Dest` (Safari before 16.4) gets the 401 for a page load too; it signs in at
   `https://sala.example.com/oauth2/sign_in`.
 
-The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/readme/045-the-account.md`; in the Android app both rows end the app's own session at `/app-signin/signout` and land on its sign-in). It is off until sala-web is told where the proxy
+The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/docs/spec/account.md`; in the Android app both rows end the app's own session at `/app-signin/signout` and land on its sign-in). It is off until sala-web is told where the proxy
 is: in sala's config file (the socket of the unit above, as an absolute path, since `%t` is not expanded there)
 
 ```
@@ -326,7 +326,7 @@ It adds a line to `signins.log` in sala-web's state folder for each cookie it se
 
 ## Only the owner
 
-With `SALA_OWNER_EMAILS` set, or a board server named in `SALA_SIGNIN_CHECK_URL` (*Who the board server allows*, below), sala-web answers only the owner (`web/readme/046-the-owner.md`): every other signed-in account, and a request with no
+With `SALA_OWNER_EMAILS` set, or a board server named in `SALA_SIGNIN_CHECK_URL` (*Who the board server allows*, below), sala-web answers only the owner (`web/docs/spec/owner.md`): every other signed-in account, and a request with no
 identity, gets `403`, `owner only`. The exceptions are the sign-in's own doors (`/app-signin/*`, `GET /api/account`), the app's public files
 (`/manifest.webmanifest`, `/sw.js`, `/static/`) and, on the app door and the key door with the proxy key, `/app-update/*`. They are declared in `web/src/sala_web/access.py`. With no list,
 nothing changes.
@@ -352,7 +352,7 @@ the page said "not signed in" and the server still served the chat, the session 
 
 `SALA_REQUIRE_SIGNIN=1` (the environment, else sala's config file; `1`, `true`, `on` or `yes`; read on each request, no restart) puts one guard in front of
 every route and every websocket, including any route added later. It is off by default, and with it off nothing changes, save for a request whose Cookie
-header names the emergency link's cookie (`__Host-sala_emergency`, `web/readme/218-the-emergency-link.md`): that one is judged as if the setting were on,
+header names the emergency link's cookie (`__Host-sala_emergency`, `web/docs/spec/emergency-link.md`): that one is judged as if the setting were on,
 so a value that is no live emergency session opens nothing. With it on, a request is served
 only when it is on the list below or it carries an identity: the app's own session cookie, the header named by `SALA_OWNER_IDENTITY_HEADER`, or a gate
 cookie the proxy vouches for through `SALA_ACCOUNT_SOURCE` (the same lookup the owner check uses; the proxy's answer is kept in memory for 60 s, so it is asked
@@ -363,7 +363,7 @@ answers a signed-out one: a browser navigation (`GET` with `Accept: text/html`, 
 that is the Host the request came in on); every other request gets `401`, `text/plain`, the body `signed out: open the board in the browser to sign in again`,
 `Cache-Control: no-store` and no `Location`. With no `SALA_BOARD_URL` a browser gets the `401` too. A websocket is closed before it is accepted (code 1008).
 
-**Who the board server allows.** Where `SALA_SIGNIN_CHECK_URL` names a board server, an identity is not enough and no list here is read: the board server must answer yes for it, on every request and under open streams. A no gets `403`, no answer (and no approved `sala-web` key) `503` (never a sign-out), the guard stands whether `SALA_REQUIRE_SIGNIN` is set or not, and `GET /app-signin/signout` is open too. The proxy still signs people in. What it refuses, the key to approve first and how to turn it off: `web/readme/217-the-sign-in-check.md`.
+**Who the board server allows.** Where `SALA_SIGNIN_CHECK_URL` names a board server, an identity is not enough and no list here is read: the board server must answer yes for it, on every request and under open streams. A no gets `403`, no answer (and no approved `sala-web` key) `503` (never a sign-out), the guard stands whether `SALA_REQUIRE_SIGNIN` is set or not, and `GET /app-signin/signout` is open too. The proxy still signs people in. What it refuses, the key to approve first and how to turn it off: `web/docs/spec/sign-in-check.md`.
 
 **Local callers.** A script on this box that reads sala-web over its unix socket (the back-lane watch's quota read, the after-deploy page check, the host move's socket check, the scheduled turn's panel read) has no proxy and no cookie, so with the guard on it would get the `401`, and with an owner list set the `403`. `sala web-identity` prints the headers both already accept, one `Name: value` per line: the `SALA_OWNER_IDENTITY_HEADER` header with the `SALA_LOCAL_CALLER_EMAIL` address, or without that setting the first `SALA_OWNER_EMAILS` address (with neither, `sala@localhost`; where `SALA_SIGNIN_CHECK_URL` is set, nothing at all), and, when `SALA_TRUSTED_PROXY_KEY_FILE` is set, the key header with the file's secret. Callers feed it to curl as `-H @<(sala web-identity)` so no value reaches a command line. Where `SALA_SIGNIN_CHECK_URL` is set, the board server is asked about that address as about anyone's, so it must be one the board server allows, and with no address named the script is refused (`sala web-identity` says what to set on stderr). With no board server named and `SALA_OWNER_EMAILS` set, the address sent must be on that list, so a `SALA_LOCAL_CALLER_EMAIL` that is not on it gets the `403`. With the guard off, no board server named and no owner list it prints nothing, and nothing is printed when the identity header is not set or the key file cannot be read (the header would be ignored without the key). So with an owner list or a board server set, a local caller is answered only if `SALA_OWNER_IDENTITY_HEADER` is set. The guard's list is unchanged.
 
@@ -374,7 +374,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
 the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
-`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/readme/218-the-emergency-link.md`; the proxy's login stays in front of it).
+`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it).
 
 Allowed with no identity on the app-only door (*The app door*, below) and on the key door with the right proxy key (*The key door*, below): `GET /app-update/latest` and
 `GET /app-update/apk`. The same paths on any other door are not on the list.
@@ -462,7 +462,7 @@ Two things stay as they are:
 
 ## Screens on one machine, sessions on another
 
-Not in use yet: nothing runs this setup and nothing sends a request to it.
+`install.sh` does not set this up, and setting it up sends nothing to it: that takes pointing an address at it.
 
 The routes that only draw the screens can be answered by a sala-web on a second machine, while the sessions, their routes and the terminal
 stay where they are. `web/src/sala_web/sides.py` says which side each route is. The Caddy configuration for the second machine is made from
@@ -485,7 +485,7 @@ Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What
 - **Sign-out runs on both**, since each holds part of what it ends. The browser's cookies are cleared even when the sessions' side does not
   answer; the call then returns that error.
 - **The caller's address is kept.** `X-Forwarded-For` from `--relay-address` is appended to, so the app sign-in counts its limits per client
-  (`web/readme/250-hosts.md`); from any other address it is replaced.
+  (`web/docs/spec/hosts.md`); from any other address it is replaced.
 - **The key is in no Caddy log line.** Caddy's errors carry the request's headers, so the configuration deletes them from every log line.
 - Both addresses must be private ones: `--bind 0.0.0.0` and a public address are refused.
 
@@ -507,6 +507,56 @@ Set `SALA_WEB_ROLE=screen` for the sala-web on the second machine (the environme
   before a handler runs (`404`, or a closed handshake).
 - Emergency sign-in links work there as before.
 - Unset or empty is the whole app. Any other value stops the start.
+
+### The two units
+
+`web/contrib/` has them: `sala-screen-web.service` (sala-web in the screen role, on `$XDG_RUNTIME_DIR/sala-screen/web.sock`) and
+`sala-screen-proxy.service` (Caddy on the configuration above, made again at every start, so `caddy` has to be on the unit's `PATH`).
+They run from `~/salamander-screen`, a checkout of their own that only a release moves: one that something else pulls would change under
+a running server. Both read `~/.config/sala-screen/env` (systemd's `NAME=value`, full paths, no `~`):
+
+| Setting | |
+| --- | --- |
+| `SALA_SIGNIN_CHECK_URL` | required: the board server that decides who signs in (`web/readme/217-the-sign-in-check.md`). Without it sala-web there does not start, so it never runs on address lists alone |
+| `SALA_TRUSTED_PROXY_KEY_FILE` | required: the key file, for Caddy and for sala-web |
+| `SALA_SCREEN_NAME`, `SALA_SCREEN_CERT`, `SALA_SCREEN_TLS_KEY` | required: this machine's certificate name, and the certificate and its key |
+| `SALA_SCREEN_SESSION_ADDRESS`, `SALA_SCREEN_SESSION_NAME` | required: the sessions' listener, `address:port`, and its certificate name |
+| `SALA_SCREEN_PORT`, `SALA_SCREEN_BIND`, `SALA_SCREEN_RELAY_ADDRESS`, `SALA_SCREEN_SESSION_CA` | optional: `8445`, `127.0.0.1`, `127.0.0.1`, the system's trust store |
+
+and the first machine's settings listed above, with `SALA_BOARD_URL`. To set it up, once, on the second machine (with `loginctl
+enable-linger`, so the units run with nobody logged in):
+
+```sh
+git -C ~/salamander worktree add --detach ~/salamander-screen <the released commit>
+(cd ~/salamander-screen/web && uv sync --frozen)
+# write ~/.config/sala-screen/env (mode 600)
+systemctl --user link ~/salamander-screen/web/contrib/sala-screen-web.service ~/salamander-screen/web/contrib/sala-screen-proxy.service
+systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service
+# the web server's own key, asked of the same board server; the owner approves it there, and until then everyone is refused
+STACKSHOT_URL=<SALA_SIGNIN_CHECK_URL> python3 ~/salamander-screen/lib/stackshot_key.py enroll --web
+```
+
+To take it away: `systemctl --user disable --now` the two units, then `git -C ~/salamander worktree remove ~/salamander-screen`.
+
+That a stranger is refused is checked on the second machine, with the key read from its file and kept out of the command line. It prints
+`owner only 403` (`503` while the board server cannot be asked, `401` when the key did not match):
+
+```sh
+printf '%s\n' "X-Stackshot-Proxy-Key: $(cat <the key file>)" "<SALA_OWNER_IDENTITY_HEADER>: stranger@example.test" |
+  curl -s -w ' %{http_code}\n' -H @- --resolve screens.example.test:8445:127.0.0.1 https://screens.example.test:8445/overview
+```
+
+### Releases keep it at the released commit
+
+On the first machine, the one that releases, set `SALA_SCREEN_SSH` to the second machine's ssh destination. From then on `deploy.sh`,
+after a deploy or a rollback, moves `~/salamander-screen` there to the same commit, runs `uv sync --frozen`, restarts both units and asks
+sala-web for its manifest over its socket. `./deploy.sh --screen` does that step alone: the first time, or after a failure.
+
+- Nothing of this runs while the setting is empty, and nothing is touched where the two units are not both enabled.
+- A failure is written in the release's summary line (`screen server: NOT updated (…)`). It does not fail or roll back the release, and
+  the next deploy tries again. Until then the second machine draws the screens of the older commit.
+- A commit that has no screen server is not checked out there.
+- `deploy.sh --web` restarts the first machine only.
 
 ## Check it
 

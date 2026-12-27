@@ -1,6 +1,6 @@
 # The harness catalog file
 
-The Harness page of sala-web (`/harness`, `web/README.md` *Harness*) lists the rules sessions must follow and the harness that enforces each.
+The Harness page of sala-web (`/harness`, `web/docs/spec/harness.md` *Harness*) lists the rules sessions must follow and the harness that enforces each.
 The page draws one JSON file and nothing else. Another program writes the file; sala-web only reads it, on each request.
 
 ## Where

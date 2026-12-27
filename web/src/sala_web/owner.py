@@ -1,4 +1,4 @@
-"""Who is the owner: the accounts allowed the fleet pieces (web/readme/046-the-owner.md).
+"""Who is the owner: the accounts allowed the fleet pieces (web/docs/spec/owner.md).
 
 Advanced is an admin feature. The switch, the Schedules and Machines rows of the menu and the routes behind them (schedules, machines, usage analysis, and
 the saved Advanced setting) are for the owner's accounts only; a trial user or an invited person, signed in through the same gate,

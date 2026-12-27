@@ -110,7 +110,7 @@ PY
 chmod +x "$T/bin/client"
 
 cat > "$T/run.py" <<'PY'
-import contextlib, io, json, os, re, shutil, socket, stat, subprocess, sys
+import contextlib, io, json, os, pwd, re, shutil, signal, socket, stat, subprocess, sys, time
 T, ROOT = os.environ["W"], os.environ["WROOT"]
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import jobwall
@@ -202,7 +202,6 @@ check("two such members get two walls", hidden != jobwall.account_of("bo@example
 
 print("as root")
 # guard and after run as root under the walled unit's PATH: acted out here with the user id and the run stubbed, nothing is run
-import pwd
 seen, envs, real, real_env = [], [], (os.geteuid, pwd.getpwnam, jobwall.run), dict(os.environ)
 unit_path = next(w for w in jobwall.service_text(job("x"), "job-ann-demo", "/c", []).split() if w.startswith("PATH="))[5:]
 hook = {"INVOCATION_ID": "abc123", "SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "0"}
@@ -954,6 +953,12 @@ for label, data in (("an empty value", ""), ("a value over the limit", "x" * (jo
     check(label + ": nothing stored", q.returncode == 1 and read(store("job-ann-demo", "bank")) == "s3cret-value\n", q.stdout + q.stderr)
 q = wall("signin", "rm", "job-ann-demo", "bank")
 check("rm deletes one", q.returncode == 0 and not os.path.exists(store("job-ann-demo", "bank")) and os.path.exists(store("job-ann-demo", "mail")), q.stdout)
+wall("signin", "set", "job-ann-demo", "bank", data="x")
+os.chmod(store("job-ann-demo"), 0o500)      # as for an account that is not the store's owner
+q = wall("signin", "rm", "job-ann-demo", "bank")
+os.chmod(store("job-ann-demo"), 0o700)
+check("an rm that cannot delete says so and fails", q.returncode == 1 and "NOT deleted" in q.stdout and os.path.exists(store("job-ann-demo", "bank")), q.stdout + q.stderr)
+wall("signin", "rm", "job-ann-demo", "bank")
 
 print("a unit is handed the sign-ins its entry names, and no other")
 creds = lambda s: [l for l in s.splitlines() if l.startswith("LoadCredential=")]
@@ -977,6 +982,12 @@ check("and handed both", creds(read(signed_unit)) == ["LoadCredential=%s:/etc/sa
 with open_to_all(store("job-ann-demo", "bank")):
     q = wall("apply")
 check("a stored value others can write counts as not there", os.path.exists(signed_off) and "no sign-in bank" in q.stdout, q.stdout)
+wall("apply")
+for label, mode in (("others", 0o604), ("its group", 0o640)):
+    os.chmod(store("job-ann-demo", "bank"), mode)
+    q = wall("apply")
+    check("a stored value %s can read keeps the job off" % label, os.path.exists(signed_off) and "can be read by another account" in q.stdout, q.stdout)
+    os.chmod(store("job-ann-demo", "bank"), 0o600); wall("apply")
 listed(ALL); wall("apply")
 
 print("the model")
@@ -999,6 +1010,26 @@ check("the model ids are the Bedrock lane's", all(":=%s}" % jobwall.MODEL_DEFAUL
 wrapper = r("usr/local/lib/sala-jobs/bin/claude")
 check("claude on a wall's PATH is the capped one", os.access(wrapper, os.X_OK) and read(wrapper).splitlines()[1] == 'exec /usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py claude "$@"'
       and " PATH=/usr/local/lib/sala-jobs/bin:" in s, read(wrapper) + s)
+wall("signin", "set", "job-ann-demo", "model-key", data="x")
+for label, name, signs in (("the listed key is not the settings' mistyped model.sign_in", "bedrok", ["bedrock"]),
+                           ("the settings name another key and the job the usual one", "model-key", ["bedrock"]),
+                           ("model.sign_in is no name", "../x", ["bedrock"])):
+    config_with(model=dict(MODEL, sign_in=name)); listed(ALL + [job("thinker", sign_ins=signs)]); q = wall("apply")
+    check(label + ": the job is off", os.path.exists(thinker_off) and "thinker.timer" not in read(p("active")).split(), q.stdout)
+config_with(model=dict(MODEL, sign_in="model-key")); listed(ALL + [job("thinker", sign_ins=["model-key"])]); q = wall("apply")
+check("a job that names the settings' own key is on, with its environment and cap", not os.path.exists(thinker_off) and "SALA_WALL_CAP_USD=5" in model_env(read(thinker_unit)), q.stdout)
+config_with(model=MODEL); listed(ALL + [thinker]); wall("apply")
+mine = r("var/lib/sala-jobs/spend/job-ann-demo")
+check("the applier makes each wall's spend record, mode 600", read(mine) == '{"day": "", "replies": {}, "open": null}\n' and stat.S_IMODE(os.stat(mine).st_mode) == 0o600
+      and os.path.isfile(r("var/lib/sala-jobs/spend/job-ops-demo")), read(mine))
+check("a model job's unit may write its own wall's record", "ReadWritePaths=-/var/lib/sala-jobs/spend/job-ann-demo" in read(thinker_unit).splitlines(), read(thinker_unit))
+put(mine, "damaged", 0o600); wall("apply")
+check("and a later pass leaves a record as it is, damaged or not", read(mine) == "damaged", read(mine))
+os.unlink(mine); wall("apply")
+import datetime
+made = json.loads(read(mine) or "{}")
+kst_today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
+check("a record that was removed is made again closed for today, not empty", made.get("closed") is True and made.get("day") == kst_today, made)
 for label, kw in (("a region that adds a line", {"region": "us-east-1\nUser=root"}), ("no cap", {"daily_usd": None}), ("a cap of nothing", {"daily_usd": 0}),
                   ("a cap that is text", {"daily_usd": "5"}), ("a cap that is a flag", {"daily_usd": True}), ("an unknown prefix", {"prefix": "x y"}),
                   ("a model id with a space", {"opus": "a b"}), ("a key name that is a path", {"sign_in": "../x"})):
@@ -1019,7 +1050,7 @@ M = 1000000
 KST = datetime.timezone(datetime.timedelta(hours=9))
 noon = datetime.datetime(2026, 1, 15, 12, 0, tzinfo=KST)
 at_kst = lambda day, hour: datetime.datetime(2026, 1, day, hour, 30, tzinfo=KST).astimezone(datetime.timezone.utc)
-transcript(cfg_dir, reply(M, at_kst(15, 0), mid="a"), reply(M, at_kst(14, 23), mid="b"), "not json \"usage\"\n")
+transcript(cfg_dir, reply(M, at_kst(15, 0), mid="a"), reply(M, at_kst(14, 23), mid="b"))
 check("the day starts at 00:00 KST", jobwall.spent_today(cfg_dir, noon.timestamp()) == 10, jobwall.spent_today(cfg_dir, noon.timestamp()))
 transcript(cfg_dir, reply(10, at_kst(15, 1), mid="a"), reply(M, at_kst(15, 1), mid="a"), reply(M, at_kst(15, 2), mid="a"))
 check("a reply written in several lines counts once, at its largest", jobwall.spent_today(cfg_dir, noon.timestamp()) == 10, jobwall.spent_today(cfg_dir, noon.timestamp()))
@@ -1027,25 +1058,183 @@ check("every kind of token is priced", jobwall.price("claude-sonnet-5-6", [M, M,
 check("a model with no price costs what the dearest does", jobwall.price("claude-next-9", [0, 0, 0, 0, M]) == 50)
 
 os.makedirs(r("usr/local/lib/sala-jobs/tools"), exist_ok=True)
-put(r("usr/local/lib/sala-jobs/tools/claude"), '#!/bin/sh\necho "$@" >> "$W/claude.log"\n', 0o755)
+# a claude that keeps a transcript of its reply, as the real one does; STUB_* says how much it spent, and how it ends
+put(r("usr/local/lib/sala-jobs/tools/claude"), '''#!/usr/bin/env python3
+import datetime, json, os, sys, time, uuid
+W, env = os.environ["W"], os.environ
+open(W + "/claude.log", "a").write(" ".join(sys.argv[1:]) + "\\n")
+if not env.get("STUB_SILENT"):
+    d = os.path.join(env.get("CLAUDE_CONFIG_DIR") or os.path.join(env["HOME"], ".claude"), "projects", "stub")
+    os.makedirs(d, exist_ok=True)
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    use = {"output_tokens": int(env.get("STUB_TOKENS") or 0)}
+    open(d + "/s.jsonl", "a").write(json.dumps({"timestamp": now, "message": {"id": uuid.uuid4().hex, "model": "claude-sonnet-5-6", "usage": use}}) + "\\n")
+if env.get("STUB_SLEEP"):
+    open(W + "/stub.up", "w").write(str(os.getpid()))
+    time.sleep(float(env["STUB_SLEEP"]))
+if env.get("STUB_KILL"):
+    os.kill(os.getpid(), 9)
+sys.exit(int(env.get("STUB_EXIT") or 0))
+''', 0o755)
+ME = pwd.getpwuid(os.getuid()).pw_name
+spend = r("var/lib/sala-jobs/spend", ME)
+NO_SPEND = '{"day": "", "replies": {}, "open": null}\n'      # what the applier makes
 walled_env = {"CLAUDE_CODE_USE_BEDROCK": "1", "SALA_WALL_CAP_USD": "20", "CLAUDE_CONFIG_DIR": cfg_dir}
+def fresh(*lines):
+    """A wall before its first run: the record as the applier makes it, and these transcript lines."""
+    shutil.rmtree(cfg_dir, ignore_errors=True)
+    put(spend, NO_SPEND, 0o600)
+    if lines: transcript(cfg_dir, *lines)
 def claude(*a, **env):
     put(p("claude.log"), "")
     return wall("claude", *a, env=dict(walled_env, **env))
-transcript(cfg_dir, reply(M))
+def refused_run(q): return q.returncode == 78 and not read(p("claude.log"))
+def runs(q, rc=0): return q.returncode == rc and bool(read(p("claude.log")))
+fresh(reply(M))
 q = claude("-p", "hello world")
 check("under the cap claude runs, with its arguments", q.returncode == 0 and read(p("claude.log")) == "-p hello world\n", q.stdout + q.stderr)
 q = claude("-p", "hello", SALA_WALL_CAP_USD="10")
-check("at the cap it does not run, and says what was spent", q.returncode == 78 and not read(p("claude.log")) and "$10.00" in q.stdout, q.stdout + q.stderr)
+check("at the cap it does not run, and says what was spent", refused_run(q) and "$10.00" in q.stdout, q.stdout + q.stderr)
 q = claude("-p", "hello", "--no-session-persistence")
-check("a run that would leave no transcript is not run", q.returncode == 78 and not read(p("claude.log")), q.stdout + q.stderr)
+check("a run that would leave no transcript is not run", refused_run(q), q.stdout + q.stderr)
 q = claude("-p", "hello", SALA_WALL_CAP_USD="")
-check("Bedrock with no cap is not run", q.returncode == 78 and not read(p("claude.log")), q.stdout + q.stderr)
+check("Bedrock with no cap is not run", refused_run(q), q.stdout + q.stderr)
 home_env = {"SALA_WALL_CAP_USD": "1", "CLAUDE_CONFIG_DIR": "", "HOME": p("wall-home")}
+fresh()
 transcript(os.path.join(p("wall-home"), ".claude"), reply(M))
-check("with no CLAUDE_CONFIG_DIR the wall's home is read", claude("-p", "x", **home_env).returncode == 78)
+check("with no CLAUDE_CONFIG_DIR the wall's home is read", refused_run(claude("-p", "x", **home_env)))
 q = claude("--version", CLAUDE_CODE_USE_BEDROCK="", SALA_WALL_CAP_USD="", CLAUDE_CONFIG_DIR=cfg_dir)
 check("a wall with no model key runs claude as it is", q.returncode == 0 and read(p("claude.log")) == "--version\n", q.stdout + q.stderr)
+
+print("the daily cap fails closed")
+fresh()
+q = claude("-p", "x")
+check("a first run, with the record the applier made and no transcript yet, runs", runs(q), q.stdout + q.stderr)
+os.unlink(spend)
+q = claude("-p", "x")
+check("no record: not run, and claude does not make one", refused_run(q) and not os.path.exists(spend), q.stdout + q.stderr)
+for label, text in (("empty", ""), ("cut short", '{"day": "2026-01-01", "repl'), ("not JSON", "nothing"), ("of another shape", '{"day": 1}'),
+                    ("holding a count that is no count", '{"day": "", "replies": {"a": ["m", [1, 2, 3, 4, "5"]]}, "open": null}'),
+                    ("counting under a day that is no date", '{"day": "today", "replies": {"a": ["m", [0, 0, 0, 0, 9]]}, "open": null}'),
+                    ("counting under a day still to come", '{"day": "9999-01-01", "replies": {"a": ["m", [0, 0, 0, 0, 9]]}, "open": null}'),
+                    ("counting under no day", '{"day": "", "replies": {"a": ["m", [0, 0, 0, 0, 9]]}, "open": null}'),
+                    ("holding an unfinished run under no day", '{"day": "", "replies": {}, "open": {"dir": "/x", "model": true}}')):
+    fresh(); put(spend, text, 0o600)
+    q = claude("-p", "x")
+    check("a record that is %s: not run, and left as it is" % label, refused_run(q) and read(spend) == text, q.stdout + q.stderr)
+for label, mode in (("cannot be read", 0o000), ("cannot be written", 0o400)):
+    fresh(); os.chmod(spend, mode)
+    check("a record that %s: not run" % label, refused_run(claude("-p", "x")))
+    os.chmod(spend, 0o600)
+bad_count = json.dumps({"timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(), "message": {"id": "z", "model": "claude-sonnet-5-6", "usage": {"output_tokens": "many"}}}) + "\n"
+for label, lines in (("a line cut short", (reply(5), reply(M)[:40])), ("a token count that is no number", (bad_count,)),
+                     ("a usage with no time", (json.dumps({"message": {"usage": {"output_tokens": 1}}}) + "\n",))):
+    fresh(*lines)
+    q = claude("-p", "x")
+    check("a transcript with %s: not run" % label, refused_run(q), q.stdout + q.stderr)
+fresh(reply(5))
+with open(os.path.join(cfg_dir, "projects", "x", "s.jsonl"), "ab") as f: f.write(bytes((255, 254, 10)))
+check("a transcript that is not UTF-8: not run", refused_run(claude("-p", "x")))
+for label, path in (("a transcript", os.path.join(cfg_dir, "projects", "x", "s.jsonl")), ("a transcripts folder", os.path.join(cfg_dir, "projects", "x"))):
+    fresh(reply(5))
+    mode = stat.S_IMODE(os.stat(path).st_mode); os.chmod(path, 0)
+    q = claude("-p", "x")
+    os.chmod(path, mode)
+    check(label + " that cannot be read: not run", refused_run(q), q.stdout + q.stderr)
+for label, damage in (("removed", lambda: shutil.rmtree(cfg_dir)), ("emptied", lambda: put(os.path.join(cfg_dir, "projects", "stub", "s.jsonl"), ""))):
+    fresh()
+    claude("-p", "x", STUB_TOKENS=str(M))
+    damage()
+    q = claude("-p", "x", SALA_WALL_CAP_USD="10")
+    check("what a run spent stays counted when its transcript is " + label, refused_run(q) and "$10.00" in q.stdout, q.stdout + q.stderr)
+fresh()
+claude("-p", "x", STUB_TOKENS=str(M))
+q = claude("-p", "x", SALA_WALL_CAP_USD="10", CLAUDE_CONFIG_DIR=p("moved-config"))
+check("a moved CLAUDE_CONFIG_DIR does not start the count again", refused_run(q) and "$10.00" in q.stdout, q.stdout + q.stderr)
+fresh()
+claude("-p", "x", STUB_TOKENS=str(M), CLAUDE_CONFIG_DIR=p("moved-config"))
+shutil.rmtree(p("moved-config"))
+check("nor does a run that wrote there", refused_run(claude("-p", "x", SALA_WALL_CAP_USD="10")))
+fresh()
+claude("-p", "x", STUB_SILENT="1")
+q = claude("-p", "x")
+check("a run that succeeded and left no usage record: nothing more runs today", refused_run(q) and "no usage record" in q.stdout, q.stdout + q.stderr)
+for label, kw, args in (("failed before any reply", {"STUB_SILENT": "1", "STUB_EXIT": "1"}, ("-p", "x")), ("calls no model", {"STUB_SILENT": "1"}, ("--version",))):
+    fresh()
+    first = claude(*args, **kw)
+    check("after a run that %s the next one runs" % label, runs(first, int(kw.get("STUB_EXIT", 0))) and runs(claude("-p", "x")), first.stdout + first.stderr)
+fresh()
+yesterday = datetime.datetime.now(KST) - datetime.timedelta(days=1)
+put(spend, json.dumps({"day": yesterday.date().isoformat(), "replies": {"a": ["claude-sonnet-5-6", [0, 0, 0, 0, M]]}, "open": {"dir": cfg_dir, "model": True}}), 0o600)
+check("yesterday's count and unfinished run do not hold today's", runs(claude("-p", "x", SALA_WALL_CAP_USD="10")))
+for label, day, held in (("today", datetime.datetime.now(KST), True), ("yesterday", yesterday, False)):
+    fresh(); put(spend, json.dumps({"day": day.date().isoformat(), "replies": {}, "open": None, "closed": True}), 0o600)
+    q = claude("-p", "x")
+    check("a record closed %s %s" % (label, "holds the wall" if held else "holds nothing today"), refused_run(q) if held else runs(q), q.stdout + q.stderr)
+fresh()
+q = claude("-p", "x", STUB_KILL="1")
+check("a claude that is killed outright: the wrapper ends as it did, with no error of its own", q.returncode == -signal.SIGKILL and "Traceback" not in q.stderr,
+      "%s %s" % (q.returncode, q.stderr))
+
+@contextlib.contextmanager
+def running(**kw):
+    """A walled claude in flight, in a process group of its own that is killed at the end."""
+    remove = lambda: os.path.exists(p("stub.up")) and os.unlink(p("stub.up"))
+    remove(); put(p("claude.log"), "")
+    proc = subprocess.Popen([sys.executable, "-I", "-S", os.path.join(ROOT, "lib", "jobwall.py"), "claude", "-p", "first"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env={**os.environ, **walled_env, **kw}, start_new_session=True)
+    try:
+        end = time.monotonic() + 20
+        while not os.path.exists(p("stub.up")) and proc.poll() is None and time.monotonic() < end: time.sleep(0.05)
+        yield proc
+    finally:
+        if proc.returncode is None:      # not waited for, so the group's id is still this run's
+            try: os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+        proc.communicate(timeout=20)
+        remove()
+def second(**kw): return wall("claude", "-p", "second", env=dict(walled_env, **kw))
+fresh()
+with running(STUB_SLEEP="3", STUB_TOKENS=str(M)) as first:
+    q = second(SALA_WALL_CAP_USD="10")
+check("a parallel run waits for the one before it, and is held to what that one spent", q.returncode == 78 and "$10.00" in q.stdout and read(p("claude.log")) == "-p first\n",
+      q.stdout + q.stderr + read(p("claude.log")))
+for label, kw in (("that has waited its limit", {"SALA_WALL_CAP_WAIT": "0"}), ("started by the run itself", {"SALA_WALL_CAP_HELD": "1"})):
+    fresh()
+    with running(STUB_SLEEP="60") as first:
+        q = second(**kw)
+    check("a parallel run %s is not run" % label, q.returncode == 75 and read(p("claude.log")) == "-p first\n", q.stdout + q.stderr + read(p("claude.log")))
+fresh()
+with running(STUB_SLEEP="60", STUB_TOKENS=str(M)) as first:
+    os.killpg(first.pid, signal.SIGKILL); first.wait(timeout=20)
+q = claude("-p", "x", SALA_WALL_CAP_USD="10", CLAUDE_CONFIG_DIR=p("moved-config"))
+check("a killed run is counted before the next starts, wherever that one writes", refused_run(q) and "$10.00" in q.stdout, q.stdout + q.stderr)
+fresh()
+with running(STUB_SLEEP="60", STUB_SILENT="1") as first:
+    os.killpg(first.pid, signal.SIGKILL); first.wait(timeout=20)
+q = claude("-p", "x")
+check("a killed run that left no usage record: nothing more runs today", refused_run(q) and "no usage record" in q.stdout, q.stdout + q.stderr)
+def alive(pid):
+    try: stat_line = read("/proc/%d/stat" % pid)
+    except OSError: return False      # it went while it was read
+    return bool(stat_line) and stat_line.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+fresh()
+with running(STUB_SLEEP="60") as first:
+    stub_pid = int(read(p("stub.up")))
+    os.kill(first.pid, signal.SIGKILL)      # the wrapper alone; not waited for here, so `running` still ends its group
+    end = time.monotonic() + 10
+    while alive(stub_pid) and time.monotonic() < end: time.sleep(0.05)
+    left = alive(stub_pid)
+check("a wrapper killed outright takes its claude with it", not left, stub_pid)
+fresh()
+with running(STUB_SLEEP="60", STUB_TOKENS=str(M)) as first:
+    first.send_signal(signal.SIGTERM)
+    try: first.wait(timeout=20)
+    except subprocess.TimeoutExpired: pass
+    ended = first.returncode
+check("a stop of the run reaches claude, and the wrapper ends as it did", ended == -signal.SIGTERM, ended)
+check("and the stopped run is counted", refused_run(claude("-p", "x", SALA_WALL_CAP_USD="10")))
+
 real_uid = os.geteuid
 os.geteuid = lambda: 0
 try:
@@ -1074,6 +1263,32 @@ put(copy, "token-1-rewritten", 0o600); seed()
 check("what the job rewrote stays", read(copy) == "token-1-rewritten")
 os.chmod(os.path.join(cred, "mail"), 0o600); put(os.path.join(cred, "mail"), "token-2", 0o400); seed()
 check("a value stored again replaces it", read(copy) == "token-2")
+
+print("a seeded copy goes with its sign-in")
+held_dir = r("var/lib/sala-jobs/job-ann-demo/signins")
+def hand_out(*names):
+    """What `seed` leaves in the wall's state folder."""
+    shutil.rmtree(os.path.dirname(held_dir), ignore_errors=True)
+    for n in names:
+        put(os.path.join(held_dir, n), "token", 0o600); put(os.path.join(held_dir, "." + n + ".seeded"), "digest", 0o600)
+    put(os.path.join(held_dir, "notes"), "the job's own", 0o600)
+def left_there(): return sorted(os.listdir(held_dir))
+two = job("seeded", seed=["mail", "bank"], sign_ins=["mail", "bank"])
+wall("signin", "set", "job-ann-demo", "bank", data="x")
+listed(ALL + [two]); hand_out("mail", "bank"); wall("apply")
+check("copies a job still seeds stay", left_there() == [".bank.seeded", ".mail.seeded", "bank", "mail", "notes"], left_there())
+q = wall("signin", "rm", "job-ann-demo", "bank")
+check("signin rm deletes the wall's copy with the stored value", q.returncode == 0 and left_there() == [".mail.seeded", "mail", "notes"], q.stdout + str(left_there()))
+hand_out("mail", "bank"); q = wall("apply")
+check("a pass deletes a copy the store no longer holds", left_there() == [".mail.seeded", "mail", "notes"], q.stdout + str(left_there()))
+listed(ALL + [job("seeded", code=["jobs"], args="%bad", seed=["mail"])]); wall("apply")
+check("while an entry is bad a delisting deletes nothing", left_there() == [".mail.seeded", "mail", "notes"], left_there())
+listed(ALL); q = wall("apply")
+check("a delisted job's copy is deleted, and nothing else", left_there() == ["notes"], q.stdout + str(left_there()))
+put(p("outside/mail"), "keep", 0o600); put(p("outside/.mail.seeded"), "digest", 0o600)
+shutil.rmtree(held_dir); os.symlink(p("outside"), held_dir); q = wall("apply")
+check("a link the wall put in place of its folder is not followed", read(p("outside/mail")) == "keep" and "were not checked" in q.stdout, q.stdout)
+os.unlink(held_dir); shutil.rmtree(os.path.dirname(held_dir))
 
 print("dry run and remove")
 publish(ALL + [job("new-one")]); records([record(e) for e in ALL] + [record(job("new-one"))])

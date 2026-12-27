@@ -1,6 +1,6 @@
 """The composer stays on the screen: the shell (#app) is as tall as what is visible (the visual viewport, --app-h set by
 app.js, 100dvh as the stylesheet's own value), the composer pads the bottom safe-area inset, and the timing log can
-show the viewports (README "The screen's height").
+show the viewports (web/docs/spec/screen-height.md).
 
 Why (seen on Android Chrome): right after a keyboard image paste and the
 keyboard's close, the composer's lower half (the paperclip, the send button, the model line) sat under the screen's
@@ -20,7 +20,7 @@ scrolls the page up, so visualViewport.offsetTop > 0): offsetTop, height and sca
 #app, the sidebar and the shell drawer are checked against them, in the narrow layout and in the wide one (an iPhone in
 landscape: the toggle and header block, the edge strip and the sidebar are position: fixed from the layout viewport's top);
 WebKit itself is not run here, so the real iPhone is the manual check. A real gesture
-bar, Chrome's real safe-area insets and its real transitions are a phone's to show (the manual check in the README).
+bar, Chrome's real safe-area insets and its real transitions are a phone's to show (the manual check in that page).
 
 The soft keyboard also covers the home bar, but iOS keeps reporting the bottom inset, so html.kbd-up (set while an editable
 element has the focus and the visual viewport is over 100 px shorter than the layout viewport, at scale 1) takes the inset off

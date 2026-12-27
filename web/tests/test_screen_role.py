@@ -22,6 +22,8 @@ from sala_web import sides as SD
 from sala_web import signin_gate as SIG
 from sala_web import split as SP
 from sala_web.app import create_app
+from test_signin_check import key  # noqa: F401  (key is a fixture)
+from test_signin_gate import quiet, server  # noqa: F401  (server is a fixture)
 
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 LOOPS = {"outbox_loop", "vouch_loop", "notify_loop", "handoff_loop", "capture_loop", "reconcile_loop", "watch_loop", "watch"}
@@ -164,3 +166,33 @@ def test_any_other_role_stops_the_start(machine):
     with pytest.raises(ValueError, match="SALA_WEB_ROLE"):
         with machine("screens"):
             pass
+
+
+def test_a_screen_server_with_the_board_check_admits_only_who_the_board_says(tmp_path, monkeypatch, server, key):  # noqa: F811
+    """What sala-screen-web.service starts (web/contrib): the proxy key checked and the board server deciding. The release's health
+    check (lib/screen.sh) asks the manifest with neither key nor identity."""
+    for name in list(os.environ):
+        if name.startswith(("SALA_", "XDG_")) and not name.startswith("SALA_STACKSHOT_"):
+            monkeypatch.delenv(name)
+    (tmp_path / "proxy-key").write_text("fake-key-for-tests-0042\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SALA_WEB_ROLE", "screen")
+    monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", server.url)
+    monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "1")
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", "X-Test-Identity")
+    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(tmp_path / "proxy-key"))
+    server.answers.update({"owner@example.test": "yes", "stranger@example.test": "no", "unheard@example.test": "down"})
+    app = create_app()
+    quiet(app)   # the gate ends no real terminal of the machine that runs the test
+    door = {"X-Sala-Door": "key", "X-Stackshot-Proxy-Key": "fake-key-for-tests-0042"}
+    with TestClient(app, base_url="https://testserver", follow_redirects=False) as client:
+        def ask(address: str, headers: dict = door):
+            return client.get("/overview", headers={**headers, "X-Test-Identity": address})
+
+        assert client.get("/manifest.webmanifest").status_code == 200
+        assert ask("owner@example.test").status_code == 200
+        refusal = ask("stranger@example.test")
+        assert (refusal.status_code, refusal.text) == (403, "owner only")
+        assert ask("unheard@example.test").status_code == 503
+        assert ask("owner@example.test", {"X-Sala-Door": "key"}).status_code == 401        # no key
+        assert ask("owner@example.test", {}).status_code == 401                            # an identity without the key is nobody

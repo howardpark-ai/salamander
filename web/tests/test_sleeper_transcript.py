@@ -42,7 +42,6 @@ from helpers_sleeping_sessions import (NAME, OP, SINCE, SLEEP_UUID, LIVE_UUID, W
                                     wake)
 from helpers_sleeper_transcript import CWD, FIRST, open_sleeper, readable, SECOND, sent, SPY, SPY_WAKE, write_transcript
 
-README = (STATIC.parent.parent.parent / "README.md").read_text()
 
 
 # ── the server ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -125,12 +124,6 @@ def test_the_wake_words_say_how_the_owner_asked(tmp_path, wake):
         words = wake.wakes()[-1][7]
         assert words.startswith("Rowan, via the sala web page: " + phrase + ", "), words
     assert len(wake.wakes()) == 5
-
-
-def test_the_readme_names_the_route_and_the_hold():
-    assert "/api/sleeping/<name>/transcript" in README
-    assert "wake on send" in README.lower() or "Wake on send" in README
-    assert "noInputBox" in README and "salaweb.held" in README
 
 
 WAKES_POSTED = "window.__wakePosts"

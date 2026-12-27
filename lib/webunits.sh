@@ -44,7 +44,7 @@
 # name), so the install and the deploy make the link instead: web/.venv/bin/X -> sala-web, once the old name is known (the old
 # units are found, or are aliases of the new ones: web_legacy_alias_name) and that path does not exist. web_migrate does it, and
 # so do install.sh --web and deploy.sh's web step on every run (a venv rebuilt by uv sync loses the link).
-# Dropping the compatibility later: delete the drop-in, the alias symlinks and the link (web/README.md, *Renamed units*).
+# Dropping the compatibility later: delete the drop-in, the alias symlinks and the link (web/docs/renamed-units.md).
 
 web_units_dir() { printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; }
 
