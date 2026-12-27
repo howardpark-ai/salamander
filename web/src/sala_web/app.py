@@ -747,14 +747,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
-    account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None)
+    account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None,
+                          own_check=lambda: signin_gate.on() or SG.required())
     signin_gate = SIG.SignInGate()        # on where a board server is named: its answer decides who may use this server
     app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), gate=signin_gate)
+
+    def account_of(request: Request) -> dict:
+        """account.py's answer for THIS request. Blocking."""
+        return account.answer(request.headers.get("cookie"), request.headers.get("user-agent"), owner_email=lambda: emergency_button.own_address(request))
 
     async def api_account(request: Request) -> Response:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
-        doc = await run_in_threadpool(account.answer, request.headers.get("cookie"), request.headers.get("user-agent"))
+        doc = await run_in_threadpool(account_of, request)
         if not doc.get("email") and OW.proxy_key_matches(request.headers):
             # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). That page has
             # no sign-in of its own to leave, so the menu gets no sign-out and no switch link
@@ -787,7 +792,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         name = clean_name(body.get("name")) if isinstance(body, dict) and set(body) == {"name"} else None
         if name is None:
             return _err(400, f'body must be {{"name": text}}, one line of at most {NAME_MAX} characters')
-        email = (await run_in_threadpool(account.answer, request.headers.get("cookie"))).get("email")
+        email = (await run_in_threadpool(account_of, request)).get("email")
         if not email and OW.proxy_key_matches(request.headers):
             email = await run_in_threadpool(owners.email_of, request)   # the board's relay: the owner's address with the proxy key, as in api_account
         if not email:

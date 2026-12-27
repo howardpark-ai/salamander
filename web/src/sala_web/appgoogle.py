@@ -428,6 +428,7 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
             names.append(emergency.COOKIE)
         if f"{OWNER_COOKIE}=" in (request.headers.get("cookie") or ""):
             names.append(OWNER_COOKIE)       # or a signed-out browser could press the button again
+        log.info("app-google: signed out (%s): this browser's sign-in cookies expired", request.query_params.get("to") if target else "sign-out or switch account")
         for name in dict.fromkeys(names):
             resp.headers.append("set-cookie", f"{name}=; Secure; HttpOnly; Path=/; SameSite=Lax; {appsignin.COOKIE_AGE_ATTR}=0")
         return resp
