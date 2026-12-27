@@ -618,3 +618,22 @@ def test_the_old_address_redirect_leaves_an_emergency_session_here(web, monkeypa
     web.client.cookies.clear()
     linked = session_of(web.client.post(EM.ROUTE, data={"code": web.store.issue()}, follow_redirects=False))
     assert web.get("/", linked).status_code == 200
+
+
+@pytest.mark.parametrize("how", ["signout", "expiry", "replaced"])
+def test_a_link_sessions_end_ends_the_web_terminals(web, how):
+    until(lambda: web.ended)                                  # the gate's first look at a start, which is not this test's
+    web.ended.clear()
+    session = session_of(web.client.post(EM.ROUTE, data={"code": web.store.issue()}, follow_redirects=False,
+                                         headers={"content-type": "application/x-www-form-urlencoded"}))
+    assert web.button.tick() is not None and web.ended == []
+    if how == "signout":
+        web.get("/app-signin/signout", session, headers={})
+    else:
+        if how == "expiry":
+            web.pass_time(EM.SESSION_S + 1)
+        else:
+            assert web.store.redeem(web.store.issue())
+        web.button.tick()
+    assert web.ended == [True]
+    assert "link: the session has ended" in web.events()

@@ -11,12 +11,14 @@ Not covered: the board server's own rules (its contract's tests), a real key and
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
-import signal
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -515,37 +517,99 @@ def test_no_open_terminal_means_nothing_is_asked(app, c, env):
     assert env.calls == [ADDRESS]
 
 
-def test_only_this_checkouts_web_terminals_are_ended(tmp_path):
+# A `ttyd` stand-in: it runs the command after "--" on a terminal of its own, as ttyd does for a browser tab. `outside` below is the same program under
+# another name: an ssh or desktop terminal.
+_TERMINAL = """import os, pty, sys
+pid, fd = pty.fork()
+if not pid:
+    os.execv(sys.argv[1], sys.argv[1:])
+print(pid, flush=True)
+while True:
+    try:
+        if not os.read(fd, 4096):
+            break
+    except OSError:
+        break
+os.waitpid(pid, 0)
+"""
+
+
+@pytest.mark.skipif(not (shutil.which("tmux") and Path("/proc").is_dir()), reason="needs tmux and /proc")
+def test_an_installed_attach_programs_web_terminal_is_ended_and_no_other_attach(tmp_path, monkeypatch):
     from sala_web import signin_gate as SG
 
-    assert SG.ATTACH.is_file() and SG.ATTACH.name == "sala-web-ttyd-attach"
-    fake = tmp_path / "ttyd"
-    fake.symlink_to("/bin/sh")
-    started = []
+    installed = tmp_path / ".local" / "bin" / "ttyd-tmux-attach"      # not this checkout's path or name
+    installed.parent.mkdir(parents=True)
+    shutil.copy(Path(__file__).resolve().parents[1] / "contrib" / "sala-web-ttyd-attach", installed)
+    installed.chmod(0o755)
+    for name in ("ttyd", "outside"):
+        (tmp_path / name).symlink_to(os.path.realpath(sys.executable))
+    socket = f"sala-signin-{os.getpid()}"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TERM": "xterm", "SHELL": "/bin/sh", "SALA_WEB_TMUX_SOCKET": socket,
+           "TMUX_TMPDIR": tempfile.mkdtemp(prefix="sg-", dir="/tmp")}       # short: a socket's path has a length limit
+    lock = os.open(env["TMUX_TMPDIR"], os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_SH)
+    tmux = ["tmux", "-L", socket, "-f", "/dev/null"]
 
-    def terminal(attach: Path):
-        attach.parent.mkdir(exist_ok=True)
-        attach.write_text("")
-        p = subprocess.Popen([str(fake), "-c", "sleep 60 & echo $!; wait", str(attach)], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    def ask(*args: str) -> list[str]:
+        return subprocess.run([*tmux, *args], env=env, capture_output=True, text=True, check=True).stdout.split()
+
+    started: list[subprocess.Popen] = []
+    attached: list[int] = []
+
+    def terminal(parent: str, *command: str) -> int:
+        p = subprocess.Popen([str(tmp_path / parent), "-c", _TERMINAL, *command], env=env, stdout=subprocess.PIPE, text=True)
         started.append(p)
-        return p, int(p.stdout.readline())
+        attached.append(int(p.stdout.readline()))
+        return attached[-1]
 
+    def clients() -> set[int]:
+        return {int(x) for x in ask("list-clients", "-F", "#{client_pid}")}
+
+    # only this test's own processes can be signalled, whatever the finder returns
+    kill = os.kill
+    monkeypatch.setattr(SG.os, "kill", lambda pid, sig: kill(pid, sig) if pid in attached else None)
+    monkeypatch.setattr(SG, "TTYD", b"ttyd", raising=False)
     try:
-        mine, pane = terminal(tmp_path / "mine" / "sala-web-ttyd-attach")
-        theirs, _ = terminal(tmp_path / "theirs" / "sala-web-ttyd-attach")
-        attach = tmp_path / "mine" / "sala-web-ttyd-attach"
-        assert SG.web_terminals(attach) == [pane]
-        SG.end_web_terminals(attach)
-        assert mine.wait(10) is not None
-        assert theirs.poll() is None
+        ask("new-session", "-d", "-s", "work", "sleep 120")
+        inside = ask("list-panes", "-t", "=work", "-F", "#{pane_pid}")
+        web = terminal("ttyd", str(installed), "work")
+        other = terminal("outside", shutil.which("tmux"), "-L", socket, "attach-session", "-t", "=work")
+        until(lambda: clients() == {web, other})
+        found = SG.web_terminals()
+        assert web in found and other not in found
+        SG.end_web_terminals()
+        until(lambda: clients() == {other})
+        assert ask("list-panes", "-t", "=work", "-F", "#{pane_pid}") == inside
     finally:
+        subprocess.run([*tmux, "kill-server"], env=env, capture_output=True)
         for p in started:
             try:
-                os.killpg(p.pid, signal.SIGKILL)      # its own session: the stand-in and its sleep
-            except ProcessLookupError:
-                pass
-            p.wait(10)
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait(10)
             p.stdout.close()
+        shutil.rmtree(env["TMUX_TMPDIR"], ignore_errors=True)
+        os.close(lock)
+
+
+def until(check, seconds: float = 10.0) -> None:
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+
+
+def test_the_owners_sign_out_ends_the_web_terminals_and_a_strangers_does_not(app, c, env):
+    ended = app.state.ended
+    until(lambda: ended == [True])                                      # the watcher's first look
+    env.answers[OTHER] = "no"
+    for headers in ({}, {HEADER: OTHER}):
+        c.get("/app-signin/signout", headers=headers, follow_redirects=False)
+    assert ended == [True]
+    assert c.get("/app-signin/signout", headers=ME, follow_redirects=False).status_code == 303
+    assert ended == [True, True]
 
 
 # --- phone notices ------------------------------------------------------------------------------------------------------------------------------
