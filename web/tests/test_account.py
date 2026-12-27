@@ -290,35 +290,44 @@ def test_the_route_with_no_source_says_so_and_asks_nothing(client, source):
 def test_the_route_answers_the_address_of_the_request_s_own_cookie_and_the_two_paths(client, source, monkeypatch):
     monkeypatch.setenv(ACC.SOURCE_ENV, source.sock)
     r = client.get("/api/account", headers={"cookie": cookie()})
-    assert r.json() == {"email": "a@example.com", "source": True, "name": "a", "signOut": "/oauth2/sign_out", "switch": "/oauth2/sign_out?rd=%2Foauth2%2Fstart"}
+    assert r.json() == {"email": "a@example.com", "source": True, "name": "a", "signOut": OUT_LINK, "switch": SWITCH_LINK}
     assert r.headers["cache-control"] == "no-store"
     assert client.get("/api/account", headers={"cookie": cookie(COOKIE_B)}).json()["email"] == "b@example.com", "each request is told by its own cookie"
     none = client.get("/api/account").json()
     assert none["email"] is None and none["source"] is True
 
 
+OUT_LINK, SWITCH_LINK = "/app-signin/signout?to=sign-out", "/app-signin/signout?to=switch"   # a browser's two rows: through sala-web's sign-out
+
+
+def lands(client, row: str) -> str:
+    """Where the menu's row ends up: sala-web's sign-out answers it with a redirect."""
+    link = client.get("/api/account", headers={"cookie": cookie()}).json()[row]
+    assert link == {"signOut": OUT_LINK, "switch": SWITCH_LINK}[row]
+    return client.get(link, follow_redirects=False).headers["location"]
+
+
 def test_the_two_paths_are_settings_and_a_value_that_is_no_path_of_this_site_is_the_default(client, source, monkeypatch):
     monkeypatch.setenv(ACC.SOURCE_ENV, source.sock)
     monkeypatch.setenv(ACC.SIGN_OUT_ENV, "/auth/logout")
     monkeypatch.setenv(ACC.SWITCH_ENV, "https://elsewhere.example.net/steal")
-    got = client.get("/api/account", headers={"cookie": cookie()}).json()
-    assert got["signOut"] == "/auth/logout" and got["switch"] == ACC.DEFAULT_SWITCH
+    assert lands(client, "signOut") == "/auth/logout" and lands(client, "switch") == ACC.DEFAULT_SWITCH
     monkeypatch.setenv(ACC.SWITCH_ENV, "//elsewhere.example.net/x")
-    assert client.get("/api/account").json()["switch"] == ACC.DEFAULT_SWITCH
+    assert lands(client, "switch") == ACC.DEFAULT_SWITCH
 
 
 @pytest.mark.parametrize("path", ["/\\evil.example.net", "/\\/evil.example.net", "https://evil.example.net/x", "//evil.example.net", "/a b", "/a\nb"])
 def test_a_path_setting_with_a_backslash_or_no_leading_single_slash_is_the_default(client, source, monkeypatch, path):
     monkeypatch.setenv(ACC.SOURCE_ENV, source.sock)
     monkeypatch.setenv(ACC.SIGN_OUT_ENV, path)
-    assert client.get("/api/account").json()["signOut"] == ACC.DEFAULT_SIGN_OUT
+    assert lands(client, "signOut") == ACC.DEFAULT_SIGN_OUT
 
 
 def test_a_percent_encoded_backslash_is_kept_as_written_because_the_validator_does_not_decode(client, source, monkeypatch):
     # "/%5Cevil" is a path of this site to a browser (the %5C stays encoded in the address); only a literal backslash is read as a slash by one
     monkeypatch.setenv(ACC.SOURCE_ENV, source.sock)
     monkeypatch.setenv(ACC.SIGN_OUT_ENV, "/%5Cevil")
-    assert client.get("/api/account").json()["signOut"] == "/%5Cevil"
+    assert lands(client, "signOut") == "/%5Cevil"
 
 
 @pytest.mark.parametrize("bad", ["a\x1bb@example.com", "a\x00b@example.com", "ab\x7f@example.com", "a@exam\x1bple.com"])

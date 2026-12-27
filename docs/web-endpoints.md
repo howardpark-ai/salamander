@@ -126,7 +126,7 @@ none itself):
                                   the file the briefing job keeps in sala's state dir (spend.py read_api_limit; null when it is
                                   missing or unreadable)
   GET  /api/account               the signed-in account of this request (account.py), asked of the sign-in proxy with the request's gate cookie:
-                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source; both /app-signin/signout for the app's own session; every path starts with SALA_WEB_PATH_PREFIX when one is set); source is false (SALA_ACCOUNT_SOURCE
+                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source; a browser's /app-signin/signout?to=sign-out and ?to=switch, which redirect on to the configured proxy paths; both /app-signin/signout for the app's own session; every path starts with SALA_WEB_PATH_PREFIX when one is set); source is false (SALA_ACCOUNT_SOURCE
                                   unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email
                                   With an address, "name" too: the display name saved for it, else the part of the address before the @
   PUT  /api/account/name          {"name": text}: save the display name of the signed-in account of this request (the sidebar header shows it); one line, at most
@@ -380,7 +380,7 @@ none itself):
   GET  /api/push/key              {publicKey}: the VAPID public key, made with its private half on the first ask (<state dir>/push-vapid.pem, mode 600)
   POST /api/push/subscribe        {subscription, lang, app}: this browser's push subscription (app true: the Android app's), kept in
                                   <state dir>/push-subscriptions.json (mode 600) -> {ok, saved}; saved is false for a phone browser while the app has one
-  POST /api/push/unsubscribe      {endpoint}: removes it; GET /app-signin/signout by an identified owner removes every app (device=app) subscription too
+  POST /api/push/unsubscribe      {endpoint}: removes it; GET /app-signin/signout (the app's: no ?to=) by an identified owner removes every app (device=app) subscription too
   GET  /api/push/gone             {gone}: the tags of the notifications withdrawn lately (pushwithdraw.py); owner only
   POST /api/push/presence         {page, visible}: a page says whether it is visible; nothing is pushed while one is (it expires by itself)
   GET  /api/prefs                 the page's saved preferences (scopeOrder, groupOrder, sessionOrder, collapsed,

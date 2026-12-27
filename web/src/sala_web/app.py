@@ -823,9 +823,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
     notifier = NF.Notifier(settings, WP.Store(settings.state_dir), NF.Presence(), step_of=st.item_reader.owner_step,
                            opened_upto=st.read_state.opened_upto, may=signin_gate.may_notify)   # Web Push (notify.py)
 
-    def _drop_app_push(request: Request) -> None:
-        """A sign-out ends the request's emergency session; by an identified owner it removes the app's notifications too (a request with no identity removes
-        none). Web terminals (ttyd's connections outlive the cookie) end only for this site's own page: it is a plain GET that any site's link can send."""
+    def _on_sign_out(request: Request) -> None:
+        """A sign-out ends the request's emergency session; the app's, by an identified owner, removes the app's notifications too (a request with no identity
+        removes none, and a browser's sign-out leaves them). Web terminals (ttyd's connections outlive the cookie) end only for this site's own page: it is a plain GET that any site's link can send."""
         here = request.headers.get("sec-fetch-site") == "same-origin"
         emergency_button.sign_out(request.headers.get("cookie"), close=here)
         emergency_button.tick()      # an emergency session ended: its web terminals too
@@ -841,6 +841,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 log.warning("sign-out: not by this site's own page; web terminals left open")
         elif owners.gated():
             log.info("sign-out: not an account this server has admitted; web terminals left open")
+        if ACC.proxy_target(request.query_params.get("to")):
+            return                # a browser's sign-out: the phone app is still signed in
         if owners.gated():        # its own subscriptions only, so a refused account's sign-out ends no one else's
             who = email
         elif owner:
@@ -856,7 +858,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
         *routes_pages.routes(settings, owners, owned, _page, st.prefs_path, st.lane_names, lambda: STATIC),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue),   # the chat entry, thread and rendered report (routes_chat.py)
-        *AG.routes(app_google, _drop_app_push),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
+        *AG.routes(app_google, _on_sign_out),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *RE.routes(emergency_links, emergency_button),   # the emergency page (routes_emergency.py): the link's, issued from a shell only, and the button
         *AS.routes(app_signin, owners, app_google),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),

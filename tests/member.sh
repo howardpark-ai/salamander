@@ -9,6 +9,7 @@
 #                  without it stops them, before its first change; a key file another user owns is left as it is, and refused when everyone
 #                  may read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list, each asked as the
 #                  units run (a stub systemd-run gives the units' environment, not this one), with ssh that cannot ask
+#   GitHub tokens  --github-app-slug writes app.json and the fetch units; a failed fetch fails the unit; an app.json with a key is refused
 #   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
 #   the way back   way-back-test.sh on stubs: it retires what it started, and touches nothing but a throwaway's name
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
@@ -196,6 +197,39 @@ rm "$NH/.config/mergequeue/o__r.toml"
 node --mcp-url https://board.example.test/mcp --agent one --agent two >"$T/node" 2>&1; rc=$?
 is "a node with placed keys: the named sessions and no others" '[ $rc = 0 ] && grep -qxF SALA_AGENT_KEY_PLACED=on "$NCFG" && grep -qxF "SALA_AGENT_KEY_PANES=\"one two\"" "$NCFG" && grep -qF "place it at $NH/.local/state/salamander/agent-keys/one.key" "$T/node"'
 is "refused: --node from a checkout elsewhere" '! run "$ROOT/contrib/member/install.sh" --node --board acme --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" >/dev/null 2>&1'
+
+# GitHub tokens on a node: stackshot is a stub that writes the file it is told to, or fails while $T/nofetch is there
+APPD="$NH/.config/demo-app-conf"; APPJ="$APPD/app.json"; APPOPTS=(--github-app-slug demo-app --github-app-dir "$APPD")
+is "without --github-app-slug a node has no token fetch" '[ ! -e "$APPJ" ] && [ ! -e "$NU/sala-github-tokens.timer" ]'
+cp "$NCFG" "$T/ncfg"
+is "refused: --github-app-slug with no stackshot" 'refused "missing programs: stackshot" "${APPOPTS[@]}"'
+mkdir -p "$NH/stackshot/bin"; printf '#!/bin/sh\n' >"$NH/stackshot/bin/stackshot"; chmod +x "$NH/stackshot/bin/stackshot"
+node "${APPOPTS[@]}" >"$T/node" 2>&1; rc=$?
+is "with no stackshot on PATH the fetch unit runs the checkout at ~/stackshot" '[ $rc = 0 ] && grep -q "^ExecStart=$NH/stackshot/bin/stackshot client vm-github-tokens " "$NU/sala-github-tokens.service"'
+rm -r "${NH:?}/stackshot" "${APPD:?}"; rm "${NU:?}"/sala-github-tokens.*; cp "$T/ncfg" "$NCFG"
+printf '#!/bin/sh\necho "stackshot $*" >>"%s/calls"\n[ ! -e "%s/nofetch" ] || exit 1\numask 077; [ "$1 $2 $3" = "client vm-github-tokens --out" ] && echo "{\\"tokens\\":{}}" >"$4"\n' "$T" "$T" >"$T/bin/stackshot"; chmod +x "$T/bin/stackshot"
+for slug in 'a b' 'x"y' ''; do is "refused: --github-app-slug '$slug'" 'refused "--github-app-slug is missing or has a character" --github-app-slug "$slug" --github-app-dir "$APPD"'; done
+is "refused: a slug with no --github-app-dir, or a relative one" 'refused "--github-app-dir is missing" --github-app-slug demo-app && refused "--github-app-dir is missing" --github-app-slug demo-app --github-app-dir conf'
+is "refused: --github-app-dir with no slug" 'refused "--github-app-slug is missing" --github-app-dir "$APPD"'
+is "refused: --github-app-slug not on a node" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --github-app-slug demo-app >"$T/node" 2>&1 && grep -q "is for a --node install" "$T/node"'
+: >"$T/calls"; node "${APPOPTS[@]}" >"$T/node" 2>&1; rc=$?
+is "a node with --github-app-slug ends 0 and enables the timer" '[ $rc = 0 ] && enabled sala-github-tokens.timer'
+[ $rc = 0 ] || sed 's/^/    /' "$T/node"
+is "app.json names the tokens file and the slug, closed to others" 'python3 -I -c "import json,sys; assert json.load(open(sys.argv[1])) == {\"tokens_file\": sys.argv[2], \"slug\": \"demo-app\"}" "$APPJ" "$APPD/github-tokens.json" && [ "$(stat -c %a "$APPJ")" = 600 ] && [ "$(stat -c %a "$APPD")" = 700 ]'
+SVC="$NU/sala-github-tokens.service"
+fetch() { local -a cmd; read -ra cmd < <(sed -n 's/^ExecStart=//p' "$SVC") && env -i HOME="$NH" PATH="$T/bin" "${cmd[@]}"; }
+is "the fetch unit writes the file app.json names" 'fetch && [ -s "$APPD/github-tokens.json" ]'
+touch "$T/nofetch"; is "a failed fetch fails the unit, which reports it, and keeps the old file" '! fetch && [ -s "$APPD/github-tokens.json" ] && grep -q "^Type=oneshot" "$SVC" && grep -q "^OnFailure=sala-job-failed@" "$SVC"'; rm "$T/nofetch"
+is "the unit drops stdout" 'grep -qx StandardOutput=null "$SVC"'
+is "the timer fires at boot and every 30 minutes" 'grep -qx OnStartupSec=0 "$NU/sala-github-tokens.timer" && grep -qxF "OnCalendar=*:0/30" "$NU/sala-github-tokens.timer"'
+cp "$APPJ" "$T/app1"; node "${APPOPTS[@]}" >"$T/node" 2>&1; rc=$?
+is "a second run ends 0 and leaves app.json the same" '[ $rc = 0 ] && cmp -s "$T/app1" "$APPJ"'
+cp "$NCFG" "$T/ncfg"
+for body in '{"slug":"demo-app","private_key":"key-for-tests"}' 'key-for-tests, not JSON'; do
+  printf '%s\n' "$body" >"$APPJ"; cp "$APPJ" "$T/app1"
+  is "an app.json with a key is refused and left untouched: ${body%%,*}" 'refused "left untouched" "${APPOPTS[@]}" && cmp -s "$T/app1" "$APPJ" && ! grep -q key-for-tests "$T/node"'
+done
+rm "$APPJ"
 
 # the update timer's script, in a clone of a small upstream with the real member files and a stand-in for ../../install.sh
 UP="$T/up"; CO="$T/co"; UH="$T/u"

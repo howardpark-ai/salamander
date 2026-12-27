@@ -8,6 +8,9 @@ The site is a key door (docs/web-proxy.md): a call without the trusted-proxy key
 sala-web on this machine. Everything else, the terminal and any path or method nobody placed included, goes to the listener the session machine
 already has, which checks the key again. The key is the caller's own header, passed on; this configuration never adds it.
 
+The terminal is ttyd behind that listener, which asks it for the key alone. So a TERMINAL path is passed on only after this machine's sala-web
+answers OWNER_ASK with a 2xx; any other answer, or none, is what the caller gets.
+
 What Caddy would log about a request carries its headers, the key among them, so LOG_FILTER deletes them for every logger.
 
 screen_serves() is the same placement as a question about one call: the screen role (screenrole.py) refuses whatever it says no to.
@@ -27,6 +30,8 @@ from . import sides as SD
 KEY_HEADER = "X-Stackshot-Proxy-Key"   # owner.KEY_HEADER_DEFAULT, the header the relay sends
 MOUNTS = ("/static",)                  # the routes that hold everything below them
 READS = ("GET", "HEAD")
+TERMINAL = "/tty /tty/*"               # a Caddy `path` matcher, the one the session machine's proxy hands to ttyd
+OWNER_ASK = "/api/tty-auth"            # the owner's route a proxy asks before it hands the terminal over (access.py)
 DOT_STEP = r"(?:^|/)\.\.?(?:/|$)"      # a "." or ".." step in a path
 # The screen routes that also take a POST. Every other screen route takes GET and HEAD; any other method goes to the sessions' listener.
 WRITES = ("/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link")
@@ -161,7 +166,11 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
         ]
         return "".join(f"{indent}{line}\n" for line in lines)
 
-    matchers, routes = [], []
+    matchers, routes = [f"\t@terminal path {TERMINAL}\n"], []
+    # a GET of its own: with the upgrade left on, the question would arrive as a websocket
+    asks = [f"forward_auth @terminal unix/{_file(door.socket)} {{", f"\turi {OWNER_ASK}", "\theader_up X-Sala-Door key",
+            "\theader_up -Upgrade", "\theader_up -Connection", "}"]
+    routes.append("".join(f"\t\t{line}\n" for line in asks))
     signout = SIGNOUT in screens
     if signout:
         matchers.append(matcher("signout", "GET", [SIGNOUT]))

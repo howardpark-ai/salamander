@@ -44,10 +44,13 @@ SOURCE_ENV = "SALA_ACCOUNT_SOURCE"
 SIGN_OUT_ENV = "SALA_ACCOUNT_SIGN_OUT_PATH"
 SWITCH_ENV = "SALA_ACCOUNT_SWITCH_PATH"
 DEFAULT_SIGN_OUT = "/oauth2/sign_out"
-APP_SIGN_OUT = "/app-signin/signout"   # appgoogle.py: clears the app's cookie, 303 to "/"
+APP_SIGN_OUT = "/app-signin/signout"   # appgoogle.py: the app's cookie is cleared, 303 to "/"; a browser's goes on to the proxy (BROWSER_ROWS)
 DEFAULT_SWITCH = "/oauth2/sign_out?rd=%2Foauth2%2Fstart"
 # these three are links the page follows, so under SALA_WEB_PATH_PREFIX each one starts with it; USERINFO is a call the server makes, never prefixed
 USERINFO = "/oauth2/userinfo"
+# A browser's two rows go through sala-web's sign-out (appgoogle.py), so it can end the web terminals before the proxy's page: `?to=<key>` picks which of
+# these two configured paths it goes on to. (query key, the setting, its default)
+BROWSER_ROWS = {"sign-out": (SIGN_OUT_ENV, DEFAULT_SIGN_OUT), "switch": (SWITCH_ENV, DEFAULT_SWITCH)}
 OK_TTL = 60.0
 FAIL_TTL = 5.0
 MAX_CACHED = 256
@@ -78,6 +81,16 @@ def path_setting(env: str, default: str) -> str:
     """A path the menu links to (the sign-out and the switch rows): the setting when it is a path on this site, else the default."""
     v = sala_setting(env).strip()
     return v if PATH_RE.fullmatch(v) and not v.startswith("//") else default
+
+
+def proxy_target(to: str | None) -> str | None:
+    """Where a browser's sign-out goes on to, from the settings alone; None when `to` names neither row."""
+    if to not in BROWSER_ROWS:
+        return None
+    env, default = BROWSER_ROWS[to]
+    if env == SWITCH_ENV:
+        default = default.replace("rd=%2F", "rd=" + quote(path_prefix() + "/", safe=""))
+    return path_setting(env, prefixed(default))
 
 
 class _UnixConnection(http.client.HTTPConnection):
@@ -208,6 +221,6 @@ class Account:
         if src and (app or CK.client_from_user_agent(user_agent)["kind"] == "android-app"):
             out["signOut"] = out["switch"] = prefixed(APP_SIGN_OUT)
         elif src:
-            out["signOut"] = path_setting(SIGN_OUT_ENV, prefixed(DEFAULT_SIGN_OUT))
-            out["switch"] = path_setting(SWITCH_ENV, prefixed(DEFAULT_SWITCH.replace("rd=%2F", "rd=" + quote(path_prefix() + "/", safe=""))))
+            out["signOut"] = prefixed(APP_SIGN_OUT) + "?to=sign-out"
+            out["switch"] = prefixed(APP_SIGN_OUT) + "?to=switch"
         return out
