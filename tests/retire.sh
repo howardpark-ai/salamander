@@ -461,6 +461,22 @@ printf 'projects/foo notlisted\nprojects/bar ok\n' > "$HOME/pj-answers"; : > "$C
 out=$(SALA_PROJECT_RECORD="$HOME/no-such-record.json" SALA_ROLES_FILE="$HOME/roles-g.json" "$SALA" retire sala-rq25 --keep-web 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(ncalls)" = 2 ] && [ "$(lastcall)" = "post project-agent-retire projects/bar sala-rq25 --sender sala-retire" ] && ! tmux has-session -t =sala-rq25 2>/dev/null && ok "no project record: the roles list's project is asked after the row's" || bad "(f) roles: rc=$rc calls=$(ncalls) $out"
 export SALA_STACKSHOT_CLIENT="$HOME/fake-client.py"; mode ok
+# a session filed on a sub-page: the agents map is on the hub page, and stackshot refuses the sub-page with a 400, so the hub page is asked
+UQ30=0a000030-0000-4000-8000-0000000000c0; mode ok; tagged sala-rq30 "$UQ30" projects/foo/part
+cat > "$HOME/sub-client.py" <<'PY'
+import json, os, sys
+a = sys.argv[1:]
+open(os.environ["HOME"] + "/client-calls.txt", "a").write("\x1f".join(a) + "\n")
+if a[:2] != ["post", "project-agent-retire"]:
+    sys.exit(1)
+if a[2].count("/") > 1:
+    print("stackshot: [400] %s is not a hub page: the agents map is kept on projects/foo; retire the agent there" % a[2], file=sys.stderr); sys.exit(1)
+print(json.dumps({"result": "line removed"}))
+PY
+: > "$CALLS"
+out=$(SALA_STACKSHOT_CLIENT="$HOME/sub-client.py" "$SALA" retire sala-rq30 --keep-web 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(lastcall)" = "post project-agent-retire projects/foo sala-rq30 --sender sala-retire" ] && ! tmux has-session -t =sala-rq30 2>/dev/null \
+    && ok "a session filed on a sub-page: stackshot is asked about the hub page, the retire goes on" || bad "sub-page: rc=$rc calls=$(ncalls) last=$(lastcall) $out"
 # the exceptions: a throwaway's name, a side session; stackshot is not asked even when it would refuse
 mode 409; n0=$(ncalls)
 hand sala-test-thrw "$UQ4" sala-test-thrw; "$SALA" adopt sala-test-thrw >/dev/null 2>&1; "$SALA" sessions tag sala-test-thrw --project projects/foo --role front >/dev/null 2>&1

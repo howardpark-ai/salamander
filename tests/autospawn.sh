@@ -694,6 +694,38 @@ OUT=$(bash -c 'set -u; . "$SALA_ROOT/lib/common.sh"; . "$SALA_ROOT/lib/op.sh"; O
 [ "$RC" = 10 ] && ok "OP_AUTO_TICK exported inside a sourced call: refused" || bad "exported tick: rc=$RC — $OUT"
 tmux kill-session -t "=$E2" 2>/dev/null; tmux set-environment -g FAKE_IDLE_AGE 60
 
+echo "== an auto retire that stops: retried by the tick, no Slack post, the lead told once; one that should not happen is withdrawn without a word"
+resetauto; rm -f "$TSV" "$HOME"/item.mode; confdef; itemmode completed; LEADLOG="$HOME/lead-inbox.log"; : > "$LEADLOG"
+tmux new-session -d -s gamma-bar-engineer -c "$HOME" -e FAKE_SESSION_ID="$(uuid 80)" -e FAKE_NAME=gamma-bar-engineer -e FAKE_SOCK_LOG="$LEADLOG"; tmux send-keys -t gamma-bar-engineer 'claude' Enter
+fake_up gamma-bar-engineer || bad "the lead did not come up"
+tmux set-environment -g -u FAKE_SOCK_LOG
+mkreal ops#930 projects/bar gamma-bar-engineer 81 7200; E8=$MKN; : > "$POSTS"   # the spawn's own post is not this section's
+cat > "$HOME/fake-client-refuses.py" <<'PY'
+import os, sys
+if sys.argv[1:3] == ["post", "project-agent-retire"]:
+    print("stackshot: [400] the page cannot be edited", file=sys.stderr); sys.exit(1)
+os.execv(sys.executable, [sys.executable, os.environ["HOME"] + "/fake-client.py"] + sys.argv[1:])
+PY
+stuckrun() {  # [VAR=value of the run] → RT: one tick, then the retire it queued is run
+    rm -f "$AUTO/.try-$E8"; tick
+    RT=$(for f in "$OPS"/*.op; do [ -e "$f" ] || continue; o=$(basename "$f" .op); [ "$(mval "$o" verb)" = retire ] && echo "$o"; done)
+    env "$@" "$SALA" op --run "$RT" >"$HOME/run-stuck.out" 2>&1
+}
+told() { grep -c "retire of $E8" "$LEADLOG"; }
+stuckrun SALA_STACKSHOT_CLIENT="$HOME/fake-client-refuses.py"
+[ "$(mval "$RT" state)" = stuck ] && tmux has-session -t "=$E8" 2>/dev/null && [ -f "$AUTO/$E8" ] && ok "a refused auto retire is stuck, the session and its marker stand" || bad "state=$(mval "$RT" state) — $(tail -5 "$HOME/run-stuck.out")"
+waitfor "[ \"\$(told)\" = 1 ]" 20 && ok "...the lead is told in its inbox" || bad "lead inbox: $(cat "$LEADLOG")"
+[ ! -s "$POSTS" ] && ok "...and nothing is posted" || bad "posted: $(cat "$POSTS")"
+stuckrun SALA_STACKSHOT_CLIENT="$HOME/fake-client-refuses.py"
+[ "$(mval "$RT" state)" = stuck ] && [ "$(told)" = 1 ] && [ ! -s "$POSTS" ] && ok "tried again by the tick and stuck again: no second word" || bad "again: state=$(mval "$RT" state) told=$(told) posts=$(cat "$POSTS")"
+printf '%s\n' '#!/bin/bash' 'echo "{\"items\":[{\"shown\":\"ops#5\",\"roles\":[\"mover\"]}]}"' > "$HOME/items-open.sh"
+: > "$LEADLOG"; rm -f "$AUTO/.told-$E8"
+stuckrun SALA_RETIRE_ITEMS_CMD="bash $HOME/items-open.sh"   # the item is taken up between the tick and the run
+[ "$(mval "$RT" state)" = stuck ] && tmux has-session -t "=$E8" 2>/dev/null && [ "$(told)" = 0 ] && [ ! -s "$POSTS" ] && ok "a session that still moves an open item: the retire is withdrawn, nobody is told" || bad "open item: state=$(mval "$RT" state) told=$(told) posts=$(cat "$POSTS")"
+stuckrun
+[ "$(mval "$RT" state)" = done ] && ! tmux has-session -t "=$E8" 2>/dev/null && ok "once the cause is gone the tick's next retire ends it" || bad "retry: state=$(mval "$RT" state) — $(tail -5 "$HOME/run-stuck.out")"
+tmux kill-session -t "=gamma-bar-engineer" 2>/dev/null
+
 echo "== the marker is bound to its session: another session under the name, an old marker, the matching one"
 resetauto; rm -f "$TSV" "$HOME"/item.mode; confdef; : > "$OPLOG"
 mkreal ops#920 projects/foo gamma-foo-engineer 74 7200; E4=$MKN
