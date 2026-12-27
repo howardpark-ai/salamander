@@ -110,6 +110,14 @@ def test_no_identity_is_refused(web):
     assert w.client.get(ROSTER).status_code in (401, 403)
 
 
+def test_strangers_posts_do_not_shut_the_owner_out(web):
+    w = web()
+    said = [back(w, "a.b.c", **{"x-forwarded-for": f"192.0.2.{n}"}).status_code for n in range(121)]     # past the whole process's 120 a minute
+    assert said[0] == 403 and said[-1] == 429
+    assert sign_in(w).status_code == 303
+    assert back(w, "a.b.c").status_code == 429          # refused posts are still counted
+
+
 def test_another_google_account_is_refused(web):
     w = web()
     nothing_opened(w, sign_in(w, email=OTHER))

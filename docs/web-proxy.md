@@ -291,6 +291,22 @@ The redirect uses `{%uri}`, the placeholder that percent-encodes the address, so
 Caddy 2.6.2 was reported to render it empty, which sends the sign-in no address at all. After a change, check it with a page whose
 query has an `&` in it: the `rd` in the `Location` must decode to that address.
 
+**The emergency button behind this proxy.** `/oauth2/*` here is oauth2-proxy's, `/oauth2/callback` included, so the Google sign-in that
+sala-web can run for its emergency button (`web/docs/spec/emergency-link.md`) is never reached. Leave the routes as they are and let the
+button learn the owner from this proxy: set `SALA_ACCOUNT_SOURCE` (below).
+
+#### Removing the proxy's login
+
+Only where `SALA_SIGNIN_CHECK_URL` names a board server (*Who the board server allows*, below), so that sala-web itself refuses every
+request it cannot name. Never remove the login otherwise (*The rule*, above). For the emergency button to work without it:
+
+1. Take out the `handle /oauth2/*` block and the `forward_auth` to oauth2-proxy, so `/oauth2/callback` reaches sala-web. Keep the
+   `forward_auth` to `/api/tty-auth`: it is then the terminal's only check.
+2. Register `https://sala.example.com/oauth2/callback` as a redirect URL of the client in `SALA_APP_GOOGLE_CLIENT_ID_FILE`.
+3. Unset `SALA_ACCOUNT_SOURCE` and `SALA_OWNER_IDENTITY_HEADER`. With no proxy login, a client could send that header itself. Where the
+   key door or a local caller needs it, keep it only with `SALA_TRUSTED_PROXY_KEY_FILE` set, which refuses the header without the key,
+   and never let this site add the key to a browser's request.
+
 ```sh
 systemctl --user daemon-reload && systemctl --user enable --now oauth2-proxy.service
 systemctl --user restart sala-web-proxy.service

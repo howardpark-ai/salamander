@@ -140,14 +140,12 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
 
         if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
             return refused("sent by another site")
-        if not others.allow(appsignin.client_of(request)):
-            return refused("rate limit", 429)
         form = await appsignin.form_of(request)
         email, why = await run_in_threadpool(button.signin.finish, request, form.get("id_token", ""))
-        if not email:
-            return refused(why)
-        if email not in (owner.owners() or ()):
-            return refused("not the owner's account")
+        if not email or email not in (owner.owners() or ()):          # only a refused post is counted, so strangers cannot shut the owner out
+            if not others.allow(appsignin.client_of(request)):
+                return refused("rate limit", 429)
+            return refused(why or "not the owner's account")
         log.warning("emergency sign-in with Google: the owner, in one browser")
         resp = Response(status_code=303, headers={**HEADERS, "Location": again})
         resp.headers.append("set-cookie", owner_signin.set_cookie(owner_signin.COOKIE, button.signin.make_cookie(email), owner_signin.SESSION_S))
