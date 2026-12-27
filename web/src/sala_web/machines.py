@@ -413,9 +413,10 @@ def card_alerts(m: dict, server: str = "") -> list[dict]:
     return out
 
 
-def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: Path) -> dict:
-    """How the machine stays current: {kind: publisher | follows | self | unknown, source, at}; `source` ("" when unnamed) and `at` (epoch or None)
-    speak for `follows`. `follow` is machines.toml as read (None: not readable)."""
+def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: Path, heard: bool = True) -> dict:
+    """How the machine stays current: {kind: publisher | follows | self | unreported | unknown, source, at}; `source` ("" when unnamed) and `at`
+    (epoch or None) speak for `follows`. `follow` is machines.toml as read (None: not readable). `heard`: stackshot's files hold a reading of the
+    machine's own (a puller check-in, its machine.json or a version row); a machine outside the follow list with none is `unreported`, not `self`."""
     run_on = _text(follow.get("run_on")) if follow else ""
     machines = follow.get("machines") if follow and isinstance(follow.get("machines"), dict) else {}
     entry = machines.get(name) if isinstance(machines.get(name), dict) else None
@@ -425,7 +426,7 @@ def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: 
     if follow is None:
         return {**line, "kind": "unknown"}
     if entry is None:
-        return line
+        return line if heard else {**line, "kind": "unreported"}
     rec = _json(state_dir / f"{name}.json") if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) else None
     at = _num(rec.get("at_epoch")) if isinstance(rec, dict) else None
     return {"kind": "follows", "source": run_on or publisher_name, "at": at or None}
@@ -452,10 +453,11 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         m = _json(s.stackshot_state / "clients" / "fleet" / e.letter / "machine.json") if e.letter else None
         alerts = card_alerts(m, server) if isinstance(m, dict) else []
         lr = listed.get(e.name.casefold())
-        online = resolve_online(Signals(puller_online(e.letter, packages, m, now, minutes), lr))
-        cards.append({"name": e.name, "online": online, "alert": bool(alerts),
-                      "rows": _list_rows(list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else [], lr),
-                      "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir)})
+        puller = puller_online(e.letter, packages, m, now, minutes)
+        own = list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else []
+        heard = puller is not None or isinstance(m, dict) or bool(own)
+        cards.append({"name": e.name, "online": resolve_online(Signals(puller, lr)), "alert": bool(alerts), "rows": _list_rows(own, lr),
+                      "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard)})
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 
 
