@@ -1,0 +1,24 @@
+#!/bin/bash -p
+# SALA_MOVE_TRANSPORT over ssh: `sala-move-ssh MACHINE VERB NAME [TRANSFER]` runs `salamander move-recv VERB NAME [TRANSFER]` on MACHINE,
+# with the caller's stdin and stdout. It is the ssh host `sala-move-MACHINE` in the file SALA_MOVE_SSH_CONFIG names
+# (default ~/.config/salamander/move-ssh), the only ssh configuration it reads (docs/move-transport.md). The far end is bin/sala-move-recv.
+# The exit status is ssh's: 255 when the machine was not reached or the connection was cut.
+export LC_ALL=C
+die() { echo "sala-move-ssh: $1" >&2; exit 2; }
+self=$(readlink -f -- "${BASH_SOURCE[0]}") || die "cannot find itself"
+# shellcheck source=../lib/move-args.sh
+. "${self%/bin/*}/lib/move-args.sh" || die "its argument check is missing"
+machine=${1-}
+[[ $machine =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "usage: sala-move-ssh MACHINE check|stage|finish|discard NAME [TRANSFER]"
+shift
+move_args_ok "$@" || die "not a move-recv command: $*"
+conf=${SALA_MOVE_SSH_CONFIG:-$HOME/.config/salamander/move-ssh}
+[ -r "$conf" ] || die "no ssh configuration at $conf"
+# These win over the file: the other machine gets no agent, forwarding or terminal from here; only the file's key is offered, so no other
+# key of this user gets round the forced command; no connection is shared with another ssh run.
+exec ssh -F "$conf" -T -a -x \
+    -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
+    -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes -o Tunnel=no -o GSSAPIDelegateCredentials=no \
+    -o ControlMaster=no -o ControlPath=none -o PermitLocalCommand=no -o RemoteCommand=none \
+    -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+    -- "sala-move-$machine" "$@"
