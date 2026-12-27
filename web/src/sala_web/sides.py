@@ -24,6 +24,9 @@ SIDES: dict[str, str] = {
         # App sign-in. /app-signin/link redeems a code `sala sign-in-link` writes on its own machine, so the link must be made where this side runs.
         "/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout",
         "/app-signin/link", "/oauth2/callback",
+        # The app link's two public GETs (appsignin.py): the page a browser shows when the link did not open the app,
+        # and Android's assetlinks check.
+        "/app-signin/done", "/.well-known/assetlinks.json",
         # Read the board over HTTP with its token and address files (and the boards file); the item also takes the saved language.
         "/api/v3/item/{key:path}", "/api/v3/canvas/{n}",
     ), SCREEN),

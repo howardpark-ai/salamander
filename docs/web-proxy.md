@@ -30,7 +30,7 @@ unix sockets only (mode 0600, in a 0700 directory), never on a TCP port: a loopb
 - One path is meant to be let through without a login: `POST /app-signin/pickup`, where the Android app trades a one-time code and its verifier
   for the cookie of a sign-in made at `/app-signin/start` (`web/docs/spec/app-sign-in.md`). The app has no cookie yet, so a proxy that
   carries that app skips its login for this one path and no other (`start` stays behind the login). The route guards itself: single-use codes, a 60 s life, a verifier check, a rate limit, one answer for every failure.
-- Where the app's sign-in returns over a verified app link (`SALA_APP_LINK_URL`, `web/docs/spec/app-sign-in.md`), two public GETs are let through as well, on the link's host: `/.well-known/assetlinks.json` (no sign-in and no redirect, or Android rejects it) and `/app-signin/done` (a fixed page).
+- Where the app's sign-in returns over a verified app link (`SALA_APP_LINK_URL`, `web/docs/spec/app-sign-in.md`), two public GETs are let through as well, on the link's host: `/.well-known/assetlinks.json` (no sign-in and no redirect, or Android rejects it) and `/app-signin/done` (a fixed page). `/app-signin/done` must not redirect, because a browser carries the part after `#` onto the redirect target.
 - Serve it over HTTPS only. A login over plain HTTP is a password in the clear.
 - Check it from outside the machine when you are done (*Check it*, below). A route that answers without asking for credentials is a bug
   to fix before anything else.

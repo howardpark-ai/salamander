@@ -59,6 +59,7 @@ NOT_PAGES = {
     "/op": "a plain-text log of an operation", "/op/{id:path}": "a plain-text log of an operation",
     "/oauth2/callback": "where Google returns the emergency button's sign-in: it hands the token to the app and moves"
                         " on, and is a 404 when not set up",
+    "/.well-known/assetlinks.json": "Android's app link check: a JSON file for the app, not a page",
     "/v3": "a redirect to /", "/v3/{rest:path}": "a redirect to /", "/old": "a redirect to /", "/old/{rest:path}": "a redirect to /",
     "/find": "the search page's address with the pages at the root (routes_pages.py): the page is /search's, and there is no such route without the front server's header",
 }

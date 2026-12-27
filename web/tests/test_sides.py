@@ -19,7 +19,7 @@ from sala_web import sides as SD
 from sala_web.app import create_app
 
 BOARD_READS = {"/api/v3/item/{key:path}": "/api/v3/item/1", "/api/v3/canvas/{n}": "/api/v3/canvas/1"}
-NOT_A_PAGE = {"/find", "/mockup", "/mockup/{n:path}", "/oauth2/callback"}   # 404 by design here: no pages at the root of the address, no canvas forwarding, no Google sign-in set up
+NOT_A_PAGE = {"/find", "/mockup", "/mockup/{n:path}", "/oauth2/callback", "/.well-known/assetlinks.json"}   # 404 by design here: no root pages, no canvas forwarding, no sign-in or app link set up
 
 
 @pytest.fixture
