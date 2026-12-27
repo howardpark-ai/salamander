@@ -19,8 +19,8 @@ RULE=$ROOT/etc/polkit-1/rules.d/50-sala-screen.rules
 SERVICES=(sala-screen-web.service sala-screen-proxy.service)
 UPDATE=sala-screen-update.service
 FIREWALL=sala-screen-firewall.service
-# the firewall unit wants the timer, which puts the limits back after a flush of the rules
-LIMITS=(sala-screen-limits.service sala-screen-limits.timer)
+DROPIN=sala-screen-nftables.conf   # loads the limits again after a start of nftables.service
+DROPPED=$SYSTEMD/nftables.service.d/50-sala-screen.conf
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 WALLS=../../lib/jobwall.py   # from HERE: the job walls' list of refused ranges
 # sudo can keep the operator's home and search path
@@ -282,7 +282,7 @@ install_account() {
     [[ $operator =~ ^[a-z_][a-z0-9_-]*$ && $operator != root && $operator != "$ACCOUNT" && $operator != "$BUILDER" ]] \
         || die "name the operator with --operator"
     ophome=$(home_of "$operator"); [ -d "$ophome" ] || die "$operator has no home folder"
-    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "${LIMITS[@]}" "$WALLS"; do
+    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "$DROPIN" "$WALLS"; do
         [ -f "$HERE/$unit" ] || die "there is no $HERE/$unit; run this from a clone"
         root_only "$HERE/$unit"
     done
@@ -322,24 +322,25 @@ install_account() {
     rules "$(id -u "$ACCOUNT")" "$(id -u "$BUILDER")" ${allow[@]+"${allow[@]}"} > "$SCRATCH/firewall.nft"
     nft -c -f "$SCRATCH/firewall.nft" || die "nft refuses the rules; the ones in place stay"
     place firewall.nft
-    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "${LIMITS[@]}"; do
+    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL"; do
         cp "$HERE/$unit" "$SYSTEMD/$unit"
         chmod 644 "$SYSTEMD/$unit"
     done
+    mkdir -p "${DROPPED%/*}"
+    cp "$HERE/$DROPIN" "$DROPPED"
+    chmod 644 "$DROPPED"
     polkit_rule "$operator" > "$RULE"
     chmod 644 "$RULE"
 
     systemctl daemon-reload
     systemctl enable "$FIREWALL" "${SERVICES[@]}"
     systemctl reload-or-restart "$FIREWALL" || die "$FIREWALL failed (journalctl -u $FIREWALL)"
-    # a firewall unit that was already running does not pull the timer in by a reload
-    systemctl restart "${LIMITS[1]}"
     # the code is fetched, and the services (re)started where their settings are there, the same way a release does it
     systemctl start "$UPDATE" || die "$UPDATE failed (journalctl -u $UPDATE -u ${SERVICES[0]} -u ${SERVICES[1]})"
 
     echo "$ACCOUNT and $BUILDER are set up. Root-owned, placed by this run and never by a release:"
-    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "${LIMITS[@]}"; do echo "  $SYSTEMD/$unit"; done
-    printf '  %s\n' "$RULE" "$ETC/operator" "$ETC/firewall.nft"
+    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL"; do echo "  $SYSTEMD/$unit"; done
+    printf '  %s\n' "$DROPPED" "$RULE" "$ETC/operator" "$ETC/firewall.nft"
     for tool in env "${FILES[@]}" screen.crt screen.key; do [ ! -e "$ETC/$tool" ] || echo "  $ETC/$tool"; done
     echo "$BUILDER's, moved by releases and only read by the server:"
     echo "  $OPT/ (the checkout, its environment, their Python and the cache)"
@@ -377,9 +378,10 @@ remove_account() {
         userdel --remove "$account"
     done
     # the limits go last, after the last of the accounts' processes
-    [ ! -e "$SYSTEMD/${LIMITS[1]}" ] || systemctl stop "${LIMITS[1]}"
     [ ! -e "$SYSTEMD/$FIREWALL" ] || systemctl disable --now "$FIREWALL"
-    for unit in "$UPDATE" "${SERVICES[@]}" "$FIREWALL" "${LIMITS[@]}"; do rm -f "$SYSTEMD/$unit"; done
+    for unit in "$UPDATE" "${SERVICES[@]}" "$FIREWALL"; do rm -f "$SYSTEMD/$unit"; done
+    rm -f "$DROPPED"
+    [ ! -d "${DROPPED%/*}" ] || rmdir --ignore-fail-on-non-empty "${DROPPED%/*}"
     rm -rf "$OPT" "$ETC"
     systemctl daemon-reload
     echo "$ACCOUNT and $BUILDER are removed"

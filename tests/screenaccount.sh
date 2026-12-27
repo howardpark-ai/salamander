@@ -181,7 +181,7 @@ done
 
 echo "== main decides nothing of what root places or runs"
 fresh; touch "$FAKE/hostile"; run install
-same=1; for u in web proxy update firewall limits; do cmp -s "$CONTRIB/sala-screen-$u.service" "$SYSTEMD/sala-screen-$u.service" || same=0; done
+same=1; for u in web proxy update firewall; do cmp -s "$CONTRIB/sala-screen-$u.service" "$SYSTEMD/sala-screen-$u.service" || same=0; done
 [ "$rc" = 0 ] && [ "$same" = 1 ] && ok "the units are the ones beside the script, whatever main holds" || bad "units from main: rc=$rc $out"
 [ -s "$NFT" ] && ! grep -q '192\.0\.2\.66' "$NFT" && ok "a range list in main adds no rule" || bad "rules from main: $(cat "$NFT")"
 touch "$FAKE/table"; run_unit "$SYSTEMD/sala-screen-update.service"; rc=$?
@@ -198,7 +198,7 @@ fresh; run install --settings "$SET" --allow 192.0.2.7:8445 --allow '[fd00::7]:4
     && did "setfacl -n -m u:sala-screen:--- $OP" && did "setfacl -n -m u:sala-screen-build:--- $OP" \
     && ok "two system accounts with no login shell, and the operator's home closed to both" || bad "account: rc=$rc $out"
 ! grep -qE '^root: (git|uv|curl) ' "$CALLS.roles" && did "chown sala-screen-build:sala-screen-build $OPT" && ok "the code is the build account's; install itself fetches nothing" || bad "fetch: $(cat "$CALLS.roles")"
-placed=1; for u in web proxy update firewall limits; do cmp -s "$CONTRIB/sala-screen-$u.service" "$SYSTEMD/sala-screen-$u.service" || placed=0; [[ $out == *"$SYSTEMD/sala-screen-$u.service"* ]] || placed=0; done
+placed=1; for u in web proxy update firewall; do cmp -s "$CONTRIB/sala-screen-$u.service" "$SYSTEMD/sala-screen-$u.service" || placed=0; [[ $out == *"$SYSTEMD/sala-screen-$u.service"* ]] || placed=0; done
 [ "$placed" = 1 ] && [[ $out == *"$RULE"* && $out == *"$ETC/env"* && $out == *"$ETC/proxy-key"* && $out == *"$NFT"* ]] \
     && ok "system units placed, and every root-owned file listed" || bad "placed: $out"
 did "systemctl enable sala-screen-firewall.service sala-screen-web.service sala-screen-proxy.service" && did "systemctl start sala-screen-update.service" \
@@ -353,17 +353,16 @@ rm "$FAKE"/expiry-*; touch "$FAKE/expiry-stays"; run install
 [ "$rc" = 1 ] && [[ $out == *"sala-screen could not be expired"* ]] && ! did "systemctl " && ok "an expiry that did not take stops the install" || bad "expiry not taken: rc=$rc $out"
 rm "$FAKE/expiry-stays"
 
-echo "== a flush of the rules is put right"
+echo "== nftables.service does not take the limits away"
+D="$SYSTEMD/nftables.service.d/50-sala-screen.conf"
 fresh; run install
-[ "$rc" = 0 ] && cmp -s "$CONTRIB/sala-screen-limits.service" "$SYSTEMD/sala-screen-limits.service" \
-    && cmp -s "$CONTRIB/sala-screen-limits.timer" "$SYSTEMD/sala-screen-limits.timer" && did "systemctl restart sala-screen-limits.timer" \
-    && ok "install places the timer and its unit, and starts the timer" || bad "timer: rc=$rc $out"
-grep -qx 'Wants=sala-screen-limits.timer' "$CONTRIB/sala-screen-firewall.service" && grep -qx 'OnUnitActiveSec=10s' "$CONTRIB/sala-screen-limits.timer" \
-    && grep -qx 'ExecStart=systemctl try-reload-or-restart sala-screen-firewall.service' "$CONTRIB/sala-screen-limits.service" \
-    && ok "the limits' unit brings the timer, which loads the rules again every 10 s" || bad "timer wiring"
-run remove
-[ "$rc" = 0 ] && did "systemctl stop sala-screen-limits.timer" && [ ! -e "$SYSTEMD/sala-screen-limits.timer" ] && [ ! -e "$SYSTEMD/sala-screen-limits.service" ] \
-    && ok "remove stops the timer and takes both units" || bad "remove timer: rc=$rc $out"
+[ "$rc" = 0 ] && cmp -s "$CONTRIB/sala-screen-nftables.conf" "$D" && [ "$(/usr/bin/stat -c %a "$D")" = 644 ] && [[ $out == *"$D"* ]] \
+    && ok "install places the drop-in and names it" || bad "drop-in: rc=$rc $out"
+grep -qx 'ExecStartPost=-systemctl --no-block try-reload-or-restart sala-screen-firewall.service' "$CONTRIB/sala-screen-nftables.conf" \
+    && grep -qx 'PartOf=nftables.service' "$CONTRIB/sala-screen-firewall.service" && grep -qx 'ReloadPropagatedFrom=nftables.service' "$CONTRIB/sala-screen-firewall.service" \
+    && ok "a start, a restart and a reload of it each reach the limits' unit" || bad "nftables wiring"
+: > "${D%/*}/other.conf"; run remove
+[ "$rc" = 0 ] && [ ! -e "$D" ] && [ -e "${D%/*}/other.conf" ] && ok "remove takes the drop-in and leaves another's" || bad "remove drop-in: rc=$rc $out"
 fresh; run install
 
 echo "== an account that could do more is refused"

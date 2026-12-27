@@ -5,8 +5,6 @@ After=nftables.service
 PartOf=nftables.service
 ReloadPropagatedFrom=nftables.service
 Before=sala-screen-web.service sala-screen-proxy.service sala-screen-update.service
-# a flush by hand, or a first start of nftables.service, tells systemd nothing; the timer loads the rules again
-Wants=sala-screen-limits.timer
 
 [Service]
 Type=oneshot

@@ -110,14 +110,13 @@ for a in sala-screen sala-screen-build; do
     check "$a: the operator's home is closed" refused runuser -u "$a" -- ls "$OPHOME"
 done
 
-echo "the limits after the rules are flushed"
+echo "the limits after nftables.service"
 back() { for _ in $(seq 30); do nft list chain inet sala_screen output >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
-systemctl start nftables
-check "a first start of nftables.service: they come back" back
-systemctl reload nftables
-check "a reload of it: they come back" back
-nft flush ruleset
-check "a flush by hand: they come back" back
+# the limits' unit running and nftables.service not yet started
+systemctl stop nftables && systemctl start sala-screen-firewall.service
+check "a start of it: they come back" eval 'systemctl start nftables && back'
+check "a restart of it: they come back" eval 'systemctl restart nftables && back'
+check "a reload of it: they come back" eval 'systemctl reload nftables && back'
 
 echo "what the operator may do"
 as() { timeout 600 runuser -u screenop -- systemctl --no-ask-password "$@"; }
