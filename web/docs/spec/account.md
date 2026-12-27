@@ -49,6 +49,11 @@ cookies, ends an emergency session and answers a 303 to `/`, where the request h
 neither cookie (an identity header, the board's relay, an emergency link) is answered as before. Each sign-out or switch writes one line to
 sala-web's log, without the address.
 
+**Through the board's relay.** A relayed request carries no cookie of this server: the address comes from the identity header with the proxy key, with or
+without an account source. A browser there gets the address and neither row, and the menu draws no empty section for them. The Android app (its
+User-Agent carries `salaapp/<version>`) is on the board's app address, so it gets both rows as `/app-signin/signout`, never under the page's path prefix:
+the board passes that path on at its root and ends its own session, and the app watches for exactly that request and clears its cookies.
+
 Settings (the environment, else a line `NAME=value` of sala's config file; read on each request, so a change needs no restart):
 
 | Setting | Default | What it is |

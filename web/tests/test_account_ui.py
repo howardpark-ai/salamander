@@ -282,3 +282,58 @@ def test_with_no_account_source_sala_s_own_session_is_named_and_both_rows_end_it
     browser.open(served["url"] + "/manifest.webmanifest")   # a page of this origin that needs no sign-in, to ask from
     status = browser.evaluate("fetch('/api/config', { cache: 'no-store' }).then((r) => r.status)")
     assert status == 401, "the next request is not refused"
+
+
+# ── through the board's relay: no sala cookie, the owner's address with the proxy key, pages mounted under /sessions ─
+APP_UA = "Mozilla/5.0 (Linux; Android 15; wv) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36 salaapp/0.5.17"
+PHONE_UA = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36"
+EMPTY_SECTIONS = """Array.from(document.getElementById('v3-acc-pop').children)
+  .filter((s) => s.getClientRects().length && !s.innerText.trim()).map((s) => s.id)"""
+
+
+@pytest.fixture
+def relayed(own_signin, tmp_path, monkeypatch):
+    (tmp_path / "proxy-key").write_text("k" * 40)
+    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(tmp_path / "proxy-key"))
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", "X-Forwarded-User")
+
+
+def relayed_menu(browser, served, ua):
+    browser.send("Network.enable")
+    browser.send("Network.setUserAgentOverride", {"userAgent": ua})
+    headers = {"X-Forwarded-User": "user@example.test", "X-Stackshot-Proxy-Key": "k" * 40,
+               "X-Forwarded-Prefix": "/sessions"}
+    browser.send("Network.setExtraHTTPHeaders", {"headers": headers})
+    browser.width, browser.height = PHONE
+    metrics = {"width": PHONE[0], "height": PHONE[1], "deviceScaleFactor": 1, "mobile": True}
+    browser.send("Emulation.setDeviceMetricsOverride", metrics)
+    browser.send("Page.enable")
+    browser.open(served["url"] + "/")
+    assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('v3-rail-open')"
+                    " && !!document.getElementById('v3-acc-pop')", 30.0)
+    open_menu(browser)
+    named = "document.querySelector('#v3-sec-account').textContent.includes('user@example.test')"
+    assert wait_for(browser, named, 10.0)
+
+
+def test_the_app_through_the_boards_relay_signs_out_at_the_address_it_watches_for(browser, relayed, served, caplog):
+    relayed_menu(browser, served, APP_UA)
+    row_shown = ("(() => { const a = document.getElementById('v3-acc-out');"
+                 " if (!a || !a.getClientRects().length) return false;"
+                 " a.scrollIntoView({ block: 'center' }); return true; })()")
+    assert wait_for(browser, row_shown, 5.0), "no Sign out row"
+    # the app acts on exactly this path at the root of its address, never under the page's prefix
+    for row in ("v3-acc-out", "v3-acc-switch"):
+        assert browser.evaluate(f"document.getElementById('{row}').href") == served["url"] + "/app-signin/signout"
+    with caplog.at_level("INFO"):
+        click(browser, "#v3-acc-out")
+        end = time.time() + 30.0
+        while "app-google: signed out" not in caplog.text and time.time() < end:
+            time.sleep(0.1)
+    assert "app-google: signed out" in caplog.text, "the press did not reach sala's sign-out"
+
+
+def test_a_browser_through_the_relay_has_no_sign_out_and_no_empty_section(browser, relayed, served):
+    relayed_menu(browser, served, PHONE_UA)
+    assert browser.evaluate(EMPTY_SECTIONS) == []
+    assert browser.evaluate("!document.getElementById('v3-acc-out').getClientRects().length")

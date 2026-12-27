@@ -235,6 +235,8 @@ if [ "$NODE" = 1 ]; then
   if [ -L "$UNITS/tmux.service" ] || [ ! -e "$UNITS/tmux.service" ]; then
     ln -sfn "$HERE/systemd/tmux.service" "$UNITS/tmux.service"; ENABLE+=(tmux.service)
   fi
+  # after a restart the sessions come back by themselves; enabled only, never started by an install
+  ln -sfn "$HERE/systemd/sala-restore.service" "$UNITS/sala-restore.service"
   # no update timer: the two machines run one commit, so neither moves on its own
   [ ! -e "$UNITS/sala-member-update.timer" ] || "$SYSTEMCTL" --user disable --now sala-member-update.timer
   if [ "$HOMEJOBS" = 1 ]; then
@@ -261,6 +263,7 @@ printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs 
 (cd "$ROOT/web" && uv sync --frozen --no-dev --quiet)
 "$SYSTEMCTL" --user daemon-reload
 "$SYSTEMCTL" --user enable --now "${ENABLE[@]}"
+[ "$NODE" = 0 ] || "$SYSTEMCTL" --user enable sala-restore.service
 "$SYSTEMCTL" --user restart sala-web.service sala-member-proxy.service
 # A proxy that cannot start restarts every 5 s, which `systemctl --user --failed` never lists: watch it for longer than one restart.
 proxy() { "$SYSTEMCTL" --user show -p "$1" --value sala-member-proxy.service; }

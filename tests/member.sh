@@ -177,6 +177,8 @@ tm() { env -u TMUX TMUX_TMPDIR="$T" "$REALTMUX" -L member -f /dev/null "$@"; }
 eval "tm ${start:-no-such-command}" >/dev/null 2>&1; rc=$?
 is "a node: the unit's command leaves a server up with no session" '[ $rc = 0 ] && tm list-sessions >/dev/null 2>&1 && [ -z "$(tm list-sessions)" ]'
 tm kill-server >/dev/null 2>&1
+is "a node: the restore at start is linked, enabled and not started by the install" '[ "$(readlink "$NU/sala-restore.service")" = "$NH/salamander/contrib/member/systemd/sala-restore.service" ] && grep -qx "systemctl --user enable sala-restore.service" "$T/calls" && ! enabled sala-restore.service'
+is "a node: the restore at start runs restore --missing after the tmux server" 'grep -qx "ExecStart=%h/.local/bin/salamander restore --missing" "$NU/sala-restore.service" && grep -qx "After=tmux.service" "$NU/sala-restore.service" && grep -qx "KillMode=process" "$NU/sala-restore.service"'
 rm "${NU:?}/tmux.service"; printf '[Service]\nExecStart=/bin/true\n' >"$NU/tmux.service"; cp "$NU/tmux.service" "$T/own-tmux"; : >"$T/calls"; node >"$T/node" 2>&1
 is "a node: a tmux.service already written there is left alone" '[ ! -L "$NU/tmux.service" ] && cmp -s "$T/own-tmux" "$NU/tmux.service" && ! enabled tmux.service'
 rm "${NU:?}/tmux.service"; : >"$T/calls"; node >"$T/node" 2>&1
