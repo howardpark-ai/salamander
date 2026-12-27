@@ -12,6 +12,12 @@ export HOME=/root
 bad=0
 check() { local name=$1; shift; if "$@"; then echo "  ok   $name"; else echo "  FAIL $name"; bad=1; fi; }
 refused() { ! "$@" >/dev/null 2>&1; }
+# stops WHY COMMAND...: it fails, and for that reason
+stops() {
+    local why=$1 out; shift
+    if out=$("$@" 2>&1); then echo "    it went through"; return 1; fi
+    [[ $out == *"$why"* ]] || { echo "    $out"; return 1; }
+}
 absent() { local p; for p in "$@"; do [ ! -e "$p" ] || return 1; done; }
 log() { journalctl --no-pager -n 40 -u sala-screen-firewall -u sala-screen-update -u sala-screen-web -u sala-screen-proxy; }
 pids=()
@@ -60,7 +66,10 @@ TOOL=/root/sala-screen-setup/web/contrib/sala-screen-account
 
 useradd -m -s /bin/bash screenop
 OPHOME=$(getent passwd screenop | cut -d: -f6); SET=$OPHOME/.config/sala-screen
-chmod 755 "$OPHOME"   # open to everyone, so what closes it to the two accounts is their own entry
+entries() { getfacl -cpE "$OPHOME"; }
+echo "  the home as made: $(entries | tr '\n' ' ')"
+# another user's entry, which the owner's chmod then cuts down; and open to everyone, so what closes it to the two accounts is their own
+setfacl -m u:nobody:rwx "$OPHOME" && chmod 755 "$OPHOME"; before=$(entries)
 runuser -u screenop -- mkdir -p "$SET"
 printf '%s\n' SALA_SIGNIN_CHECK_URL=https://board.example.test "SALA_TRUSTED_PROXY_KEY_FILE=$SET/proxy-key" SALA_SCREEN_NAME=screens.example.test \
     "SALA_SCREEN_CERT=$SET/screen.crt" "SALA_SCREEN_TLS_KEY=$SET/screen.key" SALA_SCREEN_SESSION_ADDRESS=169.254.77.2:8445 \
@@ -69,20 +78,24 @@ echo stand-in-proxy-key-for-the-root-test | runuser -u screenop -- tee "$SET/pro
 install_it() { bash "$TOOL" install --operator screenop --settings "$SET" --allow 169.254.77.2:8445 --closed /srv/demo/other-product; }
 
 echo "what the install refuses"
-check "a clone another account owns" refused bash "$SRC/web/contrib/sala-screen-account" install --operator screenop
+check "a clone another account owns" stops "can be changed by another account" bash "$SRC/web/contrib/sala-screen-account" install --operator screenop
 check "  and no account was made" refused id sala-screen
 runuser -u screenop -- ln -s /etc/shadow "$SET/app-google-azp"
-check "a setting that links to a file only root can read" refused install_it
+check "a setting that links to a file only root can read" stops "app-google-azp is not a plain file" install_it
 check "  and nothing was copied" absent /etc/sala-screen/env /etc/sala-screen/app-google-azp
 rm "$SET/app-google-azp"
 chmod 755 /srv/demo/other-product
-check "a --closed folder the accounts can enter" refused install_it
+check "a --closed folder the accounts can enter" stops "enter or read /srv/demo/other-product" install_it
 chmod 700 /srv/demo/other-product
+setfacl -m u:sala-screen:rx /srv/demo/other-product
+check "one that an ACL opens to an account" stops "enter or read /srv/demo/other-product" install_it
+setfacl -b /srv/demo/other-product
 
 echo "the install"
 install_it; rc=$?
 check "it comes up: the code fetched, the environment made, the server answering" [ "$rc" = 0 ]
-[ "$rc" = 0 ] || log
+[ "$rc" = 0 ] || { log; exit 1; }   # nothing below says anything without it
+check "everyone else's access to the operator's home is as it was" diff <(echo "$before") <(entries | grep -v '^user:sala-screen')
 bash "$TOOL" cert screens.example.test
 code() { curl -sk -m 5 -o /dev/null -w '%{http_code}' --resolve screens.example.test:8445:127.0.0.1 https://screens.example.test:8445/overview; }
 for _ in $(seq 30); do [ "$(code)" = 000 ] || break; sleep 1; done
@@ -171,7 +184,7 @@ check "the units are still the reviewed ones" diff -q /etc/systemd/system/sala-s
 
 echo "the limits"
 cp /etc/sala-screen/firewall.nft /root/kept.nft
-check "a run whose rules nft refuses" refused bash "$TOOL" install --operator screenop --allow 999.1.1.1:443
+check "a run whose rules nft refuses" stops "nft refuses the rules" bash "$TOOL" install --operator screenop --allow 999.1.1.1:443
 check "  leaves the rules in place" cmp -s /etc/sala-screen/firewall.nft /root/kept.nft
 : > /etc/sala-screen/firewall.nft
 check "an empty rules file: the limits' unit fails" refused systemctl restart sala-screen-firewall.service
@@ -182,6 +195,6 @@ echo "remove"
 bash "$TOOL" remove
 for a in sala-screen sala-screen-build; do check "$a is gone" refused id "$a"; done
 check "its files are gone" absent /opt/sala-screen /etc/sala-screen /var/lib/sala-screen /etc/polkit-1/rules.d/50-sala-screen.rules
-check "no entry is left on the operator's home" refused grep -qE '^user:[^:]' <(getfacl -cp "$OPHOME")
+check "the operator's home has the entries it had" diff <(echo "$before") <(entries)
 check "no table is left" refused nft list table inet sala_screen
 exit "$bad"

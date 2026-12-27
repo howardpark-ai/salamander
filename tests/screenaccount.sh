@@ -59,11 +59,20 @@ for path in "$@"; do
     echo "$uid $mode $path"
 done
 F
-# runuser -u NAME -- COMMAND: as the operator it runs, and only then can it enter a locked home; as an account the one command is
-# `test` on a path, which fails unless the case leaves that path open
+# test(1) as uutils has it: it does not see that an ACL opens a path
+fake test <<<'exit 1'
+# runuser -u NAME -- COMMAND: as the operator it runs, and only then can it enter a locked home; as an account it asks about the path in
+# its last word, which is closed unless the case leaves it open
 fake runuser <<'F'
 who=$2; shift 3
-[ "$who" = operator ] || { grep -qsxF "$who $3" "$FAKE/open"; exit; }
+if [ "$who" != operator ]; then
+    [ ! -e "$FAKE/not-asked" ] || exit 1
+    path=${!#}; mode=$(/usr/bin/stat -c %a "$path")
+    grep -qsxF "$who $path" "$FAKE/open" || chmod 000 "$path"
+    env "$@"; rc=$?   # the program on PATH, as the real one runs it, never the builtin of that name
+    chmod "$mode" "$path"
+    exit "$rc"
+fi
 [ ! -e "$FAKE/locked" ] || chmod 700 "$OP"
 ROLE=operator "$@"; rc=$?
 [ ! -e "$FAKE/locked" ] || chmod 000 "$OP"
@@ -168,7 +177,7 @@ echo "== install"
 fresh; run install --settings "$SET" --allow 192.0.2.7:8445 --allow '[fd00::7]:443'
 [ "$rc" = 0 ] && did "useradd --system --user-group --no-create-home --home-dir $ACC --shell /usr/sbin/nologin --expiredate 1970-01-02 sala-screen" \
     && did "useradd --system --user-group --no-create-home --home-dir $OPT --shell /usr/sbin/nologin --expiredate 1970-01-02 sala-screen-build" \
-    && did "setfacl -m u:sala-screen:--- $OP" && did "setfacl -m u:sala-screen-build:--- $OP" \
+    && did "setfacl -n -m u:sala-screen:--- $OP" && did "setfacl -n -m u:sala-screen-build:--- $OP" \
     && ok "two system accounts with no login shell, and the operator's home closed to both" || bad "account: rc=$rc $out"
 ! grep -qE '^root: (git|uv|curl) ' "$CALLS.roles" && did "chown sala-screen-build:sala-screen-build $OPT" && ok "the code is the build account's; install itself fetches nothing" || bad "fetch: $(cat "$CALLS.roles")"
 placed=1; for u in web proxy update firewall; do cmp -s "$CONTRIB/sala-screen-$u.service" "$SYSTEMD/sala-screen-$u.service" || placed=0; [[ $out == *"$SYSTEMD/sala-screen-$u.service"* ]] || placed=0; done
@@ -310,6 +319,8 @@ for a in sala-screen sala-screen-build; do
         rm "$FAKE/open"
     done
 done
+touch "$FAKE/not-asked"; run install; rm "$FAKE/not-asked"
+[ "$rc" = 1 ] && [[ $out == *"could not be asked"* ]] && ! did "systemctl " && ok "an account that cannot be asked is not taken for shut out" || bad "not asked: rc=$rc $out"
 
 echo "== the certificate"
 run cert screens.example.test
@@ -327,7 +338,7 @@ grep -qx 'ExecStart=/usr/bin/env SALA_SCREEN_BIND=127.0.0.1 /opt/sala-screen/che
 
 echo "== remove"
 run remove
-[ "$rc" = 0 ] && did "setfacl -x u:sala-screen $OP" && did "setfacl -x u:sala-screen-build $OP" && did "userdel --remove sala-screen" && did "userdel --remove sala-screen-build" \
+[ "$rc" = 0 ] && did "setfacl -n -x u:sala-screen $OP" && did "setfacl -n -x u:sala-screen-build $OP" && did "userdel --remove sala-screen" && did "userdel --remove sala-screen-build" \
     && [ -z "$(find "$R/etc" "$R/opt" -type f 2>/dev/null)" ] && ok "accounts, home entries, checkout, settings, rules and units are gone" || bad "remove: rc=$rc $out $(find "$R" -type f)"
 [ "$(grep -n '^userdel' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable --now sala-screen-firewall' "$CALLS" | cut -d: -f1)" ] \
     && ok "the limits go after the accounts' processes" || bad "remove order: $(cat "$CALLS")"

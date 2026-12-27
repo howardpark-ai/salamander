@@ -274,10 +274,13 @@ install_account() {
     chmod 750 "$ETC"
     printf '%s\n' "$operator" > "$ETC/operator"
     for account in "$ACCOUNT" "$BUILDER"; do
-        # an entry for this account alone: everyone else's access to that home stays as it is
-        setfacl -m "u:$account:---" "$ophome"
+        # an entry for this account alone: everyone else's access to that home stays as it is (-n: a new mask would open it again to
+        # other users with an entry there, where the owner has closed it with chmod)
+        setfacl -n -m "u:$account:---" "$ophome"
         for path in "$ophome" ${closed[@]+"${closed[@]}"}; do
-            ! runuser -u "$account" -- test -r "$path" -o -x "$path" < /dev/null || die "$account can still enter or read $path"
+            # bash's own test asks the kernel; test(1) may look at the mode alone (uutils) and then sees no ACL
+            [ "$(runuser -u "$account" -- bash -c '[ -r "$1" ] || [ -x "$1" ] || echo closed' _ "$path" < /dev/null)" = closed ] \
+                || die "$account can still enter or read $path, or could not be asked"
         done
     done
 
@@ -333,7 +336,7 @@ remove_account() {
         home=$HOME_DIR; [ "$account" = "$ACCOUNT" ] || home=$OPT
         id "$account" >/dev/null 2>&1 || continue
         [ "$(home_of "$account")" = "$home" ] || die "$account exists with another home; not touched"
-        [ -z "$operator" ] || setfacl -x "u:$account" "$(home_of "$operator")"
+        [ -z "$operator" ] || setfacl -n -x "u:$account" "$(home_of "$operator")"
         userdel --remove "$account"
     done
     # the limits go last, after the last of the accounts' processes
