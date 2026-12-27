@@ -69,13 +69,67 @@ function followWords(f) {
   if (f.at == null) return { text: tl("mc.follow.follows", { source }), tip: tl("mc.tip.noFollow") };
   return { text: tl("mc.follow.followsAt", { source, time: HM.format(new Date(f.at * 1000)) }), tip: tl("mc.tip.followed", { date: fullTime(f.at) }) };
 }
+/* ---------- the last 24 hours of CPU and memory ---------- */
+const HIGH_USE = 90;   // a peak this high with no overload reads "busy, keeping up"
+const GW = 288, GH = 100;
+function durText(s) {
+  const m = Math.round(s / 60);
+  return m < 60 ? tl("mc.hl.min", { m }) : tl("mc.hl.dur", { h: Math.floor(m / 60), m: m % 60 });
+}
+/* use and waiting as lines, the overloaded readings shaded; the lines break over a gap. Only numbers go into the markup */
+function graph(h, kind) {
+  const use = kind === "cpu" ? 1 : 3, wait = use + 1, limit = h[kind].limit;
+  const at = (t) => Math.min(GW, Math.max(0, (t - h.from) / (h.to - h.from) * GW));
+  const x = (t) => at(t).toFixed(1);
+  const line = (i) => {
+    let d = "", last = null;
+    for (const p of h.points) {
+      if (p[i] == null) { last = null; continue; }
+      const xy = x(p[0]) + " " + (GH - p[i]).toFixed(1);
+      d += last != null && p[0] - last <= h.maxStep ? "L" + xy : "M" + xy + "h0.01";
+      last = p[0];
+    }
+    return d;
+  };
+  const shade = h.points.filter((p) => p[wait] != null && p[wait] >= limit)
+    .map((p) => `<rect class="mc-over" x="${x(p[0] - p[5])}" y="0" width="${(at(p[0]) - at(p[0] - p[5])).toFixed(1)}" height="${GH}"/>`).join("");
+  const t = document.createElement("template");
+  t.innerHTML = `<svg class="mc-graph" viewBox="0 0 ${GW} ${GH}" preserveAspectRatio="none" aria-hidden="true">${shade}`
+    + `<path class="mc-use" d="${line(use)}"/><path class="mc-wait" d="${line(wait)}"/></svg>`;
+  return t.content.firstChild;
+}
+function metric(h, kind) {
+  const m = h[kind], [at, pct, overThen] = m.use;
+  const state = m.overS ? "over" : !m.wait ? "unknown" : pct >= HIGH_USE ? "busy" : "ok";
+  const verdict = state === "over" ? tl("mc.hl.over", { for: durText(m.overS) }) : state === "unknown" ? tl("mc.hl.noWait")
+    : state === "busy" ? tl("mc.hl.busy") : tl("mc.hl.ok");
+  const when = (t) => HM.format(new Date(t * 1000));
+  return el("div", { class: "mc-m", "data-metric": kind },
+    el("div", { class: "mc-mh" }, el("span", { class: "mc-pk", text: kind === "cpu" ? tl("mc.hl.cpu") : tl("mc.hl.mem") }),
+      el("span", { class: "mc-vd mc-vd-" + state, text: verdict })),
+    graph(h, kind),
+    el("div", { class: "mc-peak", text: tl(overThen ? "mc.hl.peakOver" : m.wait ? "mc.hl.peakFine" : "mc.hl.peak", { pct: Math.round(pct), time: when(at) }) }),
+    m.wait ? el("div", { class: "mc-peak", text: tl("mc.hl.peakWait", { pct: Math.round(m.wait[1]), time: when(m.wait[0]) }) }) : null);
+}
+function healthBlock(h) {
+  if (!h) return el("div", { class: "mc-hl mc-hl-none", text: tl("mc.hl.none") });
+  return el("div", { class: "mc-hl" },
+    el("div", { class: "mc-hlh" }, el("span", { text: tl("mc.hl.title") }),
+      h.side === "wsl" ? el("span", { class: "mc-side", text: tl("mc.hl.wsl") }) : null,
+      expEl("mc.hl.tipUse", "mc.hl.tipWait", "mc.hl.tipRule", "mc.hl.tipGap", ...(h.side === "wsl" ? ["mc.hl.tipWsl"] : []))),
+    el("div", { class: "mc-key" }, el("span", { class: "mc-k-use", text: tl("mc.hl.keyUse") }), el("span", { class: "mc-k-wait", text: tl("mc.hl.keyWait") }),
+      el("span", { class: "mc-k-over", text: tl("mc.hl.keyOver") })),
+    metric(h, "cpu"), metric(h, "mem"),
+    el("div", { class: "mc-ax" }, el("span", { text: tl("mc.hl.from") }), el("span", { text: tl("mc.hl.now") })));
+}
 function machineCard(c) {
   const follow = followWords(c.follow);
   const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : ""), "data-machine": c.name },
     el("div", { class: "mc-head" }, el("b", { class: "mc-name", text: c.name }), statusLine(c)),
     ...(c.rows.length ? c.rows.map(versionRow) : [el("div", { class: "mc-nr", text: tl("mc.row.none") })]),
     ...c.alerts.map(failLine),
-    el("div", { class: "mc-fl", title: follow.tip || null, text: follow.text }));
+    el("div", { class: "mc-fl", title: follow.tip || null, text: follow.text }),
+    healthBlock(c.health));
   return card;
 }
 

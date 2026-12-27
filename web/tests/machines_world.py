@@ -113,7 +113,8 @@ def list_file(w, letter: str, machines: list[dict]) -> None:
 def settings(w, **over):
     """A Settings that reads this world and nothing else."""
     from sala_web.config import Settings
-    s = Settings(stackshot_state=w.state, fleet_names_file=w.names, follow_machines_file=w.follow, follow_state_dir=w.fstate, heartbeat_state_dir=w.live)
+    s = Settings(stackshot_state=w.state, fleet_names_file=w.names, follow_machines_file=w.follow, follow_state_dir=w.fstate, heartbeat_state_dir=w.live,
+                 machine_health_dir=w.root / "health")
     for k, v in over.items():
         setattr(s, k, v)
     return s
