@@ -628,5 +628,26 @@ echo "== hosted-tools (a run that installs nothing must not fail at cleanup)"
 uvstep=$(awk '/^    - /{f=0} /uses: astral-sh\/setup-uv@/{f=1} f' "$ROOT/.github/actions/hosted-tools/action.yml")
 grep -qE '^ +ignore-nothing-to-cache: true( +#.*)?$' <<<"$uvstep" && ok "hosted-tools: setup-uv ignores an empty cache" || bad "hosted-tools: setup-uv needs ignore-nothing-to-cache: true"
 
+echo "== review_name.py (no workflow job named review, and no step that posts that status)"
+RN="$HOME/reviewname"; mkdir -p "$RN/.github/workflows" "$RN/.github/scripts"; git init -q "$RN"
+rn() { git -C "$RN" add -A; uv run --no-project --with pyyaml==6.0.2 python "$ROOT/.github/scripts/review_name.py" --repo "$RN" > "$RN.out" 2>&1; }
+rnwant() {   # <exit> <label>: the workflow is read from stdin
+    cat > "$RN/.github/workflows/w.yml"; rn; local got=$?
+    [ "$got" = "$1" ] && ok "review_name: $2" || bad "review_name: $2: exit $got: $(cat "$RN.out")"
+}
+printf 'on: pull_request\njobs:\n  advisory:\n    steps:\n      - id: review\n        run: echo review\n' | rnwant 0 "a step id and a word are not the name"
+printf 'on: pull_request\njobs:\n  review:\n    runs-on: x\n' | rnwant 1 "a job id"
+printf 'on: pull_request\njobs:\n  a:\n    name: Review\n' | rnwant 1 "a job name, any case"
+printf 'on: pull_request\njobs: {review: {runs-on: x}}\n' | rnwant 1 "a job in flow style"
+printf 'on: pull_request\njobs:\n  a: [\n' | rnwant 1 "a workflow that cannot be read"
+printf 'on: pull_request\njobs:\n  a:\n    steps:\n      - run: gh api repos/o/r/statuses/$SHA -f state=success -f context=review\n' | rnwant 1 "a step that posts the status"
+printf 'on: pull_request\njobs:\n  a:\n    steps:\n      - run: gh api repos/o/r/statuses/$SHA -f context=review-size\n' | rnwant 0 "another context"
+printf 'on: pull_request\njobs:\n  a:\n    runs-on: x\n' > "$RN/.github/workflows/w.yml"
+printf '#!/bin/sh\ncurl -d %s "$API/statuses/$1"\n' "'{\"context\": \"review\"}'" > "$RN/.github/scripts/post.sh"
+rn; [ $? = 1 ] && ok "review_name: a script that posts the status" || bad "review_name: a script that posts the status: $(cat "$RN.out")"
+uv run --no-project --with pyyaml==6.0.2 python "$ROOT/.github/scripts/review_name.py" --repo "$ROOT/no-such" > "$RN.out" 2>&1
+[ $? = 2 ] && ok "review_name: a checkout it cannot read is not a pass" || bad "review_name: no checkout: $(cat "$RN.out")"
+grep -qF 'python .github/scripts/review_name.py' "$ROOT/.github/workflows/tests.yml" && ok "review_name: the lint job runs it" || bad "review_name: tests.yml does not run it"
+
 [ "$fail" = 0 ] && echo "ci: pass" || echo "ci: FAIL"
 exit $fail
