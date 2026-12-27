@@ -4243,6 +4243,7 @@ function updateJump() {
   b.hidden = !show;
   b.textContent = chatScroll.unseen ? tl("app.jump.new") : "↓";
   b.classList.toggle("wide", chatScroll.unseen);
+  if (show && window.SalaAnswerFrame?.covers?.(b)) b.hidden = true;   // never over a card's frame: it is back once the frame is scrolled from under it
 }
 pane().addEventListener("scroll", () => {
   const p = pane();
