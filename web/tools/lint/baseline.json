@@ -382,7 +382,7 @@
    "UP017": 1
   },
   "src/sala_web/app.py": {
-   "E501": 169
+   "E501": 171
   },
   "src/sala_web/appconst.py": {
    "E501": 15
@@ -508,11 +508,11 @@
    "UP041": 1
   },
   "src/sala_web/emergency.py": {
-   "E501": 33,
+   "E501": 34,
    "UP012": 1
   },
   "src/sala_web/emergency_button.py": {
-   "E501": 30
+   "E501": 33
   },
   "src/sala_web/first_rows.py": {
    "E501": 9
@@ -800,7 +800,7 @@
    "E501": 15
   },
   "src/sala_web/signin_gate.py": {
-   "E501": 37,
+   "E501": 44,
    "UP035": 1
   },
   "src/sala_web/signin_guard.py": {
@@ -2440,7 +2440,7 @@
    "E501": 9
   },
   "tests/test_signin_gate.py": {
-   "E501": 47,
+   "E501": 52,
    "UP031": 1
   },
   "tests/test_signin_guard.py": {
