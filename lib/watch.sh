@@ -1471,6 +1471,7 @@ unregistered_tick() {
         _key_r kk "$sess"; present="$present""unreg.$kk "   # a pane the scan holds, exempt or not: its key is never an absent one
         if side_is "$sess"; then side=1; else side=0; fi
         agent_gate_exempt "$sess" "$side" 0 >/dev/null && continue
+        member_agent_side "$sess" >/dev/null && continue   # a member's own agent is on the board's record, not on a project's map
         cand+=("$sess")
     done <<< "$pt"
     for sess in ${cand[@]+"${cand[@]}"}; do

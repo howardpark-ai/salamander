@@ -74,7 +74,7 @@ run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" >"$T/out2" 2>&1; rc=$?
 is "a second run ends 0 and changes neither the config nor settings.json" '[ $rc = 0 ] && cmp -s "$T/cfg1" "$CFG" && cmp -s "$T/settings1" "$H/.claude/settings.json"'
 is "one member block" '[ "$(grep -c "^# >>> member install >>>" "$CFG")" = 1 ]'
 for line in SALA_CHAT_SESSION=acme-cos SALA_OWNER_EMAILS=person@example.test SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email \
-  "SALA_TRUSTED_PROXY_KEY_FILE=$T/secret/proxy.key" "SALA_BACK_CWD=$H/cos/back" SALA_AGENT_KEY_PLACED=on; do
+  "SALA_TRUSTED_PROXY_KEY_FILE=$T/secret/proxy.key" "SALA_BACK_CWD=$H/cos/back" 'SALA_MEMBER_AGENTS="acme-cos acme-cos-back"' SALA_AGENT_KEY_PLACED=on; do
   is "config: $line" 'grep -qxF "$line" "$CFG"'
 done
 is "settings.json: what was there is kept, sala's hooks are added once" 'python3 -I -c "
@@ -163,6 +163,7 @@ DENY="$NH/.config/salamander/clean-text-deny"; mkdir -p "${DENY%/*}"; printf 'zz
 is "a node install ends 0 and leaves another user's key file alone" '[ $rc = 0 ]'
 [ $rc = 0 ] || sed 's/^/    /' "$T/node"
 is "a node: no chat session, no unit-gap pass" 'grep -qxF "SALA_CHAT_SESSION=" "$NCFG" && grep -qxF SALA_UNIT_GAPS=off "$NCFG"'
+is "a node: no member agents, so spawn accepts no name from the board's record" '! grep -q "^SALA_MEMBER_AGENTS=" "$NCFG"'
 is "a node: units are linked to the checkout, no roles, no update timer" '[ "$(readlink "$NU/sala-watch.timer")" = "$NH/salamander/systemd/sala-watch.timer" ] && [ -L "$NU/sala-follow.service" ] && [ ! -e "$NH/cos" ] && [ ! -e "$NU/sala-member-update.timer" ]'
 # sala-follow on a fresh account: Claude Code has not run, so there is no ~/.claude/sessions yet
 env -i HOME="$NH" PATH="$T/bin" LANG=C.UTF-8 timeout 3 "$UB/sala" follow >"$T/follow" 2>&1; rc=$?
