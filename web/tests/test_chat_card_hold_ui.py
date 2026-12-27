@@ -6,7 +6,9 @@ Held here:
     that changes;
   - a frame made again for an item (a newer reply takes the card) starts at the height the last one said, not at the
     first guess;
-  - a frame that says its question changed keeps its room until the new question says its own height.
+  - a frame that says its question changed keeps its room until the new question says its own height;
+  - the room a shrunk card keeps goes with a frame that closes, and once the card is out of view;
+  - a new reply still takes the thread to its end after a card there has grown.
 """
 
 from __future__ import annotations
@@ -153,3 +155,41 @@ def test_the_jump_button_never_lies_over_a_cards_frame(served, browser, monkeypa
     browser.evaluate("document.querySelector('#chat-pane').scrollTop = 0; ''")
     settle(browser)
     assert browser.evaluate("document.querySelector('#jump').hidden") is False, seen   # back once no frame is under it
+
+
+ROOM = "((f) => f.parentElement.style.minHeight)"
+FROM_END = "((p) => p.scrollHeight - p.scrollTop - p.clientHeight)(document.querySelector('#chat-pane'))"
+
+
+def open_at_end(browser, served, monkeypatch, frames) -> None:
+    """One card at the end of a long thread, its frame 420 px high."""
+    open_answer(browser, served, monkeypatch, [frames.row(1)],
+                replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]",))
+    ready(frames, "1")
+    wait(browser, f"{card_frame(0)}.style.height === '200px'")
+    settle(browser)
+    grow(browser, 0, 420)
+
+
+def test_a_closed_frames_card_keeps_no_room(served, browser, monkeypatch, frames):
+    open_at_end(browser, served, monkeypatch, frames)
+    say(browser, card_frame(0), state="closed")
+    wait(browser, f"{CARDS}[0].offsetHeight < 150")
+
+
+def test_the_room_a_shrunk_card_keeps_goes_once_it_is_out_of_view(served, browser, monkeypatch, frames):
+    open_at_end(browser, served, monkeypatch, frames)
+    grow(browser, 0, 60)
+    assert browser.evaluate(f"{ROOM}({card_frame(0)})") != ""
+    browser.evaluate("document.querySelector('#chat-pane').scrollTop = 0; ''")
+    settle(browser)
+    assert browser.evaluate(f"{ROOM}({card_frame(0)})") == ""
+
+
+def test_a_new_reply_takes_the_end_after_a_card_there_grew(served, browser, monkeypatch, frames):
+    open_at_end(browser, served, monkeypatch, frames)
+    assert browser.evaluate(FROM_END) > 80
+    append(served, assistant("Noted, the venue is booked.", 3))
+    wait(browser, "document.querySelector('#chat').textContent.includes('the venue is booked')")
+    settle(browser)
+    assert browser.evaluate(FROM_END) <= 2
