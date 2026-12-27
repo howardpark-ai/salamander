@@ -337,7 +337,8 @@ example above keeps the default name, so add the line, which signs everyone out 
 owner is refused too.
 
 **The terminal is ttyd, which the app never sees.** The proxy has to ask before it hands `/tty/` over: `GET /api/tty-auth` on sala-web answers `204`
-to the owner and `403` to anyone else (`204` to everyone while no list is set). The second example above does it with a `forward_auth` of its own for
+to the owner and `403` to anyone else (`204` to everyone while no list is set; a request naming the emergency cookie with no live session or identity
+is refused first, *Require a sign-in*, below). The second example above does it with a `forward_auth` of its own for
 `/tty`. That question must carry the identity the app's own requests carry: the browser's cookies pass by themselves, and if your proxy adds the
 identity header or the shared key to what it sends sala-web, add the same `header_up` lines to this `forward_auth`. A proxy that cannot ask (the
 cloudflared tunnel above) leaves ttyd to the login alone, so that login must admit only the owner. An install made from the example before this text
@@ -350,7 +351,9 @@ program can open, a second site block, a tunnel with no login) reaches the same 
 the page said "not signed in" and the server still served the chat, the session list, board items, transcripts, images and the upload.
 
 `SALA_REQUIRE_SIGNIN=1` (the environment, else sala's config file; `1`, `true`, `on` or `yes`; read on each request, no restart) puts one guard in front of
-every route and every websocket, including any route added later. It is off by default, and with it off nothing changes. With it on, a request is served
+every route and every websocket, including any route added later. It is off by default, and with it off nothing changes, save for a request whose Cookie
+header names the emergency link's cookie (`__Host-sala_emergency`, `web/docs/spec/emergency-link.md`): that one is judged as if the setting were on,
+so a value that is no live emergency session opens nothing. With it on, a request is served
 only when it is on the list below or it carries an identity: the app's own session cookie, the header named by `SALA_OWNER_IDENTITY_HEADER`, or a gate
 cookie the proxy vouches for through `SALA_ACCOUNT_SOURCE` (the same lookup the owner check uses; the proxy's answer is kept in memory for 60 s, so it is asked
 once per cookie a minute, not once per request). Whether `SALA_OWNER_EMAILS` is set does not matter: the guard asks only whether there is an identity, and an

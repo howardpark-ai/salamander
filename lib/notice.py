@@ -90,8 +90,8 @@ def parse_when(v, now):
     import datetime
     try:
         d = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
-        raise Refuse("--until '%s' is not an epoch, a span like 12h or 7d, or an ISO 8601 time" % v)
+    except ValueError as e:
+        raise Refuse("--until '%s' is not an epoch, a span like 12h or 7d, or an ISO 8601 time" % v) from e
     if d.tzinfo is None:
         d = d.replace(tzinfo=datetime.timezone.utc)
     return int(d.timestamp())
@@ -326,8 +326,8 @@ def cmd_deliver(args):
         with locked():
             try:
                 st = os.stat(NOTICES)
-            except OSError:
-                raise ValueError
+            except OSError as e:
+                raise ValueError from e
             rows = [r for r in read_notices() if r[3] > now]
             prev = seen_id(sid)
             new = [r for r in rows if r[0] > prev]

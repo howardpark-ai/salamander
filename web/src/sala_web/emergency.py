@@ -87,6 +87,12 @@ def cookie_value(header: str | None) -> str:
     return ""
 
 
+def named(headers: list[str]) -> bool:
+    """Whether any of these Cookie headers names the emergency cookie, whatever its value: what stands the sign-in guard where no sign-in is
+    asked (signin_guard.py)."""
+    return any(eq and name == COOKIE for header in headers for name, eq, _ in (piece.strip().partition("=") for piece in header.split(";")))
+
+
 class Store:
     """The files. `directory`, `clock` (epoch seconds) and `mono` (seconds since start) are what a test hands in."""
 
