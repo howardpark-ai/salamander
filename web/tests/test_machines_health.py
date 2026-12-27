@@ -79,11 +79,27 @@ def fake_ssh(tmp_path, monkeypatch, body):
     return log
 
 
-def test_a_windows_machine_is_read_inside_its_wsl(tmp_path, monkeypatch):
-    answer = tmp_path / "answer"
-    answer.write_text(reading(release="6.0.0-microsoft-standard-WSL2"))
-    fake_ssh(tmp_path, monkeypatch, f'case "$last" in wsl.exe*) cat "{answer}";; *) exit 1;; esac')
+def fake_windows(tmp_path, monkeypatch, running):
+    """A machine whose ssh login has no `sh`; `wsl.exe --list --running` names `running`, in UTF-16 as wsl.exe writes it."""
+    (tmp_path / "running").write_bytes("".join(f"{n}\r\n" for n in running).encode("utf-16-le"))
+    (tmp_path / "answer").write_text(reading(release="6.0.0-microsoft-standard-WSL2"))
+    return fake_ssh(tmp_path, monkeypatch, f'''case "$last" in
+"wsl.exe --list --running --quiet") cat "{tmp_path}/running";;
+"wsl.exe -d "*" -e sh -s") cat "{tmp_path}/answer";;
+*) exit 1;;
+esac''')
+
+
+def test_a_windows_machine_is_read_inside_its_running_wsl(tmp_path, monkeypatch):
+    log = fake_windows(tmp_path, monkeypatch, ["Some-Distro-1.0"])
     assert H.parse(H.probe("alpha-box"), 1)["side"] == "wsl"
+    assert log.read_text().splitlines()[-1] == "wsl.exe -d Some-Distro-1.0 -e sh -s"
+
+
+def test_a_stopped_wsl_is_not_started(tmp_path, monkeypatch):
+    log = fake_windows(tmp_path, monkeypatch, [])
+    assert H.probe("alpha-box") == ""
+    assert log.read_text().splitlines() == ["sh -s", "wsl.exe --list --running --quiet"]
 
 
 def test_a_machine_ssh_cannot_reach_is_asked_once(tmp_path, monkeypatch):

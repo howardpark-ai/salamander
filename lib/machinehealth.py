@@ -206,19 +206,27 @@ def targets(setting) -> list[tuple[str, str | None]]:
     return out
 
 
+def _ask(target: str, command: str) -> tuple[int | None, str]:
+    """`command` on `target` ("" = `sh -s` here) with the PROBE on stdin: (exit code, stdout); (None, "") when it could not run."""
+    argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, command] if target else ["sh", "-s"]
+    try:
+        r = subprocess.run(argv, input=PROBE, capture_output=True, text=True, errors="replace", timeout=SSH_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+    return r.returncode, r.stdout if r.returncode == 0 else ""
+
+
 def probe(target: str) -> str:
     """The PROBE's output from `target` ("" = here); "" when it did not answer. ssh's own messages are not kept: they name addresses.
-    A Windows machine's ssh login is a Windows shell, where `sh` fails: when the other side was reached and the command failed (ssh's
-    own failure is 255), the probe is asked again of that machine's default WSL distribution."""
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target]
-    for argv in ([*ssh, "sh -s"], [*ssh, "wsl.exe -e sh -s"]) if target else (["sh", "-s"],):
-        try:
-            r = subprocess.run(argv, input=PROBE, capture_output=True, text=True, errors="replace", timeout=SSH_TIMEOUT)
-        except (OSError, subprocess.TimeoutExpired):
-            return ""
-        if r.returncode in (0, 255):
-            break
-    return r.stdout if r.returncode == 0 else ""
+    A Windows machine's ssh login answers with a Windows command interpreter, where `sh` fails: when the other side was reached and the
+    command failed (ssh's own failure is 255), the probe is asked of a WSL distribution that is already running. A stopped WSL is left
+    stopped (no reading): started for each sample it would boot and shut down again between two, and no two readings would share a boot."""
+    rc, out = _ask(target, "sh -s")
+    if not target or rc in (None, 0, 255):
+        return out
+    running = _ask(target, "wsl.exe --list --running --quiet")[1].replace("\0", "").splitlines()  # wsl.exe writes UTF-16
+    distro = next((ln.strip() for ln in running if NAME_RE.fullmatch(ln.strip())), None)
+    return _ask(target, f"wsl.exe -d {distro} -e sh -s")[1] if distro else ""
 
 
 def sample(dry: bool = False) -> int:

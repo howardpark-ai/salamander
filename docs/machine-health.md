@@ -14,8 +14,8 @@ task was stalled on memory at once 10% of the time or more (PSI memory `full`). 
 ## Collecting
 
 `lib/machinehealth.py sample` reads every machine the tab lists: this box's `/proc` directly, the others over ssh (`BatchMode`, the
-`Host` alias of the fleet's ssh file). Nothing is installed on them and no page view runs ssh. Where the ssh login is a Windows shell,
-the reading is taken inside that machine's default WSL distribution (`wsl.exe`), which starts the distribution if it is stopped.
+`Host` alias of the fleet's ssh file). Nothing is installed on them and no page view runs ssh. Where the ssh login is a Windows one,
+the reading is taken inside a WSL distribution that is already running (`wsl.exe`). A stopped WSL is not started: that machine shows a gap.
 
 Register it once, on the box that runs sala, after the change is deployed. salamander takes unit files by branch and pull request,
 so `--checkout` is a fresh worktree of the deployed main:
