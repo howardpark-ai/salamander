@@ -143,19 +143,8 @@ salamander ci-runs example-org/demo-web --sha "$(git rev-parse HEAD)" --text || 
 
 ## What release.sh does with it
 
-`release.sh` runs stackshot's release engine, which asks `salamander ci-runs` about the commit it waits for and, like what is
-described below, only ever waits longer because of the answer. The command names and settings in the rest of this section are
-`release.legacy.sh`'s.
-
-`release.legacy.sh` waits for a PR's checks by reading the commit's check runs every minute. Now, each look first asks `cipoll.py pending`: when the file
-for the repo is fresh (`SALA_RELEASE_CIFILE_MAX_AGE`, 120 s; `0` = never use the file) **and lists a workflow run of that commit that has not completed**,
-the look makes no check-runs call and the release goes on waiting (one log line: `… 1 of 1 run(s) of 0123456 not completed (file 18s old); waiting on the ci-runs file, no GitHub call`).
-In every other case, which is: the run is listed as completed, no run of the commit is listed, the file is missing, stale or unreadable, or this checkout has no `lib/cipoll.py`,
-the look is the check-runs read it always was, through `gh_read` with its ETag and its 60 s shared cache, and **that read alone decides pass or fail**. So the
-file can only make a release wait, never pass or fail one, and no gate is weaker; what it saves is the wait's calls (the bulk of a release's cost: the 5 to 45
-minutes a run takes).
-Two consequences: a failing job is noticed when the file shows the workflow run completed (a minute or two after it fails, the run's other jobs having to finish
-first), not at the moment the job fails as the check-runs read did; and a check run that belongs to no workflow run is read only once the workflow runs are done.
+`release.sh` runs stackshot's release engine, which asks `salamander ci-runs` about the commit it waits for and only ever waits
+longer because of the answer.
 
 ## Adding a repo
 

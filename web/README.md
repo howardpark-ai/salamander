@@ -1261,6 +1261,16 @@ With `SALA_OWNER_EMAILS` set, every page, route, stream and the terminal answer 
 **Advanced** switch in the sidebar foot and what it brings (the Machines row of the Sessions group, and the fleet pieces of the page) are the
 owner's too.
 
+**The Machines and Usage analysis pages are an admin's** (next paragraph); what follows about their tabs, rows and addresses is for an owner who is one.
+
+**The admin pages.** `/machines`, `/usage`, `GET /api/machines` and `GET /api/usage` (with `/api/usage/digest` and `/api/usage/replies`) ask the owner's
+rule first and then the person's role. Where a board server is named (`SALA_SIGNIN_CHECK_URL`, 217), only its yes with the reason `admin` for the
+request's identity passes: a yes with any other reason gets `403`, and the served page has no Machines, Usage or Runners entry (`<html data-admin="0">`).
+An account it answers no, a request it gives no answer for and a request with no identity are refused before this, as on every page (217). The role
+is not read from an address list. With no board server named there are no roles, and the owner's rule is all. An emergency session is an admin's. The
+Runners page is the board's own: the board refuses it and its data to anyone but its admin. The refusal of a yes that is not an admin's is one log line,
+`access refused: '<path>', admin only`.
+
 **The Usage analysis is the one fleet piece the owner keeps with Advanced off.** The Overview's tab bar then holds the Usage analysis tab alone (Reload at its
 right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Machines tab
 and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage`, and the gate row says `when: "owner"`
@@ -2569,6 +2579,7 @@ No token, nonce, secret or cookie value is ever logged, stored or echoed. A rest
 
 The board server can answer whether an address may sign in (stackshot's client contract, *May this address sign in?*). **Where `SALA_SIGNIN_CHECK_URL` names a board server, its answer decides who may use this server** (`src/sala_web/signin_gate.py`), so the board's account list is the only list: `SALA_OWNER_EMAILS` and `SALA_APP_ALLOWED_EMAILS_FILE` are no longer read for who gets in (the emergency button alone still reads `SALA_OWNER_EMAILS`, while the board server does not answer: *The emergency link*). Neither the setting's line nor the file is removed or rewritten by anything here; they are just not read. With no board server named, those two lists decide as before (*The owner's accounts*, *The app's native Google sign-in*).
 
+- **The admin pages ask more of the answer.** With the URL set, the Machines and Usage analysis pages and their data pass only a yes with the reason `admin` (046, *The admin pages*).
 - **Setting.** `SALA_SIGNIN_CHECK_URL` is the address of the board server to ask (`http://` or `https://`, normally the address the other stackshot calls go to), in the environment or sala's config file, read on each request. A value that is not such an address refuses everyone rather than falling back to the lists. `SALA_SIGNIN_CHECK_DECIDES` has nothing to add where this is set, whatever it says; without this setting, `SALA_SIGNIN_CHECK_DECIDES=1` (also `true`, `on`, `yes`) refuses everyone, as before.
 - **Its own key.** The question goes with a pass of this server's own key, sender `sala-web`: run `sala stackshot-key enroll --web` on this machine once, and the board's owner approves it there. It is a second key beside the one `enroll` makes without `--web`, which stays as it is. **Until that key is approved everyone is refused but the emergency link**, and the same with `SALA_STACKSHOT_PASS=off`. The server says so in its journal when it starts: `sign-in gate: no pass for this server's sala-web key ... Run `sala stackshot-key enroll --web` on this machine and approve the sala-web key on the board server.`
 - **Who is asked about.** Every identity a request carries: the app's session cookie, the forwarded identity header (`SALA_OWNER_IDENTITY_HEADER`), the gate's cookie (`SALA_ACCOUNT_SOURCE`). A request with no identity gets in nowhere but the sign-in doors, the manifest and the icons, whether `SALA_REQUIRE_SIGNIN` is set or not. The app's Google sign-in still needs its client id and session secret files, but no allow-list file.
@@ -2605,6 +2616,7 @@ sala sign-in-link --url https://web.example.test    # or says where the web serv
 - **One use, 10 minutes.** A new link replaces the one before. At most 5 are issued in 10 minutes.
 - **Opening it** shows a page with one **Sign in** button. The code is after the link's `#`, which a browser does not send, so no access log holds it and a chat or mail preview that fetches the address uses nothing up. The button posts the code to `POST /app-signin/link` (5 tries a minute for one client, 120 for the process; one answer for every failure).
 - **The session** is one hour in that browser (cookie `__Host-sala_emergency`), with the owner's rights, passing `SALA_REQUIRE_SIGNIN`. There is one at a time: the next use of a link ends it, and so does `/app-signin/signout`. HTTPS only, as the cookie is `Secure`.
+- **A cookie that is not a live session opens nothing.** A request naming the cookie needs a live emergency session or an identity, also where nothing else asks for a sign-in: a front server may keep such a request here on the cookie's name alone. A browser left with an ended session's cookie is refused until the cookie expires or a new emergency sign-in replaces it.
 - **Kept** in `${XDG_STATE_HOME:-~/.local/state}/salamander/web-signin-link/` (folder 700, files 600): `state.json` holds the SHA-256 of the live code and of the live session cookie, never a code or a cookie. Removing the folder ends both. `events.log` has a line for every issue, use, refusal and sign-out (a save that failed is logged as failed, not as done), and the service's journal has the web server's own.
 - **A proxy's login stays in front.** `/app-signin/link` is behind the sign-in proxy like every path the proxy is not told to skip, so the link works for a person who can still pass that login. Through the board's relay it needs the board server; use the web server's own address, and name it in `SALA_SIGNIN_LINK_URL` where `SALA_SESSION_URL` names the board's. A front server that sends this address's pages on to the board server must leave this page, and every request carrying the session cookie, where they are.
 
@@ -3085,6 +3097,7 @@ Settings (environment):
 | Variable | Default |
 |---|---|
 | `SALA_WEB_SOCKET` (or `--socket`) | `$XDG_RUNTIME_DIR/sala-web/sala-web.sock`. Also read from sala's config file. Pins the socket path: `../install.sh --web` writes it as `sala-web.socket`'s `ListenStream=` (the path the app is handed under socket activation), and a manual run binds it |
+| `SALA_WEB_ROLE` | empty, the whole app. `screen` draws the screens only: no background loop, no tmux, and no session route or terminal (`../docs/web-proxy.md`, *Screens on one machine, sessions on another*). Any other value stops the start. Also read from sala's config file |
 | `SALA_WEB_STATE_DIR` | `$XDG_STATE_HOME/sala-web`. Also read from sala's config file, where sala's watch reads the same setting (`quota-<lane>.json`) |
 | `SALA_WEB_COMPAT_SOCKET` | empty. An old socket path the app links to its own socket at start, when the path's parent directory exists (*Renamed units*); written by the migration only |
 | `SALA_WEB_COMPAT_TTYD_SOCKET` | empty. The same for ttyd's old socket path, linked to `SALA_WEB_TTYD_SOCKET` |

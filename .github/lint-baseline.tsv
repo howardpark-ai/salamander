@@ -146,10 +146,6 @@ shellcheck	lib/webunits.sh	SC2088	1
 shellcheck	lib/webunits.sh	SC2148	1
 shellcheck	lib/where.sh	SC2148	1
 shellcheck	lib/wrapup.sh	SC2148	1
-shellcheck	release.legacy.sh	SC1007	10
-shellcheck	release.legacy.sh	SC2046	1
-shellcheck	release.legacy.sh	SC2155	1
-shellcheck	release.legacy.sh	SC2164	1
 shellcheck	tests/afterrelease.sh	SC2010	1
 shellcheck	tests/agentkey.sh	SC1007	1
 shellcheck	tests/agentkey.sh	SC1090	3
@@ -320,11 +316,6 @@ shellcheck	tests/recordlive.sh	SC1007	1
 shellcheck	tests/regenpr.sh	SC2043	1
 shellcheck	tests/release-daily.sh	SC1083	2
 shellcheck	tests/release-daily.sh	SC2010	1
-shellcheck	tests/release-legacy.sh	SC1007	2
-shellcheck	tests/release-legacy.sh	SC2010	2
-shellcheck	tests/release-legacy.sh	SC2155	1
-shellcheck	tests/release-legacy.sh	SC2178	1
-shellcheck	tests/release-legacy.sh	SC2318	1
 shellcheck	tests/rename.sh	SC1007	7
 shellcheck	tests/rename.sh	SC2010	2
 shellcheck	tests/rename.sh	SC2155	1

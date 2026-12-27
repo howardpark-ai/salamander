@@ -14,6 +14,13 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const c of kids) if (c != null) n.append(c);
   return n;
 };
+// the saved order first; entries not in it keep the server's order after them (so Unregistered stays last unless moved). Here and not in app.js: the first
+// rows put the lane cards in the saved order before app.js is in (sessions.js drawCards)
+function inOrder(items, saved, keyOf = (x) => x.key) {
+  const idx = new Map((saved || []).map((k, i) => [k, i]));
+  const listed = items.filter((x) => idx.has(keyOf(x))).sort((a, b) => idx.get(keyOf(a)) - idx.get(keyOf(b)));
+  return [...listed, ...items.filter((x) => !idx.has(keyOf(x)))];
+}
 // the v3 sidebar's state on a wide screen with nothing opened on this page yet (v3-rail.js draws it; first-rows.js sets it ahead, so the rows do not move): this
 // browser's saved choice, else open from SIDE_WIDE and folded below
 const SIDE_KEY = "sala-v3-side", SIDE_WIDE = "(min-width: 1100px)";
