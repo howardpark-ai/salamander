@@ -716,14 +716,19 @@ stuckrun SALA_STACKSHOT_CLIENT="$HOME/fake-client-refuses.py"
 [ "$(mval "$RT" state)" = stuck ] && tmux has-session -t "=$E8" 2>/dev/null && [ -f "$AUTO/$E8" ] && ok "a refused auto retire is stuck, the session and its marker stand" || bad "state=$(mval "$RT" state) — $(tail -5 "$HOME/run-stuck.out")"
 waitfor "[ \"\$(told)\" = 1 ]" 20 && ok "...the lead is told in its inbox" || bad "lead inbox: $(cat "$LEADLOG")"
 [ ! -s "$POSTS" ] && ok "...and nothing is posted" || bad "posted: $(cat "$POSTS")"
+grep -q "tries it again only while auto spawn is on, the board says the item is completed and this same session is still live and idle" "$LEADLOG" && ok "...and is told when a retry happens, not that one always does" || bad "retry wording: $(cat "$LEADLOG")"
 stuckrun SALA_STACKSHOT_CLIENT="$HOME/fake-client-refuses.py"
 [ "$(mval "$RT" state)" = stuck ] && [ "$(told)" = 1 ] && [ ! -s "$POSTS" ] && ok "tried again by the tick and stuck again: no second word" || bad "again: state=$(mval "$RT" state) told=$(told) posts=$(cat "$POSTS")"
 printf '%s\n' '#!/bin/bash' 'echo "{\"items\":[{\"shown\":\"ops#5\",\"roles\":[\"mover\"]}]}"' > "$HOME/items-open.sh"
 : > "$LEADLOG"; rm -f "$AUTO/.told-$E8"
 stuckrun SALA_RETIRE_ITEMS_CMD="bash $HOME/items-open.sh"   # the item is taken up between the tick and the run
 [ "$(mval "$RT" state)" = stuck ] && tmux has-session -t "=$E8" 2>/dev/null && [ "$(told)" = 0 ] && [ ! -s "$POSTS" ] && ok "a session that still moves an open item: the retire is withdrawn, nobody is told" || bad "open item: state=$(mval "$RT" state) told=$(told) posts=$(cat "$POSTS")"
+leadline=$(grep '^lead=' "$AUTO/$E8"); sed -i 's/^lead=.*/lead=delta-gone-engineer/' "$AUTO/$E8"; rm -f "$AUTO/.told-$E8"; : > "$OPLOG"
+stuckrun SALA_STACKSHOT_CLIENT="$HOME/fake-client-refuses.py"
+grep -q "reply FAILED: delta-gone-engineer has no live pane" "$OPLOG" && ! grep -q "Slack post stands" "$OPLOG" && ok "nobody to tell: the op log does not claim a Slack post" || bad "op log: $(cat "$OPLOG")"
+sed -i "s/^lead=.*/$leadline/" "$AUTO/$E8"
 stuckrun
-[ "$(mval "$RT" state)" = done ] && ! tmux has-session -t "=$E8" 2>/dev/null && ok "once the cause is gone the tick's next retire ends it" || bad "retry: state=$(mval "$RT" state) — $(tail -5 "$HOME/run-stuck.out")"
+[ "$(mval "$RT" state)" = "done" ] && ! tmux has-session -t "=$E8" 2>/dev/null && ok "once the cause is gone the tick's next retire ends it" || bad "retry: state=$(mval "$RT" state) — $(tail -5 "$HOME/run-stuck.out")"
 tmux kill-session -t "=gamma-bar-engineer" 2>/dev/null
 
 echo "== the marker is bound to its session: another session under the name, an old marker, the matching one"

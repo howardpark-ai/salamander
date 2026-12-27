@@ -477,6 +477,26 @@ PY
 out=$(SALA_STACKSHOT_CLIENT="$HOME/sub-client.py" "$SALA" retire sala-rq30 --keep-web 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(lastcall)" = "post project-agent-retire projects/foo sala-rq30 --sender sala-retire" ] && ! tmux has-session -t =sala-rq30 2>/dev/null \
     && ok "a session filed on a sub-page: stackshot is asked about the hub page, the retire goes on" || bad "sub-page: rc=$rc calls=$(ncalls) last=$(lastcall) $out"
+# a 400 that names no usable hub key: the first refusal stands, the pane is left alone and nothing else is asked
+cat > "$HOME/badhub-client.py" <<'PY'
+import os, sys
+a = sys.argv[1:]
+open(os.environ["HOME"] + "/client-calls.txt", "a").write("\x1f".join(a) + "\n")
+if a[:2] != ["post", "project-agent-retire"]:
+    sys.exit(1)
+if a[2] == "projects/foo/part":
+    print("stackshot: [400] %s is not a hub page: the agents map is kept on %s; retire the agent there" % (a[2], os.environ["BADHUB"]), file=sys.stderr); sys.exit(1)
+print('{"result": "line removed"}')
+PY
+i=0
+for badhub in nowhere/x projects projects/Foo projects/foo-- projects/foo_bar; do
+    i=$((i + 1)); tagged "sala-rq3$i" "0a00003$i-0000-4000-8000-0000000000c$i" projects/foo/part
+    : > "$CALLS"
+    out=$(BADHUB=$badhub SALA_STACKSHOT_CLIENT="$HOME/badhub-client.py" "$SALA" retire "sala-rq3$i" --keep-web 2>&1); rc=$?
+    [ "$rc" != 0 ] && [ "$(ncalls)" = 1 ] && tmux has-session -t "=sala-rq3$i" 2>/dev/null \
+        && ok "a 400 naming the hub '$badhub': the refusal stands, the pane is left alone" || bad "hub '$badhub': rc=$rc calls=$(ncalls) last=$(lastcall) $out"
+    tmux kill-session -t "=sala-rq3$i" 2>/dev/null
+done
 # the exceptions: a throwaway's name, a side session; stackshot is not asked even when it would refuse
 mode 409; n0=$(ncalls)
 hand sala-test-thrw "$UQ4" sala-test-thrw; "$SALA" adopt sala-test-thrw >/dev/null 2>&1; "$SALA" sessions tag sala-test-thrw --project projects/foo --role front >/dev/null 2>&1
