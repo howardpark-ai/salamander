@@ -30,6 +30,7 @@ unix sockets only (mode 0600, in a 0700 directory), never on a TCP port: a loopb
 - One path is meant to be let through without a login: `POST /app-signin/pickup`, where the Android app trades a one-time code and its verifier
   for the cookie of a sign-in made at `/app-signin/start` (`web/docs/spec/app-sign-in.md`). The app has no cookie yet, so a proxy that
   carries that app skips its login for this one path and no other (`start` stays behind the login). The route guards itself: single-use codes, a 60 s life, a verifier check, a rate limit, one answer for every failure.
+- Where the app's sign-in returns over a verified app link (`SALA_APP_LINK_URL`, `web/docs/spec/app-sign-in.md`), two public GETs are let through as well, on the link's host: `/.well-known/assetlinks.json` (no sign-in and no redirect, or Android rejects it) and `/app-signin/done` (a fixed page).
 - Serve it over HTTPS only. A login over plain HTTP is a password in the clear.
 - Check it from outside the machine when you are done (*Check it*, below). A route that answers without asking for credentials is a bug
   to fix before anything else.
@@ -552,7 +553,7 @@ their settings from `/etc/sala-screen/env` (systemd's `NAME=value`, full paths, 
 | `SALA_BOARD_URL`, `SALA_BOARD_ORIGINS` | optional: where a browser with no sign-in is sent, and the page's board links |
 | `SALA_OWNER_EMAILS`, `SALA_OWNER_IDENTITY_HEADER`, `SALA_REQUIRE_SIGNIN`, `SALA_TRUSTED_PROXY_KEY_HEADER`, `SALA_OWNER_NAME` | optional: as on the first machine |
 | `SALA_APP_SESSION_SECRET_FILE`, `SALA_APP_GOOGLE_CLIENT_ID_FILE`, `SALA_APP_GOOGLE_AZP_FILE` | optional: the Android app's sign-in, off without the first two (`web/readme/216-the-app-google-sign-in.md`) |
-| `SALA_APP_ORIGINS`, `SALA_APP_SIGNIN_SCHEME`, `SALA_WEB_PATH_PREFIX` | optional: as on the first machine |
+| `SALA_APP_ORIGINS`, `SALA_APP_SIGNIN_SCHEME`, `SALA_APP_SIGNIN_LINK_ONLY`, `SALA_APP_LINK_URL`, `SALA_APP_LINK_PACKAGE`, `SALA_APP_LINK_CERT_SHA256`, `SALA_WEB_PATH_PREFIX` | optional: as on the first machine |
 | `SALA_CHAT_SESSION`, `SALA_BRAND_SUFFIX`, `SALA_CANVAS_FORWARD`, `SALA_CANVAS_FORWARD_URL` | optional: as on the first machine; the pages served there read them |
 | `SALA_HELP_SESSION` | optional: as on the first machine; the Get Help chip is drawn only where that machine's session registry names the session |
 

@@ -4,9 +4,13 @@ The app is a WebView, where Google's sign-in refuses to run, so it opens the sig
 gate's session cookie) home through a one-time code, the way an OAuth client with PKCE does:
 
   GET  /app-signin/start?c=<challenge>&s=<state>   with a gate cookie: stores the cookie under a random code for 60 s, 303 to the app's scheme
+                                                    (with &r=link and app links set up, to an https link on sala's host instead;
+                                                    with SALA_APP_SIGNIN_LINK_ONLY on, that link is the only return)
                                                     or, with no cookie, from the board's relay (the proxy key plus the identity header, an owner on the
                                                     app's list, or one the board server answers yes for while its answer decides): stores the address; pickup then mints the app's own __Host-sala_app cookie for it
   POST /app-signin/pickup                           the app gives the code and its verifier; answers the cookies once
+  GET  /app-signin/done                             what a browser shows when the https link did not open the app: a fixed page (the code is after "#", never sent)
+  GET  /.well-known/assetlinks.json                 Android's check that the app may open this host's links; the package and certificate are settings
 
 start sits behind the gate like every other path. pickup has NO sign-in in front of it (the app has no cookie yet), so it is the one open
 door and is strict: a code is deleted the moment it is looked up (right verifier or wrong, live or expired), the verifier is compared in constant
@@ -33,12 +37,12 @@ from urllib.parse import parse_qs, quote
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from . import owner as OW
 from . import wheresight
-from .config import path_prefix
+from .config import path_prefix, sala_setting
 from .door import is_key_door, left_of_hops
 from .owner import proxy_key_matches
 
@@ -46,6 +50,19 @@ log = logging.getLogger("sala_web")
 
 DEFAULT_SCHEME = "hp.ops.calltest.trial"
 SCHEME_ENV = "SALA_APP_SIGNIN_SCHEME"
+# the https return (RFC 8252 7.2): sala's address as the phone reaches it, the app's package, its signing certificate's SHA-256 fingerprints
+LINK_URL_SETTING = "SALA_APP_LINK_URL"
+LINK_PACKAGE_SETTING = "SALA_APP_LINK_PACKAGE"
+LINK_CERT_SETTING = "SALA_APP_LINK_CERT_SHA256"
+DEFAULT_PACKAGE = "hp.ops.calltest"
+LINK_ONLY_SETTING = "SALA_APP_SIGNIN_LINK_ONLY"   # on: a start that does not ask for the link is refused
+DONE_PATH = "/app-signin/done"
+ASSETLINKS_PATH = "/.well-known/assetlinks.json"
+LINK_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9_-]+)*")
+PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
+FINGERPRINT_RE = re.compile(r"[0-9A-F]{2}(:[0-9A-F]{2}){31}")
+DONE_PAGE = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+             '<title>sala</title><p>This page did not open the sala app. Close it and start the sign-in again from the app.</p></html>')
 SCHEME_RE = re.compile(r"^[a-z][a-z0-9.+-]{2,60}$")
 CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 STATE_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
@@ -86,6 +103,27 @@ def gate_cookies(header: str | None) -> list[tuple[str, str]]:
 def scheme_from_env() -> str:
     v = os.environ.get(SCHEME_ENV, "")
     return v if SCHEME_RE.fullmatch(v) else DEFAULT_SCHEME
+
+
+def app_statements() -> list[dict]:
+    """The assetlinks.json content, or [] when the package or a fingerprint is unset or malformed (all of them must be well formed)."""
+    package = sala_setting(LINK_PACKAGE_SETTING, DEFAULT_PACKAGE).strip()
+    prints = [p.strip().upper() for p in sala_setting(LINK_CERT_SETTING).split(",") if p.strip()]
+    if not (PACKAGE_RE.fullmatch(package) and prints and all(FINGERPRINT_RE.fullmatch(p) for p in prints)):
+        return []
+    return [{"relation": ["delegate_permission/common.handle_all_urls"],
+             "target": {"namespace": "android_app", "package_name": package, "sha256_cert_fingerprints": prints}}]
+
+
+def link_only() -> bool:
+    """Whether the custom scheme return is off. Off unless set to 1, on, yes or true."""
+    return sala_setting(LINK_ONLY_SETTING).strip().lower() in ("1", "on", "yes", "true")
+
+
+def return_link() -> str:
+    """The https address the sign-in returns to, or "" when app links are not set up (no usable address, or no assetlinks.json to back it)."""
+    base = sala_setting(LINK_URL_SETTING).strip().rstrip("/")
+    return base + DONE_PATH if LINK_URL_RE.fullmatch(base) and app_statements() else ""
 
 
 class AppSignin:
@@ -193,6 +231,16 @@ def routes(signin: AppSignin, owners=None, app_google=None) -> list[Route]:
         c, s = request.query_params.get("c", ""), request.query_params.get("s", "")
         if not (CHALLENGE_RE.fullmatch(c) and STATE_RE.fullmatch(s)):
             return refuse(400, "bad request", "bad start")
+        back = f"{signin.scheme}://signin?"
+        if "r" in request.query_params:   # the app asks for the https link; installed apps send no r and get the scheme
+            if request.query_params["r"] != "link":
+                return refuse(400, "bad request", "bad start")
+            link = return_link()
+            if not link:   # an app that asked for the link gets the link or nothing
+                return refuse(400, "app link not set up", "no app link")
+            back = link + "#"   # after "#": a browser never sends it, so no server or proxy log holds the code
+        elif link_only():
+            return refuse(400, "update the app to sign in", "scheme off")
         cookies = gate_cookies(request.headers.get("cookie"))
         email = None
         if not cookies:
@@ -203,7 +251,7 @@ def routes(signin: AppSignin, owners=None, app_google=None) -> list[Route]:
         if code is None:
             return refuse(429, "too many sign-ins at once, try again in a minute", "full")
         log.info("app-signin: issued")
-        return Response(status_code=303, headers={**HEADERS, "Location": f"{signin.scheme}://signin?code={quote(code)}&state={quote(s)}"})
+        return Response(status_code=303, headers={**HEADERS, "Location": f"{back}code={quote(code)}&state={quote(s)}"})
 
     async def pickup(request: Request) -> Response:
         if not signin.allow(client_of(request)):
@@ -226,6 +274,13 @@ def routes(signin: AppSignin, owners=None, app_google=None) -> list[Route]:
         log.info("app-signin: picked up")
         return resp
 
+    async def done(request: Request) -> Response:
+        return HTMLResponse(DONE_PAGE, headers={**HEADERS, "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'"})
+
+    async def assetlinks(request: Request) -> Response:
+        body = app_statements()
+        return JSONResponse(body, headers=HEADERS) if body else PlainTextResponse("not found", status_code=404, headers=HEADERS)
+
     def only(method, handler, path):
         async def view(request: Request) -> Response:
             if request.method != method:
@@ -236,4 +291,6 @@ def routes(signin: AppSignin, owners=None, app_google=None) -> list[Route]:
     return [
         only("GET", start, "/app-signin/start"),
         only("POST", pickup, "/app-signin/pickup"),
+        only("GET", done, DONE_PATH),
+        only("GET", assetlinks, ASSETLINKS_PATH),
     ]

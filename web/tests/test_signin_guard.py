@@ -53,6 +53,7 @@ ALLOWED_OPEN = [("GET", "/manifest.webmanifest"), ("HEAD", "/manifest.webmanifes
                 ("GET", "/static/icons/apple-touch-icon.png"), ("GET", "/static/vendor/cm6-composer.min.js"),
                 ("POST", "/app-signin/pickup"), ("POST", "/app-signin/nonce"), ("POST", "/app-signin/google"), ("GET", "/app-signin/verify"),
                 ("GET", "/app-signin/link"), ("POST", "/app-signin/link"),
+                ("GET", "/app-signin/done"), ("GET", "/.well-known/assetlinks.json"),
                 ("GET", "/oauth2/callback"), ("POST", "/oauth2/callback")]
 
 
@@ -282,7 +283,7 @@ def test_every_route_of_the_app_is_refused_unsigned_unless_it_is_on_the_allow_li
 def test_the_allow_list_is_exactly_the_documented_one():
     assert set(SG.ALLOWED) == {p for _, p in ALLOWED_OPEN}
     assert {p for p, ms in SG.ALLOWED.items() if "POST" in ms} == {"/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link", "/oauth2/callback"}
-    assert all(ms == ("POST",) for p, ms in SG.ALLOWED.items() if p.startswith("/app-signin/") and p not in ("/app-signin/verify", "/app-signin/link"))
+    assert all(ms == ("POST",) for p, ms in SG.ALLOWED.items() if p.startswith("/app-signin/") and p not in ("/app-signin/verify", "/app-signin/link", "/app-signin/done"))
     assert SG.ALLOWED["/app-signin/link"] == ("GET", "POST")   # the emergency link's page and its one form
     assert not any(m in ("PUT", "PATCH", "DELETE") for ms in SG.ALLOWED.values() for m in ms)
 
