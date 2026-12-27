@@ -15,27 +15,20 @@
 # never typed: the job's conversation holds the job's own title, which the registry would otherwise take). Every process this suite kills is a pid it started (the job stand-ins) or a fake claude
 # of its own HOME (kill_fake_claude); no real pane is touched. Usage: bash tests/parked.sh   (exit 0 = pass)
 set -u
-unset TMUX_PANE XDG_STATE_HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
-exec {LK}< "$HOME" && flock -s "$LK"      # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honors it)
+sandbox_init --tmux
+unset SALA_AUTO_RECYCLE SALA_AGENT_CHECK   # not set by this suite: the code under test runs at its defaults
 as_op_unit
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"
 cc -o "$HOME/.local/bin/claude" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS" SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT"
-SALA="$ROOT/bin/salamander"; SOCK="sala-parked-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
+export FAKE_LOG="$HOME/fake.log"
+export SALA_NOTIFY_CMD="cat >> $POSTS"   # posts with no separator between them, as this suite reads them
 JOBS=()
-cleanup() {
-    local p f
-    for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
+on_cleanup() {
+    local p
     for p in ${JOBS[@]+"${JOBS[@]}"}; do kill "$p" 2>/dev/null; done      # the job stand-ins: pids this suite started
-    $T kill-server 2>/dev/null; tmux_socket_rm; kill_fake_claude "$HOME/.local/bin/claude"; sleep 1
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
+    kill_fake_claude "$HOME/.local/bin/claude"
+}
 UP=aaaaaaaa-0000-4000-8000-0000000000a1; UPJ=eeeeeeee-0000-4000-8000-0000000000e3      # p: before the move, and the job's conversation
 UB=bbbbbbbb-0000-4000-8000-0000000000b1; UBJ=b0b0b0b0-0000-4000-8000-0000000000b2      # b: the same, its job busy
 UC=cccccccc-0000-4000-8000-0000000000c1                                                 # c: never parked
@@ -45,8 +38,9 @@ mk() { local n="$1" u="$2"; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FA
 mk p "$UP"; mk b "$UB"; mk c "$UC"
 for u in $UP $UPJ $UB $UBJ $UC $UX; do : > "$HOME/.claude/projects/x/$u.jsonl"; done
 fake_up sala-test-p sala-test-b sala-test-c
-. "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
+lib_r common.sh; COMMON=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"; MAP="$SALA_SIDECAR"
 cp_of() { claude_pid_under "$(tmux display -p -t "sala-test-$1" '#{pane_pid}')"; }       # <suffix> → the pane's claude pid
 rowfile() { echo "$HOME/.claude/sessions/$1.json"; }
 now_ms() { local n; printf -v n '%(%s)T' -1; echo $(( (n - ${1:-60}) * 1000 )); }

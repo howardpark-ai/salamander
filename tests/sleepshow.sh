@@ -17,18 +17,16 @@
 # SAFETY: HOME is a mktemp -d held with flock and removed on exit; no tmux server, no claude, no network; the heartbeat runs `--no-push` with no fleet hosts.
 # Usage: bash tests/sleepshow.sh   (exit 0 = pass)
 set -u
-unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_SLEEP_DIR SALA_FLEET_HOSTS SALA_SESSIONS_FILE SALA_SIDECAR SALA_STATE_DIR SALA_SESSION_URL
+unset TMUX SALA_MASTER SALA_SLEEP_DIR SALA_FLEET_HOSTS SALA_SESSIONS_FILE SALA_SIDECAR SALA_STATE_DIR SALA_SESSION_URL
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-SANDBOX=""
-cleanup() { [ -z "$SANDBOX" ] || { exec 8<&-; rm -rf "$SANDBOX" 2>/dev/null; }; true; }; trap cleanup EXIT   # set before the temp folder exists
-SANDBOX=$(mktemp -d); export HOME=$SANDBOX SALA_CONFIG=/dev/null SALA_TZ=Asia/Seoul
-case "$HOME" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "sleepshow: HOME is not a temporary directory ($HOME) - refusing to run"; exit 1;; esac
-exec 8< "$SANDBOX"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/share/tmux/resurrect"
-export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" PYTHONDONTWRITEBYTECODE=1
-SALA="$ROOT/bin/salamander"
-. "$ROOT/lib/common.sh"
+sandbox_init
+unset SALA_AUTO_RECYCLE SALA_AGENT_CHECK   # not set by this suite: the code under test runs at its defaults
+export SALA_TZ=Asia/Seoul
+export PYTHONDONTWRITEBYTECODE=1
+lib_r common.sh; COMMON=$LIB_FILE; lib_r heartbeat.sh; HEARTBEAT=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"
 MAP="$SALA_SIDECAR"; REG="$SALA_SESSIONS_FILE"; SLP="$SALA_SLEEP_DIR"
 [ "$SLP" = "$SALA_STATE_DIR/sleeping" ] || { echo "sleepshow: SALA_SLEEP_DIR is not in the sandbox ($SLP)"; exit 1; }
 UA=aaaaaaaa-0000-4000-8000-000000000001   # alpha: asleep
@@ -121,7 +119,7 @@ for need in '$SALA_STATE_DIR/sleeping/<conversation uuid>' '<ISO-Z time> <name>'
 done
 has "$sec" "--why" && has "$sec" "--words" && ok "interface 35 says both doors of the wake (the reason and the words)" || bad "the doors"
 grep -q "Sleeping sessions" "$ROOT/docs/subcommands.md" && ok "docs/subcommands.md covers sleeping sessions" || bad "docs/subcommands.md"
-grep -q 'sleeping' "$ROOT/lib/heartbeat.sh" && grep -q '"sleeping"' "$ROOT/lib/heartbeat.sh" && ok "the heartbeat's header names the sleeping key" || bad "heartbeat header"
+grep -q 'sleeping' "$HEARTBEAT" && grep -q '"sleeping"' "$HEARTBEAT" && ok "the heartbeat's header names the sleeping key" || bad "heartbeat header"
 run_help=$("$SALA" --help 2>&1 || true)
 has "$run_help" '`sleeping`' && ok "sala --help: the sessions entry says what a sleeper shows" || bad "help: sessions entry lacks sleeping"
 

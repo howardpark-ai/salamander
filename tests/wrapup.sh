@@ -25,45 +25,29 @@
 # environment names this HOME); no real pane, server, ~/.claude or claude process is read or touched. Posts go to a file.
 # Usage: bash tests/wrapup.sh   (exit 0 = pass)
 set -u
-unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
-      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_IDLE_WRAPUP SALA_IDLE_WRAPUP_MIN SALA_CLEAR_CONTEXT SALA_SESSION_ID
+unset SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
+      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_BOOT_ID SALA_IDLE_WRAPUP SALA_IDLE_WRAPUP_MIN SALA_CLEAR_CONTEXT SALA_SESSION_ID
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_TZ=Etc/UTC SALA_CONFIG=/dev/null
-case "$HOME" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "wrapup: HOME is not a temporary directory ($HOME) - refusing to run"; exit 1;; esac
+sandbox_init --tmux --fake-claude
 as_op_unit
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"
-FAKEBIN="$HOME/.local/share/claude/versions/9.9.9"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$FAKEBIN" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/systemd-run"
 cat > "$HOME/.local/bin/systemctl" <<'EOF'
 #!/bin/bash
 case "$*" in *is-active*) exit 3 ;; *is-system-running*) echo running; exit 0 ;; *cat*tmux.service*) exit 1 ;; *) exit 0 ;; esac
 EOF
-chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; : > "$POSTS"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
+chmod +x "$HOME/.local/bin/systemctl"
+: > "$POSTS"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off SALA_BARE_REVIVE=off   # the other watches: not under test
 export SALA_IDLE_WRAPUP=on   # off by default since the suite turns the step on explicitly, and the OFF-BY-DEFAULT check below unsets it
 export SALA_IDLE_SETTLE=2 SALA_CLEAR_WAIT=6 SALA_WRAPUP_START_WAIT=300 SALA_IDLE_WRAPUP_MAX=10
 # Rows are aged 55 min (FAKE_IDLE_AGE=3300) and keep aging while the suite runs; with the default bound of 58 min a slow runner (a
 # run of 300 s) drifted them past the warm window. 65 min leaves 10 min of slack; the r section's 70 min row is still past it.
 export SALA_IDLE_WRAPUP_MAX_AGE=65
-SALA="$ROOT/bin/salamander"; SOCK="sala-wrapup-$$"; T="tmux -L $SOCK -f /dev/null"
-export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-case "$SOCK" in sala-wrapup-*) ;; *) echo "wrapup: not a private socket - refusing to run"; exit 1;; esac
 WLOG="$HOME/.claude/salamander-watch.log"; ST="$HOME/.claude/salamander-watch.state"; : > "$WLOG"
-cleanup() {
-    $T kill-server 2>/dev/null; tmux_socket_rm
-    kill_fake_claude "$FAKEBIN"
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
 $T new-session -d -s sala-test-keep -x 200 -y 50 -c "$HOME"; $T set -g exit-empty off   # a server that outlives its last fake
-. "$ROOT/lib/common.sh"
+lib_r common.sh; COMMON=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"
 now0=$(date +%s); START=$((now0 - 10800)); TURN=$((now0 - 7200))   # the fakes' process started 3 h ago; their last turn ended 2 h ago
 WRAP_TEXT="sala: you have been idle 50 minutes; your conversation is cleared after this turn. Write anything only you know to your items and pages (board update, page Current state or timeline line), then reply done."
 

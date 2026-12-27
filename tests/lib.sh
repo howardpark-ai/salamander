@@ -316,7 +316,8 @@ sandbox_init() {  # [--tmux] [--fake-claude] — call it at top level, right aft
     unset SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_STATUS \
         SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_STATUS \
         SALA_LANE_AWSPLATFORM_PROJECT SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL   # (the profiles and regions are this file's exports above)
-    SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/sala-$name.XXXXXX") || exit 1
+    # the folder's name holds no suite name: checks search outputs that hold $HOME for words such as a suite's own ("sleep", "master")
+    SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/sala-t.XXXXXX") || exit 1
     SANDBOX_TMUX=""; SANDBOX_FAKE=""
     trap sandbox_cleanup EXIT
     { exec {SANDBOX_LOCK}< "$SANDBOX" && flock -n "$SANDBOX_LOCK"; } 2>/dev/null   # systemd-tmpfiles ageing leaves a locked folder alone

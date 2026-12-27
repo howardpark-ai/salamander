@@ -23,44 +23,30 @@
 # server, ~/.claude or claude process is read or touched. Posts go to a file.
 # Usage: bash tests/sleepverbs.sh   (exit 0 = pass)
 set -u
-unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND SALA_SLEEP_DIR \
-      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_BARE_REVIVE SALA_IDLE_WRAPUP SALA_SESSION_ID SALA_STACKSHOT_INBOX \
+unset SALA_MASTER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND SALA_SLEEP_DIR \
+      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_BOOT_ID SALA_BARE_REVIVE SALA_IDLE_WRAPUP SALA_SESSION_ID SALA_STACKSHOT_INBOX \
       SALA_STACKSHOT_DIR SALA_STACKSHOT_CLIENT SALA_AGENT_CHECK_SCRIPT SALA_PROJECT_RECORD SALA_OP_ID SALA_OP_FROM SALA_OP_REASON_FROM SALA_CHAT_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-SANDBOX=""; SOCK="sala-sleepverbs-$$"; T="tmux -L $SOCK -f /dev/null"
-cleanup() {
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    [ -z "$SANDBOX" ] || { kill_fake_claude "$FAKEBIN"; exec 8<&-; rm -rf "$SANDBOX" 2>/dev/null; }
-    true
-}; trap cleanup EXIT   # set before the temp folder exists
-SANDBOX=$(mktemp -d); export HOME=$SANDBOX SALA_TZ=Etc/UTC SALA_CONFIG=/dev/null
-case "$HOME" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "sleepverbs: HOME is not a temporary directory ($HOME) - refusing to run"; exit 1;; esac
-exec 8< "$SANDBOX"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
+sandbox_init --tmux --fake-claude
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.claude-team" "$HOME/work"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
+mkdir -p "$HOME/.claude-team" "$HOME/work"
 printf '{"fake":true}\n' > "$HOME/.claude-team/.credentials.json"
-FAKEBIN="$HOME/.local/share/claude/versions/9.9.9"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$FAKEBIN" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }
-ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/systemd-run"
 cat > "$HOME/.local/bin/systemctl" <<'EOF'
 #!/bin/bash
 case "$*" in *is-active*) exit 3 ;; *is-system-running*) echo running; exit 0 ;; *cat*tmux.service*) exit 1 ;; *) exit 0 ;; esac
 EOF
-chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; : > "$POSTS"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
+chmod +x "$HOME/.local/bin/systemctl"
+: > "$POSTS"
+export SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off   # the other watches: not under test
 export SALA_OP_STUCK=off SALA_OP_QUEUE=off   # a queued marker is written and nothing starts it
-SALA="$ROOT/bin/salamander"
-export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-case "$SOCK" in sala-sleepverbs-*) ;; *) echo "sleepverbs: not a private socket - refusing to run"; exit 1;; esac
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
 $T new-session -d -s sala-test-keep -x 200 -y 50 -c "$HOME"; $T set -g exit-empty off   # a server that outlives its last fake
-. "$ROOT/lib/common.sh"; . "$ROOT/lib/wrapup.sh"
+lib_r common.sh; COMMON=$LIB_FILE; lib_r wrapup.sh; WRAPUP=$LIB_FILE; lib_r op.sh; OPLIB=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"
+# shellcheck source=/dev/null
+. "$WRAPUP"
 MAP="$SALA_SIDECAR"; OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"
 now0=$(date +%s); START=$((now0 - 10800)); TURN=$((now0 - 7200))   # the fakes' process started 3 h ago; their last turn ended 2 h ago
 mk() {  # <suffix> <uuid n> [tmux -e options…] → a fake claude in sala-test-<suffix>
@@ -417,7 +403,9 @@ queue wake --only sala-test-f --cwd "$NEW"
 if [ -n "$OPID" ]; then
     runop; waitfor 'hasclaude f' 40
     ! is_sleeping sala-test-f && [ "$(fcwd)" = "$NEW" ] && rowis "$NEW" && [ "$(mval "$DONE/$OPID.op" state)" = done ] && ok "the runner wakes it in the folder and writes the row: done" || bad "runner wake --cwd: cwd='$(fcwd)' row='$(row sala-test-f)' $(cat "$DONE/$OPID.op" 2>/dev/null | tr '\n' ' ')"
-    cp "$DONE/$OPID.op" "$OPS/$OPID.op"; v=$(. "$ROOT/lib/op.sh"; op_verify "$OPID" && echo verified || echo "$OP_VERIFY_WHY"); rm -f "$OPS/$OPID.op"
+    cp "$DONE/$OPID.op" "$OPS/$OPID.op"
+    # shellcheck source=/dev/null
+    v=$(. "$OPLIB"; op_verify "$OPID" && echo verified || echo "$OP_VERIFY_WHY"); rm -f "$OPS/$OPID.op"
     [ "$v" = verified ] && ok "the check of a helper's done reads the wake's name and folder apart" || bad "op_verify wake --cwd: $v"
 else bad "op wake --cwd: rc=$RC — $OUT"; fi
 f0=$(n_starts 17); callin "$SALA" op wake --only sala-test-f --cwd "$NEW2" --words "move it to the new role" --from sala-test-asker
@@ -430,7 +418,8 @@ queue revive --only sala-test-f --cwd "$NEW2"
 queue revive --force --only sala-test-f --cwd "$NEW2"
 [ "$RC" = 0 ] && has "$OUT" "pane-map folder $NEW → $NEW2" && [ -n "$OPID" ] && ok "op revive --force --cwd with words: queued, the plan shows old → new" || bad "op revive --cwd queue: rc=$RC — $OUT"
 if [ -n "$OPID" ]; then
-    v=$(. "$ROOT/lib/op.sh"; op_verify "$OPID" && echo verified || echo "$OP_VERIFY_WHY"; op_brief "$OPID" "a failure of the test")
+    # shellcheck source=/dev/null
+    v=$(. "$OPLIB"; op_verify "$OPID" && echo verified || echo "$OP_VERIFY_WHY"; op_brief "$OPID" "a failure of the test")
     has "$v" "does not carry the folder" && has "$v" "$(cwd_quote "$NEW2")" && ok "before the run the check of a done fails, and the helper's brief carries the folder quoted for a shell" || bad "op_verify/op_brief: $(printf '%s' "$v" | head -c 600)"
     runop; waitfor 'hasclaude f' 40
     [ "$(n_starts 17)" = "$((f0 + 1))" ] && [ "$(fcwd)" = "$NEW2" ] && rowis "$NEW2" && [ "$(mval "$DONE/$OPID.op" state)" = done ] && ok "the runner relaunches it in the folder and writes the row: done" || bad "runner revive --cwd: cwd='$(fcwd)' row='$(row sala-test-f)' $(cat "$DONE/$OPID.op" 2>/dev/null | tr '\n' ' ')"
