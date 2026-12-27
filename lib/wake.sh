@@ -18,7 +18,7 @@
 # (retrying it is the system's own job, never a second ask) and the line says so.
 # Fleet operation: queued like the others, `sala op wake --only NAME… (--item NAME#N (or board#N) | --why "<reason>") --from YOU` (lib/op.sh; --cwd only with
 # --words, never with a reason); the queue's runner, a sala-op-<id> unit, passes ops_guard. Run raw from a Claude session it is refused and points there.
-# A project's back agent wakes in SALA_BACK_CWD without a flag (common.sh, THE FOLDER OF A BACK AGENT); --cwd wins.
+# A back agent wakes in SALA_BACK_CWD without a flag (common.sh, THE FOLDER OF A BACK AGENT); --cwd wins.
 # --dry-run: nothing is changed; the same refusals as the real run, as "[dry-run] would refuse: …" (exit 1), and for a sleeper what the run would do.
 # Read-only, so it passes the guard from a Claude session like every verb's dry run.
 
@@ -26,7 +26,7 @@ usage="usage: salamander wake NAME… [--dry-run]
        salamander wake --only NAME --cwd DIR [--dry-run]
   resumes sleeping sessions by their conversation id; salamander sleep --list names them
   --cwd DIR (exactly one --only NAME; an absolute, existing, readable directory): resumed in DIR, and DIR written into the pane-map row, so a later restore starts there (a back agent's: see below)
-  with no --cwd, a project's back agent wakes in SALA_BACK_CWD when that names a directory; every other session keeps its folder"
+  with no --cwd, a back agent wakes in SALA_BACK_CWD when that names a directory; every other session keeps its folder"
 [ $# -gt 0 ] || die "$usage"
 NAMES=(); DRY=0; DRYFLAG=""; CWD=""; ncwd=0; nonly=0; npos=0
 while [ $# -gt 0 ]; do case "$1" in

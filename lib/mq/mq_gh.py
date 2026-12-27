@@ -105,14 +105,14 @@ def graphql_prs(repo, numbers, calls, journal, replay=None):
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         journal("gh", kind="graphql", status=0, err=type(e).__name__)
-        raise GhError("graphql: %s" % type(e).__name__)
+        raise GhError("graphql: %s" % type(e).__name__) from e
     try:
         repo_data = json.loads(r.stdout)["data"]["repository"]
         if not isinstance(repo_data, dict):
             raise ValueError
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError) as err:
         journal("gh", kind="graphql", status=r.returncode, err="no repository data")
-        raise GhError("graphql: no usable answer (%s)" % clean(" ".join((r.stderr or "").strip().splitlines()[-1:]))[:200])
+        raise GhError("graphql: no usable answer (%s)" % clean(" ".join((r.stderr or "").strip().splitlines()[-1:]))[:200]) from err
     journal("gh", kind="graphql", status=200, prs=list(numbers))
     out = {}
     for n in numbers:
@@ -150,7 +150,7 @@ def check_runs(repo, sha, etag, calls, journal):
     except (OSError, subprocess.TimeoutExpired) as e:
         bump(calls, "check-runs")
         journal("gh", kind="check-runs", status=0, err=type(e).__name__)
-        raise GhError("check-runs: %s" % type(e).__name__)
+        raise GhError("check-runs: %s" % type(e).__name__) from e
     status, headers, body = _parse_i(r.stdout)
     bump(calls, "check-runs-304" if status == 304 else "check-runs")
     journal("gh", kind="check-runs-304" if status == 304 else "check-runs", status=status, sha=sha[:7])
@@ -162,8 +162,8 @@ def check_runs(repo, sha, etag, calls, journal):
         runs = json.loads(body)["check_runs"]
         if not isinstance(runs, list):
             raise ValueError
-    except (ValueError, KeyError, TypeError):
-        raise GhError("check-runs: 200 but not a check-run list")
+    except (ValueError, KeyError, TypeError) as err:
+        raise GhError("check-runs: 200 but not a check-run list") from err
     return 200, headers.get("etag") or None, runs
 
 
@@ -206,7 +206,7 @@ def _write(kind, args, calls, journal, **fields):
         r = subprocess.run([gh_bin(), "api"] + args, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         journal("gh", kind=kind, status=0, err=type(e).__name__, **fields)
-        raise GhError("%s: %s" % (kind, type(e).__name__))
+        raise GhError("%s: %s" % (kind, type(e).__name__)) from e
     journal("gh", kind=kind, status=200 if r.returncode == 0 else r.returncode, **fields)
     if r.returncode != 0:
         raise GhError("%s: %s" % (kind, clean(" ".join((r.stderr or r.stdout or "").strip().splitlines()[-1:]))[:200]))

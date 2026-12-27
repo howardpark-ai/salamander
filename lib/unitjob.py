@@ -523,10 +523,6 @@ def gap_fix(g):
     return fix
 
 
-def one_line(t):
-    return re.sub(r"\s+", " ", t).strip()
-
-
 def cut(t, n):
     return t if len(t) <= n else t[:n - 3].rstrip() + "..."
 
@@ -1288,7 +1284,7 @@ def cmd_add(args):
     except FileNotFoundError:
         pass
     written = []
-    for n, lines in zip(names, (service, timer)):
+    for n, lines in zip(names, (service, timer), strict=False):
         p = os.path.join(target, n)
         with open(p, "x", encoding="utf-8") as f:
             f.write("\n".join(lines))

@@ -1070,12 +1070,16 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
         if not last and loaded:
             last = journal_last(scope, run, sname)
         result = _result(svc, last) if loaded else {"state": "unknown", "text": f"service unit {sname or '(none)'} not loaded"}
+        record = JR.last_record(runs_dir, sname.removesuffix(".service")) if sname else None
+        # a failed run whose one retry is waiting (lib/jobalert.py's marker says so) is a retry on the page and no failed row
+        retrying = bool(result["state"] == "failed" and record and record["result"] == "failed" and JR.retry_waiting(runs_dir, sname))
+        if retrying:
+            record = {**record, "result": "retry"}
         flags = []
-        if result["state"] == "failed":
+        if result["state"] == "failed" and not retrying:
             flags.append(_flag("failed", f"last run {result['text']}"))
         if result["state"] == "unknown":
             flags.append(_flag("no-service", result["text"]))
-        record = JR.last_record(runs_dir, sname.removesuffix(".service")) if sname else None
         # systemd forgets how the run before ended when a new one starts; the journal still has it
         previous = JR.previous_run(scope, sname, svc.get("InvocationID", ""), run, now) if result["state"] == "running" and not record else None
         for what, f in (("service", sfile), ("timer", tfile)):

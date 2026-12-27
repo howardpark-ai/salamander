@@ -176,7 +176,7 @@ def _names_items(lines: list[str]):
 def names_rows(fleet_names) -> list[dict]:
     """The names file's rows (no comment, no other file) as {hostname, name, letter, status, tags}, in file order; [] for no path or a file that cannot be read.
     What the shell side and the heartbeat read of the names file goes through here or through machine_list, never through a parser of their own."""
-    return [dict(zip(("hostname", "name", "letter", "status", "tags"), f)) for kind, *f in _names_items(_lines(_path(fleet_names)) or []) if kind == "row"]
+    return [dict(zip(("hostname", "name", "letter", "status", "tags"), f, strict=False)) for kind, *f in _names_items(_lines(_path(fleet_names)) or []) if kind == "row"]
 
 
 def machine_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None) -> list[dict]:
@@ -268,6 +268,13 @@ def _list(p: dict) -> tuple[list[dict], list[str]]:
         e["sources"].sort(key=order.__getitem__)
         out.append({k: e[k] for k in KEYS})
     return out, b.missed
+
+
+def shown(entries: list[dict], fleet_names) -> list[dict]:
+    """The entries a person is shown: retired machines left out (their letters stay reserved in the names file). A row that does not say retired outweighs a
+    retired comment for the same name (the heartbeat's rule: the row's letter is live)."""
+    live = {r["name"].lower() for r in names_rows(fleet_names) if r["status"] != "retired"}
+    return [m for m in entries if not m["retired"] or m["name"].lower() in live]
 
 
 # ---- the readings: the tailnet's view of each machine, and the versions this box can read of itself ----------------------
@@ -460,9 +467,9 @@ def cmd_list(argv: list[str]) -> int:
         print(json.dumps({"schema": SCHEMA, "machines": machines, "not_read": missed}, indent=2))
         return 0
     machines, missed = _list(p)
-    rows = [("NAME", "LETTER", "HOSTNAME", "SSH", "ROLES", "STATE", "FROM")]
-    for m in machines:
-        rows.append((m["name"], _cell(m["letter"]), _cell(m["hostname"]), _cell(m["ssh"]), _cell(",".join(m["roles"])), "retired" if m["retired"] else "-", ",".join(m["sources"])))
+    rows = [("NAME", "LETTER", "HOSTNAME", "SSH", "ROLES", "FROM")]
+    for m in shown(machines, p.get("fleet_names")):
+        rows.append((m["name"], _cell(m["letter"]), _cell(m["hostname"]), _cell(m["ssh"]), _cell(",".join(m["roles"])), ",".join(m["sources"])))
     w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)]
     for r in rows:
         print("  ".join(r[i].ljust(w[i]) for i in range(len(w))) + "  " + r[-1])
@@ -477,9 +484,10 @@ def cmd_retired(argv: list[str]) -> int:
         print("usage: machines.py retired", file=sys.stderr)
         return 2
     p = _env_paths()
-    live = {r["name"].lower() for r in names_rows(p.get("fleet_names")) if r["status"] != "retired"}   # a row that does not say retired outweighs a retired comment for the same name (the heartbeat's rule: the row's letter is live)
-    for m in _list(p)[0]:
-        if m["retired"] and m["name"].lower() not in live:
+    machines = _list(p)[0]
+    kept = shown(machines, p.get("fleet_names"))
+    for m in machines:
+        if m not in kept:
             for n in sorted(_row_names(m)):
                 print(n)
     return 0

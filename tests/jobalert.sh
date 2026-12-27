@@ -393,6 +393,25 @@ fresh; as_conf_user run_unit $U 1 2> "$T/err"; age "20 min"; bare XDG_STATE_HOME
 [ "$(cat "$LOG")" = "$POSTED" ] && ok "and so does the watch" || bad "config client, watch: $(cat "$LOG") / $(cat "$T/err")"
 rm -f "$CONF"; fresh
 
+# ---- a job that fails often is reported, however many good runs lie between ------------------------------------------------------------------------
+# records <n>: n separate failures in the last day in the job's run record, a good run before each
+records() {
+    local d=$SALA_STATE_DIR/job-runs now i; now=$(date +%s); mkdir -p "$d"; : > "$d/flaky.jsonl"
+    for ((i = $1; i > 0; i--)); do
+        printf '{"v":1,"job":"flaky","start":%s,"end":%s,"result":"ok","exit":0}\n{"v":1,"job":"flaky","start":%s,"end":%s,"result":"failed","exit":1}\n' \
+            $((now - i * 600)) $((now - i * 600 + 1)) $((now - i * 600 + 300)) $((now - i * 600 + 301)) >> "$d/flaky.jsonl"
+    done
+}
+fresh; records 4; run_unit $U 1
+[ "$(calls)" = 0 ] && [ "$(cat "$M")" = "$(waiting)" ] && ok "four separate failures in a day: still one retry first" || bad "four failures: $(cat "$LOG")"
+fresh; records 5; run_unit $U 1 2> "$T/err"
+[ "$(cat "$LOG")" = "$POSTED" ] && [ ! -s "$T/run.log" ] && ok "the fifth separate failure in a day is posted at once, with no retry" || bad "fifth failure: $(cat "$LOG") / $(cat "$T/err")"
+: > "$LOG"; run_unit $U 0 2> "$T/err"
+[ "$(calls)" = 0 ] && [ -e "$M" ] && ok "a good run of a job that fails often posts no job-ok: the report stands" || bad "good run while flapping: $(cat "$LOG")"
+records 1; : > "$LOG"; run_unit $U 0 2> "$T/err"
+[ "$(cut -f1 "$LOG")" = job-ok ] && [ ! -e "$M" ] && ok "once it no longer fails often, the next good run closes the report" || bad "recovered: $(cat "$LOG") / $(cat "$T/err")"
+rm -rf "$SALA_STATE_DIR/job-runs"
+
 # ---- set-alert ------------------------------------------------------------------------------------------------------------------------------------
 printf '[Unit]\nDescription=old job\nX-Model-Lane=none\nX-Project=projects/example\n\n[Service]\nType=oneshot\nExecStart=%s/hub/scripts/job.sh\n' "$T" > "$T/hub/units/oldjob.service.src"
 mkdir -p "$T/hub/units/oldjob/systemd"; mv "$T/hub/units/oldjob.service.src" "$T/hub/units/oldjob/systemd/oldjob.service"

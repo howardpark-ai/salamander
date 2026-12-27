@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 97
+contract-version: 99
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -361,7 +361,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **94** — Thu Dec 24th 2026. New interface 45, the sign-in check: with `SALA_SIGNIN_CHECK_URL` set, sala web asks `POST /client/may-sign-in` beside each sign-in and logs whether the answer agrees with its own lists; it decides nothing. Interface 37: `sala stackshot-key` takes `--web`, a second key of this machine's under the sender `sala-web`, for that question alone; the first key is as before.
 - **95** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_DECIDES` on (off by default), the answer decides who may use sala web: yes is in, no is refused (403), no answer is refused (503), with no grace past an answer's `expires_at`. A no-answer answer is asked for again after 5 s. Nothing changes in the call.
 - **96** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_URL` set, the answer decides who may use sala web, with or without `SALA_SIGNIN_CHECK_DECIDES`; sala's own two lists are read only when it is unset, and the compare-and-log mode is gone. Nothing changes in the call.
-- **97** — Sat Dec 26th 2026. New interface 46, the owner record: with `SALA_OWNER_GATE` on (off by default), every path that starts a claude asks `client.py get owners` first, `sala spawn` records a new name with `post owner claim`, `sala rename` moves it with `post owner rename`, and `sala owner` lists and claims.
+- **97** — Sat Dec 26th 2026. Interface 45: sala web's emergency page also posts `POST /client/may-sign-in` with no pass and the body `{}`, only to see whether the server answers. Any status but 502, 503, 504, 520 to 527 and 530 is an answer, and then its emergency button stays shut. The call with a pass is unchanged; where its answer decides, sala now takes a no that comes after 3 s, within 10 s, and a press of the button and an open button session (every 2 s) ask it too.
+- **99** — Sat Dec 26th 2026. New interface 46, the owner record: with `SALA_OWNER_GATE` on (off by default), every path that starts a claude asks `client.py get owners` first, `sala spawn` records a new name with `post owner claim`, `sala rename` moves it with `post owner rename`, and `sala owner` lists and claims.
 
 ## How each entry reads
 
@@ -1092,7 +1093,7 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   per-host `<host>.json` (`at_epoch`) kept in a host config repo and under `$XDG_STATE_HOME`. WHICH machines exist, with their names and letters (from version 59), is sala's machine list,
   `machine_list()` in `lib/machines.py`: the fleet names TSV (interface 16) and, in the places beside it, the tailnet candidates, the ssh fleet config, the host record (`machine-holds.toml`) and
   the follow list, all read-only; a machine one file names and another does not is listed with the missing parts empty. A letter the names file reserves for a machine that is gone (a `# <letter> = <name>, retired` comment)
-  is a card, last and greyed (version 67), and so is a machine with no letter; the cards follow the list's order. The list's own readings (`online`, `versions`, `checked` of each machine) are read from the heartbeat's
+  is no card and is not counted (the list and `sala machines --json` keep it); a machine with no letter is a card; the cards follow the list's order. The list's own readings (`online`, `versions`, `checked` of each machine) are read from the heartbeat's
   `<live store>/<letter>/machines.json` (interface 39; `SALA_HEARTBEAT_STATE_DIR`), the newest `checked` of each machine over every letter's file, and only while that `checked` is no older than 900 s. The puller's check-in
   decides online first, the list's reading only for a machine with no puller; the list's `versions` only fill a machine with none from a puller. A file over 4 MB is not read. sala-web reads no runner file (version 36).
 - **Owners**: sala `web/src/sala_web/machines.py` (`collect`), `config.py`, `lib/machines.py` (`machine_list`). stackshot `fleet.py`, `ui/render.py` (`fleet_card`, `machine_alerts`, `server_commit`), `clients.py` (`_advertise`, which writes `advertised-commit`), whose merge
@@ -1344,15 +1345,15 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 ## 45. May this address sign in? (the sign-in check)
 
 - **Direction**: sala web → stackshot (HTTP). Added in version 94. The contract is stackshot's (its client contract, *May this address sign in?*).
-- **Mechanism**: `POST /client/may-sign-in` on the server `SALA_SIGNIN_CHECK_URL` names, `Authorization: Bearer <pass>`, the pass of the key approved under the sender `sala-web` (interface 37, `--web`; claim audience: that same address), body `{"sender": "sala-web", "address": "…", "door": "relay" | "app" | "tailnet"}`. A 200 is `{"allowed": bool, "reason": str, "member": str | null, "expires_at": epoch seconds}`. sala waits 3 s and follows no redirect. An answer is held until its `expires_at`, at most 10 minutes. Where `SALA_SIGNIN_CHECK_URL` is set the answer decides: yes admits, no refuses (403), no answer refuses (503), an admitted identity gets no grace past `expires_at`, and a no answer is asked for again after 5 s.
-- **Owners**: sala `web/src/sala_web/signin_check.py`, `signin_gate.py`, `formpass.py`; stackshot the route and its contract page.
+- **Mechanism**: `POST /client/may-sign-in` on the server `SALA_SIGNIN_CHECK_URL` names, `Authorization: Bearer <pass>`, the pass of the key approved under the sender `sala-web` (interface 37, `--web`; claim audience: that same address), body `{"sender": "sala-web", "address": "…", "door": "relay" | "app" | "tailnet"}`. A 200 is `{"allowed": bool, "reason": str, "member": str | null, "expires_at": epoch seconds}`. sala waits 3 s for a yes and follows no redirect; where the answer decides, it listens up to 10 s and takes a no that comes late. An answer is held until its `expires_at`, at most 10 minutes. Where `SALA_SIGNIN_CHECK_URL` is set the answer decides: yes admits, no refuses (403), no answer refuses (503), an admitted identity gets no grace past `expires_at`, and a no answer is asked for again after 5 s. The emergency button (`web/readme/218-the-emergency-link.md`) also posts `{}` here with no pass, only to see whether the server answers: attempts are repeated for 3 s and one still waiting is listened to until 10 s; no response, or a 502, 503, 504, 520 to 527 or 530, is no answer; any other status is an answer.
+- **Owners**: sala `web/src/sala_web/signin_check.py`, `signin_gate.py`, `formpass.py`, `emergency_button.py`; stackshot the route and its contract page.
 - **Absent or changed**: a timeout, any status but 200 and an unreadable body are `no_answer` (401 and 403 after one new pass). With `SALA_SIGNIN_CHECK_URL` unset not a question is sent and sala's own lists decide. With it set, fail-closed: everyone but an emergency session is refused until there is an answer, no approved key included (sala says so in its journal when it starts).
 - **Test**: `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` (a stub server on loopback).
 - **Stable / unstable**: unstable (first release).
 
 ## 46. The owner record (which machine may run a session)
 
-- **Direction**: sala → stackshot (CLI, `client.py` found as for interface 18). Added in version 97. The contract is stackshot's (its client contract, *Which machine may run a session*).
+- **Direction**: sala → stackshot (CLI, `client.py` found as for interface 18). Added in version 99. The contract is stackshot's (its client contract, *Which machine may run a session*).
 - **Mechanism**: `client.py get owners` → `{"machine": "<this machine's token name>", "owners": {"<session>": {"machine", "epoch", "state", "at"}}}`, exit 0. `client.py post owner claim <session>` `post owner rename <session> <epoch> <new name>` and `post owner release <session> <epoch>` (drops a record never moved or renamed, epoch 1, by its owner): exit 0 done, 3 refused, anything else no answer. The calls go with the machine's token, never a pass.
 - **Owners**: sala `lib/owner.py`, `lib/common.sh` (`owner_start_ok`), `lib/owner.sh`. stackshot: `fleet/owners.py`, the route and the verb.
 - **The gate**: with `SALA_OWNER_GATE` on, a claude is started only for a session whose record names this machine in state `owned`. Asked by `spawn`, `revive` (and `--self`), `restore`, `wake`, `unpark`, the watch's deferred and bare-pane heals and the sdk pane; `rename` is refused when either name is another machine's or moving, or when the new name already has a record. `sala owner claim` records the sessions of this machine's pane map, with the gate on or off, so records are made before it is turned on.

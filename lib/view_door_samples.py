@@ -108,7 +108,7 @@ def _bedrock(now: int) -> dict:
         return {"in": 1_200_000 * scale, "out": 90_000 * scale, "cacheRead": 4_000_000 * scale, "cacheWrite": 300_000 * scale, "usd": 1.25 * scale}
 
     periods = ("today", "week", "lastWeek", "month", "lastMonth")
-    scales = dict(zip(periods, (1, 4, 6, 12, 20)))
+    scales = dict(zip(periods, (1, 4, 6, 12, 20), strict=False))
     day = 86400
     return {"on": True, "label": "SAMPLE key", "line": 2_000_000, "region": "sample-region-1", "pricesAsOf": "2026-01-01",
             "today": time.strftime("%Y-%m-%d", time.gmtime(now)), "since": "2026-01-01", "fetchedAt": now * 1000, "refreshing": False, "state": "ok",
@@ -136,14 +136,13 @@ def _lane(lane: str) -> dict:
 
 def _machines(now: int) -> dict:
     def card(name: str, online: bool, alerts: list) -> dict:
-        state, word = ("update", "→ 2.0.0") if alerts else ("latest", "latest ✓")
-        return {"name": name, "retired": False, "online": online, "alert": bool(alerts), "alerts": alerts,
-                "rows": [{"package": "SAMPLE package", "version": "1.0.0", "state": state, "text": word}],
-                "follow": {"kind": "self", "text": "SAMPLE: follows nothing", "tip": ""}}
+        return {"name": name, "online": online, "alert": bool(alerts), "alerts": alerts,
+                "rows": [{"package": "SAMPLE package", "version": "1.0.0", "state": "update" if alerts else "latest", "latest": "2.0.0" if alerts else "1.0.0"}],
+                "follow": {"kind": "self", "source": "", "at": None}}
 
-    failed = [{"kind": "update", "detail": "SAMPLE package 2.0.0", "tip": "SAMPLE: an invented failure"}]
+    failed = [{"kind": "update", "what": "SAMPLE package", "from": "1.0.0", "to": "2.0.0", "at": now - 3600, "reason": "SAMPLE: an invented failure"}]
     cards = [card("SAMPLE box-one", True, []), card("SAMPLE box-two", False, failed)]
-    return {"generated": now, "tzLabel": "UTC", "updated": now - 60, "machines": {"ok": True, "reason": "", "ts": now - 60, "cards": cards}}
+    return {"generated": now, "tzLabel": "UTC", "updated": now - 60, "machines": {"ok": True, "ts": now - 60, "cards": cards}}
 
 
 def _harness() -> dict:

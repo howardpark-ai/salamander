@@ -19,7 +19,7 @@ A handler run that does not exit within SALA_FOLLOW_TIMEOUT seconds is killed an
 
 Env: SALA_BIN, SALA_REG_DIR, SALA_LOG_DIR, SALA_FOLLOW_QUIET (2), SALA_FOLLOW_MAX (5), SALA_FOLLOW_TIMEOUT (60).
 """
-import ctypes, ctypes.util, errno, json, os, select, struct, subprocess, sys, time
+import ctypes, ctypes.util, json, os, select, struct, subprocess, sys, time
 
 REG = os.environ["SALA_REG_DIR"]
 BIN = os.environ["SALA_BIN"]

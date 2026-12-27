@@ -168,8 +168,8 @@ def review(repo, pr, state_dir, log):
     try:
         d = json.loads(view)
         sha, title = str(d["headRefOid"]), " ".join(str(d.get("title") or "").split())
-    except (ValueError, KeyError, TypeError):
-        raise Skip("gh pr view gave no head sha")
+    except (ValueError, KeyError, TypeError) as e:
+        raise Skip("gh pr view gave no head sha") from e
     if not re.fullmatch(r"[0-9a-f]{7,64}", sha):
         raise Skip("gh pr view gave no head sha")
     sha7 = sha[:7]
