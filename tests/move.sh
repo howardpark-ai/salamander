@@ -5,7 +5,9 @@
 #  - a sleeping session moves and stays asleep; a front agent moves;
 #  - refusals that change nothing: gate off, no transport, uncommitted work, another machine's session, the name taken or the other machine not answering;
 #  - a forced stop (kill -9) at every step, the source's and the destination's: at most one claude on the conversation right after it, and after `move --settle`
-#    on both, exactly one owner, its claude up, the other host with neither a claude nor a resumable transcript, and no journal or staged copy left.
+#    on both, exactly one owner, its claude up, the other host with neither a claude nor a resumable transcript, and no journal or staged copy left;
+#  - a power loss: what each step relies on is fsynced by then (a preload that logs every fsync), and `--settle` with a journal or a staged copy gone deletes
+#    no transcript and carries on or says what to do.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is a host's compiled fake claude (or move.sh killing its own shell, $$); the tmux servers are private sockets
 # (tmux -L sala-move-<pid>-N -f /dev/null); both HOMEs are under one mktemp -d; the server is tests/fake-owner-client.py. Usage: bash tests/move.sh (exit 0 = pass)
 set -u
@@ -489,6 +491,88 @@ class A: from_, projects = base + "/aside", base + "/projects"
 m.restore(A)
 sys.exit(0 if open(src, "rb").read() == whole else 1)
 PY
+
+echo "== a power loss: what the next step relies on is on disk by then"
+cat > "$BASE/fsynclog.c" <<'C'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+static void note(int fd) {
+    char link[64], path[4096]; const char *log = getenv("FSYNC_LOG"); FILE *f; ssize_t n;
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    n = readlink(link, path, sizeof path - 1);
+    if (!log || n < 0 || !(f = fopen(log, "a"))) return;
+    path[n] = 0; fprintf(f, "%s\n", path); fclose(f);
+}
+int fsync(int fd) { note(fd); return ((int (*)(int))dlsym(RTLD_NEXT, "fsync"))(fd); }
+int fdatasync(int fd) { note(fd); return ((int (*)(int))dlsym(RTLD_NEXT, "fdatasync"))(fd); }
+C
+cc -shared -fPIC -o "$BASE/fsynclog.so" "$BASE/fsynclog.c" -ldl || exit 1
+S1="$(cd "$BASE" && pwd -P)/h1/.local/state/salamander"; S2="$(cd "$BASE" && pwd -P)/h2/.local/state/salamander"
+P1="$(cd "$BASE" && pwd -P)/h1/.claude/projects/$SLUG"; P2="$(cd "$BASE" && pwd -P)/h2/.claude/projects/$SLUG"
+flushed() {  # <what> <path…> → every one was fsynced in the last run
+    local what=$1 p miss=""; shift
+    for p in "$@"; do grep -qxF -- "$p" "$BASE/fsync.log" || miss+=" ${p#"$BASE"/}"; done
+    [ -z "$miss" ] && ok "$what" || bad "$what: not flushed:$miss"
+}
+logged() { rm -f "${BASE:?}/fsync.log"; LD_PRELOAD="$BASE/fsynclog.so" FSYNC_LOG="$BASE/fsync.log" "$@" >/dev/null 2>&1; }
+new p1 70 || exit 1
+U=$(uuid 70)
+SALA_MOVE_STOP_AT=after-journal logged sala 1 move $N-p1 --to box-2
+flushed "the journal and its folders, before the record says moving" "$S1/moves/$N-p1/journal.new" "$S1/moves/$N-p1" "$S1/moves" "$S1"
+sala 1 move --settle $N-p1 >/dev/null 2>&1
+SALA_MOVE_STOP_AT=after-stage logged sala 1 move $N-p1 --to box-2
+flushed "the bundle and its folders, on both machines, before the source goes on" "$S2/moves-in/$N-p1/bundle.new" "$S2/moves-in/$N-p1" "$S2/moves-in" "$S2" "$S1/moves/$N-p1/bundle"
+logged sala 1 move --settle $N-p1
+waitfor "[ \"\$(claudes 1 $U)\" = 1 ]" 40
+SALA_MOVE_STOP_AT=after-aside logged sala 1 move $N-p1 --to box-2
+flushed "the set-aside transcripts and both folders, before the commit" "$S1/moves/$N-p1/aside/$SLUG/$U.jsonl" "$S1/moves/$N-p1/aside/$SLUG" "$S1/moves/$N-p1/aside" "$P1" "$P1/$U/subagents"
+logged sala 1 move --settle $N-p1
+flushed "an undo flushes the transcripts it put back, before it drops the journal" "$P1" "$P1/$U/subagents"
+waitfor "[ \"\$(claudes 1 $U)\" = 1 ]" 40
+DEST_STOP=dest-after-install logged sala 1 move $N-p1 --to box-2
+flushed "the installed files and rows, before the mark that skips them" "$P2" "$P2/$U/subagents" "$S2/pane-map.tsv" "$S2"
+logged sala 2 move --settle $N-p1
+flushed "the rows and the mark that it finished, before the staged bundle goes" "$S2/pane-map.tsv" "$S2/moves-in/$N-p1.done" "$S2/moves-in"
+logged sala 1 move --settle $N-p1
+flushed "the kept transcripts, before the source drops its journal" "$S1/moved-away" "$S1/pane-map.tsv"
+settled p1 70 2 && ok "and it ends moved" || bad "end: $(state p1 70)"
+drop p1
+
+echo "== a journal or a staged copy that is gone: nothing is deleted, and settle carries on or says what to do"
+new p2 71 || exit 1
+U=$(uuid 71)
+SALA_MOVE_STOP_AT=after-aside sala 1 move $N-p2 --to box-2 >/dev/null 2>&1
+rm -f "${S1:?}/moves/$N-p2/journal"
+OUT=$(sala 1 move --settle $N-p2 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -f "$(tfile 1 "$U")" ] && [ "$(record $N-p2)" = "box-1 owned" ] && has "$OUT" "journal is missing" && ok "no journal, not committed: the transcripts are put back and it is this machine's" || bad "lost journal (rc=$rc): $OUT $(state p2 71)"
+sala 2 move --settle $N-p2 >/dev/null 2>&1
+settled p2 71 1 && ok "and it runs here again" || bad "not running: $(state p2 71)"
+drop p2
+new p3 72 || exit 1
+U=$(uuid 72)
+SALA_MOVE_STOP_AT=after-commit sala 1 move $N-p3 --to box-2 >/dev/null 2>&1
+rm -f "${S1:?}/moves/$N-p3/journal"
+OUT=$(sala 1 move --settle $N-p3 2>&1)
+settled p3 72 2 && ok "no journal, committed: carried forward from the record and the kept bundle" || bad "lost journal after commit: $OUT $(state p3 72)"
+drop p3
+new p5 74 || exit 1
+U=$(uuid 74)
+DEST_STOP=dest-before-install sala 1 move $N-p5 --to box-2 >/dev/null 2>&1
+rm -rf "${S2:?}/moves-in/$N-p5"; rm -f "${S1:?}/moves/$N-p5/journal"
+OUT=$(sala 1 move --settle $N-p5 2>&1)
+settled p5 74 2 && ok "no journal and no staged copy: the bundle is sent again" || bad "both gone: $OUT $(state p5 74)"
+drop p5
+new p4 73 || exit 1
+DEST_STOP=dest-before-install sala 1 move $N-p4 --to box-2 >/dev/null 2>&1
+rm -rf "${S2:?}/moves-in/$N-p4"
+OUT=$(sala 2 move --settle $N-p4 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "on the machine it left" && ok "no staged copy on the destination: it says to settle on the source" || bad "dest with nothing (rc=$rc): $OUT"
+OUT=$(sala 1 move --settle $N-p4 2>&1)
+settled p4 73 2 && ok "and the source sends the bundle again" || bad "resend: $OUT $(state p4 73)"
+drop p4
 
 echo "== the destination settles alone when the source is gone after the commit"
 new z 30 || exit 1
