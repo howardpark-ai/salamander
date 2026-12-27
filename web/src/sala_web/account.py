@@ -1,12 +1,14 @@
 """Which account a request belongs to, asked of the sign-in proxy (web/docs/spec/account.md).
 
-sala-web has no sign-in of its own: a proxy in front of it (oauth2-proxy, web-proxy.md) signs the browser in and keeps the session in a cookie. The ⋯ menu
-shows the signed-in account, so sala-web asks that proxy: it forwards the request's own gate cookie(s) to the proxy's `/oauth2/userinfo` and reads the
-`email` of the answer. Nothing is trusted from the request but the cookie, which the proxy checks.
+Behind a sign-in proxy (oauth2-proxy, web-proxy.md) the proxy signs the browser in and keeps the session in a
+cookie. The ⋯ menu shows the signed-in account, so sala-web asks that proxy: it forwards the request's own gate
+cookie(s) to the proxy's `/oauth2/userinfo` and reads the `email` of the answer. Nothing is trusted from the request
+but the cookie, which the proxy checks.
 
-The setting is SALA_ACCOUNT_SOURCE (the environment, else sala's config file): a unix socket path (starts with "/", the proxy's own socket; the request is
-`GET /oauth2/userinfo`) or an http(s) URL of the userinfo endpoint. Unset (the default) is OFF: no call is made, `/api/account` says `"source": false` and
-the page draws no account section. Read on each call.
+The setting is SALA_ACCOUNT_SOURCE (the environment, else sala's config file): a unix socket path (starts with "/",
+the proxy's own socket; the request is `GET /oauth2/userinfo`) or an http(s) URL of the userinfo endpoint. Read on
+each call. Unset (the default): no call is made. With this server's own check on, sala-web's own cookies then name the
+account (`Account.answer`); otherwise `/api/account` says `"source": false` and no section is drawn.
 
 What it keeps, and what it never does:
   - the answer of a cookie is kept in memory for 60 s (a failure for 5 s), under the SHA-256 of the gate cookies as forwarded; at most 256 are kept;
@@ -135,7 +137,7 @@ class Account:
         self.clock = clock
         self.fetch = fetch
         self.app_email = app_email   # Cookie header -> the address of the app's own session cookie (appgoogle.py) or None; unset = no such sign-in
-        self.own_check = own_check   # () -> this server checks sign-in itself (the board server decides, or SALA_REQUIRE_SIGNIN is on)
+        self.own_check = own_check   # () -> this server checks sign-in itself (board server, or SALA_REQUIRE_SIGNIN)
         self._lock = threading.Lock()
         self._answers: OrderedDict[str, tuple[str | None, float]] = OrderedDict()
         self._seen: OrderedDict[str, None] = OrderedDict()
@@ -214,8 +216,9 @@ class Account:
         """The body of GET /api/account. The gate's answer for the request's gate cookie, else the address of the app's own session cookie (the Android
         app's WebView carries that one and no gate cookie); a request with neither has no address.
 
-        With no source and this server's own check on, sala-web's own cookies name the account: the app's session, else `owner_email()` (the address of the
-        emergency button's live session, "" for anyone else). Both rows are then this server's own sign-out, which expires those cookies."""
+        With no source and this server's own check on, sala-web's own cookies name the account: the app's
+        session, else `owner_email()` (the address of the emergency button's live session, "" for anyone else). Both
+        rows are then this server's own sign-out, which expires those cookies."""
         src = source()
         own = bool(not src and self.own_check and self.own_check())
         gate = self.email_of(cookie_header) if src else None

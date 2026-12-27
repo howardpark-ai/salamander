@@ -747,18 +747,22 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
-    account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None,
-                          own_check=lambda: signin_gate.on() or SG.required())
     signin_gate = SIG.SignInGate()        # on where a board server is named: its answer decides who may use this server
+    account = ACC.Account(
+        settings.state_dir, own_check=lambda: signin_gate.on() or SG.required(),
+        app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None)
     app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), gate=signin_gate)
+
+    emergency_button: EB.Button           # made below, before the first request
 
     def account_of(request: Request) -> dict:
         """account.py's answer for THIS request. Blocking."""
-        return account.answer(request.headers.get("cookie"), request.headers.get("user-agent"), owner_email=lambda: emergency_button.own_address(request))
+        return account.answer(request.headers.get("cookie"), request.headers.get("user-agent"),
+                              owner_email=lambda: emergency_button.own_address(request))
 
     async def api_account(request: Request) -> Response:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
-        # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
+        # paths the menu's rows go to when there are rows. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account_of, request)
         if not doc.get("email") and OW.proxy_key_matches(request.headers):
             # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). That page has

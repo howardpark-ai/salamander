@@ -677,7 +677,7 @@ def test_with_no_account_source_the_row_stays_off_even_for_an_app_cookie(client,
     assert account_of(client, f"{AG.COOKIE}={c}") == {"email": None, "source": False}
 
 
-def test_with_no_account_source_and_sala_s_own_check_the_app_cookie_is_named_and_signs_out_with_a_log_line(client, clock, monkeypatch, caplog):
+def test_with_no_source_and_own_check_the_app_cookie_names_and_sign_out_logs(client, clock, monkeypatch, caplog):
     monkeypatch.delenv("SALA_ACCOUNT_SOURCE", raising=False)
     monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "1")
     cookie = f"{AG.COOKIE}={cookie_of(sign_in(client, clock))}"

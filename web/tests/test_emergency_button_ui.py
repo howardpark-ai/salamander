@@ -99,11 +99,16 @@ def test_with_no_proxy_the_page_sends_to_google_and_one_tap_opens_sala(browser, 
     assert wait_for(browser, "location.pathname === '/' && !!document.getElementById('sidebar')", 30.0), \
         browser.evaluate("document.body.innerText")
     # the way back: the menu names the owner, and Sign out ends the button's session
-    assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('v3-rail-open') && !!document.getElementById('v3-acc-pop')", 15.0)
+    ready = ("document.readyState === 'complete' && !!document.getElementById('v3-rail-open')"
+             " && !!document.getElementById('v3-acc-pop')")
+    assert wait_for(browser, ready, 15.0)
     open_menu(browser)
-    assert wait_for(browser, "(() => { const a = document.querySelector('#v3-acc-out'); if (!a || !a.getClientRects().length) return false; a.scrollIntoView();"
-                             f" return document.getElementById('v3-sec-account').textContent.includes({OWNER!r}); }})()", 10.0), "no owner or no Sign out in the menu"
+    named = ("(() => { const a = document.querySelector('#v3-acc-out');"
+             " if (!a || !a.getClientRects().length) return false; a.scrollIntoView();"
+             f" return document.getElementById('v3-sec-account').textContent.includes({OWNER!r}); }})()")
+    assert wait_for(browser, named, 10.0), "no owner or no Sign out in the menu"
     click(browser, "#v3-acc-out")
-    assert wait_for(browser, "document.body.innerText.includes('signed out')", 15.0), browser.evaluate("document.body.innerText")
+    said = "document.body.innerText"
+    assert wait_for(browser, said + ".includes('signed out')", 15.0), browser.evaluate(said)
     left = {c["name"] for c in browser.send("Network.getAllCookies")["cookies"]}
     assert not left & {"__Host-sala_owner", "__Host-sala_emergency"}
