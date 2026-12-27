@@ -266,7 +266,7 @@ done
 echo "== 8. no user-visible \"Max\" / \"Team lane\" for our lane"
 # Every line of lib/ bin/ web/src (code, text, JS, HTML) that spells Max, MAX or "max/team lane" is looked at, comments excluded; what is
 # allowed is Anthropic's own plan names and the table's own definitions of the old words. Nothing else may spell the display name.
-ALLOW='subscriptionType|PLAN_NAMES|PLAN_WORDS|max_5x|max_20x|max_20|team_standard|team_premium|Max \(20x\)|Max 5x|Max 20x|Max plan|Max subscription|Max login|a Max account|SALA_LANE_MAX_|SALA_FOLLOW_MAX|_lane_varid_old_r|SALA_LANE_RENAMED|lane_expect|sw_sub_words|no longer reports Max|limits for Max and Team|SALA_LANE_TEAM_DIR|--max|max_args|backoff_max|max_turns'
+ALLOW='subscriptionType|PLAN_NAMES|PLAN_WORDS|max_5x|max_20x|max_20|team_standard|team_premium|Max \(20x\)|Max 5x|Max 20x|Max plan|Max subscription|Max login|a Max account|SALA_LANE_MAX_|SALA_FOLLOW_MAX|_lane_varid_old_r|SALA_LANE_RENAMED|lane_expect|sw_sub_words|no longer reports Max|limits for Max and Team|SALA_LANE_TEAM_DIR|--max|max_args|backoff_max|max_turns|ov\.reason\.loginNotMax": "\\ub85c\\uadf8\\uc778\\uc774 \\ub354 \\uc774\\uc0c1 Max\\ub85c'
 files=$(cd "$ROOT" && find lib bin web/src -type f \( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.html' -o -name '*.css' -o -name salamander \) 2>/dev/null | grep -v -e '/node_modules/' -e '/__pycache__/')
 hits=$(cd "$ROOT" && grep -n -w -e 'Max' -e 'Team lane' -e 'team lane' -e 'max lane' -e 'Max lane' $files 2>/dev/null \
     | grep -v -E '^[^:]*:[0-9]+:[[:space:]]*(#|//|\*|/\*|<!--)' | grep -v -E "$ALLOW" | grep -v -e 'lane_label' -e 'lane_shown')

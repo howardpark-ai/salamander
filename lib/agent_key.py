@@ -428,8 +428,8 @@ def carried_names():
             names |= {r.get("name") for r in rows.values() if isinstance(r, dict) and r.get("state") != "retired"}
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, AttributeError, TypeError):
-            raise Refused("cannot read %s, so no key is called an orphan" % f)
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            raise Refused("cannot read %s, so no key is called an orphan" % f) from e
     return names
 
 

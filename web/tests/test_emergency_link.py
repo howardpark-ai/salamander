@@ -18,7 +18,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from starlette.routing import WebSocketRoute
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from sala_web import emergency as EM
 from sala_web.app import create_app
@@ -300,3 +302,67 @@ def test_no_request_issues_a_link_and_tries_are_limited(web, tmp_path):
     code = web.store.issue()
     assert use(web, code, addr="203.0.113.7").status_code == 429          # the limited client's good code is not looked at
     assert use(web, code, addr="203.0.113.8").status_code == 303
+
+
+# --- a server with no sign-in rule -------------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def bare(tmp_path, monkeypatch):
+    """No board check, no required sign-in, no owner list: the server itself refuses nobody who carries no emergency cookie."""
+    for name in ("SALA_REQUIRE_SIGNIN", "SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER", "SALA_ACCOUNT_SOURCE", "SALA_TRUSTED_PROXY_KEY_FILE",
+                 "SALA_SIGNIN_CHECK_URL", "SALA_SIGNIN_CHECK_DECIDES", "SALA_BOARD_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
+    claude = tmp_path / "claude"
+    (claude / "sessions").mkdir(parents=True)
+    (claude / "projects").mkdir()
+    settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, sala_state_dir=tmp_path / "salastate",
+                        tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
+    app = create_app(settings)
+
+    async def probe(ws):
+        await ws.accept()
+        await ws.send_text("hello")
+        await ws.close()
+
+    app.router.routes.append(WebSocketRoute("/srv/u/probe", probe))
+    with TestClient(app, base_url=ORIGIN, follow_redirects=False) as c:
+        c.store = EM.Store()
+        yield c
+
+
+@pytest.mark.parametrize("headers", [
+    [("cookie", f"{EM.COOKIE}=made-up")],
+    [("cookie", f"theme=dark; {EM.COOKIE}={'a' * 43}")],
+    [("cookie", f"{EM.COOKIE}=")],
+    [("cookie", "theme=dark"), ("cookie", f"{EM.COOKIE}=made-up")],          # any Cookie header, not only the first
+], ids=["made-up", "well-shaped", "empty", "second-header"])
+def test_a_made_up_emergency_cookie_is_refused_where_no_sign_in_is_asked(bare, headers):
+    bare.store.redeem(bare.store.issue())                                      # a session is live, and this is not it
+    for path in ("/api/tty-auth", "/api/config", "/no/such/route"):
+        assert bare.get(path, headers=headers).status_code == 401, path
+    with pytest.raises(WebSocketDisconnect) as e:
+        with bare.websocket_connect("/srv/u/probe", headers=dict(headers[-1:])):
+            pass
+    assert e.value.code == 1008
+
+
+def test_a_live_emergency_session_is_admitted_and_an_ended_one_is_not(bare):
+    first = bare.store.redeem(bare.store.issue())
+    held = {"cookie": cookie(first)}
+    assert bare.get("/api/tty-auth", headers=held).status_code == 204
+    assert bare.get("/api/config", headers=held).status_code == 200
+    with bare.websocket_connect("/srv/u/probe", headers=held) as ws:
+        assert ws.receive_text() == "hello"
+    bare.store.redeem(bare.store.issue())                                      # another link's use ends the session before it
+    assert bare.get("/api/tty-auth", headers=held).status_code == 401
+
+
+@pytest.mark.parametrize("headers", [{}, {"cookie": "theme=dark"}, {"cookie": f"x{EM.COOKIE}=1; {EM.COOKIE}_x=1; a={EM.COOKIE}=1"}],
+                         ids=["none", "another", "look-alikes"])
+def test_without_the_emergency_cookie_a_server_with_no_sign_in_answers_as_before(bare, headers):
+    assert bare.get("/api/tty-auth", headers=headers).status_code == 204
+    assert bare.get("/api/config", headers=headers).status_code == 200
+    with bare.websocket_connect("/srv/u/probe", headers=headers) as ws:
+        assert ws.receive_text() == "hello"

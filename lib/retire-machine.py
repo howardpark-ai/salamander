@@ -489,7 +489,7 @@ def main(argv=None) -> int:
 
     # the check: a grep-count of every name over every inventory place, as the clearing left it
     left, _ = plan(ctx, rows, rx)
-    for kind, action, p, hs in left:
+    for kind, _action, p, hs in left:
         print(f"  remains: {kind}: {p} ({len(hs)} hit{'s' if len(hs) != 1 else ''})", file=sys.stderr)
     total = sum(len(h) for _, _, _, h in left)
     print(f"retire-machine: {total} hit{'s' if total != 1 else ''} remain over {len(rows)} inventory rows")

@@ -500,14 +500,14 @@ def test_a_jobs_own_page_is_the_one_of_the_machine_its_address_names(served, bro
 
 # one job with a copy on each machine, the other machine's last run failed. The answers are what jobs.py `arrange` makes of the two copies, with this
 # machine's copy on and off; the stub hands out the one the last switch call asked for, and each machine's runs from its own path
-def _two_copies(state):
+def _two_copies(state, theirs="failed"):
     def copy(machine, st, result):
         hour = "04" if machine == "box-a" else "05"
         return _job("pair-job", machine, state=st, group=None, next=None if st == "off" else {"when": f"today {hour}:00", "iso": f"2030-01-02T{hour}:00:00+04:00"},
                     last={"result": result, "summary": "", "when": "today 09:00"})
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(JB.socket, "gethostname", lambda: "box-a")
-        return JB.arrange({"machines": GAPS["machines"], "jobs": [copy("box-a", state, "ok"), copy("box-b", "on", "failed")], "groups": []}, {})
+        return JB.arrange({"machines": GAPS["machines"], "jobs": [copy("box-a", state, "ok"), copy("box-b", "on", theirs)], "groups": []}, {})
 
 
 PAIR_JS = """(() => {
@@ -561,6 +561,17 @@ def test_a_job_with_two_copies_switches_this_machines_copy_and_shows_the_other_o
 
 
 NEXT_RUN = "[...document.querySelectorAll('%s .jb-kv > div')].filter((d) => d.querySelector('dt').textContent === tl('jobs.f.next')).map((d) => d.querySelector('dd').textContent).join()"
+
+
+def test_a_retry_on_the_other_machines_copy_shows_on_the_row_and_the_retry_filter_keeps_it(served, browser, monkeypatch):
+    script = PAIR_JS % json.dumps({s: _two_copies(s, theirs="retry") for s in ("on", "off")})
+    open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[script], ready="")
+    row = row_at(DESKTOP, "box-a/pair-job")
+    assert wait_for(browser, "!!" + row, 20.0), browser.evaluate("document.body.textContent")
+    assert browser.evaluate(row + ".querySelector('.jb-res').classList.contains('jb-res-retry')"), "this machine's ok does not hide the retry"
+    _pick(browser, "result", "retry")
+    assert wait_for(browser, count_at(DESKTOP, 1), 5.0)
+    assert browser.evaluate(keys_at(DESKTOP)) == ["box-a/pair-job"]
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
