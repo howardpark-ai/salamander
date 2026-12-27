@@ -63,6 +63,8 @@ otherwise. A spawn in a folder Claude Code has not been told to trust, `$HOME` i
 
 A node runs its tmux server from `tmux.service`, so a session can be moved to it right after the install or a reboot. A
 `tmux.service` already written in `~/.config/systemd/user` is left as it is, and enabling it is then yours.
+After a restart `sala-restore.service` runs `sala restore --missing` once, so every session in the pane map comes back and
+resumes its conversation; retire a session you do not want back.
 
 A node has no agents of fixed names, so name each session whose stackshot key is placed there, with `--mcp-url URL --agent NAME`
 (repeat `--agent`). Whoever makes the VM puts the key, made new for it, at `~/.local/state/salamander/agent-keys/NAME.key`
