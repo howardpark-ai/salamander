@@ -214,8 +214,8 @@ Tests: `tests/retire-own-doors.sh` (sections on the reason door and on restore),
 `SALA_SESSIONS=off|write|read` in the config (default `write`). `off` writes nothing (`--migrate`/`--check` refuse to write, `record` and
 the hook do nothing and exit 0, `spawn` makes no id and exports none);
 `read` is reserved for a later phase and acts as `write` now. Phase 3: `off` also stops the heartbeat's publish of `session-registry.json`. To revert: set `SALA_SESSIONS=off`, or delete `sessions.json`
-(the next writes start a new file; `sessions-history/` keeps the previous copies for 30 days). Nothing else reads the file (but `spawned_by`, for the no-words retire and the guard's pid stop: without it both
-fall back to the owner's words and the queue), so neither step changes any other behaviour.
+(the next writes start a new file; `sessions-history/` keeps the previous copies for 30 days). A reply is pushed and written to the chat store only for a session with a live row here, so while the file is deleted, and for a session made under `off`, neither happens. Without the file the no-words retire and the guard's pid stop
+(which read `spawned_by`) fall back to the owner's words and the queue.
 
 ## The lock
 

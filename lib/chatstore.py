@@ -10,7 +10,8 @@ printed on stdout. Needs SALA_STATE_DIR (sala's state dir) and SALA_REG_DIR (the
 
 The file is kept under the session's registry id (sala's <state>/sessions.json row of that name) when it has one, else under the name: the hook calls the module's own writers,
 which move a file kept under the name or an old name to the id first (chatstore.py, MOVING TO THE ID), so the hook and the web server pick the same file. SALA_CHAT_STORE=off turns it off: no line is written, and for a session under the send-only rule only the span written that way is kept (chatstore.note_off). The file's limits (a roll of old lines to a gz after the write, the 14 days of a session with no chat screen) and the file name of a session
-name outside the name rule are the module's (chatstore.py, LIMITS AND NAMES); a roll that fails never fails the write. A session with no registry name writes nothing."""
+name outside the name rule are the module's (chatstore.py, LIMITS AND NAMES); a roll that fails never fails the write. A session with no registry name,
+or with no live row in sala's sessions.json (a claude run sala never registered), writes nothing."""
 
 from __future__ import annotations
 
@@ -18,11 +19,13 @@ import glob
 import json
 import os
 import sys
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _name(reg: str, sid: str) -> str:
+def _record(reg: str, sid: str) -> dict:
+    """The live registry's record of the conversation; {} when it has none."""
     for f in glob.glob(os.path.join(reg, "*.json")):
         try:
             with open(f, encoding="utf-8") as fh:
@@ -30,8 +33,20 @@ def _name(reg: str, sid: str) -> str:
         except (OSError, ValueError):
             continue
         if isinstance(r, dict) and r.get("sessionId") == sid and isinstance(r.get("name"), str):
-            return r["name"]
-    return ""
+            return r
+    return {}
+
+
+def _name(reg: str, sid: str) -> str:
+    return _record(reg, sid).get("name", "")
+
+
+def _registered(state: str, sid: str, name: str, tmux: str) -> bool:
+    """Whether sala's own registry has a live row for the session (sessions.attach_agent_ids, the rule the web server identifies it by)."""
+    from sala_web import sessions as S
+    s = S.Session(pid=0, session_id=sid, name=name, cwd="", status="", tmux=tmux)
+    S.attach_agent_ids([s], S.load_agent_rows(Path(state) / "sessions.json"))
+    return bool(s.agent_id)
 
 
 def run(verb: str) -> None:
@@ -42,17 +57,15 @@ def run(verb: str) -> None:
     sid = d.get("session_id") if isinstance(d, dict) else None
     if not isinstance(sid, str) or not sid or "/" in sid or sid.startswith("."):
         return
-    name = _name(os.environ.get("SALA_REG_DIR", ""), sid)
-    if not name:
-        return
+    record = _record(os.environ.get("SALA_REG_DIR", ""), sid)
+    name = record.get("name")
     state = os.environ.get("SALA_STATE_DIR", "")
+    if not name or not state or not _registered(state, sid, name, str(record.get("tmux") or "")):
+        return
     try:
         zone = tz.zone()
     except Exception:      # noqa: BLE001 - no zone is the process's own: the day is still written
         zone = None
-    if not state:
-        return
-    from pathlib import Path
     if not CS.enabled():
         CS.note_off(Path(state), name, prompting=verb == "prompt")      # no line is written; only that the chat session wrote the old way
         return

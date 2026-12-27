@@ -290,12 +290,12 @@ def test_the_hook_and_the_web_writer_pick_the_same_stem_and_the_same_adopted_fil
     shape = lambda r: [(x["id"], x["kind"], x.get("src")) for x in CS._raw(r, "demo-a", stem=rid)]
     assert shape(hook_root) == shape(web_root) and len(shape(hook_root)) == 5      # three moved lines, then the reply and the turn's end
     assert CS.write_stem(hook_root, "demo-a") == rid
-    # with no id in the registry the hook keeps the name's file, as the web writer does
+    # a session the registry has no row for: the hook writes nothing
     nid = root / "noid"
     nid.mkdir()
     registry(nid, row(str(uuid.uuid4()), "demo-q"))      # no row holds the name the hook finds
     _hook(nid, reg, "prompt", {"session_id": sid, "prompt": "typed words"})
-    assert [p.name for p in CS._dir(nid).glob("*.jsonl")] == ["demo-a.jsonl"]
+    assert list(CS._dir(nid).glob("*.jsonl")) == []
 
 
 def _copy_of_state(root: Path) -> Path:
