@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A fake stackshot client.py for tests/owner.sh: the calls lib/owner.py makes, `get owners` and `post owner claim|release|rename`, with the real ones' exit codes
 (0 done, 3 the server refused, 1 no answer). `post project-agent` (the spawn gate's registration) is always refused. Records live in $FAKE_OWNER_DIR/owners.json; this machine is `box-one`. A file $FAKE_OWNER_DIR/down stands for a server
-that does not answer, $FAKE_OWNER_DIR/norelease for one that has no release. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
+that does not answer, $FAKE_OWNER_DIR/deny for one that refuses this machine's token, $FAKE_OWNER_DIR/norelease for one that has no release. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
 import json
 import os
 import sys
@@ -15,7 +15,10 @@ def main(argv):
     with open(os.path.join(DIR, "calls"), "a") as f:
         f.write(" ".join(argv) + "\n")
     if os.path.exists(os.path.join(DIR, "down")):
-        print("stackshot: server not reached", file=sys.stderr)
+        print("[0] server not reached")
+        return 1
+    if os.path.exists(os.path.join(DIR, "deny")):
+        print("[401] unknown token")
         return 1
     try:
         with open(STORE) as f:
