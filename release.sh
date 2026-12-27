@@ -23,22 +23,26 @@
 #
 # The engine is $SALA_STACKSHOT_DIR/release.sh (unset: ~/stackshot). A release's unit runs a copy of the engine taken
 # into this repository's state folder when it starts, so a deploy of stackshot never rewrites a script that is running.
-# release.legacy.sh is the script this repository released with before, kept for one rollback window.
+# With no usable engine nothing is released: one line says why, and the exit status is 1. A command that names a PR to
+# release writes that line to the PR's release log too.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # the live check is this repository's own: it needs no engine
 [ "${1:-}" != --live-guard ] || exec bash "$HERE/.github/scripts/after-release.sh" "$@"
 SS_DIR="${SALA_STACKSHOT_DIR-$HOME/stackshot}"
 if [ -z "$SS_DIR" ] || [ ! -x "$SS_DIR/release.sh" ] || [ ! -f "$SS_DIR/tools/release_config.py" ]; then
-    # The engine cannot run, so nothing has started: the legacy script takes the commands it also has (a PR number, --merged,
-    # --status, --sweep-queue). Never reached once the engine was exec'd, so a release that started and failed is not run twice.
-    case "${1:-}" in
-        [0-9]*|--merged|--status|--sweep-queue)
-            if [ -x "$HERE/release.legacy.sh" ]; then
-                echo "release.sh: no release engine in '$SS_DIR': running release.legacy.sh instead" >&2
-                exec "$HERE/release.legacy.sh" "$@"
-            fi ;;
+    why="no release engine in '$SS_DIR' (SALA_STACKSHOT_DIR, or ~/stackshot: a checkout with release.sh and tools/release_config.py): nothing was released"
+    # a command that releases a PR leaves the failure in that PR's log, as a failed release does. The folder is
+    # release.toml's state_dir, written out here because reading that file takes the engine
+    logs=""
+    case "${1:-} ${2:-}" in
+        [0-9]*|"--merged "*|"--run "*|"--group "*|"queue "[0-9]*)
+            for pr in "$@"; do
+                [[ "$pr" =~ ^[0-9]+$ ]] || continue
+                log="$HOME/.local/state/salamander/releases/pr-$pr.log"
+                mkdir -p "${log%/*}" && echo "$(date -u +%FT%TZ) FAILED at engine: $why" >> "$log" && logs="$logs $log"
+            done ;;
     esac
-    echo "release.sh: no release engine in '$SS_DIR' (SALA_STACKSHOT_DIR, or ~/stackshot: a checkout with release.sh and tools/release_config.py): nothing was released" >&2
+    echo "release.sh: $why${logs:+ (written in$logs)}" >&2
     exit 1
 fi
 case "${1:-}" in
