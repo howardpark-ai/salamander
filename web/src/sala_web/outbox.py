@@ -47,6 +47,7 @@ from pathlib import Path
 
 from . import chatturns as CT
 from . import clientkind as CK
+from . import slashesc
 from . import transcript as TR
 
 HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED = "held", "typing", "queued", "delivered", "withdrawn", "failed"
@@ -476,7 +477,7 @@ def norm_text(text: object) -> str:
     # the wrapper becomes a space as it always did; the stamp comes off again after it, for a folded paste can wrap the stamp, which then
     # is not at the end until the wrapper tag is gone
     unwrapped = CK.unstamp(_WRAP_RE.sub(" ", CK.unstamp(str(text or ""))))
-    return re.sub(r"\s+", " ", _CHIP_RE.sub(" ", unwrapped)).strip()
+    return re.sub(r"\s+", " ", slashesc.unescape(_CHIP_RE.sub(" ", unwrapped))).strip()
 
 
 def ts_ms(ts: object) -> int | None:
@@ -623,7 +624,7 @@ def _parse_ops(lines: list[bytes], since_ms: int) -> list[dict]:
             continue
         c = d.get("content")
         out.append({"op": d["operation"], "ts": t, "text": norm_text(c) if isinstance(c, str) else None,
-                    "raw": _WRAP_RE.sub("", c).strip("\n") if isinstance(c, str) else None})
+                    "raw": slashesc.unescape(_WRAP_RE.sub("", c).strip("\n")) if isinstance(c, str) else None})
     out.sort(key=lambda o: o["ts"])
     return out
 
@@ -662,6 +663,54 @@ def read_ops(path: Path, since_ms: int, max_bytes: int = 512 * 1024, start: int 
     if cut:
         lines = lines[1:]    # the first line is a part
     return _parse_ops(lines, since_ms)
+
+
+_REFUSED_RE = re.compile(r"Unknown command: (/\S+)")
+
+
+def read_refusals(path: Path, since_ms: int, max_bytes: int = 512 * 1024) -> list[tuple[int, str]]:
+    """(ts, "/name") of the commands the CLI said it does not know in the transcript's end, stamped `since_ms` or later. It drops such a prompt and
+    writes no user line for it (Claude Code 2.1.358; not a documented contract: nothing here acts on a line that is not in this shape)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            first = max(0, f.tell() - max_bytes)
+            f.seek(first)
+            lines = f.read().split(b"\n")
+    except OSError:
+        return []
+    out = []
+    for ln in lines[1:] if first else lines:
+        if b"Unknown command: /" not in ln:
+            continue
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or d.get("type") != "system" or d.get("subtype") != "informational" or not isinstance(d.get("content"), str):
+            continue
+        m, t = _REFUSED_RE.match(d["content"]), ts_ms(d.get("timestamp"))
+        if m and t is not None and t >= since_ms:
+            out.append((t, m.group(1)))
+    return out
+
+
+def refused_ids(queued: list[dict], refusals: list[tuple[int, str]], used: set) -> list[str]:
+    """The ids among `queued` (oldest first) that a refusal names: the message begins with that command and was sent before the line (less SLACK_MS).
+    One line refuses one message, ever: the lines that did are kept in `used`, so that a message sent again at once is not failed by the line of its
+    first try."""
+    left = sorted(r for r in refusals if r not in used)
+    out = []
+    for e in queued:
+        words = str(e.get("text") or "").split()
+        if not words or not e.get("sentAt"):
+            continue
+        hit = next((r for r in left if r[1] == words[0] and r[0] >= e["sentAt"] - SLACK_MS), None)
+        if hit:
+            left.remove(hit)
+            used.add(hit)
+            out.append(e["id"])
+    return out
 
 
 RESOLVING = ("remove", "dequeue", "popAll")

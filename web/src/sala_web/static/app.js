@@ -5283,9 +5283,10 @@ function send() {
   if (!text.trim() && !ups.length) return;
   // show it at once, like claude.ai; the composer empties now and the bubble holds the text if sending fails
   // the server's outbox takes the message, so it can be edited or cancelled while it waits. Not a "!" command; nor, to a live session with
-  // nothing waiting ahead of it, a slash command; nor what follows a message this page holds itself (the order is kept)
+  // nothing waiting ahead of it, a slash command (the chat session takes its slash text as words, so it goes as any message does); nor what
+  // follows a message this page holds itself (the order is kept)
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
-  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isSlash(text) || SalaWaiting.active(s.name));
+  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isCommand(s.name, text) || SalaWaiting.active(s.name));
   const hold = !ob && (!!asleep || behind);
   const p = { id: ++pendingSeq, session: s.name, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
               status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}) };

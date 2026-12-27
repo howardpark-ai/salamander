@@ -90,6 +90,7 @@ from . import clientkind as CK
 from . import deliveryqueue as DQ
 from . import promiselink as PL
 from . import promises as PM
+from . import slashesc
 from .readyauto import urgent_mark
 from . import transcript as TR
 
@@ -1211,6 +1212,9 @@ def _is_command(d: dict, text: str) -> bool:
     the pane (a `user` line with no origin), or a slash command queued while a turn ran."""
     if d.get("type") == "user":
         return not d.get("origin")
+    raw = (d.get("attachment") or {}).get("prompt")
+    if isinstance(raw, str) and slashesc.is_escaped(raw):
+        return False      # a message of the chat page, typed so that it is no command (slashesc.py)
     return bool(_SLASH_COMMAND.match(text))
 
 
@@ -1563,6 +1567,7 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
         body = CK.unstamp(text).strip()
         cut = {"digest": _digest(_claim_words(body))} if len(body) > CT.TEXT_MAX else None
         return append(root, session, frm="user", to=session, body=body, src="web", ts_ms=ts_ms, zone=zone, uploads=uploads, noted=noted, extra=cut)
+    text = slashesc.unescape(text)      # the prompt hook's payload is the prompt as typed into the pane
     if looks_delivered(text):
         return append(root, session, frm="other", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
     raw = _raw(root, session, stem=adopted_stem(root, session))
