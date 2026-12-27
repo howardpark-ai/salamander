@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # contrib/member/install.sh — unattended install of sala for one person inside their own VM (contrib/member/README.md).
 # Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE --board NAME [--front NAME] [--back NAME]
-#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs]] [--check]
+#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs] [--agent NAME]...] [--check]
 # --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
 # It asks nothing, needs no `gh` and no private file (--home-jobs needs both), and may be run again (same arguments: same result).
 # It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
 # merges sala's hooks into ~/.claude/settings.json, builds the web app, and enables the web units, the HTTPS listener and the update timer.
-# --node: this machine is one of two that run one person's sala (README.md). --home-jobs: the once-only jobs run here (default: not here).
+# --node: one of two machines that run one person's sala (README.md). --home-jobs: the once-only jobs run here. --agent: a session with a placed key.
 # It refuses another user's proxy or TLS key file that everyone can use; --home-jobs needs gh signed in, push access to origin and a deny list.
 # --check: make the refusals only and change nothing (update.sh asks a new commit this before it moves the checkout to it).
 set -euo pipefail
@@ -15,7 +15,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 die() { echo "member install: $1" >&2; exit 2; }
 
-EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0
+EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0; AGENTS=()
 ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -30,6 +30,7 @@ while [ $# -gt 0 ]; do
     --node) NODE=1; shift ;;
     --home-jobs) HOMEJOBS=1; shift ;;
     --check) CHECK=1; shift ;;
+    --agent) [ $# -ge 2 ] || die "$1 takes a value"; AGENTS+=("$2"); shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -60,8 +61,10 @@ shape --port "$PORT" '^[0-9]{2,5}$' "a port number"
 [ -z "$ORIGIN" ] || shape --origin "$ORIGIN" '^https://[A-Za-z0-9.-]+(:[0-9]+)?$' "https://host"
 [ -z "$MCP" ] || shape --mcp-url "$MCP" '^https?://[A-Za-z0-9._~:/-]+$' "a plain http(s) address"
 [ "$HOMEJOBS" = 0 ] || [ "$NODE" = 1 ] || die "--home-jobs is for a --node install"
+for n in ${AGENTS[@]+"${AGENTS[@]}"}; do shape --agent "$n" '^[a-z0-9][a-z0-9-]{0,47}$' "lowercase letters, digits and dashes"; done
+[ ${#AGENTS[@]} -eq 0 ] || { [ "$NODE" = 1 ] && [ -n "$MCP" ]; } || die "--agent is for a --node install with --mcp-url"
 if [ "$NODE" = 1 ]; then
-  [ -z "$MCP" ] || die "--mcp-url is not for a --node install: a node places no agent key"
+  [ -z "$MCP" ] || [ ${#AGENTS[@]} -gt 0 ] || die "--mcp-url on a --node install needs --agent NAME for each session whose key is placed here"
   # the unit files name %h/salamander and are linked as they are; a session also keeps its paths when it moves to the other machine
   [ "$ROOT" = "$HOME/salamander" ] || die "a --node install runs from $HOME/salamander, not $ROOT"
 fi
@@ -69,6 +72,7 @@ fi
 missing=()
 for dep in tmux python3 git claude uv ttyd caddy; do command -v "$dep" >/dev/null || missing+=("$dep"); done
 [ ${#missing[@]} -eq 0 ] || die "missing programs: ${missing[*]}"
+if [ "$NODE" = 1 ]; then KEYED=(${AGENTS[@]+"${AGENTS[@]}"}); else KEYED=("$FRONT" "$BACK"); fi
 SYSTEMCTL=${SALA_JOB_SYSTEMCTL:-systemctl}
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}
 CFG="$HOME/.config/salamander/config"
@@ -128,10 +132,10 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   [ "$NODE" = 1 ] || echo "SALA_BACK_CWD=$HOME/cos/back"
   [ -z "$ORIGIN" ] || echo "SALA_APP_ORIGINS=$ORIGIN"
   if [ -n "$MCP" ]; then
-    # the two agents' stackshot keys are placed in $STATE/agent-keys/<name>.key by whoever makes the VM; nothing is issued from here
+    # these sessions' stackshot keys are placed in $STATE/agent-keys/<name>.key by whoever makes the VM; nothing is issued from here
     echo "SALA_AGENT_KEY_PLACED=on"
     echo "SALA_AGENT_KEY_MCP_URL=$MCP"
-    echo "SALA_AGENT_KEY_PANES=\"$FRONT $BACK\""
+    echo "SALA_AGENT_KEY_PANES=\"${KEYED[*]}\""
   fi
   echo "# <<< member install <<<"
 } >>"$tmp"
@@ -139,7 +143,7 @@ mv "$tmp" "$CFG"
 
 if [ -n "$MCP" ]; then
   mkdir -p "$STATE/agent-keys"; chmod 700 "$STATE/agent-keys"
-  for n in "$FRONT" "$BACK"; do
+  for n in "${KEYED[@]}"; do
     if [ -s "$STATE/agent-keys/$n.key" ]; then chmod 600 "$STATE/agent-keys/$n.key"
     else echo "member install: ⚠ no key for $n yet: place it at $STATE/agent-keys/$n.key (mode 600)"; fi
   done
