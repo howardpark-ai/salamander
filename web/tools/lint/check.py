@@ -3,10 +3,10 @@
 Run from web/, after `npm ci` in tools/lint:
     uv run --frozen --with ruff==0.17.8 --with mypy==2.5.0 python tools/lint/check.py [ruff mypy tsc eslint] [--update]
 
-A finding is counted per (tool, file, rule), so a line that only moves inside its file changes nothing. A count above the
-baseline fails and lists every place of that rule in that file; a count below it passes and says to record the gain.
---update rewrites the baseline and refuses when the total of any rule grew, so code may move between files but the baseline
-only shrinks.
+A finding is counted per (tool, file, rule), so a line that only moves inside its file changes nothing. A count
+above the baseline fails and lists every place of that rule in that file; a count below it passes and says to record
+the gain. --update rewrites the baseline and refuses when the total of any rule grew, so code may move between files
+but the baseline only shrinks.
 """
 
 import json
@@ -23,7 +23,7 @@ TSC_LINE = re.compile(r"^(?P<file>[^(]+)\((?P<line>\d+),\d+\): error (?P<rule>TS
 
 
 def run(argv):
-    """The tool's stdout. Exit 0 is clean and 1 or 2 is findings (tsc uses 2); anything else is a tool that did not run."""
+    """The tool's stdout. Exit 0 is clean, 1 or 2 is findings (tsc uses 2); anything else is a tool that did not run."""
     done = subprocess.run(argv, cwd=WEB, capture_output=True, text=True)
     if done.returncode not in (0, 1, 2) or (done.returncode and not done.stdout.strip()):
         sys.exit(f"{argv[0]} did not run (exit {done.returncode}):\n{done.stdout}{done.stderr}")
@@ -97,13 +97,15 @@ def main(argv):
                 baseline[name] = now
             continue
         known = known or {}
-        new = [(key, found) for key, found in sorted(places.items()) if len(found) > known.get(key[0], {}).get(key[1], 0)]
+        new = [((file, rule), found) for (file, rule), found in sorted(places.items())
+               if len(found) > known.get(file, {}).get(rule, 0)]
         for (file, rule), found in new:
             failed = True
             print(f"{name}: {file}: {rule}: {len(found)} now, {known.get(file, {}).get(rule, 0)} in the baseline")
             for line, text in sorted(found):
                 print(f"    {file}:{line}: {text}")
-        gone = sum(max(0, n - now.get(file, {}).get(rule, 0)) for file, rules in known.items() for rule, n in rules.items())
+        gone = sum(max(0, n - now.get(file, {}).get(rule, 0))
+                   for file, rules in known.items() for rule, n in rules.items())
         print(f"{name}: {sum(totals(now).values())} findings, {'NEW ones above' if new else 'none new'}"
               + (f", {gone} fewer than the baseline (record it: check.py {name} --update)" if gone else ""))
     if update:

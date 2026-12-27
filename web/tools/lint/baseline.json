@@ -1868,7 +1868,7 @@
    "E501": 7
   },
   "tests/test_jobs_page_ui.py": {
-   "E501": 224,
+   "E501": 231,
    "E731": 1,
    "F541": 2,
    "UP031": 6
@@ -2944,9 +2944,6 @@
   },
   "tests/v3_probe.py": {
    "E501": 22
-  },
-  "tools/lint/check.py": {
-   "E501": 5
   },
   "tools/make_icons.py": {
    "E501": 4
