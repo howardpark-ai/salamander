@@ -65,20 +65,24 @@ and no sign-in of a person's is copied in.
 
 The VM itself comes from stackshot's VM recipe, `vm/create.py` (if stackshot's `main` has none yet, it is on
 howardpark-ai/stackshot pull request 1867). Create it with `--account NAME`, the account whose home and clone paths the sessions
-expect (the default is `member`). On top of it, whoever makes the VM installs the programs under "Before it" and clones this repository to `~/salamander`. The recipe's
-guest already holds the three files the install asks for:
+expect (the default is `member`). On top of it, whoever makes the VM installs the programs under "Before it" and clones this repository to `~/salamander`.
+
+First put stackshot on the VM, which the recipe does not place, and join it with a token minted for this VM. For
+`--github-app-slug` below, the checkout must include the `vm-github-tokens` command (howardpark-ai/stackshot pull request 1932,
+not yet merged).
+
+    git clone https://github.com/howardpark-ai/stackshot ~/stackshot
+    ~/stackshot/bin/stackshot client install --url https://board.example.com --token-file FILE
+
+`salamander retire` asks stackshot through `~/stackshot` what a session still moves, and refuses when it cannot ask.
+
+Then run the install. The recipe's guest already holds the three files it asks for:
 
     ~/salamander/contrib/member/install.sh --node --board example --email person@example.com \
         --proxy-key-file /etc/stackshot-vm/relay.key --tls-cert /etc/stackshot-vm/tls.crt --tls-key /etc/stackshot-vm/tls.key \
         --mcp-url https://board.example.com/mcp --agent example-builder \
         --github-app-slug example-app --github-app-dir "$HOME/.config/example-app"
 
-- **stackshot** needs a checkout on the VM, which the recipe does not place. Join it with a token minted for this VM:
-
-      git clone https://github.com/howardpark-ai/stackshot ~/stackshot
-      ~/stackshot/bin/stackshot client install --url https://board.example.com --token-file FILE
-
-  `salamander retire` asks stackshot through `~/stackshot` what a session still moves, and refuses when it cannot ask.
 - **Model access** is the VM's own AWS key, made for this VM, in `~/.aws/credentials`. Outside the member block of
   `~/.config/salamander/config` set `SALA_LANE_BEDROCK_PROFILE` and `SALA_LANE_BEDROCK_REGION`, then run
   `salamander lane default bedrock`. A second install keeps both.
@@ -89,7 +93,8 @@ guest already holds the three files the install asks for:
   (`tokens_file` and `slug`) and enables `sala-github-tokens.timer`, which runs `stackshot client vm-github-tokens` at boot and every
   30 minutes into `DIR/github-tokens.json`; a token lasts one hour. A failed fetch keeps the old file and leaves
   `sala-github-tokens.service` failed (`systemctl --user --failed`; `journalctl --user -u sala-github-tokens`). An `app.json` that holds
-  anything else, such as a key, is left untouched and the install refuses. Clone with `https` remotes.
+  anything else, such as a key, is left untouched and the install refuses. A later install without the two flags leaves an
+  enabled timer running; `systemctl --user disable --now sala-github-tokens.timer` stops it. Clone with `https` remotes.
 - **Git and `gh`** use whatever the machine side placed there. The install sets up neither.
 - **Tests run in the VM.** Its firewall refuses the private networks, so do not install a test launcher or a hook there that sends
   test or build commands to another machine.

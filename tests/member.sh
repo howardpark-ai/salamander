@@ -217,7 +217,7 @@ is "a node with --github-app-slug ends 0 and enables the timer" '[ $rc = 0 ] && 
 [ $rc = 0 ] || sed 's/^/    /' "$T/node"
 is "app.json names the tokens file and the slug, closed to others" 'python3 -I -c "import json,sys; assert json.load(open(sys.argv[1])) == {\"tokens_file\": sys.argv[2], \"slug\": \"demo-app\"}" "$APPJ" "$APPD/github-tokens.json" && [ "$(stat -c %a "$APPJ")" = 600 ] && [ "$(stat -c %a "$APPD")" = 700 ]'
 SVC="$NU/sala-github-tokens.service"
-fetch() { env -i HOME="$NH" PATH="$T/bin" $(sed -n 's/^ExecStart=//p' "$SVC"); }
+fetch() { local -a cmd; read -ra cmd < <(sed -n 's/^ExecStart=//p' "$SVC") && env -i HOME="$NH" PATH="$T/bin" "${cmd[@]}"; }
 is "the fetch unit writes the file app.json names" 'fetch && [ -s "$APPD/github-tokens.json" ]'
 touch "$T/nofetch"; is "a failed fetch fails the unit, which reports it, and keeps the old file" '! fetch && [ -s "$APPD/github-tokens.json" ] && grep -q "^Type=oneshot" "$SVC" && grep -q "^OnFailure=sala-job-failed@" "$SVC"'; rm "$T/nofetch"
 is "the unit drops stdout" 'grep -qx StandardOutput=null "$SVC"'
