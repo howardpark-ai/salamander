@@ -4,7 +4,8 @@
 #  - off (the default): a revive resumes as before and stackshot is never asked;
 #  - `salamander owner claim` records the sessions of this machine's pane map only; `salamander owner` lists;
 #  - on: revive resumes this machine's session, and leaves another machine's, a moving one and one with no record at their shells, each with the reason;
-#  - stackshot not answering: the answer of this boot still restarts a session; after a reboot (another boot id) nothing starts;
+#  - stackshot not answering: the answer of this boot still restarts a session; after a reboot (another boot id), after a stop and resume (the hardware clock moved on alone)
+#    or with no hardware clock to read, nothing starts;
 #  - restore makes no tmux session, wake leaves the sleeper asleep, the watch revives only this machine's bare pane, sdk-pane does not start;
 #  - unpark leaves another machine's parked pane as it is, and revive --self schedules no worker for it;
 #  - spawn claims a new name and makes no pane for a name another machine owns;
@@ -44,6 +45,9 @@ export SALA_NOTIFY_CMD="cat >> $HOME/posts.txt"
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off
 export FAKE_OWNER_DIR="$HOME/srv" SALA_STACKSHOT_CLIENT="$ROOT/tests/fake-owner-client.py" SALA_BOOT_ID=boot-one
+export SALA_OWNER_RTC="$HOME/rtc"
+clock() { awk -v ahead="${1:-0}" '{printf "%d\n", 1000000000 + $1 + ahead}' /proc/uptime > "$SALA_OWNER_RTC"; }   # a hardware clock that keeps step with the kernel's, or is <ahead> seconds past it
+clock
 SALA="$ROOT/bin/salamander"
 export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 WLOG="$HOME/.claude/salamander-watch.log"; : > "$WLOG"
@@ -97,13 +101,21 @@ revive b; ! hasclaude b && has "$OUT" "box-two" && ok "b (box-two's) stays at it
 revive c; ! hasclaude c && has "$OUT" "moving" && ok "c (moving) stays at its shell" || bad "c: $OUT"
 revive d; ! hasclaude d && has "$OUT" "no owner record" && ok "d (no record) stays at its shell" || bad "d: $OUT"
 
-echo "== stackshot does not answer: this boot's answer restarts a session; after a reboot nothing starts"
-touch "$FAKE_OWNER_DIR/down"; killfake a; revive a
+echo "== stackshot does not answer: this boot's answer restarts a session; after a reboot or a resume nothing starts"
+clock; "$SALA" owner >/dev/null 2>&1; touch "$FAKE_OWNER_DIR/down"; killfake a; clock; revive a
 waitfor 'hasclaude a' 40 && ok "a restarts on this boot's last answer" || bad "a: $OUT"
 killfake a; export SALA_BOOT_ID=boot-two; revive a
 ! hasclaude a && has "$OUT" "did not answer" && ok "after a reboot a is not started" || bad "a after reboot: $OUT"
-export SALA_BOOT_ID=boot-one; rm -f "$FAKE_OWNER_DIR/down"; revive a
+export SALA_BOOT_ID=boot-one
+killfake a; clock 3600; revive a
+! hasclaude a && has "$OUT" "did not answer" && ok "after a stop and resume a is not started on the kept answer" || bad "a after resume: $OUT"
+SALA_OWNER_RTC="$HOME/no-clock" revive a
+! hasclaude a && has "$OUT" "did not answer" && ok "with no hardware clock a kept answer is not trusted" || bad "a with no clock: $OUT"
+clock 3600; rm -f "$FAKE_OWNER_DIR/down"; revive a
 waitfor 'hasclaude a' 40 && ok "started once stackshot answers again" || bad "a: $OUT"
+touch "$FAKE_OWNER_DIR/down"; killfake a; clock 3600; revive a
+waitfor 'hasclaude a' 40 && ok "and the new answer is trusted again" || bad "a after the new answer: $OUT"
+clock; rm -f "$FAKE_OWNER_DIR/down"
 
 echo "== the watch heals this machine's bare pane only"
 killfake a; export SALA_BARE_GRACE=2 SALA_BARE_RETRY=1
