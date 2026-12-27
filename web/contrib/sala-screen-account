@@ -206,16 +206,38 @@ for number, line in enumerate(lines, 1):
         stop(f"{name} is not a setting of the screen server; nothing was taken over")
     if name in fixed and value:
         where, _, file = value.rpartition("/")
-        if where not in (folder, "/etc/sala-screen"):
+        if where in (folder, "/etc/sala-screen"):
+            if not re.fullmatch(fixed[name], file):
+                stop(f"{name} names a file that is not taken over")
+            line = line.replace(value, "/etc/sala-screen/" + file)
+        elif name != "SALA_SCREEN_SESSION_CA" or not value.startswith("/"):   # a CA of this machine stays where it is (check_ca)
             stop(f"{name} names a file outside the settings folder; the account could not read it")
-        if not re.fullmatch(fixed[name], file):
-            stop(f"{name} names a file that is not taken over")
-        line = line.replace(value, "/etc/sala-screen/" + file)
     sys.stdout.buffer.write(line.encode("utf-8") + b"\n")' "$1" "$NAMES"
 }
 
+# check_ca OPERATOR FOLDER PATH: the CA of the sessions' listener. One in the settings folder is taken over like the other files (CA_FILE
+# names it); any other is this machine's own and stays where it is: only root may change it, and the server must be able to read it.
+check_ca() {
+    local path=$3 base=${3##*/} rc=0
+    if [[ $path != "/etc/sala-screen/$base" ]]; then
+        [ -f "$path" ] && (root_only "$path") 2>/dev/null \
+            && [ "$(runuser -u "$ACCOUNT" -- bash -c '[ -r "$1" ] && echo read' _ "$path" < /dev/null)" = read ] \
+            || die "SALA_SCREEN_SESSION_CA names neither a file in the settings folder nor one only root can change that $ACCOUNT can read; nothing was taken over"
+        return
+    fi
+    [[ " env env.raw operator firewall.nft screen.crt screen.key ${FILES[*]} " != *" $base "* ]] \
+        || die "SALA_SCREEN_SESSION_CA takes a file name of its own; nothing was taken over"
+    take "$1" "$2/$base" > "$SCRATCH/$base" || rc=$?
+    case "$rc" in
+        0) CA_FILE=$base ;;
+        3) rm "$SCRATCH/$base"
+           [ -f "$ETC/$base" ] || die "SALA_SCREEN_SESSION_CA names a file that is not there; nothing was taken over" ;;
+        *) die "$2/$base is not a plain file of at most 64 KiB that $1 can read (a link is refused); nothing was taken over" ;;
+    esac
+}
+
 place_settings() {   # place_settings OPERATOR FOLDER: every file is read and checked before the first one is placed
-    local operator=$1 from=$2 name path rc
+    local operator=$1 from=$2 name path rc CA_FILE=""
     take "$operator" "$from/env" > "$SCRATCH/env.raw" \
         || die "--settings takes a folder holding env, a plain file $operator can read (lib/screen-settings.py writes it)"
     env_lines "$from" < "$SCRATCH/env.raw" > "$SCRATCH/env" || exit 1
@@ -227,14 +249,16 @@ place_settings() {   # place_settings OPERATOR FOLDER: every file is read and ch
     done
     while IFS='=' read -r name path; do
         [[ $name == *_FILE || $name == SALA_SCREEN_SESSION_CA ]] || continue
-        path=${path//[\"\']/}; path=${path##*/}
+        path=${path//[\"\']/}
+        [ "$name" != SALA_SCREEN_SESSION_CA ] || { [ -z "$path" ] || check_ca "$operator" "$from" "$path"; continue; }
+        path=${path##*/}
         [ -z "$path" ] || [ -f "$SCRATCH/$path" ] || [ -f "$ETC/$path" ] || die "$name names a file that is not there; nothing was taken over"
     done < "$SCRATCH/env"
-    for name in "${FILES[@]}" env; do [ ! -e "$SCRATCH/$name" ] || place "$name"; done
+    for name in "${FILES[@]}" $CA_FILE env; do [ ! -e "$SCRATCH/$name" ] || place "$name"; done
 }
 
 install_account() {
-    local settings="" operator="${SUDO_USER:-}" allow=() closed=() ophome tool unit account path nets
+    local settings="" operator="${SUDO_USER:-}" allow=() closed=() ophome tool unit account path nets version
     while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || die "$1 needs a value"
         case "$1" in
@@ -257,10 +281,14 @@ install_account() {
         [ -f "$HERE/$unit" ] || die "there is no $HERE/$unit; run this from a clone"
         root_only "$HERE/$unit"
     done
-    for tool in setfacl nft git python3 uv caddy curl runuser systemctl; do
+    for tool in setfacl nft git python3 uv caddy curl runuser systemctl pkaction; do
         path=$(command -v "$tool") || die "$tool is not installed (setfacl is in the acl package; uv and caddy go in /usr/local/bin or /usr/bin)"
         root_only "$path"
     done
+    # 0.105 reads no rules.d: the install would pass and every release after it would be refused
+    version=$(pkaction --version) || die "pkaction cannot say polkit's version"
+    [[ ${version##* } =~ ^(0\.(10[6-9]|1[1-9][0-9])|[1-9][0-9]{2,})$ ]] \
+        || die "polkit ${version##* } does not read /etc/polkit-1/rules.d, so no release could start the update; polkit 0.106 or later is needed"
     nets=$(ranges "$HERE/$WALLS") || die "$HERE/$WALLS holds something else than address ranges in its lists"
     NETS4=${nets%%$'\n'*} NETS6=${nets#*$'\n'}
     cd /

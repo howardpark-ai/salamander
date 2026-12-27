@@ -124,8 +124,9 @@ for case in update-fail:"sala-screen-update.service failed" down:"Connection tim
     rm "$SCREEN_HOME/$flag"; on_screen
     [ "$rc" = 0 ] && [ "$(last)" = "changed: screen server: updated" ] && [ "$(cat "$MARK")" = "$(head_of "$WORK") $(head_of "$WORK")" ] && ok "$flag gone: the next run brings it up to date" || bad "$flag retry: rc=$rc $out"
 done
-echo "private-stand-in" > "$SCREEN_HOME/private"; touch "$SCREEN_HOME/head-link"; commit head-link; on_screen
-[ "$rc" = 0 ] && [[ $out != *private-s* ]] && ! grep -qs private "$MARK" && [[ $(last) == *"NOT updated ("*"names no commit after the update)" ]] \
+secret=0123456789abcdef0123456789abcdef01234567   # 40 hex, so only the link gives it away
+echo "$secret" > "$SCREEN_HOME/private"; touch "$SCREEN_HOME/head-link"; commit head-link; on_screen
+[ "$rc" = 0 ] && [[ $out != *"${secret:0:9}"* ]] && ! grep -qs "$secret" "$MARK" && [[ $(last) == *"NOT updated ("*"names no commit after the update)" ]] \
     && ok "a checkout whose HEAD links to a file of the releasing account: not read out" || bad "head link: rc=$rc mark=$(cat "$MARK" 2>/dev/null) $out"
 rm "$SCREEN_HOME/head-link" "$CO/.git/HEAD"; head_of "$PROD" > "$CO/.git/HEAD"; on_screen
 [ "$rc" = 0 ] && [ "$(last)" = "changed: screen server: updated" ] || bad "head link gone: rc=$rc $out"

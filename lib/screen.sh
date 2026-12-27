@@ -24,7 +24,13 @@ screen_remote() {
         return 1
     fi
     # the checkout is another account's, and what main holds runs as that account: its HEAD is taken only as a commit
-    at() { local c; c="$(timeout 5 head -c 40 "$co/.git/HEAD" 2>/dev/null | tr -d '\0')"; [[ "$c" =~ ^[0-9a-f]{40}$ ]] && printf '%s' "$c"; }
+    # no link anywhere below its home is followed: one could name a file that only this account can read
+    at() { local c; c="$(timeout 5 python3 -I -c 'import os, stat, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+for name, flags in ((".git", os.O_DIRECTORY), ("HEAD", os.O_NONBLOCK)):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | flags, dir_fd=fd)
+if stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.stdout.buffer.write(os.read(fd, 40))' "$co" 2>/dev/null | tr -d '\0')"; [[ "$c" =~ ^[0-9a-f]{40}$ ]] && printf '%s' "$c"; }
     for u in "${units[@]}"; do
         state="$(systemctl is-enabled "$u" 2>/dev/null)"
         case "$state" in

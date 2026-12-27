@@ -11,6 +11,7 @@ umask 022
 T=$(mktemp -d); trap 'chmod -R u+rwX "$T"; rm -rf "$T"' EXIT
 exec 9<"$T"; flock -n 9 || true   # held while the suite runs, so no age-based sweep takes the folder
 REAL_NFT=$(command -v nft || true)
+REAL_SYSTEMCTL=$(command -v systemctl || true)
 export SALA_SCREEN_ROOT="$T/root" FAKE="$T/fake" CALLS="$T/calls" CONTRIB="$ROOT/web/contrib" ROLE=root
 BIN="$T/bin"; OP="$T/operator-home"; SET="$OP/.config/sala-screen"
 export OP
@@ -22,6 +23,7 @@ TOOL="$CONTRIB/sala-screen-account"
 
 fake() { { printf '#!/bin/bash\necho "%s $*" >> "$CALLS"; echo "$ROLE: %s $*" >> "$CALLS.roles"\n' "$1" "$1"; cat; } > "$BIN/$1"; chmod +x "$BIN/$1"; }
 for t in setfacl caddy curl systemctl chown; do fake "$t" </dev/null; done
+fake pkaction <<<'echo "pkaction version ${FAKE_POLKIT:-124}"'
 fake id <<'F'
 case "$*" in
     -u) echo "${FAKE_EUID:-0}" ;;
@@ -161,6 +163,14 @@ done
 echo "$four"$'\n'"$six" > "$T/clone/lib/jobwall.py"; TOOL="$T/clone/web/contrib/sala-screen-account" run install
 [ "$rc" = 0 ] && grep -qx '        ip daddr { 192.0.2.0/24 } reject' "$R/etc/sala-screen/firewall.nft" && ok "a sound list is what the rules refuse" || bad "sound list: rc=$rc $out"
 
+for v in 0.105 0.96; do
+    FAKE_POLKIT=$v run install; [ "$rc" = 1 ] && ! did useradd && [[ $out == *"polkit $v does not read"* ]] && ok "polkit $v, which reads no rules.d" || bad "polkit $v: rc=$rc $out"
+done
+for v in 0.106 0.120 121; do
+    FAKE_POLKIT=$v TOOL="$T/clone/web/contrib/sala-screen-account" run install; [ "$rc" = 0 ] && ok "polkit $v is taken" || bad "polkit $v: rc=$rc $out"
+    rm -rf "$R" "$FAKE"; mkdir -p "$FAKE"
+done
+
 echo "== main decides nothing of what root places or runs"
 fresh; touch "$FAKE/hostile"; run install
 same=1; for u in web proxy update firewall; do cmp -s "$CONTRIB/sala-screen-$u.service" "$SYSTEMD/sala-screen-$u.service" || same=0; done
@@ -288,6 +298,30 @@ write_settings; cp "$SET/proxy-key" "$T/kept-proxy-key"
 
 [ "$(cat "$FAKE/home")" = /root ] && ok "root's tools run with root's own home, not the operator's" || bad "home: $(cat "$FAKE/home")"
 
+echo "== the sessions' CA"
+ca_line() { write_settings; printf '%s\n' "SALA_SCREEN_SESSION_CA=$1" >> "$SET/env"; }
+for path in "$SET/ca.pem" "\"$SET/ca.pem\""; do
+    rm -f "$ETC/ca.pem"; ca_line "$path"; echo stand-in-ca > "$SET/ca.pem"; run install --settings "$SET"
+    [ "$rc" = 0 ] && [ "$(cat "$ETC/ca.pem")" = stand-in-ca ] && [ "$(/usr/bin/stat -c %a "$ETC/ca.pem")" = 640 ] && grep -qF 'SALA_SCREEN_SESSION_CA=' "$ETC/env" \
+        && grep -qF '/etc/sala-screen/ca.pem' "$ETC/env" && ok "a CA in the settings folder is taken over, on a fresh host" || bad "ca copy: rc=$rc $out"
+done
+rm "$SET/ca.pem"; SYSCA="$T/system-ca.pem"; echo stand-in-ca > "$SYSCA"
+ca_line "$SYSCA"; echo "sala-screen $SYSCA" > "$FAKE/open"; run install --settings "$SET"
+[ "$rc" = 0 ] && grep -qx "SALA_SCREEN_SESSION_CA=$SYSCA" "$ETC/env" && ok "a CA of this machine that only root can change stays where it is" || bad "system ca: rc=$rc $out"
+cp "$ETC/env" "$T/kept-env"
+refused_ca() { [ "$rc" = 1 ] && cmp -s "$ETC/env" "$T/kept-env" && [[ $out == *SALA_SCREEN_SESSION_CA* || $out == *"is not a plain file"* ]] && ! did "systemctl "; }
+echo "$SYSCA" > "$FAKE/foreign"; run install --settings "$SET"; rm "$FAKE/foreign"
+refused_ca && ok "one another account can change: refused" || bad "foreign ca: rc=$rc $out"
+rm "$FAKE/open"; run install --settings "$SET"
+refused_ca && ok "one the server cannot read: refused" || bad "unreadable ca: rc=$rc $out"
+for path in "$T/no-ca.pem" relative/ca.pem "$SET/no-ca.pem" "$SET/proxy-key" "$SET/operator"; do
+    ca_line "$path"; run install --settings "$SET"
+    refused_ca && ok "refused: a CA at ${path##"$T"/}" || bad "ca $path: rc=$rc $out"
+done
+ca_line "$SET/ca-link.pem"; ln -s "$SYSCA" "$SET/ca-link.pem"; run install --settings "$SET"
+refused_ca && ok "a CA in the settings folder that is a link: refused" || bad "ca link: rc=$rc $out"
+write_settings
+
 echo "== again: the settings stay, the list is replaced"
 run install
 [ "$rc" = 0 ] && ! did useradd && ! grep -q '192.0.2.7' "$NFT" && [ -f "$ETC/proxy-key" ] \
@@ -343,5 +377,26 @@ run remove
 [ "$(grep -n '^userdel' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable --now sala-screen-firewall' "$CALLS" | cut -d: -f1)" ] \
     && ok "the limits go after the accounts' processes" || bad "remove order: $(cat "$CALLS")"
 run remove; [ "$rc" = 0 ] && ! did userdel && ok "remove twice" || bad "remove again: rc=$rc $out"
+
+echo "== the way back to an earlier setup, by the doc's own commands"
+# unit files only, with no manager: what --now would start is not covered
+BACK="$T/back-home"; mkdir -p "$BACK/salamander-screen/web/contrib"
+for u in web proxy; do
+    printf '[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=default.target\n' > "$BACK/salamander-screen/web/contrib/sala-screen-$u.service"
+done
+offline() { env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS HOME="$BACK" XDG_CONFIG_HOME="$BACK/.config" SYSTEMD_OFFLINE=1 "$REAL_SYSTEMCTL" --user "$@" 2>&1; }
+units="sala-screen-web.service sala-screen-proxy.service"
+# shellcheck disable=SC2086  # two unit names
+if [ -n "$REAL_SYSTEMCTL" ] && offline link "$BACK"/salamander-screen/web/contrib/*.service >/dev/null; then
+    offline enable $units >/dev/null; offline disable $units >/dev/null   # the earlier setup, then step 1
+    back=0; n=0
+    while read -r _ _ verb args; do
+        args=${args//--now /}; args=${args//\~/$BACK}; n=$((n + 1))
+        out=$(offline "$verb" $args) || { back=1; break; }
+    done < <(sed -n '/It does not start an earlier setup again/,/no release moves it/p' "$ROOT/docs/web-proxy.md" | grep '^systemctl --user ')
+    [ "$back" = 0 ] && [ "$n" = 2 ] && [ "$(offline is-enabled $units | sort -u)" = enabled ] && ok "both units are enabled again" || bad "way back: n=$n $out"
+else
+    echo "  skip systemctl cannot work on unit files here"
+fi
 
 exit "$fail"

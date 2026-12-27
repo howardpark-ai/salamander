@@ -532,7 +532,7 @@ their settings from `/etc/sala-screen/env` (systemd's `NAME=value`, full paths, 
 | `SALA_TRUSTED_PROXY_KEY_FILE` | required: the key file, for Caddy and for sala-web |
 | `SALA_SCREEN_NAME`, `SALA_SCREEN_CERT`, `SALA_SCREEN_TLS_KEY` | required: this machine's certificate name, and the certificate and its key |
 | `SALA_SCREEN_SESSION_ADDRESS`, `SALA_SCREEN_SESSION_NAME` | required: the sessions' listener, `address:port`, and its certificate name |
-| `SALA_SCREEN_PORT`, `SALA_SCREEN_BIND`, `SALA_SCREEN_RELAY_ADDRESS`, `SALA_SCREEN_SESSION_CA` | optional: `8445`, `127.0.0.1`, `127.0.0.1`, the system's trust store |
+| `SALA_SCREEN_PORT`, `SALA_SCREEN_BIND`, `SALA_SCREEN_RELAY_ADDRESS`, `SALA_SCREEN_SESSION_CA` | optional: `8445`, `127.0.0.1`, `127.0.0.1`, the system's trust store. The CA is a file in the settings folder (`install` copies it) or one on the second machine that only root can change and `sala-screen` can read |
 | `SALA_BOARD_URL`, `SALA_BOARD_ORIGINS` | optional: where a browser with no sign-in is sent, and the page's board links |
 | `SALA_OWNER_EMAILS`, `SALA_OWNER_IDENTITY_HEADER`, `SALA_REQUIRE_SIGNIN`, `SALA_TRUSTED_PROXY_KEY_HEADER`, `SALA_OWNER_NAME` | optional: as on the first machine |
 | `SALA_APP_SESSION_SECRET_FILE`, `SALA_APP_GOOGLE_CLIENT_ID_FILE`, `SALA_APP_GOOGLE_AZP_FILE` | optional: the Android app's sign-in, off without the first two (`web/readme/216-the-app-google-sign-in.md`) |
@@ -577,7 +577,8 @@ The server does not share an account with anything else on its machine, and noth
   So no other local port answers them, and neither answers a call from another machine. No unit of theirs starts without that table.
 
 Requirements on the second machine: `nft`, `setfacl` (the `acl` package), `git`, `curl`, `uv` and `caddy` in `/usr/local/bin` or
-`/usr/bin`, and polkit. To set it up:
+`/usr/bin`, and polkit 0.106 or later (`pkaction --version`; 0.105, as on Ubuntu 22.04, ignores `/etc/polkit-1/rules.d`, and `install`
+refuses it). To set it up:
 
 1. If an earlier setup runs under the operator account, stop it now and not before, since from here to the end of step 3 nothing
    answers: `systemctl --user disable --now sala-screen-web.service sala-screen-proxy.service`. Move `~/.config/sala-screen` aside:
@@ -612,8 +613,14 @@ sudo -u sala-screen env HOME=/var/lib/sala-screen STACKSHOT_URL=<SALA_SIGNIN_CHE
 
 To take it away: `sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account remove`. It deletes both accounts, their homes, the
 checkout, the settings, the units, the polkit rule and the ACL entries. It does not start an earlier setup again. For that, put its
-`~/.config/sala-screen` back and run `systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service`; it then draws the
-screens of the commit it had, and no release moves it.
+`~/.config/sala-screen` back, link its two unit files again (`disable` removed the links) and start them:
+
+```sh
+systemctl --user link ~/salamander-screen/web/contrib/sala-screen-web.service ~/salamander-screen/web/contrib/sala-screen-proxy.service
+systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service
+```
+
+It then draws the screens of the commit it had, and no release moves it.
 
 If a bad commit was on `main`, run `remove` and then the install again: its code may have run as `sala-screen-build`, which owns the
 checkout, and a later update does not undo what it left there.
