@@ -61,6 +61,7 @@ m=\$1; shift
 [ ! -e "$BASE/unreachable" ] || { echo "no route" >&2; exit 255; }
 [ "\$1" != stage ] || [ ! -e "$BASE/at-stage" ] || . "$BASE/at-stage"
 [ "\$1" != check ] || [ ! -e "$BASE/at-check" ] || . "$BASE/at-check"
+[ "\$1" != finish ] || [ ! -e "$BASE/at-finish" ] || . "$BASE/at-finish"
 [ "\$m" != alias-2 ] || m=box-2
 SALA_MOVE_STOP_AT="\${DEST_STOP:-}" exec "$BASE/on" "\${m#box-}" "$ROOT/bin/salamander" move-recv "\$@"
 EOF
@@ -263,6 +264,57 @@ OUT=$(sala 1 move --settle $N-q 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$(left)" ] && ! tm 1 has-session -t "=$N-q" 2>/dev/null && ! tm 2 has-session -t "=$N-q" 2>/dev/null &&
     ok "box-1 drops what it kept" || bad "settle after a retire there (rc=$rc): $OUT $(state q 47)"
 drop q
+
+echo "== renamed or moved on by the destination before the source settled: the source still settles, on proof the destination finished"
+record_set() {  # <name> <machine>: the record names that machine, as a move on from the destination leaves it
+    python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]].update(machine=sys.argv[3]); json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" "$1" "$2"
+}
+gone_from_1() {  # <name>: box-1 kept no journal, pane or row of it, and has its transcripts put by
+    ! left | grep -q "/h1/.*/$1/" && ! tm 1 has-session -t "=$1" 2>/dev/null && ! grep -q "^$1$(printf '\t')" "$BASE/h1/.local/state/salamander/pane-map.tsv"
+}
+new t 60 || exit 1
+on 1 env SLEEP_SETTLE_SECONDS=0 "$SALA_BIN" sleep $N-t >/dev/null 2>&1 || bad "sleep $N-t"
+SALA_MOVE_STOP_AT=after-finish sala 1 move $N-t --to box-2 >/dev/null 2>&1
+OUT=$(sala 2 rename $N-t $N-t2 2>&1) || bad "rename on box-2: $OUT"
+OUT=$(sala 1 move --settle $N-t 2>&1); rc=$?
+[ "$rc" = 0 ] && gone_from_1 $N-t && [ "$(record $N-t2)" = "box-2 owned" ] && [ -z "$(left)" ] && ok "renamed there: box-1 drops what it kept" || bad "settle after a rename there (rc=$rc): $OUT $(state t 60)"
+drop t; drop t2
+new t3 61 || exit 1
+SALA_MOVE_STOP_AT=after-finish sala 1 move $N-t3 --to box-2 >/dev/null 2>&1
+waitfor "[ \"\$(claudes 2 $(uuid 61))\" = 1 ]" 40
+record_set $N-t3 box-3
+echo "a later transfer" > "$BASE/later"; mkdir -p "$BASE/h2/.local/state/salamander/moves-in/$N-t3"; cp "$BASE/later" "$BASE/h2/.local/state/salamander/moves-in/$N-t3/bundle"
+OUT=$(sala 1 move --settle $N-t3 2>&1); rc=$?
+[ "$rc" = 0 ] && gone_from_1 $N-t3 && [ "$(claudes 1 "$(uuid 61)")" = 0 ] && ok "moved on to a third machine: box-1 drops what it kept" || bad "settle with the record at a third (rc=$rc): $OUT $(state t3 61)"
+cmp -s "$BASE/later" "$BASE/h2/.local/state/salamander/moves-in/$N-t3/bundle" && ok "and a later transfer's staged copy is left" || bad "the later staged copy was removed"
+rm -rf "${BASE:?}/h2/.local/state/salamander/moves-in/$N-t3"; drop t3
+new t4 62 || exit 1
+SALA_MOVE_STOP_AT=after-commit sala 1 move $N-t4 --to box-2 >/dev/null 2>&1
+record_set $N-t4 box-3
+OUT=$(sala 1 move --settle $N-t4 2>&1); rc=$?
+[ "$rc" != 0 ] && [ -f "$BASE/h1/.local/state/salamander/moves/$N-t4/journal" ] && [ -n "$(find "$BASE/h1/.local/state/salamander/moves/$N-t4/aside" -name "$(uuid 62).jsonl")" ] &&
+    [ ! -e "$(tfile 1 "$(uuid 62)")" ] && tm 1 has-session -t "=$N-t4" && [ -f "$BASE/h2/.local/state/salamander/moves-in/$N-t4/bundle" ] && [ "$(claudes 1 "$(uuid 62)")$(claudes 2 "$(uuid 62)")" = 00 ] &&
+    ok "a third machine with no proof the destination finished: nothing is dropped or undone" || bad "unproven (rc=$rc): $OUT $(state t4 62)"
+record_set $N-t4 box-2
+OUT=$(sala 1 move --settle $N-t4 2>&1); settled t4 62 2 && ok "and it finishes once the record is the destination's again" || bad "after: $OUT $(state t4 62)"
+drop t4
+
+echo "== sala-web on the source takes no message while the session is on its way off this machine"
+refusing() {  # <name> → what sala-web on box-1 answers a message for it with (web/src/sala_web/moving.py); nothing: it takes it
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import moving; print(moving.why(sys.argv[2], sys.argv[3]) or "")' "$ROOT/web/src/sala_web" "$BASE/h1/.local/state/salamander" "$1"
+}
+new t5 63 || exit 1
+[ -z "$(refusing $N-t5)" ] || bad "refused with no move"
+cat > "$BASE/at-finish" <<HOOK
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import moving; print(moving.why(sys.argv[2], sys.argv[3]) or "")' "$ROOT/web/src/sala_web" "$BASE/h1/.local/state/salamander" $N-t5 > "$BASE/during-finish" 2>&1
+HOOK
+DEST_STOP=dest-before-install sala 1 move $N-t5 --to box-2 >/dev/null 2>&1
+rm -f "${BASE:?}/at-finish"
+has "$(cat "$BASE/during-finish")" "is moving to another machine" && ok "refused while the destination finishes" || bad "during finish: $(cat "$BASE/during-finish")"
+has "$(refusing $N-t5)" "is moving to another machine" && ok "and while a committed move is stuck" || bad "stuck: $(refusing $N-t5)"
+sala 1 move --settle $N-t5 >/dev/null 2>&1
+[ -z "$(refusing $N-t5)" ] && settled t5 63 2 && ok "and no longer once it is settled" || bad "after settle: $(refusing $N-t5) $(state t5 63)"
+drop t5
 
 echo "== stopped between the pane-map row and the settings: nothing on the destination starts it, or its name, until settle"
 new w 48 || exit 1
