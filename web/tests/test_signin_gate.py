@@ -728,6 +728,72 @@ def test_a_sign_out_that_ends_nothing_says_so_in_the_log(app, c, env, caplog):
     assert app.state.ended == [] and "web terminals left open" in caplog.text
 
 
+def menu_link(c, monkeypatch, row: str) -> str:
+    """Where the menu's row goes for a browser behind a sign-in proxy (the source is only named: the test's identity comes by header)."""
+    monkeypatch.setenv("SALA_ACCOUNT_SOURCE", "/nonexistent/proxy.sock")
+    return c.get("/api/account", headers=ME).json()[row]
+
+
+def press(c, link: str, headers: dict):
+    return c.get(link, headers=headers, follow_redirects=False)
+
+
+SWITCH_TO = "/oauth2/sign_out?rd=%2Foauth2%2Fstart"
+
+
+@pytest.mark.parametrize("row,setting,target", [
+    ("signOut", None, "/oauth2/sign_out"), ("switch", None, SWITCH_TO),
+    ("signOut", "SALA_ACCOUNT_SIGN_OUT_PATH", "/auth/logout"), ("switch", "SALA_ACCOUNT_SWITCH_PATH", "/auth/other")])
+def test_a_browsers_sign_out_and_switch_end_the_web_terminals_then_go_to_the_proxy(app, c, env, monkeypatch, row, setting, target):
+    if setting:
+        monkeypatch.setenv(setting, target)
+    r = press(c, menu_link(c, monkeypatch, row), {**HERE, **ME})
+    assert app.state.ended == [True]
+    assert r.status_code == 303 and r.headers["location"] == target
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site", "none", None])
+def test_a_browser_sign_out_link_another_site_sends_ends_no_web_terminal(app, c, env, monkeypatch, site):
+    r = press(c, menu_link(c, monkeypatch, "signOut"), {**ME, **({"Sec-Fetch-Site": site} if site else {})})
+    assert r.headers["location"] == "/oauth2/sign_out" and app.state.ended == []
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_a_browser_sign_out_with_no_identity_still_goes_to_the_proxy(app, c, env, monkeypatch, required):
+    link = menu_link(c, monkeypatch, "signOut")
+    turn_off(monkeypatch)
+    if required:
+        monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "1")
+    r = press(c, link, HERE)
+    assert r.status_code == 303 and r.headers["location"] == "/oauth2/sign_out" and app.state.ended == []
+
+
+def test_a_browser_sign_out_goes_to_the_proxy_when_closing_the_terminals_fails(app, c, env, monkeypatch):
+    link = menu_link(c, monkeypatch, "signOut")
+
+    def broken():
+        raise OSError("no /proc")
+
+    app.state.signin_gate.end_terminals = broken
+    r = press(c, link, {**HERE, **ME})
+    assert r.status_code == 303 and r.headers["location"] == "/oauth2/sign_out"
+
+
+@pytest.mark.parametrize("query,target", [
+    ("to=sign-out&rd=https://evil.example", "/oauth2/sign_out"), ("to=https://evil.example", "/"), ("to=//evil.example", "/")])
+def test_the_sign_out_never_redirects_to_a_value_of_the_request(app, c, env, query, target):
+    assert press(c, "/app-signin/signout?" + query, {**HERE, **ME}).headers["location"] == target
+
+
+def test_a_browser_sign_out_leaves_the_gates_cookies_to_the_proxy_and_the_apps_notices_alone(app, c, env, monkeypatch):
+    link = menu_link(c, monkeypatch, "signOut")
+    dropped: list = []
+    monkeypatch.setattr(app.state.notifier.store, "remove_device", lambda *a: dropped.append(a) or 0)
+    r = press(c, link, {**HERE, **ME, "cookie": "__Host-sala_signin=abc; CF_Authorization=def"})
+    names = {v.split("=", 1)[0] for v in r.headers.get_list("set-cookie")}
+    assert names == {AG.COOKIE} and dropped == []
+
+
 # --- phone notices ------------------------------------------------------------------------------------------------------------------------------
 
 def test_a_removed_accounts_notices_stop(app, c, env, monkeypatch):

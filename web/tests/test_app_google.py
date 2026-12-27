@@ -688,7 +688,7 @@ def test_the_app_session_gets_the_app_paths_for_both_rows(client, clock, account
 
 def test_a_request_with_no_app_session_keeps_the_gate_paths(client, clock, account_on):
     got = account_of(client)
-    assert got["signOut"] == "/oauth2/sign_out" and got["switch"].startswith("/oauth2/sign_out?rd=")
+    assert got["signOut"] == "/app-signin/signout?to=sign-out" and got["switch"] == "/app-signin/signout?to=switch"
 
 
 def test_signout_clears_the_app_cookie_and_lands_on_the_root(client, clock):
@@ -724,7 +724,7 @@ def test_the_app_webview_with_gate_cookies_only_gets_the_app_paths(client, accou
 
 def test_an_ordinary_browser_with_gate_cookies_keeps_the_gate_paths(client, account_on):
     r = client.get("/api/account", headers={"cookie": GATE_COOKIES, "user-agent": "Mozilla/5.0 Chrome/120.0 Safari/537.36"}).json()
-    assert r["signOut"] == "/oauth2/sign_out" and r["switch"].startswith("/oauth2/sign_out?rd=")
+    assert r["signOut"] == "/app-signin/signout?to=sign-out" and r["switch"] == "/app-signin/signout?to=switch"
 
 
 def test_signout_expires_every_gate_cookie_the_request_carries(client):

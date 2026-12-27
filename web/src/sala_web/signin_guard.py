@@ -20,7 +20,8 @@ the whole app, so the HTTP routes and the websockets, and any route added later,
 
 With SALA_SIGNIN_CHECK_DECIDES on (signin_gate.py) the guard stands whether SALA_REQUIRE_SIGNIN is set or not, and an identity is not enough: the board
 server's answer for it must be yes. A no gets 403 "owner only", no answer 503 "unavailable" (a websocket is closed, 1008); a request with no identity is
-answered as above. GET /app-signin/signout is then allowed too, so a refused account can still sign the app out.
+answered as above. GET /app-signin/signout is then allowed too, so a refused account can still sign the app out. A browser's Sign out and Switch account
+(that path with `?to=`, account.py) is allowed whether the gate stands or not, with no identity too: it must always reach the proxy's sign-out.
 
 The allowed requests are the ones the sign-in proxy's own site file leaves open (GET and HEAD of the manifest, four icons and one script; POST of the
 three app sign-in doors), the emergency link's page and its POST (routes_emergency.py), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
@@ -39,6 +40,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import emergency
+from .account import BROWSER_ROWS
 from .config import board_url, path_prefix, sala_setting
 from .door import is_app_door, is_key_door
 from .owner import proxy_key_matches
@@ -136,7 +138,8 @@ class SigninGuard:
             await self.app(scope, receive, send)
             return
         if kind == "http" and (is_allowed(scope["method"], scope["path"]) or is_allowed_at_door(scope["method"], scope["path"], Headers(scope=scope))
-                               or (gated and scope["method"] == "GET" and scope["path"] == SIGNOUT)):
+                               or (scope["method"] == "GET" and scope["path"] == SIGNOUT
+                                   and (gated or QueryParams(scope.get("query_string", b"")).get("to") in BROWSER_ROWS))):
             await self.app(scope, receive, send)
             return
         refusal = None

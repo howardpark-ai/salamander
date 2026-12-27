@@ -1645,17 +1645,22 @@ _retire_stale() {  # → 0 when the last call's answer is "not listed" or a 404:
     return 1
 }
 _retire_call_follow() {  # same arguments and returns as _retire_call
-    local n=$1 first=$2 k
+    local n=$1 key0=$2 k hub_re='is not a hub page: the agents map is kept on ([a-z0-9/-]+);'
     RD_FOLLOWED=""
     _retire_call "$@" || return $?
+    # a session filed on a sub-page: stackshot refuses that key and names the hub page the agent is listed on. A key sala would not ask about leaves the refusal standing
+    if [ "$RD_RC" != 0 ] && [ "$RD_STATUS" = 400 ] && [[ $RD_FULL =~ $hub_re ]] && page_key_ok "${BASH_REMATCH[1]}"; then
+        key0=${BASH_REMATCH[1]}
+        _retire_call "$n" "$key0" "stackshot's answer (its project $2 is not a hub page)" || return $?
+    fi
     _retire_stale || return 0
     while IFS= read -r k; do
         page_key_ok "$k" || continue
         retire_log "$n: $RD_PROJ does not have it ($(if [ "$RD_RC" = 0 ]; then echo 'not listed'; else echo '404'; fi)), but stackshot's records name it on $k: asking $k too"
         RD_FOLLOWED="${RD_FOLLOWED:+$RD_FOLLOWED }$k"
-        _retire_call "$n" "$k" "stackshot's records (its registry row's project $first does not list it)" || return $?
+        _retire_call "$n" "$k" "stackshot's records (its registry row's project $key0 does not list it)" || return $?
         _retire_stale || return 0
-    done < <(_retire_other_projects "$n" "$first")
+    done < <(_retire_other_projects "$n" "$key0")
     return 0
 }
 retire_drop_agent() {  # <session> <project> [<where the project came from>] → asks stackshot to take the agent off its project AFTER the fact (forget-row: its pane is already gone, so there is none to protect); ALWAYS 0: the outcome is a log line and an "ℹ" line, never an error. A retire of a live pane asks FIRST instead (retire_ask_first, below)
