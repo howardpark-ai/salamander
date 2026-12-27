@@ -13,8 +13,9 @@ Called by lib/common.sh (owner_py), which hands it SALA_OWNER_CLIENT (stackshot'
 
 Exit 0 yes or done; 3 another machine owns it, or it is moving (the reason on stdout); 4 no record, or no answer; 2 misuse.
 
-The answer a start is judged by is the server's. When it does not answer, `check` alone falls back on the last answer of THIS boot: a crashed session restarts, and a machine
-that rebooted starts nothing until the server answers. Everything that writes a record, or decides whether one may be written, needs the server's answer now.
+The answer a start is judged by is the server's. When it does not answer, `check` alone falls back on the last answer of this run of the machine: a crashed session restarts. A
+kept answer carries a stamp (see `stamp`), and a machine that booted again, was suspended or saved and resumed, or came back from a copied or old disk starts nothing until the
+server answers. Everything that writes a record, or decides whether one may be written, needs the server's answer now.
 
 One exception, a person's: while the server does not answer, `check` passes for the session a running `salamander owner start` names, to that command's own children. It never
 passes against a server that answers (any 4xx is an answer too; a 5xx, a timeout or no connection is none), or against a kept answer of any boot that says another machine owns the session."""
@@ -25,8 +26,11 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 CALL_TIMEOUT_S = 30
+STAMP_SLACK_S = 10   # the hardware clock reads whole seconds and drifts a little from the kernel's
+RTC = "/sys/class/rtc/rtc0/since_epoch"   # SALA_OWNER_RTC names another file (tests)
 COMMAND = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "salamander"))   # the SALA_BIN of this checkout, never the caller's
 
 
@@ -57,8 +61,31 @@ def answer(raw: str) -> dict | None:
     return a if ok else None
 
 
+def stamp() -> dict | None:
+    """This run of the machine, None when it cannot be told. `boot` changes with a boot. `clock`, the hardware clock minus the kernel's running time, moves when the machine was stopped
+    and resumed (a virtual machine's hardware clock follows its host; the kernel's time stands still meanwhile). `slept` grows over a suspend the kernel saw itself."""
+    boot = os.environ.get("SALA_OWNER_BOOT", "")
+    try:
+        with open(os.environ.get("SALA_OWNER_RTC") or RTC, encoding="ascii") as f:
+            rtc = int(f.read())
+        up = time.clock_gettime(time.CLOCK_BOOTTIME)
+        slept = up - time.clock_gettime(time.CLOCK_MONOTONIC)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return {"boot": boot, "clock": rtc - up, "slept": slept} if boot else None
+
+
+def same_run(was: object) -> bool:
+    now = stamp()
+    try:
+        return now is not None and was["boot"] == now["boot"] and all(abs(now[k] - was[k]) <= STAMP_SLACK_S for k in ("clock", "slept"))
+    except (KeyError, TypeError):
+        return False
+
+
 def heard() -> tuple[dict | None, str]:
-    """(the server's answer now, kept for this boot, or None; the 4xx status client.py reports, "" when there is none)."""
+    """(the server's answer now, kept with this run's stamp, or None; the 4xx status client.py reports, "" when there is none)."""
+    at = stamp()   # before the call: a machine stopped while it waits must not stamp the answer as of after
     rc, out, _ = client("get", "owners")
     a = answer(out) if rc == 0 else None
     refused = re.match(r"\[(4\d\d)\]", out) if rc != 0 else None
@@ -68,7 +95,7 @@ def heard() -> tuple[dict | None, str]:
         try:
             os.makedirs(os.path.dirname(cache), exist_ok=True)
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"boot": os.environ.get("SALA_OWNER_BOOT", ""), "machine": a["machine"], "owners": a["owners"]}, f)
+                json.dump({"stamp": at, "machine": a["machine"], "owners": a["owners"]}, f)
             os.replace(tmp, cache)
         except OSError:
             pass
@@ -79,16 +106,15 @@ def fetch() -> dict | None:
     return heard()[0]
 
 
-def kept(this_boot: bool) -> dict | None:
-    """The last answer written down here: of this boot, or of any."""
-    boot = os.environ.get("SALA_OWNER_BOOT", "")
+def kept(this_run: bool) -> dict | None:
+    """The last answer written down here: of this run of the machine, or of any."""
     try:
         with open(os.environ.get("SALA_OWNER_CACHE", ""), encoding="utf-8") as f:
             raw = f.read()
-        same = bool(boot) and json.loads(raw).get("boot") == boot
+        same = same_run(json.loads(raw).get("stamp"))
     except (OSError, ValueError, AttributeError):
         return None
-    return answer(raw) if same or not this_boot else None
+    return answer(raw) if same or not this_run else None
 
 
 def now() -> dict:
@@ -109,7 +135,7 @@ def mine(a: dict, rec: dict) -> bool:
 
 def elsewhere(name: str) -> str:
     """What the last answer kept here, of any boot, says when it gives the session to another machine or has it moving; "" otherwise."""
-    a = kept(this_boot=False)
+    a = kept(this_run=False)
     rec = a["owners"].get(name) if a else None
     return stands(name, rec) if rec is not None and not mine(a, rec) else ""
 
@@ -150,10 +176,10 @@ def check(name: str) -> None:
         if other:
             raise No(3, f"owner record: {other}")
         return
-    a = live or kept(this_boot=True)
+    a = live or kept(this_run=True)
     hint = f" (a person at a terminal: salamander owner start {name})" if silent else ""
     if a is None:
-        raise No(4, f"owner record: stackshot did not answer, and this machine has no answer from this boot{hint}")
+        raise No(4, f"owner record: stackshot did not answer, and this machine has no answer from this boot that still holds (none since it was last booted or resumed){hint}")
     rec = a["owners"].get(name)
     if rec is None:
         raise No(4, f"owner record: '{name}' has no owner record (salamander owner claim {name}){hint}")
@@ -172,7 +198,7 @@ def unanswered(name: str) -> None:
     other = elsewhere(name)
     if other:
         raise No(3, f"owner record: the last answer kept on this machine says {other}")
-    a = kept(this_boot=False)
+    a = kept(this_run=False)
     rec = a["owners"].get(name) if a else None
     print(f"the last answer kept here: {stands(name, rec)} (this machine)" if rec else "no answer kept here names it")
 
