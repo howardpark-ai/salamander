@@ -22,7 +22,9 @@ RULE="$R/etc/polkit-1/rules.d/50-sala-screen.rules"; CO="$OPT/checkout"
 TOOL="$CONTRIB/sala-screen-account"
 
 fake() { { printf '#!/bin/bash\necho "%s $*" >> "$CALLS"; echo "$ROLE: %s $*" >> "$CALLS.roles"\n' "$1" "$1"; cat; } > "$BIN/$1"; chmod +x "$BIN/$1"; }
-for t in setfacl caddy curl systemctl chown; do fake "$t" </dev/null; done
+for t in caddy curl systemctl chown; do fake "$t" </dev/null; done
+# as the real one, it fails on a folder that is not there
+fake setfacl <<<'[ -d "${!#}" ] || { echo "setfacl: ${!#}: No such file or directory" >&2; exit 1; }'
 fake pkaction <<<'echo "pkaction version ${FAKE_POLKIT:-124}"'
 fake id <<'F'
 case "$*" in
@@ -36,7 +38,8 @@ F
 fake getent <<F
 shell=\$(cat "\$FAKE/shell-\$2" 2>/dev/null || echo /usr/sbin/nologin)
 case "\$2" in
-    operator) echo "operator:x:1000:1000::$OP:/bin/bash" ;;
+    operator) [ ! -e "\$FAKE/no-operator" ] || exit 2
+        echo "operator:x:1000:1000::$OP:/bin/bash" ;;
     sala-screen) echo "sala-screen:x:990:990::$ACC:\$shell" ;;
     sala-screen-build) echo "sala-screen-build:x:991:991::$OPT:\$shell" ;;
     *) exit 2 ;;
@@ -377,6 +380,15 @@ run remove
 [ "$(grep -n '^userdel' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable --now sala-screen-firewall' "$CALLS" | cut -d: -f1)" ] \
     && ok "the limits go after the accounts' processes" || bad "remove order: $(cat "$CALLS")"
 run remove; [ "$rc" = 0 ] && ! did userdel && ok "remove twice" || bad "remove again: rc=$rc $out"
+for gone in account "home folder"; do
+    fresh; run install
+    if [ "$gone" = account ]; then touch "$FAKE/no-operator"; else mv "$OP" "$OP.gone"; fi
+    run remove
+    [ "$rc" = 0 ] && did "userdel --remove sala-screen" && did "userdel --remove sala-screen-build" && did "systemctl disable --now sala-screen-firewall" \
+        && [ -z "$(find "$R/etc" "$R/opt" -type f 2>/dev/null)" ] && [[ $out == *"skipped"*"sala-screen "* && $out == *"skipped"*"sala-screen-build "* ]] \
+        && ok "the operator's $gone gone: everything else is removed, and the entries left out are named" || bad "remove, no $gone: rc=$rc $out $(find "$R" -type f)"
+    rm -f "$FAKE/no-operator"; [ ! -e "$OP.gone" ] || mv "$OP.gone" "$OP"
+done
 
 echo "== the way back to an earlier setup, by the doc's own commands"
 # unit files only, with no manager: what --now would start is not covered

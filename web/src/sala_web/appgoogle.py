@@ -53,6 +53,8 @@ SECRET_ENV = "SALA_APP_SESSION_SECRET_FILE"
 JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 ISSUERS = frozenset({"accounts.google.com", "https://accounts.google.com"})
 COOKIE = "__Host-sala_app"
+# the emergency button's own (owner_signin.py); named here so a sign-out can clear it
+OWNER_COOKIE = "__Host-sala_owner"
 NONCE_LIFETIME_S = 300
 MAX_NONCES = 50
 SESSION_S = 2592000
@@ -169,6 +171,16 @@ class AppGoogle:
         """Read on each request: the gate is turned on and off without a restart, and it stands in for the allow list only while it is on."""
         return self._configured and (self._listed or self.decides())
 
+    @property
+    def configured(self) -> bool:
+        """The client id and the cookie secret were there at start (owner_signin.py needs these two, no allow list)."""
+        return self._configured
+
+    def purpose_key(self, purpose: bytes) -> bytes:
+        """A key for another kind of cookie: nothing signed with it passes as the app's cookie,
+        nor the other way round."""
+        return hmac.new(self._secret, purpose, hashlib.sha256).digest()
+
     # --- nonces ---------------------------------------------------------------------------------------------------------------------------
 
     def new_nonce(self) -> str | None:
@@ -243,6 +255,25 @@ class AppGoogle:
             return None, "malformed"
         if not live:
             return None, "nonce"
+        email, reason = self.google_email(token, nonce, self.azp)
+        if email is None:
+            return None, reason
+        if self.decides():
+            decision = self.gate.decide(email, "app")
+            if decision.allowed is True:
+                return email, ""
+            self.gate.refused("app", decision, "sign-in")
+            return None, NO_ANSWER if decision.allowed is None else "not allowed"
+        if email not in self.allowed():
+            return None, "not allowed"
+        return email, ""
+
+    def google_email(self, token: str, nonce: str, azp_allowed: frozenset[str]) -> tuple[str | None, str]:
+        """(email, "") when Google signed TOKEN for this client id with this NONCE, it is current and the address is
+        verified; else (None, reason). Says nothing about who that address may be: the caller does. `azp_allowed` empty
+        means no azp check."""
+        if len(token) > MAX_TOKEN or not TOKEN_RE.fullmatch(token):
+            return None, "malformed"
         try:
             header = jwt.get_unverified_header(token)
             if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
@@ -270,9 +301,9 @@ class AppGoogle:
             return None, "iat"
         if "nbf" in claims and (not real(nbf) or nbf > now + NBF_LEEWAY_S):
             return None, "nbf"
-        if self.azp:
+        if azp_allowed:
             azp = claims.get("azp")
-            if not isinstance(azp, str) or azp not in self.azp:
+            if not isinstance(azp, str) or azp not in azp_allowed:
                 return None, "azp"
         if claims.get("email_verified") is not True:
             return None, "email_verified"
@@ -281,16 +312,7 @@ class AppGoogle:
             return None, "nonce claim"
         if not isinstance(email, str):
             return None, "not allowed"
-        email = email.strip().lower()
-        if self.decides():
-            decision = self.gate.decide(email, "app")
-            if decision.allowed is True:
-                return email, ""
-            self.gate.refused("app", decision, "sign-in")
-            return None, NO_ANSWER if decision.allowed is None else "not allowed"
-        if email not in self.allowed():
-            return None, "not allowed"
-        return email, ""
+        return email.strip().lower(), ""
 
     def decides(self) -> bool:
         """The board server's answer decides who may use the app (signin_gate.py)."""
@@ -404,6 +426,8 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
         names = [COOKIE] + ([] if target else [n for n, _ in appsignin.gate_cookies(request.headers.get("cookie"))])
         if emergency.cookie_value(request.headers.get("cookie")):
             names.append(emergency.COOKIE)
+        if f"{OWNER_COOKIE}=" in (request.headers.get("cookie") or ""):
+            names.append(OWNER_COOKIE)       # or a signed-out browser could press the button again
         for name in dict.fromkeys(names):
             resp.headers.append("set-cookie", f"{name}=; Secure; HttpOnly; Path=/; SameSite=Lax; {appsignin.COOKIE_AGE_ATTR}=0")
         return resp

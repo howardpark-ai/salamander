@@ -61,7 +61,8 @@ SCREENS = "screens.example.test"
 SESSIONS = "sessions.example.test"
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 # written out apart from split.py's own list: what the screens' side takes besides GET and HEAD
-SIGNIN_WRITES = {"/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link"}
+SIGNIN_WRITES = {"/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link",
+                 "/oauth2/callback"}
 HELD = "/static/held-by-sessions"   # a route a later change could declare under /static
 
 
@@ -609,7 +610,7 @@ def test_a_method_added_to_a_screen_route_has_to_be_placed(tmp_path, monkeypatch
         if SD.side_of(route.path) != SD.SCREEN or isinstance(route, Mount) or route.path.startswith("/mockup"):
             continue
         extra = set(route.methods) - {"GET", "HEAD"}
-        if route.path.startswith("/app-signin/"):   # registered with every method, refused inside
+        if route.path.startswith(("/app-signin/", "/oauth2/")):   # registered with every method, refused inside
             alone = TestClient(Starlette(routes=[route]), base_url="https://testserver", raise_server_exceptions=False, follow_redirects=False)
             extra = {method for method in extra if alone.request(method, route.path).status_code != 405}
         assert extra == ({"POST"} if route.path in SIGNIN_WRITES else set()), route.path

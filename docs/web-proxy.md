@@ -291,6 +291,22 @@ The redirect uses `{%uri}`, the placeholder that percent-encodes the address, so
 Caddy 2.6.2 was reported to render it empty, which sends the sign-in no address at all. After a change, check it with a page whose
 query has an `&` in it: the `rd` in the `Location` must decode to that address.
 
+**The emergency button behind this proxy.** `/oauth2/*` here is oauth2-proxy's, `/oauth2/callback` included, so the Google sign-in that
+sala-web can run for its emergency button (`web/docs/spec/emergency-link.md`) is never reached. Leave the routes as they are and let the
+button learn the owner from this proxy: set `SALA_ACCOUNT_SOURCE` (below).
+
+#### Removing the proxy's login
+
+Only where `SALA_SIGNIN_CHECK_URL` names a board server (*Who the board server allows*, below), so that sala-web itself refuses every
+request it cannot name. Never remove the login otherwise (*The rule*, above). For the emergency button to work without it:
+
+1. Take out the `handle /oauth2/*` block and the `forward_auth` to oauth2-proxy, so `/oauth2/callback` reaches sala-web. Keep the
+   `forward_auth` to `/api/tty-auth`: it is then the terminal's only check.
+2. Register `https://sala.example.com/oauth2/callback` as a redirect URL of the client in `SALA_APP_GOOGLE_CLIENT_ID_FILE`.
+3. Unset `SALA_ACCOUNT_SOURCE` and `SALA_OWNER_IDENTITY_HEADER`. With no proxy login, a client could send that header itself. Where the
+   key door or a local caller needs it, keep it only with `SALA_TRUSTED_PROXY_KEY_FILE` set, which refuses the header without the key,
+   and never let this site add the key to a browser's request.
+
 ```sh
 systemctl --user daemon-reload && systemctl --user enable --now oauth2-proxy.service
 systemctl --user restart sala-web-proxy.service
@@ -376,7 +392,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
 the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
-`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it). `GET /app-signin/signout?to=sign-out` or `?to=switch` (a browser's Sign out and Switch account) is answered with no identity too, so it always reaches the proxy's sign-out.
+`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it); `GET`/`POST` of `/oauth2/callback`, where Google sends the browser back when the button's page asked it who is there (it sets a cookie only for the owner). `GET /app-signin/signout?to=sign-out` or `?to=switch` (a browser's Sign out and Switch account) is answered with no identity too, so it always reaches the proxy's sign-out.
 
 Allowed with no identity on the app-only door (*The app door*, below) and on the key door with the right proxy key (*The key door*, below): `GET /app-update/latest` and
 `GET /app-update/apk`. The same paths on any other door are not on the list.
@@ -612,7 +628,8 @@ sudo -u sala-screen env HOME=/var/lib/sala-screen STACKSHOT_URL=<SALA_SIGNIN_CHE
   /opt/sala-screen/checkout/web/src/sala_web/emergency.py`.
 
 To take it away: `sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account remove`. It deletes both accounts, their homes, the
-checkout, the settings, the units, the polkit rule and the ACL entries. It does not start an earlier setup again. For that, put its
+checkout, the settings, the units, the polkit rule and the ACL entries. An entry it cannot take away (the operator account or its
+home is gone) is named as skipped, and the rest is still deleted. It does not start an earlier setup again. For that, put its
 `~/.config/sala-screen` back, link its two unit files again (`disable` removed the links) and start them:
 
 ```sh
