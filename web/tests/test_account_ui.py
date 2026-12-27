@@ -256,7 +256,7 @@ def test_with_no_account_source_sala_s_own_session_is_named_and_both_rows_end_it
     browser.send("Page.enable")
     browser.open(served["url"] + "/")
     assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('sidebar')", 30.0)
-    assert wait_for(browser, "!!document.getElementById('v3-rail-open')", 15.0)
+    assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('v3-rail-open') && !!document.getElementById('v3-acc-pop')", 15.0)
     open_menu(browser)
     assert wait_for(browser, ROW % (row, json.dumps("user@example.test")), 10.0), "the menu names no account or has no such row"
     click(browser, row)
