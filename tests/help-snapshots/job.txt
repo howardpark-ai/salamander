@@ -100,6 +100,6 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           `alert ok UNIT` (after every run) does nothing unless the run succeeded and the marker exists: a `retrying` marker is removed with nothing
           posted; after a posted failure it posts client.py job-ok UNIT HOST TIME and removes the marker.
           A post that stackshot refuses leaves the marker as `unsent` with the refusal, tells every live session once (sala notice), and is posted again by
-          `alert sweep` an hour after the last try; a success removes an `unsent` marker with nothing posted. A project that is no project page goes to
-          SALA_JOB_ALERT_FALLBACK's page when that is set.
+          `alert sweep` an hour after the last try; a success removes an `unsent` marker with nothing posted, except that of a job that fails often
+          (above), which is kept until the post goes. A project that is no project page goes to SALA_JOB_ALERT_FALLBACK's page when that is set.
           All fail soft: a client that is missing or refuses is one log line, exit 0, and the job does not fail for it.
