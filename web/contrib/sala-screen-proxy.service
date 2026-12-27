@@ -1,0 +1,24 @@
+[Unit]
+Description=Front proxy of the screen server (Caddy, made from sala_web/sides.py)
+Documentation=file:%h/salamander-screen/docs/web-proxy.md
+After=sala-screen-web.service
+Wants=sala-screen-web.service
+
+[Service]
+# Caddy says when it is ready, so a configuration it refuses fails the restart
+Type=notify
+# the generated configuration
+RuntimeDirectory=sala-screen-proxy
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+EnvironmentFile=%h/.config/sala-screen/env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/salamander-screen/web/contrib/sala-screen-proxy
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=78
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

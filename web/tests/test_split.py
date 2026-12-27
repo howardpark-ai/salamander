@@ -28,6 +28,7 @@ import socket
 import socketserver
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -486,6 +487,30 @@ def test_the_document_names_the_settings_the_second_machine_needs():
     section = document.split("## Screens on one machine, sessions on another")[1].split("\n## ")[0]
     for name in (owner.KEY_FILE_ENV, owner.OWNERS_ENV, owner.HEADER_ENV, signin_guard.SETTING, "--relay-address"):
         assert name in section, name
+
+
+def test_the_screen_proxy_s_start_script_runs_caddy_on_the_generator_s_configuration(tmp_path):
+    """web/contrib/sala-screen-proxy (what the screen machine's unit starts), run from a stand-in checkout whose venv is this one."""
+    web = tmp_path / "web"
+    (web / "contrib").mkdir(parents=True)
+    (web / ".venv" / "bin").mkdir(parents=True)
+    shutil.copy2(Path(__file__).resolve().parents[1] / "contrib" / "sala-screen-proxy", web / "contrib")
+    (web / ".venv" / "bin" / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    (web / ".venv" / "bin" / "python").chmod(0o755)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "caddy").write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+    (tmp_path / "bin" / "caddy").chmod(0o755)
+    (tmp_path / "key").write_text(KEY + "\n")
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+           "PYTHONPATH": str(Path(SP.__file__).resolve().parents[1]), "SALA_SCREEN_NAME": SCREENS, "SALA_SCREEN_CERT": "/srv/demo/c.pem",
+           "SALA_SCREEN_TLS_KEY": "/srv/demo/k.pem", "SALA_SCREEN_SESSION_ADDRESS": "192.0.2.2:8445", "SALA_SCREEN_SESSION_NAME": SESSIONS,
+           "SALA_TRUSTED_PROXY_KEY_FILE": str(tmp_path / "key")}
+    done = subprocess.run([str(web / "contrib" / "sala-screen-proxy")], env=env, capture_output=True, text=True, timeout=60, check=True)
+    made = tmp_path / "run" / "sala-screen-proxy" / "Caddyfile"
+    assert done.stdout.strip() == f"run --config {made} --adapter caddyfile"
+    assert made.read_text() == SP.caddyfile(SP.Door(
+        name=SCREENS, port=8445, bind="127.0.0.1", cert="/srv/demo/c.pem", tls_key="/srv/demo/k.pem", key_file=str(tmp_path / "key"),
+        socket=str(tmp_path / "run" / "sala-screen" / "web.sock"), session_address="192.0.2.2:8445", session_name=SESSIONS, relay_address="127.0.0.1"))
 
 
 # --- the table and the generator -------------------------------------------------------------------------------------------------------------
