@@ -10,6 +10,7 @@
 #                  may read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list, each asked as the
 #                  units run (a stub systemd-run gives the units' environment, not this one), with ssh that cannot ask
 #   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
+#   the way back   way-back-test.sh on stubs: it retires what it started, and touches nothing but a throwaway's name
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
 # Usage: bash tests/member.sh   (exit 0 = pass; seconds)
 set -u
@@ -189,7 +190,11 @@ cp "$NCFG" "$T/ncfg"; : >"$T/calls"
 is "a merge queue left on is refused away from home, before any change" '! node >"$T/node" 2>&1 && grep -q "merge queue" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && [ ! -s "$T/calls" ]'
 is "and allowed on the home" 'node --home-jobs >"$T/node" 2>&1'
 is "refused: --home-jobs without --node" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --home-jobs >/dev/null 2>&1'
-is "refused: --node with --mcp-url" '! node --mcp-url https://board.example.test/mcp >/dev/null 2>&1'
+is "refused: --node with --mcp-url and no --agent" '! node --mcp-url https://board.example.test/mcp >/dev/null 2>&1'
+is "refused: --agent with no --mcp-url, or not a name, or not on a node" '! node --agent one >/dev/null 2>&1 && ! node --mcp-url https://board.example.test/mcp --agent "a b" >/dev/null 2>&1 && ! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --agent one >/dev/null 2>&1'
+rm "$NH/.config/mergequeue/o__r.toml"
+node --mcp-url https://board.example.test/mcp --agent one --agent two >"$T/node" 2>&1; rc=$?
+is "a node with placed keys: the named sessions and no others" '[ $rc = 0 ] && grep -qxF SALA_AGENT_KEY_PLACED=on "$NCFG" && grep -qxF "SALA_AGENT_KEY_PANES=\"one two\"" "$NCFG" && grep -qF "place it at $NH/.local/state/salamander/agent-keys/one.key" "$T/node"'
 is "refused: --node from a checkout elsewhere" '! run "$ROOT/contrib/member/install.sh" --node --board acme --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" >/dev/null 2>&1'
 
 # the update timer's script, in a clone of a small upstream with the real member files and a stand-in for ../../install.sh
@@ -213,6 +218,19 @@ is "once it would not, the update moves the checkout and installs" '[ $rc = 0 ] 
 [ $rc = 0 ] || sed 's/^/    /' "$T/update"
 printf '#!/usr/bin/env bash\necho "older install $*" >>"%s/calls"\n' "$T" >"$UP/contrib/member/install.sh"; commit back; : >"$T/calls"; update; rc=$?
 is "an install with no --check is moved to and run, once" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && [ "$(grep -c "^older install " "$T/calls")" = 1 ] && ! grep -q -- --check "$T/calls"'
+
+# the throwaway way-back test, on stubs: a salamander that writes the answer to a transcript, a tmux that knows the session only while it runs
+W="$T/w"; mkdir -p "$W/bin" "$W/home/.claude/projects/p"
+printf '#!/bin/sh\necho "$1 $2" >>"%s/calls"\ncase $1 in\n  spawn) : >"%s/live"; [ -e "%s/mute" ] || printf %s "${4##* }" | tr a-f A-F | sed %s >>"%s/home/.claude/projects/p/t.jsonl" ;;\n  retire) rm -f "%s/live" ;;\nesac\n' \
+  "$W" "$W" "$W" "'%s\\n'" "'s/.*/{\"type\":\"assistant\",\"text\":\"&\"}/'" "$W" "$W" >"$W/bin/salamander"
+printf '#!/bin/sh\n[ -e "%s/live" ]\n' "$W" >"$W/bin/tmux"; chmod +x "$W/bin/salamander" "$W/bin/tmux"
+back() { env -i HOME="$W/home" PATH="$W/bin:$PATH" WAY_BACK_WAIT=2 LANG=C.UTF-8 "$ROOT/contrib/member/way-back-test.sh" "$@" </dev/null >"$W/out" 2>&1; }
+is "way back: spawns, sees the answer, retires" 'back scratch-test-1 && grep -qx "retire scratch-test-1" "$W/calls" && [ ! -e "$W/live" ]'
+rm -f "$W/home/.claude/projects/p/t.jsonl"; touch "$W/mute"; : >"$W/calls"
+is "way back: no answer fails, and the session is still retired" '! back scratch-test-1 && grep -qx "retire scratch-test-1" "$W/calls" && [ ! -e "$W/live" ]'
+: >"$W/calls"; is "way back: a name that is no throwaway's touches nothing" '! back builder-one && [ ! -s "$W/calls" ]'
+printf 'print("away")\n' >"$W/hook.py"
+is "way back: a hook that sends tests away fails before any spawn" '! back scratch-test-1 --hook "$W/hook.py" && [ ! -s "$W/calls" ]'
 
 [ $FAILED = 0 ] && echo "member: all checks passed"
 exit $FAILED
