@@ -1,0 +1,10 @@
+[Unit]
+Description=Reads each machine's CPU and memory for the Machines tab (timer)
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+Unit=machine-health.service
+
+[Install]
+WantedBy=timers.target
