@@ -27,6 +27,7 @@ import pytest
 from conftest import SID, transcript_line
 from sala_web import chatpage as CP
 from sala_web import chatrendered as RN
+from sala_web import emergency as EM
 from sala_web import livehub as LH
 from sala_web import notify as NF
 from sala_web import routes_logincard as RL
@@ -637,3 +638,19 @@ def test_a_visible_page_that_answers_gets_no_push(quiet_notifier, live, service)
     tick.join(timeout=10)
     assert service.got == []
     assert timed(notifier.tick, [item(1), item(2)]) < 1 and service.got == []      # its answer counts as any presence POST does
+
+
+def test_a_stream_ends_with_its_emergency_session_where_no_sign_in_is_asked(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))     # before the app is made: its store reads it then
+    monkeypatch.delenv("SALA_SIGNIN_CHECK_URL", raising=False)
+    monkeypatch.delenv("SALA_SIGNIN_CHECK_DECIDES", raising=False)
+    store = EM.Store()
+    held = {"Cookie": f"{EM.COOKIE}={store.redeem(store.issue())}"}
+    live = Live(tmp_path, monkeypatch)
+    try:
+        stream = live.open(headers=held)
+        opened(stream)
+        store.sign_out(held["Cookie"])
+        assert stream.ended.wait(4), stream.events
+    finally:
+        live.close()
