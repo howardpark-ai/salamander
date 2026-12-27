@@ -525,6 +525,7 @@ What the second machine needs of its own, and what is lost:
 - An emergency sign-in link's session is made and held there: a call that reaches the sessions' side with only its cookie is not signed in.
 - The pages read the language and the Advanced switch from that machine's prefs, while `/api/prefs` writes on the sessions' machine.
 - A page load answered there records nothing for `sala where`.
+- That machine holds no board token, so a board item or canvas shown inside sala is read on the sessions' machine, and is not there while it is off.
 
 Set `SALA_WEB_ROLE=screen` for the sala-web on the second machine (the environment or sala's config file, read at start):
 
