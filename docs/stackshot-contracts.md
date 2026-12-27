@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 102
+contract-version: 103
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -367,6 +367,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **100** — Sun Dec 27th 2026. New interface 46, the owner record: with `SALA_OWNER_GATE` on (off by default), every path that starts a claude asks `client.py get owners` first, `sala spawn` records a new name with `post owner claim`, `sala rename` moves it with `post owner rename`, and `sala owner` lists and claims.
 - **101** — Sun Dec 27th 2026. Interface 36 (failed scheduled runs): for a job that fails often, a success no longer removes an `unsent` marker, which gets a fifth field `often`; `sala watch` posts it until it goes. The calls are unchanged.
 - **102** — Sun Dec 27th 2026. Interfaces 25 and 34 (`project-agent-retire`): sala reads the wording of one 400. When the answer's reason holds `is not a hub page: the agents map is kept on <key>;` and `<key>` has a hub page key's shape, `_retire_call_follow` asks a second time about `<key>` (before a pane is closed, and in `forget-row`'s after-the-fact call), and that call's answer is the answer. Any other 400, or a `<key>` sala would not ask about, is the refusal as before. stackshot changes that sentence only with a version bump here. No new route or request field.
+- **103** — Sun Dec 27th 2026. Interface 20 (project record): sala also reads the roster's `fields.front` and `fields.back` (the board record's own two agents; `lib/roster.py board-side`). Only on a machine with `SALA_MEMBER_AGENTS` set: `spawn` accepts those two names with no project, and the unregistered-agent watch passes over them.
 
 ## How each entry reads
 

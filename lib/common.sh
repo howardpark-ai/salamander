@@ -2092,6 +2092,13 @@ agent_gate_exempt() {  # <name> <side 0|1> <generated 0|1> [<no role 0|1>] → r
     if throwaway_name_p "$n"; then echo "a throwaway's name (scratch-*, *-check-*, *-test-*, *-probe-*)"; return 0; fi
     return 1
 }
+# A MEMBER'S OWN TWO AGENTS (contrib/member): SALA_MEMBER_AGENTS holds the names the member install gave them; unset everywhere else. Such a name is an agent only when the board's own
+# record names it as its front or back (the roster's `fields`): they are on no project's agents map. The spawn gate and the unregistered-agent watch ask here.
+: "${SALA_MEMBER_AGENTS:=}"
+member_agent_side() {  # <name> → rc 0: stdout front|back · 3 not one of the member's agents · 1 the record cannot answer (stdout: why)
+    [ -n "${1:-}" ] && [[ " $SALA_MEMBER_AGENTS " == *" $1 "* ]] || return 3
+    roster_run python3 -I "$SALA_ROSTER_PY" board-side "$1"
+}
 stackshot_present() { [ -r "$SALA_PROJECT_RECORD" ] || stackshot_client >/dev/null 2>&1; }   # → 0 when this box has stackshot (a record file or a client); a box without it has nothing to ask (docs/running-without-stackshot.md)
 agent_role_word() {  # <name> <the project's namer, or empty> [the project's name, project_record_agent's line 5] → the role word stackshot's register call takes: the part of NAME after the project's name, else its last dash-part. With the third argument the project's name is that one (empty: none), else the namer's without its ending
     local pre; if [ $# -ge 3 ]; then pre=$3; else pre=$(contact_stem "$2"); fi

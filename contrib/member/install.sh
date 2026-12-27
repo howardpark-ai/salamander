@@ -179,6 +179,7 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   echo "SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email"
   echo "SALA_TRUSTED_PROXY_KEY_FILE=$KEY"
   [ "$NODE" = 1 ] || echo "SALA_BACK_CWD=$HOME/cos/back"
+  [ "$NODE" = 1 ] || echo "SALA_MEMBER_AGENTS=\"$FRONT $BACK\""   # `spawn` takes these two from the board's own record
   [ -z "$ORIGIN" ] || echo "SALA_APP_ORIGINS=$ORIGIN"
   if [ -n "$MCP" ]; then
     # these sessions' stackshot keys are placed in $STATE/agent-keys/<name>.key by whoever makes the VM; nothing is issued from here

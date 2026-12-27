@@ -309,5 +309,17 @@ sed -i '/^unreg[._]/d' "$WSTATE"; printf 'unreg_record=100:0\n' >> "$WSTATE"; : 
 mkrec 5 delta-demo-main; uw SALA_UNREGISTERED_GRACE=0
 ! grep -q '^unreg_record=' "$WSTATE" && [ ! -s "$POSTS" ] && ok "d: the same, the record readable again: the key goes, nothing posted" || bad "d: only unreg_record, readable: keys=$(grep unreg "$WSTATE") posts=$(slurp "$POSTS")"
 
+echo "== i: a member's own agent (SALA_MEMBER_AGENTS), named by the board record's front or back, is on no project's map and not posted"
+cat > "$HOME/member-client.py" <<'PY'
+import datetime, json
+print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "agents": {}, "projects": {}, "fields": {"front": "acme-cos"}}))
+PY
+mk acme-cos aaaaaaaa-1111-4000-8000-000000000009; fake_up acme-cos
+mkrec 5 delta-demo-main; reset; uw SALA_UNREGISTERED_GRACE=0 SALA_STACKSHOT_CLIENT="$HOME/member-client.py" SALA_MEMBER_AGENTS="acme-cos acme-cos-back"
+[ "$(nmiss)" = 1 ] && grep -q 'acme-cos' "$POSTS" && bad "i: the member agent was posted: $(slurp "$POSTS")" || ok "i: the member agent is not posted"
+reset; uw SALA_UNREGISTERED_GRACE=0 SALA_STACKSHOT_CLIENT="$HOME/member-client.py"
+grep -q 'acme-cos' "$POSTS" && ok "i: with no SALA_MEMBER_AGENTS the same pane is posted" || bad "i: not posted without the setting: $(slurp "$POSTS")"
+$T kill-session -t =acme-cos 2>/dev/null
+
 [ "$fail" = 0 ] && echo "unregistered: pass" || echo "unregistered: FAIL"
 exit $fail
