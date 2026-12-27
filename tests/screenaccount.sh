@@ -25,6 +25,13 @@ fake() { { printf '#!/bin/bash\necho "%s $*" >> "$CALLS"; echo "$ROLE: %s $*" >>
 for t in caddy curl systemctl chown; do fake "$t" </dev/null; done
 # as the real one, it fails on a folder that is not there
 fake setfacl <<<'[ -d "${!#}" ] || { echo "setfacl: ${!#}: No such file or directory" >&2; exit 1; }'
+# a session is open where the case leaves a file for it
+fake loginctl <<'F'
+case "$1" in
+    show-user) [ -e "$FAKE/session-$2" ] ;;
+    terminate-user) [ ! -e "$FAKE/session-stays" ] && rm "$FAKE/session-$2" ;;
+esac
+F
 fake pkaction <<<'echo "pkaction version ${FAKE_POLKIT:-124}"'
 fake id <<'F'
 case "$*" in
@@ -220,7 +227,7 @@ server=$(sed -n '/^    chain server {$/,/^    }$/p' "$NFT"); limits=$(sed -n '/^
     && ok "both accounts are limited, and only the server reaches what was allowed" || bad "rules: $(cat "$NFT")"
 [ "$(grep -nx '        oifname "lo" reject' <<< "$limits" | cut -d: -f1)" -lt "$(grep -nx '        tcp dport 443 accept' <<< "$limits" | cut -d: -f1)" ] \
     && ok "loopback and private addresses are refused before the public port" || bad "order: $limits"
-[ "$(grep -n 'ct direction reply oifname != "lo" reject' "$NFT" | cut -d: -f1)" -lt "$(grep -n 'established' "$NFT" | cut -d: -f1)" ] \
+[ "$(grep -n 'ct direction reply oifname != "lo" reject' "$NFT" | cut -d: -f1)" -lt "$(grep -n 'ct direction reply accept' "$NFT" | cut -d: -f1)" ] \
     && ok "a listener of either account answers over loopback alone" || bad "replies: $(cat "$NFT")"
 python3 -I - "$ROOT" "$TOOL" "$NFT" <<'P' && ok "the refused ranges are the job walls' list, the names are lib/screen-settings.py's" || bad "a list has drifted"
 import re, runpy, sys
@@ -272,6 +279,45 @@ N
             && ok "the server reaches the allowed address and public 443; no other port, no private or loopback one; another machine gets no answer" \
             || bad "server's network: $server_net"
         [ "$(tail -1 <<< "$builder_net")" = "no yes no no no no" ] && ok "the build account: public 443 alone" || bad "build account's network: $builder_net"
+        # connections opened while the table is away, on a box that already tracks connections for rules of its own
+        cat > "$T/early.sh" <<'N'
+set -eu
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+ip link set lo up
+unshare --net sleep 60 >/dev/null 2>&1 & other=$!
+for _ in $(seq 100); do [ "$(readlink "/proc/$other/ns/net")" = "$(readlink /proc/self/ns/net)" ] || break; sleep 0.05; done
+ip link add v0 type veth peer name v1 netns "$other"
+ip addr add 192.0.2.1/24 dev v0; ip link set v0 up
+nsenter --net="/proc/$other/ns/net" sh -c 'ip link set lo up; ip addr add 192.0.2.7/24 dev v1; ip link set v1 up'
+nsenter --net="/proc/$other/ns/net" python3 -c 'import socket, threading
+def echo(c):
+    while data := c.recv(100): c.sendall(data)
+def serve(s):
+    while True: threading.Thread(target=echo, args=(s.accept()[0],), daemon=True).start()
+for p in (8445, 8447): threading.Thread(target=serve, args=(socket.create_server(("0.0.0.0", p)),)).start()' >/dev/null 2>&1 &
+"$1" 'add table inet own; add chain inet own output { type filter hook output priority 10; }; add rule inet own output ct state new accept'
+python3 -c 'import socket, subprocess, sys, time
+def answers(c):
+    try:
+        c.sendall(b"x")
+        return "yes" if c.recv(1) else "no"
+    except OSError:
+        return "no"
+def open_to(port):
+    for _ in range(100):
+        try:
+            return socket.create_connection(("192.0.2.7", port), timeout=2)
+        except OSError:
+            time.sleep(0.05)
+    sys.exit("no listener")
+conns = [open_to(8445), open_to(8447)]
+print(*map(answers, conns))
+subprocess.run([sys.argv[1], "-f", sys.argv[2]], check=True)
+print(*map(answers, conns))' "$1" "$2"
+N
+        early=$(timeout 60 unshare --user --map-root-user --net bash "$T/early.sh" "$REAL_NFT" "$T/loadable.nft" 2>&1)
+        [ "$early" = $'yes yes\nyes no' ] && ok "a connection opened before the limits loads no longer passes to a refused port; an allowed one stays" \
+            || bad "earlier connections: $early"
     else
         echo "  skip no second network namespace here: $(tail -1 <<< "$server_net")"
     fi
@@ -353,6 +399,41 @@ rm "$FAKE"/expiry-*; touch "$FAKE/expiry-stays"; run install
 [ "$rc" = 1 ] && [[ $out == *"sala-screen could not be expired"* ]] && ! did "systemctl " && ok "an expiry that did not take stops the install" || bad "expiry not taken: rc=$rc $out"
 rm "$FAKE/expiry-stays"
 
+echo "== a reload that leaves no limits stops what needs them"
+# reload_unit FILE: its reload commands in order, as systemd runs them: the first that fails ends it
+reload_unit() {
+    local cmd
+    : > "$CALLS"
+    while IFS= read -r cmd; do
+        cmd=${cmd//\/etc\/sala-screen/$ETC}; cmd=${cmd#-}
+        bash -c "$cmd" >/dev/null 2>&1 || return 1
+    done < <(sed -n 's/^ExecReload=//p' "$1")
+}
+STOP="systemctl --no-block stop sala-screen-firewall.service"
+rm -f "$FAKE/expiry-stays"; touch "$FAKE/table"
+reload_unit "$F" && ! did "$STOP" && ok "a reload that loads the rules stops nothing" || bad "reload: $(cat "$CALLS")"
+: > "$NFT"; rm -f "$FAKE/table"
+! reload_unit "$F" && did "$STOP" && ok "no table afterwards: the reload fails and the unit is stopped" || bad "no table: $(cat "$CALLS")"
+mv "$NFT" "$T/away.nft"; touch "$FAKE/table"; mv "$BIN/nft" "$T/nft.real-fake"
+fake nft <<'F'
+case "$1" in -f) exit 1 ;; *) [ -e "$FAKE/table" ] ;; esac
+F
+! reload_unit "$F" && ! did "$STOP" && ok "a load that fails beside the earlier table: the reload fails, nothing is stopped" || bad "kept table: $(cat "$CALLS")"
+mv "$T/nft.real-fake" "$BIN/nft"; cp "$T/kept.nft" "$NFT"
+
+echo "== an open session of an adopted account is ended"
+fresh; touch "$FAKE/account-sala-screen" "$FAKE/session-sala-screen"; run install
+[ "$rc" = 0 ] && did "loginctl terminate-user sala-screen" && ! did "loginctl terminate-user sala-screen-build" \
+    && ok "the account with a session has it ended, the other is left" || bad "session: rc=$rc $out $(cat "$CALLS")"
+touch "$FAKE/session-sala-screen" "$FAKE/session-stays"; run install
+[ "$rc" = 1 ] && [[ $out == *"sessions of sala-screen could not be ended"* ]] && ! did "systemctl " && ok "one that cannot be ended stops the install" || bad "session stays: rc=$rc $out"
+rm "$FAKE/session-sala-screen" "$FAKE/session-stays"
+
+echo "== nothing of the server's starts or reloads nftables.service, which would flush every rule of the machine"
+! grep -hE '^(Wants|Requires|Requisite|BindsTo|Upholds|PropagatesReloadTo|PropagatesStopTo)=.*nftables' "$CONTRIB"/sala-screen-* \
+    && ! grep -E 'systemctl[^#]* nftables' "$TOOL" "$CONTRIB"/sala-screen-*.service "$CONTRIB/sala-screen-nftables.conf" \
+    && ok "no unit of it pulls nftables.service in, and nothing calls it" || bad "something pulls in or calls nftables.service"
+
 echo "== nftables.service does not take the limits away"
 D="$SYSTEMD/nftables.service.d/50-sala-screen.conf"
 fresh; run install
@@ -361,6 +442,14 @@ fresh; run install
 grep -qx 'ExecStartPost=-systemctl --no-block try-reload-or-restart sala-screen-firewall.service' "$CONTRIB/sala-screen-nftables.conf" \
     && grep -qx 'PartOf=nftables.service' "$CONTRIB/sala-screen-firewall.service" && grep -qx 'ReloadPropagatedFrom=nftables.service' "$CONTRIB/sala-screen-firewall.service" \
     && ok "a start, a restart and a reload of it each reach the limits' unit" || bad "nftables wiring"
+# what its start and its reload run themselves, before either is done: the flush has just emptied the table
+for key in ExecStartPost ExecReload; do
+    rm -f "$FAKE/table"
+    while IFS= read -r cmd; do
+        cmd=${cmd#-}; cmd=${cmd//\/etc\/sala-screen/$ETC}; bash -c "$cmd" >/dev/null 2>&1
+    done < <(sed -n "s/^$key=//p" "$D")
+    [ -e "$FAKE/table" ] && ok "$key of nftables.service itself loads the limits" || bad "$key leaves no limits: $(cat "$D")"
+done
 : > "${D%/*}/other.conf"; run remove
 [ "$rc" = 0 ] && [ ! -e "$D" ] && [ -e "${D%/*}/other.conf" ] && ok "remove takes the drop-in and leaves another's" || bad "remove drop-in: rc=$rc $out"
 fresh; run install

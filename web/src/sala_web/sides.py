@@ -1,6 +1,6 @@
 """Which side of sala-web answers each route: the screens, or the sessions.
 
-SCREEN needs no tmux, no transcript and no sala state, so a server that only draws the screens can answer it. SESSION is everything else, and the
+SCREEN needs no tmux, no transcript, no sala state and no board token, so a server that only draws the screens can answer it. SESSION is everything else, and the
 side of a path nobody declared. split.py makes the front proxy's routes from this; tests/test_sides.py fails until a new route is declared,
 as access.py's test does.
 A SCREEN route still reads sala-web's own settings and files (the sign-in records, the saved prefs) on the machine that serves it.
@@ -27,8 +27,6 @@ SIDES: dict[str, str] = {
         # The app link's two public GETs (appsignin.py): the page a browser shows when the link did not open the app,
         # and Android's assetlinks check.
         "/app-signin/done", "/.well-known/assetlinks.json",
-        # Read the board over HTTP with its token and address files (and the boards file); the item also takes the saved language.
-        "/api/v3/item/{key:path}", "/api/v3/canvas/{n}",
     ), SCREEN),
     **dict.fromkeys((
         # Reads sala's session registry (chat name, pictures), runs `sala --version`, and names this machine and its Shell session.
@@ -41,6 +39,9 @@ SIDES: dict[str, str] = {
         "/terminal", "/api/tty-auth",
         # Read sala's operation logs, and the app package published under sala's state folder.
         "/op", "/op/{id:path}", "/app-update/latest", "/app-update/apk",
+        # Read the board with its token and address files (and the boards file), which a screen server does not hold: its key only asks
+        # who may sign in. The item also takes the saved language, which is written on this side.
+        "/api/v3/item/{key:path}", "/api/v3/canvas/{n}",
         # A board write and the color combos go with sala's pass; the board item list is asked per live session.
         "/api/v3/item/{key}/answer", "/api/colors/combos", "/api/colors/combos/delete", "/api/board-items",
         "/api/account/name", "/api/prefs",

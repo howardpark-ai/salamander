@@ -35,6 +35,7 @@ refuse() {  # <why> → the refusal as the dry run says it, or the real one's di
 }
 ops_guard close-shell "$name" $DRYFLAG
 ledger_frozen_die close-shell   # a recycle or reboot holds the pane map
+why=$(move_pending_why "$name") && refuse "$why"
 
 if ! tmux has-session -t "=$name" 2>/dev/null; then
     if [ -n "$(ledger_row "$name")" ]; then

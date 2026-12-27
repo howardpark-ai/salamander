@@ -14,34 +14,22 @@
 # stubbed to a file; isolated HOME, a private tmux socket, the compiled fake claude. Usage: bash tests/rescue.sh (exit 0 =
 # pass; ~60 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH SALA_RESCUE
-unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR
+unset SALA_RESCUE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC XDG_RUNTIME_DIR="$HOME/run"
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$XDG_RUNTIME_DIR"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_MOD_WAIT=1
-SALA="$ROOT/bin/salamander"; SOCK="sala-rescue-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
+sandbox_init --tmux --fake-claude
+export XDG_RUNTIME_DIR="$HOME/run"
+mkdir -p "$XDG_RUNTIME_DIR"
+export SALA_MOD_WAIT=1
+RLOG="$HOME/.claude/salamander-revive.log"
 KEYF="$HOME/.config/anthropic/api-key"; WSF="$HOME/.config/anthropic/workspace-id"; DUMMY="dummy-key-NOT-REAL-$$"; WSID="wsid_dummy_$$"
 mkdir -p "$HOME/.config/anthropic" "$HOME/.claude-team"; (umask 077; printf '%s\n' "$DUMMY" > "$KEYF"); printf '%s\n' "$WSID" > "$WSF"
 printf '{"fake":true}\n' > "$HOME/.claude-team/.credentials.json"
 FAKEMOD=""
-cleanup() {
-    local f; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    [ -n "$FAKEMOD" ] && kill "$FAKEMOD" 2>/dev/null
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    kill_fake_claude "$HOME/.local/share/claude/versions/9.9.9"   # its children too: the same binary and HOME
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+on_cleanup() { [ -n "$FAKEMOD" ] && kill "$FAKEMOD" 2>/dev/null; }
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 wait_lock() { lock_wait "$SALA_RECYCLE_LOCK" 80; }
 mk() { local n="$1" u="$2" env="${3:-}"; shift 3; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_LANE_LOG="$FAKE_LANE_LOG" -e FAKE_TYPED_LOG="$FAKE_TYPED_LOG" "$@"; $T send-keys -t "sala-test-$n" "${env:+$env }claude" Enter; }
 pane() { tmux display -p -t "sala-test-$1" '#{pane_id}'; }

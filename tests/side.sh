@@ -19,22 +19,17 @@
 # session, page, board item or message is touched.
 # Usage: bash tests/side.sh   (exit 0 = pass; ~60 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
-      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_SPAWN_REGISTER \
-      SALA_AGENT_CHECK SALA_AGENT_CHECK_SCRIPT SALA_SPAWN_ASK_CMD SALA_OP_FROM SALA_OP_WORDS SALA_OP_ID SALA_OP_PLAN SALA_SESSION_ID \
-      SALA_SIDE_ITEMS_CMD SALA_SIDE_PAGE_TS_CMD SALA_SIDE_MSG_CMD SALA_BRAIN_DIR SALA_PROJECT_RECORD
+unset SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_SPAWN_REGISTER SALA_AGENT_CHECK SALA_AGENT_CHECK_SCRIPT SALA_SPAWN_ASK_CMD SALA_OP_FROM SALA_OP_WORDS SALA_OP_ID SALA_OP_PLAN SALA_SESSION_ID SALA_SIDE_ITEMS_CMD SALA_SIDE_PAGE_TS_CMD SALA_SIDE_MSG_CMD SALA_BRAIN_DIR SALA_PROJECT_RECORD
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm, as_op_unit; the lane variables unset
 # the made-up fleet these checks were written against: three scopes, so a page the project record does not know is named <scope>-<slug>
 # (tests/neutral-defaults.sh covers none set)
 export SALA_SCOPES="example beta gamma" SALA_DEFAULT_SCOPE=gamma
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+sandbox_init --tmux --fake-claude
+unset SALA_AGENT_CHECK
 export SALA_STACKSHOT_WEB=https://board.example.com   # a side session's mandate links its item under this address (empty by default; tests/neutral-defaults.sh checks the empty case)
 as_op_unit   # the retires this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/pages/projects" "$HOME/pages/infra" "$HOME/work" "$HOME/brain/projects"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
+mkdir -p "$HOME/pages/projects" "$HOME/pages/infra" "$HOME/work" "$HOME/brain/projects"
 # the tripwire where pages.py used to be (SALA_AGENT_CHECK_SCRIPT): sala reads stackshot's project record alone and asks no page, so any call to it is logged in pages-calls.txt and the end of the suite fails on a line there
 cat > "$HOME/fake-pages.py" <<'PY'
 import os, sys
@@ -69,21 +64,13 @@ printf 'TRY %s | first line: %s\n' "$*" "$FIRST" >> "$HOME/tries.txt"
 exit 0
 EOF
 chmod +x "$HOME/fake-items" "$HOME/fake-pagets" "$HOME/fake-msg"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off
+export SALA_NOTIFY_CMD="cat >> $POSTS"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off
 export SALA_AGENT_CHECK_SCRIPT="$HOME/fake-pages.py" SALA_SPAWN_ASK_CMD="$HOME/fake-msg" SALA_PROJECT_RECORD="$HOME/projects.json"
 export SALA_SIDE_ITEMS_CMD="$HOME/fake-items" SALA_SIDE_PAGE_TS_CMD="$HOME/fake-pagets" SALA_SIDE_MSG_CMD="$HOME/fake-msg" SALA_BRAIN_DIR="$HOME/brain"
-SALA="$ROOT/bin/salamander"; SOCK="sala-side-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
-cleanup() {
-    local p; $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 SIDE="$SALA_STATE_DIR/side"; MANDATES="$SALA_STATE_DIR/mandates"; TYPED="$HOME/typed.log"; REG="$SALA_SESSIONS_FILE"
 hasnt() { ! grep -qF -- "$2" <<< "$1"; }
 run() { OUT=$("$SALA" spawn "$@" 2>&1); RC=$?; }

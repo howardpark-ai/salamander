@@ -4,7 +4,8 @@ Keeps what is there; a second run changes nothing. A file that is not a JSON obj
 
   settings.py FILE                         sala's hooks; a daily spend stop that is there stays
   settings.py FILE USD DAY-START SCRIPT    and the daily spend stop (spend-stop.py), replacing the one there
-  settings.py FILE off                     and no daily spend stop"""
+  settings.py FILE off                     and no daily spend stop
+  settings.py --first-run CLAUDE.JSON DIR  marks Claude Code's onboarding done and DIR trusted, in ~/.claude.json"""
 import json
 import os
 import sys
@@ -43,14 +44,38 @@ def spend_stop(hooks, args):
         hooks.setdefault(event, []).append({"hooks": [hook]})
 
 
-def main(path, *stop):
+def load(path):
     try:
         with open(path, encoding="utf-8") as f:
-            d = json.load(f)
+            text = f.read()
+        d = json.loads(text) if text.strip() else {}
     except FileNotFoundError:
         d = {}
+    except ValueError as err:
+        raise SystemExit("member install: %s is not valid JSON: left untouched, fix or remove it and run this again" % path) from err
     if not isinstance(d, dict):
         raise SystemExit("member install: %s is not a JSON object" % path)
+    return d
+
+
+def save(path, d, mode=0o666):   # mode: of the new file, before the umask
+    tmp = path + ".new"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def first_run(path, folder):
+    d = load(path)
+    d["hasCompletedOnboarding"] = True
+    d.setdefault("theme", "dark")
+    d.setdefault("projects", {}).setdefault(os.path.realpath(folder), {})["hasTrustDialogAccepted"] = True
+    save(path, d, 0o600)
+
+
+def main(path, *stop):
+    d = load(path)
     d["feedbackDrafts"] = "quiet"
     d["feedbackSurveyRate"] = 0
     hooks = d.setdefault("hooks", {})
@@ -66,12 +91,11 @@ def main(path, *stop):
     if stop:
         spend_stop(hooks, list(stop))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".new"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    save(path, d)
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1] == "--first-run":
+        first_run(*sys.argv[2:])
+    else:
+        main(*sys.argv[1:])

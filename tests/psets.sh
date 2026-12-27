@@ -13,15 +13,13 @@
 # alone is sent as --only 'repo,<step>'). Isolated HOME, nothing real.
 # Usage: bash tests/psets.sh   (exit 0 = pass; ~1 min)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_PSET_WORKER
+unset SALA_PSET_WORKER
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+sandbox_init --tmux --fake-claude
+unset SALA_AUTO_UPDATE SALA_AUTO_RECYCLE
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.local/bin" "$HOME/hosts" "$HOME/.local/share/claude/versions"
-touch "$HOME/.claude/salamander-rc.stopped"
-cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
+mkdir -p "$HOME/hosts"
 # the fleet: ssh runs everything here; `bash -s` gets the steps script with FAKE_HOST set; the CLI update answers 9.9.9
 cat > "$HOME/.local/bin/ssh" <<EOF
 #!/usr/bin/env bash
@@ -42,22 +40,16 @@ h="\${FAKE_HOST:-local}"; echo "\$h \$*" >> "$HOME/calls.txt"
 f="$HOME/hosts/\$h.steps"; case "\$*" in *--check*) [ -e "\$f.check" ] && f="\$f.check";; esac
 cat "\$f"
 EOF
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"
-export PATH="$HOME/.local/bin:$PATH"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AGENT_CHECK=off SALA_PROVISION_STEPS="$HOME/steps.sh" SALA_FLEET_HOSTS=""
+export SALA_PROVISION_STEPS="$HOME/steps.sh" SALA_FLEET_HOSTS=""
 export SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=40 SALA_POST_UPDATE_CMD="" SALA_HEARTBEAT_STATE_DIR="" SALA_HEARTBEAT_REPO=""
-SALA="$ROOT/bin/salamander"; SOCK="sala-psets-$$"; T="tmux -L $SOCK -f /dev/null"; INBOX="$HOME/inbox.txt"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-pretry.*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
+INBOX="$HOME/inbox.txt"
+on_cleanup() {
+    local f; for f in "$HOME"/.claude/salamander-pretry.*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
     [ -n "${LPID:-}" ] && kill "$LPID" 2>/dev/null
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 0.5
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+}
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 show() { sed 's/^/      | /' "$POSTS" 2>/dev/null | grep -v '| %%$'; }
 nmsgs() { awk -v RS='%%\n' 'NF {n++} END {print n+0}' "$INBOX" 2>/dev/null; }
 steps() { local h="$1"; shift; printf '%s\n' "$@" > "$HOME/hosts/$h.steps"; }   # <host> <STEP line…>

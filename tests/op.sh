@@ -115,11 +115,12 @@ echo "== the queue verbs' flag table (op_verb_flags_r) agrees with the queue, th
     declare -A BASE=(
         [recycle]="" [update]="" [revive]="" [restore]="--only a" [sleep]="--only a" [wake]="--only a" [retire]="a"
         [retire-machine]="oldbox" [close-shell]="a" [forget-row]="a" [rename]="a b" [lane]="default $lane" [model]="opus a"
-        [provision]="" [spawn]="a --project projects/demo --role none" [reboot]="" [poweroff]="")
+        [provision]="" [spawn]="a --project projects/demo --role none" [reboot]="" [poweroff]="" [move]="a --to box-two")
     # <verb> <flag> → a whole call that uses the flag (a flag with no line here: the base call plus the flag)
     declare -A WITH=(
         [revive --only]="--only a" [revive --cwd]="--only a --cwd $vf" [restore --only]="--only a" [sleep --only]="--only a"
         [sleep --project]="--project demo" [wake --only]="--only a" [wake --cwd]="--only a --cwd $vf" [retire --id]="--id abc"
+        [move --to]="a --to box-two"
         [retire-machine --also]="oldbox --also other" [lane --all]="$lane --all" [model --effort]="opus --effort high a"
         [model --clear]="--clear a" [provision --only]="--only settings"
         [spawn --project]="a --project projects/demo --role none" [spawn --role]="a --project projects/demo --role none"

@@ -77,6 +77,7 @@ from . import routes_transcript
 from . import routes_upload
 from .appstate import AppState
 from . import account as ACC
+from . import clientkind as CK
 from . import owner as OW
 from . import signin_guard as SG
 from . import signin_gate as SIG
@@ -765,11 +766,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # paths the menu's rows go to when there are rows. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account_of, request)
         if not doc.get("email") and OW.proxy_key_matches(request.headers):
-            # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). That page has
-            # no sign-in of its own to leave, so the menu gets no sign-out and no switch link
+            # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key
+            # (owner.py checks both). A browser there holds the board's sign-in, not one of sala's, so it gets no
+            # sign-out and no switch link. The Android app's own session is at the board's app address, which passes
+            # sign-out through at its root (never under the page's prefix); the app watches for that exact path and
+            # signs itself out
             ident = await run_in_threadpool(owners.email_of, request)   # only after the key matched: with no key set the header is anyone's to send
             if ident:
                 doc = {"email": ident, "source": True}
+                if CK.is_app(request.headers.get("user-agent")):
+                    doc["signOut"] = doc["switch"] = ACC.APP_SIGN_OUT
         if doc.get("email"):
             doc["name"] = display_name(await run_in_threadpool(_read_prefs, st.prefs_path), doc["email"])   # the header's name: the saved one, else the address before the @
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})

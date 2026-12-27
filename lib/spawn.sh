@@ -86,6 +86,8 @@
 #     are unchanged. A later wake or relaunch of a back agent asks the setting again (common.sh, THE FOLDER OF A BACK AGENT).
 #     The pane map's cwd column records the directory, so `sala restore` recreates the session there (a back agent: in the setting's directory when it names one); the dry
 #     run's "cwd …" shows it.
+#     SALA_SPAWN_CWD (default: unset, so $HOME) is where every spawn with no --cwd starts when no folder above or below names one; set but
+#     missing, the spawn is refused. A `--node` member install sets it, since Claude Code never remembers that $HOME is trusted.
 #   · THE SURFACE (--surface sala|slack): where a front agent talks with the owner. `sala` (the default; no flag) is a session the owner reads in
 #     sala; `slack` is a front agent that answers his Slack app messages. Only valid with --role front (a back agent is refused), and
 #     not with --side. A slack agent starts in the directory SALA_SLACK_CWD names (the CLI loads that directory's CLAUDE.md, the Slack
@@ -502,6 +504,10 @@ if [ -n "$REC_SURFACE" ]; then
         SURFACE=slack
     fi
 fi
+if [ "$CWD_GIVEN" = 0 ] && [ -n "${SALA_SPAWN_CWD:-}" ] && [ -z "$FORK" ]; then   # the machine's own work folder (the header); a role's folder below wins
+    CWD="${SALA_SPAWN_CWD/#\~/$HOME}"
+    [ -d "$CWD" ] || die "a session starts in a directory which does not exist here: $CWD (SALA_SPAWN_CWD names it). Create it, fix SALA_SPAWN_CWD, or pass --cwd DIR"
+fi
 # A MEMBER'S OWN AGENT (common.sh member_agent_side): a plain spawn of one takes its side from the board's record and starts in that side's role folder
 MEMBER_SIDE=""; MEMBER_RC=3; MEMBER_SAID=""
 if [ "$SIDE" = 0 ] && [ -z "$PROJECT$REG_ROLE" ] && [ "$GENERATED" = 0 ]; then
@@ -751,6 +757,25 @@ else
     fi
 fi
 
+# THE COMPOSER, NOT A DIALOG: Claude Code holds a pane at its first-run questions (theme, security notes, folder trust, whose default is
+# "No, exit") before it shows a composer, and a line typed there is lost or, with its Enter, ends claude. spawn_ready → 0 once the pane
+# shows a composer and no choice window, within SALA_SPAWN_READY_WAIT seconds (30); 1 with SPAWN_SCREEN = the screen's last lines.
+: "${SALA_SPAWN_READY_WAIT:=30}"
+spawn_ready() {  # <pane>
+    local cap tail2 end=$((SECONDS + SALA_SPAWN_READY_WAIT))
+    while :; do
+        cap=$(tmux capture-pane -pe -t "$1" 2>/dev/null)
+        SPAWN_SCREEN=$(tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$')
+        tail2=$(tail -n 2 <<< "$SPAWN_SCREEN")
+        if ! grep -qiE "$SALA_CHOICE_FOOTER_RE|enter to (continue|confirm)" <<< "$tail2"; then
+            _box_from_capture "$cap"; [ -z "$_BOX_GLYPH" ] || _box_menu "$cap" || return 0
+        fi
+        [ "$SECONDS" -lt "$end" ] || break
+        sleep 0.5
+    done
+    SPAWN_SCREEN=$(tail -n 8 <<< "$SPAWN_SCREEN" | sed 's/^/   | /')
+    return 1
+}
 registry_for_pane() {  # tmux session → "name|version|bridge|uuid" of the claude running IN that pane
     # by process, never by the registry's "tmux" field: claude writes that once at start, so a pane renamed since
     # (sala rename) still claims the old session name — a fresh spawn once read a renamed
@@ -764,6 +789,7 @@ d=json.load(open('$f'))
 print('|'.join([str(d.get('name','')), str(d.get('version','')), str(d.get('bridgeSessionId') or '—'), str(d.get('sessionId',''))]))" 2>/dev/null
 }
 
+why=$(move_in_unready "$NAME") && die "'$NAME': no pane made — $why"
 SIDE_MFILE="$SALA_STATE_DIR/mandates/side-$NAME.md"   # where a side session's generated mandate is written (at run time; the dry run only says so)
 if [ "$DRY" = 1 ]; then
     echo "[dry-run] would spawn '$NAME'${PROJECT:+ as $([ "$ROLE" = none ] && echo "a session with no agent role, named after" || echo "a $ROLE agent${SURFACE:+ on the $SURFACE surface} of") $PROJECT (on its agents map: $LISTED)}${SIDE_KIND:+ as a side session ($([ "$SIDE_KIND" = fork ] && echo "a fork of $FORK_OF" || echo "a fresh start about $ITEM of $SIDE_PROJECT")${ITEM:+, item $ITEM}; on no agents map; its write-up summary goes to $SIDE_TO)} on the $(lane_shown "$LANE") lane${LANE_OPT:+ (recorded)}, cwd $CWD, model ${MODEL:-global default} / effort ${EFFORT:-global default}${FORK:+, forked from $FORK}"
@@ -865,15 +891,23 @@ resume_wait "$PANE" "" 45 ${FORK:+fork}; rc=$?   # live, not merely started: any
 [ "$rc" = 2 ] && die "claude started and died in $NAME:0 within 45s — the pane is back at a shell, the error above its prompt (tmux attach -t =$NAME)"
 [ "$rc" = 0 ] || die "claude did not start in $NAME:0 within 45s"
 SPAWN_UP=1   # live: the row stays (ledger_write add below puts its conversation on it)
+spawn_ready "$PANE" || die "'$NAME' is not at its prompt, so nothing was typed into it$([ -z "$MANDATE" ] || echo " and its mandate was not typed"). Its screen:
+$SPAWN_SCREEN
+   Answer it in the pane (tmux attach -t =$NAME), or end that tmux session and spawn again."
 
 sleep "$SALA_SPAWN_SETTLE"; submit "$PANE" "/rename $NAME"; sleep "$SALA_RENAME_SETTLE"
 for _ in 1 2 3 4 5; do info=$(registry_for_pane "$NAME"); [ -n "$info" ] && break; sleep 2; done   # the registry file lands a moment after start
 if [ "${info%%|*}" != "$NAME" ]; then sleep 4; submit "$PANE" "/rename $NAME"; sleep 5; info=$(registry_for_pane "$NAME"); fi
 
+BRIEF="" UNTYPED=""
 if [ -n "$MFILE" ]; then
-    submit "$PANE" "Read $MFILE in full — that is your mandate for this session. Then give a short orientation: what this session is for, the current state, and what you would do first. $([ "$GO" = 1 ] && echo "Then start on it; nobody is waiting to confirm." || echo "Do not act on it until I confirm.")"
-elif [ -n "$MTEXT" ]; then
-    submit "$PANE" "$MTEXT"
+    BRIEF="Read $MFILE in full — that is your mandate for this session. Then give a short orientation: what this session is for, the current state, and what you would do first. $([ "$GO" = 1 ] && echo "Then start on it; nobody is waiting to confirm." || echo "Do not act on it until I confirm.")"
+elif [ -n "$MTEXT" ]; then BRIEF="$MTEXT"; fi
+# a dialog may follow the /rename; a brief that did not land fails the spawn, after the bookkeeping below has recorded the session
+if [ -n "$BRIEF" ]; then
+    if ! spawn_ready "$PANE"; then UNTYPED="its screen:
+$SPAWN_SCREEN"
+    elif ! submit "$PANE" "$BRIEF"; then UNTYPED="the composer did not take it (above)"; fi
 fi
 
 IFS='|' read -r rname rver rbridge ruuid <<< "${info:-|||}"
@@ -909,14 +943,15 @@ if [ -x "$SALA_RESURRECT_SAVE" ]; then
 else "$SALA_BIN" revive --save-map >/dev/null 2>&1; fi
 
 [ "$GENERATED" = 1 ] && echo "   (name auto-generated — throwaway)"
-echo "✅ spawned '$NAME'"
+[ -n "$UNTYPED" ] || echo "✅ spawned '$NAME'"
 if [ "$ROLE" = none ]; then [ -z "$PROJECT" ] || echo "   project : $PROJECT — a session with no agent role ($LISTED)"
 else [ -z "$PROJECT" ] || echo "   project : $PROJECT — $ROLE agent${SURFACE:+ ($SURFACE surface)} (on its agents map: $LISTED)"; fi
 if [ "$SIDE" = 1 ]; then
     echo "   side    : $SIDE_KIND${FORK_OF:+ of $FORK_OF}${ITEM:+, $ITEM}${SIDE_PROJECT:+ ($SIDE_PROJECT)} — on no agents map; summary to $SIDE_TO; retires only on ${SALA_OWNER_NAME}'s word, once \`sala side done\` ran"
     [ -n "$SIDE_REC" ] || echo "   ⚠ the side record could not be written under $SALA_SIDE_DIR: retire will not ask for the write-up marker, and sala side done cannot run"
 fi
-if [ -n "$MFILE" ]; then echo "   mandate : $MFILE ($([ "$GO" = 1 ] && echo "started on it; nobody confirms" || echo "waits for a confirmation"))"; elif [ -n "$MTEXT" ]; then echo "   mandate : typed as the first message"; fi
+if [ -n "$UNTYPED" ]; then :
+elif [ -n "$MFILE" ]; then echo "   mandate : $MFILE ($([ "$GO" = 1 ] && echo "started on it; nobody confirms" || echo "waits for a confirmation"))"; elif [ -n "$MTEXT" ]; then echo "   mandate : typed as the first message"; fi
 echo "   tmux    : $NAME:0   (cwd $CWD)"
 echo "   claude  : ${rver:-?}   session name '${rname:-?}'"
 echo "   model   : ${MODEL:-global default} / effort ${EFFORT:-global default}"
@@ -937,4 +972,6 @@ else echo "   remote  : no bridge yet — check /rc in the pane, or run /remote-
 [ "${rname:-}" = "$NAME" ] || echo "   ⚠ session name is '${rname:-unset}', not '$NAME' — run /rename $NAME in the pane"
 [ -n "$MAPPED" ] || echo "   ⚠ the pane map has no row for '$NAME' yet ($([ -n "${ruuid:-}" ] && echo "the write failed, see above" || echo "no registry entry yet")) — a reboot could not bring it back; once it is up, run: salamander adopt $NAME"
 [ -n "$PROJECT" ] && [ "$ROLE" != none ] && spawn_register   # THE REGISTER HOOK (the header): after the session is up and mapped; a failure is one ⚠ line, never the exit status
+[ -z "$UNTYPED" ] || die "'$NAME' is up, but its mandate was not typed: $UNTYPED
+   Type it in the pane (tmux attach -t =$NAME)."
 exit 0   # the session is up and verified above; nothing after this line may decide the exit status (Why: a trailing `[ … ] &&` once returned 1 on every good spawn)

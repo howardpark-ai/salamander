@@ -14,7 +14,8 @@ permissions:
   pull-requests: write
 
 jobs:
-  review:
+  # Not `review`: that name is one commit status, posted from outside this repository (.github/scripts/review_name.py).
+  advisory:
     # One job. Skip drafts, fork PRs, and any label other than `review`.
     if: >-
       github.event.pull_request.draft == false &&

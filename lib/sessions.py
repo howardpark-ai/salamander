@@ -16,6 +16,7 @@ in sessions.log and exit 1, and the shell ignores it (the pane map is the author
   dual retire SESSION [NAME]                                                 … a retire (state=retired; the row stays)
   set SESSION key=value… [--mint UUID,NAME,CWD,PANE]                         copy fields into the live row (lane, model, effort, project, role, surface, side*, spawned_by, throwaway, no_role);
                                                                              a project, role or side value clears the throwaway tag
+  import FILE                                                                move: the row another machine carried, under its own id
   prepare NAME PANE CWD [--lane L] [--model M] [--effort E]                  spawn: the live row of NAME (made now, without a conversation, if
                                                                              there is none) → its id on stdout, exported to the new pane
   abandon ID                                                                 spawn failed: drop that row if it is live and never had a conversation
@@ -1523,6 +1524,21 @@ def cmd_check(R, a):
     return 1 if problems else 0
 
 
+def cmd_import(R, a):
+    """`import FILE`: the row a move carried (lib/move.sh), under its own id. It replaces the row the pane map's add just made for that name."""
+    with open(a.args[0], encoding="utf-8") as f:
+        row = json.load(f)
+    if not isinstance(row, dict) or not row.get("id") or not row.get("name"):
+        raise RegistryError("%s holds no session row" % a.args[0])
+    check_surface(row.get("surface"), a.args[0])
+    for rid, r in list(R.rows.items()):
+        if rid != row["id"] and r.get("state") == "live" and r.get("name") == row["name"]:
+            del R.rows[rid]
+    R.rows[row["id"]] = dict(row, state="live", machine=R.machine)
+    R.dirty = True
+    R.note("import", row["name"], row["id"], "carried from another machine")
+
+
 def main():
     p = argparse.ArgumentParser(prog="sessions.py")
     p.add_argument("--file", required=True)
@@ -1531,7 +1547,7 @@ def main():
     p.add_argument("--keep", type=int, default=30)
     p.add_argument("--caller", default="")
     p.add_argument("--machine", default="")
-    p.add_argument("cmd", choices=["dual", "set", "prepare", "abandon", "record", "tag", "list", "resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface", "migrate", "check", "relane", "aliases"])
+    p.add_argument("cmd", choices=["import", "dual", "set", "prepare", "abandon", "record", "tag", "list", "resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface", "migrate", "check", "relane", "aliases"])
     p.add_argument("args", nargs="*")
     p.add_argument("--lane"); p.add_argument("--model"); p.add_argument("--effort")
     p.add_argument("--transcript"); p.add_argument("--why"); p.add_argument("--tmachine", default="")
@@ -1562,7 +1578,9 @@ def main():
             return 1
     try:
         R.load()
-        if a.cmd == "dual":
+        if a.cmd == "import":
+            cmd_import(R, a)
+        elif a.cmd == "dual":
             cmd_dual(R, a)
         elif a.cmd == "set":
             cmd_set(R, a)
@@ -1585,7 +1603,7 @@ def main():
             cmd_relane(R, a)
         elif a.cmd == "check":
             rc = cmd_check(R, a)
-        if a.cmd in ("dual", "set", "prepare", "abandon", "record", "tag", "migrate", "check", "relane") and not getattr(a, "dry_run", False):
+        if a.cmd in ("import", "dual", "set", "prepare", "abandon", "record", "tag", "migrate", "check", "relane") and not getattr(a, "dry_run", False):
             R.save()
             R.flush_log()
     except Exception as e:

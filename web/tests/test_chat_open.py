@@ -290,6 +290,15 @@ def test_a_double_click_with_the_superseded_log_lost_is_still_one_outbox_entry(l
     assert code == 200 and doc["again"] is False and len(outbox(live)) == 1          # same cid: the outbox answers with the entry it has
 
 
+def test_a_session_on_its_way_to_another_machine_is_typed_nothing(live):
+    live["put"](two_rows_held(), drawn=["a3"])
+    journal = live["state"] / "moves" / NAME / "journal"
+    journal.parent.mkdir(parents=True)
+    journal.write_text("step=committed\n")
+    code, doc = open_(live)
+    assert code == 409 and "moving" in doc["error"] and outbox(live) == [] and CS.uuids(live["state"]) == frozenset()
+
+
 def test_a_reply_not_held_is_404(live):
     live["put"](two_rows_held(), drawn=["a3"])
     code, doc = open_(live, "a3")

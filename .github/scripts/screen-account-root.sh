@@ -114,9 +114,35 @@ echo "the limits after nftables.service"
 back() { for _ in $(seq 30); do nft list chain inet sala_screen output >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 # the limits' unit running and nftables.service not yet started
 systemctl stop nftables && systemctl start sala-screen-firewall.service
-check "a start of it: they come back" eval 'systemctl start nftables && back'
+check "a start of it: they are there when it returns" eval 'systemctl start nftables && nft list chain inet sala_screen output >/dev/null'
 check "a restart of it: they come back" eval 'systemctl restart nftables && back'
-check "a reload of it: they come back" eval 'systemctl reload nftables && back'
+check "a reload of it: they are there when it returns" eval 'systemctl reload nftables && nft list chain inet sala_screen output >/dev/null'
+
+# a start or reload of nftables.service flushes every rule of the machine, other products' too: nothing of the server's may cause one
+echo "nftables.service is left as it is"
+systemctl stop nftables
+check "the server starts without it" systemctl start sala-screen-web.service sala-screen-proxy.service
+check "  and did not start it" refused systemctl is-active nftables
+check "a reload of the limits does not start it either" eval 'systemctl reload sala-screen-firewall.service && ! systemctl is-active nftables'
+systemctl start nftables
+since=$(systemctl show -P ExecMainStartTimestampMonotonic nftables)
+nft add table inet own_rules
+check "nor reload it: another table stays" eval 'systemctl reload sala-screen-firewall.service && systemctl restart sala-screen-firewall.service && nft list table inet own_rules >/dev/null'
+check "  and it was not started again" [ "$(systemctl show -P ExecMainStartTimestampMonotonic nftables)" = "$since" ]
+nft delete table inet own_rules
+
+echo "a reload of the limits that leaves none"
+# stopped, not only no longer active: a unit still deactivating is also "not active", and a restart then cancels the limits' queued stop,
+# which leaves that unit active with no table
+stopped() { local u; for u in "$@"; do for _ in $(seq 30); do case $(systemctl show -P ActiveState "$u") in inactive|failed) continue 2 ;; esac; sleep 1; done; return 1; done; }
+cp /etc/sala-screen/firewall.nft /root/kept.nft
+check "the servers are running" systemctl restart sala-screen-web.service sala-screen-proxy.service
+: > /etc/sala-screen/firewall.nft
+nft delete table inet sala_screen
+check "fails" refused systemctl reload sala-screen-firewall.service
+check "  and stops the servers" stopped sala-screen-web.service sala-screen-proxy.service sala-screen-firewall.service
+cp /root/kept.nft /etc/sala-screen/firewall.nft
+check "  which start again with the rules back" systemctl restart sala-screen-web.service sala-screen-proxy.service
 
 echo "what the operator may do"
 as() { timeout 600 runuser -u screenop -- systemctl --no-ask-password "$@"; }

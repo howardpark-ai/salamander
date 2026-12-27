@@ -30,6 +30,7 @@ refuse() {
 }
 ops_guard forget-row "$name" $DRYFLAG
 ledger_frozen_die forget-row
+why=$(move_pending_why "$name") && refuse "$why"
 
 if tmux has-session -t "=$name" 2>/dev/null; then
     hascl=""
