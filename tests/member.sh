@@ -220,17 +220,36 @@ printf '#!/usr/bin/env bash\necho "older install $*" >>"%s/calls"\n' "$T" >"$UP/
 is "an install with no --check is moved to and run, once" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && [ "$(grep -c "^older install " "$T/calls")" = 1 ] && ! grep -q -- --check "$T/calls"'
 
 # the throwaway way-back test, on stubs: a salamander that writes the answer to a transcript, a tmux that knows the session only while it runs
-W="$T/w"; mkdir -p "$W/bin" "$W/home/.claude/projects/p"
-printf '#!/bin/sh\necho "$1 $2" >>"%s/calls"\ncase $1 in\n  spawn) : >"%s/live"; [ -e "%s/mute" ] || printf %s "${4##* }" | tr a-f A-F | sed %s >>"%s/home/.claude/projects/p/t.jsonl" ;;\n  retire) rm -f "%s/live" ;;\nesac\n' \
+W="$T/w"; mkdir -p "$W/bin" "$W/hm/.claude/projects/p"
+printf '#!/bin/sh\necho "$1 $2" >>"%s/calls"\ncase $1 in\n  spawn) : >"%s/live"; [ -e "%s/mute" ] || printf %s "${4##* }" | tr a-f A-F | sed %s >>"%s/hm/.claude/projects/p/t.jsonl" ;;\n  retire) rm -f "%s/live" ;;\nesac\n' \
   "$W" "$W" "$W" "'%s\\n'" "'s/.*/{\"type\":\"assistant\",\"text\":\"&\"}/'" "$W" "$W" >"$W/bin/salamander"
 printf '#!/bin/sh\n[ -e "%s/live" ]\n' "$W" >"$W/bin/tmux"; chmod +x "$W/bin/salamander" "$W/bin/tmux"
-back() { env -i HOME="$W/home" PATH="$W/bin:$PATH" WAY_BACK_WAIT=2 LANG=C.UTF-8 "$ROOT/contrib/member/way-back-test.sh" "$@" </dev/null >"$W/out" 2>&1; }
+mkdir -p "$W/hm/stackshot/stackshot/fleet" "$W/hm/.claudez/projects/p"
+cat >"$W/client.py" <<'PY'
+def _boards(): return (None, None, {})
+if __name__ == "__main__": print('{"items": []}')
+PY
+cp "$W/client.py" "$W/hm/stackshot/stackshot/fleet/client.py"
+# read after the answer's transcript, and far more than a pipe holds
+awk 'BEGIN { for (i = 0; i < 100000; i++) print "{\"type\":\"assistant\",\"text\":\"x\"}" }' >"$W/hm/.claudez/projects/p/big.jsonl"
+back() { env -i HOME="$W/hm" PATH="$W/bin:$PATH" WAY_BACK_WAIT=2 LANG=C.UTF-8 "$ROOT/contrib/member/way-back-test.sh" "$@" </dev/null >"$W/out" 2>&1; }
 is "way back: spawns, sees the answer, retires" 'back scratch-test-1 && grep -qx "retire scratch-test-1" "$W/calls" && [ ! -e "$W/live" ]'
-rm -f "$W/home/.claude/projects/p/t.jsonl"; touch "$W/mute"; : >"$W/calls"
+rm -f "$W/hm/.claude/projects/p/t.jsonl"; touch "$W/mute"; : >"$W/calls"
 is "way back: no answer fails, and the session is still retired" '! back scratch-test-1 && grep -qx "retire scratch-test-1" "$W/calls" && [ ! -e "$W/live" ]'
 : >"$W/calls"; is "way back: a name that is no throwaway's touches nothing" '! back builder-one && [ ! -s "$W/calls" ]'
 printf 'print("away")\n' >"$W/hook.py"
 is "way back: a hook that sends tests away fails before any spawn" '! back scratch-test-1 --hook "$W/hook.py" && [ ! -s "$W/calls" ]'
+rm "$W/mute" "$W/hm/stackshot/stackshot/fleet/client.py"
+is "way back: no stackshot client, so retire would refuse: fails before any spawn" '! back scratch-test-1 && grep -q "retire would refuse" "$W/out" && [ ! -s "$W/calls" ]'
+cp "$W/client.py" "$W/hm/stackshot/stackshot/fleet/client.py"
+wg() { "$GIT" -C "$W/co" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+"$GIT" init -q --bare -b main "$W/remote"; "$GIT" clone -q "$W/remote" "$W/co" 2>/dev/null
+wg commit -q --allow-empty -m one; wg push -q origin HEAD:main
+is "way back: a pushed checkout passes" 'back scratch-test-1 --pushed "$W/co"'
+: >"$W/calls"; wg checkout -q -b side; wg commit -q --allow-empty -m two; wg checkout -q main
+is "way back: a commit on another branch is not pushed" '! back scratch-test-1 --pushed "$W/co" && grep -q "not pushed" "$W/out" && [ ! -s "$W/calls" ]'
+wg branch -q -D side; echo a >"$W/co/f"; wg add f; wg stash -q
+is "way back: a stash is not pushed" '! back scratch-test-1 --pushed "$W/co" && grep -q "stashed" "$W/out" && [ ! -s "$W/calls" ]'
 
 [ $FAILED = 0 ] && echo "member: all checks passed"
 exit $FAILED

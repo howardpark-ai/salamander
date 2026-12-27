@@ -63,7 +63,8 @@ A run that is refused says why and stops nothing: see the old home's run end wit
 A node without `--home-jobs` can run background sessions that are started fresh there. Nothing is carried over from another machine,
 and no sign-in of a person's is copied in.
 
-The VM itself is stackshot's `vm/create.py`. Create it with `--account NAME`, the account whose home and clone paths the sessions
+The VM itself comes from stackshot's VM recipe, `vm/create.py` (if stackshot's `main` has none yet, it is on
+howardpark-ai/stackshot pull request 1867). Create it with `--account NAME`, the account whose home and clone paths the sessions
 expect (the default is `member`). On top of it, whoever makes the VM installs the programs under "Before it" and clones this repository to `~/salamander`. The recipe's
 guest already holds the three files the install asks for:
 
@@ -71,6 +72,12 @@ guest already holds the three files the install asks for:
         --proxy-key-file /etc/stackshot-vm/relay.key --tls-cert /etc/stackshot-vm/tls.crt --tls-key /etc/stackshot-vm/tls.key \
         --mcp-url https://board.example.com/mcp --agent example-builder
 
+- **stackshot** needs a checkout on the VM, which the recipe does not place. Join it with a token minted for this VM:
+
+      git clone https://github.com/howardpark-ai/stackshot ~/stackshot
+      ~/stackshot/bin/stackshot client install --url https://board.example.com --token-file FILE
+
+  `salamander retire` asks stackshot through `~/stackshot` what a session still moves, and refuses when it cannot ask.
 - **Model access** is the VM's own AWS key, made for this VM, in `~/.aws/credentials`. Outside the member block of
   `~/.config/salamander/config` set `SALA_LANE_BEDROCK_PROFILE` and `SALA_LANE_BEDROCK_REGION`, then run
   `salamander lane default bedrock`. A second install keeps both.

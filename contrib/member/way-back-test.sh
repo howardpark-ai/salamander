@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # contrib/member/way-back-test.sh — throwaway: try the way back from a builder VM with a session made for the test. Delete it after the first move.
 # Usage: way-back-test.sh NAME [--pushed DIR] [--hook FILE]      run it from a shell, once in the VM and once on the machine to go back to
-# NAME: a throwaway's name (it holds "-test-"), so no real session is ever touched. --pushed DIR: that checkout holds nothing the remote lacks.
+# NAME: a throwaway's name (it holds "-test-"), so no real session is ever touched.
+# --pushed DIR: after a fetch, DIR has no uncommitted change and no stash, and no local branch or HEAD holds a commit that no remote branch has.
+#   The files of DIR's other worktrees are not looked at.
 # --hook FILE: a PreToolUse hook that sends test commands to another machine must leave one alone here (give it in the VM).
+# Before the spawn it asks stackshot what NAME moves, as retire will; a machine that cannot ask would leave NAME running.
 # It starts NAME fresh, waits for the model's answer, retires NAME and checks its tmux session is gone. It retires NAME on every exit.
 set -euo pipefail
 die() { echo "way back test: $1" >&2; exit 1; }
@@ -19,7 +22,10 @@ done
 if [ -n "$DIR" ]; then
   changed=$(git -C "$DIR" status --porcelain) || die "$DIR is not a checkout"
   [ -z "$changed" ] || die "$DIR has changes that are not committed"
-  ahead=$(git -C "$DIR" rev-list '@{u}..HEAD') || die "$DIR has no upstream branch, so nothing shows it was pushed"
+  git -C "$DIR" fetch -q --all --prune || die "$DIR cannot fetch, so nothing shows what the remote has"
+  stashed=$(git -C "$DIR" stash list) || die "$DIR cannot list its stashes"
+  [ -z "$stashed" ] || die "$DIR has stashed changes"
+  ahead=$(git -C "$DIR" rev-list HEAD --branches --not --remotes) || die "$DIR cannot list its commits"
   [ -z "$ahead" ] || die "$DIR has commits that are not pushed"
   echo "way back test: $DIR is pushed"
 fi
@@ -46,10 +52,14 @@ fi
 token=$(tr -dc 'a-f' </dev/urandom | head -c 12 || true)
 [ ${#token} = 12 ] || die "no random token"
 answer=$(tr 'a-f' 'A-F' <<<"$token")
+# retire's own question, asked first
+why=$(bash -c '. "$1" || exit 3; retire_open_items "$2" || { echo "${RETIRE_ITEMS_WHY:-it moves $RETIRE_ITEMS}"; exit 1; }' _ \
+  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/common.sh" "$NAME") || die "retire would refuse $NAME, so nothing is started: $why"
 STARTED=1
 salamander spawn "$NAME" --mandate "Answer with these letters in capitals and nothing else: $token" || die "$NAME did not start"
 end_at=$((SECONDS + WAIT))
-until grep -rhs '"type":"assistant"' "$HOME"/.claude*/projects | grep -q "$answer"; do
+# the second grep reads to the end: one that stops at the first match breaks the first's pipe, which pipefail reports as no answer
+until { grep -rhs '"type":"assistant"' "$HOME"/.claude*/projects || :; } | grep -c "$answer" >/dev/null; do
   [ $SECONDS -lt $end_at ] || die "$NAME started but no model answer came in ${WAIT} s"
   sleep 2
 done
