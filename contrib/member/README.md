@@ -9,6 +9,7 @@ without administrator rights, clones this repository as that user, and places th
 line shared with the front server), and the HTTPS certificate and its private key. With `--mcp-url`, also one stackshot agent key per
 agent in `~/.local/state/salamander/agent-keys/<name>.key` (mode 600). The proxy key and the agent keys are made new for this VM and
 used on no other. A key file another user owns must be closed to everyone else (mode 640, this user in its group), or the install refuses.
+The install turns lingering on for the user. Where the user may not, it refuses, as `--check` does: an administrator runs `sudo loginctl enable-linger <user>` first.
 
 ## Install
 

@@ -122,10 +122,14 @@ fi
 
 # Every systemctl --user below needs this user's manager, which a fresh account does not have until linger is on.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+me=$(id -un)
+# --check turns nothing on: it asks polkit whether this user may turn its own linger on.
+linger() {
+  if [ "$CHECK" = 0 ]; then loginctl enable-linger "$me"; else pkcheck --action-id org.freedesktop.login1.set-self-linger --process $$; fi
+}
+[ "$(loginctl show-user "$me" -p Linger --value 2>/dev/null)" = yes ] || linger >/dev/null 2>&1 \
+  || die "linger could not be enabled: have an administrator run: sudo loginctl enable-linger $me"
 if [ "$CHECK" = 0 ]; then
-  me=$(id -un)
-  [ "$(loginctl show-user "$me" -p Linger --value 2>/dev/null)" = yes ] || loginctl enable-linger "$me" 2>/dev/null \
-    || die "linger could not be enabled: have an administrator run: sudo loginctl enable-linger $me"
   waited=0
   until "$SYSTEMCTL" --user show-environment >/dev/null 2>&1; do
     [ $((waited += 1)) -le 30 ] || die "no user service manager after 30 s: have an administrator run: sudo systemctl start user@$(id -u).service"
