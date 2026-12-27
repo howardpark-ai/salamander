@@ -5,9 +5,9 @@ Tests: `test_account.py`, `test_account_ui.py`, `test_v3_account_row_ui.py`
 
 When a sign-in proxy stands in front of sala-web (*A sign-in with an account*, `docs/web-proxy.md`), the **⋯** menu of the page shows who is
 signed in: an **Account** section at the top, above Screens. It holds a circle with the first letter of the address and the address itself (shown whole: a long one wraps onto a
-second line inside its row, breaking after the @ or a dot when it can and inside a piece only when that piece alone is too long, and its title is the full address), a **?** button whose click tooltip says "Signed in through this site's gate. Only this machine sees it.", and two rows:
+second line inside its row, breaking after the @ or a dot when it can and inside a piece only when that piece alone is too long, and its title is the full address), a **?** button whose click tooltip says "You are signed in to this site with this account. Only this machine sees it.", and two rows:
 **Sign out** and **Switch account**. There is no picture: a provider's picture would be a request to a third party, and sala makes none. With a source set
-and nobody signed in the section is one grey row, "Not signed in here". With no source (the default) the section is not drawn and the menu is as it was.
+and nobody signed in the section is one grey row, "Not signed in here". With no source (the default) the section is not drawn and the menu is as it was, save for *With no proxy*, below.
 No new button is in the bar: at 390 px it is the existing ⋯ menu.
 
 How it knows: sala-web has no sign-in of its own, so on `GET /api/account` it forwards the request's own gate cookie (the `__Host-sala_signin*` and
@@ -27,7 +27,7 @@ Tests: `web/tests/test_display_name.py`.
 The Android app's WebView has no gate cookie: it carries the app's own session cookie (`__Host-sala_app`, *The app's Google sign-in*). With no gate
 cookie that answers, `GET /api/account` reads the address of that cookie (signed, unexpired and, with no board server named, still on the allow list), so the row shows the same account
 the app signed in with. The gate's answer wins when there is one. A request with neither, a forged or expired app cookie, or a server with no app sign-in
-has no address, and with no account source the section stays off as before.
+has no address. With no account source see *With no proxy*, below.
 
 A browser's two rows are `/app-signin/signout?to=sign-out` and `?to=switch`: this server's own sign-out, then a 303 to the configured path below
 (`SALA_ACCOUNT_SIGN_OUT_PATH`, `SALA_ACCOUNT_SWITCH_PATH`), where the proxy ends its session. So a browser's sign-out reaches this server: it ends the
@@ -41,6 +41,13 @@ a WebView (Google refuses it there) and the proxy's sign-out would leave the app
 that the request carries (`CF_Authorization`, `__Host-sala_signin*`, each with `Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=0` and no Domain),
 and answers a 303 to `/` whether or not the app sign-in is on (it does not answer 404), where the app has no session and shows its own sign-in with Google's account picker, so **Switch
 account** in the app is a sign-out that lands on the picker. The app keeps no address.
+
+**With no proxy.** With no account source, but with this server's own check on (the board server decides, or `SALA_REQUIRE_SIGNIN`), the section
+names the account of sala-web's own cookie: the app's session cookie (`__Host-sala_app`), else the owner's cookie of the emergency button while the
+button's session is live (`__Host-sala_owner` with `__Host-sala_emergency`). Both rows are then `/app-signin/signout`, with no `?to=`: it expires those
+cookies, ends an emergency session and answers a 303 to `/`, where the request has no sign-in and is answered as a signed-out one. A request with
+neither cookie (an identity header, the board's relay, an emergency link) is answered as before. Each sign-out or switch writes one line to
+sala-web's log, without the address.
 
 Settings (the environment, else a line `NAME=value` of sala's config file; read on each request, so a change needs no restart):
 

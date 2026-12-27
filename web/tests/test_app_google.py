@@ -677,6 +677,19 @@ def test_with_no_account_source_the_row_stays_off_even_for_an_app_cookie(client,
     assert account_of(client, f"{AG.COOKIE}={c}") == {"email": None, "source": False}
 
 
+def test_with_no_source_and_own_check_the_app_cookie_names_and_sign_out_logs(client, clock, monkeypatch, caplog):
+    monkeypatch.delenv("SALA_ACCOUNT_SOURCE", raising=False)
+    monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "1")
+    cookie = f"{AG.COOKIE}={cookie_of(sign_in(client, clock))}"
+    got = account_of(client, cookie)
+    assert got["email"].lower() == "alice@example.com" and got["source"] is True
+    assert got["signOut"] == got["switch"] == "/app-signin/signout"
+    assert account_of(client) == {"email": None, "source": False}
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        assert client.get(got["signOut"], headers={"cookie": cookie}, follow_redirects=False).status_code == 303
+    assert "signed out (sign-out or switch account)" in caplog.text and "alice" not in caplog.text.lower()
+
+
 # --- Sign out and Switch account in the app's WebView -----------------------------------------------------------------------------------------------
 # The gate's sign-out leaves the app's cookie in place and its sign-in page cannot run in a WebView, so the app's rows end the app's own session instead.
 

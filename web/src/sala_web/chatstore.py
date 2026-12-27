@@ -40,8 +40,11 @@ those same words, is stored to "sessions" and marked `covered`: the send already
 (or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the turn_end before the blocked Stop's own (its turn_end line is marked
 `continued`, so a chain of blocked Stops is stepped over whole) and after the last input line (or claim). An interim send repeated while the promise it opened is
 still open, with no input line since, is one line whatever turn_end lies between. A void (`void_last`) never names a sent line, nor an `unsent` reply. Whether a send is drawn now, waits
-or was withdrawn is deliveryqueue.send_states over these lines (`send_states`). A send made in a scheduled turn (`_in_scheduled_turn`) is stored `at_once`: it
-shows without a tap.
+or was withdrawn is deliveryqueue.send_states over these lines (`send_states`). A send made in a scheduled turn
+(`_in_scheduled_turn`) is stored `at_once`: it shows without a tap. A scheduled turn may end before its summary is
+ready: the first answer or news send (not an interim one) of a later turn that brings back work the scheduled turn
+started (chatreturns.py) is stored `at_once` too, while no send names that turn yet. `summary_of` on a send holds the
+id of the scheduled message it is the summary of; one such send closes it.
 
 LIMITS AND NAMES. The live file stays under ROLL_BYTES (8 MiB) and holds no day older than ROLL_DAYS (90): past either, the writer (right after it wrote its line, still
 under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip, byte for byte, and keeps the newest lines, at most KEEP_BYTES, in the live file. `seq`
@@ -1071,6 +1074,15 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             marks = _turn_marks(transcript)
         except Exception as e:      # noqa: BLE001 - a transcript that cannot be read never stops a send: the store alone decides
             log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
+    summary = send != "urgent" and not interim      # an urgent send shows anyway and an 'on it' is no summary
+    returned: list[str] = []      # scheduled turns whose work this turn brings back; read before the lock, as `marks`
+    if transcript is not None and summary:
+        from . import chatreturns as RT      # not at the top: only a send needs it and the strip's readers it brings
+        try:
+            raw = _raw(root, session, stem=write_stem(root, session))
+            returned = RT.scheduled_sources(transcript, raw, ts_ms, _scheduled_line)
+        except Exception as e:      # as above
+            log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
 
     def repeats(r: dict) -> bool:
         own = next((k for k in r.get("kept") or [] if k not in ids_of(r, "inherited")), "")      # a promise taken over from a folded answer is no --to
@@ -1089,7 +1101,11 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         if had:
             return had[0]
         declare(raw)
-        if _in_scheduled_turn(raw) or _at_once(root, session, raw, code, ts_ms, marks):
+        scheduled = _in_scheduled_turn(raw)
+        owed = _scheduled_line(raw) if scheduled else _owed(raw, returned)
+        if owed and summary:
+            extra["summary_of"] = owed
+        if scheduled or owed or _at_once(root, session, raw, code, ts_ms, marks):
             extra["at_once"] = True
         return None
 
@@ -1140,6 +1156,25 @@ def _in_scheduled_turn(raw: list[dict]) -> bool:
     if not got:
         return origin_of(raw) == "scheduled"
     return all(r["from"] != "user" for r in got) and any(CT.is_scheduled(str(r.get("body") or "")) for r in got)
+
+
+def _scheduled_line(raw: list[dict]) -> str | None:
+    """The id of the scheduled message of the turn open at the end of `raw`, when a send there is a scheduled turn's
+    (`_in_scheduled_turn`); else None."""
+    if not _in_scheduled_turn(raw):
+        return None
+    return next((r["id"] for r in reversed(taken_up(raw))
+                 if r.get("from") == "other" and CT.is_scheduled(str(r.get("body") or ""))), None)
+
+
+def _owed(raw: list[dict], returned: list[str]) -> str | None:
+    """The first of the scheduled turns `returned` that has had no summary: no send stored in `raw` names it (`summary_of`).
+    None for a turn he typed in."""
+    start = max((i for i, r in enumerate(raw) if r.get("kind") == "turn_end"), default=-1) + 1
+    if any(r.get("from") == "user" for r in taken_up(raw[start:])):
+        return None
+    had = {r.get("summary_of") for r in raw if r.get("src") == "send" and r.get("status") == "ok"}
+    return next((i for i in returned if i not in had), None)
 
 
 def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, marks: tuple[int, int]) -> bool:

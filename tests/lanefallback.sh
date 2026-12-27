@@ -31,13 +31,9 @@ unset AWS_PROFILE AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm; SALA_LANE_FALLBACK_AUTO=off, SALA_SIGNIN_ALERT=off for the other suites
 export SALA_LANE_FALLBACK_AUTO=on SALA_SIGNIN_ALERT=on   # this suite is about them
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 7< "$HOME"; flock -n 7 || true   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honours it)
+sandbox_init --tmux --fake-claude
 TEAM="$HOME/.claude-team"
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/anc" "$HOME/.aws" "$HOME/stubbin" "$TEAM" "$HOME/.local/state/sala-web"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
+mkdir -p "$HOME/anc" "$HOME/.aws" "$HOME/stubbin" "$TEAM" "$HOME/.local/state/sala-web"
 cat > "$HOME/.local/bin/systemd-run" <<'EOF'
 #!/bin/bash
 # the stub unit: records the line; a sala-op-<id> launch runs its command detached (as the unit would), unless $HOME/norun exists
@@ -76,24 +72,19 @@ chmod +x "$HOME/stubbin/claude"
 signed_in() {  # <dir> <subscriptionType> <orgName>
     printf '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "apiProvider": "firstParty",\n  "configDirectory": "%s",\n  "email": "someone@example.com",\n  "orgId": "00000000-0000-4000-8000-000000000000",\n  "orgName": "%s",\n  "subscriptionType": "%s"\n}\n' "$1" "$3" "$2" > "$1/auth.json"; }
 printf '{"fake":true}\n' > "$TEAM/.credentials.json"; signed_in "$HOME/.claude" max "someone@example.com's Organization"; signed_in "$TEAM" team ExampleOrg
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log" FAKE_BEDROCK_LOG="$HOME/fake-bedrock.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"   # one post per record, '%%' between them
+export FAKE_BEDROCK_LOG="$HOME/fake-bedrock.log"
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off   # the other watches: not under test
 export SALA_SIGNIN_EVERY=0 SALA_SIGNIN_API_EVERY=0 SALA_SIGNIN_API_URL="http://127.0.0.1:9/v1/messages" SALA_WEB_STATE_DIR="$HOME/.local/state/sala-web"
 export SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_POLL=1 SALA_OP_LOCK_WAIT=5 SALA_OP_SWEEP_WAIT=120 SALA_OP_SETTLE_WAIT=120 \
        SALA_OP_STUCK_TURNS=7 SALA_OP_STUCK_TIME=30 SALA_OP_HELPER_CWD="$HOME" SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=120 SALA_LANE_FALLBACK_WAIT=240
 SALA="$ROOT/bin/salamander"; SOCK="sala-lanefallback-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
+on_cleanup() {
     for p in $(pgrep -f "salamander op --settle" 2>/dev/null); do grep -qz "HOME=$HOME" "/proc/$p/environ" 2>/dev/null && kill "$p" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    kill_fake_claude "$HOME/.local/share/claude/versions/9.9.9"
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+}
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 as_op_unit   # this suite's own fleet verbs run as the queue's runner would (the guards refuse a Claude caller otherwise)
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"; REC="$SALA_LANE_STATE"; WLOG="$HOME/.claude/salamander-watch.log"; MODELS="$SALA_STATE_DIR/models.tsv"
 CRED="$HOME/.aws/credentials"; export SALA_LANE_BEDROCK_CREDENTIALS_FILE="$CRED"

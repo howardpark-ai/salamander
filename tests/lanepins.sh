@@ -15,34 +15,19 @@
 #     and says "pinned to <lane>, moving as asked" once; an unpinned session's named move says nothing about pins.
 # Isolated HOME in a temp folder (locked while the suite runs, removed at the end). Usage: bash tests/lanepins.sh   (exit 0 = pass; ~30 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH SALA_LANE_PINS SALA_LANE_FALLBACK SALA_LANE_FALLBACK_AUTO
-unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR ENABLE_PROMPT_CACHING_1H ENABLE_PROMPT_CACHING_1H_BEDROCK
+unset SALA_LANE_PINS SALA_LANE_FALLBACK SALA_LANE_FALLBACK_AUTO
 unset SALA_BACK_LANE_RULE SALA_BACK_LANE_ORDER SALA_BACK_LANE_THRESHOLD SALA_BACK_LANE_MAX_AGE SALA_BACK_LANE_WORDS SALA_BACK_LANE_STATE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 7< "$HOME"; flock -n 7 || true   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honours it)
+sandbox_init --tmux --fake-claude
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/web" "$HOME/fakebin"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (the EXIT trap does not exist yet)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log" FAKE_CACHE_LOG="$HOME/fake-cache.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
-SALA="$ROOT/bin/salamander"; SOCK="sala-lanepins-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
+export FAKE_CACHE_LOG="$HOME/fake-cache.log"
+mkdir -p "$HOME/web" "$HOME/fakebin"
 # subscription-2 needs a signed-in directory to be a lane a move may pick
 mkdir -p "$HOME/.claude-team"; printf '{"fake":true}\n' > "$HOME/.claude-team/.credentials.json"
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in /proc/[0-9]*; do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "$p/exe" ] && kill -9 "${p#/proc/}" 2>/dev/null; done   # only our own fake, matched by its executable, never by name
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 80; }
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_LANE_LOG="$FAKE_LANE_LOG" -e FAKE_TYPED_LOG="$FAKE_TYPED_LOG" -e FAKE_CACHE_LOG="$FAKE_CACHE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 has() { case "$1" in *"$2"*) return 0;; esac; return 1; }
@@ -151,7 +136,7 @@ grep -q '^  sala-test-a: subscription-2 → subscription-1' <<< "$out" && ! grep
 "$SALA" lane active subscription-2 >/dev/null 2>&1; unset SALA_LANE_FALLBACK
 
 echo "== the back agents' rule: a pinned back agent is skipped, listed, in the dry run and the real pass"
-SESSIONS=$(bash -c '. "$1/lib/common.sh"; echo "$SALA_SESSIONS_FILE"' _ "$ROOT")
+SESSIONS=$(bash -c '. "$1"; echo "$SALA_SESSIONS_FILE"' _ "$LIB_FILE")
 python3 -I -S - "$SESSIONS" <<'PY'
 import json, sys
 rows = {}
@@ -174,13 +159,14 @@ EOF
 chmod +x "$HOME/fakebin/salamander"
 cat > "$HOME/drv.sh" <<'EOF'
 #!/bin/bash
-. "$ROOT/lib/common.sh"
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 SALA_BIN="$HOME/fakebin/salamander"
 tmux() { [ "${1:-}" = has-session ] && grep -qx -- "${3#=}" "$HOME/live" 2>/dev/null; }
 lane_check() { return 0; }
 eval "$1"
 EOF
-bl() { ROOT="$ROOT" SALA_BACK_LANE_RULE=on SALA_BACK_LANE_ORDER="subscription-1 aws-platform bedrock" SALA_BACK_LANE_WORDS="the rule" SALA_BACK_LANE_REFRESH_URL=off SALA_WEB_STATE_DIR="$HOME/web" \
+bl() { LIB_FILE="$LIB_FILE" SALA_BACK_LANE_RULE=on SALA_BACK_LANE_ORDER="subscription-1 aws-platform bedrock" SALA_BACK_LANE_WORDS="the rule" SALA_BACK_LANE_REFRESH_URL=off SALA_WEB_STATE_DIR="$HOME/web" \
        FAKE_OPLOG="$HOME/ops.log" bash "$HOME/drv.sh" "$1" 2>&1; }
 : > "$HOME/ops.log"
 out=$(bl 'back_lane_tick --dry-run'); rc=$?

@@ -9,6 +9,7 @@ without administrator rights, clones this repository as that user, and places th
 line shared with the front server), and the HTTPS certificate and its private key. With `--mcp-url`, also one stackshot agent key per
 agent in `~/.local/state/salamander/agent-keys/<name>.key` (mode 600). The proxy key and the agent keys are made new for this VM and
 used on no other. A key file another user owns must be closed to everyone else (mode 640, this user in its group), or the install refuses.
+The install turns lingering on for the user. Where the user may not, it refuses, as `--check` does: an administrator runs `sudo loginctl enable-linger <user>` first.
 
 ## Install
 
@@ -30,8 +31,15 @@ Keep the port closed to everyone but that server.
 The install watches the HTTPS listener for a few seconds after starting it. If it does not stay up, the install prints the unit's
 log and fails.
 
-The install starts no agent and signs nobody in. The person runs `claude auth login` once, in the VM's shell. The agents are then started
-with `sala spawn` (the chat session in `~/cos/front`, the background agent in `~/cos/back`). A daily timer (`update.sh`) fast-forwards the
+The install starts no agent and signs nobody in. The person runs `claude auth login` once, in the VM's shell. The two agents are on no
+project: `spawn` takes them from the board's own record, so this account needs stackshot's client, with a stackshot checkout at
+`~/stackshot` and `~/stackshot/bin/stackshot client install --url URL --token-file FILE`. The board's record has to name them as its
+front and back. Then start them, for the board `example`:
+
+    sala spawn example-cos          # the chat session, in ~/cos/front
+    sala spawn example-cos-back     # the background agent, in ~/cos/back
+
+When the record cannot be read, the spawn is refused. A `--node` install has no such pair. A daily timer (`update.sh`) fast-forwards the
 checkout and runs the install again. It first asks the new commit's `install.sh --check` (the refusals only, nothing changed), and a
 refused update fails the unit and leaves the checkout where it was.
 

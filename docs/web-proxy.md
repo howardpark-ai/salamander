@@ -330,7 +330,7 @@ What to expect once it runs:
 - A browser that sends no `Sec-Fetch-Dest` (Safari before 16.4) gets the 401 for a page load too; it signs in at
   `https://sala.example.com/oauth2/sign_in`.
 
-The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/docs/spec/account.md`; in the Android app both rows end the app's own session at `/app-signin/signout` and land on its sign-in). It is off until sala-web is told where the proxy
+The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/docs/spec/account.md`; in the Android app both rows end the app's own session at `/app-signin/signout` and land on its sign-in). With no proxy, see *With no proxy* in that page; behind a proxy it is off until sala-web is told where the proxy
 is: in sala's config file (the socket of the unit above, as an absolute path, since `%t` is not expanded there)
 
 ```
@@ -587,10 +587,12 @@ The server does not share an account with anything else on its machine, and noth
 | `sala-screen-build` | the update: fetch, checkout, `uv sync` | `/opt/sala-screen`: the checkout, its environment, their Python and uv's cache |
 
 - Neither has a login shell, sudo or a group but its own. Neither can enter the operator's home (an ACL entry; the units also set
-  `ProtectHome=yes`).
+  `ProtectHome=yes`). Both are expired, so ssh takes no key for them; the units and `sudo -u` do not ask.
 - The settings are root's, and `sala-screen` alone can read them.
 - An nft table lets both open connections only to DNS and to port 443 on public addresses, and `sala-screen` also to what `--allow` names.
   So no other local port answers them, and neither answers a call from another machine. No unit of theirs starts without that table.
+  A start, restart or reload of `nftables.service` loads it again (the start by a drop-in that `install` places).
+  A manual `nft flush ruleset` by root is not covered: `systemctl reload sala-screen-firewall.service` puts the table back.
 
 Requirements on the second machine: `nft`, `setfacl` (the `acl` package), `git`, `curl`, `uv` and `caddy` in `/usr/local/bin` or
 `/usr/bin`, and polkit 0.106 or later (`pkaction --version`; 0.105, as on Ubuntu 22.04, ignores `/etc/polkit-1/rules.d`, and `install`
@@ -628,7 +630,8 @@ sudo -u sala-screen env HOME=/var/lib/sala-screen STACKSHOT_URL=<SALA_SIGNIN_CHE
   /opt/sala-screen/checkout/web/src/sala_web/emergency.py`.
 
 To take it away: `sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account remove`. It deletes both accounts, their homes, the
-checkout, the settings, the units, the polkit rule and the ACL entries. It does not start an earlier setup again. For that, put its
+checkout, the settings, the units, the polkit rule and the ACL entries. An entry it cannot take away (the operator account or its
+home is gone) is named as skipped, and the rest is still deleted. It does not start an earlier setup again. For that, put its
 `~/.config/sala-screen` back, link its two unit files again (`disable` removed the links) and start them:
 
 ```sh

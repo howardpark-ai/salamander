@@ -1174,7 +1174,7 @@ window.SALA_I18N_EN = {
   "v3.fleet.normal": "No session is waiting for you.",
   "v3.menu.account": "Account",
   "v3.menu.accountRow": "Account and settings",
-  "v3.menu.accountTip": "Signed in through this site's gate. Only this machine sees it.",
+  "v3.menu.accountTip": "You are signed in to this site with this account. Only this machine sees it.",
   "v3.menu.advanced": "Advanced",
   "v3.menu.advancedTip": "Shows the tools for running several sessions. It is saved on the server, so every device you use follows it.",
   "v3.menu.color": "Theme",

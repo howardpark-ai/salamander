@@ -16,7 +16,9 @@ Not held here: a real sign-in proxy's sign-out page (a link is followed by the b
 from __future__ import annotations
 
 import json
+import os
 import re
+import socket
 import time
 import urllib.request
 
@@ -27,6 +29,7 @@ from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
 from helpers_v3_bar_ui import SCHEMES, STRIP_UP, key, open_at, steady
 from helpers_v3_menu_ui import CONFIG, SIDE_OPEN, center, click, mouse, open_menu, tip_state
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from sala_web import appgoogle as AG
 
 SIZES = [pytest.param(DESKTOP, id="wide"), pytest.param(PHONE, id="phone")]
 OUT, SWITCH = "/oauth2/sign_out", "/oauth2/sign_out?rd=%2Foauth2%2Fstart"
@@ -189,7 +192,7 @@ SEL = f".v3-tip-btn[data-tip='{KEY}']"
 def test_the_explanation_is_a_click_tooltip_that_opens_on_a_click_and_never_on_a_hover(served, browser, monkeypatch):
     account_menu(browser, served, monkeypatch, PHONE, signed("a@example.com"))
     words = browser.evaluate(f"SalaI18n.t({KEY!r})")
-    assert words == "Signed in through this site's gate. Only this machine sees it."
+    assert words == "You are signed in to this site with this account. Only this machine sees it."
     x, y = center(browser, SEL)
     mouse(browser, "mouseMoved", x, y)
     browser.evaluate(f"(() => {{ const b = document.querySelector({SEL!r}); for (const t of ['mouseover', 'mouseenter', 'pointerover', 'pointerenter', 'mousemove']) b.dispatchEvent(new MouseEvent(t, {{ bubbles: true }})); }})(); ''")
@@ -220,3 +223,62 @@ def test_korean_words_come_from_the_table_at_once(served, browser, monkeypatch):
     want = browser.evaluate("['v3.menu.account', 'v3.menu.signOut', 'v3.menu.switchAccount'].map((k) => SalaI18n.t(k))")
     assert m["label"] == want[0] and [r["text"].replace("?", "").strip() for r in m["rows"][1:]] == [want[2], want[1]], (m["label"], m["rows"], want)
     assert want[0] != "Account" and all(w and not w.startswith("v3.menu") for w in want), want
+
+
+# ── no proxy: sala-web's own check and its own session cookie, against the real routes ──────────────────────────────
+ROW = """(() => { const a = document.querySelector(__ROW__); if (!a || !a.getClientRects().length) return null;
+  a.scrollIntoView({ block: 'center' });
+  return document.querySelector('#v3-sec-account').textContent.includes(__WHO__); })()"""
+
+
+@pytest.fixture
+def own_signin(tmp_path, monkeypatch):
+    """sala-web's own sign-in and check, no account source (set before `served`: the app reads its two files at start).
+    The board's address is a port that is held and never listened on: only the browser is sent there."""
+    with socket.socket() as board:
+        board.bind(("127.0.0.1", 0))
+        (tmp_path / "client").write_text("1234-example.apps.example.invalid\n")
+        (tmp_path / "secret").write_bytes(b"k" * 40)
+        (tmp_path / "allowed").write_text("user@example.test\n")
+        monkeypatch.delenv("SALA_ACCOUNT_SOURCE", raising=False)
+        monkeypatch.setenv(AG.CLIENT_ID_ENV, str(tmp_path / "client"))
+        monkeypatch.setenv(AG.SECRET_ENV, str(tmp_path / "secret"))
+        monkeypatch.setenv(AG.ALLOWED_ENV, str(tmp_path / "allowed"))
+        monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "1")
+        monkeypatch.setenv("SALA_BOARD_URL", f"http://127.0.0.1:{board.getsockname()[1]}")
+        yield
+
+
+@pytest.mark.parametrize("row", ["#v3-acc-out", "#v3-acc-switch"], ids=["sign-out", "switch"])
+def test_with_no_account_source_sala_s_own_session_is_named_and_both_rows_end_it(browser, own_signin, served, row):
+    browser.send("Network.enable")
+    cookie = AG.AppGoogle().make_cookie("user@example.test")
+    browser.send("Network.setCookie", {"name": AG.COOKIE, "value": cookie, "url": served["url"], "path": "/",
+                                       "secure": True, "httpOnly": True})
+    browser.send("Page.enable")
+    browser.open(served["url"] + "/")
+    assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('sidebar')", 30.0)
+    ready = ("document.readyState === 'complete' && !!document.getElementById('v3-rail-open')"
+             " && !!document.getElementById('v3-acc-pop')")
+    assert wait_for(browser, ready, 15.0)
+    open_menu(browser)
+    named = ROW.replace("__ROW__", json.dumps(row)).replace("__WHO__", json.dumps("user@example.test"))
+    assert wait_for(browser, named, 10.0), "the menu names no account or has no such row"
+    click(browser, row)
+    board = os.environ["SALA_BOARD_URL"] + "/ui/login?next=%2F"
+    at, end = None, time.time() + 30.0
+    # sign-out, then "/", which is refused and sent to the board's login (the history keeps the address)
+    while at != board and time.time() < end:
+        try:
+            history = browser.send("Page.getNavigationHistory")
+            at = history["entries"][history["currentIndex"]]["url"]
+        except RuntimeError as e:               # asked while the navigation swaps the page
+            if "Not attached to an active page" not in str(e):
+                raise
+        time.sleep(0.1)
+    assert at == board, "the person does not land on the sign-in page"
+    names = [c["name"] for c in browser.send("Network.getAllCookies")["cookies"]]
+    assert AG.COOKIE not in names, "the session cookie is still there"
+    browser.open(served["url"] + "/manifest.webmanifest")   # a page of this origin that needs no sign-in, to ask from
+    status = browser.evaluate("fetch('/api/config', { cache: 'no-store' }).then((r) => r.status)")
+    assert status == 401, "the next request is not refused"
