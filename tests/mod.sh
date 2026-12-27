@@ -19,28 +19,19 @@
 # Isolated HOME and XDG_RUNTIME_DIR, a private tmux server started with -f /dev/null, the compiled fake claude.
 # Usage: bash tests/mod.sh   (exit 0 = pass; ~20 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_RECYCLE SALA_RETRY_WORKER CLAUDE_CODE_PLUGIN_DIRS SALA_MOD_DIR
+unset CLAUDE_CODE_PLUGIN_DIRS SALA_MOD_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC XDG_RUNTIME_DIR="$HOME/run"
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$XDG_RUNTIME_DIR"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_ENV_LOG="$HOME/env.log"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_MOD_WAIT=1
-SALA="$ROOT/bin/salamander"; SOCK="sala-mod-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
+sandbox_init --tmux --fake-claude
+export XDG_RUNTIME_DIR="$HOME/run"
+mkdir -p "$XDG_RUNTIME_DIR"
+export FAKE_ENV_LOG="$HOME/env.log"
+export SALA_MOD_WAIT=1
 KID=""; FAKEMOD=""
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    [ -n "$KID" ] && kill "$KID" 2>/dev/null; [ -n "$FAKEMOD" ] && kill "$FAKEMOD" 2>/dev/null
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+on_cleanup() { [ -n "$KID" ] && kill "$KID" 2>/dev/null; [ -n "$FAKEMOD" ] && kill "$FAKEMOD" 2>/dev/null; }
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 RUN="$XDG_RUNTIME_DIR/sala/mod"; MODE="$HOME/fakemod.mode"; HEARD="$HOME/fakemod.heard"; MSOCK="$HOME/fakemod.sock"
 now_ms() { echo "$(date +%s)000"; }
 stamp() {  # <dir> <uuid> [at ms] [version] — a presence stamp as the mod writes it
@@ -146,10 +137,10 @@ got=$(env -u CLAUDE_CODE_PLUGIN_DIRS bash -c "${P}sh -c 'echo \$CLAUDE_CODE_PLUG
 [ "$got" = "$ROOT/mod" ] && ok "a shell without the variable: just the mod's folder" || bad "no var: '$got'"
 got=$(CLAUDE_CODE_PLUGIN_DIRS=/other/mods bash -c "${P}sh -c 'echo \$CLAUDE_CODE_PLUGIN_DIRS'")
 [ "$got" = "/other/mods:$ROOT/mod" ] && ok "a shell that has one: appended, never clobbered ($got)" || bad "append: '$got'"
-[ -z "$(SALA_MOD_DIR= bash -c ". '$ROOT/lib/common.sh'; mod_env_prefix")" ] && ok "SALA_MOD_DIR empty: no prefix (the switch)" || bad "switch off still prefixes"
-[ -z "$(SALA_MOD_DIR="$HOME/nowhere" bash -c ". '$ROOT/lib/common.sh'; mod_env_prefix")" ] && ok "no mod folder there: no prefix" || bad "missing folder prefixes"
+[ -z "$(SALA_MOD_DIR= bash -c ". '$LIB_FILE'; mod_env_prefix")" ] && ok "SALA_MOD_DIR empty: no prefix (the switch)" || bad "switch off still prefixes"
+[ -z "$(SALA_MOD_DIR="$HOME/nowhere" bash -c ". '$LIB_FILE'; mod_env_prefix")" ] && ok "no mod folder there: no prefix" || bad "missing folder prefixes"
 mkdir -p "$HOME/a dir/.claude-plugin"; touch "$HOME/a dir/.claude-plugin/plugin.json"
-[ -z "$(SALA_MOD_DIR="$HOME/a dir" bash -c ". '$ROOT/lib/common.sh'; mod_env_prefix")" ] && ok "a path that needs quoting: no prefix" || bad "quoted path prefixed"
+[ -z "$(SALA_MOD_DIR="$HOME/a dir" bash -c ". '$LIB_FILE'; mod_env_prefix")" ] && ok "a path that needs quoting: no prefix" || bad "quoted path prefixed"
 case "$(resume_cmd 22222222-0000-4000-8000-000000000002)" in "$(lane_env_prefix subscription-1)${P}$(resume_env_prefix)claude --resume 22222222-0000-4000-8000-000000000002") ok "resume_cmd carries it (now in common.sh, where unpark reaches it)";; *) bad "resume_cmd: $(resume_cmd 22222222-0000-4000-8000-000000000002)";; esac
 
 echo "== spawn: claude starts with the mod's folder appended to the pane's own"

@@ -15,30 +15,17 @@
 # Isolated HOME, a private tmux server started with -f /dev/null, the compiled fake claude; no real session is touched.
 # Usage: bash tests/instantalert.sh   (exit 0 = pass; ~15 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_RC_SESSION SALA_NO_RELAUNCH SALA_STUCK_POST SALA_STUCK_CONFIRM SALA_STUCK_RETRIES SALA_STUCK_INSTANT SALA_STUCK_INSTANT_TYPES SALA_FLEET_HOSTS
+unset SALA_RC_SESSION SALA_STUCK_POST SALA_STUCK_CONFIRM SALA_STUCK_RETRIES SALA_STUCK_INSTANT SALA_STUCK_INSTANT_TYPES SALA_FLEET_HOSTS
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
+sandbox_init --tmux --fake-claude
+export SALA_NOTIFY_CMD="cat >> $POSTS"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_SIGNIN_ALERT=off
 export SALA_SESSION_URL='https://sala.example.test/s/{name}' SALA_STUCK_CONFIRM=1000 SALA_STUCK_RETRIES=2
-SALA="$ROOT/bin/salamander"; SOCK="sala-instant-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 WLOG="$HOME/.claude/salamander-watch.log"; STATE="$HOME/.local/state/salamander/stuck.state"
-cleanup() {
-    local p
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    chmod -R u+w "$HOME" 2>/dev/null; rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 mk() {  # <suffix> <uuid> [prompt file]
     local n="$1" u="$2" pf="${3:-}"
     $T new-session -d -s "sala-test-$n" -x 160 -y 40 -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" ${pf:+-e FAKE_PROMPT_FILE="$pf"}
@@ -154,20 +141,21 @@ chmod u+w "$HOME/.local/state/salamander" "$STATE" "$STATE.lock" 2>/dev/null
 
 echo "== a reader that leaves early gets no EPIPE message (hook.sh: sq_panes | awk … exit; claude_pid_under: pids_under | read)"
 # SIGPIPE ignored (as under the hook), output far past the pipe buffer, a reader that takes one byte: the builtin printf must stay silent
-epipe=$(bash -c '. "$1/lib/common.sh"; . "$1/lib/stuck.sh"; trap "" PIPE
+COMMON=$LIB_FILE; lib_r stuck.sh
+epipe=$(bash -c '. "$1"; . "$2"; trap "" PIPE
     _panes_get_r() { local _b; printf -v _b "%070000d" 0; printf -v "$1" %s "$_b$_b$_b"; }
     sq_panes | head -c1 >/dev/null
-    pids_under $$ $(yes $$ 2>/dev/null | head -n 20000) | head -c1 >/dev/null' _ "$ROOT" 2>&1 >/dev/null)
+    pids_under $$ $(yes $$ 2>/dev/null | head -n 20000) | head -c1 >/dev/null' _ "$COMMON" "$LIB_FILE" 2>&1 >/dev/null)
 [ -z "$epipe" ] && ok "sq_panes and pids_under: a closed pipe is silent" || bad "stderr: $epipe"
 # the printers that walk by the shell's own loops: a reader that is already gone (`| true`) must not draw a message either
 EPD="$HOME/epd"; mkdir -p "$EPD"   # inside the suite's HOME, which its cleanup removes on any exit (a bare mktemp -d here was left by a cancelled run)
-epipe2=$(bash -c '. "$1/lib/common.sh"; trap "" PIPE; export HOME; SALA_SET_DIR=$2
+epipe2=$(bash -c '. "$1"; trap "" PIPE; export HOME; SALA_SET_DIR=$2
     for i in $(seq 1 300); do printf "kind=Provision\nclosed=0\n" > "$2/$i"; done
     pset_open | true
     _step_lines "$(yes "STEP|a|b" 2>/dev/null | head -n 3000)" | true
     SALA_FLEET_HOSTS=$(yes h 2>/dev/null | head -n 3000 | paste -sd" " -) fleet_hosts | true
     pgrep_mine . | true
-    work_children $$ | true' _ "$ROOT" "$EPD" 2>&1 >/dev/null)
+    work_children $$ | true' _ "$COMMON" "$EPD" 2>&1 >/dev/null)
 rm -rf "$EPD"
 [ -z "$epipe2" ] && ok "pset_open, _step_lines, fleet_hosts, pgrep_mine, work_children: a closed pipe is silent" || bad "stderr: $epipe2"
 

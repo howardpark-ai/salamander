@@ -31,32 +31,21 @@
 # Slack stubbed to a file; isolated HOME, a private tmux socket, the compiled fake claude (tests/fake-claude.c). Usage: bash tests/pause.sh
 # (exit 0 = pass; ~2 min)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH SALA_SKIP_PANE SALA_NO_PAUSE SALA_NO_PAUSE_PANE
+unset SALA_SKIP_PANE SALA_NO_PAUSE SALA_NO_PAUSE_PANE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+sandbox_init --tmux --fake-claude
 as_op_unit
 HOLD_A=anchor   # the inbox hold folder is named from two words, so the literal path is not in this file
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.local/state/stackshot/${HOLD_A}-hub" "$HOME/.local/state/stackshot/inbox/msg" "$HOME/.local/state/stackshot/inbox/hub"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"   # watch launches nothing
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$HOME/sock.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_MOD_WAIT=1
+mkdir -p "$HOME/.local/state/stackshot/${HOLD_A}-hub" "$HOME/.local/state/stackshot/inbox/msg" "$HOME/.local/state/stackshot/inbox/hub"
+export FAKE_SOCK_LOG="$HOME/sock.log"
+export SALA_MOD_WAIT=1
 export SALA_STOP_NOTICE=off SALA_PAUSE_SCOPE=all SALA_PAUSE_AFTER=6 SALA_IDLE_SETTLE=2 SALA_PAUSE_QUIET=0 SALA_PAUSE_RETRY=10 SALA_PAUSE_TRIES=2   # the production values are 60, 20, 10, 120, 120 and 5
 export SALA_DEFERRED_TRY=1   # a direct `revive --only` that skips a busy pane starts no retry worker of its own: the passes are the test's, and the retry worker is started by hand where it is checked
-SALA="$ROOT/bin/salamander"; SOCK="sala-pause-$$"; T="tmux -L $SOCK -f /dev/null"; WLOG="$HOME/.claude/salamander-watch.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
-cleanup() {
-    local p f; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done   # a retry worker this suite started, by its pid file
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for e in /proc/[0-9]*/exe; do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "$e" ] 2>/dev/null && { p=${e#/proc/}; kill -9 "${p%/exe}" 2>/dev/null; }; done   # by pid, found by exe: only our own fake binary, never by name
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+WLOG="$HOME/.claude/salamander-watch.log"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 PD="$SALA_STATE_DIR/pause"; NOTES="$SALA_LOG_DIR/salamander-notes.tsv"; HM="$SALA_INBOX_HOLD_DIR/held-msg.txt"
 wait_lock() { lock_wait "$SALA_RECYCLE_LOCK" 80; }
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_SOCK_LOG="$FAKE_SOCK_LOG" -e FAKE_TYPED_LOG="$FAKE_TYPED_LOG" -e FAKE_FOOTER="${FOOT-  esc to interrupt}" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }   # FOOT=<rows> mk …: other rows under the composer
@@ -77,7 +66,7 @@ SALA_PAUSE_AFTER=off pause_after_r v; [ "$v" = 0 ] && ok "SALA_PAUSE_AFTER=off r
 SALA_PAUSE_AFTER=0 pause_after_r v; [ "$v" = 0 ] && ok "SALA_PAUSE_AFTER=0 reads as 0" || bad "0 → $v"
 SALA_PAUSE_AFTER=45 pause_after_r v; [ "$v" = 45 ] && ok "SALA_PAUSE_AFTER=45 reads as 45 s" || bad "45 → $v"
 SALA_PAUSE_AFTER=soon pause_after_r v; [ "$v" = 60 ] && ok "a word that is no number reads as the default, 1 min" || bad "junk → $v"
-grep -q ': "${SALA_PAUSE_AFTER:=60}"' "$ROOT/lib/common.sh" && grep -q ': "${SALA_PAUSE_SCOPE:=all}"' "$ROOT/lib/common.sh" && ok "the defaults are 60 s (1 min) and scope all" || bad "defaults in lib/common.sh"
+grep -q ': "${SALA_PAUSE_AFTER:=60}"' "$LIB_FILE" && grep -q ': "${SALA_PAUSE_SCOPE:=all}"' "$LIB_FILE" && ok "the defaults are 60 s (1 min) and scope all" || bad "defaults in lib/common.sh"
 SALA_PAUSE_SCOPE=off pause_after_r v; [ "$v" = 0 ] && ok "SALA_PAUSE_SCOPE=off switches the pause off too" || bad "scope off → $v"
 ORIG_BLN=$(declare -f back_lane_names); back_lane_names() { echo sala-test-back; }   # the registry's back agents, stubbed
 SALA_PAUSE_SCOPE=all pause_scope_ok sala-test-front && ok "scope all: a front agent may be paused (only when asked for)" || bad "scope all refused a front agent"
@@ -112,7 +101,8 @@ J="$HOME/t.jsonl"
     printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"description":"Run the finished check","command":"echo done"}}]}}'
     printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":"SECRET_RESULT_TEXT"}]}}'
 } > "$J"
-out=$(SALA_SCRUB_PY="$SALA_SCRUB_PY" python3 -I -S "$ROOT/lib/pauseinfo.py" "$J")
+COMMON=$LIB_FILE; lib_r pauseinfo.py; PAUSEINFO=$LIB_FILE
+out=$(SALA_SCRUB_PY="$SALA_SCRUB_PY" python3 -I -S "$PAUSEINFO" "$J")
 has "$out" $'trigger\tbuild the copy switch page and ship it' && ok "the last human line is the trigger" || bad "trigger: $out"
 has "$out" $'pending\tBash: Wait for the release unit' && ok "a call with no result yet is listed by its description" || bad "pending: $out"
 has "$out" $'started\tAgent: Build page-creation PR for copy switch' && ok "a call that went to the background is listed as started" || bad "started: $out"
@@ -120,12 +110,12 @@ has "$out" 'Run the finished check' && bad "an answered call listed: $out" || ok
 has "$out" 'hunter2' && bad "a token reached the output: $out" || ok "a token in the last line is masked"
 has "$out" SECRET && bad "a command, a prompt or a result reached the output: $out" || ok "no command, prompt or tool result is printed"
 has "$out" 'older line' && bad "an older turn's line shows: $out" || ok "an older turn is not the trigger"
-[ "$(python3 -I -S "$ROOT/lib/pauseinfo.py" "$HOME/none.jsonl"; echo $?)" = 0 ] && ok "an unreadable transcript: nothing printed, exit 0" || bad "missing transcript"
+[ "$(python3 -I -S "$PAUSEINFO" "$HOME/none.jsonl"; echo $?)" = 0 ] && ok "an unreadable transcript: nothing printed, exit 0" || bad "missing transcript"
 IB="$HOME/.local/state/stackshot/inbox"
 printf '{"id":"a","ts":1000.5,"src":"msg","to":"sala-test-a","uuid":"%s","name":"sala-test-a","text":"\\n\\nplease look at the release\\nsecond line","from":"infra-x"}\n' "$UA" > "$IB/msg/1-a.json"
 printf '{"id":"b","ts":900.5,"src":"hub","to":"sala-test-other","uuid":"zzz","name":"sala-test-other","text":"not for it","from":"someone"}\n' > "$IB/hub/2-b.json"
 printf '{"id":"c","ts":1100.5,"src":"msg","to":"sala-test-a-extra","uuid":"yyy","name":"sala-test-a-extra","text":"for the extra one","from":"someone"}\n' > "$IB/msg/3-c.json"
-out=$(python3 -I -S "$ROOT/lib/pauseinfo.py" inbox "$IB" sala-test-a "$UA")
+out=$(python3 -I -S "$PAUSEINFO" inbox "$IB" sala-test-a "$UA")
 [ "$out" = $'inbox\tinfra-x\tplease look at the release' ] && ok "the inbox lines for the session: sender and first line only, no other session's" || bad "inbox: $out"
 rm -f "$IB"/msg/*.json "$IB"/hub/*.json
 
@@ -271,7 +261,7 @@ has "$OUT" 'rc=1 cut=0 ' && [ "$(grows)" = 0 ] && untouched "$UG" && ok "a pane 
 rm -f "$PD/$UG".*; busy g; OUT=$(gpause)
 has "$OUT" 'rc=0 cut=1' && grep -qx "cut=$$" "$PD/$UG.paused" && [ "$(grows)" = 0 ] && untouched "$UG" && proc_alive "$GPID" && ok "a running turn: marked to be cut; nothing sent or stopped yet, no note yet" || bad "g mark: $OUT $(cat "$PD/$UG.paused" 2>/dev/null)"
 [ -z "$(is_idle_reason "$GPID")" ] && ok "the run that marked it reads it as free" || bad "g own run: $(is_idle_reason "$GPID")"
-x=$(bash -c '. "$SALA_ROOT/lib/common.sh"; is_idle_reason "$1"' _ "$GPID"); has "$x" "registry says 'busy'" && ok "any other sala process still reads it as busy" || bad "g other run: $x"
+x=$(bash -c '. "$1"; is_idle_reason "$2"' _ "$COMMON" "$GPID"); has "$x" "registry says 'busy'" && ok "any other sala process still reads it as busy" || bad "g other run: $x"
 pause_uncut "$GPID"; [ ! -e "$PD/$UG.paused" ] && proc_alive "$GPID" && has "$(is_idle_reason "$GPID")" "registry says 'busy'" && ok "a mark given up: no marker, the claude untouched and busy again" || bad "g uncut: $(ls "$PD")"
 x=$( (proc_lane() { echo sdk; }; cut_stoppable_r v "$GP" "$GPID"; echo "$v") ); has "$x" 'sdk lane' && ok "the sdk lane's CLI is never stopped by a signal" || bad "g sdk: $x"
 OUT=$(gpause); $T send-keys -t sala-test-g -l 'half typed'; sleep 1; OUT=$(gcut)
@@ -435,7 +425,8 @@ set_create 9999-1 Recycle all 2 0 9.9.9 1 "out=sala-test-a"
 set_paused 9999-1 "sala-test-a: paused at 13:12 after 15 min of holding the relaunch"
 [ "$(set_val 9999-1 paused)" = "sala-test-a: paused at 13:12 after 15 min of holding the relaunch" ] && ok "set_paused records the line in the set" || bad "set: $(cat "$SALA_SET_DIR/9999-1")"
 set_paused 0000-none "x" ; [ ! -e "$SALA_SET_DIR/0000-none" ] && ok "no set, no line" || bad "a set was made"
-grep -q 'OP_PL+=("$y")' "$ROOT/lib/op.sh" && grep -q 'set_vals "$set" paused' "$ROOT/lib/op.sh" && ok "op_finish names the paused sessions in the post and in the hearing session's line" || bad "op.sh does not read the set's paused lines"
+lib_r op.sh
+grep -q 'OP_PL+=("$y")' "$LIB_FILE" && grep -q 'set_vals "$set" paused' "$LIB_FILE" && ok "op_finish names the paused sessions in the post and in the hearing session's line" || bad "op.sh does not read the set's paused lines"
 
 [ "$fail" = 0 ] && echo "pause: all passed" || echo "pause: FAILED"
 exit "$fail"
