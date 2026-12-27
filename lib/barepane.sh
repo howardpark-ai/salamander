@@ -117,6 +117,7 @@ bare_tick() {
         sess=${sorted[$i]#*|}
         if bare_retired "$sess"; then wlog "bare panes: '$sess' is retired in the session registry — left alone"; continue; fi
         if is_sleeping "$sess"; then wlog "bare panes: '$sess' went to sleep since it was listed — left alone"; continue; fi   # the marker came after the first loop: never revived, never posted
+        owner_start_ok "$sess" || { wlog "bare panes: '$sess' — $OWNER_WHY — left alone"; continue; }
         if [ ${#go[@]} -lt "$SALA_BARE_MAX" ]; then go+=("$sess"); else later+=("$sess"); fi
     done
     [ ${#later[@]} -gt 0 ] && wlog "bare panes: cap of $SALA_BARE_MAX per tick — ${#later[@]} more wait for a later tick: ${later[*]}"

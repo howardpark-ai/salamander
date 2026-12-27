@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 99
+contract-version: 100
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -364,6 +364,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **97** — Sat Dec 26th 2026. Interface 45: sala web's emergency page also posts `POST /client/may-sign-in` with no pass and the body `{}`, only to see whether the server answers. Any status but 502, 503, 504, 520 to 527 and 530 is an answer, and then its emergency button stays shut. The call with a pass is unchanged; where its answer decides, sala now takes a no that comes after 3 s, within 10 s, and a press of the button and an open button session (every 2 s) ask it too.
 - **98** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_URL` set, sala web's Machines and Usage analysis pages and their data routes pass only an answer that is yes with `reason` `admin`; `reason` `admin` is therefore what stackshot's yes must keep saying for an admin, and any other yes does not open those pages. Nothing changes in the call.
 - **99** — Sun Dec 27th 2026. Interface 9: the release script from before the engine is deleted. With no usable engine `release.sh` releases nothing on any command: one line, exit 1, and a command that names a PR to release also writes it to that PR's release log. Interface 27: that script was sala's one caller of `cipoll.py pending`. Nothing changes in any call to stackshot.
+- **100** — Sun Dec 27th 2026. New interface 46, the owner record: with `SALA_OWNER_GATE` on (off by default), every path that starts a claude asks `client.py get owners` first, `sala spawn` records a new name with `post owner claim`, `sala rename` moves it with `post owner rename`, and `sala owner` lists and claims.
 
 ## How each entry reads
 
@@ -428,6 +429,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 43 | Agent key commands (`tools/agent_keys.py issue` and `revoke`, run on the board host) | sala → stackshot (ssh) | unstable (first release; off by default) | `tests/agentkey.sh` |
 | 44 | Job record (`client.py post job put` / `remove`, from `sala job add` and `remove`) | sala → stackshot | stable from version 90 | `tests/jobs.sh` (a stub client.py) |
 | 45 | May this address sign in? (`POST /client/may-sign-in`, `SALA_SIGNIN_CHECK_URL`; where it is set, the answer decides who may use sala web; the admin pages pass only on `admin`) | sala web → stackshot | unstable (first release) | `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` |
+| 46 | The owner record (`client.py get owners`, `post owner claim` / `rename` / `release`; which machine may run each session) | sala → stackshot | unstable (first release; off by default) | `tests/owner.sh` (a fake client.py) |
 
 ## 1. Heartbeat fleet store
 
@@ -1349,6 +1351,18 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 - **Owners**: sala `web/src/sala_web/signin_check.py`, `signin_gate.py`, `formpass.py`, `emergency_button.py`; stackshot the route and its contract page.
 - **Absent or changed**: a timeout, any status but 200 and an unreadable body are `no_answer` (401 and 403 after one new pass). With `SALA_SIGNIN_CHECK_URL` unset not a question is sent and sala's own lists decide. With it set, fail-closed: everyone but an emergency session is refused until there is an answer, no approved key included (sala says so in its journal when it starts).
 - **Test**: `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` (a stub server on loopback).
+- **Stable / unstable**: unstable (first release).
+
+## 46. The owner record (which machine may run a session)
+
+- **Direction**: sala → stackshot (CLI, `client.py` found as for interface 18). Added in version 100. The contract is stackshot's (its client contract, *Which machine may run a session*).
+- **Mechanism**: `client.py get owners` → `{"machine": "<this machine's token name>", "owners": {"<session>": {"machine", "epoch", "state", "at"}}}`, exit 0. `client.py post owner claim <session>` `post owner rename <session> <epoch> <new name>` and `post owner release <session> <epoch>` (drops a record never moved or renamed, epoch 1, by its owner): exit 0 done, 3 refused, anything else no answer. The calls go with the machine's token, never a pass.
+- **Owners**: sala `lib/owner.py`, `lib/common.sh` (`owner_start_ok`), `lib/owner.sh`. stackshot: `fleet/owners.py`, the route and the verb.
+- **The gate**: with `SALA_OWNER_GATE` on, a claude is started only for a session whose record names this machine in state `owned`. Asked by `spawn`, `revive` (and `--self`), `restore`, `wake`, `unpark`, the watch's deferred and bare-pane heals and the sdk pane; `rename` is refused when either name is another machine's or moving, or when the new name already has a record. `sala owner claim` records the sessions of this machine's pane map, with the gate on or off, so records are made before it is turned on.
+- **A new session**: `spawn` asks before it registers or writes anything, and claims after the registration gate, right before the pane is made. A spawn that then makes no session releases the record it made (never one that was there before). A refused or unanswered release leaves the record with this machine, and `spawn` says so; a later spawn of the name here uses it.
+- **Not gated**: the sdk pane's fallback resume after a credit refusal, the Remote Control server, headless `claude -p` runs, a `claude` typed into a pane by hand.
+- **Absent or changed**: with the gate off, nothing is called. With it on: no answer → the last answer of this boot still restarts a session; after a reboot nothing starts until the server answers, and `spawn`, `rename` and `claim` need an answer every time. No `client.py`, an older one, or an older server → the same as no answer.
+- **Test**: `tests/owner.sh` (a fake client.py).
 - **Stable / unstable**: unstable (first release).
 
 ## Not an interface, but a name
