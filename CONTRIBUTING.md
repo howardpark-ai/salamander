@@ -50,7 +50,8 @@ The drift check, the steps of `deploy.sh`, **The quiet wait**, rollback and **Th
 ## web/: the web app (sala; package and units sala-web)
 
 A change under `web/` takes the branch model above. Its tests are pytest, not `tests/run.sh`'s: in the worktree's `web/`,
-`uv run --frozen pytest`, then `node --check` over `src/**/*.js`.
+`uv run --frozen pytest`, then `node --check` over `src/**/*.js`, then the type check and lint, where only a new finding fails
+(`web/tools/lint/check.py`; how to run it: [`docs/deploy.md`](docs/deploy.md), *web/*).
 
 - **tables:** a page's tables never scroll sideways, at any width; where columns do not fit, rows fold into cards, and `web/tests/test_table_width.py` guards it, so a design change that would let a table scroll is stopped.
 
