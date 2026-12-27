@@ -1,7 +1,8 @@
 """The screen role (SALA_WEB_ROLE=screen, screenrole.py): the app that only draws the screens, started for real with its lifespan.
 
 Held, no browser, the routes read from the app itself and their side from sides.py, each beside the same app with the role unset:
-  - every session route, the terminal and every method a screen route does not take there are refused, websockets included;
+  - every session route, the terminal and every method a screen route does not take there are refused, websockets included, the proxy's
+    owner question (split.OWNER_ASK) aside;
   - no background loop is started and tmux is never run;
   - every screen route answers as it does with the role unset;
   - with the role unset or empty nothing is refused and every loop runs; any other word stops the start."""
@@ -81,7 +82,7 @@ def test_every_session_route_is_refused_by_every_method(machine):
         assert {"/api/sessions", "/terminal", "/api/tty-auth", "/api/s/{pid:int}/send", "/api/shell/open", "/s/{name:path}"} <= set(sessions)
         client.app.state.shutting_down.set()   # a stream that got through would end, and fail below instead of hanging
         answered = [(method, path) for path in sessions for method in METHODS if not refused(client.request(method, concrete(path)))]
-    assert answered == []
+    assert answered == [("GET", SP.OWNER_ASK)]   # what the proxy asks before the terminal (test_split.py)
     assert not machine.ran.exists(), machine.ran.read_text()
 
 

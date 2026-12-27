@@ -484,6 +484,10 @@ Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What
 - **A screen route goes to `--socket`**, by GET and HEAD, plus the POSTs of the app sign-in. Everything else goes to the sessions' listener:
   their routes, `/tty/` with its websocket, and any path or method nobody placed. That listener sees its own name in `Host` and, for this
   machine's name, in `Origin`.
+- **The terminal asks the owner first.** ttyd behind the sessions' listener asks for the key alone, so before `/tty` or `/tty/*` (page,
+  assets, websocket) is passed on, this proxy asks the screens' sala-web `GET /api/tty-auth` with the caller's headers, as *Only the owner*,
+  above. Any answer but a yes is what the caller gets (`403` not the owner, `503` no answer from the board server, `401` no identity, or a
+  redirect to the board's sign-in for a page load), and `502` while that sala-web is down.
 - **Sign-out runs on both**, since each holds part of what it ends. The browser's cookies are cleared even when the sessions' side does not
   answer; the call then returns that error.
 - **The caller's address is kept.** `X-Forwarded-For` from `--relay-address` is appended to, so the app sign-in counts its limits per client
@@ -510,7 +514,8 @@ Set `SALA_WEB_ROLE=screen` for the sala-web on the second machine (the environme
 
 - It runs no background loop and never runs tmux.
 - It answers only what this proxy sends it, from the same placement. Any other call, `/tty/` and every websocket included, is refused
-  before a handler runs (`404`, or a closed handshake).
+  before a handler runs (`404`, or a closed handshake). The one exception is the proxy's owner question before the terminal,
+  `GET /api/tty-auth`.
 - Emergency sign-in links work there as before.
 - Unset or empty is the whole app. Any other value stops the start.
 

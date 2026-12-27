@@ -6,6 +6,7 @@ Held:
     sessions reach the sessions; sign-out runs on both;
   - the event stream arrives as it is written, and the terminal's websocket passes;
   - without the key every call is a bare 401 that reaches neither side;
+  - the terminal (page, assets, websocket) is passed on only after the screens' sala-web answers the owner check with a yes;
   - the headers each side is handed, the relay's X-Forwarded-For appended to and anyone else's replaced;
   - sign-out clears the browser's cookies when the sessions' side is down;
   - the screens' app answers the proxy only with the key file set, and the document names the settings that machine needs;
@@ -37,6 +38,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
+import uvicorn
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -50,6 +52,8 @@ from sala_web import appsignin, owner, signin_guard
 from sala_web import sides as SD
 from sala_web import split as SP
 from sala_web.app import create_app
+from test_signin_check import key  # noqa: F401  (key is a fixture)
+from test_signin_gate import quiet, server  # noqa: F401  (server is a fixture)
 
 KEY = "fake-key-for-tests-0041"
 KEY_HEADER = "X-Stackshot-Proxy-Key"
@@ -226,10 +230,11 @@ class Client:
         with self.open(method, path, headers, key) as r:
             return r.status, r.headers, r.read()
 
-    def upgrade(self, path: str, key: str | None = KEY) -> tuple[bytes, bytes]:
+    def upgrade(self, path: str, key: str | None = KEY, extra: dict | None = None) -> tuple[bytes, bytes]:
         """A websocket upgrade -> (the answer's head, what came back for b"ping" once upgraded)."""
         lines = [f"GET {path} HTTP/1.1", f"Host: {SCREENS}", "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13",
-                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", f"Origin: https://{SCREENS}", *([] if key is None else [f"{KEY_HEADER}: {key}"])]
+                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", f"Origin: https://{SCREENS}", *([] if key is None else [f"{KEY_HEADER}: {key}"]),
+                 *(f"{name}: {value}" for name, value in (extra or {}).items())]
         with self.connect() as s:
             s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
             got = b""
@@ -291,8 +296,14 @@ def split(running_split):
 def sides_called(split, method: str, path: str, **kw) -> list[str]:
     split.seen.clear()
     split.client.call(method, path, **kw)
-    assert [(m, p) for _, m, p, _ in split.seen] == [(method, path)] * len(split.seen)   # passed on as asked
-    return [side for side, *_ in split.seen]
+    calls = [(side, m, p) for side, m, p, _ in split.seen if (side, m, p) != ("screen", "GET", "/api/tty-auth")]
+    assert [(m, p) for _, m, p in calls] == [(method, path)] * len(calls)   # passed on as asked
+    return [side for side, *_ in calls]
+
+
+def the_owner_check(path: str) -> list[str]:
+    """What the screens' side is asked before a terminal address is passed on."""
+    return ["screen"] if path.split("?")[0] == "/tty" or path.startswith("/tty/") else []
 
 
 def concrete(path: str) -> str:
@@ -326,6 +337,7 @@ def test_every_route_reaches_its_side_by_every_method(split):
     "/static/../api/sessions", "/static/%2e%2e/api/sessions", "/old/x/../../api/sessions"])
 def test_the_terminal_and_whatever_nobody_placed_reach_the_sessions(split, path):
     assert sides_called(split, "GET", path) == ["session"]
+    assert [side for side, _, p, _ in split.seen if p == "/api/tty-auth"] == the_owner_check(path)
     assert not SP.screen_serves("GET", unquote(path), {**SD.SIDES, HELD: SD.SESSION})
 
 
@@ -365,7 +377,8 @@ def test_the_terminal_s_websocket_passes(split):
     head, echoed = split.client.upgrade("/tty/ws?arg=s1")
     assert head.startswith(b"HTTP/1.1 101"), head
     assert echoed == b"echo:ping"
-    [(side, _, path, headers)] = split.seen
+    [(asked, method, question, _), (side, _, path, headers)] = split.seen
+    assert (asked, method, question.split("?")[0]) == ("screen", "GET", "/api/tty-auth")
     assert (side, path) == ("session", "/tty/ws?arg=s1")
     assert (headers["Host"], headers["Origin"]) == (SESSIONS, f"https://{SESSIONS}")
 
@@ -440,6 +453,75 @@ def test_only_the_relay_s_x_forwarded_for_is_kept(caddy):
             Client(folder, door.port).call("POST", "/app-signin/nonce", headers={"X-Forwarded-For": "203.0.113.5"})
     [(_, _, _, headers)] = seen
     assert headers["X-Forwarded-For"] == "127.0.0.1"
+
+
+# --- the terminal asks the owner check ----------------------------------------------------------------------------------------------------
+
+IDENTITY = "X-Test-Identity"
+TERMINAL = ("/tty", "/tty/", "/tty/token", "/tty/assets/app.js", "/TTY/token", "/%74ty/", "/tty//token", "/static/../tty/")
+
+
+@contextlib.contextmanager
+def serving_app(app, path: str):
+    """The app itself on the unix socket the proxy asks."""
+    web = uvicorn.Server(uvicorn.Config(app, uds=path, log_level="warning"))
+    thread = threading.Thread(target=web.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 20
+        while not web.started:
+            assert thread.is_alive() and time.monotonic() < deadline, "the screens' app did not start"
+            time.sleep(0.05)
+        yield
+    finally:
+        web.should_exit = True
+        thread.join(20)
+
+
+def test_the_terminal_is_passed_on_only_to_who_the_owner_check_admits(caddy, monkeypatch, server, key):  # noqa: F811
+    seen: list = []
+    release = threading.Event()
+    server.answers.update({"owner@example.test": "yes", "stranger@example.test": "no", "unheard@example.test": "down"})
+    owner_s = {IDENTITY: "owner@example.test"}
+    with scratch() as folder:
+        for name in list(os.environ):
+            if name.startswith(("SALA_", "XDG_", "TMUX")) and not name.startswith("SALA_STACKSHOT_"):
+                monkeypatch.delenv(name)
+        certificates(folder)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(folder / f"{SESSIONS}.pem", folder / f"{SESSIONS}.key")
+        sessions = ThreadingHTTPServer(("127.0.0.1", 0), Stand)
+        sessions.socket = tls.wrap_socket(sessions.socket, server_side=True)
+        door = door_in(folder, sessions.server_address[1])
+        for name, value in {"HOME": str(folder), "SALA_WEB_ROLE": "screen", "SALA_SIGNIN_CHECK_URL": server.url, "SALA_REQUIRE_SIGNIN": "1",
+                            owner.HEADER_ENV: IDENTITY, owner.KEY_FILE_ENV: door.key_file}.items():
+            monkeypatch.setenv(name, value)
+        app = create_app()
+        quiet(app)   # the gate ends no real terminal of the machine that runs the test
+        with serving(sessions, "session", seen, release), running(caddy, folder, SP.caddyfile(door), door.port) as log:
+            client = Client(folder, door.port)
+            with serving_app(app, door.socket):
+                for path in TERMINAL:
+                    for method in ("GET", "POST"):
+                        seen.clear()
+                        status, _, _ = client.call(method, path, headers=owner_s)
+                        assert (status, [(side, m, p) for side, m, p, _ in seen]) == (200, [("session", method, path)]), (method, path)
+                head, echoed = client.upgrade("/tty/ws?arg=s1", extra=owner_s)
+                assert head.startswith(b"HTTP/1.1 101") and echoed == b"echo:ping", head
+                for headers, expected in (({IDENTITY: "stranger@example.test"}, {403}), ({IDENTITY: "unheard@example.test"}, {503}),
+                                          ({}, {401}), ({"Accept": "text/html"}, {302, 401})):
+                    for path in TERMINAL:
+                        seen.clear()
+                        status, _, _ = client.call("GET", path, headers=headers)
+                        assert status in expected and seen == [], (headers, path, status, seen)
+                    head, _ = client.upgrade("/tty/ws?arg=s1", extra=headers)
+                    assert int(head.split()[1]) in expected and seen == [], (headers, head, seen)
+            # the screens' sala-web is down: the check cannot be answered
+            seen.clear()
+            assert client.call("GET", "/tty/", headers=owner_s)[0] == 502
+            assert client.upgrade("/tty/ws", extra=owner_s)[0].startswith(b"HTTP/1.1 502")
+            assert seen == []
+        assert KEY not in log.read_text()
 
 
 # --- the log -------------------------------------------------------------------------------------------------------------------------------
