@@ -1321,12 +1321,6 @@ function paintUnreadEntry() {
 }
 $("#side-unread").addEventListener("click", () => { savePrefs({ unreadOnly: !state.prefs.unreadOnly }); renderSidebar(); });
 
-// the saved order first; entries not in it keep the server's order after them (so Unregistered stays last unless moved)
-function inOrder(items, saved, keyOf = (x) => x.key) {
-  const idx = new Map((saved || []).map((k, i) => [k, i]));
-  const listed = items.filter((x) => idx.has(keyOf(x))).sort((a, b) => idx.get(keyOf(a)) - idx.get(keyOf(b)));
-  return [...listed, ...items.filter((x) => !idx.has(keyOf(x)))];
-}
 // the sessions of one project in the owner's saved order (api/prefs sessionOrder, a flat list): a session not in it (new, or never
 // moved) follows the saved ones in the order the server gave; keys not live now are ignored. A session is keyed by sala's
 // permanent id for the agent (agentId: it outlives a rename, a recycle and a /clear), and by its name when it has none (a run

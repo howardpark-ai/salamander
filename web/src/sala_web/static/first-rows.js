@@ -55,5 +55,5 @@
       return;
     }
     requestAnimationFrame(() => requestAnimationFrame(() => { if (!performance.getEntriesByName(view + ":rows").length) performance.mark(view + ":rows"); }));
-  }).catch(() => { /* app.js draws them */ });
+  }).catch((e) => { console.warn("the first rows of /" + view + " were not drawn ahead of app.js, which draws them:", e); });
 })();

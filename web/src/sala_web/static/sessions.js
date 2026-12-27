@@ -263,6 +263,8 @@ function emptyRow(text) {
 // A group is a heading row (a button, aria-expanded) that folds and unfolds its rows; the header's sort works inside each group.
 let earlyPrefs = null;   // the saved choices the first rows are drawn by, before app.js holds them (early, below)
 const prefsNow = () => earlyPrefs || (typeof state !== "undefined" && state.prefs) || {};
+// Advanced off. In the first rows by the saved choice: v3-advanced.js reads app.js's copy of it, which is not there yet
+const dailyView = () => !!window.SalaV3Advanced && (earlyPrefs ? earlyPrefs.v3Advanced !== true : SalaV3Advanced.daily());
 const groupBy = () => (AGENT_GROUPS.includes(prefsNow().agentsGroup) ? prefsNow().agentsGroup : "");
 const foldedGroups = () => (Array.isArray(prefsNow().agentsFolded) ? prefsNow().agentsFolded : []);
 // The projects "Group by project" draws, from the sessions app.js holds (api/sessions: state.scopes), so the groups, their titles and the
@@ -549,7 +551,7 @@ function headEnd(lane, state, page) {
   const end = span("q-head-end", "");
   const chip = laneChip(state);
   if (chip) end.append(chip);
-  if (!(window.SalaV3Advanced && SalaV3Advanced.daily())) end.append(detailsLink(lane));   // with Advanced off: no link to a lane's page
+  if (!dailyView()) end.append(detailsLink(lane));   // with Advanced off: no link to a lane's page
   return end;
 }
 function headWith(head, lane, state, page) {   // append the head's right end, if the card has one
@@ -965,7 +967,7 @@ function spendCardBody(lane, a, opts = {}) {
       }
       list.append(spendRow(node, s.usd, s.share, s.name));
     }
-    if (shown.length < sess.length && !(window.SalaV3Advanced && SalaV3Advanced.daily())) {   // with Advanced off: no link to a lane's page
+    if (shown.length < sess.length && !dailyView()) {   // with Advanced off: no link to a lane's page
       const more = document.createElement("a");
       more.className = "s-more";
       more.href = viewHref("#lane=" + encodeURIComponent(lane), "lane/" + encodeURIComponent(lane));
@@ -1136,8 +1138,9 @@ function cardRank(card) {
    its groups) rules whatever a lane's state is, so a lane that goes dormant stays where he put it. A lane not in the list (a new
    one) follows the listed ones, in the default order; an id with no card now is ignored (and kept in the list, in case the lane
    comes back). A card moves by its handle (a mouse, a finger or a pen) or by the arrow keys on the handle, and the order is saved when
-   the drag is let go. The details page's card has no handle: only the grid below draws one. inOrder, mergeOrder, saveList and state
-   come from app.js (used at call time). */
+   the drag is let go. The details page's card has no handle: only the grid below draws one. mergeOrder, saveList and state come from
+   app.js (used at call time, by a press, which first-rows.js holds back until app.js is in); inOrder is shared.js's, since drawCards
+   runs before app.js. */
 const cardLane = (card) => { const m = /\blane-([\w-]+)/.exec(card.className); return m ? m[1] : ""; };
 // the saved order is read through laneNorm (a view saved before the rename says max and team) and is never rewritten for it: the next drag saves the new codes
 const laneOrderPref = () => (Array.isArray(prefsNow().laneOrder) ? [...new Set(prefsNow().laneOrder.map(laneNorm))] : []);

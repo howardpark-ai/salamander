@@ -350,10 +350,24 @@ def test_the_last_line_is_read_from_the_follow_list_and_its_records_never_writte
         d = collect(w)
     f = {c["name"]: c["follow"] for c in d["machines"]["cards"]}
     assert f["alpha-box"]["kind"] == "publisher"
-    for n in ("beta-box", "gamma-box", "delta-box"):
+    for n in ("beta-box", "delta-box"):
         assert f[n] == {"kind": "self", "source": "", "at": None}
+    assert f["gamma-box"] == {"kind": "unreported", "source": "", "at": None}   # nothing has reported on it
     assert f["eps-host"] == {"kind": "follows", "source": "alpha-box", "at": FOLLOWED_AT}
     assert f["zeta-host"] == {"kind": "follows", "source": "alpha-box", "at": None}   # listed, never followed
+
+
+def test_a_machine_only_the_names_list_holds_is_a_card_that_claims_nothing_it_was_not_told():
+    with world() as w:
+        w.names.write_text(w.names.read_text() + "theta-os\ttheta-box\t-\n")
+        bare = collect(w)
+        list_file(w, "a", [{"name": "theta-box", "online": True, "versions": {}, "checked": int(w.now)}])
+        seen = collect(w)
+    assert [c["name"] for c in bare["machines"]["cards"]].count("theta-box") == 1
+    assert card(bare, "theta-box") == {"name": "theta-box", "online": None, "alert": False, "rows": [], "alerts": [],
+                                       "follow": {"kind": "unreported", "source": "", "at": None}}
+    got = card(seen, "theta-box")   # the list's reading says the machine is reachable and nothing more
+    assert (got["online"], got["rows"], got["follow"]["kind"]) == (True, [], "unreported")
 
 
 def test_a_follow_list_that_cannot_be_read_says_so_rather_than_guessing_and_the_publisher_still_reads_as_one():

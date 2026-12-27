@@ -63,6 +63,7 @@ function statusLine(c) {
 function followWords(f) {
   if (f.kind === "publisher") return { text: tl("mc.follow.publisher") };
   if (f.kind === "self") return { text: tl("mc.follow.self") };
+  if (f.kind === "unreported") return { text: tl("mc.follow.unreported") };
   if (f.kind === "unknown") return { text: tl("mc.follow.unknown"), tip: tl("mc.tip.followUnread") };
   const source = f.source || tl("mc.follow.coordinator");
   if (f.at == null) return { text: tl("mc.follow.follows", { source }), tip: tl("mc.tip.noFollow") };
@@ -72,7 +73,7 @@ function machineCard(c) {
   const follow = followWords(c.follow);
   const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : ""), "data-machine": c.name },
     el("div", { class: "mc-head" }, el("b", { class: "mc-name", text: c.name }), statusLine(c)),
-    ...c.rows.map(versionRow),
+    ...(c.rows.length ? c.rows.map(versionRow) : [el("div", { class: "mc-nr", text: tl("mc.row.none") })]),
     ...c.alerts.map(failLine),
     el("div", { class: "mc-fl", title: follow.tip || null, text: follow.text }));
   return card;
