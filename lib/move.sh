@@ -40,6 +40,7 @@ mv_private() { mkdir -p "$@" && chmod 700 "$@"; }
 # mv_busy_why <session> <uuid> → 0 with the reason when a pane of it holds what a move would end or leave behind: another conversation, or a command
 mv_busy_why() {
     local pn pp c kp q k sid
+    mv_other_why "$1" "$2" && return 0
     tmux has-session -t "=$1" 2>/dev/null || return 1
     while read -r pn pp; do
         c=$(claude_pid_under "$pp" || true)
@@ -60,6 +61,51 @@ mv_busy_why() {
         done
     done < <(tmux list-panes -s -t "$(tmux_win_t "$1")" -F '#{pane_id} #{pane_pid}')
     return 1
+}
+mv_pane_claudes() {  # <name> → the pids of the claudes in the panes of its tmux session, one a line
+    local pp
+    tmux has-session -t "=$1" 2>/dev/null || return 0
+    while read -r pp; do claude_pid_under "$pp" || true; done < <(tmux list-panes -s -t "$(tmux_win_t "$1")" -F '#{pane_pid}')
+}
+# mv_other_why <name> <uuid> → 0 with the reason when a claude other than one in the session's panes holds the conversation (another terminal, a headless
+# resume, a background job): it would outlive the stop, and nothing may resume a conversation twice, so the session could not be started here again.
+mv_other_why() {
+    local own p f j
+    own=" $(mv_pane_claudes "$1" | tr '\n' ' ') "
+    for p in $own; do
+        ! parked_job_r j "$p" || { echo "its conversation is in a background job ($j): end that job, or bring it back into the pane"; return 0; }
+    done
+    for f in "$SALA_REG_DIR"/*.json; do
+        p=${f##*/}; p=${p%.json}
+        case "$p" in ''|*[!0-9]*) continue ;; esac
+        case "$own" in *" $p "*) continue ;; esac
+        kill -0 "$p" 2>/dev/null && [ "$(registry_field "$p" sessionId)" = "$2" ] || continue
+        echo "another claude (pid $p) is on its conversation: end it first"; return 0
+    done
+    return 1
+}
+mv_wait_free() {  # <uuid> → 0 once no claude holds the conversation: an ending one is given the time an /exit gets
+    local n=0
+    while live_pane_for_uuid "$1" >/dev/null; do
+        [ "$n" -lt "${SALA_EXIT_WAIT:-30}" ] || return 1
+        n=$((n + 1)); sleep 1
+    done
+}
+# mv_resume_here <name> <uuid> → 0 when the session runs here, not marked asleep: an undone move leaves it as it found it
+mv_resume_here() {
+    local n=0
+    if [ -n "$(mv_pane_claudes "$1")" ]; then
+        ! is_sleeping "$1" || "$SALA_BIN" wake "$1"
+        return
+    fi
+    mv_wait_free "$2" || { echo "✗ $1: its conversation runs elsewhere (pid and pane: $(live_pane_for_uuid "$2")): end it" >&2; return 1; }
+    if is_sleeping "$1"; then "$SALA_BIN" wake "$1" || return 1
+    elif tmux has-session -t "=$1" 2>/dev/null; then "$SALA_BIN" revive --only "$1" >&2 || true
+    else restore_session "$1" >&2 || true; fi
+    while [ -z "$(mv_pane_claudes "$1")" ]; do
+        [ "$n" -lt 30 ] || return 1
+        n=$((n + 1)); sleep 1
+    done
 }
 mv_held_why() {  # <name> → 0 with the reason when the web outbox still holds or failed to send a message for it (it is kept on this machine, and is not carried)
     local n
@@ -162,7 +208,7 @@ mv_run() {  # <name> <machine> <dry>
     if [ "$awake" = 1 ]; then
         why=$(SALA_MOVE=1 "$SALA_BIN" sleep "$name" 2>&1) || mv_fail "$name" "its claude was not stopped: ${why##*$'\n'}"
     fi
-    ! live_pane_for_uuid "$uuid" >/dev/null || mv_fail "$name" "its conversation is still running"
+    mv_wait_free "$uuid" || mv_fail "$name" "its conversation is still running"
     why=$(mv_busy_why "$name" "$uuid") && mv_fail "$name" "$why"
     mv_journal_write "$name" stopped; mv_stop after-stop
     ml=$(model_row "$name")
@@ -220,8 +266,8 @@ mv_settle_out() {  # <name>: by the record, carry the journaled move forward or 
         owner_py set "$name" "$R_EPOCH" "$R_HERE" owned >/dev/null 2>&1 || true
         mv_record "$name" && [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || { echo "✗ $name: the record is still 'moving': salamander move --settle $name" >&2; return 1; }
     fi
-    if [ "$MVJ_AWAKE" = 1 ] && is_sleeping "$name"; then
-        "$SALA_BIN" wake "$name" || { echo "✗ $name: the move is undone but it did not wake: salamander wake $name" >&2; }
+    if [ "$MVJ_AWAKE" = 1 ] && ! mv_resume_here "$name" "$MVJ_UUID"; then   # the journal stays, so --settle tries again
+        echo "✗ $name: the move is undone and it is this machine's, but it is not running: once the lines above are cleared, salamander move --settle $name" >&2; return 1
     fi
     rm -rf "${MV_OUT:?}/${name:?}"
     echo "• $name: the move to $MVJ_DEST is undone — it is this machine's, as before"
@@ -254,8 +300,8 @@ mv_recv_stage() {  # <name> <xfer>, the bundle on stdin → its sha256, once eve
     local name=$1 d="$MV_IN/$1"
     mv_private "$MV_IN" "$d" || die "cannot make $d"
     ( umask 077; cat > "$d/bundle.new" ) && mv_py verify --bundle "$d/bundle.new" && [ "$(mv_py get --bundle "$d/bundle.new" xfer)" = "$2" ] &&
-        [ "$(mv_py get --bundle "$d/bundle.new" name)" = "$name" ] || { rm -f "${d:?}/bundle.new"; die "the bundle of '$name' is not whole"; }
-    mv_uuid_ok "$(mv_py get --bundle "$d/bundle.new" uuid)" || { rm -f "${d:?}/bundle.new"; die "the bundle of '$name' does not name a conversation id"; }
+        [ "$(mv_py get --bundle "$d/bundle.new" name)" = "$name" ] || { rm -f "${d:?}/bundle.new"; rmdir "$d" 2>/dev/null || true; die "the bundle of '$name' is not whole"; }
+    mv_uuid_ok "$(mv_py get --bundle "$d/bundle.new" uuid)" || { rm -f "${d:?}/bundle.new"; rmdir "$d" 2>/dev/null || true; die "the bundle of '$name' does not name a conversation id"; }
     mv -f "$d/bundle.new" "$d/bundle" || die "the bundle of '$name' could not be kept"
     sha256sum < "$d/bundle" | cut -d' ' -f1
 }

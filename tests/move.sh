@@ -60,6 +60,7 @@ cat > "$BASE/transport" <<EOF
 m=\$1; shift
 [ ! -e "$BASE/unreachable" ] || { echo "no route" >&2; exit 255; }
 [ "\$1" != stage ] || [ ! -e "$BASE/at-stage" ] || . "$BASE/at-stage"
+[ "\$1" != check ] || [ ! -e "$BASE/at-check" ] || . "$BASE/at-check"
 [ "\$m" != alias-2 ] || m=box-2
 SALA_MOVE_STOP_AT="\${DEST_STOP:-}" exec "$BASE/on" "\${m#box-}" "$ROOT/bin/salamander" move-recv "\$@"
 EOF
@@ -299,6 +300,42 @@ OUT=$(sala 2 move --settle $N-o 2>&1)
 [ -z "$(left)" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
 drop o
 
+echo "== an undone move leaves the source session running where it was"
+export SALA_EXIT_WAIT=10
+pane_up() {  # <suffix> <n> → the session's own pane runs its claude, not marked asleep
+    local name="$N-$1" p; p=$(tm 1 display -p -t "=$name:0" '#{pane_pid}' 2>/dev/null)
+    waitfor "pgrep -P '$p' | while read -r c; do [ \"\$BASE/h1/.local/share/claude/versions/9.9.9\" -ef /proc/\$c/exe ] && echo up; done | grep -q up" 20 &&
+        [ ! -e "$BASE/h1/.local/state/salamander/sleeping/$(uuid "$2")" ]
+}
+holder() {  # <n>: a second claude on that conversation, in a tmux session of its own
+    "$BASE/on" 1 bash -c 'tmux new-session -d -s holder -c "$1" -e FAKE_SESSION_ID="$2" -e FAKE_NAME=holder && tmux send-keys -t holder claude Enter' _ "$WORK" "$(uuid "$1")"
+    waitfor "[ \"\$(claudes 1 $(uuid "$1"))\" = 2 ]" 40
+}
+new j 51 || exit 1
+holder 51 || bad "no second claude"
+OUT=$(sala 1 move $N-j --to box-2 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "another claude" && pane_up j 51 && [ -z "$(left)" ] && ok "a second claude on the conversation: refused before anything is stopped" || bad "holder (rc=$rc): $OUT $(state j 51)"
+tm 1 kill-session -t =holder; drop j
+new y 52 || exit 1
+cat > "$BASE/at-check" <<HOOK
+"$BASE/on" 1 bash -c 'tmux new-session -d -s holder -c "$WORK" -e FAKE_SESSION_ID=$(uuid 52) -e FAKE_NAME=holder && tmux send-keys -t holder claude Enter'
+n=0; until grep -qs "$(uuid 52)" "$BASE/h1/.claude/sessions/"*.json && [ "\$(grep -ls "$(uuid 52)" "$BASE/h1/.claude/sessions/"*.json | wc -l)" = 2 ]; do sleep 0.5; n=\$((n+1)); [ "\$n" -lt 60 ] || break; done
+HOOK
+OUT=$(sala 1 move $N-y --to box-2 2>&1); rc=$?
+rm -f "${BASE:?}/at-check"
+[ "$rc" != 0 ] && has "$OUT" "move --settle" && [ "$(record $N-y)" = "box-1 owned" ] && ok "one that comes up during the move: undone, and it says what is left" || bad "late holder (rc=$rc): $OUT $(state y 52)"
+tm 1 kill-session -t =holder; waitfor "[ \"\$(claudes 1 $(uuid 52))\" = 0 ]" 20
+OUT=$(sala 1 move --settle $N-y 2>&1)
+pane_up y 52 && [ -z "$(left)" ] && ok "and once it is gone, settle has the session running again" || bad "settle after the holder: $OUT $(state y 52)"
+drop y
+new g 53 || exit 1
+SALA_MOVE_STOP_AT=after-moving sala 1 move $N-g --to box-2 >/dev/null 2>&1
+tm 1 send-keys -t "=$N-g:0" /exit Enter; waitfor "[ \"\$(claudes 1 $(uuid 53))\" = 0 ]" 20 || bad "its claude did not end: $(state g 53)"
+OUT=$(sala 1 move --settle $N-g 2>&1)
+pane_up g 53 && ok "a claude that ended after the stop gave up is started again" || bad "ended late: $OUT $(state g 53)"
+drop g
+unset SALA_EXIT_WAIT
+
 echo "== a bundle whose conversation id is not one is refused"
 badbundle() {  # <file> <name>
     python3 -I - "$1" "$2" <<'PY'
@@ -310,7 +347,9 @@ PY
 }
 badbundle "$BASE/bad.tgz" $N-bad
 OUT=$(sala 2 move-recv stage $N-bad t1 < "$BASE/bad.tgz" 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$OUT" "conversation id" && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-bad/bundle" ] && ok "stage refuses it" || bad "stage (rc=$rc): $OUT"
+[ "$rc" != 0 ] && has "$OUT" "conversation id" && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-bad" ] && ok "stage refuses it and leaves no folder" || bad "stage (rc=$rc): $OUT"
+OUT=$(head -c 100 "$BASE/bad.tgz" | sala 2 move-recv stage $N-cut t1 2>&1); rc=$?
+[ "$rc" != 0 ] && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-cut" ] && ok "a stream cut mid-way leaves no folder" || bad "cut stream (rc=$rc): $OUT"
 mkdir -p "$BASE/h2/.local/state/salamander/moves-in/$N-bad"; cp "$BASE/bad.tgz" "$BASE/h2/.local/state/salamander/moves-in/$N-bad/bundle"
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":"box-2","epoch":3,"state":"owned"}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" $N-bad
 OUT=$(sala 2 move-recv finish $N-bad t1 2>&1); rc=$?
