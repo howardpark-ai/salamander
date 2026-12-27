@@ -162,7 +162,7 @@ BA=delta-demo-board; mk "$BA" aaaaaaaa-1111-4000-8000-00000000000b; fake_up "$BA
 ledger_write add "$BA" aaaaaaaa-1111-4000-8000-00000000000b "$BA" "$HOME" >/dev/null 2>&1
 printf '{"schema": 1, "generated": "%s", "board": "main", "projects": {}, "agents": {"%s": {"board": "main", "front": false, "projects": []}}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$BA" > "$HOME/roster.json"
 SALA_ROSTER_FILE="$HOME/roster.json" "$SALA" sessions tag "$BA" --role back >/dev/null 2>&1 || bad "tag $BA failed"
-reset; uw SALA_UNREGISTERED_GRACE=0
+reset; uw SALA_UNREGISTERED_GRACE=0 SALA_ROSTER_FILE="$HOME/roster.json"
 [ "$(nmiss)" = 1 ] && ! grep -q "$BA" "$POSTS" && [ "$(nkeys)" = 1 ] && ok "the board agent '$BA' is not posted and has no key (only $B is)" || bad "board agent: posts=$(nmiss) keys=$(nkeys): $(slurp "$POSTS")"
 $T kill-session -t "=$BA"
 
@@ -207,7 +207,7 @@ env SALA_UNREGISTERED_GRACE=0 "$SALA" watch >/dev/null 2>&1
 
 echo "== r: registered on ANY board: the merged roles list counts, the project record alone does not decide"
 mkrec 5 delta-demo-main; mkroles 5 "$B"    # the first board's record does not list $B; the second board's does (it is in the merged list)
-reset; uw SALA_UNREGISTERED_GRACE=0
+reset; uw SALA_UNREGISTERED_GRACE=0 SALA_ROSTER_FILE="$HOME/roster.json"
 [ "$(nmiss)" = 0 ] && [ "$(ncant)" = 0 ] && [ "$(nkeys)" = 0 ] && ok "r1: a session only the second board lists is registered: no post, no key" || bad "r1: miss=$(nmiss) cant=$(ncant) keys=$(nkeys): $(slurp "$POSTS")"
 project_record_agent_any "$B" >/dev/null 2>&1; [ "$?" = 0 ] && ok "r1: project_record_agent (any project) says listed (0)" || bad "r1: project_record_agent rc=$?"
 mkroles 5 some-other-name; reset; uw SALA_UNREGISTERED_GRACE=0
@@ -310,16 +310,14 @@ mkrec 5 delta-demo-main; uw SALA_UNREGISTERED_GRACE=0
 ! grep -q '^unreg_record=' "$WSTATE" && [ ! -s "$POSTS" ] && ok "d: the same, the record readable again: the key goes, nothing posted" || bad "d: only unreg_record, readable: keys=$(grep unreg "$WSTATE") posts=$(slurp "$POSTS")"
 
 echo "== i: a member's own agent (SALA_MEMBER_AGENTS), named by the board record's front or back, is on no project's map and not posted"
-cat > "$HOME/member-client.py" <<'PY'
-import datetime, json
-print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "agents": {}, "projects": {}, "fields": {"front": "acme-cos"}}))
-PY
+# the file copy of the roster, as this suite reads the record (live asks off)
+python3 -I -c 'import datetime, json; print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "agents": {}, "projects": {}, "fields": {"front": "acme-cos"}}))' > "$HOME/roster.json"
 mk acme-cos aaaaaaaa-1111-4000-8000-000000000009; fake_up acme-cos
-mkrec 5 delta-demo-main; reset; uw SALA_UNREGISTERED_GRACE=0 SALA_STACKSHOT_CLIENT="$HOME/member-client.py" SALA_MEMBER_AGENTS="acme-cos acme-cos-back"
+mkrec 5 delta-demo-main; reset; uw SALA_UNREGISTERED_GRACE=0 SALA_ROSTER_FILE="$HOME/roster.json" SALA_MEMBER_AGENTS="acme-cos acme-cos-back"
 [ "$(nmiss)" = 1 ] && grep -q 'acme-cos' "$POSTS" && bad "i: the member agent was posted: $(slurp "$POSTS")" || ok "i: the member agent is not posted"
-reset; uw SALA_UNREGISTERED_GRACE=0 SALA_STACKSHOT_CLIENT="$HOME/member-client.py"
+reset; uw SALA_UNREGISTERED_GRACE=0 SALA_ROSTER_FILE="$HOME/roster.json"
 grep -q 'acme-cos' "$POSTS" && ok "i: with no SALA_MEMBER_AGENTS the same pane is posted" || bad "i: not posted without the setting: $(slurp "$POSTS")"
-$T kill-session -t =acme-cos 2>/dev/null
+$T kill-session -t =acme-cos 2>/dev/null; rm -f "$HOME/roster.json"
 
 [ "$fail" = 0 ] && echo "unregistered: pass" || echo "unregistered: FAIL"
 exit $fail
