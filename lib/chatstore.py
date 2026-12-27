@@ -24,28 +24,42 @@ from pathlib import Path
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _record(reg: str, sid: str) -> dict:
-    """The live registry's record of the conversation; {} when it has none."""
+def _records(reg: str):
+    """The records of the CLI's registry of live sessions."""
     for f in glob.glob(os.path.join(reg, "*.json")):
         try:
             with open(f, encoding="utf-8") as fh:
                 r = json.load(fh)
         except (OSError, ValueError):
             continue
-        if isinstance(r, dict) and r.get("sessionId") == sid and isinstance(r.get("name"), str):
-            return r
-    return {}
+        if isinstance(r, dict):
+            yield r
+
+
+def _record(reg: str, sid: str) -> dict:
+    """The live registry's record of the conversation; {} when it has none."""
+    return next((r for r in _records(reg) if r.get("sessionId") == sid and isinstance(r.get("name"), str)), {})
 
 
 def _name(reg: str, sid: str) -> str:
     return _record(reg, sid).get("name", "")
 
 
-def _registered(state: str, sid: str, name: str, tmux: str) -> bool:
-    """Whether sala's own registry has a live row for the session (sessions.attach_agent_ids, the rule the web server identifies it by)."""
+def _registered(state: str, reg: str, sid: str, record: dict) -> bool:
+    """Whether sala's own registry has a live row for the session (sessions.attach_agent_ids, the rule a push identifies it by).
+    A conversation parked in a background job is the pane's claude that parked it: that process and tmux session are asked."""
     from sala_web import sessions as S
-    s = S.Session(pid=0, session_id=sid, name=name, cwd="", status="", tmux=tmux)
-    S.attach_agent_ids([s], S.load_agent_rows(Path(state) / "sessions.json"))
+    rows = [r for r in _records(reg) if isinstance(r.get("pid"), int)]
+    host = record
+    for pane in rows:
+        parked = pane.get("parkedJobId")
+        if isinstance(parked, str) and parked and pane.get("tmux"):
+            job = S.job_row(parked, rows, pane["pid"])
+            if job is not None and job.get("sessionId") == sid:
+                host = pane
+    pid = host.get("pid")
+    s = S.Session(pid=pid if isinstance(pid, int) else 0, session_id=sid, name=record["name"], cwd="", status="", tmux=str(host.get("tmux") or ""))
+    S.attach_agent_ids([s], S.load_agent_rows(Path(state) / "sessions.json"), S.own_pane_check(Path(reg)))
     return bool(s.agent_id)
 
 
@@ -57,10 +71,11 @@ def run(verb: str) -> None:
     sid = d.get("session_id") if isinstance(d, dict) else None
     if not isinstance(sid, str) or not sid or "/" in sid or sid.startswith("."):
         return
-    record = _record(os.environ.get("SALA_REG_DIR", ""), sid)
+    reg = os.environ.get("SALA_REG_DIR", "")
+    record = _record(reg, sid)
     name = record.get("name")
     state = os.environ.get("SALA_STATE_DIR", "")
-    if not name or not state or not _registered(state, sid, name, str(record.get("tmux") or "")):
+    if not name or not state or not _registered(state, reg, sid, record):
         return
     try:
         zone = tz.zone()

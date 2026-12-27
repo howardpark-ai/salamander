@@ -5,8 +5,9 @@ THREE EVENTS, read every TICK_S:
   reply      a message for the owner from a live session (below)
   scheduled  a reply of a turn a scheduled job started ([scheduled-turn])
 
-ONLY A REGISTERED SESSION RINGS a reply or a scheduled reply: one with a live row in sala's session registry (sessions.json; sessions.attach_agent_ids).
-Any other claude on the machine (a throwaway or headless run, one started by hand and not adopted) rings nothing.
+ONLY A REGISTERED SESSION RINGS a reply or a scheduled reply: one with a live row in sala's session registry
+(sessions.json; sessions.attach_agent_ids, known by conversation id, else as the claude in the row's own pane). Any
+other claude on the machine (a throwaway or headless run, one started by hand and not adopted) rings nothing.
 
 WHICH ASKS. Each item's ask is remembered, with the PAST_ASKS it had before, and a listed item rings when its ask is none of those: a new
 item, a new question or step on a known one. The same question or step does not ring again because something else stood between. A decision's
@@ -563,7 +564,9 @@ class Notifier:
         state["done"] = {u: at for u, at in state["done"].items() if at >= floor}
         out: list[dict] = []
         live = S.read_live_sessions(self.settings)
-        S.attach_agent_ids(live, S.load_agent_rows(self.settings.sala_state_dir / "sessions.json"))   # the id a push's address names (never the name)
+        # the id a push's address names (never the name); a name or tmux match counts only for the row's own claude
+        S.attach_agent_ids(live, S.load_agent_rows(self.settings.sala_state_dir / "sessions.json"),
+                           S.own_pane_check(self.settings.sessions_dir, self.settings.tmux_socket_name))
         for s in live:
             if not s.name or not s.agent_id:   # no live registry row: not a session the owner is meant to hear from
                 continue

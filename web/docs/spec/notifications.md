@@ -38,7 +38,8 @@ What is sent:
 Replies ring only for a session sala has registered: one with a live row in its session registry
 ([session-registry.md](../../../docs/session-registry.md)). Any other Claude Code run on the machine (a throwaway or
 headless run, or one started by hand) rings nothing, and its turns are not written to the chat store; `sala adopt`
-registers a hand-started one. With `SALA_SESSIONS=off` no new session is registered, so a new one rings nothing.
+registers a hand-started one. A registry row is known by its conversation id; a name or tmux session alone registers
+nobody, it counts only for the claude in that session's own pane on sala's tmux server. With `SALA_SESSIONS=off` no new session is registered, so a new one rings nothing.
 
 **A replaced message changes its notification.** When the chat session replaces a sent message whose notification is still out (`--replaces`, *The chat session*), the notification is sent again under its tag, without sound, with the new message's first line; a replacement that rings by itself is not sent twice. Only with the preview set to the first line, and not in quiet hours or while a page is visible (then at a later round).
 

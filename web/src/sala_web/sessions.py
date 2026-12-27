@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,7 +22,7 @@ from pathlib import Path
 from . import scopes as SC
 from . import swr as SWR
 from . import turnstate as TS
-from .config import SHELL_SESSION, Settings, chat_session
+from .config import SHELL_SESSION, Settings, chat_session, sala_setting
 from .spend import normalize_model
 
 ROLE_ORDER = {"front": 0, "back": 1}  # any other role (an old registry row) sorts after back
@@ -791,12 +792,68 @@ def load_agent_rows(path: Path) -> list[dict]:
     return [r for r in load_registry_rows(path) if r.get("state") == "live"]
 
 
-def attach_agent_ids(sessions: list[Session], rows: list[dict]) -> None:
+def fleet_pane_pids(socket_name: str = "") -> dict[str, int]:
+    """tmux session name -> the pid of its first pane, on sala's own tmux server (sala's fleet_socket), whichever
+    server the caller is in. A pane id repeats from server to server, a pid does not. {} if it cannot be asked."""
+    default = f"{os.environ.get('TMUX_TMPDIR') or '/tmp'}/tmux-{os.geteuid()}/default"
+    where = ["-L", socket_name] if socket_name else ["-S", sala_setting("SALA_TMUX_SOCKET") or default]
+    try:
+        fields = "#{window_index}\t#{pane_index}\t#{pane_pid}\t#{session_name}"
+        out = subprocess.run(["tmux", *where, "list-panes", "-a", "-F", fields],
+                             capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    first: dict[str, tuple[int, int, int]] = {}
+    for line in out.splitlines():
+        c = line.split("\t", 3)
+        if len(c) == 4 and all(x.isdigit() for x in c[:3]):
+            pane = (int(c[0]), int(c[1]), int(c[2]))
+            first[c[3]] = min(pane, first.get(c[3], pane))
+    return {name: pane[2] for name, pane in first.items()}
+
+
+def own_pane_check(sessions_dir: Path, socket_name: str = "") -> Callable[[Session, dict], bool]:
+    """Whether a session is the registry row's own claude, for a row its conversation id does not name: its process
+    runs under the first pane of the row's tmux session on sala's server, with no other claude (a registry record)
+    between the two. A run on another server, in another pane or window, outside tmux, or started by the session's
+    claude is not."""
+    panes: dict[str, int] | None = None
+
+    def own(s: Session, row: dict) -> bool:
+        nonlocal panes
+        if panes is None:
+            panes = fleet_pane_pids(socket_name)
+        root = panes.get(str(row.get("pane") or row.get("name")))
+        pid: int | None = s.pid
+        while root and pid and pid > 1:
+            if pid != s.pid and _is_claude(sessions_dir, pid):
+                return False
+            if pid == root:
+                return True
+            pid = parent_pid(pid)
+        return False
+
+    return own
+
+
+def _is_claude(sessions_dir: Path, pid: int) -> bool:
+    """Whether a live claude's registry record names this pid."""
+    try:
+        record = json.loads((sessions_dir / f"{pid}.json").read_text())
+        return pid_alive(pid, record.get("procStart"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def attach_agent_ids(sessions: list[Session], rows: list[dict],
+                     own: Callable[[Session, dict], bool] | None = None) -> None:
     """Give each session the permanent id of its registry row (and the names that row had), so a saved order survives what
     changes a name: a rename, a recycle that resumes a new conversation, a /clear. A live session finds its row by its
     Claude session id (the row's `transcripts`), else by its name, else by its tmux session (`pane`; the registry keeps one
     live row per name). A session with no row (a headless run, a side session before it is recorded) gets none, and the page
-    keys it on its name. A row belongs to one session: a second session that would take the same row gets none."""
+    keys it on its name. A row belongs to one session: a second session that would take the same row gets none.
+    With `own` (own_pane_check: what a push and the chat store ask), a name or tmux match counts only when `own`
+    says the session is the row's own claude: a name can be copied, so it alone registers nobody."""
     by_sid: dict[str, dict] = {}
     by_name: dict[str, dict] = {}
     by_pane: dict[str, dict] = {}
@@ -827,7 +884,8 @@ def attach_agent_ids(sessions: list[Session], rows: list[dict]) -> None:
     for s in sessions:   # the conversation first, for every session, so a name match never takes a row another session owns by it
         take(s, by_sid.get(s.session_id))
     for s in sessions:
-        take(s, by_name.get(s.name) or by_pane.get(s.tmux_session))
+        found = (r for r in (by_name.get(s.name), by_pane.get(s.tmux_session)) if r is not None)
+        take(s, next((r for r in found if own is None or own(s, r)), None))
 
 
 def side_records(side_dir: Path | None) -> dict[str, dict]:
