@@ -29,7 +29,8 @@ Keep the port closed to everyone but that server.
 
 The install starts no agent and signs nobody in. The person runs `claude auth login` once, in the VM's shell. The agents are then started
 with `sala spawn` (the chat session in `~/cos/front`, the background agent in `~/cos/back`). A daily timer (`update.sh`) fast-forwards the
-checkout and runs the install again.
+checkout and runs the install again. It first asks the new commit's `install.sh --check` (the refusals only, nothing changed), and a
+refused update fails the unit and leaves the checkout where it was.
 
 ## Two machines, one person (`--node`)
 
@@ -47,5 +48,8 @@ update timer: bring both checkouts to one commit and run the install again.
 
 The release and timings jobs run on the home, so `--home-jobs` is refused unless `gh` is signed in there, `git push` to `origin` works
 without asking, and `~/.config/salamander/clean-text-deny` holds the private names a release must not print (one regular expression per line).
+The install asks these in a user unit with the jobs' `PATH`, so a token, an SSH agent or a `gh` that only your shell has does not count;
+a GitHub token in the units' own environment is refused too.
 
 To move the home, run the install again on the old home without `--home-jobs` (it stops the jobs there), then on the new one with it.
+A run that is refused says why and stops nothing: see the old home's run end with `done` before you install on the new one.

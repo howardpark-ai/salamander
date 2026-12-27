@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
 # contrib/member/install.sh — unattended install of sala for one person inside their own VM (contrib/member/README.md).
 # Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE --board NAME [--front NAME] [--back NAME]
-#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs]]
+#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs]] [--check]
 # --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
 # It asks nothing, needs no `gh` and no private file (--home-jobs needs both), and may be run again (same arguments: same result).
 # It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
 # merges sala's hooks into ~/.claude/settings.json, builds the web app, and enables the web units, the HTTPS listener and the update timer.
 # --node: this machine is one of two that run one person's sala (README.md). --home-jobs: the once-only jobs run here (default: not here).
 # It refuses another user's proxy or TLS key file that everyone can use; --home-jobs needs gh signed in, push access to origin and a deny list.
+# --check: make the refusals only and change nothing (update.sh asks a new commit this before it moves the checkout to it).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 die() { echo "member install: $1" >&2; exit 2; }
 
-EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0
+EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0
 ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --email|--proxy-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url)
       [ $# -ge 2 ] || die "$1 takes a value"
       case "$1" in
@@ -28,6 +29,7 @@ while [ $# -gt 0 ]; do
       shift 2 ;;
     --node) NODE=1; shift ;;
     --home-jobs) HOMEJOBS=1; shift ;;
+    --check) CHECK=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -84,15 +86,21 @@ if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
 fi
 
 # The home's release and timings jobs run unattended with gh, push to origin and read the owner's deny list (lib/release-daily.sh).
+# They are user units, so the checks run as one, with the PATH those units name: nothing only this shell has counts.
 if [ "$HOMEJOBS" = 1 ]; then
-  gh auth status >/dev/null 2>&1 || die "--home-jobs: gh is not installed or not signed in, and the release and timings jobs use it"
-  GIT_TERMINAL_PROMPT=0 git -C "$ROOT" push --dry-run --quiet origin HEAD:refs/heads/sala-push-check </dev/null >/dev/null 2>&1 \
-    || die "--home-jobs: no push access to origin from $ROOT, and the release and timings jobs need it"
-  # as the release job reads it: its unit has no CLEAN_TEXT_DENY, so only the file counts
-  env -u CLEAN_TEXT_DENY python3 -I -B -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import clean_text as ct
-raw, source, path = ct.local_deny(os.environ); sys.exit(0 if ct.deny_rule(raw, source) else 1)' "$ROOT/.github/scripts" \
-    || die "--home-jobs: no deny list: the release job needs one regular expression per line in $CONF/salamander/clean-text-deny"
+  rc=0
+  systemd-run --user --wait --pipe --collect --quiet -- /usr/bin/env "PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+    bash "$HERE/unit-check.sh" "$ROOT" </dev/null >/dev/null 2>&1 || rc=$?
+  case $rc in
+    0) ;;
+    10) die "--home-jobs: gh is not installed or not signed in for the units, and the release and timings jobs use it" ;;
+    11) die "--home-jobs: no push access to origin from $ROOT without asking, and the release and timings jobs need it" ;;
+    12) die "--home-jobs: no deny list: the release job needs one regular expression per line in $CONF/salamander/clean-text-deny" ;;
+    13) die "--home-jobs: the units' environment holds GH_TOKEN, GITHUB_TOKEN or GH_ENTERPRISE_TOKEN, and the release job refuses to run with one" ;;
+    *) die "--home-jobs: the checks did not run as a user unit (systemd-run ended $rc), and the release and timings jobs are user units" ;;
+  esac
 fi
+[ "$CHECK" = 0 ] || exit 0
 
 # The home is the other machine: stop here what an earlier run started, before anything below can fail and leave both running the jobs.
 if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
