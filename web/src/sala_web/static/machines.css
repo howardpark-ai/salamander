@@ -22,6 +22,7 @@
 #ov-machines .mc-vs-latest { color: var(--state-active); font-weight: 600; }
 #ov-machines .mc-vs-update { color: var(--call); font-weight: 600; }
 #ov-machines .mc-vs-offline, #ov-machines .mc-vs-unknown { color: var(--faint); }
+#ov-machines .mc-nr { font-size: 12px; color: var(--faint); }
 #ov-machines .mc-fail { font-size: 12px; cursor: help; overflow-wrap: anywhere; }
 #ov-machines .mc-failw { color: var(--error); font-weight: 600; }
 #ov-machines .mc-fl { font-size: 12px; color: var(--faint); margin-top: 4px; }

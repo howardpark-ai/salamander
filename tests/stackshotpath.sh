@@ -7,8 +7,7 @@
 # layouts: new only, old only, both, none:
 #   the shell helper (every name, an empty dir, an unknown name, no fork-free surprises with a trailing slash; `pages` is no name any more:
 #   sala reads stackshot's project record and runs no pages.py) · stackshot_client (common.sh) with SALA_STACKSHOT_DIR on each layout,
-#   SALA_STACKSHOT_CLIENT winning · the default commands of side.sh (its own lines, run as written) · the register command spawn prints · release.legacy.sh's
-#   client · the Python modules (lib/unitjob.py, lib/pr_watcher_cleanup.py, contrib/question-board.py): the client path on each layout,
+#   SALA_STACKSHOT_CLIENT winning · the default commands of side.sh (its own lines, run as written) · the register command spawn prints · the Python modules (lib/unitjob.py, lib/pr_watcher_cleanup.py, contrib/question-board.py): the client path on each layout,
 #   the explicit setting winning, an empty dir meaning none. The web app's roles command is in web/tests/test_roles_cmd.py.
 # Isolated HOME in a temp folder (locked while the suite runs, removed at the end), no tmux, no process started but bash and python3.
 # Usage: bash tests/stackshotpath.sh   (exit 0 = pass; a few seconds)
@@ -110,19 +109,6 @@ reg() {  # <dir> → the command register_cmd prints for one agent
 got=$(reg "$T/ss-new"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout new: ~/stackshot/stackshot/fleet/client.py" || bad "register new: '$got'"
 got=$(reg "$T/ss-old"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout old: ~/stackshot/client.py" || bad "register old: '$got'"
 got=$(reg "$T/ss-none"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "no checkout: the package path (what the box will have)" || bad "register none: '$got'"
-
-echo "== release.legacy.sh: its client follows the same probe, STACKSHOT_CLIENT wins"
-# release.legacy.sh's own lines, run as written against each layout (the script itself is not started: it merges and deploys)
-rel_client() {  # <dir> [STACKSHOT_CLIENT] → the CLIENT release.sh settles on
-    HERE="$ROOT" SALA_STACKSHOT_DIR="$1" STACKSHOT_CLIENT="${2:-}" bash -c 'set -uo pipefail
-        eval "$(sed -n "/^SS_DIR=/,/^CLIENT=/p" "$HERE/release.legacy.sh")"; echo "$CLIENT"' 2>&1
-}
-for l in new old both; do
-    rel=stackshot/fleet/client.py; [ "$l" = old ] && rel=client.py
-    got=$(rel_client "$T/ss-$l"); [ "$got" = "$T/ss-$l/$rel" ] && ok "release.sh, layout $l: $rel" || bad "release.sh $l: '$got'"
-done
-got=$(rel_client "$T/ss-new" "$T/named"); [ "$got" = "$T/named" ] && ok "release.sh: STACKSHOT_CLIENT wins" || bad "release.sh named: '$got'"
-got=$(rel_client ""); [ -z "$got" ] && ok "release.sh: SALA_STACKSHOT_DIR empty is no client" || bad "release.sh empty: '$got'"
 
 echo "== the Python modules: unitjob.py, pr_watcher_cleanup.py and question-board.py"
 cat > "$T/pycheck.py" <<'PY'

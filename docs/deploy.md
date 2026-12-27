@@ -57,8 +57,7 @@ deploy step failed):
     as passing on `main` (`<state>/releases/last-good`). That takes out everything deployed after that commit, a later
     release included, and each PR taken out gets its own message. It rolls nothing back, and the report says why, when there
     is no such record or the recorded commit already holds the merge. A later release by the engine records its own commit
-    before it deploys it, so the rollback happens after a deploy that left no record: `deploy.sh` by hand, or
-    `release.legacy.sh`.
+    before it deploys it, so the rollback happens after a deploy that left no record: `deploy.sh` by hand.
 - A deploy that fails after it moved the checkout is rolled back and writes `<state>/releases/deploy.paused`
   (`~/.local/state/salamander/releases/`; one line naming the PR, the step and the time in UTC). While it exists the next releases
   still merge, deploy nothing and fail at `deploy paused`. A refusal that touched nothing (drift, a lock, no fetch:

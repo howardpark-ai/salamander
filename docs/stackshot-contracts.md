@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 98
+contract-version: 99
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -363,6 +363,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **96** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_URL` set, the answer decides who may use sala web, with or without `SALA_SIGNIN_CHECK_DECIDES`; sala's own two lists are read only when it is unset, and the compare-and-log mode is gone. Nothing changes in the call.
 - **97** — Sat Dec 26th 2026. Interface 45: sala web's emergency page also posts `POST /client/may-sign-in` with no pass and the body `{}`, only to see whether the server answers. Any status but 502, 503, 504, 520 to 527 and 530 is an answer, and then its emergency button stays shut. The call with a pass is unchanged; where its answer decides, sala now takes a no that comes after 3 s, within 10 s, and a press of the button and an open button session (every 2 s) ask it too.
 - **98** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_URL` set, sala web's Machines and Usage analysis pages and their data routes pass only an answer that is yes with `reason` `admin`; `reason` `admin` is therefore what stackshot's yes must keep saying for an admin, and any other yes does not open those pages. Nothing changes in the call.
+- **99** — Sun Dec 27th 2026. Interface 9: the release script from before the engine is deleted. With no usable engine `release.sh` releases nothing on any command: one line, exit 1, and a command that names a PR to release also writes it to that PR's release log. Interface 27: that script was sala's one caller of `cipoll.py pending`. Nothing changes in any call to stackshot.
 
 ## How each entry reads
 
@@ -599,7 +600,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 
 - **Direction**: sala → stackshot (CLI message).
 - **Who calls**: `release.sh` runs stackshot's release engine (`<engine>/release.sh --repo <this checkout>`, the engine in `SALA_STACKSHOT_DIR`, else `~/stackshot`),
-  which sends the release's report and the `released` call. `.github/scripts/after-release.sh` sends the live guard's messages. `release.legacy.sh`, kept for one rollback window, makes both calls as `release.sh` did before version 80.
+  which sends the release's report and the `released` call. `.github/scripts/after-release.sh` sends the live guard's messages.
 - **Mechanism**, the engine: it runs the client of its own checkout, `stackshot/fleet/client.py` (a started release runs the copy it took of that checkout), and reads no `STACKSHOT_CLIENT`;
   `release.toml` must leave `[report] client` empty. `python3 <client> message <[report] to, projects/salamander> "<text>" --sender release`, with `--release green --pr <PR url>` added to the report of a release with nothing to look at. Texts:
   `[release] PR #N merged and deployed — <title> — main at <sha>, restarted: <names|nothing>, healthz ok[; <notes>] · log <path>` and `[release] PR #N FAILED at <step>: <why> · log <path>`.
@@ -611,10 +612,10 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   Its texts start `[release] PR #N failed the live check after its fast-lane deploy`, or `[release] PR #N: the step after its deploy stopped unexpectedly (exit <n>) before the live check was done` when the script itself stops early.
 - **Owners**: sala `release.sh`, `release.toml` (`[report]`), `.github/scripts/after-release.sh` (`tell`, `on_exit`). stackshot `release.sh` (`tell`, `released`), `client.py` `message` and `released`; `routing.py` records the message under
   `<state>/routing/salamander.jsonl`.
-- **Absent or changed**: `SALA_STACKSHOT_DIR` set empty, or naming no checkout with `release.sh` and `tools/release_config.py`: `release.sh` prints one line, exits 1 and releases nothing (before version 80 an empty value released and only logged the messages).
+- **Absent or changed**: `SALA_STACKSHOT_DIR` set empty, or naming no checkout with `release.sh` and `tools/release_config.py`: `release.sh` prints one line, exits 1 and releases nothing; a command that names a PR to release also writes that line to the PR's release log (before version 80 an empty value released and only logged the messages).
   A deploy that changed nothing sends no report (`[report] quiet_unchanged`), only the log line `no message: the deploy changed nothing`. A message that cannot be sent never fails the run; it logs `message not sent: <text>`.
   A refused or failed `released` logs `the items of PR #N were not settled: <last line of the output>`. Fail-open once the release has started.
-- **Test**: `tests/release.sh` (the engine's report and `released` call, against a fake client), `tests/afterrelease.sh` (the live guard's messages), `tests/release-legacy.sh` (the old script's calls).
+- **Test**: `tests/release.sh` (the engine's report and `released` call, against a fake client), `tests/afterrelease.sh` (the live guard's messages).
 - **Stable**: yes.
 
 ## 10. sala-web board items
@@ -1037,7 +1038,7 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   file untouched, so `updated` ages. The reader is `salamander ci-runs <owner/repo> [--sha SHA] [--max-age SECS (120)] [--text]`: exit 0 and the JSON when fresh,
   3 no file for that repo, 4 older than `--max-age`, 5 unreadable, 2 usage; a caller falls back to its own GitHub read on 3, 4 and 5. The repos are the lines of
   `~/.config/salamander/ci-repos` (the tracked `lib/ci-repos` lists none, so a fresh install polls nothing).
-- **Owners**: sala `lib/cipoll.py` (`poll_one`, `publish`, `cmd_runs`), `lib/cipoll.sh`, `lib/ci-repos`, `systemd/sala-cipoll.service`, `release.legacy.sh` (`ci_file_pending`).
+- **Owners**: sala `lib/cipoll.py` (`poll_one`, `publish`, `cmd_runs`), `lib/cipoll.sh`, `lib/ci-repos`, `systemd/sala-cipoll.service`.
   stackshot: its release engine, which `release.sh` runs, calls the reader (`ci_going`).
 - **Absent or changed**: no poller running or a repo not in the list → exit 3 or 4 and the reader reads GitHub itself; the file is a window of the newest 30 runs, never a
   history, and its absence of a commit proves nothing (`docs/ci-runs.md`).

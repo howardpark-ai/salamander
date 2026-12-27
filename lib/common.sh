@@ -1843,12 +1843,12 @@ side_is() { [ -f "$(side_file "$1")" ]; }   # <session> → 0 when it is a side 
                                      #   sala-web's sidebar carry it; stackshot asks only that it is a key of the page's agents map)
 : "${SALA_PAGE_DIRS:=projects}"   # the page directories a --project key may start with (stackshot.toml [pages] dirs on this instance; config.example)
 # SALA_STACKSHOT_DIR (contract version 11): where stackshot's checkout is, the one place sala's default stackshot commands
-# come from (client.py in spawn.sh, side.sh, release.sh and the parked-question board scripts; sala-web's roles command).
+# come from (client.py in spawn.sh, side.sh, after-release.sh and the parked-question board scripts; sala-web's roles command).
 # Unset: ~/stackshot, as every default was before. Set EMPTY: this box has no stackshot, and each of those defaults is empty at once
 # (a plain spawn is then not checked: there is nothing to ask). An explicit knob (SALA_SIDE_*_CMD, SALA_STACKSHOT_CLIENT, STACKSHOT_CLIENT,
 # SALA_WEB_ROLES_CMD) still wins over the directory.
 # Where a program is inside that directory is lib/stackshot-path.sh's one answer (stackshot's package path, else the old root path of a
-# checkout from before the package); every default below and in spawn.sh, side.sh and release.sh asks it.
+# checkout from before the package); every default below and in spawn.sh, side.sh and after-release.sh asks it.
 . "${BASH_SOURCE[0]%/*}/stackshot-path.sh"
 : "${SALA_STACKSHOT_DIR=$HOME/stackshot}"
 agent_name_ok() {  # <name> → 0 when it is an agent name by sala's rule: lowercase letters, digits and dashes, no dash at either end, at most SALA_AGENT_NAME_MAX

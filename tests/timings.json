@@ -101,7 +101,6 @@
   "tests/regenpr.sh": 19.5,
   "tests/registration-e2e.sh": 0.0,
   "tests/release-daily.sh": 6.5,
-  "tests/release-legacy.sh": 263.0,
   "tests/release.sh": 59.0,
   "tests/rename.sh": 195.5,
   "tests/renamesleeper.sh": 9.0,
