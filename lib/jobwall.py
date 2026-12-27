@@ -787,6 +787,29 @@ def add_reply(replies, key, model, tokens):
     replies[key] = [model, [max(a, b) for a, b in zip(tokens, old[1], strict=True)] if old else tokens]
 
 
+def count_line(replies, line, start, path):
+    """Add the reply of one transcript LINE to REPLIES when it is one since START. A token count that is none raises Unknown, a line that does not
+    parse raises what parsing it raised."""
+    if not line.strip():
+        return
+    row = json.loads(line)
+    message = row.get("message") if isinstance(row, dict) else None
+    if not isinstance(message, dict) or "usage" not in message:
+        return
+    use = message["usage"]
+    when = datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+    split = use.get("cache_creation") or {}
+    w5, w1 = split.get("ephemeral_5m_input_tokens"), split.get("ephemeral_1h_input_tokens")
+    if w5 is None and w1 is None:
+        w5, w1 = use.get("cache_creation_input_tokens"), 0
+    counts = (use.get("input_tokens"), w5, w1, use.get("cache_read_input_tokens"), use.get("output_tokens"))
+    if any(v is not None and (type(v) not in (int, float) or not v >= 0) for v in counts):
+        raise Unknown("a token count of %s is no count" % path)
+    if when >= start:
+        key = str(message.get("id") or hashlib.sha256(line.encode()).hexdigest())
+        add_reply(replies, key, str(message.get("model")), [int(v or 0) for v in counts])
+
+
 def replies_since(config_dir, start):
     """{reply id: [model, [five token counts]]} of the transcripts under CONFIG_DIR since START. No transcripts folder holds none; a folder, a file or
     a line that cannot be read or parsed raises Unknown."""
@@ -806,24 +829,7 @@ def replies_since(config_dir, start):
                     raise Unknown("%s is no file" % path)
                 with open(path, encoding="utf-8") as f:
                     for line in f:
-                        if not line.strip():
-                            continue
-                        row = json.loads(line)
-                        message = row.get("message") if isinstance(row, dict) else None
-                        if not isinstance(message, dict) or "usage" not in message:
-                            continue
-                        use = message["usage"]
-                        when = datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
-                        split = use.get("cache_creation") or {}
-                        w5, w1 = split.get("ephemeral_5m_input_tokens"), split.get("ephemeral_1h_input_tokens")
-                        if w5 is None and w1 is None:
-                            w5, w1 = use.get("cache_creation_input_tokens"), 0
-                        counts = (use.get("input_tokens"), w5, w1, use.get("cache_read_input_tokens"), use.get("output_tokens"))
-                        if any(v is not None and (type(v) not in (int, float) or not v >= 0) for v in counts):
-                            raise Unknown("a token count of %s is no count" % path)
-                        if when >= start:
-                            key = str(message.get("id") or hashlib.sha256(line.encode()).hexdigest())
-                            add_reply(replies, key, str(message.get("model")), [int(v or 0) for v in counts])
+                        count_line(replies, line, start, path)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as e:
         raise Unknown("the transcripts under %s were not read: %s" % (config_dir, one_line(e))) from e
     return replies
