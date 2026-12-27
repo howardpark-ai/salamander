@@ -22,7 +22,7 @@ unset TMUX TMUX_PANE XDG_STATE_HOME XDG_CONFIG_HOME SALA_SESSIONS_FILE SALA_STAT
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d /tmp/sala-member.XXXXXX) || exit 1
 exec 9<"$T"; flock 9
-trap 'rm -rf "$T"' EXIT
+trap 'TMUX_TMPDIR="$T" "${REALTMUX:-false}" -L member kill-server >/dev/null 2>&1; rm -rf "$T"' EXIT
 FAILED=0
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; FAILED=1; }
@@ -33,6 +33,7 @@ mkdir -p "$T/bin" "$H" "$T/secret"
 for c in bash sh env sed grep awk cat cp mv rm ln ls mkdir chmod readlink dirname basename id head tail sort tr cut date stat mktemp flock touch find wc uname sleep timeout tee cmp xargs python3 git; do
   p=$(command -v "$c") && ln -s "$p" "$T/bin/$c"
 done
+REALTMUX=$(command -v tmux) || REALTMUX=tmux
 for c in claude uv caddy ttyd tmux systemctl loginctl ssh; do
   printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$c" "$T" >"$T/bin/$c"; chmod +x "$T/bin/$c"
 done
@@ -137,6 +138,20 @@ is "a node install ends 0 and leaves another user's key file alone" '[ $rc = 0 ]
 [ $rc = 0 ] || sed 's/^/    /' "$T/node"
 is "a node: no chat session, no unit-gap pass" 'grep -qxF "SALA_CHAT_SESSION=" "$NCFG" && grep -qxF SALA_UNIT_GAPS=off "$NCFG"'
 is "a node: units are linked to the checkout, no roles, no update timer" '[ "$(readlink "$NU/sala-watch.timer")" = "$NH/salamander/systemd/sala-watch.timer" ] && [ -L "$NU/sala-follow.service" ] && [ ! -e "$NH/cos" ] && [ ! -e "$NU/sala-member-update.timer" ]'
+# sala-follow on a fresh account: Claude Code has not run, so there is no ~/.claude/sessions yet
+env -i HOME="$NH" PATH="$T/bin" LANG=C.UTF-8 timeout 3 "$UB/sala" follow >"$T/follow" 2>&1; rc=$?
+is "a node: sala follow stays up before Claude Code has made its sessions folder" '[ $rc = 124 ] && [ -d "$NH/.claude/sessions" ]'
+[ $rc = 124 ] || sed 's/^/    /' "$T/follow"
+# the tmux server: the unit's own command, run by the real tmux on a private socket, leaves a server that holds no session
+is "a node: tmux.service is linked and enabled" '[ "$(readlink "$NU/tmux.service")" = "$NH/salamander/contrib/member/systemd/tmux.service" ] && enabled tmux.service && grep -qx "WantedBy=default.target" "$NU/tmux.service"'
+start=$(sed -n 's|^ExecStart=/usr/bin/tmux ||p' "$NU/tmux.service" 2>/dev/null)
+tm() { env -u TMUX TMUX_TMPDIR="$T" "$REALTMUX" -L member -f /dev/null "$@"; }
+eval "tm ${start:-no-such-command}" >/dev/null 2>&1; rc=$?
+is "a node: the unit's command leaves a server up with no session" '[ $rc = 0 ] && tm list-sessions >/dev/null 2>&1 && [ -z "$(tm list-sessions)" ]'
+tm kill-server >/dev/null 2>&1
+rm "${NU:?}/tmux.service"; printf '[Service]\nExecStart=/bin/true\n' >"$NU/tmux.service"; cp "$NU/tmux.service" "$T/own-tmux"; : >"$T/calls"; node >"$T/node" 2>&1
+is "a node: a tmux.service already written there is left alone" '[ ! -L "$NU/tmux.service" ] && cmp -s "$T/own-tmux" "$NU/tmux.service" && ! enabled tmux.service'
+rm "${NU:?}/tmux.service"; : >"$T/calls"; node >"$T/node" 2>&1
 for u in $HOMEUNITS; do is "without --home-jobs $u is not there" '[ ! -e "$NU/$u" ] && ! enabled "$u"'; done
 : >"$T/calls"; node --home-jobs >"$T/node" 2>&1; rc=$?
 is "--home-jobs ends 0 and names the chat session" '[ $rc = 0 ] && grep -qxF SALA_CHAT_SESSION=acme-cos "$NCFG" && ! grep -q "^SALA_UNIT_GAPS=" "$NCFG"'
