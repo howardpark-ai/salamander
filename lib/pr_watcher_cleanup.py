@@ -146,7 +146,7 @@ class Api:
             raw = e.read()
             status = e.code
         except Exception as e:  # URLError, timeout, reset
-            raise ApiError("%s %s: %s" % (method, path.split("?")[0], type(e).__name__))
+            raise ApiError("%s %s: %s" % (method, path.split("?")[0], type(e).__name__)) from e
         try:
             return status, json.loads(raw.decode("utf-8", "replace")) if raw.strip() else None
         except ValueError:
@@ -167,8 +167,8 @@ def load_api():
     try:
         with open(creds_path(), encoding="utf-8") as f:
             oauth = json.load(f).get("claudeAiOauth") or {}
-    except (OSError, ValueError):
-        raise ApiError("no readable sign-in at %s" % creds_path())
+    except (OSError, ValueError) as e:
+        raise ApiError("no readable sign-in at %s" % creds_path()) from e
     token = oauth.get("accessToken")
     if not token:
         raise ApiError("the sign-in has no access token")

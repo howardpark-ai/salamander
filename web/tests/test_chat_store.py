@@ -24,6 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 from sala_web import chatstore as CS
+from sala_web import chatturns as CT
 from sala_web import transcript as TR
 from test_chat_thread import write
 from test_chatturns import OWNER, assistant, human, peer
@@ -451,6 +452,135 @@ def test_the_terminals_copy_of_a_web_message_is_claimed_not_doubled(tmp_path):
     CS.write_input(root, NAME, "same words", "hook-prompt", ts_ms=3000)     # a second copy: nothing left to claim, it is the terminal's own
     rows = CS.read(root, NAME)
     assert [(r["src"], r["body"]) for r in rows] == [("web", "same words"), ("hook-prompt", "same words")]
+
+
+PASTE = "made up line one\nline two\nline three\nline four"
+
+
+def numbered(text: str, line_id: str) -> str:
+    """`text` as the web chat types it: the stamp ends it, naming the store line."""
+    return f"{text}\n\n<system-reminder>sent from: PC web; msg {line_id.rsplit(':', 1)[1]}</system-reminder>"
+
+
+def pasted(text: str) -> str:
+    """A long paste as Claude Code puts it in the prompt: the stamp that ends it is inside the tags."""
+    return f'<pasted_content id="c7ce">\n{text}\n</pasted_content id="c7ce">'
+
+
+def claims(root) -> list[str]:
+    return [r["ref"] for r in CS._raw(root, NAME, stem=CS.write_stem(root, NAME)) if r.get("kind") == "claim"]
+
+
+def test_a_wrapped_paste_is_claimed_by_the_number_in_its_stamp(tmp_path):
+    root = state(tmp_path)
+    image = [("/srv/demo/work/shot.png", True)]     # the chip that opens the prompt is this upload's
+    CS.write_input(root, NAME, PASTE, "web", ts_ms=1000, uploads=image)
+    second = CS.write_input(root, NAME, PASTE, "web", ts_ms=1500, uploads=image)     # the same words twice: only the number tells them apart
+    CS.write_input(root, NAME, "[Image #1] \n\n" + pasted(numbered(PASTE, second)), "hook-prompt", ts_ms=2000)
+    assert claims(root) == [second]
+    assert [r["src"] for r in CS.read(root, NAME)] == ["web", "web"]
+
+
+def test_a_wrapped_paste_with_no_stamp_is_claimed_by_its_words(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, PASTE, "web", ts_ms=1000)     # a client nobody knows is not stamped
+    CS.write_input(root, NAME, pasted(PASTE), "hook-prompt", ts_ms=2000)
+    assert claims(root) == [web] and [r["src"] for r in CS.read(root, NAME)] == ["web"]
+
+
+def test_a_message_typed_again_while_its_turn_runs_is_claimed_again(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, PASTE, "web", ts_ms=1000)
+    prompt = pasted(numbered(PASTE, web))
+    CS.write_input(root, NAME, prompt, "hook-prompt", ts_ms=2000)
+    CS.write_input(root, NAME, prompt, "hook-prompt", ts_ms=3000)     # taken back with another message and typed again
+    assert claims(root) == [web, web] and [r["src"] for r in CS.read(root, NAME)] == ["web"]
+    CS.write_turn_end(root, NAME, ts_ms=4000)
+    CS.write_input(root, NAME, prompt, "hook-prompt", ts_ms=5000)     # sent once more from the terminal's history: a prompt of its own
+    assert [r["src"] for r in CS.read(root, NAME)] == ["web", "hook-prompt"]
+
+
+def test_a_number_that_names_a_cancelled_line_claims_nothing(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, PASTE, "web", ts_ms=1000)
+    CS.append(root, NAME, frm="user", to=NAME, kind="void", ref=web, src="web", ts_ms=1500)
+    CS.write_input(root, NAME, pasted(numbered(PASTE, web)), "hook-prompt", ts_ms=2000)
+    assert claims(root) == [] and [(r["src"], r["status"]) for r in CS.read(root, NAME)] == [("web", "refused"), ("hook-prompt", "ok")]
+
+
+def test_a_stamp_quoted_inside_the_words_names_no_line(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, "a made up message still on its way", "web", ts_ms=1000)
+    CS.write_input(root, NAME, pasted(numbered("an old one", web) + "\nwhat did that mean?"), "hook-prompt", ts_ms=2000)
+    assert claims(root) == [] and [r["src"] for r in CS.read(root, NAME)] == ["web", "hook-prompt"]
+
+
+def test_a_recalled_message_with_new_words_is_stored(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, PASTE, "web", ts_ms=1000)
+    CS.write_input(root, NAME, pasted(numbered(PASTE, web)), "hook-prompt", ts_ms=2000)
+    other = "other words typed over the recalled ones"     # the turn was interrupted, so no turn end is written
+    CS.write_input(root, NAME, numbered(other, web), "hook-prompt", ts_ms=3000)
+    assert [(r["src"], r["body"]) for r in CS.read(root, NAME)] == [("web", PASTE), ("hook-prompt", other)] and claims(root) == [web]
+
+
+def test_words_added_to_a_message_that_never_went_in_are_stored(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, PASTE, "web", ts_ms=1000)
+    longer = PASTE + "\nand one more line added at the terminal"
+    CS.write_input(root, NAME, pasted(numbered(longer, web)), "hook-prompt", ts_ms=2000)
+    assert [r["body"] for r in CS.read(root, NAME)][0] == PASTE and len(CS.read(root, NAME)) == 2 and claims(root) == []
+
+
+def test_a_stamp_copied_from_elsewhere_claims_no_line_with_other_words(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, "a made up message still on its way", "web", ts_ms=1000)
+    CS.write_input(root, NAME, numbered("different words", web), "hook-prompt", ts_ms=1000 + 3 * CS.DAY_MS)
+    assert [r["src"] for r in CS.read(root, NAME)] == ["web", "hook-prompt"] and claims(root) == []
+
+
+def test_words_typed_above_a_web_message_in_one_prompt_are_stored(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, PASTE, "web", ts_ms=1000)
+    CS.write_input(root, NAME, "typed at the terminal first\n" + numbered(PASTE, web), "hook-prompt", ts_ms=2000)
+    rows = CS.read(root, NAME)
+    assert [r["src"] for r in rows] == ["web", "hook-prompt"] and rows[1]["body"].startswith("typed at the terminal first") and claims(root) == []
+
+
+def test_a_recalled_message_never_claims_another_line_with_the_same_words(tmp_path):
+    root = state(tmp_path)
+    first = CS.write_input(root, NAME, PASTE, "web", ts_ms=1000)
+    CS.write_input(root, NAME, pasted(numbered(PASTE, first)), "hook-prompt", ts_ms=1500)
+    CS.write_turn_end(root, NAME, ts_ms=2000)
+    second = CS.write_input(root, NAME, PASTE, "web", ts_ms=3000)     # still waiting when the first is sent again from history
+    CS.write_input(root, NAME, pasted(numbered(PASTE, first)), "hook-prompt", ts_ms=4000)
+    CS.write_input(root, NAME, pasted(numbered(PASTE, second)), "hook-prompt", ts_ms=5000)
+    assert claims(root) == [first, second] and [r["src"] for r in CS.read(root, NAME)] == ["web", "web", "hook-prompt"]
+
+
+@pytest.mark.parametrize("stamped", [True, False])
+def test_a_message_cut_in_the_store_is_still_claimed_by_all_its_words(tmp_path, stamped):
+    root = state(tmp_path)
+    long = "made up line\n" * (CT.TEXT_MAX // 10) + "the end"
+    web = CS.write_input(root, NAME, long, "web", ts_ms=1000)
+    assert len(CS.read(root, NAME)[0]["body"]) == CT.TEXT_MAX
+    CS.write_input(root, NAME, pasted(numbered(long, web) if stamped else long), "hook-prompt", ts_ms=2000)
+    assert claims(root) == [web] and len(CS.read(root, NAME)) == 1
+
+
+def test_words_changed_past_the_cut_are_not_claimed(tmp_path):
+    root = state(tmp_path)
+    long = "made up line\n" * (CT.TEXT_MAX // 10) + "the end"
+    web = CS.write_input(root, NAME, long, "web", ts_ms=1000)
+    CS.write_input(root, NAME, pasted(numbered(long + " and more", web)), "hook-prompt", ts_ms=2000)
+    assert claims(root) == [] and [r["src"] for r in CS.read(root, NAME)] == ["web", "hook-prompt"]
+
+
+def test_characters_the_terminal_drops_do_not_part_the_two_copies(tmp_path):
+    root = state(tmp_path)
+    web = CS.write_input(root, NAME, "a cafe" + chr(0x301) + " note" + chr(0x200B) + "\ntwo\nthree\nfour", "web", ts_ms=1000)
+    CS.write_input(root, NAME, pasted(numbered("a caf" + chr(0xE9) + " note\ntwo\nthree\nfour", web)), "hook-prompt", ts_ms=2000)
+    assert claims(root) == [web] and len(CS.read(root, NAME)) == 1
 
 
 def test_a_delivered_message_is_not_the_owners_input(tmp_path):

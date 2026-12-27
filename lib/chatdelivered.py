@@ -80,8 +80,8 @@ def transcript_of(name, registry_file, projects):
             rows = json.load(f)["sessions"]
         if not isinstance(rows, dict):
             raise ValueError("no sessions object")
-    except (OSError, ValueError, KeyError, TypeError):
-        raise Wrong("no session '%s' (the registry is missing or unreadable)" % name)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise Wrong("no session '%s' (the registry is missing or unreadable)" % name) from e
     try:
         try:
             row = S.resolve(rows, name, True)
@@ -90,7 +90,7 @@ def transcript_of(name, registry_file, projects):
                 raise
             row = S.resolve(rows, name)
     except S.Unresolved as u:
-        raise Wrong(str(u))
+        raise Wrong(str(u)) from u
     ts = [t for t in (row.get("transcripts") or []) if isinstance(t, dict) and t.get("id")]
     return S.transcript_file(projects, ts[-1]["id"]) if ts else None
 

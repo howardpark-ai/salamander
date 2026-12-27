@@ -222,7 +222,7 @@ def mode_sweep():
     for qid in names:
         r = load(qid)
         if not r or r.get("state") == "done": continue
-        f = lambda k: str(r.get(k, "") or "-").replace("\t", " ").replace("\n", " ")
+        f = lambda k, r=r: str(r.get(k, "") or "-").replace("\t", " ").replace("\n", " ")
         print(qid + "\t" + "\t".join(f(k) for k in ("state", "session_id", "cwd", "permission_mode", "tool", "item", "label", "filed")))
     return 0
 
@@ -230,7 +230,7 @@ def mode_sweep():
 def mode_set(qid, *kv):
     r = load(qid)
     if r is None or any(k not in ("item", "filed") for k in kv[0::2]): return 2
-    for k, v in zip(kv[0::2], kv[1::2]): r[k] = v
+    for k, v in zip(kv[0::2], kv[1::2], strict=False): r[k] = v
     save(qid, r); return 0
 
 
