@@ -84,6 +84,13 @@ and no sign-in of a person's is copied in.
 The VM itself comes from stackshot's VM recipe, `vm/create.py` (if stackshot's `main` has none yet, it is on
 howardpark-ai/stackshot pull request 1867). Create it with `--account NAME`, the account whose home and clone paths the sessions
 expect (the default is `member`). On top of it, whoever makes the VM installs the programs under "Before it" and clones this repository to `~/salamander`.
+Once stackshot is cloned too (below), an administrator runs the builder tools script as root, from a checkout the sessions' user cannot write,
+and restarts the VM:
+
+    sudo /path/to/checkout/contrib/member/builder-tools.sh NAME
+
+It installs a C compiler, node and npm, database clients, `gh` (nobody signed in) and Chromium, caps each tmux pane at 8 GB, turns the
+repositories' commit hooks on in the user's clones, and sets `SALA_TEST_BROWSER=required`.
 
 First put stackshot on the VM, which the recipe does not place, and join it with a token minted for this VM. For
 `--github-app-slug` below, the checkout must include the `vm-github-tokens` command (howardpark-ai/stackshot pull request 1932,
@@ -116,7 +123,8 @@ Then run the install. The recipe's guest already holds the three files it asks f
 - **A daily spend stop.** See below; give the install its two flags.
 - **Git and `gh`** use whatever the machine side placed there. The install sets up neither.
 - **Tests run in the VM.** Its firewall refuses the private networks, so do not install a test launcher or a hook there that sends
-  test or build commands to another machine.
+  test or build commands to another machine. A session runs the tests its change touches and leaves the full run to CI. A web page test
+  with no browser fails there rather than skipping.
 - **The way back** is to push, `salamander retire NAME` in the VM, and start a new session on the first machine. `way-back-test.sh`
   tries both halves with a throwaway session.
 
