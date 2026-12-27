@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A fake stackshot client.py for tests/owner.sh, tests/owner-start.sh and tests/move.sh: the calls lib/owner.py makes, `get owners` and `post owner claim|release|rename|set`, with the real ones' exit codes
 (0 done, 3 the server refused, 1 no answer). `post project-agent` (the spawn gate's registration) is always refused. Records live in $FAKE_OWNER_DIR/owners.json; this machine is $FAKE_OWNER_ME (`box-one` when unset). A file $FAKE_OWNER_DIR/down stands for a server
-that does not answer, $FAKE_OWNER_DIR/deny for one that refuses this machine's token, $FAKE_OWNER_DIR/status for one that answers with the HTTP status written in it, $FAKE_OWNER_DIR/norelease for one that has no release. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
+that does not answer, $FAKE_OWNER_DIR/deny for one that refuses this machine's token, $FAKE_OWNER_DIR/status for one that answers with the HTTP status written in it, $FAKE_OWNER_DIR/norelease for one that has no release; $FAKE_OWNER_DIR/late loses the answer of the next `set` to another machine and applies it later. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
 import json
 import os
 import sys
@@ -9,6 +9,27 @@ import sys
 ME = os.environ.get("FAKE_OWNER_ME", "box-one")
 DIR = os.environ["FAKE_OWNER_DIR"]
 STORE = os.path.join(DIR, "owners.json")
+
+
+def late(owners):
+    """A write whose caller gave up (`late` present) lands after the second read that follows it, if the record still has the epoch it named."""
+    path = os.path.join(DIR, "late.call")
+    if not os.path.exists(path):
+        return
+    with open(path) as f:
+        call = json.load(f)
+    call["reads"] += 1
+    if call["reads"] < 2:
+        with open(path, "w") as f:
+            json.dump(call, f)
+        return
+    os.remove(path)
+    name, epoch, to, state = call["args"]
+    rec = owners.get(name)
+    if rec and rec["epoch"] == int(epoch):
+        owners[name] = {"machine": to, "epoch": int(epoch) + 1, "state": state}
+        with open(STORE, "w") as f:
+            json.dump(owners, f)
 
 
 def main(argv):
@@ -31,6 +52,7 @@ def main(argv):
         owners = {}
     if argv == ["get", "owners"]:
         print(json.dumps({"machine": ME, "owners": owners}))
+        late(owners)
         return 0
     if argv[:2] == ["post", "project-agent"]:
         print("stackshot: not listed [403] refused by the test", file=sys.stderr)
@@ -39,6 +61,12 @@ def main(argv):
         return 2
     op, rest = argv[2], argv[3:]
     name = rest[0]
+    if os.path.exists(os.path.join(DIR, "late")) and op == "set" and rest[2] != ME:
+        os.remove(os.path.join(DIR, "late"))
+        with open(os.path.join(DIR, "late.call"), "w") as f:
+            json.dump({"args": rest, "reads": 0}, f)
+        print("[0] server not reached")
+        return 1
     rec = owners.get(name)
     if op == "claim":
         if rec and (rec["machine"] != ME or rec["state"] != "owned"):

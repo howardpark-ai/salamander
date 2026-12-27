@@ -381,6 +381,14 @@ OUT=$(sala 2 move --settle $N-o 2>&1)
 [ -z "$(left)" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
 drop o
 
+echo "== a commit write that lands late: the source takes the record back before it discards anything"
+new l 54 || exit 1
+touch "$BASE/srv/late"
+OUT=$(sala 1 move $N-l --to box-2 2>&1)
+settled l 54 2 && ok "it landed first: the move is carried forward, the staged copy kept" || bad "late commit: $OUT $(state l 54)"
+rm -f "${BASE:?}/srv/late" "${BASE:?}/srv/late.call"
+drop l
+
 echo "== an undone move leaves the source session running where it was"
 export SALA_EXIT_WAIT=10
 pane_up() {  # <suffix> <n> → the session's own pane runs its claude, not marked asleep
@@ -396,7 +404,14 @@ new j 51 || exit 1
 holder 51 || bad "no second claude"
 OUT=$(sala 1 move $N-j --to box-2 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "another claude" && pane_up j 51 && [ -z "$(left)" ] && ok "a second claude on the conversation: refused before anything is stopped" || bad "holder (rc=$rc): $OUT $(state j 51)"
-tm 1 kill-session -t =holder; drop j
+tm 1 kill-session -t =holder
+# the same with a second map row on the conversation, as a rename leaves one
+MAP="$BASE/h1/.local/state/salamander/pane-map.tsv"
+awk -F'\t' -v OFS='\t' -v from="$N-j" '$1==from {$1="holder"; print}' "$MAP" > "$BASE/row" && cat "$BASE/row" >> "$MAP"
+holder 51 || bad "no second claude"
+OUT=$(sala 1 move $N-j --to box-2 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "another claude" && pane_up j 51 && [ -z "$(left)" ] && ok "a second map row on the conversation does not hide its claude" || bad "second row (rc=$rc): $OUT $(state j 51)"
+tm 1 kill-session -t =holder; sed -i '/^holder\t/d' "$MAP"; drop j
 new y 52 || exit 1
 cat > "$BASE/at-check" <<HOOK
 "$BASE/on" 1 bash -c 'tmux new-session -d -s holder -c "$WORK" -e FAKE_SESSION_ID=$(uuid 52) -e FAKE_NAME=holder && tmux send-keys -t holder claude Enter'

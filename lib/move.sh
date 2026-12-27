@@ -38,11 +38,11 @@ mv_commit_id() { git -C "$1" rev-parse HEAD 2>/dev/null || echo none; }
 mv_uuid_ok() { [[ $1 =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; }   # a bundle's conversation id reaches `claude --resume`
 # mv_private <folder…>: made, and the owner's alone: a bundle holds transcripts
 mv_private() { mkdir -p "$@" && chmod 700 "$@"; }
-# mv_busy_why <session> <uuid> → 0 with the reason when a pane of it holds what a move would end or leave behind: another conversation, or a command
+# mv_busy_why <session> <uuid> [committed] → 0 with the reason when a pane of it holds what a move would end or leave behind: another conversation, or a command
 mv_busy_why() {
     local pn pp c kp q k sid
-    # a claude on it is another row's own when the conversation's row is under another name (moved back renamed, before this settle)
-    [ -n "$(ledger_uuid_rows "$2" "$1")" ] || ! mv_other_why "$1" "$2" || return 0
+    # only after the commit: a claude on it is another row's own when the conversation's row is under another name (moved back renamed, before this settle)
+    { [ -n "${3:-}" ] && [ -n "$(ledger_uuid_rows "$2" "$1")" ]; } || ! mv_other_why "$1" "$2" || return 0
     tmux has-session -t "=$1" 2>/dev/null || return 1
     while read -r pn pp; do
         c=$(claude_pid_under "$pp" || true)
@@ -251,7 +251,7 @@ mv_forward() {  # <name>: the record names the destination. Finish there, then d
         while read -r pp; do
             [ -z "$pp" ] || [ -z "$(claude_pid_under "$pp" || true)" ] || die "'$name': moved, but a claude runs in its tmux session here; end it by hand, then: salamander move --settle $name"
         done < <(tmux list-panes -s -t "$(tmux_win_t "$name")" -F '#{pane_pid}')
-        why=$(mv_busy_why "$name" "$MVJ_UUID") && die "'$name': moved, but $why; end it by hand, then: salamander move --settle $name"
+        why=$(mv_busy_why "$name" "$MVJ_UUID" committed) && die "'$name': moved, but $why; end it by hand, then: salamander move --settle $name"
         tmux kill-session -t "=$name" || die "'$name': moved, but its tmux session here could not be closed: salamander move --settle $name"
     fi
     if [ -n "$(ledger_row "$name")" ]; then ledger_write retire "$name" || die "'$name': moved, but its pane-map row here stays: salamander move --settle $name"; fi
@@ -264,7 +264,7 @@ mv_forward() {  # <name>: the record names the destination. Finish there, then d
     echo "✅ $name: moved to $MVJ_DEST; its transcripts here are kept, not resumable, under $MV_KEPT"
 }
 mv_settle_out() {  # <name>: by the record, carry the journaled move forward or undo it
-    local name=$1
+    local name=$1 epoch
     mv_journal_read "$name" || return 0
     mv_record "$name" || { echo "✗ $name: $R_WHY — the move stays as it is: salamander move --settle $name" >&2; return 1; }
     if [ "$R_MACHINE" = "$MVJ_DEST" ]; then mv_forward "$name"; return; fi
@@ -273,6 +273,14 @@ mv_settle_out() {  # <name>: by the record, carry the journaled move forward or 
         mv_send "$MVJ_TO" finish "$name" "$MVJ_XFER" >/dev/null 2>&1 || {
             echo "✗ $name: the record names ${R_MACHINE:-nothing} and $MVJ_DEST has not confirmed that it finished this move — left as it is: salamander move --settle $name" >&2; return 1; }
         mv_forward "$name"; return
+    fi
+    if [ "$R_STATE" = moving ]; then
+        # the commit may still be on its way (a call that timed out): take the record at a later epoch first, so it is refused, before anything is discarded
+        epoch=$R_EPOCH
+        owner_py set "$name" "$epoch" "$R_HERE" moving >/dev/null 2>&1 || true
+        mv_record "$name" || { echo "✗ $name: $R_WHY — the move stays as it is: salamander move --settle $name" >&2; return 1; }
+        if [ "$R_MACHINE" = "$MVJ_DEST" ]; then mv_forward "$name"; return; fi
+        [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_EPOCH" != "$epoch" ] || { echo "✗ $name: the record was not taken back: salamander move --settle $name" >&2; return 1; }
     fi
     mv_send "$MVJ_TO" discard "$name" "$MVJ_XFER" >/dev/null 2>&1 || true   # a staged copy left there is never installed: finish asks the record
     mv_py restore --from "$MV_OUT/$name/aside" --projects "$SALA_PROJECTS" || { echo "✗ $name: its transcripts could not be put back: salamander move --settle $name" >&2; return 1; }
