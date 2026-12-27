@@ -79,19 +79,20 @@ function durText(s) {
 /* use and waiting as lines, the overloaded readings shaded; the lines break over a gap. Only numbers go into the markup */
 function graph(h, kind) {
   const use = kind === "cpu" ? 1 : 3, wait = use + 1, limit = h[kind].limit;
-  const x = (t) => (Math.min(GW, Math.max(0, (t - h.from) / (h.to - h.from) * GW))).toFixed(1);
+  const at = (t) => Math.min(GW, Math.max(0, (t - h.from) / (h.to - h.from) * GW));
+  const x = (t) => at(t).toFixed(1);
   const line = (i) => {
     let d = "", last = null;
     for (const p of h.points) {
       if (p[i] == null) { last = null; continue; }
-      const at = x(p[0]) + " " + (GH - p[i]).toFixed(1);
-      d += last != null && p[0] - last <= h.maxStep ? "L" + at : "M" + at + "h0.01";
+      const xy = x(p[0]) + " " + (GH - p[i]).toFixed(1);
+      d += last != null && p[0] - last <= h.maxStep ? "L" + xy : "M" + xy + "h0.01";
       last = p[0];
     }
     return d;
   };
   const shade = h.points.filter((p) => p[wait] != null && p[wait] >= limit)
-    .map((p) => `<rect class="mc-over" x="${x(p[0] - p[5])}" y="0" width="${(x(p[0]) - x(p[0] - p[5])).toFixed(1)}" height="${GH}"/>`).join("");
+    .map((p) => `<rect class="mc-over" x="${x(p[0] - p[5])}" y="0" width="${(at(p[0]) - at(p[0] - p[5])).toFixed(1)}" height="${GH}"/>`).join("");
   const t = document.createElement("template");
   t.innerHTML = `<svg class="mc-graph" viewBox="0 0 ${GW} ${GH}" preserveAspectRatio="none" aria-hidden="true">${shade}`
     + `<path class="mc-use" d="${line(use)}"/><path class="mc-wait" d="${line(wait)}"/></svg>`;

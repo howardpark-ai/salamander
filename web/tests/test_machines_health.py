@@ -1,7 +1,8 @@
-"""lib/machinehealth.py (the readings, the gap rule, the overload rule, whom it asks) and what GET /api/machines says of them.
+"""lib/machinehealth.py (the readings, the gap rule, the overload rule, whom it asks) and what /api/machines says.
 
-What a wrong answer costs: a sleeping machine drawn as idle, a restart drawn as a spike, a busy machine called overloaded, an overloaded
-one called fine, or a figure from WSL read as the whole Windows machine's. Every name here is made up and lives in a temporary folder.
+What a wrong answer costs: a sleeping machine drawn as idle, a restart drawn as a spike, a busy machine called
+overloaded, an overloaded one called fine, or a figure from WSL read as the whole Windows machine's. Every
+name here is made up and lives in a temporary folder.
 """
 
 from __future__ import annotations
@@ -28,13 +29,14 @@ def load():
 
 H = load()
 MEMINFO = "MemTotal: 1000 kB\nMemAvailable: 250 kB\n"
+AVG = "avg10=0.00 avg60=0.00 avg300=0.00"
 
 
 def reading(busy=0, idle=0, cpu_us=0, mem_us=0, boot="boot-1", release="6.0.0-generic", psi=True):
     text = f"{boot}\n{release}\ncpu {busy} 0 0 {idle} 0 0 0 0 0 0\n{MEMINFO}"
     if psi:
-        text += f"psi-cpu some avg10=0.00 avg60=0.00 avg300=0.00 total={cpu_us}\npsi-cpu full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
-        text += f"psi-mem some avg10=0.00 avg60=0.00 avg300=0.00 total=999999999\npsi-mem full avg10=0.00 avg60=0.00 avg300=0.00 total={mem_us}\n"
+        text += f"psi-cpu some {AVG} total={cpu_us}\npsi-cpu full {AVG} total=0\n"
+        text += f"psi-mem some {AVG} total=999999999\npsi-mem full {AVG} total={mem_us}\n"
     return text
 
 
@@ -50,7 +52,7 @@ def test_no_point_where_there_is_nothing_to_say():
     assert H.point(a, H.parse(reading(busy=200, idle=200, boot="boot-2"), 1300)) is None      # restarted
     assert H.point(a, H.parse(reading(busy=200, idle=200), 1000 + H.MAX_STEP_S + 1)) is None  # asleep or not reached
     bare = H.parse(reading(busy=200, idle=200, psi=False), 1300)
-    assert H.point(a, bare)[2::2] == [None, None]                                            # no PSI: not measured, not zero
+    assert H.point(a, bare)[2::2] == [None, None]  # no PSI: not measured, not zero
 
 
 def test_the_side_is_wsl_on_a_wsl_kernel_and_a_non_linux_answer_is_nothing():
@@ -72,7 +74,7 @@ def test_record_adds_points_and_drops_old_ones(tmp_path):
     doc = H.read_doc(tmp_path / "alpha-box.json")
     assert [p[0] for p in doc["points"]] == [1300]
     H.record(tmp_path, "Alpha-Box", H.parse(reading(busy=3, idle=3), 1300 + H.KEEP_S))
-    assert H.read_doc(tmp_path / "alpha-box.json")["points"] == []                             # old ones gone, no point over the long gap
+    assert H.read_doc(tmp_path / "alpha-box.json")["points"] == []  # old ones gone, none over the gap
     H.record(tmp_path, "../x", H.parse(reading(), 1))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["alpha-box.json"]
 
@@ -80,7 +82,8 @@ def test_record_adds_points_and_drops_old_ones(tmp_path):
 def test_what_is_malformed_in_a_file_is_skipped_and_the_machine_recovers(tmp_path):
     good = [1000, 1.0, None, 2.0, None, 300]
     bad = [[], "x", [1, 2], [None, 1, 1, 1, 1, 300], [1000, "9", 1, 1, 1, 300], good]
-    (tmp_path / "alpha-box.json").write_text(json.dumps({"schema": 1, "points": bad, "last": {"boot": "boot-1", "t": "x"}}))
+    last = {"boot": "boot-1", "t": "x"}
+    (tmp_path / "alpha-box.json").write_text(json.dumps({"schema": 1, "points": bad, "last": last}))
     assert H.view(H.read_doc(tmp_path / "alpha-box.json"), 1000)["points"] == [good]
     H.record(tmp_path, "alpha-box", H.parse(reading(busy=1, idle=1), 1300))
     H.record(tmp_path, "alpha-box", H.parse(reading(busy=2, idle=2), 1600))
@@ -89,7 +92,8 @@ def test_what_is_malformed_in_a_file_is_skipped_and_the_machine_recovers(tmp_pat
 
 def test_one_machines_failed_write_does_not_stop_the_others(tmp_path, monkeypatch, capsys):
     (tmp_path / "alpha-box.json").mkdir()                                                    # its write fails
-    monkeypatch.setattr(H, "_lib", lambda *a: type("F", (), {"sala_setting": {"SALA_MACHINE_HEALTH_DIR": str(tmp_path)}.get}))
+    values = {"SALA_MACHINE_HEALTH_DIR": str(tmp_path)}
+    monkeypatch.setattr(H, "_lib", lambda *a: type("F", (), {"sala_setting": values.get}))
     monkeypatch.setattr(H, "targets", lambda setting: [("alpha-box", ""), ("beta-box", "")])
     monkeypatch.setattr(H, "probe", lambda target: reading(busy=1, idle=1))
     assert H.sample() == 0
@@ -118,8 +122,9 @@ def test_a_view_holds_the_last_day_only_and_none_is_no_view():
 
 
 def test_it_asks_the_listed_machines_and_no_retired_one(tmp_path):
-    (tmp_path / "fleet-names.tsv").write_text("alpha-os\talpha-box\ta\nbeta-os\tbeta-box\tb\nold-os\told-box\tc\tretired\n"
-                                              "host-os\thost-box\td\tactive\tsala-fleet-host\n")
+    rows = ["alpha-os\talpha-box\ta", "beta-os\tbeta-box\tb", "old-os\told-box\tc\tretired",
+            "host-os\thost-box\td\tactive\tsala-fleet-host"]
+    (tmp_path / "fleet-names.tsv").write_text("".join(r + "\n" for r in rows))
     (tmp_path / "ssh").mkdir()
     (tmp_path / "ssh" / "fleet.conf").write_text("Host alpha-box\n")
     got = dict(H.targets({"SALA_FLEET_NAMES": str(tmp_path / "fleet-names.tsv")}.get))

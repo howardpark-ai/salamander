@@ -424,7 +424,8 @@ def _follow_state_dir() -> Path:
 
 
 def _machine_health_dir() -> Path:
-    """Where lib/machinehealth.py keeps each machine's readings: SALA_WEB_MACHINE_HEALTH_DIR, else sala's SALA_MACHINE_HEALTH_DIR, else $XDG_STATE_HOME/machine-health."""
+    """Where lib/machinehealth.py keeps each machine's readings: SALA_WEB_MACHINE_HEALTH_DIR, else sala's
+    SALA_MACHINE_HEALTH_DIR, else $XDG_STATE_HOME/machine-health."""
     v = _web_setting("SALA_WEB_MACHINE_HEALTH_DIR") or sala_setting("SALA_MACHINE_HEALTH_DIR")
     return Path(v).expanduser() if v else _state_home() / "machine-health"
 
