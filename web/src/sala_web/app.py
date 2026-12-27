@@ -824,16 +824,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
                            opened_upto=st.read_state.opened_upto, may=signin_gate.may_notify)   # Web Push (notify.py)
 
     def _drop_app_push(request: Request) -> None:
-        """A sign-out ends the request's emergency session; by an identified owner it ends the app's notifications too (a request with no identity
-        removes none)."""
+        """A sign-out ends the request's emergency session; by an identified owner it ends the web terminals and the app's notifications too (a request with no
+        identity ends and removes none)."""
         emergency_links.sign_out(request.headers.get("cookie"))
-        emergency_button.tick()      # the button's session ended: its web terminals too
+        emergency_button.tick()      # an emergency session ended: its web terminals too
         email = owners.email_of(request)
         if email is None:
             return
-        if owners.gated():        # its own subscriptions only, so a refused account's sign-out ends no one else's and asks nothing
+        owner = owners.is_owner(request)
+        if owner:
+            signin_gate.end_terminals()      # ttyd's connections outlive the cookie
+        if owners.gated():        # its own subscriptions only, so a refused account's sign-out ends no one else's
             who = email
-        elif owners.is_owner(request):
+        elif owner:
             who = None
         else:
             return

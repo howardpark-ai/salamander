@@ -14,7 +14,8 @@ An answer is held in memory until it expires (10 minutes at most) and never on d
 Nothing runs past a yes's expiry. The web terminals are another program's (ttyd), reached through the proxy, so this server cannot tell whose each one is: when
 an admitted identity stops being admitted, and when a server starts with the gate on, all of them are ended. The tmux sessions stay, and a terminal opened
 again is judged at its open. Where live terminals go through a relay this is no guarantee (only an identity held here is acted on): stackshot's relay gives it.
-A terminal of an emergency link's sign-in has none.
+An emergency session's end, and the owner's sign-out from this server, end
+them too (emergency_button.py, app.py).
 
 The emergency way in (routes_emergency.py) never waits on an answer: the link asks nothing, and the button opens only while there is none. Each yes or no this
 gate hears is passed on (`on_answer`), a no that came late included (signin_check.ask_late): a no shuts the button and ends its session, and `recheck` asks at
@@ -52,7 +53,7 @@ WAIT_S = SIC.WAIT_S + 0.5       # how long a request waits for the answer; the p
 SHORT_S = 5                     # a no answer (or an answer already past its expiry) is held this long
 WATCH_S = 15                    # how often the watcher looks
 UNAVAILABLE = "unavailable"
-ATTACH = Path(__file__).resolve().parents[2] / "contrib" / "sala-web-ttyd-attach"      # what contrib/sala-web-ttyd.service runs for each web terminal
+TTYD = b"ttyd"                  # the program whose children are the web terminals
 CLOSED = "Everyone is refused (503), an emergency link (`sala sign-in-link`) aside."
 NO_URL = "SALA_SIGNIN_CHECK_URL names no http or https address. " + CLOSED
 NO_PASS = ("no pass for this server's sala-web key (not enrolled, not approved, or the board server does not answer: salamander-stackshot-key.log says "
@@ -84,12 +85,11 @@ class _Held:
         self.asked = float("-inf")          # time.monotonic of the last question
 
 
-def web_terminals(attach: Path = ATTACH) -> list[int]:
-    """The processes this user's ttyd runs for its web terminals: the children of a `ttyd` whose command line names this checkout's attach script. Empty
-    where there is no /proc."""
-    want = os.path.realpath(attach)
+def web_terminals() -> list[int]:
+    """The processes this user's ttyd runs for its web terminals: every child of a `ttyd`. Only ttyd starts them, so whatever it runs counts, whatever that
+    program is called and wherever it is installed; a tmux attach from ssh or a desktop terminal has another parent. Empty where there is no /proc."""
     proc = Path("/proc")
-    ours: dict[int, bool] = {}
+    ttyd: dict[int, bool] = {}
     found = []
     try:
         names = os.listdir(proc)
@@ -102,13 +102,11 @@ def web_terminals(attach: Path = ATTACH) -> list[int]:
             if os.stat(proc / name).st_uid != os.getuid():
                 continue
             parent = int((proc / name / "stat").read_bytes().rsplit(b")", 1)[1].split()[1])     # "pid (command) state ppid ..."
-            if parent not in ours:
-                argv = (proc / str(parent) / "cmdline").read_bytes().split(b"\0")
-                ours[parent] = os.path.basename(argv[0]) == b"ttyd" and any(
-                    a.startswith(b"/") and os.path.realpath(os.fsdecode(a)) == want for a in argv[1:])
+            if parent not in ttyd:
+                ttyd[parent] = os.path.basename((proc / str(parent) / "cmdline").read_bytes().split(b"\0")[0]) == TTYD
         except (OSError, ValueError, IndexError):
             continue          # the process ended while being read
-        if ours[parent]:
+        if ttyd[parent]:
             found.append(int(name))
     return sorted(found)
 
@@ -118,10 +116,10 @@ def web_key_pass(base: str) -> bool:
     return bool(FP.form_pass(base, web=True))
 
 
-def end_web_terminals(attach: Path = ATTACH) -> None:
+def end_web_terminals() -> None:
     """Hang up each web terminal (SIGHUP): a tmux client detaches and its session stays."""
     ended = 0
-    for pid in web_terminals(attach):
+    for pid in web_terminals():
         try:
             os.kill(pid, signal.SIGHUP)
             ended += 1
