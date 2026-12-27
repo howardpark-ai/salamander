@@ -324,6 +324,14 @@ def test_a_renamed_front_agent_is_found_by_its_id_and_an_entry_with_no_id_by_its
     assert got == [("alpha-two", "/t/alpha-two.jsonl"), ("beta-one", "/t/beta-one.jsonl")]
 
 
+def test_a_front_agent_on_no_project_is_read_by_its_row():
+    sessions = [SimpleNamespace(name="acme-cos", session_id="s1", agent_id="id-001", surface=None, row_role="front"),
+                SimpleNamespace(name="acme-cos-back", session_id="s2", agent_id="id-002", surface=None, row_role="back"),
+                SimpleNamespace(name="mapped", session_id="s3", agent_id=None, surface=None, row_role="front")]
+    roles = {"mapped": {"role": "back"}}   # the map's entry wins over the row
+    assert V.front_targets(sessions, roles, lambda s: f"/t/{s.name}.jsonl") == [("acme-cos", "/t/acme-cos.jsonl")]
+
+
 def test_a_restart_does_not_replay(world):
     w = world
     add(w, line("u1", WORDS))

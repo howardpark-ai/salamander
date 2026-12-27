@@ -283,6 +283,7 @@ agents a back agent. No new source, no guessing from a name.
   retired row or an unknown name).
 - **A row is left, with its reason, when** it is a side session (a side session is on no agents map), it is on no project's map, it is on the maps of several
   projects, or its row already names another project than the record does. A retired project in the record is skipped.
+- **The board's own front or back agent on no project** (the roster's `fields`; its entry there lists no project) is not left: its row takes that side as its role and no project.
 - **A role already on a row is never overwritten**, and a row with a project but no role is given the role from the record only when the project agrees.
   A row given a project and a role loses its throwaway tag, as with `tag --project/--role`.
 - **The record cannot answer** (missing, older than the max age, not JSON, another schema): exit 4 with the reason on stderr and nothing written.

@@ -83,9 +83,18 @@ def lead_of(record: Path, key) -> str | None:
     return None
 
 
-def answer(registry: Path, record: Path, ref: str) -> dict:
+def board_lead(roster: dict, name) -> str | None:
+    """The board's front agent, when `name` is the board's own front or back agent and is on no project (stackshot's roster: `fields`, and its entry lists none); else None."""
+    fields, agents = roster.get("fields"), roster.get("agents")
+    if not isinstance(fields, dict) or not isinstance(agents, dict) or name not in (fields.get("front"), fields.get("back")):
+        return None
+    entry = agents.get(name)
+    return fields.get("front") if isinstance(entry, dict) and not entry.get("projects") else None
+
+
+def answer(registry: Path, record: Path, ref: str, roster: dict | None = None) -> dict:
     row = find(S.load_registry_rows(registry), ref)
     if row is None:
         return {"found": False}
     return {"found": True, "state": "retired" if row.get("state") == "retired" else "live", "name": row.get("name"), "agentId": row["id"],
-            "project": row.get("project"), "role": row.get("role"), "retired_at": row.get("retired_at"), "lead": lead_of(record, row.get("project"))}
+            "project": row.get("project"), "role": row.get("role"), "retired_at": row.get("retired_at"), "lead": lead_of(record, row.get("project")) or board_lead(roster or {}, row.get("name"))}

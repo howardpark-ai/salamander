@@ -208,6 +208,15 @@ class Seats:
         fields = d.get("fields")
         return next((side for side in ("front", "back") if isinstance(fields, dict) and fields.get(side) == name), ""), ""
 
+    def own_side(self, name):
+        """board_side, for the board's own agent only while it is on no project: its entry on the default board's roster lists none. An agent on a project is answered by the project record."""
+        side, why = self.board_side(name)
+        if side:
+            e = self._read("")[0]["agents"].get(name)
+            if not isinstance(e, dict) or e.get("projects"):
+                return "", ""
+        return side, why
+
     def of(self, key, p):
         """The Seat of the project with page key KEY; P is its entry in the project record, the fallback."""
         # the record's own reading: a -main agent (SALA_CHAT_SESSION set: any but that front session; unset: one listed front), and its one background agent
@@ -258,12 +267,13 @@ def _main(argv):
     if len(argv) == 2 and argv[0] == "board-of":
         print(Seats("board_of").board_of(argv[1]))
         return 0
-    if len(argv) == 2 and argv[0] == "board-side":   # 0 the side on stdout, 3 not named, 1 cannot answer (why)
-        side, why = Seats("board_side").board_side(argv[1])
+    if len(argv) == 2 and argv[0] in ("board-side", "board-own"):   # 0 the side on stdout, 3 not named, 1 cannot answer (why)
+        seats = Seats("board_side")
+        side, why = (seats.own_side if argv[0] == "board-own" else seats.board_side)(argv[1])
         print(side or why)
         return 0 if side else 1 if why else 3
     if not argv or argv[0] != "board-front" or len(argv) > 2:
-        print("usage: roster.py board-front [PAGE KEY] | board-of SESSION | board-side SESSION", file=sys.stderr)
+        print("usage: roster.py board-front [PAGE KEY] | board-of SESSION | board-side SESSION | board-own SESSION", file=sys.stderr)
         return 2
     print(Seats("one_front").board_front(argv[1] if len(argv) > 1 else ""))
     return 0

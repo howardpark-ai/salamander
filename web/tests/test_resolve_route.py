@@ -183,3 +183,17 @@ def test_the_answer_holds_the_listed_fields_and_nothing_of_the_row_besides(reg):
         assert set(d) == FIELDS, d
         for secret in (SECRET, "subscription-9", "demo-model", "demo-box", live["transcripts"][0]["id"], gone["transcripts"][0]["id"]):
             assert secret not in text
+
+
+@pytest.mark.parametrize("on_project", [True, False])
+def test_the_boards_own_agent_names_the_boards_front_listed_on_a_project_or_on_none(reg, served, on_project):
+    reg.put(row("acme-cos-back", state="retired", role="back", project="infra/acme", retired_at="2026-03-01T10:20:30Z"),
+            row("demo-a-builder", state="retired", role="back", project="infra/acme", retired_at="2026-03-01T10:20:30Z"))
+    agents = {"acme-cos": {"front": True}, "acme-cos-back": {"front": False}} if on_project else {}
+    reg.record({"schema": 1, "projects": {"p1": {"id": "p1", "key": "infra/acme", "agents": agents}}})
+    on = [{"project": "infra/acme"}] if on_project else []
+    roster = {"fields": {"front": "acme-cos", "back": "acme-cos-back"},
+              "agents": {n: {"projects": on} for n in ("acme-cos", "acme-cos-back")}}
+    served["settings"].roster_cmd = ["echo", json.dumps(roster)]
+    assert reg.get("acme-cos-back")[1]["lead"] == "acme-cos"
+    assert reg.get("demo-a-builder")[1]["lead"] == ("acme-cos" if on_project else None)   # no one else gets the board's front

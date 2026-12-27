@@ -2103,6 +2103,11 @@ member_agent_side() {  # <name> → rc 0: stdout front|back · 3 not one of the 
     [ -n "${1:-}" ] && [[ " $SALA_MEMBER_AGENTS " == *" $1 "* ]] || return 3
     roster_run python3 -I "$SALA_ROSTER_PY" board-side "$1"
 }
+# THE BOARD'S OWN AGENTS ON NO PROJECT: the board's record names a front and a back agent (the roster's `fields`), and either may be on no project's agents map. Such an agent
+# is still an agent: the spawn gate and the unregistered-agent watch ask here once the project record has said it lists the name nowhere (lib/roster.py own_side).
+board_own_side() {  # <name> → rc 0: stdout front|back · 3 not one of them, or on a project · 1 the roster cannot answer (stdout: why)
+    roster_run python3 -I "$SALA_ROSTER_PY" board-own "$1"
+}
 stackshot_present() { [ -r "$SALA_PROJECT_RECORD" ] || stackshot_client >/dev/null 2>&1; }   # → 0 when this box has stackshot (a record file or a client); a box without it has nothing to ask (docs/running-without-stackshot.md)
 agent_role_word() {  # <name> <the project's namer, or empty> [the project's name, project_record_agent's line 5] → the role word stackshot's register call takes: the part of NAME after the project's name, else its last dash-part. With the third argument the project's name is that one (empty: none), else the namer's without its ending
     local pre; if [ $# -ge 3 ]; then pre=$3; else pre=$(contact_stem "$2"); fi

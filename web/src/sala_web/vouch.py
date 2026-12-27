@@ -240,12 +240,12 @@ class Vouching:
 
 def front_targets(sessions, roles: dict, path_of: Callable[[object], Path | None]) -> list[Target]:
     """(name, transcript) for each live front agent: the roles map says `front` (by the session's id; by its name only for an entry with no id), a Slack agent (the owner reads it in Slack) and
-    a session the roles map does not know are left out. `path_of(session)` finds the transcript."""
+    a session neither the roles map nor its own registry row calls front are left out (the row answers only when the map has no entry: an agent of no project is on no map). `path_of(session)` finds the transcript."""
     out: list[Target] = []
     by_id = roles_by_id(roles)
     for s in sessions:
         e = role_entry(s, roles, by_id)
-        if e.get("role") != "front" or s.surface == "slack" or e.get("surface") == "slack":
+        if (e.get("role") if e else getattr(s, "row_role", None)) != "front" or s.surface == "slack" or e.get("surface") == "slack":
             continue
         path = path_of(s)
         if path:

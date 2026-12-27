@@ -319,5 +319,17 @@ reset; uw SALA_UNREGISTERED_GRACE=0 SALA_ROSTER_FILE="$HOME/roster.json"
 grep -q 'acme-cos' "$POSTS" && ok "i: with no SALA_MEMBER_AGENTS the same pane is posted" || bad "i: not posted without the setting: $(slurp "$POSTS")"
 $T kill-session -t =acme-cos 2>/dev/null; rm -f "$HOME/roster.json"
 
+echo "== j: the board's own front and back agent: not posted while listed on a project, nor once they are on none"
+# cosroster <projects of each, JSON list> → the roster: acme-cos and acme-cos-back as the board's front and back
+cosroster() { python3 -I -c 'import datetime, json, sys; p = json.loads(sys.argv[1]); print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "projects": {}, "fields": {"front": "acme-cos", "back": "acme-cos-back"}, "agents": {n: {"board": "alpha", "front": n == "acme-cos", "projects": p} for n in ("acme-cos", "acme-cos-back")}}))' "$1" > "$HOME/roster.json"; }
+mk acme-cos aaaaaaaa-1111-4000-8000-000000000009; fake_up acme-cos; mk acme-cos-back aaaaaaaa-1111-4000-8000-00000000000b; fake_up acme-cos-back
+cosroster '[{"project": "projects/delta-demo"}]'; mkrec 5 delta-demo-main acme-cos acme-cos-back; reset; uw SALA_UNREGISTERED_GRACE=0 SALA_ROSTER_FILE="$HOME/roster.json"
+! grep -q 'acme-cos' "$POSTS" && ok "j: listed on a project: neither is posted" || bad "j: listed pair posted: $(slurp "$POSTS")"
+cosroster '[]'; mkrec 5 delta-demo-main; reset; uw SALA_UNREGISTERED_GRACE=0 SALA_ROSTER_FILE="$HOME/roster.json"
+! grep -q 'acme-cos' "$POSTS" && ok "j: on no project: neither is posted" || bad "j: the board's own pair posted: $(slurp "$POSTS")"
+cosroster '[{"project": "projects/delta-demo"}]'; reset; uw SALA_UNREGISTERED_GRACE=0 SALA_ROSTER_FILE="$HOME/roster.json"
+grep -q 'acme-cos' "$POSTS" && ok "j: a roster that puts them on a project the record does not list is no pass: posted" || bad "j: not posted: $(slurp "$POSTS")"
+$T kill-session -t =acme-cos 2>/dev/null; $T kill-session -t =acme-cos-back 2>/dev/null; rm -f "$HOME/roster.json"
+
 [ "$fail" = 0 ] && echo "unregistered: pass" || echo "unregistered: FAIL"
 exit $fail

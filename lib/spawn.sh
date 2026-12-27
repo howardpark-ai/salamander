@@ -510,6 +510,7 @@ if [ "$CWD_GIVEN" = 0 ] && [ -n "${SALA_SPAWN_CWD:-}" ] && [ -z "$FORK" ]; then 
 fi
 # A MEMBER'S OWN AGENT (common.sh member_agent_side): a plain spawn of one takes its side from the board's record and starts in that side's role folder
 MEMBER_SIDE=""; MEMBER_RC=3; MEMBER_SAID=""
+BOARD_SIDE=""   # the board's own front or back agent on no project (common.sh board_own_side), admitted by the gate below
 if [ "$SIDE" = 0 ] && [ -z "$PROJECT$REG_ROLE" ] && [ "$GENERATED" = 0 ]; then
     MEMBER_SAID=$(member_agent_side "$NAME"); MEMBER_RC=$?
     if [ "$MEMBER_RC" = 0 ]; then MEMBER_SIDE=$MEMBER_SAID; [ "$CWD_GIVEN" = 1 ] || CWD="$HOME/cos/$MEMBER_SIDE"; fi
@@ -744,7 +745,9 @@ else
         rec=$(project_record_agent "" "$NAME"); rrc=$?
         case "$rrc" in
             0) GATE_NOTE=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is $GATE_NOTE" ;;
-            3) if [ -n "$REG_ROLE" ] && spawn_can_register; then
+            3) if said=$(board_own_side "$NAME") && [ "${REG_SIDE:-$said}" = "$said" ]; then
+                   BOARD_SIDE=$said; GATE_NOTE="the board's own $said agent, on no project"; spawn_log "gate: '$NAME' is $GATE_NOTE"
+               elif [ -n "$REG_ROLE" ] && spawn_can_register; then
                    hub=$(project_for_name "$NAME") || spawn_gate_refuse 6 "'$NAME' is not on stackshot's project record and sala cannot tell which project to list it on ($hub): spawn it with --project <page key> --role back --mandate <one line>"
                    spawn_register_plan "$hub" "$REG_ROLE" "${REG_SIDE:-back}"
                else spawn_refuse_plain "$(sed -n 1p <<< "$rec")"; fi ;;
@@ -921,8 +924,8 @@ if [ -n "$LANE_OPT" ]; then lane_write "$NAME" "$LANE_OPT" && LANE_ROW=1; fi   #
 if [ -n "$PROJECT" ] && [ -n "$MAPPED" ]; then
     if [ "$ROLE" = none ]; then sessions_set "$NAME" "project=$PROJECT" "no_role=1"; else sessions_set "$NAME" "project=$PROJECT" "role=$ROLE" ${SURFACE:+"surface=$SURFACE"}; fi
 fi   # the session registry's row (phase 1): never fails the spawn
-if [ -n "$MEMBER_SIDE" ] && [ -n "$MAPPED" ]; then sessions_set "$NAME" "role=$MEMBER_SIDE"; fi   # an agent with no project: its role, and no throwaway tag
-if [ -z "$PROJECT$MEMBER_SIDE" ] && [ "$SIDE" = 0 ] && [ -n "$MAPPED" ]; then
+if [ -n "$MEMBER_SIDE$BOARD_SIDE" ] && [ -n "$MAPPED" ]; then sessions_set "$NAME" "role=${MEMBER_SIDE:-$BOARD_SIDE}"; fi   # an agent with no project: its role, and no throwaway tag
+if [ -z "$PROJECT$MEMBER_SIDE$BOARD_SIDE" ] && [ "$SIDE" = 0 ] && [ -n "$MAPPED" ]; then
     # a bare spawn of a name a project lists (its agents map, through stackshot's project record) is that project's agent: its row takes the project and
     # role from the record (sessions.py tag --auto), so the back agents' lane rule and the published registry count it. Any other bare spawn is a
     # throwaway: its row carries the throwaway tag and records the Claude session that started it (common.sh, A THROWAWAY'S SPAWNER)

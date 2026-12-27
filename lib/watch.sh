@@ -1485,6 +1485,7 @@ unregistered_tick() {
             *) continue ;;   # listed (0), or listed with the other role (4, 5): fine; its key goes below
         esac
         unreg_tag_exempt "$sess" && continue   # the registry row may tag it a side session or an auto-generated throwaway
+        board_own_side "$sess" >/dev/null && continue   # the board's own front or back agent, on no project by design
         keep="$keep$k "
         unreg_due "$k" "$now" || continue
         hub=""; hint=""; role='<role>'

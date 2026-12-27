@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 104
+contract-version: 105
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -369,6 +369,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **102** — Sun Dec 27th 2026. Interfaces 25 and 34 (`project-agent-retire`): sala reads the wording of one 400. When the answer's reason holds `is not a hub page: the agents map is kept on <key>;` and `<key>` has a hub page key's shape, `_retire_call_follow` asks a second time about `<key>` (before a pane is closed, and in `forget-row`'s after-the-fact call), and that call's answer is the answer. Any other 400, or a `<key>` sala would not ask about, is the refusal as before. stackshot changes that sentence only with a version bump here. No new route or request field.
 - **103** — Sun Dec 27th 2026. Interface 20 (project record): sala also reads the roster's `fields.front` and `fields.back` (the board record's own two agents; `lib/roster.py board-side`). Only on a machine with `SALA_MEMBER_AGENTS` set: `spawn` accepts those two names with no project, and the unregistered-agent watch passes over them.
 - **104** — Sun Dec 27th 2026. Interface 46: `salamander move` also writes the record, with `post owner set` (the current owner, at the record's epoch).
+- **105** — Sun Dec 27th 2026. Interface 20: the board's own front and back agent (the roster's `fields.front` and `fields.back`) may be on no project. While the project record lists such a name nowhere and the roster lists it with no project, on any machine: `spawn` accepts it, the unregistered-agent watch passes over it, `tag --auto` gives its row that side as the role with no project (`lib/roster.py board-own`), and sala web's `/api/resolve` names the board's front as `lead` for those two. Sala reads only; nothing changes in any call.
 
 ## How each entry reads
 

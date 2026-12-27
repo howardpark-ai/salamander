@@ -275,7 +275,7 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
         # a session's id, id prefix, name or an old name: the session it is now (sessionref.py); the registry and the project record are read at each call
         ref = request.path_params["ref"]
         record = Path(sala_setting("SALA_PROJECT_RECORD") or settings.stackshot_state / "projects.json")
-        out = await run_in_threadpool(SR.answer, settings.sala_state_dir / "sessions.json", record, ref)
+        out = await run_in_threadpool(SR.answer, settings.sala_state_dir / "sessions.json", record, ref, await st.roster.get())
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_harness(request: Request) -> Response:

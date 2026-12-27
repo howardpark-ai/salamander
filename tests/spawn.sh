@@ -1113,9 +1113,10 @@ echo "== a member's own two agents (SALA_MEMBER_AGENTS, contrib/member): on no p
 cat > "$HOME/member-client.py" <<'PY'
 import datetime, json, os, sys
 home = os.environ["HOME"]; a = sys.argv[1:]
+agents = json.load(open(home + "/member-agents")) if os.path.exists(home + "/member-agents") else {}
 if a[:2] != ["get", "roster"] or not os.path.exists(home + "/member-fields"):
     sys.stderr.write("stackshot: not reached [0] connection refused\n"); sys.exit(1)
-print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "agents": {}, "projects": {}, "fields": json.load(open(home + "/member-fields"))}))
+print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "agents": agents, "projects": {}, "fields": json.load(open(home + "/member-fields"))}))
 PY
 mkrec 5 "$REC"; creset; mkdir -p "$HOME/cos/front" "$HOME/cos/back"; S0=$(sessions)
 export SALA_STACKSHOT_CLIENT="$HOME/member-client.py"
@@ -1133,6 +1134,18 @@ for r in rows(json.load(open(sys.argv[1]))): print(r.get("role") or "-", r.get("
 ' "$SALA_SESSIONS_FILE" "$1"; }
 run acme-cos --lane subscription-1
 [ "$RC" = 3 ] && [ "$(sessions)" = "$S0" ] && ok "a machine with no SALA_MEMBER_AGENTS: the board record naming a front changes nothing, the gate refuses the name (exit 3)" || bad "member unset: rc=$RC — $OUT"
+# THE BOARD'S OWN PAIR ON NO PROJECT (no SALA_MEMBER_AGENTS): the roster lists each with no project and names them front and back
+echo '{"acme-cos": {"board": "alpha", "front": true, "projects": []}, "acme-cos-back": {"board": "alpha", "front": false, "projects": []}}' > "$HOME/member-agents"
+n=90
+for side in front back; do
+    name=acme-cos; [ "$side" = back ] && name=acme-cos-back; n=$((n + 1))
+    fakeenv "$(uuid $n)" "$name"; run "$name" --lane subscription-1
+    [ "$RC" = 0 ] && [ "$(mrow "$name")" = "$side -" ] && ok "the board's own $side agent on no project spawns: role $side, no throwaway tag" || bad "board $side: rc=$RC row=$(mrow "$name") — $OUT"
+    tmux kill-session -t "=$name" 2>/dev/null
+done
+S0=$(sessions); run acme-cos --role x --mandate m --back
+[ "$RC" != 0 ] && [ "$(sessions)" = "$S0" ] && ok "the board's front agent asked for as a background one (--back) is not admitted as the board's own" || bad "board front --back: rc=$RC — $OUT"
+rm -f "$HOME/member-agents"
 export SALA_MEMBER_AGENTS="acme-cos acme-cos-back"
 n=80
 for side in front back; do
