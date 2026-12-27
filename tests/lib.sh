@@ -73,6 +73,16 @@
 #    SALA_CGROUP_FILE then names a sala-op-<id> unit, and the suite's own calls stand for the queue's runner (op_unit_caller
 #    admits them), from a Claude session's pane and from CI alike. The guards themselves are checked in op.sh and nomaster.sh.
 #
+# 6. WHERE THE CODE IS. A suite names a lib/ file or function, not a path, so a move in lib/ edits no suite:
+#      lib_r <file name>          sets LIB_FILE and LIB_DIR (LIB_DIR for python's sys.path): lib_r common.sh, then
+#                                 . "$LIB_FILE" with `# shellcheck source=/dev/null` above it
+#      lib_fn <file name> <fn>    one shell function's text:  eval "$(lib_fn revive.sh ordered_panes)"
+#    Keep the file name in the call: tests/suitemap.sh picks a suite for a changed lib/ file by that name.
+#
+# 7. THE SANDBOX. sandbox_init [--tmux] [--fake-claude] gives the temporary HOME, the stub systemd-run, SALA_BIN and SALA_ROOT,
+#    the private tmux socket (SOCK, T), the compiled fake claude, and the one cleanup (a suite's own steps go in on_cleanup).
+#    A new suite starts with it.
+#
 # Each suite keeps its own temporary HOME and private tmux socket (sala-<suite>-$$), so tests/run.sh runs them side by side.
 
 unset CLAUDE_CODE_ENTRYPOINT ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR
@@ -255,4 +265,86 @@ tmux_socket_rm() {  # [socket name…] — after kill-server: this suite's socke
     if [ $# -eq 0 ]; then [ -n "${SALA_TMUX_SOCKET:-}" ] && rm -f "$SALA_TMUX_SOCKET" 2>/dev/null
     else for s in "$@"; do rm -f "$d/$s" 2>/dev/null; done; fi
     return 0
+}
+
+# ── where the code is (header, 6) ─────────────────────────────────────────────────────────────────────────────────────
+lib_r() {  # <file name> → LIB_FILE, LIB_DIR: the one file of that name under lib/, at any depth down to two folders
+    local f found=()
+    for f in "$ROOT/lib/$1" "$ROOT"/lib/*/"$1" "$ROOT"/lib/*/*/"$1"; do [ -f "$f" ] && found+=("$f"); done
+    LIB_FILE=${found[0]:-$ROOT/lib/$1}; LIB_DIR=${LIB_FILE%/*}
+    [ "${#found[@]}" = 1 ] || { bad "lib_r: ${#found[@]} files named $1 under lib/"; return 1; }
+}
+_fn_in() {  # <file> <function> → FN_SRC: the function's text as the file has it; status 1 when the file does not define it
+    local line indent="" open="" re="^([[:space:]]*)$2\(\)[[:space:]]*\{"
+    FN_SRC=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ -z "$open" ]; then
+            [[ $line =~ $re ]] || continue
+            indent=${BASH_REMATCH[1]}; FN_SRC=$line$'\n'
+            (eval "$line") 2>/dev/null && return 0   # the line is the whole definition
+            open=1
+        else
+            FN_SRC+=$line$'\n'
+            [[ $line == "$indent}"* ]] && return 0
+        fi
+    done < "$1"
+    return 1
+}
+lib_fn() {  # <file name> <function> — prints one shell function for `eval "$(lib_fn …)"`, without running its file (a verb runs on load).
+            # The named file is read first; a function that has moved is found in whichever lib/ shell file defines it now.
+    local f found=()
+    for f in "$ROOT/lib/$1" "$ROOT"/lib/*/"$1" "$ROOT"/lib/*/*/"$1"; do [ -f "$f" ] && _fn_in "$f" "$2" && { printf '%s' "$FN_SRC"; return 0; }; done
+    for f in "$ROOT"/lib/*.sh "$ROOT"/lib/*/*.sh "$ROOT"/lib/*/*/*.sh; do [ -f "$f" ] && _fn_in "$f" "$2" && found+=("$FN_SRC"); done
+    [ "${#found[@]}" = 1 ] && { printf '%s' "${found[0]}"; return 0; }
+    printf 'bad %q\n' "lib_fn: $2 is not in $1, and ${#found[@]} other lib/ files define it"   # printed for the caller's eval, so the suite fails
+    return 1
+}
+
+# ── the sandbox (header, 7) ───────────────────────────────────────────────────────────────────────────────────────────
+sandbox_init() {  # [--tmux] [--fake-claude] — call it at top level, right after sourcing this file. A temporary HOME (SANDBOX),
+                  # locked, removed by one cleanup on every exit; a suite adds its own steps by defining on_cleanup.
+    local want_tmux="" want_fake="" a name=${0##*/}
+    for a in "$@"; do case $a in
+        --tmux) want_tmux=1 ;;
+        --fake-claude) want_fake=1 ;;
+        *) echo "sandbox_init: unknown option $a" >&2; exit 2 ;;
+    esac; done
+    name=${name%.sh}
+    unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
+    unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_BEARER_TOKEN_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_AWS_API_KEY ANTHROPIC_AWS_BASE_URL \
+        ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
+    unset SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_STATUS \
+        SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_STATUS \
+        SALA_LANE_AWSPLATFORM_PROJECT SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL   # (the profiles and regions are this file's exports above)
+    SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/sala-$name.XXXXXX") || exit 1
+    SANDBOX_TMUX=""; SANDBOX_FAKE=""
+    trap sandbox_cleanup EXIT
+    { exec {SANDBOX_LOCK}< "$SANDBOX" && flock -n "$SANDBOX_LOCK"; } 2>/dev/null   # systemd-tmpfiles ageing leaves a locked folder alone
+    export HOME=$SANDBOX SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+    mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
+    touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
+    printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"   # watch launches nothing
+    export PATH="$HOME/.local/bin:$PATH"
+    POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
+    export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
+    SALA=$SALA_BIN
+    if [ -n "$want_fake" ]; then   # the fake claude as the CLI installs it: the launcher target's name is the version
+        SANDBOX_FAKE="$HOME/.local/share/claude/versions/9.9.9"; mkdir -p "${SANDBOX_FAKE%/*}"
+        cc -o "$SANDBOX_FAKE" "$ROOT/tests/fake-claude.c" || exit 1
+        ln -s "$SANDBOX_FAKE" "$HOME/.local/bin/claude"
+        export FAKE_LOG="$HOME/fake.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log"
+    fi
+    if [ -n "$want_tmux" ]; then   # a private server that stands in for the fleet's (common.sh, on_fleet_server)
+        SOCK="sala-$name-$$"; T="tmux -L $SOCK -f /dev/null"; SANDBOX_TMUX=$SOCK
+        unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
+        eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
+    fi
+}
+sandbox_cleanup() {  # on_cleanup (the suite's), then retry workers, the tmux server, this suite's fakes, the HOME
+    local f
+    declare -F on_cleanup >/dev/null && on_cleanup
+    for f in "$SANDBOX"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
+    if [ -n "$SANDBOX_TMUX" ]; then command tmux -L "$SANDBOX_TMUX" -f /dev/null kill-server 2>/dev/null; tmux_socket_rm "$SANDBOX_TMUX"; sleep 1; fi
+    [ -z "$SANDBOX_FAKE" ] || [ ! -x "$SANDBOX_FAKE" ] || HOME=$SANDBOX kill_fake_claude "$SANDBOX_FAKE"
+    chmod -R u+rwx "$SANDBOX" 2>/dev/null; rm -rf "$SANDBOX" 2>/dev/null; true
 }
