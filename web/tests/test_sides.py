@@ -16,7 +16,7 @@ from starlette.testclient import TestClient
 from sala_web import sides as SD
 from sala_web.app import create_app
 
-NOT_A_PAGE = {"/find", "/mockup", "/mockup/{n:path}", "/oauth2/callback"}   # 404 by design here: no pages at the root of the address, no canvas forwarding, no Google sign-in set up
+NOT_A_PAGE = {"/find", "/mockup", "/mockup/{n:path}", "/oauth2/callback", "/.well-known/assetlinks.json"}   # 404 by design here: no root pages, no canvas forwarding, no sign-in or app link set up
 
 
 @pytest.fixture

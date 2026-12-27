@@ -24,7 +24,7 @@ answered as above. GET /app-signin/signout is then allowed too, so a refused acc
 (that path with `?to=`, account.py) is allowed whether the gate stands or not, with no identity too: it must always reach the proxy's sign-out.
 
 The allowed requests are the ones the sign-in proxy's own site file leaves open (GET and HEAD of the manifest, four icons and one script; POST of the
-three app sign-in doors), the emergency link's page and its POST (routes_emergency.py), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
+three app sign-in doors), the app link's two GETs (/app-signin/done and /.well-known/assetlinks.json, fixed public answers), the emergency link's page and its POST (routes_emergency.py), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
 service worker file. Two more are open only on the app-only door (door.py: the proxy sets `X-Sala-Door: app` there and deletes it on every other door):
 GET /app-update/latest and GET /app-update/apk. Paths are compared exactly, as the path the app sees (a strip-prefix proxy has removed its prefix).
 """
@@ -69,6 +69,8 @@ ALLOWED: dict[str, tuple[str, ...]] = {
     "/app-signin/nonce": ("POST",),
     "/app-signin/google": ("POST",),
     "/app-signin/link": ("GET", "POST"),
+    "/app-signin/done": ("GET",),
+    "/.well-known/assetlinks.json": ("GET",),
     "/oauth2/callback": ("GET", "POST"),
 }
 
