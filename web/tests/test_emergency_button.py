@@ -551,6 +551,26 @@ def test_another_accounts_presses_use_up_none_of_the_owners(web):
     assert session_of(web.press())
 
 
+def test_refusals_anyone_can_cause_are_bounded_in_the_log_and_the_owners_are_all_there(web, server):
+    server.mode = "yes"
+    for _ in range(3 * EM.NOTE_MAX):
+        web.post("", {IDENT: OTHER})                             # past the per-client limit: not the owner's, then too many
+        web.post("", ME, **{"sec-fetch-site": "cross-site"})
+        assert web.store.redeem("x" * 43) is None
+    kinds = ["button: refused: not the owner's account", "button: refused: too many tries",
+             "button: refused: sent by another site", "use refused: no such live link"]
+    first = web.events()
+    assert {kind: first.count(kind) for kind in kinds} == dict.fromkeys(kinds, EM.NOTE_MAX) and len(first) == 4 * EM.NOTE_MAX
+    for _ in range(EM.TRY_MAX + 2 * EM.NOTE_MAX):               # the owner's own, the refused ones too
+        web.press()
+    ours = web.events()[len(first):]
+    assert len(ours) == EM.TRY_MAX + 2 * EM.NOTE_MAX and ours.count("button: refused: too many tries") == 2 * EM.NOTE_MAX
+    web.pass_time(EM.NOTE_WINDOW_S + 1)
+    web.post("", {IDENT: OTHER})
+    again = web.events()[len(first) + len(ours):]
+    assert len(again) == 1 and again[0] in kinds              # a new day: a line again
+
+
 def test_every_try_and_what_came_of_it_is_logged_and_nothing_secret(web, server, caplog):
     caplog.set_level(logging.DEBUG)
     server.mode = "yes"
