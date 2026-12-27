@@ -18,6 +18,9 @@ etc=${SALA_BUILDER_ETC:-/etc}
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q build-essential nodejs npm postgresql-client sqlite3 gh
+# what a Chromium that playwright downloads into a user's cache links against (stackshot's page checks launch that one)
+apt-get install -y -q libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcups2t64 libxdamage1 \
+  fonts-liberation fonts-noto-cjk fonts-noto-color-emoji
 # Ubuntu ships Chromium as a snap; /snap/bin is on the default PATH
 snap list chromium >/dev/null 2>&1 || snap install chromium
 
