@@ -120,6 +120,12 @@ if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
   done
 fi
 
+# The install trusts a node's work folder for Claude Code by its resolved path: a link there would hand that trust to its target.
+W="$HOME/sala-work"
+if [ "$NODE" = 1 ] && { [ -L "$W" ] || { [ -e "$W" ] && [ ! -O "$W" ]; }; }; then
+  die "$W is a symlink or belongs to another user, and the install would trust it for Claude Code: move it away and run this again"
+fi
+
 # Every systemctl --user below needs this user's manager, which a fresh account does not have until linger is on.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 me=$(id -un)
@@ -183,6 +189,7 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   echo "SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email"
   echo "SALA_TRUSTED_PROXY_KEY_FILE=$KEY"
   [ "$NODE" = 1 ] || echo "SALA_BACK_CWD=$HOME/cos/back"
+  [ "$NODE" = 0 ] || echo "SALA_SPAWN_CWD=$HOME/sala-work"
   [ "$NODE" = 1 ] || echo "SALA_MEMBER_AGENTS=\"$FRONT $BACK\""   # `spawn` takes these two from the board's own record
   [ -z "$ORIGIN" ] || echo "SALA_APP_ORIGINS=$ORIGIN"
   if [ -n "$MCP" ]; then
@@ -194,6 +201,13 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   echo "# <<< member install <<<"
 } >>"$tmp"
 mv "$tmp" "$CFG"
+
+# A node's sessions start with nobody at the keyboard: Claude Code's first-run questions are answered ahead, and the folder spawn starts
+# in is trusted. Never $HOME: Claude Code keeps that trust for one session only, and it would cover everything under it.
+if [ "$NODE" = 1 ]; then
+  mkdir -p "$HOME/sala-work"
+  python3 -I "$HERE/settings.py" --first-run "$HOME/.claude.json" "$HOME/sala-work"
+fi
 
 if [ -n "$MCP" ]; then
   mkdir -p "$STATE/agent-keys"; chmod 700 "$STATE/agent-keys"

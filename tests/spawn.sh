@@ -28,7 +28,7 @@
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_SPAWN_REGISTER \
-      SALA_AGENT_CHECK SALA_BACK_CWD SALA_SLACK_CWD SALA_OP_FROM SALA_OP_WORDS SALA_OP_ID SALA_OP_PLAN
+      SALA_AGENT_CHECK SALA_BACK_CWD SALA_SLACK_CWD SALA_SPAWN_CWD SALA_OP_FROM SALA_OP_WORDS SALA_OP_ID SALA_OP_PLAN
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm; the lane variables unset
 # the made-up fleet these checks were written against: three scopes, so a page the project record does not know is named <scope>-<slug>
@@ -1170,6 +1170,43 @@ SALA_CHAT_SESSION=gamma-chat run gamma-chat --project projects/foo --role front 
 ! has "$OUT" "SALA_CHAT_SESSION=gamma-chat is set" && ok "SALA_CHAT_SESSION set: the chat session's own name is not refused by the gate" || bad "chat itself: rc=$RC — $OUT"
 [ -z "$(tmux list-sessions 2>/dev/null | grep gamma-foo-two)" ] && ok "a refused second front made no session" || bad "a session exists after the refusal"
 [ "$(sessions)" = "$S0" ] && ok "the gate section left no session behind" || bad "gate sessions: $(sessions) (was $S0)"
+
+# A CLAUDE CODE FIRST-RUN DIALOG (lib/spawn.sh, spawn_ready): a spawn whose pane never shows a composer types nothing, says what it is
+# stopped at and fails. The screens are Claude Code 2.1.358's. SALA_SPAWN_CWD: the folder a spawn with no --cwd starts in.
+D="$HOME/dialog.txt"; DK="$HOME/dialog-keys.txt"
+tmux set-environment -g FAKE_PROMPT_FILE "$D"; tmux set-environment -g FAKE_PROMPT_KEY_LOG "$DK"
+dialog() {  # <label> <screen> <a line of it>
+    printf '%s\n' "$2" > "$D"; rm -f "$DK"; : >> "$TYPED"; n=$(wc -l < "$TYPED"); fakeenv "$(uuid "$4")" "gamma-test-dlg$4"
+    SALA_SPAWN_READY_WAIT=3 run "gamma-test-dlg$4" --mandate "do the work"
+    [ "$RC" != 0 ] && has "$OUT" "$3" && has "$OUT" "was not typed" && ! has "$OUT" "✅ spawned" && ok "$1: the spawn fails and says what it is stopped at" || bad "$1: rc=$RC — $OUT"
+    [ "$(wc -l < "$TYPED")" = "$n" ] && [ ! -s "$DK" ] && ok "$1: nothing is typed into it, no key sent" || bad "$1: typed '$(tail -n +"$((n+1))" "$TYPED")' keys '$(cat "$DK" 2>/dev/null)'"
+    tmux kill-session -t "=gamma-test-dlg$4" 2>/dev/null
+}
+RULE='────────────────────────────────────────'
+dialog "the folder trust question" "$RULE
+ Trust this folder?
+ ❯ No, exit
+   Yes, I trust this folder
+ enter to confirm · esc to cancel" "Trust this folder?" 71
+dialog "the theme question" " Choose the text style that looks best with your terminal
+ ❯ ✔ Auto (match terminal)
+     Dark mode
+ ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting" "Choose the text style" 72
+dialog "the security notes" " Security notes:
+ 1. Claude can make mistakes.
+ Press Enter to continue" "Security notes:" 73
+dialog "a numbered menu with no footer" "$RULE
+ Pick one to continue
+ ❯ 1. Yes, proceed
+   2. No, exit" "Pick one to continue" 74
+rm -f "$D"; tmux set-environment -g -u FAKE_PROMPT_FILE; tmux set-environment -g -u FAKE_PROMPT_KEY_LOG
+mkdir -p "$HOME/work"
+SALA_SPAWN_CWD="$HOME/work" run gamma-test-wd --dry-run
+[ "$RC" = 0 ] && has "$OUT" "cwd $HOME/work" && ok "SALA_SPAWN_CWD: a spawn with no --cwd starts there" || bad "spawn cwd: rc=$RC — $OUT"
+SALA_SPAWN_CWD="$HOME/work" run gamma-test-wd --cwd "$HOME" --dry-run
+[ "$RC" = 0 ] && ! has "$OUT" "cwd $HOME/work" && ok "SALA_SPAWN_CWD: --cwd wins" || bad "spawn cwd with --cwd: rc=$RC — $OUT"
+SALA_SPAWN_CWD="$HOME/no-such-dir" run gamma-test-wd --dry-run
+[ "$RC" != 0 ] && has "$OUT" "SALA_SPAWN_CWD" && ok "SALA_SPAWN_CWD set but missing: refused" || bad "spawn cwd missing: rc=$RC — $OUT"
 
 [ "$fail" = 0 ] && echo "spawn: pass" || echo "spawn: FAIL"
 exit $fail

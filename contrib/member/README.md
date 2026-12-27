@@ -57,6 +57,10 @@ session, and refuses to install while a merge queue file there says `mode = "on"
 A node gets no role files, and its checkout is `~/salamander` on both machines. It has no
 update timer: bring both checkouts to one commit and run the install again.
 
+Nobody has to sit at a node's first sessions: the install marks Claude Code's onboarding done in `~/.claude.json`, makes `~/sala-work`
+and marks that one folder trusted, and sets `SALA_SPAWN_CWD` to it, so `sala spawn` starts there unless `--cwd` or a role's own folder says
+otherwise. A spawn in a folder Claude Code has not been told to trust, `$HOME` included, fails and shows the question it is stopped at.
+
 A node runs its tmux server from `tmux.service`, so a session can be moved to it right after the install or a reboot. A
 `tmux.service` already written in `~/.config/systemd/user` is left as it is, and enabling it is then yours.
 
