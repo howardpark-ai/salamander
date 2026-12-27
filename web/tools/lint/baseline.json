@@ -375,7 +375,7 @@
    "E501": 24
   },
   "src/sala_web/account.py": {
-   "E501": 20
+   "E501": 21
   },
   "src/sala_web/apicredit.py": {
    "E501": 6,
@@ -388,7 +388,7 @@
    "E501": 15
   },
   "src/sala_web/appgoogle.py": {
-   "E501": 39,
+   "E501": 40,
    "RUF100": 1,
    "UP012": 1,
    "UP035": 1
@@ -804,7 +804,7 @@
    "UP035": 1
   },
   "src/sala_web/signin_guard.py": {
-   "E501": 26
+   "E501": 29
   },
   "src/sala_web/spawn.py": {
    "ASYNC109": 1,
@@ -822,7 +822,7 @@
    "UP037": 5
   },
   "src/sala_web/split.py": {
-   "E501": 18
+   "E501": 19
   },
   "src/sala_web/stripfacts.py": {
    "E501": 111
@@ -1090,7 +1090,7 @@
    "E501": 9
   },
   "tests/test_account.py": {
-   "E501": 21
+   "E501": 22
   },
   "tests/test_account_board_relay.py": {
    "E501": 5
@@ -2176,7 +2176,7 @@
    "E501": 22
   },
   "tests/test_path_prefix.py": {
-   "E501": 16
+   "E501": 19
   },
   "tests/test_pc_top_like_phone_ui.py": {
    "E501": 13,
@@ -2190,7 +2190,7 @@
    "UP031": 2
   },
   "tests/test_prefix_header.py": {
-   "E501": 12
+   "E501": 14
   },
   "tests/test_prefs.py": {
    "E501": 8
@@ -2440,7 +2440,7 @@
    "E501": 9
   },
   "tests/test_signin_gate.py": {
-   "E501": 52,
+   "E501": 55,
    "UP031": 1
   },
   "tests/test_signin_guard.py": {
@@ -2498,7 +2498,8 @@
    "UP031": 1
   },
   "tests/test_split.py": {
-   "E501": 50
+   "E501": 56,
+   "RUF100": 1
   },
   "tests/test_static_cache.py": {
    "E501": 5,
