@@ -1,25 +1,57 @@
 [Unit]
 Description=sala-web in the screen role: draws the screens, the sessions are answered by another machine
-Documentation=file:%h/salamander-screen/docs/web-proxy.md
-# Not installed by install.sh: set up by hand on the screen machine (docs/web-proxy.md, *Screens on one machine, sessions on another*).
+Documentation=file:/opt/sala-screen/checkout/docs/web-proxy.md
+# A system unit, placed in /etc/systemd/system by sala-screen-account (docs/web-proxy.md, *The screen server's account*).
+Requires=sala-screen-firewall.service
+After=sala-screen-firewall.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/sala-screen/env
 
 [Service]
 Type=simple
+User=sala-screen
+Group=sala-screen
 # this unit's own directory, for its socket; sala-screen-proxy.service and the release's health check use it
-RuntimeDirectory=sala-screen
+RuntimeDirectory=sala-screen salamander
 RuntimeDirectoryMode=0700
+StateDirectory=sala-screen
+StateDirectoryMode=0700
 UMask=0077
-NoNewPrivileges=yes
-EnvironmentFile=%h/.config/sala-screen/env
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/sala-screen/env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run
 Environment=PYTHONUNBUFFERED=1
-# a checkout of its own, which only a release moves
-ExecStart=%h/salamander-screen/web/contrib/sala-screen-web
+Environment=PYTHONDONTWRITEBYTECODE=1
+# the checkout is the build account's, and the server asks git for its commit
+Environment=GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/sala-screen/checkout
+# the limits are there now, whatever the start left out
+ExecStartPre=+nft list chain inet sala_screen output
+ExecStart=/opt/sala-screen/checkout/web/contrib/sala-screen-web
+# started means answering, so a restart that does not come up fails the release's update
+ExecStartPost=curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors --max-time 5 --output /dev/null --unix-socket /run/sala-screen/web.sock http://localhost/manifest.webmanifest
 Restart=on-failure
 RestartSec=5
 # 78: a setting is missing, which a restart does not add
 RestartPreventExitStatus=78
 TimeoutStopSec=15
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+SystemCallFilter=@system-service
+# local services that answer any account over a socket file
+InaccessiblePaths=-/run/postgresql -/run/tailscale -/run/docker.sock
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target

@@ -243,6 +243,16 @@ printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs 
 "$SYSTEMCTL" --user daemon-reload
 "$SYSTEMCTL" --user enable --now "${ENABLE[@]}"
 "$SYSTEMCTL" --user restart sala-web.service sala-member-proxy.service
+# A proxy that cannot start restarts every 5 s, which `systemctl --user --failed` never lists: watch it for longer than one restart.
+proxy() { "$SYSTEMCTL" --user show -p "$1" --value sala-member-proxy.service; }
+restarts=$(proxy NRestarts)
+for _ in 1 2 3 4 5 6 7 8; do
+  sleep 1
+  [ "$(proxy ActiveState)" = active ] && [ "$(proxy NRestarts)" = "$restarts" ] || {
+    journalctl --user -u sala-member-proxy.service -n 20 -o cat --no-pager >&2 || true
+    die "sala-member-proxy.service did not stay up, so nothing answers on https://$LISTEN:$PORT (journalctl --user -u sala-member-proxy.service)"
+  }
+done
 git -C "$ROOT" rev-parse HEAD >"$CONF/sala-member/installed" 2>/dev/null || true   # update.sh: the commit a whole install ran on
 what="roles in $HOME/cos"
 [ "$NODE" = 0 ] || what="a node without the home jobs"

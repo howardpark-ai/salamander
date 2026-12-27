@@ -27,6 +27,9 @@ Keep the port closed to everyone but that server.
 
 ## After it
 
+The install watches the HTTPS listener for a few seconds after starting it. If it does not stay up, the install prints the unit's
+log and fails.
+
 The install starts no agent and signs nobody in. The person runs `claude auth login` once, in the VM's shell. The agents are then started
 with `sala spawn` (the chat session in `~/cos/front`, the background agent in `~/cos/back`). A daily timer (`update.sh`) fast-forwards the
 checkout and runs the install again. It first asks the new commit's `install.sh --check` (the refusals only, nothing changed), and a

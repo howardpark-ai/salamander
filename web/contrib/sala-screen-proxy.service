@@ -1,24 +1,51 @@
 [Unit]
 Description=Front proxy of the screen server (Caddy, made from sala_web/sides.py)
-Documentation=file:%h/salamander-screen/docs/web-proxy.md
-After=sala-screen-web.service
+Documentation=file:/opt/sala-screen/checkout/docs/web-proxy.md
+Requires=sala-screen-firewall.service
+After=sala-screen-firewall.service sala-screen-web.service
 Wants=sala-screen-web.service
+ConditionPathExists=/etc/sala-screen/env
+ConditionPathExists=/etc/sala-screen/screen.key
 
 [Service]
 # Caddy says when it is ready, so a configuration it refuses fails the restart
 Type=notify
+User=sala-screen
+Group=sala-screen
 # the generated configuration
 RuntimeDirectory=sala-screen-proxy
 RuntimeDirectoryMode=0700
+StateDirectory=sala-screen
+StateDirectoryMode=0700
 UMask=0077
-NoNewPrivileges=yes
-EnvironmentFile=%h/.config/sala-screen/env
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/salamander-screen/web/contrib/sala-screen-proxy
+EnvironmentFile=/etc/sala-screen/env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=+nft list chain inet sala_screen output
+# env(1) after the settings file, so no setting can move the listener off loopback
+ExecStart=/usr/bin/env SALA_SCREEN_BIND=127.0.0.1 /opt/sala-screen/checkout/web/contrib/sala-screen-proxy
 Restart=on-failure
 RestartSec=5
 RestartPreventExitStatus=78
 TimeoutStopSec=15
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+SystemCallFilter=@system-service
+InaccessiblePaths=-/run/postgresql -/run/tailscale -/run/docker.sock
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
