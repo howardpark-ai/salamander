@@ -105,9 +105,19 @@ check "it listens on loopback alone" [ "$(ss -Hltn 'sport = :8445' | awk '{print
 check "the code is the build account's" [ "$(stat -c %U /opt/sala-screen/checkout/web/.venv/pyvenv.cfg)" = sala-screen-build ]
 check "sudo -u reaches the server's account, for its key" sudo -u sala-screen env HOME=/var/lib/sala-screen test -w /var/lib/sala-screen
 for a in sala-screen sala-screen-build; do
+    check "$a: expired" [ "$(getent shadow "$a" | cut -d: -f8)" = 1 ]
     check "$a: no sudo" grep -q "not allowed to run sudo" <(LC_ALL=C sudo -n -l -U "$a" 2>&1)
     check "$a: the operator's home is closed" refused runuser -u "$a" -- ls "$OPHOME"
 done
+
+echo "the limits after the rules are flushed"
+back() { for _ in $(seq 30); do nft list chain inet sala_screen output >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+systemctl start nftables
+check "a first start of nftables.service: they come back" back
+systemctl reload nftables
+check "a reload of it: they come back" back
+nft flush ruleset
+check "a flush by hand: they come back" back
 
 echo "what the operator may do"
 as() { timeout 600 runuser -u screenop -- systemctl --no-ask-password "$@"; }

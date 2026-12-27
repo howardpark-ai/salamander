@@ -1,0 +1,10 @@
+[Unit]
+Description=Put the network limits of the screen server's accounts back
+After=sala-screen-firewall.service
+
+[Service]
+Type=oneshot
+# the start and finish of each run would fill the journal
+LogLevelMax=notice
+# does nothing while the limits' unit is stopped or failed, and the units that need it are stopped then
+ExecStart=systemctl try-reload-or-restart sala-screen-firewall.service

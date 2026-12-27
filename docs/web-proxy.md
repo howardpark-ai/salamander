@@ -587,10 +587,12 @@ The server does not share an account with anything else on its machine, and noth
 | `sala-screen-build` | the update: fetch, checkout, `uv sync` | `/opt/sala-screen`: the checkout, its environment, their Python and uv's cache |
 
 - Neither has a login shell, sudo or a group but its own. Neither can enter the operator's home (an ACL entry; the units also set
-  `ProtectHome=yes`).
+  `ProtectHome=yes`). Both are expired, so ssh takes no key for them; the units and `sudo -u` do not ask.
 - The settings are root's, and `sala-screen` alone can read them.
 - An nft table lets both open connections only to DNS and to port 443 on public addresses, and `sala-screen` also to what `--allow` names.
   So no other local port answers them, and neither answers a call from another machine. No unit of theirs starts without that table.
+  A reload or restart of `nftables.service` loads it again. A flush by hand or a first start of that service drops it, and
+  `sala-screen-limits.timer` puts it back within about 10 s.
 
 Requirements on the second machine: `nft`, `setfacl` (the `acl` package), `git`, `curl`, `uv` and `caddy` in `/usr/local/bin` or
 `/usr/bin`, and polkit 0.106 or later (`pkaction --version`; 0.105, as on Ubuntu 22.04, ignores `/etc/polkit-1/rules.d`, and `install`
