@@ -148,7 +148,7 @@ drop a
 
 echo "== a sleeping session moves asleep; a front agent moves"
 new s 3 || exit 1
-OUT=$(on 1 env SALA_MOVE=1 "$SALA_BIN" sleep $N-s 2>&1) || bad "sleep: $OUT"
+OUT=$(on 1 env SLEEP_SETTLE_SECONDS=0 "$SALA_BIN" sleep $N-s 2>&1) || bad "sleep: $OUT"
 OUT=$(sala 1 move $N-s --to box-2 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(record $N-s)" = "box-2 owned" ] && [ "$(claudes 2 "$(uuid 3)")" = 0 ] && [ -f "$BASE/h2/.local/state/salamander/sleeping/$(uuid 3)" ] && ok "asleep on box-2" || bad "asleep (rc=$rc): $OUT"
 OUT=$(sala 2 wake $N-s 2>&1); settled s 3 2 && ok "and it wakes there" || bad "wake: $OUT $(state s 3)"
@@ -175,7 +175,80 @@ echo "== a forced stop at every step of the source"
 for p in after-journal after-moving after-stop after-pack after-stage after-aside; do stop_at source "$p" 1; done
 for p in after-commit after-finish; do stop_at source "$p" 2; done
 echo "== a forced stop at every step of the destination (after the commit: only it may start the session)"
-for p in dest-before-install dest-mid-install dest-after-install; do stop_at dest "$p" 2; done
+for p in dest-before-install dest-mid-install dest-after-install dest-after-resume; do stop_at dest "$p" 2; done
+
+echo "== a session used on the destination before the move was settled keeps what it wrote there"
+used() {  # <suffix> <n> <stop point> <awake|asleep> <how it is started there, or ->
+    local s=$1 n=$2 point=$3 how=$5 name="$N-$1" u out; u=$(uuid "$2")
+    new "$s" "$n" || return
+    [ "$4" = awake ] || on 1 env SLEEP_SETTLE_SECONDS=0 "$SALA_BIN" sleep "$name" >/dev/null 2>&1 || bad "sleep $name"
+    out=$(DEST_STOP=$point sala 1 move "$name" --to box-2 2>&1) && { bad "$name: the stop at $point did not happen: $out"; drop "$s"; return; }
+    if [ "$how" != - ]; then
+        tm 2 has-session -t "=$name" 2>/dev/null || tm 2 new-session -d -s "$name" -c "$WORK" -e FAKE_NAME="$name"
+        out+=$'\n'$(sala 2 $how "$name" 2>&1)
+    fi
+    waitfor "[ \"\$(claudes 2 $u)\" = 1 ]" 40 || bad "$name did not start on box-2: $out"
+    echo '{"used":"on box-2"}' >> "$(tfile 2 "$u")"
+    out+=$'\n'$(sala 1 move --settle "$name" 2>&1); out+=$'\n'$(sala 2 move --settle "$name" 2>&1)
+    grep -q '"used"' "$(tfile 2 "$u")" && settled "$s" "$n" 2 && [ ! -e "$BASE/h2/.local/state/salamander/sleeping/$u" ] &&
+        ok "$4, stop at $point, then used there: the line stays, box-2 still runs it" || bad "$4 stop at $point, used: $(state "$s" "$n") line=$(grep -c '"used"' "$(tfile 2 "$u")"): $out"
+    drop "$s"
+}
+used u1 40 dest-after-install awake "revive --only"
+used u2 41 dest-after-resume awake -
+used u3 42 dest-after-resume asleep wake
+
+echo "== nothing else ends or renames a session while its move is unfinished"
+new h 43 || exit 1
+SALA_MOVE_STOP_AT=after-moving sala 1 move $N-h --to box-2 >/dev/null 2>&1
+for v in "retire $N-h" "rename $N-h $N-h2"; do
+    OUT=$(sala 1 $v --dry-run 2>&1); has "$OUT" "move --settle" && ok "${v%% *} is refused" || bad "$v during a move: $OUT"
+done
+sala 1 move --settle $N-h >/dev/null 2>&1
+SALA_MOVE_STOP_AT=after-stop sala 1 move $N-h --to box-2 >/dev/null 2>&1
+OUT=$(sala 1 close-shell $N-h 2>&1); [ "$?" != 0 ] && has "$OUT" "move --settle" && tm 1 has-session -t "=$N-h" && ok "close-shell is refused" || bad "close-shell during a move: $OUT"
+tm 1 kill-session -t "=$N-h" 2>/dev/null
+OUT=$(sala 1 forget-row $N-h 2>&1); [ "$?" != 0 ] && has "$OUT" "move --settle" && ok "forget-row is refused" || bad "forget-row during a move: $OUT"
+sala 1 move --settle $N-h >/dev/null 2>&1   # undone: the checks below see no journal of it
+drop h
+
+echo "== a plain sleep does not take the move's waivers"
+new g 44 || exit 1
+OUT=$(on 1 env SALA_MOVE=1 SALA_CHAT_SESSION=$N-g "$SALA_BIN" sleep $N-g 2>&1); [ "$?" != 0 ] && [ "$(claudes 1 "$(uuid 44)")" = 1 ] && ok "SALA_MOVE=1 with no move journal: the front agent is not slept" || bad "waived without a journal: $OUT"
+drop g
+
+echo "== the set-aside transcripts are never deleted when they cannot be kept"
+new k 45 || exit 1
+rm -rf "$BASE/h1/.local/state/salamander/moved-away"; : > "$BASE/h1/.local/state/salamander/moved-away"
+OUT=$(sala 1 move $N-k --to box-2 2>&1); rc=$?
+[ "$rc" != 0 ] && [ -n "$(find "$BASE/h1/.local/state/salamander/moves/$N-k/aside" -name "$(uuid 45).jsonl" 2>/dev/null)" ] && ok "they stay, and the move says so" || bad "moved-away not writable (rc=$rc): $OUT"
+rm -f "$BASE/h1/.local/state/salamander/moved-away"
+OUT=$(sala 1 move --settle $N-k 2>&1); settled k 45 2 && [ -n "$(find "$BASE/h1/.local/state/salamander/moved-away" -name "$(uuid 45).jsonl")" ] && ok "settle then keeps them" || bad "settle: $OUT $(state k 45)"
+drop k
+
+echo "== a set-aside copy across file systems, stopped half way, is not put back over the whole file"
+python3 -I - "$ROOT/lib" "$BASE/xfs" <<'PY' && ok "the whole file survives" || bad "a partial copy replaced the transcript"
+import errno, os, shutil, sys
+sys.path.insert(0, sys.argv[1]); import movebundle as m
+base = sys.argv[2]; src, away = base + "/projects/p/t.jsonl", base + "/aside/p/t.jsonl"
+os.makedirs(os.path.dirname(src)); whole = b"0123456789\n" * 100
+open(src, "wb").write(whole)
+def cross(real):
+    def f(a, b, *x, **k):
+        if a == src: raise OSError(errno.EXDEV, "cross-device")
+        return real(a, b, *x, **k)
+    return f
+os.rename, os.replace = cross(os.rename), cross(os.replace)
+def half(a, b, *x, **k):
+    with open(b, "wb") as f: f.write(whole[:100])
+    raise KeyboardInterrupt
+shutil.copyfile = half
+try: m.shift(src, away)
+except KeyboardInterrupt: pass
+class A: from_, projects = base + "/aside", base + "/projects"
+m.restore(A)
+sys.exit(0 if open(src, "rb").read() == whole else 1)
+PY
 
 echo "== the destination settles alone when the source is gone after the commit"
 new z 30 || exit 1

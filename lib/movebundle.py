@@ -14,6 +14,7 @@ a place outside those three folders. aside and restore may be stopped half way a
 from __future__ import annotations
 
 import argparse
+import errno
 import glob
 import hashlib
 import io
@@ -25,6 +26,7 @@ import tarfile
 import tempfile
 
 ROOTS = ("projects", "chat", "uploads")
+PART = ".move."   # a file still being written; never read, carried or put back
 
 
 def files_under(root: str, path: str) -> list[str]:
@@ -33,7 +35,7 @@ def files_under(root: str, path: str) -> list[str]:
         return [os.path.relpath(path, root)]
     out = []
     for folder, _, names in os.walk(path):
-        out += [os.path.relpath(os.path.join(folder, n), root) for n in names if not os.path.islink(os.path.join(folder, n))]
+        out += [os.path.relpath(os.path.join(folder, n), root) for n in names if not n.startswith(PART) and not os.path.islink(os.path.join(folder, n))]
     return out
 
 
@@ -132,12 +134,23 @@ def row(a) -> None:
         json.dump(r, f)
 
 
+def grown(path: str, data: bytes) -> bool:
+    """The file there holds all of `data` and more: it was written to since, and is left."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(data)) == data and bool(f.read(1))
+    except FileNotFoundError:
+        return False
+
+
 def install(a) -> None:
     verify(a)   # nothing is written from a bundle with one bad member
     for entry, data in load(a.bundle)[1]:
         dest = os.path.join(getattr(a, entry["root"]), entry["path"])
+        if grown(dest, data):
+            continue
         os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".move.", dir=os.path.dirname(dest))
+        fd, tmp = tempfile.mkstemp(prefix=PART, dir=os.path.dirname(dest))
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
@@ -147,9 +160,22 @@ def install(a) -> None:
 
 
 def shift(src: str, dst: str) -> None:
-    if os.path.exists(src):
-        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
-        shutil.move(src, dst)
+    """Move one file; `dst` is never a partial one, across file systems too."""
+    if not os.path.exists(src):
+        return
+    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+    try:
+        os.replace(src, dst)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        fd, tmp = tempfile.mkstemp(prefix=PART, dir=os.path.dirname(dst))
+        os.close(fd)
+        shutil.copy2(src, tmp)
+        with open(tmp, "rb") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp, dst)
+        os.remove(src)
 
 
 def aside(a) -> None:

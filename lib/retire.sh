@@ -169,6 +169,7 @@ given="${name:-$IDARG}"; RESOLVED_PANE=""
 [ -z "$IDARG" ] || registry_resolve "$IDARG"
 ops_guard retire "$name" $DRYFLAG
 ledger_frozen_die retire   # a recycle or reboot holds the pane map: a retire whose row could not go would come back
+why=$(move_pending_why "$name") && refuse "$why"
 
 # ── the name is a live tmux session, exactly ──────────────────────────────────────────────────────────────────────────
 if ! tmux has-session -t "=$name" 2>/dev/null; then

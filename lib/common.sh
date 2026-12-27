@@ -4453,6 +4453,11 @@ ledger_freeze_stale() {  # → 0 when the freeze file names an owner dead on thi
     elif [ "$(ledger_freeze_field reason)" != reboot ]; then return 0; fi   # only a reboot's freeze is meant to cross a boot
     [ $(( $(date +%s) - ${t:-0} )) -ge "$SALA_FREEZE_MAX" ]
 }
+# move_pending_why <name> → 0 with the reason when a move of it (lib/move.sh) is unfinished on this machine, leaving or arriving: nothing ends or renames it until then
+move_pending_why() {
+    [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/$1/bundle" ] || return 1
+    echo "a move of it has not finished: salamander move --settle $1"
+}
 ledger_frozen_die() { ledger_frozen || return 0; die "the pane map is $(ledger_freeze_line) — $1 would change it; try again once that run is done (a freeze whose owner is gone is cleared by sala watch within minutes)"; }   # <verb>
 _ledger_frozen_gate() {  # <op> <session> [args…] — a write while frozen, under the lock: a follow is deferred (0), anything else refused (2)
     if [ "$1" = follow ]; then

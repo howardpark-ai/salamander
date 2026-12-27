@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # lib/move.sh — carry a session to another machine (and back, run on the machine that has it then), so that stopping at any step leaves one owner.
 #
 #   salamander move NAME --to MACHINE [--dry-run]
@@ -84,7 +85,7 @@ mv_run() {  # <name> <machine> <dry>
     refuse() { if [ "$dry" = 1 ]; then echo "[dry-run] would refuse: $1"; echo "[dry-run] nothing was changed"; exit 1; fi; die "'$name': not moved — $1"; }
     owner_gate_on || refuse "the owner record is off (SALA_OWNER_GATE): without it nothing keeps the two machines from both running the session"
     [ -n "${SALA_MOVE_TRANSPORT:-}" ] || refuse "no transport: SALA_MOVE_TRANSPORT names the command that reaches the other machine"
-    [ ! -e "$MV_OUT/$name/journal" ] || refuse "an earlier move of it has not finished: salamander move --settle $name"
+    why=$(move_pending_why "$name") && refuse "$why"
     ledger_frozen && refuse "the pane map is $(ledger_freeze_line)"
     caller=$(ancestry_session 2>/dev/null || true); [ -n "$caller" ] || caller=${SALA_OP_FROM:-}
     [ "$name" != "$caller" ] || refuse "it is the session that asks, and a move would end the call that made it"
@@ -162,7 +163,9 @@ mv_forward() {  # <name>: the record names the destination. Finish there, then d
     fi
     if [ -n "$(ledger_row "$name")" ]; then ledger_write retire "$name" || die "'$name': moved, but its pane-map row here stays: salamander move --settle $name"; fi
     sleeping_clear "$MVJ_UUID"; lane_drop "$name" || true; model_drop "$name" || true
-    mkdir -p "$MV_KEPT" && [ -d "$MV_OUT/$name/aside" ] && mv "$MV_OUT/$name/aside" "$MV_KEPT/$name.$MVJ_XFER"
+    if [ -d "$MV_OUT/$name/aside" ]; then   # the only copy left here: the folder is not removed until it is kept
+        mkdir -p "$MV_KEPT" && mv "$MV_OUT/$name/aside" "$MV_KEPT/$name.$MVJ_XFER" || die "'$name': moved, but its set-aside transcripts could not be kept under $MV_KEPT: salamander move --settle $name"
+    fi
     rm -rf "${MV_OUT:?}/${name:?}"
     echo "✅ $name: moved — $MVJ_DEST owns it now; its transcripts here are kept, not resumable, under $MV_KEPT"
 }
@@ -215,7 +218,17 @@ mv_recv_stage() {  # <name> <xfer>, the bundle on stdin → its sha256, once eve
         [ "$(mv_py get --bundle "$d/bundle.new" name)" = "$name" ] && mv -f "$d/bundle.new" "$d/bundle" || { rm -f "$d/bundle.new"; die "the bundle of '$name' is not whole"; }
     sha256sum < "$d/bundle" | cut -d' ' -f1
 }
-mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it. Safe to run again after a stop anywhere in it
+# mv_runs <name> <uuid> → 0 when the conversation is up here, or a claude (on a newer conversation: /clear, resume) runs in the session's tmux session
+mv_runs() {
+    local pp
+    live_pane_for_uuid "$2" >/dev/null && return 0
+    tmux has-session -t "=$1" 2>/dev/null || return 1
+    while read -r pp; do [ -z "$pp" ] || [ -z "$(claude_pid_under "$pp" || true)" ] || return 0; done < <(tmux list-panes -s -t "$(tmux_win_t "$1")" -F '#{pane_pid}')
+    return 1
+}
+# Safe to run again after a stop anywhere in it, and never writes over a session used since: `installed` and `configured` under the staging folder name the
+# transfer whose files and rows are already written, and a session that runs is written to by nobody.
+mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
     local name=$1 xfer=$2 d="$MV_IN/$1" b="$MV_IN/$1/bundle" uuid cwd awake lane model effort mem n=0
     mv_record "$name" || die "$R_WHY"
     [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || die "'$name': the record does not name this machine, so it is not installed"
@@ -224,27 +237,35 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it. Safe 
     uuid=$(mv_py get --bundle "$b" uuid); cwd=$(mv_py get --bundle "$b" cwd); awake=$(mv_py get --bundle "$b" awake)
     lane=$(mv_py get --bundle "$b" lane); model=$(mv_py get --bundle "$b" model); effort=$(mv_py get --bundle "$b" effort)
     mv_stop dest-before-install
-    mv_py install --bundle "$b" --projects "$SALA_PROJECTS" --chat "$MV_CHAT" --uploads "$MV_UPLOADS" || die "'$name': its files could not be written"
-    mv_stop dest-mid-install
-    [ "$(cut -f2 <<< "$(ledger_row "$name")")" = "$uuid" ] || ledger_write add "$name" "$uuid" "$name" "$cwd" || die "'$name': its pane-map row could not be written"
-    if sessions_on && mv_py row --bundle "$b" --out "$d/row.json"; then
-        ( flock -w 30 6 || exit 1; sessions_py import "$d/row.json" ) 6>>"$SALA_SIDECAR.lock" || die "'$name': its registry row could not be written"
+    if [ "$(cat "$d/installed" 2>/dev/null)" != "$xfer" ] && ! mv_runs "$name" "$uuid"; then
+        mv_py install --bundle "$b" --projects "$SALA_PROJECTS" --chat "$MV_CHAT" --uploads "$MV_UPLOADS" || die "'$name': its files could not be written"
+        echo "$xfer" > "$d/installed" || die "'$name': its install could not be recorded"
     fi
-    [ -z "$lane" ] || lane_write "$name" "$lane" || die "'$name': its lane could not be written"
-    [ -z "$model" ] || model_write "$name" "$model" "${effort:--}" || die "'$name': its model could not be written"
-    mem=$(mv_memory_dir "$cwd")
-    [ ! -e "$mem/.git" ] || git -C "$mem" pull --ff-only -q || echo "⚠ $name: memory was not pulled ($mem)"
+    mv_stop dest-mid-install
+    [ -n "$(ledger_row "$name")" ] || ledger_write add "$name" "$uuid" "$name" "$cwd" || die "'$name': its pane-map row could not be written"
+    if [ "$(cat "$d/configured" 2>/dev/null)" != "$xfer" ] && ! mv_runs "$name" "$uuid"; then
+        if sessions_on && mv_py row --bundle "$b" --out "$d/row.json"; then
+            ( flock -w 30 6 || exit 1; sessions_py import "$d/row.json" ) 6>>"$SALA_SIDECAR.lock" || die "'$name': its registry row could not be written"
+        fi
+        [ -z "$lane" ] || lane_write "$name" "$lane" || die "'$name': its lane could not be written"
+        [ -z "$model" ] || model_write "$name" "$model" "${effort:--}" || die "'$name': its model could not be written"
+        mem=$(mv_memory_dir "$cwd")
+        [ ! -e "$mem/.git" ] || git -C "$mem" pull --ff-only -q || echo "⚠ $name: memory was not pulled ($mem)"
+        echo "$xfer" > "$d/configured" || die "'$name': its settings could not be recorded"
+    fi
     mv_stop dest-after-install
-    if [ "$awake" = 1 ]; then
+    if mv_runs "$name" "$uuid"; then :   # started here since: neither resumed again nor marked asleep
+    elif [ "$awake" = 1 ]; then
         if ! tmux has-session -t "=$name" 2>/dev/null; then restore_session "$name" >&2 || true
-        elif ! live_pane_for_uuid "$uuid" >/dev/null; then "$SALA_BIN" revive --only "$name" >&2 || true; fi
-        while ! live_pane_for_uuid "$uuid" >/dev/null; do
+        else "$SALA_BIN" revive --only "$name" >&2 || true; fi
+        while ! mv_runs "$name" "$uuid"; do
             n=$((n + 1)); [ "$n" -le 30 ] || die "'$name': installed, not resumed yet (salamander move --settle $name)"; sleep 1
         done
     else
         tmux has-session -t "=$name" 2>/dev/null || tmux new-session -d -s "$name" -c "$cwd" || die "'$name': no tmux session could be made"
         sleeping_mark "$uuid" "$name" || die "'$name': its sleeping marker could not be written"
     fi
+    mv_stop dest-after-resume
     rm -rf "${d:?}"
     echo "$name: here now$([ "$awake" = 1 ] || echo ", asleep as it was")"
 }
