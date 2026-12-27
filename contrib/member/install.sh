@@ -161,6 +161,7 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   echo "SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email"
   echo "SALA_TRUSTED_PROXY_KEY_FILE=$KEY"
   [ "$NODE" = 1 ] || echo "SALA_BACK_CWD=$HOME/cos/back"
+  [ "$NODE" = 0 ] || echo "SALA_SPAWN_CWD=$HOME/sala-work"
   [ -z "$ORIGIN" ] || echo "SALA_APP_ORIGINS=$ORIGIN"
   if [ -n "$MCP" ]; then
     # these sessions' stackshot keys are placed in $STATE/agent-keys/<name>.key by whoever makes the VM; nothing is issued from here
@@ -171,6 +172,13 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   echo "# <<< member install <<<"
 } >>"$tmp"
 mv "$tmp" "$CFG"
+
+# A node's sessions start with nobody at the keyboard: Claude Code's first-run questions are answered ahead, and the folder spawn starts
+# in is trusted. Never $HOME: Claude Code keeps that trust for one session only, and it would cover everything under it.
+if [ "$NODE" = 1 ]; then
+  mkdir -p "$HOME/sala-work"
+  python3 -I "$HERE/settings.py" --first-run "$HOME/.claude.json" "$HOME/sala-work"
+fi
 
 if [ -n "$MCP" ]; then
   mkdir -p "$STATE/agent-keys"; chmod 700 "$STATE/agent-keys"
