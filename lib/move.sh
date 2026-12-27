@@ -41,7 +41,8 @@ mv_private() { mkdir -p "$@" && chmod 700 "$@"; }
 # mv_busy_why <session> <uuid> → 0 with the reason when a pane of it holds what a move would end or leave behind: another conversation, or a command
 mv_busy_why() {
     local pn pp c kp q k sid
-    mv_other_why "$1" "$2" && return 0
+    # a claude on it is another row's own when the conversation's row is under another name (moved back renamed, before this settle)
+    [ -n "$(ledger_uuid_rows "$2" "$1")" ] || ! mv_other_why "$1" "$2" || return 0
     tmux has-session -t "=$1" 2>/dev/null || return 1
     while read -r pn pp; do
         c=$(claude_pid_under "$pp" || true)
@@ -107,6 +108,12 @@ mv_resume_here() {
         [ "$n" -lt 30 ] || return 1
         n=$((n + 1)); sleep 1
     done
+}
+# mv_marked_other <uuid> <name> → 0 when the conversation's asleep mark is under another name than <name>
+mv_marked_other() {
+    local marked=""
+    { read -r _ marked < "$SALA_SLEEP_DIR/$1"; } 2>/dev/null || true
+    [ -n "$marked" ] && [ "$marked" != "$2" ]
 }
 mv_held_why() {  # <name> → 0 with the reason when the web outbox still holds or failed to send a message for it (it is kept on this machine, and is not carried)
     local n
@@ -248,7 +255,8 @@ mv_forward() {  # <name>: the record names the destination. Finish there, then d
         tmux kill-session -t "=$name" || die "'$name': moved, but its tmux session here could not be closed: salamander move --settle $name"
     fi
     if [ -n "$(ledger_row "$name")" ]; then ledger_write retire "$name" || die "'$name': moved, but its pane-map row here stays: salamander move --settle $name"; fi
-    sleeping_clear "$MVJ_UUID"; lane_drop "$name" || true; model_drop "$name" || true
+    mv_marked_other "$MVJ_UUID" "$name" || sleeping_clear "$MVJ_UUID"   # another name's mark: renamed there and moved back before this settle
+    lane_drop "$name" || true; model_drop "$name" || true
     if [ -d "$MV_OUT/$name/aside" ]; then   # the only copy left here: the folder is not removed until it is kept
         mkdir -p "$MV_KEPT" && mv "$MV_OUT/$name/aside" "$MV_KEPT/$name.$MVJ_XFER" || die "'$name': moved, but its set-aside transcripts could not be kept under $MV_KEPT: salamander move --settle $name"
     fi
@@ -356,6 +364,8 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
     mv_stop dest-after-install
     if mv_runs "$name" "$uuid"; then :   # started here since: neither resumed again nor marked asleep
     elif [ "$awake" = 1 ]; then
+        # a mark under another name is left by an unsettled move away from here: the session arrives awake, and it would stop the resume
+        mv_marked_other "$uuid" "$name" && sleeping_clear "$uuid"
         if ! tmux has-session -t "=$name" 2>/dev/null; then restore_session "$name" >&2 || true
         else "$SALA_BIN" revive --only "$name" >&2 || true; fi
         while ! mv_runs "$name" "$uuid"; do

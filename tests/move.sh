@@ -175,7 +175,7 @@ OUT=$(sala 1 move $N-a --to box-2 2>&1); rc=$?
 [ -f "$BASE/h2/.claude/projects/$SLUG/$U/subagents/agent-a.jsonl" ] && grep -q 'a reply' "$BASE/h2/.local/state/salamander/chat-record/store/$ID.jsonl" && [ -f "$BASE/h2/.local/state/sala-web/uploads/shot-1.png" ] &&
     [ -f "$BASE/h2/.local/state/sala-web/uploads/$FOLDER/report.pdf" ] &&
     [ -n "$ID" ] && [ "$(rowid 2 $N-a)" = "$ID" ] && grep -q "$N-a" "$BASE/h2/.local/state/salamander/models.tsv" && ok "subagent file, chat record, upload, model and the registry id went along" || bad "carried: id '$ID' there '$(rowid 2 $N-a)' $(ls -R "$BASE/h2/.local/state" | head -20)"
-! tm 1 has-session -t "=$N-a" 2>/dev/null && ! grep -q "^$N-a$(printf '\t')" "$BASE/h1/.local/state/salamander/pane-map.tsv" && ok "box-1 dropped its pane and row" || bad "left on box-1"
+! tm 1 has-session -t "=$N-a" 2>/dev/null && ! grep -q "^$N-a$(printf '\t')" "$BASE/h1/.local/state/salamander/pane-map.tsv" && [ ! -e "$BASE/h1/.local/state/salamander/sleeping/$U" ] && ok "box-1 dropped its pane, row and asleep mark" || bad "left on box-1"
 echo '{"more":"on box-2"}' >> "$(tfile 2 "$U")"
 waitfor "[ \"\$(claudes 2 $U)\" = 1 ]" 40
 OUT=$(sala 2 move $N-a --to box-1 2>&1); rc=$?
@@ -298,6 +298,35 @@ OUT=$(sala 1 move --settle $N-t4 2>&1); rc=$?
 record_set $N-t4 box-2
 OUT=$(sala 1 move --settle $N-t4 2>&1); settled t4 62 2 && ok "and it finishes once the record is the destination's again" || bad "after: $OUT $(state t4 62)"
 drop t4
+
+echo "== renamed on the destination and moved back asleep before the source settled: the settle leaves it asleep"
+new t6 64 || exit 1
+on 1 env SLEEP_SETTLE_SECONDS=0 "$SALA_BIN" sleep $N-t6 >/dev/null 2>&1 || bad "sleep $N-t6"
+SALA_MOVE_STOP_AT=after-finish sala 1 move $N-t6 --to box-2 >/dev/null 2>&1
+OUT=$(sala 2 rename $N-t6 $N-t7 2>&1) || bad "rename on box-2: $OUT"
+OUT=$(sala 2 move $N-t7 --to box-1 2>&1) || bad "back from box-2: $OUT"
+M="$BASE/h1/.local/state/salamander/sleeping/$(uuid 64)"; [ -f "$M" ] || bad "not asleep once back: $OUT"
+OUT=$(sala 1 move --settle $N-t6 2>&1); rc=$?
+[ "$rc" = 0 ] && gone_from_1 $N-t6 && [ -z "$(left)" ] && [ "$(record $N-t7)" = "box-1 owned" ] && [ -f "$M" ] && [ "$(claudes 1 "$(uuid 64)")" = 0 ] &&
+    ok "the old name is dropped and the returned session stays asleep" || bad "settle after it came back (rc=$rc): $OUT $(state t6 64)"
+drop t6; drop t7
+
+echo "== renamed on the destination and moved back awake before the source settled: it runs here, and the settle leaves it running"
+new t8 65 || exit 1
+SALA_MOVE_STOP_AT=after-finish sala 1 move $N-t8 --to box-2 >/dev/null 2>&1
+waitfor "[ \"\$(claudes 2 $(uuid 65))\" = 1 ]" 40
+# renamed while asleep there (the fake claude takes no /rename), then woken
+OUT=$(on 2 env SLEEP_SETTLE_SECONDS=0 "$SALA_BIN" sleep $N-t8 2>&1) || bad "sleep on box-2: $OUT"
+OUT=$(sala 2 rename $N-t8 $N-t9 2>&1) || bad "rename on box-2: $OUT"
+OUT=$(sala 2 wake $N-t9 2>&1) || bad "wake on box-2: $OUT"
+waitfor "[ \"\$(claudes 2 $(uuid 65))\" = 1 ]" 40
+OUT=$(sala 2 move $N-t9 --to box-1 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(claudes 1 "$(uuid 65)")" = 1 ] && ok "moved back awake, and it runs" || bad "back awake (rc=$rc): $OUT $(state t8 65)"
+sala 2 move --settle $N-t9 >/dev/null 2>&1; sala 1 move --settle $N-t9 >/dev/null 2>&1
+OUT=$(sala 1 move --settle $N-t8 2>&1); rc=$?
+[ "$rc" = 0 ] && gone_from_1 $N-t8 && [ -z "$(left)" ] && [ "$(claudes 1 "$(uuid 65)")" = 1 ] && [ "$(record $N-t9)" = "box-1 owned" ] &&
+    ok "the old name is dropped while the returned session runs" || bad "settle while it runs (rc=$rc): $OUT $(state t8 65)"
+drop t8; drop t9
 
 echo "== sala-web on the source takes no message while the session is on its way off this machine"
 refusing() {  # <name> → what sala-web on box-1 answers a message for it with (web/src/sala_web/moving.py); nothing: it takes it
