@@ -12,8 +12,9 @@ RemainAfterExit=yes
 ExecStart=nft -f /etc/sala-screen/firewall.nft
 # nft takes an empty file as a success, so the rules are asked for: with none loaded this unit fails, and the units that need it do not start
 ExecStart=nft list chain inet sala_screen output
-ExecReload=nft -f /etc/sala-screen/firewall.nft
-ExecReload=nft list chain inet sala_screen output
+# A failed reload leaves a unit active, and the servers with it. So with no table afterwards this unit is stopped, and Requires= in the
+# server and update units stops them too. A load that fails beside the earlier table (nft -f is all or nothing) stops nothing.
+ExecReload=/bin/sh -c 'nft -f /etc/sala-screen/firewall.nft && nft list chain inet sala_screen output && exit 0; nft list chain inet sala_screen output || systemctl --no-block stop sala-screen-firewall.service; exit 1'
 ExecStop=nft delete table inet sala_screen
 
 [Install]

@@ -89,6 +89,8 @@ make_account() {   # make_account NAME HOME
     # one that was there already is expired too, and it is read back
     usermod --expiredate 1970-01-02 "$1"
     [ "$(getent shadow "$1" | cut -d: -f8)" = 1 ] || die "$1 could not be expired"
+    # an expiry ends no session that is already open; show-user fails when there is none. The server units are not sessions.
+    ! loginctl show-user "$1" >/dev/null 2>&1 || loginctl terminate-user "$1" || die "the open sessions of $1 could not be ended"
     mkdir -p "$2"
     chown "$1:$1" "$2"
 }
@@ -118,7 +120,9 @@ table inet sala_screen {
         type filter hook output priority filter; policy accept;
         # neither answers a call from another machine, whatever main has it listen on
         meta skuid { $server, $builder } ct direction reply oifname != "lo" reject
-        meta skuid { $server, $builder } ct state established,related accept
+        # over loopback, the answers to what connected to them. What they send is matched against the list on every packet, not only the
+        # first: a connection opened while the table was away does not stay.
+        meta skuid { $server, $builder } ct direction reply accept
         meta skuid $server jump server
         meta skuid $builder jump limits
     }
@@ -286,7 +290,7 @@ install_account() {
         [ -f "$HERE/$unit" ] || die "there is no $HERE/$unit; run this from a clone"
         root_only "$HERE/$unit"
     done
-    for tool in setfacl nft git python3 uv caddy curl runuser systemctl pkaction; do
+    for tool in setfacl nft git python3 uv caddy curl runuser systemctl loginctl pkaction; do
         path=$(command -v "$tool") || die "$tool is not installed (setfacl is in the acl package; uv and caddy go in /usr/local/bin or /usr/bin)"
         root_only "$path"
     done

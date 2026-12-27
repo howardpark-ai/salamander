@@ -587,11 +587,15 @@ The server does not share an account with anything else on its machine, and noth
 | `sala-screen-build` | the update: fetch, checkout, `uv sync` | `/opt/sala-screen`: the checkout, its environment, their Python and uv's cache |
 
 - Neither has a login shell, sudo or a group but its own. Neither can enter the operator's home (an ACL entry; the units also set
-  `ProtectHome=yes`). Both are expired, so ssh takes no key for them; the units and `sudo -u` do not ask.
+  `ProtectHome=yes`). Both are expired, so ssh takes no key for them; the units and `sudo -u` do not ask. `install` ends any session
+  already open for either.
 - The settings are root's, and `sala-screen` alone can read them.
 - An nft table lets both open connections only to DNS and to port 443 on public addresses, and `sala-screen` also to what `--allow` names.
   So no other local port answers them, and neither answers a call from another machine. No unit of theirs starts without that table.
-  A start, restart or reload of `nftables.service` loads it again (the start by a drop-in that `install` places).
+  A start, restart or reload of `nftables.service` loads it again (a start and a reload inside their own job, by a drop-in that `install`
+  places). Each packet they send is checked, so a connection opened while the table was away does not stay.
+  If a reload of the limits leaves no table, the limits' unit stops, and the servers with it. They stay stopped until the rules load and
+  `systemctl restart sala-screen-web.service sala-screen-proxy.service`, or a release, starts them.
   A manual `nft flush ruleset` by root is not covered: `systemctl reload sala-screen-firewall.service` puts the table back.
 
 Requirements on the second machine: `nft`, `setfacl` (the `acl` package), `git`, `curl`, `uv` and `caddy` in `/usr/local/bin` or
