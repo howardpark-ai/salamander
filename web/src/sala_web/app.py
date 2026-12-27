@@ -344,7 +344,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return (f'<meta name="chat-face" data-session="{htmllib.escape(label)}" data-at="{htmllib.escape(face_address(label, got[1]))}" '
                 f'content="data:{AVATAR_TYPES[got[0].suffix]};base64,{data}">')
 
-    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "", title: PT.Name = "", late: bool = False) -> Response:
+    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "", title: PT.Name = "", late: bool = False, admin: bool = True) -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
@@ -353,7 +353,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = (PV.stamp(STATIC, (STATIC / name).read_text()).replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", lang)   # the saved language is in the served page: no flash of the other
-                .replace("{{base}}", base).replace("{{pages}}", " data-pages" if pages else "").replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')
+                .replace("{{base}}", base).replace("{{pages}}", " data-pages" if pages else "").replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"') + ("" if admin else ' data-admin="0"')
                 + (' data-tap="1"' if owner and TAP.enabled() else "") + attrs))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":

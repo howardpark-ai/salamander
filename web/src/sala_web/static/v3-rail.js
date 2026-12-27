@@ -161,7 +161,9 @@
   };
   // an account that is not the owner's (data-owner="0") never has Jobs, Machines or Usage: its rows are not made, so no state of the switch, and no wait for the gate, can show them
   const notOwner = root.dataset.owner === "0";
-  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, (addr && hash && addr.path(hash)) || "./", "v3-go-" + name, count);
+  // an account that is not an admin (data-admin="0", the server's answer: access.py) has no Machines, Usage or Runners row: not made, the same way
+  const notAdmin = root.dataset.admin === "0";
+  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "machines" || name === "usage")) && !(notAdmin && (name === "machines" || name === "usage"))) L[name] = rowOf(name, key, (addr && hash && addr.path(hash)) || "./", "v3-go-" + name, count);
   const links = Object.values(L);
   top.append(L.chat);
   screens.append(...links.filter((a) => a !== L.chat));
@@ -249,7 +251,8 @@
      answers this viewer's HEAD of the page's data (the same guard; it starts no read of GitHub), and never with no board on this page's origin. The last yes is kept
      in this browser, so a reload draws the entry at once ---- */
   const RUNNERS_KEY = "sala-v3-runners";
-  const runners = boardNav ? rowOf("runners", "v3.menu.runners", inShell(boardHref.replace(/\/+$/, "") + "/runners"), "v3-go-runners") : null;
+  if (notAdmin) { try { localStorage.removeItem(RUNNERS_KEY); } catch { /* nothing kept */ } }   // a yes kept from before draws nothing
+  const runners = boardNav && !notAdmin ? rowOf("runners", "v3.menu.runners", inShell(boardHref.replace(/\/+$/, "") + "/runners"), "v3-go-runners") : null;
   const runnersData = () => (runners && addr && addr.board ? addr.board.at("/runners.json") : null);
   function showRunners(yes) {
     if (!yes) runners.remove();
