@@ -121,7 +121,9 @@ fake uv <<'F'
 while [ $# -gt 1 ]; do [ "$1" != --project ] || exec "$2/.venv/bin/python"; shift; done
 F
 fake tailscale <<'F'
-while [ $# -gt 1 ]; do case "$1" in --cert-file|--key-file) echo fake > "$2"; shift ;; esac; shift; done
+[ ! -e "$FAKE/tailscale-fails" ] || exit 1
+issued=$(cat "$FAKE/issued" 2>/dev/null || echo first)
+while [ $# -gt 1 ]; do case "$1" in --cert-file|--key-file) echo "$issued" > "$2"; shift ;; esac; shift; done
 F
 
 # what lib/screen-settings.py leaves in the operator's account, with stand-in values, and the things that must stay behind
@@ -478,6 +480,28 @@ run cert screens.example.test
 [ "$rc" = 0 ] && [ -s "$ETC/screen.key" ] && [ -s "$ETC/screen.crt" ] && [ "$(/usr/bin/stat -c %a "$ETC/screen.key")" = 640 ] && [ -z "$(find "$ETC" -name '.new*')" ] \
     && did "systemctl restart sala-screen-proxy.service" && ok "fetched into the settings folder, then the proxy restarted" || bad "cert: rc=$rc $out"
 
+echo "== the weekly renewal"
+SELF="$R/usr/local/sbin/sala-screen-account"
+cmp -s "$TOOL" "$SELF" && cmp -s "$CONTRIB/sala-screen-cert.service" "$SYSTEMD/sala-screen-cert.service" && cmp -s "$CONTRIB/sala-screen-cert.timer" "$SYSTEMD/sala-screen-cert.timer" \
+    && grep -qx 'ExecStart=/usr/local/sbin/sala-screen-account renew' "$SYSTEMD/sala-screen-cert.service" && grep -qx 'OnCalendar=weekly' "$SYSTEMD/sala-screen-cert.timer" \
+    && ok "install placed the timer, its unit and the script it runs" || bad "renewal units: $(ls "$SYSTEMD" "${SELF%/*}" 2>&1)"
+run install; did "systemctl enable --now sala-screen-cert.timer" && ok "and turned the timer on" || bad "timer: $(cat "$CALLS")"
+echo 'SALA_SCREEN_NAME="screens.example.test"' > "$ETC/env"
+TOOL="$SELF" run renew
+[ "$rc" = 0 ] && did "tailscale cert --min-validity 720h "&& grep -q "^tailscale .* screens.example.test$" "$CALLS" && ! did "systemctl " && ok "an unchanged certificate restarts nothing" || bad "unchanged: rc=$rc $out $(cat "$CALLS")"
+echo renewed > "$FAKE/issued"; TOOL="$SELF" run renew
+[ "$rc" = 0 ] && [ "$(cat "$ETC/screen.crt")" = renewed ] && did "systemctl restart sala-screen-proxy.service" && ok "a new one is placed and the proxy restarted" || bad "renewed: rc=$rc $out"
+touch "$FAKE/tailscale-fails"; TOOL="$SELF" run renew
+[ "$rc" != 0 ] && [ "$(cat "$ETC/screen.crt")" = renewed ] && ! did "systemctl " && [ -z "$(find "$ETC" -name '.new*')" ] && ok "a failed renewal fails the unit and changes nothing" || bad "failed renewal: rc=$rc $out"
+rm "$FAKE/tailscale-fails" "$FAKE/issued"
+mkdir -p "$OP/salamander/bin"; printf '#!/bin/bash\necho "alert $SERVICE_RESULT $ROLE $*" >> "$CALLS"\n' > "$OP/salamander/bin/salamander"; chmod +x "$OP/salamander/bin/salamander"
+for result in exit-code success; do
+    verb=ok; [ "$result" = success ] || verb=failed
+    SERVICE_RESULT=$result TOOL="$SELF" run report
+    [ "$rc" = 0 ] && did "alert $result operator job alert $verb sala-screen-cert.service" && ok "$result reaches the operator's job alert, as the operator: $verb" || bad "report $result: rc=$rc $out $(cat "$CALLS")"
+done
+rm -rf "$OP/salamander"
+
 echo "== the units"
 for u in web proxy update; do
     f="$CONTRIB/sala-screen-$u.service"; who=sala-screen; [ "$u" != update ] || who=sala-screen-build
@@ -489,6 +513,7 @@ grep -qx 'ExecStart=/usr/bin/env SALA_SCREEN_BIND=127.0.0.1 /opt/sala-screen/che
 
 echo "== remove"
 run remove
+[ "$rc" = 0 ] && did "systemctl disable --now sala-screen-cert.timer" && [ ! -e "$SELF" ] && ok "the timer is turned off and the script's copy is gone" || bad "remove renewal: rc=$rc $out"
 [ "$rc" = 0 ] && did "setfacl -n -x u:sala-screen $OP" && did "setfacl -n -x u:sala-screen-build $OP" && did "userdel --remove sala-screen" && did "userdel --remove sala-screen-build" \
     && [ -z "$(find "$R/etc" "$R/opt" -type f 2>/dev/null)" ] && ok "accounts, home entries, checkout, settings, rules and units are gone" || bad "remove: rc=$rc $out $(find "$R" -type f)"
 [ "$(grep -n '^userdel' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable --now sala-screen-firewall' "$CALLS" | cut -d: -f1)" ] \

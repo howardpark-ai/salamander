@@ -1,0 +1,17 @@
+[Unit]
+Description=Renew the screen server's certificate, and restart its proxy when it changed
+Documentation=file:/opt/sala-screen/checkout/docs/web-proxy.md
+X-Model-Lane=none
+X-Project=sala/salamander
+# until the cert verb has fetched the first one there is nothing to renew
+ConditionPathExists=/etc/sala-screen/screen.crt
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# root's copy that install placed: a release never changes what root runs
+ExecStart=/usr/local/sbin/sala-screen-account renew
+# runs after a failure and a success alike: the operator's `sala job alert` posts the first to stackshot and closes it at the second
+ExecStopPost=-/usr/local/sbin/sala-screen-account report
+TimeoutStartSec=600
