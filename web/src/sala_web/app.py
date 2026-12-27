@@ -824,16 +824,23 @@ def create_app(settings: Settings | None = None) -> Starlette:
                            opened_upto=st.read_state.opened_upto, may=signin_gate.may_notify)   # Web Push (notify.py)
 
     def _drop_app_push(request: Request) -> None:
-        """A sign-out ends the request's emergency session; by an identified owner it ends the web terminals and the app's notifications too (a request with no
-        identity ends and removes none)."""
-        emergency_links.sign_out(request.headers.get("cookie"))
+        """A sign-out ends the request's emergency session; by an identified owner it removes the app's notifications too (a request with no identity removes
+        none). Web terminals (ttyd's connections outlive the cookie) end only for this site's own page: it is a plain GET that any site's link can send."""
+        here = request.headers.get("sec-fetch-site") == "same-origin"
+        emergency_button.sign_out(request.headers.get("cookie"), close=here)
         emergency_button.tick()      # an emergency session ended: its web terminals too
         email = owners.email_of(request)
         if email is None:
+            log.info("sign-out: no identity came with it; no sign-in of an account ended")
             return
         owner = owners.is_owner(request)
-        if owner:
-            signin_gate.end_terminals()      # ttyd's connections outlive the cookie
+        if owner or (owners.gated() and signin_gate.admitted(email)):       # the second: the board server gives no answer now
+            if here:
+                signin_gate.close_terminals("sign-out")
+            else:
+                log.warning("sign-out: not by this site's own page; web terminals left open")
+        elif owners.gated():
+            log.info("sign-out: not an account this server has admitted; web terminals left open")
         if owners.gated():        # its own subscriptions only, so a refused account's sign-out ends no one else's
             who = email
         elif owner:
@@ -1067,6 +1074,8 @@ def main() -> None:
             sock.unlink()
         config = uvicorn.Config(app, uds=str(sock), **common)
         link_compat_sockets(settings, sock)   # a dangling link until uvicorn binds the socket, a moment later
+    # only the service's own server ends web terminals: one run beside it (a test, a second copy) would end the same user's
+    app.state.signin_gate.live = fd is not None and settings.role != SCREEN_ROLE
     Server(config).run()
 
 

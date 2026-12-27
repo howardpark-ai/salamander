@@ -202,6 +202,20 @@ class Button:
                 log.warning("emergency button: cut: the board server said no")
                 self.tick()
 
+    def sign_out(self, cookie_header: str | None, close: bool) -> None:
+        """End the emergency session this request holds (Store.sign_out). With `close` False (another site's link may have sent it) that end ends no web
+        terminal."""
+        with self._lock:          # tick reads under it: it sees the sign-out and the forgetting together, or neither
+            self.store.sign_out(cookie_header)
+            value = emergency.cookie_value(cookie_header)
+            if close or not value:
+                return
+            gone = emergency._hash(value)
+            if gone in (self._open, self._linked):
+                log.warning("emergency: signed out, not by this site's own page; web terminals left open")
+            self._open = "" if self._open == gone else self._open
+            self._linked = "" if self._linked == gone else self._linked
+
     def tick(self) -> float | None:
         """One look at both emergency sessions, the button's and a link's: the seconds until the first of them ends, or None. When one seen before is over (its
         hour, a sign-out, a no to the button's, another in its place), the web terminals are ended: ttyd's connections outlive the cookie that opened them.
@@ -218,7 +232,7 @@ class Button:
             log.warning("emergency %s: the session has ended", what)
             self.store.note(f"{what}: the session has ended")
         if over:
-            self.gate.end_terminals()
+            self.gate.close_terminals(f"emergency {' and '.join(over)} session ended")
         left = [link["expires"] - self.store.clock()] if link else []
         if row:
             if self._address and emergency.who_hash(self._address) == row["who"]:

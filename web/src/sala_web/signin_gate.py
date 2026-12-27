@@ -11,11 +11,12 @@ SALA_SIGNIN_CHECK_URL names) is yes. This server's own lists (SALA_OWNER_EMAILS,
     never a sign-out: no cookie is expired, so the Android app and a browser keep their session and get back in with the next yes.
 
 An answer is held in memory until it expires (10 minutes at most) and never on disk, so a restart holds none. A no answer is held SHORT_S, then asked again.
-Nothing runs past a yes's expiry. The web terminals are another program's (ttyd), reached through the proxy, so this server cannot tell whose each one is: when
-an admitted identity stops being admitted, and when a server starts with the gate on, all of them are ended. The tmux sessions stay, and a terminal opened
-again is judged at its open. Where live terminals go through a relay this is no guarantee (only an identity held here is acted on): stackshot's relay gives it.
-An emergency session's end, and the owner's sign-out from this server, end
-them too (emergency_button.py, app.py).
+Nothing runs past a yes's expiry. The web terminals are another program's (ttyd), reached through the proxy, so this server cannot tell whose each one is: all
+of them are ended when a sign-in that could be driving one really ends. That is a "no" for an identity this server has admitted (or one on SALA_OWNER_EMAILS),
+the owner's sign-out from this server (app.py) and the end of an emergency session (emergency_button.py). A start, no answer and an expired answer end none.
+Only the server systemd started by its socket ends them (`live`, app.main): another one run beside it leaves the user's terminals alone. The tmux sessions
+stay, and a terminal opened again is judged at its open. Where live terminals go through a relay this is no guarantee (only an identity held here is acted on):
+stackshot's relay gives it.
 
 The emergency way in (routes_emergency.py) never waits on an answer: the link asks nothing, and the button opens only while there is none. Each yes or no this
 gate hears is passed on (`on_answer`), a no that came late included (signin_check.ask_late): a no shuts the button and ends its session, and `recheck` asks at
@@ -83,6 +84,7 @@ class _Held:
         self.until = 0.0
         self.asking: threading.Event | None = None
         self.asked = float("-inf")          # time.monotonic of the last question
+        self.admitted = False               # a yes was heard (or it is on the owner list) and no "no" since: a terminal may be its
 
 
 def web_terminals() -> list[int]:
@@ -93,8 +95,12 @@ def web_terminals() -> list[int]:
     found = []
     try:
         names = os.listdir(proc)
-    except OSError:
+    except FileNotFoundError:
         return []
+    except OSError as e:
+        log.warning("sign-in gate: web terminals cannot be listed (%s)", type(e).__name__)
+        return []
+    unread, kind = 0, ""
     for name in names:
         if not name.isdigit():
             continue
@@ -104,10 +110,15 @@ def web_terminals() -> list[int]:
             parent = int((proc / name / "stat").read_bytes().rsplit(b")", 1)[1].split()[1])     # "pid (command) state ppid ..."
             if parent not in ttyd:
                 ttyd[parent] = os.path.basename((proc / str(parent) / "cmdline").read_bytes().split(b"\0")[0]) == TTYD
-        except (OSError, ValueError, IndexError):
+        except (FileNotFoundError, ProcessLookupError):
             continue          # the process ended while being read
+        except (OSError, ValueError, IndexError) as e:
+            unread, kind = unread + 1, type(e).__name__
+            continue
         if ttyd[parent]:
             found.append(int(name))
+    if unread:
+        log.warning("sign-in gate: processes not read while looking for web terminals: count=%d (%s)", unread, kind)
     return sorted(found)
 
 
@@ -118,15 +129,21 @@ def web_key_pass(base: str) -> bool:
 
 def end_web_terminals() -> None:
     """Hang up each web terminal (SIGHUP): a tmux client detaches and its session stays."""
-    ended = 0
+    ended, failed, kind = 0, 0, ""
     for pid in web_terminals():
         try:
             os.kill(pid, signal.SIGHUP)
             ended += 1
-        except (ProcessLookupError, PermissionError):
+        except ProcessLookupError:
             pass
+        except OSError as e:
+            failed, kind = failed + 1, type(e).__name__
+    if failed:
+        log.warning("sign-in gate: web terminals that could not be ended: count=%d (%s)", failed, kind)
     if ended:
         log.info("sign-in gate: web terminals ended: count=%d", ended)
+    else:
+        log.warning("sign-in gate: web terminals ended: count=0")
 
 
 class SignInGate:
@@ -142,6 +159,7 @@ class SignInGate:
         self._lock = threading.Lock()
         self._held: dict[tuple[str, str], _Held] = {}      # (board server, SHA-256 of the address)
         self._was_on = False
+        self.live = False          # set by app.main on the server systemd started by its socket: only that one ends the user's web terminals
         self.on_answer: Callable[[str, bool], None] | None = None        # (address, allowed), for each yes or no heard
 
     def on(self) -> bool:
@@ -189,12 +207,32 @@ class SignInGate:
 
     def _hold(self, base: str, address: str, door: str) -> _Held:
         """The entry for `address` at `base`, made when there is none. Called with the lock held."""
-        key = (base, hashlib.sha256(address.encode("utf-8", "replace")).hexdigest())
+        key = self._key(base, address)
         held = self._held.get(key)
         if held is None:
             self._trim()
             held = self._held[key] = _Held(address, door)
+            held.admitted = address in (OW.owners() or ())
         return held
+
+    @staticmethod
+    def _key(base: str, address: str) -> tuple[str, str]:
+        return base, hashlib.sha256(address.encode("utf-8", "replace")).hexdigest()
+
+    def admitted(self, address: str) -> bool:
+        """Whether `address` has a sign-in here that no "no" has ended: admitted before, or on the owner list. Asks nothing, so it answers with the board
+        server unreachable."""
+        address = address.strip().lower()
+        with self._lock:
+            held = self._held.get(self._key(self.url(), address))
+        return held.admitted if held else address in (OW.owners() or ())
+
+    def close_terminals(self, why: str) -> None:
+        """A sign-in that could be driving a web terminal has ended: end them all, on the server that may (`live`). Blocking."""
+        if not self.live:
+            log.warning("sign-in gate: web terminals left open (%s): systemd did not start this server by its socket", why)
+            return
+        self.end_terminals()
 
     def _start(self, base: str, held: _Held, asking: threading.Event, keep: bool = False) -> bool:
         try:
@@ -227,11 +265,14 @@ class SignInGate:
             with self._lock:
                 was = held.decision.word if held.decision else "-"
                 held.decision, held.until, held.asking = decision, until if until > now else now + SHORT_S, None
+                refused = a.allowed is False and held.admitted          # an explicit no only: no answer ends no sign-in
+                if a.allowed is not None:
+                    held.admitted = a.allowed
             if decision.word != was:
                 log.info("sign-in gate: answer=%s was=%s door=%s reason=%s member=%s%s", decision.word, was, held.door, decision.reason,
                          SIC.member_word(decision.member, held.address), f" why={decision.why}" if decision.why else "")
-                if was == "yes":
-                    self.end_terminals()
+            if refused:
+                self.close_terminals("refused")
         except Exception as e:
             log.warning("sign-in gate: asking failed (%s)", type(e).__name__)
         finally:
@@ -279,21 +320,20 @@ class SignInGate:
     # --- the watcher --------------------------------------------------------------------------------------------------------------------------
 
     def tick(self) -> None:
-        """One look. The first with the gate on ends the web terminals (none was judged by it) and warns when nobody can get in. After that, while one is open, an admitted identity whose
+        """One look. The first with the gate on warns when nobody can get in, and ends nothing. After that, while a web terminal is open, an admitted identity whose
         answer has expired is asked about again, so a removal ends it with no request made."""
         if not self.on():
             self._was_on = False
             return
         if not self._was_on:
             self._was_on = True
-            self.end_terminals()
             self.warn_if_closed()
             return
         if not self.terminals():
             return
         now = self.clock()
         with self._lock:
-            due = [(h.address, h.door) for h in self._held.values() if h.decision is not None and h.decision.allowed is True and h.until <= now]
+            due = [(h.address, h.door) for h in self._held.values() if h.admitted and h.decision is not None and h.until <= now]
         for address, door in due:
             self.decide(address, door)
 
