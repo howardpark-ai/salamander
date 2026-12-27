@@ -1,0 +1,25 @@
+name: screen-account-root
+# The screen server's install run as root for real, with a second user and a hostile main (.github/scripts/screen-account-root.sh). Always a
+# disposable hosted runner: it adds users, units and firewall rules to the box, so it never runs on a self-hosted one.
+on:
+  pull_request:
+    paths: ['web/contrib/sala-screen-*', .github/scripts/screen-account-root.sh, .github/workflows/screen-account-root.yml]
+permissions:
+  contents: read
+jobs:
+  screen-account-root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/hosted-tools
+        with:
+          uv: 'true'
+          uv-python: '3.12'
+          tools: caddy
+      - name: the install as root
+        run: |
+          sudo install -m 0755 "$(command -v uv)" /usr/local/bin/uv
+          sudo GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" bash .github/scripts/screen-account-root.sh

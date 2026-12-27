@@ -4,8 +4,10 @@
 # a screen server never runs on this machine's own address lists alone.
 set -eu
 for name in SALA_SIGNIN_CHECK_URL SALA_TRUSTED_PROXY_KEY_FILE; do
-    [[ ${!name:-} =~ [^[:space:]] ]] || { echo "sala-screen-web: $name is not set (~/.config/sala-screen/env); not starting" >&2; exit 78; }
+    [[ ${!name:-} =~ [^[:space:]] ]] || { echo "sala-screen-web: $name is not set (/etc/sala-screen/env); not starting" >&2; exit 78; }
 done
 export SALA_WEB_ROLE=screen SALA_WEB_SOCKET="${XDG_RUNTIME_DIR:?}/sala-screen/web.sock"
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-exec "$here/../.venv/bin/sala-web"
+# the code is taken from this checkout: the screen account's environment holds the dependencies only
+export PYTHONPATH="$here/../src${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/../.venv/bin/python" -c 'from sala_web.app import main; main()'

@@ -6,11 +6,17 @@
   POST /app-signin/link    form `code`: a live code is used up and answered with the session cookie and a redirect to the app. With no code, where the button
                            works, form `press` (the ticket): the button.
 
-Both are open to a request with no identity (signin_guard.ALLOWED). Whatever login a proxy puts in front of every path stays in front of these.
+  GET  /oauth2/callback    where Google sends the browser back when this server asked it who is there
+                           (owner_signin.py). The ID token is after the "#"; the page's script posts it to the same
+                           path.
+  POST /oauth2/callback    form `id_token`: for the owner, the cookie __Host-sala_owner and a redirect to the button.
+
+All are open to a request with no identity (signin_guard.ALLOWED). Whatever login a proxy puts in front of every path stays in front of these.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 
@@ -19,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from . import appgoogle, appsignin, emergency, emergency_button
+from . import appgoogle, appsignin, emergency, emergency_button, owner, owner_signin
 from .config import path_prefix
 
 log = logging.getLogger("sala_web")
@@ -34,7 +40,25 @@ PAGE = """<!doctype html>
 const code = location.hash.slice(1);
 document.getElementById("code").value = code;
 history.replaceState(null, "", location.pathname);
-if (!code && !document.getElementById("press").value) { document.getElementById("go").hidden = true; document.getElementById("none").hidden = false; }
+const signin = {signin};
+if (!code && !document.getElementById("press").value) {
+  document.getElementById("go").hidden = true;
+  if (signin) location.replace(signin); else document.getElementById("none").hidden = false;
+}
+</script>
+"""
+
+CALLBACK = """<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\
+<title>Sign in · sala</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:3rem 1rem;text-align:center}</style>
+<form method="post"><input type="hidden" name="id_token" id="token"></form>
+<p id="none" hidden>Sign-in failed. <a href="{button}">Open the button again</a></p>
+<script>
+const token = new URLSearchParams(location.hash.slice(1)).get("id_token");
+history.replaceState(null, "", location.pathname);
+if (token) { document.getElementById("token").value = token; document.forms[0].submit(); }
+else document.getElementById("none").hidden = false;
 </script>
 """
 
@@ -77,7 +101,11 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
     async def view(request: Request) -> Response:
         if request.method in ("GET", "HEAD"):
             ticket = await run_in_threadpool(button.page_ticket, request) if button and request.method == "GET" else ""
-            return HTMLResponse(PAGE.replace("{press}", ticket), headers=HEADERS)
+            start = (await run_in_threadpool(button.sign_in, request)
+                     if button and request.method == "GET" and not ticket else None)
+            to = json.dumps(start[0] if start else "").replace("<", "\\u003c")
+            headers = {**HEADERS, "Set-Cookie": start[1]} if start else HEADERS
+            return HTMLResponse(PAGE.replace("{press}", ticket).replace("{signin}", to), headers=headers)
         if request.method != "POST":
             return PlainTextResponse("method not allowed", status_code=405, headers={**HEADERS, "Allow": "GET, POST"})
         form = await appsignin.form_of(request)
@@ -99,4 +127,37 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
             await run_in_threadpool(button.tick)      # the watcher knows the session before a sign-out can end it
         return _signed_in(session)
 
-    return [Route(emergency.ROUTE, view, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])]
+    async def callback(request: Request) -> Response:
+        if request.method not in ("GET", "HEAD", "POST"):
+            return PlainTextResponse("method not allowed", status_code=405, headers={**HEADERS, "Allow": "GET, POST"})
+        if not (button and button.signin and button.signin.ready and await run_in_threadpool(button.enabled)):
+            return PlainTextResponse("not found", status_code=404, headers=HEADERS)
+        again = path_prefix() + emergency.ROUTE
+        if request.method != "POST":
+            return HTMLResponse(CALLBACK.replace("{button}", again), headers=HEADERS)
+
+        def refused(why: str, status: int = 403) -> Response:
+            log.warning("emergency sign-in with Google: refused: %s", why)
+            return HTMLResponse(f'<!doctype html><meta charset="utf-8">'
+                                f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · sala</title>'
+                                f'<p>{appsignin.FAILED}</p><p><a href="{again}">Open the button again</a></p>',
+                                status_code=status, headers=HEADERS)
+
+        if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+            return refused("sent by another site")
+        form = await appsignin.form_of(request)
+        email, why = await run_in_threadpool(button.signin.finish, request, form.get("id_token", ""))
+        # only a refused post is counted, so strangers cannot shut the owner out
+        if not email or email not in (owner.owners() or ()):
+            if not others.allow(appsignin.client_of(request)):
+                return refused("rate limit", 429)
+            return refused(why or "not the owner's account")
+        log.warning("emergency sign-in with Google: the owner, in one browser")
+        resp = Response(status_code=303, headers={**HEADERS, "Location": again})
+        resp.headers.append("set-cookie", owner_signin.set_cookie(
+            owner_signin.COOKIE, button.signin.make_cookie(email), owner_signin.SESSION_S))
+        resp.headers.append("set-cookie", owner_signin.set_cookie(owner_signin.TRY_COOKIE, "", 0))
+        return resp
+
+    methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+    return [Route(emergency.ROUTE, view, methods=methods), Route(owner_signin.ROUTE, callback, methods=methods)]

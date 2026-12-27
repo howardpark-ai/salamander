@@ -51,6 +51,7 @@ IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE, IN_DELETE, IN_MOVED_FROM = 0x8, 0x80, 0x
 IN_NONBLOCK, IN_CLOEXEC = 0o4000, 0o2000000
 fd = libc.inotify_init1(IN_NONBLOCK | IN_CLOEXEC)
 if fd < 0: sys.exit("follow: inotify_init1 failed: " + os.strerror(ctypes.get_errno()))
+os.makedirs(REG, exist_ok=True)   # Claude Code makes it at its first session; a fresh account has none yet
 if libc.inotify_add_watch(fd, REG.encode(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_MOVED_FROM) < 0:
     sys.exit("follow: cannot watch %s: %s" % (REG, os.strerror(ctypes.get_errno())))
 

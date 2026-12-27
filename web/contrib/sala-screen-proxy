@@ -4,12 +4,13 @@
 # release that moves the checkout cannot leave an old placement in front.
 set -eu
 for name in SALA_SCREEN_NAME SALA_SCREEN_CERT SALA_SCREEN_TLS_KEY SALA_SCREEN_SESSION_ADDRESS SALA_SCREEN_SESSION_NAME SALA_TRUSTED_PROXY_KEY_FILE; do
-    [[ ${!name:-} =~ [^[:space:]] ]] || { echo "sala-screen-proxy: $name is not set (~/.config/sala-screen/env); not starting" >&2; exit 78; }
+    [[ ${!name:-} =~ [^[:space:]] ]] || { echo "sala-screen-proxy: $name is not set (/etc/sala-screen/env); not starting" >&2; exit 78; }
 done
 [ -s "$SALA_TRUSTED_PROXY_KEY_FILE" ] || { echo "sala-screen-proxy: the key file $SALA_TRUSTED_PROXY_KEY_FILE is missing or empty; not starting" >&2; exit 78; }
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 out="${XDG_RUNTIME_DIR:?}/sala-screen-proxy"
 mkdir -p -m 700 "$out"
+export PYTHONPATH="$here/../src${PYTHONPATH:+:$PYTHONPATH}"
 "$here/../.venv/bin/python" -m sala_web.split \
     --name "$SALA_SCREEN_NAME" --port "${SALA_SCREEN_PORT:-8445}" --bind "${SALA_SCREEN_BIND:-127.0.0.1}" \
     --cert "$SALA_SCREEN_CERT" --tls-key "$SALA_SCREEN_TLS_KEY" --key-file "$SALA_TRUSTED_PROXY_KEY_FILE" \

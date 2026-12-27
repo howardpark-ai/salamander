@@ -120,6 +120,19 @@ if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
   done
 fi
 
+# Every systemctl --user below needs this user's manager, which a fresh account does not have until linger is on.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [ "$CHECK" = 0 ]; then
+  me=$(id -un)
+  [ "$(loginctl show-user "$me" -p Linger --value 2>/dev/null)" = yes ] || loginctl enable-linger "$me" 2>/dev/null \
+    || die "linger could not be enabled: have an administrator run: sudo loginctl enable-linger $me"
+  waited=0
+  until "$SYSTEMCTL" --user show-environment >/dev/null 2>&1; do
+    [ $((waited += 1)) -le 30 ] || die "no user service manager after 30 s: have an administrator run: sudo systemctl start user@$(id -u).service"
+    sleep 1
+  done
+fi
+
 # The home's release and timings jobs run unattended with gh, push to origin and read the owner's deny list (lib/release-daily.sh).
 # They are user units, so the checks run as one, with the PATH those units name: nothing only this shell has counts.
 if [ "$HOMEJOBS" = 1 ]; then
@@ -139,7 +152,12 @@ fi
 
 # The home is the other machine: stop here what an earlier run started, before anything below can fail and leave both running the jobs.
 if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
-  for u in "${HOME_UNITS[@]}"; do [ ! -e "$UNITS/$u" ] || "$SYSTEMCTL" --user disable --now "$u"; done
+  # Stopped first: disable removes a linked unit's file, and a timer still running then fails ("Unit to trigger vanished");
+  # no --now, which after that removal fails with "not loaded".
+  for u in "${HOME_UNITS[@]}"; do
+    [ ! -e "$UNITS/$u" ] || { "$SYSTEMCTL" --user stop "$u"; "$SYSTEMCTL" --user disable "$u"; }
+    "$SYSTEMCTL" --user reset-failed "$u" 2>/dev/null || true   # also what an earlier run left failed
+  done
 fi
 
 # a file another user owns (the VM's maker placed it, readable by this user's group) cannot be re-moded from here
@@ -194,6 +212,10 @@ ENABLE=(sala-web.socket sala-web.service sala-web-ttyd.service sala-member-proxy
 if [ "$NODE" = 1 ]; then
   link sala-watch.service sala-watch.timer sala-job-failed@.service sala-follow.service
   ENABLE+=(sala-follow.service)
+  # the server a moved or revived session needs, under the unit name `sala watch` starts; a unit already written here stays
+  if [ -L "$UNITS/tmux.service" ] || [ ! -e "$UNITS/tmux.service" ]; then
+    ln -sfn "$HERE/systemd/tmux.service" "$UNITS/tmux.service"; ENABLE+=(tmux.service)
+  fi
   # no update timer: the two machines run one commit, so neither moves on its own
   [ ! -e "$UNITS/sala-member-update.timer" ] || "$SYSTEMCTL" --user disable --now sala-member-update.timer
   if [ "$HOMEJOBS" = 1 ]; then
@@ -221,7 +243,16 @@ printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs 
 "$SYSTEMCTL" --user daemon-reload
 "$SYSTEMCTL" --user enable --now "${ENABLE[@]}"
 "$SYSTEMCTL" --user restart sala-web.service sala-member-proxy.service
-loginctl enable-linger "$(id -un)" || echo "member install: ⚠ linger is off: the units stop at logout until an administrator runs loginctl enable-linger for this user"
+# A proxy that cannot start restarts every 5 s, which `systemctl --user --failed` never lists: watch it for longer than one restart.
+proxy() { "$SYSTEMCTL" --user show -p "$1" --value sala-member-proxy.service; }
+restarts=$(proxy NRestarts)
+for _ in 1 2 3 4 5 6 7 8; do
+  sleep 1
+  [ "$(proxy ActiveState)" = active ] && [ "$(proxy NRestarts)" = "$restarts" ] || {
+    journalctl --user -u sala-member-proxy.service -n 20 -o cat --no-pager >&2 || true
+    die "sala-member-proxy.service did not stay up, so nothing answers on https://$LISTEN:$PORT (journalctl --user -u sala-member-proxy.service)"
+  }
+done
 git -C "$ROOT" rev-parse HEAD >"$CONF/sala-member/installed" 2>/dev/null || true   # update.sh: the commit a whole install ran on
 what="roles in $HOME/cos"
 [ "$NODE" = 0 ] || what="a node without the home jobs"

@@ -27,6 +27,9 @@ Keep the port closed to everyone but that server.
 
 ## After it
 
+The install watches the HTTPS listener for a few seconds after starting it. If it does not stay up, the install prints the unit's
+log and fails.
+
 The install starts no agent and signs nobody in. The person runs `claude auth login` once, in the VM's shell. The agents are then started
 with `sala spawn` (the chat session in `~/cos/front`, the background agent in `~/cos/back`). A daily timer (`update.sh`) fast-forwards the
 checkout and runs the install again. It first asks the new commit's `install.sh --check` (the refusals only, nothing changed), and a
@@ -45,6 +48,9 @@ session, and refuses to install while a merge queue file there says `mode = "on"
 
 A node gets no role files, and its checkout is `~/salamander` on both machines. It has no
 update timer: bring both checkouts to one commit and run the install again.
+
+A node runs its tmux server from `tmux.service`, so a session can be moved to it right after the install or a reboot. A
+`tmux.service` already written in `~/.config/systemd/user` is left as it is, and enabling it is then yours.
 
 A node has no agents of fixed names, so name each session whose stackshot key is placed there, with `--mcp-url URL --agent NAME`
 (repeat `--agent`). Whoever makes the VM puts the key, made new for it, at `~/.local/state/salamander/agent-keys/NAME.key`

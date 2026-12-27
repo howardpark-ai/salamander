@@ -34,7 +34,7 @@ TERMINAL = "/tty /tty/*"               # a Caddy `path` matcher, the one the ses
 OWNER_ASK = "/api/tty-auth"            # the owner's route a proxy asks before it hands the terminal over (access.py)
 DOT_STEP = r"(?:^|/)\.\.?(?:/|$)"      # a "." or ".." step in a path
 # The screen routes that also take a POST. Every other screen route takes GET and HEAD; any other method goes to the sessions' listener.
-WRITES = ("/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link")
+WRITES = ("/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link", "/oauth2/callback")
 SIGNIN = "/app-signin/"
 # Sign-out has work on both machines: an emergency link's session ends where the link was made (here), the app's push subscription is held by the
 # sessions' side. It runs here first, then on the sessions' side, whose answer the caller gets.

@@ -291,6 +291,22 @@ The redirect uses `{%uri}`, the placeholder that percent-encodes the address, so
 Caddy 2.6.2 was reported to render it empty, which sends the sign-in no address at all. After a change, check it with a page whose
 query has an `&` in it: the `rd` in the `Location` must decode to that address.
 
+**The emergency button behind this proxy.** `/oauth2/*` here is oauth2-proxy's, `/oauth2/callback` included, so the Google sign-in that
+sala-web can run for its emergency button (`web/docs/spec/emergency-link.md`) is never reached. Leave the routes as they are and let the
+button learn the owner from this proxy: set `SALA_ACCOUNT_SOURCE` (below).
+
+#### Removing the proxy's login
+
+Only where `SALA_SIGNIN_CHECK_URL` names a board server (*Who the board server allows*, below), so that sala-web itself refuses every
+request it cannot name. Never remove the login otherwise (*The rule*, above). For the emergency button to work without it:
+
+1. Take out the `handle /oauth2/*` block and the `forward_auth` to oauth2-proxy, so `/oauth2/callback` reaches sala-web. Keep the
+   `forward_auth` to `/api/tty-auth`: it is then the terminal's only check.
+2. Register `https://sala.example.com/oauth2/callback` as a redirect URL of the client in `SALA_APP_GOOGLE_CLIENT_ID_FILE`.
+3. Unset `SALA_ACCOUNT_SOURCE` and `SALA_OWNER_IDENTITY_HEADER`. With no proxy login, a client could send that header itself. Where the
+   key door or a local caller needs it, keep it only with `SALA_TRUSTED_PROXY_KEY_FILE` set, which refuses the header without the key,
+   and never let this site add the key to a browser's request.
+
 ```sh
 systemctl --user daemon-reload && systemctl --user enable --now oauth2-proxy.service
 systemctl --user restart sala-web-proxy.service
@@ -376,7 +392,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
 the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
-`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it). `GET /app-signin/signout?to=sign-out` or `?to=switch` (a browser's Sign out and Switch account) is answered with no identity too, so it always reaches the proxy's sign-out.
+`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it); `GET`/`POST` of `/oauth2/callback`, where Google sends the browser back when the button's page asked it who is there (it sets a cookie only for the owner). `GET /app-signin/signout?to=sign-out` or `?to=switch` (a browser's Sign out and Switch account) is answered with no identity too, so it always reaches the proxy's sign-out.
 
 Allowed with no identity on the app-only door (*The app door*, below) and on the key door with the right proxy key (*The key door*, below): `GET /app-update/latest` and
 `GET /app-update/apk`. The same paths on any other door are not on the list.
@@ -521,10 +537,10 @@ Set `SALA_WEB_ROLE=screen` for the sala-web on the second machine (the environme
 
 ### The two units
 
-`web/contrib/` has them: `sala-screen-web.service` (sala-web in the screen role, on `$XDG_RUNTIME_DIR/sala-screen/web.sock`) and
-`sala-screen-proxy.service` (Caddy on the configuration above, made again at every start, so `caddy` has to be on the unit's `PATH`).
-They run from `~/salamander-screen`, a checkout of their own that only a release moves: one that something else pulls would change under
-a running server. Both read `~/.config/sala-screen/env` (systemd's `NAME=value`, full paths, no `~`):
+`web/contrib/` has them: `sala-screen-web.service` (sala-web in the screen role, on `/run/sala-screen/web.sock`) and
+`sala-screen-proxy.service` (Caddy on the configuration above, made again at every start, on `127.0.0.1` only). Both are system units
+that run as `sala-screen`, from the checkout `/opt/sala-screen/checkout`, which another account owns and they only read, and take
+their settings from `/etc/sala-screen/env` (systemd's `NAME=value`, full paths, no `~`; any other name is refused at install):
 
 | Setting | |
 | --- | --- |
@@ -532,7 +548,7 @@ a running server. Both read `~/.config/sala-screen/env` (systemd's `NAME=value`,
 | `SALA_TRUSTED_PROXY_KEY_FILE` | required: the key file, for Caddy and for sala-web |
 | `SALA_SCREEN_NAME`, `SALA_SCREEN_CERT`, `SALA_SCREEN_TLS_KEY` | required: this machine's certificate name, and the certificate and its key |
 | `SALA_SCREEN_SESSION_ADDRESS`, `SALA_SCREEN_SESSION_NAME` | required: the sessions' listener, `address:port`, and its certificate name |
-| `SALA_SCREEN_PORT`, `SALA_SCREEN_BIND`, `SALA_SCREEN_RELAY_ADDRESS`, `SALA_SCREEN_SESSION_CA` | optional: `8445`, `127.0.0.1`, `127.0.0.1`, the system's trust store |
+| `SALA_SCREEN_PORT`, `SALA_SCREEN_BIND`, `SALA_SCREEN_RELAY_ADDRESS`, `SALA_SCREEN_SESSION_CA` | optional: `8445`, `127.0.0.1`, `127.0.0.1`, the system's trust store. The CA is a file in the settings folder (`install` copies it) or one on the second machine that only root can change and `sala-screen` can read |
 | `SALA_BOARD_URL`, `SALA_BOARD_ORIGINS` | optional: where a browser with no sign-in is sent, and the page's board links |
 | `SALA_OWNER_EMAILS`, `SALA_OWNER_IDENTITY_HEADER`, `SALA_REQUIRE_SIGNIN`, `SALA_TRUSTED_PROXY_KEY_HEADER`, `SALA_OWNER_NAME` | optional: as on the first machine |
 | `SALA_APP_SESSION_SECRET_FILE`, `SALA_APP_GOOGLE_CLIENT_ID_FILE`, `SALA_APP_GOOGLE_AZP_FILE` | optional: the Android app's sign-in, off without the first two (`web/readme/216-the-app-google-sign-in.md`) |
@@ -549,7 +565,8 @@ python3 lib/screen-settings.py --check <ssh destination>
 
 - Each setting comes from the first of: `--from FILE` (`NAME=value` lines), the environment, the running `sala-web.service`, sala's config
   file. The `SALA_SCREEN_*` names exist on no first machine, so give them in a `--from` file.
-- A `*_FILE` setting's file is copied to `~/.config/sala-screen/` there, mode 600, and the env file there names the copy.
+- A `*_FILE` setting's file is copied to `~/.config/sala-screen/` there, mode 600, and the env file there names the copy. `install --settings`
+  copies them on to `/etc/sala-screen/`, which is what the server reads.
 - `SALA_SCREEN_CERT` and `SALA_SCREEN_TLS_KEY` are paths on the second machine. Not given and not set there, they become `screen.crt` and
   `screen.key` in that folder; the script prints the `tailscale cert` commands that fill them.
 - In a value sent as it is, a leading `~` and `$HOME` mean the second machine's home.
@@ -560,39 +577,106 @@ python3 lib/screen-settings.py --check <ssh destination>
 - `--check` writes nothing and says for each name whether the second machine has it.
 - `SALA_ACCOUNT_SOURCE` and the allow list are not copied.
 
-To set it up, once, on the second machine (with `loginctl
-enable-linger`, so the units run with nobody logged in):
+### The screen server's account
+
+The server does not share an account with anything else on its machine, and nothing that `main` holds runs as root there:
+
+| Account | Runs | Owns |
+| --- | --- | --- |
+| `sala-screen` | the web server and its proxy | its home, `/var/lib/sala-screen` |
+| `sala-screen-build` | the update: fetch, checkout, `uv sync` | `/opt/sala-screen`: the checkout, its environment, their Python and uv's cache |
+
+- Neither has a login shell, sudo or a group but its own. Neither can enter the operator's home (an ACL entry; the units also set
+  `ProtectHome=yes`).
+- The settings are root's, and `sala-screen` alone can read them.
+- An nft table lets both open connections only to DNS and to port 443 on public addresses, and `sala-screen` also to what `--allow` names.
+  So no other local port answers them, and neither answers a call from another machine. No unit of theirs starts without that table.
+
+Requirements on the second machine: `nft`, `setfacl` (the `acl` package), `git`, `curl`, `uv` and `caddy` in `/usr/local/bin` or
+`/usr/bin`, and polkit 0.106 or later (`pkaction --version`; 0.105, as on Ubuntu 22.04, ignores `/etc/polkit-1/rules.d`, and `install`
+refuses it). To set it up:
+
+1. If an earlier setup runs under the operator account, stop it now and not before, since from here to the end of step 3 nothing
+   answers: `systemctl --user disable --now sala-screen-web.service sala-screen-proxy.service`. Move `~/.config/sala-screen` aside:
+   nothing of it is taken over. Until this step every release says that this server is not updated.
+2. On the first machine, write the settings to the operator account of the second: `python3 lib/screen-settings.py --from screen.env
+   <ssh destination>`.
+3. On the second, as the operator, from a clone that only root can change, at a commit whose `web/contrib` you have read:
 
 ```sh
-git -C ~/salamander worktree add --detach ~/salamander-screen <the released commit>
-(cd ~/salamander-screen/web && uv sync --frozen)
-# write ~/.config/sala-screen/env (mode 600): lib/screen-settings.py on the first machine, then the certificate
-systemctl --user link ~/salamander-screen/web/contrib/sala-screen-web.service ~/salamander-screen/web/contrib/sala-screen-proxy.service
-systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service
-# the web server's own key, asked of the same board server; the owner approves it there, and until then everyone is refused
-STACKSHOT_URL=<SALA_SIGNIN_CHECK_URL> python3 ~/salamander-screen/lib/stackshot_key.py enroll --web
+sudo env HOME=/root git clone --quiet https://github.com/howardpark-ai/salamander /root/sala-screen-setup
+sudo env HOME=/root git -C /root/sala-screen-setup checkout --quiet --detach <reviewed commit>
+sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account install --settings ~/.config/sala-screen \
+  --allow <sessions' listener address:port> [--allow <board server's private address:port>] \
+  [--closed <another server's settings, key or database sign-in on this machine>]...
+sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account cert <SALA_SCREEN_NAME>
+# the web server's own key, asked of the board server; the owner approves it there, and until then everyone is refused
+sudo -u sala-screen env HOME=/var/lib/sala-screen STACKSHOT_URL=<SALA_SIGNIN_CHECK_URL> \
+  python3 /opt/sala-screen/checkout/lib/stackshot_key.py enroll --web
 ```
 
-To take it away: `systemctl --user disable --now` the two units, then `git -C ~/salamander worktree remove ~/salamander-screen`.
+- The script, the units, the rules and the refused address ranges come from that clone and never from `main` as it moves. The script does
+  not run from a copy another account can change. Keep the clone for `cert` and `remove`.
+- `--settings` is read as the operator. A link in place of a file, or a name that is not a setting, stops the install with nothing copied.
+- `--closed` names a file or folder that must stay closed to both accounts: the install tries each one as each account and stops when one
+  opens. The operator's home is always tried. The units close PostgreSQL's, tailscaled's and Docker's sockets by themselves.
+- `install` prints every file it places. Run it again to change the settings or the allowed addresses (the list is replaced each time).
+  For a change to the units or the rules, move the clone to a commit you have read and run it again: a release never places them. A run
+  that fails leaves the rules that were in place.
+- `cert` again renews the certificate.
+- An emergency sign-in link: `sudo -u sala-screen env HOME=/var/lib/sala-screen python3 -I
+  /opt/sala-screen/checkout/web/src/sala_web/emergency.py`.
+
+To take it away: `sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account remove`. It deletes both accounts, their homes, the
+checkout, the settings, the units, the polkit rule and the ACL entries. It does not start an earlier setup again. For that, put its
+`~/.config/sala-screen` back, link its two unit files again (`disable` removed the links) and start them:
+
+```sh
+systemctl --user link ~/salamander-screen/web/contrib/sala-screen-web.service ~/salamander-screen/web/contrib/sala-screen-proxy.service
+systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service
+```
+
+It then draws the screens of the commit it had, and no release moves it.
+
+If a bad commit was on `main`, run `remove` and then the install again: its code may have run as `sala-screen-build`, which owns the
+checkout, and a later update does not undo what it left there.
+
+What to see on the second machine once it runs, as the operator:
+
+```sh
+ss -ltn | grep 8445                                            # 127.0.0.1 only
+curl -s -o /dev/null -w '%{http_code}\n' --resolve screens.example.test:8445:127.0.0.1 https://screens.example.test:8445/overview   # 401
+for a in sala-screen sala-screen-build; do
+  sudo runuser -u $a -- ls "$HOME"                             # Permission denied
+  sudo runuser -u $a -- curl -sS -m 5 http://127.0.0.1:<a port that answers you>/   # could not connect
+  sudo -l -U $a                                                # not allowed to run sudo
+done
+systemctl --no-ask-password restart sala-screen-web.service    # refused
+systemctl --no-ask-password start sala-screen-update.service   # works: the one right the operator has
+```
 
 That a stranger is refused is checked on the second machine, with the key read from its file and kept out of the command line. It prints
 `owner only 403` (`503` while the board server cannot be asked, `401` when the key did not match):
 
 ```sh
-printf '%s\n' "X-Stackshot-Proxy-Key: $(cat <the key file>)" "<SALA_OWNER_IDENTITY_HEADER>: stranger@example.test" |
+printf '%s\n' "X-Stackshot-Proxy-Key: $(sudo cat <the key file>)" "<SALA_OWNER_IDENTITY_HEADER>: stranger@example.test" |
   curl -s -w ' %{http_code}\n' -H @- --resolve screens.example.test:8445:127.0.0.1 https://screens.example.test:8445/overview
 ```
 
-### Releases keep it at the released commit
+### Releases keep it current
 
-On the first machine, the one that releases, set `SALA_SCREEN_SSH` to the second machine's ssh destination. From then on `deploy.sh`,
-after a deploy or a rollback, moves `~/salamander-screen` there to the same commit, runs `uv sync --frozen`, restarts both units and asks
-sala-web for its manifest over its socket. `./deploy.sh --screen` does that step alone: the first time, or after a failure.
+On the first machine, the one that releases, set `SALA_SCREEN_SSH` to the second machine's ssh destination (the operator account
+there). From then on `deploy.sh`, after a deploy or a rollback, starts `sala-screen-update.service` there, which the polkit rule lets
+that account start and do nothing else with. The unit, as `sala-screen-build`, takes `main` into the checkout and installs the locked
+wheels. Root's part is to restart both units, and sala-web counts as started once it answers for its manifest. `./deploy.sh --screen` does
+that step alone: the first time, or after a failure.
 
 - Nothing of this runs while the setting is empty, and nothing is touched where the two units are not both enabled.
+- A second machine that still runs the units of an earlier setup, under the operator account, is not updated, and each release's summary
+  says so until it is moved (*The screen server's account*).
 - A failure is written in the release's summary line (`screen server: NOT updated (…)`). It does not fail or roll back the release, and
   the next deploy tries again. Until then the second machine draws the screens of the older commit.
-- A commit that has no screen server is not checked out there.
+- It takes `main`, never a named commit: after a rollback, or when `main` has moved on, the summary says `updated to main (…)`.
 - `deploy.sh --web` restarts the first machine only.
 
 ## Check it

@@ -9,10 +9,13 @@
 #                  without it stops them, before its first change; a key file another user owns is left as it is, and refused when everyone
 #                  may read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list, each asked as the
 #                  units run (a stub systemd-run gives the units' environment, not this one), with ssh that cannot ask
+#   user manager   on an account with none, linger is turned on before the first systemctl --user, and a refused linger is one line; a
+#                  timer the old home loses is not left failed (stubs that behave as systemd does here)
 #   spend stop     --daily-model-usd wires the hooks; run as installed they refuse at the limit, or when the spend cannot be counted
 #   GitHub tokens  --github-app-slug writes app.json and the fetch units; a failed fetch fails the unit; an app.json with a key is refused
 #   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
 #   the way back   way-back-test.sh on stubs: it retires what it started, and touches nothing but a throwaway's name
+#   the listener   its config is one a Caddy without fallback_sni takes (2.6.2); a proxy that does not stay up fails the install with its log
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
 # Usage: bash tests/member.sh   (exit 0 = pass; seconds)
 set -u
@@ -20,7 +23,7 @@ unset TMUX TMUX_PANE XDG_STATE_HOME XDG_CONFIG_HOME SALA_SESSIONS_FILE SALA_STAT
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d /tmp/sala-member.XXXXXX) || exit 1
 exec 9<"$T"; flock 9
-trap 'rm -rf "$T"' EXIT
+trap 'TMUX_TMPDIR="$T" "${REALTMUX:-false}" -L member kill-server >/dev/null 2>&1; rm -rf "$T"' EXIT
 FAILED=0
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; FAILED=1; }
@@ -31,9 +34,28 @@ mkdir -p "$T/bin" "$H" "$T/secret"
 for c in bash sh env sed grep awk cat cp mv rm ln ls mkdir chmod readlink dirname basename id head tail sort tr cut date stat mktemp flock touch find wc uname sleep timeout tee cmp xargs python3 git; do
   p=$(command -v "$c") && ln -s "$p" "$T/bin/$c"
 done
+REALTMUX=$(command -v tmux) || REALTMUX=tmux
 for c in claude uv caddy ttyd tmux systemctl loginctl ssh; do
   printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$c" "$T" >"$T/bin/$c"; chmod +x "$T/bin/$c"
 done
+# caddy refuses the option 2.6.2 does not know; systemctl shows the proxy as systemd would after starting that caddy on the rendered file,
+# or in the state $T/proxy-state and $T/proxy-restarts name; journalctl holds what that caddy said. sleep returns at once.
+cat >"$T/bin/caddy" <<EOF
+#!/bin/sh
+echo "caddy \$*" >>"$T/calls"
+[ "\$1" != adapt ] || ! grep -n '^[[:space:]]*fallback_sni' "\$3" >/dev/null || { echo "Error: unrecognized global option: fallback_sni" >&2; exit 1; }
+EOF
+cat >"$T/bin/systemctl" <<EOF
+#!/bin/sh
+echo "systemctl \$*" >>"$T/calls"
+case "\$*" in
+  *"show -p ActiveState "*) if [ -e "$T/proxy-state" ]; then cat "$T/proxy-state"; elif caddy adapt --config "\$HOME/.config/sala-member/Caddyfile" 2>"$T/journal"; then echo active; else echo activating; fi ;;
+  *"show -p NRestarts "*) if [ -e "$T/proxy-restarts" ]; then echo . >>"$T/asked"; wc -l <"$T/asked"; else echo 0; fi ;;
+esac
+EOF
+printf '#!/bin/sh\necho "journalctl $*" >>"%s/calls"\ncat "%s/journal"\n' "$T" "$T" >"$T/bin/journalctl"
+rm "$T/bin/sleep"; printf '#!/bin/sh\n' >"$T/bin/sleep"
+chmod +x "$T/bin/caddy" "$T/bin/systemctl" "$T/bin/journalctl" "$T/bin/sleep"
 printf 'proxy-key-for-tests\n' >"$T/secret/proxy.key"; printf 'CERT\n' >"$T/secret/tls.crt"; printf 'KEY\n' >"$T/secret/tls.key"
 mkdir -p "$H/.claude"
 printf '{"model": "keep-me", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}\n' >"$H/.claude/settings.json"
@@ -67,6 +89,13 @@ is "units are in place" '[ -s "$U/sala-web.service" ] && [ -s "$U/sala-web-ttyd.
 is "the script the update timer runs is there and parses" '[ -x "$ROOT/contrib/member/update.sh" ] && bash -n "$ROOT/contrib/member/update.sh"'
 is "units are enabled" 'grep -q "^systemctl --user enable --now .*sala-web.socket .*sala-member-proxy.service .*sala-member-update.timer" "$T/calls"'
 is "the Caddyfile has no placeholder left and asks sala-web first" '! grep -q "@[A-Z]*@" "$H/.config/sala-member/Caddyfile" && grep -q "forward_auth" "$H/.config/sala-member/Caddyfile"'
+is "a Caddy without fallback_sni takes the listener's config" 'run caddy adapt --config "$H/.config/sala-member/Caddyfile"'
+printf 'activating\n' >"$T/proxy-state"; printf 'Error: the unit says why\n' >"$T/journal"
+out=$(run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" 2>&1); rc=$?; rm "$T/proxy-state"
+is "a proxy that does not come up fails the install with the unit's log" '[ $rc != 0 ] && case "$out" in *"the unit says why"*"sala-member-proxy.service did not stay up"*) true ;; *) false ;; esac && case "$out" in *"member install: done"*) false ;; esac'
+: >"$T/proxy-restarts"
+out=$(run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" 2>&1); rc=$?; rm "$T/proxy-restarts" "$T/asked"
+is "a proxy that is active but restarts fails the install" '[ $rc != 0 ] && case "$out" in *"did not stay up"*) true ;; *) false ;; esac'
 is "the listener's log leaves the proxy key out" 'grep -q "request>headers>X-Stackshot-Proxy-Key delete" "$H/.config/sala-member/Caddyfile"'
 is "the proxy key is in no file the install wrote" '! grep -rq "proxy-key-for-tests" "$H" "$T/out" "$T/out2"'
 for bad_email in 'a@b.test$(touch x)' 'a b@c.test' ''; do
@@ -109,7 +138,7 @@ is "nothing was asked over ssh" '! grep -q "^ssh " "$T/calls"'
 
 # one of two machines: its own HOME with the checkout linked at ~/salamander. The certificate and key are another user's file (the
 # root-owned /etc/hosts stands in), so a chmod of them would fail the run.
-printf '#!/bin/sh\necho "caddy $*" >>"%s/calls"\n' "$T" >"$T/bin/caddy"; chmod +x "$T/bin/caddy"
+printf '#!/bin/sh\necho "caddy $*" >>"%s/calls"\n[ "$1" != adapt ] || ! grep -q "^[[:space:]]*fallback_sni" "$3"\n' "$T" >"$T/bin/caddy"; chmod +x "$T/bin/caddy"
 NH="$T/n"; NU="$NH/.config/systemd/user"; NCFG="$NH/.config/salamander/config"
 mkdir -p "$NH"; ln -s "$ROOT" "$NH/salamander"
 node() { env -i HOME="$NH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$NH/salamander/contrib/member/install.sh" \
@@ -135,6 +164,20 @@ is "a node install ends 0 and leaves another user's key file alone" '[ $rc = 0 ]
 [ $rc = 0 ] || sed 's/^/    /' "$T/node"
 is "a node: no chat session, no unit-gap pass" 'grep -qxF "SALA_CHAT_SESSION=" "$NCFG" && grep -qxF SALA_UNIT_GAPS=off "$NCFG"'
 is "a node: units are linked to the checkout, no roles, no update timer" '[ "$(readlink "$NU/sala-watch.timer")" = "$NH/salamander/systemd/sala-watch.timer" ] && [ -L "$NU/sala-follow.service" ] && [ ! -e "$NH/cos" ] && [ ! -e "$NU/sala-member-update.timer" ]'
+# sala-follow on a fresh account: Claude Code has not run, so there is no ~/.claude/sessions yet
+env -i HOME="$NH" PATH="$T/bin" LANG=C.UTF-8 timeout 3 "$UB/sala" follow >"$T/follow" 2>&1; rc=$?
+is "a node: sala follow stays up before Claude Code has made its sessions folder" '[ $rc = 124 ] && [ -d "$NH/.claude/sessions" ]'
+[ $rc = 124 ] || sed 's/^/    /' "$T/follow"
+# the tmux server: the unit's own command, run by the real tmux on a private socket, leaves a server that holds no session
+is "a node: tmux.service is linked and enabled" '[ "$(readlink "$NU/tmux.service")" = "$NH/salamander/contrib/member/systemd/tmux.service" ] && enabled tmux.service && grep -qx "WantedBy=default.target" "$NU/tmux.service"'
+start=$(sed -n 's|^ExecStart=/usr/bin/tmux ||p' "$NU/tmux.service" 2>/dev/null)
+tm() { env -u TMUX TMUX_TMPDIR="$T" "$REALTMUX" -L member -f /dev/null "$@"; }
+eval "tm ${start:-no-such-command}" >/dev/null 2>&1; rc=$?
+is "a node: the unit's command leaves a server up with no session" '[ $rc = 0 ] && tm list-sessions >/dev/null 2>&1 && [ -z "$(tm list-sessions)" ]'
+tm kill-server >/dev/null 2>&1
+rm "${NU:?}/tmux.service"; printf '[Service]\nExecStart=/bin/true\n' >"$NU/tmux.service"; cp "$NU/tmux.service" "$T/own-tmux"; : >"$T/calls"; node >"$T/node" 2>&1
+is "a node: a tmux.service already written there is left alone" '[ ! -L "$NU/tmux.service" ] && cmp -s "$T/own-tmux" "$NU/tmux.service" && ! enabled tmux.service'
+rm "${NU:?}/tmux.service"; : >"$T/calls"; node >"$T/node" 2>&1
 for u in $HOMEUNITS; do is "without --home-jobs $u is not there" '[ ! -e "$NU/$u" ] && ! enabled "$u"'; done
 : >"$T/calls"; node --home-jobs >"$T/node" 2>&1; rc=$?
 is "--home-jobs ends 0 and names the chat session" '[ $rc = 0 ] && grep -qxF SALA_CHAT_SESSION=acme-cos "$NCFG" && ! grep -q "^SALA_UNIT_GAPS=" "$NCFG"'
@@ -152,12 +195,12 @@ is "and keeps a configured ssh command" 'grep -qxF "unit-push prompt=0 ssh=ssh -
 rm "$NH/.gitconfig"
 : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
 is "a run without --home-jobs ends 0" '[ $rc = 0 ]'
-for u in $HOMEUNITS; do is "and stops $u" 'grep -qxF "systemctl --user disable --now $u" "$T/calls" && ! enabled "$u"'; done
+for u in $HOMEUNITS; do is "and stops $u" 'grep -qxF "systemctl --user stop $u" "$T/calls" && grep -qxF "systemctl --user disable $u" "$T/calls" && ! enabled "$u"'; done
 # what the home's jobs need is asked for before anything changes
 cp "$NCFG" "$T/ncfg"
 refused() {  # <what the refusal says> [install options]: refused with those words, the config and the units as they were
   local say=$1; shift; : >"$T/calls"
-  ! node "$@" >"$T/node" 2>&1 && grep -qF -- "$say" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && ! grep -q "^systemctl" "$T/calls"
+  ! node "$@" >"$T/node" 2>&1 && grep -qF -- "$say" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && ! grep "^systemctl" "$T/calls" | grep -qv " show-environment$"
 }
 touch "$T/noauth"; is "--home-jobs is refused without a gh signed in for the units, whatever this shell has" 'refused "gh is not installed or not signed in" --home-jobs'; rm "$T/noauth"
 touch "$T/nopush"; is "--home-jobs is refused without push access to origin from a unit" 'refused "no push access to origin" --home-jobs'; rm "$T/nopush"
@@ -186,7 +229,7 @@ node --home-jobs >"$T/node" 2>&1 || bad "the home install before the failing run
 is "--check away from home stops nothing" '[ $rc = 0 ] && ! grep -q "^systemctl" "$T/calls"'
 touch "$T/nochmod"; : >"$T/calls"; node >"$T/node" 2>&1; rc=$?; rm "$T/nochmod"
 is "the run that fails at its first change fails" '[ $rc != 0 ]'
-for u in $HOMEUNITS; do is "and has stopped $u" 'grep -qxF "systemctl --user disable --now $u" "$T/calls"'; done
+for u in $HOMEUNITS; do is "and has stopped $u" 'grep -qxF "systemctl --user stop $u" "$T/calls"'; done
 mkdir -p "$NH/.config/mergequeue"; printf 'mode = "on"\n' >"$NH/.config/mergequeue/o__r.toml"
 cp "$NCFG" "$T/ncfg"; : >"$T/calls"
 is "a merge queue left on is refused away from home, before any change" '! node >"$T/node" 2>&1 && grep -q "merge queue" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && [ ! -s "$T/calls" ]'
@@ -198,6 +241,33 @@ rm "$NH/.config/mergequeue/o__r.toml"
 node --mcp-url https://board.example.test/mcp --agent one --agent two >"$T/node" 2>&1; rc=$?
 is "a node with placed keys: the named sessions and no others" '[ $rc = 0 ] && grep -qxF SALA_AGENT_KEY_PLACED=on "$NCFG" && grep -qxF "SALA_AGENT_KEY_PANES=\"one two\"" "$NCFG" && grep -qF "place it at $NH/.local/state/salamander/agent-keys/one.key" "$T/node"'
 is "refused: --node from a checkout elsewhere" '! run "$ROOT/contrib/member/install.sh" --node --board acme --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" >/dev/null 2>&1'
+
+# a fresh account: no user manager until linger is on, and systemctl --user needs XDG_RUNTIME_DIR to reach it
+cp "$T/bin/systemctl" "$T/systemctl.plain"; cp "$T/bin/loginctl" "$T/loginctl.plain"
+printf '#!/bin/sh\necho "systemctl $*" >>"%s/calls"\n[ -e "%s/linger" ] && [ -n "$XDG_RUNTIME_DIR" ] || { echo "Failed to connect to user scope bus" >&2; exit 1; }\ncase "$*" in *"show -p "*) exec "%s/systemctl.plain" "$@";; esac\n' "$T" "$T" "$T" >"$T/bin/systemctl"
+printf '#!/bin/sh\ncase "$1" in enable-linger) [ ! -e "%s/nolinger" ] || exit 1; : >"%s/linger";; esac\n' "$T" "$T" >"$T/bin/loginctl"
+node >"$T/node" 2>&1; rc=$?
+is "an account with no user manager installs: linger comes first" '[ $rc = 0 ] && [ -e "$T/linger" ]'
+rm "$T/linger"; touch "$T/nolinger"; : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
+is "a linger that cannot be enabled is one line naming the command" '[ $rc != 0 ] && [ "$(wc -l <"$T/node")" = 1 ] && grep -qF "sudo loginctl enable-linger $(id -un)" "$T/node" && ! grep -q "^systemctl" "$T/calls"'
+rm "$T/nolinger"; cp "$T/loginctl.plain" "$T/bin/loginctl"
+# the old home: disabling a linked timer that still runs leaves it failed, until reset-failed
+mkdir -p "$T/failed" "$T/stopped"
+cat >"$T/bin/systemctl" <<STUB
+#!/bin/sh
+case "\$*" in *"show -p "*) exec "$T/systemctl.plain" "\$@";; esac
+for u; do :; done
+case "\$2" in
+  stop) : >"$T/stopped/\$u" ;;
+  disable) rm -f "$NU/\$u"; [ -e "$T/stopped/\$u" ] || : >"$T/failed/\$u"
+           [ "\$3" != --now ] || [ ! -e "$T/stopped/\$u" ] || { echo "Unit \$u not loaded." >&2; exit 5; } ;;
+  reset-failed) rm -f "$T/failed/\$u" ;;
+esac
+STUB
+node --home-jobs >"$T/node" 2>&1; : >"$T/failed/release-daily.timer"; rm "$NU/release-daily.timer"   # one an earlier run left failed
+node >"$T/node" 2>&1; rc=$?
+is "the old home keeps no failed unit" '[ $rc = 0 ] && [ -z "$(ls "$T/failed")" ]'
+cp "$T/systemctl.plain" "$T/bin/systemctl"
 
 # the daily spend stop (spend-stop.py): wired by a node install with both flags, its hooks run as Claude Code runs them
 SET="$NH/.claude/settings.json"; CAP=(--daily-model-usd 10 --model-day-start 00:00+09:00); SLOG="$NH/.local/state/salamander/model-spend-stop.log"
