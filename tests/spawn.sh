@@ -1143,8 +1143,21 @@ for side in front back; do
     [ "$RC" = 0 ] && [ "$(mrow "$name")" = "$side -" ] && ok "the board's own $side agent on no project spawns: role $side, no throwaway tag" || bad "board $side: rc=$RC row=$(mrow "$name") — $OUT"
     tmux kill-session -t "=$name" 2>/dev/null
 done
-S0=$(sessions); run acme-cos --role x --mandate m --back
-[ "$RC" != 0 ] && [ "$(sessions)" = "$S0" ] && ok "the board's front agent asked for as a background one (--back) is not admitted as the board's own" || bad "board front --back: rc=$RC — $OUT"
+fakeenv "$(uuid 93)" acme-cos; run acme-cos --role x --mandate m --back
+[ "$RC" = 0 ] && [ "$(mrow acme-cos)" = "front -" ] && ok "the board's front agent asked for with register words is admitted as the board's own, its role the board's, nothing listed" || bad "board front --back: rc=$RC row=$(mrow acme-cos) — $OUT"
+tmux kill-session -t =acme-cos 2>/dev/null
+# --project: the pair is listed nowhere again (the stub client refuses every post, so a listing call would stop the spawn)
+n=93
+for side in front back; do
+    name=acme-cos; [ "$side" = back ] && name=acme-cos-back; n=$((n + 1))
+    fakeenv "$(uuid $n)" "$name"; run "$name" --project projects/foo --role "$side" --mandate "the board's own" --lane subscription-1
+    [ "$RC" = 0 ] && has "$OUT" "not listed: the board's own $side agent, on no project" && [ "$(mrow "$name")" = "$side -" ] && ok "--project spawn of the board's $side agent on no project: not listed again, the row takes the role" || bad "board $side --project: rc=$RC row=$(mrow "$name") — $OUT"
+    tmux kill-session -t "=$name" 2>/dev/null
+done
+S0=$(sessions); run acme-cos --project projects/foo --role back --mandate m
+[ "$RC" != 0 ] && has "$OUT" "takes the role the board gives: --role front" && [ "$(sessions)" = "$S0" ] && ok "--project spawn of the board's front agent as back: refused" || bad "board front as back: rc=$RC — $OUT"
+run acme-cos --project projects/foo --role none
+[ "$RC" != 0 ] && has "$OUT" "takes another name" && [ "$(sessions)" = "$S0" ] && ok "a session with no agent role does not take the board's front agent's name" || bad "board front --role none: rc=$RC — $OUT"
 rm -f "$HOME/member-agents"
 export SALA_MEMBER_AGENTS="acme-cos acme-cos-back"
 n=80

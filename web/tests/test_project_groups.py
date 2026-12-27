@@ -223,3 +223,16 @@ def test_a_session_with_no_agent_id_finds_its_own_name_entry_even_when_the_entry
     assert keys_of(S.group_sessions([s], roles, types=TYPES)) == {"alpha-one": "projects/stackshot"}
     s.agent_id = "id-002"                                                                      # an id that differs: the entry is another session's
     assert S.role_entry(s, roles) == {}
+
+
+def test_the_boards_pair_on_no_project_stays_in_one_group():
+    live = [sess("acme-cos"), sess("acme-cos-back")]
+    rows = [{"id": "id-1", "name": "acme-cos", "state": "live", "project": "projects/elsewhere", "role": "front"},
+            {"id": "id-2", "name": "acme-cos-back", "state": "live", "project": "infra/acme", "role": "back"},
+            {"id": "id-3", "name": "acme-cos-back", "state": "retired", "project": "infra/old", "role": "back",
+             "retired_at": "2030-01-01T00:00:00Z"}]
+    roster = {"fields": {"front": "acme-cos", "back": "acme-cos-back"},
+              "agents": {"acme-cos": {"projects": []}, "acme-cos-back": {"projects": []}}}
+    S.attach_agent_ids(live, [r for r in rows if r["state"] == "live"])
+    S.keep_board_pair(live, roster, rows)
+    assert keys_of(S.group_sessions(live, {})) == {"acme-cos": "infra/acme", "acme-cos-back": "infra/acme"}

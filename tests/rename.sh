@@ -382,6 +382,13 @@ echo "$out" | sed 's/^/    /' | cut -c1-330
 [ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-r10 2>/dev/null \
     && has "$out" "its registry row says project projects/demo-a" && has "$out" "post project-agent-rename projects/demo-a sala-test-r10 gamma-foo-r10 --sender sala-rename" \
     && ok "OLD on no map of this record but on a project's row: the pane renames, no call, the exact command for the other board's entry is printed" || bad "row project, no map: rc=$rc calls=$(calls) (was $n0)"
+# (c3) the board's own front or back agent on no project: stackshot moves the board's setting itself, so no listing command is printed and nothing is posted
+python3 -I -c 'import datetime, json; print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "projects": {}, "fields": {"back": "gamma-foo-r10"}, "agents": {"gamma-foo-r10": {"board": "alpha", "front": False, "projects": []}}}))' > "$HOME/roster.json"
+n0=$(calls)
+out=$(SALA_ROSTER_FILE="$HOME/roster.json" "$SALA" rename gamma-foo-r10 acme-cos-back --dry-run 2>&1); rc=$?
+echo "$out" | sed 's/^/    /' | cut -c1-330
+[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && has "$out" "is the board's own back agent, on no project: stackshot moves the board's back setting to 'acme-cos-back' itself" && ! has "$out" "post project-agent-rename" \
+    && ok "the board's back agent on no project: the plan says stackshot moves the setting, no listing command" || bad "board agent rename: rc=$rc calls=$(calls) (was $n0)"
 # (d) a record that cannot answer (stale) refuses the rename with its reason, nothing renamed; --sync goes on and says it on stderr
 python3 - "$HOME/projects.json" "$HOME/stale.json" <<'PY'
 import datetime, json, sys

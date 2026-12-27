@@ -700,6 +700,7 @@ elif [ -n "$PROJECT" ]; then
             case "$rrc" in
                 0) spawn_log "refused: $rec"; die "'$NAME' is on a project's agents map ($(sed -n 1p <<< "$rec")): a session with no agent role takes a name the record does not list; spawn it with the role the record gives (--role back for a background agent), or pick another name" ;;
                 1) spawn_log "project record: no answer ($rec)"; spawn_record_refuse "$rec" "whether '$NAME' is an agent on a project's agents map (a session with no agent role must not take that name)" ;;
+                3) if own=$(board_own_side "$NAME"); then die "'$NAME' is the board's own $own agent: a session with no agent role takes another name"; fi ;;
             esac
         fi
     elif [ "${SALA_AGENT_CHECK:-on}" = off ]; then LISTED="not checked (SALA_AGENT_CHECK=off)"
@@ -719,7 +720,12 @@ elif [ -n "$PROJECT" ]; then
             spawn_log "$PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is looked up and listed there"
             echo "   $PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is listed there"
         fi
+        # the board's own front or back agent on no project (common.sh board_own_side) is never listed by a spawn, whether the record says so or cannot answer
+        OWN=""
+        case "$rrc" in 0|5) ;; *) said=$(board_own_side "$NAME") && { OWN=$said; rrc=own; } ;; esac
         case "$rrc" in
+            own) [ "$ROLE" = "$OWN" ] || die "'$NAME' is the board's own $OWN agent: a spawn takes the role the board gives: --role $OWN"
+                 LISTED="not listed: the board's own $OWN agent, on no project"; spawn_log "gate: '$NAME' is the board's own $OWN agent, on no project: not listed on $GKEY" ;;
             0) LISTED=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is listed on $GKEY ($ROLE)" ;;
             3) pmain=$(sed -n 2p <<< "$rec"); pnamer=$(sed -n 4p <<< "$rec"); pstem=$(sed -n 5p <<< "$rec")
                case "$(sed -n 3p <<< "$rec")" in lead) pkind=lead ;; board) pkind="board's front agent" ;; *) pkind="main agent" ;; esac
@@ -745,7 +751,7 @@ else
         rec=$(project_record_agent "" "$NAME"); rrc=$?
         case "$rrc" in
             0) GATE_NOTE=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is $GATE_NOTE" ;;
-            3) if said=$(board_own_side "$NAME") && [ "${REG_SIDE:-$said}" = "$said" ]; then
+            3) if said=$(board_own_side "$NAME"); then   # as a listed name: admitted whatever side or role words came with it, and never listed
                    BOARD_SIDE=$said; GATE_NOTE="the board's own $said agent, on no project"; spawn_log "gate: '$NAME' is $GATE_NOTE"
                elif [ -n "$REG_ROLE" ] && spawn_can_register; then
                    hub=$(project_for_name "$NAME") || spawn_gate_refuse 6 "'$NAME' is not on stackshot's project record and sala cannot tell which project to list it on ($hub): spawn it with --project <page key> --role back --mandate <one line>"

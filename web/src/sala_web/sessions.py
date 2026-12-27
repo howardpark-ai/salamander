@@ -830,6 +830,25 @@ def attach_agent_ids(sessions: list[Session], rows: list[dict]) -> None:
         take(s, by_name.get(s.name) or by_pane.get(s.tmux_session))
 
 
+def keep_board_pair(sessions: list[Session], roster: dict, rows: list[dict]) -> None:
+    """The board's front and back agents on no project (the roster's `fields`, and the agent's entry lists none) stay
+    together, in the project the back agent's registry row names (the live row, else the latest retired one); the
+    front's own row may name another page. Call it after attach_agent_ids; `rows` is load_registry_rows()."""
+    fields, agents = roster.get("fields"), roster.get("agents")
+    if not isinstance(fields, dict) or not isinstance(agents, dict):
+        return
+    pair = {n for n in (fields.get("front"), fields.get("back"))
+            if isinstance(n, str) and n and isinstance(agents.get(n), dict) and not agents[n].get("projects")}
+    homes = sorted((r for r in rows
+                    if r.get("name") == fields.get("back") and isinstance(r.get("project"), str) and r["project"]),
+                   key=lambda r: (r.get("state") == "live", str(r.get("retired_at") or "")))
+    if not homes:
+        return
+    for s in sessions:
+        if s.name in pair:
+            s.own_project = homes[-1]["project"]
+
+
 def side_records(side_dir: Path | None) -> dict[str, dict]:
     """sala's side records (`<sala state>/side/<name>.side`, key=value lines written by `sala spawn --side`):
     session name -> the record's {"kind": fork | discuss, "origin", "project", "item"}. {} when the directory is missing or

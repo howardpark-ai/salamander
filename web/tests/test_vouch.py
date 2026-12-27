@@ -325,11 +325,25 @@ def test_a_renamed_front_agent_is_found_by_its_id_and_an_entry_with_no_id_by_its
 
 
 def test_a_front_agent_on_no_project_is_read_by_its_row():
-    sessions = [SimpleNamespace(name="acme-cos", session_id="s1", agent_id="id-001", surface=None, row_role="front"),
-                SimpleNamespace(name="acme-cos-back", session_id="s2", agent_id="id-002", surface=None, row_role="back"),
-                SimpleNamespace(name="mapped", session_id="s3", agent_id=None, surface=None, row_role="front")]
-    roles = {"mapped": {"role": "back"}}   # the map's entry wins over the row
-    assert V.front_targets(sessions, roles, lambda s: f"/t/{s.name}.jsonl") == [("acme-cos", "/t/acme-cos.jsonl")]
+    def session(name, row_role="front"):
+        return SimpleNamespace(name=name, session_id=f"s-{name}", agent_id=None, surface=None, row_role=row_role)
+    roster = {"fields": {"front": "acme-cos", "back": "acme-cos-back"},
+              "agents": {"acme-cos": {"front": True, "projects": []}, "acme-cos-back": {"front": False, "projects": []},
+                         "other-front": {"front": True, "projects": []}}}
+    def paths(s):
+        return f"/t/{s.name}.jsonl"
+    both = [session("acme-cos"), session("acme-cos-back", "back")]
+    assert V.front_targets(both, {}, paths, roster) == [("acme-cos", "/t/acme-cos.jsonl")]
+    # another row that says front is not the board's front agent: refused, with or without its own flag
+    others = [session("other-front"), session("stray"), session("acme-cos-back")]
+    assert V.front_targets(others, {}, paths, roster) == []
+    # the map's entry wins over the row; an entry of that name under another id means this session is not that agent
+    assert V.front_targets([session("acme-cos")], {"acme-cos": {"role": "back"}}, paths, roster) == []
+    other = session("acme-cos")
+    other.agent_id = "id-1"
+    assert V.front_targets([other], {"acme-cos": {"role": "front", "id": "id-9"}}, paths, roster) == []
+    # no roster answer: nothing is read off a row
+    assert V.front_targets([session("acme-cos")], {}, paths) == []
 
 
 def test_a_restart_does_not_replay(world):

@@ -38,6 +38,7 @@ from . import chatturns as CT
 from . import formpass as FP
 from . import projpick as PP
 from . import transcript as TR
+from .sessionref import board_lead
 from .sessions import role_entry, roles_by_id
 
 log = logging.getLogger("sala_web.vouch")
@@ -238,14 +239,21 @@ class Vouching:
                     self._save()      # an offset that moved with nothing vouched is kept at most this often; a restart rereads from the older one, the uuids and the age limit keep it from replaying
 
 
-def front_targets(sessions, roles: dict, path_of: Callable[[object], Path | None]) -> list[Target]:
-    """(name, transcript) for each live front agent: the roles map says `front` (by the session's id; by its name only for an entry with no id), a Slack agent (the owner reads it in Slack) and
-    a session neither the roles map nor its own registry row calls front are left out (the row answers only when the map has no entry: an agent of no project is on no map). `path_of(session)` finds the transcript."""
+def front_targets(sessions, roles: dict, path_of: Callable[[object], Path | None],
+                  roster: dict | None = None) -> list[Target]:
+    """(name, transcript) for each live front agent: the roles map says `front` (by the session's id; by its name only
+    for an entry with no id). One session is taken without a map entry: the board's own front agent on no project
+    (`roster`: its name is the board's front setting and its entry carries the front flag; no map entry has its name)
+    whose registry row says front. A Slack agent (the owner reads it in Slack) is left out. `path_of(session)` finds
+    the transcript."""
     out: list[Target] = []
     by_id = roles_by_id(roles)
     for s in sessions:
         e = role_entry(s, roles, by_id)
-        if (e.get("role") if e else getattr(s, "row_role", None)) != "front" or s.surface == "slack" or e.get("surface") == "slack":
+        front = e.get("role") == "front"
+        if roster and not e and s.name not in roles and getattr(s, "row_role", None) == "front":
+            front = board_lead(roster, s.name) == s.name and roster["agents"][s.name].get("front") is True
+        if not front or s.surface == "slack" or e.get("surface") == "slack":
             continue
         path = path_of(s)
         if path:
