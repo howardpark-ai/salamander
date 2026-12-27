@@ -1,0 +1,10 @@
+[Unit]
+Description=GitHub tokens at boot and every 30 minutes (they last one hour)
+
+[Timer]
+OnStartupSec=0
+OnCalendar=*:0/30
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

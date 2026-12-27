@@ -70,7 +70,8 @@ guest already holds the three files the install asks for:
 
     ~/salamander/contrib/member/install.sh --node --board example --email person@example.com \
         --proxy-key-file /etc/stackshot-vm/relay.key --tls-cert /etc/stackshot-vm/tls.crt --tls-key /etc/stackshot-vm/tls.key \
-        --mcp-url https://board.example.com/mcp --agent example-builder
+        --mcp-url https://board.example.com/mcp --agent example-builder \
+        --github-app-slug example-app --github-app-dir "$HOME/.config/example-app"
 
 - **stackshot** needs a checkout on the VM, which the recipe does not place. Join it with a token minted for this VM:
 
@@ -81,7 +82,14 @@ guest already holds the three files the install asks for:
 - **Model access** is the VM's own AWS key, made for this VM, in `~/.aws/credentials`. Outside the member block of
   `~/.config/salamander/config` set `SALA_LANE_BEDROCK_PROFILE` and `SALA_LANE_BEDROCK_REGION`, then run
   `salamander lane default bedrock`. A second install keeps both.
-- **Git and `gh`** use whatever the machine side placed there, such as a GitHub App key. The install places none.
+- **GitHub tokens.** `--github-app-slug SLUG` (the App's slug) with `--github-app-dir DIR` (where your git and
+  `gh` tooling reads the App's `app.json`) makes the VM fetch its own short-lived tokens with `stackshot` (on
+  `PATH` at install time, holding the machine's own token) and places no private key. It writes `DIR/app.json`
+  (`tokens_file` and `slug`) and enables `sala-github-tokens.timer`, which runs `stackshot client vm-github-tokens` at boot and every
+  30 minutes into `DIR/github-tokens.json`; a token lasts one hour. A failed fetch keeps the old file and leaves
+  `sala-github-tokens.service` failed (`systemctl --user --failed`; `journalctl --user -u sala-github-tokens`). An `app.json` that holds
+  anything else, such as a key, is left untouched and the install refuses. Clone with `https` remotes.
+- **Git and `gh`** use whatever the machine side placed there. The install sets up neither.
 - **Tests run in the VM.** Its firewall refuses the private networks, so do not install a test launcher or a hook there that sends
   test or build commands to another machine.
 - **The way back** is to push, `salamander retire NAME` in the VM, and start a new session on the first machine. `way-back-test.sh`
