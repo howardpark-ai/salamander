@@ -126,10 +126,11 @@ for s in "${suites[@]}"; do
     read -r rc secs < "$OUT/$s.rc"
     if [ "$rc" = 0 ]; then printf '  pass  %-12s %4ss\n' "$s" "$secs"; else printf '  FAIL  %-12s %4ss  (exit %s)\n' "$s" "$secs" "$rc"; fail=1; fi
 done
-# A suite removes its scratch on every exit (an EXIT trap); one that still leaves a bare `tmp.XXXXXXXXXX` in the temp folder is named here,
+# A suite removes its scratch on every exit (an EXIT trap); one that still leaves a bare `tmp.XXXXXXXXXX` or a shared-sandbox `sala-t.XXXXXX`
+# (tests/lib.sh, sandbox_init) in the temp folder is named here,
 # with what is in it (which says whose it is), instead of being found later by a job's leftover check. Not a failure: the folder may also be
 # another process's, running at the same time. Nothing is removed here.
-left=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'tmp.??????????' ! -path "$OUT" -newer "$OUT/.t0" 2>/dev/null | sort)
+left=$(find "${TMPDIR:-/tmp}" -maxdepth 1 \( -name 'tmp.??????????' -o -name 'sala-t.??????' \) ! -path "$OUT" -newer "$OUT/.t0" 2>/dev/null | sort)
 if [ -n "$left" ]; then
     echo "  note  scratch left in ${TMPDIR:-/tmp} since this run began (a suite of this run, or anything else running meanwhile):"
     while IFS= read -r d; do echo "        $d: $(ls -A "$d" 2>/dev/null | head -8 | tr '\n' ' ')"; done <<< "$left"
