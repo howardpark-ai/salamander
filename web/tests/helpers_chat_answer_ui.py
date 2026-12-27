@@ -26,6 +26,7 @@ addEventListener("message", (e) => {
   else note("/heard", { origin: e.origin, data: e.data });
 });
 if (FIRST) say(FIRST);
+addEventListener("click", () => note("/heard", { tapped: true }));
 note("/ready", {});
 </script>
 """
