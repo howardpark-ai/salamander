@@ -71,22 +71,30 @@ def no_proxy(silent_board, monkeypatch, tmp_path):
 
 def test_with_no_proxy_the_page_sends_to_google_and_one_tap_opens_sala(browser, no_proxy, served):
     browser.send("Network.enable")
-    browser.send("Network.setBlockedURLs", {"urls": ["*accounts.google.com*"]})      # no real Google: the test is its answer
+    # no real Google: the test is its answer
+    browser.send("Network.setBlockedURLs", {"urls": ["*accounts.google.com*"]})
     browser.send("Page.enable")
     browser.open(served["url"] + ROUTE)
     tried = None
     for _ in range(100):                  # the page tries to leave for Google, which the block turns into an error page
-        tried = next((c["value"] for c in browser.send("Network.getAllCookies")["cookies"] if c["name"] == "__Host-sala_owner_try"), None)
-        if tried and browser.evaluate("!location.href.startsWith(%r)" % served["url"]):
+        cookies = browser.send("Network.getAllCookies")["cookies"]
+        tried = next((c["value"] for c in cookies if c["name"] == "__Host-sala_owner_try"), None)
+        if tried and browser.evaluate(f"!location.href.startsWith({served['url']!r})"):
             break
         time.sleep(0.1)
-    assert tried and browser.evaluate("!location.href.startsWith(%r)" % served["url"]), "the page did not leave for Google"
+    assert tried and browser.evaluate(f"!location.href.startsWith({served['url']!r})"), \
+        "the page did not leave for Google"
     now = int(time.time())
-    token = jwt.encode({"iss": "https://accounts.google.com", "aud": "1234-example.apps.example.invalid", "email": OWNER, "email_verified": True,
-                        "nonce": base64.urlsafe_b64encode(hashlib.sha256(tried.encode()).digest()).rstrip(b"=").decode(), "iat": now, "exp": now + 600}, PEM, algorithm="RS256", headers={"kid": "k1"})
+    token = jwt.encode(
+        {"iss": "https://accounts.google.com", "aud": "1234-example.apps.example.invalid", "email": OWNER,
+         "email_verified": True,
+         "nonce": base64.urlsafe_b64encode(hashlib.sha256(tried.encode()).digest()).rstrip(b"=").decode(),
+         "iat": now, "exp": now + 600}, PEM, algorithm="RS256", headers={"kid": "k1"})
     browser.open(f"{served['url']}/oauth2/callback#id_token={token}")
-    assert wait_for(browser, "location.pathname === '/app-signin/link' && !!document.getElementById('press') && !!document.getElementById('press').value", 15.0), \
+    assert wait_for(browser, "location.pathname === '/app-signin/link' && !!document.getElementById('press')"
+                             " && !!document.getElementById('press').value", 15.0), \
         browser.evaluate("document.body.innerText")
     assert browser.evaluate(BUTTON)["text"] == "Sign in"
     click(browser, "#go")
-    assert wait_for(browser, "location.pathname === '/' && !!document.getElementById('sidebar')", 30.0), browser.evaluate("document.body.innerText")
+    assert wait_for(browser, "location.pathname === '/' && !!document.getElementById('sidebar')", 30.0), \
+        browser.evaluate("document.body.innerText")

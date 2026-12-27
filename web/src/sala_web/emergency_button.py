@@ -1,8 +1,9 @@
 """The button on the emergency page: the owner's way in with only a phone, while the board server does not answer (web/docs/spec/emergency-link.md).
 
-This decides; emergency.py keeps what is counted and issued; routes_emergency.py is the page. The button exists only where the board server's answer decides who
-may use this server (signin_gate.py), SALA_OWNER_EMAILS names the owner, and something says who is asking: sala-web's own Google sign-in (owner_signin.py),
-or a proxy in front. A press opens a session only when
+This decides; emergency.py keeps what is counted and issued; routes_emergency.py is the page. The button exists only
+where the board server's answer decides who may use this server (signin_gate.py), SALA_OWNER_EMAILS names the owner,
+and something says who is asking: sala-web's own Google sign-in (owner_signin.py), or a proxy in front. A press opens
+a session only when
   - the request's identity is on that list, and it did not come in through the board server's own relay (the key door) or the Android app's own address;
   - it came from a page of this address holding a ticket that was never used and is less than emergency.PRESS_S old;
   - it is one of emergency.TRY_MAX in emergency.TRY_WINDOW_S;
@@ -94,12 +95,14 @@ class Button:
         self._lock = threading.Lock()
 
     def enabled(self) -> bool:
-        source = (self.signin and self.signin.ready) or ACC.source() or OW.HEADER_RE.fullmatch(sala_setting(OW.HEADER_ENV).strip())
+        source = ((self.signin and self.signin.ready) or ACC.source()
+                  or OW.HEADER_RE.fullmatch(sala_setting(OW.HEADER_ENV).strip()))
         return bool(self.gate.on() and self.gate.url() and OW.owners() and source)
 
     def identity(self, request) -> str:
-        """The owner's address this request carries, "" for anyone else. sala-web's own cookie first; else the gate's cookie, asked of the sign-in proxy, when
-        that is set up, and then no header is read; else the header the proxy forwards. Never the Android app's cookie: the app does not open while the board server is down."""
+        """The owner's address this request carries, "" for anyone else. sala-web's own cookie first; else the gate's
+        cookie, asked of the sign-in proxy, when that is set up, and then no header is read; else the header the proxy
+        forwards. Never the Android app's cookie: the app does not open while the board server is down."""
         if is_app_door(request.headers) or is_key_door(request.headers) or on_key_door(request.scope):
             return ""
         owners = OW.owners() or ()
@@ -118,8 +121,10 @@ class Button:
         return email if email in owners else ""
 
     def sign_in(self, request) -> tuple[str, str] | None:
-        """For a page whose request names no owner: where to send the browser to say who it is, and the cookie to set on the way (owner_signin.py)."""
-        if not self.signin or not self.enabled() or is_app_door(request.headers) or is_key_door(request.headers) or on_key_door(request.scope):
+        """For a page whose request names no owner: where to send the browser to say who it is, and the cookie to set
+        on the way (owner_signin.py)."""
+        if (not self.signin or not self.enabled() or is_app_door(request.headers) or is_key_door(request.headers)
+                or on_key_door(request.scope)):
             return None
         return None if self.identity(request) else self.signin.start(request)
 

@@ -61,7 +61,8 @@ SCREENS = "screens.example.test"
 SESSIONS = "sessions.example.test"
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 # written out apart from split.py's own list: what the screens' side takes besides GET and HEAD
-SIGNIN_WRITES = {"/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link", "/oauth2/callback"}
+SIGNIN_WRITES = {"/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link",
+                 "/oauth2/callback"}
 HELD = "/static/held-by-sessions"   # a route a later change could declare under /static
 
 

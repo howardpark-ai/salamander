@@ -53,7 +53,8 @@ SECRET_ENV = "SALA_APP_SESSION_SECRET_FILE"
 JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 ISSUERS = frozenset({"accounts.google.com", "https://accounts.google.com"})
 COOKIE = "__Host-sala_app"
-OWNER_COOKIE = "__Host-sala_owner"     # the emergency button's own (owner_signin.py); named here so a sign-out can clear it
+# the emergency button's own (owner_signin.py); named here so a sign-out can clear it
+OWNER_COOKIE = "__Host-sala_owner"
 NONCE_LIFETIME_S = 300
 MAX_NONCES = 50
 SESSION_S = 2592000
@@ -176,7 +177,8 @@ class AppGoogle:
         return self._configured
 
     def purpose_key(self, purpose: bytes) -> bytes:
-        """A key for another kind of cookie: nothing signed with it passes as the app's cookie, nor the other way round."""
+        """A key for another kind of cookie: nothing signed with it passes as the app's cookie,
+        nor the other way round."""
         return hmac.new(self._secret, purpose, hashlib.sha256).digest()
 
     # --- nonces ---------------------------------------------------------------------------------------------------------------------------
@@ -267,8 +269,9 @@ class AppGoogle:
         return email, ""
 
     def google_email(self, token: str, nonce: str, azp_allowed: frozenset[str]) -> tuple[str | None, str]:
-        """(email, "") when Google signed TOKEN for this client id with this NONCE, it is current and the address is verified; else (None, reason). Says
-        nothing about who that address may be: the caller does. `azp_allowed` empty means no azp check."""
+        """(email, "") when Google signed TOKEN for this client id with this NONCE, it is current and the address is
+        verified; else (None, reason). Says nothing about who that address may be: the caller does. `azp_allowed` empty
+        means no azp check."""
         if len(token) > MAX_TOKEN or not TOKEN_RE.fullmatch(token):
             return None, "malformed"
         try:

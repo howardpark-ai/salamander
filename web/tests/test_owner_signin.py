@@ -1,12 +1,12 @@
-"""The emergency button with no sign-in proxy in front (owner_signin.py, web/docs/spec/emergency-link.md): sala-web asks Google who is there.
+"""The emergency button with no sign-in proxy in front (owner_signin.py, web/docs/spec/emergency-link.md):
+sala-web asks Google who is there.
 
-Google is test keys handed to the app's verifier, the board server test_emergency_button.py's stand-in, and addresses are made up. What a wrong answer
-costs: a way in for another account, or for a client that wrote its own header, cookie or token."""
+Google is test keys handed to the app's verifier, the board server test_emergency_button.py's stand-in, and addresses
+are made up. What a wrong answer costs: a way in for another account, or for a client that wrote its own header,
+cookie or token."""
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import re
 import urllib.parse
@@ -26,7 +26,7 @@ SESSION_S = 30 * 86400
 
 
 @pytest.fixture
-def web(tmp_path, monkeypatch, env):  # noqa: F811
+def web(tmp_path, monkeypatch, env):
     """The gate switched off: no identity header setting and no account source, only the app sign-in's two files."""
     monkeypatch.delenv("SALA_OWNER_IDENTITY_HEADER", raising=False)
     (tmp_path / "client").write_text(CLIENT_ID + "\n")
@@ -59,13 +59,15 @@ def google_of(r) -> dict[str, str]:
 
 
 def token(w, nonce, pem=PEM, **over) -> str:
-    claims = {"iss": "https://accounts.google.com", "aud": CLIENT_ID, "azp": CLIENT_ID, "email": OWNER, "email_verified": True, "nonce": nonce,
+    claims = {"iss": "https://accounts.google.com", "aud": CLIENT_ID, "azp": CLIENT_ID, "email": OWNER,
+              "email_verified": True, "nonce": nonce,
               "iat": int(w.wall.now), "exp": int(w.wall.now) + 3600, **over}
     return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": "k1"})
 
 
 def back(w, tok, **headers):
-    return w.client.post("/oauth2/callback", data={"id_token": tok}, headers={"sec-fetch-site": "same-origin", **headers}, follow_redirects=False)
+    return w.client.post("/oauth2/callback", data={"id_token": tok},
+                         headers={"sec-fetch-site": "same-origin", **headers}, follow_redirects=False)
 
 
 def sign_in(w, **over):
@@ -73,7 +75,8 @@ def sign_in(w, **over):
 
 
 def press(w, ticket):
-    return w.client.post("/app-signin/link", data={"code": "", "press": ticket}, headers={"sec-fetch-site": "same-origin"}, follow_redirects=False)
+    return w.client.post("/app-signin/link", data={"code": "", "press": ticket},
+                         headers={"sec-fetch-site": "same-origin"}, follow_redirects=False)
 
 
 def nothing_opened(w, r):
@@ -100,7 +103,8 @@ def test_with_the_gate_off_the_owner_signs_in_and_the_button_opens(web):
 
 def test_a_link_in_the_address_is_not_sent_to_google(web):
     text = page(web()).text
-    assert 'if (!code && !document.getElementById("press").value) {' in text     # the code is after "#": only the page's script sees it
+    # the code is after "#": only the page's script sees it
+    assert 'if (!code && !document.getElementById("press").value) {' in text
 
 
 def test_no_identity_is_refused(web):
@@ -112,7 +116,8 @@ def test_no_identity_is_refused(web):
 
 def test_strangers_posts_do_not_shut_the_owner_out(web):
     w = web()
-    said = [back(w, "a.b.c", **{"x-forwarded-for": f"192.0.2.{n}"}).status_code for n in range(121)]     # past the whole process's 120 a minute
+    # past the whole process's 120 a minute
+    said = [back(w, "a.b.c", **{"x-forwarded-for": f"192.0.2.{n}"}).status_code for n in range(121)]
     assert said[0] == 403 and said[-1] == 429
     assert sign_in(w).status_code == 303
     assert back(w, "a.b.c").status_code == 429          # refused posts are still counted
@@ -123,8 +128,10 @@ def test_another_google_account_is_refused(web):
     nothing_opened(w, sign_in(w, email=OTHER))
 
 
-@pytest.mark.parametrize("over", [{"pem": OTHER_PEM}, {"aud": "another.apps.example.invalid"}, {"iss": "https://example.test"}, {"email_verified": False},
-                                  {"exp": int(NOW) - 1}], ids=["signature", "audience", "issuer", "unverified", "expired"])
+@pytest.mark.parametrize("over", [{"pem": OTHER_PEM}, {"aud": "another.apps.example.invalid"},
+                                  {"iss": "https://example.test"}, {"email_verified": False},
+                                  {"exp": int(NOW) - 1}],
+                         ids=["signature", "audience", "issuer", "unverified", "expired"])
 def test_a_token_that_is_not_googles_for_this_server_is_refused(web, over):
     w = web()
     nothing_opened(w, sign_in(w, **over))
@@ -145,7 +152,8 @@ def test_another_site_cannot_post_a_token(web):
     nothing_opened(w, back(w, tok, **{"sec-fetch-site": "cross-site"}))
 
 
-@pytest.mark.parametrize("name", [IDENT, "X-Auth-Request-Email", "X-Forwarded-Email", "Cf-Access-Authenticated-User-Email"])
+@pytest.mark.parametrize("name", [IDENT, "X-Auth-Request-Email", "X-Forwarded-Email",
+                                  "Cf-Access-Authenticated-User-Email"])
 def test_an_identity_header_the_client_sends_is_refused(web, name):
     w = web()
     r = page(w, **{name: OWNER})
@@ -203,7 +211,8 @@ def test_the_app_door_is_not_offered_a_sign_in(web):
 
 
 def test_a_sign_in_proxy_that_no_longer_answers_does_not_shut_the_button(web, tmp_path, monkeypatch):
-    monkeypatch.setenv("SALA_ACCOUNT_SOURCE", str(tmp_path / "no-proxy.sock"))        # the setting outlives the proxy for a release
+    # the setting outlives the proxy for a release
+    monkeypatch.setenv("SALA_ACCOUNT_SOURCE", str(tmp_path / "no-proxy.sock"))
     w = web()
     r = page(w, cookie=f"{GATE_COOKIE}=left-over")
     assert ticket_of(r) == ""

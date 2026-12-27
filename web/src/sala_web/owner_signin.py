@@ -1,14 +1,20 @@
-"""How the emergency button knows who is asking without a sign-in proxy in front (web/docs/spec/emergency-link.md): sala-web sends the browser to Google
-itself and keeps what Google says in a cookie of its own. The board server is not asked, since the button is for when it does not answer.
+"""How the emergency button knows who is asking without a sign-in proxy in front (web/docs/spec/emergency-link.md):
+sala-web sends the browser to Google itself and keeps what Google says in a cookie of its own. The board server is not
+asked, since the button is for when it does not answer.
 
-It is the OpenID Connect flow that answers with an ID token in the address's "#" (no client secret). The client id and the cookie secret are the app
-sign-in's (appgoogle.py), and the redirect address is `/oauth2/callback` on this site, which must be registered on that client.
+It is the OpenID Connect flow that answers with an ID token in the address's "#" (no client secret). The client id and
+the cookie secret are the app sign-in's (appgoogle.py), and the redirect address is `/oauth2/callback` on this site,
+which must be registered on that client.
 
 What is trusted, and why a client cannot make it up:
-  - the ID token: Google's RS256 signature, checked against Google's published keys, for this client id, current and with a verified address;
-  - its nonce: the SHA-256 of a random value in an HttpOnly __Host- cookie of the browser that started, so a token got anywhere else does not fit;
-  - the cookie __Host-sala_owner: an HMAC, keyed from the server's secret for this purpose only, over the address and its end.
-No request header is read. The cookie admits nothing by itself: it only says who is pressing the button, and the button's own rules decide."""
+  - the ID token: Google's RS256 signature, checked against Google's published keys, for this client id, current and
+    with a verified address;
+  - its nonce: the SHA-256 of a random value in an HttpOnly __Host- cookie of the browser that started, so a token got
+    anywhere else does not fit;
+  - the cookie __Host-sala_owner: an HMAC, keyed from the server's secret for this purpose only, over the address and
+    its end.
+No request header is read. The cookie admits nothing by itself: it only says who is pressing the button, and the
+button's own rules decide."""
 
 from __future__ import annotations
 
@@ -71,7 +77,8 @@ class OwnerSignin:
         if not TRY_RE.fullmatch(tried):                 # kept while it lives, so a second tab does not undo the first
             tried = secrets.token_urlsafe(32)
         query = urllib.parse.urlencode({
-            "client_id": self.google.client_id, "redirect_uri": f"https://{host}{path_prefix()}{ROUTE}", "response_type": "id_token",
+            "client_id": self.google.client_id, "redirect_uri": f"https://{host}{path_prefix()}{ROUTE}",
+            "response_type": "id_token",
             "scope": "openid email", "nonce": nonce_for(tried), "prompt": "select_account"})
         return f"{AUTH_URL}?{query}", set_cookie(TRY_COOKIE, tried, TRY_S)
 
@@ -83,14 +90,16 @@ class OwnerSignin:
         return self.google.google_email(token, nonce_for(tried), frozenset())
 
     def _sign(self, part: str) -> str:
-        return AG.b64(hmac.new(self.google.purpose_key(b"sala-owner-button"), part.encode("ascii"), hashlib.sha256).digest())
+        return AG.b64(hmac.new(self.google.purpose_key(b"sala-owner-button"),
+                               part.encode("ascii"), hashlib.sha256).digest())
 
     def make_cookie(self, email: str) -> str:
-        part = AG.b64(f"{email}|{int(self.google.clock()) + SESSION_S}".encode("utf-8"))
+        part = AG.b64(f"{email}|{int(self.google.clock()) + SESSION_S}".encode())
         return f"{part}.{self._sign(part)}"
 
     def email_of(self, header: str | None) -> str | None:
-        """The address of a good, unexpired __Host-sala_owner cookie, else None. Whether it is the owner's is the caller's question."""
+        """The address of a good, unexpired __Host-sala_owner cookie, else None.
+        Whether it is the owner's is the caller's question."""
         value = cookie_of(header, COOKIE)
         if not self.ready or len(value) > 1024 or not AG.COOKIE_PART_RE.fullmatch(value):
             return None

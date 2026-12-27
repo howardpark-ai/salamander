@@ -6,8 +6,9 @@
   POST /app-signin/link    form `code`: a live code is used up and answered with the session cookie and a redirect to the app. With no code, where the button
                            works, form `press` (the ticket): the button.
 
-  GET  /oauth2/callback    where Google sends the browser back when this server asked it who is there (owner_signin.py). The ID token is after the "#";
-                           the page's script posts it to the same path.
+  GET  /oauth2/callback    where Google sends the browser back when this server asked it who is there
+                           (owner_signin.py). The ID token is after the "#"; the page's script posts it to the same
+                           path.
   POST /oauth2/callback    form `id_token`: for the owner, the cookie __Host-sala_owner and a redirect to the button.
 
 All are open to a request with no identity (signin_guard.ALLOWED). Whatever login a proxy puts in front of every path stays in front of these.
@@ -48,7 +49,8 @@ if (!code && !document.getElementById("press").value) {
 """
 
 CALLBACK = """<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · sala</title>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\
+<title>Sign in · sala</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:3rem 1rem;text-align:center}</style>
 <form method="post"><input type="hidden" name="id_token" id="token"></form>
 <p id="none" hidden>Sign-in failed. <a href="{button}">Open the button again</a></p>
@@ -99,7 +101,8 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
     async def view(request: Request) -> Response:
         if request.method in ("GET", "HEAD"):
             ticket = await run_in_threadpool(button.page_ticket, request) if button and request.method == "GET" else ""
-            start = await run_in_threadpool(button.sign_in, request) if button and request.method == "GET" and not ticket else None
+            start = (await run_in_threadpool(button.sign_in, request)
+                     if button and request.method == "GET" and not ticket else None)
             to = json.dumps(start[0] if start else "").replace("<", "\\u003c")
             headers = {**HEADERS, "Set-Cookie": start[1]} if start else HEADERS
             return HTMLResponse(PAGE.replace("{press}", ticket).replace("{signin}", to), headers=headers)
@@ -135,20 +138,24 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
 
         def refused(why: str, status: int = 403) -> Response:
             log.warning("emergency sign-in with Google: refused: %s", why)
-            return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · sala</title>'
-                                f'<p>{appsignin.FAILED}</p><p><a href="{again}">Open the button again</a></p>', status_code=status, headers=HEADERS)
+            return HTMLResponse(f'<!doctype html><meta charset="utf-8">'
+                                f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · sala</title>'
+                                f'<p>{appsignin.FAILED}</p><p><a href="{again}">Open the button again</a></p>',
+                                status_code=status, headers=HEADERS)
 
         if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
             return refused("sent by another site")
         form = await appsignin.form_of(request)
         email, why = await run_in_threadpool(button.signin.finish, request, form.get("id_token", ""))
-        if not email or email not in (owner.owners() or ()):          # only a refused post is counted, so strangers cannot shut the owner out
+        # only a refused post is counted, so strangers cannot shut the owner out
+        if not email or email not in (owner.owners() or ()):
             if not others.allow(appsignin.client_of(request)):
                 return refused("rate limit", 429)
             return refused(why or "not the owner's account")
         log.warning("emergency sign-in with Google: the owner, in one browser")
         resp = Response(status_code=303, headers={**HEADERS, "Location": again})
-        resp.headers.append("set-cookie", owner_signin.set_cookie(owner_signin.COOKIE, button.signin.make_cookie(email), owner_signin.SESSION_S))
+        resp.headers.append("set-cookie", owner_signin.set_cookie(
+            owner_signin.COOKIE, button.signin.make_cookie(email), owner_signin.SESSION_S))
         resp.headers.append("set-cookie", owner_signin.set_cookie(owner_signin.TRY_COOKIE, "", 0))
         return resp
 
