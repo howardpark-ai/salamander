@@ -472,9 +472,28 @@ def test_no_answer_leaves_a_sign_in_that_has_ended(live, monkeypatch):
     assert "changed" not in stream.names(at), stream.events[at:]
 
 
-def test_a_stream_ends_when_its_reader_stops_being_the_owner(live, monkeypatch):
-    stream = live.open()
-    opened(stream)
+BOTH = pytest.mark.parametrize("which", ["page", "session"])     # GET /api/stream and GET /api/s/{pid}/stream: the same guards on each
+
+
+def session_path(live: Live) -> str:
+    return f"/api/s/{live.pid}/stream"
+
+
+def open_one(live: Live, which: str, headers: dict | None = None) -> Stream:
+    """An open stream that has said something, the page's or the session's own."""
+    if which == "page":
+        stream = live.open(headers=headers)
+        opened(stream)
+        return stream
+    stream = Stream(live.url, session_path(live), headers)
+    live.streams.append(stream)
+    assert stream.status == 200 and stream.wait(lambda s: s.events), stream.status
+    return stream
+
+
+@BOTH
+def test_a_stream_ends_when_its_reader_stops_being_the_owner(live, monkeypatch, which):
+    stream = open_one(live, which)
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")
     live.board = {"items": [], "note": "two"}
     assert stream.ended.wait(6), stream.events
@@ -500,12 +519,12 @@ def test_an_answer_the_guard_held_back_is_sent_when_its_topic_is_allowed_again(l
     assert got(stream, "board") == live.board
 
 
-def test_the_key_door_stream_ends_when_the_proxy_key_changes(live, monkeypatch):
+@BOTH
+def test_the_key_door_stream_ends_when_the_proxy_key_changes(live, monkeypatch, which):
     monkeypatch.setattr(RS, "is_key_door", lambda headers: True)
     ok = [True]
     monkeypatch.setattr(RS, "proxy_key_matches", lambda headers: ok[0])
-    stream = live.open()
-    opened(stream)
+    stream = open_one(live, which)
     ok[0] = False
     assert stream.ended.wait(4), stream.events
 
@@ -532,12 +551,13 @@ def test_a_card_that_is_off_is_not_watched(live, monkeypatch):
     assert "logincard" not in stream.topics() and live.reads["logincard"] == 0
 
 
-def test_a_stream_ends_when_the_request_is_signed_in_no_more(live, monkeypatch):
-    stream = live.open()
-    opened(stream)
+@BOTH
+def test_a_stream_ends_when_the_request_is_signed_in_no_more(live, monkeypatch, which):
+    stream = open_one(live, which)
     monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "on")
-    assert stream.ended.wait(4), stream.events
-    late = live.open()
+    assert stream.ended.wait(6), stream.events
+    late = live.open() if which == "page" else Stream(live.url, session_path(live))
+    live.streams.append(late)
     assert late.status in (401, 403) or late.status // 100 == 3
 
 
@@ -640,7 +660,8 @@ def test_a_visible_page_that_answers_gets_no_push(quiet_notifier, live, service)
     assert timed(notifier.tick, [item(1), item(2)]) < 1 and service.got == []      # its answer counts as any presence POST does
 
 
-def test_a_stream_ends_with_its_emergency_session_where_no_sign_in_is_asked(tmp_path, monkeypatch):
+@BOTH
+def test_a_stream_ends_with_its_emergency_session_where_no_sign_in_is_asked(tmp_path, monkeypatch, which):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))     # before the app is made: its store reads it then
     monkeypatch.delenv("SALA_SIGNIN_CHECK_URL", raising=False)
     monkeypatch.delenv("SALA_SIGNIN_CHECK_DECIDES", raising=False)
@@ -648,9 +669,10 @@ def test_a_stream_ends_with_its_emergency_session_where_no_sign_in_is_asked(tmp_
     held = {"Cookie": f"{EM.COOKIE}={store.redeem(store.issue())}"}
     live = Live(tmp_path, monkeypatch)
     try:
-        stream = live.open(headers=held)
-        opened(stream)
+        stream = open_one(live, which, held)
         store.sign_out(held["Cookie"])
-        assert stream.ended.wait(4), stream.events
+        assert stream.ended.wait(6), stream.events
+        path = "/api/stream?watch=rows&page=page-two" if which == "page" else session_path(live)
+        assert status_of(live, path, held) == 401      # and the ended cookie opens no new one
     finally:
         live.close()
