@@ -232,6 +232,17 @@ mkdir -p "$NH/.config/mergequeue"; printf 'mode = "on"\n' >"$NH/.config/mergeque
 cp "$NCFG" "$T/ncfg"; : >"$T/calls"
 is "a merge queue left on is refused away from home, before any change" '! node >"$T/node" 2>&1 && grep -q "merge queue" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && [ ! -s "$T/calls" ]'
 is "and allowed on the home" 'node --home-jobs >"$T/node" 2>&1'
+# Claude Code's first run: a node's spawn must reach its prompt with nobody at the keyboard, in a folder of its own, never the whole home
+printf '{"theme":"light","numStartups":4,"projects":{"/srv/other":{"hasTrustDialogAccepted":false,"keep":1}}}' >"$NH/.claude.json"
+node --home-jobs >"$T/node" 2>&1 || bad "the node install for the first-run state"
+seeded() { python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); p=c["projects"]; w=sys.argv[2]+"/sala-work"
+assert c["hasCompletedOnboarding"] is True and c["theme"]=="light" and c["numStartups"]==4
+assert p[w]["hasTrustDialogAccepted"] is True and p["/srv/other"]=={"hasTrustDialogAccepted":False,"keep":1}
+assert sorted(p)==sorted(["/srv/other",w])' "$NH/.claude.json" "$(cd "$NH" && pwd -P)"; }
+is "onboarding is done, the work folder is trusted and nothing else is, the other values stay" 'seeded'
+is "spawns start in that folder" '[ -d "$NH/sala-work" ] && grep -qxF "SALA_SPAWN_CWD=$NH/sala-work" "$NCFG"'
+rm "$NH/.claude.json"; node --home-jobs >"$T/node" 2>&1
+is "with no ~/.claude.json it is made, mode 600, with a theme" '[ "$(stat -c %a "$NH/.claude.json")" = 600 ] && grep -q "\"theme\": \"dark\"" "$NH/.claude.json"'
 is "refused: --home-jobs without --node" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --home-jobs >/dev/null 2>&1'
 is "refused: --node with --mcp-url and no --agent" '! node --mcp-url https://board.example.test/mcp >/dev/null 2>&1'
 is "refused: --agent with no --mcp-url, or not a name, or not on a node" '! node --agent one >/dev/null 2>&1 && ! node --mcp-url https://board.example.test/mcp --agent "a b" >/dev/null 2>&1 && ! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --agent one >/dev/null 2>&1'
