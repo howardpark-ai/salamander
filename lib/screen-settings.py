@@ -7,7 +7,9 @@ Run on the machine that runs sala, not on the screen machine:
 
 A setting is taken from the first of: --from FILE (NAME=value lines, the last --from wins), this environment, the running
 sala-web.service, sala's config file. The second machine gets ~/.config/sala-screen/env, mode 600, and the files its *_FILE settings
-name, mode 600. Its other lines are kept. Where it holds a different value, nothing at all is written unless --overwrite is given.
+name, mode 600. Its other lines are kept. Where it holds a different value, nothing at all is written unless --overwrite is given; the
+same where a *_FILE setting there names a file outside that folder which does not already hold these bytes. In a value sent as it is,
+a leading ~ and $HOME mean the second machine's home.
 --check writes nothing and says for each name whether that machine has it.
 
 No value is printed, and none is an argument of any command: they travel on ssh's standard input only.
@@ -48,6 +50,11 @@ VALUES = {
     "SALA_SCREEN_BIND": OPTIONAL,
     "SALA_SCREEN_RELAY_ADDRESS": OPTIONAL,
     "SALA_SCREEN_SESSION_CA": OPTIONAL,
+    "SALA_CHAT_SESSION": OPTIONAL,
+    "SALA_HELP_SESSION": OPTIONAL,
+    "SALA_BRAND_SUFFIX": OPTIONAL,
+    "SALA_CANVAS_FORWARD": OPTIONAL,
+    "SALA_CANVAS_FORWARD_URL": OPTIONAL,
 }
 LISTS = ("SALA_OWNER_EMAILS", "SALA_APP_ORIGINS", "SALA_BOARD_ORIGINS")
 # the setting names a file here; the file is copied, and there the setting names the copy: name -> (need, file name there)
@@ -75,6 +82,11 @@ def unquote(v):
     if len(v) > 1 and v[0] == v[-1] == "'":
         return v[1:-1]
     return v
+
+def expand(v, home):   # sala's reading of ~ and $HOME, with this machine's home
+    if v == "~" or v.startswith("~/"):
+        v = home + v[1:]
+    return v.replace("${HOME}", home).replace("$HOME", home)
 
 def quote(v):
     if v == v.strip() and not set(v) & set("\"'\\"):
@@ -120,6 +132,7 @@ def run(job):
         return state
     state, env, files = {}, {}, {}
     for name, value in job["values"].items():
+        value = expand(value, home)
         state[name] = "same" if have.get(name) == value else "differs" if have.get(name) else "written"
         env[name] = value
     for name, spec in job["files"].items():
@@ -130,13 +143,16 @@ def run(job):
         else:
             old = read(path)
             state[name] = "same" if old == data and have.get(name) == path else "written" if old is None or old == data else "differs"
+            parent, root = os.path.realpath(os.path.dirname(path)), os.path.realpath(folder)   # where a write would land
+            if old != data and not job["overwrite"] and os.path.commonpath([parent, root]) != root:
+                state[name] = "outside"
         env[name] = path
         files[name] = (path, data)
     for name, file in job["there"].items():
         if not have.get(name):
             env[name] = os.path.join(folder, file)
             state[name] = "written"
-    if "differs" in state.values() and not job["overwrite"]:
+    if {"differs", "outside"} & set(state.values()) and not job["overwrite"]:
         return {n: s if s != "written" else "held" for n, s in state.items()}
     os.makedirs(folder, mode=0o700, exist_ok=True)
     os.chmod(folder, 0o700)
@@ -163,7 +179,8 @@ WORDS = {
     "same": "already the same",
     "replaced": "replaced",
     "differs": "DIFFERS there (kept)",
-    "held": "not copied (another one differs)",
+    "held": "not copied (another one blocks it)",
+    "outside": "NOT written (there it names a file outside ~/.config/sala-screen)",
     "present": "present",
     "missing": "missing",
     "nofile": "missing (set, but the file it names is not there)",
@@ -179,13 +196,18 @@ It expires after 90 days: run it again before then, and restart the proxy unit."
 
 
 def config_value(raw: str) -> str:
-    """A value of sala's config file, read as sala_web.config reads it (text, never sourced)."""
+    """A value of sala's config file, read as sala_web.config reads it (text, never sourced); ~ and $HOME are left for `expand`."""
     raw = raw.strip()
     if raw[:1] in ("'", '"'):
         end = raw.find(raw[0], 1)
         value = raw[1:end] if end > 0 else raw[1:]
     else:
         value = re.split(r"\s+#", raw, maxsplit=1)[0].strip()
+    return value
+
+
+def expand(value: str) -> str:
+    """A path on this machine: a leading ~ and $HOME are this home. A value bound for the second machine is expanded there instead."""
     home = str(Path.home())
     if value.startswith("~/") or value == "~":
         value = home + value[1:]
@@ -246,7 +268,7 @@ def gather(found: dict[str, str]) -> tuple[dict, dict]:
         if not found.get(name):
             continue
         try:
-            data = Path(found[name]).read_bytes()
+            data = Path(expand(found[name])).read_bytes()
         except OSError:
             stop(f"{name} names a file that cannot be read here; nothing was sent")
         if not data.strip():
@@ -256,7 +278,7 @@ def gather(found: dict[str, str]) -> tuple[dict, dict]:
 
 
 def ask(host: str, job: dict) -> dict[str, str]:
-    command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "python3 -c " + shlex.quote(REMOTE)]
+    command = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "python3 -c " + shlex.quote(REMOTE)]
     try:
         done = subprocess.run(command, input=json.dumps(job), capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -301,6 +323,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{name}: {WORDS[state[name]] if name in state else f'not set here ({need})'}")
     if "differs" in state.values():
         print("\nNothing was written. --overwrite replaces what differs.")
+    if "outside" in state.values():
+        print("\nNothing was written. A *_FILE setting on the second machine names a file outside ~/.config/sala-screen. "
+              "Remove that line there, or --overwrite writes the secret to the file it names.")
+    if {"differs", "outside"} & set(state.values()):
         return 1
     source = found.get("SALA_ACCOUNT_SOURCE", "")
     if source:
