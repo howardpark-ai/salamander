@@ -194,6 +194,7 @@
 #   and the op log's queued line carries `auto item NAME#N (peer ADDR)` (a refusal line is unchanged). `op --plan spawn --auto …` runs every check and writes nothing.
 #   THE AUTO RETIRE (the same switch; it ships off with the spawn): `retire NAME --auto --item NAME#N --from stackshot-auto`, no words, no other flag. The door's checks above (switch, --from, ssh source, never a pane) hold, and NAME must be an auto engineer with a marker whose item is exactly --item (16) and a live session (17). The marker is bound to the tmux session id it was written for (its tmuxid line, added when the spawn is done): a replaced session under the same name, or a marker with no tmuxid line (an engineer spawned before this rule: it cannot be auto-retired until it is respawned), is refused with 16 at the door, skipped by the tick, stuck by the runner, and checked again once the recycle lock is held (stuck, nothing ended);
 #   retire's own guards still run (an idle pane, no open board items it moves, never --busy or --leave-items). The marker carries autoretire=NAME and is judged again by the runner (op_auto_retire_run_ok); a finished retire frees the place (the marker goes). One line per queued retire goes to autospawn.tsv (verb retire).
+#   A stuck auto retire is never posted (op_auto_stuck): the tick queues it again; the engineer's lead is told once, and nothing is said when the session is busy or still moves open items.
 #   THE IDLE TICK (op_auto_idle_tick, sala-watch, before the queue): an auto engineer whose session has been idle SALA_OP_AUTOSPAWN_IDLE_MIN minutes (30; the registry row's statusUpdatedAt, status idle) and whose item the board says is completed is retired by the tick itself, as --from sala-watch
 #   (the tick's call is a shell variable set inside its own subshell, never one in the environment: op_auto_door refuses sala-watch from anywhere else). An item that is open, unknown or cannot be read retires nothing. A look at the board is repeated after 5 min, a retire after 30 min.
 # THE REASON DOOR (a session revives sessions with no words): `revive --only NAME [--only NAME]… [--force] (--item NAME#N (or board#N) | --why "<reason>") --from YOU`, queued when ALL hold:
@@ -1038,10 +1039,19 @@ op_auto_run_ok() {  # <id> → 0 when a queued no-words spawn still passes the d
     if [ "${OP_ARGS[2]:-}" != "$(op_auto_val "$f" project)" ] || [ "${OP_ARGS[8]:-}" != "$(op_auto_val "$f" lane)" ]; then OP_REASON_WHY="the spawn's project or lane is not the one sala registered"; return 1; fi
     return 0
 }
+op_auto_stuck() {  # <op id> <result> — a stuck auto retire is never posted: the idle tick queues it again. A session that is busy or still moves open items is not to be retired now, so nothing is said; any other stop is told to the engineer's lead, once per engineer
+    local n f told lead key; n=$(op_val "$1" autoretire); f="$SALA_AUTO_DIR/$n"; told="$SALA_AUTO_DIR/.told-$n"
+    case $2 in *"is not idle: "*|*"is the mover of open board items"*) op_log "auto retire of $n withdrawn: op $1: $2"; return 0 ;; esac
+    lead=$(op_auto_val "$f" lead); key=$(op_auto_val "$f" op)
+    [ -n "$lead" ] && [ "$(cat "$told" 2>/dev/null)" != "$key" ] || return 0
+    OP_TOLD=0
+    op_tell "$lead" "[sala op $1] the auto retire of $n (item $(op_val "$1" item)) stopped: $2. sala tries it again about every 30 minutes; if you can remove the cause, do. You are told this once. (Automatic salamander message from the operation queue; nothing to reply to.)"
+    [ "$OP_TOLD" != 1 ] || printf '%s\n' "$key" > "$told"
+}
 op_auto_retired() {  # <op id> → a finished auto retire gives its place back at once: the marker (and the tick's try file) of the name goes once no session of it is live
     local n; n=$(op_val "$1" autoretire); [ -n "$n" ] || return 0
     op_auto_live "$n" && return 0
-    rm -f "$SALA_AUTO_DIR/$n" "$SALA_AUTO_DIR/.try-$n"; op_log "auto marker $n removed: retired by op $1"
+    rm -f "$SALA_AUTO_DIR/$n" "$SALA_AUTO_DIR/.try-$n" "$SALA_AUTO_DIR/.told-$n"; op_log "auto marker $n removed: retired by op $1"
 }
 op_auto_idle_age() {  # <name> → on stdout the seconds the session has been idle (its registry row's status is idle since statusUpdatedAt); 1 and nothing when it is not idle or the row cannot say
     local ppid pid st stamp age
@@ -1066,7 +1076,7 @@ op_auto_idle_tick() {  # THE IDLE TICK (the header), sala-watch's step before th
     [ -d "$SALA_AUTO_DIR" ] || return 0
     idle=$(op_auto_conf SALA_OP_AUTOSPAWN_IDLE_MIN 30); case $idle in ''|*[!0-9]*|0*) idle=30 ;; esac; [ "${#idle}" -le 6 ] || idle=30
     now=$(date +%s)
-    for f in "$SALA_AUTO_DIR"/.try-*; do [ -f "$f" ] || continue; n=${f##*/.try-}; [ -f "$SALA_AUTO_DIR/$n" ] || rm -f "$f"; done
+    for f in "$SALA_AUTO_DIR"/.try-* "$SALA_AUTO_DIR"/.told-*; do [ -f "$f" ] || continue; n=${f##*/.}; n=${n#*-}; [ -f "$SALA_AUTO_DIR/$n" ] || rm -f "$f"; done
     for f in "$SALA_AUTO_DIR"/*; do
         op_auto_valid "$f" || continue; n=${f##*/}; it=$(op_auto_val "$f" item); try="$SALA_AUTO_DIR/.try-$n"
         [ "$(op_val "$(op_auto_val "$f" op)" state)" = done ] || continue   # its spawn finished
@@ -2300,10 +2310,10 @@ op_tell() {  # <tmux session> <text> → into that session's inbox when it is li
     # is no longer live, so the reply goes to <session>-main, with the line [for <owner>] first (a front agent takes a message only
     # then): with SALA_CHAT_SESSION set, only while that one is live with role front; unset, unless its role is back. Nobody told →
     # one failure line in the op log (the post stands). A from that is no session (sala-watch, sala-web, "<host> shell") tells
-    # nobody. Always returns 0.
+    # nobody. Always returns 0; OP_TOLD=1 when somebody was told.
     local s="$1" t="$2" rc m="" f
     op_push "$s" "$t"; rc=$?
-    [ "$rc" = 0 ] && return 0
+    [ "$rc" = 0 ] && { OP_TOLD=1; return 0; }
     if [ "$rc" = 1 ]; then
         case "$s" in
             sala-watch|sala-web|*" shell") op_log "no reply sent: $s is not a session; the Slack post stands"; return 0 ;;
@@ -2313,7 +2323,7 @@ op_tell() {  # <tmux session> <text> → into that session's inbox when it is li
                else back_lane_names back 2>/dev/null | grep -qxF -- "$f" || m="$f"; fi ;;
         esac
         [ -n "$m" ] && op_push "$m" "[for ${SALA_OWNER_NAME}]
-$t" && { op_log "reply: $s has no live pane; sent to $m"; return 0; }
+$t" && { OP_TOLD=1; op_log "reply: $s has no live pane; sent to $m"; return 0; }
         op_log "reply FAILED: $s has no live pane${m:+ and $m has none either}; nobody was told, the Slack post stands — ${t:0:120}"; return 0
     fi
     op_log "reply FAILED: $s is live but the push to its messaging socket failed; nobody was told, the Slack post stands — ${t:0:120}"; return 0
@@ -2717,7 +2727,8 @@ op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing 
         while IFS= read -r y; do [ -n "$y" ] || continue; OP_PL+=("$y"); dl+="$nl  - $y"; done < <(set_vals "$set" paused)
     fi
     [ "$ptot" -ge "$pnf" ] || ptot=$pnf
-    op_post "$id" "$st" "$ptot" "$pnf" "$ss"   # the one post (THE OP POST, above)
+    if [ "$st" = stuck ] && [ -n "$(op_val "$id" autoretire)" ]; then op_auto_stuck "$id" "$res"
+    else op_post "$id" "$st" "$ptot" "$pnf" "$ss"; fi   # the one post (THE OP POST, above)
     op_event "$id" "$st" "$n" "$nf" "$line" "$res"   # stackshot hears the end too (THE OP-END EVENT, above); never changes the outcome
     if [ -n "$nowords" ]; then asked="Queued by $from at $when with no words ($nowords): $(case "$verb" in revive) echo "the session revived the sessions named, for the reason in the note";; restore) echo "the session restored the sessions named, for the reason in the note";; sleep) echo "the session put the sessions named to sleep, for the reason in the note";; wake) echo "the session woke the sessions named, for the reason in the note";; *) echo "the session ended a throwaway (the rule is in the note)";; esac)."
     else asked="Words from ${SALA_OWNER_NAME} (quoted by $from; queued at $when): \"$words\"."; fi

@@ -1642,9 +1642,14 @@ _retire_stale() {  # → 0 when the last call's answer is "not listed" or a 404:
     return 1
 }
 _retire_call_follow() {  # same arguments and returns as _retire_call
-    local n=$1 first=$2 k
+    local n=$1 first=$2 k hub='is not a hub page: the agents map is kept on ([a-z0-9/-]+)'
     RD_FOLLOWED=""
     _retire_call "$@" || return $?
+    # a session filed on a sub-page: stackshot refuses that key and names the hub page the agent is listed on
+    if [ "$RD_RC" != 0 ] && [ "$RD_STATUS" = 400 ] && [[ $RD_FULL =~ $hub ]]; then
+        first=${BASH_REMATCH[1]}
+        _retire_call "$n" "$first" "stackshot's answer (its project $2 is not a hub page)" || return $?
+    fi
     _retire_stale || return 0
     while IFS= read -r k; do
         page_key_ok "$k" || continue
