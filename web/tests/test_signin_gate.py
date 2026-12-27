@@ -119,6 +119,7 @@ def quiet(app) -> list:
     gate = getattr(app.state, "signin_gate", None)
     if gate is not None:
         gate.end_terminals = lambda: ended.append(True)
+        gate.live = True                                               # as the service's own server is (app.main)
     app.state.ended = ended
     return ended
 
@@ -490,22 +491,106 @@ def test_an_open_stream_ends_when_the_answer_turns(live, env, monkeypatch, word,
 
 def test_the_watcher_ends_the_web_terminals_when_an_admitted_one_is_refused(app, c, env):
     gate, ended = app.state.signin_gate, app.state.ended
-    for _ in range(100):                                                # the watcher's first look, when the server starts with the gate on
-        if ended:
-            break
-        time.sleep(0.02)
-    assert ended == [True]
-    assert c.get("/api/tty-auth", headers=ME).status_code == 204
+    gate.tick()
+    assert get(c, "/api/tty-auth").status_code == 204
     gate.terminals = lambda: [1]
     gate.tick()
-    assert ended == [True] and env.calls == [ADDRESS]
+    assert ended == [] and env.calls == [ADDRESS]
     env.default = "no"
     later(app, 601)
     gate.tick()                                                         # nobody made a request: the watcher asked
-    assert ended == [True, True] and env.calls == [ADDRESS, ADDRESS]
+    assert ended == [True] and env.calls == [ADDRESS, ADDRESS]
     later(app, 601)
     gate.tick()
-    assert ended == [True, True]
+    assert ended == [True]
+
+
+def test_a_start_of_the_server_ends_no_web_terminal(app, c, env):
+    gate, ended = app.state.signin_gate, app.state.ended
+    gate.terminals = lambda: [1]
+    gate._was_on = False                                                # the watcher's first look, again
+    gate.tick()
+    assert ended == []
+
+
+@pytest.mark.parametrize("headers", [ME, {HEADER: ADDRESS, "X-Sala-Door": "app"}], ids=["tailnet", "app"])
+def test_no_answer_ends_no_web_terminal_and_a_later_no_does(app, c, env, headers):
+    gate, ended = app.state.signin_gate, app.state.ended
+    gate.tick()
+    gate.terminals = lambda: [1]
+    assert c.get("/api/tty-auth", headers=headers).status_code == 204
+    env.default = "down"
+    later(app, 601)                                                     # the yes has lapsed and nothing replaces it
+    gate.tick()
+    assert c.get("/api/tty-auth", headers=headers).status_code == 503
+    assert ended == []
+    env.default = "no"
+    later(app, 601)
+    gate.tick()                                                         # still asked about after the outage, with no request made
+    assert ended == [True]
+
+
+def test_a_no_for_an_account_never_admitted_ends_no_web_terminal(app, c, env):
+    env.answers[OTHER] = "no"
+    assert c.get("/api/tty-auth", headers={HEADER: OTHER}).status_code == 403
+    assert app.state.ended == []
+
+
+def test_a_server_systemd_did_not_start_leaves_the_web_terminals_open(app, c, env, caplog):
+    gate, ended = app.state.signin_gate, app.state.ended
+    gate.live = False
+    assert c.get("/api/tty-auth", headers=ME).status_code == 204
+    with caplog.at_level(logging.WARNING, logger="sala_web.signin_gate"):
+        c.get("/app-signin/signout", headers={**ME, "Sec-Fetch-Site": "same-origin"}, follow_redirects=False)
+    assert ended == [] and "left open" in caplog.text
+
+
+@pytest.mark.parametrize("fd", [None, 3], ids=["run-by-hand", "socket-activated"])
+def test_only_a_socket_activated_server_may_end_web_terminals(tmp_path, monkeypatch, fd):
+    import uvicorn
+
+    from sala_web import app as APP
+
+    made = []
+    create = APP.create_app
+    monkeypatch.setattr(APP, "create_app", lambda settings: made.append(create(settings)) or made[-1])
+    monkeypatch.setattr(APP, "_systemd_listen_fd", lambda: fd)
+    monkeypatch.setattr(APP, "_bound_path", lambda got: tmp_path / "bound.sock")
+    monkeypatch.setattr(APP, "link_compat_sockets", lambda settings, sock: None)
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets=None: None)
+    monkeypatch.setattr(sys, "argv", ["sala-web", "--socket", str(tmp_path / "s" / "w.sock"), "--tmux-socket", "salaweb-pytest-unused"])
+    logger = logging.getLogger("sala_web")
+    before = (list(logger.handlers), logger.level, logger.propagate)
+    try:
+        APP.main()
+    finally:
+        logger.handlers[:], logger.level, logger.propagate = before
+    assert made[-1].state.signin_gate.live is (fd is not None)
+
+
+def test_a_failure_to_end_a_web_terminal_is_logged(monkeypatch, caplog):
+    from sala_web import signin_gate as SG
+
+    def refused(pid, sig):
+        raise PermissionError
+
+    monkeypatch.setattr(SG.os, "kill", refused)                         # nothing is signalled
+    monkeypatch.setattr(SG, "web_terminals", lambda: [1])
+    with caplog.at_level(logging.INFO, logger="sala_web.signin_gate"):
+        SG.end_web_terminals()
+    assert "could not be ended: count=1 (PermissionError)" in caplog.text and "ended: count=0" in caplog.text
+
+
+def test_an_unreadable_proc_is_logged(monkeypatch, caplog):
+    from sala_web import signin_gate as SG
+
+    def refused(path):
+        raise PermissionError
+
+    with monkeypatch.context() as m, caplog.at_level(logging.WARNING, logger="sala_web.signin_gate"):
+        m.setattr(SG.os, "listdir", refused)
+        assert SG.web_terminals() == []
+    assert "cannot be listed (PermissionError)" in caplog.text
 
 
 def test_no_open_terminal_means_nothing_is_asked(app, c, env):
@@ -601,15 +686,46 @@ def until(check, seconds: float = 10.0) -> None:
         time.sleep(0.05)
 
 
+HERE = {"Sec-Fetch-Site": "same-origin"}                                  # what a browser puts on a press of this site's own Sign out
+
+
+def sign_out(c, headers: dict) -> None:
+    assert c.get("/app-signin/signout", headers=headers, follow_redirects=False).status_code == 303
+
+
 def test_the_owners_sign_out_ends_the_web_terminals_and_a_strangers_does_not(app, c, env):
     ended = app.state.ended
-    until(lambda: ended == [True])                                      # the watcher's first look
     env.answers[OTHER] = "no"
-    for headers in ({}, {HEADER: OTHER}):
-        c.get("/app-signin/signout", headers=headers, follow_redirects=False)
+    for headers in (HERE, {**HERE, HEADER: OTHER}):
+        sign_out(c, headers)
+    assert ended == []
+    sign_out(c, {**HERE, **ME})
     assert ended == [True]
-    assert c.get("/app-signin/signout", headers=ME, follow_redirects=False).status_code == 303
-    assert ended == [True, True]
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site", "none", None])
+def test_a_sign_out_another_site_can_send_ends_no_web_terminal(app, c, env, site):
+    sign_out(c, {**ME, **({"Sec-Fetch-Site": site} if site else {})})     # the sign-out itself still works (303)
+    assert app.state.ended == []
+
+
+@pytest.mark.parametrize("held", ["lapsed", "none"])
+def test_a_sign_out_with_the_board_unreachable_ends_an_admitted_owners_web_terminals(app, c, env, monkeypatch, held):
+    if held == "lapsed":
+        assert c.get("/api/tty-auth", headers=ME).status_code == 204
+        later(app, 601)
+    else:
+        monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)                 # nothing held, as after a restart: the owner list says whose it is
+    env.default = "down"
+    sign_out(c, {**HERE, **ME})
+    assert app.state.ended == [True]
+
+
+def test_a_sign_out_that_ends_nothing_says_so_in_the_log(app, c, env, caplog):
+    env.default = "down"
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        sign_out(c, {**HERE, **ME})
+    assert app.state.ended == [] and "web terminals left open" in caplog.text
 
 
 # --- phone notices ------------------------------------------------------------------------------------------------------------------------------

@@ -127,6 +127,7 @@ class Web:
         self.ended: list = []
         app.state.signin_gate.end_terminals = lambda: self.ended.append(True)
         app.state.signin_gate.terminals = lambda: []
+        app.state.signin_gate.live = True
         self.button = app.state.emergency_button
         self.store = self.button.store
         self.store.clock, self.store.mono = wall, mono
@@ -520,7 +521,7 @@ def test_setting_a_clock_back_or_a_restart_gives_no_more_time(web, monkeypatch):
 def test_sign_out_ends_it(web):
     session = session_of(web.press())
     del web.ended[:]
-    r = web.get("/app-signin/signout", session)
+    r = web.get("/app-signin/signout", session, headers={**ME, "sec-fetch-site": "same-origin"})
     assert r.status_code == 303 and f"{EM.COOKIE}=;" in "\n".join(r.headers.get_list("set-cookie"))
     assert web.get("/api/config", session).status_code != 200 and web.ended
 
@@ -622,13 +623,11 @@ def test_the_old_address_redirect_leaves_an_emergency_session_here(web, monkeypa
 
 @pytest.mark.parametrize("how", ["signout", "expiry", "replaced"])
 def test_a_link_sessions_end_ends_the_web_terminals(web, how):
-    until(lambda: web.ended)                                  # the gate's first look at a start, which is not this test's
-    web.ended.clear()
     session = session_of(web.client.post(EM.ROUTE, data={"code": web.store.issue()}, follow_redirects=False,
                                          headers={"content-type": "application/x-www-form-urlencoded"}))
     assert web.button.tick() is not None and web.ended == []
     if how == "signout":
-        web.get("/app-signin/signout", session, headers={})
+        web.get("/app-signin/signout", session, headers={"sec-fetch-site": "same-origin"})
     else:
         if how == "expiry":
             web.pass_time(EM.SESSION_S + 1)
@@ -637,3 +636,12 @@ def test_a_link_sessions_end_ends_the_web_terminals(web, how):
         web.button.tick()
     assert web.ended == [True]
     assert "link: the session has ended" in web.events()
+
+
+def test_another_sites_sign_out_ends_the_emergency_session_and_no_web_terminal(web):
+    session = session_of(web.client.post(EM.ROUTE, data={"code": web.store.issue()}, follow_redirects=False,
+                                         headers={"content-type": "application/x-www-form-urlencoded"}))
+    web.button.tick()
+    web.get("/app-signin/signout", session, headers={"sec-fetch-site": "cross-site"})
+    web.button.tick()
+    assert web.store.link_row() is None and web.ended == []
