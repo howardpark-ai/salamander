@@ -100,7 +100,9 @@ def member():
             (stubs / name).write_text("#!/bin/sh\nexit 0\n")
             (stubs / name).chmod(0o755)
         # the install looks at the proxy it started: this one is up and never restarted
-        (stubs / "systemctl").write_text('#!/bin/sh\ncase "$*" in *ActiveState*) echo active ;; *NRestarts*) echo 0 ;; esac\n')
+        (stubs / "systemctl").write_text(
+            '#!/bin/sh\ncase "$*" in *ActiveState*) echo active ;; *NRestarts*) echo 0 ;; esac\n'
+        )
         (top / "proxy.key").write_text(KEY + "\n")
         _certificate(top / "tls.crt", top / "tls.key")
         port = _port()
@@ -167,10 +169,13 @@ def test_the_https_listener(member):
         for why, headers in REFUSED.items():
             assert _status(https(), "/tty/ws", {**headers, **upgrade}) == 403, why
         assert _status(https(), "/api/sessions", GOOD) == 200
-        # no server name, the certificate's, or one nobody knows: the placed certificate, and the same access rules behind it
+        # no server name, the certificate's, or one nobody knows: the placed certificate,
+        # and the same access rules behind it
         placed = ssl.PEM_cert_to_DER_cert((top / "tls.crt").read_text())
         for sni in (None, "member", "unknown.example.test"):
-            with socket.create_connection(("127.0.0.1", port), 30) as raw, tls.wrap_socket(raw, server_hostname=sni) as s:
+            with socket.create_connection(("127.0.0.1", port), 30) as raw, tls.wrap_socket(
+                raw, server_hostname=sni
+            ) as s:
                 assert s.getpeercert(True) == placed, sni
                 s.sendall(b"GET /api/sessions HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
                 assert s.recv(64).startswith(b"HTTP/1.1 403"), sni
