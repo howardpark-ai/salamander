@@ -17,6 +17,8 @@
 # A failure or a stop before 6 is undone (the record comes back to this machine at a later epoch, the transcripts too); after 6 it is only ever carried forward.
 # The journal $SALA_STATE_DIR/moves/NAME says which half applies, and `--settle` reads the record, never the journal's step, to decide. While it is here, sala-web
 # refuses a message for the session (web/src/sala_web/moving.py): one held on this machine would never reach a session that has left.
+# A POWER LOSS: what a later step or `--settle` needs is flushed to disk before that step (movebundle.py flush): the journal before the record says `moving`, the
+# set-aside transcripts and the staged bundle before the commit, the installed files and rows before the staged bundle or the journal is removed.
 # NOT CARRIED: background shells, monitors, crons, the scratchpad; the work folder (committed and pushed, the same commit there); memory goes by its own git repo.
 #
 # THE TRANSPORT (MACHINE is the other machine's name on the owner record): SALA_MOVE_TRANSPORT is a command, run as `$SALA_MOVE_TRANSPORT MACHINE VERB ARGS…`, that runs `salamander move-recv VERB ARGS…` on MACHINE with
@@ -32,6 +34,9 @@ usage="usage: salamander move NAME --to MACHINE [--dry-run] | --settle [NAME]
 MV_OUT="$SALA_STATE_DIR/moves"; MV_IN="$SALA_STATE_DIR/moves-in"; MV_KEPT="$SALA_STATE_DIR/moved-away"
 MV_CHAT="$SALA_STATE_DIR/chat-record"; MV_UPLOADS="$SALA_WEB_STATE_DIR/uploads"   # the chat store is sala's (chatstore.py); uploads and the outbox are sala-web's
 mv_py() { python3 -I "$SALA_ROOT/lib/movebundle.py" "$@"; }
+mv_flush() { mv_py flush "$@"; }
+# mv_flush_state <uuid>: the rows and the asleep mark a move writes or drops on this machine
+mv_flush_state() { mv_flush "$SALA_SIDECAR" "$SALA_SESSIONS_FILE" "$SALA_LANES" "$SALA_MODELS" "$SALA_SLEEP_DIR/$1"; }
 mv_stop() { [ "${SALA_MOVE_STOP_AT:-}" != "$1" ] || kill -9 "$$"; }
 mv_name_ok() { case "$1" in ''|[.-]*|*[!A-Za-z0-9._-]*) return 1 ;; esac; return 0; }
 mv_commit_id() { git -C "$1" rev-parse HEAD 2>/dev/null || echo none; }
@@ -149,7 +154,7 @@ mv_locked() {  # <lock file> <argv of this verb…>
 mv_journal_write() {  # <name> <step>: the move's facts, from the MVJ_ variables, atomically
     local d="$MV_OUT/$1"
     mv_private "$MV_OUT" "$d" && printf 'step=%s\nto=%s\ndest=%s\nuuid=%s\ncwd=%s\nawake=%s\nxfer=%s\n' "$2" "$MVJ_TO" "$MVJ_DEST" "$MVJ_UUID" "$MVJ_CWD" "$MVJ_AWAKE" "$MVJ_XFER" > "$d/journal.new" &&
-        mv -f "$d/journal.new" "$d/journal"
+        mv_flush "$d/journal.new" && mv -f "$d/journal.new" "$d/journal" && mv_flush "$d/journal"
 }
 mv_journal_read() {  # <name> → 0 with the MVJ_ variables
     local k v
@@ -243,9 +248,14 @@ mv_fail() {  # <name> <why>: a move that has not changed owner is undone
     exit 1
 }
 mv_forward() {  # <name>: the record names the destination. Finish there, then drop what is left here
-    local name=$1 out pp
+    local name=$1 out pp done_there=0
     mv_journal_write "$name" committed
-    out=$(mv_send "$MVJ_TO" finish "$name" "$MVJ_XFER" 2>&1) || die "'$name': $MVJ_DEST owns it now but has not finished taking it (${out##*$'\n'}): salamander move --settle $name"
+    if out=$(mv_send "$MVJ_TO" finish "$name" "$MVJ_XFER" 2>&1); then done_there=1
+    # the destination lost its staged copy: the bundle is kept here until it has finished, so it is sent again
+    elif [[ $out == *"nothing is staged here"* ]] && [ -r "$MV_OUT/$name/bundle" ] && mv_send "$MVJ_TO" stage "$name" "$MVJ_XFER" < "$MV_OUT/$name/bundle" >/dev/null; then
+        out=$(mv_send "$MVJ_TO" finish "$name" "$MVJ_XFER" 2>&1) && done_there=1
+    fi
+    [ "$done_there" = 1 ] || die "'$name': $MVJ_DEST owns it now but has not finished taking it (${out##*$'\n'}): salamander move --settle $name — its transcripts stay under $MV_OUT/$name/aside"
     mv_stop after-finish
     if tmux has-session -t "=$name" 2>/dev/null; then
         while read -r pp; do
@@ -260,6 +270,7 @@ mv_forward() {  # <name>: the record names the destination. Finish there, then d
     if [ -d "$MV_OUT/$name/aside" ]; then   # the only copy left here: the folder is not removed until it is kept
         mkdir -p "$MV_KEPT" && mv "$MV_OUT/$name/aside" "$MV_KEPT/$name.$MVJ_XFER" || die "'$name': moved, but its set-aside transcripts could not be kept under $MV_KEPT: salamander move --settle $name"
     fi
+    mv_flush "$MV_KEPT/$name.$MVJ_XFER" && mv_flush_state "$MVJ_UUID" || die "'$name': moved, but what is left here could not be flushed to disk: salamander move --settle $name"
     rm -rf "${MV_OUT:?}/${name:?}"
     echo "✅ $name: moved to $MVJ_DEST; its transcripts here are kept, not resumable, under $MV_KEPT"
 }
@@ -295,6 +306,45 @@ mv_settle_out() {  # <name>: by the record, carry the journaled move forward or 
     echo "• $name: the move to $MVJ_DEST is undone — it is this machine's, as before"
 }
 
+# mv_settle_lost <name>: --settle with no journal and no staged copy here. The record says which half applies and the bundle kept here gives the facts, so the move
+# is undone or carried forward as with a journal. Nothing set aside is deleted
+mv_settle_lost() {
+    local name=$1 d="$MV_OUT/$1" kept="" uuid="" awake="" epoch
+    [ -z "$(find "$d/aside" -type f 2>/dev/null)" ] || kept="; its transcripts set aside here stay under $d/aside"
+    if [ -r "$d/bundle" ]; then
+        uuid=$(mv_py get --bundle "$d/bundle" uuid 2>/dev/null) && mv_uuid_ok "$uuid" && awake=$(mv_py get --bundle "$d/bundle" awake 2>/dev/null) || uuid=""
+    fi
+    if ! mv_record "$name"; then
+        [ -z "$kept" ] || die "'$name': its move journal is missing and $R_WHY$kept: salamander move --settle $name"
+    elif [ "$R_MACHINE" = "$R_HERE" ] && { [ "$R_STATE" = moving ] || [ -n "$kept" ]; }; then
+        if [ "$R_STATE" = moving ]; then
+            epoch=$R_EPOCH
+            owner_py set "$name" "$epoch" "$R_HERE" moving >/dev/null 2>&1 || true   # a later epoch: a commit still on its way is refused
+            mv_record "$name" && [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_EPOCH" != "$epoch" ] || die "'$name': the record was not taken back: salamander move --settle $name"
+        fi
+        mv_py restore --from "$d/aside" --projects "$SALA_PROJECTS" || die "'$name': its transcripts could not be put back from $d/aside: salamander move --settle $name"
+        if [ "$R_STATE" = moving ]; then
+            owner_py set "$name" "$R_EPOCH" "$R_HERE" owned >/dev/null 2>&1 || true
+            mv_record "$name" && [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || die "'$name': the record is still 'moving': salamander move --settle $name"
+        fi
+        if [ -n "$uuid" ] && [ "$awake" = 1 ] && ! mv_resume_here "$name" "$uuid"; then
+            die "'$name': its move journal is missing; it is this machine's again, but it is not running: once the lines above are cleared, salamander move --settle $name"
+        fi
+        rm -rf "${MV_OUT:?}/${name:?}"
+        echo "• $name: its move journal is missing and the move never changed owner, so it is undone — it is this machine's"; return
+    elif [ "$R_MACHINE" != "$R_HERE" ] && [ -n "$kept" ]; then
+        [ -n "$uuid" ] && [ -n "$R_MACHINE" ] || die "'$name': its move journal and bundle are missing and the record says ${R_MACHINE:-nothing}$kept. Check that machine has the conversation before you remove them"
+        # committed: the journal again, from the record and the bundle, then forward
+        MVJ_TO=$R_MACHINE; MVJ_DEST=$R_MACHINE; MVJ_UUID=$uuid; MVJ_AWAKE=$awake
+        MVJ_CWD=$(mv_py get --bundle "$d/bundle" cwd); MVJ_XFER=$(mv_py get --bundle "$d/bundle" xfer)
+        mv_journal_write "$name" committed || die "'$name': its journal could not be written$kept"
+        mv_forward "$name"; return
+    elif [ "$R_MACHINE" = "$R_HERE" ] && [ -z "$(ledger_row "$name")" ] && [ ! -e "$MV_IN/$name.done" ]; then
+        die "'$name': the record names this machine, but it is not in the pane map and nothing is staged here. If a move here was cut off, run on the machine it left: salamander move --settle $name"
+    fi
+    rm -rf "${MV_OUT:?}/${name:?}"; echo "• $name: no unfinished move here"
+}
+
 # ── the destination ───────────────────────────────────────────────────────────────────────────────────────────────────
 mv_recv_check() {  # <name>, the spec on stdin → `ok <this machine's name on the record>` or `no <why>`
     local name=$1 k v uuid="" cwd="" commit="" sala="" claude="" lane="" kb=0 free why
@@ -324,7 +374,7 @@ mv_recv_stage() {  # <name> <xfer>, the bundle on stdin → its sha256, once eve
     ( umask 077; cat > "$d/bundle.new" ) && mv_py verify --bundle "$d/bundle.new" && [ "$(mv_py get --bundle "$d/bundle.new" xfer)" = "$2" ] &&
         [ "$(mv_py get --bundle "$d/bundle.new" name)" = "$name" ] || { rm -f "${d:?}/bundle.new"; rmdir "$d" 2>/dev/null || true; die "the bundle of '$name' is not whole"; }
     mv_uuid_ok "$(mv_py get --bundle "$d/bundle.new" uuid)" || { rm -f "${d:?}/bundle.new"; rmdir "$d" 2>/dev/null || true; die "the bundle of '$name' does not name a conversation id"; }
-    mv -f "$d/bundle.new" "$d/bundle" || die "the bundle of '$name' could not be kept"
+    mv_flush "$d/bundle.new" && mv -f "$d/bundle.new" "$d/bundle" && mv_flush "$d/bundle" || die "the bundle of '$name' could not be kept"
     sha256sum < "$d/bundle" | cut -d' ' -f1
 }
 # mv_runs <name> <uuid> → 0 when the conversation is up here, or a claude (on a newer conversation: /clear, resume) runs in the session's tmux session
@@ -367,6 +417,7 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
         [ -z "$model" ] || model_write "$name" "$model" "${effort:--}" || die "'$name': its model could not be written"
         mem=$(mv_memory_dir "$cwd")
         [ ! -e "$mem/.git" ] || git -C "$mem" pull --ff-only -q || echo "⚠ $name: memory was not pulled ($mem)"
+        mv_flush_state "$uuid" || die "'$name': its settings could not be flushed to disk"   # before the mark that skips writing them
         echo "$xfer" > "$d/configured" || die "'$name': its settings could not be recorded"
     fi
     mv_stop dest-after-install
@@ -383,8 +434,9 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
         tmux has-session -t "=$name" 2>/dev/null || tmux new-session -d -s "$name" -c "$cwd" || die "'$name': no tmux session could be made"
         sleeping_mark "$uuid" "$name" || die "'$name': its sleeping marker could not be written"
     fi
+    mv_flush_state "$uuid" || die "'$name': its rows could not be flushed to disk"
     mv_stop dest-after-resume
-    echo "$xfer" > "$MV_IN/$name.done" || die "'$name': that it is finished could not be recorded"
+    echo "$xfer" > "$MV_IN/$name.done" && mv_flush "$MV_IN/$name.done" || die "'$name': that it is finished could not be recorded"
     rm -rf "${d:?}"
     echo "$name: here now$([ "$awake" = 1 ] || echo ", asleep as it was")"
 }
@@ -430,7 +482,7 @@ if [ "$settle" = 1 ]; then
         exit "$bad"
     fi
     mv_locked "$MV_OUT/$name.lock" move "${args[@]}"
-    if [ -e "$MV_OUT/$name/journal" ]; then mv_settle_out "$name"
+    if mv_journal_read "$name" && [ -n "$MVJ_DEST" ]; then mv_settle_out "$name"
     elif [ -e "$MV_IN/$name/bundle" ]; then
         mv_record "$name" || die "$R_WHY"
         if [ "$R_MACHINE" != "$R_HERE" ] || [ "$R_STATE" != owned ]; then
@@ -440,7 +492,7 @@ if [ "$settle" = 1 ]; then
             exit
         fi
         "$SALA_BIN" move-recv finish "$name" "$(mv_py get --bundle "$MV_IN/$name/bundle" xfer)"
-    else rm -rf "${MV_OUT:?}/${name:?}"; echo "• $name: no unfinished move here"; fi
+    else mv_settle_lost "$name"; fi
     exit
 fi
 [ -n "$name" ] && [ -n "$to" ] || die "$usage"

@@ -9,9 +9,10 @@
   install --bundle F --projects D --chat D --uploads D     write every file in place, each one atomically
   aside --bundle F --projects D --into D                   move the bundled transcripts out of --projects, so they cannot be resumed
   restore --from D --projects D                            move them back
+  flush PATH…                                              make each path and its name survive a power loss
 
 A file is named by its root (projects, chat, uploads) and a path under it, and each machine resolves the root from its own settings, so nothing in a bundle names
-a place outside those three folders. aside and restore may be stopped half way and run again."""
+a place outside those three folders. aside and restore may be stopped half way and run again. What a command writes or moves is flushed before it returns."""
 from __future__ import annotations
 
 import argparse
@@ -40,6 +41,30 @@ def files_under(root: str, path: str) -> list[str]:
     for folder, _, names in os.walk(path):
         out += [os.path.relpath(os.path.join(folder, n), root) for n in names if not n.startswith(PART) and not os.path.islink(os.path.join(folder, n))]
     return out
+
+
+def flush(*paths: str) -> None:
+    """fsync each path, and every directory above it on the same file system, so its contents and its name survive a power loss. A path that is gone has the
+    directories above it flushed, so its removal survives too."""
+    done: set[str] = set()
+    for path in paths:
+        p, device = os.path.realpath(path), None
+        while p not in done:
+            try:
+                fd = os.open(p, os.O_RDONLY)
+            except (FileNotFoundError, PermissionError):
+                pass   # gone, or a directory above that is not ours to read
+            else:
+                try:
+                    here = os.fstat(fd).st_dev
+                    if device not in (None, here):
+                        break
+                    device = here
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            done.add(p)
+            p = os.path.dirname(p)
 
 
 def registry_row(path: str, name: str) -> dict | None:
@@ -115,6 +140,7 @@ def pack(a) -> None:
         add("meta.json", json.dumps(dict(meta, files=manifest)).encode())
         for n, data in enumerate(blobs):
             add(f"f/{n}", data)
+    flush(a.out)   # a destination that lost its copy is sent this one again
 
 
 def safe(entry: dict) -> bool:
@@ -145,7 +171,7 @@ def verify(a) -> None:
 
 
 def get(a) -> None:
-    v = load(a.bundle)[0].get(a.key)
+    v = load(a.bundle)[0].get(a.paths[0])
     print("" if v is None else v)
 
 
@@ -168,8 +194,10 @@ def grown(path: str, data: bytes) -> bool:
 
 def install(a) -> None:
     verify(a)   # nothing is written from a bundle with one bad member
+    written = []
     for entry, data in load(a.bundle)[1]:
         dest = os.path.join(getattr(a, entry["root"]), entry["path"])
+        written.append(dest)
         if grown(dest, data):
             continue
         os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
@@ -180,6 +208,7 @@ def install(a) -> None:
             os.fsync(f.fileno())
         os.utime(tmp, ns=(entry["mtime_ns"], entry["mtime_ns"]))   # the file's own time: a fresh one reads as a subagent still writing, and the session could not move on
         os.replace(tmp, dest)
+    flush(*written)
 
 
 def shift(src: str, dst: str) -> None:
@@ -198,29 +227,40 @@ def shift(src: str, dst: str) -> None:
         with open(tmp, "rb") as f:
             os.fsync(f.fileno())
         os.replace(tmp, dst)
+        flush(dst)   # before the only other copy goes
         os.remove(src)
 
 
 def aside(a) -> None:
+    moved = []
     for entry in load(a.bundle)[0]["files"]:
         if entry["root"] == "projects" and safe(entry):
-            shift(os.path.join(a.projects, entry["path"]), os.path.join(a.into, entry["path"]))
+            src, dst = os.path.join(a.projects, entry["path"]), os.path.join(a.into, entry["path"])
+            shift(src, dst)
+            moved += [dst, src]
+    flush(*moved)
 
 
 def restore(a) -> None:
     for rel in files_under(a.from_, a.from_) if os.path.isdir(a.from_) else []:
-        shift(os.path.join(a.from_, rel), os.path.join(a.projects, rel))
+        src, dst = os.path.join(a.from_, rel), os.path.join(a.projects, rel)
+        with open(src, "rb") as f:
+            if grown(dst, f.read()):
+                continue   # written to since it was set aside
+        shift(src, dst)
+    # every folder, not only what moved now: a run stopped before this line left renames that are not flushed yet
+    flush(*(os.path.join(a.projects, os.path.relpath(folder, a.from_)) for folder, _, _ in os.walk(a.from_)))
 
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="movebundle.py")
-    p.add_argument("cmd", choices=["pack", "verify", "get", "row", "install", "aside", "restore", "held"])
-    p.add_argument("key", nargs="?")
+    p.add_argument("cmd", choices=["pack", "verify", "get", "row", "install", "aside", "restore", "held", "flush"])
+    p.add_argument("paths", nargs="*")   # get: the key; flush: the paths
     for opt in ("out", "bundle", "name", "uuid", "cwd", "awake", "lane", "model", "effort", "xfer", "sessions", "projects", "chat", "uploads", "into", "outbox"):
         p.add_argument("--" + opt, default="")
     p.add_argument("--from", dest="from_", default="")
     a = p.parse_args()
-    {"pack": pack, "verify": verify, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held}[a.cmd](a)
+    {"pack": pack, "verify": verify, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held, "flush": lambda a: flush(*a.paths)}[a.cmd](a)
 
 
 if __name__ == "__main__":
