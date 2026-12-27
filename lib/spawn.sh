@@ -758,7 +758,7 @@ spawn_ready() {  # <pane>
         SPAWN_SCREEN=$(tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$')
         tail2=$(tail -n 2 <<< "$SPAWN_SCREEN")
         if ! grep -qiE "$SALA_CHOICE_FOOTER_RE|enter to (continue|confirm)" <<< "$tail2"; then
-            _box_from_capture "$cap"; [ -z "$_BOX_GLYPH" ] || return 0
+            _box_from_capture "$cap"; [ -z "$_BOX_GLYPH" ] || _box_menu "$cap" || return 0
         fi
         [ "$SECONDS" -lt "$end" ] || break
         sleep 0.5

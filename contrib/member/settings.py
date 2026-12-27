@@ -47,9 +47,12 @@ def spend_stop(hooks, args):
 def load(path):
     try:
         with open(path, encoding="utf-8") as f:
-            d = json.load(f)
+            text = f.read()
+        d = json.loads(text) if text.strip() else {}
     except FileNotFoundError:
         d = {}
+    except ValueError:
+        raise SystemExit("member install: %s is not valid JSON: left untouched, fix or remove it and run this again" % path)
     if not isinstance(d, dict):
         raise SystemExit("member install: %s is not a JSON object" % path)
     return d

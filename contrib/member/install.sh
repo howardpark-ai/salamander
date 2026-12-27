@@ -120,6 +120,12 @@ if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
   done
 fi
 
+# The install trusts a node's work folder for Claude Code by its resolved path: a link there would hand that trust to its target.
+W="$HOME/sala-work"
+if [ "$NODE" = 1 ] && { [ -L "$W" ] || { [ -e "$W" ] && [ ! -O "$W" ]; }; }; then
+  die "$W is a symlink or belongs to another user, and the install would trust it for Claude Code: move it away and run this again"
+fi
+
 # The home's release and timings jobs run unattended with gh, push to origin and read the owner's deny list (lib/release-daily.sh).
 # They are user units, so the checks run as one, with the PATH those units name: nothing only this shell has counts.
 if [ "$HOMEJOBS" = 1 ]; then

@@ -1147,6 +1147,10 @@ dialog "the theme question" " Choose the text style that looks best with your te
 dialog "the security notes" " Security notes:
  1. Claude can make mistakes.
  Press Enter to continue" "Security notes:" 73
+dialog "a numbered menu with no footer" "$RULE
+ Pick one to continue
+ ❯ 1. Yes, proceed
+   2. No, exit" "Pick one to continue" 74
 rm -f "$D"; tmux set-environment -g -u FAKE_PROMPT_FILE; tmux set-environment -g -u FAKE_PROMPT_KEY_LOG
 mkdir -p "$HOME/work"
 SALA_SPAWN_CWD="$HOME/work" run gamma-test-wd --dry-run
