@@ -47,7 +47,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from conftest import CDP, NAME, chromium_binary
+from conftest import CDP, NAME, chromium_binary, no_browser
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, OTHER_SID, add_session
 from helpers_chat_layer_ui import LIVE_LAST, WAITING, append, live, write
@@ -390,11 +390,11 @@ def desktop_browser():
     """A Chromium of its own whose scrollbars are drawn and take room (the shared one hides them)."""
     binary = chromium_binary()
     if not binary:
-        pytest.skip("no headless Chromium (chromium / google-chrome on PATH, or playwright's chrome-headless-shell)")
+        no_browser("no headless Chromium (chromium / google-chrome on PATH, or playwright's chrome-headless-shell)")
     try:
         c = CDP(binary, *DESKTOP, scrollbars=True)
     except RuntimeError as e:
-        pytest.skip(f"{binary} did not start headless here: {e}")
+        no_browser(f"{binary} did not start headless here: {e}")
     yield c
     c.close()
 

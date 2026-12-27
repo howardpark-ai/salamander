@@ -33,7 +33,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from conftest import CDP, CHAT_READY, NAME, chromium_binary
+from conftest import CDP, CHAT_READY, NAME, chromium_binary, no_browser
 from sala_web import timingdebug as TD
 from sala_web.app import STATIC
 from test_composer_attach import WAIT_CHIPS
@@ -442,11 +442,11 @@ def test_the_wide_layout_follows_the_visual_viewports_offset_on_ios(served, brow
 def test_the_desktop_layout_is_unchanged(served):
     binary = chromium_binary()
     if not binary:
-        pytest.skip("no headless Chromium")
+        no_browser("no headless Chromium")
     try:
         c = CDP(binary, 1280, 800)
     except RuntimeError as e:
-        pytest.skip(f"{binary} did not start headless here: {e}")
+        no_browser(f"{binary} did not start headless here: {e}")
     try:
         metrics(c, 800, width=1280, mobile=False)
         c.send("Page.navigate", {"url": f"{served['url']}/#s={NAME}"})
