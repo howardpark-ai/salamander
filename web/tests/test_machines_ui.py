@@ -79,7 +79,8 @@ SHOWN = """(() => {
     selected: [...document.querySelectorAll(".ov-tab")].map((a) => [a.id, a.getAttribute("aria-selected")]),
     count: document.querySelector("#ov-n-machines").textContent,
     cards: [...document.querySelectorAll("#mc-grid .mc-card")].map((c) => ({ name: c.querySelector(".mc-name").textContent, bad: c.classList.contains("mc-bad"),
-      rows: [...c.querySelectorAll(".mc-vr")].map((r) => [...r.children].map(t)), fails: [...c.querySelectorAll(".mc-fail")].map(t), last: t(c.querySelector(".mc-fl")) })),
+      rows: [...c.querySelectorAll(".mc-vr")].map((r) => [...r.children].map(t)), fails: [...c.querySelectorAll(".mc-fail")].map(t), last: t(c.querySelector(".mc-fl")),
+      missing: [...c.querySelectorAll(".mc-nr")].map(t) })),
     footer: t(document.querySelector("#mc-upd")),
     none: t(document.querySelector("#mc-none")),
     controls: document.querySelectorAll("#ov-machines button, #ov-machines input, #ov-machines select, #ov-machines form, #ov-machines textarea").length,
@@ -99,6 +100,8 @@ def test_the_machines_tab_shows_the_cards_and_the_age_and_has_no_control_in_it(s
     assert by["beta-box"]["rows"] == [["claude code", "2.1.2", "→ 2.1.5"]] and by["beta-box"]["last"] == "updates itself"
     assert by["eps-host"]["last"] == "follows alpha-box · last 10:43" and by["zeta-host"]["last"] == "follows alpha-box"
     assert by["delta-box"]["rows"] == [["claude code", "2.1.5", "offline"]] and by["gamma-box"]["rows"] == []
+    assert by["gamma-box"]["missing"] == ["versions not reported"] and by["gamma-box"]["last"] == "update method not reported"
+    assert by["beta-box"]["missing"] == []
     # a failed update or setup is a line inside its card and marks the card; the others are not marked
     assert by["beta-box"]["bad"] and by["beta-box"]["fails"] == ["setup failed ✗ step 4", "update failed ✗ claude code 2.1.2"]
     assert [c["name"] for c in m["cards"] if c["bad"]] == ["beta-box"]
@@ -252,9 +255,9 @@ def test_a_korean_page_has_no_english_of_the_apps_own_in_a_card(served, browser,
         open_tab(served, browser, DESKTOP)
         browser.evaluate("SalaI18n.setLang('ko'); ''")
         wait(browser, 'document.documentElement.lang === "ko" && !!document.querySelector("#mc-grid .mc-fl")', "the page in Korean")
-        text = browser.evaluate("""[...document.querySelectorAll("#mc-grid .mc-vs, #mc-grid .mc-fl, #mc-grid .mc-failw, #mc-grid .mc-fail, #mc-grid [title], #mc-grid .mc-st")]
+        text = browser.evaluate("""[...document.querySelectorAll("#mc-grid .mc-vs, #mc-grid .mc-nr, #mc-grid .mc-fl, #mc-grid .mc-failw, #mc-grid .mc-fail, #mc-grid [title], #mc-grid .mc-st")]
           .map((n) => n.textContent + " | " + (n.getAttribute("title") || "")).join(" || ")""")
     for reason in ("the step failed", "network down"):   # the machine's own words for why a step failed, not the app's
         text = text.replace(reason, "")
-    english = ("latest", "offline", "online", "updates itself", "the machine the others follow", "follows", "last ", "setup", "update", "failed", "step", " ago", "no record")
+    english = ("latest", "offline", "online", "updates itself", "the machine the others follow", "follows", "not reported", "last ", "setup", "update", "failed", "step", " ago", "no record")
     assert [w for w in english if w in text] == [], text
