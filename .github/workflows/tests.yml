@@ -184,6 +184,9 @@ jobs:
         uses: ./.github/actions/hosted-tools
         with:
           uv: "true"
+      - name: no workflow takes the name `review` (one commit status, posted from outside this repository)
+        if: env.RUN == 'true'
+        run: uv run --no-project --with pyyaml==6.0.2 python .github/scripts/review_name.py
       - name: no finding beyond the baseline, and the baseline no higher than the base branch's (the tools at pinned versions)
         if: env.RUN == 'true'
         run: |
