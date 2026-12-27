@@ -1,0 +1,16 @@
+[Unit]
+Description=tmux server for sala's sessions
+Documentation=man:tmux(1)
+X-Model-Lane=none
+
+[Service]
+Type=forking
+# `start-server` makes no session of its own, and `exit-empty off` keeps the server up while it has none (`\;` is systemd's
+# escape for the `;` that separates tmux commands). No ExecStop: with a server already running this start only reaches it,
+# the unit ends at once, and a `kill-server` there would end that server's sessions. Stopping the unit signals the server.
+ExecStart=/usr/bin/tmux start-server \; set -s exit-empty off
+KillMode=control-group
+RestartSec=2
+
+[Install]
+WantedBy=default.target
