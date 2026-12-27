@@ -12,10 +12,11 @@ import logging
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -135,7 +136,8 @@ class Rig:
         """sala's registry row of the session; its id is the name here, so tags and store files read by name."""
         self.settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
         (self.settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {NAME: {
-            "id": NAME, "name": name, "aliases": [], "state": "live", "transcripts": [{"id": conversation}]}}}))
+            "id": NAME, "name": name, "pane": NAME, "aliases": [], "state": "live",
+            "transcripts": [{"id": conversation}]}}}))
 
     def subscribe(self):
         self.store.add(self.browser.sub)
@@ -538,31 +540,68 @@ def test_a_change_on_the_board_reaches_the_phone(rig, tmp_path):
 def test_the_final_answer_to_a_typed_turn_is_pushed_once(rig):
     rig.settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
     (rig.settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {"demo-id-1": {
-        "id": "demo-id-1", "name": NAME, "aliases": [], "project": None, "role": None, "state": "live", "created": "2026-01-01T00:00:00Z", "retired_at": None}}}))
+        "id": "demo-id-1", "name": NAME, "aliases": [], "project": None, "role": None, "state": "live", "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": [{"id": SID}]}}}))
     got = rig.answered("[answer] **Two** things are left.\n\nThe first is the form.")
     assert got == [{"title": NAME, "body": "Two things are left.", "tag": "sala-chat:demo-id-1", "url": f"s/demo-id-1?notice={got[0]['id']}#m={got[0]['id']}", "id": got[0]["id"]}]   # the id both in the tag and the url, not the name
     assert rig.tick() == []
 
 
+def outsiders_turn(rig, sid: str) -> None:
+    """The transcript of a run sala never registered: a typed turn and its final answer."""
+    stamp = datetime.fromtimestamp(rig.clock, UTC).isoformat().replace("+00:00", "Z")
+    reply = {"role": "assistant", "id": "m-o", "model": "claude-x", "stop_reason": "end_turn",
+             "content": [{"type": "text", "text": "[answer] The word."}]}
+    lines = ({"uuid": "o-1", "type": "user", "origin": {"kind": "human"}, "promptSource": "typed",
+              "message": {"role": "user", "content": "say the word"}},
+             {"uuid": "o-2", "type": "assistant", "message": reply})
+    other = rig.transcript.with_name(f"{sid}.jsonl")
+    other.write_text("".join(json.dumps({"timestamp": stamp, **d}) + "\n" for d in lines))
+    os.utime(other, (rig.clock, rig.clock))
+
+
 @pytest.mark.parametrize("replies", ["chat", "mine", "all"])
 def test_a_session_sala_never_registered_is_never_pushed(rig, replies):
-    """A claude nobody registered (another tmux server, a throwaway): a typed turn, a reply and a question card ring nothing, the registered session beside it rings."""
+    """A claude nobody registered (another tmux server, a throwaway): a typed turn, a reply and a question card ring
+    nothing, the registered session beside it rings."""
     rig.set(replies=replies)
     sid, pid = "99999999-8888-7777-6666-555555555555", os.getppid()
-    (rig.registry.parent / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": sid, "name": "Demo throwaway reply", "cwd": CWD, "status": "idle",
-                                                                 "tmux": "throwaway:@0.%0", "procStart": S.proc_start(pid)}))
-    stamp = datetime.fromtimestamp(rig.clock, timezone.utc).isoformat().replace("+00:00", "Z")
-    other = rig.transcript.with_name(f"{sid}.jsonl")
-    other.write_text("".join(json.dumps({"timestamp": stamp, **d}) + "\n" for d in (
-        {"uuid": "o-1", "type": "user", "origin": {"kind": "human"}, "promptSource": "typed", "message": {"role": "user", "content": "say the word"}},
-        {"uuid": "o-2", "type": "assistant", "message": {"role": "assistant", "id": "m-o", "model": "claude-x", "stop_reason": "end_turn",
-                                                        "content": [{"type": "text", "text": "[answer] The word."}]}})))
-    os.utime(other, (rig.clock, rig.clock))
+    (rig.registry.parent / f"{pid}.json").write_text(json.dumps({
+        "pid": pid, "sessionId": sid, "name": "Demo throwaway reply", "cwd": CWD, "status": "idle",
+        "tmux": "throwaway:@0.%0", "procStart": S.proc_start(pid)}))
+    outsiders_turn(rig, sid)
     assert [m["title"] for m in rig.answered("[answer] Two things are left.")] == [NAME]
 
 
-@pytest.mark.parametrize("row", [{"conversation": "an-earlier-conversation"}, {"name": "the-new-name"}], ids=["new-conversation", "renamed"])
-def test_a_registered_session_is_pushed_after_a_new_conversation_or_a_rename(rig, row):
+@pytest.mark.parametrize("up", [True, False], ids=["session-up", "session-down"])
+@pytest.mark.parametrize("tmux", ["throwaway:@0.%0", f"{NAME}:@0.%0"], ids=["name", "pane"])
+def test_a_run_outside_the_sessions_pane_is_not_taken_for_it_by_name_or_pane(rig, monkeypatch, tmux, up):
+    """The row's conversation is not recorded yet. A run on a private server has the session's pane id (%0), so it
+    reads as its tmux session, or it copies its name: it rings nothing, whether the registered session's claude is up
+    (and rings) or not."""
+    monkeypatch.setattr(S, "fleet_pane_pids", lambda socket_name="": {NAME: os.getpid()})     # the session's own pane
+    rig.register(conversation="an-earlier-conversation")
+    # a process that is not under the pane: its shell is gone, so it is nobody's child here
+    run = int(subprocess.run(["sh", "-c", "sleep 600 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True,
+                             check=True).stdout)
+    try:
+        sid = "99999999-8888-7777-6666-555555555555"
+        name = NAME if tmux.startswith("throwaway") else "Demo throwaway reply"
+        (rig.registry.parent / f"{run}.json").write_text(json.dumps({
+            "pid": run, "sessionId": sid, "name": name, "cwd": CWD, "status": "idle", "tmux": tmux,
+            "procStart": S.proc_start(run)}))
+        outsiders_turn(rig, sid)
+        if not up:
+            rig.registry.unlink()
+        got = rig.answered("[answer] Two things are left.")
+        assert len(got) == int(up) and "The word" not in json.dumps(got)
+    finally:
+        os.kill(run, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("row", [{"conversation": "an-earlier-conversation"}, {"name": "the-new-name"}],
+                         ids=["new-conversation", "renamed"])
+def test_a_registered_session_is_pushed_after_a_new_conversation_or_a_rename(rig, monkeypatch, row):
+    monkeypatch.setattr(S, "fleet_pane_pids", lambda socket_name="": {NAME: os.getppid()})     # its own pane
     rig.register(**row)
     assert len(rig.answered("[answer] Two things are left.")) == 1
 

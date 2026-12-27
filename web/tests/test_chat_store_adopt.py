@@ -278,7 +278,7 @@ def test_the_hook_and_the_web_writer_pick_the_same_stem_and_the_same_adopted_fil
     hook_root, web_root = root / "hook", root / "web"
     for r in (hook_root, web_root):
         r.mkdir()
-        registry(r, row(rid, "demo-a", aliases=["demo-b"]))
+        registry(r, {**row(rid, "demo-a", aliases=["demo-b"]), "transcripts": [{"id": sid}]})
         seed(r, "demo-b", "demo-b", range(1, 4), archive_upto=2)
     reg = root / "reg"
     reg.mkdir()

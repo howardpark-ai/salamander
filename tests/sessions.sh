@@ -346,6 +346,13 @@ ledger_write add hookpane "$H1" hookpane "$HOME/wh" >/dev/null 2>&1
 HOUT=$(printf '{"session_id":"%s","source":"clear"}' "$H2" | env -u SALA_SESSION_ID TMUX_PANE="$HP" "$SALA" hook session-start 2>&1); HRC=$?
 [ "$HRC" = 0 ] && [ -z "$HOUT" ] && [ "$(ntr hookpane)" = "2 $H2:clear" ] && ok "no SALA_SESSION_ID: the row named like the pane's tmux session takes it" || bad "fallback: rc=$HRC '$HOUT' :: $(ntr hookpane)"
 
+# a `claude -p` the pane's own claude starts keeps its TMUX_PANE and entrypoint: two shells with registry rows, one under the other, stand in
+CID=22222222-0000-4000-8000-0000000000bb; cp "$REG" "$HOME/reg.before"
+nest='echo "{\"pid\":$$}" > "$HOME/.claude/sessions/$$.json"; trap "rm -f \"$HOME/.claude/sessions/$$.json\"" EXIT'
+payload=$(printf '{"session_id":"%s","source":"startup"}' "$CID")
+printf '%s' "$payload" | TMUX_PANE="$HOOK_PANE" SALA_SESSION_ID="$HID" bash -c "$nest"'; bash -c '\''echo "{\"pid\":$$}" > "$HOME/.claude/sessions/$$.json"; "$1" hook session-start; rm -f "$HOME/.claude/sessions/$$.json"'\'' _ "$1"; :' _ "$SALA" >/dev/null 2>&1
+same_file "$REG" "$HOME/reg.before" && grep -q "started by another claude" "$SALA_SESSIONS_LOG" && ok "a claude started by the row's own claude records nothing" || bad "nested: $(ntr hook1)"
+
 echo "== phase 2: the hook records only for the claude in the row's own pane (SALA_SESSION_ID is inherited by every claude started from the pane's shell)"
 # A throwaway `claude` on a private tmux server, in another tmux session, in another pane or window of the row's session, or with no tmux at all
 # inherits SALA_SESSION_ID and must name no row. The row hook1 (pane $HOOK_PANE) is the one at stake; sessions.log gets one line per refusal.

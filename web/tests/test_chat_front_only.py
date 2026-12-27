@@ -54,7 +54,8 @@ def _hook(tmp_path, verb: str, payload: dict) -> None:
     reg = tmp_path / "reg"
     reg.mkdir(exist_ok=True)
     (reg / "demo.json").write_text(json.dumps({"sessionId": SID, "name": NAME}), encoding="utf-8")
-    (_root(tmp_path) / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {NAME: {"id": NAME, "name": NAME, "state": "live"}}}), encoding="utf-8")
+    row = {"id": NAME, "name": NAME, "state": "live", "transcripts": [{"id": SID}]}
+    (_root(tmp_path) / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {NAME: row}}), encoding="utf-8")
     env = {**os.environ, "SALA_STATE_DIR": str(_root(tmp_path)), "SALA_REG_DIR": str(reg)}
     env.pop("SALA_CHAT_STORE", None)
     r = subprocess.run([sys.executable, "-I", "-S", str(LIB), verb], input=json.dumps({"session_id": SID, **payload}), env=env, text=True, capture_output=True, timeout=60)
