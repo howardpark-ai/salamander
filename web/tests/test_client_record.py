@@ -6,7 +6,8 @@ Held here:
     ` salaapp/0.5.2` token the app appends, as web/tests/test_v3_app_version_ui.py has it);
   - a send from a known client types the message with one `sent from:` line after it, the page's copy of the message has no such line, and the ledger row
     carries the client (kind, version, label, a User-Agent cut to 200 characters; no address, cookie or token);
-  - an unknown client, a slash command and a `!` command are typed as they were;
+  - an unknown client and a `!` command are typed as they were, and a slash command gets no such line (the chat
+    session's is typed behind slashesc's mark);
   - the ledger rows of today (no `client`) still fold, and tools/ledger_replay.py still runs on them.
 All words and names are invented; the User-Agent strings are real."""
 
@@ -17,6 +18,7 @@ import pytest
 
 from sala_web import clientkind as CK
 from sala_web import outbox as OB
+from sala_web import slashesc
 from helpers_outbox_send import NAME as SEND_NAME, env, until                  # noqa: F401  (env is a fixture)
 
 PC = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
@@ -100,9 +102,9 @@ def test_an_unknown_client_s_message_is_typed_as_it_was(chat_env):
     assert chat_env.pane.submitted == ["made up words"]
 
 
-def test_a_slash_command_is_typed_as_it_was(chat_env):
+def test_a_slash_message_gets_no_sent_from_line(chat_env):
     assert post(chat_env, APP, text="/compact").status_code == 200
-    assert chat_env.pane.submitted == ["/compact"]
+    assert chat_env.pane.submitted == [slashesc.escape("/compact")]     # the chat session takes it as words
 
 
 def test_a_bang_command_is_refused_here_as_before_and_nothing_is_typed(chat_env):
