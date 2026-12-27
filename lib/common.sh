@@ -1481,7 +1481,8 @@ owner_py() {  # <lib/owner.py's verb and arguments>
     local c b; c=$(stackshot_client 2>/dev/null) || c=""; b=$(boot_id 2>/dev/null) || b=""
     SALA_OWNER_CLIENT=$c SALA_OWNER_BOOT=$b SALA_OWNER_CACHE="$SALA_STATE_DIR/owners.cache.json" python3 -I "$SALA_ROOT/lib/owner.py" "$@"
 }
-owner_start_ok() {  # <session> → 0 this machine may start it (or the gate is off) · 3 another machine's, or moving · other: no record or no answer. OWNER_WHY = the reason
+owner_start_ok() {  # <session> → 0 this machine may start it (or the gate is off, and no move of it here is half done) · 3 another machine's, or moving · other: no record or no answer. OWNER_WHY = the reason
+    OWNER_WHY=$(move_in_unready "$1") && return 3
     OWNER_WHY=""; owner_gate_on || return 0
     local out rc
     out=$(owner_py check "$1" 2>&1); rc=$?
@@ -4463,6 +4464,15 @@ ledger_freeze_stale() {  # → 0 when the freeze file names an owner dead on thi
 move_pending_why() {
     [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/$1/bundle" ] || return 1
     echo "a move of it has not finished: salamander move --settle $1"
+}
+# move_in_unready <name> → 0 with the reason while a session moved here is staged and not yet configured (lib/move.sh): nothing starts it, or takes its name,
+# until then, so it cannot come up without its lane, model and registry row. `configured` names the transfer whose rows and settings are written.
+move_in_unready() {
+    local d="$SALA_STATE_DIR/moves-in/$1" x
+    [ -e "$d/bundle" ] || return 1
+    x=$(python3 -I "$SALA_ROOT/lib/movebundle.py" get --bundle "$d/bundle" xfer 2>/dev/null) || x=""
+    [ -z "$x" ] || [ "$(cat "$d/configured" 2>/dev/null)" != "$x" ] || return 1
+    echo "a move of it to this machine is not finished: salamander move --settle $1"
 }
 ledger_frozen_die() { ledger_frozen || return 0; die "the pane map is $(ledger_freeze_line) — $1 would change it; try again once that run is done (a freeze whose owner is gone is cleared by sala watch within minutes)"; }   # <verb>
 _ledger_frozen_gate() {  # <op> <session> [args…] — a write while frozen, under the lock: a follow is deferred (0), anything else refused (2)

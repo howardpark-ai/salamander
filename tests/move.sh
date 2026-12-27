@@ -131,6 +131,9 @@ OB="$BASE/h1/.local/state/sala-web/outbox"; mkdir -p "$OB"
 echo "{\"name\":\"$N-r\",\"messages\":[{\"state\":\"held\",\"text\":\"hi\"}]}" > "$OB/$(rowid 1 $N-r).json"
 refused "a message held in the outbox" "held" sala 1 move $N-r --to box-2 --dry-run
 rm -f "$OB/$(rowid 1 $N-r).json"
+echo "{\"name\":\"$N-r\",\"messages\":[{\"state\":\"failed\",\"text\":\"hi\"}]}" > "$OB/$(rowid 1 $N-r).json"
+refused "a failed message in the outbox" "failed" sala 1 move $N-r --to box-2 --dry-run
+rm -f "$OB/$(rowid 1 $N-r).json"
 tm 1 new-window -d -t "=$N-r:" "sleep 300"
 refused "a command in a second window" "sleep" sala 1 move $N-r --to box-2 --dry-run
 tm 1 kill-window -a -t "$(tm 1 list-windows -t "=$N-r" -F '#{window_id}' | head -1)"
@@ -259,6 +262,42 @@ OUT=$(sala 1 move --settle $N-q 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$(left)" ] && ! tm 1 has-session -t "=$N-q" 2>/dev/null && ! tm 2 has-session -t "=$N-q" 2>/dev/null &&
     ok "box-1 drops what it kept" || bad "settle after a retire there (rc=$rc): $OUT $(state q 47)"
 drop q
+
+echo "== stopped between the pane-map row and the settings: nothing on the destination starts it, or its name, until settle"
+new w 48 || exit 1
+U=$(uuid 48)
+sala 1 lane subscription-1 $N-w >/dev/null 2>&1; sala 1 model opus $N-w >/dev/null 2>&1
+ID=$(rowid 1 $N-w)
+OUT=$(DEST_STOP=dest-mid-install sala 1 move $N-w --to box-2 2>&1) && bad "the stop before the row did not happen: $OUT"
+OUT=$(sala 2 spawn $N-w --cwd "$WORK" --dry-run 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "move --settle" && ok "no spawn of the name before the row is written" || bad "spawn (rc=$rc): $OUT"
+sala 1 move --settle $N-w >/dev/null 2>&1; sala 2 move --settle $N-w >/dev/null 2>&1; drop w
+new v 49 || exit 1
+U=$(uuid 49)
+sala 1 lane subscription-1 $N-v >/dev/null 2>&1; sala 1 model opus $N-v >/dev/null 2>&1
+ID=$(rowid 1 $N-v)
+OUT=$(DEST_STOP=dest-after-row sala 1 move $N-v --to box-2 2>&1) && bad "the stop after the row did not happen: $OUT"
+OUT=$(sala 2 restore $N-v 2>&1)
+sleep 3
+[ "$(claudes 2 "$U")" = 0 ] && has "$OUT" "move --settle" && ok "restore refuses it" || bad "restore: claudes=$(claudes 2 "$U"): $OUT"
+tm 2 has-session -t "=$N-v" 2>/dev/null || tm 2 new-session -d -s "$N-v" -c "$WORK" -e FAKE_NAME="$N-v"
+OUT=$(sala 2 revive --only $N-v 2>&1)
+sleep 3
+[ "$(claudes 2 "$U")" = 0 ] && has "$OUT" "move --settle" && ok "revive refuses it" || bad "revive: claudes=$(claudes 2 "$U"): $OUT"
+tm 2 kill-session -t "=$N-v" 2>/dev/null
+OUT=$(sala 1 move --settle $N-v 2>&1); OUT+=$'\n'$(sala 2 move --settle $N-v 2>&1)
+settled v 49 2 && [ -n "$ID" ] && [ "$(rowid 2 $N-v)" = "$ID" ] && grep -q "$N-v" "$BASE/h2/.local/state/salamander/models.tsv" && grep -q "$N-v" "$BASE/h2/.local/state/salamander/lanes.tsv" &&
+    ok "settle finishes it with its lane, model and registry id" || bad "settle (id '$ID' there '$(rowid 2 $N-v)'): $OUT $(state v 49)"
+drop v
+
+echo "== the destination could not be reached when the move was undone: settle there drops the staged copy"
+new o 50 || exit 1
+SALA_MOVE_STOP_AT=after-stage sala 1 move $N-o --to box-2 >/dev/null 2>&1
+touch "$BASE/unreachable"; OUT=$(sala 1 move --settle $N-o 2>&1); rm -f "$BASE/unreachable"
+[ -e "$BASE/h2/.local/state/salamander/moves-in/$N-o/bundle" ] || bad "no staged copy left to drop: $OUT"
+OUT=$(sala 2 move --settle $N-o 2>&1)
+[ -z "$(left)" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
+drop o
 
 echo "== a bundle whose conversation id is not one is refused"
 badbundle() {  # <file> <name>

@@ -754,6 +754,7 @@ d=json.load(open('$f'))
 print('|'.join([str(d.get('name','')), str(d.get('version','')), str(d.get('bridgeSessionId') or '—'), str(d.get('sessionId',''))]))" 2>/dev/null
 }
 
+why=$(move_in_unready "$NAME") && die "'$NAME': no pane made — $why"
 SIDE_MFILE="$SALA_STATE_DIR/mandates/side-$NAME.md"   # where a side session's generated mandate is written (at run time; the dry run only says so)
 if [ "$DRY" = 1 ]; then
     echo "[dry-run] would spawn '$NAME'${PROJECT:+ as $([ "$ROLE" = none ] && echo "a session with no agent role, named after" || echo "a $ROLE agent${SURFACE:+ on the $SURFACE surface} of") $PROJECT (on its agents map: $LISTED)}${SIDE_KIND:+ as a side session ($([ "$SIDE_KIND" = fork ] && echo "a fork of $FORK_OF" || echo "a fresh start about $ITEM of $SIDE_PROJECT")${ITEM:+, item $ITEM}; on no agents map; its write-up summary goes to $SIDE_TO)} on the $(lane_shown "$LANE") lane${LANE_OPT:+ (recorded)}, cwd $CWD, model ${MODEL:-global default} / effort ${EFFORT:-global default}${FORK:+, forked from $FORK}"

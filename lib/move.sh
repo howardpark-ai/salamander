@@ -61,11 +61,11 @@ mv_busy_why() {
     done < <(tmux list-panes -s -t "$(tmux_win_t "$1")" -F '#{pane_id} #{pane_pid}')
     return 1
 }
-mv_held_why() {  # <name> → 0 with the reason when the web outbox still holds a message for it (it is kept on this machine, and is not carried)
+mv_held_why() {  # <name> → 0 with the reason when the web outbox still holds or failed to send a message for it (it is kept on this machine, and is not carried)
     local n
     n=$(mv_py held --name "$1" --sessions "$SALA_SESSIONS_FILE" --outbox "$SALA_WEB_STATE_DIR/outbox") || { echo "its web outbox could not be read"; return 0; }
     [ "$n" != 0 ] || return 1
-    echo "$n message(s) held for it in the web outbox: let them be sent, or cancel them"
+    echo "$n message(s) held or failed for it in the web outbox: let them be sent, or cancel them"
 }
 # mv_record <name> → 0 with R_HERE R_MACHINE R_EPOCH R_STATE from the server now; 1 with R_WHY
 mv_record() {
@@ -287,6 +287,7 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
     fi
     mv_stop dest-mid-install
     [ -n "$(ledger_row "$name")" ] || ledger_write add "$name" "$uuid" "$name" "$cwd" || die "'$name': its pane-map row could not be written"
+    mv_stop dest-after-row
     if [ "$(cat "$d/configured" 2>/dev/null)" != "$xfer" ] && ! mv_runs "$name" "$uuid"; then
         if sessions_on && mv_py row --bundle "$b" --out "$d/row.json"; then
             ( flock -w 30 6 || exit 1; sessions_py import "$d/row.json" ) 6>>"$SALA_SIDECAR.lock" || die "'$name': its registry row could not be written"
@@ -359,7 +360,12 @@ if [ "$settle" = 1 ]; then
     if [ -e "$MV_OUT/$name/journal" ]; then mv_settle_out "$name"
     elif [ -e "$MV_IN/$name/bundle" ]; then
         mv_record "$name" || die "$R_WHY"
-        [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || { echo "• $name: a copy is staged here and this machine does not own it — left as it is"; exit 0; }
+        if [ "$R_MACHINE" != "$R_HERE" ] || [ "$R_STATE" != owned ]; then
+            # a bundle is staged only while the record says `moving`: owned by another machine, that move was undone and the source could not reach here
+            [ "$R_STATE" = owned ] || { echo "• $name: a copy is staged here and this machine does not own it — left as it is"; exit 0; }
+            "$SALA_BIN" move-recv discard "$name" "$(mv_py get --bundle "$MV_IN/$name/bundle" xfer)" && echo "• $name: it was not moved here — the staged copy is dropped"
+            exit
+        fi
         "$SALA_BIN" move-recv finish "$name" "$(mv_py get --bundle "$MV_IN/$name/bundle" xfer)"
     else rm -rf "${MV_OUT:?}/${name:?}"; echo "• $name: no unfinished move here"; fi
     exit

@@ -63,12 +63,12 @@ def chat_files(chat: str, stems: list) -> list[str]:
 
 
 def held(a) -> None:
-    """Messages sala-web has not handed over (outbox.py: held, typing), under the session's id or, before it had one, its name."""
+    """Messages sala-web has not handed over (outbox.py: held, typing, failed), under the session's id or, before it had one, its name."""
     n = 0
     for key in filter(None, [(registry_row(a.sessions, a.name) or {}).get("id"), a.name]):
         try:
             with open(os.path.join(a.outbox, key + ".json"), encoding="utf-8") as f:
-                n += sum(m.get("state") in ("held", "typing") for m in json.load(f)["messages"])
+                n += sum(m.get("state") in ("held", "typing", "failed") for m in json.load(f)["messages"])
         except FileNotFoundError:
             pass
     print(n)
