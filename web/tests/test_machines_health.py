@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -66,6 +67,29 @@ def test_the_probe_reads_this_box():
     if raw is None:
         pytest.skip("no /proc here")
     assert raw["total"] > raw["busy"] > 0 and 0 < raw["mem"] < 100
+
+
+def fake_ssh(tmp_path, monkeypatch, body):
+    """An `ssh` first on PATH that logs the remote command (its last argument) and then runs `body` with it in $last."""
+    log = tmp_path / "asked"
+    exe = tmp_path / "ssh"
+    exe.write_text(f'#!/bin/sh\nfor last; do :; done\necho "$last" >> "{log}"\n{body}\n')
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    return log
+
+
+def test_a_windows_machine_is_read_inside_its_wsl(tmp_path, monkeypatch):
+    answer = tmp_path / "answer"
+    answer.write_text(reading(release="6.0.0-microsoft-standard-WSL2"))
+    fake_ssh(tmp_path, monkeypatch, f'case "$last" in wsl.exe*) cat "{answer}";; *) exit 1;; esac')
+    assert H.parse(H.probe("alpha-box"), 1)["side"] == "wsl"
+
+
+def test_a_machine_ssh_cannot_reach_is_asked_once(tmp_path, monkeypatch):
+    log = fake_ssh(tmp_path, monkeypatch, "exit 255")
+    assert H.probe("alpha-box") == ""
+    assert log.read_text().splitlines() == ["sh -s"]
 
 
 def test_record_adds_points_and_drops_old_ones(tmp_path):

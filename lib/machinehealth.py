@@ -207,12 +207,17 @@ def targets(setting) -> list[tuple[str, str | None]]:
 
 
 def probe(target: str) -> str:
-    """The PROBE's output from `target` ("" = here); "" when it did not answer. ssh's own messages are not kept: they name addresses."""
-    argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, "sh -s"] if target else ["sh", "-s"]
-    try:
-        r = subprocess.run(argv, input=PROBE, capture_output=True, text=True, timeout=SSH_TIMEOUT)
-    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
-        return ""
+    """The PROBE's output from `target` ("" = here); "" when it did not answer. ssh's own messages are not kept: they name addresses.
+    A Windows machine's ssh login is a Windows shell, where `sh` fails: when the other side was reached and the command failed (ssh's
+    own failure is 255), the probe is asked again of that machine's default WSL distribution."""
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target]
+    for argv in ([*ssh, "sh -s"], [*ssh, "wsl.exe -e sh -s"]) if target else (["sh", "-s"],):
+        try:
+            r = subprocess.run(argv, input=PROBE, capture_output=True, text=True, errors="replace", timeout=SSH_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        if r.returncode in (0, 255):
+            break
     return r.stdout if r.returncode == 0 else ""
 
 
