@@ -9,6 +9,8 @@
 #                  without it stops them, before its first change; a key file another user owns is left as it is, and refused when everyone
 #                  may read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list, each asked as the
 #                  units run (a stub systemd-run gives the units' environment, not this one), with ssh that cannot ask
+#   user manager   on an account with none, linger is turned on before the first systemctl --user, and a refused linger is one line; a
+#                  timer the old home loses is not left failed (stubs that behave as systemd does here)
 #   spend stop     --daily-model-usd wires the hooks; run as installed they refuse at the limit, or when the spend cannot be counted
 #   GitHub tokens  --github-app-slug writes app.json and the fetch units; a failed fetch fails the unit; an app.json with a key is refused
 #   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
@@ -152,12 +154,12 @@ is "and keeps a configured ssh command" 'grep -qxF "unit-push prompt=0 ssh=ssh -
 rm "$NH/.gitconfig"
 : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
 is "a run without --home-jobs ends 0" '[ $rc = 0 ]'
-for u in $HOMEUNITS; do is "and stops $u" 'grep -qxF "systemctl --user disable --now $u" "$T/calls" && ! enabled "$u"'; done
+for u in $HOMEUNITS; do is "and stops $u" 'grep -qxF "systemctl --user stop $u" "$T/calls" && grep -qxF "systemctl --user disable $u" "$T/calls" && ! enabled "$u"'; done
 # what the home's jobs need is asked for before anything changes
 cp "$NCFG" "$T/ncfg"
 refused() {  # <what the refusal says> [install options]: refused with those words, the config and the units as they were
   local say=$1; shift; : >"$T/calls"
-  ! node "$@" >"$T/node" 2>&1 && grep -qF -- "$say" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && ! grep -q "^systemctl" "$T/calls"
+  ! node "$@" >"$T/node" 2>&1 && grep -qF -- "$say" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && ! grep "^systemctl" "$T/calls" | grep -qv " show-environment$"
 }
 touch "$T/noauth"; is "--home-jobs is refused without a gh signed in for the units, whatever this shell has" 'refused "gh is not installed or not signed in" --home-jobs'; rm "$T/noauth"
 touch "$T/nopush"; is "--home-jobs is refused without push access to origin from a unit" 'refused "no push access to origin" --home-jobs'; rm "$T/nopush"
@@ -186,7 +188,7 @@ node --home-jobs >"$T/node" 2>&1 || bad "the home install before the failing run
 is "--check away from home stops nothing" '[ $rc = 0 ] && ! grep -q "^systemctl" "$T/calls"'
 touch "$T/nochmod"; : >"$T/calls"; node >"$T/node" 2>&1; rc=$?; rm "$T/nochmod"
 is "the run that fails at its first change fails" '[ $rc != 0 ]'
-for u in $HOMEUNITS; do is "and has stopped $u" 'grep -qxF "systemctl --user disable --now $u" "$T/calls"'; done
+for u in $HOMEUNITS; do is "and has stopped $u" 'grep -qxF "systemctl --user stop $u" "$T/calls"'; done
 mkdir -p "$NH/.config/mergequeue"; printf 'mode = "on"\n' >"$NH/.config/mergequeue/o__r.toml"
 cp "$NCFG" "$T/ncfg"; : >"$T/calls"
 is "a merge queue left on is refused away from home, before any change" '! node >"$T/node" 2>&1 && grep -q "merge queue" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && [ ! -s "$T/calls" ]'
@@ -198,6 +200,32 @@ rm "$NH/.config/mergequeue/o__r.toml"
 node --mcp-url https://board.example.test/mcp --agent one --agent two >"$T/node" 2>&1; rc=$?
 is "a node with placed keys: the named sessions and no others" '[ $rc = 0 ] && grep -qxF SALA_AGENT_KEY_PLACED=on "$NCFG" && grep -qxF "SALA_AGENT_KEY_PANES=\"one two\"" "$NCFG" && grep -qF "place it at $NH/.local/state/salamander/agent-keys/one.key" "$T/node"'
 is "refused: --node from a checkout elsewhere" '! run "$ROOT/contrib/member/install.sh" --node --board acme --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" >/dev/null 2>&1'
+
+# a fresh account: no user manager until linger is on, and systemctl --user needs XDG_RUNTIME_DIR to reach it
+cp "$T/bin/systemctl" "$T/systemctl.plain"; cp "$T/bin/loginctl" "$T/loginctl.plain"
+printf '#!/bin/sh\necho "systemctl $*" >>"%s/calls"\n[ -e "%s/linger" ] && [ -n "$XDG_RUNTIME_DIR" ] || { echo "Failed to connect to user scope bus" >&2; exit 1; }\n' "$T" "$T" >"$T/bin/systemctl"
+printf '#!/bin/sh\ncase "$1" in enable-linger) [ ! -e "%s/nolinger" ] || exit 1; : >"%s/linger";; esac\n' "$T" "$T" >"$T/bin/loginctl"
+node >"$T/node" 2>&1; rc=$?
+is "an account with no user manager installs: linger comes first" '[ $rc = 0 ] && [ -e "$T/linger" ]'
+rm "$T/linger"; touch "$T/nolinger"; : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
+is "a linger that cannot be enabled is one line naming the command" '[ $rc != 0 ] && [ "$(wc -l <"$T/node")" = 1 ] && grep -qF "sudo loginctl enable-linger $(id -un)" "$T/node" && ! grep -q "^systemctl" "$T/calls"'
+rm "$T/nolinger"; cp "$T/loginctl.plain" "$T/bin/loginctl"
+# the old home: disabling a linked timer that still runs leaves it failed, until reset-failed
+mkdir -p "$T/failed" "$T/stopped"
+cat >"$T/bin/systemctl" <<STUB
+#!/bin/sh
+for u; do :; done
+case "\$2" in
+  stop) : >"$T/stopped/\$u" ;;
+  disable) rm -f "$NU/\$u"; [ -e "$T/stopped/\$u" ] || : >"$T/failed/\$u"
+           [ "\$3" != --now ] || [ ! -e "$T/stopped/\$u" ] || { echo "Unit \$u not loaded." >&2; exit 5; } ;;
+  reset-failed) rm -f "$T/failed/\$u" ;;
+esac
+STUB
+node --home-jobs >"$T/node" 2>&1; : >"$T/failed/release-daily.timer"; rm "$NU/release-daily.timer"   # one an earlier run left failed
+node >"$T/node" 2>&1; rc=$?
+is "the old home keeps no failed unit" '[ $rc = 0 ] && [ -z "$(ls "$T/failed")" ]'
+cp "$T/systemctl.plain" "$T/bin/systemctl"
 
 # the daily spend stop (spend-stop.py): wired by a node install with both flags, its hooks run as Claude Code runs them
 SET="$NH/.claude/settings.json"; CAP=(--daily-model-usd 10 --model-day-start 00:00+09:00); SLOG="$NH/.local/state/salamander/model-spend-stop.log"
