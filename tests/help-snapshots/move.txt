@@ -1,0 +1,7 @@
+
+### sala move --help (exit 0)
+usage: salamander move NAME --to MACHINE [--dry-run] | --settle [NAME]
+  carries an idle session to another machine: stops its claude here, takes its transcripts, chat record and settings along, makes that machine its owner and resumes it there
+  to bring it back, run the same command on the machine that owns it then
+  --settle [NAME]: finish a move that had already changed owner, or undo one that had not (either machine)
+  needs SALA_OWNER_GATE=on on both machines and SALA_MOVE_TRANSPORT
