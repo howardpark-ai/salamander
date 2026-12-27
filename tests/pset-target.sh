@@ -11,27 +11,14 @@
 # Slack, no real session.
 # Usage: bash tests/pset-target.sh   (exit 0 = pass; ~15 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_PSET_WORKER SALA_PSET_TARGET
+unset SALA_PSET_WORKER SALA_PSET_TARGET
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-mkdir -p "$HOME/.claude/sessions" "$HOME/.local/bin" "$HOME/.local/share/claude/versions"
-touch "$HOME/.claude/salamander-rc.stopped"
-cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-export PATH="$HOME/.local/bin:$PATH"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AGENT_CHECK=off
-SOCK="sala-psettarget-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
+sandbox_init --tmux --fake-claude
 MLOG="$HOME/leftover-inbox.log"; TLOG="$HOME/target-inbox.log"; : > "$MLOG"; : > "$TLOG"
-cleanup() {
-    local p; $T kill-server 2>/dev/null; tmux_socket_rm; sleep 0.5
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 nposts() { awk -v RS='%%\n' 'NF {n++} END {print n+0}' "$POSTS" 2>/dev/null; }
 nin() { grep -c . "$1" 2>/dev/null || true; }                       # messages that reached a fake's socket (one line each)
 echo 0 > "$HOME/last-id"

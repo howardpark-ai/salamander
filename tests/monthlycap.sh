@@ -32,13 +32,9 @@ unset AWS_PROFILE AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 export SALA_LANE_FALLBACK_AUTO=on SALA_SIGNIN_ALERT=off   # this suite is about the fallback; the sign-in watch is not under test
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 7< "$HOME"; flock -n 7 || true   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honours it)
+sandbox_init --tmux --fake-claude
 TEAM="$HOME/.claude-team"; P="$HOME/.claude/projects/x"
-mkdir -p "$HOME/.claude/sessions" "$P" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work" "$HOME/.aws" "$TEAM" "$HOME/.local/state/sala-web"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" -lpthread || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (the EXIT trap does not exist yet)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
+mkdir -p "$HOME/work" "$HOME/.aws" "$TEAM" "$HOME/.local/state/sala-web"
 cat > "$HOME/.local/bin/systemd-run" <<'EOF'
 #!/bin/bash
 # the stub unit: records the line; a sala-op-<id> launch runs its command detached (as the unit would), unless $HOME/norun exists
@@ -67,8 +63,7 @@ EOF
 chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl" "$HOME/fake-helper"
 printf '{"fake":true}\n' > "$TEAM/.credentials.json"
 printf '[example-bedrock]\naws_access_key_id = [masked secret]%s\naws_secret_access_key = dummy-not-real-%s\n' "$$" "$$" > "$HOME/.aws/credentials"   # bedrock is ready
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$HOME/sock.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"   # one post per record, '%%' between them
+export FAKE_SOCK_LOG="$HOME/sock.log"
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_STUCK_POST=off
 export SALA_LIMIT_PSTART="*=0"   # the records here are dated before the fake claudes started: every pane's process "started" at 0
 export SALA_IDLE_SETTLE=3
@@ -76,16 +71,12 @@ export SALA_LANE_BEDROCK_CREDENTIALS_FILE="$HOME/.aws/credentials"
 export SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_POLL=1 SALA_OP_LOCK_WAIT=5 SALA_OP_SWEEP_WAIT=120 SALA_OP_SETTLE_WAIT=120 \
        SALA_OP_STUCK_TURNS=7 SALA_OP_STUCK_TIME=30 SALA_OP_HELPER_CWD="$HOME" SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=120 SALA_LANE_FALLBACK_WAIT=240
 SALA="$ROOT/bin/salamander"; SOCK="sala-monthlycap-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
+on_cleanup() {
     for p in $(pgrep -f "salamander op --settle" 2>/dev/null); do grep -qz "HOME=$HOME" "/proc/$p/environ" 2>/dev/null && kill "$p" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    kill_fake_claude "$HOME/.local/share/claude/versions/9.9.9"
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+}
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 as_op_unit   # this suite's own fleet verbs run as the queue's runner would
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"; REC="$SALA_LANE_STATE"; WLOG="$HOME/.claude/salamander-watch.log"
 mkdir -p "$SALA_STATE_DIR"; : > "$POSTS"
