@@ -329,7 +329,7 @@ sleep_ready() {
     [ "$sess" != "${SALA_RC_SESSION:-}" ] || { _sleep_no "the Remote Control session"; return 1; }
     no_relaunch "$sess" && { _sleep_no "managed outside sala (SALA_NO_RELAUNCH or the web UI's shell)"; return 1; }
     side_is "$sess" && { _sleep_no "a side session"; return 1; }
-    if [ "${2:-}" != project ]; then sleep_is_front "$sess" && { _sleep_no "a front agent: the owner talks to it, so it sleeps only with its whole project (sala op sleep --project KEY --from YOU --words \"<the owner's words>\")"; return 1; }; fi
+    case "${2:-}" in project|move) ;; *) sleep_is_front "$sess" && { _sleep_no "a front agent: the owner talks to it, so it sleeps only with its whole project (sala op sleep --project KEY --from YOU --words \"<the owner's words>\")"; return 1; } ;; esac
     sleeping_uuid_r uuid "$sess" || { _sleep_no "not in the pane map"; return 1; }
     pane=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_id}' 2>/dev/null | head -1)
     ppid=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_pid}' 2>/dev/null | head -1)

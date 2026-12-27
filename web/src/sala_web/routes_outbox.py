@@ -28,6 +28,7 @@ from starlette.routing import Route
 
 from . import chatstore as CST
 from . import clientkind as CK
+from . import moving as MV
 from . import outbox as OB
 from . import sessionref as SR
 from . import sessions as S
@@ -155,6 +156,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         cid = body.get("cid") if isinstance(body.get("cid"), str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", body["cid"]) else None
         if body.get("reply") is not None:
             return _err(400, "a reply to a line is no longer taken: the panel keeps no lines to answer; reload the page")
+        if why := MV.why(settings.sala_state_dir, s.name):
+            return _err(409, why)
         try:
             passed = await _dialog_pass(s, text, paths)
             if passed is not None:
@@ -528,6 +531,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if isinstance(got, Response):
             return got
         text, names, _paths = got
+        if why := MV.why(settings.sala_state_dir, s.name):     # before the old one is withdrawn
+            return _err(409, why)
         old = st.outbox.get(name, request.path_params["mid"])
         if old is None:
             return _err(404, "no such message")

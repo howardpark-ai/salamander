@@ -50,6 +50,8 @@
 #                                      end a Claude session for good (exit · kill · unmap · snapshot · archive); the exact tmux session name, or --id for a session known by its conversation; --self ends the session the command runs in (queue it: sala op retire NAME --self; its own running turn is not counted busy); --force is gone
 #   salamander close-shell <tmux-session> [--busy] [--dry-run]   close a session whose panes run no Claude (kill · unmap · snapshot)
 #   salamander forget-row <name> [--dry-run]   drop a pane-map row whose tmux session is gone (and its lane and model rows)
+#   salamander move NAME --to MACHINE [--dry-run]   carry an idle session to another machine and resume it there, so that only one machine may start it (needs SALA_OWNER_GATE=on and SALA_MOVE_TRANSPORT; a session queues it: op move)
+#   salamander move --settle [NAME]   finish or undo a move that stopped half way (lib/move.sh)
 #   salamander rename OLD NEW [--dry-run]           rename a live pane end to end (/rename · tmux · map · notes · heartbeat; a sleeping session without waking it, its tmux session gone or not; renames OLD's entry on its project's page via stackshot if the page does not list NEW; when OLD is on no agents map of this board's record but its registry row names a project, prints the exact stackshot command that renames its entry on another board's record; a side session renamed to an agent name is listed as a new front agent, or with SALA_CHAT_SESSION set listed as none and kept as a session of its project)
 #   salamander sessions [--all] [--full] [--json] | --check [--dry-run] | --migrate [--dry-run]   the session registry (phases 1 and 2; docs/session-registry.md):
 #                                      one row per session with an id that outlives a rename; read-only listing (a sleeping session's STATE says
@@ -119,6 +121,7 @@
 #   salamander op <verb> [args…] --from NAME --words "<the owner's words>"   queue a fleet operation for `watch` to run with no model (lib/op.sh):
 #                                      recycle [--update] [--force] · update [HOST…|--fleet] · revive [--only NAME]… [--force] ·
 #                                      retire-machine NAME [--also WORD]… (the owner's words: a retired machine's traces cleared from this box, backed up first; docs/machine-places.tsv) ·
+#                                      move NAME --to MACHINE (the owner's words) ·
 #                                      retire NAME|--id ID [--keep-web] [--busy] [--skip-writeup] [--self] [--leave-items] (a side session: refused until `side done` wrote its marker; --skip-writeup the one bypass; NO --words only for a throwaway: a row with the throwaway tag a bare spawn sets, by any session between turns; a row without the tag, by its spawner, or by any session when NAME is a scratch-*, *-check-*, *-test-* or *-probe-* name (any session: and no live spawner); never with a bypass flag, --keep-web or --id, and only when the project record confirms NAME is on no agents map) · close-shell NAME [--busy] · forget-row NAME · rename OLD NEW · lane <lane> <session>…|<lane> --all|default <lane>|fallback <lane> ·
 #                                      revive|wake --only NAME --cwd DIR [--force] (--force: revive only): that one session relaunched in DIR and DIR written into its pane-map row; the owner's words only, never --item or --why ·
 #                                      sleep|wake --only NAME… (--item NAME#N (or board#N) | --why "<reason>"; no --words) · model <model> [--effort <level>] <session>…|--clear <session>… (several sessions in ONE operation, ONE result notice) or the single-session <session> <model> [--effort <level>]|<session> --clear · provision [--only STEPS] [HOST…] · spawn NAME --project <page key> --role front|back [--mandate FILE|TEXT]
@@ -299,7 +302,8 @@ case "$sub" in view-door) exec python3 -I "$SALA_ROOT/lib/view-door.py" "$@" ;; 
 case "$sub" in version|--version) . "$SALA_ROOT/lib/version.sh"; version_main "$@"; exit $? ;; esac   # read from the checkout's git tags: no config, no network
 . "$SALA_ROOT/lib/common.sh"
 case "$sub" in
-    spawn|revive|rc|map|feedback|snapshot|watch|retire|close-shell|forget-row|update|provision|heartbeat|ready|unpark|reboot|note|rename|follow|adopt|restore|sleep|wake|reauth|alert|lane|model|sdk-pane|sessions|side|job|notice|where|owner). "$SALA_ROOT/lib/$sub.sh" ;;
+    spawn|revive|rc|map|feedback|snapshot|watch|retire|close-shell|forget-row|update|provision|heartbeat|ready|unpark|reboot|note|rename|follow|adopt|restore|sleep|wake|reauth|alert|lane|model|sdk-pane|sessions|side|job|notice|where|owner|move). "$SALA_ROOT/lib/$sub.sh" ;;
+    move-recv) . "$SALA_ROOT/lib/move.sh" ;;
     recycle) case " $* " in *" --when-idle "*) . "$SALA_ROOT/lib/recycle-request.sh"; rr_main "$@" ;;   # a request, from any pane: no guard, no lock
                  *) set -- --all "$@"; . "$SALA_ROOT/lib/revive.sh" ;; esac ;;
     op) . "$SALA_ROOT/lib/op.sh"; op_main "$@" ;;   # the operation queue: queue, plan, list, cancel; --run/--settle inside its unit

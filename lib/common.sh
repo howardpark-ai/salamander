@@ -141,6 +141,8 @@ unset _sala_drain_words
 # (the record goes with the name). A session whose record does not name this machine, or that has no record, is not started. Off (the default): nothing is asked.
 # The one way round is a person's, while stackshot does not answer: `salamander owner start` (lib/owner.sh), whose own children alone owner.py lets through (by_hand).
 : "${SALA_OWNER_GATE:=off}"
+# THE MOVE'S TRANSPORT (lib/move.sh): the command that reaches another machine; empty (the default) = `salamander move` refuses
+: "${SALA_MOVE_TRANSPORT:=}"
 
 cs_print_config() {
     for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SPAWN_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_OWNER_NAME SALA_OWNER_LANG SALA_LOG_DIR \
@@ -148,7 +150,7 @@ cs_print_config() {
              SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
-             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE; do
+             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT; do
         printf '%-20s %s\n' "$v" "${!v}"
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
@@ -1480,7 +1482,8 @@ owner_py() {  # <lib/owner.py's verb and arguments>
     local c b; c=$(stackshot_client 2>/dev/null) || c=""; b=$(boot_id 2>/dev/null) || b=""
     SALA_OWNER_CLIENT=$c SALA_OWNER_BOOT=$b SALA_OWNER_CACHE="$SALA_STATE_DIR/owners.cache.json" python3 -I "$SALA_ROOT/lib/owner.py" "$@"
 }
-owner_start_ok() {  # <session> → 0 this machine may start it (or the gate is off) · 3 another machine's, or moving · other: no record or no answer. OWNER_WHY = the reason
+owner_start_ok() {  # <session> → 0 this machine may start it (or the gate is off, and no move of it here is half done) · 3 another machine's, or moving · other: no record or no answer. OWNER_WHY = the reason
+    OWNER_WHY=$(move_in_unready "$1") && return 3
     OWNER_WHY=""; owner_gate_on || return 0
     local out rc
     out=$(owner_py check "$1" 2>&1); rc=$?
@@ -4464,6 +4467,20 @@ ledger_freeze_stale() {  # → 0 when the freeze file names an owner dead on thi
     if [ "$bid" = "$(boot_id)" ]; then [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && [ -z "$(reboot_queued_unit)" ] && return 0
     elif [ "$(ledger_freeze_field reason)" != reboot ]; then return 0; fi   # only a reboot's freeze is meant to cross a boot
     [ $(( $(date +%s) - ${t:-0} )) -ge "$SALA_FREEZE_MAX" ]
+}
+# move_pending_why <name> → 0 with the reason when a move of it (lib/move.sh) is unfinished on this machine, leaving or arriving: nothing ends or renames it until then
+move_pending_why() {
+    [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/$1/bundle" ] || return 1
+    echo "a move of it has not finished: salamander move --settle $1"
+}
+# move_in_unready <name> → 0 with the reason while a session moved here is staged and not yet configured (lib/move.sh): nothing starts it, or takes its name,
+# until then, so it cannot come up without its lane, model and registry row. `configured` names the transfer whose rows and settings are written.
+move_in_unready() {
+    local d="$SALA_STATE_DIR/moves-in/$1" x
+    [ -e "$d/bundle" ] || return 1
+    x=$(python3 -I "$SALA_ROOT/lib/movebundle.py" get --bundle "$d/bundle" xfer 2>/dev/null) || x=""
+    [ -z "$x" ] || [ "$(cat "$d/configured" 2>/dev/null)" != "$x" ] || return 1
+    echo "a move of it to this machine is not finished: salamander move --settle $1"
 }
 ledger_frozen_die() { ledger_frozen || return 0; die "the pane map is $(ledger_freeze_line) — $1 would change it; try again once that run is done (a freeze whose owner is gone is cleared by sala watch within minutes)"; }   # <verb>
 _ledger_frozen_gate() {  # <op> <session> [args…] — a write while frozen, under the lock: a follow is deferred (0), anything else refused (2)
@@ -7714,7 +7731,7 @@ fleet_guard() {
             die "restore is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op restore --only NAME --why \"<one line: why it is needed>\" --from ${here:-<you>} (or --item NAME#N, or board#N, for --why; ${SALA_OWNER_NAME}'s words are needed only for yourself or a sweep) — and sala's watch runs it; sala op --plan restore --only NAME shows what it would do first" ;;
         sleep|wake)
             die "$verb is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op $verb --only NAME (--item NAME#N (or board#N) | --why \"<one line: why>\") --from ${here:-<you>} (no ${SALA_OWNER_NAME}'s words needed)$([ "$verb" = sleep ] && echo "; to put a whole project to sleep now, your own included (it sleeps once your turn has ended), ${SALA_OWNER_NAME} has to ask: sala op sleep --project KEY --from ${here:-<you>} --words \"<${SALA_OWNER_NAME}'s words>\"") — and sala's watch runs it; sala op --plan $verb --only NAME shows what it would do first" ;;
-        recycle|update|revive|retire|retire-machine|close-shell|forget-row|rename|lane|model|provision)
+        recycle|update|revive|retire|retire-machine|close-shell|forget-row|rename|lane|model|provision|move)
             die "$verb is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op $verb … --from ${here:-<you>} --words \"<${SALA_OWNER_NAME}'s words>\" — and sala's watch runs it, one operation at a time; sala op --plan $verb … shows the plan first (the recycle procedure does exactly that)" ;;
         *)  die "$verb is a fleet operation, and a session never runs one itself, and the operation queue has no '$verb' verb yet (lib/op.sh, THE VERBS). Ask ${SALA_OWNER_NAME} to run it from a plain shell" ;;
     esac

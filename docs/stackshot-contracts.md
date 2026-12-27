@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 103
+contract-version: 104
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -368,6 +368,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **101** — Sun Dec 27th 2026. Interface 36 (failed scheduled runs): for a job that fails often, a success no longer removes an `unsent` marker, which gets a fifth field `often`; `sala watch` posts it until it goes. The calls are unchanged.
 - **102** — Sun Dec 27th 2026. Interfaces 25 and 34 (`project-agent-retire`): sala reads the wording of one 400. When the answer's reason holds `is not a hub page: the agents map is kept on <key>;` and `<key>` has a hub page key's shape, `_retire_call_follow` asks a second time about `<key>` (before a pane is closed, and in `forget-row`'s after-the-fact call), and that call's answer is the answer. Any other 400, or a `<key>` sala would not ask about, is the refusal as before. stackshot changes that sentence only with a version bump here. No new route or request field.
 - **103** — Sun Dec 27th 2026. Interface 20 (project record): sala also reads the roster's `fields.front` and `fields.back` (the board record's own two agents; `lib/roster.py board-side`). Only on a machine with `SALA_MEMBER_AGENTS` set: `spawn` accepts those two names with no project, and the unregistered-agent watch passes over them.
+- **104** — Sun Dec 27th 2026. Interface 46: `salamander move` also writes the record, with `post owner set` (the current owner, at the record's epoch).
 
 ## How each entry reads
 
@@ -432,7 +433,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 43 | Agent key commands (`tools/agent_keys.py issue` and `revoke`, run on the board host) | sala → stackshot (ssh) | unstable (first release; off by default) | `tests/agentkey.sh` |
 | 44 | Job record (`client.py post job put` / `remove`, from `sala job add` and `remove`) | sala → stackshot | stable from version 90 | `tests/jobs.sh` (a stub client.py) |
 | 45 | May this address sign in? (`POST /client/may-sign-in`, `SALA_SIGNIN_CHECK_URL`; where it is set, the answer decides who may use sala web; the admin pages pass only on `admin`) | sala web → stackshot | unstable (first release) | `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` |
-| 46 | The owner record (`client.py get owners`, `post owner claim` / `rename` / `release`; which machine may run each session) | sala → stackshot | unstable (first release; off by default) | `tests/owner.sh` (a fake client.py) |
+| 46 | The owner record (`client.py get owners`, `post owner claim` / `rename` / `release` / `set`; which machine may run each session) | sala → stackshot | unstable (first release; off by default) | `tests/owner.sh` (a fake client.py) |
 
 ## 1. Heartbeat fleet store
 
@@ -1362,13 +1363,14 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 
 - **Direction**: sala → stackshot (CLI, `client.py` found as for interface 18). Added in version 100. The contract is stackshot's (its client contract, *Which machine may run a session*).
 - **Mechanism**: `client.py get owners` → `{"machine": "<this machine's token name>", "owners": {"<session>": {"machine", "epoch", "state", "at"}}}`, exit 0. `client.py post owner claim <session>` `post owner rename <session> <epoch> <new name>` and `post owner release <session> <epoch>` (drops a record never moved or renamed, epoch 1, by its owner): exit 0 done, 3 refused, anything else no answer. The calls go with the machine's token, never a pass. A failed read prints `[<HTTP status>] <body>` (0 = not reached), which `owner start` alone looks at, for any `[4xx]`.
+- **Set** (version 104): `client.py post owner set <session> <epoch> <machine> <owned|moving>`: only the current owner, at the record's epoch, which it raises by one; `<machine>` is another machine's token name on a commit.
 - **Owners**: sala `lib/owner.py`, `lib/common.sh` (`owner_start_ok`), `lib/owner.sh`. stackshot: `fleet/owners.py`, the route and the verb.
-- **The gate**: with `SALA_OWNER_GATE` on, a claude is started only for a session whose record names this machine in state `owned`. Asked by `spawn`, `revive` (and `--self`), `restore`, `wake`, `unpark`, the watch's deferred and bare-pane heals and the sdk pane; `rename` is refused when either name is another machine's or moving, or when the new name already has a record. `sala owner claim` records the sessions of this machine's pane map, with the gate on or off, so records are made before it is turned on.
+- **The gate**: with `SALA_OWNER_GATE` on, a claude is started only for a session whose record names this machine in state `owned`. Asked by `spawn`, `revive` (and `--self`), `restore`, `wake`, `unpark`, the watch's deferred and bare-pane heals and the sdk pane; `rename` is refused when either name is another machine's or moving, or when the new name already has a record. `sala move` sets `moving`, then the destination (`lib/move.sh`); it needs the server's answer for both. `sala owner claim` records the sessions of this machine's pane map, with the gate on or off, so records are made before it is turned on.
 - **A person's start**: `salamander owner start NAME` starts a session of this machine's pane map while the server gives no answer (no `client.py`, no reach, a timeout, a 5xx, anything else that is not an owner list; any `[4xx]` is an answer: a refused token, an older server or `client.py` with no such read (404), no token on this machine (401, which `client.py` reports without calling)). Only at a terminal, outside a Claude session, after the typed words `start NAME` under a warning that another machine may still be running it; never when the last answer kept on the machine, of any boot, gives the session to another machine or has it moving. The gate passes for that command's own children only, and each attempt is logged to `salamander-owner.log`. It does not ask the other machine (the machines have no channel between them): the person vouches. An sdk-lane session is not started this way, nor is a new session spawned.
 - **A new session**: `spawn` asks before it registers or writes anything, and claims after the registration gate, right before the pane is made. A spawn that then makes no session releases the record it made (never one that was there before). A refused or unanswered release leaves the record with this machine, and `spawn` says so; a later spawn of the name here uses it.
 - **Not gated**: the sdk pane's fallback resume after a credit refusal, the Remote Control server, headless `claude -p` runs, a `claude` typed into a pane by hand.
 - **Absent or changed**: with the gate off, nothing is called. With it on: no answer → the last answer of this run of the machine still restarts a session; after a reboot, or a restored or copied disk, nothing starts until the server answers; a suspend or saved state that was resumed is meant to do the same, which holds only where the guest's kernel clock stands still while it is stopped (not yet proven on a real VM) (the kept answer carries the boot id and the hardware clock's and the suspended time's distance from the kernel's; a machine with no hardware clock to read trusts no kept answer) (a person can start a session by hand, above), and `spawn`, `rename` and `claim` need an answer every time. No `client.py`, an older one, or an older server → the same as no answer, except to `owner start`, which refuses the 404 an older one gives.
-- **Test**: `tests/owner.sh`, `tests/owner-start.sh` (a fake client.py).
+- **Test**: `tests/owner.sh`, `tests/owner-start.sh`, `tests/move.sh` (a fake client.py).
 - **Stable / unstable**: unstable (first release).
 
 ## Not an interface, but a name

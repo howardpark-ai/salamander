@@ -42,7 +42,7 @@ bare_busy() {
     elif recycle_locked; then BARE_BUSY_WHY="the recycle lock is held"
     elif ledger_frozen; then BARE_BUSY_WHY="the pane map is frozen ($(ledger_freeze_line))"
     elif pgrep_mine 'tmux-resurrect/scripts/[r]estore.sh' >/dev/null; then BARE_BUSY_WHY="a resurrect restore is running"
-    elif pgrep_mine 'bin/(sala|salamander) (revive|rename|retire|close-shell|forget-row|spawn|restore|lane|model|reboot|reauth|unpark|adopt|op --run)( |$)' | grep -qv -- '--retry-worker\|--self-worker\|--save-map'; then BARE_BUSY_WHY="a sala revive, rename, retire, spawn, lane, model, reboot or queued operation is running"
+    elif pgrep_mine 'bin/(sala|salamander) (revive|rename|retire|close-shell|forget-row|spawn|restore|lane|model|reboot|reauth|unpark|adopt|move|move-recv|op --run)( |$)' | grep -qv -- '--retry-worker\|--self-worker\|--save-map'; then BARE_BUSY_WHY="a sala revive, rename, retire, spawn, lane, model, reboot or queued operation is running"
     fi
     [ -n "$BARE_BUSY_WHY" ]
 }

@@ -216,6 +216,10 @@ else
     fi
 fi
 
+# A MOVE'S STOP (lib/move.sh, SALA_MOVE=1): every check but the two a move answers itself, the front agent and the settle time. For one session, and only with
+# that session's move journal (or as the dry run a move asks before it writes one): the variable alone waives nothing
+if [ "${SALA_MOVE:-}" = 1 ] && [ -z "$PROJ" ] && [ "${#NAMES[@]}" = 1 ] && { [ "$DRY" = 1 ] || [ -e "$SALA_STATE_DIR/moves/${NAMES[0]}/journal" ]; }; then SMODE=move; SLEEP_SETTLE_WAIVE=all; fi
+
 # sleep_one <name> → 0 asleep (or, in a dry run, could be) · 1 refused or not done; its one line on stdout, the refusal on stderr in a dry run's form
 sleep_one() {
     local n="$1" pane ppid pid uuid i rc scr why

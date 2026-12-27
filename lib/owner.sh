@@ -55,6 +55,7 @@ owner_start_by_hand() {
     grep -qxF -- "$n" <<< "$mapped" || owner_refuse "$n" "not in this machine's pane map"
     on_fleet_server || owner_refuse "$n" "not the fleet's tmux server ($FLEET_SOCKET_SEEN)"
     [ "$(lane_for_session "$n")" != sdk ] || owner_refuse "$n" "it runs on the sdk lane, whose pane asks the owner record on its own: move it first (salamander lane)"
+    ! said=$(move_in_unready "$n") || owner_refuse "$n" "$said"
     ! owner_pane_claude "$n" || owner_refuse "$n" "a claude already runs in its pane"
     said=$(owner_py unanswered "$n" 2>&1) || owner_refuse "$n" "${said##*$'\n'}"
     # before the prompt: a run stopped there (Ctrl-C, a closed terminal) still leaves its line

@@ -24,6 +24,7 @@ from . import chatrendered as RN
 from . import chatthread as CTH
 from . import chatview as CV
 from . import itemref as IR
+from . import moving as MV
 from . import outbox as OB
 from . import promisewatch as PWA
 from . import sessions as S
@@ -203,6 +204,8 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             return _err(500, "the chat record could not be read")
         if isinstance(got, tuple):
             return JSONResponse(got[1], status_code=got[0], headers={"Cache-Control": "no-store"})
+        if why := MV.why(state_dir, sess.name if sess is not None else name):
+            return _err(409, why)
         try:
             text = CO.build(uuid, got["items"], int(time.time() * 1000), TZ.zone())
             view = await enqueue(sess.name if sess is not None else name, sess, text, [], "open-" + uuid)
