@@ -275,8 +275,8 @@
 #   salamander web-identity      print the request headers a local caller of sala-web's socket sends so it is answered as the owner (nothing with SALA_REQUIRE_SIGNIN and SALA_SIGNIN_CHECK_DECIDES off and neither SALA_SIGNIN_CHECK_URL nor SALA_OWNER_EMAILS set; lib/web-identity.py)
 #   salamander view-door exec [--lang ko] -- <command>   run <command> with a read-only, loopback-only door to sala-web's signed-in pages for a headless render, only while it runs (lib/view-door.py)
 #   salamander owner [claim NAME…|--all]   the owner record: which machine may run each session (the start gate, SALA_OWNER_GATE, is off by default)
-#   salamander owner start NAME  a person's start by hand while stackshot does not answer and the gate refuses: at a terminal, with a typed confirmation, never
-#                                against an answer (refused inside a Claude session; lib/owner.sh)
+#   salamander owner start NAME  a person's start by hand while stackshot gives no answer (no reach, a timeout, a 5xx) and the gate refuses: at a terminal,
+#                                with a typed confirmation, never against an answer, and any 4xx is one (refused inside a Claude session; lib/owner.sh)
 #   salamander config            print the effective configuration
 #
 # Config: ~/.config/salamander/config (sourced bash; see config.example).

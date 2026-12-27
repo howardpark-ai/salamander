@@ -3,8 +3,8 @@
 #
 #   salamander owner                      every record: session, machine, state, epoch
 #   salamander owner claim NAME… | --all  this machine owns these sessions of its pane map (--all: every one). A name another machine holds is refused
-#   salamander owner start NAME           a person's start of one session while stackshot does not answer and the gate therefore refuses it: at a terminal, with a typed
-#                                         confirmation, logged to salamander-owner.log. Never against an answer: a server that answers, or a kept answer naming another machine
+#   salamander owner start NAME           a person's start of one session while stackshot gives no answer (no reach, a timeout, a 5xx) and the gate therefore refuses it: at a terminal, with a typed
+#                                         confirmation, logged to salamander-owner.log. Never against an answer: a server that answers (any 4xx included), or a kept answer naming another machine
 usage="usage: salamander owner | salamander owner claim NAME…|--all | salamander owner start NAME"
 mapped=$(cut -f1 "$SALA_SIDECAR" 2>/dev/null | grep -v '^$' | grep -vxF -- "$SALA_RC_SESSION" | sort -u)
 
@@ -16,6 +16,32 @@ owner_log() {  # <session> <what happened> → one line in salamander-owner.log
 owner_refuse() { owner_log "$1" "refused: $2"; die "owner start $1: $2"; }
 owner_pane_claude() { local pp; pp=$(tmux display -p -t "=$1:" '#{pane_pid}' 2>/dev/null) && [ -n "$pp" ] && claude_pid_under "$pp" >/dev/null 2>&1; }
 
+# A pane can be typed into with no one there (send-keys), and a caller can unset TMUX_PANE: the panes are found by the ttys of this command and of its ancestors (a
+# `script` inside a pane has a tty of its own), on every tmux server of this user. A pane found needs a client active on it now; a tmux server among the ancestors
+# with no pane found is refused. Only tmux is looked at, and the same user can fake a terminal: this stops accidents, it is not a security boundary.
+owner_terminal_ok() {  # → 0, or 1 with the reason in OWNER_WHY
+    local p=$$ t c s tty pid sess ttys=" " intmux="" found=""
+    t=$(tty 2>/dev/null) && ttys+="$t "
+    while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
+        c=""; { read -r c < "/proc/$p/comm"; } 2>/dev/null || :
+        case "$c" in tmux*) intmux=1; break ;; esac
+        t=$(ps -o tty= -p "$p" 2>/dev/null); t=${t// /}
+        [ -z "$t" ] || [ "$t" = "?" ] || ttys+="/dev/$t "
+        p=$(ps -o ppid= -p "$p" 2>/dev/null); p=${p// /}
+    done
+    for s in "$(fleet_socket)" "$(tmux_socket)" "${TMUX_TMPDIR:-/tmp}/tmux-$EUID"/*; do
+        [ -S "$s" ] || continue
+        while read -r tty pid sess; do
+            case "$ttys" in *" $tty "*) ;; *) continue ;; esac
+            found=1
+            ! claude_pid_under "$pid" >/dev/null 2>&1 || { OWNER_WHY="only a person can run this, and a Claude session runs in this pane"; return 1; }
+            ( tmux() { command tmux -S "$s" "$@"; }; pane_watched "$sess" ) && return 0
+        done < <(command tmux -S "$s" list-panes -a -F '#{pane_tty} #{pane_pid} #{session_name}' 2>/dev/null)
+    done
+    [ -n "$found$intmux" ] || return 0   # no tmux around this terminal
+    OWNER_WHY="only a person can run this, and no one is attached to this tmux pane"; return 1
+}
+
 # The gate lets this command's children through by its own command line (owner.py, by_hand), so it takes exactly `start NAME`, and runs nothing that starts
 # a claude before the confirmation is typed.
 owner_start_by_hand() {
@@ -23,10 +49,7 @@ owner_start_by_hand() {
     # who: a person at a terminal
     if claude_caller || [ -n "${CLAUDECODE:-}${CLAUDE_CODE_SESSION_ID:-}" ]; then owner_refuse "$n" "only a person can run this, and this call comes from a Claude session"; fi
     [ -t 0 ] && [ -t 1 ] || owner_refuse "$n" "only a person can run this, at a terminal (stdin and stdout)"
-    # a pane can be typed into with no one there (send-keys): inside tmux, a client of that session has to be active now
-    if [ -n "${TMUX_PANE:-}" ]; then
-        pane_watched "$(tmux display -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" || owner_refuse "$n" "only a person can run this, and no one is attached to this tmux pane"
-    fi
+    owner_terminal_ok || owner_refuse "$n" "$OWNER_WHY"
     # what: a session of this machine that the gate holds back because nothing answers
     owner_gate_on || owner_refuse "$n" "the start gate is off (SALA_OWNER_GATE): salamander restore, revive or wake start it as usual"
     grep -qxF -- "$n" <<< "$mapped" || owner_refuse "$n" "not in this machine's pane map"
@@ -34,6 +57,8 @@ owner_start_by_hand() {
     [ "$(lane_for_session "$n")" != sdk ] || owner_refuse "$n" "it runs on the sdk lane, whose pane asks the owner record on its own: move it first (salamander lane)"
     ! owner_pane_claude "$n" || owner_refuse "$n" "a claude already runs in its pane"
     said=$(owner_py unanswered "$n" 2>&1) || owner_refuse "$n" "${said##*$'\n'}"
+    # before the prompt: a run stopped there (Ctrl-C, a closed terminal) still leaves its line
+    owner_log "$n" "asked for the typed confirmation" || die "owner start $n: the log $SALA_LOG_DIR/salamander-owner.log could not be written, nothing started"
     printf '%s\n' "stackshot does not answer. ${said##*$'\n'}." \
         "⚠ Another machine may still be running '$n'. Two copies of one session share its work and can do the same thing twice." \
         "Go on only if the other machine has said it does not run it, or that machine is powered off (not paused) or destroyed."

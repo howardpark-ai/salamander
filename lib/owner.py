@@ -17,7 +17,7 @@ The answer a start is judged by is the server's. When it does not answer, `check
 that rebooted starts nothing until the server answers. Everything that writes a record, or decides whether one may be written, needs the server's answer now.
 
 One exception, a person's: while the server does not answer, `check` passes for the session a running `salamander owner start` names, to that command's own children. It never
-passes against a server that answers (a refusal of this machine is an answer too), or against a kept answer of any boot that says another machine owns the session."""
+passes against a server that answers (any 4xx is an answer too; a 5xx, a timeout or no connection is none), or against a kept answer of any boot that says another machine owns the session."""
 from __future__ import annotations
 
 import json
@@ -27,6 +27,7 @@ import subprocess
 import sys
 
 CALL_TIMEOUT_S = 30
+COMMAND = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "salamander"))   # the SALA_BIN of this checkout, never the caller's
 
 
 class No(Exception):
@@ -57,10 +58,10 @@ def answer(raw: str) -> dict | None:
 
 
 def heard() -> tuple[dict | None, str]:
-    """(the server's answer now, kept for this boot, or None; the status it refused this machine with, "" when it did not)."""
+    """(the server's answer now, kept for this boot, or None; the 4xx status client.py reports, "" when there is none)."""
     rc, out, _ = client("get", "owners")
     a = answer(out) if rc == 0 else None
-    refused = re.match(r"\[(401|403)\]", out) if rc != 0 else None
+    refused = re.match(r"\[(4\d\d)\]", out) if rc != 0 else None
     cache = os.environ.get("SALA_OWNER_CACHE", "")
     if a and cache:
         tmp = f"{cache}.{os.getpid()}"
@@ -114,8 +115,9 @@ def elsewhere(name: str) -> str:
 
 
 def by_hand(name: str) -> bool:
-    """A person's start: an ancestor of this call is `salamander owner start <name>` (lib/owner.sh), which starts anything only after a person at a terminal typed the
-    confirmation. Nothing is written down, so a watch run, a retry worker or a pane's shell, none of them its child, gets nothing from it."""
+    """A person's start: an ancestor of this call is bash running COMMAND with exactly `owner start <name>` (lib/owner.sh), which starts anything only after a person at a
+    terminal typed the confirmation. A command line that only ends in those words (`bash -c '…' salamander owner start <name>`) is not it. Nothing is written down, so a
+    watch run, a retry worker or a pane's shell, none of them its child, gets nothing from it. This stops accidents: the same user can imitate the process."""
     pid = os.getppid()
     while pid > 1:
         try:
@@ -125,10 +127,19 @@ def by_hand(name: str) -> bool:
                 parent = int(f.read().rsplit(b")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
             return False
-        if len(argv) >= 4 and argv[-3:] == [b"owner", b"start", name.encode()] and os.path.basename(argv[-4]) in (b"salamander", b"sala"):
+        if len(argv) == 5 and argv[2:] == [b"owner", b"start", name.encode()] and runs_command(pid, os.fsdecode(argv[1])):
             return True
         pid = parent
     return False
+
+
+def runs_command(pid: int, script: str) -> bool:
+    """Is this process bash, and its script COMMAND?"""
+    try:
+        exe, cwd = os.readlink(f"/proc/{pid}/exe"), os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        return False
+    return os.path.basename(exe) == "bash" and os.path.realpath(os.path.join(cwd, script)) == COMMAND
 
 
 def check(name: str) -> None:
@@ -153,7 +164,7 @@ def check(name: str) -> None:
 def unanswered(name: str) -> None:
     live, refused = heard()
     if refused:
-        raise No(3, f"owner record: stackshot answered and refused this machine [{refused}]; a start by hand is only for when it does not answer")
+        raise No(3, f"owner record: the owner read came back [{refused}], and any 4xx counts as an answer; a start by hand is only for no answer or a 5xx")
     if live is not None:
         rec = live["owners"].get(name)
         said = stands(name, rec) if rec else f"'{name}' has no owner record"

@@ -3,7 +3,8 @@
 # What is checked:
 #  - refused with the gate off, without a terminal, from a Claude session (its environment, or a `claude` among the ancestors), in a tmux pane nobody is attached to,
 #    for a name outside the pane map and for a session whose claude runs;
-#  - refused against an answer of the server (this machine's record, another's, a refused token) and against a kept answer of an earlier boot that names another machine;
+#  - refused in a detached pane whatever TMUX_PANE says, and to an ancestor whose command line only ends in `owner start NAME`;
+#  - refused against an answer of the server (this machine's record, another's, any 4xx; a 5xx is none) and against a kept answer of an earlier boot that names another machine;
 #  - nothing starts on any words but `start NAME`, typed under the warning that another machine may still be running it;
 #  - confirmed, it starts a bare pane (revive), a session whose tmux session is gone (restore) and a sleeping one (wake), and each attempt is in salamander-owner.log;
 #  - afterwards revive and the watch refuse as before: no other path gets through.
@@ -69,7 +70,7 @@ EOF
 }
 has() { case "$1" in *"$2"*) return 0;; esac; return 1; }
 logged() { grep -qF -- "start $N-$1 by " "$OLOG" 2>/dev/null && grep -F -- "start $N-$1 by " "$OLOG" | grep -qF -- "$2"; }
-# at_tty <what to type at the prompt> <command…>: the command on a terminal of its own; its output in OUT, its exit code in rc
+# at_tty <what to type at the prompt, or ^C> <command…>: the command on a terminal of its own; its output in OUT, its exit code in rc
 at_tty() {
     OUT=$(python3 - "$@" <<'EOF'
 import os, pty, select, sys, time
@@ -88,7 +89,7 @@ while time.time() < end:
             break
         out += chunk
         if not typed and b"anything else stops" in out:
-            os.write(fd, words.encode() + b"\n")
+            os.write(fd, b"\x03" if words == "^C" else words.encode() + b"\n")
             typed = True
     elif status is not None:
         break
@@ -140,6 +141,53 @@ $T send-keys -t probe "SALA_OWNER_GATE=on SALA_BOOT_ID=boot-two '$SALA' owner st
 waitfor "grep -q 'refused: ' '$OLOG'" 60
 ! hasclaude a && logged a "no one is attached" && ok "typed into a pane nobody is attached to: refused" || bad "detached pane: $($T capture-pane -p -t probe)"
 $T kill-session -t "=probe"
+# probe_run <command line>: typed into a fresh detached pane; returns once the command has refused or shows its prompt
+probe_run() {
+    : > "$OLOG"
+    $T new-session -d -s probe -x 200 -y 50 -c "$HOME"
+    $T send-keys -t probe "$1" Enter
+    waitfor "grep -q 'refused: ' '$OLOG' || $T capture-pane -p -J -t probe | grep -q '(anything else stops)'" 60
+}
+byhand="env -u TMUX -u TMUX_PANE SALA_OWNER_GATE=on SALA_BOOT_ID=boot-two '$SALA' owner start $N-a"
+probe_run "$byhand"
+! hasclaude a && logged a "no one is attached" && ok "a detached pane with TMUX_PANE unset: refused" || bad "unset TMUX_PANE: $($T capture-pane -p -t probe)"
+$T kill-session -t "=probe"
+probe_run "script -qc \"$byhand\" /dev/null"
+! hasclaude a && logged a "no one is attached" && ok "a terminal of its own inside a detached pane: refused" || bad "script in a pane: $($T capture-pane -p -t probe)"
+$T kill-session -t "=probe"
+# the same with a client attached: the prompt is reached
+$T new-session -d -s probe -x 200 -y 50 -c "$HOME"
+python3 -c 'import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ["TERM"] = "xterm"
+    os.execvp("tmux", ["tmux", "-L", sys.argv[1], "-f", "/dev/null", "attach", "-t", "=probe"])
+try:
+    while os.read(fd, 4096):
+        pass
+except OSError:
+    pass
+os.waitpid(pid, 0)' "$SOCK" &
+client=$!
+waitfor "[ -n \"\$($T list-clients -t =probe 2>/dev/null)\" ]" 40
+: > "$OLOG"
+$T send-keys -t probe "$byhand" Enter
+waitfor "$T capture-pane -p -J -t probe | grep -q '(anything else stops)'" 60
+$T send-keys -t probe "no" Enter
+waitfor "grep -q 'refused: ' '$OLOG'" 60
+logged a "not confirmed" && ok "a pane with a client attached: asked" || bad "attached pane: $($T capture-pane -p -t probe)"
+$T kill-session -t "=probe"; wait "$client"
+
+echo "== only the command itself lets its children past the gate"
+# forged <label> <command…>: an ancestor whose command line ends in `owner start NAME` without being the command: nothing starts
+forged() {
+    local label=$1; shift
+    OUT=$("$@" 2>&1)
+    ! hasclaude a && ok "$label: refused" || { bad "$label: $OUT"; killfake a; }
+}
+forged "a bash -c that only names the command" bash -c '"$SALA_BIN" revive --only "$3"; :' salamander owner start "$N-a"
+mkdir -p "$HOME/forge"; printf '"$SALA_BIN" revive --only "$3"; :\n' > "$HOME/forge/salamander"
+forged "another script named salamander" bash "$HOME/forge/salamander" owner start "$N-a"
 
 echo "== the pane map and a running claude"
 start zz; [ "$rc" != 0 ] && has "$OUT" "not in this machine's pane map" && ok "a name outside the pane map: refused" || bad "zz (rc=$rc): $OUT"
@@ -149,13 +197,26 @@ rm -f "$FAKE_OWNER_DIR/down"
 start a; refused a "stackshot answers" "the server answers (this machine's session): refused"
 start b; refused b "box-two" "the server answers (another machine's): refused, the owner named"
 touch "$FAKE_OWNER_DIR/deny"
-start a; refused a "refused this machine [401]" "a refused token is an answer: refused"
+start a; refused a "came back [401]" "a refused token is an answer: refused"
 rm -f "$FAKE_OWNER_DIR/deny"
 record c box-two owned; SALA_BOOT_ID=boot-one "$SALA" owner >/dev/null 2>&1
 touch "$FAKE_OWNER_DIR/down"
 start c; refused c "last answer kept on this machine says" "a kept answer of an earlier boot naming another machine: refused"
 
+echo "== any 4xx is an answer, a 5xx is none"
+rm -f "$FAKE_OWNER_DIR/down"
+for code in 404 429; do
+    echo "$code" > "$FAKE_OWNER_DIR/status"
+    start a; refused a "came back [$code]" "a $code is an answer: refused"
+done
+echo 503 > "$FAKE_OWNER_DIR/status"
+at_tty "no" "$SALA" owner start "$N-a"; refused a "not confirmed" "a 503 is no answer: asked"
+rm -f "$FAKE_OWNER_DIR/status"; touch "$FAKE_OWNER_DIR/down"
+
 echo "== the typed words"
+: > "$OLOG"
+at_tty "^C" "$SALA" owner start "$N-a"
+[ "$rc" != 0 ] && ! hasclaude a && logged a "asked" && ok "Ctrl-C at the prompt: nothing starts, and the log says it was asked" || bad "ctrl-c (rc=$rc): $(cat "$OLOG")"
 at_tty "yes" "$SALA" owner start "$N-a"
 has "$OUT" "Another machine may still be running '$N-a'" && ok "the warning says another machine may still be running it" || bad "warning: $OUT"
 refused a "not confirmed" "'yes' starts nothing"
