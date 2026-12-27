@@ -22,9 +22,13 @@ Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=XDG_RUNTIME_DIR=/run
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
-# the checkout is root's, and the server asks git for its commit
+# the checkout is the build account's, and the server asks git for its commit
 Environment=GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/sala-screen/checkout
+# the limits are there now, whatever the start left out
+ExecStartPre=+nft list chain inet sala_screen output
 ExecStart=/opt/sala-screen/checkout/web/contrib/sala-screen-web
+# started means answering, so a restart that does not come up fails the release's update
+ExecStartPost=curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors --max-time 5 --output /dev/null --unix-socket /run/sala-screen/web.sock http://localhost/manifest.webmanifest
 Restart=on-failure
 RestartSec=5
 # 78: a setting is missing, which a restart does not add

@@ -41,10 +41,12 @@ echo "systemctl $*" >> "$HOME/calls"
 co="$SALA_SCREEN_ROOT/opt/sala-screen/checkout"
 case "$1" in
     is-enabled) [ -e "$HOME/enabled/$2" ] && echo enabled || { echo disabled; exit 1; } ;;
+    --user) [ -e "$HOME/enabled/user" ] && echo enabled || { echo disabled; exit 1; } ;;
     is-active) [ ! -e "$HOME/inactive/${!#}" ] ;;
     start)   # what sala-screen-update.service does, as far as the release can see it
         [ ! -e "$HOME/update-fail" ] || exit 1
-        git -C "$co" fetch -q origin && git -C "$co" checkout -q --force --detach origin/main ;;
+        git -C "$co" fetch -q origin && git -C "$co" checkout -q --force --detach origin/main
+        [ ! -e "$HOME/head-link" ] || ln -sf "$HOME/private" "$co/.git/HEAD" ;;
     *) exit 1 ;;
 esac
 FAKE
@@ -79,6 +81,11 @@ echo "== named, but nothing set up there: nothing is touched"
 commit two; on_screen
 [ "$rc" = 0 ] && [[ $(asked) == "ssh "*" screenbox bash -s -- $(head_of "$WORK")" ]] && [ -z "$(did)" ] && [ ! -e "$CO" ] \
     && [[ $out == *"none set up and enabled on screenbox"* ]] && [[ $(last) != *"screen server"* ]] && ok "no checkout: asked, nothing run, the summary as before" || bad "no checkout: rc=$rc ssh=$(asked) did=$(did) $out"
+mkdir -p "$SCREEN_HOME/salamander-screen/.git"; commit two-old; on_screen
+[ "$rc" = 0 ] && ! started && [[ $(last) != *"screen server"* ]] && ok "an earlier setup that is switched off: nothing to do" || bad "old, off: rc=$rc did=$(did) $out"
+touch "$SCREEN_HOME/enabled/user"; commit two-old-on; on_screen
+[ "$rc" = 0 ] && ! started && [ ! -e "$MARK" ] && [[ $(last) == *"; screen server: NOT updated (it still runs under this account and is no longer updated; "*")" ]] \
+    && ok "an earlier setup that still runs under the operator's account: said in the summary, not left behind in silence" || bad "old, on: rc=$rc did=$(did) $out"
 git clone -q "$ORIGIN" "$CO"; git -C "$CO" checkout -q --detach
 before=$(head_of "$CO")
 commit three; on_screen
@@ -117,6 +124,11 @@ for case in update-fail:"sala-screen-update.service failed" down:"Connection tim
     rm "$SCREEN_HOME/$flag"; on_screen
     [ "$rc" = 0 ] && [ "$(last)" = "changed: screen server: updated" ] && [ "$(cat "$MARK")" = "$(head_of "$WORK") $(head_of "$WORK")" ] && ok "$flag gone: the next run brings it up to date" || bad "$flag retry: rc=$rc $out"
 done
+echo "private-stand-in" > "$SCREEN_HOME/private"; touch "$SCREEN_HOME/head-link"; commit head-link; on_screen
+[ "$rc" = 0 ] && [[ $out != *private-s* ]] && ! grep -qs private "$MARK" && [[ $(last) == *"NOT updated ("*"names no commit after the update)" ]] \
+    && ok "a checkout whose HEAD links to a file of the releasing account: not read out" || bad "head link: rc=$rc mark=$(cat "$MARK" 2>/dev/null) $out"
+rm "$SCREEN_HOME/head-link" "$CO/.git/HEAD"; head_of "$PROD" > "$CO/.git/HEAD"; on_screen
+[ "$rc" = 0 ] && [ "$(last)" = "changed: screen server: updated" ] || bad "head link gone: rc=$rc $out"
 rm "$MARK"; touch "$SCREEN_HOME/update-fail"; on_screen --screen
 [ "$rc" = 1 ] && [[ $(last) == "screen server: NOT updated ("* ]] && ok "--screen exits 1 when it fails" || bad "--screen fail: rc=$rc $out"
 rm "$SCREEN_HOME/update-fail"; on_screen --screen

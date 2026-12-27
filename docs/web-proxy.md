@@ -523,8 +523,8 @@ Set `SALA_WEB_ROLE=screen` for the sala-web on the second machine (the environme
 
 `web/contrib/` has them: `sala-screen-web.service` (sala-web in the screen role, on `/run/sala-screen/web.sock`) and
 `sala-screen-proxy.service` (Caddy on the configuration above, made again at every start, on `127.0.0.1` only). Both are system units
-that run as `sala-screen`, from the root-owned checkout `/opt/sala-screen/checkout`, and read `/etc/sala-screen/env` (systemd's
-`NAME=value`, full paths, no `~`):
+that run as `sala-screen`, from the checkout `/opt/sala-screen/checkout`, which another account owns and they only read, and take
+their settings from `/etc/sala-screen/env` (systemd's `NAME=value`, full paths, no `~`; any other name is refused at install):
 
 | Setting | |
 | --- | --- |
@@ -563,36 +563,74 @@ python3 lib/screen-settings.py --check <ssh destination>
 
 ### The screen server's account
 
-The server does not share an account with anything else on its machine. `sala-screen` has no login shell, no sudo and no group but its
-own, cannot enter the operator's home (an ACL entry; the units also set `ProtectHome=yes`), and can write only its home,
-`/var/lib/sala-screen`. An nft table lets it open connections only to DNS, to port 443 on public addresses and to the addresses
-`--allow` names, so no other local port answers it. Its code, environment and settings are root's.
+The server does not share an account with anything else on its machine, and nothing that `main` holds runs as root there:
+
+| Account | Runs | Owns |
+| --- | --- | --- |
+| `sala-screen` | the web server and its proxy | its home, `/var/lib/sala-screen` |
+| `sala-screen-build` | the update: fetch, checkout, `uv sync` | `/opt/sala-screen`: the checkout, its environment, their Python and uv's cache |
+
+- Neither has a login shell, sudo or a group but its own. Neither can enter the operator's home (an ACL entry; the units also set
+  `ProtectHome=yes`).
+- The settings are root's, and `sala-screen` alone can read them.
+- An nft table lets both open connections only to DNS and to port 443 on public addresses, and `sala-screen` also to what `--allow` names.
+  So no other local port answers them, and neither answers a call from another machine. No unit of theirs starts without that table.
 
 Requirements on the second machine: `nft`, `setfacl` (the `acl` package), `git`, `curl`, `uv` and `caddy` in `/usr/local/bin` or
 `/usr/bin`, and polkit. To set it up:
 
-1. If an earlier setup left units under the operator account, `systemctl --user disable --now` them and move `~/.config/sala-screen`
-   aside: nothing of it is taken over.
+1. If an earlier setup runs under the operator account, stop it now and not before, since from here to the end of step 3 nothing
+   answers: `systemctl --user disable --now sala-screen-web.service sala-screen-proxy.service`. Move `~/.config/sala-screen` aside:
+   nothing of it is taken over. Until this step every release says that this server is not updated.
 2. On the first machine, write the settings to the operator account of the second: `python3 lib/screen-settings.py --from screen.env
    <ssh destination>`.
-3. On the second, as the operator:
+3. On the second, as the operator, from a clone that only root can change, at a commit whose `web/contrib` you have read:
 
 ```sh
-sudo bash <checkout>/web/contrib/sala-screen-account install --settings ~/.config/sala-screen \
-  --allow <sessions' listener address:port> [--allow <board server's private address:port>]
-sudo bash <checkout>/web/contrib/sala-screen-account cert <SALA_SCREEN_NAME>
+sudo env HOME=/root git clone --quiet https://github.com/howardpark-ai/salamander /root/sala-screen-setup
+sudo env HOME=/root git -C /root/sala-screen-setup checkout --quiet --detach <reviewed commit>
+sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account install --settings ~/.config/sala-screen \
+  --allow <sessions' listener address:port> [--allow <board server's private address:port>] \
+  [--closed <another server's settings, key or database sign-in on this machine>]...
+sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account cert <SALA_SCREEN_NAME>
 # the web server's own key, asked of the board server; the owner approves it there, and until then everyone is refused
 sudo -u sala-screen env HOME=/var/lib/sala-screen STACKSHOT_URL=<SALA_SIGNIN_CHECK_URL> \
   python3 /opt/sala-screen/checkout/lib/stackshot_key.py enroll --web
 ```
 
-`install` prints every root-owned file it places. Run it again to change the settings or the allowed addresses (the list is replaced
-each time), or after a change to these unit files: a release never places them. `cert` again renews the certificate.
-An emergency sign-in link there: `sudo -u sala-screen env HOME=/var/lib/sala-screen python3 -I
-/opt/sala-screen/checkout/web/src/sala_web/emergency.py`.
+- The script, the units, the rules and the refused address ranges come from that clone and never from `main` as it moves. The script does
+  not run from a copy another account can change. Keep the clone for `cert` and `remove`.
+- `--settings` is read as the operator. A link in place of a file, or a name that is not a setting, stops the install with nothing copied.
+- `--closed` names a file or folder that must stay closed to both accounts: the install tries each one as each account and stops when one
+  opens. The operator's home is always tried. The units close PostgreSQL's, tailscaled's and Docker's sockets by themselves.
+- `install` prints every file it places. Run it again to change the settings or the allowed addresses (the list is replaced each time).
+  For a change to the units or the rules, move the clone to a commit you have read and run it again: a release never places them. A run
+  that fails leaves the rules that were in place.
+- `cert` again renews the certificate.
+- An emergency sign-in link: `sudo -u sala-screen env HOME=/var/lib/sala-screen python3 -I
+  /opt/sala-screen/checkout/web/src/sala_web/emergency.py`.
 
-To take it away: `sudo bash <checkout>/web/contrib/sala-screen-account remove`. It deletes the account, its home, the checkout, the
-settings, the units, the polkit rule and the ACL entry.
+To take it away: `sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account remove`. It deletes both accounts, their homes, the
+checkout, the settings, the units, the polkit rule and the ACL entries. It does not start an earlier setup again. For that, put its
+`~/.config/sala-screen` back and run `systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service`; it then draws the
+screens of the commit it had, and no release moves it.
+
+If a bad commit was on `main`, run `remove` and then the install again: its code may have run as `sala-screen-build`, which owns the
+checkout, and a later update does not undo what it left there.
+
+What to see on the second machine once it runs, as the operator:
+
+```sh
+ss -ltn | grep 8445                                            # 127.0.0.1 only
+curl -s -o /dev/null -w '%{http_code}\n' --resolve screens.example.test:8445:127.0.0.1 https://screens.example.test:8445/overview   # 401
+for a in sala-screen sala-screen-build; do
+  sudo runuser -u $a -- ls "$HOME"                             # Permission denied
+  sudo runuser -u $a -- curl -sS -m 5 http://127.0.0.1:<a port that answers you>/   # could not connect
+  sudo -l -U $a                                                # not allowed to run sudo
+done
+systemctl --no-ask-password restart sala-screen-web.service    # refused
+systemctl --no-ask-password start sala-screen-update.service   # works: the one right the operator has
+```
 
 That a stranger is refused is checked on the second machine, with the key read from its file and kept out of the command line. It prints
 `owner only 403` (`503` while the board server cannot be asked, `401` when the key did not match):
@@ -606,11 +644,13 @@ printf '%s\n' "X-Stackshot-Proxy-Key: $(sudo cat <the key file>)" "<SALA_OWNER_I
 
 On the first machine, the one that releases, set `SALA_SCREEN_SSH` to the second machine's ssh destination (the operator account
 there). From then on `deploy.sh`, after a deploy or a rollback, starts `sala-screen-update.service` there, which the polkit rule lets
-that account start and do nothing else with. The unit, as root, takes `main` into the checkout, installs the locked wheels, restarts
-both units and asks sala-web for its manifest over its socket. `./deploy.sh --screen` does that step alone: the first time, or after a
-failure.
+that account start and do nothing else with. The unit, as `sala-screen-build`, takes `main` into the checkout and installs the locked
+wheels. Root's part is to restart both units, and sala-web counts as started once it answers for its manifest. `./deploy.sh --screen` does
+that step alone: the first time, or after a failure.
 
 - Nothing of this runs while the setting is empty, and nothing is touched where the two units are not both enabled.
+- A second machine that still runs the units of an earlier setup, under the operator account, is not updated, and each release's summary
+  says so until it is moved (*The screen server's account*).
 - A failure is written in the release's summary line (`screen server: NOT updated (…)`). It does not fail or roll back the release, and
   the next deploy tries again. Until then the second machine draws the screens of the older commit.
 - It takes `main`, never a named commit: after a rollback, or when `main` has moved on, the summary says `updated to main (…)`.

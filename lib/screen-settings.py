@@ -187,9 +187,10 @@ WORDS = {
 }
 
 CERTIFICATE = """\
-The second machine's root step takes these settings and fetches its certificate (docs/web-proxy.md, *The screen server's account*):
-  sudo bash <checkout>/web/contrib/sala-screen-account install --settings ~/.config/sala-screen --allow <sessions' address:port>
-  sudo bash <checkout>/web/contrib/sala-screen-account cert <SALA_SCREEN_NAME>
+The second machine's root step takes these settings and fetches its certificate, from a clone only root can change
+(docs/web-proxy.md, *The screen server's account*):
+  sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account install --settings ~/.config/sala-screen --allow <sessions' address:port>
+  sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account cert <SALA_SCREEN_NAME>
 The second runs `tailscale cert`. It expires after 90 days: run it again before then."""
 
 

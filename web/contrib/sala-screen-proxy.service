@@ -22,6 +22,7 @@ EnvironmentFile=/etc/sala-screen/env
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=XDG_RUNTIME_DIR=/run
 Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=+nft list chain inet sala_screen output
 # env(1) after the settings file, so no setting can move the listener off loopback
 ExecStart=/usr/bin/env SALA_SCREEN_BIND=127.0.0.1 /opt/sala-screen/checkout/web/contrib/sala-screen-proxy
 Restart=on-failure

@@ -8,14 +8,23 @@
 
 # screen_remote <commit>: 0 = moved to the commit and answering, 10 = nothing to do, 11 = no screen server is set up and enabled
 # on this machine (nothing touched), 12 = updated to main, which is not that commit (the last line names it), anything else =
-# failed, with why on the last line. The work itself is root's unit sala-screen-update.service (web/contrib), which the releasing
-# account may start and nothing more: it takes main, not a commit. No unit of the releasing account is read, made or started.
+# failed, with why on the last line. The work itself is the system unit sala-screen-update.service (web/contrib), which the releasing
+# account may start and nothing more: it takes main, not a commit. No unit of the releasing account is made or started; one left from
+# before the server had its own account is a failure, so that a server nothing updates any more is said at every release.
 screen_remote() {
     set -u
     local sha="$1" co="${SALA_SCREEN_ROOT:-}/opt/sala-screen/checkout" mark="$HOME/.local/state/sala-screen/deployed" u state head="" current=1
     local units=(sala-screen-web.service sala-screen-proxy.service) update=sala-screen-update.service
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "not a 40-hex commit: $sha"; return 1; }
-    [ -e "$co/.git" ] || return 11
+    if [ ! -e "$co/.git" ]; then
+        [ -e "$HOME/salamander-screen/.git" ] || return 11
+        state="$(XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user is-enabled "${units[0]}" 2>/dev/null)"
+        case "$state" in disabled|masked|not-found) return 11 ;; esac
+        echo "it still runs under this account and is no longer updated; docs/web-proxy.md, The screen server's account, moves it"
+        return 1
+    fi
+    # the checkout is another account's, and what main holds runs as that account: its HEAD is taken only as a commit
+    at() { local c; c="$(timeout 5 head -c 40 "$co/.git/HEAD" 2>/dev/null | tr -d '\0')"; [[ "$c" =~ ^[0-9a-f]{40}$ ]] && printf '%s' "$c"; }
     for u in "${units[@]}"; do
         state="$(systemctl is-enabled "$u" 2>/dev/null)"
         case "$state" in
@@ -25,14 +34,14 @@ screen_remote() {
         esac
     done
     # a detached checkout: HEAD is the commit, read with no git, which refuses another account's repository
-    read -r head 2>/dev/null < "$co/.git/HEAD" || head=""
+    head="$(at)"
     [ "$(cat "$mark" 2>/dev/null)" = "$sha $head" ] || current=0
     for u in "${units[@]}"; do systemctl is-active --quiet "$u" || current=0; done
     [ "$current" = 0 ] || return 10
     rm -f "${mark:?}"
     systemctl --no-ask-password start "$update" || { echo "$update failed (journalctl -u $update -u ${units[0]} -u ${units[1]})"; return 1; }
     for u in "${units[@]}"; do systemctl is-active --quiet "$u" || { echo "$u is not running after the update"; return 1; }; done
-    read -r head 2>/dev/null < "$co/.git/HEAD" || head=""
+    head="$(at)"; [ -n "$head" ] || { echo "$co names no commit after the update"; return 1; }
     mkdir -p "${mark%/*}" && printf '%s\n' "$sha $head" > "$mark" || { echo "cannot write $mark"; return 1; }
     [ "$head" = "$sha" ] || { echo "${head:0:9}"; return 12; }
 }

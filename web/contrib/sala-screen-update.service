@@ -1,13 +1,17 @@
 [Unit]
 Description=Bring the screen server to origin/main and restart it
 Documentation=file:/opt/sala-screen/checkout/docs/web-proxy.md
-# A release starts this through the polkit rule of sala-screen-account. It takes no argument and runs no file of the checkout:
-# root fetches, installs the locked wheels and restarts. The server itself runs as its own account.
+# A release starts this through the polkit rule of sala-screen-account. It takes no argument. main decides what the environment's
+# install runs (its interpreter, a build backend, a .pth file), whatever uv's flags say, so all of it runs as an account of its own
+# that holds nothing: sala-screen-build owns the code, the environment, their Python and the cache, and the server only reads them.
+Requires=sala-screen-firewall.service
+After=sala-screen-firewall.service network-online.target
 Wants=network-online.target
-After=network-online.target
 
 [Service]
 Type=oneshot
+User=sala-screen-build
+Group=sala-screen-build
 UMask=0022
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/opt/sala-screen
@@ -16,14 +20,29 @@ Environment=UV_CACHE_DIR=/opt/sala-screen/cache
 Environment=UV_PYTHON_PREFERENCE=only-managed
 Environment=UV_LINK_MODE=copy
 NoNewPrivileges=yes
-ProtectHome=yes
+CapabilityBoundingSet=
 ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+SystemCallFilter=@system-service
 ReadWritePaths=/opt/sala-screen
+InaccessiblePaths=-/etc/sala-screen -/run/postgresql -/run/tailscale -/run/docker.sock
 TimeoutStartSec=480
-ExecStart=git -C /opt/sala-screen/checkout fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
+# a start that ignores the unit's dependencies would come this far without the limits
+ExecStartPre=+nft list chain inet sala_screen output
+ExecStart=git init --quiet /opt/sala-screen/checkout
+ExecStart=git -C /opt/sala-screen/checkout fetch --quiet https://github.com/howardpark-ai/salamander +refs/heads/main:refs/remotes/origin/main
 ExecStart=git -C /opt/sala-screen/checkout checkout --quiet --force --detach refs/remotes/origin/main
-# wheels only, and not the project: nothing of the checkout is built or run here
 ExecStart=uv sync --quiet --frozen --no-build --no-install-project --no-dev --python 3.12 --project /opt/sala-screen/checkout/web
-ExecStart=systemctl restart sala-screen-web.service sala-screen-proxy.service
-ExecStart=/bin/sh -c 'test ! -e /etc/sala-screen/env || curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors --max-time 5 --output /dev/null --unix-socket /run/sala-screen/web.sock http://localhost/manifest.webmanifest'
+# the one step root takes (the +): it reads nothing the steps above wrote
+ExecStart=+systemctl restart sala-screen-web.service sala-screen-proxy.service
