@@ -21,7 +21,7 @@ When unsure, the check stays. A new check follows the same rule.
 Counts are the `ok` lines of a passing run.
 
 `web/` (sala-web) is outside this rule: it has its own pytest suite, `web/tests/`, run
-by CI's `web-shard` jobs (gathered in the `web` check) for a change under `web/` or `.github/`, or to a `lib/` or `bin/` file a web test names (not for a fast-lane change), and documented in `web/README.md` (*Develop*, *Deploying*) and in
+by CI's `web-shard` jobs (gathered in the `web` check) for a change under `web/` or `.github/`, or to a `lib/` or `bin/` file a web test names (not for a fast-lane change), and documented in `web/docs/develop.md` and `web/docs/deploying.md` and in
 CONTRIBUTING.md (*web/*).
 
 ## Totals

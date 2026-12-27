@@ -1,4 +1,4 @@
-# One request on sala-job-door.socket, run as the second user. Fill in @SECOND_USER@ and @LOGIN_USER@ (web/README.md).
+# One request on sala-job-door.socket, run as the second user. Fill in @SECOND_USER@ and @LOGIN_USER@ (web/docs/spec/jobs-read-only.md).
 [Unit]
 Description=One request of the second user's job command (sala-job-door)
 X-Model-Lane=none

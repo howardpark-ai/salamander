@@ -1,4 +1,4 @@
-"""The button on the emergency page (emergency_button.py, routes_emergency.py; web/readme/218-the-emergency-link.md): the owner's way in with only a phone,
+"""The button on the emergency page (emergency_button.py, routes_emergency.py; web/docs/spec/emergency-link.md): the owner's way in with only a phone,
 while the board server does not answer.
 
 The board server is a stand-in on loopback that can say yes or no, answer with an error, stay silent or drop the connection; the pass is test_signin_check.py's

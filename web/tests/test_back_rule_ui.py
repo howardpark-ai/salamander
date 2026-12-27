@@ -1,4 +1,4 @@
-"""The one rule of Back on a phone (app.js, "selection, address, history"; web/README.md, *Back*): Back closes the open panel, menu or dialog first; else it shows the page
+"""The one rule of Back on a phone (app.js, "selection, address, history"; web/docs/spec/back.md, *Back*): Back closes the open panel, menu or dialog first; else it shows the page
 that was shown before; it leaves sala only from the first screen. Driven in a headless Chromium at 390 px with the browser's own history and real taps (DevTools `Input`),
 a sentinel page before sala so that leaving it can be asserted.
 

@@ -88,7 +88,7 @@
     return reg ? reg.pushManager.getSubscription() : null;
   }
   // the registration once its worker is active. Not navigator.serviceWorker.ready, which answers only a page under the worker's scope: a page at the
-  // root of the address (web/readme/250-hosts.md) is outside it and would wait for ever
+  // root of the address (web/docs/spec/hosts.md) is outside it and would wait for ever
   const activeOf = (reg) => new Promise((resolve, reject) => {
     const w = reg.installing || reg.waiting;
     if (reg.active || !w) return resolve(reg);

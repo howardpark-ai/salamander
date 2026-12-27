@@ -120,7 +120,7 @@ machine, at, why}]}`.
 
 ## The web UI
 
-Same page and same queue as the New session form (`web/README.md`, *Quick sessions*): a form of its own at `/side?…`.
+Same page and same queue as the New session form (`web/docs/spec/quick-sessions.md`, *Quick sessions*): a form of its own at `/side?…`.
 A segmented switch **New session | Quick session** at the very top of the page (the look of the scope selector, the same on both
 forms) moves between the two; there are no loose text links. **The Discuss link of stackshot,
 `https://<the web UI address>/side?<id>`, opens the form with the item filled in** (the id is everything after `side?` up to the first `&`,
@@ -143,4 +143,4 @@ and the button waits. A board item alone also needs its project page (looked up 
 
 The sidebar and the overview group a side session by its record (`kind`, `origin`, `project`): a fork under the group its origin has
 now, a discuss session under its item's project, with no role; no record, or none that leads to a project, is `Unregistered` as for any
-session on no page. sala-web reads the `.side` file, read-only (web/README.md, *Sidebar*).
+session on no page. sala-web reads the `.side` file, read-only (web/docs/spec/sidebar.md, *Sidebar*).

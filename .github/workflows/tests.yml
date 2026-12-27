@@ -272,7 +272,7 @@ jobs:
           SHARDS_RESULT: ${{ needs.suites-shard.result }}
         run: '[ "$SHARDS_RESULT" = success ] || { echo "the suites-shard jobs ended as $SHARDS_RESULT"; exit 1; }'
   web-shard:
-    # The web app under web/: its own pytest, the way its README runs it, in eight shards that run side by side (the serial
+    # The web app under web/: its own pytest, the way web/docs/develop.md runs it, in eight shards that run side by side (the serial
     # job took about 71 minutes on a two-CPU hosted runner for 2152 tests, too near the timeout). Each shard runs its share of the
     # test files serially (.github/scripts/web-shard.sh deals them out by their recorded times, web/tests/timings.json, so a new
     # file is picked up by its name and weighs the median until a refresh records it: SHARDING BY RECORDED TIMES above); no

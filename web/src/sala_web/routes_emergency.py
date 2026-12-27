@@ -1,4 +1,4 @@
-"""The emergency page: what the link opens, and the button (web/readme/218-the-emergency-link.md; emergency.py issues and keeps).
+"""The emergency page: what the link opens, and the button (web/docs/spec/emergency-link.md; emergency.py issues and keeps).
 
   GET  /app-signin/link    a page with one button. The link's code is after its "#", which a browser never sends, so no log on the way holds it and a fetch of
                            the address alone uses nothing up; the page's script moves it into the form. Where the button works (emergency_button.py), the owner's

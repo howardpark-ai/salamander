@@ -1,4 +1,4 @@
-"""The Account section of the /v3 ⋯ menu (static/v3-menu.js paintAccount, v3-menu.css; web/readme/045-the-account.md).
+"""The Account section of the /v3 ⋯ menu (static/v3-menu.js paintAccount, v3-menu.css; web/docs/spec/account.md).
 
 A headless Chromium at 390 x 844 and 1280 x 800, light and dark (skipped where none is installed; GitHub CI runs it). api/account is answered by a script
 put in the page before it loads (the route itself is test_account.py), so every case is the same page with a different answer. All addresses are invented.

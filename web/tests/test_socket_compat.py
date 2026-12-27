@@ -1,4 +1,4 @@
-"""The socket and state settings after the units were renamed to sala-web (README, *Renamed units*): SALA_WEB_SOCKET and
+"""The socket and state settings after the units were renamed to sala-web (web/docs/renamed-units.md): SALA_WEB_SOCKET and
 SALA_WEB_STATE_DIR pin the paths (sala's config file is read after the environment), and the old socket paths are kept working for one release by a symlink the app makes at start, only when the
 old path's parent directory exists."""
 

@@ -1,4 +1,4 @@
-"""The emergency button in a headless Chromium at a phone's width, 390 x 844 (web/readme/218-the-emergency-link.md; skipped where no browser is installed).
+"""The emergency button in a headless Chromium at a phone's width, 390 x 844 (web/docs/spec/emergency-link.md; skipped where no browser is installed).
 
 The board server is an address nothing answers on, and the browser sends the identity header on every request, as the proxy in front would. The owner opens the
 address alone, sees one button, taps it and is in the app; the address is made up.

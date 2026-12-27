@@ -1,4 +1,4 @@
-"""The signed-in account of a request (account.py, GET /api/account, web/readme/045-the-account.md) and the sign-in log.
+"""The signed-in account of a request (account.py, GET /api/account, web/docs/spec/account.md) and the sign-in log.
 
 The source is a real HTTP server on a unix socket (and once on a loopback port) in this process that answers like a sign-in proxy's userinfo and records what
 it was sent; the clock the cache reads is a fake the test moves. The log lives in a temporary folder pytest removes. Every address is a@example.com or like it.

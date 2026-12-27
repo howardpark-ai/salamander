@@ -1,4 +1,4 @@
-"""The board server's answer decides who may use the web server (signin_gate.py, web/readme/217-the-sign-in-check.md), on where SALA_SIGNIN_CHECK_URL names a board
+"""The board server's answer decides who may use the web server (signin_gate.py, web/docs/spec/sign-in-check.md), on where SALA_SIGNIN_CHECK_URL names a board
 server or SALA_SIGNIN_CHECK_DECIDES is on.
 
 The board server is a stand-in on loopback that answers yes, no or nothing (503) per address; the pass is test_signin_check.py's stand-in script. The

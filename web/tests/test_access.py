@@ -1,4 +1,4 @@
-"""With an owner list sala-web answers only the owner (access.py, web/readme/046-the-owner.md).
+"""With an owner list sala-web answers only the owner (access.py, web/docs/spec/owner.md).
 
 Held, no browser, the route list read from the app itself:
   - every route is declared in access.LEVELS, and every declaration names a route; an undeclared path is the owner's;

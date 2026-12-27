@@ -1,4 +1,4 @@
-"""The button on the emergency page: the owner's way in with only a phone, while the board server does not answer (web/readme/218-the-emergency-link.md).
+"""The button on the emergency page: the owner's way in with only a phone, while the board server does not answer (web/docs/spec/emergency-link.md).
 
 This decides; emergency.py keeps what is counted and issued; routes_emergency.py is the page. The button exists only where the board server's answer decides who
 may use this server (signin_gate.py), SALA_OWNER_EMAILS names the owner, and a proxy in front says who is asking. A press opens a session only when

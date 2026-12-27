@@ -900,7 +900,7 @@ details.notice:where(:not([data-ss-fragment] *)) { background: transparent; }
   color: var(--accent-on-solid, var(--accent-text)); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
 :root { --ctl: 32px; }   /* a control's size: 32px with a mouse, 44px under a finger; every page loads it */
 @media (pointer: coarse) { :root { --ctl: 44px; } }
-/* The slim touch control: the one place a one-line row's button stays slim under a finger (the style guide, web/README.md). Every other control takes the
+/* The slim touch control: the one place a one-line row's button stays slim under a finger (the style guide, web/docs/spec/look.md). Every other control takes the
    44px --ctl on a phone; a button in a one-line row (the composer's Send, the update strip's Reload) takes this class instead, so the row does not grow.
    It sets --ctl to 30px on the element (a size written as var(--ctl) is then 30px: Send and Reload do), and its
    44px tap area is an ::after box that reaches 7px past the drawn button on every side and takes no room, the way the paperclip's negative margins give it

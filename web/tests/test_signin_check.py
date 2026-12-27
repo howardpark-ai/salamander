@@ -1,4 +1,4 @@
-"""The question to the board server (signin_check.py, web/readme/217-the-sign-in-check.md): what is sent, how the reply is read, which door a request came
+"""The question to the board server (signin_check.py, web/docs/spec/sign-in-check.md): what is sent, how the reply is read, which door a request came
 in by and how a member's name is written in a log line. What is done with the answer is test_signin_gate.py's.
 
 The board server is a stand-in on loopback; the pass is a stand-in script's (SALA_STACKSHOT_KEY_PY). Addresses are made up.

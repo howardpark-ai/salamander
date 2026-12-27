@@ -1,6 +1,6 @@
 # cm6-composer: the source of `static/vendor/cm6-composer.min.js`
 
-CodeMirror 6 bundled as one classic script for sala's composer (`web/README.md`, *The composer*). Only the
+CodeMirror 6 bundled as one classic script for sala's composer (`web/docs/spec/composer.md`, *The composer*). Only the
 bundled output is used by the app; this directory is the recipe that reproduces it and is not wired into CI or the deploy.
 The repo has no npm build, so the bundle is built in a scratch directory and the output committed, the way `marked.min.js`
 and `purify.min.js` are vendored. Nothing is loaded from a CDN at runtime.
@@ -18,7 +18,7 @@ and an empty item ending it, Tab and Shift+Tab as indent, Ctrl+arrows, every key
 variables, a placeholder in a compartment: the bundle's own `div` over the empty line, outside the contenteditable), `resetDoc(view, text)` (the text replaced, the undo history started over, no change
 event), `setPlaceholder(view, text)`, plus `EditorView`, `EditorState`, `EditorSelection`, `LIST_RE`, `indentItem(view, outdent)` (the Tab and Shift+Tab command, for the phone's buttons), `onNumberedLine(state)` and `versions`. It also
 sets `EditorView.EDIT_CONTEXT = false`, so that on Android the keyboard stays with the contenteditable (the keyboard's image
-insertion; `web/README.md`). The comments in `entry.js` say how each rule is implemented. The document is always the plain
+insertion; `web/docs/spec/composer.md`). The comments in `entry.js` say how each rule is implemented. The document is always the plain
 text that is sent: the dot and the indent of a list item are drawn, never typed.
 
 There is no markdown parser in it: the list rule is the composer's own regular expression (`LIST_RE`), as it was before

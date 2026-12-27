@@ -1,6 +1,6 @@
 """The debug logs' common ground (temporary, Wed Oct 14th 2026): a file of JSON objects, one a line, that a page posts
 records to, with the server's UTC time in "ts"; capped, trimmed and rotated. One log uses it now: the timing log
-(timingdebug.py, README "Timing": where a page load's milliseconds went); the input debug, its first user, was retired on
+(timingdebug.py, web/docs/spec/composer.md "Timing": where a page load's milliseconds went); the input debug, its first user, was retired on
 Thu Oct 15th 2026, and the paste probe (Fri Oct 30th 2026) with it. Remove with the last of them.
 
 Payloads cannot land here even by mistake: a POST body is capped (MAX_BODY), every string in a record is cut to MAX_STR
