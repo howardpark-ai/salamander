@@ -23,44 +23,27 @@
 # SAFETY: every kill is a `kill -9` of ONE pid whose /proc/<pid>/exe is the suite's own compiled fake claude and whose
 # /proc/<pid>/environ names this suite's temporary HOME (tests/lib.sh kill_fake_claude). The tmux server is a private socket
 # (tmux -L sala-continuedin-<pid> -f /dev/null, SALA_TMUX_SOCKET pointing at it), HOME is a mktemp -d (locked with flock while the
-# suite runs, removed by the EXIT trap pass or fail), the claude is tests/fake-claude.c; no real pane, server, ~/.claude or claude
-# process is read or touched, and the suite refuses to start if any of that is not so. Posts go to a file.
+# suite runs, removed by sandbox_cleanup pass or fail), the claude is tests/fake-claude.c; no real pane, server, ~/.claude or claude
+# process is read or touched (tests/lib.sh, sandbox_init). Posts go to a file.
 # Usage: bash tests/continuedin.sh   (exit 0 = pass; ~60 s)
 set -u
-unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
-      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_CONTINUED_IN SALA_BARE_REVIVE
+unset SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
+      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_BOOT_ID SALA_CONTINUED_IN SALA_BARE_REVIVE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_TZ=Etc/UTC SALA_CONFIG=/dev/null
-case "$HOME" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "continuedin: HOME is not a temporary directory ($HOME) - refusing to run"; exit 1;; esac
-exec 7< "$HOME"; flock -n 7 || { rm -rf "$HOME"; exit 1; }   # the temp folder is locked for the run (systemd-tmpfiles ageing honors it)
+sandbox_init --tmux --fake-claude
 as_op_unit   # the guarded verbs this suite runs itself (adopt) stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-FAKEBIN="$HOME/.local/share/claude/versions/9.9.9"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$FAKEBIN" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/systemd-run"
 cat > "$HOME/.local/bin/systemctl" <<'EOF'
 #!/bin/bash
 case "$*" in *is-active*) exit 3 ;; *is-system-running*) echo running; exit 0 ;; *cat*tmux.service*) exit 1 ;; *) exit 0 ;; esac
 EOF
-chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; : > "$POSTS"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
+chmod +x "$HOME/.local/bin/systemctl"
+: > "$POSTS"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off SALA_BARE_REVIVE=off   # the other watches: not under test
-SALA="$ROOT/bin/salamander"; SOCK="sala-continuedin-$$"; T="tmux -L $SOCK -f /dev/null"
-export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-case "$SOCK" in sala-continuedin-*) ;; *) echo "continuedin: not a private socket - refusing to run"; exit 1;; esac
 WLOG="$HOME/.claude/salamander-watch.log"; : > "$WLOG"
-cleanup() {
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    kill_fake_claude "$FAKEBIN"
-    exec 7<&-; rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+lib_r common.sh; COMMON=$LIB_FILE; lib_r continuedin.sh; CONTLIB=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 tick() { "$SALA" watch >/dev/null 2>&1; }
 cont() { "$SALA" watch --continued >/dev/null 2>&1; }
@@ -166,7 +149,8 @@ PAD=$(printf 'z%.0s' $(seq 1 90))
 } > "$TD/$BIG.jsonl"
 AFTER=$(( $(stat -c %s "$TD/$BIG.jsonl") - $(grep -abo '"type":"continued-in"' "$TD/$BIG.jsonl" | head -1 | cut -d: -f1) ))
 [ "$AFTER" -gt 60000 ] && ok "the record is $AFTER bytes from the end of the file" || bad "the record is only $AFTER bytes from the end"
-cr() { ( unset SALA_CONTINUED_TAIL; [ -z "${1:-}" ] || SALA_CONTINUED_TAIL=$1; . "$ROOT/lib/continuedin.sh"; cont_record "$BIG"; rc=$?; echo "$rc $CONT_NEXT $CONT_EP $SALA_CONTINUED_TAIL" ); }
+# shellcheck source=/dev/null
+cr() { ( unset SALA_CONTINUED_TAIL; [ -z "${1:-}" ] || SALA_CONTINUED_TAIL=$1; . "$CONTLIB"; cont_record "$BIG"; rc=$?; echo "$rc $CONT_NEXT $CONT_EP $SALA_CONTINUED_TAIL" ); }
 T0=$(date +%s%N); R=$(cr); MS=$(( ($(date +%s%N) - T0) / 1000000 ))
 [ "${R%% *}" = 0 ] && [ "$(cut -d' ' -f2 <<< "$R")" = "$(uuid 31)" ] && [ "$(cut -d' ' -f3 <<< "$R")" = "$E" ] && ok "found: the next id and the record's time (default window)" || bad "cont_record: $R"
 [ "$MS" -lt 1000 ] && ok "and fast: $MS ms (the bash slicing it replaced took seconds on this file)" || bad "cont_record took $MS ms"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/run.sh names scratch a suite left behind: after the suites, a bare `tmp.XXXXXXXXXX` that appeared in the temp folder during the
+# tests/run.sh names scratch a suite left behind: after the suites, a bare `tmp.XXXXXXXXXX` or a shared-sandbox `sala-t.XXXXXX` that appeared in the temp folder during the
 # run is listed with what is in it (which says whose it is), and nothing is removed or failed for it. Two fake suites in a copy of the
 # runner: one that cleans up after itself (no note), one that leaves a folder (the note names the folder and its contents); the run's own
 # folder is gone either way.
@@ -34,6 +34,16 @@ d=$(ls -A "$T/scr" | head -1)
 [ "$RC" = 0 ] && grep -q 'scratch left in' <<< "$OUT" && grep -qF "$T/scr/$d: " <<< "$OUT" && grep -q '\.claude' <<< "$OUT" && grep -q 'fake\.log' <<< "$OUT" \
     && ok "the note names the folder and what is in it; the run still passes" || bad "note: rc=$RC — $OUT"
 rm -rf "$T/scr/$d"
+
+echo "== a suite that leaves a shared-sandbox folder: named too"
+cat > "$T/tests/leakbox.sh" <<'EOS'
+#!/usr/bin/env bash
+d=$(mktemp -d "${TMPDIR:-/tmp}/sala-t.XXXXXX"); : > "$d/fake.log"; echo "  ok   leakbox"
+EOS
+run leakbox
+d=$(ls -A "$T/scr" | head -1)
+case "$d" in sala-t.??????) [ "$RC" = 0 ] && grep -qF "$T/scr/$d: fake.log" <<< "$OUT" && ok "the note names the sandbox folder and what is in it" || bad "note: rc=$RC — $OUT" ;; *) bad "unexpected: $d" ;; esac
+[ -z "$d" ] || rm -rf "$T/scr/$d"
 
 echo "runsh: $([ "$fail" = 0 ] && echo pass || echo FAIL)"
 exit $fail
