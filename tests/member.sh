@@ -13,6 +13,7 @@
 #   GitHub tokens  --github-app-slug writes app.json and the fetch units; a failed fetch fails the unit; an app.json with a key is refused
 #   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
 #   the way back   way-back-test.sh on stubs: it retires what it started, and touches nothing but a throwaway's name
+#   the listener   its config is one a Caddy without fallback_sni takes (2.6.2); a proxy that does not stay up fails the install with its log
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
 # Usage: bash tests/member.sh   (exit 0 = pass; seconds)
 set -u
@@ -35,6 +36,24 @@ REALTMUX=$(command -v tmux) || REALTMUX=tmux
 for c in claude uv caddy ttyd tmux systemctl loginctl ssh; do
   printf '#!/bin/sh\necho "%s $*" >>"%s/calls"\n' "$c" "$T" >"$T/bin/$c"; chmod +x "$T/bin/$c"
 done
+# caddy refuses the option 2.6.2 does not know; systemctl shows the proxy as systemd would after starting that caddy on the rendered file,
+# or in the state $T/proxy-state and $T/proxy-restarts name; journalctl holds what that caddy said. sleep returns at once.
+cat >"$T/bin/caddy" <<EOF
+#!/bin/sh
+echo "caddy \$*" >>"$T/calls"
+[ "\$1" != adapt ] || ! grep -n '^[[:space:]]*fallback_sni' "\$3" >/dev/null || { echo "Error: unrecognized global option: fallback_sni" >&2; exit 1; }
+EOF
+cat >"$T/bin/systemctl" <<EOF
+#!/bin/sh
+echo "systemctl \$*" >>"$T/calls"
+case "\$*" in
+  *"show -p ActiveState "*) if [ -e "$T/proxy-state" ]; then cat "$T/proxy-state"; elif caddy adapt --config "\$HOME/.config/sala-member/Caddyfile" 2>"$T/journal"; then echo active; else echo activating; fi ;;
+  *"show -p NRestarts "*) if [ -e "$T/proxy-restarts" ]; then echo . >>"$T/asked"; wc -l <"$T/asked"; else echo 0; fi ;;
+esac
+EOF
+printf '#!/bin/sh\necho "journalctl $*" >>"%s/calls"\ncat "%s/journal"\n' "$T" "$T" >"$T/bin/journalctl"
+rm "$T/bin/sleep"; printf '#!/bin/sh\n' >"$T/bin/sleep"
+chmod +x "$T/bin/caddy" "$T/bin/systemctl" "$T/bin/journalctl" "$T/bin/sleep"
 printf 'proxy-key-for-tests\n' >"$T/secret/proxy.key"; printf 'CERT\n' >"$T/secret/tls.crt"; printf 'KEY\n' >"$T/secret/tls.key"
 mkdir -p "$H/.claude"
 printf '{"model": "keep-me", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}\n' >"$H/.claude/settings.json"
@@ -68,6 +87,13 @@ is "units are in place" '[ -s "$U/sala-web.service" ] && [ -s "$U/sala-web-ttyd.
 is "the script the update timer runs is there and parses" '[ -x "$ROOT/contrib/member/update.sh" ] && bash -n "$ROOT/contrib/member/update.sh"'
 is "units are enabled" 'grep -q "^systemctl --user enable --now .*sala-web.socket .*sala-member-proxy.service .*sala-member-update.timer" "$T/calls"'
 is "the Caddyfile has no placeholder left and asks sala-web first" '! grep -q "@[A-Z]*@" "$H/.config/sala-member/Caddyfile" && grep -q "forward_auth" "$H/.config/sala-member/Caddyfile"'
+is "a Caddy without fallback_sni takes the listener's config" 'run caddy adapt --config "$H/.config/sala-member/Caddyfile"'
+printf 'activating\n' >"$T/proxy-state"; printf 'Error: the unit says why\n' >"$T/journal"
+out=$(run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" 2>&1); rc=$?; rm "$T/proxy-state"
+is "a proxy that does not come up fails the install with the unit's log" '[ $rc != 0 ] && case "$out" in *"the unit says why"*"sala-member-proxy.service did not stay up"*) true ;; *) false ;; esac && case "$out" in *"member install: done"*) false ;; esac'
+: >"$T/proxy-restarts"
+out=$(run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" 2>&1); rc=$?; rm "$T/proxy-restarts" "$T/asked"
+is "a proxy that is active but restarts fails the install" '[ $rc != 0 ] && case "$out" in *"did not stay up"*) true ;; *) false ;; esac'
 is "the listener's log leaves the proxy key out" 'grep -q "request>headers>X-Stackshot-Proxy-Key delete" "$H/.config/sala-member/Caddyfile"'
 is "the proxy key is in no file the install wrote" '! grep -rq "proxy-key-for-tests" "$H" "$T/out" "$T/out2"'
 for bad_email in 'a@b.test$(touch x)' 'a b@c.test' ''; do
@@ -110,7 +136,7 @@ is "nothing was asked over ssh" '! grep -q "^ssh " "$T/calls"'
 
 # one of two machines: its own HOME with the checkout linked at ~/salamander. The certificate and key are another user's file (the
 # root-owned /etc/hosts stands in), so a chmod of them would fail the run.
-printf '#!/bin/sh\necho "caddy $*" >>"%s/calls"\n' "$T" >"$T/bin/caddy"; chmod +x "$T/bin/caddy"
+printf '#!/bin/sh\necho "caddy $*" >>"%s/calls"\n[ "$1" != adapt ] || ! grep -q "^[[:space:]]*fallback_sni" "$3"\n' "$T" >"$T/bin/caddy"; chmod +x "$T/bin/caddy"
 NH="$T/n"; NU="$NH/.config/systemd/user"; NCFG="$NH/.config/salamander/config"
 mkdir -p "$NH"; ln -s "$ROOT" "$NH/salamander"
 node() { env -i HOME="$NH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$NH/salamander/contrib/member/install.sh" \

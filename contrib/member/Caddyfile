@@ -2,9 +2,9 @@
 	# no admin port (any local user could reconfigure through it) and no certificate of Caddy's own: the VM's maker placed one
 	admin off
 	auto_https off
-	# a caller that sends no server name, or an unknown one, still gets the placed certificate (the caller pins it)
+	# a caller that sends no server name, or an unknown one, still gets the placed certificate (the caller pins it). No fallback_sni:
+	# Caddy 2.6.2 refuses the option and does not start, and with one certificate an unknown name gets it anyway
 	default_sni member
-	fallback_sni member
 	# an error line (an upstream that is down) carries the request's headers: the proxy key is left out of it
 	log default {
 		format filter {
