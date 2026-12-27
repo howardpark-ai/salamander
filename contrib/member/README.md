@@ -65,24 +65,67 @@ and no sign-in of a person's is copied in.
 
 The VM itself comes from stackshot's VM recipe, `vm/create.py` (if stackshot's `main` has none yet, it is on
 howardpark-ai/stackshot pull request 1867). Create it with `--account NAME`, the account whose home and clone paths the sessions
-expect (the default is `member`). On top of it, whoever makes the VM installs the programs under "Before it" and clones this repository to `~/salamander`. The recipe's
-guest already holds the three files the install asks for:
+expect (the default is `member`). On top of it, whoever makes the VM installs the programs under "Before it" and clones this repository to `~/salamander`.
+
+First put stackshot on the VM, which the recipe does not place, and join it with a token minted for this VM. For
+`--github-app-slug` below, the checkout must include the `vm-github-tokens` command (howardpark-ai/stackshot pull request 1932,
+merged).
+
+    git clone https://github.com/howardpark-ai/stackshot ~/stackshot
+    ~/stackshot/bin/stackshot client install --url https://board.example.com --token-file FILE
+
+`salamander retire` asks stackshot through `~/stackshot` what a session still moves, and refuses when it cannot ask.
+
+Then run the install. The recipe's guest already holds the three files it asks for:
 
     ~/salamander/contrib/member/install.sh --node --board example --email person@example.com \
         --proxy-key-file /etc/stackshot-vm/relay.key --tls-cert /etc/stackshot-vm/tls.crt --tls-key /etc/stackshot-vm/tls.key \
-        --mcp-url https://board.example.com/mcp --agent example-builder
+        --mcp-url https://board.example.com/mcp --agent example-builder \
+        --github-app-slug example-app --github-app-dir "$HOME/.config/example-app"
 
-- **stackshot** needs a checkout on the VM, which the recipe does not place. Join it with a token minted for this VM:
-
-      git clone https://github.com/howardpark-ai/stackshot ~/stackshot
-      ~/stackshot/bin/stackshot client install --url https://board.example.com --token-file FILE
-
-  `salamander retire` asks stackshot through `~/stackshot` what a session still moves, and refuses when it cannot ask.
 - **Model access** is the VM's own AWS key, made for this VM, in `~/.aws/credentials`. Outside the member block of
   `~/.config/salamander/config` set `SALA_LANE_BEDROCK_PROFILE` and `SALA_LANE_BEDROCK_REGION`, then run
   `salamander lane default bedrock`. A second install keeps both.
-- **Git and `gh`** use whatever the machine side placed there, such as a GitHub App key. The install places none.
+- **GitHub tokens.** `--github-app-slug SLUG` (the App's slug) with `--github-app-dir DIR` (where your git and
+  `gh` tooling reads the App's `app.json`) makes the VM fetch its own short-lived tokens with `stackshot` (on
+  `PATH` at install time, else the checkout above) and places no private key. The fetch uses this VM's machine token,
+  and the server's `[vm_github] machine` setting must name that token. The install writes `DIR/app.json`
+  (`tokens_file` and `slug`) and enables `sala-github-tokens.timer`, which runs `stackshot client vm-github-tokens` at boot and every
+  30 minutes into `DIR/github-tokens.json`; a token lasts one hour. A failed fetch keeps the old file and leaves
+  `sala-github-tokens.service` failed (`systemctl --user --failed`; `journalctl --user -u sala-github-tokens`). An `app.json` that holds
+  anything else, such as a key, is left untouched and the install refuses. A later install without the two flags leaves an
+  enabled timer running; `systemctl --user disable --now sala-github-tokens.timer` stops it. Clone with `https` remotes.
+- **A daily spend stop.** See below; give the install its two flags.
+- **Git and `gh`** use whatever the machine side placed there. The install sets up neither.
 - **Tests run in the VM.** Its firewall refuses the private networks, so do not install a test launcher or a hook there that sends
   test or build commands to another machine.
 - **The way back** is to push, `salamander retire NAME` in the VM, and start a new session on the first machine. `way-back-test.sh`
   tries both halves with a throwaway session.
+
+## A daily spend stop (`--node`)
+
+The stop is a guard against a session that runs away with the VM's model key. It is off until the install is given both flags, and
+neither has a default:
+
+    ~/salamander/contrib/member/install.sh --node ... --daily-model-usd 40 --model-day-start 00:00+09:00
+
+`--daily-model-usd` is the limit in US dollars a day, counted at list price. `--model-day-start` is when the day begins, a time
+of day and its offset from UTC. The install adds hooks to `~/.claude/settings.json`; sessions started after it have them.
+
+At the limit, a prompt, a tool call and a compaction are refused, and a running turn ends before its next model call. The reason shown
+names the spend, the limit and when the day ends, and each refusal is a line in `~/.local/state/salamander/model-spend-stop.log`. The
+next day starts at zero. When the spend cannot be counted (a transcript that cannot be read, a usage line that does not parse) model use
+is refused too, and the reason says what failed. An unreadable file is tried again each time; a bad line refuses until the day ends.
+
+To change the limit, run the install again with both flags. A later install without them leaves the stop as it is;
+`--daily-model-usd off` takes it out. To work on past the limit, change it from the VM's shell.
+
+It is not a wall, and the AWS account's own budget is still the bill's last word:
+
+- A session with administrator rights in the VM, or one that edits the settings or the files the count is read from, gets around it.
+- Usage that leaves no transcript is not counted: `claude -p --no-session-persistence`, Claude Code's own side calls, and anything
+  that calls the model another way.
+- The count is an estimate at list price. Regional and fast-mode premiums are not added, and a model with no price is counted at the
+  dearest one.
+- A reply already under way is finished, so the day can end somewhat past the limit.
+

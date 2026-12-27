@@ -313,10 +313,10 @@ jobs:
           tools: tmux ttyd caddy chrome
           python: "3.14"
           uv: "true"
-      - name: what the web app needs (uv; node for the syntax check of its scripts)
+      - name: what the web app needs (uv; node for the syntax check of its scripts; npm for their type check and lint)
         if: steps.plan.outputs.run == 'true'
         run: |
-          for t in uv node; do command -v "$t" >/dev/null || { echo "missing on the runner: $t"; exit 1; }; done
+          for t in uv node npm; do command -v "$t" >/dev/null || { echo "missing on the runner: $t"; exit 1; }; done
           uv --version; node --version
       - name: web/README.md, made fresh here from web/readme/ (web/pyproject.toml's readme; the committed copy may lag main; CONTRIBUTING.md, *Generated files*)
         if: steps.plan.outputs.run == 'true'
@@ -341,6 +341,12 @@ jobs:
         if: matrix.shard == 1 && steps.plan.outputs.run == 'true'
         working-directory: web
         run: find src -name '*.js' -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0 | xargs -0 -r -n1 node --check
+      - name: type check and lint of the web app, only new findings fail (web/tools/lint/check.py; shard 1 only)
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.plan.outputs.run == 'true' }}   # a failed test does not hide a new finding
+        working-directory: web
+        run: |
+          npm ci --prefix tools/lint --no-audit --no-fund
+          uv run --frozen --with ruff==0.17.8 --with mypy==2.5.0 python tools/lint/check.py
       - name: the board inside the chat answers a finger's tap (the board is stackshot's main; only the shard dealt the file)
         if: ${{ !cancelled() && steps.plan.outputs.board == 'true' }}   # last, so it skips no other step; an earlier failure does not skip it
         working-directory: web
@@ -395,6 +401,12 @@ jobs:
         if: needs.changes.outputs.i18n == 'true'
         working-directory: web
         run: uv run --frozen pytest tests/test_i18n.py -q
+      - name: type check and lint of the page scripts, only new findings fail (web/tools/lint/check.py)
+        if: needs.changes.outputs.i18n == 'true'
+        working-directory: web
+        run: |
+          npm ci --prefix tools/lint --no-audit --no-fund
+          uv run --frozen python tools/lint/check.py tsc eslint
       - name: palette and contrast (web/tests/test_theme_contrast.py; no browser)
         if: needs.changes.outputs.css != ''
         working-directory: web

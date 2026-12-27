@@ -1,0 +1,13 @@
+{
+  "name": "sala-web-lint",
+  "private": true,
+  "description": "Development only: the type check and lint of the page scripts (check.py). Nothing here is served.",
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "espree": "11.2.0",
+    "globals": "17.15.1",
+    "typescript": "7.1.2"
+  }
+}

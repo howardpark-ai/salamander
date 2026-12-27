@@ -9,6 +9,8 @@
 #                  without it stops them, before its first change; a key file another user owns is left as it is, and refused when everyone
 #                  may read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list, each asked as the
 #                  units run (a stub systemd-run gives the units' environment, not this one), with ssh that cannot ask
+#   spend stop     --daily-model-usd wires the hooks; run as installed they refuse at the limit, or when the spend cannot be counted
+#   GitHub tokens  --github-app-slug writes app.json and the fetch units; a failed fetch fails the unit; an app.json with a key is refused
 #   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
 #   the way back   way-back-test.sh on stubs: it retires what it started, and touches nothing but a throwaway's name
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
@@ -196,6 +198,108 @@ rm "$NH/.config/mergequeue/o__r.toml"
 node --mcp-url https://board.example.test/mcp --agent one --agent two >"$T/node" 2>&1; rc=$?
 is "a node with placed keys: the named sessions and no others" '[ $rc = 0 ] && grep -qxF SALA_AGENT_KEY_PLACED=on "$NCFG" && grep -qxF "SALA_AGENT_KEY_PANES=\"one two\"" "$NCFG" && grep -qF "place it at $NH/.local/state/salamander/agent-keys/one.key" "$T/node"'
 is "refused: --node from a checkout elsewhere" '! run "$ROOT/contrib/member/install.sh" --node --board acme --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" >/dev/null 2>&1'
+
+# the daily spend stop (spend-stop.py): wired by a node install with both flags, its hooks run as Claude Code runs them
+SET="$NH/.claude/settings.json"; CAP=(--daily-model-usd 10 --model-day-start 00:00+09:00); SLOG="$NH/.local/state/salamander/model-spend-stop.log"
+hooked() {  # <event>: the stop's command for that event in settings.json, one line each
+  python3 -I -c 'import json,sys; [print(h["command"]) for g in json.load(open(sys.argv[1]))["hooks"].get(sys.argv[2], []) for h in g["hooks"] if "spend-stop.py" in h["command"]]' "$SET" "$1"; }
+node >"$T/node" 2>&1
+is "without the two flags a node has no spend stop" '! grep -q spend-stop "$SET"'
+cp "$NCFG" "$T/ncfg"
+is "refused: one spend flag without the other" 'refused "--model-day-start is missing" --daily-model-usd 10 && refused "--daily-model-usd is missing" --model-day-start 00:00+09:00'
+is "refused: a limit of nothing, a word, or a day start with no offset" 'refused "--daily-model-usd is missing" --daily-model-usd 0 --model-day-start 00:00+09:00 && refused "--daily-model-usd is missing" --daily-model-usd ten --model-day-start 00:00+09:00 && refused "--model-day-start is missing" --daily-model-usd 10 --model-day-start 00:00'
+is "refused: the spend stop not on a node" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" "${CAP[@]}" >"$T/node" 2>&1 && grep -q "is for a --node install" "$T/node"'
+cp "$SET" "$T/set0"; node "${CAP[@]}" >"$T/node" 2>&1; rc=$?; cp "$SET" "$T/set1"
+for e in UserPromptSubmit PreToolUse PostToolBatch PreCompact Stop SubagentStop; do
+  is "the spend stop is on $e once, with the limit and the day start" '[ "$(hooked $e | grep -c -- "--usd 10 --day-start 00:00+09:00")" = 1 ]'
+done
+is "a second run, and one without the flags, leave the settings as they are" 'node "${CAP[@]}" >/dev/null 2>&1 && cmp -s "$T/set1" "$SET" && node >/dev/null 2>&1 && cmp -s "$T/set1" "$SET"'
+is "a new limit replaces the old one" 'node --daily-model-usd 12.50 --model-day-start 00:00+09:00 >/dev/null 2>&1 && [ "$(hooked PreToolUse | grep -c .)" = 1 ] && hooked PreToolUse | grep -q -- "--usd 12.50 "'
+node "${CAP[@]}" >/dev/null 2>&1
+CMD=$(hooked UserPromptSubmit)
+hook() {  # <event>: run the installed command as Claude Code does, its answer in $T/answer
+  printf '{"hook_event_name":"%s","session_id":"s1"}' "$1" | env -i HOME="$NH" PATH="$T/bin" LANG=C.UTF-8 sh -c "$CMD" >"$T/answer" 2>"$T/answer.err"; }
+says() {  # <python expression on the answer d>
+  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not eval(sys.argv[2]))' "$T/answer" "$1" 2>/dev/null; }
+reply() {  # <transcript> <message id> <output tokens of claude-opus-5-5, $20 a million> [age in seconds]: one reply's line
+  mkdir -p "${1%/*}"
+  python3 -I -c 'import datetime,json,sys
+when = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=int(sys.argv[3]))
+print(json.dumps({"type": "assistant", "timestamp": when.isoformat(), "message": {"id": sys.argv[1], "model": "global.anthropic.claude-opus-5-5", "usage": {"output_tokens": int(sys.argv[2])}}}))' "$2" "$3" "${4:-0}" >>"$1"; }
+TR="$NH/.claude/projects/p/s1.jsonl"
+reply "$TR" old 1000000 172800; reply "$TR" m1 200000; reply "$TR" m1 200000
+hook UserPromptSubmit; rc=$?
+is "under the limit: it says nothing (yesterday's usage and a reply's second line are not added)" '[ $rc = 0 ] && [ ! -s "$T/answer" ] && [ ! -e "$SLOG" ]'
+reply "$NH/.claude/projects/p/s1/subagents/agent-a.jsonl" m2 200000; reply "$NH/.claude-other/projects/q/s2.jsonl" m3 200000
+hook UserPromptSubmit
+is "at the limit, with a subagent's and another config folder's: the prompt is refused with why" 'says "d[\"decision\"] == \"block\" and \"about \$12.00\" in d[\"reason\"] and \"\$10.00 a day\" in d[\"reason\"] and \"until \" in d[\"reason\"]"'
+is "and the refusal is a logged line" 'grep -q "UserPromptSubmit session=s1 Daily model-spend stop: about \$12.00" "$SLOG"'
+hook PreToolUse
+is "a tool call is denied and the turn ends" 'says "d[\"continue\"] is False and d[\"hookSpecificOutput\"][\"permissionDecision\"] == \"deny\" and \"\$10.00\" in d[\"stopReason\"]"'
+hook PostToolBatch; is "after a batch of tools the turn ends" 'says "d[\"continue\"] is False and \"decision\" not in d"'
+hook PreCompact; is "a compaction is refused" 'says "d[\"decision\"] == \"block\""'
+hook Stop; is "a stop hook cannot make it go on" 'says "d[\"continue\"] is False"'
+mv "$TR" "$T/gone.jsonl"; hook UserPromptSubmit
+is "what was counted stays counted when its transcript is removed" 'says "\"about \$12.00\" in d[\"reason\"]"'
+cat >"$T/nextday.py" <<'PY'
+import datetime, importlib.util, sys
+spec = importlib.util.spec_from_file_location("stop", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+now = datetime.datetime.now(datetime.timezone.utc)
+assert m.day_start("09:00+09:00", datetime.datetime(2026, 3, 5, 23, 59, tzinfo=datetime.timezone.utc)).isoformat() == "2026-03-05T09:00:00+09:00"
+assert m.day_start("09:00+09:00", datetime.datetime(2026, 3, 5, 0, 0, tzinfo=datetime.timezone.utc)).isoformat() == "2026-03-05T09:00:00+09:00"
+assert m.day_start("09:00+09:00", datetime.datetime(2026, 3, 4, 23, 59, tzinfo=datetime.timezone.utc)).isoformat() == "2026-03-04T09:00:00+09:00"
+spent, unread = m.spent_today("00:00+09:00", now + datetime.timedelta(days=1))
+assert spent == 0 and unread is None, (spent, unread)
+PY
+is "the day begins where the setting says, and the next one starts at zero" 'env -i HOME="$NH" PATH="$T/bin" python3 -I "$T/nextday.py" "$ROOT/contrib/member/spend-stop.py"'
+STATEF="$NH/.local/state/salamander/model-spend.json"
+rm -f "$STATEF"; TR="$NH/.claude/projects/p/s3.jsonl"; rm -rf "${NH:?}/.claude/projects/p/s1" "${NH:?}/.claude-other"
+printf '{"type":"assistant","message":{"usage":' >"$TR"; hook UserPromptSubmit
+is "a line still being written waits" '[ ! -s "$T/answer" ]'
+printf '{}}}\nnot json "usage"\n' >>"$TR"; hook UserPromptSubmit
+is "a usage line that cannot be read refuses, and says why" 'says "d[\"decision\"] == \"block\" and \"cannot be counted\" in d[\"reason\"] and \"s3.jsonl\" in d[\"reason\"]"'
+hook UserPromptSubmit
+is "and still does on the next call that day" 'says "d[\"decision\"] == \"block\""'
+rm -f "$STATEF" "$TR"; reply "$TR" m4 1; chmod 000 "$TR"
+if [ ! -r "$TR" ]; then
+  hook PreToolUse; is "a transcript that cannot be opened refuses" 'says "d[\"continue\"] is False and \"PermissionError\" in d[\"stopReason\"]"'
+fi
+chmod 600 "$TR"; hook UserPromptSubmit
+is "and is read again once it can be" '[ ! -s "$T/answer" ]'
+is "--daily-model-usd off takes the stop out and nothing else" 'node --daily-model-usd off >"$T/node" 2>&1 && cmp -s "$T/set0" "$SET"'
+
+# GitHub tokens on a node: stackshot is a stub that writes the file it is told to, or fails while $T/nofetch is there
+APPD="$NH/.config/demo-app-conf"; APPJ="$APPD/app.json"; APPOPTS=(--github-app-slug demo-app --github-app-dir "$APPD")
+is "without --github-app-slug a node has no token fetch" '[ ! -e "$APPJ" ] && [ ! -e "$NU/sala-github-tokens.timer" ]'
+cp "$NCFG" "$T/ncfg"
+is "refused: --github-app-slug with no stackshot" 'refused "missing programs: stackshot" "${APPOPTS[@]}"'
+mkdir -p "$NH/stackshot/bin"; printf '#!/bin/sh\n' >"$NH/stackshot/bin/stackshot"; chmod +x "$NH/stackshot/bin/stackshot"
+node "${APPOPTS[@]}" >"$T/node" 2>&1; rc=$?
+is "with no stackshot on PATH the fetch unit runs the checkout at ~/stackshot" '[ $rc = 0 ] && grep -q "^ExecStart=$NH/stackshot/bin/stackshot client vm-github-tokens " "$NU/sala-github-tokens.service"'
+rm -r "${NH:?}/stackshot" "${APPD:?}"; rm "${NU:?}"/sala-github-tokens.*; cp "$T/ncfg" "$NCFG"
+printf '#!/bin/sh\necho "stackshot $*" >>"%s/calls"\n[ ! -e "%s/nofetch" ] || exit 1\numask 077; [ "$1 $2 $3" = "client vm-github-tokens --out" ] && echo "{\\"tokens\\":{}}" >"$4"\n' "$T" "$T" >"$T/bin/stackshot"; chmod +x "$T/bin/stackshot"
+for slug in 'a b' 'x"y' ''; do is "refused: --github-app-slug '$slug'" 'refused "--github-app-slug is missing or has a character" --github-app-slug "$slug" --github-app-dir "$APPD"'; done
+is "refused: a slug with no --github-app-dir, or a relative one" 'refused "--github-app-dir is missing" --github-app-slug demo-app && refused "--github-app-dir is missing" --github-app-slug demo-app --github-app-dir conf'
+is "refused: --github-app-dir with no slug" 'refused "--github-app-slug is missing" --github-app-dir "$APPD"'
+is "refused: --github-app-slug not on a node" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --github-app-slug demo-app >"$T/node" 2>&1 && grep -q "is for a --node install" "$T/node"'
+: >"$T/calls"; node "${APPOPTS[@]}" >"$T/node" 2>&1; rc=$?
+is "a node with --github-app-slug ends 0 and enables the timer" '[ $rc = 0 ] && enabled sala-github-tokens.timer'
+[ $rc = 0 ] || sed 's/^/    /' "$T/node"
+is "app.json names the tokens file and the slug, closed to others" 'python3 -I -c "import json,sys; assert json.load(open(sys.argv[1])) == {\"tokens_file\": sys.argv[2], \"slug\": \"demo-app\"}" "$APPJ" "$APPD/github-tokens.json" && [ "$(stat -c %a "$APPJ")" = 600 ] && [ "$(stat -c %a "$APPD")" = 700 ]'
+SVC="$NU/sala-github-tokens.service"
+fetch() { local -a cmd; read -ra cmd < <(sed -n 's/^ExecStart=//p' "$SVC") && env -i HOME="$NH" PATH="$T/bin" "${cmd[@]}"; }
+is "the fetch unit writes the file app.json names" 'fetch && [ -s "$APPD/github-tokens.json" ]'
+touch "$T/nofetch"; is "a failed fetch fails the unit, which reports it, and keeps the old file" '! fetch && [ -s "$APPD/github-tokens.json" ] && grep -q "^Type=oneshot" "$SVC" && grep -q "^OnFailure=sala-job-failed@" "$SVC"'; rm "$T/nofetch"
+is "the unit drops stdout" 'grep -qx StandardOutput=null "$SVC"'
+is "the timer fires at boot and every 30 minutes" 'grep -qx OnStartupSec=0 "$NU/sala-github-tokens.timer" && grep -qxF "OnCalendar=*:0/30" "$NU/sala-github-tokens.timer"'
+cp "$APPJ" "$T/app1"; node "${APPOPTS[@]}" >"$T/node" 2>&1; rc=$?
+is "a second run ends 0 and leaves app.json the same" '[ $rc = 0 ] && cmp -s "$T/app1" "$APPJ"'
+cp "$NCFG" "$T/ncfg"
+for body in '{"slug":"demo-app","private_key":"key-for-tests"}' 'key-for-tests, not JSON'; do
+  printf '%s\n' "$body" >"$APPJ"; cp "$APPJ" "$T/app1"
+  is "an app.json with a key is refused and left untouched: ${body%%,*}" 'refused "left untouched" "${APPOPTS[@]}" && cmp -s "$T/app1" "$APPJ" && ! grep -q key-for-tests "$T/node"'
+done
+rm "$APPJ"
 
 # the update timer's script, in a clone of a small upstream with the real member files and a stand-in for ../../install.sh
 UP="$T/up"; CO="$T/co"; UH="$T/u"

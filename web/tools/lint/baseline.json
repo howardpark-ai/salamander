@@ -1,0 +1,3080 @@
+{
+ "eslint": {
+  "src/sala_web/static/address.js": {
+   "no-self-assign": 1
+  },
+  "src/sala_web/static/app.js": {
+   "no-implicit-globals": 362,
+   "no-unused-vars": 6,
+   "no-useless-assignment": 3
+  },
+  "src/sala_web/static/attach.js": {
+   "no-unused-vars": 5,
+   "no-useless-assignment": 1
+  },
+  "src/sala_web/static/board-fragment.js": {
+   "no-useless-assignment": 1
+  },
+  "src/sala_web/static/chatrendered.js": {
+   "no-unused-vars": 1,
+   "no-useless-assignment": 1
+  },
+  "src/sala_web/static/i18n.js": {
+   "no-implicit-globals": 2
+  },
+  "src/sala_web/static/logincard.js": {
+   "no-useless-assignment": 1
+  },
+  "src/sala_web/static/shared.js": {
+   "no-implicit-globals": 29
+  },
+  "src/sala_web/static/sw.js": {
+   "no-unused-vars": 1
+  },
+  "src/sala_web/static/termclip.js": {
+   "no-implicit-globals": 16,
+   "no-useless-assignment": 4
+  },
+  "src/sala_web/static/terminal.js": {
+   "no-implicit-globals": 2
+  },
+  "src/sala_web/static/timing-debug.js": {
+   "no-useless-assignment": 1
+  },
+  "src/sala_web/static/usage.js": {
+   "no-unused-vars": 1
+  },
+  "src/sala_web/static/v3-advanced.js": {
+   "no-unused-vars": 1
+  },
+  "src/sala_web/static/v3-menu.js": {
+   "no-unused-vars": 1
+  },
+  "src/sala_web/static/v3-rail.js": {
+   "no-useless-assignment": 1
+  },
+  "src/sala_web/static/waiting.js": {
+   "no-unused-vars": 1
+  }
+ },
+ "mypy": {
+  "src/sala_web/access.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/account.py": {
+   "arg-type": 2
+  },
+  "src/sala_web/app.py": {
+   "arg-type": 43,
+   "has-type": 3
+  },
+  "src/sala_web/appgoogle.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/board.py": {
+   "attr-defined": 4,
+   "misc": 1
+  },
+  "src/sala_web/chatcausal.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/chatkeep.py": {
+   "index": 2,
+   "no-redef": 1,
+   "union-attr": 1
+  },
+  "src/sala_web/chatpage.py": {
+   "arg-type": 1,
+   "index": 2
+  },
+  "src/sala_web/chatreconcile.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/chatrecord.py": {
+   "assignment": 1,
+   "index": 2
+  },
+  "src/sala_web/chatrendered.py": {
+   "assignment": 1
+  },
+  "src/sala_web/chatstore.py": {
+   "arg-type": 5,
+   "assignment": 2,
+   "list-item": 2,
+   "return-value": 2,
+   "union-attr": 2,
+   "var-annotated": 1
+  },
+  "src/sala_web/chatthread.py": {
+   "arg-type": 2,
+   "dict-item": 1,
+   "operator": 1,
+   "union-attr": 1
+  },
+  "src/sala_web/chatturns.py": {
+   "arg-type": 1,
+   "union-attr": 2,
+   "var-annotated": 2
+  },
+  "src/sala_web/chatview.py": {
+   "assignment": 2,
+   "index": 1,
+   "operator": 2
+  },
+  "src/sala_web/config.py": {
+   "union-attr": 1
+  },
+  "src/sala_web/credit.py": {
+   "arg-type": 2,
+   "assignment": 1,
+   "call-overload": 2,
+   "index": 2,
+   "no-redef": 1,
+   "operator": 4,
+   "var-annotated": 3
+  },
+  "src/sala_web/debuglog.py": {
+   "assignment": 1,
+   "call-overload": 1,
+   "return-value": 1
+  },
+  "src/sala_web/emergency.py": {
+   "arg-type": 1,
+   "dict-item": 1,
+   "operator": 1,
+   "type-var": 1,
+   "union-attr": 2
+  },
+  "src/sala_web/first_rows.py": {
+   "union-attr": 1
+  },
+  "src/sala_web/harness.py": {
+   "union-attr": 4
+  },
+  "src/sala_web/itempanel.py": {
+   "arg-type": 3,
+   "union-attr": 1
+  },
+  "src/sala_web/jobrecords.py": {
+   "assignment": 1
+  },
+  "src/sala_web/jobs.py": {
+   "arg-type": 2,
+   "assignment": 4,
+   "dict-item": 1,
+   "index": 2,
+   "union-attr": 3
+  },
+  "src/sala_web/jobsources.py": {
+   "arg-type": 2,
+   "assignment": 4,
+   "dict-item": 5,
+   "misc": 1,
+   "return-value": 3,
+   "var-annotated": 1
+  },
+  "src/sala_web/lanedays.py": {
+   "assignment": 1,
+   "attr-defined": 1
+  },
+  "src/sala_web/livehub.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/machines.py": {
+   "union-attr": 6
+  },
+  "src/sala_web/minify.py": {
+   "arg-type": 1,
+   "import-untyped": 1
+  },
+  "src/sala_web/modbox.py": {
+   "func-returns-value": 1
+  },
+  "src/sala_web/notify.py": {
+   "arg-type": 1,
+   "index": 3,
+   "var-annotated": 1
+  },
+  "src/sala_web/old_address.py": {
+   "index": 1
+  },
+  "src/sala_web/outbox.py": {
+   "arg-type": 2,
+   "index": 1
+  },
+  "src/sala_web/panelstore.py": {
+   "arg-type": 5,
+   "assignment": 12,
+   "attr-defined": 10,
+   "misc": 1,
+   "no-redef": 2,
+   "union-attr": 1
+  },
+  "src/sala_web/prefix_header.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/previewpanel.py": {
+   "arg-type": 1,
+   "union-attr": 1
+  },
+  "src/sala_web/projpick.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/promiserows.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/promisewatch.py": {
+   "arg-type": 1,
+   "call-arg": 5
+  },
+  "src/sala_web/quota.py": {
+   "assignment": 1,
+   "misc": 3
+  },
+  "src/sala_web/readyauto.py": {
+   "union-attr": 1
+  },
+  "src/sala_web/routes_callrecord.py": {
+   "attr-defined": 2
+  },
+  "src/sala_web/routes_chat.py": {
+   "var-annotated": 1
+  },
+  "src/sala_web/routes_dialog.py": {
+   "arg-type": 3,
+   "assignment": 2,
+   "operator": 1,
+   "union-attr": 1
+  },
+  "src/sala_web/routes_emergency.py": {
+   "union-attr": 1
+  },
+  "src/sala_web/routes_item.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/routes_outbox.py": {
+   "arg-type": 2
+  },
+  "src/sala_web/routes_pages.py": {
+   "var-annotated": 1
+  },
+  "src/sala_web/routes_spawn.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/routes_stream.py": {
+   "arg-type": 1,
+   "attr-defined": 3,
+   "index": 1
+  },
+  "src/sala_web/routes_transcript.py": {
+   "assignment": 1
+  },
+  "src/sala_web/schedules.py": {
+   "arg-type": 8,
+   "assignment": 1,
+   "call-arg": 2,
+   "dict-item": 1,
+   "misc": 1,
+   "operator": 3,
+   "return-value": 1
+  },
+  "src/sala_web/scopes.py": {
+   "assignment": 1
+  },
+  "src/sala_web/search.py": {
+   "union-attr": 5
+  },
+  "src/sala_web/sendnow.py": {
+   "arg-type": 1,
+   "union-attr": 4
+  },
+  "src/sala_web/sessions.py": {
+   "arg-type": 1,
+   "dict-item": 1,
+   "operator": 2,
+   "union-attr": 2
+  },
+  "src/sala_web/spawn.py": {
+   "dict-item": 1,
+   "index": 1,
+   "union-attr": 2
+  },
+  "src/sala_web/spend.py": {
+   "arg-type": 1,
+   "assignment": 1,
+   "attr-defined": 3,
+   "index": 1,
+   "operator": 1,
+   "union-attr": 1
+  },
+  "src/sala_web/stripfacts.py": {
+   "arg-type": 3,
+   "assignment": 6,
+   "index": 4,
+   "misc": 1,
+   "union-attr": 4,
+   "var-annotated": 1
+  },
+  "src/sala_web/stripproject.py": {
+   "operator": 1,
+   "var-annotated": 4
+  },
+  "src/sala_web/stripsource.py": {
+   "arg-type": 3,
+   "assignment": 1,
+   "var-annotated": 1
+  },
+  "src/sala_web/swr.py": {
+   "arg-type": 1,
+   "attr-defined": 3,
+   "type-var": 1
+  },
+  "src/sala_web/tmuxio.py": {
+   "arg-type": 1,
+   "no-redef": 1,
+   "union-attr": 3
+  },
+  "src/sala_web/transcript.py": {
+   "index": 1,
+   "union-attr": 2,
+   "var-annotated": 1
+  },
+  "src/sala_web/unread.py": {
+   "arg-type": 5,
+   "assignment": 2
+  },
+  "src/sala_web/usage.py": {
+   "arg-type": 7,
+   "assignment": 2,
+   "attr-defined": 1,
+   "call-overload": 1,
+   "union-attr": 2
+  },
+  "src/sala_web/usage_digest.py": {
+   "arg-type": 1,
+   "index": 4,
+   "operator": 2,
+   "union-attr": 2
+  },
+  "src/sala_web/usagecard.py": {
+   "union-attr": 5
+  },
+  "src/sala_web/vouchloop.py": {
+   "arg-type": 1
+  },
+  "src/sala_web/webpush.py": {
+   "arg-type": 2,
+   "return-value": 1
+  },
+  "src/sala_web/yourmove.py": {
+   "index": 1
+  }
+ },
+ "ruff": {
+  "src/sala_web/access.py": {
+   "E501": 24
+  },
+  "src/sala_web/account.py": {
+   "E501": 21
+  },
+  "src/sala_web/apicredit.py": {
+   "E501": 6,
+   "UP017": 1
+  },
+  "src/sala_web/app.py": {
+   "E501": 171
+  },
+  "src/sala_web/appconst.py": {
+   "E501": 15
+  },
+  "src/sala_web/appgoogle.py": {
+   "E501": 40,
+   "RUF100": 1,
+   "UP012": 1,
+   "UP035": 1
+  },
+  "src/sala_web/apphelpers.py": {
+   "E501": 9
+  },
+  "src/sala_web/applinks.py": {
+   "E501": 2
+  },
+  "src/sala_web/appsignin.py": {
+   "E501": 26
+  },
+  "src/sala_web/appstate.py": {
+   "E501": 24,
+   "UP035": 1
+  },
+  "src/sala_web/bedrockcard.py": {
+   "B905": 2,
+   "E501": 61,
+   "F401": 1,
+   "UP017": 5
+  },
+  "src/sala_web/board.py": {
+   "B905": 1,
+   "E501": 37,
+   "UP035": 1
+  },
+  "src/sala_web/chatcapture.py": {
+   "B023": 1,
+   "E501": 27,
+   "UP035": 1,
+   "UP037": 1
+  },
+  "src/sala_web/chatcausal.py": {
+   "B905": 1,
+   "E501": 62,
+   "E731": 1
+  },
+  "src/sala_web/chatkeep.py": {
+   "E501": 89
+  },
+  "src/sala_web/chatopen.py": {
+   "E501": 10
+  },
+  "src/sala_web/chatpage.py": {
+   "E501": 41,
+   "RUF100": 2
+  },
+  "src/sala_web/chatreconcile.py": {
+   "E501": 17,
+   "RUF100": 3
+  },
+  "src/sala_web/chatrecord.py": {
+   "E501": 52,
+   "UP037": 2
+  },
+  "src/sala_web/chatrendered.py": {
+   "E501": 21
+  },
+  "src/sala_web/chatstore.py": {
+   "B007": 1,
+   "E501": 293,
+   "RUF100": 11
+  },
+  "src/sala_web/chatsuperseded.py": {
+   "E501": 11
+  },
+  "src/sala_web/chatthread.py": {
+   "E501": 124,
+   "UP037": 1
+  },
+  "src/sala_web/chatturns.py": {
+   "E501": 134,
+   "UP017": 1,
+   "UP031": 1,
+   "UP037": 11
+  },
+  "src/sala_web/chatunread.py": {
+   "E501": 64
+  },
+  "src/sala_web/chatview.py": {
+   "B020": 1,
+   "E501": 106,
+   "UP017": 1
+  },
+  "src/sala_web/clientkind.py": {
+   "E501": 15
+  },
+  "src/sala_web/colors.py": {
+   "E501": 19
+  },
+  "src/sala_web/compress.py": {
+   "E501": 7
+  },
+  "src/sala_web/config.py": {
+   "E501": 80
+  },
+  "src/sala_web/credit.py": {
+   "B905": 1,
+   "E501": 14,
+   "UP017": 9
+  },
+  "src/sala_web/debuglog.py": {
+   "E501": 2,
+   "UP017": 1
+  },
+  "src/sala_web/deliveryqueue.py": {
+   "E501": 31,
+   "UP035": 1
+  },
+  "src/sala_web/door.py": {
+   "E501": 9
+  },
+  "src/sala_web/drain_refused.py": {
+   "E501": 9,
+   "UP041": 1
+  },
+  "src/sala_web/emergency.py": {
+   "E501": 34,
+   "UP012": 1
+  },
+  "src/sala_web/emergency_button.py": {
+   "E501": 33
+  },
+  "src/sala_web/first_rows.py": {
+   "E501": 9
+  },
+  "src/sala_web/formpass.py": {
+   "E501": 14
+  },
+  "src/sala_web/handoff.py": {
+   "B023": 2,
+   "E501": 19,
+   "UP031": 1,
+   "UP035": 1,
+   "UP041": 1
+  },
+  "src/sala_web/harness.py": {
+   "E501": 12
+  },
+  "src/sala_web/itempanel.py": {
+   "E501": 37
+  },
+  "src/sala_web/itemref.py": {
+   "E501": 16
+  },
+  "src/sala_web/job_door.py": {
+   "E501": 10
+  },
+  "src/sala_web/jobrecords.py": {
+   "B905": 1,
+   "E501": 19,
+   "UP035": 1
+  },
+  "src/sala_web/jobruns.py": {
+   "E501": 23,
+   "E741": 3,
+   "UP035": 1
+  },
+  "src/sala_web/jobs.py": {
+   "E501": 93,
+   "UP035": 1
+  },
+  "src/sala_web/jobsources.py": {
+   "B905": 1,
+   "E501": 45,
+   "UP035": 1
+  },
+  "src/sala_web/key_door_guard.py": {
+   "E501": 15,
+   "UP031": 1
+  },
+  "src/sala_web/keylog.py": {
+   "E501": 34
+  },
+  "src/sala_web/lanedays.py": {
+   "B905": 3,
+   "E501": 42,
+   "UP017": 6
+  },
+  "src/sala_web/lanenames.py": {
+   "E501": 10,
+   "UP035": 1,
+   "UP041": 1
+  },
+  "src/sala_web/lanes.py": {
+   "E501": 10
+  },
+  "src/sala_web/lanestate.py": {
+   "E501": 9
+  },
+  "src/sala_web/livehub.py": {
+   "E501": 8,
+   "RUF100": 1,
+   "UP035": 1
+  },
+  "src/sala_web/machines.py": {
+   "E501": 66,
+   "UP017": 2
+  },
+  "src/sala_web/minify.py": {
+   "E501": 10
+  },
+  "src/sala_web/mockup.py": {
+   "E501": 11
+  },
+  "src/sala_web/modbox.py": {
+   "E501": 26,
+   "UP041": 2
+  },
+  "src/sala_web/notify.py": {
+   "B905": 1,
+   "E501": 131,
+   "RUF100": 1,
+   "UP041": 1
+  },
+  "src/sala_web/old_address.py": {
+   "E501": 8
+  },
+  "src/sala_web/oplog.py": {
+   "E501": 15
+  },
+  "src/sala_web/outbox.py": {
+   "E501": 135,
+   "UP033": 1
+  },
+  "src/sala_web/outboxcore.py": {
+   "E501": 38,
+   "UP041": 1
+  },
+  "src/sala_web/owner.py": {
+   "E501": 28
+  },
+  "src/sala_web/pagetitle.py": {
+   "E501": 9
+  },
+  "src/sala_web/pageversion.py": {
+   "E501": 15
+  },
+  "src/sala_web/panelstore.py": {
+   "B905": 4,
+   "E501": 116,
+   "UP037": 4
+  },
+  "src/sala_web/prefix_header.py": {
+   "E501": 6
+  },
+  "src/sala_web/previewpanel.py": {
+   "E501": 13
+  },
+  "src/sala_web/profile.py": {
+   "E501": 20
+  },
+  "src/sala_web/projpick.py": {
+   "E501": 39
+  },
+  "src/sala_web/promiselink.py": {
+   "E501": 14,
+   "F401": 1,
+   "RUF100": 1
+  },
+  "src/sala_web/promiserows.py": {
+   "E501": 29
+  },
+  "src/sala_web/promises.py": {
+   "E501": 44,
+   "RUF100": 3
+  },
+  "src/sala_web/promisewatch.py": {
+   "E501": 40,
+   "RUF100": 4,
+   "UP031": 3
+  },
+  "src/sala_web/pushwithdraw.py": {
+   "E501": 8
+  },
+  "src/sala_web/quota.py": {
+   "E501": 26,
+   "UP017": 1
+  },
+  "src/sala_web/readmarker.py": {
+   "E501": 4
+  },
+  "src/sala_web/readyauto.py": {
+   "E501": 4,
+   "UP031": 1
+  },
+  "src/sala_web/replyclass.py": {
+   "E501": 8
+  },
+  "src/sala_web/routes_apperror.py": {
+   "E501": 8
+  },
+  "src/sala_web/routes_appupdate.py": {
+   "E501": 14
+  },
+  "src/sala_web/routes_callrecord.py": {
+   "E501": 6
+  },
+  "src/sala_web/routes_chat.py": {
+   "E501": 42,
+   "RUF100": 2,
+   "UP037": 1
+  },
+  "src/sala_web/routes_debug.py": {
+   "E501": 2
+  },
+  "src/sala_web/routes_dialog.py": {
+   "E501": 18,
+   "UP041": 1
+  },
+  "src/sala_web/routes_emergency.py": {
+   "E501": 16
+  },
+  "src/sala_web/routes_item.py": {
+   "E501": 12
+  },
+  "src/sala_web/routes_jobs.py": {
+   "E501": 17
+  },
+  "src/sala_web/routes_logincard.py": {
+   "E501": 12,
+   "UP041": 1
+  },
+  "src/sala_web/routes_outbox.py": {
+   "B905": 2,
+   "E501": 109
+  },
+  "src/sala_web/routes_pages.py": {
+   "E501": 41
+  },
+  "src/sala_web/routes_prefs.py": {
+   "E501": 6
+  },
+  "src/sala_web/routes_profile.py": {
+   "E501": 1
+  },
+  "src/sala_web/routes_push.py": {
+   "E501": 9
+  },
+  "src/sala_web/routes_reads.py": {
+   "E501": 60,
+   "UP035": 1
+  },
+  "src/sala_web/routes_send.py": {
+   "E501": 7
+  },
+  "src/sala_web/routes_shell.py": {
+   "E501": 8,
+   "UP041": 2
+  },
+  "src/sala_web/routes_spawn.py": {
+   "E501": 32
+  },
+  "src/sala_web/routes_stop.py": {
+   "E501": 10
+  },
+  "src/sala_web/routes_stream.py": {
+   "E501": 40,
+   "RUF100": 1
+  },
+  "src/sala_web/routes_transcript.py": {
+   "E501": 38
+  },
+  "src/sala_web/routes_upload.py": {
+   "E501": 28
+  },
+  "src/sala_web/routes_usagecard.py": {
+   "E501": 2
+  },
+  "src/sala_web/schedules.py": {
+   "B007": 1,
+   "E501": 172,
+   "UP017": 8,
+   "UP035": 1
+  },
+  "src/sala_web/scopes.py": {
+   "E501": 1
+  },
+  "src/sala_web/screenrole.py": {
+   "E501": 4
+  },
+  "src/sala_web/search.py": {
+   "E501": 62,
+   "UP017": 1
+  },
+  "src/sala_web/sendcore.py": {
+   "E501": 59
+  },
+  "src/sala_web/sendnow.py": {
+   "E501": 19
+  },
+  "src/sala_web/sentimages.py": {
+   "E501": 2
+  },
+  "src/sala_web/sessionref.py": {
+   "E501": 11
+  },
+  "src/sala_web/sessions.py": {
+   "E501": 90,
+   "UP017": 1,
+   "UP037": 1
+  },
+  "src/sala_web/sides.py": {
+   "E501": 22
+  },
+  "src/sala_web/signin_check.py": {
+   "E501": 15
+  },
+  "src/sala_web/signin_gate.py": {
+   "E501": 44,
+   "UP035": 1
+  },
+  "src/sala_web/signin_guard.py": {
+   "E501": 29
+  },
+  "src/sala_web/spawn.py": {
+   "ASYNC109": 1,
+   "B904": 1,
+   "E501": 71,
+   "E741": 4,
+   "UP037": 1,
+   "UP041": 1
+  },
+  "src/sala_web/spend.py": {
+   "B905": 2,
+   "E501": 112,
+   "UP017": 4,
+   "UP035": 1,
+   "UP037": 5
+  },
+  "src/sala_web/split.py": {
+   "E501": 19
+  },
+  "src/sala_web/stripfacts.py": {
+   "E501": 111
+  },
+  "src/sala_web/stripproject.py": {
+   "E501": 91
+  },
+  "src/sala_web/stripsource.py": {
+   "B905": 4,
+   "E501": 63,
+   "E731": 1,
+   "RUF100": 3
+  },
+  "src/sala_web/swr.py": {
+   "E501": 12,
+   "UP035": 1
+  },
+  "src/sala_web/tapanswer.py": {
+   "E501": 13
+  },
+  "src/sala_web/timingdebug.py": {
+   "E501": 5
+  },
+  "src/sala_web/tmuxio.py": {
+   "ASYNC109": 1,
+   "ASYNC240": 1,
+   "B007": 1,
+   "E501": 91,
+   "UP037": 1
+  },
+  "src/sala_web/transcript.py": {
+   "E501": 44
+  },
+  "src/sala_web/turnstate.py": {
+   "E501": 15
+  },
+  "src/sala_web/tz.py": {
+   "E501": 6,
+   "UP017": 3
+  },
+  "src/sala_web/unread.py": {
+   "E501": 74,
+   "RUF100": 4
+  },
+  "src/sala_web/usage.py": {
+   "B905": 3,
+   "E501": 98,
+   "UP035": 1
+  },
+  "src/sala_web/usage_digest.py": {
+   "E501": 36
+  },
+  "src/sala_web/usage_job.py": {
+   "E501": 9
+  },
+  "src/sala_web/usagecard.py": {
+   "E501": 9
+  },
+  "src/sala_web/vouch.py": {
+   "E501": 27,
+   "UP035": 1
+  },
+  "src/sala_web/vouchloop.py": {
+   "B023": 1,
+   "E501": 4,
+   "UP041": 1
+  },
+  "src/sala_web/webpush.py": {
+   "E501": 28
+  },
+  "src/sala_web/wheresight.py": {
+   "E501": 17
+  },
+  "src/sala_web/yourmove.py": {
+   "E501": 51
+  },
+  "tests/bigfixture.py": {
+   "E501": 19
+  },
+  "tests/board_search_stub.py": {
+   "E501": 6,
+   "UP031": 1
+  },
+  "tests/chat_causal_synth.py": {
+   "E501": 9,
+   "UP017": 1,
+   "UP031": 1
+  },
+  "tests/conftest.py": {
+   "E402": 4,
+   "E501": 122,
+   "UP031": 1,
+   "UP037": 2
+  },
+  "tests/fake_stackshot.py": {
+   "E501": 42
+  },
+  "tests/helpers_agents_groups_ui.py": {
+   "E501": 10,
+   "UP031": 1
+  },
+  "tests/helpers_back_button.py": {
+   "E501": 34,
+   "UP031": 3
+  },
+  "tests/helpers_board_items_ui.py": {
+   "E501": 9,
+   "UP031": 1
+  },
+  "tests/helpers_board_stub.py": {
+   "E501": 36
+  },
+  "tests/helpers_card_figures_proportional.py": {
+   "E501": 5,
+   "UP017": 1
+  },
+  "tests/helpers_chat_answer_ui.py": {
+   "E501": 16
+  },
+  "tests/helpers_chat_boot_ui.py": {
+   "E501": 40,
+   "F401": 1
+  },
+  "tests/helpers_chat_held.py": {
+   "E501": 6,
+   "UP017": 1
+  },
+  "tests/helpers_chat_kept_ui.py": {
+   "E501": 4,
+   "UP031": 1
+  },
+  "tests/helpers_chat_layer_ui.py": {
+   "E501": 3,
+   "UP031": 1
+  },
+  "tests/helpers_chat_onit_ui.py": {
+   "E501": 65
+  },
+  "tests/helpers_chat_session_view_ui.py": {
+   "E501": 31,
+   "UP031": 1
+  },
+  "tests/helpers_composer_touch_row.py": {
+   "E501": 1
+  },
+  "tests/helpers_fork_menu.py": {
+   "E501": 12
+  },
+  "tests/helpers_header_fold.py": {
+   "E501": 2
+  },
+  "tests/helpers_i18n_browser.py": {
+   "E501": 3
+  },
+  "tests/helpers_lane_cards_nowrap.py": {
+   "E501": 29,
+   "UP017": 4,
+   "UP031": 1
+  },
+  "tests/helpers_lane_details.py": {
+   "E501": 36,
+   "F401": 2,
+   "UP031": 1
+  },
+  "tests/helpers_lane_dormant.py": {
+   "E501": 8
+  },
+  "tests/helpers_new_session.py": {
+   "E501": 42,
+   "E741": 1,
+   "UP031": 1
+  },
+  "tests/helpers_no_stream.py": {
+   "E501": 3
+  },
+  "tests/helpers_outbox_send.py": {
+   "E501": 20
+  },
+  "tests/helpers_question_card_ui.py": {
+   "E501": 13,
+   "UP031": 1
+  },
+  "tests/helpers_schedules.py": {
+   "E501": 10
+  },
+  "tests/helpers_search_ui.py": {
+   "E501": 11,
+   "UP017": 1,
+   "UP031": 2
+  },
+  "tests/helpers_serve.py": {
+   "E501": 2
+  },
+  "tests/helpers_side_sessions.py": {
+   "E501": 6
+  },
+  "tests/helpers_sidebar_no_twitch.py": {
+   "E501": 1
+  },
+  "tests/helpers_sleeper_transcript.py": {
+   "E501": 6,
+   "F401": 1,
+   "UP031": 1
+  },
+  "tests/helpers_sleeping_sessions.py": {
+   "E501": 12,
+   "E741": 1
+  },
+  "tests/helpers_spend_cards.py": {
+   "E501": 15,
+   "F401": 1,
+   "UP017": 2
+  },
+  "tests/helpers_unread_count.py": {
+   "E501": 3
+  },
+  "tests/helpers_unread_filter.py": {
+   "E501": 3
+  },
+  "tests/helpers_v3_advanced_ui.py": {
+   "E501": 2
+  },
+  "tests/helpers_v3_bar_ui.py": {
+   "E501": 18,
+   "UP031": 1
+  },
+  "tests/helpers_v3_item_ui.py": {
+   "E501": 2
+  },
+  "tests/helpers_v3_menu_ui.py": {
+   "E501": 15,
+   "UP031": 1
+  },
+  "tests/helpers_v3_rail_ui.py": {
+   "E501": 21,
+   "UP031": 1
+  },
+  "tests/helpers_v3_shell.py": {
+   "E501": 3
+  },
+  "tests/helpers_v3_strip_ui.py": {
+   "E501": 17,
+   "UP031": 1
+  },
+  "tests/helpers_waiting_ui.py": {
+   "E501": 9
+  },
+  "tests/i18n_node.py": {
+   "E501": 5,
+   "UP031": 1
+  },
+  "tests/machines_world.py": {
+   "E501": 21
+  },
+  "tests/modsock.py": {
+   "E501": 16,
+   "UP031": 1,
+   "UP037": 1,
+   "UP041": 1
+  },
+  "tests/send_stub.py": {
+   "E501": 6
+  },
+  "tests/test_access.py": {
+   "E501": 9
+  },
+  "tests/test_account.py": {
+   "E501": 22
+  },
+  "tests/test_account_board_relay.py": {
+   "E501": 5
+  },
+  "tests/test_account_collapsed_avatar_ui.py": {
+   "E501": 32
+  },
+  "tests/test_account_menu_color_ui.py": {
+   "E501": 22,
+   "UP031": 1
+  },
+  "tests/test_account_ui.py": {
+   "E501": 44,
+   "UP031": 1
+  },
+  "tests/test_addresses.py": {
+   "B905": 1,
+   "E501": 43
+  },
+  "tests/test_addresses_ui.py": {
+   "E501": 7,
+   "F401": 1
+  },
+  "tests/test_admin_pages.py": {
+   "E501": 10
+  },
+  "tests/test_admin_rows_ui.py": {
+   "E501": 12,
+   "RUF100": 1
+  },
+  "tests/test_agent_id.py": {
+   "E501": 5
+  },
+  "tests/test_agents_dot_ui.py": {
+   "E501": 9
+  },
+  "tests/test_agents_groups.py": {
+   "E501": 28
+  },
+  "tests/test_agents_groups_ui.py": {
+   "E501": 73,
+   "RUF100": 1,
+   "UP031": 3
+  },
+  "tests/test_agents_no_sideways_scroll.py": {
+   "E501": 28
+  },
+  "tests/test_agents_table_names_ui.py": {
+   "E501": 22
+  },
+  "tests/test_answer_gate.py": {
+   "E501": 11,
+   "E731": 1,
+   "UP017": 1
+  },
+  "tests/test_api_cards_periods_ui.py": {
+   "E501": 33,
+   "UP017": 2,
+   "UP031": 2
+  },
+  "tests/test_api_credit_refusal.py": {
+   "E501": 11
+  },
+  "tests/test_app_door.py": {
+   "E501": 12
+  },
+  "tests/test_app_error.py": {
+   "E501": 8
+  },
+  "tests/test_app_google.py": {
+   "E501": 54
+  },
+  "tests/test_app_links.py": {
+   "E501": 8
+  },
+  "tests/test_app_links_ui.py": {
+   "E501": 8
+  },
+  "tests/test_app_signin.py": {
+   "E501": 40
+  },
+  "tests/test_app_update.py": {
+   "E501": 7
+  },
+  "tests/test_arrived_row_ui.py": {
+   "E501": 27,
+   "UP031": 2
+  },
+  "tests/test_asset_recovery.py": {
+   "E501": 45,
+   "UP031": 2
+  },
+  "tests/test_attach_menu.py": {
+   "E501": 24
+  },
+  "tests/test_attach_module.py": {
+   "E501": 18
+  },
+  "tests/test_back_button.py": {
+   "E501": 44,
+   "F401": 7
+  },
+  "tests/test_back_rule_ui.py": {
+   "E501": 41
+  },
+  "tests/test_bang_live.py": {
+   "E501": 28
+  },
+  "tests/test_bang_output.py": {
+   "E501": 20
+  },
+  "tests/test_bang_pane.py": {
+   "E501": 10
+  },
+  "tests/test_bang_pending.py": {
+   "E501": 12
+  },
+  "tests/test_bedrock_cards_layout_ui.py": {
+   "E501": 18,
+   "RUF100": 2
+  },
+  "tests/test_bedrockcard.py": {
+   "ASYNC110": 8,
+   "E501": 54,
+   "E731": 2,
+   "F401": 1,
+   "RUF100": 2,
+   "UP017": 3
+  },
+  "tests/test_bedrockcard_ui.py": {
+   "E501": 36,
+   "E731": 2,
+   "F401": 1,
+   "RUF100": 7,
+   "UP017": 1,
+   "UP031": 1
+  },
+  "tests/test_board_address_ui.py": {
+   "E501": 24,
+   "RUF100": 1
+  },
+  "tests/test_board_items.py": {
+   "E501": 26
+  },
+  "tests/test_board_items_ui.py": {
+   "E501": 31,
+   "F401": 6,
+   "UP031": 2
+  },
+  "tests/test_board_link.py": {
+   "E501": 10
+  },
+  "tests/test_board_touch_real_ui.py": {
+   "E402": 8,
+   "E501": 29,
+   "E731": 1,
+   "RUF100": 2
+  },
+  "tests/test_boards_feed.py": {
+   "E501": 14
+  },
+  "tests/test_browser_offline.py": {
+   "E501": 7
+  },
+  "tests/test_browser_profile.py": {
+   "E501": 5
+  },
+  "tests/test_call_record.py": {
+   "E501": 7
+  },
+  "tests/test_card_figures_proportional.py": {
+   "E501": 20,
+   "RUF100": 1
+  },
+  "tests/test_card_updated_line.py": {
+   "E501": 54,
+   "RUF100": 1,
+   "UP017": 1,
+   "UP031": 1
+  },
+  "tests/test_chat_answer.py": {
+   "B905": 2,
+   "E501": 56
+  },
+  "tests/test_chat_answer_ui.py": {
+   "E501": 219,
+   "E731": 2,
+   "F401": 13
+  },
+  "tests/test_chat_around.py": {
+   "E501": 36,
+   "UP017": 1,
+   "UP031": 9
+  },
+  "tests/test_chat_at_root.py": {
+   "E501": 47
+  },
+  "tests/test_chat_at_root_ui.py": {
+   "E501": 25,
+   "UP031": 1
+  },
+  "tests/test_chat_bars_first_frame_ui.py": {
+   "E501": 13
+  },
+  "tests/test_chat_boot.py": {
+   "E501": 28
+  },
+  "tests/test_chat_boot_held_ui.py": {
+   "E501": 20,
+   "RUF100": 1
+  },
+  "tests/test_chat_boot_rows_ui.py": {
+   "E501": 17,
+   "RUF100": 1
+  },
+  "tests/test_chat_boot_ui.py": {
+   "E501": 16,
+   "F401": 1
+  },
+  "tests/test_chat_capture.py": {
+   "E501": 20,
+   "E731": 1,
+   "F401": 2,
+   "UP017": 4
+  },
+  "tests/test_chat_causal.py": {
+   "B023": 2,
+   "E501": 70,
+   "E731": 1,
+   "F401": 1,
+   "UP017": 3
+  },
+  "tests/test_chat_content_visibility_ui.py": {
+   "E501": 7
+  },
+  "tests/test_chat_delivered.py": {
+   "E501": 44,
+   "UP031": 1
+  },
+  "tests/test_chat_empty_body.py": {
+   "B905": 1,
+   "E501": 24,
+   "F401": 1
+  },
+  "tests/test_chat_face_first_frame_ui.py": {
+   "E501": 10,
+   "UP031": 1
+  },
+  "tests/test_chat_first_screen_ui.py": {
+   "E501": 17,
+   "F401": 1
+  },
+  "tests/test_chat_first_stream.py": {
+   "E501": 4
+  },
+  "tests/test_chat_first_ui.py": {
+   "E501": 50,
+   "F541": 1
+  },
+  "tests/test_chat_follows_rename.py": {
+   "E501": 10
+  },
+  "tests/test_chat_follows_rename_ui.py": {
+   "E501": 13
+  },
+  "tests/test_chat_front_only.py": {
+   "E501": 10
+  },
+  "tests/test_chat_group_words.py": {
+   "B905": 1,
+   "E501": 53,
+   "UP031": 1,
+   "W291": 1
+  },
+  "tests/test_chat_hold_marked.py": {
+   "E501": 25
+  },
+  "tests/test_chat_kept_ui.py": {
+   "E501": 35,
+   "F401": 4
+  },
+  "tests/test_chat_layer.py": {
+   "E501": 43,
+   "F401": 1
+  },
+  "tests/test_chat_layer_ui.py": {
+   "E501": 234,
+   "F401": 1,
+   "F541": 3,
+   "RUF100": 2,
+   "UP017": 1,
+   "UP031": 1
+  },
+  "tests/test_chat_link_cards.py": {
+   "E501": 26,
+   "E741": 1
+  },
+  "tests/test_chat_link_cards_ui.py": {
+   "E501": 36,
+   "F401": 2
+  },
+  "tests/test_chat_links.py": {
+   "B905": 1,
+   "E501": 2
+  },
+  "tests/test_chat_menu_count.py": {
+   "E501": 7
+  },
+  "tests/test_chat_merged_row_ui.py": {
+   "E501": 10
+  },
+  "tests/test_chat_name_first_frame_ui.py": {
+   "E501": 9,
+   "UP031": 1
+  },
+  "tests/test_chat_newest_first_ui.py": {
+   "E501": 14
+  },
+  "tests/test_chat_no_list_ui.py": {
+   "E501": 14,
+   "UP031": 6
+  },
+  "tests/test_chat_older.py": {
+   "E501": 8
+  },
+  "tests/test_chat_one_row_ui.py": {
+   "E501": 47,
+   "UP031": 1
+  },
+  "tests/test_chat_onit.py": {
+   "E501": 24,
+   "E731": 1
+  },
+  "tests/test_chat_onit_row_link_ui.py": {
+   "E501": 6
+  },
+  "tests/test_chat_onit_status_card_ui.py": {
+   "E501": 18
+  },
+  "tests/test_chat_onit_time_label_ui.py": {
+   "E501": 11
+  },
+  "tests/test_chat_onit_ui.py": {
+   "E501": 106,
+   "F401": 19,
+   "F541": 1,
+   "W292": 1
+  },
+  "tests/test_chat_open.py": {
+   "E501": 44,
+   "E741": 3
+  },
+  "tests/test_chat_overflow.py": {
+   "E501": 19,
+   "UP031": 1
+  },
+  "tests/test_chat_pinned.py": {
+   "E501": 31
+  },
+  "tests/test_chat_pinned_ui.py": {
+   "E501": 17,
+   "F401": 1
+  },
+  "tests/test_chat_press.py": {
+   "E501": 38,
+   "E741": 1,
+   "UP017": 1
+  },
+  "tests/test_chat_press_ui.py": {
+   "E501": 28,
+   "UP031": 2
+  },
+  "tests/test_chat_quote_ui.py": {
+   "E501": 37,
+   "UP031": 14
+  },
+  "tests/test_chat_ready.py": {
+   "E501": 9,
+   "F401": 1,
+   "UP017": 1
+  },
+  "tests/test_chat_ready_tap_view.py": {
+   "E501": 20
+  },
+  "tests/test_chat_reconcile.py": {
+   "E501": 19,
+   "UP017": 1
+  },
+  "tests/test_chat_record.py": {
+   "E501": 20,
+   "UP017": 2
+  },
+  "tests/test_chat_rendered.py": {
+   "E501": 35,
+   "E731": 2,
+   "UP017": 2
+  },
+  "tests/test_chat_rendered_ui.py": {
+   "E501": 25,
+   "F401": 1
+  },
+  "tests/test_chat_retired_ui.py": {
+   "E501": 19
+  },
+  "tests/test_chat_row_summary_ui.py": {
+   "E501": 9,
+   "F541": 1
+  },
+  "tests/test_chat_search_hit.py": {
+   "E501": 19,
+   "F401": 1
+  },
+  "tests/test_chat_send.py": {
+   "E501": 39,
+   "E731": 2,
+   "UP017": 4
+  },
+  "tests/test_chat_send_only_ui.py": {
+   "E501": 9
+  },
+  "tests/test_chat_send_queue.py": {
+   "E501": 34,
+   "UP017": 1
+  },
+  "tests/test_chat_send_queue_ui.py": {
+   "E501": 8
+  },
+  "tests/test_chat_send_replace.py": {
+   "E501": 10
+  },
+  "tests/test_chat_send_replace_ui.py": {
+   "E501": 12
+  },
+  "tests/test_chat_session_by_id.py": {
+   "E501": 7
+  },
+  "tests/test_chat_session_row.py": {
+   "E501": 1
+  },
+  "tests/test_chat_session_view.py": {
+   "E501": 107,
+   "E741": 1
+  },
+  "tests/test_chat_session_view_ui.py": {
+   "E501": 50,
+   "F401": 2,
+   "UP031": 1
+  },
+  "tests/test_chat_store.py": {
+   "E501": 59,
+   "UP017": 1,
+   "UP031": 1
+  },
+  "tests/test_chat_store_adopt.py": {
+   "B007": 1,
+   "E501": 17,
+   "E731": 1,
+   "RUF100": 2
+  },
+  "tests/test_chat_store_by_id.py": {
+   "E501": 14
+  },
+  "tests/test_chat_store_key.py": {
+   "E501": 10
+  },
+  "tests/test_chat_strip_scroll_ui.py": {
+   "E501": 17,
+   "F401": 1
+  },
+  "tests/test_chat_tap_answer.py": {
+   "E501": 18
+  },
+  "tests/test_chat_tap_card.py": {
+   "E501": 14
+  },
+  "tests/test_chat_task_rows.py": {
+   "E501": 20
+  },
+  "tests/test_chat_task_rows_ui.py": {
+   "E501": 11
+  },
+  "tests/test_chat_thread.py": {
+   "B905": 1,
+   "E501": 152
+  },
+  "tests/test_chat_thread_golden.py": {
+   "E501": 13
+  },
+  "tests/test_chat_thread_tap.py": {
+   "E501": 6
+  },
+  "tests/test_chat_upload_video_ui.py": {
+   "E501": 20,
+   "UP031": 3
+  },
+  "tests/test_chat_view.py": {
+   "E501": 48,
+   "UP017": 1
+  },
+  "tests/test_chat_view_address.py": {
+   "E501": 34
+  },
+  "tests/test_chat_view_hold.py": {
+   "E501": 56,
+   "F401": 3,
+   "UP017": 1,
+   "UP031": 1
+  },
+  "tests/test_chat_wait_band_ui.py": {
+   "E501": 26
+  },
+  "tests/test_chat_wait_fold_ui.py": {
+   "E501": 15
+  },
+  "tests/test_chat_wait_pin_ui.py": {
+   "B905": 1,
+   "E501": 150,
+   "F401": 2
+  },
+  "tests/test_chatkeep.py": {
+   "E501": 46,
+   "F401": 2
+  },
+  "tests/test_chatpage.py": {
+   "E501": 18,
+   "F401": 1
+  },
+  "tests/test_chatturns.py": {
+   "B905": 1,
+   "E501": 52,
+   "UP017": 4
+  },
+  "tests/test_choice_window_card.py": {
+   "E501": 11
+  },
+  "tests/test_choice_window_card_ui.py": {
+   "E501": 10,
+   "F401": 1,
+   "UP031": 1
+  },
+  "tests/test_cjk_emphasis_ui.py": {
+   "B905": 2,
+   "E501": 3
+  },
+  "tests/test_client_address_trusted_hop.py": {
+   "E501": 10
+  },
+  "tests/test_client_api_korean.py": {
+   "E501": 19
+  },
+  "tests/test_client_record.py": {
+   "E501": 10,
+   "RUF100": 1
+  },
+  "tests/test_code_copy.py": {
+   "B905": 2,
+   "E501": 10
+  },
+  "tests/test_code_wrap.py": {
+   "B905": 1,
+   "E501": 7
+  },
+  "tests/test_colors_combos.py": {
+   "E501": 35
+  },
+  "tests/test_colortool_wiring.py": {
+   "B905": 2,
+   "E501": 125,
+   "F401": 1,
+   "F841": 1,
+   "UP031": 15
+  },
+  "tests/test_composer_attach.py": {
+   "E501": 43
+  },
+  "tests/test_composer_attach_hover.py": {
+   "E501": 17
+  },
+  "tests/test_composer_caret.py": {
+   "E501": 27
+  },
+  "tests/test_composer_cm6.py": {
+   "E501": 114,
+   "F401": 3,
+   "UP031": 3
+  },
+  "tests/test_composer_editable.py": {
+   "E501": 77,
+   "UP031": 2
+  },
+  "tests/test_composer_fit.py": {
+   "E501": 97
+  },
+  "tests/test_composer_lists.py": {
+   "E501": 33,
+   "UP031": 4
+  },
+  "tests/test_composer_phone_indent.py": {
+   "E501": 12,
+   "UP031": 2
+  },
+  "tests/test_composer_touch.py": {
+   "E501": 9,
+   "UP031": 1
+  },
+  "tests/test_composer_touch_row.py": {
+   "E501": 14,
+   "F401": 1
+  },
+  "tests/test_composer_words.py": {
+   "E501": 16
+  },
+  "tests/test_composer_words_ui.py": {
+   "E501": 10
+  },
+  "tests/test_compress.py": {
+   "E501": 7
+  },
+  "tests/test_credit.py": {
+   "E501": 40,
+   "UP017": 2
+  },
+  "tests/test_delivered_time.py": {
+   "E501": 18,
+   "E731": 3
+  },
+  "tests/test_delivery_queue.py": {
+   "E501": 13
+  },
+  "tests/test_deploy.py": {
+   "E501": 4
+  },
+  "tests/test_dialog.py": {
+   "E501": 9
+  },
+  "tests/test_dialog_shell_script_rm.py": {
+   "E501": 5
+  },
+  "tests/test_display_name.py": {
+   "E501": 18,
+   "RUF100": 4
+  },
+  "tests/test_dormant_reason_ko.py": {
+   "B905": 1,
+   "E501": 10
+  },
+  "tests/test_early_reads.py": {
+   "E501": 10
+  },
+  "tests/test_early_reads_ui.py": {
+   "E501": 5
+  },
+  "tests/test_emergency_button.py": {
+   "E501": 25,
+   "UP031": 4
+  },
+  "tests/test_emergency_button_ui.py": {
+   "E501": 8,
+   "UP031": 1
+  },
+  "tests/test_emergency_link.py": {
+   "E501": 27
+  },
+  "tests/test_entry_navigation_ui.py": {
+   "E501": 29,
+   "E731": 1
+  },
+  "tests/test_explainer_tooltips.py": {
+   "E501": 7
+  },
+  "tests/test_explainer_tooltips_ui.py": {
+   "E501": 13
+  },
+  "tests/test_field_font_size.py": {
+   "E501": 65,
+   "UP031": 2
+  },
+  "tests/test_first_load.py": {
+   "E501": 2
+  },
+  "tests/test_first_load_ui.py": {
+   "E501": 28
+  },
+  "tests/test_first_paint_placeholder_ui.py": {
+   "E501": 4
+  },
+  "tests/test_first_paint_vendor_ui.py": {
+   "E501": 7
+  },
+  "tests/test_first_rows.py": {
+   "E501": 6
+  },
+  "tests/test_first_rows_ui.py": {
+   "E501": 58,
+   "UP031": 1
+  },
+  "tests/test_formpass.py": {
+   "E501": 14,
+   "E702": 2,
+   "UP031": 1
+  },
+  "tests/test_harness.py": {
+   "E501": 27
+  },
+  "tests/test_harness_ui.py": {
+   "E501": 67
+  },
+  "tests/test_harness_words.py": {
+   "E501": 6
+  },
+  "tests/test_header_hover.py": {
+   "E501": 7
+  },
+  "tests/test_header_layout.py": {
+   "E501": 8
+  },
+  "tests/test_header_menu.py": {
+   "E501": 27
+  },
+  "tests/test_hide_sleeping.py": {
+   "E501": 13
+  },
+  "tests/test_home_link_ui.py": {
+   "E501": 76
+  },
+  "tests/test_hosts.py": {
+   "E501": 6
+  },
+  "tests/test_i18n.py": {
+   "E501": 28,
+   "UP031": 1
+  },
+  "tests/test_i18n_browser.py": {
+   "B905": 2,
+   "E501": 23
+  },
+  "tests/test_idle_requests_ui.py": {
+   "E501": 48,
+   "E731": 2
+  },
+  "tests/test_image_shrink.py": {
+   "E501": 16,
+   "F401": 1
+  },
+  "tests/test_installable.py": {
+   "E501": 16
+  },
+  "tests/test_item_board_paths.py": {
+   "E501": 14
+  },
+  "tests/test_item_ref.py": {
+   "E501": 28
+  },
+  "tests/test_item_ref_ui.py": {
+   "E501": 7,
+   "RUF100": 1,
+   "UP031": 1
+  },
+  "tests/test_job_runs.py": {
+   "E501": 39,
+   "F401": 1,
+   "RUF100": 1,
+   "UP031": 3
+  },
+  "tests/test_jobs_board.py": {
+   "E501": 103,
+   "E741": 5,
+   "UP017": 2
+  },
+  "tests/test_jobs_door_socket.py": {
+   "B007": 1,
+   "E501": 14
+  },
+  "tests/test_jobs_groups_peer.py": {
+   "E501": 7
+  },
+  "tests/test_jobs_page_ui.py": {
+   "E501": 231,
+   "E731": 1,
+   "F541": 2,
+   "UP031": 6
+  },
+  "tests/test_jobs_peer_control.py": {
+   "E501": 16
+  },
+  "tests/test_jobs_replace_schedules_ui.py": {
+   "E501": 20
+  },
+  "tests/test_jobs_second_user.py": {
+   "E501": 14,
+   "E741": 2,
+   "F401": 1
+  },
+  "tests/test_jobs_sources.py": {
+   "E501": 52,
+   "UP017": 1
+  },
+  "tests/test_jobs_sources_ui.py": {
+   "E501": 19,
+   "E731": 2
+  },
+  "tests/test_key_door_guard.py": {
+   "E501": 3
+  },
+  "tests/test_key_door_refusal_log.py": {
+   "E501": 7
+  },
+  "tests/test_landscape_keyboard_ui.py": {
+   "E501": 11
+  },
+  "tests/test_lane_aws_counts_ui.py": {
+   "B905": 2,
+   "E501": 20,
+   "E731": 2,
+   "RUF100": 6
+  },
+  "tests/test_lane_card_amounts_ui.py": {
+   "E501": 12,
+   "RUF100": 1
+  },
+  "tests/test_lane_card_text_scale.py": {
+   "E501": 20,
+   "RUF100": 1,
+   "UP017": 1
+  },
+  "tests/test_lane_cards_nowrap.py": {
+   "E501": 33,
+   "F401": 4,
+   "F841": 1,
+   "RUF100": 1
+  },
+  "tests/test_lane_chip_baseline.py": {
+   "E501": 23,
+   "RUF100": 2
+  },
+  "tests/test_lane_details.py": {
+   "E501": 63,
+   "F401": 3
+  },
+  "tests/test_lane_details_head.py": {
+   "E501": 44
+  },
+  "tests/test_lane_details_lowercase.py": {
+   "E501": 12
+  },
+  "tests/test_lane_dormant.py": {
+   "E501": 50,
+   "F401": 7,
+   "RUF100": 1
+  },
+  "tests/test_lane_rename.py": {
+   "E401": 1,
+   "E501": 24,
+   "F401": 1,
+   "RUF100": 1
+  },
+  "tests/test_lane_status_pill.py": {
+   "E501": 23,
+   "RUF100": 2
+  },
+  "tests/test_lane_subscription_codes.py": {
+   "E501": 47
+  },
+  "tests/test_lanedays.py": {
+   "E501": 47,
+   "UP017": 1
+  },
+  "tests/test_list_cache.py": {
+   "E501": 10
+  },
+  "tests/test_list_render.py": {
+   "B905": 1,
+   "E501": 12
+  },
+  "tests/test_live_stream.py": {
+   "E501": 36
+  },
+  "tests/test_logincard_js.py": {
+   "E501": 2
+  },
+  "tests/test_logincard_routes.py": {
+   "E501": 6
+  },
+  "tests/test_look_browser.py": {
+   "E501": 32,
+   "F401": 1,
+   "UP017": 1,
+   "UP031": 3
+  },
+  "tests/test_look_redirect.py": {
+   "E501": 7
+  },
+  "tests/test_look_scale.py": {
+   "E501": 9
+  },
+  "tests/test_machines.py": {
+   "E501": 92,
+   "E731": 2
+  },
+  "tests/test_machines_registry.py": {
+   "E501": 13
+  },
+  "tests/test_machines_ui.py": {
+   "E501": 57,
+   "UP031": 1,
+   "W291": 1
+  },
+  "tests/test_md_images.py": {
+   "E501": 32,
+   "F541": 1
+  },
+  "tests/test_md_rules.py": {
+   "B905": 2,
+   "E501": 47
+  },
+  "tests/test_md_rules_ui.py": {
+   "B905": 2,
+   "E501": 123
+  },
+  "tests/test_member_access.py": {
+   "E501": 9,
+   "UP017": 1,
+   "UP031": 2
+  },
+  "tests/test_message_links_new_tab_ui.py": {
+   "E501": 28,
+   "E741": 6
+  },
+  "tests/test_mockup_redirect.py": {
+   "E501": 14
+  },
+  "tests/test_modbox.py": {
+   "E501": 10
+  },
+  "tests/test_move_list_handoff.py": {
+   "E501": 7
+  },
+  "tests/test_name.py": {
+   "E501": 8
+  },
+  "tests/test_name_address.py": {
+   "E501": 18
+  },
+  "tests/test_name_address_ui.py": {
+   "E501": 12
+  },
+  "tests/test_name_writers.py": {
+   "E501": 8
+  },
+  "tests/test_narration.py": {
+   "E501": 3
+  },
+  "tests/test_new_session.py": {
+   "E501": 42,
+   "UP017": 2
+  },
+  "tests/test_new_session_projects.py": {
+   "E501": 63,
+   "F401": 2
+  },
+  "tests/test_new_session_ux.py": {
+   "E501": 8
+  },
+  "tests/test_no_name_lookup.py": {
+   "B905": 2,
+   "E501": 34,
+   "UP033": 1
+  },
+  "tests/test_no_role_session.py": {
+   "E501": 7
+  },
+  "tests/test_old_address.py": {
+   "E501": 7
+  },
+  "tests/test_oplog.py": {
+   "E501": 34,
+   "UP031": 1
+  },
+  "tests/test_outbox.py": {
+   "B023": 3,
+   "E501": 65,
+   "E731": 2
+  },
+  "tests/test_outbox_by_id.py": {
+   "E501": 15
+  },
+  "tests/test_outbox_old_name.py": {
+   "E501": 4
+  },
+  "tests/test_outbox_send_delivery.py": {
+   "B023": 4,
+   "E501": 29,
+   "F401": 1
+  },
+  "tests/test_outbox_send_hold.py": {
+   "E501": 14,
+   "F401": 1
+  },
+  "tests/test_outbox_send_takeback.py": {
+   "E501": 41,
+   "F401": 1
+  },
+  "tests/test_overview.py": {
+   "E501": 49
+  },
+  "tests/test_overview_actions.py": {
+   "E501": 12
+  },
+  "tests/test_overview_board_column_ui.py": {
+   "E501": 20
+  },
+  "tests/test_overview_card_drag.py": {
+   "E501": 29,
+   "RUF100": 1
+  },
+  "tests/test_overview_cards_order.py": {
+   "E501": 14,
+   "RUF100": 1
+  },
+  "tests/test_overview_columns.py": {
+   "E501": 14,
+   "UP031": 2
+  },
+  "tests/test_overview_fits_pane.py": {
+   "E501": 15
+  },
+  "tests/test_overview_tab_row_ui.py": {
+   "E501": 8
+  },
+  "tests/test_overview_wait.py": {
+   "E501": 8,
+   "RUF100": 1
+  },
+  "tests/test_owner.py": {
+   "E501": 11
+  },
+  "tests/test_owner_name.py": {
+   "E501": 6
+  },
+  "tests/test_owner_proxy_key.py": {
+   "E501": 3
+  },
+  "tests/test_page_shown_ui.py": {
+   "E501": 4
+  },
+  "tests/test_page_titles.py": {
+   "E501": 18,
+   "E731": 1
+  },
+  "tests/test_page_titles_ui.py": {
+   "B007": 2,
+   "E501": 12,
+   "E731": 1
+  },
+  "tests/test_page_version.py": {
+   "E501": 8
+  },
+  "tests/test_page_version_browser.py": {
+   "E501": 27,
+   "UP031": 2
+  },
+  "tests/test_pages_record.py": {
+   "E501": 16,
+   "F401": 1,
+   "UP031": 2
+  },
+  "tests/test_panel_store.py": {
+   "E501": 18
+  },
+  "tests/test_panel_store_growth.py": {
+   "B905": 1,
+   "E501": 45,
+   "RUF100": 1
+  },
+  "tests/test_panel_store_sessions.py": {
+   "E501": 18,
+   "RUF100": 1
+  },
+  "tests/test_parked_sessions.py": {
+   "E501": 2
+  },
+  "tests/test_paste_one_chip.py": {
+   "E501": 22
+  },
+  "tests/test_path_prefix.py": {
+   "E501": 19
+  },
+  "tests/test_pc_top_like_phone_ui.py": {
+   "E501": 13,
+   "UP031": 1
+  },
+  "tests/test_pending_image_ui.py": {
+   "E501": 13
+  },
+  "tests/test_plain_view_stubs.py": {
+   "E501": 30,
+   "UP031": 2
+  },
+  "tests/test_prefix_header.py": {
+   "E501": 14
+  },
+  "tests/test_prefs.py": {
+   "E501": 8
+  },
+  "tests/test_principles_scenario.py": {
+   "E501": 10
+  },
+  "tests/test_profile.py": {
+   "E501": 10
+  },
+  "tests/test_profile_ui.py": {
+   "E501": 18,
+   "UP031": 1
+  },
+  "tests/test_project_groups.py": {
+   "B905": 1,
+   "E501": 25
+  },
+  "tests/test_promise_panel.py": {
+   "ASYNC110": 1,
+   "E501": 43,
+   "UP017": 1
+  },
+  "tests/test_promise_panel_ui.py": {
+   "E501": 9
+  },
+  "tests/test_promises.py": {
+   "E501": 8
+  },
+  "tests/test_pull_refresh_ui.py": {
+   "E501": 27,
+   "E731": 1
+  },
+  "tests/test_push.py": {
+   "E501": 110,
+   "F841": 2,
+   "UP017": 1,
+   "UP031": 4
+  },
+  "tests/test_push_tap_ui.py": {
+   "E501": 10,
+   "UP031": 4
+  },
+  "tests/test_push_ui.py": {
+   "E501": 12,
+   "UP031": 2
+  },
+  "tests/test_push_withdraw.py": {
+   "E501": 12
+  },
+  "tests/test_question_card.py": {
+   "B905": 1,
+   "E501": 31
+  },
+  "tests/test_question_card_ui.py": {
+   "E501": 30
+  },
+  "tests/test_quota.py": {
+   "E501": 20
+  },
+  "tests/test_quota_stale.py": {
+   "E501": 16
+  },
+  "tests/test_refusal_drains_body.py": {
+   "E501": 11
+  },
+  "tests/test_reload_menu.py": {
+   "E501": 18,
+   "F401": 1,
+   "UP031": 2
+  },
+  "tests/test_reply_footer.py": {
+   "B905": 8,
+   "E501": 121,
+   "UP031": 1
+  },
+  "tests/test_reply_footer_fold_ui.py": {
+   "E501": 16
+  },
+  "tests/test_replyclass.py": {
+   "E501": 8,
+   "E741": 1
+  },
+  "tests/test_replylabel.py": {
+   "E501": 11
+  },
+  "tests/test_resolve_route.py": {
+   "E501": 13
+  },
+  "tests/test_roles_cmd.py": {
+   "E501": 5,
+   "E731": 2
+  },
+  "tests/test_row_project_fallback.py": {
+   "E501": 8
+  },
+  "tests/test_row_title_no_underline.py": {
+   "E501": 4
+  },
+  "tests/test_runners_entry_ui.py": {
+   "E501": 6,
+   "RUF100": 1
+  },
+  "tests/test_same_number_item_refs.py": {
+   "E501": 23
+  },
+  "tests/test_schedule_flow.py": {
+   "E501": 9
+  },
+  "tests/test_schedule_groups.py": {
+   "E501": 4
+  },
+  "tests/test_schedules.py": {
+   "E501": 104,
+   "F401": 2,
+   "UP017": 3
+  },
+  "tests/test_schedules_ko.py": {
+   "B905": 1,
+   "E501": 11,
+   "UP017": 2
+  },
+  "tests/test_schedules_swr.py": {
+   "E501": 11
+  },
+  "tests/test_scopes_brand.py": {
+   "E501": 15
+  },
+  "tests/test_screen_role.py": {
+   "E501": 12,
+   "RUF100": 1
+  },
+  "tests/test_search.py": {
+   "E501": 49,
+   "F401": 1,
+   "UP017": 4,
+   "UP031": 1
+  },
+  "tests/test_search_api.py": {
+   "E501": 30,
+   "E731": 1,
+   "RUF100": 1,
+   "UP031": 1
+  },
+  "tests/test_search_board_ui.py": {
+   "E501": 15,
+   "UP031": 1
+  },
+  "tests/test_search_ui.py": {
+   "E501": 107,
+   "E731": 1,
+   "UP031": 12
+  },
+  "tests/test_send.py": {
+   "E501": 10
+  },
+  "tests/test_send_failure_words.py": {
+   "E501": 6
+  },
+  "tests/test_send_fill.py": {
+   "E501": 24
+  },
+  "tests/test_send_modbox.py": {
+   "E501": 14
+  },
+  "tests/test_send_now.py": {
+   "E501": 21
+  },
+  "tests/test_send_now_ui.py": {
+   "E501": 17,
+   "UP031": 1
+  },
+  "tests/test_send_replace.py": {
+   "E501": 9
+  },
+  "tests/test_sent_images.py": {
+   "E501": 8,
+   "E741": 1
+  },
+  "tests/test_serve_port.py": {
+   "E501": 4
+  },
+  "tests/test_session_label.py": {
+   "E501": 21
+  },
+  "tests/test_session_label_ui.py": {
+   "E501": 8
+  },
+  "tests/test_session_ref_ui.py": {
+   "B905": 1,
+   "E501": 19
+  },
+  "tests/test_session_start_progress.py": {
+   "E501": 27
+  },
+  "tests/test_sessions.py": {
+   "E501": 11
+  },
+  "tests/test_shell_backend.py": {
+   "E501": 26
+  },
+  "tests/test_shell_drawer.py": {
+   "E501": 54,
+   "UP031": 5
+  },
+  "tests/test_shell_keylog.py": {
+   "B905": 1,
+   "E501": 66
+  },
+  "tests/test_shell_link_ui.py": {
+   "E501": 18,
+   "UP031": 1
+  },
+  "tests/test_shell_open_on_terminal_page.py": {
+   "E501": 16,
+   "UP031": 1
+  },
+  "tests/test_shell_start.py": {
+   "E501": 9
+  },
+  "tests/test_side_grouping.py": {
+   "E501": 16
+  },
+  "tests/test_side_sessions.py": {
+   "E501": 57
+  },
+  "tests/test_sidebar_fixed_head.py": {
+   "E501": 7
+  },
+  "tests/test_sidebar_header.py": {
+   "E501": 22
+  },
+  "tests/test_sidebar_hover.py": {
+   "E501": 16
+  },
+  "tests/test_sides.py": {
+   "E501": 10
+  },
+  "tests/test_signin.py": {
+   "E501": 21
+  },
+  "tests/test_signin_check.py": {
+   "E501": 12,
+   "UP031": 1
+  },
+  "tests/test_signin_frame.py": {
+   "E501": 9
+  },
+  "tests/test_signin_gate.py": {
+   "E501": 55,
+   "UP031": 1
+  },
+  "tests/test_signin_guard.py": {
+   "E501": 24
+  },
+  "tests/test_signin_redirect.py": {
+   "E501": 9
+  },
+  "tests/test_single_tilde.py": {
+   "B905": 1,
+   "E501": 3
+  },
+  "tests/test_sleeper_transcript.py": {
+   "E501": 52,
+   "F401": 3,
+   "UP031": 4
+  },
+  "tests/test_sleeping_sessions.py": {
+   "E501": 32,
+   "F401": 7,
+   "UP031": 6
+  },
+  "tests/test_slim_touch.py": {
+   "E501": 8
+  },
+  "tests/test_slim_touch_rule.py": {
+   "E501": 15,
+   "UP031": 1
+  },
+  "tests/test_socket_compat.py": {
+   "E501": 3
+  },
+  "tests/test_spawn_follow.py": {
+   "E501": 15,
+   "E741": 2
+  },
+  "tests/test_spend.py": {
+   "E501": 59,
+   "UP017": 15
+  },
+  "tests/test_spend_cards.py": {
+   "E501": 72,
+   "F401": 5,
+   "UP017": 1,
+   "UP031": 2
+  },
+  "tests/test_spend_limit.py": {
+   "E501": 41,
+   "UP017": 17,
+   "UP031": 1
+  },
+  "tests/test_spend_scale.py": {
+   "B905": 2,
+   "E501": 35,
+   "UP031": 1
+  },
+  "tests/test_split.py": {
+   "E501": 56,
+   "RUF100": 1
+  },
+  "tests/test_static_cache.py": {
+   "E501": 5,
+   "F401": 1
+  },
+  "tests/test_strip_answered_row.py": {
+   "E501": 9
+  },
+  "tests/test_strip_facts.py": {
+   "E501": 61,
+   "UP031": 4
+  },
+  "tests/test_strip_panels_scroll_phone_ui.py": {
+   "E501": 17,
+   "UP031": 1
+  },
+  "tests/test_strip_project.py": {
+   "E501": 36
+  },
+  "tests/test_strip_replay.py": {
+   "E501": 7
+  },
+  "tests/test_strip_replies.py": {
+   "E501": 11
+  },
+  "tests/test_strip_row_answer_ui.py": {
+   "E501": 21
+  },
+  "tests/test_strip_source.py": {
+   "E501": 35,
+   "UP017": 1
+  },
+  "tests/test_strip_states.py": {
+   "E501": 28
+  },
+  "tests/test_surface_icons.py": {
+   "E501": 24
+  },
+  "tests/test_table_width.py": {
+   "E501": 34,
+   "UP031": 1
+  },
+  "tests/test_terminal_ctrl_v.py": {
+   "E501": 31,
+   "UP031": 7
+  },
+  "tests/test_terminal_drag_copy.py": {
+   "E501": 49,
+   "UP031": 18
+  },
+  "tests/test_terminal_osc52.py": {
+   "E501": 11,
+   "UP031": 6
+  },
+  "tests/test_terminal_rail_ui.py": {
+   "B905": 1,
+   "E501": 15,
+   "E741": 1
+  },
+  "tests/test_terminal_shell_font.py": {
+   "E501": 109,
+   "UP031": 11
+  },
+  "tests/test_theme_contrast.py": {
+   "B905": 1,
+   "E501": 62,
+   "E731": 1
+  },
+  "tests/test_timing_debug.py": {
+   "B905": 1,
+   "E501": 57,
+   "E731": 2,
+   "UP017": 1
+  },
+  "tests/test_timing_resource_cap.py": {
+   "E501": 5
+  },
+  "tests/test_tmuxio.py": {
+   "E501": 11
+  },
+  "tests/test_transcript.py": {
+   "E501": 2
+  },
+  "tests/test_transcript_images.py": {
+   "E501": 5
+  },
+  "tests/test_travel_navigation_race.py": {
+   "E501": 5
+  },
+  "tests/test_ttyd_harness.py": {
+   "E501": 3,
+   "UP041": 1
+  },
+  "tests/test_turn_state.py": {
+   "E501": 22,
+   "UP017": 1
+  },
+  "tests/test_unrated_usage.py": {
+   "E501": 21,
+   "RUF100": 1
+  },
+  "tests/test_unread_by_id.py": {
+   "E501": 29
+  },
+  "tests/test_unread_chat.py": {
+   "E501": 92,
+   "UP017": 1
+  },
+  "tests/test_unread_count.py": {
+   "E501": 48,
+   "E731": 1
+  },
+  "tests/test_unread_filter.py": {
+   "E501": 14
+  },
+  "tests/test_unread_lines.py": {
+   "E501": 10
+  },
+  "tests/test_update_banner_look.py": {
+   "E501": 18
+  },
+  "tests/test_update_banner_top_edge.py": {
+   "E501": 13
+  },
+  "tests/test_upload_chunked.py": {
+   "B008": 1,
+   "E501": 16
+  },
+  "tests/test_upload_files.py": {
+   "E501": 15
+  },
+  "tests/test_urgent_marker_strip.py": {
+   "E501": 10
+  },
+  "tests/test_usage.py": {
+   "E501": 52,
+   "UP017": 3
+  },
+  "tests/test_usage_count.py": {
+   "B905": 1,
+   "E501": 32
+  },
+  "tests/test_usage_digest.py": {
+   "E501": 56
+  },
+  "tests/test_usage_digest_ui.py": {
+   "E501": 43,
+   "F401": 1
+  },
+  "tests/test_usage_explorer.py": {
+   "E501": 33
+  },
+  "tests/test_usage_explorer_ui.py": {
+   "E501": 63,
+   "F401": 2
+  },
+  "tests/test_usage_ui.py": {
+   "E501": 86,
+   "RUF100": 1,
+   "UP031": 1
+  },
+  "tests/test_usagecard.py": {
+   "E501": 9,
+   "UP017": 1
+  },
+  "tests/test_usagecard_js.py": {
+   "E501": 1
+  },
+  "tests/test_usagecard_routes.py": {
+   "E501": 5,
+   "F401": 1
+  },
+  "tests/test_user_bubble_lists.py": {
+   "E501": 49,
+   "F401": 2,
+   "UP031": 13
+  },
+  "tests/test_user_bubble_lists_text.py": {
+   "E501": 19
+  },
+  "tests/test_user_bubble_nested_lists.py": {
+   "E501": 8
+  },
+  "tests/test_v3_account_row.py": {
+   "E501": 18,
+   "E731": 1,
+   "E741": 2
+  },
+  "tests/test_v3_account_row_ui.py": {
+   "E501": 20
+  },
+  "tests/test_v3_advanced.py": {
+   "E501": 33,
+   "RUF100": 1,
+   "UP031": 1
+  },
+  "tests/test_v3_advanced_ui.py": {
+   "E501": 64
+  },
+  "tests/test_v3_app_update_ui.py": {
+   "E501": 26,
+   "UP031": 7
+  },
+  "tests/test_v3_app_version_ui.py": {
+   "E501": 7
+  },
+  "tests/test_v3_bar.py": {
+   "E501": 32
+  },
+  "tests/test_v3_bar_call_button_ui.py": {
+   "B905": 1,
+   "E501": 53
+  },
+  "tests/test_v3_bar_icons_centered_ui.py": {
+   "E501": 17
+  },
+  "tests/test_v3_bar_one_row_ui.py": {
+   "B905": 1,
+   "E501": 33
+  },
+  "tests/test_v3_bar_search_ui.py": {
+   "E501": 8
+  },
+  "tests/test_v3_bar_ui.py": {
+   "E501": 58,
+   "F401": 4,
+   "UP031": 1
+  },
+  "tests/test_v3_board_fragment_ui.py": {
+   "E501": 109,
+   "F541": 1
+  },
+  "tests/test_v3_board_frame_ui.py": {
+   "E501": 30,
+   "UP031": 1
+  },
+  "tests/test_v3_board_header_gap_ui.py": {
+   "E501": 21
+  },
+  "tests/test_v3_board_links_ui.py": {
+   "E501": 20
+  },
+  "tests/test_v3_board_menu_ui.py": {
+   "E501": 23,
+   "E731": 1
+  },
+  "tests/test_v3_board_routes_chrome_ui.py": {
+   "E501": 20,
+   "UP031": 1
+  },
+  "tests/test_v3_board_sheet_ui.py": {
+   "E501": 22
+  },
+  "tests/test_v3_chat_header_ui.py": {
+   "E501": 10
+  },
+  "tests/test_v3_chat_one_number_ui.py": {
+   "E501": 18,
+   "UP031": 1
+  },
+  "tests/test_v3_choice.py": {
+   "E501": 11
+  },
+  "tests/test_v3_choice_ui.py": {
+   "B905": 2,
+   "E501": 46
+  },
+  "tests/test_v3_floating_top_ui.py": {
+   "E501": 38
+  },
+  "tests/test_v3_global_strip_ui.py": {
+   "E501": 30
+  },
+  "tests/test_v3_item.py": {
+   "E501": 23
+  },
+  "tests/test_v3_item_preview_ui.py": {
+   "E501": 33,
+   "UP031": 2
+  },
+  "tests/test_v3_item_read.py": {
+   "E501": 24
+  },
+  "tests/test_v3_item_ui.py": {
+   "B905": 1,
+   "E501": 118,
+   "UP031": 5
+  },
+  "tests/test_v3_menu_groups_ui.py": {
+   "E501": 33,
+   "E731": 1
+  },
+  "tests/test_v3_menu_layout_ui.py": {
+   "E501": 16,
+   "E741": 1
+  },
+  "tests/test_v3_menu_search_gap_ui.py": {
+   "E501": 9
+  },
+  "tests/test_v3_menu_ui.py": {
+   "B007": 1,
+   "B905": 3,
+   "E501": 165
+  },
+  "tests/test_v3_name_cache.py": {
+   "E501": 9
+  },
+  "tests/test_v3_names.py": {
+   "E501": 8
+  },
+  "tests/test_v3_names_ui.py": {
+   "E501": 63,
+   "UP031": 1
+  },
+  "tests/test_v3_new_session_list.py": {
+   "E501": 36,
+   "F401": 4,
+   "RUF100": 2
+  },
+  "tests/test_v3_one_spinner_ui.py": {
+   "E501": 9
+  },
+  "tests/test_v3_overview_board_cell_ui.py": {
+   "E501": 10,
+   "UP031": 2
+  },
+  "tests/test_v3_preview_read.py": {
+   "E501": 11
+  },
+  "tests/test_v3_rail.py": {
+   "E501": 15
+  },
+  "tests/test_v3_rail_badges_ui.py": {
+   "E501": 8,
+   "F401": 1
+  },
+  "tests/test_v3_rail_tip_ui.py": {
+   "E501": 14
+  },
+  "tests/test_v3_rail_ui.py": {
+   "E501": 80,
+   "UP031": 2
+  },
+  "tests/test_v3_shell.py": {
+   "E501": 51,
+   "F401": 2,
+   "UP031": 1
+  },
+  "tests/test_v3_shell_ui.py": {
+   "E501": 4
+  },
+  "tests/test_v3_sidebar_one_spot_ui.py": {
+   "B905": 1,
+   "E501": 36
+  },
+  "tests/test_v3_sidebar_ui.py": {
+   "E501": 100,
+   "UP031": 3
+  },
+  "tests/test_v3_strip_centered_ui.py": {
+   "E501": 16
+  },
+  "tests/test_v3_strip_cleared.py": {
+   "E501": 8
+  },
+  "tests/test_v3_strip_cleared_ui.py": {
+   "E501": 20,
+   "UP031": 1
+  },
+  "tests/test_v3_strip_ui.py": {
+   "E501": 69,
+   "F401": 3,
+   "UP031": 2
+  },
+  "tests/test_v3_tabs.py": {
+   "E501": 14
+  },
+  "tests/test_v3_tabs_keyboard_ui.py": {
+   "B905": 1,
+   "E501": 28
+  },
+  "tests/test_v3_tabs_ui.py": {
+   "B905": 1,
+   "E501": 28
+  },
+  "tests/test_v3_work_ui.py": {
+   "E501": 29,
+   "F401": 1
+  },
+  "tests/test_view_door.py": {
+   "E501": 97,
+   "UP017": 1
+  },
+  "tests/test_view_door_board_ui.py": {
+   "E501": 4
+  },
+  "tests/test_view_door_samples_ui.py": {
+   "E501": 31
+  },
+  "tests/test_vouch.py": {
+   "E501": 18,
+   "UP017": 1,
+   "UP031": 1
+  },
+  "tests/test_wait_sheet_full_width_ui.py": {
+   "E501": 51
+  },
+  "tests/test_waiting_copy_ui.py": {
+   "E501": 28,
+   "UP017": 1,
+   "UP031": 2
+  },
+  "tests/test_waiting_ui.py": {
+   "E501": 42,
+   "UP031": 3
+  },
+  "tests/test_wake_plan.py": {
+   "E501": 25,
+   "E741": 1
+  },
+  "tests/test_web_identity.py": {
+   "E501": 10
+  },
+  "tests/test_where_sight.py": {
+   "E501": 11
+  },
+  "tests/test_yourmove.py": {
+   "B905": 1,
+   "E501": 29
+  },
+  "tests/test_yourmove_boards.py": {
+   "E501": 21
+  },
+  "tests/test_zone_config.py": {
+   "E501": 10,
+   "UP017": 2
+  },
+  "tests/ttyd_harness.py": {
+   "B007": 1,
+   "E501": 25,
+   "E741": 1,
+   "UP031": 1
+  },
+  "tests/v3_probe.py": {
+   "E501": 22
+  },
+  "tools/make_icons.py": {
+   "E501": 4
+  },
+  "tools/measure_load.py": {
+   "B905": 1,
+   "E501": 23,
+   "F401": 1
+  },
+  "tools/strip_replay.py": {
+   "E501": 10,
+   "RUF100": 2
+  }
+ },
+ "tsc": {
+  "src/sala_web/static/address.js": {
+   "TS2339": 4
+  },
+  "src/sala_web/static/app.js": {
+   "TS2322": 4,
+   "TS2339": 67,
+   "TS2349": 1
+  },
+  "src/sala_web/static/applinks.js": {
+   "TS2339": 2
+  },
+  "src/sala_web/static/attach.js": {
+   "TS2339": 2,
+   "TS2556": 1
+  },
+  "src/sala_web/static/board-fragment.js": {
+   "TS2339": 10,
+   "TS2345": 1,
+   "TS2740": 2
+  },
+  "src/sala_web/static/chatanswer.js": {
+   "TS2339": 1
+  },
+  "src/sala_web/static/chatlayer.js": {
+   "TS2339": 2
+  },
+  "src/sala_web/static/colortool-sala.js": {
+   "TS2339": 1
+  },
+  "src/sala_web/static/harness.js": {
+   "TS2339": 14
+  },
+  "src/sala_web/static/i18n-en.js": {
+   "TS2339": 1
+  },
+  "src/sala_web/static/i18n-ko.js": {
+   "TS2339": 1
+  },
+  "src/sala_web/static/i18n.js": {
+   "TS2339": 4
+  },
+  "src/sala_web/static/jobs.js": {
+   "TS2339": 26
+  },
+  "src/sala_web/static/machines.js": {
+   "TS2339": 2
+  },
+  "src/sala_web/static/search.js": {
+   "TS2339": 32,
+   "TS2345": 1
+  },
+  "src/sala_web/static/sessions.js": {
+   "TS2339": 14,
+   "TS2345": 5,
+   "TS2362": 2,
+   "TS2363": 2,
+   "TS2739": 2,
+   "TS2741": 1
+  },
+  "src/sala_web/static/signin.js": {
+   "TS2339": 7
+  },
+  "src/sala_web/static/sw.js": {
+   "TS2339": 14,
+   "TS2451": 1,
+   "TS2554": 1
+  },
+  "src/sala_web/static/termclip.js": {
+   "TS2339": 1
+  },
+  "src/sala_web/static/timing-debug.js": {
+   "TS2339": 24,
+   "TS2551": 1
+  },
+  "src/sala_web/static/usage-digest.js": {
+   "TS2339": 2
+  },
+  "src/sala_web/static/usage-explorer.js": {
+   "TS2322": 1,
+   "TS2339": 3
+  },
+  "src/sala_web/static/usage.js": {
+   "TS2322": 1,
+   "TS2339": 23
+  },
+  "src/sala_web/static/v3-advanced.js": {
+   "TS2339": 1
+  },
+  "src/sala_web/static/v3-bar.js": {
+   "TS2339": 2
+  },
+  "src/sala_web/static/v3-item.js": {
+   "TS2322": 1,
+   "TS2339": 1,
+   "TS2554": 1
+  },
+  "src/sala_web/static/v3-names.js": {
+   "TS2339": 4
+  },
+  "src/sala_web/static/v3-pull.js": {
+   "TS2339": 1,
+   "TS2551": 1,
+   "TS2810": 1
+  },
+  "src/sala_web/static/v3-push.js": {
+   "TS2339": 1
+  },
+  "src/sala_web/static/v3-rail.js": {
+   "TS2339": 3
+  },
+  "src/sala_web/static/v3.js": {
+   "TS2339": 3
+  },
+  "src/sala_web/static/waiting.js": {
+   "TS2339": 3
+  }
+ }
+}
