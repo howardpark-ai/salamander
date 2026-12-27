@@ -1025,7 +1025,11 @@ check("the applier makes each wall's spend record, mode 600", read(mine) == '{"d
 check("a model job's unit may write its own wall's record", "ReadWritePaths=-/var/lib/sala-jobs/spend/job-ann-demo" in read(thinker_unit).splitlines(), read(thinker_unit))
 put(mine, "damaged", 0o600); wall("apply")
 check("and a later pass leaves a record as it is, damaged or not", read(mine) == "damaged", read(mine))
-os.unlink(mine)
+os.unlink(mine); wall("apply")
+import datetime
+made = json.loads(read(mine) or "{}")
+kst_today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
+check("a record that was removed is made again closed for today, not empty", made.get("closed") is True and made.get("day") == kst_today, made)
 for label, kw in (("a region that adds a line", {"region": "us-east-1\nUser=root"}), ("no cap", {"daily_usd": None}), ("a cap of nothing", {"daily_usd": 0}),
                   ("a cap that is text", {"daily_usd": "5"}), ("a cap that is a flag", {"daily_usd": True}), ("an unknown prefix", {"prefix": "x y"}),
                   ("a model id with a space", {"opus": "a b"}), ("a key name that is a path", {"sign_in": "../x"})):
@@ -1066,8 +1070,10 @@ if not env.get("STUB_SILENT"):
     use = {"output_tokens": int(env.get("STUB_TOKENS") or 0)}
     open(d + "/s.jsonl", "a").write(json.dumps({"timestamp": now, "message": {"id": uuid.uuid4().hex, "model": "claude-sonnet-5-6", "usage": use}}) + "\\n")
 if env.get("STUB_SLEEP"):
-    open(W + "/stub.up", "w").close()
+    open(W + "/stub.up", "w").write(str(os.getpid()))
     time.sleep(float(env["STUB_SLEEP"]))
+if env.get("STUB_KILL"):
+    os.kill(os.getpid(), 9)
 sys.exit(int(env.get("STUB_EXIT") or 0))
 ''', 0o755)
 ME = pwd.getpwuid(os.getuid()).pw_name
@@ -1108,7 +1114,11 @@ os.unlink(spend)
 q = claude("-p", "x")
 check("no record: not run, and claude does not make one", refused_run(q) and not os.path.exists(spend), q.stdout + q.stderr)
 for label, text in (("empty", ""), ("cut short", '{"day": "2026-01-01", "repl'), ("not JSON", "nothing"), ("of another shape", '{"day": 1}'),
-                    ("holding a count that is no count", '{"day": "", "replies": {"a": ["m", [1, 2, 3, 4, "5"]]}, "open": null}')):
+                    ("holding a count that is no count", '{"day": "", "replies": {"a": ["m", [1, 2, 3, 4, "5"]]}, "open": null}'),
+                    ("counting under a day that is no date", '{"day": "today", "replies": {"a": ["m", [0, 0, 0, 0, 9]]}, "open": null}'),
+                    ("counting under a day still to come", '{"day": "9999-01-01", "replies": {"a": ["m", [0, 0, 0, 0, 9]]}, "open": null}'),
+                    ("counting under no day", '{"day": "", "replies": {"a": ["m", [0, 0, 0, 0, 9]]}, "open": null}'),
+                    ("holding an unfinished run under no day", '{"day": "", "replies": {}, "open": {"dir": "/x", "model": true}}')):
     fresh(); put(spend, text, 0o600)
     q = claude("-p", "x")
     check("a record that is %s: not run, and left as it is" % label, refused_run(q) and read(spend) == text, q.stdout + q.stderr)
@@ -1157,6 +1167,14 @@ fresh()
 yesterday = datetime.datetime.now(KST) - datetime.timedelta(days=1)
 put(spend, json.dumps({"day": yesterday.date().isoformat(), "replies": {"a": ["claude-sonnet-5-6", [0, 0, 0, 0, M]]}, "open": {"dir": cfg_dir, "model": True}}), 0o600)
 check("yesterday's count and unfinished run do not hold today's", runs(claude("-p", "x", SALA_WALL_CAP_USD="10")))
+for label, day, held in (("today", datetime.datetime.now(KST), True), ("yesterday", yesterday, False)):
+    fresh(); put(spend, json.dumps({"day": day.date().isoformat(), "replies": {}, "open": None, "closed": True}), 0o600)
+    q = claude("-p", "x")
+    check("a record closed %s %s" % (label, "holds the wall" if held else "holds nothing today"), refused_run(q) if held else runs(q), q.stdout + q.stderr)
+fresh()
+q = claude("-p", "x", STUB_KILL="1")
+check("a claude that is killed outright: the wrapper ends as it did, with no error of its own", q.returncode == -signal.SIGKILL and "Traceback" not in q.stderr,
+      "%s %s" % (q.returncode, q.stderr))
 
 @contextlib.contextmanager
 def running(**kw):
@@ -1196,6 +1214,18 @@ with running(STUB_SLEEP="60", STUB_SILENT="1") as first:
     os.killpg(first.pid, signal.SIGKILL); first.wait(timeout=20)
 q = claude("-p", "x")
 check("a killed run that left no usage record: nothing more runs today", refused_run(q) and "no usage record" in q.stdout, q.stdout + q.stderr)
+def alive(pid):
+    try: stat_line = read("/proc/%d/stat" % pid)
+    except OSError: return False      # it went while it was read
+    return bool(stat_line) and stat_line.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+fresh()
+with running(STUB_SLEEP="60") as first:
+    stub_pid = int(read(p("stub.up")))
+    os.kill(first.pid, signal.SIGKILL)      # the wrapper alone; not waited for here, so `running` still ends its group
+    end = time.monotonic() + 10
+    while alive(stub_pid) and time.monotonic() < end: time.sleep(0.05)
+    left = alive(stub_pid)
+check("a wrapper killed outright takes its claude with it", not left, stub_pid)
 fresh()
 with running(STUB_SLEEP="60", STUB_TOKENS=str(M)) as first:
     first.send_signal(signal.SIGTERM)

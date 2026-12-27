@@ -33,7 +33,7 @@ everything under it must be root's and writable by no one else, as must the tool
 clones and a folder here that one of those fetches from give other accounts no permission at all. SALA_WALL_ROOT and SALA_WALL_{SYSTEMCTL,NFT,SYSUSERS,SYSTEMD_RUN,JOURNALCTL,IP,USERDEL,PASSWD,CONFIG} are for the
 tests and are ignored when this runs as root.
 """
-import datetime, fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, socket, stat, subprocess, sys, tarfile, tempfile, time
+import ctypes, datetime, fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, socket, stat, subprocess, sys, tarfile, tempfile, time
 
 MARK = "# written by sala jobwall: edits here are overwritten"
 TABLE = "sala_jobs"
@@ -840,14 +840,16 @@ def spent_today(config_dir, now=None):
 
 # A wall's spend record: {"day": the KST date, "replies": every reply counted that day (replies_since), "open": the run that was started and is not
 # counted yet, {"dir": its config folder, "model": whether it calls one}, or null}. It holds what a transcript said after the transcript is gone.
-# Its folder is root's, so the wall writes the file in place and can neither delete it nor put a new one there.
+# Its folder is root's, so the wall writes the file in place and can neither delete it nor put a new one there. "closed": true is the applier's, in the
+# record it makes for one that was removed: nothing runs until the next day.
 
 def record_path(account):
     return os.path.join(state_dir(), "spend", account)
 
 
-def ensure_records(ids):
-    """Make each wall's spend record when it has none; one that is there is left as it is, whatever it holds."""
+def ensure_records(ids, had):
+    """Make each wall's spend record when it has none; one that is there is left as it is, whatever it holds. A wall of HAD was here before this pass, so
+    its record was removed and what it spent today is not known: the new one is closed for today."""
     folder = os.path.join(state_dir(), "spend")
     os.makedirs(folder, exist_ok=True)
     own(folder, 0o755, None)
@@ -855,7 +857,8 @@ def ensure_records(ids):
         path = record_path(account)
         new = not os.path.lexists(path)
         if new:
-            write(path + ".new", NO_SPEND, 0o600)
+            closed = json.dumps({"day": today()[0], "replies": {}, "open": None, "closed": True}) + "\n"
+            write(path + ".new", closed if account in had else NO_SPEND, 0o600)
         if os.geteuid() == 0:
             os.chown(path + ".new" if new else path, uid, gid)
         if new:
@@ -867,7 +870,12 @@ def load_record(f):
         f.seek(0)
         record = json.loads(f.read())
         run = record["open"]
-        assert isinstance(record["day"], str)
+        day, closed = record["day"], record.get("closed", False)
+        assert isinstance(day, str) and isinstance(closed, bool)
+        if day:         # a day that is no date, or one still to come, would read as an earlier day's, and what it counted be dropped
+            assert datetime.date.fromisoformat(day).isoformat() == day and day <= today()[0]
+        else:           # no day: only the record of a wall that has run nothing
+            assert not record["replies"] and run is None and not closed
         assert run is None or isinstance(run["dir"], str) and isinstance(run["model"], bool)
         for model, tokens in record["replies"].values():
             assert isinstance(model, str) and len(tokens) == 5 and all(type(t) is int and t >= 0 for t in tokens)
@@ -923,8 +931,16 @@ def refuse(why):
 
 
 def run_child(argv):
-    """Run ARGV, hand it the signals that stop a unit, and wait for it. -> its return code; raises OSError."""
-    child = subprocess.Popen(argv, env=dict(os.environ, SALA_WALL_CAP_HELD="1"))
+    """Run ARGV, hand it the signals that stop a unit, and wait for it. It is killed when this process dies, so none runs on uncounted beside the next
+    one. -> its return code; raises OSError."""
+    libc, parent = ctypes.CDLL(None), os.getpid()
+
+    def die_with_parent():
+        libc.prctl(1, signal.SIGKILL)       # PR_SET_PDEATHSIG
+        if os.getppid() != parent:          # it died before that was set
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    child = subprocess.Popen(argv, env=dict(os.environ, SALA_WALL_CAP_HELD="1"), preexec_fn=die_with_parent)
     had = {s: signal.signal(s, lambda number, _: child.send_signal(number)) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)}
     try:
         return child.wait()
@@ -950,6 +966,8 @@ def capped(real, args, limit):
             day, start = today()
             if record["day"] != day:
                 record = {"day": day, "replies": {}, "open": None}
+            if record.get("closed"):
+                return refuse("this wall's spend record was removed today, so today's spend is not known")
             if record["open"]:          # its `claude` was killed before it was counted
                 counted = count_run(record)
                 save_record(f, record)
@@ -983,7 +1001,8 @@ def capped(real, args, limit):
         except (Unknown, OSError) as e:
             print("jobwall: claude: this run was not counted: %s" % one_line(e), file=sys.stderr)
     if code < 0:      # end as it did
-        signal.signal(-code, signal.SIG_DFL)
+        if -code != signal.SIGKILL:     # its handler cannot be set, and need not be
+            signal.signal(-code, signal.SIG_DFL)
         os.kill(os.getpid(), -code)
     return code
 
@@ -1423,8 +1442,10 @@ def apply(cfg, dry=False):
         return 1 if stale else 0
     os.makedirs(state_dir(), exist_ok=True)
     os.chmod(state_dir(), 0o755)
-    ids = ensure_accounts({j["account"] for j in jobs.values()})
-    ensure_records(ids)
+    accounts = {j["account"] for j in jobs.values()}
+    had = {a for a in accounts if account_ids(a)}
+    ids = ensure_accounts(accounts)
+    ensure_records(ids, had)
     write(os.path.join(lib_dir(), "bin", "claude"), "#!/bin/sh\nexec /usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py claude \"$@\"\n", 0o755)
     unbuilt = {}
     for name, j in list(jobs.items()):
