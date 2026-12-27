@@ -1,0 +1,16 @@
+{
+  // The type check of the page scripts as they are (web/tools/lint/check.py, which also runs in CI). The scripts have no imports, so
+  // TypeScript reads them as classic global scripts and a name one file declares resolves in another. Vendored files are not checked,
+  // and static/colortool.js is a pinned copy of another repository's file.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "target": "es2024",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": []
+  },
+  "include": ["src/sala_web/static/*.js", "tools/lint/globals.d.ts"],
+  "exclude": ["src/sala_web/static/colortool.js"]
+}

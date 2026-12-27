@@ -32,3 +32,19 @@ dev = [
     "httpx2>=2.13.1",
     "pytest>=9.1.1",
 ]
+
+# The lint and type check of this package, run as a ratchet by tools/lint/check.py: what tools/lint/baseline.json records passes,
+# a new finding fails. 120 columns is the limit for new and moved code.
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "RUF100", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F811"]   # pytest: a fixture imported from a helper module is named again as a test's argument
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/sala_web"]

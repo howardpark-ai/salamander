@@ -83,13 +83,20 @@ worktree, a PR, `release.sh`); what differs:
 
 - **tests:** `web/tests/` is a pytest suite, not one of `tests/run.sh`'s. Run it in the worktree's `web/`:
   `uv run --frozen pytest` (it syncs from the lockfile itself, so no separate sync is needed), then `node --check` over
-  `src/**/*.js` (vendored files left out). CI's `web-shard` jobs run the same checks for a change under `web/` and skip the suites. The pytest part is split in eight shards that run
+  `src/**/*.js` (vendored files left out), then the type check and lint (next bullet). CI's `web-shard` jobs run the same checks for a change under `web/` and skip the suites. The pytest part is split in eight shards that run
   side by side (`.github/scripts/web-shard.sh <shard> <n>` deals the `tests/test_*.py` files by their recorded times in
   `web/tests/timings.json`, so a new test file needs no list and no line anywhere: it weighs the median until a refresh records it,
   *Timings* below; each shard runs its files serially, since parallel workers in one job gave
   load-dependent failures in the browser tests), and the job named `web` gathers them into the one check. A change outside `web/` runs the suites
   and skips it; one under `.github/` runs both (*CI* below). `tests/syntax.sh` and `deploy.sh`'s `bash -n` pass over
   `web/` too: its Python files are parsed, and nothing under it carries a shell shebang.
+- **type check and lint:** `web/tools/lint/check.py` runs ruff and mypy over the Python and `tsc --checkJs` and ESLint over the
+  page scripts, as a ratchet: what `web/tools/lint/baseline.json` records passes, one finding more of a rule in a file fails.
+  In `web/`: `npm ci --prefix tools/lint`, then
+  `uv run --frozen --with ruff==0.17.8 --with mypy==2.5.0 python tools/lint/check.py`. After fixing findings, or moving code
+  between files, rewrite the baseline with `--update`; it refuses when a rule's total grew. A new published page object that
+  another file reads by bare name gets a line in `web/tools/lint/globals.d.ts`. CI's first web shard runs all four; `fast-check`
+  runs the two script checks when an `i18n-*.js` file changed.
 - **tables:** a page's tables never scroll sideways, at any width; where columns do not fit, rows fold into cards, and `web/tests/test_table_width.py` guards it, so a design change that would let a table scroll is stopped.
 - **deploy:** the web step above, only for a file under `web/`. The units run the app from the production checkout
   (`ExecStart=%h/salamander/web/.venv/bin/sala-web`, the socket `%t/sala-web/sala-web.sock`); `static/` is served from
