@@ -1,0 +1,18 @@
+[Unit]
+Description=Fetch this machine's short-lived GitHub tokens (contrib/member/README.md)
+After=network-online.target
+Wants=network-online.target
+X-Model-Lane=none
+X-Project=sala/salamander
+X-Runs-With=servers
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# the tokens go to the file and nowhere else: nothing on stdout reaches the journal; what went wrong is on stderr
+StandardOutput=null
+TimeoutStartSec=5min
+ExecStart=@STACKSHOT@ client vm-github-tokens --out @TOKENS@
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
