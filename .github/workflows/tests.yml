@@ -25,7 +25,8 @@
 # - `gate` stays hosted for a pull request and a push to main, so the required check reports even when no runner of ours is online. For a merge-queue entry
 #   it runs on QUEUE_RUNNER: that reason no longer holds there, because `gate` needs `changes`, `suites` and `web`, which already run on QUEUE_RUNNER, so with
 #   no queue runner online a hosted `gate` could not report either; and a hosted one can sit queued after every test has passed.
-# - `regen-check` (a bot/regen-* pull request only) runs on LIGHT_RUNNER.
+# - `regen-check` (a bot/regen-* pull request only) always runs on a hosted runner: nobody reads that pull request, so the check must run on a machine
+#   that no earlier job has touched.
 #
 # A hosted runner is a bare image, so each job that needs tools calls the
 # local action `.github/actions/hosted-tools` (Python 3.14, uv, tmux, lsof, ttyd 1.7.7, a Chrome check). CONTRIBUTING.md, *CI*.
@@ -421,7 +422,7 @@ jobs:
     # A bot/regen-* pull request from this repository (regen-pr.sh) has no author to verify it, and its content follows from its base commit, so this job makes it
     # again and compares byte for byte (.github/scripts/regen-check.sh; tests/singlewriter.sh). Skipped everywhere else, so it takes no runner there.
     if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'bot/regen-') && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: git, bash and python3 only; the condition above already excludes forks
+    runs-on: ubuntu-latest   # never a variable: see WHERE THE JOBS RUN above
     timeout-minutes: 10
     steps:
       - name: scratch goes to the runner's temp folder
