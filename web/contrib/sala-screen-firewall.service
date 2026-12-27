@@ -1,0 +1,17 @@
+[Unit]
+Description=Outbound limits of the screen server's account
+# the rules file is written by sala-screen-account; the two server units do not run without this one
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+Before=sala-screen-web.service sala-screen-proxy.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=nft -f /etc/sala-screen/firewall.nft
+ExecReload=nft -f /etc/sala-screen/firewall.nft
+ExecStop=nft delete table inet sala_screen
+
+[Install]
+WantedBy=multi-user.target

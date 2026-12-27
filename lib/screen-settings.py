@@ -187,12 +187,10 @@ WORDS = {
 }
 
 CERTIFICATE = """\
-The certificate, on the second machine (a tailnet certificate; any other for the same name works too):
-  get() { sed -n "s/^$1=//p" ~/.config/sala-screen/env | tail -1 | tr -d '"'; }
-  sudo tailscale cert --cert-file "$(get SALA_SCREEN_CERT)" --key-file "$(get SALA_SCREEN_TLS_KEY)" "$(get SALA_SCREEN_NAME)"
-  sudo chown "$USER" "$(get SALA_SCREEN_CERT)" "$(get SALA_SCREEN_TLS_KEY)"
-  systemctl --user restart sala-screen-web.service sala-screen-proxy.service
-It expires after 90 days: run it again before then, and restart the proxy unit."""
+The second machine's root step takes these settings and fetches its certificate (docs/web-proxy.md, *The screen server's account*):
+  sudo bash <checkout>/web/contrib/sala-screen-account install --settings ~/.config/sala-screen --allow <sessions' address:port>
+  sudo bash <checkout>/web/contrib/sala-screen-account cert <SALA_SCREEN_NAME>
+The second runs `tailscale cert`. It expires after 90 days: run it again before then."""
 
 
 def config_value(raw: str) -> str:

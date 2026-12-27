@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The screen server on a second machine (lib/screen.sh, web/contrib/sala-screen-*): a release keeps it at the released commit, and
-# does nothing where none is set up. A fake `ssh` runs what deploy.sh sends in a stand-in home for the second machine, with fake
-# `systemctl`, `uv`, `curl` and `sleep` there, against a throwaway origin, a clone standing in for the production checkout and a
-# worktree standing in for the screen checkout, so no real host, unit or venv is touched. Checks: with SALA_SCREEN_SSH unset a deploy
-# calls no ssh and reads as before; no checkout or units not enabled there: nothing touched; set up: moved to the released commit,
-# synced, restarted, asked for an answer; already there: nothing; a failure is in the summary line, leaves the deploy a success and is
-# tried again; a rollback takes the screen server along; a commit without a screen server is not checked out; --screen and --dry-run.
-# And the two start scripts: what they refuse to start without, and what they run.
+# The screen server on a second machine (lib/screen.sh, web/contrib/sala-screen-*): a release has it brought to main, and does
+# nothing where none is set up. A fake `ssh` runs what deploy.sh sends in a stand-in home for the second machine, with a fake
+# `systemctl` there whose `start` of the update unit moves a clone standing in for /opt/sala-screen/checkout to the throwaway origin's
+# main, so no real host, unit or venv is touched. Checks: with SALA_SCREEN_SSH unset a deploy calls no ssh and reads as before; no
+# checkout or units not enabled there: nothing touched and no user unit asked about; set up: the update unit started, the commit
+# recorded; already there: nothing; a failure is in the summary line, leaves the deploy a success and is tried again; main past the
+# release and a rollback are said as what they are; --screen and --dry-run. And the two start scripts: what they refuse to start
+# without, and what they run.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
@@ -22,7 +22,7 @@ echo "ssh $*" >> "$FAKE_SSH_LOG"
 [ ! -e "$SCREEN_HOME/down" ] || { echo "ssh: connect to host screenbox port 22: Connection timed out" >&2; exit 255; }
 while [ "$1" = -o ]; do shift 2; done
 shift   # the host
-HOME="$SCREEN_HOME" XDG_RUNTIME_DIR="$SCREEN_HOME/run" exec "$@"
+HOME="$SCREEN_HOME" XDG_RUNTIME_DIR="$SCREEN_HOME/run" PATH="$SCREEN_HOME/.local/bin:$PATH" exec "$@"
 FAKE
 # the production machine has no web step in these commits; a call to its systemctl or uv would be a mistake and is logged
 cat > "$HOME/bin/systemctl" <<'FAKE'
@@ -32,44 +32,38 @@ FAKE
 chmod +x "$HOME/bin/ssh" "$HOME/bin/systemctl"
 
 B="$SCREEN_HOME/.local/bin"; CALLS="$SCREEN_HOME/calls"
+export SALA_SCREEN_ROOT="$SCREEN_HOME/root"; CO="$SALA_SCREEN_ROOT/opt/sala-screen/checkout"
 mkdir -p "$B" "$SCREEN_HOME/enabled" "$SCREEN_HOME/inactive"
 cat > "$B/systemctl" <<'FAKE'
 #!/bin/bash
 echo "systemctl $*" >> "$HOME/calls"
-shift   # --user
+[ "$1" != --no-ask-password ] || shift
+co="$SALA_SCREEN_ROOT/opt/sala-screen/checkout"
 case "$1" in
     is-enabled) [ -e "$HOME/enabled/$2" ] && echo enabled || { echo disabled; exit 1; } ;;
     is-active) [ ! -e "$HOME/inactive/${!#}" ] ;;
-    restart) [ ! -e "$HOME/restart-fail" ] ;;
+    start)   # what sala-screen-update.service does, as far as the release can see it
+        [ ! -e "$HOME/update-fail" ] || exit 1
+        git -C "$co" fetch -q origin && git -C "$co" checkout -q --force --detach origin/main ;;
+    *) exit 1 ;;
 esac
 FAKE
-cat > "$B/uv" <<'FAKE'
-#!/bin/bash
-echo "uv $* (in $PWD)" >> "$HOME/calls"
-[ ! -e "$HOME/uv-fail" ] || { echo "error: the lockfile needs to be updated" >&2; exit 1; }
-FAKE
-cat > "$B/curl" <<'FAKE'
-#!/bin/bash
-echo "curl $*" >> "$HOME/calls"
-[ ! -e "$HOME/curl-fail" ]
-FAKE
-printf '#!/bin/bash\n' > "$B/sleep"
 chmod +x "$B"/*
 
-ORIGIN="$T/origin.git"; WORK="$T/work"; PROD="$T/prod"; SRC="$SCREEN_HOME/salamander"; CO="$SCREEN_HOME/salamander-screen"
+ORIGIN="$T/origin.git"; WORK="$T/work"; PROD="$T/prod"
 git init -q --bare -b main "$ORIGIN"
 git init -q -b main "$WORK"; git -C "$WORK" config user.email t@t; git -C "$WORK" config user.name t; git -C "$WORK" remote add origin "$ORIGIN"
 push() { git -C "$WORK" add -A; git -C "$WORK" commit -q -m "$1"; git -C "$WORK" push -q origin main; }
 commit() { mkdir -p "$WORK/lib"; echo "# $1" > "$WORK/lib/$1.sh"; push "$1"; }   # a change no web step and no install follows
-mkdir -p "$WORK/web/contrib"; echo "# the screen start script" > "$WORK/web/contrib/sala-screen-web"; commit base
+commit base
 git clone -q "$ORIGIN" "$PROD"
-git clone -q "$ORIGIN" "$SRC"
 deploy() { : > "$FAKE_SSH_LOG"; : > "$CALLS"; out=$(SALA_DEPLOY_CHECKOUT="$PROD" bash "$ROOT/deploy.sh" "$@" 2>&1); rc=$?; }
 on_screen() { SALA_SCREEN_SSH=screenbox deploy "$@"; }
 last() { printf '%s\n' "$out" | tail -1; }
 head_of() { git -C "$1" rev-parse HEAD; }
 asked() { cat "$FAKE_SSH_LOG" 2>/dev/null; }
 did() { cat "$CALLS" 2>/dev/null; }
+started() { [[ $(did) == *"start sala-screen-update.service"* ]]; }
 MARK="$SCREEN_HOME/.local/state/sala-screen/deployed"
 
 echo "== off: no SALA_SCREEN_SSH, no ssh and the same summary line"
@@ -85,27 +79,26 @@ echo "== named, but nothing set up there: nothing is touched"
 commit two; on_screen
 [ "$rc" = 0 ] && [[ $(asked) == "ssh "*" screenbox bash -s -- $(head_of "$WORK")" ]] && [ -z "$(did)" ] && [ ! -e "$CO" ] \
     && [[ $out == *"none set up and enabled on screenbox"* ]] && [[ $(last) != *"screen server"* ]] && ok "no checkout: asked, nothing run, the summary as before" || bad "no checkout: rc=$rc ssh=$(asked) did=$(did) $out"
-git -C "$SRC" fetch -q origin; git -C "$SRC" worktree add -q --detach "$CO" origin/main
+git clone -q "$ORIGIN" "$CO"; git -C "$CO" checkout -q --detach
 before=$(head_of "$CO")
 commit three; on_screen
-[ "$rc" = 0 ] && [ "$(head_of "$CO")" = "$before" ] && [[ $(did) != *restart* && $(did) != *uv* ]] && [[ $(last) != *"screen server"* ]] \
-    && ok "units not enabled: the checkout stays, nothing synced or restarted" || bad "disabled: rc=$rc did=$(did) $out"
+[ "$rc" = 0 ] && [ "$(head_of "$CO")" = "$before" ] && ! started && [[ $(last) != *"screen server"* ]] && ok "units not enabled: no update started" || bad "disabled: rc=$rc did=$(did) $out"
 touch "$SCREEN_HOME/enabled/sala-screen-web.service"; commit four; on_screen
-[ "$rc" = 0 ] && [ "$(head_of "$CO")" = "$before" ] && [[ $(did) != *restart* ]] && ok "one of the two enabled: left alone" || bad "half enabled: rc=$rc did=$(did) $out"
+[ "$rc" = 0 ] && ! started && ok "one of the two enabled: left alone" || bad "half enabled: rc=$rc did=$(did) $out"
 touch "$SCREEN_HOME/enabled/sala-screen-proxy.service"
 
-echo "== set up: the released commit, synced, restarted, answering"
+echo "== set up: the update unit started, nothing else done as the releasing account"
 commit five; on_screen
-[ "$rc" = 0 ] && [ "$(head_of "$CO")" = "$(head_of "$WORK")" ] && ! git -C "$CO" symbolic-ref -q HEAD >/dev/null && ok "the screen checkout is at the released commit, detached" || bad "moved: rc=$rc $out"
-[[ $(did) == *"uv sync --frozen --quiet (in $CO/web)"*"daemon-reload"*"restart sala-screen-web.service sala-screen-proxy.service"*"curl "*"/sala-screen/web.sock http://localhost/manifest.webmanifest"* ]] \
-    && ok "synced, reloaded, restarted, then asked over its socket" || bad "calls: $(did)"
-[[ $(last) == "changed: "*"; screen server: updated" ]] && [[ $(asked) != *"local systemctl"* ]] && ok "the summary says so" || bad "summary: $(last)"
-[ "$(cat "$MARK")" = "$(head_of "$WORK")" ] && ok "the commit is recorded there" || bad "mark: $(cat "$MARK" 2>/dev/null)"
+[ "$rc" = 0 ] && started && [ "$(head_of "$CO")" = "$(head_of "$WORK")" ] && [[ $(last) == "changed: "*"; screen server: updated" ]] \
+    && ok "moved to the released commit, and the summary says so" || bad "moved: rc=$rc did=$(did) $out"
+! grep -qE -- '--user|daemon-reload|restart| enable| link' "$CALLS" && ok "no user unit is read, made or started; only the one start" || bad "calls: $(did)"
+[ "$(cat "$MARK")" = "$(head_of "$WORK") $(head_of "$CO")" ] && ok "the commit is recorded there" || bad "mark: $(cat "$MARK" 2>/dev/null)"
 on_screen
-[ "$rc" = 0 ] && [ "$(last)" = "changed: nothing" ] && [[ $out == *"screen server: already at"* ]] && [[ $(did) != *restart* && $(did) != *uv* ]] \
-    && ok "already there: no sync, no restart, nothing changed" || bad "again: rc=$rc did=$(did) $out"
+[ "$rc" = 0 ] && [ "$(last)" = "changed: nothing" ] && [[ $out == *"screen server: already updated for"* ]] && ! started \
+    && ok "already there: nothing started, nothing changed" || bad "again: rc=$rc did=$(did) $out"
 touch "$SCREEN_HOME/inactive/sala-screen-proxy.service"; on_screen
-[[ $(did) == *"restart sala-screen-web.service"* ]] && ok "a unit that is down is brought up again" || bad "down: $(did) $out"
+started && [[ $(last) == *"NOT updated (sala-screen-proxy.service is not running after the update)" ]] \
+    && ok "a unit that is down: updated again, and said when it stays down" || bad "down: $(did) $out"
 rm "$SCREEN_HOME/inactive/sala-screen-proxy.service"
 
 echo "== named in sala's config file"
@@ -115,23 +108,19 @@ commit six; deploy
 rm "$HOME/.config/salamander/config"
 
 echo "== a failure is said, fails nothing, and is tried again"
-for case in uv-fail:"uv sync --frozen failed" restart-fail:"did not restart" curl-fail:"does not answer" down:"Connection timed out"; do
+for case in update-fail:"sala-screen-update.service failed" down:"Connection timed out"; do
     flag=${case%%:*}; why=${case#*:}
     touch "$SCREEN_HOME/$flag"; commit "fail-$flag"; on_screen
     [ "$rc" = 0 ] && [ "$(head_of "$PROD")" = "$(head_of "$WORK")" ] && [[ $(last) == "changed: "*"; screen server: NOT updated ("*"$why"*")" ]] \
         && ok "$flag: the deploy succeeds and the summary says why" || bad "$flag: rc=$rc $out"
-    [ "$(cat "$MARK" 2>/dev/null)" != "$(head_of "$WORK")" ] || bad "$flag: recorded as deployed although it failed"
+    [[ "$(cat "$MARK" 2>/dev/null)" != "$(head_of "$WORK")"* ]] || bad "$flag: recorded as deployed although it failed"
     rm "$SCREEN_HOME/$flag"; on_screen
-    [ "$rc" = 0 ] && [ "$(last)" = "changed: screen server: updated" ] && [ "$(cat "$MARK")" = "$(head_of "$WORK")" ] && ok "$flag gone: the next run brings it up to date" || bad "$flag retry: rc=$rc $out"
+    [ "$rc" = 0 ] && [ "$(last)" = "changed: screen server: updated" ] && [ "$(cat "$MARK")" = "$(head_of "$WORK") $(head_of "$WORK")" ] && ok "$flag gone: the next run brings it up to date" || bad "$flag retry: rc=$rc $out"
 done
-echo "local edit" >> "$CO/lib/base.sh"; kept=$(head_of "$CO"); commit seven; on_screen
-[ "$rc" = 0 ] && [ "$(head_of "$CO")" = "$kept" ] && [[ $(last) == *"NOT updated (local changes in $CO; left as it was)" ]] && ok "local changes there are kept" || bad "dirty: rc=$rc $out"
-git -C "$CO" checkout -q -- lib/base.sh
-on_screen --screen
-[ "$rc" = 0 ] && [ "$(head_of "$CO")" = "$(head_of "$PROD")" ] && [ "$(last)" = "screen server: updated" ] && ok "--screen brings it to this checkout's commit" || bad "--screen: rc=$rc $out"
-rm "$MARK"; touch "$SCREEN_HOME/uv-fail"; on_screen --screen
+rm "$MARK"; touch "$SCREEN_HOME/update-fail"; on_screen --screen
 [ "$rc" = 1 ] && [[ $(last) == "screen server: NOT updated ("* ]] && ok "--screen exits 1 when it fails" || bad "--screen fail: rc=$rc $out"
-rm "$SCREEN_HOME/uv-fail"; on_screen --screen
+rm "$SCREEN_HOME/update-fail"; on_screen --screen
+[ "$rc" = 0 ] && [ "$(last)" = "screen server: updated" ] && ok "--screen alone brings it up to date" || bad "--screen: rc=$rc $out"
 SALA_SCREEN_SSH='-oProxyCommand=x' deploy --screen
 [ "$rc" = 1 ] && [ -z "$(asked)" ] && [[ $out == *"not an ssh destination"* ]] && ok "a value that is an ssh option is not passed to ssh" || bad "option: rc=$rc ssh=$(asked) $out"
 
@@ -140,16 +129,15 @@ prev=$(head_of "$PROD"); commit eight; on_screen --dry-run
 [ "$rc" = 0 ] && [ -z "$(asked)" ] && [[ $out == *"a deploy would then bring screenbox to the same commit"* ]] && ok "--dry-run says it and calls nothing" || bad "dry: rc=$rc ssh=$(asked) $out"
 on_screen
 DEPLOY_TO="$prev" on_screen --rollback
-[ "$rc" = 0 ] && [ "$(head_of "$PROD")" = "$prev" ] && [ "$(head_of "$CO")" = "$prev" ] && [ "$(last)" = "screen server: updated" ] && ok "a rollback takes the screen server back too" || bad "rollback: rc=$rc prod=$(head_of "$PROD") screen=$(head_of "$CO") $out"
-on_screen
-rm "$WORK/web/contrib/sala-screen-web"; push "no screen server"; kept=$(head_of "$CO"); on_screen
-[ "$rc" = 0 ] && [ "$(head_of "$CO")" = "$kept" ] && [[ $(last) == *"that commit has no screen server"* ]] && ok "a commit without a screen server is not checked out there" || bad "no server: rc=$rc $out"
+[ "$rc" = 0 ] && [ "$(head_of "$PROD")" = "$prev" ] && [ "$(head_of "$CO")" = "$(head_of "$WORK")" ] && [ "$(last)" = "screen server: updated to main ($(head_of "$WORK" | cut -c1-9)), not this commit" ] \
+    && ok "a rollback: the screen server stays at main, and the summary says it" || bad "rollback: rc=$rc prod=$(head_of "$PROD") screen=$(head_of "$CO") $out"
+on_screen --screen
+[ "$rc" = 0 ] && ! started && ok "asked again for the same commit: nothing started" || bad "rollback again: rc=$rc did=$(did) $out"
 
 echo "== the start scripts"
 APP="$T/app"; mkdir -p "$APP/web/contrib" "$APP/web/.venv/bin" "$T/rt"
 cp "$ROOT/web/contrib/sala-screen-web" "$ROOT/web/contrib/sala-screen-proxy" "$APP/web/contrib/"
-printf '#!/bin/bash\necho "role=$SALA_WEB_ROLE socket=$SALA_WEB_SOCKET"\n' > "$APP/web/.venv/bin/sala-web"
-printf '#!/bin/bash\necho "python $*"\n' > "$APP/web/.venv/bin/python"
+printf '#!/bin/bash\n[ "$1" != -c ] || { echo "role=$SALA_WEB_ROLE socket=$SALA_WEB_SOCKET src=$PYTHONPATH run=$2"; exit; }\necho "python $*"\n' > "$APP/web/.venv/bin/python"
 printf '#!/bin/bash\necho "caddy $*" >> "%s/caddy-calls"\n' "$T" > "$HOME/bin/caddy"
 chmod +x "$APP/web/.venv/bin/"* "$HOME/bin/caddy"
 printf 'fake-key\n' > "$T/key"
@@ -162,7 +150,7 @@ start SALA_TRUSTED_PROXY_KEY_FILE="$T/key" SALA_SIGNIN_CHECK_URL='   ' "$W"
 start SALA_SIGNIN_CHECK_URL=https://board.example.test "$W"
 [ "$rc" = 78 ] && [[ $out == *"SALA_TRUSTED_PROXY_KEY_FILE is not set"* ]] && ok "web: no key file, no start" || bad "no key: rc=$rc $out"
 start SALA_SIGNIN_CHECK_URL=https://board.example.test SALA_TRUSTED_PROXY_KEY_FILE="$T/key" SALA_WEB_ROLE= SALA_WEB_SOCKET=/elsewhere "$W"
-[ "$rc" = 0 ] && [ "$out" = "role=screen socket=$T/rt/sala-screen/web.sock" ] && ok "web: always the screen role, on its own socket" || bad "web: rc=$rc $out"
+[ "$rc" = 0 ] && [ "$out" = "role=screen socket=$T/rt/sala-screen/web.sock src=$APP/web/contrib/../src run=from sala_web.app import main; main()" ] && ok "web: always the screen role, on its own socket" || bad "web: rc=$rc $out"
 SET=(SALA_SCREEN_NAME=screens.example.test SALA_SCREEN_CERT=/srv/demo/c.pem SALA_SCREEN_TLS_KEY=/srv/demo/k.pem SALA_SCREEN_SESSION_ADDRESS=192.0.2.2:8445
      SALA_SCREEN_SESSION_NAME=sessions.example.test SALA_TRUSTED_PROXY_KEY_FILE="$T/key")
 start "${SET[@]:1}" "$P"
@@ -175,7 +163,7 @@ want="python -m sala_web.split --name screens.example.test --port 8445 --bind 12
     && ok "proxy: the configuration made from the checkout (loopback, port 8445 by default), then Caddy on it" || bad "proxy: rc=$rc $out $(cat "$T/rt/sala-screen-proxy/Caddyfile" 2>/dev/null)"
 for u in web proxy; do
     f="$ROOT/web/contrib/sala-screen-$u.service"
-    grep -qx "ExecStart=%h/salamander-screen/web/contrib/sala-screen-$u" "$f" && [ -x "$ROOT/web/contrib/sala-screen-$u" ] && grep -qx 'RestartPreventExitStatus=78' "$f" \
+    grep -qE "^ExecStart=.*/opt/sala-screen/checkout/web/contrib/sala-screen-$u$" "$f" && [ -x "$ROOT/web/contrib/sala-screen-$u" ] && grep -qx 'RestartPreventExitStatus=78' "$f" \
         && ok "sala-screen-$u.service starts its script from the screen checkout" || bad "unit $u"
 done
 

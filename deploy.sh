@@ -34,8 +34,8 @@
 # (used up by the deploy that sees it, also one already waiting): the way to hurry a release. --web and --rollback never wait.
 #
 # THE SCREEN SERVER (lib/screen.sh; docs/web-proxy.md): off unless SALA_SCREEN_SSH names a second machine that draws the screens. Then
-# a deploy, a run with nothing to deploy and a rollback bring the screen server there to this checkout's commit and restart it, when one
-# is set up and enabled there. A failure there is said in the summary line and never fails the deploy. --web leaves it alone.
+# a deploy, a run with nothing to deploy and a rollback have the screen server there take main and restart, when one is set up and enabled
+# there (its update unit takes no commit, so a rollback does not move it back). A failure there is said in the summary line and never fails the deploy. --web leaves it alone.
 #
 # The drift check refuses a checkout with uncommitted changes to tracked files (untracked files are only listed, and
 # .claude/ not even that), one not on main, or one with commits that are not on origin/main.

@@ -1,0 +1,29 @@
+[Unit]
+Description=Bring the screen server to origin/main and restart it
+Documentation=file:/opt/sala-screen/checkout/docs/web-proxy.md
+# A release starts this through the polkit rule of sala-screen-account. It takes no argument and runs no file of the checkout:
+# root fetches, installs the locked wheels and restarts. The server itself runs as its own account.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0022
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/opt/sala-screen
+Environment=UV_PYTHON_INSTALL_DIR=/opt/sala-screen/python
+Environment=UV_CACHE_DIR=/opt/sala-screen/cache
+Environment=UV_PYTHON_PREFERENCE=only-managed
+Environment=UV_LINK_MODE=copy
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/opt/sala-screen
+TimeoutStartSec=480
+ExecStart=git -C /opt/sala-screen/checkout fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
+ExecStart=git -C /opt/sala-screen/checkout checkout --quiet --force --detach refs/remotes/origin/main
+# wheels only, and not the project: nothing of the checkout is built or run here
+ExecStart=uv sync --quiet --frozen --no-build --no-install-project --no-dev --python 3.12 --project /opt/sala-screen/checkout/web
+ExecStart=systemctl restart sala-screen-web.service sala-screen-proxy.service
+ExecStart=/bin/sh -c 'test ! -e /etc/sala-screen/env || curl --silent --show-error --fail --retry 20 --retry-delay 1 --retry-all-errors --max-time 5 --output /dev/null --unix-socket /run/sala-screen/web.sock http://localhost/manifest.webmanifest'

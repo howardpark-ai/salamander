@@ -521,10 +521,10 @@ Set `SALA_WEB_ROLE=screen` for the sala-web on the second machine (the environme
 
 ### The two units
 
-`web/contrib/` has them: `sala-screen-web.service` (sala-web in the screen role, on `$XDG_RUNTIME_DIR/sala-screen/web.sock`) and
-`sala-screen-proxy.service` (Caddy on the configuration above, made again at every start, so `caddy` has to be on the unit's `PATH`).
-They run from `~/salamander-screen`, a checkout of their own that only a release moves: one that something else pulls would change under
-a running server. Both read `~/.config/sala-screen/env` (systemd's `NAME=value`, full paths, no `~`):
+`web/contrib/` has them: `sala-screen-web.service` (sala-web in the screen role, on `/run/sala-screen/web.sock`) and
+`sala-screen-proxy.service` (Caddy on the configuration above, made again at every start, on `127.0.0.1` only). Both are system units
+that run as `sala-screen`, from the root-owned checkout `/opt/sala-screen/checkout`, and read `/etc/sala-screen/env` (systemd's
+`NAME=value`, full paths, no `~`):
 
 | Setting | |
 | --- | --- |
@@ -549,7 +549,8 @@ python3 lib/screen-settings.py --check <ssh destination>
 
 - Each setting comes from the first of: `--from FILE` (`NAME=value` lines), the environment, the running `sala-web.service`, sala's config
   file. The `SALA_SCREEN_*` names exist on no first machine, so give them in a `--from` file.
-- A `*_FILE` setting's file is copied to `~/.config/sala-screen/` there, mode 600, and the env file there names the copy.
+- A `*_FILE` setting's file is copied to `~/.config/sala-screen/` there, mode 600, and the env file there names the copy. `install --settings`
+  copies them on to `/etc/sala-screen/`, which is what the server reads.
 - `SALA_SCREEN_CERT` and `SALA_SCREEN_TLS_KEY` are paths on the second machine. Not given and not set there, they become `screen.crt` and
   `screen.key` in that folder; the script prints the `tailscale cert` commands that fill them.
 - In a value sent as it is, a leading `~` and `$HOME` mean the second machine's home.
@@ -560,39 +561,59 @@ python3 lib/screen-settings.py --check <ssh destination>
 - `--check` writes nothing and says for each name whether the second machine has it.
 - `SALA_ACCOUNT_SOURCE` and the allow list are not copied.
 
-To set it up, once, on the second machine (with `loginctl
-enable-linger`, so the units run with nobody logged in):
+### The screen server's account
+
+The server does not share an account with anything else on its machine. `sala-screen` has no login shell, no sudo and no group but its
+own, cannot enter the operator's home (an ACL entry; the units also set `ProtectHome=yes`), and can write only its home,
+`/var/lib/sala-screen`. An nft table lets it open connections only to DNS, to port 443 on public addresses and to the addresses
+`--allow` names, so no other local port answers it. Its code, environment and settings are root's.
+
+Requirements on the second machine: `nft`, `setfacl` (the `acl` package), `git`, `curl`, `uv` and `caddy` in `/usr/local/bin` or
+`/usr/bin`, and polkit. To set it up:
+
+1. If an earlier setup left units under the operator account, `systemctl --user disable --now` them and move `~/.config/sala-screen`
+   aside: nothing of it is taken over.
+2. On the first machine, write the settings to the operator account of the second: `python3 lib/screen-settings.py --from screen.env
+   <ssh destination>`.
+3. On the second, as the operator:
 
 ```sh
-git -C ~/salamander worktree add --detach ~/salamander-screen <the released commit>
-(cd ~/salamander-screen/web && uv sync --frozen)
-# write ~/.config/sala-screen/env (mode 600): lib/screen-settings.py on the first machine, then the certificate
-systemctl --user link ~/salamander-screen/web/contrib/sala-screen-web.service ~/salamander-screen/web/contrib/sala-screen-proxy.service
-systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service
-# the web server's own key, asked of the same board server; the owner approves it there, and until then everyone is refused
-STACKSHOT_URL=<SALA_SIGNIN_CHECK_URL> python3 ~/salamander-screen/lib/stackshot_key.py enroll --web
+sudo bash <checkout>/web/contrib/sala-screen-account install --settings ~/.config/sala-screen \
+  --allow <sessions' listener address:port> [--allow <board server's private address:port>]
+sudo bash <checkout>/web/contrib/sala-screen-account cert <SALA_SCREEN_NAME>
+# the web server's own key, asked of the board server; the owner approves it there, and until then everyone is refused
+sudo -u sala-screen env HOME=/var/lib/sala-screen STACKSHOT_URL=<SALA_SIGNIN_CHECK_URL> \
+  python3 /opt/sala-screen/checkout/lib/stackshot_key.py enroll --web
 ```
 
-To take it away: `systemctl --user disable --now` the two units, then `git -C ~/salamander worktree remove ~/salamander-screen`.
+`install` prints every root-owned file it places. Run it again to change the settings or the allowed addresses (the list is replaced
+each time), or after a change to these unit files: a release never places them. `cert` again renews the certificate.
+An emergency sign-in link there: `sudo -u sala-screen env HOME=/var/lib/sala-screen python3 -I
+/opt/sala-screen/checkout/web/src/sala_web/emergency.py`.
+
+To take it away: `sudo bash <checkout>/web/contrib/sala-screen-account remove`. It deletes the account, its home, the checkout, the
+settings, the units, the polkit rule and the ACL entry.
 
 That a stranger is refused is checked on the second machine, with the key read from its file and kept out of the command line. It prints
 `owner only 403` (`503` while the board server cannot be asked, `401` when the key did not match):
 
 ```sh
-printf '%s\n' "X-Stackshot-Proxy-Key: $(cat <the key file>)" "<SALA_OWNER_IDENTITY_HEADER>: stranger@example.test" |
+printf '%s\n' "X-Stackshot-Proxy-Key: $(sudo cat <the key file>)" "<SALA_OWNER_IDENTITY_HEADER>: stranger@example.test" |
   curl -s -w ' %{http_code}\n' -H @- --resolve screens.example.test:8445:127.0.0.1 https://screens.example.test:8445/overview
 ```
 
-### Releases keep it at the released commit
+### Releases keep it current
 
-On the first machine, the one that releases, set `SALA_SCREEN_SSH` to the second machine's ssh destination. From then on `deploy.sh`,
-after a deploy or a rollback, moves `~/salamander-screen` there to the same commit, runs `uv sync --frozen`, restarts both units and asks
-sala-web for its manifest over its socket. `./deploy.sh --screen` does that step alone: the first time, or after a failure.
+On the first machine, the one that releases, set `SALA_SCREEN_SSH` to the second machine's ssh destination (the operator account
+there). From then on `deploy.sh`, after a deploy or a rollback, starts `sala-screen-update.service` there, which the polkit rule lets
+that account start and do nothing else with. The unit, as root, takes `main` into the checkout, installs the locked wheels, restarts
+both units and asks sala-web for its manifest over its socket. `./deploy.sh --screen` does that step alone: the first time, or after a
+failure.
 
 - Nothing of this runs while the setting is empty, and nothing is touched where the two units are not both enabled.
 - A failure is written in the release's summary line (`screen server: NOT updated (…)`). It does not fail or roll back the release, and
   the next deploy tries again. Until then the second machine draws the screens of the older commit.
-- A commit that has no screen server is not checked out there.
+- It takes `main`, never a named commit: after a rollback, or when `main` has moved on, the summary says `updated to main (…)`.
 - `deploy.sh --web` restarts the first machine only.
 
 ## Check it
