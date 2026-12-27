@@ -66,7 +66,7 @@ TOOL=/root/sala-screen-setup/web/contrib/sala-screen-account
 
 useradd -m -s /bin/bash screenop
 OPHOME=$(getent passwd screenop | cut -d: -f6); SET=$OPHOME/.config/sala-screen
-entries() { getfacl -cpE "$OPHOME"; }
+entries() { getfacl -cpE "$OPHOME" | grep .; }   # without its empty last line, which $(...) drops and <(...) keeps
 echo "  the home as made: $(entries | tr '\n' ' ')"
 # another user's entry, which the owner's chmod then cuts down; and open to everyone, so what closes it to the two accounts is their own
 setfacl -m u:nobody:rwx "$OPHOME" && chmod 755 "$OPHOME"; before=$(entries)
