@@ -32,10 +32,8 @@
   const mine = (name) => state.pending.filter((p) => p.ob && p.session === name);
   const isSlash = (text) => /^\s*\//.test(String(text || ""));
   // whether `text` sent to session `name` runs as a command there: the chat session takes it as words (the server types it so)
-  const isCommand = (name, text) => {
-    const s = state.byName.get(name);
-    return isSlash(text) && !(s ? s.chat === true : name === chatSessionName());
-  };
+  // `s`: the session's row when the caller has one
+  const isCommand = (name, s, text) => isSlash(text) && !(s ? s.chat === true : name === chatSessionName());
   const inPane = (p) => p.state === "queued" || p.state === "typing";
   const newCid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   // an older page sent a tap on a ready row as a turn that starts with this tag; a transcript may still hold one, and it is drawn as a short bubble
@@ -80,7 +78,7 @@
     // one in the pane is taken back by pulling the pane's whole queue: not under a dialog, nor with an upload or a slash command in the way.
     // One with an upload itself has Cancel alone (no Edit): the server withdraws it when the pane's queue does not hold it, and says so when it does
     const upload = p.images.length > 0;
-    if (inPane(p) && (dialogOpen(p.session) || isCommand(p.session, p.text) || (!upload && mine(p.session).some((x) => inPane(x) && x.images.length)))) return out;
+    if (inPane(p) && (dialogOpen(p.session) || isCommand(p.session, state.byName.get(p.session), p.text) || (!upload && mine(p.session).some((x) => inPane(x) && x.images.length)))) return out;
     if (p.state === "held" && isSleeping(state.byName.get(p.session))) {
       const w = waking.get(p.session);
       if (!w || w.state === "failed") out.buttons.push([tl(w ? "app.sleeping.retry" : "app.sleeping.wake"), () => wakeSleeper(p.session)]);

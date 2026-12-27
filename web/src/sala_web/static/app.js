@@ -4885,7 +4885,7 @@ const QUEUED_AFTER_MS = 60000;
 // Claude Code records a pasted image as "[Image #N]" in the prompt text; whitespace may differ
 // (the server strips Claude Code's <pasted_content id="..."> wrapper too; done here as well so an older server matches)
 const normText = (t) => String(t || "").replace(/<\/?pasted_content(?:\s+id="[^"]*")?\s*>/g, " ")
-  .replace(/\[Image #\d+\]/g, " ").replace(/\s+/g, " ").trim();
+  .replace(/\[Image #\d+\]/g, " ").replace(/^[\s\p{Cc}\p{Cf}\p{Co}\p{Cn}]+(?=\/)/u, "").replace(/\s+/g, " ").trim();
 
 // "! cmd" runs a shell command in the pane (Claude Code's bash mode). Claude Code records it as a <bash-input> entry, which
 // the server turns into a "command" block with the text "! cmd", never a text block: a pending bubble for it merges with
@@ -5286,7 +5286,7 @@ function send() {
   // nothing waiting ahead of it, a slash command (the chat session takes its slash text as words, so it goes as any message does); nor what
   // follows a message this page holds itself (the order is kept)
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
-  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isCommand(s.name, text) || SalaWaiting.active(s.name));
+  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isCommand(s.name, s, text) || SalaWaiting.active(s.name));
   const hold = !ob && (!!asleep || behind);
   const p = { id: ++pendingSeq, session: s.name, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
               status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}) };

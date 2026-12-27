@@ -1,8 +1,9 @@
 """A message of the chat page to the cos front agent that begins with "/" reaches it as words and runs nothing.
 
-Claude Code reads a prompt that begins "/" (whitespace before it too) as a command, and drops one it does not know with only a warning line, so the message
-never shows in the transcript. The chat session's text is therefore typed with an invisible mark in front, which no reader of the transcript shows. Every
-other session, and a "!" command, is typed as it always was. All words here are invented."""
+Claude Code reads a prompt that begins "/" (whitespace before it too) as a command, and drops one it does not know
+with only a warning line, so the message never shows in the transcript. The chat session's text is therefore typed
+with an invisible mark in front, which no reader of the transcript shows. Every other session, and a "!" command, is
+typed as it always was. All words here are invented."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import time
 
 import pytest
 
-from helpers_outbox_send import NAME, SID, append, env, iso, settled, transcript, until, user_line  # noqa: F401  (env: a fixture)
+from helpers_outbox_send import NAME, SID, append, env, iso, settled, transcript, until, user_line  # noqa: F401
 from sala_web import chatstore as CS
 from sala_web import chatturns as CT
 from sala_web import outbox as OB
@@ -37,24 +38,39 @@ def state_of(env, text: str) -> list[str]:
 
 def queued_line(text: str) -> dict:
     """The transcript's line for a message queued while a turn ran, as the CLI writes it when it reads it."""
-    return {"type": "attachment", "uuid": "00000000-0000-4000-8000-0000000000aa", "timestamp": iso(now()), "sessionId": SID,
-            "attachment": {"type": "queued_command", "prompt": text, "origin": {"kind": "human"}, "commandMode": "prompt"}}
+    return {"type": "attachment", "uuid": "00000000-0000-4000-8000-0000000000aa", "timestamp": iso(now()),
+            "sessionId": SID, "attachment": {"type": "queued_command", "prompt": text, "origin": {"kind": "human"},
+                                             "commandMode": "prompt"}}
 
 
 def refusal(name: str) -> dict:
     """The line Claude Code 2.1.358 writes for a command it does not know; it writes no user line."""
-    return {"type": "system", "subtype": "informational", "level": "warning", "content": f"Unknown command: {name}",
+    return {"type": "system", "subtype": "informational", "level": "warning",
+            "content": f"Unknown command: {name}",
             "timestamp": iso(now()), "uuid": "00000000-0000-4000-8000-0000000000bb", "sessionId": SID}
 
 
 @pytest.mark.parametrize("busy", [False, True], ids=["idle", "busy"])
-@pytest.mark.parametrize("text", ["/clear", "/demo-skill now", "  /demo alpha", "\n/demo beta", "/demo gamma\nsecond line"])
+@pytest.mark.parametrize("text", ["/clear", "/demo-skill now", "  /demo alpha", "\n/demo beta",
+                                  "/demo gamma\nsecond line"])
 def test_the_chat_sessions_slash_message_is_typed_with_the_mark_and_shown_without_it(chat, text, busy):
     chat.pane.busy = busy
     assert chat.post(text).status_code == 200
     assert until(lambda: chat.pane.submitted), chat.states()
     assert chat.pane.submitted == [MARK + text]
     assert [m["text"] for m in chat.msgs()] in ([text], [text.strip()])
+
+
+@pytest.mark.parametrize("code", [0x200B, 0xFEFF, 0x2060, 0x01], ids=["zero-width", "bom", "joiner", "control"])
+def test_a_slash_behind_what_the_input_box_drops_is_marked_delivered_and_refused(chat, code):
+    text = chr(code) + "/demo hidden"
+    assert chat.post(text).status_code == 200
+    assert until(lambda: chat.pane.submitted), chat.states()
+    assert chat.pane.submitted == [MARK + "/demo hidden"]
+    assert OB.norm_text(text) == OB.norm_text(MARK + "/demo hidden") == "/demo hidden"
+    assert until(lambda: [m["state"] for m in chat.msgs()] == ["queued"]), chat.states()
+    append(transcript(chat), [refusal("/demo")])
+    assert until(lambda: [m["state"] for m in chat.msgs()] == ["failed"]), chat.states()
 
 
 def test_a_direct_send_to_the_chat_session_is_marked_too(chat):
@@ -78,7 +94,8 @@ def test_what_does_not_begin_with_a_slash_is_typed_as_it_is(chat, text):
     assert chat.pane.submitted == [text]
 
 
-@pytest.mark.parametrize("line", [lambda t: user_line(t, now(), "00000000-0000-4000-8000-0000000000cc"), queued_line], ids=["user-line", "queued-command"])
+@pytest.mark.parametrize("line", [lambda t: user_line(t, now(), "00000000-0000-4000-8000-0000000000cc"), queued_line],
+                         ids=["user-line", "queued-command"])
 def test_the_marked_line_in_the_transcript_delivers_the_message(chat, line):
     chat.post("/demo delivered")
     assert until(lambda: state_of(chat, "/demo delivered") == ["queued"]), chat.states()
@@ -132,7 +149,8 @@ def test_no_reader_of_the_transcript_shows_the_mark(tmp_path):
     said = user_line(MARK + "/clear", now(), "00000000-0000-4000-8000-0000000000dd")
     said["origin"] = {"kind": "human"}
     later = queued_line("  " + MARK + "/compact keep the notes")
-    folded = user_line(f'<pasted_content id="c7ce">\n{MARK}/demo long\n</pasted_content id="c7ce">', now(), "00000000-0000-4000-8000-0000000000ee")
+    folded = user_line(f'<pasted_content id="c7ce">\n{MARK}/demo long\n</pasted_content id="c7ce">', now(),
+                       "00000000-0000-4000-8000-0000000000ee")
     for d, want in ((said, "/clear"), (later, "/compact keep the notes")):
         assert CT.classify_user(d)["text"] == want
         assert [b["text"] for b in TR.parse_line(d, SID)["blocks"]] == [want]

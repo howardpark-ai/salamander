@@ -669,8 +669,9 @@ _REFUSED_RE = re.compile(r"Unknown command: (/\S+)")
 
 
 def read_refusals(path: Path, since_ms: int, max_bytes: int = 512 * 1024) -> list[tuple[int, str]]:
-    """(ts, "/name") of the commands the CLI said it does not know in the transcript's end, stamped `since_ms` or later. It drops such a prompt and
-    writes no user line for it (Claude Code 2.1.358; not a documented contract: nothing here acts on a line that is not in this shape)."""
+    """(ts, "/name") of the commands the CLI said it does not know in the transcript's end, stamped `since_ms` or
+    later. It drops such a prompt and writes no user line for it (Claude Code 2.1.358; not a documented contract:
+    nothing here acts on a line that is not in this shape)."""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -687,7 +688,8 @@ def read_refusals(path: Path, since_ms: int, max_bytes: int = 512 * 1024) -> lis
             d = json.loads(ln)
         except ValueError:
             continue
-        if not isinstance(d, dict) or d.get("type") != "system" or d.get("subtype") != "informational" or not isinstance(d.get("content"), str):
+        if (not isinstance(d, dict) or d.get("type") != "system" or d.get("subtype") != "informational"
+                or not isinstance(d.get("content"), str)):
             continue
         m, t = _REFUSED_RE.match(d["content"]), ts_ms(d.get("timestamp"))
         if m and t is not None and t >= since_ms:
@@ -696,13 +698,13 @@ def read_refusals(path: Path, since_ms: int, max_bytes: int = 512 * 1024) -> lis
 
 
 def refused_ids(queued: list[dict], refusals: list[tuple[int, str]], used: set) -> list[str]:
-    """The ids among `queued` (oldest first) that a refusal names: the message begins with that command and was sent before the line (less SLACK_MS).
-    One line refuses one message, ever: the lines that did are kept in `used`, so that a message sent again at once is not failed by the line of its
-    first try."""
+    """The ids among `queued` (oldest first) that a refusal names: the message begins with that command and was sent
+    before the line (less SLACK_MS). One line refuses one message, ever: the lines that did are kept in `used`, so
+    that a message sent again at once is not failed by the line of its first try."""
     left = sorted(r for r in refusals if r not in used)
     out = []
     for e in queued:
-        words = str(e.get("text") or "").split()
+        words = slashesc.unescape(str(e.get("text") or "")).split()
         if not words or not e.get("sentAt"):
             continue
         hit = next((r for r in left if r[1] == words[0] and r[0] >= e["sentAt"] - SLACK_MS), None)
