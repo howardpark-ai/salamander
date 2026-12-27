@@ -57,6 +57,13 @@ os.environ["SALA_OWNER_NAME"] = "Rowan"
 os.environ["SALA_CHAT_FROM"] = "transcript"
 
 
+@pytest.fixture(autouse=True)
+def no_real_web_terminals(monkeypatch):
+    """The web server hangs up every ttyd's children (signin_gate.py): no test may reach this box's own."""
+    from sala_web import signin_gate
+    monkeypatch.setattr(signin_gate, "TTYD", b"no-ttyd-in-tests", raising=False)
+
+
 @pytest.fixture
 def before_the_switch(monkeypatch):
     """The chat as it was before `sala chat send` alone reached it: a Stop's reply is stored by the origin rules and its transcript words are drawn and rung. For the

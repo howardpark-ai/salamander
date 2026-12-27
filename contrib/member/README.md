@@ -43,8 +43,12 @@ The machine with `--home-jobs` (the home) names the chat session and runs the jo
 the daily release, the timings refresh, the PR-watcher cleanup and the unit-gap check. The other machine runs none of them, names no chat
 session, and refuses to install while a merge queue file there says `mode = "on"`. Without `--home-jobs` anywhere, those jobs run nowhere.
 
-A node gets no role files and no agent keys (`--mcp-url` is refused), and its checkout is `~/salamander` on both machines. It has no
+A node gets no role files, and its checkout is `~/salamander` on both machines. It has no
 update timer: bring both checkouts to one commit and run the install again.
+
+A node has no agents of fixed names, so name each session whose stackshot key is placed there, with `--mcp-url URL --agent NAME`
+(repeat `--agent`). Whoever makes the VM puts the key, made new for it, at `~/.local/state/salamander/agent-keys/NAME.key`
+(mode 600). A session of another name starts with no key.
 
 The release and timings jobs run on the home, so `--home-jobs` is refused unless `gh` is signed in there, `git push` to `origin` works
 without asking, and `~/.config/salamander/clean-text-deny` holds the private names a release must not print (one regular expression per line).
@@ -53,3 +57,32 @@ a GitHub token in the units' own environment is refused too.
 
 To move the home, run the install again on the old home without `--home-jobs` (it stops the jobs there), then on the new one with it.
 A run that is refused says why and stops nothing: see the old home's run end with `done` before you install on the new one.
+
+## A VM for builder sessions
+
+A node without `--home-jobs` can run background sessions that are started fresh there. Nothing is carried over from another machine,
+and no sign-in of a person's is copied in.
+
+The VM itself comes from stackshot's VM recipe, `vm/create.py` (if stackshot's `main` has none yet, it is on
+howardpark-ai/stackshot pull request 1867). Create it with `--account NAME`, the account whose home and clone paths the sessions
+expect (the default is `member`). On top of it, whoever makes the VM installs the programs under "Before it" and clones this repository to `~/salamander`. The recipe's
+guest already holds the three files the install asks for:
+
+    ~/salamander/contrib/member/install.sh --node --board example --email person@example.com \
+        --proxy-key-file /etc/stackshot-vm/relay.key --tls-cert /etc/stackshot-vm/tls.crt --tls-key /etc/stackshot-vm/tls.key \
+        --mcp-url https://board.example.com/mcp --agent example-builder
+
+- **stackshot** needs a checkout on the VM, which the recipe does not place. Join it with a token minted for this VM:
+
+      git clone https://github.com/howardpark-ai/stackshot ~/stackshot
+      ~/stackshot/bin/stackshot client install --url https://board.example.com --token-file FILE
+
+  `salamander retire` asks stackshot through `~/stackshot` what a session still moves, and refuses when it cannot ask.
+- **Model access** is the VM's own AWS key, made for this VM, in `~/.aws/credentials`. Outside the member block of
+  `~/.config/salamander/config` set `SALA_LANE_BEDROCK_PROFILE` and `SALA_LANE_BEDROCK_REGION`, then run
+  `salamander lane default bedrock`. A second install keeps both.
+- **Git and `gh`** use whatever the machine side placed there, such as a GitHub App key. The install places none.
+- **Tests run in the VM.** Its firewall refuses the private networks, so do not install a test launcher or a hook there that sends
+  test or build commands to another machine.
+- **The way back** is to push, `salamander retire NAME` in the VM, and start a new session on the first machine. `way-back-test.sh`
+  tries both halves with a throwaway session.

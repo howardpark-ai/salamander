@@ -395,7 +395,7 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
             try:
                 await run_in_threadpool(on_signout, request)
             except Exception:
-                log.warning("app-google: sign-out: push cleanup failed")
+                log.warning("app-google: sign-out: cleanup failed (push subscription, web terminals)")
         resp = Response(status_code=303, headers={**appsignin.HEADERS, "Location": path_prefix() + "/"})
         names = [COOKIE] + [n for n, _ in appsignin.gate_cookies(request.headers.get("cookie"))]
         if emergency.cookie_value(request.headers.get("cookie")):

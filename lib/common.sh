@@ -138,6 +138,7 @@ unset _sala_drain_words
 # THE OWNER RECORD AND THE START GATE (lib/owner.py; docs/stackshot-contracts.md, "The owner record"). Stackshot keeps which machine may run each session. With SALA_OWNER_GATE on,
 # every path that starts a claude asks first (owner_start_ok): spawn, revive (and --self), restore, wake, unpark, the watch's deferred and bare-pane heals, the sdk pane, rename
 # (the record goes with the name). A session whose record does not name this machine, or that has no record, is not started. Off (the default): nothing is asked.
+# The one way round is a person's, while stackshot does not answer: `salamander owner start` (lib/owner.sh), whose own children alone owner.py lets through (by_hand).
 : "${SALA_OWNER_GATE:=off}"
 
 cs_print_config() {

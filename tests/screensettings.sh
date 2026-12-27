@@ -3,7 +3,8 @@
 # arguments and runs the remote command in a stand-in home for that machine; a fake `systemctl` stands for the running sala-web, so no
 # real host, unit or setting is read. Checks: copied from the config file, a --from file, the environment and the running sala-web;
 # mode 600; other lines kept; a second run changes nothing; a different value or file writes nothing without --overwrite; --check
-# names only; and no value in the output or in ssh's arguments, on a failure too.
+# names only; ~ and $HOME are the second machine's home; a key file outside the settings folder there needs --overwrite; ssh gets -T;
+# and no value in the output or in ssh's arguments, on a failure too.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
@@ -19,7 +20,7 @@ cat > "$HOME/bin/ssh" <<'FAKE'
 #!/bin/bash
 printf '%s\n' "$@" >> "$ARGS"
 [ ! -e "$SECOND/down" ] || { echo "ssh: connect to host screenbox port 22: Connection timed out" >&2; exit 255; }
-while [ "$1" = -o ]; do shift 2; done
+while :; do case "$1" in -o) shift 2 ;; -T) shift ;; *) break ;; esac; done
 shift   # the host
 HOME="$SECOND" exec bash -c "$*"
 FAKE
@@ -32,7 +33,8 @@ chmod +x "$HOME/bin/ssh" "$HOME/bin/systemctl"
 # every value a run could leak; none of them may appear in the output or in ssh's arguments
 SECRETS=(zz-proxy-key-value zz-session-secret-value-0123456789abcdef zz-client-id-value "https://zz-board.example.test"
     zz-owner@example.test zz-other@example.test zz-screens.example.test zz-sessions.example.test 192.0.2.7:8445
-    X-Zz-Identity "https://zz-origin.example.test" zz-old-value zz-proxy-key-changed)
+    X-Zz-Identity "https://zz-origin.example.test" zz-old-value zz-proxy-key-changed
+    zz-chat-session zz-help-session zz-brand-suffix "https://zz-canvas.example.test")
 mkdir -p "$HOME/keys"
 printf 'zz-proxy-key-value\n' > "$HOME/keys/proxy"
 printf 'zz-session-secret-value-0123456789abcdef\n' > "$HOME/keys/session"
@@ -43,6 +45,11 @@ export SALA_OWNER_EMAILS="zz-owner@example.test, zz-other@example.test"
 SALA_TRUSTED_PROXY_KEY_FILE=$HOME/keys/proxy
 SALA_APP_SESSION_SECRET_FILE=~/keys/session
 SALA_ACCOUNT_SOURCE=/run/user/1000/zz-proxy.sock
+SALA_CHAT_SESSION=zz-chat-session
+SALA_HELP_SESSION=zz-help-session
+SALA_BRAND_SUFFIX="zz-brand-suffix"
+SALA_CANVAS_FORWARD=1
+SALA_CANVAS_FORWARD_URL=https://zz-canvas.example.test
 EOF
 cat > "$T/screen.env" <<'EOF'
 SALA_SCREEN_NAME=zz-screens.example.test
@@ -87,6 +94,11 @@ modes=$(stat -c %a "$ENVF" "$DIR/proxy-key" "$DIR/app-session-secret" "$DIR/app-
 [ "$modes" = 600 ] && [ "$(stat -c %a "$DIR")" = 700 ] && ok "mode 600 in a 700 folder" || bad "modes: $modes"
 [[ $out == *"SALA_ACCOUNT_SOURCE is not copied"* && $out == *"tailscale cert"* ]] && ok "the account source and the certificate are explained" || bad "notes: $out"
 
+has 'SALA_CHAT_SESSION=zz-chat-session' && has 'SALA_HELP_SESSION=zz-help-session' && has 'SALA_BRAND_SUFFIX=zz-brand-suffix' \
+    && has 'SALA_CANVAS_FORWARD=1' && has 'SALA_CANVAS_FORWARD_URL=https://zz-canvas.example.test' \
+    && ok "the page settings too" || bad "page settings: $(sed 's/=.*//' "$ENVF" | paste -sd' ')"
+grep -qxF -- -T "$ARGS" && ok "ssh is given -T" || bad "no -T in ssh's arguments"
+
 echo "== again: nothing changes"
 echo c > "$DIR/screen.crt"; echo k > "$DIR/screen.key"
 cp "$ENVF" "$T/before"
@@ -97,7 +109,7 @@ SALA_BOARD_URL=https://zz-board.example.test run --from "$T/screen.env" screenbo
 echo "== a changed key file is not replaced without --overwrite"
 printf 'zz-proxy-key-changed\n' > "$HOME/keys/proxy"
 SALA_BOARD_URL=https://zz-board.example.test SALA_APP_ORIGINS=https://zz-origin.example.test run --from "$T/screen.env" screenbox
-[ "$rc" = 1 ] && line "SALA_TRUSTED_PROXY_KEY_FILE: DIFFERS there (kept)" && line "SALA_APP_ORIGINS: not copied (another one differs)" \
+[ "$rc" = 1 ] && line "SALA_TRUSTED_PROXY_KEY_FILE: DIFFERS there (kept)" && line "SALA_APP_ORIGINS: not copied (another one blocks it)" \
     && [ "$(cat "$DIR/proxy-key")" = zz-proxy-key-value ] && cmp -s "$ENVF" "$T/before" && ok "kept, and the new name waits" || bad "key: rc=$rc $out"
 
 echo "== --check after the copy"
@@ -121,6 +133,30 @@ SALA_TRUSTED_PROXY_KEY_FILE="$HOME/keys/zz-old-value" run screenbox
 [ "$rc" = 2 ] && [ ! -s "$ARGS" ] && ok "an unreadable file here: nothing sent" || bad "unreadable: rc=$rc $out"
 run "-oProxyCommand=true"
 [ "$rc" = 2 ] && [ ! -s "$ARGS" ] && ok "a destination that is an option is refused" || bad "host: rc=$rc $out"
+
+echo "== ~ and \$HOME in a value for the second machine are its home, not this one's"
+rm -r "$DIR"
+cat > "$T/there.env" <<'EOF'
+SALA_SCREEN_CERT=~/zz-certs/a.crt
+SALA_SCREEN_TLS_KEY=$HOME/zz-certs/a.key
+EOF
+SALA_SCREEN_SESSION_CA='${HOME}/zz-certs/ca.pem' run --from "$T/screen.env" --from "$T/there.env" screenbox
+has "SALA_SCREEN_CERT=$SECOND/zz-certs/a.crt" && has "SALA_SCREEN_TLS_KEY=$SECOND/zz-certs/a.key" \
+    && has "SALA_SCREEN_SESSION_CA=$SECOND/zz-certs/ca.pem" && cmp -s "$HOME/keys/session" "$DIR/app-session-secret" \
+    && ok "expanded there; a key file here is still read from this home" || bad "home: rc=$rc $out"
+
+echo "== a key file named outside the settings folder there gets no secret without --overwrite"
+mkdir -p "$SECOND/elsewhere" "$SECOND/.config/elsewhere"
+for outside in "$SECOND/elsewhere/key" "$DIR/../elsewhere/key"; do
+    rm -r "$DIR"; mkdir -p "$DIR"
+    printf 'SALA_TRUSTED_PROXY_KEY_FILE=%s\n' "$outside" > "$ENVF"; cp "$ENVF" "$T/before"
+    run --from "$T/screen.env" screenbox
+    [ "$rc" = 1 ] && line "SALA_TRUSTED_PROXY_KEY_FILE: NOT written (there it names a file outside ~/.config/sala-screen)" \
+        && [[ $out == *"Nothing was written."* ]] && [ ! -e "$outside" ] && cmp -s "$ENVF" "$T/before" && [ "$(ls -A "$DIR")" = env ] \
+        && ok "refused, nothing written" || bad "outside: rc=$rc $out"
+done
+run --from "$T/screen.env" --overwrite screenbox
+cmp -s "$HOME/keys/proxy" "$outside" && ok "--overwrite writes it" || bad "outside, overwrite: rc=$rc $out"
 
 echo "== no value in any output or ssh argument"
 leaks=0
