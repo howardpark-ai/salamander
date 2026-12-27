@@ -27,7 +27,9 @@ mkdir -p "$HOME/.aws"
 export FAKE_AWSP_LOG="$HOME/fake-awsp.log" FAKE_CACHE_LOG="$HOME/fake-cache.log"
 RLOG="$HOME/.claude/salamander-revive.log"
 CRED="$HOME/.aws/credentials"; DUMMYID="AKIADUMMYNOTREAL$$"; DUMMYSECRET="dummy-secret-NOT-REAL-$$"
-lib_r common.sh; . "$LIB_FILE"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 80; }
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_LANE_LOG="$FAKE_LANE_LOG" -e FAKE_TYPED_LOG="$FAKE_TYPED_LOG" -e FAKE_AWSP_LOG="$FAKE_AWSP_LOG" -e FAKE_CACHE_LOG="$FAKE_CACHE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 cachelog() { grep "^$1 " "$FAKE_CACHE_LOG" 2>/dev/null | tail -1 | cut -d' ' -f2-; }   # <uuid> → "cache1h=<plain switch> cache1h_bedrock=<bedrock switch>" of its latest start ("-" unset)

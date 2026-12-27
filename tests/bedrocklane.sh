@@ -23,7 +23,9 @@ mkdir -p "$HOME/.aws"
 export FAKE_BEDROCK_LOG="$HOME/fake-bedrock.log" FAKE_CACHE_LOG="$HOME/fake-cache.log"
 RLOG="$HOME/.claude/salamander-revive.log"
 CRED="$HOME/.aws/credentials"; DUMMYID="AKIADUMMYNOTREAL$$"; DUMMYSECRET="dummy-secret-NOT-REAL-$$"
-lib_r common.sh; . "$LIB_FILE"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 80; }
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_LANE_LOG="$FAKE_LANE_LOG" -e FAKE_TYPED_LOG="$FAKE_TYPED_LOG" -e FAKE_BEDROCK_LOG="$FAKE_BEDROCK_LOG" -e FAKE_CACHE_LOG="$FAKE_CACHE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 bedlog() { grep "^$1 " "$FAKE_BEDROCK_LOG" 2>/dev/null | tail -1 | cut -d' ' -f2-; }   # <uuid> → "profile=… use=… …" of its latest start
@@ -135,6 +137,7 @@ cat > "$HOME/job-stub" <<'EOF'
 echo "SALA-OP: done stub"
 EOF
 chmod +x "$HOME/job-stub"
+# shellcheck source=/dev/null
 helper_run() { ( lib_r op.sh; . "$LIB_FILE"; op_brief() { echo brief; }; export SALA_OP_CLAUDE="$HOME/job-stub" SALA_OP_HELPER_CWD="$HOME" SALA_OP_STUCK_TIME=20 SALA_OP_STUCK_TURNS=2; op_helper jobtest "a failure" 2>"$HOME/job-helper.err" ); }
 rm -f "$HOME/job-stub.out"
 out=$(SALA_JOB_LANE=bedrock ANTHROPIC_API_KEY="[masked secret]$$" CLAUDE_CONFIG_DIR="$HOME/.claude-other" helper_run); rc=$?

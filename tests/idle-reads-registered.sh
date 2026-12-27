@@ -24,7 +24,9 @@ cleanup() {
 mkdir -p "$HOME/.claude/sessions" "$HOME/nest"
 cp "$(command -v bash)" "$NEST"
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AGENT_CHECK=off
-lib_r common.sh; . "$LIB_FILE"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 
 printf '%s\n' '"$1" "$2/nest/inner.sh" "$1" "$2" & wait' > "$HOME/nest/outer.sh"
 printf '%s\n' 'echo $$ > "$2/inner.pid"; read -r -t 600 _ <> "$2/hang"' > "$HOME/nest/inner.sh"
@@ -75,6 +77,7 @@ r=$(resume_dialog_answer() { echo "dialog for $2"; }; resume_wait %1 s-inner 3; 
 rc=0 pid=$INNER" ] && ok "resume_wait returns the inner and watches it for the resume dialog" || bad "resume_wait: ${r//$'\n'/ / } (inner=$INNER outer=$OUTER)"
 
 echo "== adopt reads the registered claude's row"
+# shellcheck source=/dev/null
 r=$( (set -- sala-test-t; on_fleet_server() { return 0; }; lib_r adopt.sh; . "$LIB_FILE") 2>&1 )
 [ "$(sidecar_uuid_for_session sala-test-t)" = s-inner ] && ok "adopt puts the inner's conversation in the pane map" || bad "adopt: $r"
 
@@ -102,6 +105,7 @@ r=$(tmux() { pane_tmux "$@"; }; claude_panes --bridge)
 w=$(is_idle_reason "$(printf '%s' "$r" | cut -d'|' -f3)")
 [ -z "$w" ] && ok "so the drain reads the pane as idle" || bad "drain: $w"
 
+# shellcheck source=/dev/null
 r=$( (tmux() { pane_tmux "$@"; }; on_fleet_server() { return 0; }; set -- sala-test-t --dry-run --leave-items; lib_r retire.sh; . "$LIB_FILE") 2>&1 )
 case "$r" in *"claude pid $INNER in pane %1, conversation s-inner"*) ok "retire takes the inner and its conversation" ;; *) bad "retire: $r" ;; esac
 case "$r" in *"would refuse"*) bad "retire refuses: $r" ;; *"would kill tmux session"*) ok "retire passes the idle check without --busy" ;; *) bad "retire stopped early: $r" ;; esac
@@ -109,6 +113,7 @@ eval "$(lib_fn retire.sh retire_still_same)"
 r=$(tmux() { pane_tmux "$@"; }; other_claude_pids() { :; }; name=sala-test-t pane=%1 panepid=$$ cpid=$INNER uuid=s-inner uuid_reg=s-inner SLEEPING=0 BUSY=0 OWN_TURN=0 OTHERS_BEFORE=" "; retire_still_same; echo "rc=$? $RV_WHY")
 [ "$r" = "rc=0 " ] && ok "retire's second look finds the same claude" || bad "retire_still_same: $r"
 
+# shellcheck source=/dev/null
 r=$( (tmux() { pane_tmux "$@"; }; on_fleet_server() { return 0; }; set -- sala-test-t sala-test-new --dry-run; lib_r rename.sh; . "$LIB_FILE") 2>&1 )
 case "$r" in *"type /rename sala-test-new"*"; idle)"*) ok "rename reads the inner's registry entry and finds the pane idle" ;; *) bad "rename: $r" ;; esac
 

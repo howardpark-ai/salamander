@@ -74,7 +74,8 @@
 #    admits them), from a Claude session's pane and from CI alike. The guards themselves are checked in op.sh and nomaster.sh.
 #
 # 6. WHERE THE CODE IS. A suite names a lib/ file or function, not a path, so a move in lib/ edits no suite:
-#      lib_r <file name>          sets LIB_FILE and LIB_DIR:  lib_r common.sh; . "$LIB_FILE"   (LIB_DIR for python's sys.path)
+#      lib_r <file name>          sets LIB_FILE and LIB_DIR (LIB_DIR for python's sys.path): lib_r common.sh, then
+#                                 . "$LIB_FILE" with `# shellcheck source=/dev/null` above it
 #      lib_fn <file name> <fn>    one shell function's text:  eval "$(lib_fn revive.sh ordered_panes)"
 #    Keep the file name in the call: tests/suitemap.sh picks a suite for a changed lib/ file by that name.
 #
@@ -343,7 +344,7 @@ sandbox_cleanup() {  # on_cleanup (the suite's), then retry workers, the tmux se
     local f
     declare -F on_cleanup >/dev/null && on_cleanup
     for f in "$SANDBOX"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    if [ -n "$SANDBOX_TMUX" ]; then command tmux -L "$SANDBOX_TMUX" -f /dev/null kill-server 2>/dev/null; tmux_socket_rm; sleep 1; fi
+    if [ -n "$SANDBOX_TMUX" ]; then command tmux -L "$SANDBOX_TMUX" -f /dev/null kill-server 2>/dev/null; tmux_socket_rm "$SANDBOX_TMUX"; sleep 1; fi
     [ -z "$SANDBOX_FAKE" ] || [ ! -x "$SANDBOX_FAKE" ] || HOME=$SANDBOX kill_fake_claude "$SANDBOX_FAKE"
     chmod -R u+rwx "$SANDBOX" 2>/dev/null; rm -rf "$SANDBOX" 2>/dev/null; true
 }
