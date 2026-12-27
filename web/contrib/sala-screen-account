@@ -364,7 +364,9 @@ remove_account() {
         home=$HOME_DIR; [ "$account" = "$ACCOUNT" ] || home=$OPT
         id "$account" >/dev/null 2>&1 || continue
         [ "$(home_of "$account")" = "$home" ] || die "$account exists with another home; not touched"
-        [ -z "$operator" ] || setfacl -n -x "u:$account" "$(home_of "$operator")"
+        # the operator's account or home can be gone by now: that must not leave these accounts behind
+        [ -z "$operator" ] || setfacl -n -x "u:$account" "$(home_of "$operator")" \
+            || echo "skipped: the ACL entry for $account on $operator's home was not taken away (is the account or the folder gone?)" >&2
         userdel --remove "$account"
     done
     # the limits go last, after the last of the accounts' processes

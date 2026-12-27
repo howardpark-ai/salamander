@@ -628,7 +628,8 @@ sudo -u sala-screen env HOME=/var/lib/sala-screen STACKSHOT_URL=<SALA_SIGNIN_CHE
   /opt/sala-screen/checkout/web/src/sala_web/emergency.py`.
 
 To take it away: `sudo bash /root/sala-screen-setup/web/contrib/sala-screen-account remove`. It deletes both accounts, their homes, the
-checkout, the settings, the units, the polkit rule and the ACL entries. It does not start an earlier setup again. For that, put its
+checkout, the settings, the units, the polkit rule and the ACL entries. An entry it cannot take away (the operator account or its
+home is gone) is named as skipped, and the rest is still deleted. It does not start an earlier setup again. For that, put its
 `~/.config/sala-screen` back, link its two unit files again (`disable` removed the links) and start them:
 
 ```sh
