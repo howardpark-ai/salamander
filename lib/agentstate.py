@@ -18,8 +18,8 @@ only reads. The file is `<live store>/<letter>/agent-state.json`, written atomic
              boundary: [{"id", "description", "brief", "at", "quiet": true?, "unreadable": true?, "meta_at": <epoch s>?}]
 
 stackshot's own code decides which subagents are running: this module IMPORTS `stackshot.audit.subagent_tie` from stackshot's production checkout (SALA_STACKSHOT_CHECKOUT,
-default $SALA_STACKSHOT_DIR, else ~/stackshot), never copies its rules and never writes into that checkout (no bytecode, no git). The one rule kept here is the audit's own filter
-for a pane that is not in a turn (`applies`), copied with its source named. Standard library only; the heartbeat loads this file and calls `publish` in its own process.
+default $SALA_STACKSHOT_DIR, else ~/stackshot), never copies its rules and never writes into that checkout (no bytecode, no git). Which of those entries count for a pane that is
+not in a turn is sala's own rule (`applies`): stackshot reads the listed subagents as they are and filters none. Standard library only; the heartbeat loads this file and calls `publish` in its own process.
 
 Settings (heartbeat.sh passes them in HB_AS_*): SALA_AGENT_STATE=off writes and posts nothing; SALA_AGENT_STATE_POST_CMD is the command the file's path is appended to (empty = no post; the default is the stackshot client's `post agent-state --file` with the machine token and STACKSHOT_CLIENT_PASS unset, since a pass opens only the New session form's calls);
 SALA_AGENT_STATE_TIMEOUT is how long that command may run (30 s); SALA_STACKSHOT_CHECKOUT; SALA_AGENT_STATE_TRANSCRIPTS (the roots of Claude Code's transcripts, `:` separated);
@@ -77,7 +77,7 @@ def shape(s: dict) -> dict:
 
 
 def applies(s: dict, pane: str, now: float, running_s: float) -> bool:
-    """Does a subagent from running() count for this pane? The audit's own filter, reproduced from stackshot's `_mover_subagents` (stackshot/service/audit_ticks.py): a pane in a turn
+    """Does a subagent from running() count for this pane? The one place this is decided (stackshot filters none of what it is sent): a pane in a turn
     keeps every entry (a quiet subagent may wait on a long CI or suite run); for an idle, shell or sleeping pane a quiet one is dropped (a recycled or killed pane leaves one behind), and so is
     an unreadable one whose meta file (`meta_at`) is older than `running_s` (subagent_tie.RUNNING_S, 90 minutes: a meta with no transcript beside it). An unreadable one with no `meta_at` is kept."""
     if pane == "turn":
