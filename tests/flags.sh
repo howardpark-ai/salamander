@@ -27,31 +27,18 @@
 # Slack stubbed to a file. Isolated HOME, a private tmux socket, the compiled fake claude (tests/fake-claude.c).
 # Usage: bash tests/flags.sh   (exit 0 = pass)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_FLAG_SRC SALA_FLAG_ROUTINE
+unset SALA_FLAG_SRC SALA_FLAG_ROUTINE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+sandbox_init --tmux --fake-claude
 as_op_unit
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 FAKEBIN="$HOME/.local/share/claude/versions/9.9.9"
-ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
 LAUNCHES="$HOME/launches.txt"; printf '#!/bin/sh\necho "$*" >> "%s"\n' "$LAUNCHES" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
 HOOKLOG="$HOME/recycled.jsonl"; : > "$HOOKLOG"; export FAKE_RECYCLED_LOG="$HOOKLOG" SALA_POST_RECYCLE_CMD="python3 $ROOT/tests/fake-recycled-client.py"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
-SALA="$ROOT/bin/salamander"; SOCK="sala-flags-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    kill_fake_claude "$FAKEBIN"
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+RLOG="$HOME/.claude/salamander-revive.log"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 workers() { local f n=0; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill -0 "$(<"$f")" 2>/dev/null && n=$((n+1)); done; echo $n; }
 hooks() { local n=0 l; while IFS= read -r l || [ -n "$l" ]; do [ -n "$l" ] && n=$((n+1)); done < "$HOOKLOG"; echo "$n"; }
 hook_with() { grep -c -- "$1" "$HOOKLOG"; }                # how many calls hold the text
@@ -300,7 +287,7 @@ SALA_RECYCLE_GATHER=0 gate $TT auto k1 >/dev/null && SALA_RECYCLE_GATHER_MAX=0 g
 gather_clear; : > "$POSTS"; gate $TT auto k1 >/dev/null; gather_note "line one"; gather_note "line one"
 [ "$(nposts "line one")" = 1 ] && ok "one short post per gathering" || bad "posts: $(<"$POSTS")"
 _set_put "$SJ" closed 1; gate $((TT+5)) auto k9 >/dev/null && [ -z "$(_job_get gather_first)" ] && ok "no unfinished job: a flag starts it at once, and the gathering is forgotten" || bad "gate with a finished job gathered"
-. "$ROOT/lib/common.sh"   # the real _now_r and _set_pane_read again
+. "$LIB_FILE"   # the real _now_r and _set_pane_read again
 
 echo "== 9. the rest: startedAt, a pane that relaunched less than SALA_RECYCLE_REST ago"
 reset_sets

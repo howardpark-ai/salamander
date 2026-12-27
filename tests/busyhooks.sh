@@ -16,29 +16,17 @@
 # the fleet into it), the compiled fake claude; no real session is touched.
 # Usage: bash tests/busyhooks.sh   (exit 0 = pass; ~2 min)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_RELAUNCH_KIND SALA_RELAUNCH_WAITING_TEXT
+unset SALA_RELAUNCH_KIND SALA_RELAUNCH_WAITING_TEXT
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"   # as the CLI installs it: the launcher target's name is the version
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
-SALA="$ROOT/bin/salamander"; SOCK="sala-busyhooks-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
+sandbox_init --tmux --fake-claude
+export SALA_NOTIFY_CMD="cat >> $POSTS"
+RLOG="$HOME/.claude/salamander-revive.log"
 KID=""
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    [ -n "$KID" ] && { pkill -P "$KID" 2>/dev/null; kill "$KID" 2>/dev/null; }
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # the children (set -u) get the literal socket and the empty config
-. "$ROOT/lib/common.sh"
+on_cleanup() { [ -n "$KID" ] && { pkill -P "$KID" 2>/dev/null; kill "$KID" 2>/dev/null; }; }
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 BUSY="$SALA_BUSY_DIR"; WAITD="$SALA_WAITING_DIR"
 row() {  # row <pid> <uuid> <status> <stamp ms> [parkedJobId] — a registry row as the CLI writes it
     printf '{"pid":%s,"sessionId":"%s","name":"t","status":"%s","statusUpdatedAt":%s,"tmux":"x:@0.%%0","version":"9.9.9"%s}\n' \

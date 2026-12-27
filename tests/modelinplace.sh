@@ -19,31 +19,20 @@
 # (`op --plan`) saying so for the asking session; SALA_MODEL_INPLACE=off. A batch mixing an in-place switch and a pane left for the one sweep.
 # Isolated HOME, a private tmux socket, the compiled fake claude. Usage: bash tests/modelinplace.sh   (exit 0 = pass; ~90 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH SALA_OP_PLAN SALA_OP_FROM
-unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR
+unset SALA_OP_PLAN SALA_OP_FROM
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
 export SALA_MODEL_INPLACE=on SALA_MODEL_INPLACE_WAIT=8 SALA_MODEL_INPLACE_SETTLE=0.3   # lib.sh turns the switch off for the other suites
 # lib.sh sets the resume wait to 5 s; resume_wait polls and returns when the pane is live, so a longer bound costs nothing on a quiet box and a loaded runner (a 5 s miss in CI) gets time
 export SALA_RESUME_WAIT=30
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.claude-team"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_TYPED_LOG="$HOME/typed.log" FAKE_KEY_LOG="$HOME/keys.log" FAKE_SETTINGS_PY="$ROOT/tests/fake-settings.py"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=60
-SALA="$ROOT/bin/salamander"; SOCK="sala-modelinplace-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    chmod -R u+rwx "$HOME" 2>/dev/null; rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+sandbox_init --tmux --fake-claude
+mkdir -p "$HOME/.claude-team"
+export FAKE_KEY_LOG="$HOME/keys.log" FAKE_SETTINGS_PY="$ROOT/tests/fake-settings.py"
+export SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=60
+RLOG="$HOME/.claude/salamander-revive.log"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 80; }
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 row() { model_row "$1" | tr '\t' /; }                                             # <session> → "model/effort", or nothing

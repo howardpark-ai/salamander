@@ -19,32 +19,26 @@
 # ever killed.
 # Usage: bash tests/holdend.sh   (exit 0 = pass)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_STATE_DIR SALA_LOG_DIR SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_DEFERRED_TRY SALA_LATER_LIMIT SALA_LATER_RETELL SALA_LATER_RETELL_MAX SALA_NO_RELAUNCH SALA_DRAIN SALA_HOLD_MAX SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN_DENY_TEXT
+unset SALA_STATE_DIR SALA_LOG_DIR SALA_DEFERRED_TRY SALA_LATER_LIMIT SALA_LATER_RETELL SALA_LATER_RETELL_MAX SALA_DRAIN SALA_HOLD_MAX SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN_DENY_TEXT
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec {HOMELK}< "$HOME" && flock -n "$HOMELK"   # held while the suite runs: tmpfiles ageing leaves the folder alone
-SOCK="sala-holdend-$$"; T="tmux -L $SOCK -f /dev/null"; FAKE="$HOME/.local/share/claude/versions/9.9.9"; NEST="$HOME/nest/claude"
-cleanup() {
-    local p; $T kill-server 2>/dev/null; tmux_socket_rm
+sandbox_init --tmux --fake-claude
+FAKE="$HOME/.local/share/claude/versions/9.9.9"; NEST="$HOME/nest/claude"
+on_cleanup() {
+    local p; $T kill-server 2>/dev/null
     # a retry worker ends by itself once its panes are gone; wait for it before its HOME goes
     waitfor '! compgen -G "$HOME/.claude/salamander-retry*.pid" >/dev/null' 40
-    for p in /proc/[0-9]*; do { [ "$FAKE" -ef "$p/exe" ] || [ "$NEST" -ef "$p/exe" ]; } && kill -9 "${p#/proc/}" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
+    for p in /proc/[0-9]*; do [ "$NEST" -ef "$p/exe" ] && kill -9 "${p#/proc/}" 2>/dev/null; done
+}
 as_op_unit
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.local/share/claude/versions" "$HOME/nest"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-cc -o "$FAKE" "$ROOT/tests/fake-claude.c" || exit 1
-ln -s "$FAKE" "$HOME/.local/bin/claude"; cp "$(command -v bash)" "$NEST"
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"   # watch launches nothing
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$HOME/sock.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_PAUSE_AFTER=0
-SALA="$ROOT/bin/salamander"; WLOG="$HOME/.claude/salamander-watch.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+mkdir -p "$HOME/nest"
+cp "$(command -v bash)" "$NEST"
+export FAKE_SOCK_LOG="$HOME/sock.log"
+export SALA_PAUSE_AFTER=0
+WLOG="$HOME/.claude/salamander-watch.log"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 NOTES="$SALA_LOG_DIR/salamander-notes.tsv"; NARCH="$SALA_LOG_DIR/salamander-notes-archive.jsonl"
 
 echo "== the pane's own claude: one a claude started is never it, whatever its number"
@@ -434,7 +428,7 @@ marked b "$SALA" revive --force --only sala-test-b
 echo "== the pause gate: the cap is asked again right before the pause"
 # pause_try alone, from lib/revive.sh: pause_hold, which runs between its first look and the gate, can let the cap pass (LATE=1)
 gate_try() (
-    eval "$(sed -n '/^pause_try() {/,/^}/p' "$ROOT/lib/revive.sh")"
+    eval "$(lib_fn revive.sh pause_try)"
     DRY=0; PAUSE_WHY=x; emit() { :; }; pause_refusal_r() { printf -v "$1" '%s' ''; }
     pause_hold() { [ "${LATE:-}" != 1 ] || age "$P"; }
     pause_pane() { { cat "$CAP/$P.run" 2>/dev/null; echo sent; } > "$HOME/gate"; return 1; }

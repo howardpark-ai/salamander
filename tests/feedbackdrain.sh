@@ -18,33 +18,19 @@
 # No process is killed by name; the cleanup ends this suite's own fakes with kill_fake_claude (exe and HOME checked).
 # Usage: bash tests/feedbackdrain.sh   (exit 0 = pass)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
-      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_NO_RELAUNCH SALA_RESCUE SALA_CLAUDE SALA_EXIT_END
-unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR CLAUDE_CODE_OAUTH_TOKEN SALA_LANE_API_KEY_FILE SALA_LANE_TEAM_DIR SALA_LANE_FALLBACK
-unset AWS_PROFILE AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_BEARER_TOKEN_BEDROCK CLAUDE_CODE_USE_BEDROCK SALA_LANE_BEDROCK_CREDENTIALS_FILE
+unset SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_RESCUE SALA_CLAUDE SALA_EXIT_END
+unset ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN SALA_LANE_FALLBACK
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 7< "$HOME"; flock -n 7 || true   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honours it)
+sandbox_init --tmux --fake-claude
 DRAFTS="$HOME/.claude/feedback/drafts"
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$DRAFTS" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.local/state/sala-web"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
+mkdir -p "$DRAFTS" "$HOME/.local/state/sala-web"
 FAKE="$HOME/.local/share/claude/versions/9.9.9"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
 export SALA_NOTIFY_CMD="cat >> $HOME/posts.txt"
-export SALA_BIN="$ROOT/bin/salamander" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_SIGNIN_ALERT=off SALA_LANE_FALLBACK_AUTO=off
-SALA="$ROOT/bin/salamander"; SOCK="sala-feedbackdrain-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-cleanup() {
-    local f; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    kill_fake_claude "$FAKE"
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+export SALA_SIGNIN_ALERT=off SALA_LANE_FALLBACK_AUTO=off
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 as_op_unit
 mkdir -p "$SALA_STATE_DIR"
 # Every case ends its pane, the server's only one. A server that exits there can take the next case's new-session with it

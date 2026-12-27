@@ -23,36 +23,29 @@
 # a fake mod (a unix socket that answers the mod's lines, as in tests/mod.sh). Slack stubbed to a file. Isolated HOME.
 # Usage: bash tests/holdmatch.sh   (exit 0 = pass)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_RELAUNCH_KIND SALA_RELAUNCH_WAITING_TEXT SALA_LATER_LIMIT SALA_LATER_RETELL SALA_LATER_RETELL_MAX SALA_MOD_DIR SALA_STALE_TURN_AFTER SALA_SUBAGENT_STALE
+unset SALA_RELAUNCH_KIND SALA_RELAUNCH_WAITING_TEXT SALA_LATER_LIMIT SALA_LATER_RETELL SALA_LATER_RETELL_MAX SALA_MOD_DIR SALA_STALE_TURN_AFTER SALA_SUBAGENT_STALE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC XDG_RUNTIME_DIR="$HOME/run"
-exec {HOME_LOCK}< "$HOME"; flock -n "$HOME_LOCK" 2>/dev/null   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honors it)
+sandbox_init --tmux --fake-claude
+export XDG_RUNTIME_DIR="$HOME/run"
 as_op_unit
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$XDG_RUNTIME_DIR"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
+mkdir -p "$XDG_RUNTIME_DIR"
 FAKEBIN="$HOME/.local/share/claude/versions/9.9.9"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$FAKEBIN" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }
-ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"   # watch launches nothing
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$HOME/sock.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_MOD_WAIT=1
-SALA="$ROOT/bin/salamander"; SOCK="sala-holdm-$$"; T="tmux -L $SOCK -f /dev/null"; WLOG="$HOME/.claude/salamander-watch.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
+export FAKE_SOCK_LOG="$HOME/sock.log"
+export SALA_MOD_WAIT=1
+WLOG="$HOME/.claude/salamander-watch.log"
 PIDS=(); FP=""; FAKEMOD=""
 killtree() { local k; _children_r k "$2"; [ -z "$k" ] || kill "$1" $k 2>/dev/null; kill "$1" "$2" 2>/dev/null; true; }   # <signal> <pid> → its children, then it (no pkill)
-cleanup() {
+on_cleanup() {   # the trees are stopped, then what ignored the stop is killed once the tmux server is gone
     local p
     for p in ${PIDS[@]+"${PIDS[@]}"}; do killtree -TERM "$p"; done
     [ -n "$FAKEMOD" ] && kill "$FAKEMOD" 2>/dev/null
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
+    $T kill-server 2>/dev/null; sleep 1
     for p in ${PIDS[@]+"${PIDS[@]}"}; do killtree -KILL "$p"; done
-    kill_fake_claude "$FAKEBIN"
-    rm -rf "${HOME:?}" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+}
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 cd "$HOME" || exit 1
 SLUG=$(slug_for_cwd "$HOME")
 row() { local now; printf -v now '%(%s)T' -1; printf '{"pid":%s,"sessionId":"%s","name":"t","status":"%s","startedAt":%s,"statusUpdatedAt":%s,"version":"9.9.9"}\n' "$1" "$2" "$3" "$(( (now - 3600) * 1000 ))" "$(( (now - 60) * 1000 ))" > "$HOME/.claude/sessions/$1.json"; }   # a claude that started an hour ago
@@ -74,7 +67,8 @@ mksub "$U1" s1 builder "Build the package move"
 why=$(is_idle_reason "$K1")
 [ "$why" = "a subagent is running: subagent builder: Build the package move (last wrote under 1 min ago)" ] && ok "an unfinished subagent holds a pane that said ready, named with its type and description" || bad "subagent reason: '$why'"
 is_idle "$K1"; [ $? = 1 ] && ok "is_idle agrees (busy)" || bad "is_idle: $?"
-grep -q '"a subagent is running"' "$ROOT/lib/revive.sh" && ok "the sweep reads it as transient (retried), not a failure" || bad "transient_skip lacks the subagent reason"
+lib_r revive.sh
+grep -q '"a subagent is running"' "$LIB_FILE" && ok "the sweep reads it as transient (retried), not a failure" || bad "transient_skip lacks the subagent reason"
 mksub "$U1" s1 builder "Build the package move" finished
 [ -z "$(is_idle_reason "$K1")" ] && ok "the subagent finished: idle again" || bad "finished: '$(is_idle_reason "$K1")'"
 mksub "$U1" s1 builder "Build the package move"; touch -d '3 hours ago' "$(subdir "$U1")/agent-s1.jsonl"

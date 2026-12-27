@@ -19,36 +19,25 @@
 # Isolated HOME, a private tmux server started with -f /dev/null, no real session is touched.
 # Usage: bash tests/exitdialog.sh   (exit 0 = pass)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH SALA_RESCUE SALA_STUCK_POST SALA_STUCK_CONFIRM SALA_EXIT_DIALOG_AFTER SALA_FLEET_HOSTS
+unset SALA_RESCUE SALA_STUCK_POST SALA_STUCK_CONFIRM SALA_EXIT_DIALOG_AFTER SALA_FLEET_HOSTS
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm, kill_fake_claude
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC XDG_RUNTIME_DIR="$HOME/run"
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$XDG_RUNTIME_DIR"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
+sandbox_init --tmux --fake-claude
+export XDG_RUNTIME_DIR="$HOME/run"
+mkdir -p "$XDG_RUNTIME_DIR"
 FAKE="$HOME/.local/share/claude/versions/9.9.9"
-exec 7< "$HOME"; flock -n 7 || true   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honours it)
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_MOD_WAIT=1
+export SALA_NOTIFY_CMD="cat >> $POSTS"
+export SALA_MOD_WAIT=1
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_SIGNIN_ALERT=off SALA_SESSION_URL='https://sala.example.test/s/{name}'
 export SALA_STUCK_CONFIRM=0 SALA_STUCK_RETRIES=2 SALA_PAUSE_QUIET=1
-SALA="$ROOT/bin/salamander"; SOCK="sala-exitdialog-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 WLOG="$HOME/.claude/salamander-watch.log"; STATE="$HOME/.local/state/salamander/stuck.state"
 VIEWER=""   # set while a second private tmux server holds the attached client in one pane (a real pty with its own TERM)
 VSOCK="$SOCK-v"
 viewer_stop() { command tmux -L "$VSOCK" -f /dev/null kill-server 2>/dev/null; VIEWER=""; }
-cleanup() {
-    local f; [ -z "$VIEWER" ] || viewer_stop
-    for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    kill_fake_claude "$FAKE"
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+on_cleanup() { [ -z "$VIEWER" ] || viewer_stop; }
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 mkdir -p "$SALA_STATE_DIR"; : > "$POSTS"
 mk() {  # <n> <uuid> [tmux new-session options…]: pane sala-test-<n>, 160 columns wide so no dialog line wraps
     local n="$1" u="$2"; shift 2
@@ -121,7 +110,9 @@ screen e | grep -q "Do you want to proceed" && ok "e: the permission dialog was 
 
 
 echo "== the self-heal (lib/stuck.sh sq_heal): the resume menu and the model picker are answered from the screen, never posted"
-. "$ROOT/lib/stuck.sh"
+lib_r stuck.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 for s in $($T list-sessions -F '#{session_name}' 2>/dev/null); do $T kill-session -t "$s" 2>/dev/null; done   # the panes of the cases above
 kill_fake_claude "$FAKE"; rm -f "$STATE" "$HOME"/dlg-*.txt; : > "$POSTS"; : > "$WLOG"
 export SALA_STARTUP_ANSWER_WAIT=1; unset SALA_HEAL_AFTER

@@ -14,19 +14,10 @@
 # Slack stubbed to a file (SALA_NOTIFY_CMD). Isolated HOME, a private tmux socket, the compiled fake claude
 # (tests/fake-claude.c). Usage: bash tests/sets.sh   (exit 0 = pass)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+sandbox_init --tmux --fake-claude
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"   # as the CLI installs it: the launcher target's name is the version
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"   # watch launches nothing
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"   # one post per record, '%%' between them
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
 PR="$HOME/post-recycle.txt"   # the post-recycle command, stubbed: one "<started>|<skipped>|<flag_at>" line per call - ONE PER CLEARED FLAG (tests/flags.sh checks it against a strict fake of the client)
 export SALA_POST_RECYCLE_CMD="printf '%s|%s|%s\n' \"\$SALA_RECYCLE_STARTED\" \"\$SALA_RECYCLE_SKIPPED\" \"\$SALA_RECYCLE_FLAG_AT\" >> $PR"
 # (the shell's own reads, no grep/sed/cut/sort per call)
@@ -42,16 +33,10 @@ skipped() {   # its skipped list, as a sorted set
 }
 started() { local l; l=$(report "$1"); echo "${l%%|*}"; }
 flagat() { local l; l=$(report "$1"); echo "${l##*|}"; }   # the third field: SALA_RECYCLE_FLAG_AT, always the same epoch as started
-SALA="$ROOT/bin/salamander"; SOCK="sala-sets-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+RLOG="$HOME/.claude/salamander-revive.log"
+lib_r common.sh
+# shellcheck source=/dev/null
+. "$LIB_FILE"
 show() { sed 's/^/      | /' "$POSTS" 2>/dev/null | grep -v '| %%$'; }
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 60; }
 # exit-empty off once a session has started the server: a section ending with its last kill-session must not empty it, or the next
