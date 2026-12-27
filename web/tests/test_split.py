@@ -33,6 +33,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 from cryptography import x509
@@ -312,6 +313,7 @@ def test_every_route_reaches_its_side_by_every_method(split):
                 expected = ["screen"]
             else:
                 expected = ["session"]
+            assert SP.screen_serves(method, concrete(path)) is ("screen" in expected), (method, path)   # the screen role refuses the rest
             got = sides_called(split, method, concrete(path))
             if got != expected:
                 wrong[method, path] = got
@@ -323,6 +325,7 @@ def test_every_route_reaches_its_side_by_every_method(split):
     "/static/../api/sessions", "/static/%2e%2e/api/sessions", "/old/x/../../api/sessions"])
 def test_the_terminal_and_whatever_nobody_placed_reach_the_sessions(split, path):
     assert sides_called(split, "GET", path) == ["session"]
+    assert not SP.screen_serves("GET", unquote(path), {**SD.SIDES, HELD: SD.SESSION})
 
 
 def test_sign_out_runs_on_both_and_the_sessions_answer(split):
