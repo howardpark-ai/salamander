@@ -1,5 +1,5 @@
 # lib/stackshot-path.sh — where a stackshot program is inside stackshot's checkout (SALA_STACKSHOT_DIR). Sourced by lib/common.sh and
-# by release.sh (which reads no config and sources no other lib file); defines functions only, never exits.
+# by .github/scripts/after-release.sh (which reads no config and sources no other lib file); defines functions only, never exits.
 #
 # stackshot moved its programs from the checkout's root into a package, and leaves a forwarder at each old root path for two weeks
 # (until Sun Nov 22nd 2026). Every sala caller that names one of them asks this file, so a box whose checkout is older than the move

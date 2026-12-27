@@ -45,19 +45,13 @@ engine starts that script, detached, after a deploy (`[deploy] after_cmd`; its o
 the fast lane's live check (*The fast lane*, below), then the pull request that regenerates the generated files
 (*Generated files*). It does neither when the deploy changed nothing.
 
-The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`; without one, `release.sh <pr>`, `--merged`, `--status`
-and `--sweep-queue` print one line and run `release.legacy.sh` instead; any other command prints one line and releases nothing.
-(Only a missing or non-executable engine falls back: a release the engine started and failed is never run again.) A started release runs a copy of the engine kept under `<state>/releases/engine/`, so updating that checkout does not
+The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`. Without a usable one (no `release.sh` that can be run, or no
+`tools/release_config.py`, there) `release.sh` releases nothing: it prints one line and exits 1, and a command that names a PR
+to release (`<pr>`, `--merged`, `--run`, `--group`, `queue N...`) also writes that line, as `FAILED at engine: ...`, to
+`<state>/releases/pr-<n>.log`. `--live-guard` needs no engine. A started release runs a copy of the engine kept under `<state>/releases/engine/`, so updating that checkout does not
 change a running release. `tests/release.sh` runs the engine at the commit in `tests/release-engine.ref`. `release.sh --help`
 prints this repository's commands and then the engine's. Two commands are this wrapper's own, because the engine has no verb
 for them: `--sweep-queue [--dry-run]` (*Two merge queues*) and `--live-guard [--dry-run] <merge commit> [<pr>]`.
-
-`release.legacy.sh <pr>` is the script from before the engine, kept for one rollback window (`tests/release-legacy.sh`).
-`docs/merge-queues.md` still describes it where it says so. What it does and the engine does not: it reads the
-`SALA_RELEASE_*` settings and `XDG_STATE_HOME` (from its own environment, so with `--run <pr>`, which releases in your shell:
-the unit that `release.legacy.sh <pr>` starts is given `PATH` alone), it writes the queue marker
-`<state>/releases/queue/pr-<n>`, and it ends a release that merged but could not deploy as "merged, not deployed" with exit 0
-(the engine reports a failed release).
 
 A deploy that fails after it moved the production checkout is rolled back (`./deploy.sh --rollback` with `DEPLOY_TO`) and pauses
 deploys: later releases still merge, and none deploys until `./release.sh deploy --resume`. A deploy that refused and never moved
