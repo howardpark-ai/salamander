@@ -4,8 +4,9 @@
 whose pid is this process and a sample transcript; `browser` drives a headless Chromium over --remote-debugging-pipe
 (JSON messages, NUL-separated, on fds 3 and 4), so no browser library is needed. A Chromium is looked for on PATH
 (chromium, chromium-browser, google-chrome) and in playwright's cache (~/.cache/ms-playwright, chrome-headless-shell);
-without one, or when it cannot start here, a test that asks for `browser` is skipped, or fails where SALA_TEST_BROWSER=required. Nothing here touches a tmux
-server: the page is only read, and the fake session points at no pane.
+without one, or when it cannot start here, a test that asks for `browser` is skipped, or fails where
+SALA_TEST_BROWSER=required. Nothing here touches a tmux server: the page is only read, and the fake session points at no
+pane.
 """
 
 from __future__ import annotations
@@ -730,7 +731,7 @@ def needs_own_chromium(request) -> bool:
 
 
 def no_browser(why: str):
-    """Skips a page test on a machine with no usable browser; fails it where SALA_TEST_BROWSER=required (a VM that runs the tests)."""
+    """Skips a page test on a machine with no usable browser; fails it where SALA_TEST_BROWSER=required."""
     (pytest.fail if os.environ.get("SALA_TEST_BROWSER") == "required" else pytest.skip)(why)
 
 
