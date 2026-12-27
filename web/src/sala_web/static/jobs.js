@@ -1,5 +1,5 @@
 "use strict";
-/* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of the user's boards, whatever machine runs it (the page's scope is the boards, not a machine; a job both machines hold is ONE row: the switch is this machine's copy's, the copy that runs gives the next run, a failed result of either copy shows with its machine, and the open row has the runs of each), one TABLE A CATEGORY SECTION (the groups of the
+/* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of the user's boards, whatever machine runs it (the page's scope is the boards, not a machine; a job both machines hold is ONE row: the switch is this machine's copy's, the copy that runs gives the next run, a failed result of either copy shows with its machine, a retry of either copy shows on the row, and the open row has the runs of each), one TABLE A CATEGORY SECTION (the groups of the
    owner's job-groups.tsv, in its order, each under a heading with its job count; "Other" last; one flat table when the owner set no groups), one job a row. It writes nothing of its
    own but the switch and run-now: the list is api/jobs (jobs.py: this machine from the schedules reading, the other over ssh) and the writes are
    POST api/jobs/<job>/switch and /run with the copy's machine, the same `sala job on|off|run` the command line runs, on that machine. A job on two machines
@@ -58,7 +58,8 @@ const failedOn = (r) => copiesOf(r).filter((c) => c.last && c.last.result === "f
 const lastKey = (c) => (c.last && c.last.result ? (Object.hasOwn(RESULT_WORD, c.last.result) ? c.last.result : "unknown") : "none");
 /* a copy that was not reached keeps its last answer, which is not current: unless a copy failed, the row says so instead of a result */
 const staleOn = (r) => copiesOf(r).some((c) => c.stale);
-const resultKey = (r) => (failedOn(r).length ? "failed" : staleOn(r) ? "stale" : r.held && copiesOf(r).some((c) => c.state === "on") ? "held" : lastKey(r));
+const retryOn = (r) => copiesOf(r).some((c) => c.last && c.last.result === "retry");
+const resultKey = (r) => (failedOn(r).length ? "failed" : staleOn(r) ? "stale" : retryOn(r) ? "retry" : r.held && copiesOf(r).some((c) => c.state === "on") ? "held" : lastKey(r));
 const resultWord = (k) => (k === "none" ? tl("jobs.res.none") : k === "stale" ? tl("jobs.res.stale") : k === "held" ? tl("jobs.res.held") : tl(RESULT_WORD[k]));
 const machinesOf = (r) => (Array.isArray(r.machines) && r.machines.length ? r.machines : [r.machine]);
 /* the machines that run it; when the copies differ (one off, one on), every machine with its own state, so the row's switch is not read as theirs */
@@ -84,7 +85,7 @@ function labels(r) {
   if (!d) return { title: r.name, sub: "", lang: "" };
   return { title: d, sub: r.name, lang: korean() && d === r.use ? "en" : "" };
 }
-const RANK = { failed: 0, stale: 1, unknown: 2, stopped: 3, skipped: 4, held: 5, none: 6, running: 7, ok: 8 };
+const RANK = { failed: 0, retry: 1, stale: 2, unknown: 3, stopped: 4, skipped: 5, held: 6, none: 7, running: 8, ok: 9 };
 const SORT_KEY = {   // a column's sort value; null sorts last whichever way the column goes
   onoff: (r) => (r.state === "on" ? 1 : 0),
   job: (r) => labels(r).title.toLowerCase(),
@@ -171,7 +172,7 @@ function filters() {
   box.replaceChildren(
     field("onoff", "jobs.col.onoff", sel("onoff", [any, ["on", tl("jobs.sw.on")], ["off", tl("jobs.sw.off")]])),
     field("job", "ui.sc.job", txt("job")), field("schedule", "ui.sc.schedule", txt("schedule")),
-    field("result", "jobs.col.result", sel("result", [any, ["failed", tl(RESULT_WORD.failed)], ["stale", tl("jobs.res.stale")], ["ok", tl(RESULT_WORD.ok)], ["skipped", tl(RESULT_WORD.skipped)], ["running", tl(RESULT_WORD.running)], ["stopped", tl(RESULT_WORD.stopped)], ["held", tl("jobs.res.held")], ["unknown", tl(RESULT_WORD.unknown)], ["none", tl("jobs.res.none")]])),
+    field("result", "jobs.col.result", sel("result", [any, ["failed", tl(RESULT_WORD.failed)], ["retry", tl(RESULT_WORD.retry)], ["stale", tl("jobs.res.stale")], ["ok", tl(RESULT_WORD.ok)], ["skipped", tl(RESULT_WORD.skipped)], ["running", tl(RESULT_WORD.running)], ["stopped", tl(RESULT_WORD.stopped)], ["held", tl("jobs.res.held")], ["unknown", tl(RESULT_WORD.unknown)], ["none", tl("jobs.res.none")]])),
     el("div", { class: "jb-f jb-sortphone" }, el("label", { class: "jb-fl", for: "jb-sortsel", text: tl("jobs.sort.by") }), el("span", { class: "jb-sortrow" }, sortSel, dir)), clear);
   syncControls();
 }

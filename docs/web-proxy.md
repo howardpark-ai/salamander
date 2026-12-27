@@ -495,7 +495,11 @@ What the second machine needs of its own, and what is lost:
   everything without it.
 - The first machine's `SALA_OWNER_EMAILS`, `SALA_OWNER_IDENTITY_HEADER` and `SALA_REQUIRE_SIGNIN` (environment or sala's config file). With
   no owner list, a request that reaches it is the owner's.
-- The same app sign-in secret and allow list as the first machine, or an app cookie made on one is refused on the other.
+- The same app sign-in secret and client id as the first machine, or an app cookie made on one is refused on the other. The allow list is
+  not needed: a screen server names a board server, which decides instead.
+- The first machine's `SALA_ACCOUNT_SOURCE` does not carry over when it names a socket there. With none, sala-web on the second machine does
+  not know a browser by the gate's cookie: it knows one by `SALA_OWNER_IDENTITY_HEADER` with the proxy key, by the app's cookie or by an
+  emergency link.
 - An emergency sign-in link's session is made and held there: a call that reaches the sessions' side with only its cookie is not signed in.
 - The pages read the language and the Advanced switch from that machine's prefs, while `/api/prefs` writes on the sessions' machine.
 - A page load answered there records nothing for `sala where`.
@@ -522,14 +526,35 @@ a running server. Both read `~/.config/sala-screen/env` (systemd's `NAME=value`,
 | `SALA_SCREEN_NAME`, `SALA_SCREEN_CERT`, `SALA_SCREEN_TLS_KEY` | required: this machine's certificate name, and the certificate and its key |
 | `SALA_SCREEN_SESSION_ADDRESS`, `SALA_SCREEN_SESSION_NAME` | required: the sessions' listener, `address:port`, and its certificate name |
 | `SALA_SCREEN_PORT`, `SALA_SCREEN_BIND`, `SALA_SCREEN_RELAY_ADDRESS`, `SALA_SCREEN_SESSION_CA` | optional: `8445`, `127.0.0.1`, `127.0.0.1`, the system's trust store |
+| `SALA_BOARD_URL`, `SALA_BOARD_ORIGINS` | optional: where a browser with no sign-in is sent, and the page's board links |
+| `SALA_OWNER_EMAILS`, `SALA_OWNER_IDENTITY_HEADER`, `SALA_REQUIRE_SIGNIN`, `SALA_TRUSTED_PROXY_KEY_HEADER`, `SALA_OWNER_NAME` | optional: as on the first machine |
+| `SALA_APP_SESSION_SECRET_FILE`, `SALA_APP_GOOGLE_CLIENT_ID_FILE`, `SALA_APP_GOOGLE_AZP_FILE` | optional: the Android app's sign-in, off without the first two (`web/readme/216-the-app-google-sign-in.md`) |
+| `SALA_APP_ORIGINS`, `SALA_APP_SIGNIN_SCHEME`, `SALA_WEB_PATH_PREFIX` | optional: as on the first machine |
 
-and the first machine's settings listed above, with `SALA_BOARD_URL`. To set it up, once, on the second machine (with `loginctl
+`lib/screen-settings.py` writes that file. Run it on the first machine, with the second machine's ssh destination:
+
+```sh
+python3 lib/screen-settings.py --from screen.env <ssh destination>
+python3 lib/screen-settings.py --check <ssh destination>
+```
+
+- Each setting comes from the first of: `--from FILE` (`NAME=value` lines), the environment, the running `sala-web.service`, sala's config
+  file. The `SALA_SCREEN_*` names exist on no first machine, so give them in a `--from` file.
+- A `*_FILE` setting's file is copied to `~/.config/sala-screen/` there, mode 600, and the env file there names the copy.
+- `SALA_SCREEN_CERT` and `SALA_SCREEN_TLS_KEY` are paths on the second machine. Not given and not set there, they become `screen.crt` and
+  `screen.key` in that folder; the script prints the `tailscale cert` commands that fill them.
+- Values travel on ssh's standard input. None is printed or passed as an argument.
+- Where the second machine holds a different value or file, nothing is written. `--overwrite` replaces it. Its other lines are kept.
+- `--check` writes nothing and says for each name whether the second machine has it.
+- `SALA_ACCOUNT_SOURCE` and the allow list are not copied.
+
+To set it up, once, on the second machine (with `loginctl
 enable-linger`, so the units run with nobody logged in):
 
 ```sh
 git -C ~/salamander worktree add --detach ~/salamander-screen <the released commit>
 (cd ~/salamander-screen/web && uv sync --frozen)
-# write ~/.config/sala-screen/env (mode 600)
+# write ~/.config/sala-screen/env (mode 600): lib/screen-settings.py on the first machine, then the certificate
 systemctl --user link ~/salamander-screen/web/contrib/sala-screen-web.service ~/salamander-screen/web/contrib/sala-screen-proxy.service
 systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service
 # the web server's own key, asked of the same board server; the owner approves it there, and until then everyone is refused

@@ -19,7 +19,8 @@ Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> â
   A job that fails often (lib/jobrun.py FLAP_EPISODES separate failures in a day, by its run record) is not run again before the post, and its good runs post no `job-ok`
   until the count falls below that, so a failure that every other run mends is still reported.
   A post that stackshot refuses or that does not go rewrites the marker as `TIME TAB PROJECT TAB unsent TAB the refusal`, tells every live session once (`sala notice`), and is
-  posted again by `alert sweep` an hour after the last try (the log line names the refusal of the try before); a success removes an `unsent` marker with nothing posted.
+  posted again by `alert sweep` an hour after the last try (the log line names the refusal of the try before); a success removes an `unsent` marker with nothing posted,
+  except the marker of a job that fails often: a good run mends nothing there, so it is kept until the post goes (a fifth field, `often`, keeps it past the day's count).
   check-alerts [--quiet]   offline, for every scheduled job (the `sala job list` rows): the X-Project= it would post, the project page that names and the agent that takes
                       the item, the way `send_failed` resolves them; exits 1 listing the jobs whose route does not resolve, 2 when the project record cannot be read
   set-alert NAME [--checkout DIR] [--quiet]   write the two lines (OnFailure=, ExecStopPost=) into an existing job's service file in git; prints what to commit
@@ -53,6 +54,7 @@ SWEEP_TIMER = "sala-watch.timer"   # what runs the sweep: with it inactive, no f
 RETRYING = "retrying"   # the marker's third field while the one retry is waiting; a marker without it is a reported failure
 UNSENT = "unsent"       # ... or while the post of the failure was refused or did not go; the fourth field is the refusal. `alert sweep` posts it again each UNSENT_RETRY_S
 UNSENT_RETRY_S = 60 * 60
+OFTEN = "often"       # ... and the fifth: the unsent report is of a job that fails often, so no success drops it
 SAID_KEPT = 300         # characters of a refusal the marker keeps
 INACTIVE = ("done", "retired", "archived", "moved")   # a project page in one of these states is no place to file under
 EX_CONFIG = 78          # sysexits: a script exits with it to say that another run is no use
@@ -379,6 +381,10 @@ def refusal_of(marker):
     return marker[3] if is_unsent(marker) and len(marker) > 3 else ""
 
 
+def is_often(marker):
+    return is_unsent(marker) and marker[4:5] == [OFTEN]
+
+
 def tell_sessions(unit, why):
     """One `sala notice` for every live session: a failed job nothing was told about is not a quiet one. Fails soft."""
     text = ("job alert: %s failed and stackshot did not take the report (%s). Nothing is filed; sala watch posts it again every hour. "
@@ -399,7 +405,8 @@ def post_failed(unit, when, project):
         if read_marker(unit) != [when, project]:   # the post is slow: a success (or a newer failure) may have closed or replaced this marker meanwhile
             log("%s: the post was refused (%s), but its marker changed while it was sent: left as it is" % (unit, why))
             return ok
-        write_marker(unit, when, project, UNSENT, why)
+        often = is_often(before) or bool(flapping(unit))
+        write_marker(unit, when, project, UNSENT, why, *([OFTEN] if often else []))
         if not is_unsent(before):
             tell_sessions(unit, why)
     return ok
@@ -504,6 +511,11 @@ def alert_ok(unit):
         log("%s succeeded after one failure: nothing posted" % unit)
         return
     if is_unsent(marker):   # stackshot never took the failure: there is no item to close
+        often = flapping(unit)
+        if often or is_often(marker):   # the marker is left as it is: the sweep counts its hour from the last try
+            log("%s succeeded, but it %s and stackshot never took the report (%s): it is still to be posted"
+                % (unit, "has " + often if often else "failed often", refusal_of(marker) or "no reason kept"))
+            return
         remove_marker(unit)
         log("%s succeeded after a failure that stackshot never took (%s): nothing to close" % (unit, refusal_of(marker) or "no reason kept"))
         return

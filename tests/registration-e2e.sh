@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The registration chain, end to end (lib/spawn.sh spawn_register_do -> lib/common.sh agent_register -> lib/stackshot_form.py -> stackshot's client.py post project-agent
-# -> a REAL stackshot server -> its project record and page; then lib/common.sh project_record_agent and lib/watch.sh unregistered_tick reading that record back).
+# -> a REAL stackshot server -> its project record; then lib/common.sh project_record_agent and lib/watch.sh unregistered_tick reading that record back).
 # Every other suite covers one half: tests/spawn.sh registers against a stub client.py, tests/unregistered.sh reads a record file it wrote itself, and stackshot's own
-# project_verbs_scenario.py checks the page after `agent add` but never runs sala. A break BETWEEN the halves (a pass sala's key cannot trade, a record the live read does not
+# project_verbs_scenario.py checks the record after `agent add` but never runs sala. A break BETWEEN the halves (a pass sala's key cannot trade, a record the live read does not
 # show, a role word the server refuses, a check that reads rc 1 as "not listed") passed all of them; this suite is the check for that seam. Neither half is a stub.
 #   what runs: a stackshot checkout (SALA_E2E_STACKSHOT, else a shallow clone of SALA_E2E_STACKSHOT_REPO's main) in a `server`-extra environment made with `uv sync --locked`;
 #   a throwaway instance (tests/registration-e2e-setup.py: every path in a temp folder, the page store one project, projects/demo) served by stackshot/web/server.py itself
@@ -11,9 +11,9 @@
 #   lib/stackshot_key.py: without it stackshot refuses the label sala-spawn, 403); the client is stackshot's own client.py, pointed at the server by STACKSHOT_URL and
 #   STACKSHOT_CONFIG (the temp instance's secrets: never ~/.config/stackshot). The python3 sala runs is a wrapper of the environment's interpreter (it has the `cryptography`
 #   package the pass signature needs; a python3 without it silently falls back to the machine token, which stackshot refuses for sala-spawn).
-#   a  the registered name: the server's project answer lists it on projects/demo as a back agent; the page's agents: block carries it; project_record_agent answers rc 0
+#   a  the registered name: the server's project answer lists it on projects/demo as a back agent; project_record_agent answers rc 0
 #      (any project, and with the project and the role); `watch --unregistered` posts nothing, not even "could not check"
-#   b  a live name nobody registered: project_record_agent rc 3; ONE post "is live but not registered on stackshot"; none within the 21600 s back-off (21599 s after the
+#   b  a live name nobody registered: project_record_agent rc 3; ONE post "is live but not registered on stackshot"; none within the 21600 s back-off (21540 s after the
 #      post still none, 21600 s after it one again)
 #   c  the same name registered after the fact (sala's agent_register, the call the spawn makes): its key goes, nothing posted
 #   d  a name listed on the SECOND board only (the one-board rule: registered on any board is registered): project_record_agent_any answers rc 0 (the first board's project
@@ -59,7 +59,7 @@ ENVDIR="$TD/server-env"   # what `uv run --extra server` gives stackshot's own p
 UV_PROJECT_ENVIRONMENT="$ENVDIR" uv sync --locked --project "$SRC" --extra server --no-default-groups --no-install-project >"$TD/uv.log" 2>&1 || { tail -5 "$TD/uv.log"; die "uv sync of the server environment failed"; }
 EPY="$ENVDIR/bin/python"; [ -x "$EPY" ] || die "no interpreter at $EPY"
 export PYTHONDONTWRITEBYTECODE=1
-# a SECOND board comes up first: its own instance, store and server; its page lists $OTHER, which the first board does not know. The first board's config names a boards folder holding
+# a SECOND board comes up first: its own instance, store and server; its record lists $OTHER, which the first board does not know. The first board's config names a boards folder holding
 # the second one ([board_create] boards_dir, stackshot's own way to find the other boards on a machine), so the first server's merged roles list (`client.py get roles`, which sala reads)
 # carries the second board's sessions: that is how sala's reader of "registered on any board" reaches it, with no setting of sala's own.
 OTHER=demo-other-5; INST2="$TD/instance2"; mkdir -p "$INST2/home" "$INST2/tmp"
@@ -103,7 +103,6 @@ WLOG="$HOME/.claude/salamander-watch.log"; WSTATE="$HOME/.claude/salamander-watc
 HEAD='is live but not registered on stackshot'
 nmiss() { grep -c "$HEAD" "$POSTS" 2>/dev/null || true; }
 uw() { env "$@" "$SALA" watch --unregistered >/dev/null 2>&1; }   # [VAR=value…] → one run of the step alone
-page_has() { grep -qE "^ +$1:" "$INST/brain/projects/demo.md"; }  # <agent name> → the page's agents: block has a line for it
 $T new-session -d -s keep-alive; $T set-environment -g FAKE_LOG "$FAKE_LOG"   # the tmux server the spawn lands on
 
 echo "== setup: sala's own key, enrolled on the server and approved there (the pass the register call carries)"
@@ -125,7 +124,6 @@ J=$(python3 "$CLIENT" get project projects/demo 2>&1)
 python3 -I -c 'import json, sys
 a = json.loads(sys.stdin.read())["agents"][sys.argv[1]]
 sys.exit(0 if a["front"] is False and a["mandate_line"] == sys.argv[2] else 1)' "$N" "$MAND" <<< "$J" >/dev/null 2>&1 && ok "a: the server's project answer lists $N on projects/demo, a back agent, with its mandate" || bad "a: project answer: $J"
-page_has "$N" && ok "a: the project page's agents: block carries $N" || bad "a: page: $(cat "$INST/brain/projects/demo.md")"
 rec=$(project_record_agent "" "$N"); rrc=$?
 [ "$rrc" = 0 ] && ok "a: project_record_agent rc 0 for $N ($rec)" || bad "a: project_record_agent rc=$rrc: $rec"
 rec=$(project_record_agent projects/demo "$N" back); rrc=$?
@@ -133,7 +131,7 @@ rec=$(project_record_agent projects/demo "$N" back); rrc=$?
 rec=$(project_record_agent projects/demo "$N" front); rrc=$?
 [ "$rrc" = 5 ] && ok "a: asked as a front agent: rc 5 (listed with the other role)" || bad "a: wrong role rc=$rrc: $rec"
 rec=$(project_record_agent projects/demo demo-main front); rrc=$?
-[ "$rrc" = 0 ] && ok "a: the project's own -main agent (the page's first line) is listed too: rc 0" || bad "a: demo-main rc=$rrc: $rec"
+[ "$rrc" = 0 ] && ok "a: the project's own -main agent (the one the setup listed) is listed too: rc 0" || bad "a: demo-main rc=$rrc: $rec"
 : > "$POSTS"; uw SALA_UNREGISTERED_GRACE=0
 [ ! -s "$POSTS" ] && ! grep -q "^unreg\." "$WSTATE" && ok "a: unregistered_tick posts nothing for $N (and no key, no 'could not check')" || bad "a: tick: $(slurp "$POSTS") $(grep unreg "$WSTATE")"
 
@@ -148,8 +146,9 @@ rec=$(project_record_agent "" "$G"); rrc=$?
 uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0
 [ "$(nmiss)" = 1 ] && ok "b: two more ticks inside the back-off: still the one post" || bad "b: posts after two ticks: $(nmiss)"
 sv=$(grep "^unreg\.$G=" "$WSTATE" | sed 's/^[^=]*=//'); first=${sv%%:*}; last=${sv#*:}
-sed -i "s/^unreg\.$G=.*/unreg.$G=$first:$(( $(date +%s) - 21599 ))/" "$WSTATE"; uw SALA_UNREGISTERED_GRACE=0
-[ "$(nmiss)" = 1 ] && ok "b: 21599 s after the post: still the one post" || bad "b: at 21599 s posts=$(nmiss)"
+# a minute inside the back-off: the tick reads the clock after this line does, so a margin of one second is lost at a second boundary
+sed -i "s/^unreg\.$G=.*/unreg.$G=$first:$(( $(date +%s) - 21540 ))/" "$WSTATE"; uw SALA_UNREGISTERED_GRACE=0
+[ "$(nmiss)" = 1 ] && ok "b: 21540 s after the post: still the one post" || bad "b: at 21540 s posts=$(nmiss)"
 sed -i "s/^unreg\.$G=.*/unreg.$G=$first:$(( $(date +%s) - 21600 ))/" "$WSTATE"; uw SALA_UNREGISTERED_GRACE=0
 [ "$(nmiss)" = 2 ] && ok "b: 21600 s after the post: posted again (the default back-off)" || bad "b: at 21600 s posts=$(nmiss)"
 

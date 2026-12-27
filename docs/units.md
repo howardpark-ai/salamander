@@ -402,7 +402,8 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 - **A post that stackshot refuses is not forgotten.** The marker becomes `TIME TAB PROJECT TAB unsent TAB the refusal` (the refusal as the client said it, at most 300 characters),
   `sala notice` tells every live session once ("job alert: UNIT failed and stackshot did not take the report ..."), and `sala watch` (`job-retries:` in `salamander-watch.log`)
   posts it again an hour after the last try, the log line giving the refusal of the try before. A post that goes removes nothing but rewrites the marker as a reported failure; a success
-  of the unit while the marker says `unsent` removes it and posts nothing (no item was filed).
+  of the unit while the marker says `unsent` removes it and posts nothing (no item was filed). The exception is a job that fails often (below): a good run mends nothing there, so
+  the marker stays until the post goes, and no second notice is told. A fifth field `often` keeps it even after the day's count falls below five.
 - **A successful run** runs `sala job alert ok UNIT` through `ExecStopPost=`. It does nothing, in no python, unless the marker `failed/UNIT` exists: a one-minute timer's green runs post
   nothing. With the marker of a reported failure (and `$SERVICE_RESULT` = `success`: `ExecStopPost=` also runs after a failed run, and that one is the template's) it posts
   `client.py job-ok <unit> <host> <ISO-Z time of the success>` and removes the marker. A post that did not go keeps the marker, so the next success tries again.

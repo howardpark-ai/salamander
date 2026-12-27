@@ -528,6 +528,22 @@ run_unit $U 0 2> "$T/err"
 fresh; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"
 echo "$M" > "$T/client.race"; touch "$T/client.fail"; run_unit $U 1 2> "$T/err"; rm -f "$T/client.race" "$T/client.fail"
 [ ! -e "$M" ] && said "its marker changed while it was sent: left as it is" && ok "a success that lands while a refused post is out is not undone: no unsent marker is written" || bad "resurrected marker: $(cat "$M" 2>&1) / $(cat "$T/err")"
+# a job that fails often: a good run mends nothing, so the report that never went stays until it goes, and the sessions are told once
+OFTEN_M() { printf '%s\toften' "$(UNSENT_M)"; }
+fresh; rm -f "$NOTICES"; records 5; touch "$T/client.fail"; run_unit $U 1 2> /dev/null; run_unit $U 0 2> "$T/err"
+[ "$(cat "$M" 2>&1)" = "$(OFTEN_M)" ] && said "it is still to be posted" && ok "a good run of a job that fails often keeps its unsent report" || bad "flapping unsent: $(cat "$M" 2>&1) / $(cat "$T/err")"
+run_unit $U 1 2> /dev/null; run_unit $U 0 2> /dev/null; run_unit $U 1 2> /dev/null
+[ "$(grep -c 'job alert:' "$NOTICES")" = 1 ] && ok "failures and good runs in turn tell the sessions once" || bad "repeat notices: $(cat "$NOTICES")"
+records 1; : > "$LOG"; run_unit $U 0 2> "$T/err"
+[ "$(calls)" = 0 ] && [ "$(cat "$M" 2>&1)" = "$(OFTEN_M)" ] && ok "a report that never went is kept after the job no longer fails often" || bad "calmed unsent: $(cat "$M" 2>&1) / $(cat "$T/err")"
+rm -f "$T/client.fail"; age "2 hours"; sweep
+[ "$(cat "$LOG")" = "$POSTED" ] && [ "$(cat "$M")" = "$(printf '%s\tprojects/example' "$FAILED_Z")" ] && ok "the sweep delivers it" || bad "often sweep: $(cat "$LOG") / $(cat "$M" 2>&1)"
+: > "$LOG"; run_unit $U 0 2> "$T/err"
+[ "$(cut -f1 "$LOG")" = job-ok ] && [ ! -e "$M" ] && ok "and the next good run closes it" || bad "often close: $(cat "$LOG") / $(cat "$T/err")"
+# a marker with no fifth field (written before the job failed often) is kept too, untouched, so the sweep's hour still runs from the last try
+fresh; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"; mkdir -p "${M%/*}"; UNSENT_M > "$M"; echo >> "$M"; records 5; age "2 hours"; before=$(stat -c %Y "$M"); run_unit $U 0 2> "$T/err"
+[ "$(cat "$M" 2>&1)" = "$(UNSENT_M)" ] && [ "$(stat -c %Y "$M")" = "$before" ] && ok "a good run leaves the marker and its time as they were" || bad "untouched marker: $(cat "$M" 2>&1) / $(cat "$T/err")"
+rm -rf "${SALA_STATE_DIR:?}/job-runs"
 fresh
 
 # ---- where a failure is filed: a project page, else the fallback page -----------------------------------------------------------------------------------
