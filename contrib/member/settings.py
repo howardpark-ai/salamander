@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Merge the Claude Code settings sala needs (the ones ../../install.sh asks a person to add) into the given settings.json.
-Keeps what is there; a second run changes nothing. A file that is not a JSON object stops it, untouched."""
+Keeps what is there; a second run changes nothing. A file that is not a JSON object stops it, untouched.
+
+  settings.py FILE                         sala's hooks; a daily spend stop that is there stays
+  settings.py FILE USD DAY-START SCRIPT    and the daily spend stop (spend-stop.py), replacing the one there
+  settings.py FILE off                     and no daily spend stop"""
 import json
 import os
 import sys
@@ -16,9 +20,30 @@ HOOKS = (  # event, matcher (None = the event takes none), subcommand
     ("Stop", "*", "feedback stop"),
     ("SubagentStop", "*", "hook subagent-stop"),
 )
+STOP_SCRIPT = "/contrib/member/spend-stop.py "
+# every point where a next model call can still be refused (spend-stop.py)
+STOP_EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolBatch", "PreCompact", "Stop", "SubagentStop")
 
 
-def main(path):
+def spend_stop(hooks, args):
+    """Take the spend stop's hooks out, and for ARGS (usd, day start, script) put them in again."""
+    for event, groups in list(hooks.items()):
+        for g in groups:
+            g["hooks"] = [h for h in g.get("hooks", []) if STOP_SCRIPT not in h.get("command", "")]
+        hooks[event] = [g for g in groups if g["hooks"]]
+        if not hooks[event]:
+            del hooks[event]
+    if args == ["off"]:
+        return
+    usd, start, script = args
+    for event in STOP_EVENTS:
+        hook = {"type": "command", "command": "python3 -I %s --usd %s --day-start %s" % (script, usd, start), "timeout": 30}
+        if not event.endswith("Stop"):
+            hook["onFailure"] = "block"   # a hook that times out or breaks refuses too
+        hooks.setdefault(event, []).append({"hooks": [hook]})
+
+
+def main(path, *stop):
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
@@ -38,6 +63,8 @@ def main(path):
         if matcher:
             group["matcher"] = matcher
         groups.append(group)
+    if stop:
+        spend_stop(hooks, list(stop))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".new"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -47,4 +74,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

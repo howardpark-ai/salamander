@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # contrib/member/install.sh — unattended install of sala for one person inside their own VM (contrib/member/README.md).
 # Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE --board NAME [--front NAME] [--back NAME]
-#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs] [--agent NAME]... [--github-app-slug SLUG --github-app-dir DIR]] [--check]
+#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs] [--agent NAME]... [--github-app-slug SLUG --github-app-dir DIR]
+#                   [--daily-model-usd USD|off --model-day-start HH:MM+HH:MM]] [--check]
 # --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
 # It asks nothing, needs no `gh` and no private file (--home-jobs needs both), and may be run again (same arguments: same result).
 # It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
@@ -9,6 +10,8 @@
 # --node: one of two machines that run one person's sala (README.md). --home-jobs: the once-only jobs run here. --agent: a session with a placed key.
 # --github-app-slug: a node that fetches its own short-lived GitHub tokens with stackshot, for the GitHub App of that slug.
 #   --github-app-dir: the directory your git and gh tooling reads that App's app.json from.
+# --daily-model-usd: a node that refuses new model use past this many US dollars a day (spend-stop.py); --model-day-start: when the day
+#   begins, a time and its offset from UTC. Both or neither, and neither has a default. `--daily-model-usd off` alone takes the stop out.
 # It refuses another user's proxy or TLS key file that everyone can use; --home-jobs needs gh signed in, push access to origin and a deny list.
 # --check: make the refusals only and change nothing (update.sh asks a new commit this before it moves the checkout to it).
 set -euo pipefail
@@ -17,16 +20,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 die() { echo "member install: $1" >&2; exit 2; }
 
-EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0; AGENTS=(); SLUG=""; SLUGGED=0; STACKSHOT=""; APPDIR=""
+EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0; AGENTS=(); SLUG=""; SLUGGED=0; STACKSHOT=""; APPDIR=""; USD=""; DAYSTART=""; CAPPED=0
 ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    --email|--proxy-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url|--github-app-slug|--github-app-dir)
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --email|--proxy-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url|--github-app-slug|--github-app-dir|--daily-model-usd|--model-day-start)
       [ $# -ge 2 ] || die "$1 takes a value"
       case "$1" in
         --email) EMAIL=$2 ;; --proxy-key-file) KEY=$2 ;; --tls-cert) CERT=$2 ;; --tls-key) TLSKEY=$2 ;; --board) BOARD=$2 ;;
-        --front) FRONT=$2 ;; --back) BACK=$2 ;; --listen) LISTEN=$2 ;; --port) PORT=$2 ;; --origin) ORIGIN=$2 ;; --mcp-url) MCP=$2 ;; --github-app-slug) SLUG=$2; SLUGGED=1 ;; --github-app-dir) APPDIR=$2; SLUGGED=1 ;;
+        --front) FRONT=$2 ;; --back) BACK=$2 ;; --listen) LISTEN=$2 ;; --port) PORT=$2 ;; --origin) ORIGIN=$2 ;; --mcp-url) MCP=$2 ;; --github-app-slug) SLUG=$2; SLUGGED=1 ;; --github-app-dir) APPDIR=$2; SLUGGED=1 ;; --daily-model-usd) USD=$2; CAPPED=1 ;; --model-day-start) DAYSTART=$2; CAPPED=1 ;;
       esac
       shift 2 ;;
     --node) NODE=1; shift ;;
@@ -69,6 +72,15 @@ if [ "$SLUGGED" = 1 ]; then
   [ "$NODE" = 1 ] || die "--github-app-slug is for a --node install"
   shape --github-app-slug "$SLUG" '^[a-z0-9][a-z0-9-]{0,38}$' "lowercase letters, digits and dashes"
   shape --github-app-dir "$APPDIR" '^/[A-Za-z0-9._/-]+$' "an absolute path of letters, digits and . _ / -"
+fi
+if [ "$CAPPED" = 1 ]; then
+  [ "$NODE" = 1 ] || die "--daily-model-usd is for a --node install"
+  if [ "$USD" = off ]; then
+    [ -z "$DAYSTART" ] || die "--daily-model-usd off takes no --model-day-start"
+  else
+    shape --daily-model-usd "$USD" '^([1-9][0-9]{0,5}(\.[0-9]{1,2})?|0\.([1-9][0-9]?|0[1-9]))$' "US dollars above 0, such as 40 or 12.50, or off"
+    shape --model-day-start "$DAYSTART" '^([01][0-9]|2[0-3]):[0-5][0-9][+-](0[0-9]|1[0-4]):[0-5][0-9]$' "when the day begins, a time and its offset from UTC, such as 00:00+09:00"
+  fi
 fi
 if [ "$NODE" = 1 ]; then
   [ -z "$MCP" ] || [ ${#AGENTS[@]} -gt 0 ] || die "--mcp-url on a --node install needs --agent NAME for each session whose key is placed here"
@@ -173,7 +185,9 @@ render() { rm -f "$2"; sed -e "s|@FRONT@|$FRONT|g" -e "s|@BACK@|$BACK|g" -e "s|@
   -e "s|@TLSKEY@|$TLSKEY|g" -e "s|@LISTEN@|$LISTEN|g" -e "s|@PORT@|$PORT|g" -e "s|@STACKSHOT@|$STACKSHOT|g" -e "s|@TOKENS@|$TOKENS|g" -e "s|%h/salamander|$ROOT|g" "$1" >"$2"; }
 link() { local u; for u in "$@"; do ln -sfn "$ROOT/systemd/$u" "$UNITS/$u"; done; }   # linked: a pulled checkout is the unit's new text
 mkdir -p "$CONF/sala-member" "$UNITS"
-python3 -I "$HERE/settings.py" "$HOME/.claude/settings.json"
+STOP=()
+if [ "$USD" = off ]; then STOP=(off); elif [ "$CAPPED" = 1 ]; then STOP=("$USD" "$DAYSTART" "$HERE/spend-stop.py"); fi
+python3 -I "$HERE/settings.py" "$HOME/.claude/settings.json" ${STOP[@]+"${STOP[@]}"}
 render "$HERE/Caddyfile" "$CONF/sala-member/Caddyfile"
 render "$HERE/systemd/sala-member-proxy.service" "$UNITS/sala-member-proxy.service"
 ENABLE=(sala-web.socket sala-web.service sala-web-ttyd.service sala-member-proxy.service sala-watch.timer)
