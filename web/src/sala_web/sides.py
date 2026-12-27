@@ -23,7 +23,7 @@ SIDES: dict[str, str] = {
         "/manifest.webmanifest", "/sw.js", "/static",
         # App sign-in. /app-signin/link redeems a code `sala sign-in-link` writes on its own machine, so the link must be made where this side runs.
         "/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout",
-        "/app-signin/link",
+        "/app-signin/link", "/oauth2/callback",
         # Read the board over HTTP with its token and address files (and the boards file); the item also takes the saved language.
         "/api/v3/item/{key:path}", "/api/v3/canvas/{n}",
     ), SCREEN),

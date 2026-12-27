@@ -82,6 +82,7 @@ from . import signin_guard as SG
 from . import signin_gate as SIG
 from . import emergency as EM
 from . import emergency_button as EB
+from . import owner_signin as OS
 from . import routes_emergency as RE
 from .old_address import OldAddress
 from .drain_refused import DrainRefused
@@ -808,7 +809,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"ok": True, "name": display_name(prefs, email)}, headers={"Cache-Control": "no-store"})
 
     emergency_links = EM.Store()      # `sala sign-in-link`: the way in that needs no board server (routes_emergency.py)
-    emergency_button = EB.Button(emergency_links, signin_gate, account)     # the way in with only a phone, while the board server does not answer
+    emergency_button = EB.Button(emergency_links, signin_gate, account, signin=OS.OwnerSignin(app_google))     # the way in with only a phone, while the board server does not answer
     signin_gate.on_answer = emergency_button.answered
     owners = OW.Owner(account, app_google, emergency=emergency_links.signed_in, gate=signin_gate, button=emergency_button.session)
 

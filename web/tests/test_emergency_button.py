@@ -196,6 +196,13 @@ def quick(monkeypatch):
     monkeypatch.setattr(SIC, "LATE_S", 3.0, raising=False)
 
 
+def cut_done(web) -> bool:
+    """Whether a no has finished ending the session. The row goes first and the web terminals are ended after it,
+    on the thread that heard the no, so none of the three says the others are there yet."""
+    cut = "button: cut: the board server said no" in web.events()
+    return bool(web.ended) and web.store.button_row() is None and cut
+
+
 def in_app(web, session, headers=ME) -> bool:
     """Whether the session opens the app and the owner's routes."""
     return web.get("/api/config", session, headers).status_code == 200 and web.get(ROSTER, session, headers).status_code == 200
@@ -322,11 +329,9 @@ def test_a_no_while_signed_in_ends_the_session_and_its_terminals(web, server):
     assert in_app(web, session)
     server.mode = "no"
     del web.ended[:]
-    end = time.monotonic() + 5
-    while web.get("/api/config", session).status_code == 200:    # a request of the session asks the board server again
-        assert time.monotonic() < end
-        time.sleep(0.05)
-    assert web.ended and web.store.button_row() is None and "button: cut: the board server said no" in web.events()
+    # a request of the session asks the board server again
+    until(lambda: web.get("/api/config", session).status_code != 200)
+    until(lambda: cut_done(web))
     server.mode = "drop"
     assert web.get("/api/config", session).status_code != 200 and web.press().status_code == 403
 
@@ -356,10 +361,9 @@ def test_a_no_that_comes_late_ends_an_open_session_and_is_remembered(web, server
 
     def cut():
         web.get("/api/config", session)                          # a request of the session asks the board server again
-        return web.store.button_row() is None
+        return cut_done(web)
 
     until(cut, 8)
-    assert web.ended and "button: cut: the board server said no" in web.events()
     server.mode = "drop"
     assert web.get("/api/config", session).status_code != 200 and web.press().status_code == 403
 
