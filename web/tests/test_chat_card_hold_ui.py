@@ -1,9 +1,11 @@
-"""A card's frame does not move on the screen (static/chatanswer.js, keepPlace): a finger may be on a button in it. In a headless Chromium, with the
-stand-in board of helpers_chat_answer_ui.py.
+"""A card's frame does not move on the screen (static/chatanswer.js, keepPlace): a finger may be on a button in it.
+In a headless Chromium, with the stand-in board of helpers_chat_answer_ui.py.
 
 Held here:
-  - at the thread's end, a frame in view that grows or shrinks stays where it is, and so does one under another card that changes;
-  - a frame made again for an item (a newer reply takes the card) starts at the height the last one said, not at the first guess;
+  - at the thread's end, a frame in view that grows or shrinks stays where it is, and so does one under another card
+    that changes;
+  - a frame made again for an item (a newer reply takes the card) starts at the height the last one said, not at the
+    first guess;
   - a frame that says its question changed keeps its room until the new question says its own height.
 """
 
@@ -25,7 +27,7 @@ def open_answer(browser, served, monkeypatch, rows, **kw) -> None:
 
 
 def settle(browser) -> None:
-    browser.evaluate("new Promise((done) => setTimeout(done, 700))")   # past the 400 ms in which app.js leaves the view after a change
+    browser.evaluate("new Promise((done) => setTimeout(done, 700))")   # past the 400 ms app.js leaves the view after
 
 
 def top(browser, i: int) -> int:
@@ -39,7 +41,8 @@ def grow(browser, i: int, height: int) -> None:
 
 
 def test_the_last_cards_frame_stays_put_as_it_grows_and_shrinks(served, browser, monkeypatch, frames):
-    open_answer(browser, served, monkeypatch, [frames.row(1)], replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]",))
+    open_answer(browser, served, monkeypatch, [frames.row(1)],
+                replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]",))
     ready(frames, "1")
     wait(browser, f"{card_frame(0)}.style.height === '200px'")
     settle(browser)
@@ -52,11 +55,13 @@ def test_the_last_cards_frame_stays_put_as_it_grows_and_shrinks(served, browser,
 
 def test_a_frame_in_view_stays_put_while_another_cards_frame_changes(served, browser, monkeypatch, frames):
     rows = [frames.row(1), frames.row(2, "Pick a venue")]
-    open_answer(browser, served, monkeypatch, rows, replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]", "item#2 too.\n[card: item#2]"))
+    open_answer(browser, served, monkeypatch, rows,
+                replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]", "item#2 too.\n[card: item#2]"))
     ready(frames, "1")
     ready(frames, "2")
     wait(browser, f"{card_frame(0)}.style.height === '200px' && {card_frame(1)}.style.height === '200px'")
-    browser.evaluate(f"{card_frame(0)}.scrollIntoView({{ block: 'start' }}); document.querySelector('#chat-pane').scrollTop -= 40; ''")
+    browser.evaluate(f"{card_frame(0)}.scrollIntoView({{ block: 'start' }});"
+                     " document.querySelector('#chat-pane').scrollTop -= 40; ''")
     settle(browser)
     at = top(browser, 0)
     for height in (380, 100):
@@ -69,8 +74,10 @@ def test_a_frame_made_again_starts_at_the_height_the_last_one_said(served, brows
     ready(frames, "1")
     wait(browser, f"{card_frame(0)}.style.height === '200px'")
     grow(browser, 0, 430)
-    browser.evaluate("window.__first = []; new MutationObserver((rs) => { for (const r of rs) for (const n of r.addedNodes) "
-                     "for (const f of n.querySelectorAll ? n.querySelectorAll('.ans-frame') : []) window.__first.push(f.style.height); })"
+    browser.evaluate("window.__first = []; new MutationObserver((rs) => {"
+                     " for (const r of rs) for (const n of r.addedNodes)"
+                     " for (const f of n.querySelectorAll ? n.querySelectorAll('.ans-frame') : [])"
+                     " window.__first.push(f.style.height); })"
                      ".observe(document.querySelector('#chat'), { childList: true, subtree: true }); ''")
     frames.first["1"] = None   # the new frame says nothing, so it keeps the height it was made with
     append(served, human("And now?", 3), assistant("item#1 again.\n[card: item#1]", 3))
@@ -80,12 +87,14 @@ def test_a_frame_made_again_starts_at_the_height_the_last_one_said(served, brows
 
 
 def test_a_changed_question_keeps_the_frames_room_until_the_new_one_says_its_own(served, browser, monkeypatch, frames):
-    open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",), timing={"again": 0})
+    open_answer(browser, served, monkeypatch, [frames.row(1)],
+                replies=("item#1 is ready.\n[card: item#1]",), timing={"again": 0})
     ready(frames, "1")
     wait(browser, f"{card_frame(0)}.style.height === '200px'")
     grow(browser, 0, 430)
     frames.first["1"] = None
-    browser.evaluate(f"window.__low = 9999; new MutationObserver(() => {{ window.__low = Math.min(window.__low, parseFloat({card_frame(0)}.style.height)); }})"
+    browser.evaluate("window.__low = 9999; new MutationObserver(() => {"
+                     f" window.__low = Math.min(window.__low, parseFloat({card_frame(0)}.style.height)); }})"
                      f".observe({card_frame(0)}, {{ attributes: true, attributeFilter: ['style'] }}); ''")
     say(browser, card_frame(0), state="changed", height=60)
     ready(frames, "1", 2)
@@ -95,22 +104,28 @@ def test_a_changed_question_keeps_the_frames_room_until_the_new_one_says_its_own
 
 
 def pressed(browser, x: int, y: int) -> list:
-    """What a press at (x, y) would land on: the card (from the top) whose frame is there and the point's place in that frame; None off every frame."""
+    """What a press at (x, y) would land on: the card (from the top) whose frame is there and the point's place in that
+    frame; None off every frame."""
     return browser.evaluate(f"(() => {{ const f = document.elementFromPoint({x}, {y}), r = f.getBoundingClientRect(); "
-                            f"return f.classList.contains('ans-frame') ? [{CARDS}.findIndex((c) => c.contains(f)), Math.round({x} - r.left), Math.round({y} - r.top)] : null; }})()")
+                            f"return f.classList.contains('ans-frame') ? [{CARDS}.findIndex((c) => c.contains(f)), "
+                            f"Math.round({x} - r.left), Math.round({y} - r.top)] : null; }})()")
 
 
-def test_a_press_lands_on_the_same_spot_while_frames_above_and_below_load_late_and_resize(served, browser, monkeypatch, frames):
+def test_a_press_lands_on_the_same_spot_while_frames_above_and_below_load_late_and_resize(served, browser,
+                                                                                          monkeypatch, frames):
     rows = [frames.row(1), frames.row(2, "Pick a venue"), frames.row(3, "Name the demo")]
     frames.first["1"] = None   # the frame above says nothing yet: it loads late
     open_answer(browser, served, monkeypatch, rows,
-                replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]", "item#2 too.\n[card: item#2]", "item#3 too.\n[card: item#3]"))
+                replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]", "item#2 too.\n[card: item#2]",
+                         "item#3 too.\n[card: item#3]"))
     for n in "123":
         ready(frames, n)
     wait(browser, f"{card_frame(1)}.style.height === '200px' && {card_frame(2)}.style.height === '200px'")
-    browser.evaluate(f"{card_frame(1)}.scrollIntoView({{ block: 'center' }}); document.querySelector('#chat-pane').scrollTop += 60; ''")
+    browser.evaluate(f"{card_frame(1)}.scrollIntoView({{ block: 'center' }});"
+                     " document.querySelector('#chat-pane').scrollTop += 60; ''")
     settle(browser)
-    x, y = browser.evaluate(f"(() => {{ const r = {card_frame(1)}.getBoundingClientRect(); return [Math.round(r.left + 30), Math.round(r.top + 100)]; }})()")
+    x, y = browser.evaluate(f"(() => {{ const r = {card_frame(1)}.getBoundingClientRect(); "
+                            "return [Math.round(r.left + 30), Math.round(r.top + 100)]; })()")
     was = pressed(browser, x, y)
     assert was and was[0] == 1, was
     for i, height in ((0, 520), (2, 440), (0, 90), (2, 60)):
@@ -119,16 +134,19 @@ def test_a_press_lands_on_the_same_spot_while_frames_above_and_below_load_late_a
 
 
 def test_the_jump_button_never_lies_over_a_cards_frame(served, browser, monkeypatch, frames):
-    open_answer(browser, served, monkeypatch, [frames.row(1)], replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]", LONG))
+    open_answer(browser, served, monkeypatch, [frames.row(1)],
+                replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]", LONG))
     ready(frames, "1")
     wait(browser, f"{card_frame(0)}.style.height === '200px'")
     grow(browser, 0, 600)
-    covered = ("(() => { const b = document.querySelector('#jump'), f = document.querySelector('#chat .ans-frame'); if (b.hidden) return false; "
-               "const a = b.getBoundingClientRect(), r = f.getBoundingClientRect(); return a.bottom > r.top && a.top < r.bottom && a.right > r.left && a.left < r.right; })()")
+    covered = ("(() => { const b = document.querySelector('#jump'), f = document.querySelector('#chat .ans-frame'); "
+               "if (b.hidden) return false; const a = b.getBoundingClientRect(), r = f.getBoundingClientRect(); "
+               "return a.bottom > r.top && a.top < r.bottom && a.right > r.left && a.left < r.right; })()")
     seen = []
     for under in (-300, 0, 200):   # where the frame's top stands, from the pane's bottom up
         browser.evaluate(f"(() => {{ const p = document.querySelector('#chat-pane'), f = {card_frame(0)}; "
-                         f"p.scrollTop += f.getBoundingClientRect().top - p.getBoundingClientRect().bottom + {-under if under < 0 else under + 100}; }})()")
+                         "p.scrollTop += f.getBoundingClientRect().top - p.getBoundingClientRect().bottom"
+                         f" + {-under if under < 0 else under + 100}; }})()")
         settle(browser)
         assert browser.evaluate(covered) is False, under
         seen.append(browser.evaluate("document.querySelector('#jump').hidden"))
