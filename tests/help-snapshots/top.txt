@@ -274,4 +274,5 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander version | --version   print `sala <version>`: the release tag of this checkout (`v0.1.0`, or `v0.1.0-<n>-g<sha>` n commits after it), `sala unknown` with no tag (lib/version.sh)
   salamander web-identity      print the request headers a local caller of sala-web's socket sends so it is answered as the owner (nothing with SALA_REQUIRE_SIGNIN and SALA_SIGNIN_CHECK_DECIDES off and neither SALA_SIGNIN_CHECK_URL nor SALA_OWNER_EMAILS set; lib/web-identity.py)
   salamander view-door exec [--lang ko] -- <command>   run <command> with a read-only, loopback-only door to sala-web's signed-in pages for a headless render, only while it runs (lib/view-door.py)
+  salamander owner [claim NAME…|--all]   the owner record: which machine may run each session (the start gate, SALA_OWNER_GATE, is off by default)
   salamander config            print the effective configuration
