@@ -1,0 +1,28 @@
+# Machine health: CPU and memory, the last 24 hours
+
+The Machines tab (`/machines`, admin only) draws, per machine, CPU and memory use, the time work had to wait, each peak with its time,
+and whether the machine was overloaded. `lib/machinehealth.py` holds the collector, the file format and the rule.
+
+## The overload rule
+
+Overloaded = over a 5-minute reading, at least one task waited for a CPU 50% of the time or more (PSI cpu `some`), or every non-idle
+task was stalled on memory at once 10% of the time or more (PSI memory `full`). High use alone never counts.
+
+`some` and `full` are defined by the Linux kernel's [PSI documentation](https://docs.kernel.org/accounting/psi.html) (J. Weiner, April
+2018). The 50% and 10% limits are sala's own choice.
+
+## Collecting
+
+`lib/machinehealth.py sample` reads every machine the tab lists: this box's `/proc` directly, the others over ssh (`BatchMode`, the
+`Host` alias of the fleet's ssh file). Nothing is installed on them and no page view runs ssh. Register it on the box that runs sala:
+
+```bash
+sala job add machine-health --repo salamander --script ~/salamander/lib/machinehealth.py --args sample --schedule 'OnCalendar=*:0/5' \
+  --description "Reads each machine's CPU and memory for the Machines tab" --lane none --project sala/salamander
+```
+
+`lib/machinehealth.py sample --dry-run` says whom it would ask. History starts with the first run; a machine that was asleep or not
+reached shows a gap. On a Windows machine reached through WSL the figures are the WSL side's, and the page says so.
+
+Files are kept in `SALA_MACHINE_HEALTH_DIR` (default `$XDG_STATE_HOME/machine-health`), 48 hours deep. The web app reads the same
+folder (`SALA_WEB_MACHINE_HEALTH_DIR` overrides).

@@ -423,6 +423,12 @@ def _follow_state_dir() -> Path:
     return Path(v).expanduser() if v else _state_home() / "machine-follow"
 
 
+def _machine_health_dir() -> Path:
+    """Where lib/machinehealth.py keeps each machine's readings: SALA_WEB_MACHINE_HEALTH_DIR, else sala's SALA_MACHINE_HEALTH_DIR, else $XDG_STATE_HOME/machine-health."""
+    v = _web_setting("SALA_WEB_MACHINE_HEALTH_DIR") or sala_setting("SALA_MACHINE_HEALTH_DIR")
+    return Path(v).expanduser() if v else _state_home() / "machine-health"
+
+
 def _web_setting(name: str) -> str:
     """A path setting of the web UI's own: `name` in the environment, else `name` in sala's config file (sala_setting),
     else empty."""
@@ -534,6 +540,7 @@ class Settings:
     follow_state_dir: Path = field(default_factory=_follow_state_dir)
     # sala's live heartbeat store (SALA_HEARTBEAT_STATE_DIR): <dir>/<letter>/machines.json is the list's online and versions readings. None when unset.
     heartbeat_state_dir: Path | None = field(default_factory=lambda: _heartbeat_state_dir())
+    machine_health_dir: Path = field(default_factory=lambda: _machine_health_dir())
 
     @property
     def uploads_dir(self) -> Path:

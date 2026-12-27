@@ -38,7 +38,7 @@ def fleet(served, monkeypatch, **kw):
     """The made-up fleet, read by the served app."""
     with world(**kw) as w:
         s, mine = served["settings"], world_settings(w)
-        for k in ("stackshot_state", "fleet_names_file", "follow_machines_file", "follow_state_dir", "heartbeat_state_dir"):
+        for k in ("stackshot_state", "fleet_names_file", "follow_machines_file", "follow_state_dir", "heartbeat_state_dir", "machine_health_dir"):
             setattr(s, k, getattr(mine, k))
         monkeypatch.setenv("XDG_CONFIG_HOME", str(w.config))
         yield w
