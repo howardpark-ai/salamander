@@ -9,8 +9,9 @@ The page also has a button that needs no link (emergency_button.py decides when 
 single-use ticket and of the button's one session, the times of the last tries, and in refused.json the hashes of addresses the board server last said no to.
 
 Kept in ${XDG_STATE_HOME:-~/.local/state}/salamander/web-signin-link/ (folder 0700, files 0600): state.json holds the SHA-256 of the live link's code and of
-the live session's cookie, their ends and the times of the last issues, never a code or a cookie; events.log holds one line per issue, use and refusal, except that of the refusals a caller who is not the owner can
-cause only the first NOTE_MAX of a kind in NOTE_WINDOW_S get a line. A state
+the live session's cookie, their ends and the times of the last issues, never a code or a cookie; events.log
+holds one line per issue, use and refusal, except that of the refusals a caller who is not the owner can cause only
+the first NOTE_MAX of a kind in NOTE_WINDOW_S get a line. A state
 file that others can read, or that is not ours, signs nobody in.
 
 Standard library only and no import of this package: the command line runs the file by its path.
@@ -43,7 +44,7 @@ PRESS_S = 300                # a page's ticket is good this long, once
 PRESS_KEEP = 8
 SKEW_S = 5                   # a wall clock set back by no more than this is still the same time
 LOG_MAX = 256 * 1024
-NOTE_MAX = 5                 # lines of one kind of refusal anyone can cause, in NOTE_WINDOW_S: they must not push the rest out of the log
+NOTE_MAX = 5                 # lines in NOTE_WINDOW_S of one kind of refusal anyone can cause: the rest stay in the log
 NOTE_WINDOW_S = 86400
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")          # secrets.token_urlsafe(32)
 URL_RE = re.compile(r"https?://[^\s/?#]+(?:/[^\s?#]*)?")
@@ -337,15 +338,18 @@ class Store:
             self._event(what)
 
     def note_refusal(self, what: str) -> None:
-        """`note` for a refusal a caller who is not the owner can cause: the first NOTE_MAX of a kind in NOTE_WINDOW_S get a line. Never raises."""
+        """`note` for a refusal a non-owner can cause: only the first NOTE_MAX of a kind in NOTE_WINDOW_S.
+        Never raises."""
         with contextlib.suppress(OSError), self._locked():
             self._note_refusal(self._read(), what)
 
     def _note_refusal(self, doc: dict, what: str) -> None:
         """note_refusal with the lock held and the state read."""
-        noted = doc.get("noted") if isinstance(doc.get("noted"), dict) else {}
+        noted = doc.get("noted")
+        if not isinstance(noted, dict):
+            noted = {}
         row = noted.get(what)
-        if not (self._recent(row, NOTE_WINDOW_S) and isinstance(row.get("n"), int)):
+        if not (isinstance(row, dict) and self._recent(row, NOTE_WINDOW_S) and isinstance(row.get("n"), int)):
             row = {**self._stamp(), "n": 0}
         if row["n"] >= NOTE_MAX:
             return
