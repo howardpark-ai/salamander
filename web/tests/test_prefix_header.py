@@ -65,7 +65,13 @@ def redirect_of(c, headers=None):
 
 
 def signout_of(c, headers=None):
-    return c.get("/api/account", headers={"Accept": "*/*", **(headers or {})}).json()["signOut"]
+    """Where the menu's Sign out ends up: the row's link is sala-web's own sign-out, under the prefix, and that redirects to the proxy's."""
+    h = {"Accept": "*/*", **(headers or {})}
+    link = c.get("/api/account", headers=h).json()["signOut"]
+    at = link.index("/app-signin/signout?to=sign-out")
+    target = c.get(link[at:], headers=h, follow_redirects=False).headers["location"]      # the proxy stripped the prefix
+    assert target == link[:at] + "/oauth2/sign_out", link
+    return target
 
 
 def test_a_trusted_header_puts_the_prefix_on_the_redirect_and_the_absolute_link(env, tmp_path):

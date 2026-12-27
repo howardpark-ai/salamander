@@ -40,6 +40,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
+from . import account as ACC
 from . import appsignin, emergency
 from .config import path_prefix, sala_setting
 
@@ -391,13 +392,16 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
         # land on "/", where the gate answers 401 and the app shows its own sign-in. Nothing is stored; a cookie that is not good clears the same way. The
         # browser sign-in leaves the gate's cookies in the WebView instead (HttpOnly: only this answer can expire them), so each one the request carries goes too.
         # It needs no app Google sign-in: it only expires cookies, and drops the app's push subscription when the request is an identified owner's.
+        # A browser's two menu rows come here too (`?to=`, account.py): sign-in and terminals end here, then the configured proxy path clears the proxy's
+        # session. The gate's cookies are left for the proxy, which may need them to end it.
+        target = ACC.proxy_target(request.query_params.get("to"))
         if on_signout is not None:
             try:
                 await run_in_threadpool(on_signout, request)
             except Exception:
                 log.warning("app-google: sign-out: cleanup failed (push subscription, web terminals)")
-        resp = Response(status_code=303, headers={**appsignin.HEADERS, "Location": path_prefix() + "/"})
-        names = [COOKIE] + [n for n, _ in appsignin.gate_cookies(request.headers.get("cookie"))]
+        resp = Response(status_code=303, headers={**appsignin.HEADERS, "Location": target or path_prefix() + "/"})
+        names = [COOKIE] + ([] if target else [n for n, _ in appsignin.gate_cookies(request.headers.get("cookie"))])
         if emergency.cookie_value(request.headers.get("cookie")):
             names.append(emergency.COOKIE)
         for name in dict.fromkeys(names):
