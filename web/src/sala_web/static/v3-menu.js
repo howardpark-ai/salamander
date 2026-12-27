@@ -245,11 +245,11 @@
     const email = typeof doc.email === "string" && doc.email ? doc.email : "";
     accEmail = email;
     sAccount.hidden = !doc.source;
-    sOut.hidden = !(doc.source && email);
     accId.hidden = !email;
     accName.hidden = !(email && typeof doc.name === "string" && doc.name);   // the server names every signed-in address (the saved name, else the part before the @)
     accNone.hidden = !!email;
-    accOut.hidden = !(email && typeof doc.signOut === "string" && doc.signOut);   // a page reached through the board's relay has no sign-out of its own
+    accOut.hidden = !(email && typeof doc.signOut === "string" && doc.signOut);   // a browser page reached through the board's relay has no sign-out of its own
+    sOut.hidden = !doc.source || accOut.hidden;   // a section with no row would draw as a divider over nothing
     accSwitch.hidden = !(email && typeof doc.switch === "string" && doc.switch);
     if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); nameMode(false); showName(""); accMail.replaceChildren(); accMail.removeAttribute("title"); setDot(""); paintRow(); return; }
     accId.append(accTip);
