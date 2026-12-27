@@ -12,34 +12,16 @@
 # lanes.sh's). Posts stubbed to a file; isolated HOME, a private tmux socket, the compiled fake claude (tests/fake-claude.c,
 # FAKE_LANE_LOG). Usage: bash tests/lanes-revive.sh   (exit 0 = pass; ~55 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
-unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+sandbox_init --tmux --fake-claude
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"   # as the CLI installs it: the launcher target's name is the version
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"   # watch launches nothing
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
-SALA="$ROOT/bin/salamander"; SOCK="sala-lanes-revive-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
+RLOG="$HOME/.claude/salamander-revive.log"
 # the lanes' files: a DUMMY key (never a real one), a workspace id, a subscription-2 directory signed in; no second login besides subscription-2
 KEYF="$HOME/.config/anthropic/api-key"; WSF="$HOME/.config/anthropic/workspace-id"; DUMMY="dummy-key-NOT-REAL-$$"; WSID="wsid_dummy_$$"
 mkdir -p "$HOME/.config/anthropic" "$HOME/.claude-team"; (umask 077; printf '%s\n' "$DUMMY" > "$KEYF"); printf '%s\n' "$WSID" > "$WSF"
 printf '{"fake":true}\n' > "$HOME/.claude-team/.credentials.json"
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    kill_fake_claude "$HOME/.local/share/claude/versions/9.9.9"
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+lib_r common.sh; . "$LIB_FILE"
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 80; }
 lanelog() { grep "^$1 " "$FAKE_LANE_LOG" 2>/dev/null | tail -1 | cut -d' ' -f2-; }   # <uuid> → "key=… hdr=… cfg=…" of its latest start
 mkh() { local n="$1" u="$2" env="${3:-}"; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_LANE_LOG="$FAKE_LANE_LOG" -e FAKE_TYPED_LOG="$FAKE_TYPED_LOG"; $T send-keys -t "sala-test-$n" "${env:+$env }claude" Enter; }
@@ -143,7 +125,7 @@ wait_lock
 mks j "$U9" -e FAKE_RESUME_FAIL=1; fake_up sala-test-j; lane_write sala-test-j api
 out=$("$SALA" revive --force --only sala-test-j 2>&1)
 [ "$(ran "$U9")" = subscription-1 ] && grep -qE 'sala-test-j.*resume (started and died|did.?n.?t start)' <<< "$out" && ok "a resume that dies: the record still names the lane it ran on, so a retry's resume is told" || bad "failed resume: record '$(ran "$U9")' out $out"
-eval "$(sed -n '/^lane_ran_seed() {/,/^}/p' "$ROOT/lib/revive.sh")"   # the function alone: revive.sh is a verb, not a library
+eval "$(lib_fn revive.sh lane_ran_seed)"   # the function alone: revive.sh is a verb, not a library
 lane_ran_seed seed-readable $$; lane_ran_seed seed-unreadable 999999999
 [ "$(ran seed-readable)" = subscription-1 ] && [ ! -e "$SALA_STATE_DIR/lane-ran/seed-unreadable" ] && ok "a process whose lane cannot be read leaves no record" || bad "seed: readable '$(ran seed-readable)' unreadable '$(ran seed-unreadable)'"
 

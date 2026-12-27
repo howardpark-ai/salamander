@@ -15,34 +15,15 @@
 # and never printed. Posts stubbed to a file; isolated HOME, a private tmux socket, the compiled fake claude
 # (tests/fake-claude.c, FAKE_BEDROCK_LOG). Usage: bash tests/bedrocklane.sh   (exit 0 = pass; ~45 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
-unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR
-unset AWS_PROFILE AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_BEARER_TOKEN_BEDROCK CLAUDE_CODE_USE_BEDROCK ANTHROPIC_BEDROCK_REGION_PREFIX
-unset ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX
-unset SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL SALA_LANE_BEDROCK_REGION SALA_LANE_BEDROCK_STATUS
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+sandbox_init --tmux --fake-claude
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.aws"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log" FAKE_BEDROCK_LOG="$HOME/fake-bedrock.log" FAKE_CACHE_LOG="$HOME/fake-cache.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
-SALA="$ROOT/bin/salamander"; SOCK="sala-bedrock-$$"; T="tmux -L $SOCK -f /dev/null"; RLOG="$HOME/.claude/salamander-revive.log"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
+mkdir -p "$HOME/.aws"
+export FAKE_BEDROCK_LOG="$HOME/fake-bedrock.log" FAKE_CACHE_LOG="$HOME/fake-cache.log"
+RLOG="$HOME/.claude/salamander-revive.log"
 CRED="$HOME/.aws/credentials"; DUMMYID="AKIADUMMYNOTREAL$$"; DUMMYSECRET="dummy-secret-NOT-REAL-$$"
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    chmod -R u+rwx "$HOME" 2>/dev/null; rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+lib_r common.sh; . "$LIB_FILE"
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 80; }
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_LANE_LOG="$FAKE_LANE_LOG" -e FAKE_TYPED_LOG="$FAKE_TYPED_LOG" -e FAKE_BEDROCK_LOG="$FAKE_BEDROCK_LOG" -e FAKE_CACHE_LOG="$FAKE_CACHE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 bedlog() { grep "^$1 " "$FAKE_BEDROCK_LOG" 2>/dev/null | tail -1 | cut -d' ' -f2-; }   # <uuid> → "profile=… use=… …" of its latest start
@@ -154,7 +135,7 @@ cat > "$HOME/job-stub" <<'EOF'
 echo "SALA-OP: done stub"
 EOF
 chmod +x "$HOME/job-stub"
-helper_run() { ( . "$ROOT/lib/op.sh"; op_brief() { echo brief; }; export SALA_OP_CLAUDE="$HOME/job-stub" SALA_OP_HELPER_CWD="$HOME" SALA_OP_STUCK_TIME=20 SALA_OP_STUCK_TURNS=2; op_helper jobtest "a failure" 2>"$HOME/job-helper.err" ); }
+helper_run() { ( lib_r op.sh; . "$LIB_FILE"; op_brief() { echo brief; }; export SALA_OP_CLAUDE="$HOME/job-stub" SALA_OP_HELPER_CWD="$HOME" SALA_OP_STUCK_TIME=20 SALA_OP_STUCK_TURNS=2; op_helper jobtest "a failure" 2>"$HOME/job-helper.err" ); }
 rm -f "$HOME/job-stub.out"
 out=$(SALA_JOB_LANE=bedrock ANTHROPIC_API_KEY="[masked secret]$$" CLAUDE_CONFIG_DIR="$HOME/.claude-other" helper_run); rc=$?
 [ "$rc" = 0 ] && [ "$(grep -c '^has ' "$HOME/job-stub.out")" = 7 ] && ! grep -q '^leak ' "$HOME/job-stub.out" && grep -q 'on the bedrock lane' "$HOME/job-helper.err" && ok "op_helper with SALA_JOB_LANE=bedrock: the stub claude -p got the seven lane variables and no key or config dir; the op log says bedrock" || bad "op_helper bedrock ($rc): $(<"$HOME/job-stub.out") / $out"

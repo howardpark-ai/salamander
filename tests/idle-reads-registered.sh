@@ -24,7 +24,7 @@ cleanup() {
 mkdir -p "$HOME/.claude/sessions" "$HOME/nest"
 cp "$(command -v bash)" "$NEST"
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AGENT_CHECK=off
-. "$ROOT/lib/common.sh"
+lib_r common.sh; . "$LIB_FILE"
 
 printf '%s\n' '"$1" "$2/nest/inner.sh" "$1" "$2" & wait' > "$HOME/nest/outer.sh"
 printf '%s\n' 'echo $$ > "$2/inner.pid"; read -r -t 600 _ <> "$2/hang"' > "$HOME/nest/inner.sh"
@@ -39,10 +39,10 @@ printf '{"pid":%s,"sessionId":"s-inner","status":"idle","statusUpdatedAt":100000
 tmux() { case "$1" in has-session) return 0 ;; list-panes) echo "$$" ;; display) echo "$$" ;; esac; }   # one pane whose shell is this test
 tmux_win_t() { echo "$1"; }
 # the functions under test, taken from the scripts as they are (the scripts run on load, so they are not sourced)
-eval "$(grep -E '^session_cpid\(\)' "$ROOT/lib/model.sh" | sed 's/^session_cpid/model_session_cpid/')"
-eval "$(grep -E '^session_cpid\(\)' "$ROOT/lib/lane.sh" | sed 's/^session_cpid/lane_session_cpid/')"
-eval "$(grep -E '^op_claude_pid\(\)' "$ROOT/lib/op.sh")"
-eval "$(grep -E '^    _rp\(\)' "$ROOT/lib/revive.sh")"
+eval "$(lib_fn model.sh session_cpid | sed 's/^session_cpid/model_session_cpid/')"
+eval "$(lib_fn lane.sh session_cpid | sed 's/^session_cpid/lane_session_cpid/')"
+eval "$(lib_fn op.sh op_claude_pid)"
+eval "$(lib_fn revive.sh _rp)"
 
 echo "== the helper"
 [ "$(claude_pid_registered $$)" = "$INNER" ] && ok "claude_pid_registered picks the inner, which has the row" || bad "picked $(claude_pid_registered $$ 2>&1)"
@@ -75,7 +75,7 @@ r=$(resume_dialog_answer() { echo "dialog for $2"; }; resume_wait %1 s-inner 3; 
 rc=0 pid=$INNER" ] && ok "resume_wait returns the inner and watches it for the resume dialog" || bad "resume_wait: ${r//$'\n'/ / } (inner=$INNER outer=$OUTER)"
 
 echo "== adopt reads the registered claude's row"
-r=$( (set -- sala-test-t; on_fleet_server() { return 0; }; . "$ROOT/lib/adopt.sh") 2>&1 )
+r=$( (set -- sala-test-t; on_fleet_server() { return 0; }; lib_r adopt.sh; . "$LIB_FILE") 2>&1 )
 [ "$(sidecar_uuid_for_session sala-test-t)" = s-inner ] && ok "adopt puts the inner's conversation in the pane map" || bad "adopt: $r"
 
 echo "== a draft read with no pid from the caller asks the registered claude's mod"
@@ -96,30 +96,30 @@ pane_tmux() { case "$*" in
     display*'#{session_name} #{pane_pid}'*) echo "sala-test-t $$" ;;
     display*) echo "$$" ;;
 esac; }
-eval "$(sed -n '/^claude_panes() {/,/^}/p' "$ROOT/lib/reboot.sh")"
+eval "$(lib_fn reboot.sh claude_panes)"
 r=$(tmux() { pane_tmux "$@"; }; claude_panes --bridge)
 [ "$r" = "%1|sala-test-t|$INNER|s-inner|b-inner" ] && ok "reboot's pane list holds the inner's pid, conversation and claude.ai id" || bad "claude_panes: $r (inner=$INNER outer=$OUTER)"
 w=$(is_idle_reason "$(printf '%s' "$r" | cut -d'|' -f3)")
 [ -z "$w" ] && ok "so the drain reads the pane as idle" || bad "drain: $w"
 
-r=$( (tmux() { pane_tmux "$@"; }; on_fleet_server() { return 0; }; set -- sala-test-t --dry-run --leave-items; . "$ROOT/lib/retire.sh") 2>&1 )
+r=$( (tmux() { pane_tmux "$@"; }; on_fleet_server() { return 0; }; set -- sala-test-t --dry-run --leave-items; lib_r retire.sh; . "$LIB_FILE") 2>&1 )
 case "$r" in *"claude pid $INNER in pane %1, conversation s-inner"*) ok "retire takes the inner and its conversation" ;; *) bad "retire: $r" ;; esac
 case "$r" in *"would refuse"*) bad "retire refuses: $r" ;; *"would kill tmux session"*) ok "retire passes the idle check without --busy" ;; *) bad "retire stopped early: $r" ;; esac
-eval "$(sed -n '/^retire_still_same() {/,/^}/p' "$ROOT/lib/retire.sh")"
+eval "$(lib_fn retire.sh retire_still_same)"
 r=$(tmux() { pane_tmux "$@"; }; other_claude_pids() { :; }; name=sala-test-t pane=%1 panepid=$$ cpid=$INNER uuid=s-inner uuid_reg=s-inner SLEEPING=0 BUSY=0 OWN_TURN=0 OTHERS_BEFORE=" "; retire_still_same; echo "rc=$? $RV_WHY")
 [ "$r" = "rc=0 " ] && ok "retire's second look finds the same claude" || bad "retire_still_same: $r"
 
-r=$( (tmux() { pane_tmux "$@"; }; on_fleet_server() { return 0; }; set -- sala-test-t sala-test-new --dry-run; . "$ROOT/lib/rename.sh") 2>&1 )
+r=$( (tmux() { pane_tmux "$@"; }; on_fleet_server() { return 0; }; set -- sala-test-t sala-test-new --dry-run; lib_r rename.sh; . "$LIB_FILE") 2>&1 )
 case "$r" in *"type /rename sala-test-new"*"; idle)"*) ok "rename reads the inner's registry entry and finds the pane idle" ;; *) bad "rename: $r" ;; esac
 
 echo "== who is wired to which"
-uses() { grep -v '^ *#' "$ROOT/lib/$1" | grep -c "$2"; }
+uses() { lib_r "$1"; grep -v '^ *#' "$LIB_FILE" | grep -c "$2"; }
 for f in model.sh lane.sh op.sh watch.sh revive.sh sleep.sh wrapup.sh plugin-reload.sh unpark.sh feedback.sh note.sh box.sh; do
     [ "$(uses $f claude_pid_registered)" -gt 0 ] && ok "$f reads through claude_pid_registered" || bad "$f does not use claude_pid_registered"
 done
-grep -qE 'cpid=\$\(claude_pid_registered "\$panepid"\)' "$ROOT/lib/revive.sh" && ok "the revive sweep takes the registered claude" || bad "revive sweep"
-grep -qE 'c=\$\(claude_pid_registered "\$pp"\) \|\|' "$ROOT/lib/watch.sh" && ok "watch's deferred list takes the registered claude" || bad "watch deferred list"
-grep -q 'cpid=$(claude_pid_pushable' "$ROOT/lib/op.sh" && ok "op_push goes to the claude with a socket" || bad "op_push"
+lib_r revive.sh; grep -qE 'cpid=\$\(claude_pid_registered "\$panepid"\)' "$LIB_FILE" && ok "the revive sweep takes the registered claude" || bad "revive sweep"
+lib_r watch.sh; grep -qE 'c=\$\(claude_pid_registered "\$pp"\) \|\|' "$LIB_FILE" && ok "watch's deferred list takes the registered claude" || bad "watch deferred list"
+lib_r op.sh; grep -q 'cpid=$(claude_pid_pushable' "$LIB_FILE" && ok "op_push goes to the claude with a socket" || bad "op_push"
 for f in retire.sh rename.sh reboot.sh; do
     [ "$(uses $f claude_pid_registered)" -gt 0 ] && ok "$f reads through claude_pid_registered" || bad "$f does not use claude_pid_registered"
 done

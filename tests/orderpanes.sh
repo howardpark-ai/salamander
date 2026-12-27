@@ -10,7 +10,7 @@
 #  - a transcript of 600 MB (sparse) is read under a memory ceiling (ulimit -v) a whole-file read cannot stay under, and still yields its
 #    bridge id (a read that failed on memory read as "no bridge" and silently changed the order);
 #  - past SALA_BRIDGE_SCAN_MAX from the end a record is not looked for: the pane falls back to its mtime.
-# The function is taken out of lib/revive.sh as it ships (sed on its first and last line); tmux is a stub that lists the panes, the process
+# The function is taken out of lib/revive.sh as it ships (tests/lib.sh, lib_fn); tmux is a stub that lists the panes, the process
 # tree is the registry's own pid per pane (no process runs). No tmux, no claude, no network, no token. Isolated HOME.
 # Usage: bash tests/orderpanes.sh   (exit 0 = pass; ~5 s)
 set -u
@@ -23,7 +23,7 @@ cleanup() { rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
 export SALA_REG_DIR="$HOME/reg" SALA_SIDECAR="$HOME/pane-map.tsv" SALA_PROJECTS="$HOME/projects" SALA_CLOUD_SESSIONS_FILE="$HOME/cloud.json"
 mkdir -p "$SALA_REG_DIR" "$SALA_PROJECTS/p"; : > "$SALA_SIDECAR"
 unset SALA_BRIDGE_SCAN_MAX
-eval "$(sed -n '/^ordered_panes() {/,/^}/p' "$ROOT/lib/revive.sh")"
+eval "$(lib_fn revive.sh ordered_panes)"
 declare -F ordered_panes >/dev/null || { echo "orderpanes: ordered_panes not found in lib/revive.sh"; exit 1; }
 PANES=""
 tmux() { printf '%s' "$PANES"; }   # the one call ordered_panes makes: list-panes -a
