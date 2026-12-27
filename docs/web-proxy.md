@@ -462,7 +462,7 @@ Two things stay as they are:
 
 ## Screens on one machine, sessions on another
 
-Not in use yet: nothing runs this setup and nothing sends a request to it.
+`install.sh` does not set this up, and setting it up sends nothing to it: that takes pointing an address at it.
 
 The routes that only draw the screens can be answered by a sala-web on a second machine, while the sessions, their routes and the terminal
 stay where they are. `web/src/sala_web/sides.py` says which side each route is. The Caddy configuration for the second machine is made from
@@ -507,6 +507,56 @@ Set `SALA_WEB_ROLE=screen` for the sala-web on the second machine (the environme
   before a handler runs (`404`, or a closed handshake).
 - Emergency sign-in links work there as before.
 - Unset or empty is the whole app. Any other value stops the start.
+
+### The two units
+
+`web/contrib/` has them: `sala-screen-web.service` (sala-web in the screen role, on `$XDG_RUNTIME_DIR/sala-screen/web.sock`) and
+`sala-screen-proxy.service` (Caddy on the configuration above, made again at every start, so `caddy` has to be on the unit's `PATH`).
+They run from `~/salamander-screen`, a checkout of their own that only a release moves: one that something else pulls would change under
+a running server. Both read `~/.config/sala-screen/env` (systemd's `NAME=value`, full paths, no `~`):
+
+| Setting | |
+| --- | --- |
+| `SALA_SIGNIN_CHECK_URL` | required: the board server that decides who signs in (`web/readme/217-the-sign-in-check.md`). Without it sala-web there does not start, so it never runs on address lists alone |
+| `SALA_TRUSTED_PROXY_KEY_FILE` | required: the key file, for Caddy and for sala-web |
+| `SALA_SCREEN_NAME`, `SALA_SCREEN_CERT`, `SALA_SCREEN_TLS_KEY` | required: this machine's certificate name, and the certificate and its key |
+| `SALA_SCREEN_SESSION_ADDRESS`, `SALA_SCREEN_SESSION_NAME` | required: the sessions' listener, `address:port`, and its certificate name |
+| `SALA_SCREEN_PORT`, `SALA_SCREEN_BIND`, `SALA_SCREEN_RELAY_ADDRESS`, `SALA_SCREEN_SESSION_CA` | optional: `8445`, `127.0.0.1`, `127.0.0.1`, the system's trust store |
+
+and the first machine's settings listed above, with `SALA_BOARD_URL`. To set it up, once, on the second machine (with `loginctl
+enable-linger`, so the units run with nobody logged in):
+
+```sh
+git -C ~/salamander worktree add --detach ~/salamander-screen <the released commit>
+(cd ~/salamander-screen/web && uv sync --frozen)
+# write ~/.config/sala-screen/env (mode 600)
+systemctl --user link ~/salamander-screen/web/contrib/sala-screen-web.service ~/salamander-screen/web/contrib/sala-screen-proxy.service
+systemctl --user enable --now sala-screen-web.service sala-screen-proxy.service
+# the web server's own key, asked of the same board server; the owner approves it there, and until then everyone is refused
+STACKSHOT_URL=<SALA_SIGNIN_CHECK_URL> python3 ~/salamander-screen/lib/stackshot_key.py enroll --web
+```
+
+To take it away: `systemctl --user disable --now` the two units, then `git -C ~/salamander worktree remove ~/salamander-screen`.
+
+That a stranger is refused is checked on the second machine, with the key read from its file and kept out of the command line. It prints
+`owner only 403` (`503` while the board server cannot be asked, `401` when the key did not match):
+
+```sh
+printf '%s\n' "X-Stackshot-Proxy-Key: $(cat <the key file>)" "<SALA_OWNER_IDENTITY_HEADER>: stranger@example.test" |
+  curl -s -w ' %{http_code}\n' -H @- --resolve screens.example.test:8445:127.0.0.1 https://screens.example.test:8445/overview
+```
+
+### Releases keep it at the released commit
+
+On the first machine, the one that releases, set `SALA_SCREEN_SSH` to the second machine's ssh destination. From then on `deploy.sh`,
+after a deploy or a rollback, moves `~/salamander-screen` there to the same commit, runs `uv sync --frozen`, restarts both units and asks
+sala-web for its manifest over its socket. `./deploy.sh --screen` does that step alone: the first time, or after a failure.
+
+- Nothing of this runs while the setting is empty, and nothing is touched where the two units are not both enabled.
+- A failure is written in the release's summary line (`screen server: NOT updated (…)`). It does not fail or roll back the release, and
+  the next deploy tries again. Until then the second machine draws the screens of the older commit.
+- A commit that has no screen server is not checked out there.
+- `deploy.sh --web` restarts the first machine only.
 
 ## Check it
 

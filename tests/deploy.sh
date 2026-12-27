@@ -19,7 +19,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 export HOME=$(mktemp -d); mkdir -p "$HOME/bin"; export PATH="$HOME/bin:$PATH"
 export XDG_RUNTIME_DIR="$HOME/run"   # never this machine's own: its visible sala page would hold these deploys
-unset SALA_DEPLOY_QUIET_S SALA_DEPLOY_QUIET_CAP_S SALA_CONFIG SALA_LOG_DIR SALA_DEPLOY_LOCK_WAIT SALA_DEPLOY_CHECKOUT XDG_CONFIG_HOME XDG_STATE_HOME
+unset SALA_DEPLOY_QUIET_S SALA_DEPLOY_QUIET_CAP_S SALA_CONFIG SALA_LOG_DIR SALA_DEPLOY_LOCK_WAIT SALA_DEPLOY_CHECKOUT SALA_SCREEN_SSH XDG_CONFIG_HOME XDG_STATE_HOME
 trap 'rm -rf "$HOME"' EXIT
 export FAKE_LOG="$HOME/calls"
 cat > "$HOME/bin/uv" <<'FAKE'

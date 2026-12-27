@@ -12,6 +12,7 @@
 #   ./deploy.sh --dry-run    the drift check, fetch, and what a deploy would do (commits, files, install.sh, notes); the
 #                            checkout is not touched (the fetch moves only the remote-tracking ref origin/main and, best effort, adds tags, which `sala version` reads)
 #   ./deploy.sh --web        the web step alone (below), in this checkout: after a deploy whose web step failed
+#   ./deploy.sh --screen     the screen server's step alone (below), at this checkout's commit; exit 1 when it fails
 #   ./deploy.sh --rollback   the drift check (on main, clean, nothing unpushed), then `git reset --keep` to the last good commit
 #                            (the record below) and, when web files differ between the two, the web step again; refuses
 #                            with no record, or when the record is not HEAD or an ancestor of it, and then changes nothing
@@ -31,6 +32,10 @@
 # The deploy locks are held meanwhile (release.toml [wait] lock_s covers it). The server touches $XDG_RUNTIME_DIR/sala-web/viewed on each
 # visible beat; with no such file, or sala-web not running, nothing waits. --now skips it, and so does the file <state>/restart-now
 # (used up by the deploy that sees it, also one already waiting): the way to hurry a release. --web and --rollback never wait.
+#
+# THE SCREEN SERVER (lib/screen.sh; docs/web-proxy.md): off unless SALA_SCREEN_SSH names a second machine that draws the screens. Then
+# a deploy, a run with nothing to deploy and a rollback bring the screen server there to this checkout's commit and restart it, when one
+# is set up and enabled there. A failure there is said in the summary line and never fails the deploy. --web leaves it alone.
 #
 # The drift check refuses a checkout with uncommitted changes to tracked files (untracked files are only listed, and
 # .claude/ not even that), one not on main, or one with commits that are not on origin/main.
@@ -64,8 +69,9 @@ case "${1:-}" in
     --dry-run) MODE=dry ;;
     --web) MODE=web ;;
     --rollback) MODE=rollback ;;
-    -h|--help) sed -n '2,54p' "$0"; exit 0 ;;
-    *) echo "usage: deploy.sh [--now | --check | --dry-run | --web | --rollback]" >&2; exit 2 ;;
+    --screen) MODE=screen ;;
+    -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
+    *) echo "usage: deploy.sh [--now | --check | --dry-run | --web | --screen | --rollback]" >&2; exit 2 ;;
 esac
 g() { git -C "$CO" "$@"; }
 short() { g rev-parse --short "$1"; }
@@ -77,6 +83,8 @@ refuse() { echo "deploy refused: $*" >&2; exit 1; }
 # started as the old ones ran, the old ones stopped, disabled and left as aliases, their drop-ins copied to the new units, the state
 # directory moved (or merged into the new one, with the web service stopped: also on an install migrated earlier), the old socket paths and the old command kept working for one release).
 . "$HERE/lib/webunits.sh"
+# The screen server on a second machine (lib/screen.sh): does nothing unless SALA_SCREEN_SSH is set.
+. "$HERE/lib/screen.sh"
 deploy_web() {
     [ -f "$CO/web/pyproject.toml" ] || { echo "web: no web/pyproject.toml in $CO; nothing to sync or restart"; return 0; }
     command -v uv >/dev/null 2>&1 || { echo "web: uv is not on PATH; the venv was not synced and sala-web not restarted" >&2; return 1; }
@@ -128,7 +136,7 @@ LOCK="$LOGD/salamander-recycle.lock"
 STATE="${SALA_DEPLOY_STATE:-$LOGD}"; LASTGOOD="$STATE/last-good"
 
 # The deploy lock, held from here to the end of a deploy or a rollback (fd closes with the process).
-if [ "$MODE" = deploy ] || [ "$MODE" = rollback ]; then
+if [ "$MODE" = deploy ] || [ "$MODE" = rollback ] || [ "$MODE" = screen ]; then
     mkdir -p "$STATE"
     if command -v flock >/dev/null 2>&1; then
         exec {DLFD}>"$STATE/deploy.lock"   # the commands that run long or start others (install.sh, the web step) are called with {DLFD}>&- {ELFD}>&-, so none inherits the lock
@@ -225,7 +233,20 @@ refuse_drift() {
 # record must be HEAD or an ancestor of it (rollback() above)
 if [ "$MODE" = rollback ]; then
     [ ${#drift[@]} = 0 ] || refuse_drift
-    rollback "${DEPLOY_TO:-}" || exit 1; exit 0
+    rollback "${DEPLOY_TO:-}" || exit 1
+    screen_update "$(g rev-parse HEAD)" {DLFD}>&- {ELFD}>&-
+    [ -z "$SCREEN_NOTE" ] || echo "$SCREEN_NOTE"
+    exit 0
+fi
+# The screen step alone, at this checkout's commit: the first run after the screen server is set up, or a retry. Only a released commit, so
+# the drift check holds here too.
+if [ "$MODE" = screen ]; then
+    [ ${#drift[@]} = 0 ] || refuse_drift
+    [ -n "$(screen_host)" ] || { echo "screen server: SALA_SCREEN_SSH is not set; nothing to do"; exit 0; }
+    screen_update "$(g rev-parse HEAD)" {DLFD}>&- {ELFD}>&-
+    [ -z "$SCREEN_NOTE" ] || echo "$SCREEN_NOTE"
+    [[ "$SCREEN_NOTE" != *"NOT updated"* ]] || exit 1
+    exit 0
 fi
 
 if [ "$MODE" = check ]; then
@@ -269,16 +290,22 @@ fi
 # this fetch exit 1 ("would clobber existing tag"), and that must never fail a deploy whose main fetch worked.
 g fetch --quiet --tags origin 2>/dev/null || true
 OLD="$(g rev-parse HEAD)"; NEW="$(g rev-parse origin/main)"
+# Nothing to deploy here: the screen server is still brought to HEAD (the retry after a failed update), and only what happened there is a change.
+nothing_to_deploy() {  # <why>
+    echo "$1"
+    [ "$MODE" = dry ] || screen_update "$(g rev-parse HEAD)" {DLFD}>&- {ELFD}>&-
+    echo "changed: ${SCREEN_NOTE:-nothing}"; exit 0
+}
 # DEPLOY_TO=<40-hex commit>: deploy exactly that commit (release.sh passes the PR's merge commit), never a later tip of main. It must be a commit of origin/main (after the fetch above);
 # a checkout already at it or past it has nothing to deploy.
 if [ -n "${DEPLOY_TO:-}" ]; then
     [[ "$DEPLOY_TO" =~ ^[0-9a-f]{40}$ ]] || refuse "DEPLOY_TO is '$DEPLOY_TO': it must be a full 40-hex commit"
     g cat-file -e "$DEPLOY_TO^{commit}" 2>/dev/null || refuse "DEPLOY_TO ${DEPLOY_TO:0:7} is not a commit of $CO, even after the fetch of main"
     g merge-base --is-ancestor "$DEPLOY_TO" origin/main || refuse "DEPLOY_TO ${DEPLOY_TO:0:7} is not on origin/main ($(short origin/main))"
-    if g merge-base --is-ancestor "$DEPLOY_TO" "$OLD"; then echo "already at or past ${DEPLOY_TO:0:7} (HEAD is $(short HEAD)); nothing to deploy"; echo "changed: nothing"; exit 0; fi
+    ! g merge-base --is-ancestor "$DEPLOY_TO" "$OLD" || nothing_to_deploy "already at or past ${DEPLOY_TO:0:7} (HEAD is $(short HEAD)); nothing to deploy"
     NEW="$DEPLOY_TO"
 fi
-if [ "$OLD" = "$NEW" ]; then echo "already at origin/main ($(short HEAD)); nothing to deploy"; echo "changed: nothing"; exit 0; fi
+[ "$OLD" != "$NEW" ] || nothing_to_deploy "already at origin/main ($(short HEAD)); nothing to deploy"
 g merge-base --is-ancestor "$OLD" "$NEW" || refuse "${DEPLOY_TO:+DEPLOY_TO }origin/main ($(short "$NEW")) does not contain HEAD ($(short "$OLD")); this checkout has commits of its own, or main was rewritten"
 files="$(g diff --name-only "$OLD" "$NEW")"
 ncommits="$(g rev-list --count "$OLD..$NEW")"; nfiles="$(echo "$files" | grep -c . || true)"
@@ -302,7 +329,11 @@ done <<< "$files"
 syntax_at "$NEW" || refuse "a shell file of origin/main ($(short "$NEW")) does not parse; nothing was changed here"
 echo "bash -n: the incoming tree parses"
 summary="changed: $(short "$OLD")..$(short "$NEW"), $ncommits commit(s), $nfiles file(s) ($(echo "$files" | sed -n 1,6p | paste -sd' ')$([ "$nfiles" -le 6 ] || echo " …")); install.sh $([ $install = 1 ] && echo re-run || echo 'not needed')$([ $web = 0 ] || echo '; web: sala-web synced and restarted')"
-if [ "$MODE" = dry ]; then echo "dry run: nothing changed; a deploy would print:"; echo "  $summary"; exit 0; fi
+if [ "$MODE" = dry ]; then
+    echo "dry run: nothing changed; a deploy would print:"; echo "  $summary"
+    [ -z "$(screen_host)" ] || echo "screen server: a deploy would then bring $(screen_host) to the same commit"
+    exit 0
+fi
 
 # --- land it -------------------------------------------------------------------------------------------------------------
 [ $web = 0 ] || { wait_quiet; recycle_free; }   # a recycle may have started during the wait
@@ -319,4 +350,5 @@ if [ $install = 1 ]; then "$CO/install.sh" {DLFD}>&- {ELFD}>&- 2>&1 | sed 's/^/ 
 if [ $web = 1 ]; then deploy_web {DLFD}>&- {ELFD}>&- || failed_after_ff "the web step failed"; fi
 # every step passed: this commit is the last good one
 record_good "$(g rev-parse HEAD)"
-echo "$summary"
+screen_update "$(g rev-parse HEAD)" {DLFD}>&- {ELFD}>&-
+echo "$summary${SCREEN_NOTE:+; $SCREEN_NOTE}"

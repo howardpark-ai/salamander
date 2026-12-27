@@ -1,0 +1,25 @@
+[Unit]
+Description=sala-web in the screen role: draws the screens, the sessions are answered by another machine
+Documentation=file:%h/salamander-screen/docs/web-proxy.md
+# Not installed by install.sh: set up by hand on the screen machine (docs/web-proxy.md, *Screens on one machine, sessions on another*).
+
+[Service]
+Type=simple
+# this unit's own directory, for its socket; sala-screen-proxy.service and the release's health check use it
+RuntimeDirectory=sala-screen
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+EnvironmentFile=%h/.config/sala-screen/env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+# a checkout of its own, which only a release moves
+ExecStart=%h/salamander-screen/web/contrib/sala-screen-web
+Restart=on-failure
+RestartSec=5
+# 78: a setting is missing, which a restart does not add
+RestartPreventExitStatus=78
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# sala-screen-web: what sala-screen-web.service starts (docs/web-proxy.md, *Screens on one machine, sessions on another*): sala-web in
+# the screen role, on a socket of its own. It does not start unless a board server decides who signs in and the proxy key is checked:
+# a screen server never runs on this machine's own address lists alone.
+set -eu
+for name in SALA_SIGNIN_CHECK_URL SALA_TRUSTED_PROXY_KEY_FILE; do
+    [[ ${!name:-} =~ [^[:space:]] ]] || { echo "sala-screen-web: $name is not set (~/.config/sala-screen/env); not starting" >&2; exit 78; }
+done
+export SALA_WEB_ROLE=screen SALA_WEB_SOCKET="${XDG_RUNTIME_DIR:?}/sala-screen/web.sock"
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+exec "$here/../.venv/bin/sala-web"
