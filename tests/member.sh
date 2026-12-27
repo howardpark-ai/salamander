@@ -6,8 +6,10 @@
 #   the roles      both CLAUDE.md files rendered with the names; the tracked role files name no address and no home path
 #   the units      web units, the HTTPS listener, the update timer; enabled through systemctl
 #   a node         --node links its units, makes no roles and no update timer; only --home-jobs enables the once-only jobs, and a run
-#                  without it stops them, first of all; a key file another user owns is left as it is, and refused when everyone may
-#                  read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list
+#                  without it stops them, before its first change; a key file another user owns is left as it is, and refused when everyone
+#                  may read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list, each asked as the
+#                  units run (a stub systemd-run gives the units' environment, not this one), with ssh that cannot ask
+#   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
 # Usage: bash tests/member.sh   (exit 0 = pass; seconds)
 set -u
@@ -111,13 +113,19 @@ node() { env -i HOME="$NH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" L
   --node --board acme --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert /etc/hosts --tls-key /etc/hosts "$@" </dev/null; }
 HOMEUNITS="sala-bg-agents.timer release-daily.timer sala-timings-refresh.timer sala-pr-watcher-cleanup.timer sala-unit-gaps.path"
 enabled() { grep '^systemctl --user enable --now' "$T/calls" | grep -qF -- " $1"; }
-# gh and the push to origin are stubs ($T/noauth and $T/nopush make them fail; nothing real is contacted), and stat calls /etc/hosts
-# closed to others while $T/closed is there
-rm "$T/bin/git" "$T/bin/stat"
-printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != push ] || { echo "git $*" >>"%s/calls"; [ ! -e "%s/nopush" ]; exit; }; done\nexec %s "$@"\n' "$T" "$T" "$(command -v git)" >"$T/bin/git"
+# gh and the push to origin are stubs, nothing real is contacted. This shell's own always succeed; the units' (in their PATH) fail while
+# $T/noauth or $T/nopush is there. systemd-run stands for the user manager: a clean environment plus what $T/unit-env names, and it
+# fails while $T/nomanager is there. stat calls /etc/hosts closed to others while $T/closed is there, chmod 600 fails while $T/nochmod is.
+GIT=$(command -v git); UB="$NH/.local/bin"; mkdir -p "$UB"
+rm "$T/bin/git" "$T/bin/stat" "$T/bin/chmod"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != push ] || exit 0; done\nexec %s "$@"\n' "$GIT" >"$T/bin/git"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != push ] || { echo "unit-push prompt=$GIT_TERMINAL_PROMPT ssh=$GIT_SSH_COMMAND" >>"%s/calls"; [ ! -e "%s/nopush" ]; exit; }; done\nexec %s "$@"\n' "$T" "$T" "$GIT" >"$UB/git"
 printf '#!/bin/sh\n[ "$*" != "-Lc %%a /etc/hosts" ] || [ ! -e "%s/closed" ] || { echo 640; exit; }\nexec %s "$@"\n' "$T" "$(command -v stat)" >"$T/bin/stat"
-printf '#!/bin/sh\necho "gh $*" >>"%s/calls"\n[ ! -e "%s/noauth" ]\n' "$T" "$T" >"$T/bin/gh"
-chmod +x "$T/bin/git" "$T/bin/stat" "$T/bin/gh"
+printf '#!/bin/sh\n[ "$1" != 600 ] || [ ! -e "%s/nochmod" ] || exit 1\nexec %s "$@"\n' "$T" "$(command -v chmod)" >"$T/bin/chmod"
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/gh"
+printf '#!/bin/sh\n[ ! -e "%s/noauth" ]\n' "$T" >"$UB/gh"
+printf '#!/bin/sh\necho "systemd-run $*" >>"%s/calls"\n[ ! -e "%s/nomanager" ] || exit 1\nwhile [ "$1" != -- ]; do shift; done; shift\nexec /usr/bin/env -i HOME="$HOME" $(cat "%s/unit-env" 2>/dev/null) "$@"\n' "$T" "$T" "$T" >"$T/bin/systemd-run"
+chmod +x "$T/bin/git" "$T/bin/stat" "$T/bin/chmod" "$T/bin/gh" "$T/bin/systemd-run" "$UB/git" "$UB/gh"
 DENY="$NH/.config/salamander/clean-text-deny"; mkdir -p "${DENY%/*}"; printf 'zzqx-private-word\n' >"$DENY"; touch "$T/closed"
 : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
 is "a node install ends 0 and leaves another user's key file alone" '[ $rc = 0 ]'
@@ -130,6 +138,15 @@ is "--home-jobs ends 0 and names the chat session" '[ $rc = 0 ] && grep -qxF SAL
 for u in $HOMEUNITS; do
   is "--home-jobs links and enables $u" '[ -L "$NU/$u" ] && [ -s "$NU/$u" ] && [ -s "$NU/${u%.*}.service" ] && enabled "$u"'
 done
+is "the checks run as a user unit" 'grep -q "^systemd-run --user --wait .* -- /usr/bin/env PATH=" "$T/calls"'
+for u in release-daily.service sala-timings-refresh.service; do
+  want=$(sed -n "s|^Environment=PATH=||p" "$ROOT/systemd/$u" | sed "s|%h|$NH|g")
+  is "with the PATH $u names" 'grep -qF -- "/usr/bin/env PATH=$want bash " "$T/calls"'
+done
+is "the push check cannot ask, over ssh either" 'grep -qxF "unit-push prompt=0 ssh=ssh -o BatchMode=yes" "$T/calls"'
+printf '[core]\n\tsshCommand = ssh -i /srv/demo/key\n' >"$NH/.gitconfig"; : >"$T/calls"; node --home-jobs >"$T/node" 2>&1
+is "and keeps a configured ssh command" 'grep -qxF "unit-push prompt=0 ssh=ssh -i /srv/demo/key -o BatchMode=yes" "$T/calls"'
+rm "$NH/.gitconfig"
 : >"$T/calls"; node >"$T/node" 2>&1; rc=$?
 is "a run without --home-jobs ends 0" '[ $rc = 0 ]'
 for u in $HOMEUNITS; do is "and stops $u" 'grep -qxF "systemctl --user disable --now $u" "$T/calls" && ! enabled "$u"'; done
@@ -139,8 +156,12 @@ refused() {  # <what the refusal says> [install options]: refused with those wor
   local say=$1; shift; : >"$T/calls"
   ! node "$@" >"$T/node" 2>&1 && grep -qF -- "$say" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && ! grep -q "^systemctl" "$T/calls"
 }
-touch "$T/noauth"; is "--home-jobs is refused without a signed-in gh" 'refused "gh is not installed or not signed in" --home-jobs'; rm "$T/noauth"
-touch "$T/nopush"; is "--home-jobs is refused without push access to origin" 'refused "no push access to origin" --home-jobs'; rm "$T/nopush"
+touch "$T/noauth"; is "--home-jobs is refused without a gh signed in for the units, whatever this shell has" 'refused "gh is not installed or not signed in" --home-jobs'; rm "$T/noauth"
+touch "$T/nopush"; is "--home-jobs is refused without push access to origin from a unit" 'refused "no push access to origin" --home-jobs'; rm "$T/nopush"
+printf 'GH_TOKEN=token-for-tests\n' >"$T/unit-env"; is "--home-jobs is refused with a GitHub token in the units' environment" 'refused "the units'"'"' environment holds GH_TOKEN" --home-jobs'; rm "$T/unit-env"
+touch "$T/nomanager"; is "--home-jobs is refused when no user unit can run the checks" 'refused "did not run as a user unit" --home-jobs'; rm "$T/nomanager"
+cp "$NCFG" "$T/ncfg"; : >"$T/calls"; node --home-jobs --check >"$T/node" 2>&1; rc=$?
+is "--check passes and changes nothing" '[ $rc = 0 ] && cmp -s "$T/ncfg" "$NCFG" && ! grep -q "^systemctl" "$T/calls"'
 mv "$DENY" "$T/deny"; is "--home-jobs is refused without a deny list" 'refused "no deny list" --home-jobs'
 printf '# only a comment\n\n' >"$DENY"; is "--home-jobs is refused with a deny list that holds no pattern" 'refused "no deny list" --home-jobs'
 mv "$T/deny" "$DENY"
@@ -156,13 +177,13 @@ if [ -e /etc/shadow ] && [ ! -r /etc/shadow ]; then
   is "refused: a key file this user cannot read" 'refused "--proxy-key-file: /etc/shadow is not readable" --proxy-key-file /etc/shadow'
 fi
 
-# moving the home: the jobs stop before anything that can fail, so a failed run does not leave them running
+# moving the home: the jobs stop before the first change, so a run that fails later does not leave them running
 node --home-jobs >"$T/node" 2>&1 || bad "the home install before the failing run"
-cp "$NH/.claude/settings.json" "$T/nsettings"; printf 'not json\n' >"$NH/.claude/settings.json"
-: >"$T/calls"; node >"$T/node" 2>&1; rc=$?
-is "the failing run fails" '[ $rc != 0 ]'
+: >"$T/calls"; node --check >"$T/node" 2>&1; rc=$?
+is "--check away from home stops nothing" '[ $rc = 0 ] && ! grep -q "^systemctl" "$T/calls"'
+touch "$T/nochmod"; : >"$T/calls"; node >"$T/node" 2>&1; rc=$?; rm "$T/nochmod"
+is "the run that fails at its first change fails" '[ $rc != 0 ]'
 for u in $HOMEUNITS; do is "and has stopped $u" 'grep -qxF "systemctl --user disable --now $u" "$T/calls"'; done
-cp "$T/nsettings" "$NH/.claude/settings.json"
 mkdir -p "$NH/.config/mergequeue"; printf 'mode = "on"\n' >"$NH/.config/mergequeue/o__r.toml"
 cp "$NCFG" "$T/ncfg"; : >"$T/calls"
 is "a merge queue left on is refused away from home, before any change" '! node >"$T/node" 2>&1 && grep -q "merge queue" "$T/node" && cmp -s "$T/ncfg" "$NCFG" && [ ! -s "$T/calls" ]'
@@ -170,6 +191,28 @@ is "and allowed on the home" 'node --home-jobs >"$T/node" 2>&1'
 is "refused: --home-jobs without --node" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" --home-jobs >/dev/null 2>&1'
 is "refused: --node with --mcp-url" '! node --mcp-url https://board.example.test/mcp >/dev/null 2>&1'
 is "refused: --node from a checkout elsewhere" '! run "$ROOT/contrib/member/install.sh" --node --board acme --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" >/dev/null 2>&1'
+
+# the update timer's script, in a clone of a small upstream with the real member files and a stand-in for ../../install.sh
+UP="$T/up"; CO="$T/co"; UH="$T/u"
+gitc() { "$GIT" -C "$UP" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+commit() { gitc add -A && gitc commit -qm "$1"; }
+mkdir -p "$UP/contrib/member" "$UP/systemd" "$UP/web" "$UH/.config/sala-member"
+# only what an install on one machine opens: tests/suites.map is measured from what this suite reads
+cp -r "$ROOT"/contrib/member/{install.sh,update.sh,settings.py,Caddyfile,roles,systemd} "$UP/contrib/member/"
+cp "$ROOT"/systemd/{sala-watch.service,sala-watch.timer,sala-job-failed@.service} "$UP/systemd/"; : >"$UP/web/.keep"
+printf '#!/bin/sh\nmkdir -p "$HOME/.config/salamander" && touch "$HOME/.config/salamander/config"\n' >"$UP/install.sh"; chmod +x "$UP/install.sh"
+"$GIT" init -q -b main "$UP"; commit one; "$GIT" clone -q "$UP" "$CO"
+echo two >"$UP/two"; commit two
+printf '%s\n' --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert /etc/hosts --tls-key /etc/hosts --board acme >"$UH/.config/sala-member/install-args"
+update() { env -i HOME="$UH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$CO/contrib/member/update.sh" </dev/null >"$T/update" 2>&1; }
+at() { "$GIT" -C "$1" rev-parse HEAD; }
+was=$(at "$CO"); rm "$T/closed"; update; rc=$?
+is "an update whose install would refuse fails and leaves the checkout where it was" '[ $rc != 0 ] && [ "$(at "$CO")" = "$was" ] && grep -q "belongs to another user" "$T/update"'
+touch "$T/closed"; update; rc=$?
+is "once it would not, the update moves the checkout and installs" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && [ "$(cat "$UH/.config/sala-member/installed")" = "$(at "$UP")" ]'
+[ $rc = 0 ] || sed 's/^/    /' "$T/update"
+printf '#!/usr/bin/env bash\necho "older install $*" >>"%s/calls"\n' "$T" >"$UP/contrib/member/install.sh"; commit back; : >"$T/calls"; update; rc=$?
+is "an install with no --check is moved to and run, once" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && [ "$(grep -c "^older install " "$T/calls")" = 1 ] && ! grep -q -- --check "$T/calls"'
 
 [ $FAILED = 0 ] && echo "member: all checks passed"
 exit $FAILED
