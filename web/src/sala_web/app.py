@@ -386,7 +386,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = html.replace("{{title}}", htmllib.escape(PT.tab(STATIC, lang, title)))   # last: a name may come from the address, and no placeholder in it is filled
         if "<!--chatface-->" in html:
             html = html.replace("<!--chatface-->", _chat_face())
-        return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+        headers = {"Cache-Control": "no-cache"}
+        if name == "index.html":   # the chat page's cards are pressed: no other site may show this page in a frame of its own
+            headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+        return HTMLResponse(html, headers=headers)
 
     async def sessions_page(request: Request) -> Response:
         # the overview is a view of the main page now; links and bookmarks to /sessions land on it. Relative, so

@@ -60,6 +60,8 @@ def response(static: Path, page: Response, view: str, advanced: bool, asked: Hea
     body = write_in(static, page.body.decode(), view, advanced).encode()
     tag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
     headers = {"Cache-Control": page.headers["cache-control"], "ETag": "W/" + tag}   # weak: the answer may be sent gzipped
+    if "content-security-policy" in page.headers:
+        headers["Content-Security-Policy"] = page.headers["content-security-policy"]
     if tag in (t.strip().removeprefix("W/") for t in asked.get("if-none-match", "").split(",")):
         return Response(status_code=304, headers=headers)
     return Response(body, media_type="text/html", headers=headers)

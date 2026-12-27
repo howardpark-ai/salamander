@@ -50,7 +50,8 @@ def test_the_two_files_are_on_the_layers_include_lines(served):
 def test_the_shared_script_and_the_layer_hand_over_in_one_place_each():
     uses = [line for line in code("app.js") if "SalaAnswerFrame" in line]
     assert uses == ["if (window.SalaAnswerFrame) text = SalaAnswerFrame.hideMarks(text);",
-                    "if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);"]
+                    "if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);",
+                    "if (show && window.SalaAnswerFrame?.covers?.(b)) b.hidden = true;"]
     assert [line for line in code("app.js") if "chatWaitRow(w)" in line] == ["else u.waitList.replaceChildren(...waiting.map((w) => chatWaitRow(w)));"]
     assert [line for line in code("chatlayer.js") if "SalaAnswerFrame" in line] == [
         "const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m).filter((m) => !folded(m.uuid)), redraw) : null;"]
