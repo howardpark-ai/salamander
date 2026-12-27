@@ -194,6 +194,10 @@ ENABLE=(sala-web.socket sala-web.service sala-web-ttyd.service sala-member-proxy
 if [ "$NODE" = 1 ]; then
   link sala-watch.service sala-watch.timer sala-job-failed@.service sala-follow.service
   ENABLE+=(sala-follow.service)
+  # the server a moved or revived session needs, under the unit name `sala watch` starts; a unit already written here stays
+  if [ -L "$UNITS/tmux.service" ] || [ ! -e "$UNITS/tmux.service" ]; then
+    ln -sfn "$HERE/systemd/tmux.service" "$UNITS/tmux.service"; ENABLE+=(tmux.service)
+  fi
   # no update timer: the two machines run one commit, so neither moves on its own
   [ ! -e "$UNITS/sala-member-update.timer" ] || "$SYSTEMCTL" --user disable --now sala-member-update.timer
   if [ "$HOMEJOBS" = 1 ]; then
