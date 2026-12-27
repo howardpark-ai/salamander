@@ -203,6 +203,10 @@ APPD="$NH/.config/demo-app-conf"; APPJ="$APPD/app.json"; APPOPTS=(--github-app-s
 is "without --github-app-slug a node has no token fetch" '[ ! -e "$APPJ" ] && [ ! -e "$NU/sala-github-tokens.timer" ]'
 cp "$NCFG" "$T/ncfg"
 is "refused: --github-app-slug with no stackshot" 'refused "missing programs: stackshot" "${APPOPTS[@]}"'
+mkdir -p "$NH/stackshot/bin"; printf '#!/bin/sh\n' >"$NH/stackshot/bin/stackshot"; chmod +x "$NH/stackshot/bin/stackshot"
+node "${APPOPTS[@]}" >"$T/node" 2>&1; rc=$?
+is "with no stackshot on PATH the fetch unit runs the checkout at ~/stackshot" '[ $rc = 0 ] && grep -q "^ExecStart=$NH/stackshot/bin/stackshot client vm-github-tokens " "$NU/sala-github-tokens.service"'
+rm -r "${NH:?}/stackshot" "${APPD:?}"; rm "${NU:?}"/sala-github-tokens.*; cp "$T/ncfg" "$NCFG"
 printf '#!/bin/sh\necho "stackshot $*" >>"%s/calls"\n[ ! -e "%s/nofetch" ] || exit 1\numask 077; [ "$1 $2 $3" = "client vm-github-tokens --out" ] && echo "{\\"tokens\\":{}}" >"$4"\n' "$T" "$T" >"$T/bin/stackshot"; chmod +x "$T/bin/stackshot"
 for slug in 'a b' 'x"y' ''; do is "refused: --github-app-slug '$slug'" 'refused "--github-app-slug is missing or has a character" --github-app-slug "$slug" --github-app-dir "$APPD"'; done
 is "refused: a slug with no --github-app-dir, or a relative one" 'refused "--github-app-dir is missing" --github-app-slug demo-app && refused "--github-app-dir is missing" --github-app-slug demo-app --github-app-dir conf'

@@ -84,7 +84,8 @@ guest already holds the three files the install asks for:
   `salamander lane default bedrock`. A second install keeps both.
 - **GitHub tokens.** `--github-app-slug SLUG` (the App's slug) with `--github-app-dir DIR` (where your git and
   `gh` tooling reads the App's `app.json`) makes the VM fetch its own short-lived tokens with `stackshot` (on
-  `PATH` at install time, holding the machine's own token) and places no private key. It writes `DIR/app.json`
+  `PATH` at install time, else the checkout above) and places no private key. The fetch uses this VM's machine token,
+  and the server's `[vm_github] machine` setting must name that token. The install writes `DIR/app.json`
   (`tokens_file` and `slug`) and enables `sala-github-tokens.timer`, which runs `stackshot client vm-github-tokens` at boot and every
   30 minutes into `DIR/github-tokens.json`; a token lasts one hour. A failed fetch keeps the old file and leaves
   `sala-github-tokens.service` failed (`systemctl --user --failed`; `journalctl --user -u sala-github-tokens`). An `app.json` that holds

@@ -82,7 +82,8 @@ for dep in tmux python3 git claude uv ttyd caddy; do command -v "$dep" >/dev/nul
 APP="$APPDIR/app.json"
 TOKENS="$APPDIR/github-tokens.json"
 if [ "$SLUGGED" = 1 ]; then
-  STACKSHOT=$(command -v stackshot) || die "missing programs: stackshot"
+  STACKSHOT=$(command -v stackshot) || STACKSHOT="$HOME/stackshot/bin/stackshot"   # its install puts nothing on PATH
+  [ -x "$STACKSHOT" ] || die "missing programs: stackshot (on PATH, or a checkout at $HOME/stackshot)"
   shape "the path of stackshot" "$STACKSHOT" '^/[A-Za-z0-9._/-]+$' "an absolute path of letters, digits and . _ / -"
   # an app.json of this install holds these two fields; anything else in it may be a private key, and is not overwritten
   if [ -e "$APP" ] || [ -L "$APP" ]; then
