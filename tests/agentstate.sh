@@ -15,9 +15,11 @@
 #  - an import failure of stackshot's module writes nothing new (the last good file stays) and logs one line;
 #  - a body over the limit has its briefs shortened (longest first, to 512 bytes, then to none), no agent or state dropped, one log line;
 #  - the contract text, the settings in config.example;
-#  - PARITY with stackshot's own audit: when stackshot's checkout and its virtualenv are on this machine (SALA_PARITY_STACKSHOT, else SALA_STACKSHOT_DIR, else ~/stackshot),
-#    the same fixtures (real transcript folders, real registry rows) are run through the heartbeat and through stackshot's `_mover_subagents` (audit_ticks); the subagents
-#    each lists, and busy against idle, must be the same. A divergence fails. Without the checkout (CI, a test box with no stackshot) the section is skipped, said in its line.
+#  - PARITY with stackshot's own reader: when stackshot's checkout and its virtualenv are on this machine (SALA_PARITY_STACKSHOT, else SALA_STACKSHOT_DIR, else ~/stackshot),
+#    real fixtures (transcript folders, registry rows) are run through the heartbeat, the bytes it posted go through the route's `validate` (service/agent_state.py), and stackshot's
+#    `_mover_subagents` (audit_ticks) reads every agent from that snapshot: the body must be accepted, and subagents, busy, idle and unknown must read as sala wrote them.
+#    stackshot applies no filter of its own to the listed subagents, so what counts from the real `running()` is checked against a table here.
+#    Without the checkout (CI, a test box with no stackshot) the section is skipped, said in its line.
 # SAFETY: HOME is a mktemp -d held with flock and removed on exit; no tmux, no claude, no network; the "panes" are bash subshells held on a fifo (released on exit, never killed
 # by name); the heartbeat runs with no fleet hosts; no git user key is set (identity through the environment, in the sandbox repo only).
 # Usage: bash tests/agentstate.sh   (exit 0 = pass)
@@ -353,10 +355,10 @@ for k in SALA_AGENT_STATE SALA_AGENT_STATE_POST_CMD SALA_AGENT_STATE_TIMEOUT SAL
 done
 grep -q 'agent-state.json' "$ROOT/lib/heartbeat.sh" && grep -q 'agent-state.json' "$ROOT/docs/heartbeat-store.md" && ok "the heartbeat header and docs/heartbeat-store.md name the file" || bad "docs"
 
-echo "== PARITY with stackshot's own audit (the real checkout, when this machine has it)"
+echo "== PARITY with stackshot's own reader (the real checkout, when this machine has it)"
 RPY="$REAL_SS/.venv/bin/python"
 if [ -f "$REAL_SS/stackshot/audit/subagent_tie.py" ] && [ -x "$RPY" ]; then
-    rm -rf "$LIVE" "$HOME/.claude/projects" "$SLP"; mkdir -p "$HOME/.claude/projects" "$SLP"; rm -f "$HOME"/.claude/sessions/*.json; release
+    rm -rf "$LIVE" "$HOME/.claude/projects" "$SLP" "$HOME/pushed.json"; echo ok > "$HOME/push.mode"; mkdir -p "$HOME/.claude/projects" "$SLP"; rm -f "$HOME"/.claude/sessions/*.json; release
     HOLD="$HOME/hold2"; mkfifo "$HOLD"; for _ in $(seq "$NHOLD"); do ( exec 3<>"$HOLD"; read -t 900 -u 3 _x ) & pids+=($!); done
     python3 "$HOME/mk.py" real "${pids[@]}"
     out=$(CK="$REAL_SS" hb); rc=$?
@@ -367,14 +369,19 @@ os.environ["HOME"] = os.environ["HOME"]
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import importlib, types
-from stackshot.service import audit_ticks as at, save_hooks, handoff_hooks
+from stackshot.service import agent_state as route, audit_ticks as at, save_hooks, handoff_hooks
 # the web server installs these at its import (web/wiring.py); only the two this read reaches are given: the audit's module loader and the session-id lookup (none needed here)
 save_hooks._hooks_ = types.SimpleNamespace(audit_mod=lambda name: importlib.import_module("stackshot.audit." + name))
 handoff_hooks._hooks_ = types.SimpleNamespace(session_id=lambda w: "")
+# the server reads only what was pushed: the posted bytes through the route's own check, as `POST /client/agent-state` stores them
+with open(sys.argv[2], encoding="utf-8") as f:
+    snap, why = route.validate(json.load(f))
+if snap is None:
+    sys.exit("stackshot refuses the posted body: " + why)
 now = time.time(); out = {}
-for name in sys.argv[2:]:
+for name in sys.argv[3:]:
     try:
-        subs = at._mover_subagents(name, {}, now)
+        subs = at._mover_subagents(name, now, snap)
     except Exception as e:
         out[name] = "unknown:%s:%s" % (e.__class__.__name__, str(e)[:100])
     else:
@@ -383,25 +390,31 @@ print(json.dumps(out))
 PY
     names=$(JQ 'sorted(d["agents"])' < "$AS" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))')
     # shellcheck disable=SC2086
-    "$RPY" -B "$HOME/parity.py" "$REAL_SS" $names > "$HOME/parity.json" 2> "$HOME/parity.err"; prc=$?
-    [ "$prc" = 0 ] && [ -s "$HOME/parity.json" ] && ok "stackshot's _mover_subagents answered for every agent" || bad "stackshot side: rc=$prc $(tail -3 "$HOME/parity.err")"
+    "$RPY" -B "$HOME/parity.py" "$REAL_SS" "$HOME/pushed.json" $names > "$HOME/parity.json" 2> "$HOME/parity.err"; prc=$?
+    [ "$prc" = 0 ] && [ -s "$HOME/parity.json" ] && ok "stackshot accepts the posted body and its _mover_subagents answered for every agent" || bad "stackshot side: rc=$prc $(tail -3 "$HOME/parity.err")"
     r=$(python3 - "$AS" "$HOME/parity.json" <<'PY'
 import json, sys
 mine = json.load(open(sys.argv[1]))["agents"]; theirs = json.load(open(sys.argv[2]))
 bad = []
+# the categories of real transcript fixtures whose subagent counts, by pane: a quiet or old unreadable one only while the pane is in a turn
+turn = {"fresh", "quiet", "unrd_old", "unrd_fresh", "unrd_bad"}; other = {"fresh", "unrd_fresh", "unrd_bad"}
 for name, a in sorted(mine.items()):
+    _, pane, cat = name.split("-")
+    want = int(cat in (turn if pane == "busy" else other))
+    if len(a["subagents"]) != want: bad.append((name, "sala lists", len(a["subagents"]), "wanted", want))
     t = theirs.get(name)
     got = sorted([s["id"], bool(s.get("quiet")), bool(s.get("unreadable"))] for s in a["subagents"])
     if isinstance(t, str) or t is None:
         if a["state"] != "unknown": bad.append((name, "stackshot " + t + ", sala " + a["state"]))
         continue
+    if a["state"] == "unknown": bad.append((name, "stackshot reads it, sala says unknown"))
     if got != t: bad.append((name, "subagents differ", got, t))
     busy = a["pane"] == "turn" or bool(t)
     if (a["state"] == "busy") != busy: bad.append((name, "state", a["state"], a["pane"], len(t)))
 print(len(mine), "agents compared;", "DIVERGED " + json.dumps(bad) if bad else "same")
 PY
 )
-    case "$r" in *" same") ok "sala's subagent list and busy/idle equal stackshot's audit for every agent: $r" ;; *) bad "parity: $r" ;; esac
+    case "$r" in *" same") ok "stackshot reads sala's subagent list and busy/idle as written, for every agent: $r" ;; *) bad "parity: $r" ;; esac
     n=$(JQ 'sum(len(a["subagents"]) for a in d["agents"].values())' < "$AS"); [ "$n" -gt 5 ] && ok "(the fixtures were not trivial: $n subagents listed in all)" || bad "too few subagents listed: $n"
 else
     echo "  skip parity: no stackshot checkout with a virtualenv at $REAL_SS (set SALA_PARITY_STACKSHOT); a machine with none skips it"
