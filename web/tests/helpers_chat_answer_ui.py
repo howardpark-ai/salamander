@@ -27,6 +27,8 @@ addEventListener("message", (e) => {
 });
 if (FIRST) say(FIRST);
 addEventListener("click", () => note("/heard", { tapped: true }));
+const PRESS = { source: "stackshot", kind: "answer-frame", v: 1, item: ITEM, event: "pressed" };
+if (%(presses)s) addEventListener("pointerdown", () => parent.postMessage(PRESS, "*"), true);
 note("/ready", {});
 </script>
 """
@@ -59,10 +61,10 @@ setInterval(post, 50);   // a change is said by the clock: a headless Chromium d
 class Frames:
     """The stand-in board: `loads` (item, query) of every frame page served, `ready` the loads whose script runs, `heard` what the page posted to a frame,
     `first[item]` what that item's frame says as it loads (None: nothing; unset: open, 200 px high), `sized[item]` makes its page one that says its own
-    height (SIZED)."""
+    height (SIZED), `presses` the items whose frame says `pressed` on a pointerdown, as a board of today does."""
 
     def __init__(self):
-        self.loads, self.ready, self.heard, self.first, self.sized = [], [], [], {}, {}
+        self.loads, self.ready, self.heard, self.first, self.sized, self.presses = [], [], [], {}, {}, set()
         frames = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -80,7 +82,9 @@ class Frames:
                 if item in frames.sized:
                     body = (SIZED % {"item": json.dumps(item), "tall": frames.sized[item], "under": frames.sized[item] + 20}).encode()
                 else:
-                    body = (PAGE % {"item": json.dumps(item), "load": frames.count(item), "first": json.dumps(frames.first.get(item, OPEN))}).encode()
+                    first = json.dumps(frames.first.get(item, OPEN))
+                    body = (PAGE % {"item": json.dumps(item), "load": frames.count(item), "first": first,
+                                    "presses": json.dumps(item in frames.presses)}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
