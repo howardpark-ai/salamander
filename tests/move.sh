@@ -697,7 +697,7 @@ taken "a write through a linked upload folder" "is a link" "$WORK" - uploads "li
 echo keep > "$H2/.local/state/sala-web/uploads/kept"
 taken "an upload that is there with other content" "other content" "$WORK" - uploads "kept"
 mkdir -p "$H2/.local/state/sala-web/uploads/d"
-taken "a folder among the uploads to resume in" "may not run in" "$H2/.local/state/sala-web/uploads/d" - uploads "d/CLAUDE.md"
+taken "a folder among the uploads to resume in" "may not run in" "$H2/.local/state/sala-web/uploads/d" - uploads "e/CLAUDE.md"
 taken "a relative folder to resume in" "may not run in" "work" - projects "$SLUG/$EU.jsonl"
 export SALA_MOVE_MAX_MB=1
 taken "a bundle over the size limit" "is larger than" "$WORK" - uploads "big" 2000000 random
