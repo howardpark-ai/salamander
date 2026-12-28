@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # tests/fixtures/move-harness.sh — sourced by tests/move.sh and tests/movesafe.sh right after tests/lib.sh: two fake hosts on this box (two HOMEs, two
 # private tmux servers, one fake owner server), the transport between them, the pushed work folder and the helpers. It starts both tmux servers.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is a host's compiled fake claude (or move.sh killing its own shell, $$); the tmux servers are private sockets

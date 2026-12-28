@@ -487,7 +487,7 @@ mv_recv_stage() {  # <name> <xfer>, the bundle on stdin → its sha256, once it 
     mv_facts "$b" || refuse_bundle "is not whole, or not one this machine can take"
     mv_uuid_ok "$B_UUID" || refuse_bundle "does not name a conversation id"
     [ "$(mv_py get --bundle "$b" xfer)" = "$xfer" ] && mv_here "$name" "$B_UUID" "$accepted" "$b" &&
-        mv_py verify --bundle "$b" --max-bytes "$((room > 0 ? room : 1))" "${HERE[@]}" || refuse_bundle "is not whole, or not one this machine can take"
+        mv_py verify --bundle "$b" --copied --max-bytes "$((room > 0 ? room : 1))" "${HERE[@]}" || refuse_bundle "is not whole, or not one this machine can take"
     # what would stop the install is refused now, while the move can still be undone
     mv_cwd_ok "$B_CWD" || refuse_bundle "names a folder a moved session may not run in"
     [ -d "$B_CWD" ] || refuse_bundle "names a folder that is not here: $B_CWD"

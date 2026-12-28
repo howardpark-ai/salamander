@@ -429,7 +429,10 @@ def verify(a) -> list[bool]:
     for entry, size, blocks in files:
         out.append(here.writes(entry, blocks))
         sizes[entry["root"]] += size + 4096 if out[-1] else 0
-    fits(a, {getattr(a, r): n for r, n in sizes.items() if n})
+    need = {getattr(a, r): n for r, n in sizes.items() if n}
+    if a.copied:   # finish installs from a copy of the bundle, made beside it
+        need[os.path.dirname(a.bundle)] = os.path.getsize(a.bundle) + 4096
+    fits(a, need)
     return out
 
 
@@ -550,6 +553,7 @@ def main() -> None:
     p.add_argument("--from", dest="from_", default="")
     p.add_argument("--max-bytes", type=int, default=0)
     p.add_argument("--keep-free", type=int, default=0)
+    p.add_argument("--copied", action="store_true")
     a = p.parse_args()
     try:
         verbs[a.cmd](a)

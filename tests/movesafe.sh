@@ -396,6 +396,21 @@ rm -f "${H2:?}/.local/bin/sha256sum" "${BASE:?}/swap.tgz"
 [ "$rc" = 0 ] && [ "$(od -An -c "$H2/.claude/projects/$SLUG/$EU.jsonl" | tr -d ' ')" = 'x\n' ] && ok "what was recorded is what was installed" || bad "swapped after the sum (rc=$rc): $OUT $(od -An -c "$H2/.claude/projects/$SLUG/$EU.jsonl" 2>&1)"
 tm 2 kill-session -t "=$EVIL" 2>/dev/null
 
+echo "== stage takes a bundle only where finish's copy of it fits too"
+EVIL=$N-full; EU=$(uuid 87)
+mkb "$WORK" - uploads "full" 1000000 random; record_put $EVIL box-1 moving
+printf '%s\n' 'import os, runpy, sys, types' 'free = int(sys.argv.pop(1)); sys.argv.pop(0)' 'os.statvfs = lambda path: types.SimpleNamespace(f_bavail=free, f_frsize=1)' \
+    'runpy.run_path(sys.argv[0], run_name="__main__")' > "$BASE/freedisk.py"
+freedisk() {  # <bytes free beyond what a move keeps> → movebundle.py on box-2 sees that much disk
+    printf '#!/bin/bash\ncase "$2" in */movebundle.py) exec %s -I "%s" %s "${@:2}" ;; esac\nexec %s "$@"\n' \
+        "$(command -v python3)" "$BASE/freedisk.py" "$((100 * 1024 * 1024 + $1))" "$(command -v python3)" > "$H2/.local/bin/python3"
+    chmod +x "$H2/.local/bin/python3"
+}
+freedisk 1500000; OUT=$(staged); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "not enough free disk" && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: room for its files but not for the copy" || { bad "no room for the copy (rc=$rc): $OUT"; unstage; }
+freedisk 3000000; OUT=$(staged) && ok "taken: room for both" || bad "room for both: $OUT"
+rm -f "${H2:?}/.local/bin/python3" "${BASE:?}/freedisk.py"; unstage
+
 echo "== a name the receiver never starts is not taken"
 EVIL=$N-nr; EU=$(uuid 86)
 mkb "$WORK" - projects "$SLUG/$EU.jsonl"; record_put $EVIL box-1 moving
