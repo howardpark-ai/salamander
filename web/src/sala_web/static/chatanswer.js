@@ -12,7 +12,8 @@
    in the document: the others are put around it, and the style `order` gives what is seen. A card stands after its message as an element of its own. A strip
    row's frame is made at the row's first opening and then kept, hidden while the row is closed. The row is the one row of both tabs (app.js), drawn once.
 
-   A CARD'S FRAME IN VIEW DOES NOT MOVE (keepPlace()): a finger may be on a button in it. While one is in view, a height change anywhere keeps the one under
+   A CARD'S FRAME IN VIEW DOES NOT MOVE (keepPlace()): a finger may be on a button in it. A card's own link, button or field under a finger is held before
+   any frame (pressed). While a frame is in view, a height change anywhere keeps the one under
    the finger, or last pressed, or else most in view (seenFrame()) where it is, at the thread's end too; a frame made again starts at the height the last one said,
    a changed question keeps its room until the new one says its own, and app.js takes its jump button away while it would lie over a frame (covers()). A new reply still takes a thread at its end to the end
    (chatScroll.heldAt). Room kept for a box that shrank is let go when the box next changes or is out of view (release()).
@@ -154,6 +155,7 @@ window.SalaAnswerFrame = (() => {
   let reading = 0;
   const heights = new Map();  // surface and item page -> the height its frame last said, which a frame made again for it starts at
   const kept = new Set();     // boxes holding the room they had before they shrank (holdStill), until release() or their next change
+  let pressed = null;         // a card's own link, button or field a pointer is down on; the page hears no press inside a frame
   let openId = null, made = 0, redraw = null, ui = null, makeRow = null;   // makeRow: app.js's row maker, given to strip(): a card is drawn with it
 
   const theme = () => {
@@ -266,8 +268,8 @@ window.SalaAnswerFrame = (() => {
     const p = pane(), top = () => held.getBoundingClientRect().top, was = top(), size = p.scrollHeight;
     const room = node.tagName === "IFRAME" ? node.parentElement : node, tall = room.offsetHeight;
     const atEnd = chatScroll.pinned || chatScroll.heldAt === p.scrollTop;
-    // a frame the change took away (a closed question) has nothing to keep still
-    const there = () => cardFrames().includes(held);
+    // a frame or control the change took away (a closed question) has nothing to keep still
+    const there = () => held.getClientRects().length > 0 && getComputedStyle(held).visibility !== "hidden";
     const back = () => { if (there() && top() !== was) p.scrollTop += top() - was; };
     change();
     back();
@@ -303,7 +305,7 @@ window.SalaAnswerFrame = (() => {
       own();
     };
     if (state.tab !== "chat" || !pane().contains(node)) { change(); return; }
-    const held = seenFrame();
+    const held = pressed && pressed.isConnected && pressed.getClientRects().length ? pressed : seenFrame();
     if (held) { holdStill(held, node, change); return; }
     const pinned = chatScroll.pinned;
     const at = !pinned && $("#chat").contains(node) && node.getBoundingClientRect().bottom <= pane().getBoundingClientRect().top ? scrollAnchor() : null;
@@ -821,6 +823,8 @@ window.SalaAnswerFrame = (() => {
     new MutationObserver(layoutSoon).observe($("#chat-strip-wait"), { attributes: true, attributeFilter: ["hidden"], subtree: true });
     new ResizeObserver(layoutSoon).observe(pane());
     pane().addEventListener("scroll", release, { passive: true });
+    pane().addEventListener("pointerdown", (e) => { pressed = e.target.closest(".ans-under a, .ans-under button, .ans-under input"); }, { passive: true });
+    for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => { pressed = null; }, { passive: true });
     measure();
   }
 

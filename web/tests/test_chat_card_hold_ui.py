@@ -5,6 +5,7 @@ Held here:
   - at the thread's end, a frame in view that grows or shrinks stays where it is, and so does one under another card
     that changes;
   - of two frames in view, the one being pressed for the first time or last tapped stays put while the other grows;
+  - a card's own link under a finger stays put while a frame above it grows;
   - a frame made again for an item (a newer reply takes the card) starts at the height the last one said, not at the
     first guess;
   - a frame that says its question changed keeps its room until the new question says its own height;
@@ -186,6 +187,31 @@ def test_the_frame_last_tapped_stays_put_though_another_is_more_in_view(served, 
     for height in (420, 120):
         grow(browser, 0, height)
         assert abs(top(browser, 1) - at) <= 1, (height, at, top(browser, 1))
+
+
+def test_a_press_on_a_cards_own_link_lands_while_the_frame_above_grows(served, browser, monkeypatch, frames):
+    frames.first["2"] = {"state": "signed_out", "height": 100}   # the lower card shows the page's own link, no frame
+    open_answer(browser, served, monkeypatch, [frames.row(1), frames.row(2, "Pick a venue")],
+                replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]", "item#2 too.\n[card: item#2]", LONG))
+    ready(frames, "1")
+    ready(frames, "2")
+    link = f"{CARDS}[1].querySelector('.ans-ask-link')"
+    wait(browser, f"{card_frame(0)}.style.height === '200px' && !!{link}")
+    settle(browser)
+    browser.evaluate(f"(() => {{ const p = document.querySelector('#chat-pane'); p.scrollTop += {card_frame(0)}"
+                     ".getBoundingClientRect().top - p.getBoundingClientRect().top; })()")
+    settle(browser)
+    browser.evaluate(f"window.__hit = 0; {link}.addEventListener('click', (e) => {{ e.preventDefault(); "
+                     "window.__hit++; }); ''")
+    point = browser.evaluate(f"(() => {{ const r = {link}.getBoundingClientRect(); "
+                             "return [Math.round(r.left + 10), Math.round(r.top + r.height / 2)]; })()")
+    at = browser.evaluate(f"Math.round({link}.getBoundingClientRect().top)")
+    touch(browser, "touchStart", point)
+    grow(browser, 0, 420)
+    touch(browser, "touchEnd")
+    settle(browser)
+    now = browser.evaluate(f"Math.round({link}.getBoundingClientRect().top)")
+    assert browser.evaluate("window.__hit") == 1 and abs(now - at) <= 1, (at, now)
 
 
 def test_the_jump_button_never_lies_over_a_cards_frame(served, browser, monkeypatch, frames):
