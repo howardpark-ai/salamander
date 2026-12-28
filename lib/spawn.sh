@@ -258,14 +258,15 @@ name_taken() {  # <name> → 0 when a tmux session or a live claude carries it, 
 numbered_name() {  # <page key> <lead> [except csv] → <base>-N, N the lowest number from 2 that is free (name_taken, and not in the except list); rc 1 when none fits
     # <base> is the lead with a trailing -<digits> cut off only when what is left is itself on the project's agents map (a lead named x-2 numbers as x-3 when x is a lead too);
     # any other lead name is the base whole. A freed number is used again: free means no tmux session, no live claude, no agents map in stackshot's record lists it.
-    local key="$1" lead="$2" skip=",${3:-}," base="$2" n cand rc
+    local key="$1" lead="$2" skip=",${3:-}," base="$2" n cand rc why=""
     if [[ $lead =~ ^(.+)-[0-9]+$ ]]; then project_listing_r "$key" "${BASH_REMATCH[1]}" >/dev/null 2>&1; rc=$?; case "$rc" in 0|5) base=${BASH_REMATCH[1]} ;; esac; fi
     for ((n=2; n<=99; n++)); do
         cand="$base-$n"; [ "${#cand}" -le "$SALA_AGENT_NAME_MAX" ] || break
         case "$skip" in *",$cand,"*) continue ;; esac
+        name_start_ok "$cand" || { why=" ($NAME_WHY)"; continue; }   # another machine's number is passed over
         name_taken "$cand" || { echo "$cand"; return 0; }
     done
-    echo "no free numbered name for $lead on $key" >&2; return 1
+    echo "no free numbered name for $lead on $key$why" >&2; return 1
 }
 suggest_name() {  # <page key> <role> [prefix] [new] [real] → see the header (A PROJECT AGENT, the name); rc 1 only when no free name was found
     local key="$1" role="$2" p="${3:-}" isnew="${4:-0}" real="${5:-0}" rec known=0 n=0 w i cand tail max="$SALA_AGENT_NAME_MAX"
@@ -675,6 +676,7 @@ lane_runs_model "$LANE" "$MODEL" || die "$(lane_fable_refusal "$LANE"): spawn wi
 
 [ "$DRY" = 1 ] || ledger_frozen_die spawn   # a recycle or reboot holds the pane map: nothing half-made; a dry run only looks
 tmux has-session -t "=$NAME" 2>/dev/null && die "tmux session '$NAME' already exists"   # '=': exact, not a prefix (demo vs demo-extra)
+name_start_ok "$NAME" || die "$NAME_WHY"
 shared_name_refuse "$NAME"
 _claude_pids_r _cps || :
 for pid in $_cps; do   # a running claude elsewhere already carrying the name (e.g. a pane renamed by hand)

@@ -293,6 +293,7 @@ mv_recv_check() {  # <name>, the spec on stdin → `ok <this machine's name on t
     while IFS='=' read -r k v; do case "$k" in uuid) uuid=$v ;; cwd) cwd=$v ;; commit) commit=$v ;; sala) sala=$v ;; claude) claude=$v ;; lane) lane=$v ;; kb) kb=$v ;; esac; done
     no() { echo "no $*"; exit 1; }
     owner_gate_on || no "the owner record is off there (SALA_OWNER_GATE)"
+    name_start_ok "$name" || no "$NAME_WHY"
     ledger_frozen && no "its pane map is frozen"
     [ ! -e "$MV_OUT/$name/journal" ] || no "a move of '$name' away from there has not finished (salamander move --settle $name there)"
     [ -z "$(ledger_row "$name")" ] || no "its pane map already has '$name'"
@@ -340,6 +341,7 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
     [ "$R_MACHINE" = "$R_HERE" ] && [ "$R_STATE" = owned ] || die "'$name': the record does not name this machine, so it is not installed"
     if [ ! -e "$b" ]; then [ -n "$(ledger_row "$name")" ] && { echo "$name: already here"; return 0; }; die "'$name': nothing is staged here"; fi
     [ "$(mv_py get --bundle "$b" xfer)" = "$xfer" ] || die "'$name': what is staged here is another transfer"
+    name_start_ok "$name" || die "'$name': not installed — $NAME_WHY"
     mv_uuid_ok "$(mv_py get --bundle "$b" uuid)" || die "'$name': what is staged here does not name a conversation id"
     uuid=$(mv_py get --bundle "$b" uuid); cwd=$(mv_py get --bundle "$b" cwd); awake=$(mv_py get --bundle "$b" awake)
     lane=$(mv_py get --bundle "$b" lane); model=$(mv_py get --bundle "$b" model); effort=$(mv_py get --bundle "$b" effort)
