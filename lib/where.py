@@ -87,7 +87,9 @@ def fleet():
     sys.path.insert(0, HERE)
     try:
         import machines
-        return [m for m in machines.machine_list(os.environ.get("SALA_FLEET_NAMES") or None, os.environ.get("SALA_MACHINE_FOLLOW_MACHINES") or None)
+        known: dict = {}
+        return [dict(m, also=known[m["name"].casefold()])
+                for m in machines.machine_list(os.environ.get("SALA_FLEET_NAMES") or None, os.environ.get("SALA_MACHINE_FOLLOW_MACHINES") or None, also=known)
                 if m.get("name") and not m.get("retired")]
     except Exception:
         return []
@@ -100,7 +102,7 @@ def fleet_names(ms):
 def resolve(word, ms):
     w = word.strip().lower()
     for m in ms:
-        if w in {str(m.get(k)).lower() for k in ("name", "hostname") if m.get(k)}:
+        if w in {str(m.get(k)).lower() for k in ("name", "hostname") if m.get(k)} | m.get("also", set()):
             return m["name"]
     return None
 

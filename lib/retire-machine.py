@@ -107,14 +107,16 @@ class Ctx:
         names = e.get("SALA_FLEET_NAMES") or ""
         follow = e.get("SALA_MACHINE_FOLLOW_MACHINES") or None
         self.paths = self.mod.paths(names or None, follow)
-        self.machines = self.mod.machine_list(names or None, follow) if names else []
+        known: dict = {}
+        self.machines = self.mod.machine_list(names or None, follow, also=known) if names else []
         self.name = name
         self.also = also
+        self.known = known
         key = {name.lower(), *[a.lower() for a in also]}
-        self.entry = next((m for m in self.machines if key & {m["name"].lower(), m["hostname"].lower(), m["ssh"].lower()}), None)
+        self.entry = next((m for m in self.machines if key & known[m["name"].casefold()]), None)
         self.skipped: list[str] = []
         self.needles: list[str] = []
-        for n in [name, *( [self.entry["hostname"], self.entry["ssh"]] if self.entry else [] ), *also]:
+        for n in [name, *( [self.entry["hostname"], self.entry["ssh"], *sorted(known[self.entry["name"].casefold()])] if self.entry else [] ), *also]:
             if n and not valid_name(n):
                 self.skipped.append(f"ignored the name {n!r} the machine files give: it is not a name of {MIN_NAME} or more letters, digits, . _ -")
             elif n and n.lower() not in [x.lower() for x in self.needles]:
@@ -169,6 +171,15 @@ class Ctx:
         low = [n.lower() for n in self.needles]
         if set(low) & self.this_box():
             return "that is this box"
+        words = {self.name.lower(), *[a.lower() for a in self.also]}
+        rows = self.mod.names_rows(self.bases["fleet_names"])
+        for m in self.machines:
+            if m["retired"] or "fleet-names.tsv" not in m["sources"]:
+                continue
+            own = {v.lower() for r in rows if r["name"].casefold() == m["name"].casefold() for v in (r["name"], r["hostname"])}
+            known = self.known[m["name"].casefold()]
+            if self.name.lower() in known - own or (words & known and not words & own):
+                return f"the machine files join it to the live machine {m['name']} only as another of its names; name that machine to retire it"
         for m in self.machines:
             if m["roles"] and {m["name"].lower(), m["hostname"].lower(), m["ssh"].lower()} & set(low):
                 return f"it holds the host role {', '.join(m['roles'])} in the host record"

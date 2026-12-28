@@ -253,6 +253,16 @@ out=$(flock -n "$BK/.lock" env SALA_CONFIG="$CFG" RETIRE_MACHINE_SYSTEMCTL="$T/b
 [ "$rc" = 75 ] && has "$out" "another retire-machine is running" && [ -e "$LIVE/d" ] && ok "a held lock: exit 75, nothing removed" || bad "held lock: rc=$rc $out"
 has "$(env SALA_CONFIG="$CFG" "$SALA" retire-machine --help 2>&1)" "75" && has "$(env -u TMUX SALA_CONFIG="$CFG" "$SALA" op --help --full 2>&1)" "exit 75" && ok "exit 75 is in the verb's help and in sala op's" || bad "75 is not documented in the help"
 
+echo "== another name of a live row's Host block does not retire the row"
+build; printf 'newbox-os\tnewbox\tn\tactive\n' >> "$D/fleet-names.tsv"
+printf '%s\n' '' 'Host newbox oldbox' '    HostName newbox.example.invalid' >> "$D/ssh/fleet.conf"; before=$(tree)
+rm_run oldbox
+[ "$rc" = 3 ] && has "$out" "only as another of its names" && [ "$(tree)" = "$before" ] && [ ! -e "$BK" ] && ok "NAME is the other name: refused, nothing changed" || bad "retire by the other name: rc=$rc $out"
+rm_run no-such-box --also oldbox
+[ "$rc" = 3 ] && [ "$(tree)" = "$before" ] && ok "--also alone is the other name: refused too" || bad "retire by --also the other name: rc=$rc $out"
+rm_run newbox --also oldbox --dry-run
+[ "$rc" = 0 ] && ok "the row's own name with the other one is planned" || bad "retire by the row's name: rc=$rc $out"
+
 echo "== the queue knows the verb"
 out=$(env -u TMUX SALA_CONFIG="$CFG" "$SALA" op --help --full 2>&1)
 has "$out" "retire-machine NAME [--also WORD]" && ok "sala op --help --full shows the verb's shape" || bad "op help lacks the verb"
