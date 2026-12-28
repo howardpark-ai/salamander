@@ -3,7 +3,8 @@
 # Usage: sudo contrib/member/builder-tools.sh USER
 # USER owns ~/salamander (and ~/stackshot, when cloned). Run it from a checkout USER cannot write: it runs as root. It may be run again.
 # It installs a C compiler, node and npm, database clients, gh (nobody is signed in) and Chromium, makes a missing browser fail
-# the web page tests, caps the memory of each tmux pane, and turns the repositories' own commit hooks on in USER's clones.
+# the web page tests, caps the memory of each tmux pane, turns the repositories' own commit hooks on in USER's clones, and, when
+# stackshot is cloned, downloads for USER the Chromium of the Playwright version stackshot locks (USER needs uv).
 set -euo pipefail
 
 die() { echo "builder-tools: $1" >&2; exit 2; }
@@ -34,4 +35,12 @@ printf '[Scope]\nMemoryMax=8G\nMemorySwapMax=1G\n' >"$etc/systemd/user/tmux-spaw
 for repo in "$home/salamander" "$home/stackshot"; do
   [ ! -d "$repo/.githooks" ] || runuser -u "$user" -- git -C "$repo" config core.hooksPath .githooks
 done
+# stackshot's page checks launch Playwright's own Chromium. The version is read from the clone's uv.lock, so none is written here,
+# and the environment is the one its tests/run-suite uses. It runs as USER, so the download lands in USER's cache.
+if [ -f "$home/stackshot/uv.lock" ]; then
+  runuser -u "$user" -- env HOME="$home" PATH="$home/.local/bin:$PATH" UV_PROJECT_ENVIRONMENT="$home/.cache/stackshot/test-venv" \
+    uv run --directory "$home/stackshot" --locked --only-group tests playwright install chromium
+else
+  echo "builder-tools: $home/stackshot is not cloned, so Playwright's Chromium was not downloaded. Clone it and run this again."
+fi
 echo "builder-tools: done for $user. The memory cap and the test setting reach sessions started after a restart."

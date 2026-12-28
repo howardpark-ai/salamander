@@ -92,9 +92,11 @@ and restarts the VM:
     sudo /path/to/checkout/contrib/member/builder-tools.sh NAME
 
 It installs a C compiler, node and npm, database clients, `gh` (nobody signed in) and Chromium, caps each tmux pane at 8 GB, turns the
-repositories' commit hooks on in the user's clones, and sets `SALA_TEST_BROWSER=required`.
+repositories' commit hooks on in the user's clones, and sets `SALA_TEST_BROWSER=required`. With stackshot cloned it also downloads, for
+that user, Playwright's Chromium for stackshot's page checks, at the version stackshot's `uv.lock` pins (the user needs `uv`). Run it
+again after that pin moves.
 
-First put stackshot on the VM, which the recipe does not place, and join it with a token minted for this VM. For
+First, before that script, put stackshot on the VM, which the recipe does not place, and join it with a token minted for this VM. For
 `--github-app-slug` below, the checkout must include the `vm-github-tokens` command (howardpark-ai/stackshot pull request 1932,
 merged).
 
