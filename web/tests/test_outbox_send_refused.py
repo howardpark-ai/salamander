@@ -1,5 +1,5 @@
-"""A message the pane's input box did not take through the mod: no Enter was pressed, so it is typed again, a few times, and
-never reported as "can not tell". One whose outcome is unknown is delivered once the transcript shows it.
+"""A message the pane's input box did not take through the mod: no Enter was pressed, so it is typed again,
+a few times, and never reported as "can not tell". One whose outcome is unknown is delivered once the transcript shows it.
 
 The pane is the made-up screen of helpers_outbox_send.py; the mod is a stand-in for modbox.fill and modbox.draft.
 """
@@ -9,13 +9,13 @@ import time
 
 import pytest
 from sala_web import modbox as MB
-from helpers_outbox_send import append, cancel, env, settled, transcript, until, user_line  # noqa: F401  (env: a fixture)
+from helpers_outbox_send import append, cancel, env, settled, transcript, until, user_line  # noqa: F401  (a fixture)
 
 
 @pytest.fixture
 def mod(env):
-    """The pane's mod over the made-up pane. `misses` fills of a text get no answer; `clear_answers` says whether the clear after
-    one does. With `late`, the first look at the box after an Enter still sees the text, which then goes in."""
+    """The pane's mod over the made-up pane. `misses` fills of a text get no answer; `clear_answers` says whether
+    the clear after one does. With `late`, the first look at the box after an Enter still sees the text, which then goes in."""
     state = {"misses": 0, "clear_answers": True, "fills": 0, "late": False}
 
     def filled(text):
@@ -101,7 +101,7 @@ def test_the_line_of_a_later_message_with_the_same_words_does_not_settle_the_fai
 
 
 @pytest.mark.parametrize("first_is_delivered", [False, True])
-def test_the_line_of_an_earlier_message_with_the_same_words_does_not_settle_the_failed_one(env, mod, first_is_delivered):
+def test_an_earlier_message_s_line_with_the_same_words_does_not_settle_the_failed_one(env, mod, first_is_delivered):
     env.post("please look")
     assert until(lambda: [m["state"] for m in env.msgs()] == ["queued"]), env.msgs()
     if first_is_delivered:
@@ -118,7 +118,7 @@ def test_the_line_of_an_earlier_message_with_the_same_words_does_not_settle_the_
 
 
 def test_a_retry_whose_box_emptied_late_is_not_typed_again(env, mod):
-    """An Enter was pressed and the clear after it got no answer; the text then goes in while the Retry is on its way."""
+    """An Enter was pressed and the clear after it got no answer; the text goes in while the Retry is on its way."""
     env.pane.swallow, mod["clear_answers"], mod["late"] = True, False, True
     env.post("please look")
     assert until(lambda: [m["state"] for m in env.msgs()] == ["failed"]), env.msgs()

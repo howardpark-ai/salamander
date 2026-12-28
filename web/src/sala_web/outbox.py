@@ -63,7 +63,7 @@ REASONS = ("asleep",           # the session sleeps: its pane has no Claude (the
            "draft",            # the terminal's input line holds text that sala could not clear (`detail` is that text)
            "ahead")            # an earlier message waits first
 RETAIN_S = 6 * 3600            # a delivered, withdrawn or failed entry stays this long (the page shows the last states, then it is gone)
-SETTLE_WATCH_S = 3600      # how long after its failure a message of unknown outcome is still looked for in the transcript
+SETTLE_WATCH_S = 3600      # how long after its failure a message of unknown outcome is looked for in the transcript
 MAX_ENTRIES = 200
 MAX_TEXT = 200_000
 MAX_UNREAD = 1000              # chat-store lines of dropped entries that were never delivered, kept per session (not_read)
@@ -147,8 +147,8 @@ class Outbox:
         changed = False
         for e in entries:
             if e["state"] == TYPING:
-                e.update(state=FAILED, reason=None, error="sala-web restarted while this message was being typed; it may or may not have been sent",
-                         why="unsure", updated=self._clock())
+                e.update(state=FAILED, reason=None, why="unsure", updated=self._clock(),
+                         error="sala-web restarted while this message was being typed; it may or may not have been sent")
                 changed = True
         return changed
 
@@ -283,7 +283,7 @@ class Outbox:
         return None
 
     def names_with_work(self) -> list[str]:
-        """Sessions that have a held, typing or queued entry: the ones with something for the sender or the transcript check to do."""
+        """Sessions that have a held, typing or queued entry: those the sender or the transcript check has work for."""
         self._scan()
         return [n for n, box in self._boxes.items() if any(e["state"] in (HELD, TYPING, QUEUED) for e in box)]
 
@@ -447,17 +447,20 @@ def tap_view(msgs: list[dict]) -> list[dict]:
 
 
 # ── what the page is given ────────────────────────────────────────────────────────────────────────────────
-PUBLIC = ("id", "cid", "text", "uploads", "state", "reason", "detail", "error", "created", "updated", "sentAt", "attempts", "resent", "why")
+PUBLIC = ("id", "cid", "text", "uploads", "state", "reason", "detail", "error", "created", "updated", "sentAt", "attempts", "resent",
+          "why")
 
 
 def unsettled(entries: list[dict], now: int) -> list[dict]:
-    """The failed entries of unknown outcome that the transcript may still show (SETTLE_WATCH_S from the failure), each with `sentAt` set to when
-    it was written: no line before that is its own. One whose words were written again later is left out: that line may be the later one's."""
+    """The failed entries of unknown outcome that the transcript may still show (SETTLE_WATCH_S from the failure), each with
+    `sentAt` set to when it was written: no line before that is its own. One whose words another entry also has (unless
+    withdrawn) is left out: the line may be that one's."""
     out = []
     for i, e in enumerate(entries):
         if e["state"] != FAILED or e.get("why") != "unsure" or now - e.get("updated", 0) > SETTLE_WATCH_S * 1000:
             continue
-        if not any(x["state"] != WITHDRAWN and norm_text(x["text"]) == norm_text(e["text"]) for x in entries[i + 1:]):
+        others = entries[:i] + entries[i + 1:]
+        if not any(x["state"] != WITHDRAWN and norm_text(x["text"]) == norm_text(e["text"]) for x in others):
             out.append({**e, "sentAt": e.get("created")})
     return out
 

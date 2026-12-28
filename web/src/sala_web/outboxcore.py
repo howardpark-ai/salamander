@@ -80,8 +80,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
 
     def _outcome(resp: Response) -> tuple[str, str | None, str, str]:
         """What `_send_locked` answered, as (kind, reason, detail, error). kind: ok (typed and submitted), key (a dialog's option was pressed),
-        hold (nothing was typed: wait), refused (the box did not take it and no Enter was pressed: type it again), pasted (typed, not
-        submitted: the text may sit in the box), fail."""
+        hold (nothing was typed: wait), refused (the box did not take it and no Enter was pressed: type it again),
+        pasted (typed, not submitted: the text may sit in the box), fail."""
         try:
             body = json.loads(bytes(resp.body))
         except ValueError:
@@ -160,7 +160,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                     reason = None
                 elif reason in (None, "draft"):
                     st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False, why="unsure",
-                                  error="the message left the pane's input box and sala can not tell whether it was sent")
+                                  error="the message left the pane's input box and "
+                                        "sala can not tell whether it was sent")
                     continue
             elif reason == "draft" and not _box_kept(name, pane):
                 reason = None     # text in the input line is not the owner's: it is cleared below, never waited for
@@ -189,10 +190,12 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 st.outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="", sentAt=int(time.time() * 1000))
             elif kind == "refused":
                 n = cur.get("refused", 0) + 1
-                if n < REFUSED_TRIES:     # typed again at a later tick; text the clear left in the box is cleared first, as any is
-                    st.outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="", pasted=False, refused=n)
+                if n < REFUSED_TRIES:     # typed again at a later tick; text left in the box is cleared first, as any is
+                    st.outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="",
+                                     pasted=False, refused=n)
                 else:
-                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False, refused=n, why="notTaken",
+                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="",
+                                     pasted=False, refused=n, why="notTaken",
                                      error="the pane's input box did not take the message; not sent")
                 return
             elif kind == "pasted":
@@ -208,8 +211,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
     async def _track(name: str, s: S.Session | None) -> None:
         """Messages sent and not yet shown by the transcript: a user line (or a queued_command attachment) that has them makes them delivered. A
         message the session's process never read (the process ended, and the transcript has the CLI's enqueue line for it and no line that took
-        it) is lost with that process: it is held again and sent again. No other evidence moves it; with none it stays queued.
-        A failed one whose outcome is unknown (why "unsure") is delivered by the same user line; with none it stays failed."""
+        it) is lost with that process: it is held again and sent again. No other evidence moves it; with none it stays
+        queued. A failed one of unknown outcome (why "unsure") is delivered by the same user line, else stays failed."""
         queued = sorted((e for e in st.outbox.entries(name) if e["state"] == OB.QUEUED), key=lambda e: e.get("sentAt") or 0)
         unsure = OB.unsettled(st.outbox.entries(name), int(time.time() * 1000))
         looked = queued + unsure
