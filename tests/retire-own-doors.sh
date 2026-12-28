@@ -157,6 +157,41 @@ TOLD=$(grep "sala op $IDS\]" "$SLOG" | head -1)
 has "$TOLD" "a builder machine's shell ended a throwaway" && ! has "$TOLD" "the session ended a throwaway" && ok "the reply says a shell ended it, not a session" || bad "reply: rc=$rc — ${TOLD:-nothing told: $(tail -3 "$HOME/.claude/salamander-op.log")}"
 dropall
 
+echo "== a builder machine with no project record at all: the shell door still ends a throwaway"
+REC="$HOME/.local/state/stackshot/projects.json"
+TAGGED=1 spawn sala-plain-norec "$(uuid 420)" >/dev/null || bad "spawn norec"
+record_set missing
+for st in stale garbage; do
+    record_set "$st"
+    SALA_OP_SHELL_THROWAWAY=on refuse "a record that is there and $st" "could not confirm that 'sala-plain-norec' is unlisted" "" retire sala-plain-norec --from sala-test-owner
+done
+record_set fresh; chmod 000 "$REC"
+SALA_OP_SHELL_THROWAWAY=on refuse "a record that is there and may not be read" "could not confirm that 'sala-plain-norec' is unlisted" "" retire sala-plain-norec --from sala-test-owner
+chmod 600 "$REC"; record_set missing; ln -s "$HOME/no-such-record" "$REC"
+SALA_OP_SHELL_THROWAWAY=on refuse "a record that is a link to nothing" "could not confirm that 'sala-plain-norec' is unlisted" "" retire sala-plain-norec --from sala-test-owner
+rm -f "$REC"
+refuse "no record, the setting off" "pass --words in a plain shell" "" retire sala-plain-norec --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "no record: a Claude session's call gains nothing" "could not confirm that 'sala-plain-norec' is unlisted" "$PO" retire sala-plain-norec --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "no record: a project agent" "is a project agent" "" retire sala-test-proj --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "no record: a side session" "is a side session" "" retire sala-test-sidey --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "no record: an untagged row whose name is no throwaway's" "name is not a throwaway's" "" retire sala-plain-nospawn --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-plain-norec --from sala-test-owner; IDS=$ID
+[ "$RC" = 0 ] && [ -n "$IDS" ] && [ "$(mval "$IDS" nowords)" = "$NW_SHELL" ] && ok "no record: a tagged throwaway of any name is queued from a plain shell" || bad "no record, tagged: rc=$RC — $OUT"
+record_set stale
+rc=$(SALA_OP_SHELL_THROWAWAY=on runop "$IDS")
+[ "$(dval "$IDS" state)" = stuck ] && tmux has-session -t =sala-plain-norec 2>/dev/null && ok "the runner asks again: a stale record by then ends nothing" || bad "stale at run time: rc=$rc state=$(dval "$IDS" state)"
+record_set missing; dropall
+SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-plain-norec --from sala-test-owner; IDS=$ID
+rc=$(SALA_OP_SHELL_THROWAWAY=on runop "$IDS")
+[ "$(dval "$IDS" state)" = "done" ] && ! tmux has-session -t =sala-plain-norec 2>/dev/null && ok "no record: queued and run: done, session gone" || bad "no record run: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+dropall
+# an untagged throwaway name, with a stackshot client that does not answer and no file copy
+printf 'import sys\nsys.exit(1)\n' > "$HOME/deaf-client.py"
+SALA_STACKSHOT_CLIENT="$HOME/deaf-client.py" SALA_RECORD_LIVE_TTL=0 SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-test-nospawn --from sala-test-owner
+[ "$RC" = 0 ] && [ -n "$ID" ] && [ "$(mval "$ID" nowords)" = "$NW_SHELL" ] && ok "no record and stackshot not answering: an untagged throwaway name is queued" || bad "no record, deaf client: rc=$RC — $OUT"
+dropall
+record_set fresh
+
 echo "== the reason door: a revive of live sessions with --item or --why is queued with no words (the words policy; every other verb keeps the refusal)"
 RA=sala-test-theirs; RB=sala-test-own2; RC_=sala-plain-nospawn   # three live rows (and tmux sessions) to revive; owner and other ask
 nstart() { local n; n=$(grep -c "^start $1" "$FAKE_LOG" 2>/dev/null); echo "${n:-0}"; }   # <uuid> → how many times that fake claude was started
