@@ -6033,7 +6033,8 @@ lane_fallback_auto() {
 # near its weekly limit, in three steps over an ordered list of lanes (SALA_BACK_LANE_ORDER, first = home):
 #   1. the home lane's "This week" limit reaches SALA_BACK_LANE_THRESHOLD percent       → the back agents move to the second lane;
 #   2. a pane running on the second lane is stopped on its cap (the limit watch's state) → they move to the third;
-#   3. the home lane's weekly limit resets (a fresh reading in a new window, under the threshold) → all of them move home.
+#   3. the home lane's weekly limit resets (a fresh reading in a new window, under the threshold; or, AN EARLY RESET that keeps the window: one
+#      SALA_BACK_LANE_DROP points or more under the window's highest reading, back_lane_usage) → all of them move home.
 # Jobs (`lane exec`, `sala job`), SALA_LANE_FALLBACK and the dormant record are not part of it; the FRONT agents are part of it only through the
 # second, higher threshold below (THE FRONT STEP) and the step home. OFF by default.
 # A PINNED session (THE PINNED SESSIONS above) is never moved by it: back_lane_movers puts it in BL_PINNED and every outcome line that moves
@@ -6062,7 +6063,7 @@ lane_fallback_auto() {
 # further from home than where the agents stand (back_lane_substitute); the rule's lane then becomes the fallback, and the outcome line and the
 # dry run name the lane actually used and why. With no such fallback nothing moves and one notice says why. The catch-up does the same.
 # A back agent SPAWNED lands on the rule's lane, the home lane while they stand at home (spawn.sh, back_lane_spawn_lane). A failed, missing, stale or
-# expired reading, or a dormant home lane, moves nobody. THE CATCH-UP (`back_lane_catchup`): a step fires once per window, so while the rule
+# expired reading, or a dormant home lane, moves nobody. THE CATCH-UP (`back_lane_catchup`): a step fires once per window (an early reset arms them all again), so while the rule
 # has the agents off home a pass that finds one still on the wrong side (it had no role, or no pane, when the step fired) moves it to the rule's
 # lane, once per step (state key `queued`: <lane>|<window>|<names>). It moves nobody while the home lane's CURRENT "This week" figure is under the
 # threshold (or unreadable), and skips a name whose lane was set after the step (moved_at) by anything but sala-watch's own operation (lanes.log).
@@ -6093,6 +6094,7 @@ lane_fallback_auto() {
 : "${SALA_BACK_LANE_THRESHOLD:=90}"
 : "${SALA_BACK_LANE_FRONT_THRESHOLD:=95}"
 : "${SALA_BACK_LANE_MAX_AGE:=1800}"
+: "${SALA_BACK_LANE_DROP:=20}"           # points under the window's highest reading that count as a reset; off or 0: only a new window does
 : "${SALA_BACK_LANE_STATE:=$SALA_STATE_DIR/back-lane.state}"
 : "${SALA_BACK_LANE_REFRESH_URL:=}"      # where the watch asks for a fresh reading: empty = sala-web's socket (SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock); a socket path, an http(s) base URL, or off
 : "${SALA_BACK_LANE_REFRESH_EVERY:=120}" # seconds between two asks
@@ -6286,11 +6288,54 @@ back_lane_movers() {
 }
 # back_lane_same_window <key> <recorded> → 0 when the two window keys name the same weekly window (the endpoint's reset time moves by fractions of a second)
 back_lane_same_window() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" -lt $(( $2 + 3600 )) ] && [ "$1" -gt $(( $2 - 3600 )) ]; }
+# back_lane_usage <dry 0|1> <percent> <window key>: what every usable home reading goes through. It keeps the window's highest percent (state `peak`,
+# <window>|<percent>; a step 1 that fired in this window says it reached the threshold, recorded or not). Usage only climbs inside a window, so a
+# reading SALA_BACK_LANE_DROP points or more under that high, and under the threshold, is a reset (an early one keeps its reset time): the steps are
+# armed again, and `drop` (<window>|<high>) remembers it until the step home is taken, or until usage is back at the threshold. BL_DROP_FROM = the
+# high while such a reset is pending, else empty. A dry run writes nothing. Only a reading back_lane_reading accepted comes here.
+BL_DROP_FROM=""
+back_lane_usage() {
+    local dry=$1 pct=$2 win=$3 n=$SALA_BACK_LANE_DROP p d pw hi="" i c
+    BL_DROP_FROM=""
+    p=$(back_lane_get peak); pw=${p%%|*}
+    if back_lane_same_window "$win" "$pw"; then hi=${p#*|}; else pw=$win; fi
+    if back_lane_same_window "$win" "$(back_lane_get f1)" && [ "${hi:-0}" -lt "$SALA_BACK_LANE_THRESHOLD" ]; then hi=$SALA_BACK_LANE_THRESHOLD; fi
+    d=$(back_lane_get drop)
+    if back_lane_same_window "$win" "${d%%|*}" && [ "$pct" -lt "$SALA_BACK_LANE_THRESHOLD" ]; then BL_DROP_FROM=${d#*|}; d=keep; fi
+    case "$n" in ''|*[!0-9]*) n=0;; esac
+    if [ "$n" -gt 0 ] && [ -n "$hi" ] && [ $((hi - pct)) -ge "$n" ] && [ "$pct" -lt "$SALA_BACK_LANE_THRESHOLD" ]; then
+        BL_DROP_FROM=$hi
+        [ "$dry" = 1 ] && return 0
+        c=$(back_lane_idx "$(back_lane_current)")
+        for i in "${!BL_ORDER[@]}"; do   # at home f0 stays: the front home catch-up reads it
+            { [ "$i" -gt 0 ] || [ "$c" -gt 0 ]; } && [ -n "$(back_lane_get "f$i")" ] && back_lane_put "f$i" ""
+        done
+        back_lane_put blocked ""
+        [ "$c" -gt 0 ] || for i in front_window fqueued fblocked; do [ -z "$(back_lane_get "$i")" ] || back_lane_put "$i" ""; done
+        back_lane_put drop "$win|$hi"; back_lane_put peak "$pw|$pct"
+        return 0
+    fi
+    [ "$dry" = 1 ] && return 0
+    [ "$d" = keep ] || [ -z "$d" ] || back_lane_put drop ""
+    for i in unread_since unread_told; do [ -z "$(back_lane_get "$i")" ] || back_lane_put "$i" ""; done
+    { [ -n "$hi" ] && [ "$hi" -ge "$pct" ]; } || hi=$pct
+    [ "$p" = "$pw|$hi" ] || back_lane_put peak "$pw|$hi"
+}
+# back_lane_unread <why>: off home with a home reading that cannot be used, a reset cannot be seen (sala-web never renews a sign-in: with no session on the
+# home lane it expires). Said once, after twice SALA_BACK_LANE_MAX_AGE of it; the next usable reading clears it.
+back_lane_unread() {
+    local now since; _now_r now; since=$(back_lane_get unread_since)
+    [ -n "$since" ] || { back_lane_put unread_since "$now"; return 0; }
+    [ $((now - since)) -ge $((SALA_BACK_LANE_MAX_AGE * 2)) ] && [ -z "$(back_lane_get unread_told)" ] || return 0
+    back_lane_put unread_told 1
+    echo "notice: the $(lane_shown "${BL_ORDER[0]}") lane's weekly usage has had no usable reading since $(back_lane_when "$since") ($1), so a reset cannot be seen and the agents stay off it; an expired sign-in renews when a session on that lane runs"
+}
 back_lane_commit() {  # <step> <target> <window key> <target's place> [<the names queued, space-separated>] — the rule's state after a step; a step home clears the way out
     back_lane_put lane "$2"; back_lane_put moved_at "$(printf '%(%s)T' -1)"; back_lane_put "f$4" "$3"; back_lane_put blocked ""
     [ -z "$(back_lane_get hqueued)" ] || back_lane_put hqueued ""   # the home catch-up's list is per stay at home: any step clears it (a step 3 writes its own right after)
     if [ "$1" = 3 ]; then
         back_lane_put window ""; back_lane_put queued ""
+        [ -z "$(back_lane_get drop)" ] || back_lane_put drop ""
         local k; for k in front_window fqueued fblocked; do [ -z "$(back_lane_get "$k")" ] || back_lane_put "$k" ""; done   # the front step's record goes with the way out (written only if it was)
     else
         [ "$1" != 1 ] || back_lane_put window "$3"
@@ -6370,7 +6415,7 @@ back_lane_tick_steps() {
     back_lane_order || { echo "idle: SALA_BACK_LANE_ORDER names fewer than two lanes ($SALA_BACK_LANE_ORDER)"; return 0; }
     case "$SALA_BACK_LANE_THRESHOLD" in ''|*[!0-9]*) echo "idle: SALA_BACK_LANE_THRESHOLD is not a whole number ($SALA_BACK_LANE_THRESHOLD)"; return 0;; esac
     _now_r now; home=${BL_ORDER[0]}; cur=$(back_lane_current); ci=$(back_lane_idx "$cur")
-    target=""; why=""; stp=""; key=""; rd=""; pct=""
+    target=""; why=""; stp=""; key=""; rd=""; pct=""; BL_DROP_FROM=""
     if ! lane_dormant "$home"; then   # a due reading is asked for first (the steps read the file)
         out=$(back_lane_refresh "$home" "$([ "$dry" = 1 ] && echo --dry-run)"); [ -z "$out" ] || echo "$out"
     fi
@@ -6379,9 +6424,13 @@ back_lane_tick_steps() {
         # STEP 3: the home lane's window rolled over: a fresh reading in a window later than the one it left, under the threshold
         if ! lane_dormant "$home" && rd=$(back_lane_reading "$home"); then
             IFS=$'\t' read -r st pct win rst <<< "$rd"
-            if [ "$win" -gt $(( w0 + 3600 )) ] && [ "$pct" -lt "$SALA_BACK_LANE_THRESHOLD" ]; then
+            back_lane_usage "$dry" "$pct" "$win"
+            if [ "$pct" -lt "$SALA_BACK_LANE_THRESHOLD" ] && { [ "$win" -gt $(( w0 + 3600 )) ] || [ -n "$BL_DROP_FROM" ]; }; then
                 target=$home; stp=3; key=$win; why="the $(lane_shown "$home") lane's weekly limit has reset (now $pct%, next reset $(back_lane_when "$rst"))"
+                [ -z "$BL_DROP_FROM" ] || why="the $(lane_shown "$home") lane's weekly usage fell from $BL_DROP_FROM% to $pct% within the same window, which counts as a reset (next reset $(back_lane_when "$rst"))"
             fi
+        elif ! lane_dormant "$home" && [ "$dry" = 0 ]; then
+            back_lane_unread "${rd#bad$'\t'}"
         fi
         # STEP 2: a pane running on the current lane is stopped on its cap, after the move onto it
         if [ -z "$target" ] && [ $((ci + 1)) -lt "${#BL_ORDER[@]}" ] && stp2=$(back_lane_stopped "$cur" "$moved_at"); then
@@ -6392,6 +6441,7 @@ back_lane_tick_steps() {
         if lane_dormant "$home"; then echo "idle: the $(lane_shown "$home") lane is dormant: nobody moves by the rule"; return 0; fi
         if ! rd=$(back_lane_reading "$home"); then echo "idle: no usable $(lane_shown "$home") reading: ${rd#bad$'\t'}"; return 0; fi
         IFS=$'\t' read -r st pct win rst <<< "$rd"
+        back_lane_usage "$dry" "$pct" "$win"
         if [ "$pct" -ge "$SALA_BACK_LANE_THRESHOLD" ]; then
             target=${BL_ORDER[1]}; stp=1; key=$win; why="the $(lane_shown "$home") lane's weekly limit is at $pct% (threshold $SALA_BACK_LANE_THRESHOLD%, it resets $(back_lane_when "$rst"))"
         fi
@@ -6399,7 +6449,7 @@ back_lane_tick_steps() {
     [ -n "$target" ] || { echo "idle: the back agents stay on the $(lane_shown "$cur") lane${pct:+ ($(lane_shown "$home") at $pct%)}"; [ "$ci" -gt 0 ] && back_lane_catchup "$cur" "$dry"; return 0; }
     # once per window: the step's own record (f<place of the target>) holds the window it fired for
     ti=$(back_lane_idx "$target"); f=$(back_lane_get "f$ti")
-    if back_lane_same_window "$key" "$f"; then echo "idle: step $stp already fired in this weekly window"; [ "$ci" -gt 0 ] && back_lane_catchup "$cur" "$dry"; return 0; fi
+    if { [ "$stp" != 3 ] || [ -z "$BL_DROP_FROM" ]; } && back_lane_same_window "$key" "$f"; then echo "idle: step $stp already fired in this weekly window"; [ "$ci" -gt 0 ] && back_lane_catchup "$cur" "$dry"; return 0; fi
     # the target must work: active and ready. A dormant one is never moved onto: its fallback takes the agents instead (back_lane_substitute);
     # with none that can, or a target that cannot launch, one notice per window and step, no move, the state unchanged
     picked=$target; pti=$ti
@@ -6584,6 +6634,7 @@ back_lane_front_fire() {
 back_lane_front_catchup() {
     local cur=$1 dry=$2 fw now q ql qw qn n out late=() tgt sub=""
     fw=$(back_lane_get front_window); [ -n "$fw" ] || return 0
+    [ -z "$(back_lane_get drop)" ] || return 0     # an early reset: they are on their way home
     _now_r now; [ "$now" -lt "$fw" ] || return 0   # the window it fired in is over
     tgt=$cur
     if lane_dormant "$cur"; then   # the rule's lane went dormant after the move: a straggler goes to its fallback, never onto it
@@ -6658,7 +6709,7 @@ back_lane_spawn_lane() {
 back_lane_front_spawn_lane() {
     back_lane_on || return 1; back_lane_order || return 1; back_lane_front_threshold || return 1
     local c fw now; c=$(back_lane_current); [ "$c" != "${BL_ORDER[0]}" ] || return 1
-    fw=$(back_lane_get front_window); [ -n "$fw" ] || return 1
+    fw=$(back_lane_get front_window); [ -n "$fw" ] && [ -z "$(back_lane_get drop)" ] || return 1
     _now_r now; [ "$now" -lt "$fw" ] || return 1
     lane_dormant "$c" && return 1; lane_check "$c" >/dev/null 2>&1 || return 1
     echo "$c"
