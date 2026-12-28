@@ -152,7 +152,7 @@ def test_the_first_rows_follow_every_saved_choice(served, browser, scripts, grou
     save(served, laneOrder=LANE_ORDER, agentsGroup=group, agentsFolded=folded, lang=lang)
     browser.send("Runtime.enable")
     browser.send("Network.enable")
-    browser.send("Network.setBlockedURLs", {"urls": [CDN + "*"]})   # the saved web font is not to be had here
+    browser.send("Network.setBlockedURLs", {"urls": [FONT_FILES]})   # the saved web font is not to be had here
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STORED_JS})
     open_held(browser, served, "overview", size, scripts=scripts, stub=MIXED if scripts == BODY_SCRIPTS else MIXED + SLOW)
@@ -386,23 +386,23 @@ def test_nothing_is_drawn_ahead_of_an_app_that_has_already_arrived(served, brows
     assert rows(browser, view), "the app draws them"
 
 
-# The web font, late. The CDN is answered here: the stylesheet at once, with a face of the page's own name whose file is D2Coding set at 130%
+# The web font, late. Its files are answered here: the stylesheet at once, with a face of the page's own name whose file is D2Coding set at 130%
 # (far wider and taller than any machine's face, so a swap under a drawn page moves it), and the file's bytes when the test lets them go.
-CDN = "https://cdn.jsdelivr.net/"
+FONT_FILES = "*/static/fonts/pretendard/*"
 LATE_CSS = ("@font-face{font-family:'Pretendard Variable';font-display:swap;font-weight:45 920;size-adjust:130%;"
-            "src:url(../../../packages/late.woff2) format('woff2')}")
+            "src:url(late.woff2) format('woff2')}")
 SHIFT_JS = """window.__shift = 0;
 new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__shift += e.value; }).observe({ type: 'layout-shift', buffered: true });"""
 WEB_FACE_IN = "[...document.fonts].some((f) => f.family.includes('Pretendard') && f.status === 'loaded')"
 
 
-def answer_cdn(browser, files: list[str], hold: bool) -> None:
-    """Answer what the page has asked of the CDN since the last call; with `hold`, a font file is not answered yet (its request's id goes to `files`)."""
+def answer_font(browser, files: list[str], hold: bool) -> None:
+    """Answer what the page has asked of the font's files since the last call; with `hold`, a font file is not answered yet (its request's id goes to `files`)."""
     browser.send("Browser.getVersion")   # reads what the browser has sent so far, events included
     for e in [e for e in browser.events if e.get("method") == "Fetch.requestPaused"]:
         browser.events.remove(e)
         rid, url = e["params"]["requestId"], e["params"]["request"]["url"]
-        if url.endswith(".css"):
+        if ".css" in url:
             fulfil(browser, rid, LATE_CSS.encode(), "text/css")
         elif hold:
             files.append(rid)
@@ -412,13 +412,13 @@ def answer_cdn(browser, files: list[str], hold: bool) -> None:
 
 def fulfil(browser, rid: str, body: bytes, kind: str) -> None:
     browser.send("Fetch.fulfillRequest", {"requestId": rid, "responseCode": 200, "body": base64.b64encode(body).decode(),
-                                          "responseHeaders": [{"name": "Content-Type", "value": kind}, {"name": "Access-Control-Allow-Origin", "value": "*"}]})
+                                          "responseHeaders": [{"name": "Content-Type", "value": kind}]})
 
 
 def answer_until(browser, files: list[str], hold: bool, expr: str) -> bool:
     end = time.time() + 20
     while time.time() < end:
-        answer_cdn(browser, files, hold)
+        answer_font(browser, files, hold)
         if browser.evaluate(expr) and (files or not hold):
             return True
         time.sleep(0.05)
@@ -431,13 +431,13 @@ def answer_until(browser, files: list[str], hold: bool, expr: str) -> bool:
 def test_a_web_font_that_comes_late_moves_nothing_on_a_first_visit_and_is_used_on_the_next(served, browser, view, size, lang):
     put_advanced(served, True)
     save(served, lang=lang)
-    browser.fallback_face()   # no face from the test browser's own store: it is the CDN's here
+    browser.fallback_face()   # no face from the test browser's own store: it is the one answered here
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS if view == "overview" else JOBS})
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SHIFT_JS})
     browser.width, browser.height = size
     browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
-    browser.send("Fetch.enable", {"patterns": [{"urlPattern": CDN + "*"}]})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": FONT_FILES}]})
     held: list[str] = []
     try:
         browser.send("Page.navigate", {"url": served["url"] + "/" + view})

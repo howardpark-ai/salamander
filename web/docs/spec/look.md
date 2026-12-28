@@ -20,6 +20,8 @@ one row per agent, and controls are 44 px (32 px with a mouse); a button in a on
   `@font-face` for the code face and what a rule on the scale cannot make: the two button levels, the tinted tags, the link rule, the
   orange, the update strip's Reload as a solid main button, the 32 and 44 px controls (`--ctl`, by pointer; a button in a one-line row (the composer's Send, the update strip's Reload) is the exception under a finger: it takes `.slim-touch` from `style.css`, see *The slim touch control*), lane cards three to a row, Agents as rows on a phone, the scroll gutter. The page's
   inline icons are drawn on the 24 grid, and `app.js` draws its check mark at the same 2 px stroke.
+- `static/fonts/pretendard/` is the text face (Pretendard's variable dynamic subset, written by `tools/vendor_font.py`; its
+  licence is `LICENSE.txt` there). The page asks no other host for it.
 - `static/fonts/D2Coding-Regular.woff2` is the code face; `OFL.txt` beside it is its licence (the SIL Open Font License 1.1), which
   travels with the font.
 

@@ -14,6 +14,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import pageversion as PV
 from sala_web.config import Settings
 
 KEPT = "private, max-age=31536000, immutable"
@@ -68,6 +69,13 @@ def test_the_font_and_icons_a_page_names_are_kept_without_rechecking(site, page,
     found = pictures(client, page)
     assert {address.split("?")[0] for address in found} == {"static/" + file for file in files}
     assert {address: caching(client, address) for address in found} == dict.fromkeys(found, KEPT)
+
+
+def test_every_text_face_file_is_named_by_its_own_version():
+    folder = A.STATIC / "fonts" / "pretendard"
+    named_files = dict(re.findall(r"url\(([\w.]+)\?v=(\w+)\)", (folder / "pretendard.css").read_text()))
+    assert set(named_files) == {p.name for p in folder.glob("*.woff2")}
+    assert all(PV.current(A.STATIC, f"fonts/pretendard/{name}", version) for name, version in named_files.items()), "run tools/vendor_font.py"
 
 
 def test_a_new_font_gets_a_new_address(site):

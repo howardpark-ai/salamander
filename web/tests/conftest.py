@@ -350,9 +350,8 @@ CHAT_READY = ("document.querySelectorAll('#chat > .msg').length >= 1 && !!state.
               "!(window.SalaThreadLayer && SalaThreadLayer.settling())")
 
 # Chromium's switches for a test browser: it asks nothing of an outside server. Its proxy is a port nothing listens on (Chromium never proxies
-# this machine's own addresses), so a request to anywhere else fails at once. The app's page links its text face's stylesheet on a CDN, and one
-# that did not answer held the load event back until a wait for a ready page ran out. The tests get that face from fonts/ (PAGE_FONT_SCRIPT). A test
-# that needs an outside address answers it itself (Fetch.fulfillRequest), which is asked before the request leaves.
+# this machine's own addresses), so a request to anywhere else fails at once, and none holds a page's load event back until a wait for a ready page runs
+# out. A test that needs an outside address answers it itself (Fetch.fulfillRequest), which is asked before the request leaves.
 OFFLINE_ARGS = ["--proxy-server=http://127.0.0.1:9"]
 
 # A Chromium given no --user-data-dir makes a `scoped_dir*` profile of its own under ~/.config and ~/.cache and leaves the cache there when it
@@ -392,8 +391,8 @@ def _new_profile() -> tuple[str, int]:
 
 
 def _page_font_script() -> str:
-    """JS for every new document of a test browser: the page's own text face. Its stylesheet is on the CDN, which a test browser does not
-    reach, so the Latin subsets of Pretendard 1.3.9 are kept in fonts/ (SIL Open Font License, fonts/LICENSE-pretendard.txt); pretendard.txt
+    """JS for every new document of a test browser: the page's own text face. A first visit draws in the machine's own face (index.html), so the
+    Latin subsets of Pretendard 1.3.9 in fonts/ (SIL Open Font License, fonts/LICENSE-pretendard.txt) are added to each document; pretendard.txt
     names each file and its unicode-range. Hangul is drawn in the machine's own face."""
     fonts = Path(__file__).parent / "fonts"
     faces = [(base64.b64encode((fonts / name).read_bytes()).decode(), rng)
@@ -487,7 +486,7 @@ class CDP:
         self.font_script = self.send("Page.addScriptToEvaluateOnNewDocument", {"source": PAGE_FONT_SCRIPT})["identifier"]
 
     def fallback_face(self) -> None:
-        """Draw the documents loaded from now on in the machine's own face, as a user's browser does when the font's server is unreachable."""
+        """Draw the documents loaded from now on in the machine's own face, as a user's browser does on a first visit."""
         self.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": self.font_script})
 
     def __getattr__(self, name: str):

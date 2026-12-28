@@ -84,7 +84,7 @@ def errors_of(browser) -> list[str]:
             out.append("exception: " + str(p["exceptionDetails"].get("exception", {}).get("description") or p["exceptionDetails"].get("text"))[:200])
         elif m == "Runtime.consoleAPICalled" and p.get("type") == "error":
             out.append("console.error: " + " ".join(str(a.get("value", a.get("description", ""))) for a in p.get("args", []))[:200])
-        elif m == "Log.entryAdded" and p["entry"].get("level") == "error" and "cdn.jsdelivr.net" not in p["entry"].get("url", "") + p["entry"].get("text", ""):
+        elif m == "Log.entryAdded" and p["entry"].get("level") == "error":
             out.append("log: " + p["entry"].get("text", "")[:120] + " " + p["entry"].get("url", "")[:120])
     browser.events.clear()
     return out
@@ -98,10 +98,6 @@ def test_each_page_fits_the_window_draws_its_column_loads_the_code_face_and_logs
     browser.send("Log.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": "window.open = () => null;"})
-    # the page links one external stylesheet (the text face's CDN): blocked, so the run needs no network and the
-    # entry it logs for it is told apart below
-    browser.send("Network.enable")
-    browser.send("Network.setBlockedURLs", {"urls": ["https://cdn.jsdelivr.net/*"]})
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": width <= 760})
     seen = []
     for name, address, ready, col in PAGES:

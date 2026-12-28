@@ -328,7 +328,7 @@ def by_case(got: dict) -> dict:
     return {m["uuid"][2:]: m for m in got["msgs"]}
 
 
-# The page's text is set in web fonts that arrive after the first layout (Pretendard's subsets from a CDN, D2Coding from the
+# The page's text is set in web fonts that arrive after the first layout (Pretendard's subsets and D2Coding from the
 # server, both font-display: swap). A swap changes the text's widths, and so where a link breaks, with no change of the chat's
 # width: the chat's width observer never asks markWrappedLinks (app.js) again, and .wrapped keeps what the fallback font laid
 # out. How late the fonts come depends on the machine and its network; on a slow CI runner a link of the "pages" case read one
@@ -590,11 +590,11 @@ def test_a_footer_link_gains_and_loses_its_wrapped_mark_as_the_chat_width_change
     assert seen == {320: [True, True], 1280: [False]}, seen
 
 
-# The web fonts, held back. Pretendard's stylesheet comes from a CDN: here it is answered at once with a face of the same name
+# The web fonts, held back. Pretendard's stylesheet is answered at once with a face of the same name
 # whose file is not (a held request), so the page lays out on the fallback font; the file is then answered with D2Coding's, set
 # at 300% (size-adjust), which makes every footer text far wider and so breaks the links the fallback font left on one line.
-CDN = "https://cdn.jsdelivr.net/"
-FAKE_FONT = CDN + "test/pretendard-variable.woff2"
+FONT_FILES = "*/static/fonts/pretendard/*"
+FAKE_FONT = "late.woff2"
 FAKE_CSS = ('@font-face{font-family:"Pretendard Variable";src:url("%s") format("woff2");font-weight:45 920;'
             'font-display:swap;size-adjust:300%%}' % FAKE_FONT)
 FOOTER_LINKS = r"""
@@ -620,7 +620,7 @@ def test_a_footer_link_is_marked_again_when_a_web_font_swaps_in(served, advanced
     browser.fallback_face()   # the face arrives late here, from the answers below
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": "localStorage.setItem('sala.font', '1')"})   # a browser that has had it: a first visit swaps none in
-    browser.send("Fetch.enable", {"patterns": [{"urlPattern": CDN + "*"}]})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": FONT_FILES}]})
     held: list[str] = []
     seen = 0
 
@@ -634,12 +634,11 @@ def test_a_footer_link_is_marked_again_when_a_web_font_swaps_in(served, advanced
             if e.get("method") != "Fetch.requestPaused":
                 continue
             rid, url = e["params"]["requestId"], e["params"]["request"]["url"]
-            if url == FAKE_FONT:
+            if url.endswith("/" + FAKE_FONT):
                 held.append(rid)
-            elif url.endswith(".css"):
+            elif ".css" in url:
                 browser.send("Fetch.fulfillRequest", {"requestId": rid, "responseCode": 200, "body": base64.b64encode(FAKE_CSS.encode()).decode(),
-                                                      "responseHeaders": [{"name": "Content-Type", "value": "text/css"},
-                                                                          {"name": "Access-Control-Allow-Origin", "value": "*"}]})
+                                                      "responseHeaders": [{"name": "Content-Type", "value": "text/css"}]})
             else:
                 browser.send("Fetch.continueRequest", {"requestId": rid})
 
@@ -656,8 +655,7 @@ def test_a_footer_link_is_marked_again_when_a_web_font_swaps_in(served, advanced
     assert one_line, ("no footer link fits one line on the fallback font, nothing could be left unmarked", before)
     font = (STATIC / "fonts" / "D2Coding-Regular.woff2").read_bytes()
     browser.send("Fetch.fulfillRequest", {"requestId": held[0], "responseCode": 200, "body": base64.b64encode(font).decode(),
-                                          "responseHeaders": [{"name": "Content-Type", "value": "font/woff2"},
-                                                              {"name": "Access-Control-Allow-Origin", "value": "*"}]})
+                                          "responseHeaders": [{"name": "Content-Type", "value": "font/woff2"}]})
     c = by_case(probe(browser, remark=False))
     after = [a for m in c.values() for d in m["mds"] if "footer" in d["cls"].split() for a in d["links"]]
     assert len(after) == len(before["links"]), (len(after), len(before["links"]))

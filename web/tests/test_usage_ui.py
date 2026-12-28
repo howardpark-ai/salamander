@@ -188,19 +188,18 @@ def test_the_tab_reads_when_it_opens_and_on_reload_and_the_other_tabs_never_read
     assert browser.evaluate("window.__usFetches") == 2 and browser.evaluate('document.querySelector("#ov-usage").offsetParent') is None
 
 
-def test_the_report_is_drawn_while_the_cdns_font_stylesheet_has_not_answered(served, browser):
-    """The text face's stylesheet comes from a CDN. A script waits for every stylesheet before it that applies to the screen, so a slow answer there
+def test_the_report_is_drawn_while_the_font_stylesheet_has_not_answered(served, browser):
+    """The text face's stylesheet can be slow. A script waits for every stylesheet before it that applies to the screen, so a slow answer there
     held the whole app back and the tab drew no table. Here the request is held and nothing answers it."""
-    browser.send("Fetch.enable", {"patterns": [{"urlPattern": "https://cdn.jsdelivr.net/*"}]})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": "*/static/fonts/pretendard/pretendard.css*"}]})
     try:
         browser.send("Page.enable")
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": "localStorage.setItem('sala.font', '1')"})   # the page links it in its head
         open_tab(served, browser, DESKTOP)
         assert any(e.get("method") == "Fetch.requestPaused" for e in browser.events), "the stylesheet was not held"
-        held = next(e for e in browser.events if e.get("method") == "Fetch.requestPaused")   # answered now, late: no test reaches the CDN
+        held = next(e for e in browser.events if e.get("method") == "Fetch.requestPaused")   # answered now, late
         browser.send("Fetch.fulfillRequest", {"requestId": held["params"]["requestId"], "responseCode": 200, "body": "",
-                                              "responseHeaders": [{"name": "Content-Type", "value": "text/css"},
-                                                                  {"name": "Access-Control-Allow-Origin", "value": "*"}]})
+                                              "responseHeaders": [{"name": "Content-Type", "value": "text/css"}]})
     finally:
         browser.send("Fetch.disable")
     wait(browser, '[...document.styleSheets].some((s) => (s.href || "").includes("pretendard") && s.media.mediaText === "all")',
