@@ -161,4 +161,22 @@ for how, job in (("a repository variable", {"runs-on": "${{ fromJSON(vars.LIGHT_
 opened = {**flows, SELFTEST: {**flows[SELFTEST], True: ["repository_dispatch", "pull_request"]}}
 check("the self-test workflow, once a pull request can start it, fails the check", SELFTEST in [b[0] for b in self_hosted(opened, "pull_request", "refs/pull/7/merge", "false")])
 
+# The advisory review holds a model token and may write on pull requests, so a hosted runner is not enough: no job of it runs for a vm/ head, on any of its triggers.
+def job_runs(job, action, head_ref, label):
+    """what the job's `if` gives for this pull_request event; a name or a shape this does not read raises"""
+    values = {"github.event.pull_request.draft": False, "github.event.pull_request.head.repo.full_name": "o/r", "github.repository": "o/r",
+              "github.event.pull_request.head.ref": head_ref, "github.event.action": action, "github.event.label.name": label}
+    e = re.sub(r"!(?!=)", " not ", str(job.get("if", "true")).replace("&&", " and ").replace("||", " or "))
+    e = re.sub(r"\bgithub\.[\w.]+", lambda m: f"values[{m[0]!r}]", e)
+    return bool(eval(e.strip(), {"__builtins__": {}}, {"values": values, "false": False, "true": True, "startsWith": lambda s, p: s.lower().startswith(p.lower())}))
+
+
+review = flows["advisory-review.yml"]
+check("the advisory review is started by pull_request only", triggers(review) == ["pull_request"], triggers(review))
+for action in review.get("on", review.get(True))["pull_request"]["types"]:
+    label = "review" if action == "labeled" else None
+    for jid, job in review["jobs"].items():
+        check(f"the advisory review job {jid} does not run for a vm/ branch on {action}", not job_runs(job, action, "vm/box/fix", label))
+        check(f"the advisory review job {jid} still runs for another branch on {action}", job_runs(job, action, "feat/a", label))
+
 sys.exit(1 if failed else 0)
