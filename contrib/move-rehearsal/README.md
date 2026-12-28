@@ -35,7 +35,8 @@ could resume, and no journal or staged copy is left.
 A case also fails when a machine gives no answer to a check, or when any check sees two live copies, counted by conversation and
 by session name. An unknown point or mode, or an empty selection, is refused before anything runs.
 
-`--reuse` runs again on VMs the script has set up, and refuses one without its mark (`~/.move-rehearsal`). `--out DIR` holds
+`--reuse` runs again on VMs the script has set up, and refuses one without its mark (`~/.move-rehearsal`). It keeps what is
+installed there; with `--ref` it checks that ref out and installs it on both again. `--out DIR` holds
 `results.tsv` and one log per case. All cases take about an hour. The exit code is 1 unless every case asked for passed; a failed
 case's session is left as it is. Remove the VMs afterwards.
 

@@ -10,12 +10,12 @@ usage="usage: rehearse.sh --key KEYFILE --a VM=ADDR --b VM=ADDR --server IP:PORT
 POINTS="after-journal after-moving after-stop after-pack after-stage after-aside after-commit after-finish dest-before-install dest-mid-install dest-after-row dest-after-install dest-after-resume dest-after-done"
 BOTH="after-aside after-commit dest-mid-install dest-after-resume"   # the points where both machines are also lost at once
 STACKSHOT=e7994ef0e53afcfae304cff07d57f4e05838ef57   # the stackshot commit the stand-in's owner record and the nodes' checkout come from
-KEY="" SERVER="" A="" B="" REF=origin/main OUT="" ONLY="" ONLYSET="" REUSE=""
+KEY="" SERVER="" A="" B="" REF=origin/main OUT="" ONLY="" ONLYSET="" REUSE="" REFSET=""
 while [ $# -gt 0 ]; do
     [ "$1" != --reuse ] || { REUSE=1; shift; continue; }
     [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
     case "$1" in
-        --key) KEY=$2 ;; --a) A=$2 ;; --b) B=$2 ;; --server) SERVER=$2 ;; --ref) REF=$2 ;; --out) OUT=$2 ;; --only) ONLY=$2 ONLYSET=1 ;;
+        --key) KEY=$2 ;; --a) A=$2 ;; --b) B=$2 ;; --server) SERVER=$2 ;; --ref) REF=$2 REFSET=1 ;; --out) OUT=$2 ;; --only) ONLY=$2 ONLYSET=1 ;;
         *) echo "$usage" >&2; exit 2 ;;
     esac
     shift 2
@@ -323,7 +323,8 @@ EOF
 done
 say "stand-in and two nodes, salamander $REF; logs in $OUT"
 server_up
-if [ -z "$REUSE" ]; then node_setup "$AN" "$AA"; node_setup "$BN" "$BA"
+# --reuse with --ref sets the two up again: what was installed there follows the ref, not only the checkout
+if [ -z "$REUSE" ] || [ -n "$REFSET" ]; then node_setup "$AN" "$AA"; node_setup "$BN" "$BA"
 else token_place "$AN" "$AA"; token_place "$BN" "$BA"; fi
 transport_setup
 tunnel_up
