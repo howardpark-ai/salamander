@@ -1,0 +1,179 @@
+"""The chat page words a failure itself, in the screen's language, and says what is known.
+
+The wake band and the status line under the composer never show the server's English. A failed "!"
+command says why when the server clearly refused it, and "could not confirm" only when the outcome is
+unknown. Drawn in a headless Chromium (conftest.py: `served`, `browser`) and skipped without one.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from conftest import NAME
+from helpers_board_items_ui import wait_for
+from helpers_i18n_browser import choose
+from helpers_question_card_ui import choice, serve_card
+from helpers_sleeper_transcript import open_sleeper, readable  # noqa: F401
+from helpers_sleeping_sessions import slept, wake  # noqa: F401
+from helpers_waiting_ui import STUB, msg, opened, show
+from test_composer_editable import enter, typed
+from test_image_shrink import start
+
+HANGUL = re.compile("[\uac00-\ud7a3]")
+ENGLISH = "zebra quartz words of the server"
+STATUS = "document.querySelector('#send-status').textContent"
+BAND = "document.querySelector('#sleep-band').textContent"
+RETRY_KO = "\ub2e4\uc2dc \uc2dc\ub3c4"
+NOT_SENT_KO = "\ubcf4\ub0b4\uc9c0 \ubabb"
+CONFIRM_KO = "\uba85\ub839\uc774 \uc2e4\ud589\ub410\ub294\uc9c0 \ud655\uc778\ud558\uc9c0 \ubabb\ud588\uc5b4\uc694."
+
+# requests whose URL holds `part` are answered here: a status and a JSON body, or no answer at all (status 0)
+ANSWER = """(() => { const real = window.fetch;
+  window.fetch = (u, o) => !String(u).includes(%s) || (%s && (o || {}).method !== "POST") ? real(u, o)
+    : %d === 0 ? Promise.reject(new TypeError("Failed to fetch"))
+    : Promise.resolve(new Response(%s, { status: %d, headers: { "Content-Type": "application/json" } }));
+  return true; })()"""
+
+
+def answering(browser, part: str, status: int, body: dict | str | None = None, post_only: bool = True) -> None:
+    raw = body if isinstance(body, str) else json.dumps(body or {})
+    assert browser.evaluate(ANSWER % (json.dumps(part), "true" if post_only else "false", status, json.dumps(raw), status))
+
+
+def worded(text: str) -> None:
+    assert HANGUL.search(text) and ENGLISH not in text, text
+
+
+# ── the wake band ───────────────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("post", [
+    (409, {"ok": False, "code": "refused", "error": ENGLISH}),
+    (502, {"ok": False, "code": "error", "error": ENGLISH}),
+    (0, None),
+    "the queued operation fails",
+], ids=["refused", "error", "no-answer", "op-failed"])
+def test_a_failed_wake_is_worded_by_the_page(readable, wake, browser, post):  # noqa: F811
+    open_sleeper(browser, readable)
+    choose(browser, "ko")
+    if isinstance(post, str):
+        wake.mode("queued")
+        wake.op("stuck", ENGLISH)
+    else:
+        answering(browser, "api/wake", *post)
+    browser.evaluate("document.querySelector('#sleep-band .wake-btn').click()")
+    assert wait_for(browser, "document.querySelector('#sleep-band').classList.contains('failed')", 20.0)
+    korean = browser.evaluate(BAND)
+    worded(korean)
+    choose(browser, "en")
+    assert wait_for(browser, f"{BAND}.includes('Could not wake')", 20.0), browser.evaluate(BAND)
+    english = browser.evaluate(BAND)
+    assert ENGLISH not in english and not HANGUL.search(english), english
+
+
+# ── the status line under the composer ──────────────────────────────────────────────────────────────────────
+def test_a_send_now_refusal_the_page_has_no_words_for(served, browser):
+    opened(browser, served)
+    choose(browser, "ko")
+    show(browser, msg(1, "one more thing", "queued"))
+    answering(browser, "/send-now", 409, {"ok": False, "code": "notYetKnown", "error": ENGLISH})
+    browser.evaluate("document.querySelector('#chat button.send-now').click()")
+    assert wait_for(browser, f"{STATUS} !== ''", 10.0)
+    worded(browser.evaluate(STATUS))
+
+
+@pytest.mark.parametrize("status", [404, 409, 502, 0])
+def test_a_question_cards_answer_that_did_not_go(served, browser, status):
+    serve_card(browser, choice())
+    opened(browser, served, stub=False)
+    choose(browser, "ko")
+    assert wait_for(browser, "!!document.querySelector('.q-card button.q-opt')", 20.0)
+    answering(browser, "/dialog", status, {"ok": False, "error": ENGLISH})
+    browser.evaluate("document.querySelector('.q-card button.q-opt').click()")
+    assert wait_for(browser, f"{STATUS} !== ''", 10.0)
+    line = browser.evaluate(STATUS)
+    worded(line)
+    assert not re.search(r"[A-Za-z]{4,}", line), line
+
+
+@pytest.mark.parametrize("status", [413, 415, 507, 500])
+def test_an_image_the_server_refuses(served, browser, status):
+    start(served, browser)
+    choose(browser, "ko")
+    answering(browser, "api/upload", status, {"ok": False, "error": ENGLISH})
+    browser.evaluate("(async () => feed(await makeImage(40, 40, 'gradient', 'image/png', 'a.png')))()")
+    assert wait_for(browser, f"{STATUS} !== ''", 10.0)
+    worded(browser.evaluate(STATUS))
+
+
+@pytest.mark.parametrize("status", [413, 507])
+def test_a_file_the_server_refuses(served, browser, status):
+    start(served, browser)
+    choose(browser, "ko")
+    # a file goes up in an XMLHttpRequest, for its progress
+    browser.evaluate("""window.XMLHttpRequest = class {
+      upload = {}; open() {} setRequestHeader() {} abort() {}
+      send() { this.status = %d; this.responseText = %s; setTimeout(() => this.onload(), 0); } }; ''"""
+                     % (status, json.dumps(json.dumps({"ok": False, "error": ENGLISH}))))
+    browser.evaluate("(async () => feed(new File(['x'], 'a.txt', { type: 'text/plain' })))()")
+    assert wait_for(browser, f"{STATUS} !== ''", 10.0)
+    worded(browser.evaluate(STATUS))
+    worded(browser.evaluate("document.querySelector('#chips .chip').textContent"))
+
+
+# ── a "!" command that failed ───────────────────────────────────────────────────────────────────────────────
+def failed_bang(browser, status: int, body: dict | str | None) -> dict:
+    """The failed bubble of a "!" command whose send got this answer."""
+    answering(browser, "/send", status, body)
+    name = json.dumps(NAME)
+    browser.evaluate(f"{{ const p = {{ id: ++pendingSeq, session: {name}, text: '! ls', status: 'sending', "
+                     "sentAt: Date.now(), images: [] }; state.pending.push(p); redrawPending(p); "
+                     "document.querySelector('#chat').append(p.node); deliver(p); window.__p = p; } ''")
+    assert wait_for(browser, "__p.status === 'failed'", 10.0)
+    return browser.evaluate("({ note: __p.node.querySelector('.note.err').textContent, "
+                            "buttons: [...__p.node.querySelectorAll('.note-actions button')].map((b) => b.textContent) })")
+
+
+REFUSED = [(404, "notLive"), (409, "noPane"), (409, "dialog"), (409, "noInput"), (409, "inputBox"), (409, "notTaken"),
+           (400, "fileMissing"), (401, None)]
+
+
+def test_a_refused_bang_command_says_why_and_offers_no_retry(served, browser):
+    opened(browser, served)
+    choose(browser, "ko")
+    notes = {}
+    for status, why in REFUSED:
+        got = failed_bang(browser, status, {"ok": False, "error": ENGLISH, **({"why": why} if why else {})})
+        worded(got["note"])
+        assert CONFIRM_KO not in got["note"] and RETRY_KO not in got["note"] and len(got["buttons"]) == 2, (why, got)
+        notes[why] = got["note"]
+    assert len(set(notes.values())) == len(REFUSED), notes
+
+
+@pytest.mark.parametrize("answer", [
+    (502, {"ok": False, "error": ENGLISH, "why": "tmux"}),
+    (502, "<html>bad gateway</html>"),
+    (500, {"ok": False, "error": ENGLISH}),
+    (0, None),
+], ids=["tmux", "proxy", "server-error", "no-answer"])
+def test_a_bang_command_with_an_unknown_outcome_says_it_could_not_confirm(served, browser, answer):
+    opened(browser, served)
+    choose(browser, "ko")
+    got = failed_bang(browser, *answer)
+    assert got["note"].startswith(CONFIRM_KO), got
+
+
+# ── two Korean lines ────────────────────────────────────────────────────────────────────────────────────────
+def test_two_failed_row_lines_read_as_not_sent_and_without_a_gap(served, browser):
+    opened(browser, served)
+    note = "document.querySelector('#chat > .msg.local.failed .note.err').textContent"
+    for lang in ("en", "ko"):
+        choose(browser, lang)
+        # a row from the server's list carries no status code
+        show(browser, {**msg(1, "hello", "failed", error=ENGLISH), "why": "noReason"})
+        line = browser.evaluate(note)
+        assert "  " not in line, line
+    assert line.count("\ubcf4\ub0b4") == 1 and NOT_SENT_KO in line, line   # "send" once
+    show(browser, {**msg(1, "hello", "failed", error=ENGLISH), "why": "takeBackUnread", "updated": 99})
+    assert NOT_SENT_KO in browser.evaluate(note)

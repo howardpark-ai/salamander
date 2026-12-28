@@ -68,9 +68,9 @@ def test_the_button_posts_to_the_sessions_route_and_a_refusal_is_said_in_the_pag
     answer(browser, 502, error="tmux failed: gone", code="tmux", detail="gone")
     got = browser.evaluate(PRESS)
     assert got["label"] == KO["app.sendnow.button"] and got["status"] == said("ko", "tmux", detail="gone"), got
-    answer(browser, 409, error="a reason of a newer server", code="notYetKnown")     # no words for it: the server's own
+    answer(browser, 409, error="a reason of a newer server", code="notYetKnown")     # no words for it: the status, not the server's English
     got = browser.evaluate(PRESS)
-    assert got["status"] == KO["app.sendnow.failed"].replace("{error}", "a reason of a newer server"), got
+    assert got["status"] == KO["app.sendnow.failed"].replace("{error}", KO.get("app.why.http", "").replace("{status}", "409")), got
     got = browser.evaluate(PRESS)                       # the next press is taken: the old reason goes
     assert got["status"] == "" and len(got["sent"]) == 4, got
 
