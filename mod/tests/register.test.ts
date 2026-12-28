@@ -516,3 +516,37 @@ test('the presence stamp at session start', async ($, on) => {
   })
   expect(w.files.has(`${DIR}/S9.json`)).toBe(true)
 })
+
+const SAID = { role: 'user', text: 'a synthetic line', toolUses: [] } as never
+
+// the marker sala-web reads for its "compacting" line: there while the engine's call runs, gone when it ends or throws
+for (const [name, fails] of [['ends', false], ['fails', true]] as const) {
+  test(`compaction: the marker is there while it runs and gone when it ${name}`, async ($, on) => {
+    const w = world(on)
+    const seen: (string | undefined)[] = []
+    on('fs.remove', ($, e) => {
+      w.files.delete(e.path)
+      return { value: undefined }
+    })
+    on('session.compact', () => {
+      seen.push(w.files.get(`${DIR}/S1.compacting.json`))
+      if (fails) throw new Error('the summary request failed')
+      return { messages: [SAID] }
+    })
+    await $.session.compact({ trigger: 'manual', messages: [SAID] }).catch(() => undefined)
+    expect(seen).toEqual(['{"at":1700000000000}\n'])
+    expect(w.files.has(`${DIR}/S1.compacting.json`)).toBe(false)
+  })
+}
+
+test('compaction: a precompute and a subagent leave no marker', async ($, on) => {
+  const w = world(on)
+  const seen: boolean[] = []
+  on('session.compact', () => {
+    seen.push(w.files.has(`${DIR}/S1.compacting.json`))
+    return { messages: [SAID] }
+  })
+  await $.session.compact({ trigger: 'precompute', messages: [SAID] })
+  await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [SAID] })
+  expect(seen).toEqual([false, false])
+})

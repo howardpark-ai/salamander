@@ -38,6 +38,7 @@ from . import access as ACS
 from . import chatrendered as RN
 from . import livehub as LH
 from . import lanes as LN
+from . import modbox as MB
 from . import outbox as OB
 from . import panelstore as PS
 from . import promises as PM
@@ -157,6 +158,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                 return None
         # `later`: the seconds until a reply that waits for its hooks is drawn; nothing else says when they are over
         return LH.Topic(read, every=lambda d: max(d["later"], 0.5) if d and isinstance(d.get("later"), (int, float)) else 30.0,
+                        # a compaction starts and ends with no line in the thread
+                        stamp=lambda: MB.compact_stamp(settings),
                         look=0.7, push=True, volatile=LH.VOLATILE | {"later", "offset"})
 
     # `every` is the period of the page's timer that the topic replaces, so the server reads no more often than one tab made it
