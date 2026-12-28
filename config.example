@@ -427,7 +427,7 @@
                                  #   inbox line per result. off: markers are taken and kept, nothing starts them until it is on
 #SALA_OP_SHELL_THROWAWAY=off    # on (a builder VM; contrib/member/install.sh writes it for a node without the home jobs): `sala op retire NAME --from WHO` run by no Claude
                                  #   session (a shell, ssh) is queued with no words when NAME is a tagged throwaway, or a throwaway's name with no live spawner (lib/op.sh, THE SHELL DOOR);
-                                 #   with no project record at all on that machine, it does not wait for the agents-map answer
+                                 #   on a machine with no stackshot key at all, a throwaway's name is ended without asking the board
 #SALA_OP_REBOOT=on               # `sala op reboot --from NAME --words "…"` queues the clean reboot (= reboot --go) on the owner's words; `sala op poweroff` the same ending in a power-off. off: both refused, the owner's kill switch
 #SALA_OP_AUTOSPAWN=off          # the auto spawn door: `sala op spawn --auto --item BOARD#N --project KEY --lead NAME --from stackshot-auto` (no words) lets stackshot's server start one scoped
                                  #   engineer for a lead's stalled item (lib/op.sh, THE AUTO SPAWN DOOR; docs/stackshot-contracts.md interface 42). off: refused, the owner's kill switch

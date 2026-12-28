@@ -1544,6 +1544,42 @@ stackshot_client() {  # → the path of stackshot's client (SALA_STACKSHOT_CLIEN
     [ -n "$c" ] && [ -f "$c" ] || return 1
     echo "$c"
 }
+# NO STACKSHOT KEY ON THIS MACHINE (lib/op.sh THE SHELL DOOR, lib/retire.sh): decided from what is on this machine alone, never from a call that failed or was slow.
+# → 0 only when nothing of a board client is there: no client.token, client.url or stackshot.toml where stackshot's client reads them, no pane's agent key, and no
+# environment setting that names a server, a pass, a config or an items command. Both homes are read, $HOME and the account's own, so a changed HOME hides no key.
+# A path that cannot be told absent (a link to nothing anywhere on it, no permission) counts as there.
+stackshot_keyless() {
+    local h; h=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)
+    python3 -I - "${SALA_STATE_DIR:-}" "${SALA_STACKSHOT_DIR:-}" "${SALA_RETIRE_ITEMS_CMD:-}" "$HOME" "$h" <<'PY'
+import os, stat, sys
+state, checkout, items_cmd, *homes = sys.argv[1:]
+def absent(path):
+    at = "/"
+    for part in filter(None, os.path.abspath(path).split("/")):
+        at = os.path.join(at, part)
+        try:
+            link = stat.S_ISLNK(os.lstat(at).st_mode)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        if link:
+            try: os.stat(at)
+            except OSError: return False
+    return False
+def no_agent_key(folder):
+    if absent(folder): return True
+    try: return not any(n.endswith(".key") for n in os.listdir(folder))
+    except OSError: return False
+files = [os.path.join(checkout, "stackshot.toml")] if checkout else []
+folders = [os.path.join(state, "agent-keys")] if state else []
+for h in filter(None, homes):
+    files += [os.path.join(h, ".config/stackshot", n) for n in ("client.token", "client.url", "stackshot.toml")] + [os.path.join(h, "stackshot/stackshot.toml")]
+    folders.append(os.path.join(h, ".local/state/salamander/agent-keys"))
+named = items_cmd or any(v and (k in ("STACKSHOT_CONFIG", "BOARD_MCP_CONFIG", "STACKSHOT_URL") or k.startswith("STACKSHOT_CLIENT_PASS")) for k, v in os.environ.items())
+sys.exit(0 if not named and all(map(absent, files)) and all(map(no_agent_key, folders)) else 1)
+PY
+}
 # THE NEW SESSION FORM'S CALLS GO WITH A PASS WHEN SALA HAS ONE (docs/stackshot-contracts.md, "sala's own key"): `post project-agent`, `post project-agent-rename` and
 # `post project-agent-retire` are run as `python3 "$SALA_FORM_PY" run <client.py> post …` instead of `python3 <client.py> post …`. The wrapper (lib/stackshot_form.py) gets a pass
 # from the key sala made (`sala stackshot-key enroll`; lib/stackshot_key.py) and execs the client with it in STACKSHOT_CLIENT_PASS for that child only; with no key, a key still waiting,

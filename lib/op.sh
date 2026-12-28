@@ -475,9 +475,8 @@ op_own_retire_ok() {  # <name> <from> → 0 when <from> may queue `retire <name>
 # with no words. op_own_target_ok is asked with no caller, so the spawner rule never applies (--from from a shell proves nothing): the
 # row carries the throwaway tag, or it has no live spawner and a throwaway's name; every other refusal stands. A refusal here keeps
 # the first door's OP_OWN_WHY unless the call got as far as the target.
-# NO RECORD AT ALL: such a machine may hold no project record to confirm a name with (no board key). This door alone then goes on
-# when stackshot did not answer and there is NO file copy (op_own_no_record). A record that is there and cannot be used (stale,
-# garbage, another schema, unreadable, a link to nothing) still refuses, and so does a missing record on a machine without the setting.
+# NO STACKSHOT KEY: on a machine with none (common.sh stackshot_keyless) there is no board to ask, so for a throwaway's NAME this door alone skips the project record,
+# and its run skips retire's open-items check. Every row refusal stands. A keyed machine whose server is slow or failing refuses as before.
 op_shell_retire_ok() {  # <name> → 0 when this call from a plain shell may queue `retire <name>` with no words; else 1
     [ "${SALA_OP_SHELL_THROWAWAY:-off}" = on ] || return 1
     ! claude_caller || return 1
@@ -518,16 +517,9 @@ op_own_list_record() {  # <name> → OP_OWN_LIST (listed · unlisted · unknown)
         *) OP_OWN_LIST=unknown; OP_OWN_LISTWHY=$(_lastline "$rec") ;;   # missing, unreadable, another schema, older than SALA_PROJECT_RECORD_MAX_AGE
     esac
 }
-op_own_no_record() {  # → 0 when this machine holds no project record at all: stackshot did not answer and nothing is at the file copy's path (absent, not merely unreadable)
-    local rf
-    record_file_r rf projects && return 1
-    [ ! -L "$rf" ] || return 1
-    _record_stat "$rf" >/dev/null; [ "$?" = 10 ]
-}
-op_own_confirm_unlisted() {  # <name> [shell] → 0 when a FRESH answer (the project record alone) says <name> is on no project's agents map, or, for the shell door only, when there is no record at all; else 1, the reason in OP_OWN_WHY. FAIL CLOSED: no answer is a refusal.
+op_own_confirm_unlisted() {  # <name> → 0 when a FRESH answer (the project record alone) says <name> is on no project's agents map; else 1, the reason in OP_OWN_WHY. FAIL CLOSED: no answer is a refusal.
     local n=$1
     [ -n "${OP_OWN_LIST:-}" ] || op_own_list_record "$n"
-    [ "${2:-}" != shell ] || [ "$OP_OWN_LIST" != unknown ] || ! op_own_no_record || return 0
     case "$OP_OWN_LIST" in
         unlisted) return 0 ;;
         listed) OP_OWN_WHY="'$n' is on a project's agents map (${OP_OWN_LISTWHY:-listed}), not a throwaway" ;;
@@ -556,7 +548,8 @@ print("\t".join(str(r.get(k) or "-").replace("\t", " ") for k in ("name", "spawn
     # rule goes on as before (its row is the proof), while the any-session rule, and a pane with no row id (below), FAIL CLOSED:
     # they refuse when the record cannot confirm the name is unlisted (op_own_confirm_unlisted).
     OP_OWN_LIST=""; OP_OWN_LISTWHY=""
-    op_own_list_record "$n"
+    if [ "$door" = shell ] && op_throwaway_name "$n" && stackshot_keyless; then OP_OWN_LIST=unlisted   # no board to ask (common.sh, NO STACKSHOT KEY)
+    else op_own_list_record "$n"; fi
     if [ "$OP_OWN_LIST" = listed ]; then OP_OWN_WHY="'$n' is on a project's agents map ($OP_OWN_LISTWHY), not a throwaway"; return 1; fi
     # WHO: the spawner; any session when the row carries the throwaway tag; on an UNTAGGED row (made before the tag), any session when nobody live owns it and the name is a throwaway's (the earlier rules, unchanged). The tag counts only
     # here, after the project/role/side/agents-map refusals above: a tag on a row that has since become an agent opens nothing.
@@ -567,7 +560,7 @@ print("\t".join(str(r.get(k) or "-").replace("\t", " ") for k in ("name", "spawn
     elif [ "$splive" = 1 ]; then OP_OWN_WHY="'$n' was started by '$sb', who is still live: only '$sb' ends it with no words"; return 1
     elif [ "$sb" = "-" ]; then OP_OWN_WHY="'$n' has no spawner on its registry row and its name is not a throwaway's (scratch-*, *-check-*, *-test-*, *-probe-*)"; return 1
     else OP_OWN_WHY="'$n' was started by '$sb', who is no longer live, but its name is not a throwaway's (scratch-*, *-check-*, *-test-*, *-probe-*)"; return 1; fi
-    if [ "$OP_OWN_RULE" != spawner ]; then op_own_confirm_unlisted "$n" "$door" || return 1; fi
+    if [ "$OP_OWN_RULE" != spawner ]; then op_own_confirm_unlisted "$n" || return 1; fi
     # THE PROCESS BINDING: the row's id is what spawn gave the throwaway's pane and claude as SALA_SESSION_ID (and what every child of
     # theirs inherits). EVERY process in the tree of EVERY pane now under the tmux session called <n> is read: one that carries ANOTHER id is a
     # session renamed to <n> (refused); the processes must all carry the row's id, or ALL carry none, which is a pane that predates the id
@@ -600,7 +593,7 @@ print("\t".join(str(r.get(k) or "-").replace("\t", " ") for k in ("name", "spawn
         if [ "$nnone" -gt 0 ]; then
             # A pane with no id anywhere is bound by its NAME alone, so the name has to be a throwaway's and a fresh answer has to say it is unlisted, whichever rule let the caller in
             op_throwaway_name "$n" || { OP_OWN_WHY="the tmux session '$n' carries no row id on any process (a pane from before ids) and its name is not a throwaway's (scratch-*, *-check-*, *-test-*, *-probe-*): nothing but the name binds it to the row"; return 1; }
-            op_own_confirm_unlisted "$n" "$door" || return 1
+            op_own_confirm_unlisted "$n" || return 1
         fi
     fi
     return 0
@@ -2057,7 +2050,7 @@ op_retry() {  # <id> <failure text> → rc 0 the operation is queued again (not 
     return 0
 }
 op_run() {  # <id> — the unit's main process
-    local id="$1" verb rc t0 set c w lk rw snap
+    local id="$1" verb rc t0 set c w lk rw snap door=""   # door: "shell" when the marker came in by the shell door
     [ -n "$id" ] && [ -f "$(op_file "$id")" ] || die "no operation '$id'"
     verb=$(op_val "$id" verb); mapfile -t OP_ARGS < <(op_vals "$id" arg); w=$(op_val "$id" words)
     op_put "$id" pid "$$"
@@ -2090,7 +2083,7 @@ op_run() {  # <id> — the unit's main process
                 op_finish "$id" stuck "the marker says no words but is not a throwaway retire that still passes its checks with its row id, so nothing was ended"; return 0
             fi
             op_own_flags_ok "${OP_ARGS[@]}" || { op_say "$id" "stuck — $OP_OWN_WHY"; op_finish "$id" stuck "$OP_OWN_WHY; nothing was ended"; return 0; }   # a hand-edited marker: --force / --keep-web never ride on no words
-            local asker door=""; asker=$(op_val "$id" from)
+            local asker; asker=$(op_val "$id" from)
             if [ "$(op_val "$id" shell)" = 1 ]; then   # THE SHELL DOOR: the setting still on, and judged with no caller as at queue time
                 asker=""; door=shell; [ "${SALA_OP_SHELL_THROWAWAY:-off}" = on ] || { op_say "$id" "stuck — SALA_OP_SHELL_THROWAWAY is off"; op_finish "$id" stuck "SALA_OP_SHELL_THROWAWAY is off; nothing was ended"; return 0; }
             fi
@@ -2118,7 +2111,7 @@ op_run() {  # <id> — the unit's main process
     fi
     t0=$(date +%s); snap=$(op_pids_of "$OP_TARGETS")   # who runs in each named pane before the verb: a relaunch is a different claude process after it
     op_say "$id" "running: salamander ${OP_RUN[*]}"
-    export SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
+    export SALA_OP_DOOR="$door" SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"
