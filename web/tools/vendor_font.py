@@ -1,9 +1,11 @@
-"""Write static/fonts/pretendard/ from the Pretendard release on npm (SIL OFL 1.1), checked against the release's published hash.
+"""Write static/fonts/pretendard/ from the Pretendard release on npm (SIL OFL 1.1),
+checked against the release's published hash.
 
     uv run python tools/vendor_font.py
 
-The files are the release's variable dynamic subset, byte for byte, and its license. The one change is in the style sheet: each
-file's address carries that file's version (pageversion.py), so a browser keeps it without re-checking."""
+The files are the release's variable dynamic subset, byte for byte, and its license.
+The one change is in the style sheet: each file's address carries that file's version
+(pageversion.py), so a browser keeps it without re-checking."""
 
 from __future__ import annotations
 
@@ -18,7 +20,8 @@ from pathlib import Path
 
 VERSION = "1.3.9"
 URL = f"https://registry.npmjs.org/pretendard/-/pretendard-{VERSION}.tgz"
-INTEGRITY = "PaQAADyLY5v4kYFwkpSJHbSSYIkiriY/1xXw75TKoZ9UQQqeU+tvP05yTdZAWibiIYoo8ZKtRv8PM7w0IaywSw=="   # sha512, base64
+# sha512, base64
+INTEGRITY = "PaQAADyLY5v4kYFwkpSJHbSSYIkiriY/1xXw75TKoZ9UQQqeU+tvP05yTdZAWibiIYoo8ZKtRv8PM7w0IaywSw=="
 OUT = Path(__file__).resolve().parents[1] / "src/sala_web/static/fonts/pretendard"
 BASE = "package/dist/web/variable/"
 SHEET = BASE + "pretendardvariable-dynamic-subset.css"

@@ -1,5 +1,5 @@
-"""The page's text face comes from sala itself (static/fonts/pretendard/): a browser draws with it, on a first visit and on a later
-one, and asks no other host for anything."""
+"""The page's text face comes from sala itself (static/fonts/pretendard/):
+a browser draws with it, on a first visit and on a later one, and asks no other host for anything."""
 
 from __future__ import annotations
 
@@ -32,7 +32,8 @@ def test_the_text_face_comes_from_the_pages_own_origin(served, browser, visit):
     browser.wait_ready()
     if visit == "first":   # the face is only warmed into the cache, under a family nothing is drawn in
         family = "sala warm"
-        assert wait_for(browser, "localStorage.getItem('sala.font') === '1'", 20.0), ("the face was never fetched", asked(browser))
+        warmed = wait_for(browser, "localStorage.getItem('sala.font') === '1'", 20.0)
+        assert warmed, ("the face was never fetched", asked(browser))
     else:
         family = "Pretendard Variable"
     browser.evaluate(f"document.fonts.load('14px \"{family}\"', 'a{HANGUL}').catch(() => null)")
@@ -41,4 +42,5 @@ def test_the_text_face_comes_from_the_pages_own_origin(served, browser, visit):
     assert not [u for u in urls if urlsplit(u).netloc != own], "asked of another host"
     assert browser.evaluate(LOADED % family) >= 2, ("no Latin and Korean subset loaded", urls)
     faces = [u for u in urls if "/static/fonts/pretendard/" in u and ".woff2" in u]
-    assert faces and all("?v=" in u for u in faces), ("each subset by its version, so it is kept without re-checking", faces)
+    versioned = faces and all("?v=" in u for u in faces)
+    assert versioned, ("each subset by its version, so it is kept without re-checking", faces)

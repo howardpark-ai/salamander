@@ -75,7 +75,8 @@ def test_every_text_face_file_is_named_by_its_own_version():
     folder = A.STATIC / "fonts" / "pretendard"
     named_files = dict(re.findall(r"url\(([\w.]+)\?v=(\w+)\)", (folder / "pretendard.css").read_text()))
     assert set(named_files) == {p.name for p in folder.glob("*.woff2")}
-    assert all(PV.current(A.STATIC, f"fonts/pretendard/{name}", version) for name, version in named_files.items()), "run tools/vendor_font.py"
+    stale = [name for name, v in named_files.items() if not PV.current(A.STATIC, f"fonts/pretendard/{name}", v)]
+    assert not stale, "run tools/vendor_font.py"
 
 
 def test_a_new_font_gets_a_new_address(site):
