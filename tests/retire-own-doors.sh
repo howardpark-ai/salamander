@@ -180,11 +180,27 @@ spawn scratch-keyless "$(uuid 420)" >/dev/null; spawn sala-test-keyed "$(uuid 42
 # a keyed machine: whatever is slow or fails, it refuses
 keyed_refuses() { refuse "keyed ($1)" "could not confirm that 'sala-test-keyed' is unlisted" "" retire sala-test-keyed --from sala-test-owner; }
 mkdir -p "$CFG"
-for f in client.token client.url stackshot.toml; do : > "$CFG/$f"; keyed_refuses "$f, the server failing"; rm -f "$CFG/$f"; done
+: > "$CFG/client.token"; keyed_refuses "a token, the server failing"; rm -f "$CFG/client.token"
 : > "$CFG/client.token"
 BOARD_STUB=slow SALA_RECORD_LIVE_TIMEOUT=1 keyed_refuses "a token, the record ask timing out and the items call answering"
 rm -f "$CFG/client.token"
-export STACKSHOT_URL=http://127.0.0.1:1; keyed_refuses "a server address in the environment"; unset STACKSHOT_URL
+for v in STACKSHOT_CLIENT_PASS STACKSHOT_CLIENT_PASS_OTHER; do export "$v=x"; keyed_refuses "$v in the environment"; unset "$v"; done
+# a settings file names the secrets folder the client reads the token in; one that cannot be read or followed counts as keyed
+mkdir -p "$HOME/vault"; : > "$HOME/vault/client.token"
+printf '[paths]\nsecrets = "~/vault"\n' > "$CFG/stackshot.toml"; keyed_refuses "a token in the secrets folder the settings file names"
+printf '[paths]\nsecrets = "~/.config/stackshot"\n' > "$HOME/other.toml"
+STACKSHOT_CONFIG="$HOME/other.toml" keyed_refuses "the same, with the environment naming another settings file"
+rm -f "$CFG/stackshot.toml"
+printf '[paths]\nsecrets = "%s/vault"\n' "$HOME" > "$HOME/named.toml"
+STACKSHOT_CONFIG="$HOME/named.toml" keyed_refuses "a token folder named by the STACKSHOT_CONFIG file"
+BOARD_MCP_CONFIG="$HOME/named.toml" keyed_refuses "a token folder named by the BOARD_MCP_CONFIG file"
+STACKSHOT_CONFIG="$HOME/no-such.toml" keyed_refuses "a STACKSHOT_CONFIG file that is not there"
+printf 'include = "%s/named.toml"\n' "$HOME" > "$CFG/stackshot.toml"; keyed_refuses "a token folder named by the included base"
+printf 'include = "no-such.toml"\n' > "$CFG/stackshot.toml"; keyed_refuses "an included base that is not there"
+printf '[paths\n' > "$CFG/stackshot.toml"; keyed_refuses "a settings file that cannot be parsed"
+printf '[paths]\nsecrets = "vault"\n' > "$CFG/stackshot.toml"; keyed_refuses "a secrets folder that is relative"
+ln -sfn "$HOME/no-such-folder" "$HOME/gone"; printf '[paths]\nsecrets = "~/gone"\n' > "$CFG/stackshot.toml"; keyed_refuses "a secrets folder that is a link to nothing"
+rm -rf "$HOME/vault"; rm -f "$HOME/gone" "$HOME/other.toml" "$HOME/named.toml" "$CFG/stackshot.toml"
 mkdir -p "$HOME/.local/state/salamander/agent-keys"; : > "$HOME/.local/state/salamander/agent-keys/x.key"
 keyed_refuses "a pane's agent key"; rm -f "$HOME/.local/state/salamander/agent-keys/x.key"
 mkdir -p "$HOME/account/.config/stackshot"; : > "$HOME/account/.config/stackshot/client.token"; echo "$HOME/account" > "$HOME/account-home"
@@ -198,7 +214,9 @@ SALA_RETIRE_ITEMS_CMD=$SAVED_ITEMS_CMD enq_as "" retire sala-test-keyed --from s
 rc=$(runop "$IDS")
 [ "$(dval "$IDS" state)" = stuck ] && tmux has-session -t =sala-test-keyed 2>/dev/null && has "$(cat "$HOME/run.out")" "stackshot could not be asked whether" && ok "keyed: the open-items check still runs and its failure still stops the retire" || bad "keyed items: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
 rm -f "$CFG/client.token"; rmdir "$CFG"; record_set missing; dropall
-# no key at all
+# no key at all, as a builder machine is set up: an address and a settings file, and no token
+mkdir -p "$CFG"; echo http://127.0.0.1:1 > "$CFG/client.url"
+printf '[client]\nurl = "http://127.0.0.1:1"\n[paths]\nsecrets = "~/.config/stackshot"\n' > "$CFG/stackshot.toml"
 refuse "keyless: a tagged row whose name is no throwaway's" "could not confirm that 'sala-plain-keyless' is unlisted" "" retire sala-plain-keyless --from sala-test-owner
 refuse "keyless: a project agent" "is a project agent" "" retire sala-test-proj --from sala-test-owner
 refuse "keyless: a side session" "is a side session" "" retire sala-test-sidey --from sala-test-owner
@@ -212,6 +230,7 @@ rc=$(runop "$IDS")
 [ "$(dval "$IDS" state)" = "done" ] && ! tmux has-session -t =scratch-keyless 2>/dev/null && ok "keyless: run with the items check unstubbed: done, session gone" || bad "keyless run: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
 grep -q 'items\|projects' "$CALLS" && bad "keyless: the board was asked: $(cat "$CALLS")" || ok "keyless: neither the record nor the open items were asked for"
 dropall
+rm -f "$CFG/client.url" "$CFG/stackshot.toml"; rmdir "$CFG"
 export SALA_RETIRE_ITEMS_CMD=$SAVED_ITEMS_CMD; unset SALA_STACKSHOT_CLIENT SALA_OP_SHELL_THROWAWAY
 rm -f "$HOME/.local/bin/getent"; record_set fresh
 

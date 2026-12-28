@@ -1545,14 +1545,19 @@ stackshot_client() {  # → the path of stackshot's client (SALA_STACKSHOT_CLIEN
     echo "$c"
 }
 # NO STACKSHOT KEY ON THIS MACHINE (lib/op.sh THE SHELL DOOR, lib/retire.sh): decided from what is on this machine alone, never from a call that failed or was slow.
-# → 0 only when nothing of a board client is there: no client.token, client.url or stackshot.toml where stackshot's client reads them, no pane's agent key, and no
-# environment setting that names a server, a pass, a config or an items command. Both homes are read, $HOME and the account's own, so a changed HOME hides no key.
-# A path that cannot be told absent (a link to nothing anywhere on it, no permission) counts as there.
+# → 0 only when no credential for this machine's own board is there: no client.token in the default secrets folder or in a folder a settings file names under [paths]
+# secrets (stackshot's client reads it there), no pane's agent key, no STACKSHOT_CLIENT_PASS* value, and no items command of the operator's. A server address alone
+# (client.url, [client] url) is no credential. Every settings file the client could read is looked at, the ones the environment names added to the usual ones and
+# never in their place, and both homes ($HOME and the account's own), so a changed environment hides no key. A settings file that cannot be read or parsed, one the
+# environment names that is not there, and a path that cannot be told absent (a link to nothing anywhere on it, no permission) count as keyed.
 stackshot_keyless() {
-    local h; h=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)
-    python3 -I - "${SALA_STATE_DIR:-}" "${SALA_STACKSHOT_DIR:-}" "${SALA_RETIRE_ITEMS_CMD:-}" "$HOME" "$h" <<'PY'
-import os, stat, sys
-state, checkout, items_cmd, *homes = sys.argv[1:]
+    local h c; h=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6); c=$(stackshot_client 2>/dev/null) || c=""
+    python3 -I - "${SALA_STATE_DIR:-}" "${SALA_STACKSHOT_DIR:-}" "$c" "${SALA_RETIRE_ITEMS_CMD:-}" "$HOME" "$h" <<'PY'
+import os, stat, sys, tomllib
+state, checkout, client, items_cmd, *homes = sys.argv[1:]
+homes = [h for h in homes if h]
+def keyed():
+    sys.exit(1)
 def absent(path):
     at = "/"
     for part in filter(None, os.path.abspath(path).split("/")):
@@ -1567,17 +1572,64 @@ def absent(path):
             try: os.stat(at)
             except OSError: return False
     return False
-def no_agent_key(folder):
-    if absent(folder): return True
-    try: return not any(n.endswith(".key") for n in os.listdir(folder))
-    except OSError: return False
-files = [os.path.join(checkout, "stackshot.toml")] if checkout else []
-folders = [os.path.join(state, "agent-keys")] if state else []
-for h in filter(None, homes):
-    files += [os.path.join(h, ".config/stackshot", n) for n in ("client.token", "client.url", "stackshot.toml")] + [os.path.join(h, "stackshot/stackshot.toml")]
-    folders.append(os.path.join(h, ".local/state/salamander/agent-keys"))
-named = items_cmd or any(v and (k in ("STACKSHOT_CONFIG", "BOARD_MCP_CONFIG", "STACKSHOT_URL") or k.startswith("STACKSHOT_CLIENT_PASS")) for k, v in os.environ.items())
-sys.exit(0 if not named and all(map(absent, files)) and all(map(no_agent_key, folders)) else 1)
+def expand(path):   # "~" is each home in turn: the client expands it with its own HOME
+    if path == "~" or path.startswith("~/"):
+        return [h + path[1:] for h in homes]
+    return [os.path.expanduser(path)]
+def table(path):
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode): keyed()
+        with open(path, "rb") as f: return tomllib.load(f)
+    except (OSError, ValueError):
+        keyed()
+def secrets_in(doc):
+    paths = doc.get("paths", {})
+    if not isinstance(paths, dict): keyed()
+    if "secrets" not in paths: return []
+    v = paths["secrets"]
+    if not isinstance(v, str) or not v.strip() or v.startswith("host:"): keyed()
+    folders = expand(v)
+    if not all(map(os.path.isabs, folders)): keyed()   # a relative folder is read from whatever folder the client runs in
+    return folders
+def configured(path):   # the folders this settings file and the base it includes name
+    doc = table(path)
+    found = secrets_in(doc)
+    if "include" in doc:
+        inc = doc["include"]
+        if not isinstance(inc, str) or not inc.strip(): keyed()
+        for q in expand(inc.strip()):
+            q = q if os.path.isabs(q) else os.path.join(os.path.dirname(os.path.abspath(path)), q)
+            base = table(q)
+            if "include" in base: keyed()
+            found += secrets_in(base)
+    return found
+roots = [checkout] if checkout else []
+if client:
+    up = os.path.dirname(os.path.abspath(client))
+    if client.endswith("/stackshot/fleet/client.py"): roots.append(os.path.dirname(os.path.dirname(up)))
+    elif client.endswith("/client.py"): roots.append(up)
+settings = [os.path.join(r, "stackshot.toml") for r in roots]
+secrets, keys = [], []
+if state: keys.append(os.path.join(state, "agent-keys"))
+for h in homes:
+    settings += [os.path.join(h, ".config/stackshot/stackshot.toml"), os.path.join(h, "stackshot/stackshot.toml")]
+    secrets.append(os.path.join(h, ".config/stackshot"))
+    keys.append(os.path.join(h, ".local/state/salamander/agent-keys"))
+for name in ("STACKSHOT_CONFIG", "BOARD_MCP_CONFIG"):
+    if os.environ.get(name):
+        for q in expand(os.environ[name]):
+            secrets += configured(q)
+for q in settings:
+    if not absent(q):
+        secrets += configured(q)
+if items_cmd or any(v.strip() and k.startswith("STACKSHOT_CLIENT_PASS") for k, v in os.environ.items()): keyed()
+if not all(absent(os.path.join(f, "client.token")) for f in secrets): keyed()
+for folder in keys:
+    if absent(folder): continue
+    try:
+        if any(n.endswith(".key") for n in os.listdir(folder)): keyed()
+    except OSError:
+        keyed()
 PY
 }
 # THE NEW SESSION FORM'S CALLS GO WITH A PASS WHEN SALA HAS ONE (docs/stackshot-contracts.md, "sala's own key"): `post project-agent`, `post project-agent-rename` and
