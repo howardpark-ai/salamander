@@ -140,8 +140,8 @@ def test_a_renamed_machine_is_one_card_under_its_old_and_new_name(served, browse
     assert cards["eps-host"]["last"] == "follows alpha-box · last 10:43", m
 
 
-@pytest.mark.parametrize("size,cols,name", [(DESKTOP, 3, "desktop"), (PHONE, 1, "phone")])
-def test_the_layout_is_three_columns_of_cards_on_a_desktop_and_one_on_a_phone_and_never_scrolls_sideways(served, browser, monkeypatch, size, cols, name):
+@pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
+def test_the_layout_is_one_card_to_a_row_and_never_scrolls_sideways(served, browser, monkeypatch, size, name):
     with fleet(served, monkeypatch):
         open_tab(served, browser, size)
         m = browser.evaluate("""(() => { const vw = document.documentElement.clientWidth, cs = (s) => getComputedStyle(document.querySelector(s));
@@ -151,13 +151,15 @@ def test_the_layout_is_three_columns_of_cards_on_a_desktop_and_one_on_a_phone_an
           return { vw, doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, pane: document.querySelector("#overview-pane").scrollWidth,
                    paneClient: document.querySelector("#overview-pane").clientWidth, panel: document.querySelector("#ov-machines").scrollWidth,
                    panelClient: document.querySelector("#ov-machines").clientWidth, over,
+                   heights: Object.fromEntries([...document.querySelectorAll("#mc-grid .mc-card")].map((c) => [c.dataset.machine, c.getBoundingClientRect().height])),
                    cardCols: tracks("#mc-grid"), cardsAcross: new Set([...document.querySelectorAll("#mc-grid .mc-card")].map((c) => top(c))).size,
                    tabs: [...document.querySelectorAll(".ov-tab")].map((a) => Math.round(a.getBoundingClientRect().width)), bar: [document.querySelector(".ov-bar").scrollWidth, document.querySelector(".ov-bar").clientWidth] }; })()""")
     assert m["doc"] <= m["vw"] and m["body"] <= m["vw"] + 1 and m["pane"] <= m["paneClient"] and m["panel"] <= m["panelClient"], m   # no sideways scroll
     assert m["over"] == [], m["over"]
     assert m["bar"][0] <= m["bar"][1], m                                                                                      # three tabs and the Reload fit the bar
-    assert m["cardCols"] == cols, m
-    assert m["cardsAcross"] == (2 if cols == 3 else 6), m                                                                      # six cards: two rows of three on a desktop, one to a line on a phone
+    assert m["cardCols"] == 1 and m["cardsAcross"] == 6, m                                                                     # six cards, one to a row
+    if name == "desktop":   # gamma-box has no version, no alert and no history: its words run along one row
+        assert m["heights"]["gamma-box"] < 56 and m["heights"]["gamma-box"] < m["heights"]["alpha-box"] / 2, m["heights"]
     if SHOTS:
         browser.send("Emulation.setDeviceMetricsOverride", {**size, "height": 2400})   # the whole tab in one picture
     screenshot(browser, f"machines-{size['width']}.png")

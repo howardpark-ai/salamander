@@ -1,6 +1,6 @@
 """The lane cards never break a line (card line breaks looked bad once the status chip shipped). A screenshot at about 1400 px showed three cramped cards per row: "Current session" and "Fable this
-week" wrapped, "Resets Wed 2:0…" was cut, and the API card's chip and "Details ›" fell to a second line. Now a card is at
-least 312 px wide (three per row on a desktop, two on a tablet, one on a phone), the head is one line at any width, and a quota row keeps its
+week" wrapped, "Resets Wed 2:0…" was cut, and the API card's chip and "Details ›" fell to a second line. Now a card is
+drawn one to a row at every width, the head is one line at any width, and a quota row keeps its
 label at its own width.
 
 What a wrong answer costs is the Overview the owner reads every day looking ragged. The checks are geometric, in a headless
@@ -82,13 +82,7 @@ def test_the_overview_cards_keep_every_label_on_one_line_at_any_width(world, pag
     report(got, width)
     assert WIDEST_TEXT in browser.evaluate("[...document.querySelectorAll('#q-cards .q-reset')].map((r) => r.textContent)")   # the widest text was drawn
     first_row = [c for c in got["cards"] if c["top"] == got["cards"][0]["top"]]
-    # Decision: three to a row on a desktop, two on a tablet, one on a phone
-    if width >= 1024:
-        assert len(first_row) == 3, (width, got)
-    elif width >= 760:
-        assert len(first_row) == 2, (width, got)
-    else:
-        assert len(first_row) == 1, (width, got)
+    assert len(first_row) == 1, (width, got)   # one card to a row
     # the plan name is not on the Overview, so a head is the pill(s), the chip and "Details ›" and nothing to cut
     assert not any(c["planCut"] for c in got["cards"]), (width, got)
     assert browser.evaluate("document.querySelectorAll('#q-cards .q-plan').length") == 0

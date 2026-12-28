@@ -470,8 +470,6 @@ window.SALA_I18N_EN = {
   "mc.hl.noWait": "waiting not measured",
   "mc.hl.dur": "{h} h {m} min",
   "mc.hl.peak": "Peak use {pct}% at {time}",
-  "mc.hl.peakOver": "Peak use {pct}% at {time} · overloaded then",
-  "mc.hl.peakFine": "Peak use {pct}% at {time} · keeping up then",
   "mc.hl.peakWait": "Peak waiting {pct}% at {time}",
   "mc.hl.from": "24 h ago",
   "mc.hl.now": "now",

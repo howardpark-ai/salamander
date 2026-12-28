@@ -40,6 +40,7 @@ SEEN = """(() => {
   const head = (sel) => card("alpha-box").querySelector(".mc-hlh " + sel);
   return {
     apart: box(m("alpha-box", "mem")).top - box(m("alpha-box", "cpu")).bottom,
+    beside: box(m("alpha-box", "mem")).left - box(m("alpha-box", "cpu")).right,
     off: Math.abs(mid(head(".q")) - mid(head("> span"))),
     aCpu: t(m("alpha-box", "cpu")), aMem: t(m("alpha-box", "mem")), bCpu: t(m("beta-box", "cpu")),
     none: t(card("delta-box").querySelector(".mc-hl")),
@@ -62,13 +63,19 @@ def test_the_last_day_of_each_machine(served, browser, monkeypatch, size, tag):
         open_tab(served, browser, size)
         wait(browser, '!!document.querySelector("#mc-grid svg.mc-graph")', "the graphs")
         m = browser.evaluate(SEEN)
-        for part in ("overloaded 30 min", "Peak use 97% at", "overloaded then", "Peak waiting 75%"):
+        for part in ("overloaded 30 min", "Peak use 97% at", "Peak waiting 75%"):
             assert part in m["aCpu"], m
-        assert "not overloaded" in m["aMem"] and "busy, keeping up" in m["bCpu"] and "keeping up then" in m["bCpu"], m
+        assert "not overloaded" in m["aMem"] and "busy, keeping up" in m["bCpu"] , m
+        peaks = browser.evaluate("[...document.querySelectorAll('#mc-grid .mc-peak')].map((p) => p.textContent)")
+        assert peaks and not [p for p in peaks if "\u00b7" in p or " then" in p], peaks   # the label above says it: no tail
         assert m["none"] == "No CPU or memory history yet" and m["graphs"] == 0, m
         assert m["wsl"] == [False, True] and m["segments"] == 2 and m["shaded"] == 6, m
         assert m["pops"] and all(m["pops"]) and m["wide"] <= 0 and m["spill"] == [], m
-        assert m["apart"] >= 12 and m["off"] <= 1, m
+        if tag == "phone":
+            assert m["apart"] >= 12, m          # stacked
+        else:
+            assert m["beside"] >= 12, m         # CPU and memory side by side
+        assert m["off"] <= 1, m
         screenshot(browser, f"machines-health-{tag}-dark.png")
         browser.evaluate("document.querySelector('#mc-grid .mc-card[data-machine=\"beta-box\"] .exp-help').click(); ''")
         pop = "[...document.querySelectorAll('#mc-grid .exp-pop')].find((x) => !x.hidden)"
