@@ -41,6 +41,7 @@ from . import chatreconcile as CRC
 from . import chatpage as CP
 from . import compress
 from . import minify as MF
+from . import idlecompact as IC
 from . import promisewatch as PW
 from . import handoff as HO
 from . import notify as NF
@@ -959,6 +960,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         capture_task = asyncio.create_task(CCAP.capture_loop(st, settings))   # received information into the chat record as it arrives (chatcapture.py)
         reconcile_task = asyncio.create_task(CRC.reconcile_loop(st, settings, TZ.zone))   # fills in the last reply of a session that died before its Stop hook ran (chatreconcile.py)
         promise_task = asyncio.create_task(PW.watch_loop(st, settings, _live_and_sleeping))   # closes a promise record the chat has answered, alerts the lead about a late one (promisewatch.py)
+        compact_task = asyncio.create_task(IC.watch_loop(st, settings, _live_and_sleeping, _readiness))   # compacts a named session while it is idle (idlecompact.py)
         button_task = asyncio.create_task(emergency_button.watch())   # ends the emergency button's session on time (emergency_button.py)
         gate_task = asyncio.create_task(signin_gate.watch())   # ends the web terminals of a removed account (signin_gate.py); with the gate off it does nothing
         yield
@@ -985,6 +987,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         promise_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await promise_task
+        compact_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await compact_task
         handoff_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await handoff_task

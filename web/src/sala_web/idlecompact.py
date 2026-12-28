@@ -1,0 +1,249 @@
+"""Compact a named session's conversation ahead of time, while it sits idle, with Claude Code's own `/compact`.
+
+Claude Code compacts by itself when the context nears its window, which is in the middle of work, and (its idle compaction) about
+54 minutes after the last request, a time that cannot be set. This loop covers the pauses between: for each session named in
+SALA_IDLE_COMPACT (none by default) it types `/compact` into the pane once all of these hold: the context holds
+SALA_IDLE_COMPACT_TOKENS or more, it grew by MIN_GROWTH since the last compaction, no turn runs, no transcript record has been
+written for SALA_IDLE_COMPACT_MINUTES, no message from a page waits for the session, no promised answer is open in its chat, and
+its input box is there and empty. At most one `/compact` per usage record, so one that does not happen is never typed again
+before the session has had another turn. A message typed while it runs is queued by Claude Code and answered next.
+
+The words are typed here, not through the chat's send path, which escapes a leading "/" so that nothing the owner writes runs as
+a command.
+
+Each trigger and what came of it is a line of `idle-compact.jsonl` in sala's state folder: times, session names, token counts and
+record ids, never a word of a conversation. The file is also the loop's memory across restarts."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from starlette.concurrency import run_in_threadpool
+
+from . import outbox as OB
+from . import promises as PM
+from . import sessionref as SR
+from . import tmuxio as T
+from . import transcript as TR
+from . import tz as TZ
+from .apphelpers import log
+from .config import sala_setting
+from .sendcore import PASTE_DRAW_WAIT
+
+TICK_S = 30.0
+COMMAND = "/compact"
+# Claude Code's own compaction of a 1M model starts near 368,000 and leaves 130,000 to 180,000: from 250,000 there is something to
+# free and still room to finish the next piece of work before it starts.
+DEFAULT_TOKENS = 250_000
+DEFAULT_MINUTES = 5.0              # a compaction takes 2 to 5 minutes: a shorter pause is more likely to end while it runs
+MIN_GROWTH = 40_000                # a conversation that stays large after a compaction is not compacted again until it has grown this much
+# Claude Code's idle compaction starts about 54 minutes after the last request and nothing outside says it is running: a `/compact`
+# typed beside it would compact a second time.
+NATIVE_FROM_MS, NATIVE_TO_MS = 52 * 60_000, 65 * 60_000
+SETTLE_MS = 15 * 60 * 1000         # a trigger with no compaction in the transcript after this long did not happen
+BACK_CHUNK = 256 * 1024
+BACK_MAX = 64 * 1024 * 1024        # how far back a transcript is read for the last compaction
+LOG_NAME = "idle-compact.jsonl"
+
+
+@dataclass(frozen=True)
+class Context:
+    """What the end of a transcript says."""
+    occupancy: int       # tokens the last request held, its reply included
+    record: str          # the uuid of the reply that says so
+    floor: int           # the same for the first reply after the last compaction; 0 when there was none
+    last_ms: int         # when the newest user or assistant record was written
+    mid_turn: bool       # the last reply asked for a tool: its turn is not over
+
+
+def _records_back(path: Path):
+    """The main conversation's records, newest first. Lines being written, subagents' lines and lines that do not parse are left out."""
+    with open(path, "rb") as f:
+        end = f.seek(0, os.SEEK_END)
+        stop, carry = max(0, end - BACK_MAX), b""
+        while end > stop:
+            start = max(stop, end - BACK_CHUNK)
+            f.seek(start)
+            parts = (f.read(end - start) + carry).split(b"\n")
+            carry, end = parts[0] if start > 0 else b"", start
+            for raw in reversed(parts[1:] if start > 0 else parts):
+                if not (b'"user"' in raw or b'"assistant"' in raw or b"compact_boundary" in raw):
+                    continue
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and not d.get("isSidechain") and isinstance(d.get("timestamp"), str):
+                    yield d
+
+
+def _ms(d: dict) -> int:
+    return int(datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp() * 1000)
+
+
+def _tokens(d: dict) -> int:
+    msg = d.get("message") if d.get("type") == "assistant" else None
+    use = msg.get("usage") if isinstance(msg, dict) else None
+    if not isinstance(use, dict):
+        return 0
+    return sum(int(use.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
+
+
+def read_context(path: Path) -> Context | None:
+    """None when no reply says how full the context is: an empty transcript, or nothing answered since the last compaction."""
+    last_ms = newest = None
+    floor = 0
+    for d in _records_back(path):
+        if d.get("subtype") == "compact_boundary":
+            return None if newest is None else Context(newest[0], newest[1], floor, last_ms, newest[2])
+        if last_ms is None and d.get("type") in ("user", "assistant"):
+            last_ms = _ms(d)
+        n = _tokens(d)
+        if n:
+            floor = n
+            if newest is None:
+                newest = (n, str(d.get("uuid")), d["message"].get("stop_reason") == "tool_use")
+    return None if newest is None else Context(newest[0], newest[1], 0, last_ms, newest[2])
+
+
+def compaction_since(path: Path, since_ms: int) -> dict | None:
+    """The compactMetadata of a compaction written after `since_ms`, else None."""
+    for d in _records_back(path):
+        if _ms(d) < since_ms:
+            return None
+        if d.get("subtype") == "compact_boundary":
+            return d.get("compactMetadata") or {}
+    return None
+
+
+def _number(name: str, default: float) -> float:
+    try:
+        v = float(sala_setting(name))
+    except ValueError:
+        return default
+    return v if v > 0 else default
+
+
+def named() -> list[str]:
+    return [n for n in re.split(r"[\s,]+", sala_setting("SALA_IDLE_COMPACT")) if n]
+
+
+def due(ctx: Context, now_ms: int, done_record: str) -> bool:
+    """Whether the transcript alone allows a compaction now."""
+    return (ctx.occupancy >= _number("SALA_IDLE_COMPACT_TOKENS", DEFAULT_TOKENS)
+            and ctx.occupancy - ctx.floor >= MIN_GROWTH
+            and not ctx.mid_turn
+            and ctx.record != done_record
+            and now_ms - ctx.last_ms >= _number("SALA_IDLE_COMPACT_MINUTES", DEFAULT_MINUTES) * 60_000
+            and not NATIVE_FROM_MS <= now_ms - ctx.last_ms < NATIVE_TO_MS)
+
+
+def _last_entry(path: Path, session: str) -> dict:
+    try:
+        rows = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    for raw in reversed(rows):
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        if d.get("session") == session:
+            return d
+    return {}
+
+
+def _record(path: Path, now_ms: int, session: str, event: str, **more) -> None:
+    at = datetime.fromtimestamp(now_ms / 1000, TZ.zone()).isoformat(timespec="seconds")
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": at, "ts": now_ms, "session": session, "event": event, **more}) + "\n")
+    log.info("idle compaction: %s: %s %s", session, event, more.get("occupancy", ""))
+
+
+def _waiting(st, root: Path, s, last_ms: int) -> bool:
+    """A page's message the session has not read, or an answer it still owes in the chat. A message typed in before the newest record
+    and still not seen by the transcript check is not waited for: the session has moved on since."""
+    unread = any(e["state"] in (OB.HELD, OB.TYPING) or (e["state"] == OB.QUEUED and (e.get("sentAt") or 0) > last_ms)
+                 for e in st.outbox.entries(OB.key_of(s)))
+    return unread or bool(PM.open_of(root, s.name))
+
+
+async def _type_command(settings, pane: str) -> bool:
+    """`/compact` and Enter, into a box the caller has just seen empty. Enter is pressed only when the box then shows the command."""
+    await T.paste(settings, pane, COMMAND)
+    await asyncio.sleep(PASTE_DRAW_WAIT)
+    for attempt in (1, 2):      # the command menu takes the first Enter on some versions
+        captured = await T.capture(settings, pane)
+        state, box = T.input_box(captured)
+        if not (state == "text" and T.retry_matches(box, COMMAND, *T.box_hidden(captured))):
+            return attempt == 2      # gone after an Enter: it went in
+        await T.send_enter(settings, pane)
+        await asyncio.sleep(PASTE_DRAW_WAIT)
+    captured = await T.capture(settings, pane)
+    if T.input_box(captured)[0] != "text":
+        return True
+    await T.clear_box(settings, pane)
+    return False
+
+
+async def _one(st, settings, s, name: str, readiness, now_ms: int) -> None:
+    root = settings.sala_state_dir
+    logfile = root / LOG_NAME
+    last = await run_in_threadpool(_last_entry, logfile, name)
+    if last.get("event") == "trigger":
+        path = await run_in_threadpool(TR.transcript_path, settings.projects_dir, "", last["sid"])
+        done = None if path is None else await run_in_threadpool(compaction_since, path, last["ts"])
+        kept = {"record": last["record"], "sid": last["sid"]}
+        if done is not None:
+            _record(logfile, now_ms, name, "compacted", **kept, before=done.get("preTokens"), after=done.get("postTokens"),
+                    took_ms=done.get("durationMs"))
+        elif now_ms - last["ts"] >= SETTLE_MS:
+            _record(logfile, now_ms, name, "no_compaction", **kept)
+        return
+    if s is None or s.sleeping or not s.pid or not s.pane_id or s.parked_job or s.status != "idle":
+        return
+    path = await run_in_threadpool(TR.transcript_path, settings.projects_dir, s.cwd, s.session_id)
+    ctx = None if path is None else await run_in_threadpool(read_context, path)
+    if ctx is None or not due(ctx, now_ms, last.get("record", "")):
+        return
+    pane = s.pane_id
+    async with st.send_locks.setdefault(pane, asyncio.Lock()):
+        if await run_in_threadpool(_waiting, st, root, s, ctx.last_ms):
+            return
+        if (await readiness(s, pane))[0] is not None or T.shell_mode(await T.capture(settings, pane)):
+            return
+        entry = {"record": ctx.record, "sid": s.session_id, "occupancy": ctx.occupancy, "idle_s": (now_ms - ctx.last_ms) // 1000}
+        _record(logfile, now_ms, name, "trigger", **entry)      # before the keys: a server stopped between them never types it twice
+        if not await _type_command(settings, pane):
+            _record(logfile, now_ms, name, "not_typed", **entry)
+
+
+async def tick(st, settings, rows, readiness, now_ms: int) -> None:
+    """One round over the named sessions. `rows()`: the live and sleeping sessions; `readiness(session, pane)`: the outbox's
+    look at whether the pane can be typed into."""
+    names = named()
+    if not names:
+        return
+    live = [s for s in await run_in_threadpool(rows) if s.agent_id]
+    for name in names:
+        try:
+            await _one(st, settings, SR.pick(live, name), name, readiness, now_ms)
+        except Exception as e:      # noqa: BLE001 - one session's trouble never stops the others'
+            log.warning("idle compaction: %s: %s", name, type(e).__name__)
+
+
+async def watch_loop(st, settings, rows, readiness) -> None:
+    """The lifespan's task."""
+    while True:
+        await asyncio.sleep(TICK_S)
+        try:
+            await tick(st, settings, rows, readiness, int(time.time() * 1000))
+        except Exception as e:      # noqa: BLE001 - one bad tick never ends the loop
+            log.warning("idle compaction: %s", type(e).__name__)

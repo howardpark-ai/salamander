@@ -98,3 +98,21 @@ applies (a bad value would leave the pane at a shell, so it is ignored the way a
 pane program and a one-shot `claude -p` carry no flag. No verb writes the file: `install.sh` seeds it from
 `contrib/compact.tsv` (a header comment and no rows) when it is absent, and it is edited by hand after that; a pane takes a
 changed value at its next relaunch. `rename` and `retire` do not move the row. Tested in `tests/models.sh`.
+
+**Compacting while idle** (Mon Dec 28th 2026; the owner found the automatic compaction, minutes long and in the middle of
+work, too disruptive). The web server (`web/src/sala_web/idlecompact.py`) runs Claude Code's own `/compact` ahead of time in
+each session named by `SALA_IDLE_COMPACT` in sala's config (none by default). Claude Code has an idle compaction of its own
+(`idleCompaction`, about 54 minutes after the last request: its size can be set, `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, its
+time cannot); this one covers the shorter pauses, can stay on beside it, and leaves it minutes 52 to 65 of a pause. Every 30 s, per named session, `/compact` is typed into the pane when all of these hold:
+
+- the context holds `SALA_IDLE_COMPACT_TOKENS` tokens or more (default 250000), read from the last usage record of the
+  transcript, and has grown by 40000 since the last compaction;
+- no turn runs, and no transcript record has been written for `SALA_IDLE_COMPACT_MINUTES` (default 5);
+- no message sent from a page waits for the session, no answer promised in its chat is open, and its input box is there and
+  empty. Text being written in a browser's composer is not seen: sent while the compaction runs, it is queued and answered next.
+
+At most one `/compact` is typed per usage record. `idle-compact.jsonl` in the state directory has a line for each trigger
+(time, session, context size, idle seconds) and one for what came of it: `compacted` (size before and after, duration),
+`no_compaction` (none in the transcript after 15 minutes) or `not_typed` (the pane did not take the command). The compaction
+is a manual one to Claude Code (`compactMetadata.trigger`, the `PreCompact` hook's matcher), and its transcript records are
+those of a typed `/compact`.
