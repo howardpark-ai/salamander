@@ -115,6 +115,8 @@ check "the timer is on" systemctl is-active sala-screen-cert.timer
 before_pid=$(systemctl show -P MainPID sala-screen-proxy.service)
 check "the unit renews with root's copy of the script" systemctl start sala-screen-cert.service
 check "  and restarted the proxy for the new certificate" [ "$(systemctl show -P MainPID sala-screen-proxy.service)" != "$before_pid" ]
+# the checks below start the proxy about as often as systemd's start limit allows (5 in 10 s): the renewal's restart is not counted with theirs
+systemctl reset-failed sala-screen-proxy.service
 
 echo "the limits after nftables.service"
 back() { for _ in $(seq 30); do nft list chain inet sala_screen output >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
@@ -161,6 +163,7 @@ done
 systemctl stop sala-screen-firewall.service
 check "not start it past the limits it needs" refused as --job-mode=ignore-dependencies start sala-screen-update.service
 check "and it runs again with them" as start sala-screen-update.service
+[ "$bad" = 0 ] || log   # why, from the journal
 
 echo "a hostile main"
 cat > "$MAIN/probe.sh" <<PROBE
