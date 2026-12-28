@@ -80,7 +80,8 @@ def fake_ssh(tmp_path, monkeypatch, body):
 
 
 def fake_windows(tmp_path, monkeypatch, running):
-    """A machine whose ssh login has no `sh`; `wsl.exe --list --running` names `running`, in UTF-16 as wsl.exe writes it."""
+    """A machine whose ssh login has no `sh`; `wsl.exe --list --running` names `running`,
+    in UTF-16 as wsl.exe writes it."""
     (tmp_path / "running").write_bytes("".join(f"{n}\r\n" for n in running).encode("utf-16-le"))
     (tmp_path / "answer").write_text(reading(release="6.0.0-microsoft-standard-WSL2"))
     return fake_ssh(tmp_path, monkeypatch, f'''case "$last" in
