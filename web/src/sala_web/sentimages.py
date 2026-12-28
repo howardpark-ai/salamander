@@ -86,6 +86,16 @@ def _inside(real: Path, roots: list[Path]) -> Path | None:
     return None
 
 
+# A code for each reason check_image refuses with, which the page words in its own language (app.js IMG_WHY)
+WHY_CODES = {
+    "not a file path": "imgNotPath", "not a png, jpeg, gif or webp image": "imgNotImage",
+    "not an absolute path": "imgNotAbsolute",
+    "file not found": "imgNotFound", "file too large": "imgTooBig", "not a regular file": "imgNotRegular",
+    "file cannot be read": "imgUnreadable", "inside a hidden or secret-named folder": "imgHidden",
+    "outside the folders that can be shown": "imgOutside",
+}
+
+
 def check_image(raw: str, cwd: str, roots: list[Path], max_bytes: int = MAX_BYTES) -> tuple[str, bytes] | str:
     """(media type, bytes) of the image file a path names, or, when it is not served, the reason in a few words (the
     markdown-image route shows it to the owner; the SendUserFile route says only "no image"). A relative path is read

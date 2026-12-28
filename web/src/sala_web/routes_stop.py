@@ -36,10 +36,10 @@ def routes(st, settings, session, own_pane, bang_screen, readiness, stop_wait, s
             return _err(415, "stop takes application/json")
         s = session(request)
         if not s:
-            return _err(404, "no live session with that pid")
+            return _err(404, "no live session with that pid", code="notLive")
         pane = s.pane_id
         if not pane:
-            return _err(409, "session has no tmux pane on record")
+            return _err(409, "session has no tmux pane on record", code="noPane")
         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
 
         async def running() -> bool:
@@ -51,9 +51,9 @@ def routes(st, settings, session, own_pane, bang_screen, readiness, stop_wait, s
         async with st.send_locks.setdefault(pane, asyncio.Lock()):
             try:
                 if await own_pane(s) != pane:
-                    return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent")
+                    return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent", code="paneMoved")
                 if not await running():
-                    return _err(409, "no ! command is running in this session; nothing sent")
+                    return _err(409, "no ! command is running in this session; nothing sent", code="notRunning")
                 await T.send_key(settings, pane, "Escape")
                 sent = ["Escape"]
                 await asyncio.sleep(stop_wait())
@@ -61,7 +61,7 @@ def routes(st, settings, session, own_pane, bang_screen, readiness, stop_wait, s
                     await T.send_key(settings, pane, T.STOP_KEY)
                     sent.append(T.STOP_KEY)
             except T.TmuxError as e:
-                return _err(502, f"tmux failed: {e}")
+                return _err(502, f"tmux failed: {e}", code="tmux")
         return JSONResponse({"ok": True, "sent": sent})
 
     async def send_now(request: Request) -> Response:

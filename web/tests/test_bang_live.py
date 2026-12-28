@@ -505,6 +505,7 @@ def test_stop_is_refused_with_nothing_sent_when_no_command_runs(panes):
     done = panes.add(IDLE, PROMPT + BANG_IN + BANG_OUT)
     r = stop(client, done["pid"])
     assert r.status_code == 409 and "no ! command is running" in r.json()["error"], r.text
+    assert r.json().get("code") == "notRunning", r.text
     # the transcript says it runs but the pane shows its input box (a stale record)
     stale = panes.add(IDLE, PROMPT + BANG_IN)
     assert stop(client, stale["pid"]).status_code == 409
@@ -595,10 +596,10 @@ def test_the_stop_button_posts_to_stop_and_says_what_happened(served, browser):
     stops = browser.evaluate("__stops")
     assert stops == [{"u": f"api/s/{pid}/stop", "method": "POST", "body": "{}", "type": "application/json"}], stops
     assert "Stop sent (Escape, Ctrl-C)" in browser.evaluate(STATE)["note"]
-    # a refusal is shown as the server worded it, and the block stays
+    # a refusal is worded by the page from its code, and the block stays
     browser.evaluate("""new Promise((r) => setTimeout(r, 2200))""")
-    browser.evaluate('window.__reply = { ok: false, error: "no ! command is running in this session; nothing sent" }; window.__status = 409')
+    browser.evaluate('window.__reply = { ok: false, code: "notRunning", error: "zebra quartz" }; window.__status = 409')
     browser.evaluate("document.querySelector('#live-bang .live-stop').click()")
     browser.evaluate("new Promise((r) => setTimeout(r, 300))")
     got = browser.evaluate(STATE)
-    assert got and "no ! command is running" in got["note"], got
+    assert got and got["note"] == "No ! command is running, so nothing was stopped", got   # by the code, not the server's words

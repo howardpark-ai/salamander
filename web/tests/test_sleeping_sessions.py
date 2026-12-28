@@ -255,7 +255,8 @@ def test_opening_a_sleeper_asks_nothing_and_its_wake_button_asks_once_and_follow
     # a wake that fails shows its words and a button to try again
     wake.op("stuck", "pane gone")
     assert wait_for(browser, "document.querySelector('#sleep-band .wake-btn') !== null && document.querySelector('#sleep-band').classList.contains('failed')", 20.0)
-    assert "pane gone" in browser.evaluate("document.querySelector('#sleep-band').textContent")
+    said = browser.evaluate("document.querySelector('#sleep-band').textContent")
+    assert "the wake failed" in said and "pane gone" not in said, said   # the page's words, not the server's
     # the session is awake: its marker is gone, the next list drops the sleeping entry and the page stops following
     wake.wake_up()
     browser.evaluate("loadSessions()")

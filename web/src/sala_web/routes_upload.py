@@ -38,15 +38,18 @@ def routes(settings, owned) -> list[Route]:
         ext = IMAGE_TYPES.get(ctype)
         if not ext:
             if "name" not in request.query_params:  # the page names every file it sends; a bare POST of a type is not one
-                return _err(415, f"unsupported image type {ctype or '(none)'} (a file is sent with ?name=<its name>)")
+                return _err(415, f"unsupported image type {ctype or '(none)'} (a file is sent with ?name=<its name>)",
+                            code="imageType", type=ctype)
             return await upload_file(request, request.query_params.get("name") or "")
         body = bytearray()
         async for chunk in request.stream():
             body += chunk
             if len(body) > settings.max_upload_bytes:
-                return _err(413, f"that image is over the limit of {_human_bytes(settings.max_upload_bytes)} for one image")
+                return _err(413,
+                            f"that image is over the limit of {_human_bytes(settings.max_upload_bytes)} for one image",
+                            code="imageTooBig", limit=settings.max_upload_bytes)
         if not body:
-            return _err(400, "that image came through empty")
+            return _err(400, "that image came through empty", code="empty")
         settings.uploads_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         name = f"{secrets.token_hex(16)}.{ext}"
         dest = settings.uploads_dir / name
@@ -61,17 +64,19 @@ def routes(settings, owned) -> list[Route]:
         left (507), a name made safe and kept inside its own random folder (400), the folder made. Returns (folder, dest, safe name)."""
         limit, floor = settings.max_file_upload_bytes, settings.min_free_bytes
         if declared > limit:
-            return _err(413, f"file too large (limit {limit / 1048576:g} MB)")
+            return _err(413, f"file too large (limit {limit / 1048576:g} MB)", code="fileTooBig", limit=limit)
         root = settings.uploads_dir
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         if _free_bytes() - declared < floor:
-            return _err(507, f"not enough disk space on the server for this file (it must leave {floor / 1073741824:g} GB free)")
+            return _err(507,
+                        f"not enough disk space on the server for this file (it must leave {floor / 1073741824:g} GB free)",
+                        code="diskFloor", limit=floor)
         safe = safe_upload_name(raw_name)
         folder = root / secrets.token_hex(16)
         dest = folder / safe
         # a name made of safe characters cannot leave its folder; resolved and checked all the same
         if dest.resolve().parent != folder.resolve() or not folder.resolve().is_relative_to(root.resolve()):
-            return _err(400, "bad file name")
+            return _err(400, "bad file name", code="badName")
         folder.mkdir(mode=0o700)
         return folder, dest, safe
 
@@ -102,18 +107,19 @@ def routes(settings, owned) -> list[Route]:
                     buf += chunk
                     size += len(chunk)
                     if size > limit:
-                        return _err(413, f"file too large (limit {mb})")
+                        return _err(413, f"file too large (limit {mb})", code="fileTooBig", limit=limit)
                     if len(buf) >= UPLOAD_CHUNK:
                         await run_in_threadpool(f.write, bytes(buf))
                         buf.clear()
                         if size - checked >= UPLOAD_DISK_CHECK_EVERY:
                             checked = size
                             if _free_bytes() < floor:
-                                return _err(507, f"the server's disk is nearly full; stopped at {size // 1048576} MB")
+                                return _err(507, f"the server's disk is nearly full; stopped at {size // 1048576} MB",
+                                            code="diskStopped", size=size)
                 if buf:
                     await run_in_threadpool(f.write, bytes(buf))
             if not size:
-                return _err(400, "empty file")
+                return _err(400, "empty file", code="empty")
             os.replace(part, dest)
             ok = True
         finally:
@@ -137,20 +143,21 @@ def routes(settings, owned) -> list[Route]:
         """The folder, temporary file and meta of the upload this request names, or a 404 Response."""
         ident = request.path_params["folder"]
         if not UPLOAD_DIR_RE.match(ident):
-            return _err(404, "no such upload")
+            return _err(404, "no such upload", code="noUpload")
         root = settings.uploads_dir
         folder = root / ident
         try:
             meta = json.loads((folder / UPLOAD_META).read_text())
             size, safe = int(meta["size"]), str(meta["name"])
         except (OSError, ValueError, KeyError, TypeError):
-            return _err(404, "no such upload")
+            return _err(404, "no such upload", code="noUpload")
         if folder.is_symlink() or not (folder / UPLOAD_PARTIAL).is_file() or not folder.resolve().is_relative_to(root.resolve()):
-            return _err(404, "no such upload")
+            return _err(404, "no such upload", code="noUpload")
         return folder, size, safe
 
     def _out_of_step(held: int, size: int, why: str) -> Response:
-        return JSONResponse({"ok": False, "error": why, "held": held, "size": size}, status_code=409)
+        return JSONResponse({"ok": False, "code": "outOfStep", "error": why, "held": held, "size": size},
+                            status_code=409)
 
     async def chunk_start(request: Request) -> Response:
         if _cross_origin(request):
@@ -160,7 +167,7 @@ def routes(settings, owned) -> list[Route]:
         except ValueError:
             return _err(400, "size must be the file's size in bytes")
         if size <= 0:
-            return _err(400, "empty file")
+            return _err(400, "empty file", code="empty")
         made = _new_folder(request.query_params.get("name") or "", size)
         if isinstance(made, Response):
             return made
@@ -201,11 +208,12 @@ def routes(settings, owned) -> list[Route]:
             declared = 0
         if declared > UPLOAD_PART_MAX:
             await run_in_threadpool(shutil.rmtree, folder, True)
-            return _err(413, f"piece too large (limit {UPLOAD_PART_MAX // 1048576} MB)")
+            return _err(413, f"piece too large (limit {UPLOAD_PART_MAX // 1048576} MB)", code="pieceTooBig",
+                        limit=UPLOAD_PART_MAX)
         try:
             fd = os.open(part, os.O_WRONLY)
         except OSError:
-            return _err(404, "no such upload")
+            return _err(404, "no such upload", code="noUpload")
         ok = writing = False
         refused: Response | None = None
         end = offset
@@ -226,8 +234,10 @@ def routes(settings, owned) -> list[Route]:
                     buf += piece
                     end += len(piece)
                     if end > size or end > limit or end - offset > UPLOAD_PART_MAX:
-                        refused = _err(413, "more bytes than the upload declared" if end > min(size, limit)
-                                       else f"piece too large (limit {UPLOAD_PART_MAX // 1048576} MB)")
+                        refused = (_err(413, "more bytes than the upload declared",
+                                   code="overDeclared") if end > min(size, limit)
+                                   else _err(413, f"piece too large (limit {UPLOAD_PART_MAX // 1048576} MB)",
+                                             code="pieceTooBig", limit=UPLOAD_PART_MAX))
                         return refused
                     if len(buf) >= UPLOAD_CHUNK:
                         await run_in_threadpool(f.write, bytes(buf))
@@ -238,7 +248,8 @@ def routes(settings, owned) -> list[Route]:
                     return _err(400, "empty piece")
                 f.flush()
                 if _free_bytes() < floor:
-                    refused = _err(507, f"the server's disk is nearly full; stopped at {end // 1048576} MB")
+                    refused = _err(507, f"the server's disk is nearly full; stopped at {end // 1048576} MB",
+                                   code="diskStopped", size=end)
                     return refused
                 ok = True
         finally:
@@ -267,7 +278,7 @@ def routes(settings, owned) -> list[Route]:
         try:
             fd = os.open(part, os.O_RDONLY)
         except OSError:
-            return _err(404, "no such upload")
+            return _err(404, "no such upload", code="noUpload")
         with os.fdopen(fd, "rb") as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
