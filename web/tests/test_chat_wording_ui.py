@@ -268,6 +268,16 @@ def test_a_stop_that_did_not_go(served, browser, status, code, key):
     assert line == ko(key, status=status) and "Failed to fetch" not in line, line
 
 
+def test_an_image_upload_that_loses_the_connection_is_said_in_the_pages_words(served, browser):
+    start(served, browser)
+    choose(browser, "ko")
+    answering(browser, "api/upload", 0)
+    browser.evaluate("(async () => feed(await makeImage(40, 40, 'gradient', 'image/png', 'a.png')))()")
+    assert wait_for(browser, f"{STATUS} !== ''", 10.0)
+    line = browser.evaluate(STATUS)
+    assert line == ko("app.up.imgFailed", msg=ko("app.up.lost")) and "Failed to fetch" not in line, line
+
+
 # ── messages held behind one that failed ────────────────────────────────────────────────────────────────────
 def test_a_message_held_behind_a_failed_one_says_it_was_not_sent(served, browser):
     opened(browser, served)
@@ -283,4 +293,4 @@ def test_a_message_held_behind_a_failed_one_says_it_was_not_sent(served, browser
     assert notes[0] == ko("app.pend.why.tmux"), notes
     assert CONFIRM_KO not in notes[1], notes     # it was never sent, so nothing about it is in doubt
     assert notes[1] == ko("app.pend.why.bang.behind"), notes
-    assert notes[2] == ko("app.pend.why.behind"), notes
+    assert notes[2] == notes[0], notes     # an ordinary held message shows the reason of the one it waited on
