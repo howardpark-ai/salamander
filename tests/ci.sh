@@ -613,7 +613,7 @@ held=$(grep -cE 'bash \.github/scripts/suite-slot\.sh bash tests/run\.sh "\$\{j\
 
 echo "== tests.yml: where the gate job runs"
 # a queue entry's gate runs where its other jobs run; a pull request and a push to main stay hosted
-want="    runs-on: \${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '[\"ubuntu-latest\"]') || fromJSON('[\"ubuntu-latest\"]') }}"
+want="    runs-on: \${{ needs.route.outputs.self_hosted != 'true' && fromJSON('[\"ubuntu-latest\"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '[\"ubuntu-latest\"]') || fromJSON('[\"ubuntu-latest\"]') }}"
 got=$(sed -n '/^  gate:$/,$p' "$ROOT/.github/workflows/tests.yml" | grep -m1 -E '^    runs-on:' | sed 's/ *#.*//')
 [ "$got" = "$want" ] && ok "gate: a merge-queue entry runs on QUEUE_RUNNER, every other event hosted" || bad "gate: ${got:-<no runs-on>}"
 
@@ -624,7 +624,7 @@ got=$(sed -n '/^  regen-check:$/,$p' "$ROOT/.github/workflows/tests.yml" | grep 
 
 echo "== tests.yml: where the web-shard jobs run"
 # a queue entry's web shards read QUEUE_WEB_RUNNER first, so the queue's own routing rule decides them, not the pull requests' WEB_RUNNER
-want="    runs-on: \${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_WEB_RUNNER || vars.WEB_RUNNER || '[\"ubuntu-latest\"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('[\"ubuntu-latest\"]') || fromJSON(vars.WEB_RUNNER || '[\"ubuntu-latest\"]') }}"
+want="    runs-on: \${{ needs.route.outputs.self_hosted != 'true' && fromJSON('[\"ubuntu-latest\"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_WEB_RUNNER || vars.WEB_RUNNER || '[\"ubuntu-latest\"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('[\"ubuntu-latest\"]') || fromJSON(vars.WEB_RUNNER || '[\"ubuntu-latest\"]') }}"
 got=$(sed -n '/^  web-shard:$/,$p' "$ROOT/.github/workflows/tests.yml" | grep -m1 -E '^    runs-on:' | sed 's/ *#.*//')
 [ "$got" = "$want" ] && ok "web-shard: a merge-queue entry runs on QUEUE_WEB_RUNNER, else WEB_RUNNER" || bad "web-shard: ${got:-<no runs-on>}"
 
