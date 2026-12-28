@@ -8,6 +8,10 @@ WHAT A ROW MEANS: an answer still owed in the chat, nothing else. `[pre-answer]`
 everything owed in the chat is in the reply, even when work goes on. Work on a board item is followed there and keeps no chat row open, and closing an item changes no record.
 Only the written label opens a record: the count of background work at the Stop (`bg`, replyclass.py) never does.
 
+CHAINS. A promise made by an interim send that answers others (`--to`) lists them in `after`: what was owed is now owed by it. A record and those it continues
+are one row (promiserows.py), and closing it by an answer closes them with it, whether or not the chat ever showed the newer promise. Naming only an older one
+leaves the newer one owed.
+
 CLOSING. Three things close a record, and time is none of them:
   shown               the chat drew the reply that names the record in its `kept` mark (promisewatch.reconcile): an answer, or a `sala chat send --to`
                       with `--interim`, whose own open record then holds what is still owed
@@ -24,6 +28,7 @@ Shape. A record is <state>/chat-record/promises/<session stem>.<seq>.json, one J
   text       the reply's first clause (`clause_of`)
   asked      the owner's message that started the turn the reply came of: {id (its store line), ts, title (his own words)}; absent when his message did not start it
              or none is stored. `mid` is added when the transcript's copy of it is known (the uuid the thread draws it under)
+  after      the ids of the open promises the reply that made this one kept (CHAINS); absent when it kept none
   item       the board item that tracks the request, when one does (promiselink.py); it changes no row of the panel
   state      "open", "closed", or "void" (the reply was refused, or `why` "not_in_chat")
   why        shown, settled, purged_on_request; not_in_chat of a void one
@@ -105,11 +110,12 @@ def open_for(root: Path, session: str, line: dict, stem: str):
     except Exception:      # noqa: BLE001 - the same for the words of the request
         asked = None
     item = asked.pop("item", "") if asked else ""
+    after = line.get("kept") or []
     path = _path(root, session, line["seq"])
     had = get(root, session, line["seq"])
     if had is not None and had.get("id") == line["id"] and had.get("sid") == stem:      # another `sid`: the name went to another session, whose lines count from one again
         return
-    rec = {"id": line["id"], "session": session, "sid": stem, "reply_id": line["id"], "opened_at": line["ts"], "text": text, "state": OPEN if line.get("status") == "ok" else VOID, **({"asked": asked} if asked else {}), **({"item": item} if item else {})}
+    rec = {"id": line["id"], "session": session, "sid": stem, "reply_id": line["id"], "opened_at": line["ts"], "text": text, "state": OPEN if line.get("status") == "ok" else VOID, **({"after": after} if after else {}), **({"asked": asked} if asked else {}), **({"item": item} if item else {})}
     _write(path, rec)
 
 
@@ -209,10 +215,30 @@ def update(root: Path, path: Path, change) -> dict | None:
 
 
 def close(root: Path, path: Path, why: str, now_ms: int, closed_by: str) -> bool:
-    """Close an open record once; False when it was not open (a second close changes nothing). Raises ValueError for a `why` that closes nothing."""
+    """Close an open record once; False when it was not open (a second close changes nothing). Raises ValueError for a `why` that closes nothing. An answer
+    closes the open records this one continues too (CHAINS), them first: a stop in between leaves this one open and the next round closes it."""
     if why not in (SHOWN, SETTLED, REMOVED):
         raise ValueError(f"not a reason to close a promise: {why!r}")
+    if why != REMOVED:      # `remove` takes its whole row itself
+        found = entries(root)
+        rec = next((r for p, r in found if p == path), {})
+        if rec.get("state") == OPEN:
+            for p in _continued(found, rec):
+                _end(root, p, CLOSED, why, now_ms, closed_by=closed_by)
     return _end(root, path, CLOSED, why, now_ms, closed_by=closed_by)
+
+
+def _continued(found: list[tuple[Path, dict]], rec: dict) -> list[Path]:
+    """The paths of the records `rec` continues, directly or through others (`after`), of its own `sid`."""
+    by_id = {r["id"]: (p, r) for p, r in found if r.get("sid") == rec.get("sid")}
+    out, todo, seen = [], list(rec.get("after") or []), {rec.get("id")}
+    while todo:
+        i = todo.pop()
+        if i in by_id and i not in seen:
+            seen.add(i)
+            out.append(by_id[i][0])
+            todo += by_id[i][1].get("after") or []
+    return out
 
 
 def _end(root: Path, path: Path, state: str, why: str, now_ms: int, **more) -> bool:
@@ -296,15 +322,21 @@ def _in_transcripts(paths, uuid: str) -> tuple[int, str] | None:
 
 
 def remove(root: Path, record_id: str, now_ms: int) -> str:
-    """Take a row off the panel because the owner asked for it (`why: "purged_on_request"`): the open record `record_id` and the other open ones of the same message of his,
-    which are one row. A removed record stays closed. "" when done, else why not."""
+    """Take a row off the panel because the owner asked for it (`why: "purged_on_request"`): the open record `record_id` and the other open ones of its row, which are
+    those of the same message of his and of the same chain (CHAINS). A removed record stays closed. "" when done, else why not."""
     hit = _open_record(root, record_id)
     if isinstance(hit, str):
         return hit
     path, rec = hit
-    ask = (rec.get("asked") or {}).get("id")
-    row = [p for p, r in entries(root) if ask and r.get("state") == OPEN and r.get("sid") == rec.get("sid") and (r.get("asked") or {}).get("id") == ask]
-    done = [close(root, p, REMOVED, now_ms, OWNER) for p in dict.fromkeys([path, *row])]
+    mine = [(p, r) for p, r in entries(root) if r.get("state") == OPEN and r.get("sid") == rec.get("sid")]
+    keys = lambda r: {r["id"], *(r.get("after") or []), (r.get("asked") or {}).get("id")} - {None}
+    row, found, more = [path], keys(rec), True
+    while more:
+        more = [(p, r) for p, r in mine if p not in row and keys(r) & found]
+        for p, r in more:
+            row.append(p)
+            found |= keys(r)
+    done = [close(root, p, REMOVED, now_ms, OWNER) for p in row]
     return "" if done[0] else "the record is not open"
 
 

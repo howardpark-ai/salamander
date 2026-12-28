@@ -12,6 +12,8 @@ Rows of one topic are one row (`topics`, deliveryqueue.topics: a send that repla
 furthest state and the newest words, and opens into one entry per record or held reply. So are the rows that point at the same reply (one reply that keeps two promises):
 it is one answer, listed once and counted once.
 
+So are a promise and the ones it continues (`after`, promises.py CHAINS): a chain is one row, and it goes when its newest is answered.
+
 Every open record is an answer still owed in the chat, so every one is in a row. One linked to a board item (`item`, promiselink.py) is no exception: the link says where
 the work is followed, not that the chat is owed nothing.
 
@@ -59,6 +61,8 @@ def compute(records: list[dict], answered: dict[str, str] | None = None, held: l
     rows: dict[str, dict] = {}
     lines: dict[str, set[str]] = {}      # a row's key -> the store lines it stands for
     taken: set[str] = set()
+    handed = {i for r in records for i in r.get("after") or []}
+    chains: dict[str, set[str]] = {}      # a row's key -> the ids of its records' chains
     for rec in sorted(records, key=lambda r: (r.get("opened_at") or 0, r["id"])):      # oldest first: the first record of a message makes the row
         asked, answer = rec.get("asked") or {}, answered.get(rec["id"])
         mid = drawn.get(asked.get("id")) or asked.get("mid") or asked.get("id")
@@ -67,6 +71,8 @@ def compute(records: list[dict], answered: dict[str, str] | None = None, held: l
         own = {"id": rec["id"], "text": asked.get("title") or rec.get("text") or "", "state": SP.WORKING, "sent": int((rec.get("opened_at") or 0) // 1000),
                **({"mid": mid} if mid else {})}
         row = rows.setdefault(asked.get("id") or rec["id"], {**own, "reqs": []})
+        if rec.get("after") or rec["id"] in handed:
+            chains.setdefault(asked.get("id") or rec["id"], set()).update((rec["id"], *(rec.get("after") or [])))
         lines.setdefault(asked.get("id") or rec["id"], set()).update(told(rec["id"]), *(x["ids"] for x in mine))
         now = _ready(h) if h is not None else {"state": "arrived", "answer_mid": drawn.get(answer, answer)} if answer else {}
         row["reqs"].append({**own, **{k: v for k, v in now.items() if k != "reply_head"}})
@@ -81,14 +87,14 @@ def compute(records: list[dict], answered: dict[str, str] | None = None, held: l
         taken.update(h["answer"] for h in _held_for(rec, told(rec["id"]), held)[1])
     alone = [({"text": h["text"] or h["head"], "sent": h["sent"], **({"mid": h["mid"]} if h["mid"] else {}), **_ready(h if h["text"] else {**h, "head": ""})},
               set(h["ids"])) for h in held if h["answer"] not in taken and not h["past"]]
-    return sorted(_by_topic([(row, lines[k]) for k, row in rows.items()] + alone, topics or {}), key=lambda r: -r["sent"])
+    return sorted(_by_topic([(row, lines[k], chains.get(k, set())) for k, row in rows.items()] + [(*a, set()) for a in alone], topics or {}), key=lambda r: -r["sent"])
 
 
-def _by_topic(rows: list[tuple[dict, set[str]]], topics: dict[str, str]) -> list[dict]:
-    """The rows of `rows` ((row, the store lines it stands for)), those that share a topic or point at the same reply made one."""
+def _by_topic(rows: list[tuple[dict, set[str], set[str]]], topics: dict[str, str]) -> list[dict]:
+    """The rows of `rows` ((row, the store lines it stands for, the ids of its chain)), those that share a topic or a chain or point at the same reply made one."""
     groups: list[tuple[set[str], list[dict]]] = []
-    for row, ids in rows:
-        keys = {topics[i] for i in ids if i in topics}
+    for row, ids, chain in rows:
+        keys = {topics[i] for i in ids if i in topics} | chain
         keys |= {e.get("answer") or e.get("answer_mid") for e in row.get("_reqs") or [row]} - {None}
         joined = [g for g in groups if g[0] & keys]
         for g in joined:
