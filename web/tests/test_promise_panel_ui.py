@@ -81,3 +81,30 @@ def test_two_messages_with_a_promise_each_are_two_rows_with_their_own_words(serv
     assert len(got) == 2 and ASKED in got[1] and asks[1][0] in got[0], got
     assert ASKED not in got[0] and asks[1][0] not in got[1], got
     assert browser.evaluate(f"[...{ROWS}].filter((r) => r.querySelector('.back-n')).length") == 0
+
+
+@pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])
+def test_a_chain_of_promises_is_one_row_that_its_last_answer_closes(served, browser, monkeypatch, size):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    root = served["settings"].sala_state_dir
+    write(served, stamp([human(ASKED, 1)]))
+    now = int(time.time() * 1000)
+    CS.write_reply(root, NAME, "An earlier turn is done.", ts_ms=now - 60000)
+    CS.append(root, NAME, frm="user", to=NAME, body=ASKED, ts_ms=now - 11000)
+    first, _ = CS.write_send(root, NAME, PROMISE, send="answer", owner=OWNER, interim=True, ts_ms=now - 9000)
+    CS.write_turn_end(root, NAME, ts_ms=now - 8500)
+    CS.append(root, NAME, frm="other", to=NAME, body="the log is in", ts_ms=now - 8000)      # another session's turn: the second promise names no request of his
+    CS.write_send(root, NAME, "An unrelated note.", send="news", owner=OWNER, ts_ms=now - 7500)      # so the second promise waits behind it
+    second, _ = CS.write_send(root, NAME, "The fix comes next.", send="answer", owner=OWNER, interim=True, to_id=first, ts_ms=now - 7000)
+    CS.append(root, NAME, frm="user", to=NAME, body="is it done", ts_ms=now - 5000)      # he typed: the waiting second promise is withdrawn
+    open_real(browser, served, monkeypatch, size, layer=True)
+    assert wait_for(browser, f"{ROWS}.length > 0", 20.0)
+    time.sleep(12.0)      # past one watch tick
+    assert browser.evaluate(f"{ROWS}.length") == 1 and browser.evaluate(f"document.querySelectorAll('#chat-strip-onit-panel .back-n').length") == 1
+    assert [r["state"] for r in PM.all_records(root)] == [PM.OPEN, PM.OPEN]
+
+    answer, _ = CS.write_send(root, NAME, RESULT, send="answer", owner=OWNER, to_id=second)
+    assert wait_for(browser, f"document.querySelector('#chat').textContent.includes('{RESULT}')", 20.0)
+    assert wait_for(browser, f"{ROWS}.length === 0", 40.0)
+    assert [(r["state"], r["closed_by"]) for r in PM.all_records(root)] == [(PM.CLOSED, answer)] * 2
