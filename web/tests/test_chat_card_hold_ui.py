@@ -8,6 +8,8 @@ Held here:
   - a frame that says it was pressed stays put from the first touch, though another is more in view or was tapped
     before; a mouse on another frame takes over;
   - a card's own link under a finger stays put while a frame above it grows;
+  - while a frame that said it was pressed may still be under the finger, another frame's new height waits and is
+    applied after; the pressed frame's own applies at once;
   - a frame made again for an item (a newer reply takes the card) starts at the height the last one said, not at the
     first guess;
   - a frame that says its question changed keeps its room until the new question says its own height;
@@ -265,6 +267,31 @@ def test_a_press_on_a_cards_own_link_lands_while_the_frame_above_grows(served, b
     settle(browser)
     now = browser.evaluate(f"Math.round({link}.getBoundingClientRect().top)")
     assert browser.evaluate("window.__hit") == 1 and abs(now - at) <= 1, (at, now)
+
+
+def test_another_frames_new_height_waits_while_a_frame_is_pressed(served, browser, monkeypatch, frames):
+    frames.presses = {"2"}
+    point = two_frames(browser, served, monkeypatch, frames, -83)
+    height = "((f) => f.style.height)"
+    browser.evaluate("window.__pressed = 0; addEventListener('message', (e) => {"
+                     " if (e.data && e.data.event === 'pressed') window.__pressed = performance.now();"
+                     " if (e.data && e.data.height === 420) window.__told = true; });"
+                     f" new MutationObserver(() => {{ if (!window.__grew && {card_frame(0)}.style.height === '420px')"
+                     " window.__grew = performance.now(); })"
+                     f".observe({card_frame(0)}, {{ attributes: true, attributeFilter: ['style'] }}); ''")
+    at = top(browser, 1)
+    touch(browser, "touchStart", point)
+    wait(browser, "window.__pressed > 0")
+    say(browser, card_frame(0), height=420)
+    say(browser, card_frame(1), height=240)
+    wait(browser, f"window.__told === true && {height}({card_frame(1)}) === '240px'")
+    assert browser.evaluate(f"{height}({card_frame(0)})") == "200px", "the upper frame grew during the press"
+    touch(browser, "touchEnd")
+    wait(browser, f"{height}({card_frame(0)}) === '420px'")
+    waited = browser.evaluate("window.__grew - window.__pressed")
+    assert waited >= browser.evaluate("SalaAnswerFrame.timing.press") - 50, waited
+    settle(browser)
+    assert abs(top(browser, 1) - at) <= 1, (at, top(browser, 1))
 
 
 def test_the_jump_button_never_lies_over_a_cards_frame(served, browser, monkeypatch, frames):
