@@ -98,6 +98,28 @@ sala 1 move --settle $N-r >/dev/null 2>&1
 settled r 55 2 && ok "and it ends moved" || bad "end: $(state r 55)"
 drop r
 
+echo "== the settle count: only a tick that starts settle is counted, and a date in the future holds nothing up"
+new k 59 || exit 1
+SALA_MOVE_STOP_AT=after-aside sala 1 move $N-k --to box-2 >/dev/null 2>&1
+nkept() { grep -c "$N-k: a copy is staged here" "$L2/salamander-move.log" 2>/dev/null; }
+refused() { grep -c "refused to launch sala-auto-movesettle" "$L2/salamander-watch.log" 2>/dev/null; }
+ticks 1; n=$(nkept)
+for i in 1 2 3 4 5 6; do flock "$S2W/moves-in/.$N-k.lock" "$BASE/on" 2 "$SALA_BIN" watch --moves >/dev/null 2>&1; done
+ticks 1
+[ "$(nkept)" = $((n + 1)) ] && ok "once the run that held the move is gone, the next tick runs settle" || bad "after locked ticks: $n runs, then $(nkept)"
+ticks 4; n=$(nkept); touch -d tomorrow "$S2W/movesettle.tries"; ticks 1
+[ "$(nkept)" = $((n + 1)) ] && ok "a count dated in the future starts over" || bad "future date: $n runs, then $(nkept)"
+ticks 2; later '31 minutes'
+cp -p "$BASE/h2/.local/bin/systemd-run" "$BASE/systemd-run.h2"
+printf '#!/bin/bash\ncase "$*" in *--unit=sala-auto-movesettle*) exit 1 ;; esac\nexit 0\n' > "$BASE/h2/.local/bin/systemd-run"
+n=$(refused); ticks 5
+[ "$(refused)" = $((n + 5)) ] && ok "a refused launch is tried again at the next tick, as its log line says" || bad "refused launches: $n, then $(refused)"
+cp -p "$BASE/systemd-run.h2" "$BASE/h2/.local/bin/systemd-run"
+n=$(nkept); ticks 1
+[ "$(nkept)" = $((n + 1)) ] && ok "and it runs once the launch is taken again" || bad "after the refusals: $n runs, then $(nkept)"
+sala 1 move --settle $N-k >/dev/null 2>&1; ticks 1
+drop k
+
 echo "== a new unfinished move is settled at once, whatever an older one has used up"
 new r2 56 || exit 1; new r3 57 || exit 1
 SALA_MOVE_STOP_AT=after-stage sala 1 move $N-r2 --to box-2 >/dev/null 2>&1
