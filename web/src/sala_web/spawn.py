@@ -148,6 +148,27 @@ def wake_argv(cmd: list[str], name: str, words: str) -> list[str]:
     return [*cmd, "op", "wake", "--only", name, "--from", FROM, "--words", words]
 
 
+# what `sala wake`, its plan and the queue say when a wake does not go (lib/wake.sh, lib/common.sh, lib/owner.py, lib/op.sh) -> the code the
+# page words it by, the first that is said. A reason not listed carries none, and the page says only that it was refused or failed
+WAKE_WHY = (
+    ("marker off, not resumed", "notResumed"), ("no conversation id", "noConversation"), ("its conversation is live already", "liveElsewhere"),
+    ("never-start list", "listed"), ("only-these-names list", "listed"), ("a move of it to this machine is not finished", "movingIn"),
+    ("is owned by ", "otherMachine"), ("owner record", "owner"), ("no tmux server running", "noTmux"), ("not in the pane map", "notInMap"),
+    ("name the same session", "busy"), ("reboot or power-off is under way", "reboot"), ("systemd-run refused to launch", "launch"),
+    ("ended without a result", "noResult"),
+)
+OWNED_BY_RE = re.compile(r"is owned by ([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)")
+
+
+def wake_why(said: str) -> dict:
+    """{"why": code} (and "machine" for another machine's session) for the reason `said` names; {} when it names none of these."""
+    why = next((code for words, code in WAKE_WHY if words in said), None)
+    if why != "otherMachine":
+        return {"why": why} if why else {}
+    owned = OWNED_BY_RE.search(said)
+    return {"why": why, "machine": owned.group(1)} if owned else {"why": "owner"}
+
+
 def parse_wake(rc: int, stdout: str, stderr: str, name: str) -> tuple[int, dict]:
     """(status, body) for the page from the queue's exit code and output: 202 with the operation id when it queued the wake, 200 `awake` when sala says the
     session is not asleep (nothing queued: it woke meanwhile), 409 with sala's words otherwise."""
@@ -157,8 +178,8 @@ def parse_wake(rc: int, stdout: str, stderr: str, name: str) -> tuple[int, dict]
             return 202, {"ok": True, "op": m.group(1), "name": name, "output": stdout.strip()[-4000:]}
         if "not sleeping, nothing to wake" in stdout:
             return 200, {"ok": True, "code": "awake", "name": name}
-        return 502, {"ok": False, "code": "error", "error": "sala exited 0 without a `queued op` line", "output": stdout[-4000:]}
-    return 409, {"ok": False, "code": "refused", "error": _refusal(stdout, stderr, rc), "exit": rc}
+        return 502, {"ok": False, "code": "error", "why": "noOp", "error": "sala exited 0 without a `queued op` line", "output": stdout[-4000:]}
+    return 409, {"ok": False, "code": "refused", "error": _refusal(stdout, stderr, rc), "exit": rc, **wake_why(f"{stdout}\n{stderr}")}
 
 
 # ── what a session follows when the form leaves lane, model or effort empty ─────────────────────────────────
@@ -631,6 +652,8 @@ def behind_line(ahead: list[dict]) -> str:
 def op_status(sala_state: Path, op_id: str) -> dict | None:
     """op_state for the page: a queued operation also says what it waits behind (`behind`, `behind_line`)."""
     rec = op_state(sala_state, op_id)
+    if rec is not None and rec.get("verb") == "wake" and rec.get("state") in ("stuck", "cancelled", "absorbed"):   # a failed wake also says why, by its code
+        rec.update({"why": "cancelled"} if rec["state"] == "cancelled" else wake_why(rec.get("result", "")))
     if rec is not None and rec.get("state") == "queued":
         ahead = queue_ahead(sala_state, op_id)
         rec["behind"], rec["behind_line"] = ahead, behind_line(ahead)

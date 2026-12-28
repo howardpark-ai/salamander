@@ -3723,6 +3723,15 @@ function selectSession(name, { force = false } = {}) {
    page follows that operation (api/spawn/status) and the sessions list until the session is live again; the poll above then opens it as any live
    session (a woken session keeps its conversation and its name) and releaseHeld sends the held messages, once each, in order. The band's Wake it
    button wakes it without a message. A held message is kept in localStorage (salaweb.held) until it is sent, so a reload does not lose it. */
+// why a wake did not go, by the server's code; its English is not shown
+const WAKE_WHY = {
+  notResumed: "app.sleeping.why.notResumed", noConversation: "app.sleeping.why.noConversation", liveElsewhere: "app.sleeping.why.liveElsewhere",
+  listed: "app.sleeping.why.listed", movingIn: "app.sleeping.why.movingIn", otherMachine: "app.sleeping.why.otherMachine",
+  owner: "app.sleeping.why.owner", noTmux: "app.sleeping.why.noTmux", notInMap: "app.sleeping.why.notInMap", busy: "app.sleeping.why.busy",
+  reboot: "app.sleeping.why.reboot", launch: "app.sleeping.why.launch", noResult: "app.sleeping.why.noResult", cancelled: "app.sleeping.why.cancelled",
+  noOp: "app.sleeping.why.noOp", runError: "app.sleeping.why.runError",
+};
+const wakeWhy = (d) => (Object.hasOwn(WAKE_WHY, d.why) ? tl(WAKE_WHY[d.why], { machine: d.machine }) : "");
 const WAKE_POLL_MS = 2000, WAKE_GIVE_UP_MS = 240000;
 const HELD_READY_MS = 60000, HELD_READY_POLL_MS = 2000;   // a woken session is listed before its input box is drawn: a held send asks again for this long
 const sleeperHere = () => {   // the sleeping session the chat on screen is, else null
@@ -3796,7 +3805,7 @@ async function wakeSleeper(name, { how = "button", op = "" } = {}) {
     if (out.status === 200 && out.d.ok) { waking.delete(name); await refreshSessions(); return; }   // not asleep any more: the list says what it is now
     if (out.status !== 202 || !out.d.ok) {
       w.state = "failed";
-      w.why = () => (!out.status ? tl("app.pend.noNet") : out.d.code === "refused" ? tl("app.sleeping.why.refused") : tl("app.why.http", { status: out.status }));
+      w.why = () => (!out.status ? tl("app.pend.noNet") : wakeWhy(out.d) || (out.d.code === "refused" ? tl("app.sleeping.why.refused") : tl("app.why.http", { status: out.status })));
       repaint(); return;
     }
     w.state = "queued"; w.op = out.d.op;
@@ -3806,14 +3815,14 @@ async function wakeSleeper(name, { how = "button", op = "" } = {}) {
   while (waking.get(name) === w) {
     await sleep(WAKE_POLL_MS);
     if (waking.get(name) !== w) return;
-    let st = "";
+    let told = {};
     try {
       const r = await fetch(`api/spawn/status?op=${encodeURIComponent(w.op)}`, { cache: "no-store" });
-      if (r.ok) st = (await r.json()).state || "";
+      if (r.ok) told = await r.json();
     } catch { /* the next tick asks again */ }
     await refreshSessions();   // drops this entry and opens the session when it is live again
     if (waking.get(name) !== w) return;
-    if (nsOpPhase(st) === "failed") { w.state = "failed"; w.why = () => tl("app.sleeping.why.opFailed"); repaint(); return; }
+    if (nsOpPhase(told.state || "") === "failed") { w.state = "failed"; w.why = () => wakeWhy(told) || tl("app.sleeping.why.opFailed"); repaint(); return; }
     if (Date.now() - w.since > WAKE_GIVE_UP_MS) { w.state = "late"; repaint(); return; }
   }
 }
@@ -3873,8 +3882,8 @@ function settleHeld(asked) {
     if (!isSleeping(s)) releaseHeld(name);
   }
 }
-function failHeld(name, why, httpStatus) {
-  for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) { p.status = "failed"; p.why = why; p.httpStatus = httpStatus; p.hold = false; redrawPending(p); }
+function failHeld(name, why) {
+  for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) { p.status = "failed"; p.why = why; p.hold = false; redrawPending(p); }
   persistHeld();
 }
 async function releaseHeld(name) {
@@ -3895,7 +3904,7 @@ async function releaseHeld(name) {
         out = await deliver(p);
         if (out === "notReady") await sleep(HELD_READY_POLL_MS);
       } while (out === "notReady" && !p.merged && p.status === "sending");
-      if (p.status === "failed") { failHeld(name, p.why, p.httpStatus); return; }   // the rest wait on the first: Retry or Edit on each
+      if (p.status === "failed") { failHeld(name, "behind"); return; }   // the rest were never sent: each says so, not the first one's reason
     }
   } finally { releasing.delete(name); }
 }
@@ -4752,6 +4761,10 @@ function liveNote(text, isErr) {
   n.textContent = (n._fn ? n._fn() : text) || "";
   n.className = "live-note" + (isErr ? " err" : "");
 }
+const LIVE_WHY = {
+  notLive: "app.live.why.notLive", noPane: "app.live.why.noPane", paneMoved: "app.live.why.paneMoved", notRunning: "app.live.why.notRunning",
+  tmux: "app.live.why.tmux",
+};
 async function stopLive(ev) {
   const btn = ev.currentTarget;
   const s = state.byName.get(state.selected);
@@ -4762,9 +4775,9 @@ async function stopLive(ev) {
     const r = await fetch(`api/s/${s.pid}/stop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const j = await r.json().catch(() => ({}));
     if (r.ok) liveNote(() => tl("app.live.sent", { keys: (j.sent || []).map((k) => (k === "C-c" ? "Ctrl-C" : k)).join(", ") }));
-    else liveNote(() => j.error || tl("app.live.failed", { status: r.status }), true);
-  } catch (e) {
-    liveNote(() => tl("app.live.unreachable", { msg: e && e.message ? e.message : e }), true);
+    else liveNote(() => tl(Object.hasOwn(LIVE_WHY, j.code) ? LIVE_WHY[j.code] : "app.live.failed", { status: r.status }), true);
+  } catch {
+    liveNote(() => tl("app.live.unreachable"), true);
   }
   setTimeout(() => { btn.disabled = false; }, 2000);
 }
@@ -4999,12 +5012,12 @@ const PEND_WHY = {
   takeBackStillThere: "app.pend.why.takeBackStillThere", takeBackUnconfirmed: "app.pend.why.takeBackUnconfirmed",
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
-  noInput: "app.pend.why.noInput", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
+  noInput: "app.pend.why.noInput", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason", behind: "app.pend.why.behind",
 };
 const BANG_WHY = {
   notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog",
   noInput: "app.pend.why.bang.noInput", inputBox: "app.pend.why.bang.inputBox", notTaken: "app.pend.why.bang.notTaken",
-  fileMissing: "app.pend.why.bang.fileMissing",
+  fileMissing: "app.pend.why.bang.fileMissing", behind: "app.pend.why.bang.behind",
 };
 // a 4xx is the server turning the request down before it ran anything; a tmux failure, a 5xx or no answer leaves it open
 const bangKey = (p) => (Object.hasOwn(BANG_WHY, p.why) ? BANG_WHY[p.why]
@@ -5088,7 +5101,7 @@ async function sendNow(session, button) {
     else {
       const r = await fetch(`api/s/${s.pid}/send-now`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.ok) why = () => (Object.hasOwn(SEND_NOW_WHY, d.code) ? tl(SEND_NOW_WHY[d.code], { detail: d.detail })
+      if (!r.ok || !d.ok) why = () => (Object.hasOwn(SEND_NOW_WHY, d.code) ? tl(SEND_NOW_WHY[d.code])
         : tl(d.error ? "app.why.http" : "app.pend.noReason", { status: `${r.status} ${r.statusText}`.trim() }));
     }
   } catch {   // the request got no answer
