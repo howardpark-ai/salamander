@@ -88,7 +88,8 @@ def _inside(real: Path, roots: list[Path]) -> Path | None:
 
 # A code for each reason check_image refuses with, which the page words in its own language (app.js IMG_WHY)
 WHY_CODES = {
-    "not a file path": "imgNotPath", "not a png, jpeg, gif or webp image": "imgNotImage", "not an absolute path": "imgNotAbsolute",
+    "not a file path": "imgNotPath", "not a png, jpeg, gif or webp image": "imgNotImage",
+    "not an absolute path": "imgNotAbsolute",
     "file not found": "imgNotFound", "file too large": "imgTooBig", "not a regular file": "imgNotRegular",
     "file cannot be read": "imgUnreadable", "inside a hidden or secret-named folder": "imgHidden",
     "outside the folders that can be shown": "imgOutside",

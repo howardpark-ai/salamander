@@ -300,14 +300,17 @@ def test_a_message_held_behind_a_failed_one_says_it_was_not_sent(served, browser
 def test_a_held_message_in_flight_at_a_reload_is_never_said_to_be_unsent(served, browser):
     opened(browser, served)
     choose(browser, "ko")
-    browser.evaluate("""{ for (const [text, status] of [['! in flight', 'sending'], ['in flight', 'sending'], ['! waiting', 'held'], ['waiting', 'held']])
-        state.pending.push({ id: ++pendingSeq, session: 'demo-gone', text, status, hold: true, sentAt: Date.now(), images: [] });
+    browser.evaluate("""{ for (const [text, status] of [['! in flight', 'sending'], ['in flight', 'sending'],
+                                  ['! waiting', 'held'], ['waiting', 'held']])
+        state.pending.push({ id: ++pendingSeq, session: 'demo-gone', text, status, hold: true,
+                             sentAt: Date.now(), images: [] });
       const drawn = state.pending.splice(0);
       state.pending = drawn; persistHeld(); state.pending = [];
       restoreHeld(new Set()); persistHeld(); state.pending = [];      // a second reload keeps what the first one knew
       restoreHeld(); } ''""")
     assert wait_for(browser, "state.pending.length === 4 && state.pending.every((p) => p.status === 'failed')", 20.0)
-    notes = browser.evaluate("state.pending.map((p) => [p.text, p.node.querySelector('.note.err').textContent])")
+    notes = browser.evaluate(
+        "state.pending.map((p) => [p.text, p.node.querySelector('.note.err').textContent])")
     assert dict(notes) == {"! in flight": ko("app.pend.why.bang"), "in flight": ko("app.pend.unsure"),
                            "! waiting": ko("app.pend.why.bang.notLive"), "waiting": ko("app.pend.why.notLive")}, notes
 
