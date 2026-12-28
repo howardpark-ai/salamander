@@ -127,7 +127,10 @@ its name alone, so even a tagged row there must carry a throwaway's name and a f
 
 **The shell door** (`SALA_OP_SHELL_THROWAWAY=on`, a builder machine; off by default): `sala op retire NAME --from WHO` run by no Claude session (a shell, ssh) is
 queued with no words when the row carries the tag, or has no live spawner and a throwaway's name (note `words: none (throwaway, retired from a shell on a builder
-machine: user U, ssh from A)`, the address only over ssh). `--from` proves nothing from a shell, so the spawner rule never applies there. Every refusal above stands, and the runner asks again.
+machine: user U, ssh from A)`, the address only over ssh). `--from` proves nothing from a shell, so the spawner rule never applies there. Every refusal above stands, and the runner asks again,
+with one exception. Such a machine may hold no project record at all (no board key): when stackshot does not answer and nothing is at the record's path, this door alone goes on
+without the agents-map answer. A record that is there and cannot be used (stale, garbage, unreadable, a link to nothing) still refuses, and so does a missing record on a
+machine without the setting.
 
 ## A throwaway's spawner: `spawned_by`
 
