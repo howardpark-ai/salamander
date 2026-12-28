@@ -108,7 +108,7 @@ class Ctx:
         follow = e.get("SALA_MACHINE_FOLLOW_MACHINES") or None
         self.paths = self.mod.paths(names or None, follow)
         known: dict = {}
-        self.machines = self.mod.machine_list(names or None, follow, also=known) if names else []
+        self.machines = self.mod.machine_list(names or None, follow, also=known, by_letter=False) if names else []
         self.name = name
         self.also = also
         key = {name.lower(), *[a.lower() for a in also]}

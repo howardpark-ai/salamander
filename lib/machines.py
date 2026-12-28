@@ -202,21 +202,24 @@ def names_rows(fleet_names) -> list[dict]:
     return [dict(zip(("hostname", "name", "letter", "status", "tags"), f, strict=False)) for kind, *f in _names_items(_lines(_path(fleet_names)) or []) if kind == "row"]
 
 
-def machine_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None, status: dict | None = None, also: dict | None = None) -> list[dict]:
+def machine_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None, status: dict | None = None, also: dict | None = None,
+                 by_letter: bool = True) -> list[dict]:
     """Every machine the files name, as the entries described at the top of this file. `fleet_names` and `follow` are paths (or None); the other three
     default to the places beside the names file (paths()). `status` (`tailnet_status()`) also joins the names that reach one tailnet node; `also`, a dict
-    when given, is filled with every name of each entry (its name, casefolded -> the set, lower-cased). Never raises for a missing or malformed file."""
-    return read_list(fleet_names, follow, candidates=candidates, ssh=ssh, holds=holds, status=status, also=also)[0]
+    when given, is filled with every name of each entry (its name, casefolded -> the set, lower-cased). `by_letter=False` keeps two names-file rows with one
+    letter as two machines: for a caller that removes what it finds. Never raises for a missing or malformed file."""
+    return read_list(fleet_names, follow, candidates=candidates, ssh=ssh, holds=holds, status=status, also=also, by_letter=by_letter)[0]
 
 
-def read_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None, status: dict | None = None, also: dict | None = None) -> tuple[list[dict], list[str]]:
+def read_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None, status: dict | None = None, also: dict | None = None,
+              by_letter: bool = True) -> tuple[list[dict], list[str]]:
     """`machine_list` and, with it, the files that were named and could not be read (the file names, as `sala machines` says them): what the heartbeat posts to stackshot
     (lib/machinespost.py) and `sala machines --json` carries as `not_read`. The one reader; nothing else builds the list."""
     p = paths(fleet_names, follow)
     for k, v in (("candidates", candidates), ("ssh", ssh), ("holds", holds)):
         if v is not None:
             p[k] = _path(v)
-    return _list(p, status, also)
+    return _list(p, status, also, by_letter)
 
 
 def _ssh_blocks(lines: list[str]):
@@ -270,7 +273,7 @@ def _join_nodes(b: _Book, status: dict) -> None:
                 b.join(keep, k)
 
 
-def _list(p: dict, status: dict | None = None, also: dict | None = None) -> tuple[list[dict], list[str]]:
+def _list(p: dict, status: dict | None = None, also: dict | None = None, by_letter: bool = True) -> tuple[list[dict], list[str]]:
     b = _Book()
 
     def seen(label: str, ok: bool, path) -> None:
@@ -288,7 +291,7 @@ def _list(p: dict, status: dict | None = None, also: dict | None = None) -> tupl
             e["letter"], e["retired"] = e["letter"] or letter, True
             continue
         host, name, letter, state, tags = f
-        if letter and state != "retired":
+        if by_letter and letter and state != "retired":
             owner = letters.setdefault(letter, b.key(name))
             if b.key(name) not in b.by and owner != b.key(name):
                 b.alias[name.lower()] = owner
