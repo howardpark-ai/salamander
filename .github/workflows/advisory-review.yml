@@ -16,10 +16,12 @@ permissions:
 jobs:
   # Not `review`: that name is one commit status, posted from outside this repository (.github/scripts/review_name.py).
   advisory:
-    # One job. Skip drafts, fork PRs, and any label other than `review`.
+    # One job. Skip drafts, fork PRs, vm/ branches (untrusted code; this job holds a model token and may write on
+    # pull requests), and any label other than `review`.
     if: >-
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.event.pull_request.head.ref, 'vm/') &&
       (github.event.action != 'labeled' || github.event.label.name == 'review')
     # Job-level, so a skipped run (another label) never cancels a running review.
     concurrency:
