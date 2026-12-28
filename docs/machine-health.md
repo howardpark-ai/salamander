@@ -22,7 +22,7 @@ so `--checkout` is a fresh worktree of the deployed main:
 
 ```bash
 sala job add machine-health --class server --repo salamander --script ~/salamander/lib/machinehealth.py --args sample --schedule '*:0/5' \
-  --description "Reads each machine's CPU and memory for the Machines tab" --lane none --project infra/salamander --runs-with home \
+  --description "Reads each machine's CPU and memory for the Machines tab" --lane none --project sala/salamander --runs-with sessions \
   --checkout <worktree>
 ```
 

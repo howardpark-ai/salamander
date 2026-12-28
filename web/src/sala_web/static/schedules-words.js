@@ -9,6 +9,7 @@ const korean = () => SalaI18n.lang === "ko";
 /* the jobs this repo ships a unit for */
 const SHIPPED = {
   "machine-follow": "sch.job.machineFollow",
+  "machine-health": "sch.job.machineHealth",
   "release-daily": "sch.job.releaseDaily",
   "sala-bg-agents": "sch.job.bgAgents",
   "sala-briefing-aws-limit": "sch.job.briefingAwsLimit",
