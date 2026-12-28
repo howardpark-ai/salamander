@@ -607,8 +607,8 @@ def delivered_ids(queued: list[dict], rows: list[tuple[int, str, int]]) -> list[
     nothing does not stop the ones after it; one found past it must start the row with whole words (the row's end counts only for a
     message with an upload).
 
-    A failed message of unknown outcome (unsettled) takes no part of a row and no turn in that order: only a row that is its whole text, after
-    its files' paths, is its own."""
+    A failed message of unknown outcome (unsettled) takes no part of a row and no turn in that order: only a row that
+    is its whole text, after its files' paths, is its own."""
     lost = [e for e in queued if e.get("sentAt") and e.get("state") == FAILED and e.get("why") == "unsure"]
     out = [e["id"] for e in lost if any(t >= e["sentAt"] - SLACK_MS and _whole_row(text, n, e) for t, text, n in rows)]
     todo = [e for e in queued if e.get("sentAt") and e not in lost]
