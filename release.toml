@@ -25,7 +25,7 @@ no_checks_grace_s = 120                          # no workflow run on the merge 
 
 [merge]
 mode = "auto"                                    # GitHub's merge queue when main has one, a plain merge when it has none
-start_max = 4                                    # queued releases running at once (release.sh queue)
+start_max = 6                                    # queued releases running at once (release.sh queue)
 host_mq = false
 retry_failed_checks = true                       # a PR the queue dropped for failed checks (most often a flaky test) is queued once more
 
