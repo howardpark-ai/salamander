@@ -7984,8 +7984,9 @@ shell_send() {
 SALA_PROMPT_RE='Switch model|Send feedback|Draft preview|Turn off Claude-drafted|Send without reviewing|Any key to continue|Do you want to|\(esc to|Press Enter|❯ [0-9]+\.|Yes, and|No, and|quality survey|drafted: |unsent feedback draft|Feedback drafts'
 # A choice window with no permission wording (the /model, /theme, /resume and /config pickers, a trust or login window) ends in a footer
 # line, the last one on the screen. Only the last two non-blank lines are read for it (a footer wrapped on a narrow pane runs onto two):
-# "Esc to cancel" quoted higher up the conversation is no window.
-SALA_CHOICE_FOOTER_RE='Esc to (cancel|close|go back)|Enter to select'
+# "Esc to cancel" quoted higher up the conversation is no window. Claude Code 2.1.358's folder-trust and theme questions have unnumbered
+# rows and write their footers in lower case ("enter to confirm · esc to cancel", "· enter to continue ·").
+SALA_CHOICE_FOOTER_RE='Esc to (cancel|close|go back)|Enter to select|esc to cancel|enter to continue'
 pane_prompt() {
     local scr; scr=$(tmux capture-pane -p -t "$1" 2>/dev/null)
     tail -30 <<< "$scr" | grep -qE "$SALA_PROMPT_RE" && return 0
