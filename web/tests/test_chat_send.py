@@ -717,3 +717,87 @@ def test_an_api_error_after_a_send_is_drawn_and_the_words_before_it_are_not(box,
     for read in (screen, thread_read):
         got = read(box, tmp_path, tr, rest=True)      # as the chat page asks (`replies=1`)
         assert "I run the tool now." not in got and any("overloaded" in t for t in got), read.__name__
+
+
+def interim(box, body, *to):
+    return CS.write_send(box[0], NAME, body, send="answer", interim=True, owner="Rowan", to_id=",".join(to))[0]
+
+
+def states(box):
+    return [r["state"] for r in PM.all_records(box[0])]
+
+
+@pytest.mark.parametrize("form", ["commas", "repeated"])
+def test_one_send_names_every_promise_it_answers_and_closes_them_all(box, form):
+    q1, q2 = interim(box, "Looking at the disk."), interim(box, "Looking at the cert.")
+    to = ["--to", f"q:{q1},q:{q2}"] if form == "commas" else ["--to", f"q:{q1}", "--to", f"q:{q2}"]
+    r = ok(send(box, "Both are fixed.", "--kind", "answer", *to))
+    assert "warning" not in r.stderr and sent(box)[-1]["kept"] == [q1, q2]
+    again = ok(send(box, "Both are fixed.", "--kind", "answer", *to))
+    assert "already sent" in again.stdout      # the same call is one line
+    draw(box, sent(box)[-1]["id"])
+    assert states(box) == ["closed", "closed"]
+
+
+def test_a_to_list_with_one_unknown_id_closes_the_others_and_names_the_unknown(box):
+    q1 = interim(box, "Looking at the disk.")
+    r = ok(send(box, "Fixed.", "--kind", "answer", "--to", f"q:{q1},q:r:demo-chat:999"))
+    assert "warning" in r.stderr and "q:r:demo-chat:999" in r.stderr and q1 not in r.stderr
+    assert sent(box)[-1]["kept"] == [q1] and sent(box)[-1]["reply_to"] == "r:demo-chat:999"
+    assert "already sent" in ok(send(box, "Fixed.", "--kind", "answer", "--to", f"q:{q1},q:r:demo-chat:999")).stdout
+
+
+@pytest.mark.parametrize("to", [["--to", "q:r:demo-chat:1,junk"], ["--to", "q:r:demo-chat:1,"]],
+                         ids=["no-q", "trailing-comma"])
+def test_a_to_list_with_a_part_that_is_no_promise_id_is_a_wrong_call(box, to):
+    r = send(box, "Words.", "--kind", "answer", *to)
+    assert r.returncode == 2 and sent(box) == []
+
+
+def chain(box):
+    """Three promises, each handing the debt on to the next, none of the later two drawn: (ids oldest first)."""
+    hook(box, "prompt", prompt="Why did the sync stop?")
+    a = interim(box, "Looking at the sync.")
+    hook(box, "stop", last_assistant_message="")
+    # the later two name no request of his
+    hook(box, "prompt", prompt="Another Claude session sent a message: the log is in")
+    b = interim(box, "The token had expired. The fix comes next.", a)
+    c = interim(box, "The fix is in. The rollout comes next.", b)
+    return a, b, c
+
+
+def test_a_chain_of_promises_is_one_row_and_its_last_answer_closes_all_of_it(box):
+    a, b, c = chain(box)
+    (row,) = PR.compute(PM.all_records(box[0]))
+    assert row["n"] == 3 and sorted(e["id"] for e in row["reqs"]) == sorted([a, b, c])
+    ok(send(box, "It is rolled out.", "--kind", "answer", "--to", f"q:{c}"))
+    answer = sent(box)[-1]["id"]
+    assert states(box) == ["open"] * 3
+    draw(box, answer)
+    assert [(r["state"], r["why"], r["closed_by"]) for r in PM.all_records(box[0])] == [("closed", "shown", answer)] * 3
+
+
+def test_settling_the_last_of_a_chain_settles_it_and_removing_any_removes_the_row(box):
+    a, b, c = chain(box)
+    ok(send(box, "It is rolled out.", "--kind", "answer"))
+    answer = sent(box)[-1]["id"]
+    RN.record(box[0], NAME, [{"id": answer, "kind": "assistant", "text": "shown"}])
+    assert PM.settle(box[0], c, answer, int(time.time() * 1000)) == ""
+    assert [r.get("why") for r in PM.all_records(box[0])] == ["settled"] * 3
+    a = interim(box, "Reading the log.")
+    interim(box, "Reading the older log.", a)
+    assert PM.remove(box[0], a, 1000) == ""
+    assert [r.get("why") for r in PM.all_records(box[0])][-2:] == ["purged_on_request"] * 2
+
+
+def test_naming_only_the_older_promise_leaves_the_newer_one_owed(box):
+    a, b, c = chain(box)
+    ok(send(box, "The token had expired.", "--kind", "answer", "--to", f"q:{a}"))
+    draw(box, sent(box)[-1]["id"])
+    assert states(box) == ["closed", "open", "open"]
+
+
+def test_two_promises_that_hand_nothing_on_stay_two_rows(box):
+    interim(box, "Looking at the disk.")
+    interim(box, "Looking at the cert.")
+    assert len(PR.compute(PM.all_records(box[0]))) == 2

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 CHECK_TIMEOUT = 60
 
-USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soon] [--reason TEXT]
+USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--interim] [--soon] [--reason TEXT]
                       [--replaces N,..] [--same-topic N,..] [--other-topic N,..] <<'MSG'
        the message, in the words the owner reads
        MSG
@@ -28,7 +28,8 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   --kind answer     the answer to what the owner asked
   --kind urgent     something that cannot wait; needs --reason
   --kind news       something he did not ask for
-  --to q:<id>       the promise this answers: its row closes when the chat shows the message, with --interim too (the new row then holds what is still owed)
+  --to q:<id>,..    every promise this answers, comma-separated (or --to again): each closes when the chat shows the message, with --interim too (the new promise
+                    then holds what is still owed). Promises handed on this way are one row, and closing the newest closes the older ones with it
   --interim         an answer is still owed in this chat: the message promises one, such as a cause to find, a lookup or a text to write (--kind answer only). Opens a
                     promise row and prints its id for a later --to. Without it an answer says everything owed in the chat is in it, even when work goes on: work on a
                     board item is followed there and keeps no chat row open
@@ -44,9 +45,9 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   An answer or news sent after another answer waits on its "answer ready" row until he taps it; urgent and --soon show at once. His next message withdraws what
   still waits; a promise row stays open. A send of a scheduled turn shows at once, whatever its kind.
   The chat shows what is sent this way; the turn's final reply never shows on it.
-  The same words sent twice in one turn with the same --to, --interim and --soon are stored once; an urgent message is never
+  The same words sent twice in one turn with the same --to ids, --interim and --soon are stored once; an urgent message is never
   dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again, except an --interim whose promise is still open.
-  A --to that names no open promise still stores the message and warns on stderr.
+  An id in --to that names no open promise still stores the message and warns on stderr.
 
   Exit: 0 stored, 1 refused or not written (nothing is stored), 2 a wrong call."""
 
@@ -114,7 +115,10 @@ def parse(argv: list[str]) -> dict:
                 if not args:
                     raise Wrong(f"{name} needs a value")
                 value = args.pop(0)
-            opts[name[2:]] = value
+            if name == "--to":
+                opts["to"] = (opts["to"] or []) + value.split(",")
+            else:
+                opts[name[2:]] = value
         elif name in DECLARE:
             if not eq:
                 if not args:
@@ -132,8 +136,8 @@ def parse(argv: list[str]) -> dict:
         raise Wrong("--interim goes with --kind answer only")
     if opts["kind"] == "urgent" and len("".join(opts["reason"].split())) < 3:
         raise Wrong("--kind urgent needs --reason with at least 3 characters")
-    if opts["to"] and (not opts["to"].startswith("q:") or len(opts["to"]) < 3):
-        raise Wrong("--to takes q:<id>, the id of a promise")
+    if opts["to"] not in (None, [""]) and not all(t.startswith("q:") and len(t) > 2 for t in opts["to"]):
+        raise Wrong("--to takes q:<id>, the id of a promise, several comma-separated")
     if opts["interim"] and opts["replaces"]:
         raise Wrong("an 'on it' replaces nothing: give --replaces to the answer itself")
     named = [n for f in DECLARE for n in set(opts[f[2:].replace("-", "_")])]
@@ -189,23 +193,27 @@ def send(opts: dict) -> str:
     if not CS.enabled():
         raise Refused("the chat store is off (SALA_CHAT_STORE)")
     body = sys.stdin.buffer.read().decode("utf-8", "replace")
+    to = list(dict.fromkeys(opts["to"] or []))
+    ids = [t[2:] for t in to if t]
     command = CFG.sala_setting("SALA_CHAT_SEND_CHECK").strip()
     if command and body.strip():
-        check(command, {"session": name, "body": body, **opts, "to": opts["to"] or ""})
+        check(command, {"session": name, "body": body, **opts, "to": ",".join(to)})
     try:
         zone = tz.zone()
     except Exception:      # noqa: BLE001 - as the hooks: no zone is the process's own
         zone = None
     try:
         rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
-                                   reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone, transcript=transcript(), replaces=opts["replaces"],
+                                   reason=opts["reason"], to_id=",".join(ids), zone=zone, transcript=transcript(), replaces=opts["replaces"],
                                    same_topic=opts["same_topic"], other_topic=opts["other_topic"], read_ms=RM.marker(CFG.web_state_dir(), state, name))
     except CS.Unread as e:
         raise Listed(listed(e, zone, int(time.time() * 1000))) from e
     except CS.NoSuchSend as e:
         raise Wrong(str(e)) from e
-    if opts["to"] is not None and not any(r["id"] == rid and opts["to"][2:] in (r.get("kept") or []) for r in CS.lines(state, name)):
-        print(f"sala chat send: warning: --to '{opts['to']}' names no open promise of this session; the message is stored and closes no row", file=sys.stderr)
+    if opts["to"] is not None:
+        kept = next((r.get("kept") or [] for r in CS.lines(state, name) if r["id"] == rid), [])
+        for i in [i for i in ids if i not in kept] if ids else [""]:
+            print(f"sala chat send: warning: --to '{'q:' + i if i else ''}' names no open promise of this session; the message is stored and closes no row for it", file=sys.stderr)
     promise = f"\npromise open: answer it with --to q:{rid}" if opts["interim"] and any(r["id"] == rid for _, r in PM.open_of(state, name)) else ""
     if not wrote:
         return f"already sent this turn as {rid}; stored once{promise}"
