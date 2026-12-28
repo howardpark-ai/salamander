@@ -105,7 +105,8 @@ def test_a_request_that_is_not_the_owners_is_refused(tmp_path, monkeypatch, capl
         r = client.post("/api/call-record", content=record(), headers={**ZIP, **({HEADER: identity} if identity else {})})
     assert r.status_code == 403 and r.text == "owner only"
     assert stored(folder) == []
-    assert len([m for m in caplog.messages if m == "access refused: '/api/call-record', owner only"]) == 1
+    want = "sign-in refused: reason=not_owner route=/api/call-record time="
+    assert len([m for m in caplog.messages if m.startswith(want)]) == 1
 
 
 def test_the_owner_is_accepted_when_owners_are_configured(tmp_path, monkeypatch):

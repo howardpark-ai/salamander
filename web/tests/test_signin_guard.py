@@ -13,13 +13,16 @@ All addresses and paths are invented."""
 
 from __future__ import annotations
 
+import logging
 import re
 
 import pytest
+from starlette.requests import Request
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from sala_web import routes_stream
 from sala_web import signin_guard as SG
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -359,3 +362,60 @@ def test_a_signed_in_navigation_is_served_and_the_guard_off_redirects_nothing(en
     on(env)
     r = env["client"].get("/api/prefs", headers={**HTML, **as_(DEMO)})
     assert r.status_code == 200
+
+
+def test_a_refusal_is_one_line_with_the_reason_the_route_and_the_time(env, caplog):
+    on(env)
+    caplog.set_level(logging.INFO, logger="sala_web")
+    sent = {"Cookie": f"{GATE}=secret-cookie", "X-Forwarded-For": "192.0.2.7"}
+    r = env["client"].get("/s/demo-lane?arg=secret-word", headers=sent)
+    assert r.status_code == 401
+    (line,) = [m for m in caplog.messages if m.startswith("sign-in refused")]
+    stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+"
+    assert re.fullmatch(r"sign-in refused: reason=no_identity route=/s/\{name:path\} time=" + stamp, line)
+    caplog.clear()
+    assert env["client"].get("/no/such/demo@example.test").status_code == 401
+    (line,) = [m for m in caplog.messages if m.startswith("sign-in refused")]
+    assert line.startswith("sign-in refused: reason=no_identity route=other time=")
+
+
+def refusals(caplog) -> list[str]:
+    return [r.getMessage().partition(" time=")[0] for r in caplog.records if r.name == "sala_web.refusals"]
+
+
+def test_the_owner_wrapper_writes_one_line_when_it_refuses(env, caplog):
+    """With no owner list and no guard the access gate stands aside; a proxy key then refuses a bare identity."""
+    key = env["dir"] / "proxy.key"
+    key.write_text("k" * 40 + "\n")
+    key.chmod(0o600)
+    env["mp"].setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    env["mp"].setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(key))
+    caplog.set_level(logging.INFO, logger="sala_web.refusals")
+    assert env["client"].get("/api/tty-auth", headers=as_(DEMO)).status_code == 403
+    assert refusals(caplog) == ["sign-in refused: reason=not_owner route=/api/tty-auth"]
+
+
+class Watcher:
+    """An open stream's reader, to an install no board server decides for."""
+
+    def __init__(self, signed_in: bool, owner: bool):
+        self._signed_in, self._owner = signed_in, owner
+
+    def gated(self):
+        return False
+
+    def signed_in(self, request):
+        return self._signed_in
+
+    def is_owner(self, request):
+        return self._owner
+
+
+@pytest.mark.parametrize("signed_in,reason", [(False, "no_identity"), (True, "not_owner")])
+def test_an_open_stream_that_is_closed_writes_one_line(env, caplog, signed_in, reason):
+    on(env)
+    env["mp"].setenv("SALA_OWNER_EMAILS", DEMO)
+    request = Request({"type": "http", "method": "GET", "path": "/api/stream", "query_string": b"", "headers": []})
+    caplog.set_level(logging.INFO, logger="sala_web.refusals")
+    assert routes_stream.admitted(Watcher(signed_in, owner=False), request) is False
+    assert refusals(caplog) == [f"sign-in refused: reason={reason} route=/api/stream"]

@@ -39,7 +39,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import emergency
+from . import emergency, refusal_log
 from .account import BROWSER_ROWS
 from .config import board_url, path_prefix, sala_setting
 from .door import is_app_door, is_key_door
@@ -147,16 +147,18 @@ class SigninGuard:
             return
         refusal = None
         if gated:
-            decision, door = await run_in_threadpool(self.owners.verdict, HTTPConnection(scope))
+            decision, _ = await run_in_threadpool(self.owners.verdict, HTTPConnection(scope))
             if decision is not None and decision.allowed is True:
                 await self.app(scope, receive, send)
                 return
-            self.owners.gate.refused(door, decision)
+            self.owners.gate.refused(decision, refusal_log.route_of(scope["path"]))
             if decision is not None:          # the board server's no, or no answer; no identity at all is answered as the sign-in guard answers it
                 refusal = self.owners.gate.refusal(decision)
         elif await run_in_threadpool(self.email_of, HTTPConnection(scope)):
             await self.app(scope, receive, send)
             return
+        else:
+            refusal_log.refused(refusal_log.NO_IDENTITY, refusal_log.route_of(scope["path"]))
         if kind == "websocket":
             await receive()   # the connect event; closing instead of accepting refuses the handshake
             await send({"type": "websocket.close", "code": WS_POLICY_CLOSE})

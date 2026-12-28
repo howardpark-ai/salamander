@@ -26,4 +26,8 @@ Check that `sala sign-in-link` works from this machine first. A restart holds no
 
 **Turning it on and off.** Add `SALA_SIGNIN_CHECK_URL=<the board server's address>` to `~/.config/salamander/config`; remove the line to go back to the lists (and remove `SALA_SIGNIN_CHECK_DECIDES` too if it is there, or everyone is refused). Neither needs a restart, an install step or a unit copied, and turning it on hangs up no web terminal.
 
-**The log** (the service's journal) has one line when an identity's answer changes, `sign-in gate: answer=no was=yes door=tailnet reason=unknown_address member=-`, and one per refusal, `sign-in gate: refused: door=app answer=none reason=no_answer why=http_503`. `answer` is `yes`, `no` or `none` (no answer), `member` is the board member's name or `-`, and `why=` is a word, a status or an error's type (`no_pass`: no pass for the key). No line holds an address, a token or a key. `journalctl --user -u sala-web | grep 'sign-in gate:'` lists them.
+**The log** (the service's journal) has one line when an identity's answer changes, `sign-in gate: answer=no was=yes door=tailnet reason=unknown_address member=-`. `answer` is `yes`, `no` or `none` (no answer), `member` is the board member's name or `-`, and `why=` is a word, a status or an error's type (`no_pass`: no pass for the key).
+
+Each refused sign-in check is one line more, whether or not the board server decides: `sign-in refused: reason=no_answer route=/api/prefs time=2027-01-02 13:04:05 KST`. `reason` is `no_identity`, `not_owner`, `not_admin` or the board server's own word. `route` is the declared route, so it names no session and no person, and `other` for a path that is none; `push-notice` is a phone notice held back. The line holds nothing else.
+
+No line holds an address, a token or a key. `journalctl --user -u sala-web | grep -e 'sign-in gate:' -e 'sign-in refused:'` lists them.

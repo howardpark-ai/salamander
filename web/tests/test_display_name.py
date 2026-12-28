@@ -14,6 +14,7 @@ Not covered: the header and the inline edit drawn (test_v3_sidebar_one_spot_ui.p
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 
@@ -83,8 +84,11 @@ def test_the_longest_name_and_a_korean_one_are_kept(client, on):
     assert name_of(client) == chr(0xD64D) * NAME_MAX
 
 
-def test_a_request_that_is_not_signed_in_sets_nothing(client, on, source):  # noqa: F811
+def test_a_request_that_is_not_signed_in_sets_nothing(client, on, source, caplog):  # noqa: F811
+    caplog.set_level(logging.INFO, logger="sala_web.refusals")
     assert client.put("/api/account/name", json={"name": "HP"}).status_code == 403
+    said = [r.getMessage().partition(" time=")[0] for r in caplog.records if r.name == "sala_web.refusals"]
+    assert said == ["sign-in refused: reason=no_identity route=/api/account/name"]
     assert client.put("/api/account/name", json={"name": "HP"}, headers={"cookie": "__Host-sala_signin=forged"}).status_code == 403
     assert not (client.app.state.settings.state_dir / "prefs.json").exists()
 

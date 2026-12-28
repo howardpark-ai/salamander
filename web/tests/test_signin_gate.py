@@ -151,7 +151,13 @@ def later(app, seconds: float) -> None:
 
 
 def lines(caplog) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.name == "sala_web.signin_gate"]
+    """The gate's own lines and the refusal lines (refusal_log.py), the latter without their time."""
+    loggers = ("sala_web.signin_gate", "sala_web.refusals")
+    return [r.getMessage().partition(" time=")[0] for r in caplog.records if r.name in loggers]
+
+
+def refusals_of(caplog) -> list[str]:
+    return [x for x in lines(caplog) if x.startswith("sign-in refused:")]
 
 
 def said(caplog, words: str) -> bool:
@@ -340,11 +346,19 @@ def app_cookie(c, email=ADDRESS) -> dict:
     return {"cookie": value}
 
 
-@pytest.mark.parametrize("word,status,body", [("no", 400, "sign-in failed"), ("down", 503, "unavailable")])
-def test_the_native_google_sign_in_follows_the_board(c, env, word, status, body):
+@pytest.mark.parametrize("word,status,body,reason", [
+    ("no", 400, "sign-in failed", "unknown_address"), ("down", 503, "unavailable", "no_answer")])
+def test_the_native_google_sign_in_follows_the_board(c, env, journal, word, status, body, reason):
     env.default = word
     r = app_sign_in(c, "alice@example.com")                             # on the app's own allow list
     assert r.status_code == status and r.text == body and "set-cookie" not in r.headers
+    assert refusals_of(journal) == [f"sign-in refused: reason={reason} route=/app-signin/google"]
+
+
+def test_a_phone_notice_that_is_not_sent_writes_one_refusal_line(app, env, journal):
+    env.default = "no"
+    assert app.state.signin_gate.may_notify({"who": ADDRESS, "device": "app"}) is False
+    assert refusals_of(journal) == ["sign-in refused: reason=unknown_address route=push-notice"]
 
 
 @pytest.mark.parametrize("word,status", [("no", 403), ("down", 503)])
@@ -866,16 +880,16 @@ def test_every_change_and_every_refusal_is_a_line_with_no_address(app, c, env, j
     later(app, 601)
     assert get(c).status_code == 403
     assert lines(journal)[1:] == ['sign-in gate: answer=no was=yes door=tailnet reason=unknown_address member=-',
-                                  'sign-in gate: refused: door=tailnet answer=no reason=unknown_address']
+                                  'sign-in refused: reason=unknown_address route=/api/prefs']
     assert get(c).status_code == 403
-    assert lines(journal)[3:] == ['sign-in gate: refused: door=tailnet answer=no reason=unknown_address']
+    assert lines(journal)[3:] == ['sign-in refused: reason=unknown_address route=/api/prefs']
     env.default = "down"
     later(app, 601)
     assert get(c).status_code == 503
     assert lines(journal)[4:] == ['sign-in gate: answer=none was=no door=tailnet reason=no_answer member=- why=http_503',
-                                  'sign-in gate: refused: door=tailnet answer=none reason=no_answer why=http_503']
+                                  'sign-in refused: reason=no_answer route=/api/prefs']
     assert get(c, headers={}).status_code == 401
-    assert lines(journal)[-1] == "sign-in gate: refused: door=tailnet no identity"
+    assert lines(journal)[-1] == "sign-in refused: reason=no_identity route=/api/prefs"
     everything = "\n".join(r.getMessage() for r in journal.records)
     assert ADDRESS not in everything and PASS not in everything
 

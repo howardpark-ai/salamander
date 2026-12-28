@@ -30,7 +30,7 @@ def test_a_refused_send_shows_the_boxes_text_and_offers_replace(served, browser)
     send_text(browser, "/my message")
     got = browser.evaluate(BUBBLES)
     assert len(got) == 1 and "failed" in got[0]["cls"], got
-    assert got[0]["buttons"] == ["Replace", "Retry", "Edit"], got
+    assert got[0]["buttons"] == ["Replace", "Retry", "Edit", "Dismiss"], got
     assert browser.evaluate('document.querySelector("#chat .msg.local .box-text").textContent') == "left over\nsecond line"
     assert "Not sent:" not in got[0]["note"]  # the bubble says what the box holds, not the raw error
 
@@ -60,7 +60,7 @@ def test_a_box_that_changed_is_shown_again_with_its_new_text(served, browser):
     browser.evaluate('document.querySelector("#chat .msg.local .replace-btn").click(); ""')
     assert browser.evaluate(SETTLED)
     got = browser.evaluate(BUBBLES)
-    assert got[0]["buttons"] == ["Replace", "Retry", "Edit"], got
+    assert got[0]["buttons"] == ["Replace", "Retry", "Edit", "Dismiss"], got
     assert browser.evaluate('document.querySelector("#chat .msg.local .box-text").textContent') == "typed since"
     assert "changed" in got[0]["note"] and "out of view" in browser.evaluate('document.querySelector("#chat .msg.local").textContent')
     # Replace again sends what it shows now
@@ -75,4 +75,4 @@ def test_a_shell_command_refused_for_a_full_box_offers_replace_but_no_retry(serv
     browser.evaluate(f"__answers.push({json.dumps(HELD)})")
     send_text(browser, "! ls")
     got = browser.evaluate(BUBBLES)
-    assert got[0]["buttons"] == ["Replace", "Edit"], got
+    assert got[0]["buttons"] == ["Replace", "Edit", "Dismiss"], got

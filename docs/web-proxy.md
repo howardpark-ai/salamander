@@ -576,7 +576,9 @@ python3 lib/screen-settings.py --check <ssh destination>
 - Where the second machine holds a different value or file, nothing is written. `--overwrite` replaces it. Its other lines are kept.
 - Where a `*_FILE` line there names a file outside `~/.config/sala-screen/` that does not already hold the same bytes, nothing is written
   without `--overwrite`.
-- `--check` writes nothing and says for each name whether the second machine has it.
+- `--check` writes nothing and says for each name whether the second machine has it. Where the screen server's account is installed there, it reads
+  `/etc/sala-screen.names`, which `install` and `cert` write: the names that are set in the live settings, never a value. Before the first `install` with
+  this list it reads the copy in `~/.config/sala-screen` and says so.
 - `SALA_ACCOUNT_SOURCE` and the allow list are not copied.
 
 ### The screen server's account

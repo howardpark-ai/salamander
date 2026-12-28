@@ -280,7 +280,7 @@ the take-back's transcript check), with the sender in `app.py`; the page's side 
   order, when the session is live, its pane is its own, the pane shows an input box and no dialog or overlay is up, the oldest held
   message is typed (text found in the box is cleared first, with the keys the page's Replace uses, and kept in `outbox-cleared.jsonl`; it is not waited for; `POST /api/s/<pid>/send` itself still refuses a box with text, as before) through the same code as `POST /api/s/<pid>/send` (`_send_locked` with `clear_stray`, under the pane's send lock) and becomes `queued`. It does **not** read the
   web `busy` status: a turn in progress does not hold a message (Claude Code queues it). A pasted message the pane did not submit (`pasted`) is submitted
-  only while the box holds exactly its text, else it is `failed`: never typed twice.
+  only while the box holds exactly its text, else it is `failed`: never typed twice. A message the box did not take through the mod had no Enter pressed: it is typed again, and is `failed` (`why` `notTaken`) after 5 tries.
 - **Delivered, and lost.** A transcript user line (or a `queued_command` line, or a line that joins several queued messages) with the message's text,
   stamped no earlier than the message was sent (3 s of slack), marks it `delivered`; an older message that no line matches does not stop the
   ones after it. A `queued` message that a `popAll` line stamped
@@ -288,6 +288,7 @@ the take-back's transcript check), with the sender in `app.py`; the page's side 
   line is **resent once, only on positive evidence**: an `enqueue` line of the transcript's `queue-operation` rows carrying exactly its text, with no
   `remove`, `dequeue` or `popAll` line that took its place in the queue (first in, first out). An enqueue made during a compaction has no content and is
   no evidence. This reads Claude Code's own bookkeeping (2.1.332), which is not a documented contract: a shape it does not recognise is not acted on.
+- **Unknown outcome.** A `failed` message sala can not tell the fate of (`why` `unsure`) is marked `delivered` when, within an hour of failing, the transcript has its user line; its bubble then goes.
 - **Answers pass at once.** A message that is a lone option number or `esc` while a dialog shows that option is pressed immediately (`dialogAnswer`) and is
   never kept. A `!` command is never held: `POST /api/outbox/<name>` refuses it (400, `bang: true`) and it goes through `POST /api/s/<pid>/send`.
 - **Edit and Cancel.** A `held` or `failed` message is not in the pane: it is withdrawn at once. Edit = withdraw it first, then the new text
@@ -346,7 +347,7 @@ the take-back's transcript check), with the sender in `app.py`; the page's side 
   does it while another dialog or menu is open in the pane (no reason is written for that). Otherwise a message in the pane also has *Send now*
   (below); one that is a slash command, or a text-only one in the pane while another has an upload, has only that, no *Edit* or *Cancel*; one with an upload has *Send now* and *Cancel* (no *Edit*). Cancel and Edit ask the server to take the message back (Edit puts it in the composer: sent again, it joins at the
   end), and the status line says when Claude had read it first (that bubble then offers no
-  button while its transcript line is on the way), or when it could not be taken back. A failed one keeps *Retry* and *Edit*, which
+  button while its transcript line is on the way), or when it could not be taken back. A failed one keeps *Retry*, *Edit* and *Dismiss*, which
   withdraw it on the server first. The list comes from the stream's `outbox` event (`{"messages": [...]}`, at open and at each change) and, for a
   sleeper, from `GET /api/outbox/<name>` on each poll, so a reload and a second device draw the same bubbles; a waiting bubble stays at the bottom: above
   the working mark is what has reached Claude, below it what still waits, so a reply and a message Claude has just read go in above the mark (while

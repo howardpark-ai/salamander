@@ -461,7 +461,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                 for i in pulled:      # nothing stays `typing`: that would stop the session's sender
                     x = st.outbox.get(name, i)
                     if x is not None and x["state"] == OB.TYPING:
-                        st.outbox.update(name, i, state=OB.FAILED, error="the take-back stopped half way; check the terminal before sending this again", **unsent)
+                        st.outbox.update(name, i, state=OB.FAILED, why="unsure", **unsent,
+                                         error="the take-back stopped half way; the message may or may not have been sent")
                 st.outbox_kick.set()
             if mid in popped:
                 return None

@@ -144,7 +144,8 @@ def test_a_read_number_named_beside_is_left_out_and_the_send_goes_out(box, tmp_p
     a, b, c = (str(r["seq"]) for r in sent(box))
     r = answer(box, "Fourth answer.", "--same-topic", f"{a},{c}", "--other-topic", b)
     ok(r)
-    assert r.stdout.startswith("sent ") and r.stderr == "sala chat send: 2 already read: leave them out\n", r.stderr
+    assert r.stdout.startswith("sent ")
+    assert r.stderr == "sala chat send: 2 already read: leave them out\n", r.stderr
     assert sent(box)[3]["same_topic"] == [sent(box)[2]["id"]]
 
 
@@ -156,12 +157,14 @@ def test_a_read_message_named_in_replaces_is_marked_as_before(box, tmp_path):
     assert r.stderr == "" and sent(box)[1]["replaces"] == [sent(box)[0]["id"]]
 
 
-def test_a_refusal_asks_for_its_unread_numbers_only_and_a_read_one_is_no_earlier_try(box, tmp_path):
+def test_a_refusal_asks_for_its_unread_numbers_only_and_a_read_one_is_no_earlier_try(
+        box, tmp_path):
     ok(answer(box, "First answer."))
     marker(tmp_path, sent(box)[0]["ts"])
     ok(answer(box, "Second answer."))
     r = answer(box, "Third answer.", "--other-topic", str(sent(box)[0]["seq"]))
-    assert r.returncode == 1 and "Name only the unread numbers listed here" in r.stderr and "no list is carried" in r.stderr, r.stderr
+    assert r.returncode == 1, r.stderr
+    assert "Name only the unread numbers listed here" in r.stderr and "no list is carried" in r.stderr, r.stderr
     assert "new since your last try" not in r.stderr and "already read: leave them out" not in r.stderr
 
 

@@ -46,6 +46,7 @@ from . import handoff as HO
 from . import notify as NF
 from . import stripsource as SS
 from . import access as ACS
+from . import refusal_log
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
@@ -807,6 +808,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not email and OW.proxy_key_matches(request.headers):
             email = await run_in_threadpool(owners.email_of, request)   # the board's relay: the owner's address with the proxy key, as in api_account
         if not email:
+            refusal_log.refused(refusal_log.NO_IDENTITY, "/api/account/name")
             return _err(403, "not signed in")
         async with st.prefs_lock:
             prefs = await run_in_threadpool(_read_prefs, st.prefs_path)
@@ -833,6 +835,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         """The owner's routes (owner.py): a request that is not the owner's gets 403 "owner only" and the handler does not run."""
         async def view(request: Request) -> Response:
             if not await run_in_threadpool(owners.is_owner, request):
+                refusal_log.refused(refusal_log.NOT_OWNER, refusal_log.route_of(request.scope["path"]))
                 return OW.refusal()
             return await handler(request)
         return view

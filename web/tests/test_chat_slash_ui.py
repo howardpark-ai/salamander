@@ -38,4 +38,4 @@ def test_a_refused_slash_message_says_it_was_not_sent_and_offers_retry(served, b
     opened(browser, served)
     show(browser, msg(1, "/demo words", "failed", error="Claude Code read it as a command and did not take it"))
     got = bubbles(browser)
-    assert got[0]["buttons"] == ["Retry", "Edit"] and "did not take it" in got[0]["note"], got
+    assert got[0]["buttons"] == ["Retry", "Edit", "Dismiss"] and "did not take it" in got[0]["note"], got

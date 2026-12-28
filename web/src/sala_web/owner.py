@@ -47,6 +47,7 @@ import re
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
+from . import refusal_log
 from .config import sala_setting
 
 OWNERS_ENV = "SALA_OWNER_EMAILS"
@@ -149,14 +150,14 @@ class Owner:
             return self.gate.EMERGENCY, "emergency"
         return self.gate.for_request(request, self.email_of(request))
 
-    def holds(self, request: Request, what: str) -> bool:
-        """Whether something already open (`what`) may go on. True while not gated: its own checks decide then. Blocking."""
+    def holds(self, request: Request) -> bool:
+        """Whether something already open may go on. True while not gated: its own checks decide then. Blocking."""
         if not self.gated():
             return True
         decision, door = self.verdict(request)
         if decision is not None and decision.allowed is True:
             return True
-        self.gate.refused(door, decision, what)
+        self.gate.refused(decision, refusal_log.route_of(request.scope.get("path", "")))
         return False
 
     def email_of(self, request: Request) -> str | None:
