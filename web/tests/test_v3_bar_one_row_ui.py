@@ -6,8 +6,8 @@ At 360, 390 and 412 px, in English and in Korean, with Advanced off and on, in l
     the app has one, and (Advanced on) the menu's button; the pill with the session's name floats between them; every box of them lies in the 52 px band at the top of the window, inside its sides, and is at least 36 px tall and 36 px wide;
   - a count of two or three digits changes nothing (the counts are in the drawer's rows, not in the bar);
   - a 44 px call button added to the right-hand group still leaves the bar one row at 360 px.
-The Shell entry is a row of the sidebar (#v3-go-shell; on a phone the sidebar is the drawer), which opens the same shell drawer the button does, with the mouse and
-with the keyboard; the Reload entry is a row of the account popup (#v3-acc-reload). At no width does the bar have a Shell button."""
+The Shell entry is a row of the sidebar (#v3-go-shell; on a phone the sidebar is the drawer),
+which opens the same shell drawer the button does, with the mouse and with the keyboard; the Reload entry is a row of the account popup (#v3-acc-reload). At no width does the bar have a Shell button."""
 
 from __future__ import annotations
 

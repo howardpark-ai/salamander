@@ -564,7 +564,8 @@ def test_the_shell_is_a_row_of_the_sidebar_with_advanced_off_and_opens_and_close
     menu_at(browser, served, monkeypatch, DESKTOP)
     assert browser.evaluate("(() => { const r = document.getElementById('shell-btn').getBoundingClientRect(); return r.width === 0 && r.height === 0; })()")
     assert not browser.evaluate("state.prefs.v3Advanced === true")
-    assert browser.evaluate("document.getElementById('v3-go-shell').getClientRects().length > 0 && !document.getElementById('v3-acc-shell')")
+    assert browser.evaluate("document.getElementById('v3-go-shell').getClientRects().length > 0")
+    assert browser.evaluate("!document.getElementById('v3-acc-shell')")
     click(browser, "#v3-go-shell")
     assert wait_for(browser, "shell.open === true && document.body.classList.contains('shell-open') && !document.getElementById('shell-drawer').hidden", 10.0), browser.evaluate(
         "[shell.open, document.body.className, document.getElementById('shell-drawer').hidden]")
