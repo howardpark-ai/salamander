@@ -77,7 +77,7 @@ kept() { grep -c "$N-r: a copy is staged here" "$L2/salamander-move.log" 2>/dev/
 ticks() { local i; for ((i = 0; i < $1; i++)); do sala 2 watch --moves >/dev/null 2>&1; done; }
 later() { touch -d "$1 ago" "$S2W/movesettle.tries" 2>/dev/null; }   # as if the last run were that long ago
 new r 55 || exit 1
-SALA_MOVE_STOP_AT=after-stage sala 1 move $N-r --to box-2 >/dev/null 2>&1
+SALA_MOVE_STOP_AT=after-aside sala 1 move $N-r --to box-2 >/dev/null 2>&1
 ticks 8
 n=$(kept)
 [ "$n" = 3 ] && ok "eight ticks: three settle runs" || bad "eight ticks ran settle $n times"
