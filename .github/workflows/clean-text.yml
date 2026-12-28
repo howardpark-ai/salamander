@@ -9,6 +9,10 @@
 # is needed, a failure stops the release. The check on the PR's head commit is replaced by the newest run of the same name, so an
 # edit that fixes the text turns a red check green without a push. Pull requests only; a push to main is not scanned (the PR was).
 #
+# Both scripts are read from the base branch, never from the pull request's checkout: the pull request's text and commits are what is
+# checked, and its change to a checking script takes effect once it is merged. A base branch with no clean_text.py yet runs the
+# checkout's copy without the secret (the built-in rules) and says so in a warning.
+#
 # The job reads text and runs one python3 script, with no install (python3 is on every image). The PR title and body reach the script through `env:`, never interpolated into the shell
 # script, so a title cannot inject a command.
 name: clean-text
@@ -39,7 +43,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # the commits of base..head are read from the history
+      - name: the clean-text script of the base branch
+        id: base
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          ref="refs/remotes/origin/$BASE_REF"
+          git rev-parse --verify --quiet "$ref^{commit}" > /dev/null || { echo "::error::the base branch is not in the checkout"; exit 1; }
+          if git cat-file -e "$ref:.github/scripts/clean_text.py" 2> /dev/null; then
+            git show "$ref:.github/scripts/clean_text.py" > "$RUNNER_TEMP/base-clean_text.py"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: no private data in the branch name, title, body or commit messages (.github/scripts/clean_text.py)
+        if: steps.base.outputs.found == 'true'
         env:
           CLEAN_TEXT_BRANCH: ${{ github.event.pull_request.head.ref }}
           CLEAN_TEXT_TITLE: ${{ github.event.pull_request.title }}
@@ -48,7 +66,19 @@ jobs:
           CLEAN_TEXT_BASE: ${{ github.event.pull_request.base.sha }}
           CLEAN_TEXT_HEAD: ${{ github.event.pull_request.head.sha }}
           CLEAN_TEXT_DENY: ${{ secrets.CLEAN_TEXT_DENY }}
-        run: python3 -I .github/scripts/clean_text.py
+        run: python3 -I "$RUNNER_TEMP/base-clean_text.py"
+      - name: no private data in the text (the base branch has no clean_text.py yet)
+        if: steps.base.outputs.found != 'true'
+        env:
+          CLEAN_TEXT_BRANCH: ${{ github.event.pull_request.head.ref }}
+          CLEAN_TEXT_TITLE: ${{ github.event.pull_request.title }}
+          CLEAN_TEXT_BODY: ${{ github.event.pull_request.body }}
+          CLEAN_TEXT_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          CLEAN_TEXT_BASE: ${{ github.event.pull_request.base.sha }}
+          CLEAN_TEXT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          echo "::warning::the base branch has no .github/scripts/clean_text.py: the checkout's copy runs without the deny list (built-in rules only)"
+          python3 -I .github/scripts/clean_text.py
   # ADVISORY (CONTRIBUTING.md, *PR title and version*): says what bump the title implies for the daily release (a `!` before the colon is
   # minor, everything else a patch) and warns when it is not `type(scope): subject`. It never fails on a title (exit 0), so it is no
   # gate: release.sh's checks_verdict does read it with every other check run on the head commit, as one more pass, and only a runner
@@ -58,6 +88,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}   # the script of the base branch; this job reads no file of the pull request
       - name: what the PR title says about the version (.github/scripts/pr-title-version.sh)
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
