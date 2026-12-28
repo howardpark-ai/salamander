@@ -830,23 +830,32 @@ def attach_agent_ids(sessions: list[Session], rows: list[dict]) -> None:
         take(s, by_name.get(s.name) or by_pane.get(s.tmux_session))
 
 
-def keep_board_pair(sessions: list[Session], roster: dict, rows: list[dict]) -> None:
-    """The board's front and back agents on no project (the roster's `fields`, and the agent's entry lists none) stay
-    together, in the project the back agent's registry row names (the live row, else the latest retired one); the
-    front's own row may name another page. Call it after attach_agent_ids; `rows` is load_registry_rows()."""
-    fields, agents = roster.get("fields"), roster.get("agents")
-    if not isinstance(fields, dict) or not isinstance(agents, dict):
-        return
-    pair = {n for n in (fields.get("front"), fields.get("back"))
-            if isinstance(n, str) and n and isinstance(agents.get(n), dict) and not agents[n].get("projects")}
-    homes = sorted((r for r in rows
-                    if r.get("name") == fields.get("back") and isinstance(r.get("project"), str) and r["project"]),
-                   key=lambda r: (r.get("state") == "live", str(r.get("retired_at") or "")))
-    if not homes:
-        return
+def board_pair(roles: dict[str, dict]) -> dict[str, dict]:
+    """{"front" and/or "back": {"id", "name"}} of the board's own agents that sit on no project: the roles map's
+    `board_agent` entries (one that says `renamed_to` is passed over: the new name has its own). "id" is the registry
+    id, None when the entry has none. {} when the map holds two of one side: it also carries other boards' agents, and
+    no entry says whose it is."""
+    pair: dict[str, dict] = {}
+    for n, e in roles.items():
+        if isinstance(e, dict) and e.get("board_agent") and not e.get("renamed_to"):
+            side = str(e.get("role"))
+            if side in pair:
+                return {}
+            pair[side] = {"id": e.get("id") or None, "name": n}
+    return pair
+
+
+def keep_board_pair(sessions: list[Session], roles: dict[str, dict], rows: list[dict]) -> None:
+    """Keep the board's own two agents in one group while they sit on no project (board_pair, matched by registry id):
+    the project the back agent's registry row names, else the front's; neither names one: nothing changes. Call it after
+    attach_agent_ids; `rows` is load_registry_rows()."""
+    pair = board_pair(roles)
+    ids = [i for side in ("back", "front") if (i := pair.get(side, {}).get("id"))]
+    projects = {r["id"]: r.get("project") for r in rows}
+    home = next((p for i in ids if isinstance(p := projects.get(i), str) and p), None)
     for s in sessions:
-        if s.name in pair:
-            s.own_project = homes[-1]["project"]
+        if home and s.agent_id in ids:
+            s.own_project = home
 
 
 def side_records(side_dir: Path | None) -> dict[str, dict]:

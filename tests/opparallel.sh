@@ -149,6 +149,9 @@ if a[:2] == ["post", "project-agent"]:   # THE SPAWN GATE's registration: the ag
     mand = a[a.index("--mandate") + 1] if "--mandate" in a else ""
     record(lambda ag: ag.update({a[3]: {"front": "--front" in a, "role": a[a.index("--role") + 1], "mandate_line": mand}}), a[2])
     print(json.dumps({"project": a[2], "agent": a[3], "page_owed": False, "note": "stub"})); sys.exit(0)
+if a[:2] == ["get", "roster"]:   # asked before a registration: is the name the board's own front or back agent
+    names = [n for p in json.load(open(home + "/projects.json"))["projects"].values() for n in p.get("agents", {})]
+    print(json.dumps({"schema": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "board": "alpha", "projects": {}, "agents": {n: {"board": "alpha"} for n in names}})); sys.exit(0)
 project, old, new = a[2], a[3], a[4]
 record(lambda ag: ag.update({new: ag.pop(old)}) if old in ag else None, project)   # the record shows the entry under NEW from the answer on (the rename is read back)
 print(json.dumps({"project": "prj_example", "key": project, "result": "renamed", "old": old, "new": new, "front": True, "role": "x", "mandate": "renamed by the stub", "note": "stub"}))

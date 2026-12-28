@@ -31,14 +31,10 @@ def _vouch_path(st, settings, s: S.Session) -> Path | None:
     return path
 
 
-def _vouch_targets(st, settings, r: dict, roster: dict) -> list[VCH.Target]:
+def _vouch_targets(st, settings, r: dict) -> list[VCH.Target]:
     live = S.read_live_sessions(settings)
     S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json"))
-    return VCH.front_targets(live, r, lambda s: _vouch_path(st, settings, s), roster)
-
-
-def _vouch_cycle(st, settings, r: dict, roster: dict) -> None:
-    st.vouching.cycle(_vouch_targets(st, settings, r, roster))
+    return VCH.front_targets(live, r, lambda s: _vouch_path(st, settings, s))
 
 
 async def vouch_loop(st, settings) -> None:
@@ -47,8 +43,7 @@ async def vouch_loop(st, settings) -> None:
         try:
             if said_vouch() and time.monotonic() >= st.vouching.wait_until:
                 r = await st.roles.get()
-                roster = await st.roster.get()
-                await run_in_threadpool(_vouch_cycle, st, settings, r, roster)
+                await run_in_threadpool(lambda: st.vouching.cycle(_vouch_targets(st, settings, r)))
         except Exception as e:
             log.warning("said-vouch: %s", type(e).__name__)
         try:

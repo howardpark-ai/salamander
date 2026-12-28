@@ -69,7 +69,7 @@ t = datetime.datetime.now(datetime.timezone.utc)
 print(json.dumps({"schema": 1, "generated": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "projects": projects, "by_key": by_key}))
 PY
 }
-# the stub stackshot client (SALA_STACKSHOT_CLIENT): `post project-agent` lists the agent in the fake record; `get project` reads it back
+# the stub stackshot client (SALA_STACKSHOT_CLIENT): `post project-agent` lists the agent in the fake record; `get project` reads it back; `get roster` is the board's roster
 cat > "$HOME/fake-client.py" <<'PY'
 import datetime, json, os, sys
 home = os.environ["HOME"]; rec = os.environ["SALA_PROJECT_RECORD"]; a = sys.argv[1:]
@@ -88,6 +88,10 @@ if a[:2] == ["get", "project"]:
     p = proj(load(), a[2])
     if p is None: sys.stderr.write("stackshot: no such project [404]\n"); sys.exit(1)
     print(json.dumps(p)); sys.exit(0)
+if a[:2] == ["get", "roster"]:   # $HOME/roster.json when a section wrote one, else every agent the record lists
+    if os.path.exists(home + "/roster.json"): print(open(home + "/roster.json").read()); sys.exit(0)
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(json.dumps({"schema": 1, "generated": now, "board": "alpha", "projects": {}, "agents": {n: {"board": "alpha"} for p in load()["projects"].values() for n in p.get("agents", {})}})); sys.exit(0)
 sys.stderr.write("fake client: unexpected %s\n" % " ".join(a)); sys.exit(2)
 PY
 chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl" "$HOME/fake-helper"
@@ -497,7 +501,7 @@ OPC=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); NC=$(mval "$OPC" arg)
 [ "$RC" = 0 ] && [ "$NC" = acme-cos-back-2 ] && [ "$(firstline "$MC")" = "acme-cos-back engineer (scoped to one item)" ] && ok "the back agent on no project gets its engineer on the project its row names" || bad "back as lead: rc=$RC name=$NC — $OUT"
 tmux set-environment -g FAKE_SESSION_ID "$(uuid 63)"; tmux set-environment -g FAKE_NAME "$NC"
 "$SALA" op --run "$OPC" >"$HOME/run-c.out" 2>&1
-[ "$(mval "$OPC" state)" = done ] && ok "the engineer started and was listed" || bad "run: state=$(mval "$OPC" state) — $(tail -5 "$HOME/run-c.out")"
+[ "$(mval "$OPC" state)" = "done" ] && ok "the engineer started and was listed" || bad "run: state=$(mval "$OPC" state) — $(tail -5 "$HOME/run-c.out")"
 tmux kill-session -t "=$NC" 2>/dev/null; tmux kill-session -t =acme-cos-back 2>/dev/null
 unset SALA_ROSTER_FILE; rm -f "$HOME/roster.json"; rebuild_rec
 

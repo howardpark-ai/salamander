@@ -1158,6 +1158,13 @@ S0=$(sessions); run acme-cos --project projects/foo --role back --mandate m
 [ "$RC" != 0 ] && has "$OUT" "takes the role the board gives: --role front" && [ "$(sessions)" = "$S0" ] && ok "--project spawn of the board's front agent as back: refused" || bad "board front as back: rc=$RC — $OUT"
 run acme-cos --project projects/foo --role none
 [ "$RC" != 0 ] && has "$OUT" "takes another name" && [ "$(sessions)" = "$S0" ] && ok "a session with no agent role does not take the board's front agent's name" || bad "board front --role none: rc=$RC — $OUT"
+# a roster that cannot answer never says "not the board's own": a spawn that would list the name stops, with a project and without, in a dry run too
+mv "$HOME/member-fields" "$HOME/member-fields.away"
+for args in "acme-cos --project projects/foo --role front" "acme-cos --project projects/foo --role front --dry-run" "acme-cos-back --project projects/foo --role back" "acme-cos --role x" "acme-cos-back --role x --back"; do
+    run $args --mandate m
+    [ "$RC" = 6 ] && has "$OUT" "stackshot's roster cannot answer" && ! has "$OUT" "asked to list it" && [ "$(sessions)" = "$S0" ] && ok "the roster cannot answer, spawn $args --mandate: refused (exit 6), nothing listed, no pane" || bad "no roster, $args: rc=$RC — $OUT"
+done
+mv "$HOME/member-fields.away" "$HOME/member-fields"
 rm -f "$HOME/member-agents"
 export SALA_MEMBER_AGENTS="acme-cos acme-cos-back"
 n=80

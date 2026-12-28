@@ -225,14 +225,79 @@ def test_a_session_with_no_agent_id_finds_its_own_name_entry_even_when_the_entry
     assert S.role_entry(s, roles) == {}
 
 
-def test_the_boards_pair_on_no_project_stays_in_one_group():
-    live = [sess("acme-cos"), sess("acme-cos-back")]
-    rows = [{"id": "id-1", "name": "acme-cos", "state": "live", "project": "projects/elsewhere", "role": "front"},
-            {"id": "id-2", "name": "acme-cos-back", "state": "live", "project": "infra/acme", "role": "back"},
-            {"id": "id-3", "name": "acme-cos-back", "state": "retired", "project": "infra/old", "role": "back",
-             "retired_at": "2030-01-01T00:00:00Z"}]
-    roster = {"fields": {"front": "acme-cos", "back": "acme-cos-back"},
-              "agents": {"acme-cos": {"projects": []}, "acme-cos-back": {"projects": []}}}
+# ── the board's own front and back agents, on no project: the roles map marks both `board_agent` ──────────
+PAIR = {"acme-cos": {"role": "front", "project": "", "board_agent": True, "id": "id-1"},
+        "acme-cos-back": {"role": "back", "project": "", "board_agent": True, "id": "id-2"}}
+
+
+def reg_row(i, name, project, role, **more):
+    return {"id": i, "name": name, "state": "live", "project": project, "role": role, "aliases": [],
+            "transcripts": [], **more}
+
+
+def pair_rows(front="projects/elsewhere", back="infra/acme"):
+    return [reg_row("id-1", "acme-cos", front, "front"), reg_row("id-2", "acme-cos-back", back, "back"),
+            reg_row("id-0", "acme-cos-back", "infra/old", "back", state="retired")]
+
+
+def placed(roles, rows, *names):
+    """name -> (group, role), as the sidebar and the overview both give it."""
+    live = [sess(n) for n in names or [r["name"] for r in rows if r["state"] == "live"]]
+    for s in live:
+        s.session_id = f"sid-{s.name}"
     S.attach_agent_ids(live, [r for r in rows if r["state"] == "live"])
-    S.keep_board_pair(live, roster, rows)
-    assert keys_of(S.group_sessions(live, {})) == {"acme-cos": "infra/acme", "acme-cos-back": "infra/acme"}
+    S.keep_board_pair(live, roles, rows)
+    table = {r["name"]: (r["project"] or "Unregistered", r["role"]) for r in S.overview_rows(live, roles)}
+    assert keys_of(S.group_sessions(live, roles)) == {n: where for n, (where, _) in table.items()}
+    return table
+
+
+def test_the_boards_pair_on_no_project_stays_in_one_group():
+    # the project the back agent's row names, though the front agent's row names another
+    assert placed(PAIR, pair_rows()) == {"acme-cos": ("infra/acme", "front"), "acme-cos-back": ("infra/acme", "back")}
+    # the same while the back agent's session is down for a moment
+    assert placed(PAIR, pair_rows(), "acme-cos") == {"acme-cos": ("infra/acme", "front")}
+
+
+def test_the_boards_pair_is_matched_by_id_never_by_name():
+    rows = pair_rows()
+    rows[0]["name"], rows[1]["name"] = "acme-lead", "acme-desk"      # both were renamed
+    both = {"acme-lead": ("infra/acme", "front"), "acme-desk": ("infra/acme", "back")}
+    assert placed(PAIR, rows) == both                                # the map still has the old names
+    new = {"acme-cos": "acme-lead", "acme-cos-back": "acme-desk"}
+    renamed = {n: {**e, "renamed_to": new[n]} for n, e in PAIR.items()} | {new[n]: e for n, e in PAIR.items()}
+    assert placed(renamed, rows) == both                             # the map has old and new names: still one pair
+    # other sessions that took the old names are not the board's agents: each stays on its own row's project
+    rows += [reg_row("id-8", "acme-cos", "projects/harbor", "front"),
+             reg_row("id-9", "acme-cos-back", "projects/harbor", "back")]
+    others = {"acme-cos": ("projects/harbor", "front"), "acme-cos-back": ("projects/harbor", "back")}
+    for roles in (PAIR, renamed):
+        assert placed(roles, rows) == {**both, **others}
+
+
+def test_a_back_agent_whose_row_names_no_project():
+    # the two follow the front agent's row; with no project on either row none is known: Unregistered, roles kept
+    for rows, where in ((pair_rows(back=None), "projects/elsewhere"), (pair_rows(None, None), "Unregistered")):
+        assert placed(PAIR, rows) == {"acme-cos": (where, "front"), "acme-cos-back": (where, "back")}
+
+
+def test_two_boards_pairs_are_not_mixed():
+    # the map also carries other boards' agents and no entry says whose it is: each stays on its own row's project
+    front, back = {**PAIR["acme-cos"], "id": "id-3"}, {**PAIR["acme-cos-back"], "id": "id-4"}
+    rows = [*pair_rows(), reg_row("id-3", "other-cos", "infra/other", "front"),
+            reg_row("id-4", "other-cos-back", "infra/other", "back")]
+    assert placed({**PAIR, "other-cos": front, "other-cos-back": back}, rows) == {
+        "acme-cos": ("projects/elsewhere", "front"), "acme-cos-back": ("infra/acme", "back"),
+        "other-cos": ("infra/other", "front"), "other-cos-back": ("infra/other", "back")}
+
+
+def test_every_list_shows_the_boards_pair_in_one_group(tmp_path, monkeypatch):
+    c = app_client(tmp_path, monkeypatch, PAIR, None)
+    (tmp_path / "sala-state").mkdir(exist_ok=True)
+    doc = {"schema": 1, "sessions": {r["id"]: r for r in pair_rows()}}
+    (tmp_path / "sala-state" / "sessions.json").write_text(json.dumps(doc))
+    want = {"acme-cos": "infra/acme", "acme-cos-back": "infra/acme"}
+    assert keys_of(c.get("/api/sessions").json()["scopes"]) == want
+    assert {r["name"]: r["project"] for r in c.get("/api/overview").json()["sessions"]} == want
+    chat = c.get("/api/chat/session?also=acme-cos&also=acme-cos-back").json()["sessions"]
+    assert {r["name"]: r["project"] for r in chat} == want

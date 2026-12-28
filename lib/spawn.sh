@@ -70,7 +70,8 @@
 #     cover (agent_gate_exempt): exit 6 and no pane, "stackshot's project record cannot answer (<why>): … retry when it is fresh, or
 #     SALA_AGENT_CHECK=off to start it unchecked". A spawn WITH --role/--mandate registers through `post project-agent` all the same (it
 #     needs no fresh record to register); only its read-back needs one, and a read-back that cannot be made says so and that the name IS
-#     registered (run the same spawn again). The exit 3 refusal of a name the record lists nowhere is on stderr, naming the register command and, on stdout, the marker line `REGISTER: <key>` followed by that
+#     registered (run the same spawn again). It asks stackshot's roster first whether the name is the board's own front or back agent, which is on no project and is never
+#     registered; a roster that cannot answer is exit 6 too, with nothing registered. The exit 3 refusal of a name the record lists nowhere is on stderr, naming the register command and, on stdout, the marker line `REGISTER: <key>` followed by that
 #     command (stackshot's `client.py post project-agent <key> <name> --role <part of the name after the project's name>
 #     --front|--back --mandate "<first line>"`), so the web form can show "not listed on the project yet" with the command; nobody is
 #     messaged (the older keeper message is gone: the spawn registers the name itself when it can). THE ONE COMMAND THAT NEEDS STACKSHOT:
@@ -685,6 +686,9 @@ LISTED=""
 spawn_record_refuse() {  # <why the record cannot answer> <what it was asked> → exit 6, no pane: a name the exception list does not cover is never started on a guess
     spawn_gate_refuse 6 "stackshot's project record cannot answer ($1), so sala cannot tell $2 and starts no pane: retry when it is fresh (stackshot rewrites it every few minutes), or SALA_AGENT_CHECK=off to start it unchecked"
 }
+spawn_own_refuse() {  # <why the roster cannot answer> → exit 6, no pane, nothing registered: the board's own front or back agent is never put on a project on a guess
+    spawn_gate_refuse 6 "stackshot's roster cannot answer ($1), so sala cannot tell whether '$NAME' is the board's own front or back agent, which is on no project: it is not registered and no pane is started; retry when the roster answers, or SALA_AGENT_CHECK=off to start it unchecked"
+}
 if [ "$SIDE" = 1 ]; then
     # a side session is on no agents map (the header): nothing to list and nothing to ask; a discuss start is scoped to its project, which the board item names
     :
@@ -720,9 +724,17 @@ elif [ -n "$PROJECT" ]; then
             spawn_log "$PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is looked up and listed there"
             echo "   $PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is listed there"
         fi
-        # the board's own front or back agent on no project (common.sh board_own_side) is never listed by a spawn, whether the record says so or cannot answer
+        # the board's own front or back agent on no project (common.sh board_own_side) is never listed by a spawn, whether the record says so or cannot answer;
+        # a roster that cannot say whether NAME is one of them stops a spawn that would list it
         OWN=""
-        case "$rrc" in 0|5) ;; *) said=$(board_own_side "$NAME") && { OWN=$said; rrc=own; } ;; esac
+        case "$rrc" in
+            0|5) ;;
+            *) said=$(board_own_side "$NAME"); case $? in
+                   0) OWN=$said; rrc=own ;;
+                   3) ;;
+                   *) if spawn_can_register; then spawn_own_refuse "$said"; fi ;;
+               esac ;;
+        esac
         case "$rrc" in
             own) [ "$ROLE" = "$OWN" ] || die "'$NAME' is the board's own $OWN agent: a spawn takes the role the board gives: --role $OWN"
                  LISTED="not listed: the board's own $OWN agent, on no project"; spawn_log "gate: '$NAME' is the board's own $OWN agent, on no project: not listed on $GKEY" ;;
@@ -751,9 +763,11 @@ else
         rec=$(project_record_agent "" "$NAME"); rrc=$?
         case "$rrc" in
             0) GATE_NOTE=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is $GATE_NOTE" ;;
-            3) if said=$(board_own_side "$NAME"); then   # as a listed name: admitted whatever side or role words came with it, and never listed
+            3) said=$(board_own_side "$NAME"); src=$?
+               if [ "$src" = 0 ]; then   # as a listed name: admitted whatever side or role words came with it, and never listed
                    BOARD_SIDE=$said; GATE_NOTE="the board's own $said agent, on no project"; spawn_log "gate: '$NAME' is $GATE_NOTE"
                elif [ -n "$REG_ROLE" ] && spawn_can_register; then
+                   [ "$src" = 3 ] || spawn_own_refuse "$said"
                    hub=$(project_for_name "$NAME") || spawn_gate_refuse 6 "'$NAME' is not on stackshot's project record and sala cannot tell which project to list it on ($hub): spawn it with --project <page key> --role back --mandate <one line>"
                    spawn_register_plan "$hub" "$REG_ROLE" "${REG_SIDE:-back}"
                else spawn_refuse_plain "$(sed -n 1p <<< "$rec")"; fi ;;

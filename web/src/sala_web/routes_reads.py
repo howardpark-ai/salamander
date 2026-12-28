@@ -63,11 +63,10 @@ async def rows_doc(st, settings, _live_and_sleeping) -> dict:
     """GET /api/sessions' answer."""
     live = await run_in_threadpool(_live_and_sleeping)
     await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
-    roster, registry = await st.roster.get(), settings.sala_state_dir / "sessions.json"
-    await run_in_threadpool(lambda: S.keep_board_pair(live, roster, S.load_registry_rows(registry)))
     # the role and project lists as last read, refreshed behind the answer: a queued operation that ended since (or a project the page changed) is waited for
     ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
     r = await st.roles.listed(ended)
+    S.keep_board_pair(live, r, await run_in_threadpool(S.load_registry_rows, settings.sala_state_dir / "sessions.json"))
     scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.listed_types(ended))
     await run_in_threadpool(st.read_state.annotate, scopes)   # sets each session's "unread_count" and "unread"
     # "groups" is the same projects as a flat list, for clients that predate scopes
@@ -86,8 +85,8 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         return listed, plans
 
     def _overview_rows(listed: list, plans: dict[str, dict], r: dict[str, dict], roster: dict, types: dict[str, str] | None) -> list[dict]:
+        S.keep_board_pair(listed, r, S.load_registry_rows(settings.sala_state_dir / "sessions.json"))
         # the Board column is each agent's own board from stackshot's roster, never the home board's by default
-        S.keep_board_pair(listed, roster, S.load_registry_rows(settings.sala_state_dir / "sessions.json"))
         rows = S.overview_rows(listed, r, S.side_records(settings.sala_state_dir / "side"), types,
                                S.roster_boards(roster))
         records = S.sala_models(settings.sala_models)  # read once per poll; {} when sala keeps no record
@@ -278,8 +277,9 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
         # a session's id, id prefix, name or an old name: the session it is now (sessionref.py); the registry and the project record are read at each call
         ref = request.path_params["ref"]
         record = Path(sala_setting("SALA_PROJECT_RECORD") or settings.stackshot_state / "projects.json")
-        roster = await st.roster.get()
-        out = await run_in_threadpool(SR.answer, settings.sala_state_dir / "sessions.json", record, ref, roster)
+        ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
+        roles = await st.roles.listed(ended)   # as rows_doc reads them
+        out = await run_in_threadpool(SR.answer, settings.sala_state_dir / "sessions.json", record, ref, roles)
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_harness(request: Request) -> Response:
