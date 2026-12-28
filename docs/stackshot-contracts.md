@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 104
+contract-version: 106
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -369,6 +369,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **102** — Sun Dec 27th 2026. Interfaces 25 and 34 (`project-agent-retire`): sala reads the wording of one 400. When the answer's reason holds `is not a hub page: the agents map is kept on <key>;` and `<key>` has a hub page key's shape, `_retire_call_follow` asks a second time about `<key>` (before a pane is closed, and in `forget-row`'s after-the-fact call), and that call's answer is the answer. Any other 400, or a `<key>` sala would not ask about, is the refusal as before. stackshot changes that sentence only with a version bump here. No new route or request field.
 - **103** — Sun Dec 27th 2026. Interface 20 (project record): sala also reads the roster's `fields.front` and `fields.back` (the board record's own two agents; `lib/roster.py board-side`). Only on a machine with `SALA_MEMBER_AGENTS` set: `spawn` accepts those two names with no project, and the unregistered-agent watch passes over them.
 - **104** — Sun Dec 27th 2026. Interface 46: `salamander move` also writes the record, with `post owner set` (the current owner, at the record's epoch).
+- **105** — Mon Dec 28th 2026. Interface 43 (agent key commands): the configured `issue` command now always runs with `STACKSHOT_KEY_MARK=ordinary`, which says which kind of key is asked for. A stackshot that does not read the variable ignores it.
+- **106** — Mon Dec 28th 2026. Interfaces 11 and 20: the board's own front and back agent (the roster's `fields.front` and `fields.back`) may be on no project. While the project record lists such a name nowhere and the roster lists it with no project, on any machine: `spawn` accepts it, the unregistered-agent watch passes over it, `tag --auto` gives its row that side as the role with no project (`lib/roster.py board-own`). For those two names, further: a spawn of one, with `--project` or without, never asks stackshot to list it (`post project-agent`), and while the roster cannot answer, a spawn of a name the last roster kept on the machine gives as one of them stops (exit 6, nothing listed, no pane; `--role none` too, and a dry run only says so) and any other name goes on; a rename of one posts nothing, because stackshot follows the session's new name itself (the board's front or back setting moves); the auto spawn door takes the board's back agent as `--lead` for the project its registry row names. Sala web knows the two by the roles list's entries (`"board_agent": true`, `"project": ""`) and matches them by the entry's `id`, never by name: the page keeps the two in one group, the project the back agent's registry row names (else the front's), and `/api/resolve` names the board's front as `lead` for them; a list holding two boards' pairs, or an entry with no `id`, gets neither. Sala reads only; no call is added or changed.
 
 ## How each entry reads
 
@@ -657,7 +659,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **Direction**: sala's web app → stackshot (CLI).
 - **Mechanism**: `SALA_WEB_ROLES_CMD` (default `python3 $SALA_STACKSHOT_DIR/stackshot/fleet/client.py get roles`: `~/stackshot` when `SALA_STACKSHOT_DIR` is
   unset in sala-web's environment, no command when it is empty, `config.py` `_roles_cmd`), every
-  `roles_ttl` 30 s; expects JSON `{"sessions": {<name>: {"role", "project"}}}` (an entry may also carry `"keeper": true`, the mark of a project's keeper from version 46: sala-web ignores it, and `role` is `front` or `back`; from version 47 an entry may also carry `"surface": "slack"`, only when slack, which sala-web puts on the session's JSON).
+  `roles_ttl` 30 s; expects JSON `{"sessions": {<name>: {"role", "project"}}}` (an entry may also carry `"keeper": true`, the mark of a project's keeper from version 46: sala-web ignores it, and `role` is `front` or `back`; from version 47 an entry may also carry `"surface": "slack"`, only when slack, which sala-web puts on the session's JSON; from version 106 the board's own front or back agent on no project has `"project": ""` and `"board_agent": true`, and is matched by its `id`).
 - **Owners**: sala `web/src/sala_web/sessions.py:377` `RolesCache`. stackshot `client.py:107` `get("roles")` →
   `GET /client/roles` (503 `no roles yet` before the first roles file).
 - **Absent or changed**: a failure keeps the last good answer and sets `rolesError`; the overview shows sessions without
@@ -846,7 +848,7 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   asked the way the record is asked (live first, kept `SALA_RECORD_LIVE_TTL` seconds; the default board's file copy is `roster.json` beside the record's, `SALA_ROSTER_FILE`, and another board has none; a roster older than `SALA_ROSTER_MAX_AGE`, 3600 s, answers nothing). One module decides, `lib/roster.py`, by stackshot's own rules:
   a project's front agents are its roster members who are front on it and not a Slack surface; the **lead** is the member with the `keeper` role, else the stored `lead`, else the `builder`, passing over a front agent, a Slack surface and a retired session (the roles list);
   the **board's front agent** is the one agent of the project's board marked front and not a surface (several: the one `SALA_CHAT_SESSION` names, else none); the **contact** is the project's front agent, else the board's, else the lead. A project's name comes from its `-main` front agent, else its lead, never from the board's front agent. While `SALA_CHAT_SESSION` is set, `--role front` is also open to the front agent of the project's board.
-  The record's own answer (the paragraph above) is the fallback, used for a hub or sub-page, a roster that cannot be read, or one with no front or lead for the project; each use of an agent the record lists is one line `roster fallback: <reader> <key>[: why]` in `salamander-record.log` (at most one an hour for the same line). A roster that cannot be read refuses nothing.
+  The record's own answer (the paragraph above) is the fallback, used for a hub or sub-page, a roster that cannot be read, or one with no front or lead for the project; each use of an agent the record lists is one line `roster fallback: <reader> <key>[: why]` in `salamander-record.log` (at most one an hour for the same line). A roster that cannot be read refuses nothing but a spawn of a name the last roster kept on the machine (stackshot's last live answer or the file copy, the newer one, whatever its age) gives as the board's own front or back agent (version 106).
 - **Reading rule (sala)**: the record answers only when it is readable JSON of schema 1, `generated` is at most
   `SALA_PROJECT_RECORD_MAX_AGE` (600 s) old, and the project key is in it. Then, for `spawn --project K NAME --role R`: the
   name on the project's agents map and `front` agreeing with `R` is **listed** (an agent with `page_owed` counts as listed:
@@ -1335,9 +1337,9 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 ## 43. Agent key commands
 
 - **Direction**: sala → stackshot (ssh to the board host). Listed in version 87.
-- **Mechanism**: `sala agent-key ensure` and `revoke` run the commands set in `SALA_AGENT_KEY_ISSUE_CMD` and `SALA_AGENT_KEY_REVOKE_CMD`, meant to be stackshot's `tools/agent_keys.py issue <agent>` and `revoke <agent>`. `issue` prints the key alone on standard output. When the session has a registry id that is a UUID, the issue command runs as `export STACKSHOT_KEY_SESSION=<id>; <command>` and stackshot notes that id on the key.
+- **Mechanism**: `sala agent-key ensure` and `revoke` run the commands set in `SALA_AGENT_KEY_ISSUE_CMD` and `SALA_AGENT_KEY_REVOKE_CMD`, meant to be stackshot's `tools/agent_keys.py issue <agent>` and `revoke <agent>`. `issue` prints the key alone on standard output. The issue command runs as `export STACKSHOT_KEY_MARK=ordinary; <command>`. When the session has a registry id that is a UUID, `export STACKSHOT_KEY_SESSION=<id>;` follows the mark and stackshot notes that id on the key.
 - **Owners**: sala `lib/agent_key.py` (`cmd_ensure`, `remote_cmd`), `docs/agent-keys.md`. stackshot `tools/agent_keys.py`, `service/agent_key_store.py`.
-- **Absent or changed**: a failed issue leaves no key and the pane starts without one. A stackshot that does not read the variable ignores it and notes the session its published registry shows.
+- **Absent or changed**: a failed issue leaves no key and the pane starts without one. A stackshot that does not read `STACKSHOT_KEY_MARK` ignores it. One that does not read `STACKSHOT_KEY_SESSION` notes the session its published registry shows.
 - **Test**: `tests/agentkey.sh` (a stub ssh, made-up keys).
 - **Stable**: unstable (first release; off by default).
 

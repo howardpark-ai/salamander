@@ -32,7 +32,7 @@ lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC XDG_RUNTIME_DIR="$HOME/run"   # the mod's stamps and replies stay in this HOME
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.config/anthropic" "$HOME/.config/claude-lanes" "$XDG_RUNTIME_DIR"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
+mkdir -p "$HOME/.local/share/claude/versions"; fake_claude "$HOME/.local/share/claude/versions/9.9.9" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"   # the launcher, as the CLI installs it: the SDK is pointed at it
 printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"
 export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log"

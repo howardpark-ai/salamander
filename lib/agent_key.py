@@ -314,6 +314,7 @@ def cmd_ensure(s):
             host, cmd, board = remote_cmd("issue", s)
             if SESSION_ID_RE.fullmatch(now):   # the published registry the board host reads can trail this one; an older stackshot ignores the variable
                 cmd = "export STACKSHOT_KEY_SESSION=%s; %s" % (now, cmd)
+            cmd = "export STACKSHOT_KEY_MARK=ordinary; %s" % cmd   # the kind of key asked for; set in the remote command: ssh forwards no local variable
             tmp = "%s.tmp%d" % (kf, os.getpid())
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:

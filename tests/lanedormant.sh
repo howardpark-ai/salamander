@@ -230,7 +230,7 @@ lane_dormant subscription-2 && ok "a newer refusal is a new signal" || bad "newe
 
 echo "== signals: the API credit, from the limit watch's own record (no network, no test call)"
 reset_all
-mkdir -p "$HOME/fakebin"; cc -o "$HOME/fakebin/claude" "$ROOT/tests/fake-claude.c" -lpthread || { echo "  FAIL cc"; exit 1; }   # the panes run this one; sala's own CLI (SALA_CLAUDE, the sign-in stub) stays the script above
+mkdir -p "$HOME/fakebin"; fake_claude "$HOME/fakebin/claude" || { echo "  FAIL cc"; exit 1; }   # the panes run this one; sala's own CLI (SALA_CLAUDE, the sign-in stub) stays the script above
 export FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$HOME/sock.log"
 UD=dddddddd-0000-4000-8000-0000000000d1; UE=eeeeeeee-0000-4000-8000-0000000000e1
 for n in d e; do

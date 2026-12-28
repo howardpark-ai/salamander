@@ -111,8 +111,13 @@ SEND_LEAD = re.compile(r"\A\s*\[for [^\]\n]{1,40}\][ \t]*:?(?:[ \t]*urgent[ \t]*
 JOIN_MS = 6 * 3600 * 1000      # a web message and the terminal's copy of it are the same one when they meet within this
 # A prompt a hook sees that nobody typed: the first line says what delivered it. Kept as a list of starts, checked on the unstamped text. The last four are the
 # harness's own: the timer prompt of an autonomous loop, a plugin's check note, and the summary a session starts with after its context was compacted.
+# HARNESS_NOTICES are Claude Code's notices about another session or agent. Its transcript marks them (isMeta,
+# promptSource "system"), the hook's payload does not, so their first words are all the store has.
+HARNESS_NOTICES = ("[Cross-session delivery notice]", "[Cross-session idle notice]",
+                   "<agent-message ", "<agent-notification", "<teammate-message")
 DELIVERED = ("<!-- sala -->", "<task-notification", "Another Claude session sent a message", "<cross-session-message", "[stackshot", "[sala ", "[anchor]",
-             "[scheduled-turn]", "<system-reminder>", "# Autonomous loop check", "[write-up check]", "The write-up-check plugin", "This session is being continued from a previous conversation")
+             "[scheduled-turn]", "<system-reminder>", "# Autonomous loop check", "[write-up check]", "The write-up-check plugin", "This session is being continued from a previous conversation",
+             *HARNESS_NOTICES)
 # A message another session or a script sent arrives in an envelope: a first line "from: <sender>" and then a line that opens with a bracket tag. A typed line that
 # only begins with "from:" has no such second line.
 ENVELOPE = re.compile(r"from: \S[^\n]{0,199}\n\s*\[")

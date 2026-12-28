@@ -268,6 +268,11 @@ def served(tmp_path, monkeypatch, request):
     _SERVED_NOW = {"url": f"http://127.0.0.1:{port}", "settings": settings, "name": name}
     yield _SERVED_NOW
     _SERVED_NOW = None
+    # a page still open holds its event stream, which ends only on shutting_down: without it the join waits its 10 s out
+    if hasattr(app, "state"):
+        app.state.shutting_down.set()
+    else:   # a test put a plain ASGI function in front of the app: uvicorn cancels what is still open after 1 s
+        server.config.timeout_graceful_shutdown = 1
     server.should_exit = True
     t.join(timeout=10)
 

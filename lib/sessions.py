@@ -749,7 +749,7 @@ def _auto_surface_of_roled_row(R, row, rec, dry_run):
 def cmd_tag_auto(R, a):
     """`tag --auto [SESSION]`: give every live row that has no role (or the one named) its project and role from the project record. A role
     already on a row is never touched; a row the record does not list (a throwaway, a scratch session, a side session) is left, with the
-    reason. A row the record lists on one project (with a role or without) also takes that agent's `surface` from it: `slack` when the entry
+    reason; except the board's own front or back agent on no project (roster.Seats.own_side), which takes its role from the roster and no project. A row the record lists on one project (with a role or without) also takes that agent's `surface` from it: `slack` when the entry
     says so, and a stale `slack` on the row is cleared when the entry says nothing; a row the record does not place keeps its surface. A row
     the record places with a surface that cannot be used (a value sala does not know, a back agent called slack) is left exactly as it is, with
     the reason; a back row is never made slack. Idempotent. Exit 0 done (or nothing to do), 1 an error, 3 the one named session is on no agents map, 4 the record cannot answer
@@ -780,8 +780,18 @@ def cmd_tag_auto(R, a):
     else:
         rows = sorted((r for r in R.rows.values() if r.get("state") == "live" and not r.get("role")), key=lambda r: r.get("name") or "")
     done = left = refused = 0
+    board = None   # the roster, read once and only for a row the record lists nowhere
     for row in rows:
         proj, role, why = derive_role(row, rec)
+        if role is None and not row.get("side") and not rec.get(row.get("name")):   # the board's own front or back agent is on no project: its role alone, from the roster
+            board = board or seats("tag")
+            side = board.own_side(row.get("name"))[0]
+            if side:
+                changed = apply_tag(R, row, None, side, a.dry_run)
+                if changed:
+                    done += 1
+                    print("sessions tag --auto: %s %s (%s): %s" % ("would tag" if a.dry_run else "tagged", row["name"], row["id"][:8], "; ".join(changed)))
+                continue
         if role is None:
             left += 1
             print("sessions tag --auto: left %s (%s): %s" % (row["name"], row["id"][:8], why))

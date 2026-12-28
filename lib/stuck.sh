@@ -775,9 +775,13 @@ sq_trust_load() {
     [ -n "$SQ_TRUST_YES" ] && [ -n "$SQ_TRUST_NO" ]
 }
 # sq_trust_lookalike <pane> → 0 when the screen's tail names the trust dialog and sq_trust_load did not take it: no item, so the ordinary choice item
-# never offers a trust dialog this strict reader refused
+# never offers a trust dialog this strict reader refused. 2.1.358's "Trust this folder?" has unnumbered rows, so sq_trust_load cannot take it; its short
+# title counts only as a line of its own with the dialog's footer in the screen's last two non-blank lines.
 sq_trust_lookalike() {
-    tmux capture-pane -p -t "$1" 2>/dev/null | tail -n 30 | grep -qE 'Do you trust the files in this folder|Is this a project you created or one you trust'
+    local scr; scr=$(tmux capture-pane -p -t "$1" 2>/dev/null)
+    tail -n 30 <<< "$scr" | grep -qE 'Do you trust the files in this folder|Is this a project you created or one you trust' && return 0
+    scr=$(grep -v '^[[:space:]]*$' <<< "$scr" | tail -n 30)
+    tail -n 2 <<< "$scr" | grep -q 'esc to cancel' && grep -qE '^ *Trust this folder[?] *$' <<< "$scr"
 }
 sq_trust_rows() {  # → the rows the raise seam reads for the card (sq_trust_load has run)
     printf 'mode\ttrust\ndetail\tFolder: %s\n' "${SQ_TRUST_FOLDER:-not shown by the dialog}"

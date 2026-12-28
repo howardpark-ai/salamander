@@ -22,7 +22,7 @@ on_cleanup() {
 }
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
 mkdir -p "$HOME/work"
-cc -o "$HOME/.local/bin/claude" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
+fake_claude "$HOME/.local/bin/claude" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 export FAKE_LOG="$HOME/fake.log"
 export SALA_NOTIFY_CMD="cat >> $POSTS"   # posts with no separator between them, as this suite reads them
 export SALA_SNAPSHOT_CMD="touch $HOME/snap.done"

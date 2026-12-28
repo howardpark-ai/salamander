@@ -13,6 +13,8 @@
 #     once; a stop on another lane, of another kind or from before the move moves nobody; a Fable session stays where it is with one notice.
 #   STEP 3: a fresh reading in a later window under the threshold queues every back agent in the order home, wherever it stands, once; the same
 #     window, a reading at the threshold, a stale one or a dormant home lane moves nobody.
+#   EARLY RESET: in the same window, usage SALA_BACK_LANE_DROP points under the window's highest reading counts as a reset (home, steps armed
+#     again); less than that, or a stale, failed, unreadable or missing reading, never does; an unusable reading off home for an hour is said once.
 #   ONCE PER WINDOW, FAILURES: a step fires once per weekly window (a second tick says so); an operation that is not queued, or a target lane
 #     that cannot launch, gives one notice per window and leaves the state as it was; the next tick that can, moves.
 #   REFRESH: sala-web refreshes the saved answer only when something asks its /api/quota, so a reading missing or older than half the max age is asked for
@@ -201,7 +203,7 @@ reg; quota 95 $W1; tick >/dev/null; drv "back_lane_put moved_at $M" >/dev/null; 
 echo "== step 3: the weekly window resets"
 reg; quota 95 $W1; tick >/dev/null; drv "back_lane_put moved_at $M" >/dev/null; pane_stop aws-platform workspace $((NOW - 60)); tick >/dev/null
 [ "$(ops)" = 2 ] && [ "$(lane_of back-a)" = bedrock ] || bad "setup for step 3: ops=$(ops) a on $(lane_of back-a)"
-quota 40 $W1; out=$(tick); [ "$(ops)" = 2 ] && ok "the same window, back under 90%: nobody goes home" || bad "same window: ops=$(ops) $out"
+quota 80 $W1; out=$(tick); [ "$(ops)" = 2 ] && ok "the same window, a little under 90%: nobody goes home" || bad "same window: ops=$(ops) $out"
 quota 95 $W2; out=$(tick); [ "$(ops)" = 2 ] && ok "a new window but at the threshold: nobody goes home" || bad "new window at 95: ops=$(ops) $out"
 quota 10 $W2 7200; out=$(tick); [ "$(ops)" = 2 ] && ok "a stale reading of the new window: nobody goes home" || bad "stale new: ops=$(ops) $out"
 printf 'subscription-1\tdormant\ttest\t%s\t\tx\n' "$NOW" > "$ST/lane-state.tsv"; quota 10 $W2; out=$(tick); [ "$(ops)" = 2 ] && ok "a dormant home lane: nobody goes home" || bad "dormant home: ops=$(ops) $out"
@@ -449,7 +451,7 @@ PY
     for n in "$@"; do echo "$n" >> "$FAKE_LIVE"; printf '%s\tsubscription-1\n' "$n" >> "$FAKE_LANES"; done
 }
 regrl; quota 95 $W1; rec; tick >/dev/null; addback back-late; n=$(ops)
-quota 0 $W1; out=$(tick); [ "$(ops)" = "$n" ] && ! has "$out" "catch-up" && ok "Ultra's figure under the threshold now: the catch-up queues nobody off Ultra" || bad "under threshold: ops=$(ops) $out"
+quota 80 $W1; out=$(tick); [ "$(ops)" = "$n" ] && ! has "$out" "catch-up" && ok "Ultra's figure under the threshold now: the catch-up queues nobody off Ultra" || bad "under threshold: ops=$(ops) $out"
 out=$(ROOT="$ROOT" T="$T" PATH="$T/fakebin:$PATH" bash "$ROOT/bin/salamander" watch --back-lanes --dry-run 2>&1); ! has "$out" "catch-up" && ok "and the dry run does not offer it" || bad "under threshold dry: $out"
 quota 95 $W1; out=$(tick); [ "$(ops)" = $((n + 1)) ] && has "$out" "moved: catch-up" && ok "the figure back at the threshold: the straggler is queued" || bad "back over: ops=$(ops) $out"
 # a lane set after moved_at: by a shell and by someone's operation it stands; by sala-watch's own operation, or before moved_at, it does not
@@ -604,7 +606,7 @@ out=$(tick); [ "$(ops)" = 3 ] && has "$out" "moved: front catch-up" && [ "$(fop 
 grep -v '^front-late	' "$FAKE_LANES" > "$T/lanes.t"; printf 'front-late\tsubscription-1\n' >> "$T/lanes.t"; cp "$T/lanes.t" "$FAKE_LANES"   # the pane could not be closed: still home
 out=$(tick); [ "$(ops)" = 3 ] && ok "a pane that stays at home is not queued a second time in the same window" || bad "front catch-up twice: ops=$(ops) $out"
 # a window that is over: no catch-up
-drv 'back_lane_put front_window 1000' >/dev/null; drv 'back_lane_put fqueued ""' >/dev/null; quota 50 $W1; out=$(tick); [ "$(ops)" = 3 ] && ok "a front_window that is over: no catch-up" || bad "front window over: ops=$(ops) $out"
+drv 'back_lane_put front_window 1000' >/dev/null; drv 'back_lane_put fqueued ""' >/dev/null; quota 80 $W1; out=$(tick); [ "$(ops)" = 3 ] && ok "a front_window that is over: no catch-up" || bad "front window over: ops=$(ops) $out"
 # the role from the project record: a front-listed row with no role and a stored-front row move with the front agents
 regrl; quota 95 $W1; rec; out=$(tick)
 [ "$(ops)" = 2 ] && [ "$(fop 2)" = "op|lane|aws-platform|front-a|rl-front|rl-old|--from|sala-watch|--words|$RULE_WORDS|" ] && ok "front names count a row with no role by the record (rl-front) and a stored front (rl-old); not rl-back, rl-none, rl-side" || bad "front record: ops=$(ops) $(fop 2)"
@@ -831,6 +833,49 @@ addsleeper front-sl4 bedrock front; out=$(tick)
 has "$out" "moved: front catch-up (home)" && has "$out" "1 sleeping: recorded only, they wake on the Ultra lane: front-sl4" && [ "$(lane_of front-sl4)" = subscription-1 ] && ok "the front home catch-up takes a sleeping front agent left off home, recorded only" || bad "sleep front home catch-up: $out"
 unset SALA_BACK_LANE_FRONT_THRESHOLD
 sreg
+
+# An early reset: the reset time stays, usage falls far. Within one window that counts as a reset (SALA_BACK_LANE_DROP points below the highest reading).
+echo "== an early reset: usage falls within the same window"
+export SALA_BACK_LANE_FRONT_THRESHOLD=off
+rm -f "$ST/lane-state.tsv"; reg; quota 93 $W1; tick >/dev/null
+quota 88 $W1; out=$(tick); [ "$(ops)" = 1 ] && ok "a few points down (93 -> 88): nobody moves" || bad "jitter: $out"
+quota 74 $W1; out=$(tick); [ "$(ops)" = 1 ] && ok "one point short of the margin (93 -> 74): nobody moves" || bad "under margin: $out"
+quota 5 $W1 7200; out=$(tick); [ "$(ops)" = 1 ] && ok "a stale reading never counts as a drop" || bad "stale drop: $out"
+quota 5 $W1 0 '"errorKind": "sign_in"'; out=$(tick); [ "$(ops)" = 1 ] && ok "a failed check never counts as a drop" || bad "failed drop: $out"
+echo '{' > "$T/web/quota-subscription-1.json"; out=$(tick); [ "$(ops)" = 1 ] && ok "an unreadable answer never counts as a drop" || bad "garbled drop: $out"
+rm -f "$T/web/quota-subscription-1.json"; out=$(tick); [ "$(ops)" = 1 ] && ok "a missing answer never counts as a drop" || bad "missing drop: $out"
+quota 73 $W1
+out=$(env ROOT="$ROOT" T="$T" PATH="$T/fakebin:$PATH" bash "$ROOT/bin/salamander" watch --back-lanes --dry-run 2>&1)
+has "$out" "would: step 3" && has "$out" "fell from 93% to 73%" && [ "$(ops)" = 1 ] && ok "dry run: says the agents would go home, queues nothing" || bad "drop dry run: $out"
+out=$(tick); [ "$(ops)" = 2 ] && has "$out" "moved: step 3" && [ "$(lane_of back-a)" = subscription-1 ] && ok "20 points down in the same window: the agents go home" || bad "early reset: ops=$(ops) $out"
+out=$(tick); [ "$(ops)" = 2 ] && ok "a repeat tick queues nothing" || bad "early reset repeat: ops=$(ops) $out"
+quota 90 $W1; out=$(tick); [ "$(ops)" = 3 ] && has "$out" "moved: step 1" && ok "the 90% step is armed again in the same window" || bad "rearm: ops=$(ops) $out"
+quota 10 $W1; out=$(tick); [ "$(ops)" = 4 ] && has "$out" "moved: step 3" && ok "a second early reset in the same window brings them home again" || bad "second reset: ops=$(ops) $out"
+# the drop is remembered while the step home cannot be taken
+reg; quota 95 $W1; tick >/dev/null; echo subscription-1 > "$FAKE_LC"; quota 10 $W1; tick >/dev/null; [ "$(ops)" = 1 ] || bad "home not ready: ops=$(ops)"
+rm -f "$FAKE_LC"; quota 76 $W1; out=$(tick); [ "$(ops)" = 2 ] && has "$out" "moved: step 3" && ok "a drop seen while the home lane could not take them still counts later" || bad "latched drop: ops=$(ops) $out"
+# usage back at the threshold before they could go: the drop is spent
+reg; quota 95 $W1; tick >/dev/null; echo subscription-1 > "$FAKE_LC"; quota 10 $W1; tick >/dev/null; rm -f "$FAKE_LC"
+quota 92 $W1; tick >/dev/null; quota 85 $W1; out=$(tick); [ "$(ops)" = 1 ] && ok "a drop that usage has since used up moves nobody" || bad "spent drop: ops=$(ops) $out"
+# a state written before this version has no highest reading: the step that fired says usage was at the threshold
+reg; quota 95 $W1; tick >/dev/null; drv 'back_lane_put peak ""' >/dev/null; quota 10 $W1; out=$(tick)
+[ "$(ops)" = 2 ] && has "$out" "moved: step 3" && ok "agents already off home with no recorded high still come home" || bad "old state: ops=$(ops) $out"
+# at home by a hand move, a drop arms step 1 again
+reg; quota 95 $W1; tick >/dev/null; drv 'back_lane_put lane subscription-1' >/dev/null; quota 10 $W1; tick >/dev/null; quota 95 $W1; out=$(tick)
+has "$out" "advanced: step 1" && ok "a drop seen at home arms step 1 again" || bad "home rearm: $out"
+# the front agents go home too, and their step is armed again
+export SALA_BACK_LANE_FRONT_THRESHOLD=95; regf; quota 96 $W1; tick >/dev/null
+[ "$(lane_of front-a)" = aws-platform ] || bad "setup: front-a on $(lane_of front-a)"
+quota 10 $W1; out=$(tick); [ "$(lane_of front-a)" = subscription-1 ] && [ "$(lane_of back-a)" = subscription-1 ] && ok "an early reset brings the front agents home with the back agents" || bad "front drop: $out"
+quota 96 $W1; out=$(tick); has "$out" "moved: front step" && [ "$(lane_of front-a)" = aws-platform ] && ok "the front step fires again in the same window" || bad "front rearm: $out"
+# a reading that cannot be had hides a reset: said once, not at once
+export SALA_BACK_LANE_FRONT_THRESHOLD=off; reg; quota 95 $W1; tick >/dev/null
+quota 95 $W1 0 '"errorKind": "sign_in"'; out=$(tick); ! has "$out" "notice:" && ok "an unusable reading off home: no notice at once" || bad "early notice: $out"
+drv "back_lane_put unread_since $((NOW - 7200))" >/dev/null; out=$(tick); has "$out" "notice:" && has "$out" "cannot be seen" && ok "after an hour: one notice that a reset cannot be seen" || bad "unread notice: $out"
+out=$(tick); ! has "$out" "notice:" && [ "$(ops)" = 1 ] && ok "not said twice, and nobody moves" || bad "unread repeat: $out"
+quota 95 $W1; tick >/dev/null; [ -z "$(drv 'back_lane_get unread_since')$(drv 'back_lane_get unread_told')" ] && ok "a good reading clears it" || bad "unread not cleared"
+unset SALA_BACK_LANE_FRONT_THRESHOLD
+rm -f "$FAKE_LC"
 
 # THE FABLE RULE at its default (SALA_FABLE_LANES=subscription-1): aws-platform cannot run Fable either; everything above ran with it listed, to test the rule's mechanics
 echo "== Fable runs only on the Ultra lane: a Fable back agent stays off aws-platform, a Fable front agent is swapped to opus there, a spawn is swapped"

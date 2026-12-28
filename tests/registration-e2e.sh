@@ -87,7 +87,7 @@ ok "a real stackshot server answers on 127.0.0.1:$PORT (store $INST/store, never
 export HOME="$TD"; export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || die "the fake claude did not compile"
+mkdir -p "$HOME/.local/share/claude/versions"; fake_claude "$HOME/.local/share/claude/versions/9.9.9" || die "the fake claude did not compile"
 ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
 printf '#!/bin/sh\nexec "%s" "$@"\n' "$EPY" > "$HOME/.local/bin/python3"; chmod +x "$HOME/.local/bin/python3"   # a wrapper, not a link: a venv's python finds its packages by the path it is started by
 for c in systemd-run systemctl; do printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/$c"; chmod +x "$HOME/.local/bin/$c"; done   # no unit is made or touched

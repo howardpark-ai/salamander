@@ -79,7 +79,7 @@ out=$("$SALA" agent-key ensure agent-one 2>&1); rc=$?
 [ "$(tr -d '\n' < "$KD/agent-one.key")" = "$FAKEKEY" ] && ok "the file holds the key" || bad "key file content"
 ! grep -qF "$FAKEKEY" <<< "$out" && ok "the key is not in ensure's output" || bad "key in ensure output"
 ! leak "$KD/agent-one.mcp.json" "$SSHLOG" && ok "the key is in neither the config file nor the ssh arguments" || bad "key leaked into config or ssh log"
-grep -q -e '-o BatchMode=yes.* board-host.example.test cd /srv/example && EXAMPLE_CONFIG=/etc/example/alpha.toml run tools/agent_keys.py issue agent-one --board alpha' "$SSHLOG" && ok "ssh got the template with agent, board and the board's config path" || bad "ssh log: $(cat "$SSHLOG")"
+grep -q -e '-o BatchMode=yes.* board-host.example.test export STACKSHOT_KEY_MARK=ordinary; cd /srv/example && EXAMPLE_CONFIG=/etc/example/alpha.toml run tools/agent_keys.py issue agent-one --board alpha' "$SSHLOG" && ok "ssh got the template with agent, board and the board's config path" || bad "ssh log: $(cat "$SSHLOG")"
 python3 - "$KD/agent-one.mcp.json" "$SALA" <<'PY' && ok "the config file has the url and the headersHelper command" || bad "config file shape"
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -234,10 +234,24 @@ echo "== the issue command names the session, so the board host need not wait fo
 U=00000000-0000-4000-8000-00000000000a
 rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row $U agent-one live 6)"
 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
-grep -q "board-host.example.test export STACKSHOT_KEY_SESSION=$U; cd /srv/example .* issue agent-one " "$SSHLOG" && ok "issue carries the session id" || bad "no session id: $(cat "$SSHLOG")"
+grep -q "board-host.example.test export STACKSHOT_KEY_MARK=ordinary; export STACKSHOT_KEY_SESSION=$U; cd /srv/example .* issue agent-one " "$SSHLOG" && ok "issue carries the session id" || bad "no session id: $(cat "$SSHLOG")"
 rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row 'x; false' agent-one live 6)"
 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
-grep -q 'board-host.example.test cd /srv/example .* issue agent-one ' "$SSHLOG" && ok "an id that is no session id is not put in the command" || bad "bad id: $(cat "$SSHLOG")"
+grep -q 'board-host.example.test export STACKSHOT_KEY_MARK=ordinary; cd /srv/example .* issue agent-one ' "$SSHLOG" && ok "an id that is no session id is not put in the command" || bad "bad id: $(cat "$SSHLOG")"
+
+echo "== the issue command marks which kind of key it asks for, inside the command the board host runs"
+# the far side: a fake ssh that runs the remote command in an empty environment, as ssh forwards none of this machine's variables
+mkdir -p "$HOME/far"
+printf '#!/bin/sh\nfor a; do c=$a; done\nexec env -i PATH="%s/far:/usr/bin:/bin" /bin/sh -c "$c"\n' "$HOME" > "$HOME/far/ssh"
+printf '#!/bin/sh\nprintf %%s "${STACKSHOT_KEY_MARK-unset}" > %s/far/mark\necho ssk_FAKEFAKEFAKE\n' "$HOME" > "$HOME/far/far-issue"
+chmod +x "$HOME/far/ssh" "$HOME/far/far-issue"
+echo "SALA_AGENT_KEY_ISSUE_CMD='far-issue {agent}'" >> "$SALA_CONFIG"
+for id in $U 'x; false'; do
+    rm -rf "${KD:?}" "$HOME/far/mark"; registry "$(row "$id" agent-one live 6)"
+    env -u STACKSHOT_KEY_MARK PATH="$HOME/far:$PATH" "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+    got=$(cat "$HOME/far/mark" 2>/dev/null)
+    [ "$got" = ordinary ] && ok "the board host's issue command sees the mark (session $id)" || bad "mark on the board host: '$got' (session $id)"
+done
 
 [ "$fail" = 0 ] && echo "agentkey: pass" || echo "agentkey: FAIL"
 exit $fail

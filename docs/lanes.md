@@ -323,7 +323,7 @@ Code: `lib/common.sh` ("THE PINNED SESSIONS"), `lib/lane.sh` (`lane pin`, `lane 
 
 ## The back agents' lane rule
 Thu Nov 5th 2026. A standing rule for the background agents that keeps them off a login lane near its weekly limit, and brings them
-home when the limit resets. **Off by default** (`SALA_BACK_LANE_RULE=off`: nothing is read or moved). Code: `lib/common.sh` ("THE BACK AGENTS'
+home when the limit resets, early resets included. **Off by default** (`SALA_BACK_LANE_RULE=off`: nothing is read or moved). Code: `lib/common.sh` ("THE BACK AGENTS'
 LANE RULE", `back_lane_tick`), `lib/watch.sh` (`back_lane_run`, `watch --back-lanes`), `lib/spawn.sh`; test `tests/backlane.sh`.
 
 - **Who.** The live background agents: registry rows with role `back` and no side session, with a tmux session,
@@ -346,7 +346,7 @@ LANE RULE", `back_lane_tick`), `lib/watch.sh` (`back_lane_run`, `watch --back-la
   and the record comes first. An entry applies only when the row does not contradict it: a row whose project differs from the entry's
   (`projects/<slug>` and a bare `<slug>` count as the same) gets no role from the file, a row with no project or the same one gets the entry's. The check applies only when both sides name a project: an entry with no project gives its role to a row on any project. Only the rule's reader (`back-names`, `front-names`) reads it; nothing writes it onto a row, and a missing,
   stale or unreadable file changes nothing.
-- **The catch-up.** A step fires once per weekly window, so an agent the earlier pass did not take (it had no role then, or its pane
+- **The catch-up.** A step fires once per weekly window (*An early reset* arms it again), so an agent the earlier pass did not take (it had no role then, or its pane
   was not up) would stay on the home lane until the next window. While the rule has the agents off home, every pass that finds one
   of them still on a lane it should have left moves it with the rule's lane (a plain `sala op lane`, like the step) and notes the
   names in the state file (`queued`), so a name is asked once per step.
@@ -358,11 +358,16 @@ LANE RULE", `back_lane_tick`), `lib/watch.sh` (`back_lane_run`, `watch --back-la
   limits, "Fable this week", are never read) reaches `SALA_BACK_LANE_THRESHOLD` (90) percent: the background agents move to the second lane.
 - **Step 2, on to the third.** A pane running on the second lane is stopped on its cap (the limit watch's record: a workspace or billing stop,
   after the move): they move to the third lane.
-- **Step 3, home.** The home lane's weekly window resets (a fresh reading in a later window, under the threshold): every background agent in
+- **Step 3, home.** The home lane's weekly window resets (a fresh reading in a later window, under the threshold, or *An early reset*): every background agent in
   the order moves home, wherever it stands.
+- **An early reset.** A reset can keep the window's reset time, so a drop in usage counts too: a reading `SALA_BACK_LANE_DROP` (20) points or
+  more under the highest reading of the same window, and under `SALA_BACK_LANE_THRESHOLD`. Step 3 is then taken as for a new window (the front
+  agents included) and every step can fire again in that window. A smaller dip does not count, and neither does a reading that cannot be
+  trusted (below). The drop is remembered while the home lane cannot take the agents, and forgotten once usage is back at the threshold.
+  `off` or `0` leaves only a new window. State keys: `peak`, `drop`.
 - **The move** is the ordinary one: `sala op lane <lane> <sessions…> --from sala-watch --words "$SALA_BACK_LANE_WORDS"` (the words are the
   owner's rule, quoted, from the config), so a busy pane is deferred and retried, and the operation posts ONE notice when it is done.
-- **Once per weekly window.** The state file (`SALA_BACK_LANE_STATE`, default `back-lane.state` in the state directory) holds the lane the
+- **Once per weekly window**, or once since an early reset. The state file (`SALA_BACK_LANE_STATE`, default `back-lane.state` in the state directory) holds the lane the
   rule has them on and, per step, the window it fired in; a second tick in the same window queues nothing.
 - **A reading that cannot be trusted moves nobody:** missing, failed (`errorKind`), older than `SALA_BACK_LANE_MAX_AGE` (1800 s), without a
   "This week" percent or reset time, or already over. A dormant home lane moves nobody. sala-web refreshes that file only when something
@@ -370,7 +375,9 @@ LANE RULE", `back_lane_tick`), `lib/watch.sh` (`back_lane_run`, `watch --back-la
   with a plain GET (curl, 5 s timeout, over sala-web's unix socket by default; `SALA_BACK_LANE_REFRESH_URL` sets a socket path or an http(s)
   base URL, or `off`; at most every `SALA_BACK_LANE_REFRESH_EVERY` s, waiting up to `SALA_BACK_LANE_REFRESH_WAIT` s for the file) and reads
   it again. The token stays in the web app: sala makes no call to Anthropic and handles no credential; a failed or slow call leaves the
-  reading stale and nobody moves. `--dry-run` says when it would refresh and asks nobody. A target lane that cannot launch is not moved onto: one notice per window and step, the state unchanged, a later
+  reading stale and nobody moves. sala-web never renews a sign-in, so with no session on the home lane its token expires and no reset,
+  early or not, can be seen: after twice `SALA_BACK_LANE_MAX_AGE` without a usable reading while the agents are off home, one notice says so.
+  `--dry-run` says when it would refresh and asks nobody. A target lane that cannot launch is not moved onto: one notice per window and step, the state unchanged, a later
   tick moves.
 - **Never onto a dormant lane.** When the lane a step would pick is dormant (a monthly usage cap, a seat gone, the API credit used up), the
   agents move to that lane's fallback instead (`SALA_LANE_FALLBACK`, the table `sala lane fallback` reads: bedrock for aws-platform), and the
@@ -400,7 +407,7 @@ background agents on. It runs only while the rule is on, and is its own switch.
 - **Config.** `SALA_BACK_LANE_FRONT_THRESHOLD` is a whole number, default 95. `off` or `0` turns the front step off. It must be at least
   `SALA_BACK_LANE_THRESHOLD`: a lower or non-numeric value leaves the front step idle with a line that says so (the background agents' steps
   run as before).
-- **Once per weekly window.** The step fires once per window (state keys `front_window`, the window it fired in, and `fqueued`, the names it
+- **Once per weekly window**, or once since an early reset. The step fires once per window (state keys `front_window`, the window it fired in, and `fqueued`, the names it
   queued, beside the back agents' keys). It uses the same fresh reading and the same refusals as step 1: a reading that cannot be
   trusted, a dormant home lane or a window already over moves nobody.
 - **Step 1 first.** A pass that finds the reading at or above the front threshold with the background agents still home runs step 1, and
@@ -425,7 +432,7 @@ background agents on. It runs only while the rule is on, and is its own switch.
   A background agent on Fable still stays where it is.
 - **After step 2.** When the rule's lane moves on (step 2), the front agents on the old lane follow it at the next pass (the catch-up below).
 - **Step 3, home.** When the home lane's window resets (the step that brings the background agents home, reached only on a fresh reading of
-  a later window under the threshold), the front agents standing off home in the order go home in the same operation, and the front step's
+  a later window under the threshold, or of an early reset), the front agents standing off home in the order go home in the same operation, and the front step's
   keys are cleared. A front agent that stands off home while the front step was never on (off, or not fired) is left as it is: the
   operation carries only the background agents, as before.
 - **Catch-up.** A front agent spawned or tagged after the front step fired, and found on the wrong side, is queued once per window (the

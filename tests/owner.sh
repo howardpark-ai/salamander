@@ -34,7 +34,7 @@ cleanup() {
 as_op_unit
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.local/share/claude/versions" "$HOME/srv"
 touch "$HOME/.claude/salamander-rc.stopped"
-cc -o "$FAKEBIN" "$ROOT/tests/fake-claude.c" || exit 1
+fake_claude "$FAKEBIN" || exit 1
 ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
 printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/systemd-run"
 cat > "$HOME/.local/bin/systemctl" <<'EOF'

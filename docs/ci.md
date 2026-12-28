@@ -171,7 +171,7 @@ Actions storage.
 
 It exits 1 when any suite failed. A single suite still runs on its own (`bash tests/ledger.sh`). They need `tmux`, a C
 compiler (`cc`, for `tests/fake-claude.c`), `python3` and `flock`. Each runs in a temporary `HOME` on a private tmux
-socket (`sala-<suite>-<pid>`, removed at the end) with its own compiled fake `claude`, so they share nothing, run in
+socket (`sala-<suite>-<pid>`, removed at the end) with its own copy of the compiled fake `claude`, so they share nothing, run in
 parallel, and are safe to run on the coordinator machine next to the live sessions. `run.sh` stops a suite that runs past
 `SALA_SUITE_TIMEOUT` seconds (default 1200) and reports it as failed with exit 124, so a hang costs a red suite and its
 output, not the CI job's 90 minutes. **The CI runners can differ from the coordinator machine**: a suite never
@@ -184,6 +184,8 @@ names a host that exists as a fixture (a fleet host named like the box it runs o
   (`: "${SALA_X:=default}"`), and `tests/lib.sh` sets it short (the list and the values are at its top). A new wait in
   `lib/` that a suite runs into gets the same treatment, never a longer test;
 - `ok`, `bad`, `waitfor '<condition>' [half-seconds]`, and `fake_up <name>…` (wait until the fake `claude` runs);
+- `fake_claude <path>` puts the compiled fake `claude` at `<path>`: `run.sh` builds it once per run and each suite copies
+  it; a suite run alone compiles its own;
 - load-proof waits: `waitfor` checks at once, then backs off from 0.1 s to 1 s, and its bound is stretched by
   `load_factor` (1 + the 1-minute load per CPU, at most 6) so a busy box does not fail a check that only needed more
   time; `scale <secs>` does the same for a bound of your own; `nap <secs>` waits without starting a `sleep`;
@@ -240,7 +242,8 @@ environment variable `CLEAN_TEXT_DENY` when it holds a pattern, else from `$XDG_
 Every rule uses ASCII word boundaries, so non-ASCII text directly before or after a name, host or id does not hide it.
 
 **The check** is `.github/workflows/clean-text.yml`, job `clean-text`, which runs `.github/scripts/clean_text.py` on every PR
-(opened, edited, synchronized, reopened). It reads the head branch name, the title, the body and every non-merge commit in the
+(opened, edited, synchronized, reopened). The script that runs is the base branch's copy, so a PR's change to it takes effect once
+merged; `pr-title-version` checks out the base branch for the same reason. It reads the head branch name, the title, the body and every non-merge commit in the
 PR's range (the commits `refs/remotes/origin/<base branch>` lacks, fetched fresh within 120 seconds, so a branch that merged the
 base back in is not blamed for the base's own commits; the base sha is the fallback when the fetch fails or times out), prints each hit as `<where>: <the matched text> (<rule>)`, one per line, and fails. It never prints a whole body.
 Editing the title or the body runs it again, so fixing the text there turns a red check green without a push; a commit

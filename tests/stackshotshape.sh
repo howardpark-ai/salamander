@@ -24,7 +24,7 @@ lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_SESSIONS=off
 P="$HOME/.claude/projects/x"; mkdir -p "$HOME/.claude/sessions" "$P" "$HOME/.local/bin" "$HOME/work"
 touch "$HOME/.claude/salamander-rc.stopped"
-cc -o "$HOME/.local/bin/claude" "$ROOT/tests/fake-claude.c" -lpthread || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
+fake_claude "$HOME/.local/bin/claude" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/systemctl"; chmod +x "$HOME/.local/bin/systemctl"   # no user units: nothing to re-run, no headless run to name
 printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/journalctl"; chmod +x "$HOME/.local/bin/journalctl"
 export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$HOME/sock.log"

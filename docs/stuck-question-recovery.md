@@ -59,7 +59,8 @@ does and posts at once.
   notification's own words, under a hash of its own.
 - **Choice windows without permission wording** (the `/model`, `/theme`, `/resume` and `/config` pickers, a trust or login window)
   read as a prompt too: a focus row on any number (`❯ 4.`, not only `❯ 1.`) is in `SALA_PROMPT_RE`, and their footer
-  (`SALA_CHOICE_FOOTER_RE`: `Esc to cancel`, `Esc to close`, `Esc to go back`, `Enter to select`) counts only in the last two
+  (`SALA_CHOICE_FOOTER_RE`: `Esc to cancel`, `Esc to close`, `Esc to go back`, `Enter to select`, and the lower-case `esc to cancel`
+  and `enter to continue` of 2.1.358's folder-trust and theme questions) counts only in the last two
   non-blank lines of the pane, so a footer quoted higher up the conversation, with the prompt box below it, is no window. `pane_prompt`
   and `sq_read` share both. The Notification hook sends no such type for a picker, so the watch's tick posts it.
 - **A failed post** leaves `posted` empty and `tries` at 1, so the watch's retry sends it at its next tick.
@@ -289,7 +290,8 @@ names the folder the dialog shows, masked like every card (sala's scrub, `c=`/`s
 A tap is typed as the digit of that row as the screen draws it now, only if the hash is the one the item was raised for, nobody is at the pane, and the
 screen is still the dialog by the strict tail rule of `sq_heal_tail` (title, text, exactly the two rows "Yes, proceed" or "Yes, I trust this folder" and "No, exit",
 the footer as the last line). Words quoted above another dialog, a dialog with no footer or a reworded one get no card, and the ordinary choice item
-never offers such a window either (logged once). Any other label types nothing. Test: `tests/boardchoice.sh`.
+never offers such a window either (logged once). 2.1.358's
+"Trust this folder?" has unnumbered rows, so it gets no card: it is posted as a waiting window and answered in the pane. Any other label types nothing. Test: `tests/boardchoice.sh`.
 
 ## A login card
 

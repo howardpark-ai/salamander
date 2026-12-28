@@ -124,10 +124,11 @@ end r
 echo "== the drain's own stamp is not activity"
 # record <uuid> <id> <flip>: the Stop hook's record of a turn that left nothing in flight
 record() { mkdir -p "$SALA_BUSY_DIR"; printf 'id=%s\nflip=%s\ntasks=0\ncrons=0\n' "$2" "$3" > "$SALA_BUSY_DIR/$1"; }
-relaunch() { SALA_IDLE_SETTLE=12 SALA_RESUME_WAIT=20 SALA_EXIT_WAIT=30 "$SALA" revive --force --only "sala-test-$1" 2>&1; }
+relaunch() { SALA_IDLE_SETTLE="${2:-3}" SALA_RESUME_WAIT=20 SALA_EXIT_WAIT=30 "$SALA" revive --force --only "sala-test-$1" 2>&1; }
 # scratch <session>: a scratch folder of that conversation, one the idle check searches: the subagents' folder sits beside the transcript
 # (projects/x, not the pane's own folder: a conversation resumed from another folder keeps writing where it started)
 scratch() { local d; d="$SALA_PROJECTS/x/$(uuid "$1")/subagents"; mkdir -p "$d"; echo "$d"; }
+# The settle is 3 s where the drain only waits it out; `left` needs one longer than the 5 s before its turn starts.
 # relaunched <n> <name> <session> <record: yes|no> <knob…>: one `revive` sends the draft and relaunches the pane. Before the send
 # the transcript already holds an answer and a scratch folder a file a minute old
 relaunched() {
@@ -148,7 +149,7 @@ left() {
     local n="$1" what="$2" u pid out why="$4"; u=$(uuid "$3")
     mk "$n" "$u" FAKE_PANEL_STAMP=1 FAKE_PANEL_TURN="$5"; fake_up "sala-test-$n" || { bad "$what: the pane did not come up"; return; }
     pid=$(cpid "$n"); drafts "$u" "real-$n"
-    out=$(relaunch "$n"); echo "$out" | sed 's/^/    /'
+    out=$(relaunch "$n" 12); echo "$out" | sed 's/^/    /'
     [ "$(count "$n" "^sent real-$n transcript=no\$")" = 1 ] && alive "$pid" && [ "$(starts "$u")" = 1 ] && [[ $out =~ $why ]] && has "$out" "/exit not sent" \
         && ok "$what: the draft sent, the pane left alone" || bad "$what (starts $(starts "$u")): $out"
     end "$n"

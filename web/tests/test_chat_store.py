@@ -594,7 +594,12 @@ TIMER = "# Autonomous loop check\n\nYou're being invoked on a timer while the us
 
 
 @pytest.mark.parametrize("text", [TIMER, "[write-up check] On your previous reply, a claim has no source.",
-                                  "This session is being continued from a previous conversation that ran out of context."])
+                                  "This session is being continued from a previous conversation that ran out of context.",
+                                  "[Cross-session delivery notice] A made-up message was not delivered.",
+                                  '[Cross-session idle notice] "made-up-peer" has finished.',
+                                  '<agent-notification from="made-up-peer">done</agent-notification>',
+                                  '<agent-message from="made-up-peer">done</agent-message>',
+                                  '<teammate-message teammate_id="made-up-peer">done</teammate-message>'])
 def test_a_prompt_the_harness_wrote_is_delivered_not_the_owners_input(tmp_path, text):
     root = state(tmp_path)
     CS.write_input(root, NAME, text, "hook-prompt")

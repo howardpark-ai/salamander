@@ -27,7 +27,7 @@ SALA_AGENT_KEY_REVOKE_CMD='cd /srv/example-board && EXAMPLE_CONFIG={board_config
 SALA_AGENT_KEY_BOARD_CONFIGS='alpha=/etc/example/alpha.toml'
 ```
 
-`{agent}`, `{board}` and the config path are checked to be plain words and paths before they are put in the command. The command runs as `ssh -o BatchMode=yes <host> '<command>'`. When the session has a registry id that is a UUID, `issue` runs as `export STACKSHOT_KEY_SESSION=<id>; <command>`, so the key notes the new session even before the published registry shows it. A board host whose stackshot does not read the variable ignores it; a command that drops its environment (`sudo`, a container) has to pass it on.
+`{agent}`, `{board}` and the config path are checked to be plain words and paths before they are put in the command. The command runs as `ssh -o BatchMode=yes <host> '<command>'`. `issue` runs as `export STACKSHOT_KEY_MARK=ordinary; <command>`, which says which kind of key is asked for. When the session has a registry id that is a UUID, `export STACKSHOT_KEY_SESSION=<id>;` follows it, so the key notes the new session even before the published registry shows it. A board host whose stackshot does not read a variable ignores it; a command that drops its environment (`sudo`, a container) has to pass both on.
 
 ## `sala agent-key`
 

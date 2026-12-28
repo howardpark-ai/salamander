@@ -188,4 +188,22 @@ for w in idle idle2; do
     sq_read "w-$w" >/dev/null && bad "sq_read reads the quiet screen $w as a prompt" || ok "sq_read: the screen $w is no prompt"
 done
 sq_read "w-idle3" >/dev/null && bad "sq_read reads the owner's own numbered message above the prompt box as a prompt" || ok "sq_read: a numbered message of the owner's above the prompt box is no prompt (the composer under it)"
+
+# Claude Code 2.1.358's first-run questions: unnumbered choices and a footer in lower case
+{ echo "$RULE"; echo " Trust this folder?"; echo " ❯ No, exit"; echo "   Yes, I trust this folder"; echo " enter to confirm · esc to cancel"; } > "$D/trustnew"
+{ echo " Choose the text style that looks best with your terminal"; echo " ❯ ✔ Auto (match terminal)"; echo "     Dark mode"
+  echo " ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting"; } > "$D/themenew"
+{ echo "● The dialog read:"; cat "$D/trustnew"; echo "$RULE"; echo "❯ "; echo "$RULE"; echo "  ? for shortcuts"; } > "$D/trustquote"
+for w in trustnew themenew trustquote; do $T new-session -d -s "w-$w" -x 100 -y 30 -c "$HOME" "cat $D/$w; sleep 600"; done
+for w in trustnew themenew trustquote; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
+sleep 0.3
+for w in trustnew themenew; do
+    pane_prompt "w-$w" && ok "pane_prompt reads $w as a prompt" || bad "pane_prompt misses $w"
+    r=$(sq_read "w-$w") && ok "sq_read reads $w: ${r#*$'\t'}" || bad "sq_read misses $w"
+done
+sq_trust_lookalike w-trustnew && ok "the unnumbered trust question is a trust dialog" || bad "sq_trust_lookalike misses the unnumbered trust question"
+sq_trust_load w-trustnew && bad "sq_trust_load takes a dialog with no row numbers to type" || ok "no row numbers: no trust card"
+pane_prompt w-trustquote && bad "pane_prompt reads the quoted dialog as a prompt" || ok "pane_prompt: a quote above the prompt box is no prompt"
+sq_read w-trustquote >/dev/null && bad "sq_read reads the quoted dialog" || ok "sq_read: a quote above the prompt box is no prompt"
+sq_trust_lookalike w-trustquote && bad "the quoted title is read as a trust dialog" || ok "a quoted title above the prompt box is no trust dialog"
 exit "$fail"

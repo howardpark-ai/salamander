@@ -13,6 +13,7 @@
 # word; every rule, built-in ones too, on ASCII boundaries); the base fetched as the full refs/remotes/origin/<ref> (a same-named tag does not stand in) with a timeout; a merge
 # commit skipped while its parents' commits are scanned; the output carrying the matched text and never the surrounding text or
 # a whole body; a call it cannot answer (a missing variable, a base that does not resolve) exiting 2, not 0.
+# The workflow's own steps are run too: a pull request's copy of the script never runs with CLEAN_TEXT_DENY.
 # The temporary folder is made first under a trap, locked for the run, and removed on the way out, pass or fail.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -358,6 +359,69 @@ grep -qxF 'branch: quill (deny list)' <<< "$out" && ok "--local reads the branch
 git -C "$R" checkout -q --detach "$c0"
 out=$(cd "$R" && python3 -I "$CT" --local main 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "a detached HEAD has no branch name to scan: no hit, no crash" || bad "detached: rc=$rc $out"
+
+echo "== the workflow runs the base branch's script, never the pull request's"
+# The steps of job clean-text are read from the workflow and run in a clone whose pull request commit replaces the script with one that
+# records that it ran and what CLEAN_TEXT_DENY it saw.
+out=$(ROOT="$ROOT" W="$T/wf" python3 -I - <<'EOF' 2>&1
+import os, re, subprocess, sys
+root, box = os.environ["ROOT"], os.environ["W"]
+wf = open(os.path.join(root, ".github/workflows/clean-text.yml"), encoding="utf-8").read()
+job = wf.split("\n  clean-text:\n", 1)[1].split("\n  pr-title-version:\n", 1)[0]
+steps = []
+for chunk in re.split(r"\n      - ", job.split("\n    steps:\n", 1)[1]):
+    cond = re.search(r"\n        if: (.*)", chunk)
+    env = dict(re.findall(r"\n          (CLEAN_TEXT_\w+|BASE_REF): (\$\{\{.*?\}\})", chunk))
+    run = re.search(r"\n        run: (\|\n(?:(?:          .*)?\n?)+|.*)", chunk)
+    if run:
+        text = run.group(1)
+        text = "\n".join(l[10:] for l in text.split("\n")[1:]) if text.startswith("|") else text.split("   #")[0]
+        steps.append((cond.group(1) if cond else "", env, text))
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+script = ".github/scripts/clean_text.py"
+spy = "import os\nopen(%r, 'a').write('ran:' + os.environ.get('CLEAN_TEXT_DENY', '') + ';')\n"
+def run(name, base_has_script, message):
+    repo, seen, temp = (os.path.join(box, name, d) for d in ("repo", "seen", "temp"))
+    os.makedirs(os.path.join(repo, ".github/scripts")); os.makedirs(temp)
+    git(repo, "init", "-q", "-b", "main")
+    if base_has_script:
+        open(os.path.join(repo, script), "w").write(open(os.path.join(root, script), encoding="utf-8").read())
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD"); git(repo, "update-ref", "refs/remotes/origin/main", base)
+    os.makedirs(os.path.join(repo, ".github/scripts"), exist_ok=True)
+    open(os.path.join(repo, script), "w").write(spy % seen)
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", message)
+    values = {"head.ref": "topic", "title": "a title", "body": "a body", "base.ref": "main", "base.sha": base,
+              "head.sha": git(repo, "rev-parse", "HEAD"), "secrets.CLEAN_TEXT_DENY": "zq9private"}
+    out_file, log, codes = os.path.join(box, name, "out"), "", []
+    open(out_file, "w").close()
+    for cond, env, text in steps:
+        m = re.fullmatch(r"steps\.base\.outputs\.found (==|!=) 'true'", cond)
+        assert m or not cond, "unknown condition " + cond
+        if m and ("found=true" in open(out_file).read()) != (m.group(1) == "=="):
+            continue
+        e = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "RUNNER_TEMP": temp, "GITHUB_OUTPUT": out_file, "GITHUB_ENV": os.path.join(box, name, "env")}
+        for k, v in env.items():
+            e[k] = values[re.sub(r"\$\{\{ (?:github\.event\.pull_request\.)?(\S+) \}\}", r"\1", v)]
+        r = subprocess.run(["bash", "-e", "-c", text], cwd=repo, env=e, capture_output=True, text=True, timeout=60)
+        log += r.stdout + r.stderr; codes.append(r.returncode)
+        if r.returncode:
+            break
+    return (open(seen).read() if os.path.exists(seen) else ""), log, codes
+seen, log, codes = run("dirty", True, "the zq9private row")
+print("base-runs", seen == "" and codes[-1] == 1 and "(deny list)" in log)
+print(repr((seen, codes, log[-600:])))
+seen, log, codes = run("first", False, "a row")
+print("first-run", seen == "ran:;" and "::warning::the base branch has no" in log and "zq9private" not in log)
+print(repr((seen, codes, log[-600:])))
+EOF
+)
+grep -qx 'base-runs True' <<< "$out" && ok "a pull request's own script never runs: the base's checks the text with the deny list" || bad "workflow, base script: $(paste -sd'|' <<< "$out")"
+grep -qx 'first-run True' <<< "$out" && ok "a base with no script: the checkout's copy runs without the secret, with a warning" || bad "workflow, first run: $(paste -sd'|' <<< "$out")"
+title_job=$(sed -n '/^  pr-title-version:/,$p' "$ROOT/.github/workflows/clean-text.yml")
+grep -qF 'ref: ${{ github.event.pull_request.base.ref }}' <<< "$title_job" && ok "the title-version job checks out the base branch" || bad "pr-title-version does not check out the base branch"
 
 [ "$fail" = 0 ] && echo "cleantext: pass" || echo "cleantext: FAIL"
 exit $fail
