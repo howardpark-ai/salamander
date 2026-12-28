@@ -1471,14 +1471,15 @@ def cmd_remove(args):
     return 0
 
 
-def links_to_unit(base):
-    """Every symlink to the unit named base: its own, an alias, and the ones `systemctl enable` put in another unit's .wants/.requires/.upholds."""
+def links_to_unit(rel):
+    """Every symlink to the unit file at repo path rel, in any checkout: its own, an alias, and the ones `systemctl enable` put in another
+    unit's .wants/.requires/.upholds. The link's own text decides, so one into a removed worktree counts and a mask (/dev/null) does not."""
     top = user_dir()
     dirs = [top] + sorted(os.path.join(top, d) for d in os.listdir(top) if d.endswith((".wants", ".requires", ".upholds")))
     for d in dirs:
         for n in sorted(os.listdir(d) if os.path.isdir(d) else []):
             p = os.path.join(d, n)
-            if os.path.islink(p) and base in (n, os.path.basename(os.readlink(p))):
+            if os.path.islink(p) and os.readlink(p).endswith(os.sep + rel):
                 yield p
 
 
@@ -1499,12 +1500,13 @@ def cmd_relink(args):
         if not repo:
             die("%s links into no known repo" % tilde(link), "relink", 1)
         prod = repos[repo]["checkout"]
-        new = os.path.join(prod, os.path.relpath(real, os.path.realpath(root)))
+        rel = os.path.relpath(real, os.path.realpath(root))
+        new = os.path.join(prod, rel)
         if os.path.realpath(root) == prod:
             say("%s already links into the production checkout" % tilde(link))
         elif not os.path.isfile(new) or read_text(new) != read_text(real):
             die("%s is not in the production checkout %s yet, or differs: wait for the release to deploy" % (os.path.relpath(real, root), tilde(prod)), "relink", 1)
-        for other in list(links_to_unit(name + e)):
+        for other in list(links_to_unit(rel)):
             if os.path.realpath(other) != os.path.realpath(new):
                 link_force(new, other)
                 say("relinked %s -> %s" % (tilde(other), tilde(new)))
