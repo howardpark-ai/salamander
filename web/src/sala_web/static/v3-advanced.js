@@ -24,7 +24,7 @@
      the fleet line on the Overview      one line, drawn from the rows the Overview already loads for its own table (sessions.js hands them over: no request)
      the search scope                    the Search page's request carries `scope=all` (search.py: background agents' messages are in it)
 
-   The Chat / Terminal switch and the session's facts are the page's own elements. The Shell button is not gated: it sits on the bar (v3-bar.js). */
+   The Chat / Terminal switch and the session's facts are the page's own elements. Shell is not gated: its row is in the sidebar for the owner whatever Advanced says (v3-rail.js). */
 (function () {
   const root = document.documentElement;
   if (root.dataset.ui !== "v3" || typeof SalaI18n === "undefined") return;
@@ -39,7 +39,6 @@
     // the Sessions group's rows (v3-rail.js): Machines is Advanced's, Usage is the owner's
     { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced", admin: true },
     { name: "usage-row", kind: "element", at: "#v3-go-usage", when: "owner", admin: true },
-    { name: "shell-row", kind: "element", at: "#v3-go-shell", when: "advanced" },
     // the Overview's tab bar holds the Usage analysis tab and its Reload, so it is shown wherever that is; the other tabs and their Reload buttons are Advanced's
     { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "owner" },
     { name: "agents-tab", kind: "element", at: "#ov-tab-sessions", when: "advanced" },
@@ -67,8 +66,8 @@
   // </gate-table>
 
   // <leave-closed> (the tests run what is between these two markers in node)
-  // what the page still shows of a piece the gate took out: the Terminal tab (back to the chat, by the page's own setTab). The Shell button and its
-  // drawer are not gated: the button is on the bar (v3-bar.js), whatever Advanced says
+  // what the page still shows of a piece the gate took out: the Terminal tab (back to the chat, by the page's own setTab). The Shell row and its
+  // drawer are not gated: the row is in the sidebar (v3-rail.js), whatever Advanced says
   function leaveClosed(now) {
     const open = (name) => shown(GATE.find((r) => r.name === name), now);
     if (!open("terminal-tab") && state.tab === "terminal") setTab("chat");

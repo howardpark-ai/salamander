@@ -116,10 +116,10 @@ def test_with_advanced_on_the_menu_has_a_shell_entry(chat):
 
 
 @pytest.mark.parametrize("chat", [False], indirect=True, ids=["daily"])
-def test_with_advanced_off_the_menu_has_no_shell_entry(chat):
+def test_with_advanced_off_the_menu_has_the_shell_entry(chat):
     b = chat
     open_menu_drawer(b)
-    assert not b.evaluate("!!document.querySelector('#v3-go-shell')")
+    assert b.evaluate("!!document.querySelector('#v3-go-shell') && document.querySelector('#v3-go-shell').getClientRects().length > 0")
 
 
 BOXES = "[...document.querySelectorAll('%s button[data-key]')].map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.key, r.width, r.height, r.left, r.right]; })"
