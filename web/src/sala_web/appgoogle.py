@@ -41,7 +41,7 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from . import account as ACC
-from . import appsignin, emergency
+from . import appsignin, emergency, refusal_log
 from .config import path_prefix, sala_setting
 
 log = logging.getLogger("sala_web")
@@ -262,7 +262,7 @@ class AppGoogle:
             decision = self.gate.decide(email, "app")
             if decision.allowed is True:
                 return email, ""
-            self.gate.refused("app", decision, "sign-in")
+            self.gate.refused(decision, "/app-signin/google")
             return None, NO_ANSWER if decision.allowed is None else "not allowed"
         if email not in self.allowed():
             return None, "not allowed"
@@ -400,12 +400,13 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
             return off()
         good = await run_in_threadpool(g.session_of_cookie, cookie_value(request.headers.get("cookie")))
         if not good:
+            refusal_log.refused(refusal_log.NO_IDENTITY, "/app-signin/verify")
             return Response(status_code=401, headers=appsignin.HEADERS)
         email, expiry = good
         if g.decides():          # this is a proxy's forward_auth target: the board server's answer, not the cookie alone
             decision, door = await run_in_threadpool(g.gate.for_request, request, email)
             if decision.allowed is not True:
-                g.gate.refused(door, decision)
+                g.gate.refused(decision, "/app-signin/verify")
                 return g.gate.refusal(decision)
         return Response(status_code=200, headers={**appsignin.HEADERS, "X-Auth-Request-Email": email, "X-Auth-Request-Expires": str(expiry)})
 

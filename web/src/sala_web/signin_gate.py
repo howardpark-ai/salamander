@@ -43,6 +43,7 @@ from starlette.responses import PlainTextResponse, Response
 
 from . import formpass as FP
 from . import owner as OW
+from . import refusal_log
 from . import signin_check as SIC
 from .config import sala_setting, signin_board_named, signin_check_url
 
@@ -288,15 +289,9 @@ class SignInGate:
         door = SIC.door_of(request.headers, request.scope.get("path", ""))
         return (self.decide(address, door) if address else None), door
 
-    def refused(self, door: str, decision: Decision | None, what: str = "") -> None:
-        """The log line of one refusal."""
-        tail = f" for={what}" if what else ""
-        if decision is None:
-            log.info("sign-in gate: refused: door=%s no identity%s", door, tail)
-            return
-        member = SIC.member_word(decision.member, "")
-        log.info("sign-in gate: refused: door=%s answer=%s reason=%s%s%s%s", door, decision.word, decision.reason,
-                 f" member={member}" if member != "-" else "", f" why={decision.why}" if decision.why else "", tail)
+    def refused(self, decision: Decision | None, route: str) -> None:
+        """The log line of one refusal (refusal_log.py)."""
+        refusal_log.refused(refusal_log.NO_IDENTITY if decision is None else decision.reason, route)
 
     @staticmethod
     def refusal(decision: Decision) -> Response:
@@ -314,7 +309,7 @@ class SignInGate:
         decision = self.decide(who, door) if who else None
         if decision is not None and decision.allowed is True:
             return True
-        self.refused(door, decision, "notice")
+        self.refused(decision, "push-notice")
         return False
 
     # --- the watcher --------------------------------------------------------------------------------------------------------------------------

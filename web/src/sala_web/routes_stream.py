@@ -96,7 +96,7 @@ def _refreshing(doc: object) -> bool:
 def admitted(owners, request: Request) -> bool:
     """Whether an open stream may go on, this one or the per-session one (routes_transcript.py): what was asked at the open, asked again. Blocking."""
     if owners.gated():                        # the board server's answer can change under an open stream (signin_gate.py)
-        if not owners.holds(request, "stream"):
+        if not owners.holds(request):
             return False
     elif SG.stands(request.headers) and not owners.signed_in(request):
         return False

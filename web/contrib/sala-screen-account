@@ -13,6 +13,7 @@ BUILDER=sala-screen-build
 ROOT=${SALA_SCREEN_ROOT:-}   # the tests' stand-in for /
 OPT=$ROOT/opt/sala-screen    # the builder's home: the checkout, its environment, their Python and the cache
 ETC=$ROOT/etc/sala-screen
+NAMES_LIST=$ROOT/etc/sala-screen.names   # outside $ETC, which the operator cannot enter
 HOME_DIR=$ROOT/var/lib/$ACCOUNT
 SYSTEMD=$ROOT/etc/systemd/system
 RULE=$ROOT/etc/polkit-1/rules.d/50-sala-screen.rules
@@ -178,6 +179,28 @@ place() {   # place NAME: from the scratch folder to the settings folder, root's
     chmod 640 "$SCRATCH/$1"
     mv -f "$SCRATCH/$1" "$ETC/$1"
 }
+# list_names: the settings that are set, for lib/screen-settings.py --check, which the operator runs. A line is a name, with "nofile" where
+# the file the setting names is not there. Never a value.
+list_names() {
+    [ -f "$ETC/env" ] || { rm -f "$NAMES_LIST"; return 0; }
+    local name value
+    local -A last=()
+    while IFS='=' read -r name value; do
+        name=${name//[[:space:]]/}
+        [[ $name =~ ^SALA_[A-Z0-9_]+$ ]] || continue
+        last[$name]=${value//[\"\'[:space:]]/}
+    done < "$ETC/env"
+    for name in "${!last[@]}"; do
+        value=${last[$name]}
+        [ -n "$value" ] || continue
+        case "$name" in
+            *_FILE|SALA_SCREEN_CERT|SALA_SCREEN_TLS_KEY) [ -s "$ROOT$value" ] || name="$name nofile" ;;
+        esac
+        printf '%s\n' "$name"
+    done | sort > "$SCRATCH/names"
+    chmod 644 "$SCRATCH/names"
+    mv -f "$SCRATCH/names" "$NAMES_LIST"
+}
 
 # take OPERATOR FILE: the file on stdout, opened as the operator, so root lends no right of its own to it. 3: there is none.
 take() {
@@ -329,6 +352,7 @@ install_account() {
 
     make_scratch
     [ -z "$settings" ] || place_settings "$operator" "$settings"
+    list_names
     rules "$(id -u "$ACCOUNT")" "$(id -u "$BUILDER")" ${allow[@]+"${allow[@]}"} > "$SCRATCH/firewall.nft"
     nft -c -f "$SCRATCH/firewall.nft" || die "nft refuses the rules; the ones in place stay"
     place firewall.nft
@@ -355,6 +379,7 @@ install_account() {
     for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "$RENEW" "$TIMER"; do echo "  $SYSTEMD/$unit"; done
     echo "  $SELF"
     printf '  %s\n' "$DROPPED" "$RULE" "$ETC/operator" "$ETC/firewall.nft"
+    [ ! -e "$NAMES_LIST" ] || echo "  $NAMES_LIST"
     for tool in env "${FILES[@]}" screen.crt screen.key; do [ ! -e "$ETC/$tool" ] || echo "  $ETC/$tool"; done
     echo "$BUILDER's, moved by releases and only read by the server:"
     echo "  $OPT/ (the checkout, its environment, their Python and the cache)"
@@ -373,6 +398,7 @@ fetch_cert() {
     if ! cmp -s "$SCRATCH/screen.crt" "$ETC/screen.crt" || ! cmp -s "$SCRATCH/screen.key" "$ETC/screen.key"; then
         : > "$ETC/proxy-restart-due"
         for file in screen.crt screen.key; do place "$file"; done
+        list_names
     elif [ ! -e "$ETC/proxy-restart-due" ]; then
         echo "the certificate has not changed"
         return
@@ -421,7 +447,7 @@ remove_account() {
     # the limits go last, after the last of the accounts' processes
     [ ! -e "$SYSTEMD/$FIREWALL" ] || systemctl disable --now "$FIREWALL"
     for unit in "$UPDATE" "${SERVICES[@]}" "$FIREWALL" "$RENEW" "$TIMER"; do rm -f "$SYSTEMD/$unit"; done
-    rm -f "$DROPPED" "$SELF"
+    rm -f "$DROPPED" "$SELF" "$NAMES_LIST"
     [ ! -d "${DROPPED%/*}" ] || rmdir --ignore-fail-on-non-empty "${DROPPED%/*}"
     rm -rf "$OPT" "$ETC"
     systemctl daemon-reload

@@ -151,7 +151,8 @@ def later(app, seconds: float) -> None:
 
 
 def lines(caplog) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.name == "sala_web.signin_gate"]
+    """The gate's own lines and the refusal lines (refusal_log.py), the latter without their time."""
+    return [r.getMessage().partition(" time=")[0] for r in caplog.records if r.name in ("sala_web.signin_gate", "sala_web.refusals")]
 
 
 def said(caplog, words: str) -> bool:
@@ -866,16 +867,16 @@ def test_every_change_and_every_refusal_is_a_line_with_no_address(app, c, env, j
     later(app, 601)
     assert get(c).status_code == 403
     assert lines(journal)[1:] == ['sign-in gate: answer=no was=yes door=tailnet reason=unknown_address member=-',
-                                  'sign-in gate: refused: door=tailnet answer=no reason=unknown_address']
+                                  'sign-in refused: reason=unknown_address route=/api/prefs']
     assert get(c).status_code == 403
-    assert lines(journal)[3:] == ['sign-in gate: refused: door=tailnet answer=no reason=unknown_address']
+    assert lines(journal)[3:] == ['sign-in refused: reason=unknown_address route=/api/prefs']
     env.default = "down"
     later(app, 601)
     assert get(c).status_code == 503
     assert lines(journal)[4:] == ['sign-in gate: answer=none was=no door=tailnet reason=no_answer member=- why=http_503',
-                                  'sign-in gate: refused: door=tailnet answer=none reason=no_answer why=http_503']
+                                  'sign-in refused: reason=no_answer route=/api/prefs']
     assert get(c, headers={}).status_code == 401
-    assert lines(journal)[-1] == "sign-in gate: refused: door=tailnet no identity"
+    assert lines(journal)[-1] == "sign-in refused: reason=no_identity route=/api/prefs"
     everything = "\n".join(r.getMessage() for r in journal.records)
     assert ADDRESS not in everything and PASS not in everything
 
