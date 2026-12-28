@@ -20,6 +20,8 @@ run with real time until the test pauses them. Runs in a headless Chromium when 
 
 from __future__ import annotations
 
+import base64
+import gzip
 import json
 import os
 import re
@@ -111,6 +113,7 @@ class Page:
         for script in (CLOCK, *([PUSH_ON] if push else []), *scripts):
             c.send("Page.addScriptToEvaluateOnNewDocument", {"source": script})
         c.events.clear()
+        self.read, self.flying, self.docs = 0, {}, {}
         c.send("Page.navigate", {"url": served["url"] + path})
         if path == "/terminal":   # its own page, with no app.js to wait for
             self.until("document.readyState === 'complete' && !!window.__clock")
@@ -127,8 +130,48 @@ class Page:
         sent = Counter(template(e["params"]["request"]["url"]) for e in self.c.events
                        if e.get("method") == "Network.requestWillBeSent" and e.get("sessionId") == self.c.session
                        and e["params"]["request"]["url"].startswith(self.origin))
+        self._read()
         self.c.events.clear()
+        self.read = 0
         return sent
+
+    def _read(self) -> bool:
+        """Takes in the DevTools events not read yet (requests in flight, the stream's latest answer of each topic); whether any is news."""
+        news = False
+        for e in self.c.events[self.read:]:
+            method, params = e.get("method"), e.get("params", {})
+            if e.get("sessionId") != self.c.session:
+                continue
+            if method == "Network.requestWillBeSent":
+                url = params["request"]["url"]
+                if url.startswith(self.origin) and not template(url).endswith("/stream"):
+                    self.flying[params["requestId"]] = url
+                    news = True
+            elif method in ("Network.responseReceived", "Network.loadingFinished", "Network.loadingFailed") and params["requestId"] in self.flying:
+                del self.flying[params["requestId"]]
+                news = True
+            elif method == "Network.eventSourceMessageReceived" and params["eventName"] == "changed":
+                said = json.loads(params["data"])
+                doc = json.loads(gzip.decompress(base64.b64decode(said["z"]))) if "z" in said else said.get("doc")
+                self.docs[said["topic"]] = doc
+                news = True
+        self.read = len(self.c.events)
+        return news
+
+    def answered(self, timeout: float = 20.0) -> None:
+        """Waits until the server has no answer left to give: no request of the page is in flight, no topic's latest answer on the stream
+        says a read still runs behind it (the server reads that one again 2 s later), and nothing new came for a moment."""
+        end = time.time() + timeout
+        quiet = time.time()
+        while True:
+            self.c.evaluate("0")
+            if self._read():
+                quiet = time.time()
+            running = [topic for topic, doc in self.docs.items() if routes_stream._refreshing(doc)]
+            if not self.flying and not running and time.time() - quiet >= 0.5:
+                return
+            assert time.time() < end, f"still answering: {len(self.flying)} requests, reads behind {running} " + str(self.flying)
+            time.sleep(0.05)
 
     def idle(self, seconds: int = IDLE_S) -> Counter:
         for _ in range(seconds // STEP_S):
@@ -276,7 +319,7 @@ def test_idle_screen(served, screen, same_origin_board, streams, fast_stream, mo
     if chat:
         monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     page = Page(browser, served, path, push="push" in opts)
-    time.sleep(3.0)   # a board answer still pending is read again 2 s later (real time), and the stream says so then
+    page.answered()   # a board answer still pending is read again 2 s later (real time), and the stream says so then
     page.settle()
     visible = page.idle()
     page.visibility(hidden=True)
@@ -518,7 +561,7 @@ def test_a_session_view_shown_again_adds_what_it_missed_and_keeps_what_was_loade
 def test_with_a_live_stream_the_list_counts_as_fresh(served, same_origin_board, streams, fast_stream, browser):
     page = Page(browser, served, "/")
     streams.count(1)
-    time.sleep(3.0)   # the open's own words are in
+    page.answered()   # the open's own words are in
     page.idle(60)
     # with Advanced off a name is no address: one a current list does not hold is written as the root, one a list too old to say stays
     named = "(() => { const real = SalaV3Advanced.daily; SalaV3Advanced.daily = () => true; " \
@@ -545,7 +588,7 @@ def counted(n: int) -> str:
 def test_a_failed_read_of_the_open_count_is_tried_again(served, same_origin_board, streams, browser):
     page = Page(browser, served, "/s/" + NAME)
     streams.count(1)
-    time.sleep(3.0)
+    page.answered()
     browser.evaluate(COUNT_FEED)
     browser.evaluate("window.__mine = null; SalaBoardOpen.fresh()")
     time.sleep(0.5)
@@ -558,7 +601,7 @@ def test_a_failed_read_of_the_open_count_is_tried_again(served, same_origin_boar
 def test_the_open_count_is_read_on_reconnect_and_when_shown_again(served, same_origin_board, streams, browser):
     page = Page(browser, served, "/s/" + NAME)
     streams.count(1)
-    time.sleep(3.0)
+    page.answered()
     browser.evaluate(COUNT_FEED)
     browser.evaluate("window.__mine = 3; SalaBoardOpen.fresh()")
     page.until(counted(3))
@@ -689,7 +732,7 @@ def test_a_lane_page_follows_its_record_and_leaves_the_topic_with_the_page(serve
 def test_a_reply_reaches_the_open_chat_with_no_request(chat_screen, streams, fast_stream, browser):
     page = Page(browser, chat_screen, "/chat")
     page.until(says(ANSWERED), tick=True)
-    time.sleep(3.0)
+    page.answered()
     page.settle()
     append(chat_screen, human(ASKED_NEXT, 3), assistant(ANSWERED_NEXT, 4))
     page.until(says(ANSWERED_NEXT), tick=True)
@@ -704,7 +747,7 @@ def test_a_lane_page_takes_its_record_from_the_stream(served, same_origin_board,
     held = {}
     monkeypatch.setattr(LN, "state_of", lambda *_a: held.get("state") or {"state": "active"})
     page = Page(browser, served, "/lane/subscription-2")
-    time.sleep(3.0)
+    page.answered()
     page.settle()
     words = "document.body.textContent.includes(tl('ov.lane.notSetUp'))"
     assert not browser.evaluate(words)
@@ -719,7 +762,7 @@ def test_a_lane_page_takes_its_record_from_the_stream(served, same_origin_board,
 def test_a_server_that_sends_no_answer_is_read(chat_screen, streams, fast_stream, browser):
     page = Page(browser, chat_screen, "/chat", scripts=(NO_STREAM_ANSWERS,))   # as a server from before answers came with the word
     page.until(says(ANSWERED), tick=True)
-    time.sleep(3.0)
+    page.answered()
     page.settle()
     append(chat_screen, human(ASKED_NEXT, 3), assistant(ANSWERED_NEXT, 4))
     page.until(says(ANSWERED_NEXT), tick=True)
@@ -748,7 +791,7 @@ def test_a_withdrawn_notice_closes_over_the_stream(notifiers, served, same_origi
     notifier = notifiers[0]
     page = Page(browser, served, "/", scripts=(SHOWN,))
     streams.count(1)
-    time.sleep(3.0)
+    page.answered()
     page.taken()
     notifier.path.parent.mkdir(parents=True, exist_ok=True)
     notifier.path.write_text(json.dumps({"since": time.time(), "done": {}, "held": [], "gone": ["seen-fake"]}))
@@ -771,7 +814,7 @@ def test_a_notice_delivered_after_its_withdrawal_goes_within_a_minute(notifiers,
     notifier.path.write_text(json.dumps({"since": time.time(), "done": {}, "held": [], "gone": ["seen-fake"]}))
     page = Page(browser, served, "/", scripts=(LATE,))
     streams.count(1)
-    time.sleep(3.0)
+    page.answered()
     page.taken()
     browser.evaluate("window.__late = true")
     sent = page.idle(70)
@@ -788,7 +831,7 @@ SOURCES = """(() => { const Real = window.EventSource; window.__sources = [];
 def test_a_quota_word_with_no_figures_reads_the_route_once(served, same_origin_board, streams, fast_stream, browser):
     page = Page(browser, served, "/", scripts=(SOURCES,))
     streams.count(1)
-    time.sleep(3.0)
+    page.answered()
     page.settle()
     browser.evaluate("window.__sources.at(-1).dispatchEvent(new MessageEvent('changed', { data: JSON.stringify({ topic: 'quota' }) }))")
     time.sleep(1.0)

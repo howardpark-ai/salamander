@@ -268,6 +268,7 @@ def served(tmp_path, monkeypatch, request):
     _SERVED_NOW = {"url": f"http://127.0.0.1:{port}", "settings": settings, "name": name}
     yield _SERVED_NOW
     _SERVED_NOW = None
+    app.state.shutting_down.set()   # a page still open holds its event stream, which ends only on this: without it the join waits its 10 s out
     server.should_exit = True
     t.join(timeout=10)
 
