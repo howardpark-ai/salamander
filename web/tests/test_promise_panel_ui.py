@@ -94,14 +94,19 @@ def test_a_chain_of_promises_is_one_row_that_its_last_answer_closes(served, brow
     CS.append(root, NAME, frm="user", to=NAME, body=ASKED, ts_ms=now - 11000)
     first, _ = CS.write_send(root, NAME, PROMISE, send="answer", owner=OWNER, interim=True, ts_ms=now - 9000)
     CS.write_turn_end(root, NAME, ts_ms=now - 8500)
-    CS.append(root, NAME, frm="other", to=NAME, body="the log is in", ts_ms=now - 8000)      # another session's turn: the second promise names no request of his
-    CS.write_send(root, NAME, "An unrelated note.", send="news", owner=OWNER, ts_ms=now - 7500)      # so the second promise waits behind it
-    second, _ = CS.write_send(root, NAME, "The fix comes next.", send="answer", owner=OWNER, interim=True, to_id=first, ts_ms=now - 7000)
-    CS.append(root, NAME, frm="user", to=NAME, body="is it done", ts_ms=now - 5000)      # he typed: the waiting second promise is withdrawn
+    # another session's turn: the second promise names no request of his
+    CS.append(root, NAME, frm="other", to=NAME, body="the log is in", ts_ms=now - 8000)
+    # so the second promise waits behind it
+    CS.write_send(root, NAME, "An unrelated note.", send="news", owner=OWNER, ts_ms=now - 7500)
+    second, _ = CS.write_send(root, NAME, "The fix comes next.", send="answer", owner=OWNER, interim=True, to_id=first,
+                              ts_ms=now - 7000)
+    # he typed: the waiting second promise is withdrawn
+    CS.append(root, NAME, frm="user", to=NAME, body="is it done", ts_ms=now - 5000)
     open_real(browser, served, monkeypatch, size, layer=True)
     assert wait_for(browser, f"{ROWS}.length > 0", 20.0)
     time.sleep(12.0)      # past one watch tick
-    assert browser.evaluate(f"{ROWS}.length") == 1 and browser.evaluate(f"document.querySelectorAll('#chat-strip-onit-panel .back-n').length") == 1
+    assert browser.evaluate(f"{ROWS}.length") == 1
+    assert browser.evaluate("document.querySelectorAll('#chat-strip-onit-panel .back-n').length") == 1
     assert [r["state"] for r in PM.all_records(root)] == [PM.OPEN, PM.OPEN]
 
     answer, _ = CS.write_send(root, NAME, RESULT, send="answer", owner=OWNER, to_id=second)

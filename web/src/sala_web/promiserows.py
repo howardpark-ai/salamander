@@ -12,7 +12,8 @@ Rows of one topic are one row (`topics`, deliveryqueue.topics: a send that repla
 furthest state and the newest words, and opens into one entry per record or held reply. So are the rows that point at the same reply (one reply that keeps two promises):
 it is one answer, listed once and counted once.
 
-So are a promise and the ones it continues (`after`, promises.py CHAINS): a chain is one row, and it goes when its newest is answered.
+So are a promise and the ones it continues (`after`, promises.py CHAINS): a chain is one row, and it goes when its
+newest is answered.
 
 Every open record is an answer still owed in the chat, so every one is in a row. One linked to a board item (`item`, promiselink.py) is no exception: the link says where
 the work is followed, not that the chat is owed nothing.

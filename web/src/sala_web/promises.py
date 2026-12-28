@@ -8,9 +8,9 @@ WHAT A ROW MEANS: an answer still owed in the chat, nothing else. `[pre-answer]`
 everything owed in the chat is in the reply, even when work goes on. Work on a board item is followed there and keeps no chat row open, and closing an item changes no record.
 Only the written label opens a record: the count of background work at the Stop (`bg`, replyclass.py) never does.
 
-CHAINS. A promise made by an interim send that answers others (`--to`) lists them in `after`: what was owed is now owed by it. A record and those it continues
-are one row (promiserows.py), and closing it by an answer closes them with it, whether or not the chat ever showed the newer promise. Naming only an older one
-leaves the newer one owed.
+CHAINS. A promise made by an interim send that answers others (`--to`) lists them in `after`: what was owed is now owed
+by it. A record and those it continues are one row (promiserows.py), and closing it by an answer closes them with it,
+whether or not the chat ever showed the newer promise. Naming only an older one leaves the newer one owed.
 
 CLOSING. Three things close a record, and time is none of them:
   shown               the chat drew the reply that names the record in its `kept` mark (promisewatch.reconcile): an answer, or a `sala chat send --to`
@@ -215,8 +215,9 @@ def update(root: Path, path: Path, change) -> dict | None:
 
 
 def close(root: Path, path: Path, why: str, now_ms: int, closed_by: str) -> bool:
-    """Close an open record once; False when it was not open (a second close changes nothing). Raises ValueError for a `why` that closes nothing. An answer
-    closes the open records this one continues too (CHAINS), them first: a stop in between leaves this one open and the next round closes it."""
+    """Close an open record once; False when it was not open (a second close changes nothing). Raises ValueError for a `why` that closes nothing.
+    An answer closes the open records this one continues too (CHAINS), them first: a stop in between leaves this one
+    open and the next round closes it."""
     if why not in (SHOWN, SETTLED, REMOVED):
         raise ValueError(f"not a reason to close a promise: {why!r}")
     if why != REMOVED:      # `remove` takes its whole row itself
@@ -329,10 +330,12 @@ def remove(root: Path, record_id: str, now_ms: int) -> str:
         return hit
     path, rec = hit
     mine = [(p, r) for p, r in entries(root) if r.get("state") == OPEN and r.get("sid") == rec.get("sid")]
-    keys = lambda r: {r["id"], *(r.get("after") or []), (r.get("asked") or {}).get("id")} - {None}
-    row, found, more = [path], keys(rec), True
-    while more:
-        more = [(p, r) for p, r in mine if p not in row and keys(r) & found]
+
+    def keys(r):
+        return {r["id"], *(r.get("after") or []), (r.get("asked") or {}).get("id")} - {None}
+
+    row, found = [path], keys(rec)
+    while more := [(p, r) for p, r in mine if p not in row and keys(r) & found]:
         for p, r in more:
             row.append(p)
             found |= keys(r)

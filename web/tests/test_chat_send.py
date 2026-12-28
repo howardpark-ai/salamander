@@ -647,7 +647,8 @@ def test_one_send_names_every_promise_it_answers_and_closes_them_all(box, form):
     to = ["--to", f"q:{q1},q:{q2}"] if form == "commas" else ["--to", f"q:{q1}", "--to", f"q:{q2}"]
     r = ok(send(box, "Both are fixed.", "--kind", "answer", *to))
     assert "warning" not in r.stderr and sent(box)[-1]["kept"] == [q1, q2]
-    assert "already sent" in ok(send(box, "Both are fixed.", "--kind", "answer", *to)).stdout      # the same call is one line
+    again = ok(send(box, "Both are fixed.", "--kind", "answer", *to))
+    assert "already sent" in again.stdout      # the same call is one line
     draw(box, sent(box)[-1]["id"])
     assert states(box) == ["closed", "closed"]
 
@@ -660,7 +661,8 @@ def test_a_to_list_with_one_unknown_id_closes_the_others_and_names_the_unknown(b
     assert "already sent" in ok(send(box, "Fixed.", "--kind", "answer", "--to", f"q:{q1},q:r:demo-chat:999")).stdout
 
 
-@pytest.mark.parametrize("to", [["--to", "q:r:demo-chat:1,junk"], ["--to", "q:r:demo-chat:1,"]], ids=["no-q", "trailing-comma"])
+@pytest.mark.parametrize("to", [["--to", "q:r:demo-chat:1,junk"], ["--to", "q:r:demo-chat:1,"]],
+                         ids=["no-q", "trailing-comma"])
 def test_a_to_list_with_a_part_that_is_no_promise_id_is_a_wrong_call(box, to):
     r = send(box, "Words.", "--kind", "answer", *to)
     assert r.returncode == 2 and sent(box) == []
@@ -671,7 +673,8 @@ def chain(box):
     hook(box, "prompt", prompt="Why did the sync stop?")
     a = interim(box, "Looking at the sync.")
     hook(box, "stop", last_assistant_message="")
-    hook(box, "prompt", prompt="Another Claude session sent a message: the log is in")      # the later two name no request of his
+    # the later two name no request of his
+    hook(box, "prompt", prompt="Another Claude session sent a message: the log is in")
     b = interim(box, "The token had expired. The fix comes next.", a)
     c = interim(box, "The fix is in. The rollout comes next.", b)
     return a, b, c
@@ -695,8 +698,8 @@ def test_settling_the_last_of_a_chain_settles_it_and_removing_any_removes_the_ro
     RN.record(box[0], NAME, [{"id": answer, "kind": "assistant", "text": "shown"}])
     assert PM.settle(box[0], c, answer, int(time.time() * 1000)) == ""
     assert [r.get("why") for r in PM.all_records(box[0])] == ["settled"] * 3
-    a, b, c = (interim(box, "Reading the log."), None, None)
-    b = interim(box, "Reading the older log.", a)
+    a = interim(box, "Reading the log.")
+    interim(box, "Reading the older log.", a)
     assert PM.remove(box[0], a, 1000) == ""
     assert [r.get("why") for r in PM.all_records(box[0])][-2:] == ["purged_on_request"] * 2
 
