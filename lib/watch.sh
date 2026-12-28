@@ -12,6 +12,7 @@
 #   salamander watch --questions    only the parked-question sweep (question_sweep_tick, below)
 #   salamander watch --unit-gaps    only the unit-gap pass (unit_gaps_tick, below)
 #   salamander watch --job-retries  only the lost retries of failed scheduled jobs (job_retry_tick, below)
+#   salamander watch --moves        only the unfinished moves between machines (move_settle_tick, below)
 #   salamander watch --sets [--dry-run]   only the flag rule over the open recycle sets (sets_tick, below); --dry-run prints what it would settle and writes nothing
 #   salamander watch --continued    only the continued-in follow (cont_tick, lib/continuedin.sh): a pane that moved to a new transcript id keeps its row
 #   salamander watch --back-lanes [--dry-run]   only the back agents' lane rule (back_lane_run, below; SALA_BACK_LANE_RULE=on; common.sh "THE BACK AGENTS' LANE RULE"); --dry-run prints what it would queue (the lane it would really use: a dormant target is replaced by its fallback lane, with the reason), and queues and writes nothing
@@ -1291,6 +1292,20 @@ question_sweep_tick() {
         || wlog "questions: systemd-run refused to launch sala-auto-qsweep — tried again in ${SALA_QUESTION_SWEEP_EVERY}s"
     return 0
 }
+# AN UNFINISHED MOVE (lib/move.sh): a power loss or a cut connection leaves a move half way, on the machine it left, on the one it goes to, or on both. While
+# there is one here, `sala move --settle` runs as its own transient unit, sala-auto-movesettle: it finishes or undoes each by the owner record, skips one that a run
+# is at work on, and changes nothing where the record or the other machine does not answer, which the next tick tries again. It waits for the pane map and for the
+# panes: a freeze (a recycle, a reboot), a resurrect restore, and a tmux server that tmux.service is still to bring up. RuntimeMaxSec bounds a transfer that hangs.
+move_settle_tick() {
+    local d any=""
+    for d in "$SALA_STATE_DIR"/moves/*/ "$SALA_STATE_DIR"/moves-in/*/ "$SALA_STATE_DIR"/moves-in/.arrivals/*; do [ ! -e "$d" ] || any=1; done
+    [ -n "$any" ] && ! ledger_frozen && ! pgrep_mine 'tmux-resurrect/scripts/[r]estore.sh' >/dev/null || return 0
+    tmux_server_up || ! systemctl --user cat tmux.service >/dev/null 2>&1 || return 0
+    systemctl --user is-active --quiet sala-auto-movesettle 2>/dev/null && return 0   # the last one is still at work
+    wd_launch --fixed movesettle "$SALA_LOG_DIR/salamander-move.log" move --settle -- -p RuntimeMaxSec=21600 "--setenv=PATH=$(dirname "$SALA_CLAUDE"):$PATH" \
+        || wlog "moves: systemd-run refused to launch sala-auto-movesettle — tried again at the next tick"
+    return 0
+}
 # THE UNIT-GAP PASS (lib/unitjob.py, docs/units.md): a timer of ours (a unit file not shipped under /usr/ or /lib/) with no
 # Description=, no X-Model-Lane= or not in git gets one board item (client.py post job-gap open; stackshot moves it by the builder of the repo that owns its script), once per
 # timer and gap, and the item is closed (post job-gap clear) and the record goes when the gap does. One python process per run, reading the unit folders: no systemctl, no model. The same pass
@@ -1400,6 +1415,7 @@ agent_key_tick() {
 [ "$CONT_ONLY" = 1 ] && { cont_tick; exit 0; }   # `sala watch --continued`
 [ "$UNITGAPS_ONLY" = 1 ] && { unit_gaps_tick; exit 0; }   # `sala watch --unit-gaps`: the unit-gap pass alone
 [ "${1:-}" = --job-retries ] && { job_retry_tick; exit 0; }   # `sala watch --job-retries`: the lost retries of failed jobs alone
+[ "${1:-}" = --moves ] && { move_settle_tick; exit 0; }   # `sala watch --moves`: the unfinished moves alone
 [ "$LIMIT_ONLY" = 1 ] && { limit_tick; ld_post_tick; exit 0; }   # `sala watch --limit`: the usage-limit watch alone
 [ "$NET_ONLY" = 1 ] && { net_tick; exit 0; }   # `sala watch --net`: the network-stop wake alone
 [ "$SIGNIN_ONLY" = 1 ] && { signin_tick; ld_post_tick; exit 0; }   # `sala watch --signin`: the lane sign-in watch alone
@@ -1645,6 +1661,7 @@ boot_report() {  # the report text, one line per fact; the post-boot report is i
     return 0
 }
 
+[ "$CHECK_ONLY" = 1 ] || move_settle_tick   # before the exits below: a move is settled with no tmux.service here and beside a long revive worker; a folder listing while none is unfinished
 # 1. tmux server
 if ! tmux_server_up; then
     finding "tmux server is down"

@@ -1,116 +1,20 @@
 #!/usr/bin/env bash
-# `salamander move` (lib/move.sh): a session carried between two machines, against two fake hosts on this box (two HOMEs, two private tmux servers, one fake owner
-# server), with the transport a script that runs `move-recv` in the other host's environment. What is checked:
+# `salamander move` (lib/move.sh): a session carried between two machines, against two fake hosts on this box (tests/fixtures/move-harness.sh, which also says
+# what is killed), with the transport a script that runs `move-recv` in the other host's environment. What is checked here (the rest: tests/movesafe.sh):
 #  - there and back: transcripts, subagent files, chat record, upload, lane, model and the registry id go along; only the owner has a resumable transcript;
 #  - a sleeping session moves and stays asleep; a front agent moves;
 #  - refusals that change nothing: gate off, no transport, uncommitted work, another machine's session, the name taken or the other machine not answering;
-#  - a forced stop (kill -9) at every step, the source's and the destination's: at most one claude on the conversation right after it, and after `move --settle`
-#    on both, exactly one owner, its claude up, the other host with neither a claude nor a resumable transcript, and no journal or staged copy left.
-# SAFETY: every kill is one pid whose /proc/<pid>/exe is a host's compiled fake claude (or move.sh killing its own shell, $$); the tmux servers are private sockets
-# (tmux -L sala-move-<pid>-N -f /dev/null); both HOMEs are under one mktemp -d; the server is tests/fake-owner-client.py. Usage: bash tests/move.sh (exit 0 = pass)
+#  - a power loss (kill -9 of the run, then of every claude and of the tmux server) at every step, the source's, the destination's and both: at most one claude on the
+#    conversation right after the stop, and once the watch (lib/watch.sh) ran on both, exactly one owner, its claude up, the other host with neither a claude nor a resumable
+#    transcript, and no journal or staged copy left. No test there runs `move --settle` by hand;
+#  - a move unfinished while the session is used, ended, renamed or moved on, and the destination settling alone.
+# Usage: bash tests/move.sh (exit 0 = pass)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME XDG_CONFIG_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_ID SALA_OP_FROM SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_OWNER_GATE SALA_SESSION_ID SALA_STATE_DIR SALA_WEB_STATE_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-lib_r chatstore.py; export LIB_CHATSTORE_PY=$LIB_FILE
-lib_r movebundle.py; export LIB_MOVEBUNDLE_PY_DIR=$LIB_DIR
-BASE=$(mktemp -d) || exit 1
-case "$BASE" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "move: not a temporary directory ($BASE) - refusing to run"; exit 1;; esac
-exec {BASE_FD}<"$BASE" && flock -n "$BASE_FD"   # held while the suite runs, so an age sweep of /tmp leaves the folder
-RUN=$$; SOCK1="sala-move-$RUN-1"; SOCK2="sala-move-$RUN-2"
-cleanup() {
-    local p n
-    for n in "$SOCK1" "$SOCK2"; do command tmux -L "$n" -f /dev/null kill-server 2>/dev/null; tmux_socket_rm "$n"; done; sleep 1
-    for p in /proc/[0-9]*; do
-        for n in 1 2; do [ "$BASE/h$n/.local/share/claude/versions/9.9.9" -ef "$p/exe" ] && kill -9 "${p#/proc/}" 2>/dev/null; done
-    done
-    rm -rf "$BASE" 2>/dev/null; true
-}; trap cleanup EXIT
-HOME="$BASE/h1"; export HOME; mkdir -p "$HOME"; as_op_unit; cp "$HOME/op-unit.cgroup" "$BASE/op-unit.cgroup"; export SALA_CGROUP_FILE="$BASE/op-unit.cgroup"
-
-mkdir -p "$BASE/srv"
-cc -o "$BASE/fake-claude" "$ROOT/tests/fake-claude.c" || exit 1
-for n in 1 2; do
-    h="$BASE/h$n"
-    mkdir -p "$h/.claude/sessions" "$h/.claude/projects" "$h/.local/bin" "$h/.local/share/tmux/resurrect" "$h/.local/share/claude/versions" "$h/.local/state/salamander"
-    touch "$h/.claude/salamander-rc.stopped"
-    cp "$BASE/fake-claude" "$h/.local/share/claude/versions/9.9.9"
-    ln -s "$h/.local/share/claude/versions/9.9.9" "$h/.local/bin/claude"
-    printf '#!/bin/sh\nexit 0\n' > "$h/.local/bin/systemd-run"
-    printf '#!/bin/bash\ncase "$*" in *is-active*) exit 3 ;; *is-system-running*) echo running; exit 0 ;; *cat*tmux.service*) exit 1 ;; *) exit 0 ;; esac\n' > "$h/.local/bin/systemctl"
-    chmod +x "$h/.local/bin/systemd-run" "$h/.local/bin/systemctl"
-done
-# the work folder both hosts have at one path, committed and pushed
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
-git init -q --bare "$BASE/origin.git" && git clone -q "$BASE/origin.git" "$BASE/work" 2>/dev/null && echo one > "$BASE/work/file" &&
-    git -C "$BASE/work" add file && git -C "$BASE/work" commit -qm one && git -C "$BASE/work" push -q origin HEAD 2>/dev/null || { echo "move: the work folder could not be made"; exit 1; }
-WORK=$(cd "$BASE/work" && pwd -P); SLUG=${WORK//[^A-Za-z0-9]/-}
-
-# $BASE/on <host> <command…>: the command in that host's environment
-cat > "$BASE/on" <<EOF
-#!/bin/bash
-n=\$1; shift
-export HOME="$BASE/h\$n" FAKE_OWNER_ME="box-\$n"
-export SALA_TMUX_SOCKET="\${TMUX_TMPDIR:-/tmp}/tmux-\$EUID/sala-move-$RUN-\$n" PATH="$BASE/h\$n/.local/bin:$PATH" FAKE_LOG="$BASE/h\$n/fake.log"
-unset TMUX TMUX_PANE
-eval "tmux() { command tmux -L sala-move-$RUN-\$n -f /dev/null \"\\\$@\"; }"; export -f tmux
-exec "\$@"
-EOF
-cat > "$BASE/transport" <<EOF
-#!/bin/bash
-m=\$1; shift
-[ ! -e "$BASE/unreachable" ] || { echo "no route" >&2; exit 255; }
-[ "\$1" != stage ] || [ ! -e "$BASE/at-stage" ] || . "$BASE/at-stage"
-[ "\$1" != check ] || [ ! -e "$BASE/at-check" ] || . "$BASE/at-check"
-[ "\$1" != finish ] || [ ! -e "$BASE/at-finish" ] || . "$BASE/at-finish"
-[ "\$m" != alias-2 ] || m=box-2
-SALA_MOVE_STOP_AT="\${DEST_STOP:-}" exec "$BASE/on" "\${m#box-}" "$ROOT/bin/salamander" move-recv "\$@"
-EOF
-chmod +x "$BASE/on" "$BASE/transport"
-
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
-export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off SALA_NOTIFY_CMD="cat >> $BASE/posts.txt"
-export FAKE_OWNER_DIR="$BASE/srv" SALA_STACKSHOT_CLIENT="$ROOT/tests/fake-owner-client.py" SALA_BOOT_ID=boot-one SALA_OWNER_GATE=on SALA_MOVE_TRANSPORT="$BASE/transport"
-
-N=sala-test
-on() { "$BASE/on" "$@"; }
-sala() { local h=$1; shift; "$BASE/on" "$h" "$SALA_BIN" "$@"; }
-tm() { local h=$1; shift; PATH="$BASE/h$h/.local/bin:$PATH" command tmux -L "sala-move-$RUN-$h" -f /dev/null "$@"; }   # a pane takes the client's PATH: that host's fake claude
-claudes() {  # <host> <uuid> → how many fake claudes of that host are up on the conversation
-    local h=$1 u=$2 f p n=0
-    for f in "$BASE/h$h/.claude/sessions/"*.json; do
-        [ -e "$f" ] || continue
-        p=${f##*/}; p=${p%.json}
-        [ "$BASE/h$h/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && grep -q "\"$u\"" "$f" && n=$((n + 1))
-    done
-    echo "$n"
-}
-tfile() { echo "$BASE/h$1/.claude/projects/$SLUG/$2.jsonl"; }
-record() { python3 -c 'import json,sys; r=json.load(open(sys.argv[1])).get(sys.argv[2]); print(r["machine"]+" "+r["state"] if r else "-")' "$BASE/srv/owners.json" "$1" 2>/dev/null || echo -; }
-rowid() { python3 -c 'import json,sys; print(" ".join(r["id"] for r in json.load(open(sys.argv[1]))["sessions"].values() if r["name"]==sys.argv[2] and r["state"]=="live"))' "$BASE/h$1/.local/state/salamander/sessions.json" "$2" 2>/dev/null; }
-left() { local h; for h in 1 2; do ls -d "$BASE/h$h/.local/state/salamander/"moves*/*/ 2>/dev/null; done; }
-new() {  # <suffix> <n>: a session on host 1, adopted and claimed, with a transcript and a subagent's
-    local name="$N-$1" u; u=$(uuid "$2")
-    mkdir -p "$BASE/h1/.claude/projects/$SLUG/$u/subagents"
-    echo "{\"session\":\"$name\"}" > "$(tfile 1 "$u")"; echo '{"sub":1}' > "$BASE/h1/.claude/projects/$SLUG/$u/subagents/agent-a.jsonl"
-    touch -d '10 minutes ago' "$BASE/h1/.claude/projects/$SLUG/$u/subagents/agent-a.jsonl"   # a subagent that wrote in the last 2 min is work in flight, and no move takes it
-    tm 1 new-session -d -s "$name" -c "$WORK" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="$name"; tm 1 send-keys -t "$name" claude Enter
-    waitfor "[ \"\$(claudes 1 $u)\" = 1 ]" 40 || { bad "$name did not come up"; return 1; }
-    sala 1 adopt "$name" >/dev/null 2>&1 || bad "adopt $name"
-    sala 1 owner claim "$name" >/dev/null 2>&1 || bad "claim $name"
-}
-drop() { tm 1 kill-session -t "=$N-$1" 2>/dev/null; tm 2 kill-session -t "=$N-$1" 2>/dev/null; }   # done with this session: its fake claude goes with the tmux session
-settled() {  # <suffix> <n> <owner host>: exactly one owner, all of it there and nothing of it elsewhere
-    local name="$N-$1" u o=$3 x; u=$(uuid "$2"); x=$((3 - o))
-    waitfor "[ \"\$(claudes $o $u)\" = 1 ]" 40
-    [ "$(record "$name")" = "box-$o owned" ] && [ "$(claudes "$o" "$u")" = 1 ] && [ "$(claudes "$x" "$u")" = 0 ] &&
-        [ -f "$(tfile "$o" "$u")" ] && [ ! -e "$(tfile "$x" "$u")" ] && [ -z "$(left)" ]
-}
-state() { echo "record=$(record "$N-$1") claudes=$(claudes 1 "$(uuid "$2")")/$(claudes 2 "$(uuid "$2")") left=$(left | tr '\n' ' ')"; }
-
-echo "== setup: two private tmux servers, two HOMEs, one owner server"
-for n in 1 2; do on $n bash -c 'tmux new-session -d -s base -c "$HOME"' || exit 1; done
+. "$ROOT/tests/fixtures/move-harness.sh"
 
 echo "== refusals change nothing"
 new r 1 || exit 1
@@ -197,23 +101,33 @@ OUT=$(SALA_CHAT_SESSION=$N-f sala 1 move $N-f --to box-2 2>&1); rc=$?
 drop f
 
 n=10
-stop_at() {  # <source|dest> <point> <the host that owns it once settled>
-    local side=$1 point=$2 want=$3 s u out rc both
+stop_at() {  # <source|dest> <point> <the host that owns it once settled> [both]: the power goes on that side (or on both), and nobody runs --settle
+    local side=$1 point=$2 want=$3 lost=1 s u out rc both h
     n=$((n + 1)); s="x$n"; u=$(uuid "$n")
     new "$s" "$n" || return
     if [ "$side" = source ]; then out=$(SALA_MOVE_STOP_AT=$point sala 1 move "$N-$s" --to box-2 2>&1); rc=$?
-    else out=$(DEST_STOP=$point sala 1 move "$N-$s" --to box-2 2>&1); rc=$?; fi
+    else lost=2; out=$(DEST_STOP=$point sala 1 move "$N-$s" --to box-2 2>&1); rc=$?; fi
     both=$(( $(claudes 1 "$u") + $(claudes 2 "$u") ))
     { [ "$rc" != 0 ] && [ "$both" -le 1 ]; } || { bad "$side stop at $point: rc=$rc claudes=$both: $out"; drop "$s"; return; }
-    out+=$'\n'$(sala 1 move --settle "$N-$s" 2>&1); out+=$'\n'$(sala 2 move --settle "$N-$s" 2>&1)
-    settled "$s" "$n" "$want" && ok "$side stop at $point: box-$want owns it, and it alone" || bad "$side stop at $point: $(state "$s" "$n"): $out"
+    if [ "${4:-}" = both ]; then
+        lost="1 2"; power_loss 1 2
+        for h in 1 2; do out+=$'\n'$(timeout 300 "$BASE/on" "$h" "$SALA_BIN" watch 2>&1); done   # the whole watch, as its timer runs it
+    else
+        power_loss "$lost"
+        [ "$point" != dest-after-done ] || out+=$'\n'$(sala 2 revive 2>&1)   # the move is over there: it comes back as every session does after a boot
+        if [ $((n % 2)) = 0 ]; then out+=$'\n'$(tick 1 2 2>&1); else out+=$'\n'$(tick 2 1 2>&1); fi   # either side may be back first
+    fi
+    settled "$s" "$n" "$want" && grep -q "\"session\":\"$N-$s\"" "$(tfile "$want" "$u")" && ok "$side stop at $point, power lost on box-${lost/ / and box-}: box-$want owns it, and it alone, with nobody settling it" ||
+        bad "$side stop at $point: $(state "$s" "$n"): $out"
     drop "$s"
 }
-echo "== a forced stop at every step of the source"
+echo "== a power loss at every step of the source"
 for p in after-journal after-moving after-stop after-pack after-stage after-aside; do stop_at source "$p" 1; done
 for p in after-commit after-finish; do stop_at source "$p" 2; done
-echo "== a forced stop at every step of the destination (after the commit: only it may start the session)"
-for p in dest-before-install dest-mid-install dest-after-install dest-after-resume; do stop_at dest "$p" 2; done
+echo "== a power loss at every step of the destination (after the commit: only it may start the session)"
+for p in dest-before-install dest-mid-install dest-after-row dest-after-install dest-after-resume dest-after-done; do stop_at dest "$p" 2; done
+echo "== a power loss on both"
+stop_at source after-aside 1 both; stop_at source after-commit 2 both; stop_at dest dest-mid-install 2 both; stop_at dest dest-after-resume 2 both
 
 echo "== a session used on the destination before the move was settled keeps what it wrote there"
 used() {  # <suffix> <n> <stop point> <awake|asleep> <how it is started there, or ->
@@ -329,153 +243,6 @@ OUT=$(sala 1 move --settle $N-t8 2>&1); rc=$?
 [ "$rc" = 0 ] && gone_from_1 $N-t8 && [ -z "$(left)" ] && [ "$(claudes 1 "$(uuid 65)")" = 1 ] && [ "$(record $N-t9)" = "box-1 owned" ] &&
     ok "the old name is dropped while the returned session runs" || bad "settle while it runs (rc=$rc): $OUT $(state t8 65)"
 drop t8; drop t9
-
-echo "== sala-web on the source takes no message while the session is on its way off this machine"
-refusing() {  # <name> → what sala-web on box-1 answers a message for it with (web/src/sala_web/moving.py); nothing: it takes it
-    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import moving; print(moving.why(sys.argv[2], sys.argv[3]) or "")' "$ROOT/web/src/sala_web" "$BASE/h1/.local/state/salamander" "$1"
-}
-new t5 63 || exit 1
-[ -z "$(refusing $N-t5)" ] || bad "refused with no move"
-cat > "$BASE/at-finish" <<HOOK
-python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import moving; print(moving.why(sys.argv[2], sys.argv[3]) or "")' "$ROOT/web/src/sala_web" "$BASE/h1/.local/state/salamander" $N-t5 > "$BASE/during-finish" 2>&1
-HOOK
-DEST_STOP=dest-before-install sala 1 move $N-t5 --to box-2 >/dev/null 2>&1
-rm -f "${BASE:?}/at-finish"
-has "$(cat "$BASE/during-finish")" "is moving to another machine" && ok "refused while the destination finishes" || bad "during finish: $(cat "$BASE/during-finish")"
-has "$(refusing $N-t5)" "is moving to another machine" && ok "and while a committed move is stuck" || bad "stuck: $(refusing $N-t5)"
-sala 1 move --settle $N-t5 >/dev/null 2>&1
-[ -z "$(refusing $N-t5)" ] && settled t5 63 2 && ok "and no longer once it is settled" || bad "after settle: $(refusing $N-t5) $(state t5 63)"
-drop t5
-
-echo "== stopped between the pane-map row and the settings: nothing on the destination starts it, or its name, until settle"
-new w 48 || exit 1
-U=$(uuid 48)
-sala 1 lane subscription-1 $N-w >/dev/null 2>&1; sala 1 model opus $N-w >/dev/null 2>&1
-ID=$(rowid 1 $N-w)
-OUT=$(DEST_STOP=dest-mid-install sala 1 move $N-w --to box-2 2>&1) && bad "the stop before the row did not happen: $OUT"
-OUT=$(sala 2 spawn $N-w --cwd "$WORK" --dry-run 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$OUT" "move --settle" && ok "no spawn of the name before the row is written" || bad "spawn (rc=$rc): $OUT"
-sala 1 move --settle $N-w >/dev/null 2>&1; sala 2 move --settle $N-w >/dev/null 2>&1; drop w
-new v 49 || exit 1
-U=$(uuid 49)
-sala 1 lane subscription-1 $N-v >/dev/null 2>&1; sala 1 model opus $N-v >/dev/null 2>&1
-ID=$(rowid 1 $N-v)
-OUT=$(DEST_STOP=dest-after-row sala 1 move $N-v --to box-2 2>&1) && bad "the stop after the row did not happen: $OUT"
-OUT=$(sala 2 restore $N-v 2>&1)
-sleep 3
-[ "$(claudes 2 "$U")" = 0 ] && has "$OUT" "move --settle" && ok "restore refuses it" || bad "restore: claudes=$(claudes 2 "$U"): $OUT"
-tm 2 has-session -t "=$N-v" 2>/dev/null || tm 2 new-session -d -s "$N-v" -c "$WORK" -e FAKE_NAME="$N-v"
-OUT=$(sala 2 revive --only $N-v 2>&1)
-sleep 3
-[ "$(claudes 2 "$U")" = 0 ] && has "$OUT" "move --settle" && ok "revive refuses it" || bad "revive: claudes=$(claudes 2 "$U"): $OUT"
-tm 2 kill-session -t "=$N-v" 2>/dev/null
-OUT=$(sala 1 move --settle $N-v 2>&1); OUT+=$'\n'$(sala 2 move --settle $N-v 2>&1)
-settled v 49 2 && [ -n "$ID" ] && [ "$(rowid 2 $N-v)" = "$ID" ] && grep -q "$N-v" "$BASE/h2/.local/state/salamander/models.tsv" && grep -q "$N-v" "$BASE/h2/.local/state/salamander/lanes.tsv" &&
-    ok "settle finishes it with its lane, model and registry id" || bad "settle (id '$ID' there '$(rowid 2 $N-v)'): $OUT $(state v 49)"
-drop v
-
-echo "== the destination could not be reached when the move was undone: settle there drops the staged copy"
-new o 50 || exit 1
-SALA_MOVE_STOP_AT=after-stage sala 1 move $N-o --to box-2 >/dev/null 2>&1
-touch "$BASE/unreachable"; OUT=$(sala 1 move --settle $N-o 2>&1); rm -f "$BASE/unreachable"
-[ -e "$BASE/h2/.local/state/salamander/moves-in/$N-o/bundle" ] || bad "no staged copy left to drop: $OUT"
-OUT=$(sala 2 move --settle $N-o 2>&1)
-[ -z "$(left)" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
-drop o
-
-echo "== an undone move leaves the source session running where it was"
-export SALA_EXIT_WAIT=10
-pane_up() {  # <suffix> <n> → the session's own pane runs its claude, not marked asleep
-    local name="$N-$1" p; p=$(tm 1 display -p -t "=$name:0" '#{pane_pid}' 2>/dev/null)
-    waitfor "pgrep -P '$p' | while read -r c; do [ \"\$BASE/h1/.local/share/claude/versions/9.9.9\" -ef /proc/\$c/exe ] && echo up; done | grep -q up" 20 &&
-        [ ! -e "$BASE/h1/.local/state/salamander/sleeping/$(uuid "$2")" ]
-}
-holder() {  # <n>: a second claude on that conversation, in a tmux session of its own
-    "$BASE/on" 1 bash -c 'tmux new-session -d -s holder -c "$1" -e FAKE_SESSION_ID="$2" -e FAKE_NAME=holder && tmux send-keys -t holder claude Enter' _ "$WORK" "$(uuid "$1")"
-    waitfor "[ \"\$(claudes 1 $(uuid "$1"))\" = 2 ]" 40
-}
-new j 51 || exit 1
-holder 51 || bad "no second claude"
-OUT=$(sala 1 move $N-j --to box-2 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$OUT" "another claude" && pane_up j 51 && [ -z "$(left)" ] && ok "a second claude on the conversation: refused before anything is stopped" || bad "holder (rc=$rc): $OUT $(state j 51)"
-tm 1 kill-session -t =holder; drop j
-new y 52 || exit 1
-cat > "$BASE/at-check" <<HOOK
-"$BASE/on" 1 bash -c 'tmux new-session -d -s holder -c "$WORK" -e FAKE_SESSION_ID=$(uuid 52) -e FAKE_NAME=holder && tmux send-keys -t holder claude Enter'
-n=0; until grep -qs "$(uuid 52)" "$BASE/h1/.claude/sessions/"*.json && [ "\$(grep -ls "$(uuid 52)" "$BASE/h1/.claude/sessions/"*.json | wc -l)" = 2 ]; do sleep 0.5; n=\$((n+1)); [ "\$n" -lt 60 ] || break; done
-HOOK
-OUT=$(sala 1 move $N-y --to box-2 2>&1); rc=$?
-rm -f "${BASE:?}/at-check"
-[ "$rc" != 0 ] && has "$OUT" "move --settle" && [ "$(record $N-y)" = "box-1 owned" ] && ok "one that comes up during the move: undone, and it says what is left" || bad "late holder (rc=$rc): $OUT $(state y 52)"
-tm 1 kill-session -t =holder; waitfor "[ \"\$(claudes 1 $(uuid 52))\" = 0 ]" 20
-OUT=$(sala 1 move --settle $N-y 2>&1)
-pane_up y 52 && [ -z "$(left)" ] && ok "and once it is gone, settle has the session running again" || bad "settle after the holder: $OUT $(state y 52)"
-drop y
-new g 53 || exit 1
-SALA_MOVE_STOP_AT=after-moving sala 1 move $N-g --to box-2 >/dev/null 2>&1
-tm 1 send-keys -t "=$N-g:0" /exit Enter; waitfor "[ \"\$(claudes 1 $(uuid 53))\" = 0 ]" 20 || bad "its claude did not end: $(state g 53)"
-OUT=$(sala 1 move --settle $N-g 2>&1)
-pane_up g 53 && ok "a claude that ended after the stop gave up is started again" || bad "ended late: $OUT $(state g 53)"
-drop g
-unset SALA_EXIT_WAIT
-
-echo "== a bundle whose conversation id is not one is refused"
-badbundle() {  # <file> <name>
-    python3 -I - "$1" "$2" <<'PY'
-import io, json, sys, tarfile
-data = json.dumps({"name": sys.argv[2], "uuid": "x; touch pwned", "xfer": "t1", "files": [], "cwd": "/", "awake": "1"}).encode()
-with tarfile.open(sys.argv[1], "w:gz") as t:
-    i = tarfile.TarInfo("meta.json"); i.size = len(data); t.addfile(i, io.BytesIO(data))
-PY
-}
-badbundle "$BASE/bad.tgz" $N-bad
-OUT=$(sala 2 move-recv stage $N-bad t1 < "$BASE/bad.tgz" 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$OUT" "conversation id" && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-bad" ] && ok "stage refuses it and leaves no folder" || bad "stage (rc=$rc): $OUT"
-OUT=$(head -c 100 "$BASE/bad.tgz" | sala 2 move-recv stage $N-cut t1 2>&1); rc=$?
-[ "$rc" != 0 ] && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-cut" ] && ok "a stream cut mid-way leaves no folder" || bad "cut stream (rc=$rc): $OUT"
-mkdir -p "$BASE/h2/.local/state/salamander/moves-in/$N-bad"; cp "$BASE/bad.tgz" "$BASE/h2/.local/state/salamander/moves-in/$N-bad/bundle"
-python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":"box-2","epoch":3,"state":"owned"}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" $N-bad
-OUT=$(sala 2 move-recv finish $N-bad t1 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$OUT" "conversation id" && ! tm 2 has-session -t "=$N-bad" 2>/dev/null && ok "finish refuses it" || bad "finish (rc=$rc): $OUT"
-rm -rf "${BASE:?}/h2/.local/state/salamander/moves-in/$N-bad"
-
-echo "== a plain sleep does not take the move's waivers"
-new g 44 || exit 1
-OUT=$(on 1 env SALA_MOVE=1 SALA_CHAT_SESSION=$N-g "$SALA_BIN" sleep $N-g 2>&1); [ "$?" != 0 ] && [ "$(claudes 1 "$(uuid 44)")" = 1 ] && ok "SALA_MOVE=1 with no move journal: the front agent is not slept" || bad "waived without a journal: $OUT"
-drop g
-
-echo "== the set-aside transcripts are never deleted when they cannot be kept"
-new k 45 || exit 1
-rm -rf "$BASE/h1/.local/state/salamander/moved-away"; : > "$BASE/h1/.local/state/salamander/moved-away"
-OUT=$(sala 1 move $N-k --to box-2 2>&1); rc=$?
-[ "$rc" != 0 ] && [ -n "$(find "$BASE/h1/.local/state/salamander/moves/$N-k/aside" -name "$(uuid 45).jsonl" 2>/dev/null)" ] && ok "they stay, and the move says so" || bad "moved-away not writable (rc=$rc): $OUT"
-rm -f "$BASE/h1/.local/state/salamander/moved-away"
-OUT=$(sala 1 move --settle $N-k 2>&1); settled k 45 2 && [ -n "$(find "$BASE/h1/.local/state/salamander/moved-away" -name "$(uuid 45).jsonl")" ] && ok "settle then keeps them" || bad "settle: $OUT $(state k 45)"
-drop k
-
-echo "== a set-aside copy across file systems, stopped half way, is not put back over the whole file"
-python3 -I - "$LIB_MOVEBUNDLE_PY_DIR" "$BASE/xfs" <<'PY' && ok "the whole file survives" || bad "a partial copy replaced the transcript"
-import errno, os, shutil, sys
-sys.path.insert(0, sys.argv[1]); import movebundle as m
-base = sys.argv[2]; src, away = base + "/projects/p/t.jsonl", base + "/aside/p/t.jsonl"
-os.makedirs(os.path.dirname(src)); whole = b"0123456789\n" * 100
-open(src, "wb").write(whole)
-def cross(real):
-    def f(a, b, *x, **k):
-        if a == src: raise OSError(errno.EXDEV, "cross-device")
-        return real(a, b, *x, **k)
-    return f
-os.rename, os.replace = cross(os.rename), cross(os.replace)
-def half(a, b, *x, **k):
-    with open(b, "wb") as f: f.write(whole[:100])
-    raise KeyboardInterrupt
-shutil.copyfile = half
-try: m.shift(src, away)
-except KeyboardInterrupt: pass
-class A: from_, projects = base + "/aside", base + "/projects"
-m.restore(A)
-sys.exit(0 if open(src, "rb").read() == whole else 1)
-PY
 
 echo "== the destination settles alone when the source is gone after the commit"
 new z 30 || exit 1

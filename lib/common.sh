@@ -4522,16 +4522,17 @@ ledger_freeze_stale() {  # → 0 when the freeze file names an owner dead on thi
 }
 # move_pending_why <name> → 0 with the reason when a move of it (lib/move.sh) is unfinished on this machine, leaving or arriving: nothing ends or renames it until then
 move_pending_why() {
-    [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/$1/bundle" ] || return 1
+    [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/.arrivals/$1" ] || return 1
     echo "a move of it has not finished: salamander move --settle $1"
 }
 # move_in_unready <name> → 0 with the reason while a session moved here is staged and not yet configured (lib/move.sh): nothing starts it, or takes its name,
-# until then, so it cannot come up without its lane, model and registry row. `configured` names the transfer whose rows and settings are written.
+# until then, so it cannot come up without its lane, model and registry row. `.arrivals/NAME` is this machine's record of the transfer; `configured` names the
+# one whose rows and settings are written, and `.done/NAME` lists those that finished.
 move_in_unready() {
-    local d="$SALA_STATE_DIR/moves-in/$1" x
-    [ -e "$d/bundle" ] || return 1
-    x=$(python3 -I "$SALA_ROOT/lib/movebundle.py" get --bundle "$d/bundle" xfer 2>/dev/null) || x=""
-    [ -z "$x" ] || [ "$(cat "$d/configured" 2>/dev/null)" != "$x" ] || return 1
+    local d="$SALA_STATE_DIR/moves-in" x
+    [ -e "$d/.arrivals/$1" ] || return 1
+    x=$(_kv_first "$d/.arrivals/$1" xfer)
+    [ -z "$x" ] || { [ "$(cat "$d/$1/configured" 2>/dev/null)" != "$x" ] && ! grep -qsxF -- "$x" "$d/.done/$1"; } || return 1
     echo "a move of it to this machine is not finished: salamander move --settle $1"
 }
 ledger_frozen_die() { ledger_frozen || return 0; die "the pane map is $(ledger_freeze_line) — $1 would change it; try again once that run is done (a freeze whose owner is gone is cleared by sala watch within minutes)"; }   # <verb>

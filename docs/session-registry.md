@@ -39,6 +39,8 @@ stackshot is a [proposal](session-registry-contract-proposal.md); its sala-to-st
 | `add`, `adopt` | reuse the live row with that name (update pane and cwd, append a new conversation) or mint one |
 | `rename` | the same row: `name` and `pane` change, the old name goes to `aliases` |
 | `retire` | `state=retired`, `retired_at` set |
+| `move`, on the machine it leaves | as `retire`, and `left` is set to the transfer: only a row with this mark may come back from another machine under its id |
+| `move`, on the machine it goes to | the row under the id it had, built from the fields a move carries; an alias or an earlier conversation that another row here has is left out |
 | `follow` | nothing |
 
 `lane_write`, `model_write` and `model_drop` copy their field in (after their own lock is released, then under the pane map's lock

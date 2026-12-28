@@ -120,6 +120,7 @@ RN_EVERY=${SALA_RENAME_RETRY_EVERY:-60}; RN_TRIES=${SALA_RENAME_RETRY_TRIES:-120
 case "$RN_EVERY" in ''|*[!0-9]*) RN_EVERY=60;; esac; case "$RN_TRIES" in ''|*[!0-9]*|0) RN_TRIES=120;; esac
 ops_guard rename "$OLD" $DRYF
 why=$(move_pending_why "$OLD") && die "'$OLD': not renamed — $why"
+why=$(move_in_unready "$NEW") && die "'$OLD': not renamed to '$NEW' — $why"
 [ "$DRY" = 1 ] || ledger_frozen_die rename   # a recycle or reboot holds the pane map: nothing typed, nothing renamed
 case "$NEW" in *[!A-Za-z0-9_-]*) die "invalid name '$NEW' (letters, digits, '-' and '_' only)";; esac
 [ "$OLD" != "$NEW" ] || die "'$OLD' already has that name"
