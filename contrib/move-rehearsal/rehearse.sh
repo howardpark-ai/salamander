@@ -10,12 +10,12 @@ usage="usage: rehearse.sh --key KEYFILE --a VM=ADDR --b VM=ADDR --server IP:PORT
 POINTS="after-journal after-moving after-stop after-pack after-stage after-aside after-commit after-finish dest-before-install dest-mid-install dest-after-row dest-after-install dest-after-resume dest-after-done"
 BOTH="after-aside after-commit dest-mid-install dest-after-resume"   # the points where both machines are also lost at once
 STACKSHOT=e7994ef0e53afcfae304cff07d57f4e05838ef57   # the stackshot commit the stand-in's owner record and the nodes' checkout come from
-KEY="" SERVER="" A="" B="" REF=origin/main OUT="" ONLY="" ONLYSET="" REUSE=""
+KEY="" SERVER="" A="" B="" REF=origin/main OUT="" ONLY="" ONLYSET="" REUSE="" REFSET=""
 while [ $# -gt 0 ]; do
     [ "$1" != --reuse ] || { REUSE=1; shift; continue; }
     [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
     case "$1" in
-        --key) KEY=$2 ;; --a) A=$2 ;; --b) B=$2 ;; --server) SERVER=$2 ;; --ref) REF=$2 ;; --out) OUT=$2 ;; --only) ONLY=$2 ONLYSET=1 ;;
+        --key) KEY=$2 ;; --a) A=$2 ;; --b) B=$2 ;; --server) SERVER=$2 ;; --ref) REF=$2 REFSET=1 ;; --out) OUT=$2 ;; --only) ONLY=$2 ONLYSET=1 ;;
         *) echo "$usage" >&2; exit 2 ;;
     esac
     shift 2
@@ -107,7 +107,11 @@ node_setup() {  # <vm> <address>
 set -e
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 [ -d salamander ] || git clone -q https://github.com/howardpark-ai/salamander.git
-git -C salamander fetch -q origin && git -C salamander checkout -q --detach $REF
+# a branch name means the branch as just fetched: the local one a clone made stays where it was
+git -C salamander fetch -q --prune origin
+ref=$REF b=$REF; b=\${b#refs/}; b=\${b#heads/}
+! git -C salamander rev-parse -q --verify "refs/remotes/origin/\$b" >/dev/null || ref=origin/\$b
+git -C salamander checkout -q --detach "\$ref"
 [ -d stackshot ] || git clone -q https://github.com/howardpark-ai/stackshot.git
 git -C stackshot checkout -q --detach $STACKSHOT
 mkdir -p .local/bin .local/share/fake .claude/sessions .config/stackshot .ssh
@@ -131,8 +135,12 @@ EOF
     token_place "$vm" "$addr"
     g "$addr" <<EOF >"$OUT/$vm.install.log" 2>&1 || { tail -20 "$OUT/$vm.install.log"; die "$vm: node install failed"; }
 set -e
+# the install turns the watch timer on: off again however this ends
+trap 'systemctl --user disable --now sala-watch.timer 2>/dev/null || true' EXIT
 salamander/contrib/member/install.sh --node --board fc --email owner@example.com --proxy-key-file /etc/stackshot-vm/relay.key --tls-cert /etc/stackshot-vm/tls.crt --tls-key /etc/stackshot-vm/tls.key
 grep -q '^SALA_OWNER_GATE=' .config/salamander/config || printf 'SALA_OWNER_GATE=on\nSALA_AGENT_CHECK=off\nSALA_STACKSHOT_DIR=%s/stackshot\nSALA_MOVE_TRANSPORT=%s/salamander/bin/sala-move-ssh\n' "\$HOME" "\$HOME" >> .config/salamander/config
+# a second install leaves a running follow on the code it started with
+systemctl --user restart sala-follow.service
 # the runner does the move tick itself, so a timer never settles a case between the stop and the loss of a machine
 systemctl --user disable --now sala-watch.timer
 salamander owner | grep -qx 'this machine: $vm'
@@ -323,7 +331,11 @@ EOF
 done
 say "stand-in and two nodes, salamander $REF; logs in $OUT"
 server_up
-if [ -z "$REUSE" ]; then node_setup "$AN" "$AA"; node_setup "$BN" "$BA"
+# --reuse with --ref sets the two up again: what was installed there follows the ref, not only the checkout
+if [ -z "$REUSE" ] || [ -n "$REFSET" ]; then
+    # both marks go before either is touched: a second setup that fails part way leaves machines a later --reuse refuses
+    [ -z "$REUSE" ] || for addr in "$AA" "$BA"; do g "$addr" <<<'rm -f .move-rehearsal && sync' || die "$addr: its setup mark was not removed"; done
+    node_setup "$AN" "$AA"; node_setup "$BN" "$BA"
 else token_place "$AN" "$AA"; token_place "$BN" "$BA"; fi
 transport_setup
 tunnel_up
