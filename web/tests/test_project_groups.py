@@ -232,7 +232,7 @@ PAIR = {"acme-cos": {"role": "front", "project": "", "board_agent": True, "id": 
 
 def reg_row(i, name, project, role, **more):
     return {"id": i, "name": name, "state": "live", "project": project, "role": role, "aliases": [],
-            "transcripts": [], **more}
+            "transcripts": [{"id": f"sid-{i}"}], **more}
 
 
 def pair_rows(front="projects/elsewhere", back="infra/acme"):
@@ -240,12 +240,15 @@ def pair_rows(front="projects/elsewhere", back="infra/acme"):
             reg_row("id-0", "acme-cos-back", "infra/old", "back", state="retired")]
 
 
-def placed(roles, rows, *names):
-    """name -> (group, role), as the sidebar and the overview both give it."""
-    live = [sess(n) for n in names or [r["name"] for r in rows if r["state"] == "live"]]
-    for s in live:
-        s.session_id = f"sid-{s.name}"
-    S.attach_agent_ids(live, [r for r in rows if r["state"] == "live"])
+def placed(roles, rows, *names, extra=()):
+    """name -> (group, role), as the sidebar and the overview both give it, of the live rows' sessions (each known by
+    its conversation) and the runs in `extra`."""
+    live = [*extra]
+    for r in rows:
+        if r["state"] == "live" and (not names or r["name"] in names):
+            live.append(sess(r["name"]))
+            live[-1].session_id = r["transcripts"][0]["id"]
+    S.attach_agent_ids(live, rows, lambda s, row: False)
     S.keep_board_pair(live, roles, rows)
     table = {r["name"]: (r["project"] or "Unregistered", r["role"]) for r in S.overview_rows(live, roles)}
     assert keys_of(S.group_sessions(live, roles)) == {n: where for n, (where, _) in table.items()}
@@ -275,6 +278,14 @@ def test_the_boards_pair_is_matched_by_id_never_by_name():
         assert placed(roles, rows) == {**both, **others}
 
 
+def test_a_run_never_registered_that_copies_the_names_is_not_one_of_the_pair():
+    both = {"acme-cos": ("infra/acme", "front"), "acme-cos-back": ("infra/acme", "back")}
+    for name in both:
+        run = sess(name)
+        run.session_id = "sid-9"      # a conversation no row has
+        assert placed(PAIR, pair_rows(), extra=[run]) == {**both, "pid-1": ("Unregistered", None)}
+
+
 def test_a_back_agent_whose_row_names_no_project():
     # the two follow the front agent's row; with no project on either row none is known: Unregistered, roles kept
     for rows, where in ((pair_rows(back=None), "projects/elsewhere"), (pair_rows(None, None), "Unregistered")):
@@ -294,10 +305,17 @@ def test_two_boards_pairs_are_not_mixed():
 def test_every_list_shows_the_boards_pair_in_one_group(tmp_path, monkeypatch):
     c = app_client(tmp_path, monkeypatch, PAIR, None)
     (tmp_path / "sala-state").mkdir(exist_ok=True)
-    doc = {"schema": 1, "sessions": {r["id"]: r for r in pair_rows()}}
+    rows = pair_rows()
+    rows[0]["transcripts"], rows[1]["transcripts"] = [{"id": "sid-0"}], [{"id": "sid-1"}]     # as app_client has them
+    doc = {"schema": 1, "sessions": {r["id"]: r for r in rows}}
     (tmp_path / "sala-state" / "sessions.json").write_text(json.dumps(doc))
+    # a run sala never registered goes by the front agent's name: it is listed apart, and the chat never picks it
+    (tmp_path / "claude" / "sessions" / "9.json").write_text(json.dumps(
+        {"pid": os.getpid(), "sessionId": "sid-9", "name": "acme-cos", "cwd": "/tmp", "status": "idle"}))
     want = {"acme-cos": "infra/acme", "acme-cos-back": "infra/acme"}
-    assert keys_of(c.get("/api/sessions").json()["scopes"]) == want
-    assert {r["name"]: r["project"] for r in c.get("/api/overview").json()["sessions"]} == want
+    listed = {**want, f"pid-{os.getpid()}": "Unregistered"}
+    assert keys_of(c.get("/api/sessions").json()["scopes"]) == listed
+    table = c.get("/api/overview").json()["sessions"]
+    assert {r["name"]: r["project"] or "Unregistered" for r in table} == listed
     chat = c.get("/api/chat/session?also=acme-cos&also=acme-cos-back").json()["sessions"]
     assert {r["name"]: r["project"] for r in chat} == want

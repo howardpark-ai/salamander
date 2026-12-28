@@ -955,8 +955,8 @@ def board_pair(roles: dict[str, dict]) -> dict[str, dict]:
 
 def keep_board_pair(sessions: list[Session], roles: dict[str, dict], rows: list[dict]) -> None:
     """Keep the board's own two agents in one group while they sit on no project (board_pair, matched by registry id):
-    the project the back agent's registry row names, else the front's; neither names one: nothing changes. Call it after
-    attach_agent_ids; `rows` is load_registry_rows()."""
+    the project the back agent's registry row names, else the front's; neither names one: nothing changes. The
+    sessions come identified from the readers (identify); `rows` is load_registry_rows()."""
     pair = board_pair(roles)
     ids = [i for side in ("back", "front") if (i := pair.get(side, {}).get("id"))]
     projects = {r["id"]: r.get("project") for r in rows}
