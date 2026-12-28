@@ -493,7 +493,18 @@ echo renewed > "$FAKE/issued"; TOOL="$SELF" run renew
 [ "$rc" = 0 ] && [ "$(cat "$ETC/screen.crt")" = renewed ] && did "systemctl restart sala-screen-proxy.service" && ok "a new one is placed and the proxy restarted" || bad "renewed: rc=$rc $out"
 touch "$FAKE/tailscale-fails"; TOOL="$SELF" run renew
 [ "$rc" != 0 ] && [ "$(cat "$ETC/screen.crt")" = renewed ] && ! did "systemctl " && [ -z "$(find "$ETC" -name '.new*')" ] && ok "a failed renewal fails the unit and changes nothing" || bad "failed renewal: rc=$rc $out"
-rm "$FAKE/tailscale-fails" "$FAKE/issued"
+rm "$FAKE/tailscale-fails"
+cp "$BIN/systemctl" "$T/systemctl.fake"
+fake systemctl <<<'[ "$1" != restart ]'
+echo third > "$FAKE/issued"; TOOL="$SELF" run renew; failed=$rc
+TOOL="$SELF" run renew
+[ "$failed" != 0 ] && [ "$rc" != 0 ] && did "systemctl restart sala-screen-proxy.service" && ok "a restart that failed is tried again, and the run keeps failing" || bad "failed restart: first=$failed then rc=$rc $out"
+cp "$T/systemctl.fake" "$BIN/systemctl"
+TOOL="$SELF" run renew
+[ "$rc" = 0 ] && did "systemctl restart sala-screen-proxy.service" && ok "once it restarts, the run passes" || bad "restart again: rc=$rc $out"
+TOOL="$SELF" run renew
+[ "$rc" = 0 ] && ! did "systemctl " && ok "and the next one restarts nothing" || bad "after the restart: rc=$rc $(cat "$CALLS")"
+rm "$FAKE/issued"
 mkdir -p "$OP/salamander/bin"; printf '#!/bin/bash\necho "alert $SERVICE_RESULT $ROLE $*" >> "$CALLS"\n' > "$OP/salamander/bin/salamander"; chmod +x "$OP/salamander/bin/salamander"
 for result in exit-code success; do
     verb=ok; [ "$result" = success ] || verb=failed

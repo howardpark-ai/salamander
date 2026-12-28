@@ -240,7 +240,7 @@ check_ca() {
             || die "SALA_SCREEN_SESSION_CA names neither a file in the settings folder nor one only root can change that $ACCOUNT can read; nothing was taken over"
         return
     fi
-    [[ " env env.raw operator firewall.nft screen.crt screen.key ${FILES[*]} " != *" $base "* ]] \
+    [[ " env env.raw operator firewall.nft screen.crt screen.key proxy-restart-due ${FILES[*]} " != *" $base "* ]] \
         || die "SALA_SCREEN_SESSION_CA takes a file name of its own; nothing was taken over"
     take "$1" "$2/$base" > "$SCRATCH/$base" || rc=$?
     case "$rc" in
@@ -368,13 +368,17 @@ fetch_cert() {
     [ -d "$ETC" ] || die "run install first"
     make_scratch
     tailscale cert --min-validity "$MIN_VALIDITY" --cert-file "$SCRATCH/screen.crt" --key-file "$SCRATCH/screen.key" "$name"
-    # a restart drops the open streams
-    if cmp -s "$SCRATCH/screen.crt" "$ETC/screen.crt" && cmp -s "$SCRATCH/screen.key" "$ETC/screen.key"; then
+    # a restart drops the open streams, so only for a new pair. The mark, made before the pair is placed, outlives a restart that
+    # failed or a run that was killed: the next run restarts the proxy although the files are the same by then
+    if ! cmp -s "$SCRATCH/screen.crt" "$ETC/screen.crt" || ! cmp -s "$SCRATCH/screen.key" "$ETC/screen.key"; then
+        : > "$ETC/proxy-restart-due"
+        for file in screen.crt screen.key; do place "$file"; done
+    elif [ ! -e "$ETC/proxy-restart-due" ]; then
         echo "the certificate has not changed"
         return
     fi
-    for file in screen.crt screen.key; do place "$file"; done
     systemctl restart "${SERVICES[1]}"
+    rm "$ETC/proxy-restart-due"
     echo "certificate written to $ETC"
 }
 
