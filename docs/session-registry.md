@@ -65,8 +65,8 @@ pane map's bytes are the same with the registry on, off or broken (`tests/sessio
 
 ## Names a machine never starts, or only starts
 
-Machines that each run their own sala share nothing that says who owns a session name. Two settings say it, each a FILE of names (split on spaces or lines, `#`
-starts a comment):
+Machines that each run their own sala share nothing that says who owns a session name. Two settings say it, each a FILE of names (split on spaces, lines, commas or
+quotes, `#` starts a comment, a byte order mark is skipped; a relative path is beside the config file):
 
 - `SALA_NEVER_START_FILE`: names this machine never starts or takes.
 - `SALA_ONLY_START_FILE`: when set, the only names this machine may start or take; every other name is refused, generated throwaway and auto engineer names too.
@@ -76,8 +76,11 @@ Both unset (the default) changes nothing. Refused: `spawn` (its `--dry-run`, the
 running), the watch's heals and a move's receiving side. The refusal names the list. A running session with a refused name is not stopped, and it can still be put
 to sleep or moved away. The `SALA_RC_SESSION` pane is under neither list. Not covered: a `claude` started or renamed by hand outside sala.
 
-A list that is set and cannot be read: the never-start list refuses nothing (a line on stderr at each start, and the watch posts it once); the only-these list
-refuses every start until it can be read.
+The never-start list is matched whatever the capitals; the only-these list exactly. A list that is set and cannot be read, or holds a word that cannot be a session
+name: the never-start list refuses only the names read from it (a line on stderr at each start, and the watch posts it once); the only-these list refuses every start
+until it can be read.
+
+While a list is set, every resume names the session (`--name`), so a `/rename` typed by hand into a refused name does not come back after a relaunch.
 
 ## One sala on several machines: the lists and the names
 

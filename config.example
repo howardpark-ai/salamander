@@ -88,10 +88,11 @@
                                  #   (seconds the queue's runner waits for the asking session to end its turn)
 #SALA_NO_RELAUNCH=               # tmux sessions managed outside sala, space-separated, e.g. "pane-a": no recycle, revive, restore or reboot
                                  #   restore relaunches them (they say so and are never counted as skipped); a stopgap
-#SALA_NEVER_START_FILE=            # a file of session names THIS machine never starts or takes (another machine owns them): names split on spaces or lines,
-                                 #   `#` starts a comment. Spawn (--dry-run and the queued and auto spawns too), rename into, adopt, revive, restore, wake,
-                                 #   recycle and a move's receiving side refuse such a name and say which list. Listed but unreadable: nothing is refused by
-                                 #   it, the start says so on stderr and the watch posts it once. Unset (the default): nothing changes
+#SALA_NEVER_START_FILE=            # a file of session names THIS machine never starts or takes (another machine owns them): names split on spaces, lines,
+                                 #   commas or quotes, `#` starts a comment, capitals do not matter. A relative path is beside this config file. Spawn (--dry-run
+                                 #   and the queued and auto spawns too), rename into, adopt, revive, restore, wake, recycle and a move's receiving side refuse
+                                 #   such a name and say which list. A file that cannot be read, or holds a word that cannot be a session name, refuses only the
+                                 #   names read from it; the start says so on stderr and the watch posts it once. Unset (the default): nothing changes
 #SALA_ONLY_START_FILE=             # a file of the ONLY session names this machine may start or take, same format and same refusals (an auto engineer's
                                  #   <lead>-N too, so list the numbers it may use). Listed but unreadable: NOTHING is started (the SALA_RC_SESSION pane
                                  #   excepted, under either list). Unset (the default): nothing changes

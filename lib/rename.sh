@@ -361,6 +361,7 @@ if [ "$SELF" = 0 ] && [ "$cur" != "$NEW" ]; then
         if [ "$WORKER" = 1 ]; then rename_gave_up "'$OLD' never became free in 2 h: $why"; fi
         rename_handoff "'$OLD' can't take a rename now ($why)"
     fi
+    name_start_ok "$NEW" || die "'$OLD' keeps its name — $NAME_WHY$([ "$RL" != 1 ] || echo " (its page's entry already reads '$NEW': rename it back there)")"   # asked again: the wait above can last 2 h
 fi
 
 # ── 1b. a side session becoming an agent: NEW listed on its project now, after every check and the wait above (a busy pane's

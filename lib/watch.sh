@@ -1578,14 +1578,16 @@ if [ -n "${SALA_MASTER:-}" ]; then
 elif [ "$CHECK_ONLY" = 0 ] && [ -n "$(st_get master_retired_warned)" ]; then st_del master_retired_warned; fi
 # A NAME LIST THAT CANNOT BE READ (common.sh, THE NAMES THIS MACHINE STARTS): one notice each, re-armed once the file reads again
 for v in SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
-    f=${!v}; f=${f/#\~/$HOME}; k="unreadable_$v"
-    if [ -z "$f" ] || { [ -f "$f" ] && [ -r "$f" ]; }; then
+    f=${!v}; k="unreadable_$v"; why=""
+    [ -z "$f" ] || { name_list_path_r f "$f"; name_list_scan "$f" "" 0; why=$NL_WHY; }
+    if [ -z "$why" ]; then
         [ "$CHECK_ONLY" = 1 ] || [ -z "$(st_get "$k")" ] || st_del "$k"; continue
     fi
-    if [ "$v" = SALA_NEVER_START_FILE ]; then m="$v ($f) cannot be read: names on that list are NOT being refused"
-    else m="$v ($f) cannot be read: this machine starts no session until it can"; fi
+    if [ "$v" != SALA_NEVER_START_FILE ]; then m="$v ($f) $why: this machine starts no session until it can be read"
+    elif [ "$why" = "cannot be read" ]; then m="$v ($f) $why: names on that list are NOT being refused"
+    else m="$v ($f) $why: names that could not be read from it are NOT being refused"; fi
     if [ "$CHECK_ONLY" = 1 ]; then echo "⚠ $m"
-    elif [ "$(st_get "$k")" != "$f" ]; then st_set "$k" "$f"; wlog "$m"; notify "⚠️ *A session name list cannot be read*" "$m"; fi
+    elif [ "$(st_get "$k")" != "$f: $why" ]; then st_set "$k" "$f: $why"; wlog "$m"; notify "⚠️ *A session name list cannot be read*" "$m"; fi
 done
 finding() { echo "$*"; [ "$CHECK_ONLY" = 1 ] && exit 1; return 0; }
 # heal <kind> <message> <cmd…> — one action per run, cooldown per kind; the run ends after it
