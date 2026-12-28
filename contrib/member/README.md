@@ -129,8 +129,12 @@ Then run the install. The recipe's guest already holds the three files it asks f
 - **Tests run in the VM.** Its firewall refuses the private networks, so do not install a test launcher or a hook there that sends
   test or build commands to another machine. A session runs the tests its change touches and leaves the full run to CI. A web page test
   with no browser fails there rather than skipping.
-- **The way back** is to push, `salamander retire NAME` in the VM, and start a new session on the first machine. `way-back-test.sh`
-  tries both halves with a throwaway session.
+- **One name, one machine.** Before a session starts in the VM, list its name on the first machine: `contrib/member/never-start.sh
+  add NAME` there (it needs `SALA_NEVER_START_FILE` set in that machine's config). You type the name; nothing is read from the VM.
+- **A throwaway in the VM** is retired over ssh with no words: `salamander op retire NAME --from WHO`, as the VM's user. The node
+  install turns this on (`SALA_OP_SHELL_THROWAWAY`); it opens nothing for a session that is not a throwaway.
+- **The way back** is to push, `salamander retire NAME` in the VM, `contrib/member/never-start.sh remove NAME` on the first machine,
+  and start a new session there. `way-back-test.sh` tries the retire and the start with a throwaway session.
 
 ## A daily spend stop (`--node`)
 

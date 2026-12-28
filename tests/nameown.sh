@@ -193,5 +193,30 @@ pane_wait_shell "$(tmux_win_t Scratch_Shell)" >/dev/null 2>&1
 SALA_NEVER_START_FILE=$L run revive --only Scratch_Shell
 [ "$(named_after Scratch_Shell)" = Scratch_Shell ] && ok "one at a shell is resumed under the session's name" || bad "shell: claude is named '$(named_after Scratch_Shell)' — $OUT"
 
+echo "== listing another machine's name by hand (contrib/member/never-start.sh)"
+mkdir -p "$HOME/list-cfg"; printf 'SALA_NEVER_START_FILE=never-start\n' > "$HOME/list-cfg/config"; : > "$HOME/list-cfg/unset"
+LIST="$HOME/list-cfg/never-start"
+listing() { OUT=$(SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" "$@" 2>&1); RC=$?; }
+starts() { SALA_NEVER_START_FILE=$LIST run spawn "$1" --dry-run; }
+printf '# kept\nscratch-older' > "$LIST"
+listing add scratch-vm1
+[ "$RC" = 0 ] && grep -qxF scratch-vm1 "$LIST" && grep -qxF scratch-older "$LIST" && ok "add lists the name, one per line" || bad "add: rc=$RC — $OUT"
+starts scratch-vm1; refused "...and this machine no longer starts it" "never-start list"
+listing add scratch-vm1
+[ "$RC" = 0 ] && [ "$(grep -cxF scratch-vm1 "$LIST")" = 1 ] && ok "a second add writes nothing more" || bad "add twice: rc=$RC — $OUT"
+listing remove scratch-vm1
+[ "$RC" = 0 ] && [ "$(cat "$LIST")" = "$(printf '# kept\nscratch-older')" ] && ok "remove takes that line only" || bad "remove: rc=$RC — $OUT"
+starts scratch-vm1
+[ "$RC" = 0 ] && ok "...and the name starts here again" || bad "after remove: rc=$RC — $OUT"
+listing add Scratch-Free; refused "a name a session here holds (any capitals) is not listed" "is held on this machine"
+listing add scratch-plain; refused "a name the pane map still holds is not listed" "is held on this machine"
+! grep -qiE 'scratch-(free|plain)' "$LIST" && ok "...the list is unchanged" || bad "a held name was listed"
+for bad_name in 'a b' 'x;y' '' '../x'; do listing add "$bad_name"; [ "$RC" != 0 ] || bad "name '$bad_name' was taken"; done
+ok "only a session name is taken"
+printf 'scratch-vm2 scratch-vm3\n' > "$LIST"
+listing remove scratch-vm2; refused "a name on a shared line is left for a hand edit" "by hand"
+OUT=$(SALA_CONFIG="$HOME/list-cfg/unset" bash "$ROOT/contrib/member/never-start.sh" add scratch-vm1 2>&1); RC=$?
+refused "no list set: nothing to write to, said" "SALA_NEVER_START_FILE is not set"
+
 [ "$fail" = 0 ] && echo "nameown: all ok" || echo "nameown: FAILURES"
 exit "$fail"

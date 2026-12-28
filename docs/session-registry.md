@@ -78,6 +78,9 @@ Both unset (the default) changes nothing. Refused: `spawn` (its `--dry-run`, the
 running), the watch's heals and a move's receiving side. The refusal names the list. A running session with a refused name is not stopped, and it can still be put
 to sleep or moved away. The `SALA_RC_SESSION` pane is under neither list. Not covered: a `claude` started or renamed by hand outside sala.
 
+`contrib/member/never-start.sh add|remove NAME` writes the never-start list by hand, for a name another machine starts. `add` refuses a name a session, a pane-map
+row or a live registry row here holds, so a listing never stops a session this machine already runs or can restore.
+
 The never-start list is matched whatever the capitals; the only-these list exactly. A list that is set and cannot be read, or holds a word that cannot be a session
 name: the never-start list refuses only the names read from it (a line on stderr at each start, and the watch posts it once); the only-these list refuses every start
 until it can be read.
@@ -120,6 +123,10 @@ one that carries the tag), a row on a project's agents map (the check **fails cl
 stuck with nothing ended, no `claude -p` helper); the asker queues it again once the target is idle. **A row with no tag** (spawned before the tag, or by hand) keeps the rules of
 the section below unchanged: its spawner, or any session when the spawner is gone and the name is a throwaway's name. A pane with no row id (before row ids) is still bound by
 its name alone, so even a tagged row there must carry a throwaway's name and a fresh agents-map answer: the conservative choice.
+
+**The shell door** (`SALA_OP_SHELL_THROWAWAY=on`, a builder machine; off by default): `sala op retire NAME --from WHO` run by no Claude session (a shell, ssh) is
+queued with no words when the row carries the tag, or has no live spawner and a throwaway's name (note `words: none (throwaway, retired from a shell on a builder
+machine)`). `--from` proves nothing from a shell, so the spawner rule never applies there. Every refusal above stands, and the runner asks again.
 
 ## A throwaway's spawner: `spawned_by`
 
