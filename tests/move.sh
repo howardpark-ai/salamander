@@ -13,6 +13,8 @@ unset TMUX TMUX_PANE XDG_STATE_HOME XDG_CONFIG_HOME SALA_SET SALA_SET_SELF SALA_
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_ID SALA_OP_FROM SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_OWNER_GATE SALA_SESSION_ID SALA_STATE_DIR SALA_WEB_STATE_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r chatstore.py; export LIB_CHATSTORE_PY=$LIB_FILE
+lib_r movebundle.py; export LIB_MOVEBUNDLE_PY_DIR=$LIB_DIR
 BASE=$(mktemp -d) || exit 1
 case "$BASE" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "move: not a temporary directory ($BASE) - refusing to run"; exit 1;; esac
 exec {BASE_FD}<"$BASE" && flock -n "$BASE_FD"   # held while the suite runs, so an age sweep of /tmp leaves the folder
@@ -163,7 +165,7 @@ U=$(uuid 2)
 sala 1 lane subscription-1 $N-a >/dev/null 2>&1; sala 1 model opus $N-a >/dev/null 2>&1
 ID=$(rowid 1 $N-a)
 CHAT1="$BASE/h1/.local/state/salamander/chat-record/store"; mkdir -p "$BASE/h1/.local/state/sala-web/uploads"
-said() { echo "$1" | on 1 env SALA_STATE_DIR="$BASE/h1/.local/state/salamander" SALA_REG_DIR="$BASE/h1/.claude/sessions" python3 -I -S "$ROOT/lib/chatstore.py" "$2"; }
+said() { echo "$1" | on 1 env SALA_STATE_DIR="$BASE/h1/.local/state/salamander" SALA_REG_DIR="$BASE/h1/.claude/sessions" python3 -I -S "$LIB_CHATSTORE_PY" "$2"; }
 FOLDER=0123456789abcdef0123456789abcdef; mkdir -p "$BASE/h1/.local/state/sala-web/uploads/$FOLDER"
 echo report > "$BASE/h1/.local/state/sala-web/uploads/$FOLDER/report.pdf"
 said "{\"session_id\":\"$U\",\"prompt\":\"hello $BASE/h1/.local/state/sala-web/uploads/$FOLDER/report.pdf\"}" prompt
@@ -452,7 +454,7 @@ OUT=$(sala 1 move --settle $N-k 2>&1); settled k 45 2 && [ -n "$(find "$BASE/h1/
 drop k
 
 echo "== a set-aside copy across file systems, stopped half way, is not put back over the whole file"
-python3 -I - "$ROOT/lib" "$BASE/xfs" <<'PY' && ok "the whole file survives" || bad "a partial copy replaced the transcript"
+python3 -I - "$LIB_MOVEBUNDLE_PY_DIR" "$BASE/xfs" <<'PY' && ok "the whole file survives" || bad "a partial copy replaced the transcript"
 import errno, os, shutil, sys
 sys.path.insert(0, sys.argv[1]); import movebundle as m
 base = sys.argv[2]; src, away = base + "/projects/p/t.jsonl", base + "/aside/p/t.jsonl"

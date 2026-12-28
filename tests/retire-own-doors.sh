@@ -25,12 +25,14 @@
 #     the row's conversation id, nowords), `op --list`, `--status` and the log; the runner (op --run by hand, passing the guard by its unit) recreates the session and resumes the conversation once, for one name or two, and
 #     goes stuck with nothing recreated and no claude -p helper when the marker no longer fits (ids, reason, shape, sender, tmux session back, conversation live elsewhere, row replaced);
 # Usage: bash tests/retire-own-doors.sh   (exit 0 = pass; ~3 min on a quiet box)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SESSION_ID SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT \
       SALA_RELAUNCH_KIND SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH \
       SALA_STACKSHOT_DIR SALA_AGENT_CHECK_SCRIPT SALA_PROJECT_RECORD
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm, as_op_unit
+lib_r op.sh; export LIB_OP=$LIB_FILE
 . "$ROOT/tests/fixtures/retire-own-harness.sh"
 
 # The rows the cases below ask about, as tests/retire-own.sh makes and checks them: two of owner's and one of other's (throwaways), two started from a
@@ -231,13 +233,13 @@ enq_as "$PO" retire sala-test-theirs --from sala-test-owner
 [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "was started by 'sala-test-other', who is still live" && ok "retire's throwaway door unchanged: another session's throwaway is still refused" || { bad "retire door: rc=$RC — $OUT"; dropall; }
 
 echo "== the policy table and the stuck helper's rules"
-POL=$( . "$ROOT/lib/op.sh"; for c in "recycle" "update" "revive" "revive --force" "revive --only a" "revive --only a --force" "revive --only a --only b --force" "revive --only a --rescue" "revive --only" "retire a" "retire --id x" \
+POL=$( . "$LIB_OP"; for c in "recycle" "update" "revive" "revive --force" "revive --only a" "revive --only a --force" "revive --only a --only b --force" "revive --only a --rescue" "revive --only" "retire a" "retire --id x" \
         "close-shell a" "forget-row a" "rename a b" "lane x a" "model a opus" "provision" "spawn a" "reboot" "frob"; do op_words_policy $c; printf '%s=%s;' "${c// /_}" "$OP_POLICY"; done )
 EXPECT="recycle=owner;update=owner;revive=owner;revive_--force=owner;revive_--only_a=reason;revive_--only_a_--force=reason;revive_--only_a_--only_b_--force=reason;revive_--only_a_--rescue=owner;revive_--only=owner;retire_a=throwaway;retire_--id_x=throwaway;close-shell_a=owner;forget-row_a=owner;rename_a_b=owner;lane_x_a=owner;model_a_opus=owner;provision=owner;spawn_a=owner;reboot=owner;frob=owner;"
 [ "$POL" = "$EXPECT" ] && ok "op_words_policy: revive with --only names (and --force) is reason, retire is throwaway, a sweep, any other flag and every other verb is owner" || bad "policy: $POL"
 dropall
 enq_as "$PO" revive --only "$RA" --force --item team#9007 --from sala-test-owner; IDB=$ID
-BRIEF=$( . "$ROOT/lib/op.sh"; op_brief "$IDB" "it exited 1" )
+BRIEF=$( . "$LIB_OP"; op_brief "$IDB" "it exited 1" )
 has "$BRIEF" "revive [--force] --only <those NAMEs>" && has "$BRIEF" "NEVER run \`salamander retire\`" && has "$BRIEF" "that session revives the sessions named" && ok "the helper's brief: for a no-words revive only revive [--force] --only the named sessions, and no retire" || bad "brief: $BRIEF"
 dropall
 
@@ -420,12 +422,12 @@ rc=$(runop "$IDC"); waitfor "[ \"\$(nstart '$UA')\" -gt $NA0 ]" 60
 dropall
 
 echo "== the policy table covers restore, and the stuck helper's brief"
-POLR=$( . "$ROOT/lib/op.sh"; for c in "restore" "restore --missing" "restore --only a" "restore --only a --only b" "restore --only a --force" "restore --only" "restore a" "restore --only a --missing"; do op_words_policy $c; printf '%s=%s;' "${c// /_}" "$OP_POLICY"; done )
+POLR=$( . "$LIB_OP"; for c in "restore" "restore --missing" "restore --only a" "restore --only a --only b" "restore --only a --force" "restore --only" "restore a" "restore --only a --missing"; do op_words_policy $c; printf '%s=%s;' "${c// /_}" "$OP_POLICY"; done )
 [ "$POLR" = "restore=owner;restore_--missing=owner;restore_--only_a=reason;restore_--only_a_--only_b=reason;restore_--only_a_--force=owner;restore_--only=owner;restore_a=owner;restore_--only_a_--missing=owner;" ] \
     && ok "op_words_policy: restore with --only names is reason; a sweep, --force, a bare name and any other flag is owner" || bad "restore policy: $POLR"
 gone "$GA"
 enq_as "$PO" restore --only "$GA" --item team#9007 --from sala-test-owner; IDB=$ID
-BRIEF=$( . "$ROOT/lib/op.sh"; op_brief "$IDB" "it exited 1" )
+BRIEF=$( . "$LIB_OP"; op_brief "$IDB" "it exited 1" )
 has "$BRIEF" "salamander restore <those NAMEs>" && has "$BRIEF" "NEVER run \`salamander retire\`" && has "$BRIEF" "that session restores the sessions named" && ok "the helper's brief: for a no-words restore only restore the named sessions, and no retire" || bad "restore brief: $BRIEF"
 dropall
 

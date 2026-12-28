@@ -30,10 +30,12 @@
 # stop; relaunched on the api lane itself with the credit still out, a pane stays stopped, since its episode's first error;
 # the weekly reset lifts with "the Ultra weekly limit reset at …"; and no post, message or log line of the run pairs a login
 # lane with an API kind. Usage: bash tests/limitwatch.sh   (exit 0 = pass; ~45 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_TZ ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_TEAM_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 P="$HOME/.claude/projects/x"; mkdir -p "$HOME/.claude/sessions" "$P" "$HOME/.local/bin" "$HOME/work" "$HOME/.claude-team"
 touch "$HOME/.claude/salamander-rc.stopped"
@@ -111,7 +113,7 @@ mk a "$UA"; mk b "$UB"; mk f "$UF"; mk g "$UG"                                  
 mk c "$UC" -e CLAUDE_CONFIG_DIR="$HOME/.claude-team"                             # team: its config directory
 mk d "$UD" -e ANTHROPIC_API_KEY="dummy-key-NOT-REAL-$$"; mk e "$UE" -e ANTHROPIC_API_KEY="dummy-key-NOT-REAL-$$"   # api: a dummy key
 fake_up sala-test-a sala-test-b sala-test-c sala-test-d sala-test-e sala-test-f sala-test-g || exit 1
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 NOW=$(date +%s); RESET=$((NOW + 86400)); RESET_B=$((NOW - 300)); RESET_C=$((NOW - 200))   # a reset still ahead; two already past
 epk() { [ "${EP:-cli}" = - ] || printf '"entrypoint":"%s",' "${EP:-cli}"; }   # a record's top-level entrypoint: "cli" (a session someone runs, a pane's), EP=sdk-cli (`claude -p`), EP=- (none)
 hl() { EP=sdk-cli "$@"; }   # hl <ok_rec|err_rec|…> …: the record of a headless `claude -p` run

@@ -17,10 +17,12 @@
 # Isolated HOME, a private tmux socket (sala-tmuxexact-<pid>), no claude: the sessions are plain shells. Every file and the
 # server are removed at the end, pass or fail.
 # Usage: bash tests/tmux-exact.sh   (exit 0 = pass; ~15 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 SANDBOX=""; SOCK="sala-tmuxexact-$$"; T="tmux -L $SOCK -f /dev/null"
 BUSY_PIDS=""; BUSYDIR=""
 cleanup() {
@@ -39,7 +41,7 @@ POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"   # no post leav
 export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
 SALA="$ROOT/bin/salamander"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # literal socket: the children run set -u
 fail=0
 

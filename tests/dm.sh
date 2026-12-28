@@ -33,9 +33,12 @@
 #              leak was shown to fail it; lib/dm.sh names the token only where it builds curl's stdin config; the settings read from the config file
 #              as from the environment
 # Usage: bash tests/dm.sh   (exit 0 = pass; some ten seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r dm.sh; export LIB_DM=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-dm.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 SRV_PID=""
@@ -504,7 +507,7 @@ queue chat.postMessage '200 {"ok":true}'
 run alpha-app 'x'; [ "$RC" = 1 ] && [ -z "$OUT" ] && ok "ok:true with no message ts is an error (nothing to thread under)" || bad "no ts: rc=$RC out=[$OUT]"
 
 # -- the token file writer, --set-token, --check ------------------------------------------------------------------------------------------------
-wt() { SALA_ROOT="$ROOT" bash -c '. "$SALA_ROOT/lib/common.sh"; . "$SALA_ROOT/lib/dm.sh"; dm_write_token "$@"' _ "$@"; }
+wt() { SALA_ROOT="$ROOT" bash -c '. "$LIB_COMMON"; . "$LIB_DM"; dm_write_token "$@"' _ "$@"; }
 NEW=$T/newdir/tokens
 SALA_DM_TOKEN_DIR=$NEW wt app-one "$TOKEN"; rc=$?
 [ "$rc" = 0 ] && [ "$(<"$NEW/slack-bot-token-app-one")" = "$TOKEN" ] && [ "$(stat -c %a "$NEW/slack-bot-token-app-one")" = 600 ] && [ "$(stat -c %a "$NEW")" = 700 ] && ok "dm_write_token: the file holds the token, mode 600, a new folder 700" || bad "write: rc=$rc $(stat -c %a "$NEW" "$NEW"/* 2>&1 | tr '\n' ' ')"
@@ -828,7 +831,7 @@ reset
 [ "$rc" = 0 ] && [ "$(field 1 'r[i-1]["body"]["users"]')" = UFROMCFG1 ] && ok "SALA_DM_APPS, _USER_ID, _TOKEN_DIR and _API_BASE read from the config file" || bad "config file settings: rc=$rc"
 ( unset SALA_DM_TOKEN_DIR; export XDG_CONFIG_HOME=$T/xdg; mkdir -p "$T/xdg/sala-briefing"; printf '%s\n' "$TOKEN" > "$T/xdg/sala-briefing/slack-bot-token-alpha-app"; chmod 600 "$T/xdg/sala-briefing/slack-bot-token-alpha-app"; $S alpha-app 'default dir' >/dev/null 2>&1 ); rc=$?
 [ "$rc" = 0 ] && ok "without SALA_DM_TOKEN_DIR the token is read from \$XDG_CONFIG_HOME/sala-briefing" || bad "default token dir: rc=$rc"
-grep -qF '${SALA_DM_API_BASE:-https://slack.com/api}' "$ROOT/lib/dm.sh" && ok "the API base defaults to https://slack.com/api (no suite calls it)" || bad "the default API base"
+grep -qF '${SALA_DM_API_BASE:-https://slack.com/api}' "$LIB_DM" && ok "the API base defaults to https://slack.com/api (no suite calls it)" || bad "the default API base"
 
 # -- secrecy -----------------------------------------------------------------------------------------------------------------------------------
 # The per-case records (curl's argument log, the cache) are deleted by reset between cases, so these checks run over the AUDIT log: each case's
@@ -843,9 +846,9 @@ if grep -aqF -e "$TOKEN" -e "$TOKEN2" -e xoxb "$AUDIT/argv" 2>/dev/null; then ba
 if grep -aqF -e "$TOKEN" -e "$TOKEN2" -e "$TA" -e "$TB" -e "$TC" -e "$TOLD" -e "$BADV" -e "$TQ" "$AUDIT/output" 2>/dev/null; then bad "a token was in the output of a call: $(grep -aF -e "$TOKEN" -e "$TOKEN2" -e "$TA" -e "$TB" -e "$TC" -e "$TOLD" -e "$BADV" -e "$TQ" "$AUDIT/output" | redact | head -3 | tr '\n' '|')"; else ok "the token was in no output (stdout or stderr) of any call, over every case"; fi
 if grep -aqF -e "$TOKEN" -e "$TOKEN2" "$AUDIT/state" "$AUDIT/state-list" 2>/dev/null; then bad "a token was written under the state folder: $(grep -aF -e "$TOKEN" -e "$TOKEN2" "$AUDIT/state" "$AUDIT/state-list" | redact | head -3 | tr '\n' '|')"; else ok "the token is in no cache or state file, over every case"; fi
 if grep -rqF -e "$TOKEN" -e "$TOKEN2" "$SALA_STATE_DIR" 2>/dev/null; then bad "a token was written under the state folder"; else ok "the token is in no cache or state file now"; fi
-bad_lines=$(grep -nE '(^|[^A-Z_])DM_TOKEN([^A-Z_]|$)' "$ROOT/lib/dm.sh" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vF -e 'DM_TOKEN=$tok' -e "printf 'header = \"Authorization: Bearer %s\"\\n' \"\$DM_TOKEN\" | curl" )
+bad_lines=$(grep -nE '(^|[^A-Z_])DM_TOKEN([^A-Z_]|$)' "$LIB_DM" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vF -e 'DM_TOKEN=$tok' -e "printf 'header = \"Authorization: Bearer %s\"\\n' \"\$DM_TOKEN\" | curl" )
 [ -z "$bad_lines" ] && ok "lib/dm.sh names the token variable only where it is read and where curl's stdin config is built" || bad "lib/dm.sh uses the token elsewhere: $bad_lines"
-grep -nE 'curl[^|]*(-H|--header|-u|--user|--oauth2-bearer)[^|]*(DM_TOKEN|\$tok)' "$ROOT/lib/dm.sh" | grep -q . && bad "lib/dm.sh passes the token to curl as an argument" || ok "lib/dm.sh never hands the token to curl as an argument"
+grep -nE 'curl[^|]*(-H|--header|-u|--user|--oauth2-bearer)[^|]*(DM_TOKEN|\$tok)' "$LIB_DM" | grep -q . && bad "lib/dm.sh passes the token to curl as an argument" || ok "lib/dm.sh never hands the token to curl as an argument"
 
 echo "dm: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

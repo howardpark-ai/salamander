@@ -23,6 +23,7 @@
 #     allow-list of Anthropic's plan names (a login's subscriptionType, "Max 20x", the plans).
 # No tmux server is started (the private socket never exists), no pane is touched, the live state is never read: isolated HOME, locked.
 # Usage: bash tests/lane-subscription-codes.sh   (exit 0 = pass; ~25 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
 unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_FALLBACK SALA_JOB_LANE
@@ -30,6 +31,9 @@ unset AWS_PROFILE AWS_REGION CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY CLA
 for v in $(compgen -v | grep -E '^SALA_LANE_(MAX|TEAM|SUBSCRIPTION1|SUBSCRIPTION2|API|BEDROCK|AWSPLATFORM)_'); do unset "$v"; done
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r lanewords.py; export LIB_LANEWORDS_PY_DIR=$LIB_DIR
+lib_r sessions.py; export LIB_SESSIONS_PY_DIR=$LIB_DIR
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec 7< "$HOME"; flock -n 7 || true   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honours it)
 as_op_unit   # the guarded verbs this suite runs (lane default) stand for the queue's runner
@@ -43,7 +47,7 @@ unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK"  
 PIDS=""   # pids of helper processes this suite starts itself (each killed by its pid, never by name)
 cleanup() { [ -z "$PIDS" ] || kill $PIDS 2>/dev/null; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: nothing here reaches the fleet's server
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 snapf() { local _f _o=""; for _f in "$@"; do _o="$_o|$(slurp "$_f")"; done; printf "%s" "$_o"; }   # the text of each file, to compare before and after
 STATE="$SALA_STATE_DIR"; mkdir -p "$STATE"
 S1=subscription-1; S2=subscription-2
@@ -88,14 +92,14 @@ lane_dormant $S1 && lane_dormant max && lane_dormant $S2 && lane_dormant team &&
 [ "$(SALA_LANE_FALLBACK="max=bedrock team=api bedrock=max" lane_fallback_of $S1)" = bedrock ] && [ "$(SALA_LANE_FALLBACK="max=bedrock team=api bedrock=max" lane_fallback_of team)" = api ] \
     && [ "$(SALA_LANE_FALLBACK="max=bedrock team=api bedrock=max" lane_fallback_of bedrock)" = $S1 ] && ok "SALA_LANE_FALLBACK written with the old words maps the new codes (the map's lane and its target)" || bad "fallback map: $(SALA_LANE_FALLBACK="max=bedrock team=api bedrock=max" lane_fallback_of bedrock)"
 [ "$(lane_fallback_of $S1)" = bedrock ] && [ "$(lane_fallback_of $S2)" = bedrock ] && [ "$(lane_fallback_of bedrock)" = $S1 ] && ok "the default fallback map is written in the new codes" || bad "default fallback: $(lane_fallback_of $S1) $(lane_fallback_of bedrock)"
-( job_env_args max && [ "${#JOB_ENV[@]}" -gt 0 ] && ! printf '%s\n' "${JOB_ENV[@]}" | grep -q = && a=("${JOB_ENV[@]}") && job_env_args $S1 && [ "${JOB_ENV[*]}" = "${a[*]}" ] ) && grep -q ': "${SALA_JOB_LANE:=subscription-1}"' "$ROOT/lib/common.sh" && ok "SALA_JOB_LANE=max (the harness's old word) runs as subscription-1, and the default is subscription-1" || bad "SALA_JOB_LANE handling"
+( job_env_args max && [ "${#JOB_ENV[@]}" -gt 0 ] && ! printf '%s\n' "${JOB_ENV[@]}" | grep -q = && a=("${JOB_ENV[@]}") && job_env_args $S1 && [ "${JOB_ENV[*]}" = "${a[*]}" ] ) && grep -q ': "${SALA_JOB_LANE:=subscription-1}"' "$LIB_COMMON" && ok "SALA_JOB_LANE=max (the harness's old word) runs as subscription-1, and the default is subscription-1" || bad "SALA_JOB_LANE handling"
 rm -f "$SALA_LANE_STATE" "$SALA_LANE_DEFAULT_FILE"   # nothing dormant, no default recorded: the typed words below are accepted
 err=$("$SALA" lane default team 2>&1 >/dev/null); rc=$?
 [ "$rc" = 0 ] && [ "$(<"$SALA_LANE_DEFAULT_FILE")" = $S2 ] && grep -q "team is the old name of the $S2 lane" <<< "$err" && ok "sala lane default team: accepted, says once it is the old name, records subscription-2" || bad "lane default team ($rc): $err / $(<"$SALA_LANE_DEFAULT_FILE")"
 "$SALA" lane default max >/dev/null 2>&1; [ "$(<"$SALA_LANE_DEFAULT_FILE")" = $S1 ] && ok "sala lane default max records subscription-1" || bad "lane default max: $(<"$SALA_LANE_DEFAULT_FILE")"
 out=$("$SALA" op --plan lane default team 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q "$S2" <<< "$out" && ok "sala op --plan lane default team: planned on subscription-2" || bad "op plan ($rc): $out"
 out=$("$SALA" spawn lc-probe --lane team --dry-run 2>&1); rc=$?; [ "$rc" = 0 ] && grep -q -e "$S2" -e 'Team' <<< "$out" && ! grep -q -e 'unknown lane' -e 'is not a lane' <<< "$out" && ok "sala spawn --lane team (dry run): accepted and carried as subscription-2" || bad "spawn --lane team ($rc): $out"
-python3 -I - "$ROOT/lib" <<'PY' && ok "the Python helpers: sessions.norm_lane, lanewords.norm_lane and unitjob.LANES use the new codes and read the old words" || bad "python helpers"
+python3 -I - "$LIB_SESSIONS_PY_DIR" <<'PY' && ok "the Python helpers: sessions.norm_lane, lanewords.norm_lane and unitjob.LANES use the new codes and read the old words" || bad "python helpers"
 import sys
 sys.path.insert(0, sys.argv[1]); import sessions, lanewords, unitjob
 for mod in (sessions, lanewords):
@@ -117,7 +121,7 @@ lane_dormant_clear max "test" >/dev/null; grep -qP '^subscription-1\tactive' "$S
 lane_dormant_set team "again" hand >/dev/null; [ "$(grep -c '' "$SALA_LANE_STATE")" = 2 ] && grep -qP '^subscription-2\tdormant' "$SALA_LANE_STATE" && ! grep -qP '^team\t' "$SALA_LANE_STATE" \
     && ok "lane_dormant_set by the old word replaces the old row: still two rows, keyed subscription-2" || bad "state after set: $(<"$SALA_LANE_STATE")"
 lane_dormant_set max "later" hand >/dev/null; grep -qP '^subscription-1\tdormant\tlater' "$SALA_LANE_STATE" && [ "$(grep -c '' "$SALA_LANE_STATE")" = 2 ] && ok "lane_dormant_set max records subscription-1" || bad "state after set max: $(<"$SALA_LANE_STATE")"
-python3 -I - "$ROOT/lib" <<'PY' && ok "unitjob: a unit saying X-Model-Lane=team is read as subscription-2 (lanewords.norm_lane on the read)" || bad "unitjob read"
+python3 -I - "$LIB_LANEWORDS_PY_DIR" <<'PY' && ok "unitjob: a unit saying X-Model-Lane=team is read as subscription-2 (lanewords.norm_lane on the read)" || bad "unitjob read"
 import sys
 sys.path.insert(0, sys.argv[1]); import lanewords
 assert lanewords.norm_lane("team") == "subscription-2" and lanewords.norm_lane("subscription-2") == "subscription-2"
@@ -150,7 +154,7 @@ out=$(SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane --list 2>&1); grep -q 'Zet
 out=$(SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane help 2>&1; SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane nope 2>&1); ! grep -qw 'Ultra' <<< "$out" && ok "the lane usage text spells no display name of its own (Zeta set: no Ultra anywhere)" || bad "usage text spells Ultra"
 # the Python twin: from the state file, else by asking sala; the setting honoured either way
 "$SALA" lane names --write >/dev/null 2>&1
-python3 -I - "$ROOT/lib" "$STATE" <<'PY' && ok "lanewords.lane_label (Python) reads lane-names.json: Ultra / Team / API, by code or old word; an unknown lane shows its own code" || bad "python lane_label (state file)"
+python3 -I - "$LIB_LANEWORDS_PY_DIR" "$STATE" <<'PY' && ok "lanewords.lane_label (Python) reads lane-names.json: Ultra / Team / API, by code or old word; an unknown lane shows its own code" || bad "python lane_label (state file)"
 import os, sys
 sys.path.insert(0, sys.argv[1]); os.environ["SALA_STATE_DIR"] = sys.argv[2]; import lanewords
 assert lanewords.lane_label("subscription-1") == "Ultra" and lanewords.lane_label("max") == "Ultra", lanewords.lane_label("max")
@@ -158,7 +162,7 @@ assert lanewords.lane_label("team") == "Team" and lanewords.lane_label("api") ==
 assert lanewords.lane_label("nonesuch") == "nonesuch"
 PY
 rm -f "$STATE/lane-names.json"
-python3 -I - "$ROOT/lib" "$STATE" <<'PY' && ok "with no state file the Python twin answers from its fixed defaults (Ultra, Team, any other lane its own code) and runs no command" || bad "python lane_label (no file)"
+python3 -I - "$LIB_LANEWORDS_PY_DIR" "$STATE" <<'PY' && ok "with no state file the Python twin answers from its fixed defaults (Ultra, Team, any other lane its own code) and runs no command" || bad "python lane_label (no file)"
 import os, sys, subprocess
 sys.path.insert(0, sys.argv[1]); os.environ["SALA_STATE_DIR"] = sys.argv[2]; import lanewords
 def boom(*a, **k): raise AssertionError("a command was run")
@@ -167,7 +171,7 @@ assert lanewords.lane_label("max") == "Ultra" and lanewords.lane_label("subscrip
 assert lanewords.lane_label("team") == "Team" and lanewords.lane_label("api") == "api" and lanewords.lane_label("nonesuch") == "nonesuch"
 PY
 # the parsed table is cached per process, keyed on the file: read once while it is unchanged, read again when it changes
-python3 -I - "$ROOT/lib" "$STATE" <<'PY' && ok "lanewords parses lane-names.json once per process while it is unchanged, and again when it changes" || bad "python lane_label cache"
+python3 -I - "$LIB_LANEWORDS_PY_DIR" "$STATE" <<'PY' && ok "lanewords parses lane-names.json once per process while it is unchanged, and again when it changes" || bad "python lane_label cache"
 import builtins, json, os, sys
 sys.path.insert(0, sys.argv[1]); st = sys.argv[2]; os.environ["SALA_STATE_DIR"] = st; import lanewords
 f = os.path.join(st, "lane-names.json")

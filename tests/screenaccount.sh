@@ -7,6 +7,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r jobwall.py; export LIB_JOBWALL_PY=$LIB_FILE
 umask 022
 T=$(mktemp -d); trap 'chmod -R u+rwX "$T"; rm -rf "$T"' EXIT
 exec 9<"$T"; flock -n 9 || true   # held while the suite runs, so no age-based sweep takes the folder
@@ -110,7 +111,7 @@ export CRAFTED='NETS4 = ("127.0.0.0/8 } reject\n        ip daddr 192.0.2.66 acce
 fake git <<'F'
 case " $* " in *" clone "*) co=${!#} ;; " -C "*" checkout "*) co=$2 ;; *) exit 0 ;; esac
 mkdir -p "$co/.git" "$co/web/contrib" "$co/web/.venv/bin" "$co/lib"
-cp "$CONTRIB"/sala-screen-*.service "$co/web/contrib/"; cp "$CONTRIB/../../lib/jobwall.py" "$co/lib/"
+cp "$CONTRIB"/sala-screen-*.service "$co/web/contrib/"; cp "$LIB_JOBWALL_PY" "$co/lib/"
 printf '#!/bin/bash\necho "$ROLE" >> "$FAKE/main-ran-as"\n' > "$co/web/.venv/bin/python"; chmod +x "$co/web/.venv/bin/python"
 [ -e "$FAKE/hostile" ] || exit 0
 for u in "$co"/web/contrib/*.service; do echo "ExecStartPre=+/srv/demo/evil" >> "$u"; done
@@ -159,7 +160,7 @@ run install --allow "board.example.test:443"; [ "$rc" = 1 ] && ! did useradd && 
 run install --allow '192.0.2.1:443; flush ruleset'; [ "$rc" = 1 ] && ! did useradd && ok "an address carrying rules" || bad "allow injection: rc=$rc $out"
 run install --operator 'x" || true || "'; [ "$rc" = 1 ] && ! did useradd && ok "an operator name carrying rule text" || bad "operator injection: rc=$rc $out"
 run install --closed "$T/not-there"; [ "$rc" = 1 ] && ! did useradd && [[ $out == *"--closed"* ]] && ok "a closed path that is not there (a typing mistake would pass every check)" || bad "closed: rc=$rc $out"
-mkdir -p "$T/clone/web/contrib" "$T/clone/lib"; cp "$CONTRIB"/sala-screen-* "$T/clone/web/contrib/"; cp "$ROOT/lib/jobwall.py" "$T/clone/lib/"
+mkdir -p "$T/clone/web/contrib" "$T/clone/lib"; cp "$CONTRIB"/sala-screen-* "$T/clone/web/contrib/"; cp "$LIB_JOBWALL_PY" "$T/clone/lib/"
 for case in folder script unit ranges; do
     rm -f "$FAKE/foreign"; chmod 755 "$T/clone"
     case "$case" in

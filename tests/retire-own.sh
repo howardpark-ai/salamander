@@ -40,6 +40,7 @@ unset TMUX_PANE XDG_STATE_HOME SALA_SESSION_ID SALA_SET SALA_SET_SELF SALA_RECYC
       SALA_STACKSHOT_DIR SALA_AGENT_CHECK_SCRIPT SALA_PROJECT_RECORD
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm, as_op_unit
+lib_r op.sh; export LIB_OP=$LIB_FILE
 . "$ROOT/tests/fixtures/retire-own-harness.sh"
 
 echo "== spawn records the spawning Claude session on a bare throwaway's row, and only then"
@@ -243,7 +244,7 @@ enq_as "$PX" retire sala-test-nospawn --from sala-test-other
 dropall
 callin sala-test-human env TMUX_PANE="$PANE_O" "$SALA" op retire sala-test-nospawn --from sala-test-owner
 [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "process ancestry" && ok "no caller in a Claude session's pane, still refused for a no-spawner throwaway" || { bad "human, nospawn: rc=$RC queued=$(queued) — $OUT"; dropall; }
-eval "$(sed -n '/^op_throwaway_name()/,/^}/p' "$ROOT/lib/op.sh")"
+eval "$(sed -n '/^op_throwaway_name()/,/^}/p' "$LIB_OP")"
 names_ok=1
 for n in scratch-20300101-fern sala-check-oak01 x-test-y a-probe-b sala-test-nospawn; do op_throwaway_name "$n" || { names_ok=0; bad "op_throwaway_name refuses $n"; }; done
 for n in sala-plain-nospawn demo-builder scratchy testing-x checkpoint-main sala-test probe-x; do op_throwaway_name "$n" && { names_ok=0; bad "op_throwaway_name takes $n"; }; done

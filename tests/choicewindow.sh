@@ -6,17 +6,20 @@
 # (what every relaunch waits out) and sq_read (the stuck-question watch and the instant alert) read each of the four windows as a
 # prompt, the /model picker whose focus is on row 4 included (the pattern knew only "❯ 1."); a normal idle screen that quotes
 # "Esc to cancel" higher up the conversation, with the prompt box below it, is none, and neither is one that quotes a numbered line.
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE SALA_SESSION_ID XDG_STATE_HOME SALA_STUCK_POST
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r stuck.sh; export LIB_STUCK=$LIB_FILE
 export HOME; HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec 9> "$HOME/.lock"; flock 9   # the temp folder is in use while this runs (systemd-tmpfiles ageing honours the lock)
 SOCK="sala-choicewin-$$"; T="tmux -L $SOCK -f /dev/null"
 cleanup() { $T kill-server 2>/dev/null; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
-. "$ROOT/lib/stuck.sh"
+. "$LIB_COMMON"
+. "$LIB_STUCK"
 fail=0
 D="$HOME/screens"; mkdir -p "$D"
 RULE=$(printf '─%.0s' $(seq 1 80))

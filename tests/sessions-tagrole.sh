@@ -3,10 +3,13 @@
 # with the roster's front mark; any board of boards.toml) and for the chat session as front, refused for every other row. A role with
 # a project works as before. A sandbox HOME and state dir; no tmux server, no claude, no stackshot client (the roster is a file).
 # Usage: bash tests/sessions-tagrole.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # ok/bad
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r sessions.py; export LIB_SESSIONS_PY=$LIB_FILE
 fail=0
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/share/tmux/resurrect"
@@ -15,7 +18,7 @@ SALA="$ROOT/bin/salamander"; SOCK="sala-tagrole-$$"
 export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # no server runs on it
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # never the real server
 cleanup() { tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
-. "$ROOT/lib/common.sh"; REG="$SALA_SESSIONS_FILE"
+. "$LIB_COMMON"; REG="$SALA_SESSIONS_FILE"
 cat > "$HOME/regq.py" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -55,7 +58,7 @@ cp "$REG" "$HOME/reg.before"; tag thrw --role back --dry-run
 tag thrw --role back
 [ "$rc" = 0 ] && [ "$(q thrw role)" = '"back"' ] && [ "$(q thrw project)" = null ] && ok "a listed back agent: set, still no project" || bad "--role back: rc=$rc $out"
 [ "$(q thrw throwaway)" = null ] && ok "the throwaway tag ended" || bad "throwaway: $(q thrw throwaway)"
-python3 "$ROOT/lib/sessions.py" back-agent thrw --file "$REG" >/dev/null 2>&1 && ok "a back agent of no project is a back agent" || bad "back-agent refused thrw"
+python3 "$LIB_SESSIONS_PY" back-agent thrw --file "$REG" >/dev/null 2>&1 && ok "a back agent of no project is a back agent" || bad "back-agent refused thrw"
 SALA_CHAT_SESSION=chat tag lead --role front
 [ "$rc" = 0 ] && [ "$(q lead role)" = '"front"' ] && ok "the board's own front takes front while another session is the chat" || bad "board front: rc=$rc $out"
 SALA_CHAT_SESSION=chat tag chat --role front

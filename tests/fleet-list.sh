@@ -12,12 +12,16 @@
 #  - the heartbeat on a box with no letter or a retired status writes nothing and exits 0; the sweep skips a retired host and a letterless host and creates no `-` folder
 # Cleanup: the temporary folder (prefix s2fleetlist-) is held with flock while the suite runs and removed on exit, pass or fail; nothing is killed.
 # Usage: bash tests/fleet-list.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_SLEEP_DIR SALA_FLEET_HOSTS SALA_SESSIONS_FILE SALA_SIDECAR SALA_STATE_DIR SALA_SESSION_URL SALA_AGENT_STATE SALA_AGENT_STATE_POST_CMD \
       SALA_MACHINES_POST SALA_MACHINES_POST_CMD SALA_STACKSHOT_CHECKOUT SALA_STACKSHOT_CLIENT SALA_STACKSHOT_DIR SALA_FLEET_NAMES SALA_MACHINE_FOLLOW_MACHINES \
       SALA_HEARTBEAT_STATE_DIR SALA_HEARTBEAT_REPO SALA_HEARTBEAT_DIR SALA_HEARTBEAT_LETTER STACKSHOT_CLIENT_PASS MACHINE_HOLDS_TOML MACHINE_HOLDS_CANDIDATES TNR_CONF
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r machines.py; export LIB_MACHINES_PY=$LIB_FILE
+lib_r machines.py; export LIB_MACHINES_PY_DIR=$LIB_DIR
 T=""
 cleanup() { [ -z "$T" ] || { exec 8<&-; rm -rf "$T" 2>/dev/null; }; true; }; trap cleanup EXIT   # set before the folder exists
 T=$(mktemp -d "${TMPDIR:-/tmp}/s2fleetlist-XXXXXX")
@@ -61,14 +65,14 @@ GOLD=$(printf '%s\n' \
 'node-b  b       host-b    -    -      fleet-names.tsv' \
 'node-c  c       HOST-C    -    -      fleet-names.tsv' \
 'not read: candidates.conf, fleet.conf, machine-holds.toml, machines.toml')
-got=$(SALA_FLEET_NAMES="$OLD" python3 "$ROOT/lib/machines.py" list 2>"$T/err1")
+got=$(SALA_FLEET_NAMES="$OLD" python3 "$LIB_MACHINES_PY" list 2>"$T/err1")
 [ "$got" = "$GOLD" ] && ok "machines.py list on the 3-column file prints the live machines only" || bad "table differs: $got"
 got=$(SALA_FLEET_NAMES="$OLD" "$SALA" machines 2>&1)
 [ "$got" = "$GOLD" ] && ok "sala machines prints the same" || bad "sala machines differs: $got"
 [ ! -s "$T/err1" ] && ok "nothing on stderr for today's file" || bad "stderr: $(cat "$T/err1")"
 
 echo "== the 4-5 column file: statuses, tags, letters"
-SALA_FLEET_NAMES="$NEW" python3 -I - "$ROOT/lib" "$NEW" <<'PY' 2>"$T/err2" && ok "entries: letters, retired flags, tags, order, keys" || bad "entries wrong (see above)"
+SALA_FLEET_NAMES="$NEW" python3 -I - "$LIB_MACHINES_PY_DIR" "$NEW" <<'PY' 2>"$T/err2" && ok "entries: letters, retired flags, tags, order, keys" || bad "entries wrong (see above)"
 import sys
 sys.path.insert(0, sys.argv[1])
 import machines
@@ -92,16 +96,16 @@ need("only-two" not in by and "host-s" not in [m["hostname"] for m in ms], "a tw
 PY
 [ "$(grep -c "unknown status" "$T/err2")" = 1 ] && has "$(cat "$T/err2")" "weird" && ok "the unknown status is said once on stderr" || bad "stderr: $(cat "$T/err2")"
 [ "$(grep -c "row skipped" "$T/err2")" = 1 ] && ok "the short row is said once on stderr" || bad "stderr: $(cat "$T/err2")"
-out=$(SALA_FLEET_NAMES="$NEW" python3 "$ROOT/lib/machines.py" list 2>/dev/null)
+out=$(SALA_FLEET_NAMES="$NEW" python3 "$LIB_MACHINES_PY" list 2>/dev/null)
 has "$out" "node-g  -       host-g" && ! has "$out" "node-r" && ! has "$out" "node-d" && ok "the table shows the letterless machine with - and no retired one" || bad "table: $out"
-js=$(SALA_FLEET_NAMES="$NEW" SALA_CLAUDE=/bin/true python3 "$ROOT/lib/machines.py" list --json 2>/dev/null)
+js=$(SALA_FLEET_NAMES="$NEW" SALA_CLAUDE=/bin/true python3 "$LIB_MACHINES_PY" list --json 2>/dev/null)
 printf '%s' "$js" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); m={x["name"]:x for x in d["machines"]}; sys.exit(0 if m["node-a"]["tags"]==["ops","gpu"] and m["node-g"]["letter"]=="" else 1)' \
     && ok "--json carries the tags list" || bad "--json: $js"
-out=$(SALA_FLEET_NAMES="$NEW" python3 "$ROOT/lib/machines.py" retired 2>/dev/null)
+out=$(SALA_FLEET_NAMES="$NEW" python3 "$LIB_MACHINES_PY" retired 2>/dev/null)
 [ "$out" = "$(printf 'host-r\nnode-r\nnode-d')" ] && ok "machines.py retired lists the retired names" || bad "retired: $out"
 
 echo "== the shell side: fleet_hosts, fleet_host_retired, sessions_machine"
-sh_out=$( . "$ROOT/lib/common.sh" >/dev/null 2>&1
+sh_out=$( . "$LIB_COMMON" >/dev/null 2>&1
     export SALA_FLEET_NAMES="$NEW"; _SALA_HN=box-self
     echo "hosts=$(fleet_hosts node-a node-r node-g NODE-D node-self box-self | tr '\n' ' ')"   # this box (box-self) is never in the list
     SALA_FLEET_HOSTS="node-a node-r node-g"; echo "default=$(fleet_hosts | tr '\n' ' ')"
@@ -156,19 +160,19 @@ python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1]))["fleet_ssh"]; sys
 echo "== one reader: the shell side and the heartbeat read a row the way machine_list does (cells trimmed)"
 PAD=$T/padded.tsv
 printf ' host-p \t node-p \t p \t active\n' > "$PAD"
-sh_out=$( . "$ROOT/lib/common.sh" >/dev/null 2>&1; export SALA_FLEET_NAMES="$PAD"; _SALA_HN=host-p; echo "padded=$(sessions_machine)" )
+sh_out=$( . "$LIB_COMMON" >/dev/null 2>&1; export SALA_FLEET_NAMES="$PAD"; _SALA_HN=host-p; echo "padded=$(sessions_machine)" )
 has "$sh_out" "padded=p" && ok "sessions_machine finds a row whose cells carry spaces, as machine_list does" || bad "sessions_machine on a padded row: $sh_out"
 rm -rf "$LIVE"; mkdir -p "$LIVE"
 printf ' %s \t self-box \t s \t active\n' "$ME" > "$T/self-padded.tsv"
 out=$(hb "$T/self-padded.tsv"); rc=$?
 [ "$rc" = 0 ] && [ -s "$LIVE/s/machine.json" ] && ok "the heartbeat finds this box's row with spaces in its cells: written under its letter" || bad "padded self: rc=$rc folders=[$(folders)] $out"
-sh_out=$( . "$ROOT/lib/common.sh" >/dev/null 2>&1; export SALA_FLEET_NAMES="$NEW"
+sh_out=$( . "$LIB_COMMON" >/dev/null 2>&1; export SALA_FLEET_NAMES="$NEW"
     echo "letter-a=$(fleet_letter node-a)"; echo "letter-g=[$(fleet_letter node-g)]"; echo "letter-none=[$(fleet_letter node-zz)]"
     echo "self-a=$(fleet_self_row HOST-A | tr '\t' '/')"; echo "self-none=[$(fleet_self_row host-zz)]" )
 for want in 'letter-a=a' 'letter-g=[]' 'letter-none=[]' 'self-a=node-a/a' 'self-none=[]'; do
     has "$sh_out" "$want" && ok "$want" || bad "expected '$want' in: $sh_out"
 done
-out=$(SALA_FLEET_NAMES="$PAD" python3 "$ROOT/lib/machines.py" retired 2>&1); rc=$?
+out=$(SALA_FLEET_NAMES="$PAD" python3 "$LIB_MACHINES_PY" retired 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok "machines.py retired on a padded live row: nothing retired" || bad "retired on padded: rc=$rc $out"
 
 echo "== the word @fleet-names in SALA_FLEET_HOSTS stands for the names file's sala-fleet-host rows (opt-in; unset stays empty)"
@@ -179,11 +183,11 @@ TAGS=$T/tags.tsv
   printf '%s\t%s\t%s\t%s\t%s\n' host-d node-d d active 'ci-runner'                 # no fleet tag
   printf '%s\t%s\t%s\t%s\t%s\n' host-s node-s - active -                          # no tags at all
   echo '# e = node-e, retired (gone)'; } > "$TAGS"
-out=$(SALA_FLEET_NAMES="$TAGS" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1); rc=$?
+out=$(SALA_FLEET_NAMES="$TAGS" python3 "$LIB_MACHINES_PY" fleet-hosts 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$out" = "$(printf 'node-a\nnode-c')" ] && ok "machines.py fleet-hosts: the tagged, not-retired rows in file order (a - letter is fine)" || bad "fleet-hosts: rc=$rc $out"
-out=$(SALA_FLEET_NAMES="$OLD" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1); rc=$?
+out=$(SALA_FLEET_NAMES="$OLD" python3 "$LIB_MACHINES_PY" fleet-hosts 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok "a names file with no tags gives no fleet host" || bad "fleet-hosts on an untagged file: rc=$rc $out"
-out=$(SALA_FLEET_NAMES="$T/none.tsv" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1); rc=$?
+out=$(SALA_FLEET_NAMES="$T/none.tsv" python3 "$LIB_MACHINES_PY" fleet-hosts 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok "no names file gives no fleet host" || bad "fleet-hosts, no file: rc=$rc $out"
 sh_out=$( unset SALA_FLEET_HOSTS; SALA_FLEET_NAMES="$TAGS" bash -c '. "$1/lib/common.sh" >/dev/null 2>&1; echo "unset=[$SALA_FLEET_HOSTS]"' _ "$ROOT"
     SALA_FLEET_HOSTS="" SALA_FLEET_NAMES="$TAGS" bash -c '. "$1/lib/common.sh" >/dev/null 2>&1; echo "empty=[$SALA_FLEET_HOSTS]"' _ "$ROOT"

@@ -5,10 +5,12 @@
 # whose key is live, a session the record places nowhere, a stale record and --json (the row as stored) are unchanged. Names are invented (project
 # demo-a, owner Rowan). A sandbox HOME and state dir; no tmux server, no claude.
 # Usage: bash tests/sessions-projectcol.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # ok/bad
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 fail=0
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/share/tmux/resurrect"
@@ -17,7 +19,7 @@ SALA="$ROOT/bin/salamander"; SOCK="sala-projectcol-$$"
 export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # no server runs on it
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # never the real server
 cleanup() { tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 mk() { ledger_write add "$1" "$2" "$1" "$HOME/$1" >/dev/null 2>&1; }
 col() { printf '%s\n' "$OUT" | awk -v n="$1" '$2 == n {print $6}'; }   # the PROJECT cell of a row (ID NAME STATE LANE MODEL PROJECT ...)
 

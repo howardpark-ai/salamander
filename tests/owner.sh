@@ -14,11 +14,13 @@
 #  - rename moves the record with the session, and renames nothing when the new name is taken.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is this suite's compiled fake claude; the tmux server is a private socket (tmux -L sala-owner-<pid> -f /dev/null),
 # HOME is a mktemp -d, the server is tests/fake-owner-client.py. Usage: bash tests/owner.sh (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_BARE_REVIVE SALA_OWNER_GATE SALA_SESSION_ID
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 HOME=$(mktemp -d) || exit 1; export HOME SALA_TZ=Etc/UTC SALA_CONFIG=/dev/null
 case "$HOME" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "owner: HOME is not a temporary directory ($HOME) - refusing to run"; exit 1;; esac
 exec {HOME_FD}<"$HOME" && flock -n "$HOME_FD"   # held while the suite runs, so an age sweep of /tmp leaves the folder
@@ -52,7 +54,7 @@ SALA="$ROOT/bin/salamander"
 export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 WLOG="$HOME/.claude/salamander-watch.log"; : > "$WLOG"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 
 N=sala-test
 mk() { $T new-session -d -s "$N-$1" -c "$HOME" -e FAKE_SESSION_ID="$2" -e FAKE_NAME="$N-$1" -e FAKE_LOG="$FAKE_LOG"; $T send-keys -t "$N-$1" 'claude' Enter; }

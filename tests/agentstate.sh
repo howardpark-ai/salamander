@@ -23,11 +23,15 @@
 # SAFETY: HOME is a mktemp -d held with flock and removed on exit; no tmux, no claude, no network; the "panes" are bash subshells held on a fifo (released on exit, never killed
 # by name); the heartbeat runs with no fleet hosts; no git user key is set (identity through the environment, in the sandbox repo only).
 # Usage: bash tests/agentstate.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_SLEEP_DIR SALA_FLEET_HOSTS SALA_SESSIONS_FILE SALA_SIDECAR SALA_STATE_DIR SALA_SESSION_URL SALA_AGENT_STATE SALA_AGENT_STATE_POST_CMD \
       SALA_STACKSHOT_CHECKOUT SALA_STACKSHOT_CLIENT SALA_AGENT_STATE_TRANSCRIPTS SALA_AGENT_STATE_TIMEOUT SALA_AGENT_STATE_MAX_BODY SALA_HEARTBEAT_STATE_DIR SALA_HEARTBEAT_REPO SALA_HEARTBEAT_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r agentstate.py; export LIB_AGENTSTATE_PY_DIR=$LIB_DIR
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r heartbeat.sh; export LIB_HEARTBEAT=$LIB_FILE
 REAL_HOME=$HOME; REAL_SS=${SALA_PARITY_STACKSHOT:-${SALA_STACKSHOT_DIR:-$REAL_HOME/stackshot}}; unset SALA_STACKSHOT_DIR
 SANDBOX=""; NHOLD=40; HOLD=""; pids=()
 release() {   # the held "panes" end by themselves when their fifo gets a line each (no kill)
@@ -41,7 +45,7 @@ exec 8< "$SANDBOX"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a 
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/share/tmux/resurrect"
 export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" PYTHONDONTWRITEBYTECODE=1 SALA_STACKSHOT_PASS=off
 SALA="$ROOT/bin/salamander"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 export REG="$SALA_SESSIONS_FILE" MAP="$SALA_SIDECAR" SLP="$SALA_SLEEP_DIR"
 mkdir -p "$SLP"
 JQ() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1]), sort_keys=True))' "$1"; }   # JQ <python expr over d> < json
@@ -163,7 +167,7 @@ r=$(JQ '[d["schema"], type(d["written"]).__name__, abs(d["written"] - __import__
     && ok "schema 1, written is a whole epoch second, one entry per live or sleeping row (a retired row is none; two rows of one name are one entry)" || bad "head: $r"
 r=$(JQ 'list(d["agents"]["a-turn"])' < "$AS")
 [ "$r" = '["state", "since", "why", "pane", "read", "subagents"]' ] && ok "an entry's keys are the contract's (state, since, why, pane, read, subagents)" || bad "keys: $r"
-r=$(python3 - "$AS" "$ROOT/lib" <<'PY'
+r=$(python3 - "$AS" "$LIB_AGENTSTATE_PY_DIR" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[2]); import agentstate
 d = json.load(open(sys.argv[1]))
@@ -300,7 +304,7 @@ out=$(env -u SALA_AGENT_STATE_POST_CMD STACKSHOT_CLIENT_PASS=not-a-real-pass SAL
     SALA_STACKSHOT_CHECKOUT="$STUB" SALA_STACKSHOT_CLIENT="$HOME/client.py" "$SALA" heartbeat 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$HOME/client.argv" 2>/dev/null)" = "[\"post\", \"agent-state\", \"--file\", \"$AS\"]" ] && ok "the client got: post agent-state --file <the file>" || bad "default cmd: rc=$rc argv=$(cat "$HOME/client.argv" 2>/dev/null) $out"
 [ "$(cat "$HOME/client.pass" 2>/dev/null)" = unset ] && ok "STACKSHOT_CLIENT_PASS was unset for the client, though the heartbeat had one" || bad "the client saw a pass: $(cat "$HOME/client.pass" 2>/dev/null)"
-dline=$(grep -F 'SALA_AGENT_STATE_POST_CMD="${_as_client' "$ROOT/lib/heartbeat.sh")
+dline=$(grep -F 'SALA_AGENT_STATE_POST_CMD="${_as_client' "$LIB_HEARTBEAT")
 dcode=${dline%%\"   \#*}   # the assignment, without its trailing comment
 [ -n "$dline" ] && ! grep -q 'SALA_FORM_PY\|stackshot_form' <<<"$dcode" && grep -q 'env -u STACKSHOT_CLIENT_PASS python3' <<<"$dcode" && ok "the default command is the bare client under env -u STACKSHOT_CLIENT_PASS, no form wrapper" || bad "default command line: $dline"
 rm -f "$HOME/client.argv" "$HOME/client.pass"; : > "$ASLOG"; rm -f "$LOGD"/salamander-agent-state.*.mark
@@ -353,7 +357,7 @@ done
 for k in SALA_AGENT_STATE SALA_AGENT_STATE_POST_CMD SALA_AGENT_STATE_TIMEOUT SALA_STACKSHOT_CHECKOUT SALA_AGENT_STATE_TRANSCRIPTS; do
     grep -q "^#$k=" "$ROOT/config.example" && ok "config.example lists $k" || bad "config.example lacks $k"
 done
-grep -q 'agent-state.json' "$ROOT/lib/heartbeat.sh" && grep -q 'agent-state.json' "$ROOT/docs/heartbeat-store.md" && ok "the heartbeat header and docs/heartbeat-store.md name the file" || bad "docs"
+grep -q 'agent-state.json' "$LIB_HEARTBEAT" && grep -q 'agent-state.json' "$ROOT/docs/heartbeat-store.md" && ok "the heartbeat header and docs/heartbeat-store.md name the file" || bad "docs"
 
 echo "== PARITY with stackshot's own reader (the real checkout, when this machine has it)"
 RPY="$REAL_SS/.venv/bin/python"

@@ -23,6 +23,7 @@
 #     registry's published file and list carry the new name even before it, and `sessions check` treats an old word in a row as drift.
 # No tmux server is started (the private socket never exists), no pane is touched, the live state is never read: isolated HOME.
 # The end-to-end relaunch from an old row and from the typed old word is in tests/aws-platform-lane.sh. Usage: bash tests/lane-rename.sh (exit 0 = pass; ~20 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
 unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR
@@ -30,6 +31,8 @@ unset AWS_PROFILE AWS_REGION CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY CLA
 for v in $(compgen -v | grep -E '^SALA_LANE_(MAX|TEAM|API|BEDROCK|AWSPLATFORM)_'); do unset "$v"; done
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r sessions.py; export LIB_SESSIONS_PY_DIR=$LIB_DIR
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 as_op_unit   # the guarded verbs this suite runs (lane default) stand for the queue's runner
 mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$HOME/.aws"
@@ -43,7 +46,7 @@ eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   
 # a lane that can launch, so the typed forms reach their dry runs: a workspace id, the profile's header in a credentials file, a claude on PATH
 export SALA_LANE_AWSPLATFORM_WORKSPACE_ID=wrkspc_01EXAMPLE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE="$HOME/.aws/credentials"
 printf '[example-bedrock]\naws_access_key_id = DUMMYNOTREAL\n' > "$HOME/.aws/credentials"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 snapf() { local _f _o=""; for _f in "$@"; do _o="$_o|$(slurp "$_f")"; done; printf "%s" "$_o"; }   # the text of each file, to compare before and after (the shell reads, no md5sum process)
 STATE="$SALA_STATE_DIR"; mkdir -p "$STATE"
 OLD=awsplatform; NEW=aws-platform
@@ -170,7 +173,7 @@ JSON
 cp "$SALA_LANES" "$HOME/lanes.orig"; cp "$SALA_LANE_DEFAULT_FILE" "$HOME/default.orig"; cp "$SALA_LANE_STATE" "$HOME/state.orig"; cp "$SALA_LANE_LOG" "$HOME/log.orig"; cp "$SALA_SESSIONS_FILE" "$HOME/reg.orig"
 SUMS=$(snapf "$SALA_LANES" "$SALA_LANE_DEFAULT_FILE" "$SALA_LANE_STATE" "$SALA_LANE_LOG" "$SALA_SESSIONS_FILE")
 # the registry reads the new name before any migration: the published file and the list
-python3 -I - "$ROOT/lib" "$SALA_SESSIONS_FILE" <<'PY' && ok "the registry's published file carries aws-platform for an old row (live and retired), and a stored max as subscription-1" || bad "export_doc"
+python3 -I - "$LIB_SESSIONS_PY_DIR" "$SALA_SESSIONS_FILE" <<'PY' && ok "the registry's published file carries aws-platform for an old row (live and retired), and a stored max as subscription-1" || bad "export_doc"
 import sys, json
 sys.path.insert(0, sys.argv[1]); import sessions
 d = sessions.export_doc(sys.argv[2], "m", "t")
@@ -210,7 +213,7 @@ out=$("$SALA" lane --help --full 2>&1); grep -q 'lane --migrate' <<< "$out" && o
 
 echo "== 7. the registry: an old word in a row is drift"
 printf 'a\t%s\n' $OLD > "$SALA_LANES"
-python3 -I - "$ROOT/lib" <<'PY' && ok "sessions.norm_lane and table_fields read the old word as aws-platform (so sessions check sees a registry row that still says it as different from the table, and rewrites it)" || bad "sessions.py helpers"
+python3 -I - "$LIB_SESSIONS_PY_DIR" <<'PY' && ok "sessions.norm_lane and table_fields read the old word as aws-platform (so sessions check sees a registry row that still says it as different from the table, and rewrites it)" || bad "sessions.py helpers"
 import sys
 sys.path.insert(0, sys.argv[1]); import sessions
 assert sessions.norm_lane("awsplatform") == "aws-platform" and sessions.norm_lane("max") == "subscription-1" and sessions.norm_lane("team") == "subscription-2" and sessions.norm_lane("api") == "api" and sessions.migrated_lane("max") == "max" and sessions.migrated_lane("awsplatform") == "aws-platform" and sessions.norm_lane(None) is None

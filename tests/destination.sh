@@ -11,16 +11,19 @@
 #    config.example does not itself name (its examples) beyond a tiny generic list. A name that was real once and is gone fails here.
 # A temporary HOME and config; nothing outside them is touched, nothing is sent.
 # Usage: bash tests/destination.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r op.sh; export LIB_OP=$LIB_FILE
 export HOME=$(mktemp -d)
 trap 'rm -rf "$HOME"' EXIT
 unset BRIEFING_CHANNEL SALA_NOTIFY_CHANNEL BRIEFING_BOT_APP_SALA_ADMIN BRIEFING_BOT_APP_REPORTS SALA_NOTIFY_CMD SALA_WATCH_NOTIFY_CMD
 export SALA_CONFIG=$HOME/config
 
 dest() {  # <notify command> → what sala_post_destination says, in a clean shell that sources lib/common.sh
-    ( export SALA_ROOT="$ROOT" SALA_NOTIFY_CMD="$1"; . "$ROOT/lib/common.sh" >/dev/null 2>&1; sala_post_destination )
+    ( export SALA_ROOT="$ROOT" SALA_NOTIFY_CMD="$1"; . "$LIB_COMMON" >/dev/null 2>&1; sala_post_destination )
 }
 POST="sh $ROOT/contrib/briefing/post-stdin.sh"
 
@@ -44,8 +47,8 @@ printf 'BRIEFING_BOT_APP_SALA_ADMIN=bad.name\n' > "$SALA_CONFIG"
 got=$(dest "$POST"); [ "$got" = "Slack: not configured" ] && ok "a value that is no app name: not configured" || bad "bad name: [$got]"
 
 # the two lines of lib/op.sh print the resolved words and no literal
-q=$(grep -c 'one post (\$(sala_post_destination))' "$ROOT/lib/op.sh"); [ "$q" = 1 ] && ok "op's queue line prints sala_post_destination" || bad "queue line: $q"
-q=$(grep -c 'the result is also posted: \$(sala_post_destination)' "$ROOT/lib/op.sh"); [ "$q" = 1 ] && ok "op's inbox line prints sala_post_destination" || bad "inbox line: $q"
+q=$(grep -c 'one post (\$(sala_post_destination))' "$LIB_OP"); [ "$q" = 1 ] && ok "op's queue line prints sala_post_destination" || bad "queue line: $q"
+q=$(grep -c 'the result is also posted: \$(sala_post_destination)' "$LIB_OP"); [ "$q" = 1 ] && ok "op's inbox line prints sala_post_destination" || bad "inbox line: $q"
 
 # ── the scan ──
 cd "$ROOT" || exit 1

@@ -12,9 +12,13 @@
 #   (h) staged: a session that sleeps wakes for a line that is only on the second board, and is not put to sleep while one waits there.
 # SAFETY: no kill, no tmux, no process is started but the fake client and the helpers; HOME and every file are in one mktemp -d, held with flock and removed on exit.
 # Usage: bash tests/inboxboards2.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r inboxhold.py; export LIB_INBOXHOLD_PY=$LIB_FILE
+lib_r wrapup.sh; export LIB_WRAPUP=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-inboxboards2.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 exec 7< "$T"; flock -n 7 2>/dev/null
@@ -22,14 +26,15 @@ export HOME="$T/home"; mkdir -p "$HOME/.claude"
 unset SALA_INBOX_CACHE_DIR XDG_STATE_HOME XDG_CONFIG_HOME TMUX TMUX_PANE STACKSHOT_URL STACKSHOT_CONFIG ANCHOR_PUSH_MODE SALA_STACKSHOT_DIR SALA_STACKSHOT_INBOX FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON
 export SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_INBOX_HOLD_DIR="$T/hold" FAKE_INBOX_DIR="$T/fake" SALA_INBOX_TIMEOUT=2 SALA_INBOX_BREAKER=0 SALA_INBOX_MODE=files
 FC="$ROOT/tests/fake-inbox-client.py"; export SALA_STACKSHOT_CLIENT="$FC"
-. "$ROOT/lib/common.sh"; . "$ROOT/lib/wrapup.sh"
+# shellcheck source=/dev/null
+. "$LIB_COMMON"; . "$LIB_WRAPUP"
 LEDGER="$SALA_INBOX_LEDGER"; SEEN="$SALA_STATE_DIR/inbox-held-unaccounted.tsv"
 st_set() { :; }; wlog() { :; }
 case "$LEDGER" in "$T"/*) ;; *) bad "the ledger is outside the sandbox: $LEDGER"; exit 1 ;; esac
 case "$SEEN" in "$T"/*) ;; *) bad "the first-seen file is outside the sandbox: $SEEN"; exit 1 ;; esac
 CALLS="$FAKE_INBOX_DIR/calls.log"
 NAME=session-a U=33333333-0000-4000-8000-000000000003
-helper() { SALA_INBOX_CLIENT=$FC python3 -I -S "$ROOT/lib/inboxhold.py" "$@"; }
+helper() { SALA_INBOX_CLIENT=$FC python3 -I -S "$LIB_INBOXHOLD_PY" "$@"; }
 reset() { rm -rf "$HOME/.local/state/salamander/inbox-boards.json" "$FAKE_INBOX_DIR" "$SALA_INBOX_HOLD_DIR" "$SEEN"; mkdir -p "$(dirname "$LEDGER")" "$(dirname "$SEEN")"; : > "$LEDGER"; _INBOX_DOWN=0; INBOX_ORPHANS_FREED=()
     mkdir -p "$FAKE_INBOX_DIR/inbox/msg" "$FAKE_INBOX_DIR/inbox/hub" "$FAKE_INBOX_DIR/boards/second/inbox/msg" "$FAKE_INBOX_DIR/boards/second/inbox/hub"
     export SALA_INBOX_BOARDS=second SALA_INBOX_MODE=files SALA_INBOX_TIMEOUT=2 SALA_INBOX_BREAKER=0; unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON; }

@@ -11,6 +11,7 @@
 # tmux socket and a stub stackshot client: the pane is made on the lead's lane and the name is registered with stackshot through the gate.
 # stackshot's project record is a file this suite writes; no real session, pane, page, message or unit is touched.
 # Usage: bash tests/autospawn.sh   (exit 0 = pass; ~40 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_SPAWN_REGISTER \
@@ -18,6 +19,9 @@ unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WO
       SALA_OP_AUTOSPAWN_CAP_PROJECT SALA_OP_AUTOSPAWN_CAP_TOTAL SSH_CONNECTION SSH_CLIENT
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, uuid, has, slurp; the lane variables unset
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r op.sh; export LIB_OP=$LIB_FILE
+lib_r templates/auto-engineer-mandate.md; export LIB_AUTO_ENGINEER_MANDATE_MD=$LIB_FILE
 export SALA_SCOPES="example demo gamma" SALA_DEFAULT_SCOPE=gamma SALA_PAGE_DIRS="projects example"
 TD=""
 cleanup() {   # the trap is set before the folder is made
@@ -100,7 +104,7 @@ export SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_POLL=1 SALA_OP_LOCK_WAIT=5 SAL
 SALA="$COPY/bin/salamander"; SOCK="sala-autospawn-$$"; T="tmux -L $SOCK -f /dev/null"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"; MANDATES="$SALA_STATE_DIR/mandates"; AUTO="$SALA_STATE_DIR/auto"; TSV="$SALA_STATE_DIR/autospawn.tsv"
 export SALA_OP_QUEUE=off   # markers are taken and kept, nothing starts them (the suite runs one itself near the end)
 mval() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; awk -F= -v k="$2" '$1==k {print substr($0, length(k)+2); exit}' "$f" 2>/dev/null; }
@@ -127,8 +131,9 @@ setconf() { printf '%s\n' "$@" > "$HOME/.config/salamander/config"; }   # <KEY=v
 confdef() { setconf SALA_OP_AUTOSPAWN=on SALA_OP_AUTOSPAWN_FROM=203.0.113.9; }
 confdef; echo 192.0.2.10 > "$HOME/own-addrs"
 mkdir -p "$COPY" && cp -r "$ROOT/bin" "$ROOT/lib" "$ROOT/contrib" "$ROOT/mod" "$COPY/" || { echo "cannot copy the checkout"; exit 1; }
-sed -i 's/^op_auto_logind() {/op_auto_logind_real() {/' "$COPY/lib/op.sh"
-cat >> "$COPY/lib/op.sh" <<COPYEND
+export COPY_COMMON="$COPY/${LIB_COMMON#"$ROOT"/}" COPY_OP="$COPY/${LIB_OP#"$ROOT"/}"   # the same files in the copy, which holds the stand-ins: never the checkout's
+sed -i 's/^op_auto_logind() {/op_auto_logind_real() {/' "$COPY_OP"
+cat >> "$COPY_OP" <<COPYEND
 op_auto_conf_file() { printf '%s\n' "$HOME/.config/salamander/config"; }
 op_auto_own_addrs() { cat "$HOME/own-addrs" 2>/dev/null; }
 op_auto_logind() {
@@ -160,9 +165,9 @@ tmux set-environment -g FAKE_LOG "$FAKE_LOG"
 mkdir -p "$AUTO" && rmdir "$AUTO"   # the folder is the door's to make
 
 echo "== lib/op.sh sourced under set -u (as the suites and the web tests do): SALA_ROOT unset still sources, and the template path follows SALA_ROOT when set"
-OUT=$(env -i PATH="$PATH" HOME="$HOME" ROOT="$ROOT" bash -c 'set -u; . "$ROOT/lib/common.sh"; . "$ROOT/lib/op.sh"; printf "%s" "$SALA_AUTO_TEMPLATE"' 2>&1); RC=$?
-[ "$RC" = 0 ] && [ "$OUT" -ef "$ROOT/lib/templates/auto-engineer-mandate.md" ] && [ -r "$OUT" ] && ok "sourced with SALA_ROOT unset; the template is the checkout's own" || bad "unset SALA_ROOT: rc=$RC — $OUT"
-OUT=$(env -i PATH="$PATH" HOME="$HOME" ROOT="$ROOT" SALA_ROOT=/elsewhere bash -c 'set -u; . "$ROOT/lib/common.sh"; . "$ROOT/lib/op.sh"; printf "%s" "$SALA_AUTO_TEMPLATE"' 2>&1)
+OUT=$(env -i PATH="$PATH" HOME="$HOME" ROOT="$ROOT" LIB_COMMON="$LIB_COMMON" LIB_OP="$LIB_OP" bash -c 'set -u; . "$LIB_COMMON"; . "$LIB_OP"; printf "%s" "$SALA_AUTO_TEMPLATE"' 2>&1); RC=$?
+[ "$RC" = 0 ] && [ "$OUT" -ef "$LIB_AUTO_ENGINEER_MANDATE_MD" ] && [ -r "$OUT" ] && ok "sourced with SALA_ROOT unset; the template is the checkout's own" || bad "unset SALA_ROOT: rc=$RC — $OUT"
+OUT=$(env -i PATH="$PATH" HOME="$HOME" ROOT="$ROOT" SALA_ROOT=/elsewhere LIB_COMMON="$LIB_COMMON" LIB_OP="$LIB_OP" bash -c 'set -u; . "$LIB_COMMON"; . "$LIB_OP"; printf "%s" "$SALA_AUTO_TEMPLATE"' 2>&1)
 [ "$OUT" = /elsewhere/lib/templates/auto-engineer-mandate.md ] && ok "SALA_ROOT set: the template path is under it" || bad "set SALA_ROOT: $OUT"
 
 echo "== the door is closed: exit 10, nothing queued, spawned or written"
@@ -217,7 +222,7 @@ setconf SALA_OP_AUTOSPAWN=on "SALA_OP_AUTOSPAWN_FROM=203.0.113.9 192.0.2.10"; pe
 echo 192.0.2.10 > "$HOME/own-addrs"; confdef; peer "yes 203.0.113.9 sshd anc"
 door --plan spawn --auto --item ops#101 --project projects/foo --lead gamma-foo-engineer --from stackshot-auto
 [ "$RC" = 0 ] && has "$OUT" "plan only" && ok "a non-local address in the file and the same peer from logind: accepted" || bad "non-local accepted: rc=$RC — $OUT"
-sed -n '/^op_auto_conf_file() {/,/^}/p' "$ROOT/lib/op.sh" > "$HOME/conffile.fn"
+sed -n '/^op_auto_conf_file() {/,/^}/p' "$LIB_OP" > "$HOME/conffile.fn"
 OUT=$(HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent SALA_CONFIG=/nonexistent bash -c '. "$1"; op_auto_conf_file' x "$HOME/conffile.fn"); [ "$OUT" = "$(getent passwd "$(id -u)" | cut -d: -f6)/.config/salamander/config" ] && ok "the real config path is the password database's home, not \$HOME, SALA_CONFIG or XDG_*" || bad "conf path: $OUT"
 SSH_CONNECTION="198.51.100.7 50123 203.0.113.1 22" door --plan spawn --auto --item ops#101 --project projects/foo --lead gamma-foo-engineer --from stackshot-auto
 [ "$RC" = 0 ] && has "$OUT" "plan only" && ok "the allowed address from logind, whatever the caller's own SSH_CONNECTION says: accepted" || bad "accepted: rc=$RC — $OUT"
@@ -661,7 +666,7 @@ grep -q "^post project-agent-retire projects/foo $E1 " "$HOME/client-calls.txt" 
 
 echo "== the idle tick: only an idle engineer whose item is completed, once"
 resetauto; rm -f "$TSV" "$HOME"/item.mode; confdef
-tick() { OUT=$(SALA_AUTO_ITEM_CMD="bash $HOME/item-stub.sh" bash -c 'set -u; . "$SALA_ROOT/lib/common.sh"; . "$SALA_ROOT/lib/op.sh"; op_auto_idle_tick' 2>&1); RC=$?; }
+tick() { OUT=$(SALA_AUTO_ITEM_CMD="bash $HOME/item-stub.sh" bash -c 'set -u; . "$COPY_COMMON"; . "$COPY_OP"; op_auto_idle_tick' 2>&1); RC=$?; }
 mkreal ops#910 projects/bar gamma-bar-engineer 72 60; E2=$MKN
 mkreal ops#911 projects/baz gamma-baz-engineer 73 7200; E3=$MKN
 S0=$(state); itemmode completed
@@ -690,7 +695,7 @@ grep -q "auto idle retire of $E3 (item ops#911, idle 1[0-9][0-9] min): queued" "
 # the tick's own call is accepted only from inside the tick: a plain shell that sets the variable itself is refused
 OUT=$(OP_AUTO_TICK=1 "$SALA" op retire "$E2" --auto --item ops#910 --from sala-watch 2>&1); RC=$?
 [ "$RC" = 10 ] && ok "OP_AUTO_TICK=1 exported into a plain sala call: refused" || bad "env tick: rc=$RC — $OUT"
-OUT=$(bash -c 'set -u; . "$SALA_ROOT/lib/common.sh"; . "$SALA_ROOT/lib/op.sh"; OP_AUTO_TICK=1; export OP_AUTO_TICK; op_main retire "$1" --auto --item ops#910 --from sala-watch' x "$E2" 2>&1); RC=$?
+OUT=$(bash -c 'set -u; . "$COPY_COMMON"; . "$COPY_OP"; OP_AUTO_TICK=1; export OP_AUTO_TICK; op_main retire "$1" --auto --item ops#910 --from sala-watch' x "$E2" 2>&1); RC=$?
 [ "$RC" = 10 ] && ok "OP_AUTO_TICK exported inside a sourced call: refused" || bad "exported tick: rc=$RC — $OUT"
 tmux kill-session -t "=$E2" 2>/dev/null; tmux set-environment -g FAKE_IDLE_AGE 60
 
