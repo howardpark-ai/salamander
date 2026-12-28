@@ -262,8 +262,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         if waiting:     # one that was pulled back into the input line (an Up nothing here accounted for) is in no queue: told, with its text
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in waiting))
             for mid in OB.popped_ids(waiting, ops):
-                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None, why="pulledBack",
-                                 error=pulled_back())
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None,
+                                 why="pulledBack", error=pulled_back())
         gone = [e for e in queued if e["id"] in dead and e["id"] not in took]
         if gone:
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in gone if e.get("sentAt")) - OB.SLACK_MS)

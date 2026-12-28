@@ -417,7 +417,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     st.outbox.update(name, mid, keptBox=pane)      # on disk, so that no sender clears this line, even after a restart
                     if mid in popped:      # the answer says withdrawn, and the message is in that line too: told on the page, with its text
                         x, _new = st.outbox.add(name, st.outbox.get(name, mid)["text"], [])
-                        st.outbox.update(name, x["id"], state=OB.FAILED, why="takeBackStillThere", error=TAKE_BACK_STILL_THERE, keptBox=pane)
+                        st.outbox.update(name, x["id"], state=OB.FAILED, why="takeBackStillThere",
+                                         error=TAKE_BACK_STILL_THERE, keptBox=pane)
                     log.warning("outbox: %s: the input box could not be read whole after a take-back; left as it is, %d messages failed, text kept",
                                 name, len(lost))
                 else:

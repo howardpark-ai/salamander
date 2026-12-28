@@ -88,7 +88,7 @@
     return out;
   }
   const signature = (p) => {
-    if (p.status !== "waiting") return JSON.stringify([p.status, p.error || ""]);
+    if (p.status !== "waiting") return JSON.stringify([p.status, p.why || "", p.httpStatus || ""]);
     const v = view(p);
     return JSON.stringify([p.status, v.words, v.reason, v.buttons.map((b) => b[0])]);
   };

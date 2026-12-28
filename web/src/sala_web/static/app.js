@@ -3867,8 +3867,8 @@ function settleHeld(asked) {
     if (!isSleeping(s)) releaseHeld(name);
   }
 }
-function failHeld(name, why) {
-  for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) { p.status = "failed"; p.why = why; p.hold = false; redrawPending(p); }
+function failHeld(name, why, httpStatus) {
+  for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) { p.status = "failed"; p.why = why; p.httpStatus = httpStatus; p.hold = false; redrawPending(p); }
   persistHeld();
 }
 async function releaseHeld(name) {
@@ -3889,7 +3889,7 @@ async function releaseHeld(name) {
         out = await deliver(p);
         if (out === "notReady") await sleep(HELD_READY_POLL_MS);
       } while (out === "notReady" && !p.merged && p.status === "sending");
-      if (p.status === "failed") { failHeld(name, p.error); return; }   // the rest wait on the first: Retry or Edit on each
+      if (p.status === "failed") { failHeld(name, p.why, p.httpStatus); return; }   // the rest wait on the first: Retry or Edit on each
     }
   } finally { releasing.delete(name); }
 }
@@ -4997,12 +4997,9 @@ const PEND_WHY = {
 const failedLine = (p) => tl(isBang(p.text) ? "app.pend.why.bang" : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other",
   { status: p.httpStatus || "" });
 // a send's refusal as an error that carries its code; a request that got no answer (fetch throws a TypeError) is "noNet"
-function refusal(r, d) {
-  return Object.assign(new Error(d.error || ""), { why: d.why || (d.error ? null : "noReason"), httpStatus: `${r.status} ${r.statusText}`.trim() });
-}
-function failPend(p, e) {
-  Object.assign(p, { status: "failed", why: e instanceof TypeError ? "noNet" : e.why || null, httpStatus: e.httpStatus });
-}
+const refusal = (r, d) =>
+  Object.assign(new Error(d.error || ""), { why: d.why || (d.error ? null : "noReason"), httpStatus: `${r.status} ${r.statusText}`.trim() });
+const failPend = (p, e) => Object.assign(p, { status: "failed", why: e instanceof TypeError ? "noNet" : e.why || null, httpStatus: e.httpStatus });
 
 function pendingNode(p) {
   // the turn of a tap on a ready row is the short muted bubble (tapBubble) while it waits too: nothing else of it is drawn here (its state is the row's: Waiting, and its Cancel)

@@ -187,7 +187,8 @@ def send_core(st, settings):
             await MB.fill(settings, s.pid, "", "replace")
             log.info("send: the pane's box did not take the message through the mod; cleared, nothing sent")
             # noEnter: no Enter was pressed, so the message may be typed again. Not so on a retry: an earlier Enter was.
-            return JSONResponse({"ok": False, "error": NOT_SUBMITTED, "why": "notTaken", "noEnter": not retry}, status_code=409), None
+            body = {"ok": False, "error": NOT_SUBMITTED, "why": "notTaken", "noEnter": not retry}
+            return JSONResponse(body, status_code=409), None
         return await _enter_by_mod(s.pid, pane, want, resubmitted=False), None
 
     async def _enter_by_mod(pid: int, pane: str, want: str, resubmitted: bool) -> Response:
@@ -246,7 +247,8 @@ def send_core(st, settings):
         offer = f"answer with one of {', '.join(options)}, or esc; nothing sent"
         if paths or not (answer in options or answer.lower() == "esc"):
             if answer.isdigit() and not paths:
-                return _err(409, f"a dialog is open in the pane and {answer} is not one of its options: {offer}", why="dialog"), None
+                error = f"a dialog is open in the pane and {answer} is not one of its options: {offer}"
+                return _err(409, error, why="dialog"), None
             return _err(409, f"a dialog is open in the pane: {offer}", why="dialog"), None
         key = "Escape" if answer.lower() == "esc" else answer
         await T.send_key(settings, pane, key)
