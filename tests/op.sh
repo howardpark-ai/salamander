@@ -32,7 +32,7 @@ lib_r op.sh; export LIB_OP=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/anc"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
+mkdir -p "$HOME/.local/share/claude/versions"; fake_claude "$HOME/.local/share/claude/versions/9.9.9" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"   # as the CLI installs it: the launcher target's name is the version
 LAUNCHES="$HOME/systemd-run.txt"; KICKS="$HOME/systemctl.txt"
 cat > "$HOME/.local/bin/systemd-run" <<'EOF'

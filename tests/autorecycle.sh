@@ -22,7 +22,7 @@ export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work"
 touch "$HOME/.claude/salamander-rc.stopped"
-cc -o "$HOME/.local/bin/claude" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
+fake_claude "$HOME/.local/bin/claude" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 LAUNCHES="$HOME/launches.txt"
 cat > "$HOME/.local/bin/systemd-run" <<EOF
 #!/bin/sh

@@ -14,7 +14,7 @@ as_op_unit   # the guarded verbs this suite runs itself stand for the queue's ru
 HOLD="$HOME/.local/state/stackshot/anchor-hub"   # the default SALA_INBOX_HOLD_DIR: present, so holds are taken and released
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOLD"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-cc -o "$HOME/.local/bin/claude" "$ROOT/tests/fake-claude.c"
+fake_claude "$HOME/.local/bin/claude"
 export PATH="$HOME/.local/bin:$PATH"; FAKE_LOG="$HOME/fake.log"
 SOCK="sala-phases-$$"; T="tmux -L $SOCK -f /dev/null"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)

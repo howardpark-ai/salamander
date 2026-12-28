@@ -24,7 +24,7 @@ cleanup() {
 as_op_unit
 mkdir -p "$HOME/bin" "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.local/share/claude/versions"
 touch "$HOME/.claude/salamander-rc.stopped"
-cc -o "$FBIN" "$ROOT/tests/fake-claude.c" || exit 1
+fake_claude "$FBIN" || exit 1
 ln -s "$FBIN" "$HOME/.local/bin/claude"
 printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"   # watch launches nothing
 cat > "$HOME/bin/ssh" <<'EOF'

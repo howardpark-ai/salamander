@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/run.sh — runs the suites side by side. Each suite already runs in its own temporary HOME on its own private
-# tmux socket (sala-<suite>-$$) with its own compiled fake claude, so they share nothing and run concurrently.
+# tmux socket (sala-<suite>-$$) with its own copy of the compiled fake claude, so they share nothing and run concurrently.
 # Usage: bash tests/run.sh [-j N] [--shard K/N] [--list [--describe]] [suite…]
 #   no suite named: every tests/*.sh except lib.sh, run.sh, count-procs.sh and suitemap.sh (a new suite is picked up by its file alone;
 #   the tools are listed in the `case` below, in count-procs.sh and in suitemap.sh's TOOLS: the three lists must agree)
@@ -80,6 +80,12 @@ par=(); ser=()
 for s in "${suites[@]}"; do case " ${SERIAL[*]-} " in *" $s "*) ser+=("$s") ;; *) par+=("$s") ;; esac; done
 
 OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
+# The fake claude is compiled once here and each suite copies it (tests/lib.sh, fake_claude). A build that fails leaves the
+# variable unset: each suite then compiles its own and shows the compiler's error.
+unset SALA_TEST_FAKE_CLAUDE
+if [ -f "$ROOT/tests/fake-claude.c" ] && cc -o "$OUT/fake-claude" "$ROOT/tests/fake-claude.c" -lpthread 2>/dev/null; then
+    export SALA_TEST_FAKE_CLAUDE="$OUT/fake-claude"
+fi
 : > "$OUT/.t0"   # the run's start: scratch newer than this, left in the temp folder at the end, is named below
 SPIDS=()   # the background subshell of each suite started, for cancel
 cancel() {  # INT, TERM or HUP: stop the suites the way their own timeout would (SIGTERM to the timeout, which hands it on), wait for their cleanup

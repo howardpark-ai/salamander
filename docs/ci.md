@@ -171,7 +171,7 @@ Actions storage.
 
 It exits 1 when any suite failed. A single suite still runs on its own (`bash tests/ledger.sh`). They need `tmux`, a C
 compiler (`cc`, for `tests/fake-claude.c`), `python3` and `flock`. Each runs in a temporary `HOME` on a private tmux
-socket (`sala-<suite>-<pid>`, removed at the end) with its own compiled fake `claude`, so they share nothing, run in
+socket (`sala-<suite>-<pid>`, removed at the end) with its own copy of the compiled fake `claude`, so they share nothing, run in
 parallel, and are safe to run on the coordinator machine next to the live sessions. `run.sh` stops a suite that runs past
 `SALA_SUITE_TIMEOUT` seconds (default 1200) and reports it as failed with exit 124, so a hang costs a red suite and its
 output, not the CI job's 90 minutes. **The CI runners can differ from the coordinator machine**: a suite never
@@ -184,6 +184,8 @@ names a host that exists as a fixture (a fleet host named like the box it runs o
   (`: "${SALA_X:=default}"`), and `tests/lib.sh` sets it short (the list and the values are at its top). A new wait in
   `lib/` that a suite runs into gets the same treatment, never a longer test;
 - `ok`, `bad`, `waitfor '<condition>' [half-seconds]`, and `fake_up <name>…` (wait until the fake `claude` runs);
+- `fake_claude <path>` puts the compiled fake `claude` at `<path>`: `run.sh` builds it once per run and each suite copies
+  it; a suite run alone compiles its own;
 - load-proof waits: `waitfor` checks at once, then backs off from 0.1 s to 1 s, and its bound is stretched by
   `load_factor` (1 + the 1-minute load per CPU, at most 6) so a busy box does not fail a check that only needed more
   time; `scale <secs>` does the same for a bound of your own; `nap <secs>` waits without starting a `sleep`;
