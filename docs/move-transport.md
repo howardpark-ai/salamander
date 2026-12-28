@@ -98,8 +98,9 @@ has not committed, so the move is undone. A cut during `finish` leaves the desti
 Nobody has to do anything about it, nor after a power loss on either machine: `salamander watch` (its timer, every two minutes) runs
 `salamander move --settle` on each machine for the moves that are unfinished there, and each side finishes or undoes its half by the owner record.
 It writes `salamander-move.log`. A side that cannot tell yet (the owner record or the other machine does not answer) changes nothing and tries
-again at the next run. One case waits for the machine that sent: a copy that is staged while the record still has the session moving there stays
-until that machine is back.
+again at a later run. While the unfinished moves on a machine stay the same, the watch starts three runs at successive ticks and then leaves longer
+gaps between them, up to 30 minutes, saying so in its log; a new or changed one starts that over. One case waits for the machine that sent: a copy
+that is staged while the record still has the session moving there stays until that machine is back.
 
 ## Design note: out of a VM, and from VM to VM
 

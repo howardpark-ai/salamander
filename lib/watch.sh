@@ -1296,12 +1296,29 @@ question_sweep_tick() {
 # there is one here, `sala move --settle` runs as its own transient unit, sala-auto-movesettle: it finishes or undoes each by the owner record, skips one that a run
 # is at work on, and changes nothing where the record or the other machine does not answer, which the next tick tries again. It waits for the pane map and for the
 # panes: a freeze (a recycle, a reboot), a resurrect restore, and a tmux server that tmux.service is still to bring up. RuntimeMaxSec bounds a transfer that hangs.
+# A MOVE THAT SETTLE LEAVES AS IT IS (a staged copy whose move never committed, a record or machine that does not answer) is still tried, at longer gaps: three
+# runs at successive ticks, then 4, 8, 16 and from there 30 minutes apart. It is never given up, since a commit made elsewhere changes nothing here. An unfinished
+# move that is new, or whose journal or arrival record changed, starts the count again. $tries holds the count and what was unfinished; its mtime is the last run.
 move_settle_tick() {
-    local d any=""
-    for d in "$SALA_STATE_DIR"/moves/*/ "$SALA_STATE_DIR"/moves-in/*/ "$SALA_STATE_DIR"/moves-in/.arrivals/*; do [ ! -e "$d" ] || any=1; done
-    [ -n "$any" ] && ! ledger_frozen && ! pgrep_mine 'tmux-resurrect/scripts/[r]estore.sh' >/dev/null || return 0
+    local d f sig="" tries="$SALA_STATE_DIR/movesettle.tries" n="" was="" gap
+    for d in "$SALA_STATE_DIR"/moves/*/ "$SALA_STATE_DIR"/moves-in/*/ "$SALA_STATE_DIR"/moves-in/.arrivals/*; do
+        [ -e "$d" ] || continue
+        f=$d; [ ! -d "$d" ] || f=${d}journal
+        sig+="$d"$'\n'; [ ! -f "$f" ] || sig+="$(cat "$f" 2>/dev/null)"$'\n'
+    done
+    [ -n "$sig" ] || { rm -f "$tries"; return 0; }
+    ! ledger_frozen && ! pgrep_mine 'tmux-resurrect/scripts/[r]estore.sh' >/dev/null || return 0
     tmux_server_up || ! systemctl --user cat tmux.service >/dev/null 2>&1 || return 0
     systemctl --user is-active --quiet sala-auto-movesettle 2>/dev/null && return 0   # the last one is still at work
+    sig=$(cksum <<< "$sig"); sig=${sig// /-}
+    read -r n was 2>/dev/null < "$tries"
+    [ "$was" = "$sig" ] && [[ $n =~ ^[0-9]+$ ]] || n=0
+    if [ "$n" -ge 3 ]; then
+        gap=$((240 << (n < 6 ? n - 3 : 3))); [ "$gap" -le 1800 ] || gap=1800
+        [ $(( $(date +%s) - $(stat -c %Y "$tries") )) -ge "$gap" ] || return 0
+        wlog "moves: still unfinished after $n settle runs — run again, at gaps of up to 30 minutes; what each run said is in salamander-move.log"
+    fi
+    echo "$((n + 1)) $sig" > "$tries"
     wd_launch --fixed movesettle "$SALA_LOG_DIR/salamander-move.log" move --settle -- -p RuntimeMaxSec=21600 "--setenv=PATH=$(dirname "$SALA_CLAUDE"):$PATH" \
         || wlog "moves: systemd-run refused to launch sala-auto-movesettle — tried again at the next tick"
     return 0
