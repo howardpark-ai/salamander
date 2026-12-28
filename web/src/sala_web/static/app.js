@@ -3863,12 +3863,12 @@ function settleHeld(asked) {
   for (const name of names) {
     if (asked && !asked.has(name)) continue;
     const s = state.byName.get(name);
-    if (!s) { failHeld(name, tl("app.pend.notLive")); continue; }
+    if (!s) { failHeld(name, "notLive"); continue; }
     if (!isSleeping(s)) releaseHeld(name);
   }
 }
 function failHeld(name, why) {
-  for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) { p.status = "failed"; p.error = why; p.hold = false; redrawPending(p); }
+  for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) { p.status = "failed"; p.why = why; p.hold = false; redrawPending(p); }
   persistHeld();
 }
 async function releaseHeld(name) {
@@ -4984,6 +4984,26 @@ function dropPending(p, { keepImages = false } = {}) {
   if (p.ob) SalaWaiting.forget(p);
 }
 
+// Why a message failed, in the page's own words, by the "why" code the server or the page gave it. A code not listed here,
+// or none, gets one line that names no reason: the server's English is never shown. A "!" command has no Retry button.
+const PEND_WHY = {
+  unsure: "app.pend.unsure", notTaken: "app.pend.notTaken", lost: "app.pend.why.lost", fileMissing: "app.pend.why.fileMissing",
+  unknownCommand: "app.pend.why.unknownCommand", pulledBack: "app.pend.why.pulledBack", takeBackUnread: "app.pend.why.takeBackUnread",
+  takeBackStillThere: "app.pend.why.takeBackStillThere", takeBackUnconfirmed: "app.pend.why.takeBackUnconfirmed",
+  takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
+  notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
+  noInput: "app.pend.why.noInput", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
+};
+const failedLine = (p) => tl(isBang(p.text) ? "app.pend.why.bang" : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other",
+  { status: p.httpStatus || "" });
+// a send's refusal as an error that carries its code; a request that got no answer (fetch throws a TypeError) is "noNet"
+function refusal(r, d) {
+  return Object.assign(new Error(d.error || ""), { why: d.why || (d.error ? null : "noReason"), httpStatus: `${r.status} ${r.statusText}`.trim() });
+}
+function failPend(p, e) {
+  Object.assign(p, { status: "failed", why: e instanceof TypeError ? "noNet" : e.why || null, httpStatus: e.httpStatus });
+}
+
 function pendingNode(p) {
   // the turn of a tap on a ready row is the short muted bubble (tapBubble) while it waits too: nothing else of it is drawn here (its state is the row's: Waiting, and its Cancel)
   if (SalaWaiting.isReadyTap(p)) return el("div", { class: "msg user local pending ready-tap-msg " + p.status }, tapBubble(SalaWaiting.readyTapShort(p.sent || p.text)));
@@ -5006,7 +5026,7 @@ function pendingNode(p) {
     // waiting for the session it was sent to, which is asleep: the wake's state is the band's and the bubble's too; Edit takes the message back
     const w = waking.get(p.session);
     const failed = !!w && w.state === "failed";
-    box.append(el("div", { class: "note" + (failed ? " err" : ""), text: failed ? tl("app.pend.heldFailed", { name: shownName(p.session), why: w.error || "?" }) : tl("app.pend.held", { name: shownName(p.session) }) }),
+    box.append(el("div", { class: "note" + (failed ? " err" : ""), text: failed ? tl("app.pend.heldFailed", { name: shownName(p.session) }) : tl("app.pend.held", { name: shownName(p.session) }) }),
       el("div", { class: "note-actions" },
         ...(!w || failed ? [el("button", { type: "button", text: tl(failed ? "app.sleeping.retry" : "app.sleeping.wake"), onclick: () => wakeSleeper(p.session) })] : []),
         el("button", { type: "button", text: tl("app.pend.edit"), onclick: () => editPending(p) })));
@@ -5019,8 +5039,7 @@ function pendingNode(p) {
         el("pre", { class: "box-text", text: p.boxText }),
         ...(p.boxHidden ? [el("div", { class: "note", text: tl("app.pend.boxMore") })] : []));
     } else {
-      // a reason the server names (p.why) is said in the page's own words; any other keeps the server's
-      box.append(el("div", { class: "note err", text: p.why ? tl(p.why === "unsure" ? "app.pend.unsure" : "app.pend.notTaken") : tl("app.pend.notSent", { error: p.error }) }));
+      box.append(el("div", { class: "note err", text: failedLine(p) }));
     }
     box.append(
       el("div", { class: "note-actions" },
@@ -5079,7 +5098,7 @@ async function deliver(p, retry = false, replace = null) {
   state.sending = true; refreshSendButton();
   delete p.boxText; delete p.boxChanged; delete p.boxHidden;
   try {
-    if (!s) throw new Error(tl("app.pend.notLive"));
+    if (!s) throw Object.assign(new Error(), { why: "notLive" });
     const r = await fetch(`api/s/${s.pid}/send`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       // retry: this is the bubble's Retry, so a box that already holds this very message is submitted, not pasted again.
@@ -5091,7 +5110,7 @@ async function deliver(p, retry = false, replace = null) {
     const d = await r.json().catch(() => ({}));
     if (r.status === 409 && typeof d.boxText === "string") {  // text in the pane's box: show it, and offer Replace
       p.boxText = d.boxText; p.boxChanged = d.boxChanged === true; p.boxHidden = d.boxHidden === true;
-      throw new Error(d.error || tl("app.pend.noReason", { status: `${r.status} ${r.statusText}`.trim() }));
+      throw refusal(r, d);
     }
     if (r.status === 409 && d.duplicate) {  // the server already pasted this exact message moments ago: drop the copy
       p.merged = true; clearTimeout(p.timer); state.pending = state.pending.filter((x) => x !== p);
@@ -5101,7 +5120,7 @@ async function deliver(p, retry = false, replace = null) {
     }
     // a message that waited for a wake, asked again: the woken session's pane has no input box yet (nothing was typed), so it is asked again for a while
     if (r.status === 409 && d.noInputBox === true && p.ready && Date.now() < p.ready) return "notReady";
-    if (!r.ok || !d.ok) throw new Error(d.error || tl("app.pend.noReason", { status: `${r.status} ${r.statusText}`.trim() }));
+    if (!r.ok || !d.ok) throw refusal(r, d);
     if (d.dialogAnswer) {  // a keypress answering a dialog: it never shows in the transcript, so no bubble waits for it
       dropPending(p);
       setStatus(() => (d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
@@ -5120,7 +5139,7 @@ async function deliver(p, retry = false, replace = null) {
   } catch (e) {
     if (p.merged) return;
     // a request that never got an answer (fetch throws a TypeError: the server restarting, the connection lost) is told in words
-    p.status = "failed"; p.error = e instanceof TypeError ? tl("app.pend.noNet") : e.message || tl("app.pend.unknown"); redrawPending(p);
+    failPend(p, e); redrawPending(p);
   } finally {
     state.sending = false; refreshSendButton();
     if (p.hold && p.status !== "sending" && p.status !== "held") p.hold = false;   // its request is answered: nothing to keep for a reload
@@ -5560,7 +5579,7 @@ function leaveComposer() {
 // Edit; one that did arrive merges with the transcript's copy) and the files as chips.
 function keptForSignIn() {
   const unsent = state.pending.filter((p) => !p.hold && !p.mid && (p.status === "failed" || p.status === "sending")).map((p) => ({   // one with a mid is on the server
-    session: p.session, text: p.text, at: p.sentAt, error: p.status === "failed" ? p.error : tl("app.pend.noNet"), ...(p.ob ? { cid: p.cid } : {}),
+    session: p.session, text: p.text, at: p.sentAt, ...(p.status === "failed" ? { why: p.why, httpStatus: p.httpStatus } : { why: "noNet" }), ...(p.ob ? { cid: p.cid } : {}),
     images: p.images.map((im) => ({ name: im.name, file: im.file || { name: im.name, size: 0 } })) }));
   const files = attach.getUploads().filter((u) => u.name).map((u) => ({ name: u.name, fileName: u.fileName || u.name, size: u.size }));
   const text = getText(), long = state.selected && text.length > DRAFT_MAX ? { session: state.selected, text } : null;
@@ -5568,7 +5587,7 @@ function keptForSignIn() {
 }
 function restoreFromSignIn(kept) {
   for (const m of kept.unsent) {
-    const p = { id: ++pendingSeq, session: m.session, text: m.text, status: "failed", error: m.error, sentAt: m.at,
+    const p = { id: ++pendingSeq, session: m.session, text: m.text, status: "failed", why: m.why, httpStatus: m.httpStatus, sentAt: m.at,
                 ...(m.cid ? { ob: true, cid: m.cid } : {}), images: m.images.map((im) => ({ ...im, url: null })), };
     state.pending.push(p);
     redrawPending(p);

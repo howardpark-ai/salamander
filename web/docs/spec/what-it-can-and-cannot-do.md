@@ -206,7 +206,7 @@ Tests: `test_chat_links.py`, `test_md_rules.py`, `test_md_images.py`, `test_sent
   e.g. `WARNING:     sala-web: send refused: /api/s/<pid>/send 409 pane input box is not empty; nothing sent`. The reason is the
   response's own `error` text on one line, cut at 300 characters; the text that was typed, the text the pane's box held
   (`boxText`) and the bytes of a file are never written. uvicorn's access line says only "409 Conflict".
-  On the page, a send that fails shows "Not sent: <reason>"; an answer with no reason says so ("the server answered 409 Conflict
+  On the page, a failed message's line words the refusal's `why` code in the page's language; an answer with no reason says so ("the server answered 409 Conflict
   and gave no reason") and a request that got no answer says "the connection to the server was lost before it answered".
   The server's own 413 names the limit ("that image is over the limit of 20 MB for one image") for a body that still arrives
   over it. `tests/test_image_shrink.py` (headless Chromium) pins each of these.

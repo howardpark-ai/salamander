@@ -109,7 +109,7 @@ def test_a_message_the_cli_refused_is_failed_and_can_be_sent_again(chat):
     append(transcript(chat), [refusal("/demo")])
     assert until(lambda: state_of(chat, "/demo refused") == ["failed"]), chat.states()
     failed = chat.msgs()[0]
-    assert failed["error"]
+    assert failed["why"] == "unknownCommand"
     # the page's Retry: the failed one is withdrawn and posted again
     assert chat.client.post(f"/api/outbox/{NAME}/{failed['id']}/cancel").status_code == 200
     chat.post("/demo refused")

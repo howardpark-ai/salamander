@@ -66,7 +66,7 @@ def send_core(st, settings):
         state, now = T.input_box(fresh)
         if state == "text":
             return _box_refused(now, T.box_hidden(fresh), changed=T.shown_text(now) != replace, why=f"{why}; nothing typed")
-        return _err(409, f"{why}; nothing typed")
+        return _err(409, f"{why}; nothing typed", why="inputBox")
 
     async def _send_locked(s: S.Session, pane: str, text: str, paths: list[Path],
                            answered_before: str | None, retry: bool = False,
@@ -85,9 +85,9 @@ def send_core(st, settings):
         try:
             ppid = await T.pane_pid(settings, pane)
         except T.TmuxError as e:
-            return _err(409, f"pane {pane} not found ({e})"), None
+            return _err(409, f"pane {pane} not found ({e})", why="noPane"), None
         if not S.is_same_or_descendant(s.pid, ppid):
-            return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent"), None
+            return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent", why="noPane"), None
         captured = await T.capture(settings, pane)
         # the pane's mod, when it answers, says what the prompt box holds and whether a dialog holds the keys: the box is then
         # judged by the box itself and the screen only refuses (_send_by_mod); with no answer, or a send it does not take
@@ -125,7 +125,7 @@ def send_core(st, settings):
             state, box_text = T.input_box(captured)
             retry, hidden = False, T.box_hidden(captured)
             if state == "missing":
-                return _err(409, "the input box disappeared after it was cleared; nothing typed"), None
+                return _err(409, "the input box disappeared after it was cleared; nothing typed", why="inputBox"), None
         if T.shell_mode(captured) and text.lstrip().startswith(T.SHELL):
             # the box is already in shell mode (it starts with "!"): the command's own "!" would be a second one
             text = text.lstrip()[len(T.SHELL):]
@@ -167,7 +167,7 @@ def send_core(st, settings):
                 if MB.enter_safe(draft) != draft:      # the box holds the message with its backslash last: an Enter would only break the line
                     fixed = await MB.fill(settings, s.pid, MB.enter_safe(draft), "replace")
                     if fixed is None or not fixed.is_filled or MB.normalize(fixed.text) != MB.normalize(draft):
-                        return _err(409, NOT_SUBMITTED), None
+                        return _err(409, NOT_SUBMITTED, why="notTaken"), None
                 return await _enter_by_mod(s.pid, pane, MB.normalize(draft), resubmitted=True), None
             if clear_stray and replace is None and not retry:
                 replace = draft                    # not the owner's text: cleared (and logged) below, not refused (a Retry still is)
@@ -187,7 +187,7 @@ def send_core(st, settings):
             await MB.fill(settings, s.pid, "", "replace")
             log.info("send: the pane's box did not take the message through the mod; cleared, nothing sent")
             # noEnter: no Enter was pressed, so the message may be typed again. Not so on a retry: an earlier Enter was.
-            return JSONResponse({"ok": False, "error": NOT_SUBMITTED, "noEnter": not retry}, status_code=409), None
+            return JSONResponse({"ok": False, "error": NOT_SUBMITTED, "why": "notTaken", "noEnter": not retry}, status_code=409), None
         return await _enter_by_mod(s.pid, pane, want, resubmitted=False), None
 
     async def _enter_by_mod(pid: int, pane: str, want: str, resubmitted: bool) -> Response:
@@ -209,7 +209,7 @@ def send_core(st, settings):
         if held:
             await MB.fill(settings, pid, "", "replace")
             log.info("send: the Enter did not submit the box's text (an overlay may have taken it); cleared, not sent")
-            return _err(409, NOT_SUBMITTED)
+            return _err(409, NOT_SUBMITTED, why="notTaken")
         done = {"ok": True, "imagesPasted": 0, "imagesAttached": 0, "filesPasted": 0, "confirmedByMod": True}
         return JSONResponse({**done, "resubmitted": True} if resubmitted else done)
 
@@ -239,15 +239,15 @@ def send_core(st, settings):
             # nothing was typed. noInputBox lets the page tell a pane that is not ready yet (a session just woken, still loading its conversation)
             # from every other refusal, and ask again for a few seconds before it gives up
             return JSONResponse({"ok": False, "error": "no input box in the pane (a dialog or menu may be open); nothing sent",
-                                 "noInputBox": True}, status_code=409), None
+                                 "noInputBox": True, "why": "noInput"}, status_code=409), None
         if answered_before == dialog_text:
             return _duplicate(), None
         answer = text.strip()
         offer = f"answer with one of {', '.join(options)}, or esc; nothing sent"
         if paths or not (answer in options or answer.lower() == "esc"):
             if answer.isdigit() and not paths:
-                return _err(409, f"a dialog is open in the pane and {answer} is not one of its options: {offer}"), None
-            return _err(409, f"a dialog is open in the pane: {offer}"), None
+                return _err(409, f"a dialog is open in the pane and {answer} is not one of its options: {offer}", why="dialog"), None
+            return _err(409, f"a dialog is open in the pane: {offer}", why="dialog"), None
         key = "Escape" if answer.lower() == "esc" else answer
         await T.send_key(settings, pane, key)
         return JSONResponse({"ok": True, "dialogAnswer": key, "imagesPasted": 0, "imagesAttached": 0}), dialog_text
@@ -272,7 +272,7 @@ def send_core(st, settings):
         ok, why = await T.clear_box(settings, pane)
         log.info("send: the Enter did not submit the box's text (%s); %s, not sent", "an overlay or a line continuation may have taken it",
                  "cleared" if ok else f"could not clear it: {why}")
-        return _err(409, NOT_SUBMITTED)
+        return _err(409, NOT_SUBMITTED, why="notTaken")
 
     async def _paste_and_submit(pid: int, pane: str, state: str, text: str, paths: list[Path],
                                 retry_box: str | None = None,
@@ -312,7 +312,7 @@ def send_core(st, settings):
             # the screen cannot be read as a box: Enter only when the box's own text, from the pane's mod, is what was pasted
             pasted = " ".join(str(p) for p in paths) + (" " if paths and text.strip() else "") + (text if text.strip() else "")
             if await _mod_confirms(pid, captured, pasted, "paste") is None:
-                return _err(409, "the input box disappeared while pasting; pasted but not submitted")
+                return _err(409, NOT_SUBMITTED, why="notTaken")
             by_mod = True
         if not by_mod:
             held = await _enter_and_watch(pane, " ".join(str(p) for p in paths) + (" " if paths and text.strip() else "") + (text if text.strip() else ""))

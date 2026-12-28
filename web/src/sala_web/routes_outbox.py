@@ -74,7 +74,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if any(p is None for p in paths):
             return _err(400, "bad upload names")
         if any(not p.is_file() for p in paths):
-            return _err(400, "an uploaded file is missing")
+            return _err(400, "an uploaded file is missing", why="fileMissing")
         if not text.strip() and not paths:
             return _err(400, "nothing to send")
         if text.lstrip().startswith(T.SHELL):
@@ -142,7 +142,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = _outbox_name(request)
         s = await session_named(name) if name else None
         if not s:
-            return _err(404, "no session with that name")
+            return _err(404, "no session with that name", why="notLive")
         asked, name = name, OB.key_of(s)     # the list is kept under the session's id; the chat store (chatstore.py) still by the session's name
         try:
             body = await request.json()
@@ -157,7 +157,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if body.get("reply") is not None:
             return _err(400, "a reply to a line is no longer taken: the panel keeps no lines to answer; reload the page")
         if why := MV.why(settings.sala_state_dir, s.name):
-            return _err(409, why)
+            return _err(409, why, why="moving")
         try:
             passed = await _dialog_pass(s, text, paths)
             if passed is not None:
@@ -178,7 +178,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                             await _void_line(s.name, stored)
                         raise
         except T.TmuxError as e:
-            return _err(502, f"tmux failed: {e}")
+            return _err(502, f"tmux failed: {e}", why="tmux")
         return JSONResponse(_renamed({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, asked, s), headers={"Cache-Control": "no-store"})
 
     async def _void_line(session: str, line: str) -> None:
@@ -413,11 +413,11 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     lost = back + left + [x["id"] for x in others]
                     if not lost and mid not in popped and shown:      # nothing of sala's to hang it on: what can be seen is kept
                         lost = [st.outbox.add(name, shown, [])[0]["id"]]
-                    settle(lost, OB.FAILED, error=TAKE_BACK_UNREAD, keptBox=pane, **unsent)
+                    settle(lost, OB.FAILED, why="takeBackUnread", error=TAKE_BACK_UNREAD, keptBox=pane, **unsent)
                     st.outbox.update(name, mid, keptBox=pane)      # on disk, so that no sender clears this line, even after a restart
                     if mid in popped:      # the answer says withdrawn, and the message is in that line too: told on the page, with its text
                         x, _new = st.outbox.add(name, st.outbox.get(name, mid)["text"], [])
-                        st.outbox.update(name, x["id"], state=OB.FAILED, error=TAKE_BACK_STILL_THERE, keptBox=pane)
+                        st.outbox.update(name, x["id"], state=OB.FAILED, why="takeBackStillThere", error=TAKE_BACK_STILL_THERE, keptBox=pane)
                     log.warning("outbox: %s: the input box could not be read whole after a take-back; left as it is, %d messages failed, text kept",
                                 name, len(lost))
                 else:
@@ -426,7 +426,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     # a box that matched leaves nothing over, and nothing else of sala's can be in it
                     found, rest = ([False] * len(cands), []) if matched else OB.box_parts(shown, cands)
                     back += [x["id"] for x, here in zip(others, found[len(cands) - len(others):]) if here]
-                    settle(left, OB.FAILED, error=TAKE_BACK_UNCONFIRMED, **unsent)
+                    settle(left, OB.FAILED, why="takeBackUnconfirmed", error=TAKE_BACK_UNCONFIRMED, **unsent)
                     settle(back, OB.HELD, error="", resent=True, **unsent)
                     keep = bool(left)      # whether the box's text goes into the cleared-text log before it is cleared
                     # nothing was queued any more: the Up recalls an old prompt, which is no lost text when the session has it
@@ -442,7 +442,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                         log_cleared(s, shown)
                     for text in rest:
                         x, _new = st.outbox.add(name, text, [])
-                        st.outbox.update(name, x["id"], state=OB.FAILED, error=TAKE_BACK_STRAY)
+                        st.outbox.update(name, x["id"], state=OB.FAILED, why="takeBackStray", error=TAKE_BACK_STRAY)
                     if rest:
                         log.warning("outbox: %s: %d pieces of text in the input box after a take-back are no message taken back; kept as failed",
                                     name, len(rest))
@@ -522,7 +522,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = _outbox_name(request)
         s = await session_named(name) if name else None
         if not s:
-            return _err(404, "no session with that name")
+            return _err(404, "no session with that name", why="notLive")
         asked, name = name, OB.key_of(s)     # the list is kept under the session's id; the chat store (chatstore.py) still by the session's name
         try:
             body = await request.json()
@@ -533,7 +533,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return got
         text, names, _paths = got
         if why := MV.why(settings.sala_state_dir, s.name):     # before the old one is withdrawn
-            return _err(409, why)
+            return _err(409, why, why="moving")
         old = st.outbox.get(name, request.path_params["mid"])
         if old is None:
             return _err(404, "no such message")
@@ -553,7 +553,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         try:
             view = await enqueue(name, s, CK.stamp(text, _client(request)), names, None)
         except T.TmuxError as e:
-            return _err(502, f"tmux failed: {e}")
+            return _err(502, f"tmux failed: {e}", why="tmux")
         return JSONResponse(_renamed({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, asked, s),
                             headers={"Cache-Control": "no-store"})
 
