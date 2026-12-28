@@ -239,7 +239,7 @@ done
 [ "$(cat "$LIST")" = "$(printf 'kept-b\nscratch-vm9')" ] && ok "...and both edits are there afterwards" || bad "after the lock: $(cat "$LIST")"
 ino=$(ls -i "$LIST" | awk '{print $1}')
 listing remove scratch-vm9
-[ "$RC" = 0 ] && [ "$(ls -i "$LIST" | awk '{print $1}')" != "$ino" ] && [ "$(ls -l "$LIST" | cut -c1-10)" = -rw-r----- ] && [ "$(ls "$HOME/list-cfg" | grep -c '^never-start\.[^l]')" = 0 ] \
+[ "$RC" = 0 ] && [ "$(ls -i "$LIST" | awk '{print $1}')" != "$ino" ] && [ "$(ls -l "$LIST" | cut -c1-10)" = -rw-r----- ] && ! compgen -G "$LIST.??????" >/dev/null \
     && ok "remove renames a new file over the list, mode kept, no temp file left" || bad "rename: rc=$RC — $(ls -li "$HOME/list-cfg")"
 # add fails closed: what holds a name here must be readable, not assumed empty
 printf 'kept-b\n' > "$LIST"
