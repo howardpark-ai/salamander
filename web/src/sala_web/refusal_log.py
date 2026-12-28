@@ -1,6 +1,8 @@
-"""One line per refused sign-in check: the reason, the route and the time, nothing else (docs/spec/sign-in-check.md, *The log*).
+"""One line per refused sign-in check: the reason, the route and the time, nothing else
+(docs/spec/sign-in-check.md, *The log*).
 
-The route is the one declared in access.LEVELS, never the path as sent, which can name a session or a person. No query string, header, cookie or address is read."""
+The route is the one declared in access.LEVELS, never the path as sent, which can name a session or a
+person. No query string, header, cookie or address is read."""
 
 from __future__ import annotations
 

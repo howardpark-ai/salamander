@@ -365,10 +365,12 @@ def test_a_signed_in_navigation_is_served_and_the_guard_off_redirects_nothing(en
 def test_a_refusal_is_one_line_with_the_reason_the_route_and_the_time(env, caplog):
     on(env)
     caplog.set_level(logging.INFO, logger="sala_web")
-    r = env["client"].get("/s/demo-lane?arg=secret-word", headers={"Cookie": f"{GATE}=secret-cookie", "X-Forwarded-For": "192.0.2.7"})
+    sent = {"Cookie": f"{GATE}=secret-cookie", "X-Forwarded-For": "192.0.2.7"}
+    r = env["client"].get("/s/demo-lane?arg=secret-word", headers=sent)
     assert r.status_code == 401
     (line,) = [m for m in caplog.messages if m.startswith("sign-in refused")]
-    assert re.fullmatch(r"sign-in refused: reason=no_identity route=/s/\{name:path\} time=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+", line)
+    stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+"
+    assert re.fullmatch(r"sign-in refused: reason=no_identity route=/s/\{name:path\} time=" + stamp, line)
     caplog.clear()
     assert env["client"].get("/no/such/demo@example.test").status_code == 401
     (line,) = [m for m in caplog.messages if m.startswith("sign-in refused")]

@@ -119,7 +119,8 @@ class AccessGate:
         if passes:
             await self.app(scope, receive, send)
             return
-        refusal_log.refused(refusal_log.NOT_ADMIN if level == ADMIN else refusal_log.NOT_OWNER, refusal_log.route_of(scope["path"]))
+        reason = refusal_log.NOT_ADMIN if level == ADMIN else refusal_log.NOT_OWNER
+        refusal_log.refused(reason, refusal_log.route_of(scope["path"]))
         if kind == "websocket":
             await receive()   # the connect event; closing instead of accepting refuses the handshake
             await send({"type": "websocket.close", "code": WS_POLICY_CLOSE})

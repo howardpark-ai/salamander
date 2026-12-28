@@ -152,7 +152,8 @@ def later(app, seconds: float) -> None:
 
 def lines(caplog) -> list[str]:
     """The gate's own lines and the refusal lines (refusal_log.py), the latter without their time."""
-    return [r.getMessage().partition(" time=")[0] for r in caplog.records if r.name in ("sala_web.signin_gate", "sala_web.refusals")]
+    loggers = ("sala_web.signin_gate", "sala_web.refusals")
+    return [r.getMessage().partition(" time=")[0] for r in caplog.records if r.name in loggers]
 
 
 def said(caplog, words: str) -> bool:
