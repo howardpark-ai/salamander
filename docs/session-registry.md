@@ -127,7 +127,11 @@ its name alone, so even a tagged row there must carry a throwaway's name and a f
 
 **The shell door** (`SALA_OP_SHELL_THROWAWAY=on`, a builder machine; off by default): `sala op retire NAME --from WHO` run by no Claude session (a shell, ssh) is
 queued with no words when the row carries the tag, or has no live spawner and a throwaway's name (note `words: none (throwaway, retired from a shell on a builder
-machine: user U, ssh from A)`, the address only over ssh). `--from` proves nothing from a shell, so the spawner rule never applies there. Every refusal above stands, and the runner asks again.
+machine: user U, ssh from A)`, the address only over ssh). `--from` proves nothing from a shell, so the spawner rule never applies there. Every refusal above stands, and the runner asks again,
+with one exception. On a machine with no stackshot key at all, this door ends a throwaway's name (`scratch-*`, `*-check-*`, `*-test-*`, `*-probe-*`) without asking for
+the project record or the open board items. Keyless means no credential for the machine's own board, read from the machine alone: no `client.token` in the default secrets folder or in one a
+`stackshot.toml` names under `[paths] secrets`, no pane's agent key, no `STACKSHOT_CLIENT_PASS*` value and no items command set. A server address alone is no
+credential. A settings file that cannot be read or parsed counts as keyed. A keyed machine whose server is slow or failing refuses as before.
 
 ## A throwaway's spawner: `spawned_by`
 

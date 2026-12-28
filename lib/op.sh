@@ -475,11 +475,13 @@ op_own_retire_ok() {  # <name> <from> → 0 when <from> may queue `retire <name>
 # with no words. op_own_target_ok is asked with no caller, so the spawner rule never applies (--from from a shell proves nothing): the
 # row carries the throwaway tag, or it has no live spawner and a throwaway's name; every other refusal stands. A refusal here keeps
 # the first door's OP_OWN_WHY unless the call got as far as the target.
+# NO STACKSHOT KEY: on a machine with none (common.sh stackshot_keyless) there is no board to ask, so for a throwaway's NAME this door alone skips the project record,
+# and its run skips retire's open-items check. Every row refusal stands. A keyed machine whose server is slow or failing refuses as before.
 op_shell_retire_ok() {  # <name> → 0 when this call from a plain shell may queue `retire <name>` with no words; else 1
     [ "${SALA_OP_SHELL_THROWAWAY:-off}" = on ] || return 1
     ! claude_caller || return 1
     [ -n "$1" ] || return 1
-    op_own_target_ok "$1" "" ""
+    op_own_target_ok "$1" "" "" shell
 }
 op_shell_note() {  # the shell door's note: --from is only what was typed, so the record also keeps the Unix user and, over ssh, the source address
     local u a=${SSH_CONNECTION:-}
@@ -525,10 +527,10 @@ op_own_confirm_unlisted() {  # <name> → 0 when a FRESH answer (the project rec
     esac
     return 1
 }
-op_own_target_ok() {  # <name> <caller> <row id, or "" to take the row's own> → 0 when <caller> may end <name> with no words; else 1, the reason in OP_OWN_WHY; the row's id in OP_OWN_ROWID, the rule in OP_OWN_RULE (spawner|tag|any)
+op_own_target_ok() {  # <name> <caller> <row id, or "" to take the row's own> [shell, the shell door's call] → 0 when <caller> may end <name> with no words; else 1, the reason in OP_OWN_WHY; the row's id in OP_OWN_ROWID, the rule in OP_OWN_RULE (spawner|tag|any)
     # The target half of op_own_retire_ok, asked twice: when the operation is queued, and again by the runner before it ends anything
     # (op_run), with the row id the marker stored. Between the two the session under the name can be closed and another named the same.
-    local n=$1 f=$2 want=$3 row rn sb pj rl sd rid tw pp q sid rec nsame=0 nnone=0 nclaude=0 splive=0 t
+    local n=$1 f=$2 want=$3 door=${4:-} row rn sb pj rl sd rid tw pp q sid rec nsame=0 nnone=0 nclaude=0 splive=0 t
     OP_OWN_WHY=""; OP_OWN_ROWID=""; OP_OWN_RULE=""
     if [ "$n" = "$f" ]; then OP_OWN_WHY="'$n' is the asking session itself"; return 1; fi
     row=$(sessions_py resolve "$n" --live --json 2>/dev/null | python3 -c 'import json,sys
@@ -546,7 +548,8 @@ print("\t".join(str(r.get(k) or "-").replace("\t", " ") for k in ("name", "spawn
     # rule goes on as before (its row is the proof), while the any-session rule, and a pane with no row id (below), FAIL CLOSED:
     # they refuse when the record cannot confirm the name is unlisted (op_own_confirm_unlisted).
     OP_OWN_LIST=""; OP_OWN_LISTWHY=""
-    op_own_list_record "$n"
+    if [ "$door" = shell ] && op_throwaway_name "$n" && stackshot_keyless; then OP_OWN_LIST=unlisted   # no board to ask (common.sh, NO STACKSHOT KEY)
+    else op_own_list_record "$n"; fi
     if [ "$OP_OWN_LIST" = listed ]; then OP_OWN_WHY="'$n' is on a project's agents map ($OP_OWN_LISTWHY), not a throwaway"; return 1; fi
     # WHO: the spawner; any session when the row carries the throwaway tag; on an UNTAGGED row (made before the tag), any session when nobody live owns it and the name is a throwaway's (the earlier rules, unchanged). The tag counts only
     # here, after the project/role/side/agents-map refusals above: a tag on a row that has since become an agent opens nothing.
@@ -1768,7 +1771,8 @@ op_main() {
         # a model switch's and a rename's plan run without TMUX_PANE: the runner's unit has none, so a switch of the asker's own
         # session is relaunched there by `revive --force --only`, and a rename of it is typed from outside once the pane is idle;
         # the plan shows that verdict, not the direct run's path (model.sh's `revive --self`, rename.sh's "nothing typed")
-        out=$(case "$verb" in model|rename) unset TMUX_PANE;; esac; SALA_OP_PLAN=1 SALA_OP_FROM="$from" SALA_OP_WORDS="$words" "$SALA_BIN" "${OP_PLAN[@]}" 2>&1 9>&-); rc=$?
+        # SALA_OP_DOOR: the plan of a shell door's retire is judged as its run is (lib/retire.sh, NO STACKSHOT KEY), or a keyless machine could queue nothing
+        out=$(case "$verb" in model|rename) unset TMUX_PANE;; esac; SALA_OP_DOOR="$([ "$viashell" = 1 ] && echo shell)" SALA_OP_PLAN=1 SALA_OP_FROM="$from" SALA_OP_WORDS="$words" "$SALA_BIN" "${OP_PLAN[@]}" 2>&1 9>&-); rc=$?
         printf '%s\n' "$out" | sed 's/^/   /'
         case "$verb:$out" in sleep:*"the asking session sleeps once idle"*) OP_ASKER_SLEEPS=1;; esac   # the sleep's plan says the asker is one of the sleepers (lib/sleep.sh)
         if [ "$rc" != 0 ]; then
@@ -2047,7 +2051,7 @@ op_retry() {  # <id> <failure text> → rc 0 the operation is queued again (not 
     return 0
 }
 op_run() {  # <id> — the unit's main process
-    local id="$1" verb rc t0 set c w lk rw snap
+    local id="$1" verb rc t0 set c w lk rw snap door=""   # door: "shell" when the marker came in by the shell door
     [ -n "$id" ] && [ -f "$(op_file "$id")" ] || die "no operation '$id'"
     verb=$(op_val "$id" verb); mapfile -t OP_ARGS < <(op_vals "$id" arg); w=$(op_val "$id" words)
     op_put "$id" pid "$$"
@@ -2082,9 +2086,9 @@ op_run() {  # <id> — the unit's main process
             op_own_flags_ok "${OP_ARGS[@]}" || { op_say "$id" "stuck — $OP_OWN_WHY"; op_finish "$id" stuck "$OP_OWN_WHY; nothing was ended"; return 0; }   # a hand-edited marker: --force / --keep-web never ride on no words
             local asker; asker=$(op_val "$id" from)
             if [ "$(op_val "$id" shell)" = 1 ]; then   # THE SHELL DOOR: the setting still on, and judged with no caller as at queue time
-                asker=""; [ "${SALA_OP_SHELL_THROWAWAY:-off}" = on ] || { op_say "$id" "stuck — SALA_OP_SHELL_THROWAWAY is off"; op_finish "$id" stuck "SALA_OP_SHELL_THROWAWAY is off; nothing was ended"; return 0; }
+                asker=""; door=shell; [ "${SALA_OP_SHELL_THROWAWAY:-off}" = on ] || { op_say "$id" "stuck — SALA_OP_SHELL_THROWAWAY is off"; op_finish "$id" stuck "SALA_OP_SHELL_THROWAWAY is off; nothing was ended"; return 0; }
             fi
-            op_own_target_ok "${OP_ARGS[0]}" "$asker" "$(op_val "$id" ownrow)" || { op_say "$id" "stuck — $OP_OWN_WHY"; op_finish "$id" stuck "$OP_OWN_WHY; nothing was ended"; return 0; }   # never op_stuck: its claude -p helper can run salamander retire with none of these checks
+            op_own_target_ok "${OP_ARGS[0]}" "$asker" "$(op_val "$id" ownrow)" "$door" || { op_say "$id" "stuck — $OP_OWN_WHY"; op_finish "$id" stuck "$OP_OWN_WHY; nothing was ended"; return 0; }   # never op_stuck: its claude -p helper can run salamander retire with none of these checks
         fi
     fi
     export SALA_LOCK_WHO="op-$id" SALA_LOCK_WAIT="$SALA_OP_LOCK_WAIT"; [ -n "$OP_KIND" ] && export SALA_RELAUNCH_KIND="$OP_KIND"
@@ -2108,7 +2112,7 @@ op_run() {  # <id> — the unit's main process
     fi
     t0=$(date +%s); snap=$(op_pids_of "$OP_TARGETS")   # who runs in each named pane before the verb: a relaunch is a different claude process after it
     op_say "$id" "running: salamander ${OP_RUN[*]}"
-    export SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
+    export SALA_OP_DOOR="$door" SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"
