@@ -24,6 +24,7 @@ from . import chatrendered as RN
 from . import chatthread as CTH
 from . import chatview as CV
 from . import itemref as IR
+from . import modbox as MB
 from . import moving as MV
 from . import outbox as OB
 from . import promisewatch as PWA
@@ -71,6 +72,8 @@ async def thread_doc(st, settings, name: str, sess, host: str, *, n: int = TAIL_
         got = await run_in_threadpool(st.models.get, path) if path is not None else {}
         if "model" in got:
             doc["model"] = {"model": got["model"], "effort": got.get("effort", "")}
+    if before is around is after is None and await run_in_threadpool(MB.compacting, settings, sess):
+        doc["compacting"] = True      # the page's working mark says so (chatlayer.js)
     # after the store's lines were read: a message Claude has not read is its waiting bubble alone (outbox.not_read)
     _drop_not_read(doc, st.outbox.not_read(OB.key_of(sess) if sess else name))
     return doc

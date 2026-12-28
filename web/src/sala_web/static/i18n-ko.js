@@ -346,6 +346,7 @@ window.SALA_I18N_KO = {
   "app.wait.state": "\ub300\uae30 \uc911",
   "app.wait.dialog": "Claude\uc758 \uc9c8\ubb38\uc5d0 \uba3c\uc800 \ub2f5\ud574 \uc8fc\uc138\uc694",
   "app.working": "\uc791\uc5c5 \uc911",
+  "chat.compacting": "\ub300\ud654 \uc555\ucd95 \uc911",
   "chat.answer.answered": "\ub2f5\ud568",
   "chat.answer.board": "\ubcf4\ub4dc\uc5d0\uc11c \uc5f4\uc5b4 \ub2f5\ud558\uae30",
   "chat.answer.by": "\uae30\ud55c: {date}",

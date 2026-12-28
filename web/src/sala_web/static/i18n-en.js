@@ -349,6 +349,7 @@ window.SALA_I18N_EN = {
   "app.wait.state": "Waiting",
   "app.wait.dialog": "answer Claude's question first",
   "app.working": "Working",
+  "chat.compacting": "Compacting the conversation",
   "chat.answer.answered": "Answered",
   "chat.answer.board": "Open the board item to answer",
   "chat.answer.by": "By {date}",

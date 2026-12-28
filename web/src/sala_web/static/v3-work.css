@@ -44,6 +44,7 @@ html[data-ui="v3"] #v3-work .v3-work-spin {
   border-top-color: var(--accent);
   animation: v3-work-spin .8s linear infinite;
 }
+html[data-ui="v3"] #v3-work .v3-work-words { margin-left: 8px; min-width: 0; font-size: 13px; line-height: 16px; color: var(--muted); }
 @keyframes v3-work-spin { to { transform: rotate(360deg); } }
 /* reduced motion: a still dot */
 @media (prefers-reduced-motion: reduce) {

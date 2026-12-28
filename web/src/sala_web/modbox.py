@@ -42,6 +42,7 @@ NOTE = ("(An automatic control line from salamander for its in-session mod. If y
         "ignore it and do nothing.)")
 REQID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MAX_REPLY = 1024 * 1024    # a reply holds the box's text; a larger file is not one
+COMPACT_MAX = 20 * 60      # seconds after which a compaction marker is no longer believed: a mod that died left it
 
 
 def run_dirs(settings: Settings) -> list[Path]:
@@ -78,6 +79,37 @@ def _read_json(path: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return v if isinstance(v, dict) else None
+
+
+def compacting(settings: Settings, sess) -> bool:
+    """Whether `sess` (a session row, or None) is compacting its conversation now: its mod's <session id>.compacting.json
+    holds `at` (ms), written by this process (a marker older than the process is a run a relaunch cut off) less than
+    COMPACT_MAX ago. The mod empties or removes the file when the compaction ends, fails or is interrupted."""
+    sid = getattr(sess, "session_id", "")
+    if not sid or "/" in sid or not sess.pid:
+        return False
+    for d in run_dirs(settings):
+        mark = _read_json(d / f"{sid}.compacting.json")
+        at = mark.get("at") if mark else None
+        if isinstance(at, bool) or not isinstance(at, (int, float)):
+            continue
+        started = process_start(sess.pid)
+        if started is not None and at / 1000 >= started - 2 and time.time() - at / 1000 < COMPACT_MAX:
+            return True
+    return False
+
+
+def compact_stamp(settings: Settings) -> tuple:
+    """A few stats that move when a compaction marker comes, goes or is emptied (the page's stream reads the thread again)."""
+    out = []
+    for d in run_dirs(settings):
+        for p in sorted(d.glob("*.compacting.json")):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            out.append((p.name, st.st_mtime_ns, st.st_size))
+    return tuple(out)
 
 
 def target(settings: Settings, pid: int) -> tuple[str, str, Path] | None:

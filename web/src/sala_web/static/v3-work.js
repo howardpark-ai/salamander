@@ -7,6 +7,7 @@
    (a waiting session is not working), and clears the badge where no session is open. A MutationObserver on #top-status draws or removes the
    spinner on that change, so it follows the same status event and costs no request and no timer. The page's own spinner in the thread
    (#chat > .inflight), the chat layer's working mark (#chat > .cl-mark) and the header's busy dot are hidden by v3-work.css.
+   While the session compacts its conversation (#chat[data-compacting]) the spinner stands too, busy or not, with the words beside it.
 
    Loaded before app.js, after i18n.js (the label's words come from the table). */
 (function () {
@@ -16,12 +17,25 @@
   const composer = document.getElementById("composer");
   if (!status || !composer) return;
 
-  const working = () => !!status.querySelector(".pill.busy");
+  const chat = document.getElementById("chat");
+  // a compaction is work too, said in words beside the spinner (the chat layer marks #chat, chatlayer.js)
+  const compacting = () => !!chat && chat.hasAttribute("data-compacting");
+  const working = () => compacting() || !!status.querySelector(".pill.busy");
+  function words(row) {
+    const have = row.querySelector(".v3-work-words");
+    if (!compacting()) { if (have) have.remove(); return; }
+    if (have) return;
+    const w = document.createElement("span");
+    w.className = "v3-work-words";
+    w.setAttribute("data-i18n", "chat.compacting");
+    w.textContent = SalaI18n.t("chat.compacting");
+    row.append(w);
+  }
 
   function draw() {
     const row = document.getElementById(ID);
     if (!working()) { if (row) row.remove(); return; }
-    if (row) return;
+    if (row) { words(row); return; }
     const pane = document.getElementById("chat-pane");
     // a thread at its end stays at its end when the row takes room from it
     const atEnd = !!pane && pane.scrollHeight - pane.scrollTop - pane.clientHeight < 4;
@@ -34,10 +48,12 @@
     const spin = document.createElement("span");
     spin.className = "v3-work-spin";
     n.append(spin);
+    words(n);
     composer.before(n);
     if (atEnd) pane.scrollTop = pane.scrollHeight;
   }
 
   new MutationObserver(draw).observe(status, { childList: true, subtree: true, characterData: true });
+  if (chat) new MutationObserver(draw).observe(chat, { attributes: true, attributeFilter: ["data-compacting"] });
   draw();
 })();

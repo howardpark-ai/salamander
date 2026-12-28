@@ -23,7 +23,8 @@
    A newest page that does not reach what is held (a long time away) is followed back with `before` until it does.
 
    THE WORKING MARK shows while the thread says `busy`: the spinner alone. What the turn has written so far, its first line and its progress lines among
-   them, is in the thread above it as replies (chatthread.py), not beside the spinner.
+   them, is in the thread above it as replies (chatthread.py), not beside the spinner. While the thread says `compacting` (modbox.compacting) the mark
+   stands too and says so in words.
 
    NO SIDEWAYS SCROLL: chatlayer.css wraps what can wrap, and a table that still does not fit its column is drawn row by row (fitTables).
 
@@ -81,7 +82,7 @@ window.SalaThreadLayer = (() => {
 
   /* ---------- state ---------- */
   // one object per opened thread: a read that comes back for another one (`mine !== st`) is dropped
-  const fresh = () => ({ name: null, early: false, adopted: false, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, ending: null,
+  const fresh = () => ({ name: null, early: false, adopted: false, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, compacting: false, ending: null,
     reading: false, again: false, soon: 0, retry: 0, later: 0, laterAt: null, delay: RETRY_MS, readAt: 0, failed: false,
     olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, hit: null, nodes: new Map(),
     changed: {}, unfolded: new Set(),   // the sends another replaced (the newest read's `changed`), and the folded ones he has opened
@@ -99,6 +100,7 @@ window.SalaThreadLayer = (() => {
     clearTimeout(st.soon); clearTimeout(st.retry); clearTimeout(st.later);
     if (ui) { ui.olderObs.disconnect(); for (const n of [ui.older, ui.fail, ui.mark]) n.remove(); }
     st = fresh();
+    markCompacting(false);
     document.body.classList.remove("chat-early");
     markIn(false);
   }
@@ -108,6 +110,14 @@ window.SalaThreadLayer = (() => {
     if (chat.hasAttribute(IN) === on) return false;
     chat.toggleAttribute(IN, on);
     return true;
+  }
+  // the working mark's words while the conversation is compacted. #chat says so too (data-compacting): v3-work.js words its own spinner row from it
+  function markCompacting(on) {
+    $("#chat").toggleAttribute("data-compacting", on);
+    if (!ui) return;
+    const words = ui.mark.querySelector(".cl-compacting");
+    if (on && !words) ui.mark.append(el("span", { class: "cl-compacting", ...tx("chat.compacting") }));
+    else if (!on && words) words.remove();
   }
   // called from chatSync: the selection or the list of sessions may have changed
   function sync() {
@@ -241,7 +251,7 @@ window.SalaThreadLayer = (() => {
       clearTimeout(mine.later); mine.later = 0; mine.laterAt = typeof page.later === "number" ? page.later : null;
       if (mine.laterAt !== null && !carried() && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
       mine.changed = page.changed || {};
-      mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
+      mine.busy = !!page.busy; mine.compacting = !!page.compacting; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
       // a thread drawn ahead merges nothing until the stream has taken it over: then the first read asked after that offers every message of the owner's to
       // the bubbles, those the stream's outbox brought (it follows the reset) with them. A read asked before and answered after offers none: a message is
@@ -534,7 +544,8 @@ window.SalaThreadLayer = (() => {
     if (st.failed) want.push(ui.fail);
     // the working mark stands between what has reached Claude and what still waits: above the first waiting bubble
     const first = pending.findIndex((n) => n.classList.contains("waiting")), at = first < 0 ? pending.length : first;
-    want.push(...pending.slice(0, at), ...(st.busy ? [ui.mark] : []), ...pending.slice(at));
+    want.push(...pending.slice(0, at), ...(st.busy || st.compacting ? [ui.mark] : []), ...pending.slice(at));
+    markCompacting(st.compacting);
     const marked = markIn(st.loaded || st.failed);   // before the scroll below, which then counts the strip's height
     paintOlder();
     const moved = place(chat, want), fitted = fitAsks();
