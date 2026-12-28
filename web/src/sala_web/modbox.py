@@ -82,9 +82,10 @@ def _read_json(path: Path) -> dict | None:
 
 
 def compacting(settings: Settings, sess) -> bool:
-    """Whether `sess` (a session row, or None) is compacting its conversation now: its mod's <session id>.compacting.json
-    holds `at` (ms), written by this process (a marker older than the process is a run a relaunch cut off) less than
-    COMPACT_MAX ago. The mod empties or removes the file when the compaction ends, fails or is interrupted."""
+    """Whether `sess` (a session row, or None) is compacting its conversation now: its mod's
+    <session id>.compacting.json holds `at` (ms), written by this process (a marker older than the process is a run a
+    relaunch cut off) less than COMPACT_MAX ago. The mod empties or removes the file when the compaction ends, fails or
+    is interrupted."""
     sid = getattr(sess, "session_id", "")
     if not sid or "/" in sid or not sess.pid:
         return False
@@ -100,7 +101,8 @@ def compacting(settings: Settings, sess) -> bool:
 
 
 def compact_stamp(settings: Settings) -> tuple:
-    """A few stats that move when a compaction marker comes, goes or is emptied (the page's stream reads the thread again)."""
+    """A few stats that move when a compaction marker comes, goes or is emptied
+    (the page's stream reads the thread again)."""
     out = []
     for d in run_dirs(settings):
         for p in sorted(d.glob("*.compacting.json")):

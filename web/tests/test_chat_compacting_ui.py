@@ -1,8 +1,11 @@
-"""While the chat session compacts its conversation, the chat view says so beside the working spinner, in a headless Chromium.
+"""While the chat session compacts its conversation, the chat view says so beside the working spinner,
+in a headless Chromium.
 
-What is held: the line stands on a page opened mid-compaction; it goes when the mod empties its marker (an interrupted compaction) or removes it (one that
-ended or failed), and comes when a marker appears, with no reload; a marker a relaunch left behind (older than the session's process) or one far too old says
-nothing. The marker is the file sala's in-session mod writes (mod/hooks/register.ts). Runs when a Chromium is installed (conftest.py), else is skipped.
+What is held: the line stands on a page opened mid-compaction; it goes when the mod empties its marker
+(an interrupted compaction) or removes it (one that ended or failed), and comes when a marker appears, with no reload;
+a marker a relaunch left behind (older than the session's process) or one far too old says nothing.
+The marker is the file sala's in-session mod writes (mod/hooks/register.ts).
+Runs when a Chromium is installed (conftest.py), else is skipped.
 Names and texts are invented."""
 
 from __future__ import annotations
@@ -18,7 +21,8 @@ from helpers_chat_layer_ui import write
 from helpers_chat_session_view_ui import DESKTOP, PHONE, open_page
 from test_chatturns import assistant, human
 
-SAID = """[...document.querySelectorAll('[data-i18n="chat.compacting"]')].filter((n) => n.checkVisibility({ checkVisibilityCSS: true })
+SAID = """[...document.querySelectorAll('[data-i18n="chat.compacting"]')].filter((n) =>
+  n.checkVisibility({ checkVisibilityCSS: true })
   && n.getBoundingClientRect().height > 0).map((n) => n.textContent)"""
 ONE = f"JSON.stringify({SAID}) === JSON.stringify(['Compacting the conversation'])"
 NONE = f"{SAID}.length === 0"
