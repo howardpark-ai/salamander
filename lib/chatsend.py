@@ -36,7 +36,8 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--i
   --soon            he has to decide within the hour
   --reason TEXT     why it is urgent (one line, 3 characters or more)
 
-  While an answer, urgent or news message is unread, a send that leaves it unnamed is refused, stores nothing and lists it with its number N. Name each:
+  While an answer, urgent or news message is unread, a send that leaves it unnamed is refused, stores nothing and lists it with its number N. In --same-topic and
+  --other-topic name only the unread numbers that refusal lists; no list is carried between sends (a read one named there is dropped). Each listed one goes in one of:
   --replaces N,..     yours takes its place. First write into yours everything in it that still holds; an unread one then folds behind a link to yours.
                       Not with --interim. A message already read may be named too: it stays, marked as changed.
   --same-topic N,..   both stay valid, on one topic
@@ -91,6 +92,7 @@ def listed(e, zone, now_ms: int) -> str:
     unread = sorted(e.unread, key=lambda r: (not (e.item and PL.item_in(r["body"]) == e.item), -r["seq"]))
     n = len(unread)
     out = [f"sala chat send: refused, nothing stored: {n} unread {'message is' if n == 1 else 'messages are'} not named. Name each in a flag and send again.",
+           "Name only the unread numbers listed here in --same-topic and --other-topic; no list is carried to your next send.",
            "  --replaces N,..     yours takes its place. First write into yours everything in it that still holds.",
            "  --same-topic N,..   both stay valid, one topic.",
            "  --other-topic N,..  both stay valid, separate topics.", ""]
@@ -210,6 +212,9 @@ def send(opts: dict) -> str:
         raise Listed(listed(e, zone, int(time.time() * 1000))) from e
     except CS.NoSuchSend as e:
         raise Wrong(str(e)) from e
+    if opts["same_topic"] or opts["other_topic"]:
+        if read := next((r.get("read_left_out") for r in CS.lines(state, name) if r["id"] == rid), 0):
+            print(f"sala chat send: {read} already read: leave them out", file=sys.stderr)
     if opts["to"] is not None:
         kept = next((r.get("kept") or [] for r in CS.lines(state, name) if r["id"] == rid), [])
         for i in [i for i in ids if i not in kept] if ids else [""]:

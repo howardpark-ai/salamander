@@ -1041,7 +1041,9 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     way nothing is stored. `transcript`: the calling session's (`_at_once`).
     UNREAD ANSWERS. A sent answer, urgent or news message the owner has not read (it waits, or it was drawn after `read_ms`, the read marker) must be named by its
     number in `replaces`, `same_topic` or `other_topic`, else Unread. A replaced one that is unread is folded (deliveryqueue.fold) and the promises it kept go to
-    the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer slips in between."""
+    the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer
+    slips in between. A read number in `same_topic` or `other_topic` says nothing: it is dropped, never refused, and the
+    line counts those in `read_left_out`."""
     if interim and replaces:
         raise ValueError("an 'on it' replaces nothing: give --replaces to the answer itself")
     to_ids = list(dict.fromkeys(i for i in to_id.split(",") if i))
@@ -1133,13 +1135,17 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         def unseen(r: dict) -> bool:
             state = states.get(r["id"])
             return state == DQ.WAITING or state == DQ.SHOWN and read_ms is not None and r["ts"] > read_ms
+        named_beside = {*same_topic, *other_topic}
+        read = {n for n in named_beside if states.get(sends[n]["id"]) == DQ.SHOWN and not unseen(sends[n])}
         answers = [r for r in sends.values() if r.get("label") != "pre-answer"]      # an "on it" is no answer: nothing has to be said about it
         missing = [r for r in answers if unseen(r) and r["seq"] not in named]
         if missing:
             item = PL.item_in(body)
             related = [r for r in answers if item and states.get(r["id"]) == DQ.SHOWN and not unseen(r) and r["seq"] not in named and PL.item_in(r["body"]) == item]
-            raise Unread(missing, related[-3:][::-1], item, states, bool(named))
-        for key, numbers in (("replaces", replaces), ("same_topic", same_topic)):
+            raise Unread(missing, related[-3:][::-1], item, states, bool(named - read))
+        if read:
+            extra["read_left_out"] = len(read)
+        for key, numbers in (("replaces", replaces), ("same_topic", [n for n in same_topic if n not in read])):
             if numbers:
                 extra[key] = [sends[n]["id"] for n in dict.fromkeys(numbers)]
         folded = [sends[n] for n in dict.fromkeys(replaces) if unseen(sends[n])]
