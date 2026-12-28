@@ -1316,8 +1316,8 @@ move_settle_tick() {
     if [ "$n" -ge 3 ]; then
         gap=$((240 << (n < 6 ? n - 3 : 3))); [ "$gap" -le 1800 ] || gap=1800
         [ $(( $(date +%s) - $(stat -c %Y "$tries") )) -ge "$gap" ] || return 0
-        wlog "moves: still unfinished after $n settle runs — run again, at gaps of up to 30 minutes; what each run said is in salamander-move.log"
     fi
+    [ "$n" -lt 2 ] || wlog "moves: still unfinished after $((n + 1)) settle runs with the one starting now — later ones come at longer gaps, up to 30 minutes; what each said is in salamander-move.log"
     echo "$((n + 1)) $sig" > "$tries"
     wd_launch --fixed movesettle "$SALA_LOG_DIR/salamander-move.log" move --settle -- -p RuntimeMaxSec=21600 "--setenv=PATH=$(dirname "$SALA_CLAUDE"):$PATH" \
         || wlog "moves: systemd-run refused to launch sala-auto-movesettle — tried again at the next tick"

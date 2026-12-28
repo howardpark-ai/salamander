@@ -89,7 +89,8 @@ n=$(kept); later '31 minutes'; ticks 1
 [ "$(kept)" = $((n + 1)) ] && ok "and the gap stays at half an hour or less" || bad "the gap grew: $n runs, then $(kept)"
 touch "$BASE/srv/down"; later '31 minutes'; ticks 4; rm -f "${BASE:?}/srv/down"
 grep -q "$N-r.*stays as it is" "$L2/salamander-move.log" && ok "a run that fails says so in the move log" || bad "no failure logged"
-record_put $N-r box-2 owned 4   # the commit lands, and the source is not heard from: nothing on box-2 changes
+E=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["epoch"])' "$BASE/srv/owners.json" $N-r)
+record_put $N-r box-2 owned $((E + 1))   # the commit lands, and the source is not heard from: nothing on box-2 changes
 later '31 minutes'; ticks 1
 waitfor "[ \"\$(claudes 2 $(uuid 55))\" = 1 ]" 40
 [ "$(claudes 2 "$(uuid 55)")" = 1 ] && [ ! -e "$S2W/moves-in/.arrivals/$N-r" ] && ok "a later run finishes it" || bad "not finished: $(state r 55)"
