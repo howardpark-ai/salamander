@@ -452,9 +452,9 @@ PUBLIC = ("id", "cid", "text", "uploads", "state", "reason", "detail", "error", 
 
 
 def unsettled(entries: list[dict], now: int) -> list[dict]:
-    """The failed entries of unknown outcome that the transcript may still show (SETTLE_WATCH_S from the failure), each with
-    `sentAt` set to when it was written: no line before that is its own. One whose words another entry also has (unless
-    withdrawn) is left out: the line may be that one's."""
+    """The failed entries of unknown outcome that the transcript may still show (SETTLE_WATCH_S from the failure),
+    each with `sentAt` set to when it was written: no line before that is its own. One whose words another entry also
+    has (unless withdrawn) is left out: the line may be that one's."""
     out = []
     for i, e in enumerate(entries):
         if e["state"] != FAILED or e.get("why") != "unsure" or now - e.get("updated", 0) > SETTLE_WATCH_S * 1000:
