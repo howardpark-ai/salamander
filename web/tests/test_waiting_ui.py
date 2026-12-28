@@ -236,7 +236,7 @@ def test_a_failed_message_is_withdrawn_before_it_is_sent_again(served, browser):
     opened(browser, served)
     show(browser, msg(1, "broke", "failed", error="the pane went away"))
     got = bubbles(browser)
-    assert "failed" in got[0]["cls"] and got[0]["note"] == "Not sent: the pane went away" and got[0]["buttons"] == ["Retry", "Edit", "Dismiss"], got
+    assert "failed" in got[0]["cls"] and got[0]["note"] == "Not sent. Press Retry. If it fails again, reload the page." and got[0]["buttons"] == ["Retry", "Edit", "Dismiss"], got
     press(browser, "broke", "Retry")
     browser.evaluate("__answer(200, { ok: true, messages: [] }); ''")
     assert wait_for(browser, "__posts.length === 2", 5.0)

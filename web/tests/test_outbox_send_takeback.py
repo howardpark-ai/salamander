@@ -246,6 +246,7 @@ def test_a_folded_box_that_does_not_pair_off_is_left_as_it_is_and_every_text_is_
     *kept, notice = [m for m in env.msgs() if m["state"] == "failed"]
     assert all("could not be read whole" in m["error"] and "may still be" not in m["error"] for m in kept)
     assert "may still be in the terminal's input line" in notice["error"] and "Enter there would send it" in notice["error"]
+    assert {m["why"] for m in kept} == {"takeBackUnread"} and notice["why"] == "takeBackStillThere"
     assert cleared(env)[-1]["text"].count("[Pasted text #") == left_there.count("[Pasted text #")
     assert env.post("after").json()["message"]["state"] == "held"
     settled(env)
@@ -609,7 +610,7 @@ def test_an_up_that_was_not_sala_webs_fails_the_pulled_message_with_its_text(env
     other_line(env, "popAll", "A")                                             # someone pressed Up in the terminal
     env.pane.queue = []
     assert until(lambda: env.states() == [("A", "failed", None)])
-    assert "pulled back" in env.msgs()[0]["error"]
+    assert "pulled back" in env.msgs()[0]["error"] and env.msgs()[0]["why"] == "pulledBack"
     settled(env)
     assert env.pane.submitted == ["A"]
 

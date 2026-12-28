@@ -103,7 +103,7 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             return "hold", "pane", "", err
         if resp.status_code == 502:
             return "hold", "tmux", "", err
-        return "fail", None, "", err or f"HTTP {resp.status_code}"
+        return "fail", body.get("why"), "", err or f"HTTP {resp.status_code}"
 
     def _hold(name: str, mid: str, reason: str, detail: str = "") -> None:
         """The message waits for `reason`. A reason that means the session or its pane is not there is given up on after OUTBOX_GIVE_UP s: the
@@ -114,7 +114,7 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         now = int(time.time() * 1000)
         lost = (e.get("lostAt") or now) if reason in ("gone", "pane", "tmux") else None
         if lost is not None and now - lost > give_up_s() * 1000:
-            st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="",
+            st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", why="lost",
                           error="the session did not come back, or its pane was not found, for a long while; the message was not sent")
             return
         st.outbox.update(name, mid, reason=reason, detail=detail, lostAt=lost)
@@ -170,7 +170,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 return
             paths = [upload_path(n) for n in cur["uploads"]]
             if any(p is None or not p.is_file() for p in paths):
-                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error="an uploaded file is missing")
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", why="fileMissing",
+                                 error="an uploaded file is missing")
                 continue
             retry = bool(cur["pasted"])
             st.outbox.update(name, mid, state=OB.TYPING, reason=None, detail="", attempts=cur["attempts"] + 1)
@@ -206,7 +207,7 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 _hold(name, mid, why or "noInput", box)
                 return
             else:
-                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error=err)
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error=err, why=why)
 
     async def _track(name: str, s: S.Session | None) -> None:
         """Messages sent and not yet shown by the transcript: a user line (or a queued_command attachment) that has them makes them delivered. A
@@ -255,13 +256,14 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             refused = set(OB.refused_ids(slashed, refusals, st.refused_seen.setdefault(name, set())))
             for mid in refused:
                 st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None,
-                                 procStart=None,
+                                 procStart=None, why="unknownCommand",
                                  error="Claude Code read it as a command it does not know and did not take it")
             waiting = [e for e in waiting if e["id"] not in refused]
         if waiting:     # one that was pulled back into the input line (an Up nothing here accounted for) is in no queue: told, with its text
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in waiting))
             for mid in OB.popped_ids(waiting, ops):
-                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None, error=pulled_back())
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None,
+                                 why="pulledBack", error=pulled_back())
         gone = [e for e in queued if e["id"] in dead and e["id"] not in took]
         if gone:
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in gone if e.get("sentAt")) - OB.SLACK_MS)
