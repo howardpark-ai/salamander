@@ -196,3 +196,18 @@ def test_a_card_named_by_the_fleet_state_still_finds_the_lists_file():
         (state / "machine.json").write_text(json.dumps({"fleet": "other-name"}))
         cards = {c["name"]: c for c in M.collect(s, toml={}, now=w.now)["machines"]["cards"]}
     assert cards["other-name"]["health"]["points"]
+
+
+def test_a_renamed_machine_keeps_its_history_by_the_install_s_own_id(tmp_path):
+    def raw(at, mid="id-one"):
+        return H.parse(reading(busy=at, idle=at) + f"mid {mid}\n", at)
+
+    H.record(tmp_path, "sample-old", raw(1000), {"sample-old"})
+    H.record(tmp_path, "sample-old", raw(1300), {"sample-old"})
+    H.record(tmp_path, "sample-twin", raw(1300), {"sample-old", "sample-twin"})   # a clone's equal id takes nothing from a listed machine
+    H.record(tmp_path, "sample-new", raw(1600), {"sample-new", "sample-twin"})
+    assert [p[0] for p in H.read_doc(tmp_path / "sample-new.json")["points"]] == [1300, 1600]
+    assert not (tmp_path / "sample-old.json").exists()
+    assert "id-one" not in (tmp_path / "sample-new.json").read_text()             # only a digest is kept
+    H.record(tmp_path, "sample-elsewhere", raw(1600, "id-two"), {"sample-new", "sample-elsewhere"})
+    assert H.read_doc(tmp_path / "sample-elsewhere.json")["points"] == [] and (tmp_path / "sample-new.json").exists()

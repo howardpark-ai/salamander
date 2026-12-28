@@ -70,8 +70,10 @@ cat > "$D/ssh/fleet.conf" <<'EOF'
 # fleet ssh config
 Host example-alpha
   HostName alpha.example.invalid
-Host example-beta example-eta
+Host example-beta
   HostName beta.example.invalid
+Host example-eta
+  HostName eta.example.invalid
 Host *
   User nobody
 EOF
@@ -360,6 +362,35 @@ if [ -n "$REAL_SCRIPT" ] && [ -f "$REAL_SCRIPT" ]; then
 else
     echo "  skip real script: SALA_PARITY_MACHINE_HOLDS names none (set it to the owner's machine_holds.py); a machine without it skips this section"
 fi
+
+echo "== a renamed machine stays one entry (an ssh Host block, a board letter, a tailnet node; no list of former names)"
+RD=$T/renamed; mkdir -p "$RD/claude/tailnet-route" "$RD/ssh"
+printf '%s\t%s\t%s\n' sample-new-os sample-new k  other-os sample-other -  > "$RD/fleet-names.tsv"
+printf 'host sample-old 192.0.2.50 2001:db8::50\n' > "$RD/claude/tailnet-route/candidates.conf"
+printf 'Host sample-new sample-was\n  HostName sample-new.example.invalid\nHost sample-p sample-q\n  User nobody\n' > "$RD/ssh/fleet.conf"
+RN() {   # RN <expr over `m` (the entries) and `also`> [tailnet status as JSON]
+    python3 -I -c 'import json, sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import machines
+also = {}
+m = machines.machine_list(sys.argv[2], status=json.loads(sys.argv[4]) if sys.argv[4] else None, also=also)
+print(json.dumps(eval(sys.argv[3]), sort_keys=True))' "$ROOT" "$RD/fleet-names.tsv" "$1" "${2:-}"
+}
+got=$(RN '[x["name"] for x in m]')
+[ "$got" = '["sample-new", "sample-other", "sample-old", "sample-p", "sample-q"]' ] && ok "the two names of one Host block with a HostName are one entry; a block that only shares settings leaves two; with no tailnet reading a stale address line stays its own" || bad "rename, no tailnet: $got"
+NODE='{"Peer": {"n": {"HostName": "sample-new-os", "DNSName": "sample-new.example.invalid.", "TailscaleIPs": ["192.0.2.50", "2001:db8::50"]}}}'
+got=$(RN '[[x["name"] for x in m], sorted(also["sample-new"])]' "$NODE")
+[ "$got" = '[["sample-new", "sample-other", "sample-p", "sample-q"], ["sample-new", "sample-new-os", "sample-old", "sample-was"]]' ] && ok "a line under the old name joins by the node's address, which the rename kept" || bad "rename by address: $got"
+printf 'host sample-old-os 192.0.2.99 2001:db8::99\n' > "$RD/claude/tailnet-route/candidates.conf"
+NODE='{"Peer": {"n": {"HostName": "sample-old-os", "DNSName": "sample-new.example.invalid."}}}'
+got=$(RN '[x["name"] for x in m]' "$NODE")
+[ "$got" = '["sample-new", "sample-other", "sample-p", "sample-q"]' ] && ok "renamed on the tailnet only: the node still answers to its old OS hostname, so both names are one entry" || bad "rename on the tailnet only: $got"
+NODE='{"Peer": {"n": {"HostName": "sample-new-os", "DNSName": "other-os.example.invalid."}}}'
+got=$(RN '[x["name"] for x in m][:2]' "$NODE")
+[ "$got" = '["sample-new", "sample-other"]' ] && ok "two rows of the names file stay two machines whatever one node answers to" || bad "two rows: $got"
+printf '%s\t%s\t%s\n' sample-old-os sample-old k  sample-new-os sample-new k > "$RD/fleet-names.tsv"
+got=$(RN '[[x["name"], x["letter"], x["retired"]] for x in m][:2]')
+[ "$got" = '[["sample-old", "k", false], ["sample-p", "", false]]' ] && ok "two live rows with one board letter are one machine" || bad "one letter: $got"
 
 [ "$fail" = 0 ] && echo "machines: pass" || echo "machines: FAIL"
 exit $fail

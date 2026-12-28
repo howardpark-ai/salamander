@@ -112,6 +112,29 @@ def test_the_machines_tab_shows_the_cards_and_the_age_and_has_no_control_in_it(s
     screenshot(browser, "machines-1280.png")
 
 
+def test_a_renamed_machine_is_one_card_under_its_old_and_new_name(served, browser, monkeypatch):
+    """A machine halfway through a rename: an ssh block names it both ways, and a candidates line still has a former name that only the tailnet
+    node (by its address) ties to it. The page's cards are the same six, with its follow line."""
+    node = {"Peer": {"n": {"HostName": "eps-os", "DNSName": "eps-host.example.invalid.", "TailscaleIPs": ["192.0.2.7"]}}}
+    with fleet(served, monkeypatch) as w:
+        hub = w.names.parent
+        (hub / "ssh").mkdir()
+        (hub / "ssh" / "fleet.conf").write_text("Host eps-new eps-host\n  HostName eps.example.invalid\n")
+        (hub / "claude" / "tailnet-route").mkdir()
+        (hub / "claude" / "tailnet-route" / "candidates.conf").write_text("host eps-former 192.0.2.7 2001:db8::7\n")
+        (w.root / "ts.json").write_text(json.dumps(node))
+        stub = w.root / "bin" / "tailscale"
+        stub.parent.mkdir()
+        stub.write_text(f"#!/bin/sh\nexec cat '{w.root / 'ts.json'}'\n")
+        stub.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        open_tab(served, browser, DESKTOP)
+        m = browser.evaluate(SHOWN)
+        screenshot(browser, "machines-renamed-1280.png")
+    assert [c["name"] for c in m["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"], m
+    assert m["count"] == "6" and {c["name"]: c for c in m["cards"]}["eps-host"]["last"] == "follows alpha-box · last 10:43", m
+
+
 @pytest.mark.parametrize("size,cols,name", [(DESKTOP, 3, "desktop"), (PHONE, 1, "phone")])
 def test_the_layout_is_three_columns_of_cards_on_a_desktop_and_one_on_a_phone_and_never_scrolls_sideways(served, browser, monkeypatch, size, cols, name):
     with fleet(served, monkeypatch):
