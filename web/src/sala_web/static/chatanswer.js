@@ -13,8 +13,8 @@
    row's frame is made at the row's first opening and then kept, hidden while the row is closed. The row is the one row of both tabs (app.js), drawn once.
 
    A CARD'S FRAME IN VIEW DOES NOT MOVE (keepPlace()): a finger may be on a button in it. A card's own link, button or field under a finger is held before
-   any frame (pressed). While a frame is in view, a height change anywhere keeps the one under
-   the finger, or last pressed, or else most in view (seenFrame()) where it is, at the thread's end too; a frame made again starts at the height the last one said,
+   any frame (pressed). While a frame is in view, a height change anywhere keeps the one that
+   said it was pressed (tapped), or else under the finger, or last pressed, or else most in view (seenFrame()) where it is, at the thread's end too; a frame made again starts at the height the last one said,
    a changed question keeps its room until the new one says its own, and app.js takes its jump button away while it would lie over a frame (covers()). A new reply still takes a thread at its end to the end
    (chatScroll.heldAt). Room kept for a box that shrank is let go when the box next changes or is out of view (release()).
 
@@ -124,9 +124,11 @@ window.SalaAnswerFrame = (() => {
     const ref = w && typeof w.ref === "string" && /^(?:[A-Za-z][A-Za-z0-9_-]{0,39}#)?[a-z]?[1-9][0-9]{0,8}$/.test(w.ref) ? w.ref : "";
     return { key: m[1], ref, home: !!ref && w.home === true, ck: (ref && w.home === true ? "~" : "") + (ref || m[1]) };
   }
-  // what a message from the frame of `item` says, or null when it is not one
+  // what a message from the frame of `item` says, or null when it is not one. `pressed` (a finger or button went down in the frame) says nothing else
   function read(d, item) {
-    if (!d || typeof d !== "object" || d.source !== "stackshot" || d.kind !== "answer-frame" || d.v !== 1 || d.item !== item || !STATES.has(d.state)) return null;
+    if (!d || typeof d !== "object" || d.source !== "stackshot" || d.kind !== "answer-frame" || d.v !== 1 || d.item !== item) return null;
+    if (d.event === "pressed") return { pressed: true };
+    if (!STATES.has(d.state)) return null;
     const height = Number.isFinite(d.height) && d.height > 0 ? Math.min(HIGH, Math.max(LOW, Math.ceil(d.height))) : null;
     return { state: d.state, height, typing: d.typing === true };
   }
@@ -156,6 +158,7 @@ window.SalaAnswerFrame = (() => {
   const heights = new Map();  // surface and item page -> the height its frame last said, which a frame made again for it starts at
   const kept = new Set();     // boxes holding the room they had before they shrank (holdStill), until release() or their next change
   let pressed = null;         // a card's own link, button or field a pointer is down on; the page hears no press inside a frame
+  let tapped = null;          // the frame that last said it was pressed, until the page hears a press of its own or a mouse elsewhere
   let openId = null, made = 0, redraw = null, ui = null, makeRow = null;   // makeRow: app.js's row maker, given to strip(): a card is drawn with it
 
   const theme = () => {
@@ -215,6 +218,7 @@ window.SalaAnswerFrame = (() => {
     if (!box || e.origin !== box.origin) return;
     const m = read(e.data, box.item);
     if (!m) return;
+    if (m.pressed) { tapped = box.frame; return; }
     clearTimeout(box.timer);
     Object.assign(box, { reported: true, silent: false, typing: m.typing, state: m.state });
     // a frame is seen from its first report; with a height to take, only once it has it, so that keepPlace() does not count it as seen before
@@ -245,14 +249,14 @@ window.SalaAnswerFrame = (() => {
   /* ---------- drawing ---------- */
   // the card frames a person sees or could: in the thread, not hidden
   const cardFrames = () => [...frames.keys()].filter((f) => $("#chat").contains(f) && f.getClientRects().length && getComputedStyle(f).visibility !== "hidden");
-  // The card frame in view a finger may be on: the one under the pointer, else the one last pressed (a frame's own events never reach this page, but it keeps
-  // :hover and the focus after a press). A first press shows neither until the finger lifts: then the one with the largest share of itself in view, the
-  // topmost of equals.
+  // The card frame in view a finger may be on: the one that said it was pressed (tapped), else the one under the pointer, else the one last pressed (a frame's
+  // own events never reach this page, but it keeps :hover and the focus after a press). With a board that says no press, a first one shows neither until the
+  // finger lifts: then the one with the largest share of itself in view, the topmost of equals.
   function seenFrame() {
     const view = pane().getBoundingClientRect();
     const share = (f) => { const r = f.getBoundingClientRect(); return Math.max(0, Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top)) / r.height; };
     const seen = cardFrames().filter((f) => share(f) > 0).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-    return seen.find((f) => f.matches(":hover")) || seen.find((f) => f === document.activeElement)
+    return seen.find((f) => f === tapped) || seen.find((f) => f.matches(":hover")) || seen.find((f) => f === document.activeElement)
       || seen.reduce((best, f) => (!best || share(f) > share(best) + 0.01 ? f : best), null);
   }
   // true when `node` lies over a card's frame (app.js takes its jump button away there: nothing of the page's own covers a frame's buttons)
@@ -824,6 +828,9 @@ window.SalaAnswerFrame = (() => {
     new ResizeObserver(layoutSoon).observe(pane());
     pane().addEventListener("scroll", release, { passive: true });
     pane().addEventListener("pointerdown", (e) => { pressed = e.target.closest(".ans-under a, .ans-under button, .ans-under input"); }, { passive: true });
+    // the page hears a press or a mouse only outside the frame that was tapped: the finger or pointer has gone elsewhere
+    window.addEventListener("pointerdown", () => { tapped = null; }, { capture: true, passive: true });
+    window.addEventListener("pointerover", (e) => { if (e.pointerType === "mouse" && e.target !== tapped) tapped = null; }, { passive: true });
     for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => { pressed = null; }, { passive: true });
     measure();
   }

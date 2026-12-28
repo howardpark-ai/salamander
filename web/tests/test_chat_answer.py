@@ -304,6 +304,9 @@ def test_only_the_boards_message_about_the_frames_own_item_is_read_and_its_heigh
     wrong = [one(source="sala"), one(kind="other"), one(v=2), one(v="1"), one(item="43"), one(item=42), one(state="gone"), one(state=None),
              [None, "42"], ["open", "42"], [[good], "42"]]
     assert run(read=wrong)["read"] == [None] * len(wrong)
+    press = {"source": "stackshot", "kind": "answer-frame", "v": 1, "item": "42", "event": "pressed"}
+    got = run(read=[[press, "42"], [press, "43"], [{**press, "source": "sala"}, "42"]])["read"]
+    assert got == [{"pressed": True}, None, None]
     heights = [(1, 40), (40, 40), (199.2, 200), (2000, 2000), (10 ** 9, 2000), (0, None), (-3, None), ("300", None), (None, None)]
     got = run(read=[one(height=h) for h, _ in heights])["read"]
     assert [m["height"] for m in got] == [w for _, w in heights]
