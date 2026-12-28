@@ -505,6 +505,7 @@ def test_stop_is_refused_with_nothing_sent_when_no_command_runs(panes):
     done = panes.add(IDLE, PROMPT + BANG_IN + BANG_OUT)
     r = stop(client, done["pid"])
     assert r.status_code == 409 and "no ! command is running" in r.json()["error"], r.text
+    assert r.json().get("code") == "notRunning", r.text
     # the transcript says it runs but the pane shows its input box (a stale record)
     stale = panes.add(IDLE, PROMPT + BANG_IN)
     assert stop(client, stale["pid"]).status_code == 409

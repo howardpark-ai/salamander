@@ -20,6 +20,7 @@ from helpers_sleeper_transcript import open_sleeper, readable  # noqa: F401
 from helpers_sleeping_sessions import slept, wake  # noqa: F401
 from helpers_waiting_ui import STUB, msg, opened, show
 from test_composer_editable import enter, typed
+from test_i18n import KO
 from test_image_shrink import start
 
 HANGUL = re.compile("[\uac00-\ud7a3]")
@@ -45,6 +46,15 @@ def answering(browser, part: str, status: int, body: dict | str | None = None, p
 
 def worded(text: str) -> None:
     assert HANGUL.search(text) and ENGLISH not in text, text
+
+
+def ko(key: str, **values: object) -> str:
+    """The Korean catalog's line, which must exist."""
+    text = KO.get(key, "")
+    assert text, key
+    for name, value in values.items():
+        text = text.replace("{%s}" % name, str(value))
+    return text
 
 
 # ── the wake band ───────────────────────────────────────────────────────────────────────────────────────────
@@ -177,3 +187,96 @@ def test_two_failed_row_lines_read_as_not_sent_and_without_a_gap(served, browser
     assert line.count("\ubcf4\ub0b4") == 1 and NOT_SENT_KO in line, line   # "send" once
     show(browser, {**msg(1, "hello", "failed", error=ENGLISH), "why": "takeBackUnread", "updated": 99})
     assert NOT_SENT_KO in browser.evaluate(note)
+
+
+# ── the reason the server's code names, and its number ──────────────────────────────────────────────────────
+@pytest.mark.parametrize("answer, key", [
+    ({"why": "noConversation"}, "noConversation"),
+    ({"why": "otherMachine", "machine": "demo-box"}, "otherMachine"),
+    ("the queued operation fails", "notResumed"),
+], ids=["refused", "other-machine", "op-failed"])
+def test_a_failed_wake_keeps_the_servers_reason(readable, wake, browser, answer, key):  # noqa: F811
+    open_sleeper(browser, readable)
+    choose(browser, "ko")
+    if isinstance(answer, str):
+        wake.mode("queued")
+        wake.op("stuck", "salamander wake demo-sleeper exited 1: marker off, not resumed")
+    else:
+        answering(browser, "api/wake", 409, {"ok": False, "code": "refused", "error": ENGLISH, **answer})
+    browser.evaluate("document.querySelector('#sleep-band .wake-btn').click()")
+    assert wait_for(browser, "document.querySelector('#sleep-band').classList.contains('failed')", 20.0)
+    assert ko("app.sleeping.why." + key, machine="demo-box") in browser.evaluate(BAND), browser.evaluate(BAND)
+
+
+def test_a_refused_image_says_the_limit(served, browser):
+    start(served, browser)
+    choose(browser, "ko")
+    answering(browser, "api/upload", 413, {"ok": False, "error": ENGLISH, "code": "imageTooBig", "limit": 2 * 1024 * 1024})
+    browser.evaluate("(async () => feed(await makeImage(40, 40, 'gradient', 'image/png', 'a.png')))()")
+    assert wait_for(browser, f"{STATUS} !== ''", 10.0)
+    line = browser.evaluate(STATUS)
+    assert ko("app.up.server.imageLimit", limit="2 MB") in line, line
+
+
+def test_a_refused_file_says_the_limit(served, browser):
+    start(served, browser)
+    choose(browser, "ko")
+    body = json.dumps({"ok": False, "error": ENGLISH, "code": "fileTooBig", "limit": 3 * 1024 * 1024})
+    browser.evaluate("""window.XMLHttpRequest = class {
+      upload = {}; open() {} setRequestHeader() {} abort() {}
+      send() { this.status = 413; this.responseText = %s; setTimeout(() => this.onload(), 0); } }; ''""" % json.dumps(body))
+    browser.evaluate("(async () => feed(new File(['x'], 'a.txt', { type: 'text/plain' })))()")
+    assert wait_for(browser, f"{STATUS} !== ''", 10.0)
+    line = browser.evaluate(STATUS)
+    assert ko("app.up.server.fileLimit", limit="3 MB") in line, line
+
+
+def test_a_question_cards_refusal_keeps_the_servers_reason(served, browser):
+    serve_card(browser, choice())
+    opened(browser, served, stub=False)
+    choose(browser, "ko")
+    assert wait_for(browser, "!!document.querySelector('.q-card button.q-opt')", 20.0)
+    answering(browser, "/dialog", 409, {"ok": False, "error": ENGLISH, "code": "noQuestion"})
+    browser.evaluate("document.querySelector('.q-card button.q-opt').click()")
+    assert wait_for(browser, f"{STATUS} !== ''", 10.0)
+    assert browser.evaluate(STATUS) == ko("app.st.cardFail", why=ko("app.st.card.why.noQuestion"))
+
+
+# ── the Stop note of a running "!" command ──────────────────────────────────────────────────────────────────
+NOTE = "document.querySelector('#live-bang .live-note').textContent"
+
+
+@pytest.mark.parametrize("status, code, key", [
+    (409, "notRunning", "app.live.why.notRunning"),
+    (502, "tmux", "app.live.why.tmux"),
+    (500, None, "app.live.failed"),
+    (0, None, "app.live.unreachable"),
+], ids=["not-running", "tmux", "unknown", "no-answer"])
+def test_a_stop_that_did_not_go(served, browser, status, code, key):
+    opened(browser, served)
+    choose(browser, "ko")
+    answering(browser, "/stop", status, {"ok": False, "error": ENGLISH, **({"code": code} if code else {})})
+    browser.evaluate("applyLive({ running: true, text: 'x', command: 'sleep 9' }); "
+                     "document.querySelector('#live-bang .live-stop').click(); ''")
+    stopping = ko("app.live.stopping")
+    assert wait_for(browser, f"{NOTE} !== '' && {NOTE} !== {json.dumps(stopping)}", 10.0)
+    line = browser.evaluate(NOTE)
+    assert line == ko(key, status=status) and "Failed to fetch" not in line, line
+
+
+# ── messages held behind one that failed ────────────────────────────────────────────────────────────────────
+def test_a_message_held_behind_a_failed_one_says_it_was_not_sent(served, browser):
+    opened(browser, served)
+    choose(browser, "ko")
+    answering(browser, "/send", 502, {"ok": False, "error": ENGLISH, "why": "tmux"})
+    name = json.dumps(NAME)
+    browser.evaluate(f"""{{ window.__held = ['first', '! ls', 'third'].map((text) => {{
+        const p = {{ id: ++pendingSeq, session: {name}, text, status: 'held', sentAt: Date.now(), images: [] }};
+        state.pending.push(p); redrawPending(p); document.querySelector('#chat').append(p.node); return p; }});
+      releaseHeld({name}); }} ''""")
+    assert wait_for(browser, "__held.every((p) => p.status === 'failed')", 20.0)
+    notes = browser.evaluate("__held.map((p) => p.node.querySelector('.note.err').textContent)")
+    assert notes[0] == ko("app.pend.why.tmux"), notes
+    assert CONFIRM_KO not in notes[1], notes     # it was never sent, so nothing about it is in doubt
+    assert notes[1] == ko("app.pend.why.bang.behind"), notes
+    assert notes[2] == ko("app.pend.why.behind"), notes
