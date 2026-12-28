@@ -67,6 +67,8 @@ esac
 : "${SALA_POST_RECYCLE_CMD:=}"                    # run once at the end of every recycle and clean reboot of THIS box (see post_recycle_hook)
 : "${SALA_WATCH_COOLDOWN:=600}"                   # seconds before `watch` repeats the same heal
 : "${SALA_WATCH_NOTIFY_CMD:=}"                    # `watch` pipes each heal/alert message into this (sh -c)
+: "${SALA_NEVER_START_FILE:=}"                     # a file of session names another machine owns: never started or taken here (name_start_ok)
+: "${SALA_ONLY_START_FILE:=}"                      # set: a file of the only session names this machine starts or takes (name_start_ok)
 : "${SALA_NO_RELAUNCH:=}"                         # tmux sessions sala never relaunches or restores (space-separated; see no_relaunch)
 : "${SALA_RETRY_EVERY:=300}"                      # recycle: seconds between retries of transiently skipped panes
 : "${SALA_RETRY_WINDOW:=7200}"                     # recycle: how long the retry worker keeps trying
@@ -150,7 +152,7 @@ cs_print_config() {
              SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
-             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT; do
+             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
         printf '%-20s %s\n' "$v" "${!v}"
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
@@ -1477,12 +1479,38 @@ inbox_release_orphans() {
 # not a hub, 422, 502, [0] stackshot not reached) is a refusal: nothing renamed. SALA_RENAME_SENDER overrides the label.
 : "${SALA_RENAME_SENDER:=sala-rename}"
 : "${SALA_RENAME_MARK:=$SALA_STATE_DIR/rename-listed.tsv}"   # epoch TAB OLD TAB NEW: the renames sala started on a page (kept 3 days)
+# THE NAMES THIS MACHINE STARTS (two machines that each run sala): SALA_NEVER_START_FILE lists names another machine owns; SALA_ONLY_START_FILE, when set, lists the
+# only names this machine starts. Each is a file, names separated by blanks or newlines, `#` to the end of a line a comment. Both unset: nothing is refused.
+# A never-start file that cannot be read refuses nothing and is reported (stderr, and one watchdog notice); an only-these file that cannot be read refuses every name.
+name_file_has() {  # <file> <name> → 0 listed · 1 not listed · 2 the file cannot be read
+    [ -f "$1" ] && [ -r "$1" ] || return 2
+    awk -v n="$2" '{ sub(/#.*/, ""); gsub(/\r/, ""); for (i = 1; i <= NF; i++) if ($i == n) found = 1 } END { exit found ? 0 : 1 }' "$1" 2>/dev/null
+}
+name_start_ok() {  # <session> → 0 this machine may start or take the name · 1 refused, NAME_WHY = which list and why
+    local f rc; NAME_WHY=""
+    [ "$1" != "${SALA_RC_SESSION:-}" ] || return 0   # the Remote Control server is each machine's own, not a session anyone owns
+    if [ -n "${SALA_ONLY_START_FILE:-}" ]; then
+        f=${SALA_ONLY_START_FILE/#\~/$HOME}; rc=0; name_file_has "$f" "$1" || rc=$?
+        case "$rc" in
+            1) NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1 ;;
+            2) NAME_WHY="this machine's only-these-names list (SALA_ONLY_START_FILE, $f) cannot be read, so no name is started until it can"; return 1 ;;
+        esac
+    fi
+    [ -n "${SALA_NEVER_START_FILE:-}" ] || return 0
+    f=${SALA_NEVER_START_FILE/#\~/$HOME}; rc=0; name_file_has "$f" "$1" || rc=$?
+    case "$rc" in
+        0) NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1 ;;
+        2) [ -n "${_NAME_NEVER_SAID:-}" ] || { _NAME_NEVER_SAID=1; echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) cannot be read: no name on it is refused until it can" >&2; } ;;
+    esac
+    return 0
+}
 owner_gate_on() { case "${SALA_OWNER_GATE:-off}" in ''|off|0|no|false) return 1 ;; esac; return 0; }
 owner_py() {  # <lib/owner.py's verb and arguments>
     local c b; c=$(stackshot_client 2>/dev/null) || c=""; b=$(boot_id 2>/dev/null) || b=""
     SALA_OWNER_CLIENT=$c SALA_OWNER_BOOT=$b SALA_OWNER_CACHE="$SALA_STATE_DIR/owners.cache.json" python3 -I "$SALA_ROOT/lib/owner.py" "$@"
 }
 owner_start_ok() {  # <session> → 0 this machine may start it (or the gate is off, and no move of it here is half done) · 3 another machine's, or moving · other: no record or no answer. OWNER_WHY = the reason
+    name_start_ok "$1" || { OWNER_WHY=$NAME_WHY; return 1; }
     OWNER_WHY=$(move_in_unready "$1") && return 3
     OWNER_WHY=""; owner_gate_on || return 0
     local out rc
@@ -2791,7 +2819,7 @@ proc_version() { local v; v=$(registry_field "$1" version); [ -n "$v" ] && [ "$v
 # (auto_relaunch) asks the same question of the installed CLI. A SALA_NO_RELAUNCH session is never one (below).
 stale_panes() {
     local s; "$SALA_BIN" spawn --list 2>/dev/null | awk -v v="$1" 'NR>1 && $2 ~ /^[0-9]/ && $2 != v {print $1}' \
-        | while IFS= read -r s; do no_relaunch "$s" || printf '%s\n' "$s"; done
+        | while IFS= read -r s; do no_relaunch "$s" || ! name_start_ok "$s" || printf '%s\n' "$s"; done
 }
 # NOT RELAUNCHED (until the lane verb records each pane's lane): a tmux session named in
 # SALA_NO_RELAUNCH is managed outside sala (a session launched by hand with its own API key; sala's own

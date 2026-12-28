@@ -131,6 +131,9 @@ MUST_BE_HOSTED = {
     "a merge-queue entry, more commits than the reply holds": ("merge_group", GROUP_REF, {"group": cut}),
     "a merge-queue entry that is not made of merge commits": ("merge_group", GROUP_REF, {"group": squashed}),
     "a push to a vm/ branch": ("push", "refs/heads/vm/box/fix", {}),
+    "a pull request from a VM/ branch, in capitals": ("pull_request", "refs/pull/7/merge", {"head_ref": "VM/box/fix"}),
+    "a merge-queue entry with a Vm/ pull request": ("merge_group", GROUP_REF, {"group": entry("feat/a", "Vm/box/fix")}),
+    "a push to a Vm/ branch": ("push", "refs/heads/Vm/box/fix", {}),
     "a push to a queue branch": ("push", "refs/heads/queue/main/g1", {}),
     "a manual run on a vm/ branch": ("workflow_dispatch", "refs/heads/vm/box/fix", {}),
     "an event the decision does not know": ("pull_request_target", "refs/heads/main", {}),
@@ -160,5 +163,48 @@ for how, job in (("a repository variable", {"runs-on": "${{ fromJSON(vars.LIGHT_
 
 opened = {**flows, SELFTEST: {**flows[SELFTEST], True: ["repository_dispatch", "pull_request"]}}
 check("the self-test workflow, once a pull request can start it, fails the check", SELFTEST in [b[0] for b in self_hosted(opened, "pull_request", "refs/pull/7/merge", "false")])
+
+# A `route` job that fails or times out must not SKIP what waits for it: GitHub counts a skipped required job as passed. So every job below `route`, directly or through
+# another job, has a status function in its `if:`; its `runs-on:` then reads an empty answer, which is hosted (checked above).
+def skipped_without_route(workflows):
+    bad = []
+    for name, flow in workflows.items():
+        jobs = flow["jobs"]
+
+        def below(jid, jobs=jobs):
+            need = jobs[jid].get("needs") or []
+            return any(n == "route" or below(n) for n in ([need] if isinstance(need, str) else need))
+
+        bad += [(name, jid) for jid, job in jobs.items() if below(jid) and not any(f in str(job.get("if", "")) for f in ("!cancelled()", "always()"))]
+    return bad
+
+
+check("a failed route job skips no job: every job below it has a status function in its `if:`", not skipped_without_route(flows), skipped_without_route(flows))
+plain = {"a.yml": {"jobs": {"route": {}, "one": {"needs": "route", "if": "${{ !cancelled() }}"}, "two": {"needs": ["one"]}, "three": {"needs": "route", "if": "github.event_name == 'push'"}}}}
+check("that check finds a job without one, also behind another job", skipped_without_route(plain) == [("a.yml", "two"), ("a.yml", "three")])
+
+# A job that reads a secret does not start for a vm/ pull request: the term is one of the `&&` terms of its `if:` (startsWith ignores letter case). clean-text.yml is not covered here.
+NOT_VM = "!startsWith(github.head_ref, 'vm/')"
+
+
+def refuses_vm(condition):
+    """True when the condition is a chain of `&&` with NOT_VM as one of its terms, so no other term can let a vm/ pull request in"""
+    depth, top = 0, ""
+    for ch in str(condition).replace(NOT_VM, "NOT_VM"):
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        top += ch if depth == 0 and ch != ")" else ""
+    return "||" not in top and "NOT_VM" in [t.strip() for t in top.split("&&")]
+
+
+def secret_jobs_open_to_vm(workflows):
+    return [(name, jid) for name, flow in workflows.items() if name != "clean-text.yml" and {"pull_request", "pull_request_target"} & set(triggers(flow))
+            for jid, job in flow["jobs"].items() if re.search(r"secrets(\.|: inherit|': 'inherit)", str(job)) and not refuses_vm(job.get("if", ""))]
+
+
+check("no job with a secret starts for a vm/ pull request", not secret_jobs_open_to_vm(flows), secret_jobs_open_to_vm(flows))
+step = {"env": {"T": "${{ secrets.T }}"}}
+made = {"a.yml": {True: ["pull_request"], "jobs": {"bare": {"steps": [step]}, "good": {"if": f"a == 'b' &&\n{NOT_VM} && (c || d)", "steps": [step]},
+                                                   "or": {"if": f"{NOT_VM} || true", "steps": [step]}, "nested": {"if": f"({NOT_VM} || c) && d", "steps": [step]}}}}
+check("that check finds a job with a secret and no refusal, also one whose `||` lets it in", secret_jobs_open_to_vm(made) == [("a.yml", "bare"), ("a.yml", "or"), ("a.yml", "nested")], secret_jobs_open_to_vm(made))
 
 sys.exit(1 if failed else 0)

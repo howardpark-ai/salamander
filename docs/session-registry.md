@@ -63,6 +63,22 @@ pane map's bytes are the same with the registry on, off or broken (`tests/sessio
   `--dry-run` only reports (exit 1 when there is drift). It also brings `lane`/`model`/`effort` back to the tables' values, and
   notes (only) a pane-map conversation the row does not list.
 
+## Names a machine never starts, or only starts
+
+Machines that each run their own sala share nothing that says who owns a session name. Two settings say it, each a FILE of names (split on spaces or lines, `#`
+starts a comment):
+
+- `SALA_NEVER_START_FILE`: names this machine never starts or takes.
+- `SALA_ONLY_START_FILE`: when set, the only names this machine may start or take; every other name is refused, generated throwaway and auto engineer names too.
+
+Both unset (the default) changes nothing. Refused: `spawn` (its `--dry-run`, the queued `sala op spawn` and the auto spawn door with it), `rename` into the name
+(`--sync`, which follows a `/rename` typed by hand, too), `adopt`, `revive`, `restore` (the boot's too), `wake`, `recycle` (the session is skipped and keeps
+running), the watch's heals and a move's receiving side. The refusal names the list. A running session with a refused name is not stopped, and it can still be put
+to sleep or moved away. The `SALA_RC_SESSION` pane is under neither list. Not covered: a `claude` started or renamed by hand outside sala.
+
+A list that is set and cannot be read: the never-start list refuses nothing (a line on stderr at each start, and the watch posts it once); the only-these list
+refuses every start until it can be read.
+
 ## One sala on several machines: the lists and the names
 
 `SALA_SHARED_MACHINES` holds the board letters of the machines one sala runs on; empty (the default) is one machine, and nothing below happens. Each machine keeps its

@@ -126,6 +126,7 @@ case "$NEW" in *[!A-Za-z0-9_-]*) die "invalid name '$NEW' (letters, digits, '-' 
 [ "$NEW" = "$SALA_RC_SESSION" ] && die "'$NEW' is the Remote Control server's name"
 is_shell_session "$NEW" && die "'$NEW' is the web UI's shell session (SALA_SHELL_SESSION) — a Claude session cannot take its name; pick another name"
 [ "$OLD" = "$SALA_RC_SESSION" ] && die "'$OLD' is the Remote Control server — its name is SALA_RC_SESSION in the config"
+name_start_ok "$NEW" || die "'$OLD' keeps its name — $NAME_WHY"   # --sync too: it would take the name
 . "$SALA_ROOT/lib/machines.sh"; [ "${SALA_RENAME_SYNC:-}" = 1 ] || shared_name_refuse "$NEW"   # --sync follows a rename already made: nothing to refuse
 # A SLEEPING session (common.sh, THE SLEEPING SESSIONS) may have lost its tmux session (a move to another host, a reboot that did not bring it back): its pane-map
 # row and its marker are all there is of it, and the rename is those records alone. NOTMUX=1: no tmux session is made (a wake recreates one, a rename does not
