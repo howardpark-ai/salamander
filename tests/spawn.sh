@@ -1158,12 +1158,36 @@ S0=$(sessions); run acme-cos --project projects/foo --role back --mandate m
 [ "$RC" != 0 ] && has "$OUT" "takes the role the board gives: --role front" && [ "$(sessions)" = "$S0" ] && ok "--project spawn of the board's front agent as back: refused" || bad "board front as back: rc=$RC — $OUT"
 run acme-cos --project projects/foo --role none
 [ "$RC" != 0 ] && has "$OUT" "takes another name" && [ "$(sessions)" = "$S0" ] && ok "a session with no agent role does not take the board's front agent's name" || bad "board front --role none: rc=$RC — $OUT"
-# a roster that cannot answer never says "not the board's own": a spawn that would list the name stops, with a project and without, in a dry run too
-mv "$HOME/member-fields" "$HOME/member-fields.away"
-for args in "acme-cos --project projects/foo --role front" "acme-cos --project projects/foo --role front --dry-run" "acme-cos-back --project projects/foo --role back" "acme-cos --role x" "acme-cos-back --role x --back"; do
-    run $args --mandate m
-    [ "$RC" = 6 ] && has "$OUT" "stackshot's roster cannot answer" && ! has "$OUT" "asked to list it" && [ "$(sessions)" = "$S0" ] && ok "the roster cannot answer, spawn $args --mandate: refused (exit 6), nothing listed, no pane" || bad "no roster, $args: rc=$RC — $OUT"
+# the roster cannot answer: a name the last roster kept here gives as one of the pair stops, with a project and without, with register words, with none and with no agent role; a dry run says so and goes on
+mv "$HOME/member-fields" "$HOME/member-fields.away"; KEPT="$SALA_STATE_DIR/record-live/roster.json"
+for args in "acme-cos --project projects/foo --role front --mandate m" "acme-cos-back --project projects/foo --role back --mandate m" "acme-cos --role x --mandate m" "acme-cos-back --role x --back --mandate m" "acme-cos" "acme-cos --project projects/foo --role none"; do
+    run $args --dry-run; r1=$RC o1=$OUT; run $args
+    [ "$RC" = 6 ] && has "$OUT" "the last one kept here names" && ! has "$OUT" "asked to list it" && ! has "$OUT" "REGISTER:" && [ "$(sessions)" = "$S0" ] && ok "the roster cannot answer, spawn $args: a name of the pair is refused (exit 6), nothing listed, no pane" || bad "no roster, $args: rc=$RC — $OUT"
+    [ "$r1" = 0 ] && has "$o1" "the last one kept here names" && has "$o1" "the spawn itself stops here (exit 6)" && ! has "$o1" "asked to list it" && ok "its dry run says so and is not refused" || bad "no roster, $args --dry-run: rc=$r1 — $o1"
 done
+# any other name goes on to stackshot's own answer (this stub refuses every post)
+for args in "gamma-rec-nine --project projects/foo --role back" "gamma-rec-nine --role nine"; do
+    run $args --mandate m --dry-run; r1=$RC o1=$OUT; run $args --mandate m
+    [ "$r1" = 0 ] && has "$o1" "asked to list it" && [ "$RC" = 6 ] && has "$OUT" "did not register" && ! has "$OUT" "roster cannot answer" && ok "the roster cannot answer, spawn $args: another name is not stopped by it, stackshot is asked to list it" || bad "other name, $args: rc=$r1/$RC — $o1 / $OUT"
+done
+run gamma-scratch-nine --project projects/foo --role none --dry-run
+[ "$RC" = 0 ] && ! has "$OUT" "roster cannot answer" && ok "the roster cannot answer, --role none: another name is not stopped by it" || bad "other name, --role none: rc=$RC — $OUT"
+for i in 1 2; do
+    fakeenv "$(uuid 9$((i + 4)))" gamma-rec-worker; run gamma-rec-worker --project projects/foo --role back --mandate m --lane subscription-1
+    [ "$RC" = 0 ] && tmux has-session -t =gamma-rec-worker 2>/dev/null && ok "the roster cannot answer: a session the record lists starts, run $i" || bad "known session, run $i: rc=$RC — $OUT"
+    tmux kill-session -t =gamma-rec-worker 2>/dev/null
+done
+# which kept roster counts: the newer of the last live answer and the file copy, whatever its age; one that cannot be read is passed over; none at all stops nobody
+kept() { printf '{"schema":1,"generated":"%s","board":"alpha","agents":{},"projects":{},"fields":{"front":"%s"}}\n' "$2" "$3" > "$1"; }
+pair() { SALA_ROSTER_FILE="$HOME/copy.json" run acme-cos --project projects/foo --role front --mandate m --dry-run; }
+kept "$HOME/copy.json" 2020-01-01T00:00:00Z acme-cos; kept "$KEPT" 2020-01-02T00:00:00Z someone-else; pair
+[ "$RC" = 0 ] && has "$OUT" "asked to list it" && ok "the last live answer is the newer and names another agent: not stopped" || bad "kept live newer: rc=$RC — $OUT"
+kept "$HOME/copy.json" 2020-01-03T00:00:00Z acme-cos; pair
+has "$OUT" "the last one kept here names" && ok "the file copy is the newer and names it: a stop" || bad "kept copy newer: rc=$RC — $OUT"
+echo '{' > "$HOME/copy.json"; pair; o1=$OUT; kept "$KEPT" 2020-01-02T00:00:00Z acme-cos; pair
+has "$o1" "asked to list it" && has "$OUT" "the last one kept here names" && ok "a copy that cannot be read is passed over for the other one" || bad "kept broken: $o1 / $OUT"
+rm -f "${KEPT:?}" "$HOME/copy.json"; pair
+[ "$RC" = 0 ] && has "$OUT" "asked to list it" && ok "no roster was ever kept here: no name is stopped" || bad "none kept: rc=$RC — $OUT"
 mv "$HOME/member-fields.away" "$HOME/member-fields"
 rm -f "$HOME/member-agents"
 export SALA_MEMBER_AGENTS="acme-cos acme-cos-back"

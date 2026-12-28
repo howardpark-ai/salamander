@@ -20,7 +20,8 @@ $SALA_LOG_DIR/salamander-record.log (at most one an hour for each such line):
     hub                                                       a sub-page or a `hub:` page keeps the record's front and lead (the roster records a page's own members only)
     front, lead                                               the roster names none and the record does
     no-board-front                                            asked who may be front, and the board's roster names nobody
-A roster that cannot be read therefore never refuses what the record allows.
+A roster that cannot be read therefore never refuses what the record allows. The one name it can stop is one the last roster kept on this machine
+gives as the board's own front or back agent (own_side): such a name is on no project, and is not listed on one while the roster cannot confirm it.
 
 Command line: `python3 -I roster.py board-front [PAGE KEY]` prints the board front's name, or nothing; `board-of SESSION` prints the board that
 session is on when it is not the default one, or nothing. Standard library only."""
@@ -208,9 +209,24 @@ class Seats:
         fields = d.get("fields")
         return next((side for side in ("front", "back") if isinstance(fields, dict) and fields.get(side) == name), ""), ""
 
+    def kept_side(self, name):
+        """The side the last roster kept on this machine gives NAME, whatever its age: stackshot's last live answer or the file copy, the newer one. "" when it names others, or none is kept."""
+        paths = [p for p in (os.path.join(SR.default_state_dir(), "record-live", "roster.json"), SR.default_fallback("roster")) if os.access(p, os.R_OK)]
+        for path in sorted(paths, key=lambda p: SR.file_age(p) or 0):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    fields = json.load(f)["fields"]
+                return next((side for side in ("front", "back") if fields.get(side) == name), "")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+        return ""
+
     def own_side(self, name):
-        """board_side, for the board's own agent only while it is on no project: its entry on the default board's roster lists none. An agent on a project is answered by the project record."""
+        """board_side, for the board's own agent only while it is on no project: its entry on the default board's roster lists none. An agent on a project is answered by the project record.
+        A roster that cannot be read is a WHY only for a name the last kept one gives (kept_side): any other name is not one of the two as far as this machine can tell."""
         side, why = self.board_side(name)
+        if why and not self.kept_side(name):
+            return "", ""
         if side:
             e = self._read("")[0]["agents"].get(name)
             if not isinstance(e, dict) or e.get("projects"):

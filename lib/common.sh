@@ -2105,7 +2105,7 @@ member_agent_side() {  # <name> → rc 0: stdout front|back · 3 not one of the 
 }
 # THE BOARD'S OWN AGENTS ON NO PROJECT: the board's record names a front and a back agent (the roster's `fields`), and either may be on no project's agents map. Such an agent
 # is still an agent: the spawn gate and the unregistered-agent watch ask here once the project record has said it lists the name nowhere (lib/roster.py own_side).
-board_own_side() {  # <name> → rc 0: stdout front|back · 3 not one of them, or on a project · 1 the roster cannot answer (stdout: why)
+board_own_side() {  # <name> → rc 0: stdout front|back · 3 not one of them, on a project, or the roster cannot answer and nothing kept here names it so · 1 the roster cannot answer (stdout: why) and the last one kept here names it as one of them
     roster_run python3 -I "$SALA_ROSTER_PY" board-own "$1"
 }
 stackshot_present() { [ -r "$SALA_PROJECT_RECORD" ] || stackshot_client >/dev/null 2>&1; }   # → 0 when this box has stackshot (a record file or a client); a box without it has nothing to ask (docs/running-without-stackshot.md)

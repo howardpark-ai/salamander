@@ -201,3 +201,20 @@ def test_the_boards_own_agent_names_the_boards_front_listed_on_a_project_or_on_n
     # no one else gets the board's front, not even another session that had the back agent's name
     for r in (other, earlier):
         assert reg.get(r["id"])[1]["lead"] == ("acme-cos" if on_project else None)
+
+
+def test_a_renamed_front_is_the_lead_by_its_name_now_while_the_roles_map_has_the_old_one(reg, served):
+    front, back = row("acme-cos", project=None), row("acme-cos-back", role="back", project=None)
+    entry = {"project": "", "board_agent": True}
+    roles = {"acme-cos": {"role": "front", "id": front["id"], **entry},
+             "acme-cos-back": {"role": "back", "id": back["id"], **entry}}
+    served["settings"].roles_cmd = ["echo", json.dumps({"sessions": roles})]
+    reg.put(front, back)
+    assert reg.get("acme-cos-back")[1]["lead"] == "acme-cos"
+    # both are renamed and another session takes the front's old name; the map is as it was
+    reg.put({**front, "name": "acme-desk", "aliases": ["acme-cos"]},
+            {**back, "name": "acme-bench", "aliases": ["acme-cos-back"]},
+            row("acme-cos", role="back", project=None))
+    for ref in (front["id"], back["id"], "acme-bench", "acme-desk"):
+        assert reg.get(ref)[1]["lead"] == "acme-desk"
+    assert reg.get("acme-cos")[1]["lead"] is None

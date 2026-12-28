@@ -69,7 +69,7 @@ t = datetime.datetime.now(datetime.timezone.utc)
 print(json.dumps({"schema": 1, "generated": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "projects": projects, "by_key": by_key}))
 PY
 }
-# the stub stackshot client (SALA_STACKSHOT_CLIENT): `post project-agent` lists the agent in the fake record; `get project` reads it back; `get roster` is the board's roster
+# the stub stackshot client (SALA_STACKSHOT_CLIENT): `post project-agent` lists the agent in the fake record; `get project` reads it back
 cat > "$HOME/fake-client.py" <<'PY'
 import datetime, json, os, sys
 home = os.environ["HOME"]; rec = os.environ["SALA_PROJECT_RECORD"]; a = sys.argv[1:]
@@ -88,10 +88,6 @@ if a[:2] == ["get", "project"]:
     p = proj(load(), a[2])
     if p is None: sys.stderr.write("stackshot: no such project [404]\n"); sys.exit(1)
     print(json.dumps(p)); sys.exit(0)
-if a[:2] == ["get", "roster"]:   # $HOME/roster.json when a section wrote one, else every agent the record lists
-    if os.path.exists(home + "/roster.json"): print(open(home + "/roster.json").read()); sys.exit(0)
-    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    print(json.dumps({"schema": 1, "generated": now, "board": "alpha", "projects": {}, "agents": {n: {"board": "alpha"} for p in load()["projects"].values() for n in p.get("agents", {})}})); sys.exit(0)
 sys.stderr.write("fake client: unexpected %s\n" % " ".join(a)); sys.exit(2)
 PY
 chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl" "$HOME/fake-helper"
