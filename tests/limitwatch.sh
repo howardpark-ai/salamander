@@ -39,7 +39,7 @@ lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 P="$HOME/.claude/projects/x"; mkdir -p "$HOME/.claude/sessions" "$P" "$HOME/.local/bin" "$HOME/work" "$HOME/.claude-team"
 touch "$HOME/.claude/salamander-rc.stopped"
-cc -o "$HOME/.local/bin/claude" "$ROOT/tests/fake-claude.c" -lpthread || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
+fake_claude "$HOME/.local/bin/claude" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 SCTL="$HOME/systemctl.calls"; UNITS="$HOME/units.tsv"   # the stub's user units, one per line, tab-separated:
 # id · state · Type · StateChangeTimestamp · Description · WorkingDirectory · ExecMainStartTimestamp · ExecMainExitTimestamp · ActiveEnterTimestamp · Result
 cat > "$HOME/.local/bin/systemctl" <<EOF

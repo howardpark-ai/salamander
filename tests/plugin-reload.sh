@@ -42,7 +42,7 @@ export HOME="$TD/home" SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC XDG_RUNTIME_DIR="$T
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.claude/plugins" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$XDG_RUNTIME_DIR" "$TD/cfg/plugins"
 touch "$HOME/.claude/salamander-rc.stopped"                # no Remote Control server in the sandbox
 mkdir -p "$HOME/.local/share/claude/versions"; FAKEBIN="$HOME/.local/share/claude/versions/9.9.9"
-cc -o "$FAKEBIN" "$ROOT/tests/fake-claude.c" || exit 1
+fake_claude "$FAKEBIN" || exit 1
 ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
 export PATH="$HOME/.local/bin:$PATH" SALA_NOTIFY_CMD="cat >> $TD/posts" FAKE_TYPED_LOG="$TD/typed.log"
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_MOD_WAIT=1

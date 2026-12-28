@@ -7,7 +7,7 @@ mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" 
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
 # The fake claude lives where a real Claude Code install does (~/.local/share/claude/versions/<v>, the launcher ~/.local/bin/claude a symlink to it):
 # the caller check trusts a claude by that exe path (common.sh claude_exe_trusted), and under a test's temporary HOME that is $HOME's own folder.
-cc -o "$HOME/.local/share/claude/versions/2.1.0-test" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
+fake_claude "$HOME/.local/share/claude/versions/2.1.0-test" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 ln -sf "$HOME/.local/share/claude/versions/2.1.0-test" "$HOME/.local/bin/claude"
 export PATH="$HOME/.local/bin:$PATH"; export FAKE_LOG="$HOME/fake.log"
 POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"   # no post leaves the box

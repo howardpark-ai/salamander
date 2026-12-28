@@ -40,6 +40,9 @@
 #    deny_load / deny_have / deny_count / deny_at / deny_files: the checks that no owner's private value is in a file or an output
 #    read the deny source at run time (tests/deny_source.py), never a literal here; none on the machine = those checks skip, with a notice.
 #
+#    fake_claude <path>: the compiled fake claude (tests/fake-claude.c) at <path>. tests/run.sh builds it once per run and names
+#    the build in SALA_TEST_FAKE_CLAUDE, so this copies it; a suite run alone compiles its own.
+#
 #    reg_live / fake_up: wait for the fake claude by its registry row instead of a fixed sleep after starting it.
 #
 #    FEWER PROCESSES, LOAD-PROOF WAITS (Mon Oct 26th 2026): the suites started thousands of short processes and were
@@ -303,6 +306,10 @@ lib_fn() {  # <file name> <function> — prints one shell function for `eval "$(
     return 1
 }
 
+fake_claude() {  # <path>
+    [ -x "${SALA_TEST_FAKE_CLAUDE:-}" ] || { cc -o "$1" "$ROOT/tests/fake-claude.c" -lpthread; return; }
+    rm -f "$1" && cp "$SALA_TEST_FAKE_CLAUDE" "$1"   # removed first, as the compiler does: never written through a link
+}
 # ── the sandbox (header, 7) ───────────────────────────────────────────────────────────────────────────────────────────
 sandbox_init() {  # [--tmux] [--fake-claude] — call it at top level, right after sourcing this file. A temporary HOME (SANDBOX),
                   # locked, removed by one cleanup on every exit; a suite adds its own steps by defining on_cleanup.
@@ -334,7 +341,7 @@ sandbox_init() {  # [--tmux] [--fake-claude] — call it at top level, right aft
     SALA=$SALA_BIN
     if [ -n "$want_fake" ]; then   # the fake claude as the CLI installs it: the launcher target's name is the version
         SANDBOX_FAKE="$HOME/.local/share/claude/versions/9.9.9"; mkdir -p "${SANDBOX_FAKE%/*}"
-        cc -o "$SANDBOX_FAKE" "$ROOT/tests/fake-claude.c" || exit 1
+        fake_claude "$SANDBOX_FAKE" || exit 1
         ln -s "$SANDBOX_FAKE" "$HOME/.local/bin/claude"
         export FAKE_LOG="$HOME/fake.log" FAKE_LANE_LOG="$HOME/fake-lane.log" FAKE_TYPED_LOG="$HOME/typed.log"
     fi
