@@ -37,9 +37,10 @@ SEEN = """(() => {
   const m = (name, k) => card(name).querySelector(`[data-metric="${k}"]`);
   const box = (n) => n.getBoundingClientRect();
   const mid = (n) => (box(n).top + box(n).bottom) / 2;
+  const head = (sel) => card("alpha-box").querySelector(".mc-hlh " + sel);
   return {
     apart: box(m("alpha-box", "mem")).top - box(m("alpha-box", "cpu")).bottom,
-    off: Math.abs(mid(card("alpha-box").querySelector(".mc-hlh .q")) - mid(card("alpha-box").querySelector(".mc-hlh > span"))),
+    off: Math.abs(mid(head(".q")) - mid(head("> span"))),
     aCpu: t(m("alpha-box", "cpu")), aMem: t(m("alpha-box", "mem")), bCpu: t(m("beta-box", "cpu")),
     none: t(card("delta-box").querySelector(".mc-hl")),
     graphs: card("delta-box").querySelectorAll("svg.mc-graph").length,
