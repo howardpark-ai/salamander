@@ -13,17 +13,20 @@
 # the waiting line says new background work is refused (and says the older request with SALA_DRAIN=off).
 # No tmux, no claude, nothing is killed: the hook reads JSON on stdin, the flags are files under an isolated HOME.
 # Usage: bash tests/drain.sh   (exit 0 = pass; seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_STATE_DIR SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN SALA_DRAIN_DENY_TEXT SALA_LOG_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r hook.sh; export LIB_HOOK=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec 8< "$HOME"; flock -n 8 || { rm -rf "$HOME"; exit 1; }          # the temp folder is locked for the run (systemd-tmpfiles ageing honors it)
 trap 'rm -rf "$HOME"' EXIT
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT"
 SALA="$ROOT/bin/salamander"
 mkdir -p "$HOME/.claude"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 WAITD="$SALA_WAITING_DIR"; LOG="$HOME/.claude/salamander-drain.log"
 U1=$(uuid 1); U2=$(uuid 2)
 MARK=SECRETMARK-4417        # a word that must never come back in a reason or in the log
@@ -156,7 +159,7 @@ print(json.dumps({"session_id": sys.argv[1], "transcript_path": "/x/y.jsonl", "c
 chk deny "an Agent prompt of 300 KB"        "$(bigpay "$U1" true)"
 chk allow "the same prompt, foreground"     "$(bigpay "$U1" false)"
 chk deny "an unwritable log never turns the answer into an allow" "$(pay "$U1" Agent "$BG_AGENT")" SALA_LOG_DIR=/dev/null/nope
-mkdir -p "$HOME/rootx/bin" "$HOME/rootx/lib"; cp "$ROOT/bin/salamander" "$HOME/rootx/bin/salamander"; cp "$ROOT/lib/hook.sh" "$HOME/rootx/lib/hook.sh"   # a checkout with no common.sh
+mkdir -p "$HOME/rootx/bin" "$HOME/rootx/lib"; cp "$ROOT/bin/salamander" "$HOME/rootx/bin/salamander"; cp "$LIB_HOOK" "$HOME/rootx/lib/hook.sh"   # a checkout with no common.sh
 out=$(printf '%s' "$(pay "$U1" Agent "$BG_AGENT")" | env SALA_BIN="$HOME/rootx/bin/salamander" "$HOME/rootx/bin/salamander" hook pre-tool 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok "a hook that cannot load its library allows, silent, exit 0" || bad "missing library: rc=$rc $out"
 out=$(printf '%s' "$(pay "$U1" Agent "$BG_AGENT")" | env SALA_BIN="$HOME/rootx/bin/salamander" SALA_CONFIG="$HOME/cfg-nonexistent" "$HOME/rootx/bin/salamander" hook pre-tool 2>&1); rc=$?

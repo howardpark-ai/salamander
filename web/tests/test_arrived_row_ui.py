@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from conftest import NAME, transcript_file
+from conftest import NAME, SID, register_session, transcript_file
 from helpers_board_items_ui import wait_for
 from helpers_chat_kept_ui import OWNER, write
 from helpers_chat_session_view_ui import DESKTOP, PHONE, open_page
@@ -41,10 +41,12 @@ def lit(words: str) -> str:
 
 
 class Chat:
-    """The chat record and the transcript of one invented conversation, written line by line at rising times."""
+    """The chat record and the transcript of one invented conversation, written line by line at rising times.
+    Its session is registered, as the real chat session is: an unregistered run's transcript closes no record."""
 
     def __init__(self, served):
         self.served, self.root = served, served["settings"].sala_state_dir
+        register_session(served, NAME, SID)
         self.at, self.said = int(time.time() * 1000) - 600_000, []
 
     def _copy(self, d: dict) -> None:

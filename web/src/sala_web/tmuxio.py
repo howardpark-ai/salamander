@@ -23,6 +23,7 @@ import string
 import unicodedata
 import weakref
 
+from . import slashesc
 from .config import SHELL_SESSION, Settings
 
 PANE_RE = re.compile(r"^%\d+$")
@@ -411,7 +412,7 @@ def shown_text(box_text: str) -> str:
     """The text input_box read, as the page shows it and as Replace echoes it back: the two spaces Claude Code indents every
     line after the first with (they sit under the "\u276f ") are dropped, so the lines read as the owner typed them."""
     first, *rest = box_text.split("\n")
-    return "\n".join([first, *(ln[2:] if ln.startswith("  ") else ln for ln in rest)])
+    return slashesc.unescape("\n".join([first, *(ln[2:] if ln.startswith("  ") else ln for ln in rest)]))
 
 
 RETRY_MIN_PARTIAL = 12  # characters a part of the retried message must have to count as the message
@@ -438,7 +439,7 @@ def retry_matches(box_text: str, message: str, above: bool = False, below: bool 
     (contained in it); a part must have at least RETRY_MIN_PARTIAL characters. Whitespace is ignored: the pane wraps
     lines at its own width, in the middle of a word when the word is longer than the line, and indents the lines it
     continues."""
-    box, msg = "".join(box_text.split()), "".join(message.split())
+    box, msg = "".join(slashesc.unescape(box_text).split()), "".join(slashesc.unescape(message).split())
     if not box or not msg:
         return False
     if box == msg:

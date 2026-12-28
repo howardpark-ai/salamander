@@ -8,10 +8,12 @@
 # in its own directory. Isolated HOME, a private tmux socket, the compiled fake claude (tests/fake-claude.c); every Slack
 # post lands in a file.
 # Usage: bash tests/ledger-recycle.sh   (exit 0 = pass; ~50 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME   # never a pane of the real server; the default state path is what is under test
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work-a" "$HOME/work-b" "$HOME/work-c" "$HOME/work-m"
@@ -38,7 +40,7 @@ hand() { $T new-session -d -s "$1" -c "$3" -e FAKE_SESSION_ID="$2" -e FAKE_NAME=
 
 echo "== setup: three sessions made by hand (m, a2, b, each in its directory), adopted: the map ledger.sh leaves behind"
 hand sala-test-m "$UM" "$HOME/work-m"; hand sala-test-a2 "$UA" "$HOME/work-a"; hand sala-test-b "$UB" "$HOME/work-b"; fake_up sala-test-m sala-test-a2 sala-test-b
-. "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"; LOG="$SALA_LEDGER_LOG"
+. "$LIB_COMMON"; MAP="$SALA_SIDECAR"; LOG="$SALA_LEDGER_LOG"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # literal socket: the children run set -u
 pane_claude() { claude_pid_under "$(tmux display -p -t "$1" '#{pane_pid}' 2>/dev/null)"; }   # <session> → its claude's pid
 kill_wait() {  # <session>… — kill each tmux session and wait until the claude it ran is gone

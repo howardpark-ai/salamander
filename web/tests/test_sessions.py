@@ -127,7 +127,8 @@ def test_surface_comes_from_the_registry_row_when_the_roles_entry_has_none():
     sessions = [sess("beta-slack"), sess("beta-docs-main")]
     S.attach_agent_ids(sessions, [
         {"id": "id-s", "name": "beta-slack", "pane": "beta-slack", "state": "live", "surface": "slack", "transcripts": []},
-        {"id": "id-m", "name": "beta-docs-main", "pane": "beta-docs-main", "state": "live", "transcripts": []}])
+        {"id": "id-m", "name": "beta-docs-main", "pane": "beta-docs-main", "state": "live", "transcripts": []}],
+        lambda s, row: True)
     by_name = {s["name"]: s for sc in S.group_sessions(sessions, roles) for g in sc["groups"] for s in g["sessions"]}
     assert by_name["beta-slack"]["surface"] == "slack" and by_name["beta-slack"]["agentId"] == "id-s"
     assert "surface" not in by_name["beta-docs-main"]

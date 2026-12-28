@@ -8,10 +8,12 @@
 #   - a model change whose session runs another model than the one asked for: the done result says so, session and models named
 # Names and model ids are invented. A sandbox HOME; no tmux server, no claude.
 # Usage: bash tests/oprelaunchcount.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_OP_QUEUE SALA_OP_STUCK SALA_NO_RELAUNCH SALA_CHAT_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # ok/bad
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 fail=0
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec 7< "$HOME"; flock -n 7 || true   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honours it)
@@ -20,7 +22,7 @@ export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SA
 SOCK="sala-oprc-$$"; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # no server runs on it
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
 cleanup() { tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"
 ob() { bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; shift; "$@"' _ "$ROOT" "$@"; }   # call one of op.sh's functions
 mval() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; awk -F= -v k="$2" '$1==k {print substr($0, length(k)+2); exit}' "$f" 2>/dev/null; }

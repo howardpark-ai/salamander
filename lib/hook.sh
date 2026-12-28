@@ -123,6 +123,16 @@ _row_check() {
 # _lane_start <session id> <claude pid, or ""> [compact] — session-start's half of THE LANE NOTE: prints the hook's JSON when the
 # conversation runs on another lane than it last ran on; at a compact start, only while a note waits for a turn, the waiting one
 # again. common.sh is sourced by the caller.
+_nested_claude() {  # → 0 when the calling claude was started by another claude: above a claude (named so, or with a registry row), another with a row
+    local p=$$ c below=""
+    while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
+        if [ -r "$SALA_REG_DIR/$p.json" ]; then [ -z "$below" ] || return 0; below=1
+        else c=""; { read -r c < "/proc/$p/comm"; } 2>/dev/null; [ "$c" != claude ] || below=1
+        fi
+        p=$(proc_ppid "$p")
+    done
+    return 1
+}
 _lane_start() {
     local f="$SALA_STATE_DIR/lane-ran/$1" now was="" t
     if [ "${3:-}" = compact ]; then
@@ -420,6 +430,10 @@ PY
         _lane_start "$_sid" "$(own_claude_pid 2>/dev/null)" >&3   # THE LANE NOTE: the conversation's, whichever pane it is in
         _target="${SALA_SESSION_ID:-}"
         _t=(); command -v timeout >/dev/null 2>&1 && _t=(timeout 30)
+        if _nested_claude; then               # a claude that a claude started (a `claude -p` from the pane's own claude keeps its entrypoint and its TMUX_PANE) is not the session
+            ! sessions_on || sessions_note "hook session-start: conversation ${_sid:0:8} not recorded: the claude was started by another claude"
+            exit 0
+        fi
         if [ -n "$_target" ]; then            # THE ROW'S OWN PANE: the id sits in the pane's shell environment, so every claude started from that shell inherits it, a throwaway on a private tmux server included. Only the claude that IS in the row's pane may name the row
             _why_not=""
             if [ -z "${TMUX_PANE:-}" ]; then _why_not="the claude is in no tmux pane"
@@ -447,6 +461,8 @@ PY
             on_fleet_server || exit 0
             _target=$(tmux display -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null) || exit 0
             [ -n "$_target" ] && [ "$_target" != "${SALA_RC_SESSION:-}" ] || exit 0
+            _own=$(tmux list-panes -t "$(tmux_win_t "$_target")" -F '#{pane_id}' 2>/dev/null | head -1)   # the session's pane, as above
+            [ "$_own" = "$TMUX_PANE" ] || exit 0
         fi
         ${_t[@]+"${_t[@]}"} "$SALA_BIN" sessions record "$_target" --transcript "$_sid" --why "$_why" </dev/null 3>&- || true
         # A CLEARED BACKGROUND AGENT (lib/wrapup.sh clears an idle one when SALA_IDLE_WRAPUP=on; off by default): the conversation it was started with, whose first

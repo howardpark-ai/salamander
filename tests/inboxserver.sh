@@ -24,9 +24,13 @@
 #     and forgets nothing.
 # SAFETY: no kill, no pkill, no tmux, no process is started but the fake client and the helper; HOME and every file are in one mktemp -d, held with flock and removed on exit.
 # Usage: bash tests/inboxserver.sh   (exit 0 = pass; about 15 seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r inboxhold.py; export LIB_INBOXHOLD_PY=$LIB_FILE
+lib_r wrapup.sh; export LIB_WRAPUP=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-inboxserver.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 exec 7< "$T"; flock -n 7 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock (fd 8 is the hold lock's)
@@ -34,7 +38,8 @@ export HOME="$T/home"; mkdir -p "$HOME/.claude"
 unset XDG_STATE_HOME XDG_CONFIG_HOME TMUX TMUX_PANE STACKSHOT_URL STACKSHOT_CONFIG ANCHOR_PUSH_MODE FAKE_SS_PUSH_MODE FAKE_SS_URL SALA_STACKSHOT_DIR SALA_STACKSHOT_INBOX
 export SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_INBOX_HOLD_DIR="$T/hold" FAKE_INBOX_DIR="$T/fake" SALA_INBOX_TIMEOUT=2 SALA_INBOX_BREAKER=0
 FC="$ROOT/tests/fake-inbox-client.py"; export SALA_STACKSHOT_CLIENT="$FC"
-. "$ROOT/lib/common.sh"; . "$ROOT/lib/wrapup.sh"
+# shellcheck source=/dev/null
+. "$LIB_COMMON"; . "$LIB_WRAPUP"
 LEDGER="$SALA_INBOX_LEDGER"; SEEN="$SALA_STATE_DIR/inbox-held-unaccounted.tsv"; CALLS="$FAKE_INBOX_DIR/calls.log"; HOLDS="$FAKE_INBOX_DIR/holds.json"
 case "$LEDGER" in "$T"/*) ;; *) bad "the ledger is outside the sandbox: $LEDGER"; exit 1 ;; esac
 case "$SEEN" in "$T"/*) ;; *) bad "the first-seen file is outside the sandbox: $SEEN"; exit 1 ;; esac
@@ -58,7 +63,7 @@ json.dump(d, open(a[1], "w"))' "$HOLDS" "$@"; }   # <key:origin:expires|-> â€¦ â
 lines() { awk 'END {print NR + 0}' "$1" 2>/dev/null; }
 rows() { awk 'END {print NR + 0}' "$LEDGER" 2>/dev/null; }   # the ledger's lines
 now() { printf '%(%s)T' -1; }
-helper() { SALA_INBOX_CLIENT=${SALA_INBOX_CLIENT-$FC} python3 -I -S "$ROOT/lib/inboxhold.py" "$@"; }   # the fake client unless a test names another (or an empty one: none)
+helper() { SALA_INBOX_CLIENT=${SALA_INBOX_CLIENT-$FC} python3 -I -S "$LIB_INBOXHOLD_PY" "$@"; }   # the fake client unless a test names another (or an empty one: none)
 
 echo "== the mode: files and server as set; auto by the client's URL"
 reset
@@ -138,7 +143,8 @@ live_pane_for_uuid() { echo "%1 x"; }; session_socket() { echo /s; }   # the res
 SECONDS=0; inbox_release "$U1" "$N1" wait; rc=$?
 [ "$rc" = 0 ] && [ "$(lastcall)" = "post inbox-release $U1 $N1" ] && [ "$(fkey "$U1")" = 0 ] && [ "$(fkey "$N1")" = 0 ] && [ "$(fkey "$U2")" = 2 ] && ok "inbox_release (with wait): post inbox-release <uuid> <name>; those keys are gone from the server, the other hold stays" || bad "release: rc=$rc call=$(lastcall) $(cat "$HOLDS")"
 [ "$(rows)" = 1 ] && ! grep -q "$U1" "$LEDGER" && grep -q "$U2" "$LEDGER" && ok "its ledger row is gone, the other's stays" || bad "ledger after release: $(cat "$LEDGER")"
-unset -f live_pane_for_uuid session_socket; . "$ROOT/lib/common.sh"
+# shellcheck source=/dev/null
+unset -f live_pane_for_uuid session_socket; . "$LIB_COMMON"
 inbox_hold "" ""; rc=$?; [ "$rc" = 0 ] && ok "a hold with no keys at all is nothing to ask the server" || bad "no keys: rc=$rc"
 inbox_holding && ok "inbox_holding: a hold can be made (server mode, no hold folder needed)" || bad "inbox_holding"
 export SALA_INBOX_MODE=files; inbox_holding && bad "inbox_holding in files mode without the folder" || ok "inbox_holding in files mode follows the folder: none, so no hold"

@@ -27,10 +27,12 @@
 # NEW on none = the call with the record's project key; NEW listed, or OLD on no map = no call; a stale or missing record refuses with its reason, nothing renamed,
 # --sync goes on with the reason on stderr; no record and no stackshot on the box = nothing to ask.
 # Usage: bash tests/rename.sh   (exit 0 = pass; ~40 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_CHAT_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 as_op_unit
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work"
@@ -174,7 +176,7 @@ refused() {  # <label> <OLD> <NEW> <expected text>: runs the rename, expects a r
 
 echo "== setup: six sessions made by hand and adopted (o3 is the one the refusals are tried on)"
 for i in 1 2 3 4 5 6; do eval "u=\$U$i"; hand sala-test-o$i "$u" "$HOME/work"; done; fake_up sala-test-o1 sala-test-o2 sala-test-o3 sala-test-o4 sala-test-o5 sala-test-o6
-. "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"
+. "$LIB_COMMON"; MAP="$SALA_SIDECAR"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
 for i in 1 2 3 4 5 6; do "$SALA" adopt sala-test-o$i >/dev/null 2>&1; done
 [ "$(wc -l < "$MAP")" = 6 ] && ok "six rows in the pane map" || bad "map: $(slurp "$MAP")"
@@ -985,7 +987,7 @@ left=$(scan_old sala-test-side-sc1)
 echo "== the READ-BACK default wait outlasts the record's lag (stackshot's record took 20-60 s to show a rename: one try must complete)"
 # A stand-in clock: sleep advances SECONDS and costs no time; the record shows the rename 50 s after the first look. The default wait (no SALA_READBACK_WAIT) must reach it.
 rb=$(env -u SALA_READBACK_WAIT -u SALA_READBACK_POLL ROOT="$ROOT" RBDIR="$HOME" bash -c '
-    source "$ROOT/lib/common.sh"
+    source "$LIB_COMMON"
     stackshot_client() { return 1; }
     printf "{\"schema\":1,\"by_key\":{\"projects/foo\":\"p1\"},\"projects\":{\"p1\":{\"key\":\"projects/foo\",\"agents\":{\"%s\":{\"front\":true}}}}}\n" new > "$RBDIR/rb-new.json"
     printf "{\"schema\":1,\"by_key\":{\"projects/foo\":\"p1\"},\"projects\":{\"p1\":{\"key\":\"projects/foo\",\"agents\":{\"%s\":{\"front\":true}}}}}\n" old > "$RBDIR/rb-old.json"

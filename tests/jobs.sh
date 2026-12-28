@@ -25,6 +25,9 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
+lib_r jobrun.py; export LIB_JOBRUN_PY=$LIB_FILE
+lib_r unit-repos.tsv; export LIB_UNIT_REPOS_TSV=$LIB_FILE
+lib_r unitjob.py; export LIB_UNITJOB_PY_DIR=$LIB_DIR
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-jobs.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 trap 'exec 8<&-; rm -rf "$T"' EXIT
@@ -181,7 +184,7 @@ $S job add own-wrapped "${LANEARGS[@]}" --lane bedrock >/dev/null 2>&1; $S job a
 own=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
 r = unitjob.load_repos()
 for row in unitjob.scan(r):
-    if row["timer"] in ("own-wrapped.timer", "own-bare.timer"): print(row["timer"], row["script"], unitjob.owner_of(row, r)[0])' "$ROOT/lib" | sort)
+    if row["timer"] in ("own-wrapped.timer", "own-bare.timer"): print(row["timer"], row["script"], unitjob.owner_of(row, r)[0])' "$LIB_UNITJOB_PY_DIR" | sort)
 want="own-bare.timer $T/hub/scripts/job.sh hub
 own-wrapped.timer $T/hub/scripts/job.sh hub"
 [ "$own" = "$want" ] && ok "a lane-wrapped unit's script and owner are the job's, not the salamander launcher's repo (same as --lane none)" || bad "wrapped owner: $own"
@@ -372,7 +375,7 @@ $S job remove cond >/dev/null 2>&1
 printf '#!/bin/sh\necho done\n' > "$T/hub/scripts/fine.sh"; printf '#!/bin/sh\nexit 3\n' > "$T/hub/scripts/fails.sh"
 printf '#!/bin/sh\necho "sala-run-skipped: nothing to do"\n' > "$T/hub/scripts/skips.sh"; chmod +x "$T/hub/scripts/"{fine,fails,skips}.sh
 # the unit's run, as systemd would make it: the wrapper in this tree, on the unit's name, around the script
-runjob() { python3 -I -S "$ROOT/lib/jobrun.py" run "$1.service" -- "$T/hub/scripts/$2.sh" 2>&1; }
+runjob() { python3 -I -S "$LIB_JOBRUN_PY" run "$1.service" -- "$T/hub/scripts/$2.sh" 2>&1; }
 for j in fine fails skips; do $S job add "once$j" "${ADD[@]}" --script "$T/hub/scripts/$j.sh" --class server --trigger one-off >/dev/null 2>&1; done
 grep -qx 'X-Job-Trigger=one-off' "$T/u/oncefine.service" && ok "a one-off's unit says it is one" || bad "unit: $(cat "$T/u/oncefine.service")"
 : > "$T/client.log"; : > "$T/ctl.log"
@@ -497,7 +500,7 @@ project_of() { awk -F'\t' -v t="$1" -v c="$2" '$3 == "open" && $4 == t && $5 == 
 mkdir -p "$T/np"
 JOBS_T=$T/np PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
 g = {"unit": "np.timer", "scope": "user", "code": "no-lane", "text": "t", "repo": "*", "path": "/x/np.timer", "script": None, "github": "example-org/team-config"}
-unitjob.board_open(dict(g, project=None)); unitjob.board_open(dict(g, project="")); unitjob.board_close("np.timer|no-lane")' "$ROOT/lib" > /dev/null 2>&1
+unitjob.board_open(dict(g, project=None)); unitjob.board_open(dict(g, project="")); unitjob.board_close("np.timer|no-lane")' "$LIB_UNITJOB_PY_DIR" > /dev/null 2>&1
 [ "$(wc -l < "$T/np/client.log")" = 3 ] && [ "$(awk -F'\t' '$3 == "open" && NF == 11 && $6 == "--repo" && $10 == "--sender"' "$T/np/client.log" | wc -l)" = 2 ] && ! grep -q -e '--project' "$T/np/client.log" \
     && ok "a repo with no project page (None or empty): the open has no --project; a clear has none either" || bad "no-project calls: $(cat "$T/np/client.log")"
 # every detail is one line of at most 600 characters, and says the gap and the fix
@@ -507,7 +510,7 @@ sys.exit(1 if any(len(r) != 13 or r[11] != "--project" or not (40 <= len(r[8]) <
 # the Fix text follows the scope: a system unit (/etc/systemd/system) gets root commands, a user unit the user-scope ones (unchanged)
 sysmsg=$(detail_of sysbad.timer no-lane); usrmsg=$(detail_of diff1.timer git-differs)
 sysdiff=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
-print(unitjob.gap_fix({"unit": "x.timer", "scope": "system", "code": "git-differs", "text": "t", "repo": "hub", "path": "/etc/systemd/system/x.timer", "script": None}))' "$ROOT/lib")
+print(unitjob.gap_fix({"unit": "x.timer", "scope": "system", "code": "git-differs", "text": "t", "repo": "hub", "path": "/etc/systemd/system/x.timer", "script": None}))' "$LIB_UNITJOB_PY_DIR")
 sysclean() { ! printf '%s\n' "$1" | grep -q -e '--user' && ! printf '%s\n' "$1" | grep -o '.\{5\}ln -sf' | grep -qv 'sudo ln -sf'; }   # no --user, no ln -sf without sudo before it
 sysclean "$sysmsg" && sysclean "$sysdiff" && case "$sysmsg" in *'sudo systemctl daemon-reload'*'sudo install -m 0644 <the git file> /etc/systemd/system/'*) true;; *) false;; esac \
     && case "$sysdiff" in *'sudo systemctl link <the git file>'*'sudo ln -sf <the git file> <the unit file>'*'sudo systemctl daemon-reload'*) true;; *) false;; esac \
@@ -566,18 +569,18 @@ rm -rf "$T/ulong" "$T/slong" "$T/statelong"
 # the cut itself, with a fix of its own longer than the limit and a head that is empty
 cut=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
 d = unitjob.gap_detail({"unit": "x.timer", "scope": "system", "code": "no-lane", "text": "y" * 3000, "repo": "*", "path": "/etc/systemd/system/x.timer", "script": None})
-print(len(d), "\n" in d, d.endswith("Rule: docs/units.md of salamander."), "Fix: " in d)' "$ROOT/lib")
+print(len(d), "\n" in d, d.endswith("Rule: docs/units.md of salamander."), "Fix: " in d)' "$LIB_UNITJOB_PY_DIR")
 [ "$cut" = "600 False True True" ] && ok "gap_detail: 600 characters at most, one line, the fix kept whole when the head is huge" || bad "gap_detail cut: $cut"
 one=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
-print(repr(unitjob.one_line(None)), repr(unitjob.one_line("  a\n\t b  ")))' "$ROOT/lib" 2>&1)
+print(repr(unitjob.one_line(None)), repr(unitjob.one_line("  a\n\t b  ")))' "$LIB_UNITJOB_PY_DIR" 2>&1)
 [ "$one" = "'' 'a b'" ] && ok "one_line: None is an empty line, whitespace runs are one space" || bad "one_line: $one"
 # a repo table without the github column falls back to SALA_JOB_GITHUB (empty when unset); the column is read when present
 printf 'a\t-\t-\t-\tpr\tp/a\tab\tn\nb\t-\t-\t-\tpr\tp/b\tbb\tn\tfoo/bar\n' > "$T/repos8.tsv"
 col=$(SALA_JOB_REPOS=$T/repos8.tsv PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
-r = unitjob.load_repos(); print("[" + r["a"]["github"] + "]", r["b"]["github"])' "$ROOT/lib")
+r = unitjob.load_repos(); print("[" + r["a"]["github"] + "]", r["b"]["github"])' "$LIB_UNITJOB_PY_DIR")
 [ "$col" = "[] foo/bar" ] && ok "the github column: read when there, empty when a row has none and SALA_JOB_GITHUB is unset" || bad "github column: $col"
 col=$(SALA_JOB_GITHUB=alice/fallback SALA_JOB_REPOS=$T/repos8.tsv PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
-r = unitjob.load_repos(); print(r["a"]["github"], r["b"]["github"])' "$ROOT/lib")
+r = unitjob.load_repos(); print(r["a"]["github"], r["b"]["github"])' "$LIB_UNITJOB_PY_DIR")
 [ "$col" = "alice/fallback foo/bar" ] && ok "SALA_JOB_GITHUB is the github of a row that has none" || bad "SALA_JOB_GITHUB: $col"
 
 # ---- X-Project=: the no-project gap, set-project, with_project, the backfill script --------------------------------------
@@ -644,7 +647,7 @@ b = u.with_project(a, "c/d")
 c = u.with_project("[Unit]\nDescription=d\n\n[Service]\nExecStart=/x\n", "a/b")
 d = u.with_project("[Service]\nExecStart=/x\n", "a/b")
 e = u.with_project("[Unit]\n[Service]\n", "a/b")
-print(a.split("\n")[3], b.count("X-Project="), b.split("\n")[3], c.split("\n")[2], d, e.split("\n")[1], a.endswith("ExecStart=/x\n"))' "$ROOT/lib")
+print(a.split("\n")[3], b.count("X-Project="), b.split("\n")[3], c.split("\n")[2], d, e.split("\n")[1], a.endswith("ExecStart=/x\n"))' "$LIB_UNITJOB_PY_DIR")
 [ "$wp" = "X-Project=a/b 1 X-Project=c/d X-Project=a/b None X-Project=a/b True" ] && ok "with_project: after X-Model-Lane=, else after Description=, else at the end of [Unit]; replaces a line; no [Unit] = None; the rest kept" || bad "with_project: $wp"
 
 # set-runs-with: a flow-pr repo's job only through a worktree, a system-scope job, a plain copy and a rendered unit refused (the same ground as set-project)
@@ -668,7 +671,7 @@ a = u.with_runs_with("[Unit]\nDescription=d\nX-Model-Lane=none\nX-Project=a/b\nX
 b = u.with_runs_with(a, "home")
 c = u.with_runs_with("[Unit]\nDescription=d\nX-Model-Lane=none\n[Service]\nExecStart=/x\n", "sessions")
 d = u.with_runs_with("[Service]\nExecStart=/x\n", "home")
-print(a.split("\n")[4], b.count("X-Runs-With="), b.split("\n")[4], c.split("\n")[3], d, a.endswith("ExecStart=/x\n"), u.RUNS_WITH)' "$ROOT/lib")
+print(a.split("\n")[4], b.count("X-Runs-With="), b.split("\n")[4], c.split("\n")[3], d, a.endswith("ExecStart=/x\n"), u.RUNS_WITH)' "$LIB_UNITJOB_PY_DIR")
 [ "$wr" = "X-Runs-With=servers 1 X-Runs-With=home X-Runs-With=sessions None True ('servers', 'sessions', 'home')" ] && ok "with_runs_with: after X-Project=, else after X-Model-Lane=; replaces a line; no [Unit] = None; the rest kept" || bad "with_runs_with: $wr"
 # the backfill script (contrib/backfill-job-projects.sh): its own folders, a few of the listed names present, all the others missing
 BU=$T/bu; BS=$T/bs; mkdir -p "$BU" "$BS" "$T/hub/units/demo-sync-a" "$T/hub/units/demo-state-copy"; SCRIPT=$T/hub/scripts/job.sh
@@ -720,12 +723,12 @@ SALA_UNIT_GAPS=on $S watch --unit-gaps > /dev/null 2>&1
 [ "$(calls)" = 3 ] && grep -q 'unit-gaps: opened ' "$SALA_LOG_DIR/salamander-watch.log" && ok "watch --unit-gaps: the same pass, its lines in the watch log" || bad "watch tick: $(calls) calls; log: $(tail -3 "$SALA_LOG_DIR/salamander-watch.log" 2>/dev/null)"
 
 # ---- the tracked repo table (lib/unit-repos.tsv) is neutral; the user's table replaces it; no github = no post -----------------------------------
-rows=$(awk -F'\t' '/^#/ || NF == 0 {next} {n++} END {print n + 0}' "$ROOT/lib/unit-repos.tsv")
+rows=$(awk -F'\t' '/^#/ || NF == 0 {next} {n++} END {print n + 0}' "$LIB_UNIT_REPOS_TSV")
 [ "$rows" = 0 ] && ok "lib/unit-repos.tsv lists no repo (a neutral default)" || bad "lib/unit-repos.tsv has $rows data row(s)"
 mkdir -p "$T/xdg/salamander"; printf 'mine\t-\t-\t-\tpr\tp/mine\tmb\tn\talice/mine\n' > "$T/xdg/salamander/unit-repos.tsv"
 got=$(env -u SALA_JOB_REPOS XDG_CONFIG_HOME=$T/xdg PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
-print(",".join(unitjob.load_repos()))' "$ROOT/lib"); none=$(env -u SALA_JOB_REPOS XDG_CONFIG_HOME=$T/none PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
-print(len(unitjob.load_repos()))' "$ROOT/lib")
+print(",".join(unitjob.load_repos()))' "$LIB_UNITJOB_PY_DIR"); none=$(env -u SALA_JOB_REPOS XDG_CONFIG_HOME=$T/none PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
+print(len(unitjob.load_repos()))' "$LIB_UNITJOB_PY_DIR")
 [ "$got" = mine ] && [ "$none" = 0 ] && ok "~/.config/salamander/unit-repos.tsv replaces the tracked table (and with none, the table is empty)" || bad "user table: got=$got none=$none"
 printf 'hub\t%s\t-\t-\tpr\tp/hub\thb\tn\n' "$T/hub" > "$T/repos-nogh.tsv"
 : > "$T/client.log"; rm -f "$T/client.items" "$T/client.fail" "$T/state/salamander/unit-gaps.tsv"

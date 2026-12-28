@@ -54,6 +54,9 @@ def box(tmp_path, monkeypatch):
         (reg / f"{i}.json").write_text(json.dumps({"name": name, "sessionId": sid}))
     state = tmp_path / "xdg" / "salamander"
     state.mkdir(parents=True)
+    rows = {n: {"id": n, "name": n, "state": "live", "transcripts": [{"id": s}]}
+            for n, s in ((NAME, SID), (OTHER, OTHER_SID))}
+    (state / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": rows}))   # hooks write for a row only
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_OWNER_NAME", "Rowan")
     monkeypatch.delenv("SALA_CHAT_SEND_CHECK", raising=False)

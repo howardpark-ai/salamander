@@ -25,12 +25,15 @@
 # hook a stub, systemd-run / systemctl stubs, the claude -p a stub (never the API), Slack a file; isolated HOME, a private
 # tmux socket, the compiled fake claude. No real session, page, message or unit is touched.
 # Usage: bash tests/spawn.sh   (exit 0 = pass; ~60 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_SPAWN_REGISTER \
       SALA_AGENT_CHECK SALA_BACK_CWD SALA_SLACK_CWD SALA_SPAWN_CWD SALA_OP_FROM SALA_OP_WORDS SALA_OP_ID SALA_OP_PLAN
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm; the lane variables unset
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r stackshot_form.py; export LIB_STACKSHOT_FORM_PY=$LIB_FILE
 # the made-up fleet these checks were written against: three scopes, so a page the project record does not know is named <scope>-<slug>
 # (tests/neutral-defaults.sh covers none set)
 export SALA_SCOPES="example demo gamma" SALA_DEFAULT_SCOPE=gamma SALA_PAGE_DIRS="projects example"
@@ -125,7 +128,7 @@ export SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_POLL=1 SALA_OP_LOCK_WAIT=5 SAL
 SALA="$ROOT/bin/salamander"; SOCK="sala-spawn-$$"; T="tmux -L $SOCK -f /dev/null"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"; MANDATES="$SALA_STATE_DIR/mandates"; SPAWNLOG="$HOME/.claude/salamander-spawn.log"
 TYPED="$HOME/typed.log"   # every line that reaches a fake's composer (FAKE_TYPED_LOG), marker and all
 run() { OUT=$("$SALA" spawn "$@" 2>&1); RC=$?; }
@@ -201,11 +204,11 @@ echo "== not listed: exit 3, the register command (no page edit), nobody message
 run gamma-foo-main --project projects/foo --role front --dry-run
 [ "$RC" = 3 ] && has "$OUT" "'gamma-foo-main' is not on the agents map of projects/foo" && ok "a front agent not listed: exit 3" || bad "unlisted front: rc=$RC — $OUT"
 [ "$(sed -n '/^REGISTER: /,$p' <<< "$OUT" | grep -v '^   ' | paste -sd'|' -)" = 'REGISTER: projects/foo|python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-main --role <role> --front --mandate "<one line>"' ] && ok "stdout: REGISTER: projects/foo, then the post project-agent command (project, name, role, --front, the mandate placeholder)" || bad "block: $OUT"
-noaddpage "$OUT" && has "$OUT" "Register it, then spawn again: python3 $ROOT/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-main" && ok "the refusal names only the register command: no ADD-TO-PAGE, no YAML block, no instruction to edit the page" || bad "page edit in the refusal: $OUT"
+noaddpage "$OUT" && has "$OUT" "Register it, then spawn again: python3 $LIB_STACKSHOT_FORM_PY run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-main" && ok "the refusal names only the register command: no ADD-TO-PAGE, no YAML block, no instruction to edit the page" || bad "page edit in the refusal: $OUT"
 L77="Title: $(printf '%*s' 70 '' | tr ' ' x)"
 run gamma-foo-worker --project projects/foo --role back --mandate "# $L77"$'\n'"second line" --dry-run
 [ "$RC" = 3 ] && [ "$(sed -n '/^REGISTER: /,$p' <<< "$OUT" | grep -v '^   ' | sed -n 1p)" = "REGISTER: projects/foo" ] && cmdline "$OUT" | grep -q -- ' gamma-foo-worker --role <role> --back --mandate ' && noaddpage "$OUT" && ok "a back agent: the command says --back" || bad "back block: $OUT"
-[ "$(cmdline "$OUT")" = "python3 $ROOT/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-worker --role <role> --back --mandate \"${L77:0:70}\"" ] && ok "the mandate line: the heading's # stripped, cut to 70 characters, double-quoted as the command's --mandate" || bad "value: '$(cmdline "$OUT")'"
+[ "$(cmdline "$OUT")" = "python3 $LIB_STACKSHOT_FORM_PY run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-worker --role <role> --back --mandate \"${L77:0:70}\"" ] && ok "the mandate line: the heading's # stripped, cut to 70 characters, double-quoted as the command's --mandate" || bad "value: '$(cmdline "$OUT")'"
 [ -n "$(cmdline "$OUT")" ] && grep -qF "run ~/stackshot/stackshot/fleet/client.py post project-agent " <<< "$(cmdline "$OUT")" && ! grep -qE "python3 [^ ]+ post project-agent" <<< "$(cmdline "$OUT")" && ok "the REGISTER command runs through the key wrapper (run <client> post ...), not the bare client" || bad "REGISTER command is bare: $(cmdline "$OUT")"
 K75=$(python3 -c 'print("あ"*75)')
 run gamma-foo-k --project projects/foo --role back --mandate "$K75" --dry-run

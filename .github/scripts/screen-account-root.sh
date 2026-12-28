@@ -110,6 +110,14 @@ for a in sala-screen sala-screen-build; do
     check "$a: the operator's home is closed" refused runuser -u "$a" -- ls "$OPHOME"
 done
 
+echo "the weekly renewal"
+check "the timer is on" systemctl is-active sala-screen-cert.timer
+before_pid=$(systemctl show -P MainPID sala-screen-proxy.service)
+check "the unit renews with root's copy of the script" systemctl start sala-screen-cert.service
+check "  and restarted the proxy for the new certificate" [ "$(systemctl show -P MainPID sala-screen-proxy.service)" != "$before_pid" ]
+# the checks below start the proxy about as often as systemd's start limit allows (5 in 10 s): the renewal's restart is not counted with theirs
+systemctl reset-failed sala-screen-proxy.service
+
 echo "the limits after nftables.service"
 back() { for _ in $(seq 30); do nft list chain inet sala_screen output >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 # the limits' unit running and nftables.service not yet started
@@ -132,13 +140,15 @@ check "  and it was not started again" [ "$(systemctl show -P ExecMainStartTimes
 nft delete table inet own_rules
 
 echo "a reload of the limits that leaves none"
-stopped() { local u; for u in "$@"; do for _ in $(seq 30); do systemctl is-active --quiet "$u" || continue 2; sleep 1; done; return 1; done; }
+# stopped, not only no longer active: a unit still deactivating is also "not active", and a restart then cancels the limits' queued stop,
+# which leaves that unit active with no table
+stopped() { local u; for u in "$@"; do for _ in $(seq 30); do case $(systemctl show -P ActiveState "$u") in inactive|failed) continue 2 ;; esac; sleep 1; done; return 1; done; }
 cp /etc/sala-screen/firewall.nft /root/kept.nft
 check "the servers are running" systemctl restart sala-screen-web.service sala-screen-proxy.service
 : > /etc/sala-screen/firewall.nft
 nft delete table inet sala_screen
 check "fails" refused systemctl reload sala-screen-firewall.service
-check "  and stops the servers" stopped sala-screen-web.service sala-screen-proxy.service
+check "  and stops the servers" stopped sala-screen-web.service sala-screen-proxy.service sala-screen-firewall.service
 cp /root/kept.nft /etc/sala-screen/firewall.nft
 check "  which start again with the rules back" systemctl restart sala-screen-web.service sala-screen-proxy.service
 
@@ -153,6 +163,7 @@ done
 systemctl stop sala-screen-firewall.service
 check "not start it past the limits it needs" refused as --job-mode=ignore-dependencies start sala-screen-update.service
 check "and it runs again with them" as start sala-screen-update.service
+[ "$bad" = 0 ] || log   # why, from the journal
 
 echo "a hostile main"
 cat > "$MAIN/probe.sh" <<PROBE
@@ -227,7 +238,7 @@ check "  nor is it running" refused systemctl is-active sala-screen-web.service
 echo "remove"
 bash "$TOOL" remove
 for a in sala-screen sala-screen-build; do check "$a is gone" refused id "$a"; done
-check "its files are gone" absent /opt/sala-screen /etc/sala-screen /var/lib/sala-screen /etc/polkit-1/rules.d/50-sala-screen.rules
+check "its files are gone" absent /usr/local/sbin/sala-screen-account /etc/systemd/system/sala-screen-cert.timer /opt/sala-screen /etc/sala-screen /var/lib/sala-screen /etc/polkit-1/rules.d/50-sala-screen.rules
 check "the operator's home has the entries it had" diff <(echo "$before") <(entries)
 check "no table is left" refused nft list table inet sala_screen
 exit "$bad"

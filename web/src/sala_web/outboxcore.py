@@ -24,9 +24,11 @@ from . import modbox as MB
 from . import outbox as OB
 from . import sessionref as SR
 from . import sessions as S
+from . import slashesc
 from . import tmuxio as T
 from . import transcript as TR
 from .apphelpers import log
+from .config import chat_session
 
 
 def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back):
@@ -226,6 +228,16 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         for mid in took:
             st.outbox.update(name, mid, state=OB.DELIVERED)
         waiting = [e for e in queued if e["id"] not in took and e["id"] not in dead and e.get("sentAt")]
+        # a chat message the CLI took for an unknown command never gets a user line: failed, so it can be sent again
+        slashed = [e for e in waiting if slashesc.is_slash(e["text"])]
+        if slashed and SR.is_ref(s, chat_session()):
+            refusals = await run_in_threadpool(OB.read_refusals, path, min(e["sentAt"] for e in slashed) - OB.SLACK_MS)
+            refused = set(OB.refused_ids(slashed, refusals, st.refused_seen.setdefault(name, set())))
+            for mid in refused:
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None,
+                                 procStart=None,
+                                 error="Claude Code read it as a command it does not know and did not take it")
+            waiting = [e for e in waiting if e["id"] not in refused]
         if waiting:     # one that was pulled back into the input line (an Up nothing here accounted for) is in no queue: told, with its text
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in waiting))
             for mid in OB.popped_ids(waiting, ops):

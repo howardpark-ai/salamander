@@ -1,0 +1,18 @@
+[Unit]
+Description=salamander restore at start — brings a node's sessions back after the machine restarts
+# Once per start of this user's manager: `salamander restore --missing` recreates every session in the pane map that has no tmux
+# session and resumes its conversation. A node has no tmux-resurrect, and `sala watch` only reports such a session.
+X-Model-Lane=none
+Wants=tmux.service
+After=tmux.service
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/salamander restore --missing
+# what a resumed pane leaves running (revive's background retry) outlives this unit
+KillMode=process
+
+[Install]
+WantedBy=default.target

@@ -214,8 +214,24 @@ Tests: `tests/retire-own-doors.sh` (sections on the reason door and on restore),
 `SALA_SESSIONS=off|write|read` in the config (default `write`). `off` writes nothing (`--migrate`/`--check` refuse to write, `record` and
 the hook do nothing and exit 0, `spawn` makes no id and exports none);
 `read` is reserved for a later phase and acts as `write` now. Phase 3: `off` also stops the heartbeat's publish of `session-registry.json`. To revert: set `SALA_SESSIONS=off`, or delete `sessions.json`
-(the next writes start a new file; `sessions-history/` keeps the previous copies for 30 days). Nothing else reads the file (but `spawned_by`, for the no-words retire and the guard's pid stop: without it both
-fall back to the owner's words and the queue), so neither step changes any other behaviour.
+(the next writes start a new file; `sessions-history/` keeps the previous copies for 30 days). A reply is pushed and written to the chat store, and `sala chat send` takes a message, only for a session with a live row here (*Which session a run is*), so while the file is deleted, and for a session made under `off`, none of the three happens. Without the file the no-words retire and the guard's pid stop
+(which read `spawned_by`) fall back to the owner's words and the queue.
+
+## Which session a run is
+
+Any Claude run can be given any name, so a name proves nothing. One check, `registered_rows` in `web/src/sala_web/sessions.py`, says which live row a run
+is, or that it is none. The web app's session list, its notifier, the chat page, the chat record's capture and the reconcile job ask it through the two readers of the
+live and the sleeping sessions; the chat store's hook and `sala chat send` ask it for their caller (`registered` in `lib/chatstore.py`).
+
+- A row is known by the conversation ids it lists. While a conversation is not listed yet (a new session, a `/clear`), the row's name or tmux session
+  counts only for the claude in the first pane of that session on sala's own tmux server, with no other claude above it (a conversation parked in a
+  background job: the pane that parked it). A run that copies the name, or has the same pane id on another server, is not taken for it.
+- A registered session goes by its row's name, whatever its own claude says.
+- A run that is no row's is still on the web page's list, since shell sessions are too, with no id and nothing of a registered session's (project,
+  chat, unread count), and it never rings. When its name is one a row has or had (or a row's id, or one of its conversation ids), it is listed as `pid-<pid>`. `sala adopt` registers a hand-started one.
+- A dead run's last reply is recovered into the chat store only by the conversation id a row lists.
+
+Tests: `web/tests/test_registered_only.py` (every path, a registered session and a copy of its name), `web/tests/test_agent_id.py`, `tests/chatstore.sh`.
 
 ## The lock
 
@@ -336,7 +352,7 @@ The row: `$SALA_SESSION_ID`; if that is unset, the tmux session name of the pane
 
 A claude legitimately in the row's pane (spawn, recycle, revive, unpark, `/clear` or a resume there) passes it, for each of `startup`, `resume` and `clear`. The fallback by the pane's tmux session name (no `$SALA_SESSION_ID`) is unchanged.
 
-It **always exits 0 and prints nothing, with two exceptions**: a SessionStart hook's stdout is added to the model's context, so all other output goes to `/dev/null`, garbage or empty stdin is ignored, and a failed `record` is a line in `sessions.log` at most. One is the lane note (`docs/recycle.md`, "The lane note"): a conversation that starts on another lane than it last ran on gets one `additionalContext` line saying to start new subagents. It belongs to the conversation, not the row, so it is decided before the row is looked up, for `startup`, `resume` and `clear` alike; a `compact` start, which records nothing, says the line again while it still waits for a turn. The other is `source` `clear` for a live row whose `role` is `back` (not a side session): sala (only with `SALA_IDLE_WRAPUP=on`; off by default) clears a background agent that has been idle for 50 to 58 minutes (`lib/wrapup.sh`; one idle longer is left alone, its prompt cache being cold), the cleared conversation has lost the message that sent it to its mandate, and the hook prints one `hookSpecificOutput` / `additionalContext` JSON object telling the agent its name, its project (the project's page) and where its mandate is. `SALA_CLEAR_CONTEXT=off` prints nothing. For the row's part, a front agent, a start, a resume and a compaction print nothing. It does nothing when `CLAUDE_CODE_ENTRYPOINT=sdk-cli` (a headless `claude -p`, which a session starts with the session's environment and so with its `SALA_SESSION_ID`: it is not the session). A call that carries `agent_id` is a subagent's (its compaction fires the hook under the session's id): it prints, records and consumes nothing. `cwd` is read by nobody yet.
+It **always exits 0 and prints nothing, with two exceptions**: a SessionStart hook's stdout is added to the model's context, so all other output goes to `/dev/null`, garbage or empty stdin is ignored, and a failed `record` is a line in `sessions.log` at most. One is the lane note (`docs/recycle.md`, "The lane note"): a conversation that starts on another lane than it last ran on gets one `additionalContext` line saying to start new subagents. It belongs to the conversation, not the row, so it is decided before the row is looked up, for `startup`, `resume` and `clear` alike; a `compact` start, which records nothing, says the line again while it still waits for a turn. The other is `source` `clear` for a live row whose `role` is `back` (not a side session): sala (only with `SALA_IDLE_WRAPUP=on`; off by default) clears a background agent that has been idle for 50 to 58 minutes (`lib/wrapup.sh`; one idle longer is left alone, its prompt cache being cold), the cleared conversation has lost the message that sent it to its mandate, and the hook prints one `hookSpecificOutput` / `additionalContext` JSON object telling the agent its name, its project (the project's page) and where its mandate is. `SALA_CLEAR_CONTEXT=off` prints nothing. For the row's part, a front agent, a start, a resume and a compaction print nothing. It records nothing for a claude that another claude started (a `claude -p` from the pane's own claude inherits its entrypoint and `TMUX_PANE`), and without `$SALA_SESSION_ID` only for the claude in the session's first pane. It does nothing when `CLAUDE_CODE_ENTRYPOINT=sdk-cli` (a headless `claude -p`, which a session starts with the session's environment and so with its `SALA_SESSION_ID`: it is not the session). A call that carries `agent_id` is a subagent's (its compaction fires the hook under the session's id): it prints, records and consumes nothing. `cwd` is read by nobody yet.
 
 Add one more entry to the `SessionStart` array in `~/.claude/settings.json`, beside the existing ones:
 

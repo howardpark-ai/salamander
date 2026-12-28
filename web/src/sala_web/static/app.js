@@ -4001,6 +4001,7 @@ function appendMessages(messages) {
   if (empty && messages.length) empty.remove();
   let added = 0;
   for (const m of messages) added += renderMessage(m, { live: true }) ? 1 : 0;
+  if (added) chatScroll.takeHeldEnd();
   if (chatScroll.pinned) { if (state.tab === "chat") scrollToBottom(); }
   else if (added) chatScroll.unseen = true;
   updateJump();
@@ -4231,7 +4232,14 @@ function restoreAnchor(a) {
 // Pinned: the view follows the bottom (on open, as late content such as images changes height, on new messages).
 // Only the user scrolling up unpins; reaching the bottom again re-pins. Programmatic scrolls only ever go down,
 // so they cannot unpin.
-const chatScroll = { pinned: true, unseen: false, lastTop: 0, saved: null, toggledAt: -Infinity };
+const chatScroll = { pinned: true, unseen: false, lastTop: 0, saved: null, toggledAt: -Infinity, heldAt: null,
+  // a card that grew under a finger left the thread's end without the reader moving (chatanswer.js, holdStill): a new message still takes it there.
+  // Called as one arrives, here and in chatlayer.js
+  takeHeldEnd() {
+    if (state.tab === "chat" && this.heldAt === pane().scrollTop) this.pinned = true;
+    this.heldAt = null;
+  },
+};
 const NEAR_BOTTOM = 80;
 const pane = () => $("#chat-pane");
 const distFromBottom = () => { const p = pane(); return p.scrollHeight - p.scrollTop - p.clientHeight; };
@@ -4243,6 +4251,7 @@ function updateJump() {
   b.hidden = !show;
   b.textContent = chatScroll.unseen ? tl("app.jump.new") : "↓";
   b.classList.toggle("wide", chatScroll.unseen);
+  if (show && window.SalaAnswerFrame?.covers?.(b)) b.hidden = true;   // never over a card's frame: it is back once the frame is scrolled from under it
 }
 pane().addEventListener("scroll", () => {
   const p = pane();
@@ -4885,7 +4894,7 @@ const QUEUED_AFTER_MS = 60000;
 // Claude Code records a pasted image as "[Image #N]" in the prompt text; whitespace may differ
 // (the server strips Claude Code's <pasted_content id="..."> wrapper too; done here as well so an older server matches)
 const normText = (t) => String(t || "").replace(/<\/?pasted_content(?:\s+id="[^"]*")?\s*>/g, " ")
-  .replace(/\[Image #\d+\]/g, " ").replace(/\s+/g, " ").trim();
+  .replace(/\[Image #\d+\]/g, " ").replace(/^[\s\p{Cc}\p{Cf}\p{Co}\p{Cn}]+(?=\/)/u, "").replace(/\s+/g, " ").trim();
 
 // "! cmd" runs a shell command in the pane (Claude Code's bash mode). Claude Code records it as a <bash-input> entry, which
 // the server turns into a "command" block with the text "! cmd", never a text block: a pending bubble for it merges with
@@ -5283,9 +5292,10 @@ function send() {
   if (!text.trim() && !ups.length) return;
   // show it at once, like claude.ai; the composer empties now and the bubble holds the text if sending fails
   // the server's outbox takes the message, so it can be edited or cancelled while it waits. Not a "!" command; nor, to a live session with
-  // nothing waiting ahead of it, a slash command; nor what follows a message this page holds itself (the order is kept)
+  // nothing waiting ahead of it, a slash command (the chat session takes its slash text as words, so it goes as any message does); nor what
+  // follows a message this page holds itself (the order is kept)
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
-  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isSlash(text) || SalaWaiting.active(s.name));
+  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isCommand(s.name, s, text) || SalaWaiting.active(s.name));
   const hold = !ob && (!!asleep || behind);
   const p = { id: ++pendingSeq, session: s.name, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
               status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}) };

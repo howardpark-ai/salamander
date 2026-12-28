@@ -62,7 +62,6 @@ class LastAnswer:
 async def rows_doc(st, settings, _live_and_sleeping) -> dict:
     """GET /api/sessions' answer."""
     live = await run_in_threadpool(_live_and_sleeping)
-    await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
     # the role and project lists as last read, refreshed behind the answer: a queued operation that ended since (or a project the page changed) is waited for
     ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
     r = await st.roles.listed(ended)

@@ -8,10 +8,12 @@
 # `sala unpark` appends the resumed conversation to the row as why=resume (the same record call the hook uses), once. The compiled
 # fake claude (tests/fake-claude.c), a private tmux socket standing in for the fleet's, an isolated HOME: no real session is touched.
 # Usage: bash tests/sessions-spawn.sh   (exit 0 = pass; ~40 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SESSION_ID
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work" "$HOME/deadbin"
@@ -28,7 +30,7 @@ cleanup() {
     rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"; REG="$SALA_SESSIONS_FILE"; RLOG="$SALA_SESSIONS_LOG"
+. "$LIB_COMMON"; MAP="$SALA_SIDECAR"; REG="$SALA_SESSIONS_FILE"; RLOG="$SALA_SESSIONS_LOG"
 UA=aaaaaaaa-0000-4000-8000-0000000000a1; UB=bbbbbbbb-0000-4000-8000-0000000000b1; UD=dddddddd-0000-4000-8000-0000000000d1; UD2=dddddddd-0000-4000-8000-0000000000d2
 UP=eeeeeeee-0000-4000-8000-0000000000e1; UF=eeeeeeee-0000-4000-8000-0000000000e2
 tmux new-session -d -s keep-alive; tmux set-environment -g FAKE_LOG "$FAKE_LOG"

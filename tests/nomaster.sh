@@ -23,12 +23,13 @@
 # verdict holds by construction whether the suite runs from a Claude session's pane or in CI.
 # Usage: bash tests/nomaster.sh   (exit 0 = pass; ~15 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
-      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG
+unset SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
+      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_BOOT_ID
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm; the lane variables unset
-export HOME=$(mktemp -d); export SALA_TZ=Etc/UTC
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/anc" "$HOME/.config/salamander"
+sandbox_init --tmux --fake-claude
+lib_r common.sh; COMMON=$LIB_FILE
+mkdir -p "$HOME/anc" "$HOME/.config/salamander"
 export SALA_CONFIG="$HOME/.config/salamander/config"   # a real config file, the one --unset edits
 cat > "$SALA_CONFIG" <<'EOF'
 # a test config (tests/nomaster.sh): a left-over master line, commented out where the checks need none
@@ -36,9 +37,6 @@ SALA_MASTER=sala-test-m   # the master
 SALA_KEEP_ONE="kept one"
 SALA_KEEP_TWO=kept-two
 EOF
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
 # a Claude ancestor: a script named claude that runs its arguments as a child (never exec), so the walk meets comm "claude"
 printf '#!/bin/bash\n"$@"\n' > "$HOME/anc/claude"; chmod +x "$HOME/anc/claude"
 under_claude() { "$HOME/anc/claude" "$@"; }
@@ -72,24 +70,13 @@ cat > "$HOME/fake-helper" <<'EOF'
 echo "run $(date +%s)" >> "$HOME/helper-runs.txt"
 echo "SALA-OP: stuck the test helper does nothing"
 EOF
-chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl" "$HOME/fake-helper"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"   # one post per record, '%%' between them
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
+chmod +x "$HOME/.local/bin/systemctl" "$HOME/fake-helper"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off   # the other watches: not under test
 export SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_POLL=1 SALA_OP_LOCK_WAIT=5 SALA_OP_SWEEP_WAIT=120 SALA_OP_SETTLE_WAIT=120 \
        SALA_OP_STUCK_TURNS=3 SALA_OP_STUCK_TIME=30 SALA_OP_HELPER_CWD="$HOME"
-SALA="$ROOT/bin/salamander"; SOCK="sala-nomaster-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    for p in $(pgrep -f "salamander op --settle" 2>/dev/null); do grep -qz "HOME=$HOME" "/proc/$p/environ" 2>/dev/null && kill "$p" 2>/dev/null; done
-    chmod 755 "$HOME/.config/salamander" 2>/dev/null
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
+on_cleanup() {   # a settle run this suite's ops left behind: only one whose HOME is the sandbox
+    local p; for p in $(pgrep -f "salamander op --settle" 2>/dev/null); do grep -qz "HOME=$HOME" "/proc/$p/environ" 2>/dev/null && kill "$p" 2>/dev/null; done
+}
 # lib/common.sh is not sourced here: it would source the config into this shell, and the config changes under the checks
 OPS="$HOME/.local/state/salamander/ops"; DONE="$OPS/done"
 ST="$HOME/.claude/salamander-watch.state"; WLOG="$HOME/.claude/salamander-watch.log"
@@ -151,7 +138,7 @@ out=$(under_claude env SALA_CGROUP_FILE="$HOME/op-unit.cgroup" "$SALA" retire no
 ! has "$out" "fleet operation" && ok "the queue's cgroup: admitted (retire goes on to its own refusal)" || bad "cgroup: $out"
 out=$(under_claude "$SALA" retire sala-test-nosuch 2>&1); ! has "$out" "fleet operation" && ok "a sala-test-* target: passes" || bad "sala-test target: $out"
 out=$(under_claude "$SALA" retire nosuch --dry-run 2>&1); ! has "$out" "fleet operation" && ok "--dry-run: passes" || bad "dry-run: $out"
-under_claude bash -c ". '$ROOT/lib/common.sh'; fleet_guard recycle --check" >/dev/null 2>&1 && ok "--check: passes" || bad "--check refused"
+under_claude bash -c ". '$COMMON'; fleet_guard recycle --check" >/dev/null 2>&1 && ok "--check: passes" || bad "--check refused"
 tmux new-session -d -s sala-test-shell -c "$HOME" "'$SALA' retire nosuch > '$HOME/shell.out' 2>&1; echo rc=\$? >> '$HOME/shell.out'; sleep 300"
 waitfor "grep -q '^rc=' '$HOME/shell.out' 2>/dev/null" 40 || bad "the pane shell's call did not end"
 ! grep -q "fleet operation" "$HOME/shell.out" && ok "a human's pane shell (TMUX_PANE set, no claude in it, tmux above): passes" || bad "pane shell: $(<"$HOME/shell.out")"
@@ -177,7 +164,8 @@ out=$("$SALA" watch --check 2>&1); rc=$?
 [ "$(posts)" = 0 ] && ! grep -q '^master=' "$ST" && [ -z "$(stv master_retired_warned)" ] && ok "nothing posted, no master record and no warning key in the state" || bad "posts $(posts): $(<"$POSTS"); state: $(<"$ST")"
 ! grep -q 'inbox:' "$WLOG" && ok "no held key, no inbox line in the watch log" || bad "inbox line with nothing held: $(grep 'inbox:' "$WLOG")"
 # a held key no ledger row accounts for, seen 700 s ago, is freed by the tick and the watch logs it once with the count; a younger one stays
-HOLDD=$(. "$ROOT/lib/common.sh" >/dev/null 2>&1; printf %s "$SALA_INBOX_HOLD_DIR"); mkdir -p "$HOLDD" "$HOME/.local/state/salamander"
+# shellcheck source=/dev/null
+HOLDD=$(. "$COMMON" >/dev/null 2>&1; printf %s "$SALA_INBOX_HOLD_DIR"); mkdir -p "$HOLDD" "$HOME/.local/state/salamander"
 printf 'orphan-old\norphan-young\n' | tee "$HOLDD/held-msg.txt" > "$HOLDD/held-hub.txt"
 printf '%s\torphan-old\n%s\torphan-young\n' "$(( $(date +%s) - 700 ))" "$(( $(date +%s) - 20 ))" > "$HOME/.local/state/salamander/inbox-held-unaccounted.tsv"
 : > "$WLOG"; "$SALA" watch >/dev/null 2>&1

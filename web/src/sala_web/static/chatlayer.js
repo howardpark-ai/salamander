@@ -251,7 +251,7 @@ window.SalaThreadLayer = (() => {
         for (const m of mine.items) if (ownWords(m) && (taken || !had.has(m.uuid))) mergePending(m, !first && !taken);
       }
       const end = mine.items.length ? mine.items[mine.items.length - 1].uuid : null;
-      if (!first && end !== last && !chatScroll.pinned) chatScroll.unseen = true;
+      if (!first && end !== last) { chatScroll.takeHeldEnd(); if (!chatScroll.pinned) chatScroll.unseen = true; }
       render();
       // the output box takes the live block's place, as in the session view; a block the next command has since taken stays
       const block = $("#live-bang");

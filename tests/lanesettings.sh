@@ -4,11 +4,14 @@
 # shell's), the subscription lines unset what another lane sets, `sala lane check` names a lane variable found in settings, and a
 # job-lane claude -p with its own --settings carries the pins inside it. Offline: a temporary HOME, a stub claude, no tmux.
 # Usage: bash tests/lanesettings.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS
 for v in $(compgen -e | grep -E '^(SALA_|AWS_|CLAUDE_CODE_USE_|ANTHROPIC_|ENABLE_PROMPT_)'); do unset "$v"; done
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r question.sh; export LIB_QUESTION=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 trap 'rm -rf "$HOME"' EXIT
 mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$HOME/.claude-team"
@@ -18,7 +21,7 @@ export SALA_LANE_BEDROCK_PROFILE=example-bedrock SALA_LANE_BEDROCK_REGION=us-eas
 export SALA_LANE_BEDROCK_OPUS_MODEL=b-opus SALA_LANE_BEDROCK_SONNET_MODEL=b-sonnet SALA_LANE_BEDROCK_HAIKU_MODEL=b-haiku:0
 export SALA_LANE_AWSPLATFORM_PROFILE=example-bedrock SALA_LANE_AWSPLATFORM_REGION=us-east-1 SALA_LANE_AWSPLATFORM_WORKSPACE_ID=wrkspc_EXAMPLE
 export SALA_LANE_AWSPLATFORM_OPUS_MODEL=p-opus SALA_LANE_AWSPLATFORM_SONNET_MODEL=p-sonnet SALA_LANE_AWSPLATFORM_HAIKU_MODEL=p-haiku
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 U=$(uuid 1)
 pins() { printf '{"env":{"ANTHROPIC_DEFAULT_OPUS_MODEL":"%s","ANTHROPIC_DEFAULT_SONNET_MODEL":"%s","ANTHROPIC_DEFAULT_HAIKU_MODEL":"%s"}}' "$@"; }
 # the arguments and the variable names the stub claude got when a shell ran the lane's resume line
@@ -68,7 +71,7 @@ out=$("$SALA_BIN" lane check 2>&1); rc=$?
 rm -f "$HOME/.claude/settings.json"
 
 echo "== a job-lane run that passes its own --settings carries the pins inside it (only the last --settings counts)"
-. "$ROOT/lib/question.sh"
+. "$LIB_QUESTION"
 qs_json() { qs_flags; local i; for i in "${!QS_FLAGS[@]}"; do [ "${QS_FLAGS[$i]}" != --settings ] || printf '%s' "${QS_FLAGS[$((i+1))]}"; done; }
 j=$(QS_ON_JOB_LANE=1 SALA_JOB_LANE=bedrock qs_json)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["env"]==json.loads(sys.argv[2])["env"] and d["hooks"]["PreToolUse"]' "$j" "$(pins b-opus b-sonnet b-haiku:0)" 2>/dev/null \

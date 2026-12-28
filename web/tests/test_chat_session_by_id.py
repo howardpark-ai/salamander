@@ -20,7 +20,7 @@ from sala_web import handoff as HO
 from sala_web import sessions as S
 from sala_web import stripsource as SS
 from sala_web import unread as UR
-from helpers_outbox_send import NAME, env  # noqa: F401  (the fixture)
+from helpers_outbox_send import NAME, SID, env  # noqa: F401  (the fixture)
 from helpers_unread_count import scopes_of
 
 RID = "demo-id-1"
@@ -34,7 +34,8 @@ def _rm_tmp(tmp_path):
 
 
 def reg_row(rid, name, aliases=()):
-    return {"id": rid, "name": name, "pane": name, "state": "live", "aliases": list(aliases), "transcripts": []}
+    return {"id": rid, "name": name, "pane": name, "state": "live", "aliases": list(aliases),
+            "transcripts": [{"id": SID}] if rid == RID else []}
 
 
 def registry(root, *rows):

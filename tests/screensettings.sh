@@ -8,6 +8,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r screen-settings.py; export LIB_SCREEN_SETTINGS_PY=$LIB_FILE
 T=$(mktemp -d); WEB=""
 trap '[ -z "$WEB" ] || kill "$WEB" 2>/dev/null; rm -rf "$T"' EXIT
 exec 9<"$T"; flock -n 9 || true   # held while the suite runs, so no age-based sweep takes the folder
@@ -61,7 +62,7 @@ env -i SALA_OWNER_IDENTITY_HEADER=X-Zz-Identity SALA_APP_GOOGLE_CLIENT_ID_FILE="
 WEB=$!
 echo "$WEB" > "$HOME/web-pid"
 
-run() { : > "$ARGS"; out=$(python3 "$ROOT/lib/screen-settings.py" "$@" 2>&1); rc=$?; printf '%s\n' "$out" >> "$OUT"; cat "$ARGS" >> "$OUT"; }
+run() { : > "$ARGS"; out=$(python3 "$LIB_SCREEN_SETTINGS_PY" "$@" 2>&1); rc=$?; printf '%s\n' "$out" >> "$OUT"; cat "$ARGS" >> "$OUT"; }
 ENVF="$SECOND/.config/sala-screen/env"; DIR="$SECOND/.config/sala-screen"
 has() { grep -qxF -- "$1" "$ENVF"; }
 line() { printf '%s\n' "$out" | grep -qxF -- "$1"; }

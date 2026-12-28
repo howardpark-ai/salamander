@@ -20,6 +20,7 @@ set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_FLEET_NAMES SALA_MACHINE_FOLLOW_MACHINES MACHINE_HOLDS_TOML MACHINE_HOLDS_CANDIDATES MACHINE_HOLDS_HUB TNR_CONF
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r machines.py; export LIB_MACHINES_PY_DIR=$LIB_DIR
 T=""
 cleanup() { [ -z "$T" ] || { exec 8<&-; rm -rf "$T" 2>/dev/null; }; true; }; trap cleanup EXIT   # set before the folder exists
 T=$(mktemp -d "${TMPDIR:-/tmp}/sc1565-XXXXXX")
@@ -219,7 +220,7 @@ print([rows["example-alpha"]["online"], rows["example-alpha"]["last_seen"], rows
 [ "$rc" = 0 ] && [ "$r" = "[True, None, True] [False, True, {}] [True, None, {}] [None, None, {}] True True" ] \
     && ok "--json: the box the tailnet calls Self (its hostname in other letters) is online with versions claude and sala; an offline peer has its last_seen; one found by its DNS label is online; one no node matches is null; every entry ends with the four keys" || bad "--json readings: rc=$rc $r"
 bash "$SALA" machines | grep -q 'online' && bad "the text form grew a readings column" || ok "the text form is as before (no readings column)"
-python3 -I - "$ROOT/lib" "$T" "$HOME" <<'PY' && ok "add_readings: matched by fleet name, hostname or ssh alias against HostName or the DNS label in any case, never by address; online wins over a stale duplicate node; no status, junk, no Peer list or an unknown Online give null; the input is not changed" || bad "add_readings cases"
+python3 -I - "$LIB_MACHINES_PY_DIR" "$T" "$HOME" <<'PY' && ok "add_readings: matched by fleet name, hostname or ssh alias against HostName or the DNS label in any case, never by address; online wins over a stale duplicate node; no status, junk, no Peer list or an unknown Online give null; the input is not changed" || bad "add_readings cases"
 import copy, sys
 sys.path.insert(0, sys.argv[1]); import machines as mc
 row = lambda name, hostname="", ssh="", addresses=(): {"name": name, "hostname": hostname, "letter": "", "ssh": ssh, "addresses": list(addresses), "roles": [], "retired": False, "sources": [], "tags": []}
@@ -251,7 +252,7 @@ assert mc.add_readings([], st, 5) == []
 assert mc._epoch("2026-11-25T01:00:00+09:00") == mc._epoch("2026-11-24T16:00:00Z") and mc._epoch("2026-11-25T01:00:00.123456789Z") == mc._epoch("2026-11-25T01:00:00Z")
 assert all(mc._epoch(v) is None for v in ("0001-01-01T00:00:00Z", "2026-11-25T01:00:00", "", "x", None, 5, ["2026-11-25T01:00:00Z"]))
 PY
-python3 -I - "$ROOT/lib" <<'PY' && ok "versions: text to text, empty and non-text entries dropped, at most 16 entries (the first 16 stay), on this box's row only" || bad "versions cap"
+python3 -I - "$LIB_MACHINES_PY_DIR" <<'PY' && ok "versions: text to text, empty and non-text entries dropped, at most 16 entries (the first 16 stay), on this box's row only" || bad "versions cap"
 import sys
 sys.path.insert(0, sys.argv[1]); import machines as mc
 many = {"k%02d" % i: "v%d" % i for i in range(20)}
@@ -263,7 +264,7 @@ o = mc.add_readings([row("me"), row("you")], {"Self": {"HostName": "me", "Online
 assert len(o[0]["versions"]) == 16 and o[1]["versions"] == {}
 PY
 # tailscale itself: missing, failing, junk, not an object, hanging (stopped after the timeout, process group and all)
-python3 -I - "$ROOT/lib" "$HOME" <<'PY' && ok "tailnet_status: None when the binary is not there; the dict when it answers" || bad "tailnet_status basic"
+python3 -I - "$LIB_MACHINES_PY_DIR" "$HOME" <<'PY' && ok "tailnet_status: None when the binary is not there; the dict when it answers" || bad "tailnet_status basic"
 import sys
 sys.path.insert(0, sys.argv[1]); import machines as mc
 assert mc.tailnet_status(binary="no-such-tailscale-binary-s1565") is None
@@ -272,14 +273,14 @@ assert isinstance(d, dict) and d["Self"]["HostName"] == "ALPHA-OS", d
 PY
 for mode in fail junk list; do
     echo $mode > "$HOME/ts.mode"
-    python3 -I - "$ROOT/lib" <<'PY' && ok "tailnet_status: tailscale $mode gives None" || bad "tailnet_status $mode"
+    python3 -I - "$LIB_MACHINES_PY_DIR" <<'PY' && ok "tailnet_status: tailscale $mode gives None" || bad "tailnet_status $mode"
 import sys
 sys.path.insert(0, sys.argv[1]); import machines as mc
 assert mc.tailnet_status() is None
 PY
 done
 echo hang > "$HOME/ts.mode"; rm -f "$HOME/ts.pid"
-t0=$SECONDS; python3 -I - "$ROOT/lib" <<'PY'
+t0=$SECONDS; python3 -I - "$LIB_MACHINES_PY_DIR" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1]); import machines as mc
 assert mc.tailnet_status(timeout=1) is None

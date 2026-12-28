@@ -17,10 +17,13 @@ from starlette.responses import JSONResponse, Response
 
 from . import modbox as MB
 from . import outbox as OB
+from . import sessionref as SR
 from . import sessions as S
+from . import slashesc
 from . import tmuxio as T
 from .apphelpers import _err, log
 from .appconst import MOD_ENTER_POLL, MOD_ENTER_WAIT, MOD_SEND_MAX
+from .config import chat_session
 
 PASTE_DRAW_WAIT = 0.3   # seconds after the text is pasted for the pane to draw it, before the box is read (a test with a made-up pane sets it to 0)
 
@@ -35,7 +38,7 @@ def send_core(st, settings):
         Replace sends back as `replace`; boxHidden says lines are out of view, boxChanged that the text was not the one the
         request saw. `exact`: the text is the pane mod's own reading of the box, which has no indent to take off."""
         return JSONResponse({"ok": False, "error": why or "pane input box is not empty; nothing sent",
-                             "boxText": box_text if exact else T.shown_text(box_text),
+                             "boxText": slashesc.unescape(box_text) if exact else T.shown_text(box_text),
                              "boxHidden": any(hidden), "boxChanged": changed}, status_code=409)
 
     def _log_cleared(s: S.Session, text: str, doing: str = "clearing") -> None:
@@ -77,6 +80,8 @@ def send_core(st, settings):
         (the owner never writes in the terminal, so it is not his), kept in the cleared-text log, and a box the keys cannot empty is refused with its text, nothing typed, as before. A Retry (`retry`) keeps its own rule: a box
         that holds that very message is submitted, a box with anything else is refused with its text."""
         text = MB.enter_safe(text)      # a trailing backslash would turn the Enter into a line break (every path below presses one)
+        if SR.is_ref(s, chat_session()):
+            text = slashesc.escape(text)    # the chat page's words never run as a command
         try:
             ppid = await T.pane_pid(settings, pane)
         except T.TmuxError as e:

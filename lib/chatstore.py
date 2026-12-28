@@ -10,7 +10,8 @@ printed on stdout. Needs SALA_STATE_DIR (sala's state dir) and SALA_REG_DIR (the
 
 The file is kept under the session's registry id (sala's <state>/sessions.json row of that name) when it has one, else under the name: the hook calls the module's own writers,
 which move a file kept under the name or an old name to the id first (chatstore.py, MOVING TO THE ID), so the hook and the web server pick the same file. SALA_CHAT_STORE=off turns it off: no line is written, and for a session under the send-only rule only the span written that way is kept (chatstore.note_off). The file's limits (a roll of old lines to a gz after the write, the 14 days of a session with no chat screen) and the file name of a session
-name outside the name rule are the module's (chatstore.py, LIMITS AND NAMES); a roll that fails never fails the write. A session with no registry name writes nothing."""
+name outside the name rule are the module's (chatstore.py, LIMITS AND NAMES); a roll that fails never fails the write. A session with no live row in sala's
+sessions.json (a claude run sala never registered) writes nothing; one with a row writes under the row's name, whatever name its own claude goes by."""
 
 from __future__ import annotations
 
@@ -18,20 +19,38 @@ import glob
 import json
 import os
 import sys
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _name(reg: str, sid: str) -> str:
+def _records(reg: str):
+    """The records of the CLI's registry of live sessions."""
     for f in glob.glob(os.path.join(reg, "*.json")):
         try:
             with open(f, encoding="utf-8") as fh:
                 r = json.load(fh)
         except (OSError, ValueError):
             continue
-        if isinstance(r, dict) and r.get("sessionId") == sid and isinstance(r.get("name"), str):
-            return r["name"]
-    return ""
+        if isinstance(r, dict):
+            yield r
+
+
+def registered(state: str, reg: str, sid: str) -> dict | None:
+    """The live row of sala's own registry that the conversation belongs to, None for a run sala never registered (sessions.registered_rows, the one identity check,
+    as the web server asks it). The CLI's record gives the process to look at: for a conversation parked in a background job, the pane's claude that parked it."""
+    from sala_web import sessions as S
+    rows = [r for r in _records(reg) if isinstance(r.get("pid"), int)]
+    host = next((r for r in rows if r.get("sessionId") == sid), {})
+    for pane in rows:
+        parked = pane.get("parkedJobId")
+        if isinstance(parked, str) and parked and pane.get("tmux"):
+            job = S.job_row(parked, rows, pane["pid"])
+            if job is not None and job.get("sessionId") == sid:
+                host = pane
+    s = S.Session(pid=host.get("pid", 0), session_id=sid, name=str(host.get("name") or ""), cwd="", status="", tmux=str(host.get("tmux") or ""))
+    row = S.registered_rows([s], S.load_registry_rows(Path(state) / "sessions.json"), S.own_pane_check(Path(reg)))[0]
+    return row if row is not None and isinstance(row.get("name"), str) and row["name"] else None
 
 
 def run(verb: str) -> None:
@@ -42,17 +61,15 @@ def run(verb: str) -> None:
     sid = d.get("session_id") if isinstance(d, dict) else None
     if not isinstance(sid, str) or not sid or "/" in sid or sid.startswith("."):
         return
-    name = _name(os.environ.get("SALA_REG_DIR", ""), sid)
-    if not name:
-        return
     state = os.environ.get("SALA_STATE_DIR", "")
+    row = registered(state, os.environ.get("SALA_REG_DIR", ""), sid) if state else None
+    if row is None:
+        return
+    name = row["name"]
     try:
         zone = tz.zone()
     except Exception:      # noqa: BLE001 - no zone is the process's own: the day is still written
         zone = None
-    if not state:
-        return
-    from pathlib import Path
     if not CS.enabled():
         CS.note_off(Path(state), name, prompting=verb == "prompt")      # no line is written; only that the chat session wrote the old way
         return

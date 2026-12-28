@@ -365,7 +365,7 @@ def test_a_machine_only_the_names_list_holds_is_a_card_that_claims_nothing_it_wa
         seen = collect(w)
     assert [c["name"] for c in bare["machines"]["cards"]].count("theta-box") == 1
     assert card(bare, "theta-box") == {"name": "theta-box", "online": None, "alert": False, "rows": [], "alerts": [],
-                                       "follow": {"kind": "unreported", "source": "", "at": None}}
+                                       "follow": {"kind": "unreported", "source": "", "at": None}, "health": None}
     got = card(seen, "theta-box")   # the list's reading says the machine is reachable and nothing more
     assert (got["online"], got["rows"], got["follow"]["kind"]) == (True, [], "unreported")
 

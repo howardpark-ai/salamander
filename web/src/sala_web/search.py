@@ -55,6 +55,7 @@ from . import chatstore as CS
 from . import outbox as OB
 from . import schedules as SCH
 from . import sessionref as SREF
+from . import slashesc
 from . import transcript as TR
 
 CAP = 200                 # matches sent back
@@ -305,7 +306,7 @@ def _result_text(content: object) -> str:
 def _user_text(text: str) -> str:
     """What a person wrote, or "" for a notice (a system reminder, a hook's note, a command's echo, a task notification: tag-wrapped
     text the CLI made, which repeats on every turn and would drown the real matches)."""
-    text = TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
+    text = slashesc.unescape(TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()).strip()
     m = TR.TAG_RE.match(text)
     if m and m.group(1) not in ("p", "b", "i"):
         return ""

@@ -15,10 +15,12 @@
 # The limit file is made by the real `watch --limit` against two fake claude panes (the compiled tests/fake-claude.c, a private
 # tmux socket) whose transcripts carry the real weekly-limit record (tests/fixtures/limit-weekly.jsonl). Isolated HOME.
 # Usage: bash tests/stackshotshape.sh   (exit 0 = pass; ~15 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_TZ ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_TEAM_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_SESSIONS=off
 P="$HOME/.claude/projects/x"; mkdir -p "$HOME/.claude/sessions" "$P" "$HOME/.local/bin" "$HOME/work"
 touch "$HOME/.claude/salamander-rc.stopped"
@@ -36,7 +38,7 @@ cleanup() {
     rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 STATE="$HOME/.claude/salamander-limit.json"
 
 # ---- the readers: stackshot's rules, copied (server.py _lane_record and _limit_file/_lane_out at stackshot main, Mon Oct 26th 2026)

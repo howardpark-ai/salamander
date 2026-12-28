@@ -19,10 +19,15 @@
 # and the close tried again at the next ticks, never pressing twice, and gets it once the verb is there; a moot close is one try per tick, four
 # ticks, then given up; the hook leaves the board step to the watch tick; the default close command survives a quote in SALA_ROOT.
 # Usage: bash tests/boardchoice.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_STUCK_POST SALA_RC_SESSION SALA_CHOICE_BOARD SALA_CHOICE_RAISE_CMD SALA_CHOICE_POLL_CMD SALA_CHOICE_CLOSE_CMD SALA_STACKSHOT_DIR SALA_SCOPES FAKE_CLIENT_FAIL FAKE_CLIENT_NOCLOSE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r hook.sh; export LIB_HOOK=$LIB_FILE
+lib_r stuck.sh; export LIB_STUCK=$LIB_FILE
+lib_r watch.sh; export LIB_WATCH=$LIB_FILE
 export HOME; HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC SALA_DEFAULT_SCOPE=gamma SALA_QUESTION_PROJECT=projects/example
 exec 9> "$HOME/.lock"; flock 9   # the temp folder is in use while this runs (systemd-tmpfiles ageing honours the lock)
 SOCK="sala-boardchoice-$$"; T="tmux -L $SOCK -f /dev/null"
@@ -39,11 +44,11 @@ cp "$ROOT/tests/fake-stackshot-client.py" "$HOME/fc/client.py"; chmod +x "$HOME/
 export SALA_STACKSHOT_CLIENT="$HOME/fc/client.py" FAKE_CLIENT_DIR="$HOME/fcdata" CALLS="$HOME/fcdata/calls.jsonl"
 POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"; : > "$POSTS"
 WLOG="$HOME/watch.log"; : > "$WLOG"
-. "$ROOT/lib/common.sh"
-. "$ROOT/lib/stuck.sh"
+. "$LIB_COMMON"
+. "$LIB_STUCK"
 mkdir -p "$SALA_STATE_DIR"; : >> "$SQ_STATE"
 wlog() { echo "$*" >> "$WLOG"; }
-eval "$(sed -n '/^sq_locked() {/,/^}/p' "$ROOT/lib/watch.sh")"   # the watch's own pass, run here with the pane list stubbed
+eval "$(sed -n '/^sq_locked() {/,/^}/p' "$LIB_WATCH")"   # the watch's own pass, run here with the pane list stubbed
 SQ_DRY=0; PANES=""
 sq_panes() { printf '%s\n' "$PANES"; }
 fail=0
@@ -337,7 +342,7 @@ mkwin hd "$S/fruit"; q0=$(qn); SQ_BOARD_DEFER=1 inst hd
 [ "$(qn)" = "$q0" ] && [ -z "$(sk hd bitem)" ] && [ -n "$(sk hd posted)" ] && ok "the instant alert posts and raises no board item" || bad "defer: items $(( $(qn) - q0 )), bitem '$(sk hd bitem)'"
 wtick hd
 [ "$(qn)" = $((q0 + 1)) ] && [ -n "$(sk hd bitem)" ] && ok "the watch's next tick raises it" || bad "defer tick: items $(( $(qn) - q0 ))"
-grep -q 'SQ_BOARD_DEFER=1' "$ROOT/lib/hook.sh" && ok "hook notify sets it" || bad "hook.sh does not set SQ_BOARD_DEFER"
+grep -q 'SQ_BOARD_DEFER=1' "$LIB_HOOK" && ok "hook notify sets it" || bad "hook.sh does not set SQ_BOARD_DEFER"
 
 echo "== a path with a quote in it"
 Q="$HOME/it's here"; ln -s "$ROOT" "$Q"; c0=$(cn)

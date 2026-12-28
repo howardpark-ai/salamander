@@ -24,6 +24,10 @@ unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_SLEEP_DIR SALA_FLEET_HOSTS 
       SALA_MACHINE_FOLLOW_MACHINES MACHINE_HOLDS_TOML MACHINE_HOLDS_CANDIDATES MACHINE_HOLDS_HUB TNR_CONF SALA_HEARTBEAT_STATE_DIR SALA_HEARTBEAT_REPO SALA_HEARTBEAT_DIR STACKSHOT_CLIENT_PASS
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r agentstate.py; export LIB_AGENTSTATE_PY_DIR=$LIB_DIR
+lib_r heartbeat.sh; export LIB_HEARTBEAT=$LIB_FILE
+lib_r machines.py; export LIB_MACHINES_PY_DIR=$LIB_DIR
+lib_r machinespost.py; export LIB_MACHINESPOST_PY_DIR=$LIB_DIR
 T=""
 cleanup() { [ -z "$T" ] || { exec 8<&-; rm -rf "$T" 2>/dev/null; }; true; }; trap cleanup EXIT   # set before the folder exists
 T=$(mktemp -d "${TMPDIR:-/tmp}/s2machines-XXXXXX")
@@ -124,7 +128,7 @@ out=$(hb); rc=$?
 r=$(JQ '[sorted(d), d["schema"], type(d["written"]).__name__, abs(d["written"] - __import__("time").time()) < 120]' < "$MJ")
 [ "$r" = '[["machines", "not_read", "schema", "written"], 1, "int", true]' ] && ok "the keys are schema, written (a whole epoch second), machines and not_read" || bad "head: $r"
 env SALA_FLEET_NAMES="$NAMES" SALA_MACHINE_FOLLOW_MACHINES="$FOLLOW" "$SALA" machines --json > "$HOME/cli.json" 2>/dev/null
-r=$(python3 - "$MJ" "$HOME/cli.json" "$ROOT/lib" <<'PY'
+r=$(python3 - "$MJ" "$HOME/cli.json" "$LIB_MACHINES_PY_DIR" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[3]); import machines
 f, c = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
@@ -155,7 +159,7 @@ age_stamp 520; out=$(hb); [ "$(calls)" = 3 ] && ok "…and 520 s does not" || ba
 printf 'Host example-theta\n  HostName theta.example.invalid\n' >> "$D/ssh/fleet.conf"
 out=$(hb); rc=$?
 [ "$rc" = 0 ] && [ "$(calls)" = 4 ] && has "$(cat "$HOME/pushed.json")" "example-theta" && ok "a changed list (a new ssh host) is posted at once, the stamp being young, and the post has it" || bad "changed: rc=$rc calls=$(calls)"
-python3 - "$ROOT/lib" "$T" <<'PY' && ok "due(): another list, no record, a record in the future and a damaged record are posted; a young one is not" || bad "due() cases"
+python3 - "$LIB_MACHINESPOST_PY_DIR" "$T" <<'PY' && ok "due(): another list, no record, a record in the future and a damaged record are posted; a young one is not" || bad "due() cases"
 import sys, time
 sys.path.insert(0, sys.argv[1]); import machinespost as mp
 now = time.time(); s = {"hash": "h", "at": now - 100}
@@ -214,7 +218,7 @@ echo "== a body over the limit is written and not posted; any other trouble neve
 reset_log; rm -f "$STAMP"; n=$(calls)
 out=$(HBENV="SALA_MACHINES_POST_MAX_BODY=100" hb); rc=$?
 [ "$rc" = 0 ] && [ "$(calls)" = "$n" ] && [ -s "$MJ" ] && [ "$(logn)" = 1 ] && has "$(cat "$MLOG")" "over the 100-byte limit" && ok "over SALA_MACHINES_POST_MAX_BODY: file written, no post, one line" || bad "big: rc=$rc calls=$(calls) log=$(cat "$MLOG")"
-python3 - "$ROOT/lib" <<'PY' && ok "publish() with a junk environment returns \"\" and raises nothing" || bad "publish raised"
+python3 - "$LIB_MACHINESPOST_PY_DIR" <<'PY' && ok "publish() with a junk environment returns \"\" and raises nothing" || bad "publish raised"
 import sys
 sys.path.insert(0, sys.argv[1]); import machinespost as mp
 assert mp.publish({}, "q", "run") == ""
@@ -234,7 +238,7 @@ out=$(env -u SALA_MACHINES_POST_CMD STACKSHOT_CLIENT_PASS=not-a-real-pass-s2m SA
     SALA_FLEET_NAMES="$NAMES" SALA_MACHINE_FOLLOW_MACHINES="$FOLLOW" SALA_STACKSHOT_CLIENT="$HOME/client.py" "$SALA" heartbeat 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$HOME/client.argv" 2>/dev/null)" = "[\"post\", \"machines\", \"--file\", \"$MJ\"]" ] && ok "the client got: post machines --file <the file>" || bad "default cmd: rc=$rc argv=$(cat "$HOME/client.argv" 2>/dev/null) $out"
 [ "$(cat "$HOME/client.pass" 2>/dev/null)" = unset ] && ok "STACKSHOT_CLIENT_PASS was unset for the client, though the heartbeat had one" || bad "the client saw a pass: $(cat "$HOME/client.pass" 2>/dev/null)"
-dline=$(grep -F 'SALA_MACHINES_POST_CMD="${_mp_client' "$ROOT/lib/heartbeat.sh")
+dline=$(grep -F 'SALA_MACHINES_POST_CMD="${_mp_client' "$LIB_HEARTBEAT")
 dcode=${dline%%\"   \#*}
 [ -n "$dline" ] && ! grep -q 'SALA_FORM_PY\|stackshot_form' <<<"$dcode" && grep -q 'env -u STACKSHOT_CLIENT_PASS python3' <<<"$dcode" && ok "the default command is the bare client under env -u STACKSHOT_CLIENT_PASS, no form wrapper" || bad "default command line: $dline"
 rm -f "$HOME/client.argv" "$HOME/client.pass"
@@ -262,7 +266,7 @@ has "$files" "board/q/sessions.json" && ! has "$files$lastc" "machines.json" && 
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
 echo "== interface 38 still works with the shared post code (agentstate.post and note keep their old shape)"
-python3 - "$ROOT/lib" "$HOME" <<'PY' && ok "agentstate.post: True for a clean answer, False for no command, a failing one and a missing one; its log is still salamander-agent-state.log, tagged agent-state" || bad "agentstate shape"
+python3 - "$LIB_AGENTSTATE_PY_DIR" "$HOME" <<'PY' && ok "agentstate.post: True for a clean answer, False for no command, a failing one and a missing one; its log is still salamander-agent-state.log, tagged agent-state" || bad "agentstate shape"
 import os, sys, tempfile
 sys.path.insert(0, sys.argv[1]); import agentstate as a
 d = tempfile.mkdtemp(prefix="s2machines-ag-", dir=sys.argv[2])
@@ -321,7 +325,7 @@ tp=$(cat "$HOME/ts.pid" 2>/dev/null || echo 0)
 echo ok > "$HOME/ts.mode"
 # no tailscale on the PATH at all (a PATH of the stubs' tools alone): the same nulls, and publish() still posts
 rm -rf "$T/st2" "$T/log2"; mkdir -p "$T/st2/q" "$T/log2"; n=$(calls)
-r=$(env PATH="$T/mini" "$PYX" - "$ROOT/lib" "$D" "$T" "$HOME/push.sh" <<'PY'
+r=$(env PATH="$T/mini" "$PYX" - "$LIB_MACHINES_PY_DIR" "$D" "$T" "$HOME/push.sh" <<'PY'
 import json, shutil, sys
 sys.path.insert(0, sys.argv[1]); import machines as mc, machinespost as mp
 D, T = sys.argv[2], sys.argv[3]
@@ -335,7 +339,7 @@ PY
 )
 [ "$r" = "True True True True" ] && [ "$(calls)" = $((n + 1)) ] && ok "no tailscale on the PATH: online and last_seen null on every row, machines.json written and posted all the same" || bad "no tailscale: $r calls=$(calls) n=$n"
 # the fingerprint (what decides a repost) leaves `checked` out, and nothing else
-python3 - "$ROOT/lib" <<'PY' && ok "fingerprint(): the same list read a few minutes later (checked, written) is the same; another online, last_seen, versions or name, a row more, or another not_read, is another" || bad "fingerprint cases"
+python3 - "$LIB_MACHINESPOST_PY_DIR" <<'PY' && ok "fingerprint(): the same list read a few minutes later (checked, written) is the same; another online, last_seen, versions or name, a row more, or another not_read, is another" || bad "fingerprint cases"
 import copy, sys
 sys.path.insert(0, sys.argv[1]); import machinespost as mp
 row = {"name": "a", "hostname": "a-os", "letter": "a", "ssh": "a", "addresses": [], "roles": [], "retired": False, "sources": ["fleet-names.tsv"], "online": True, "last_seen": None, "versions": {"claude": "2"}, "checked": 1000}
@@ -351,7 +355,7 @@ assert mp.fingerprint(doc) != mp.fingerprint(mp.build([row], ["machines.toml"], 
 PY
 # the body against the contract's own sample
 rm -f "$STAMP"; out=$(hb)
-python3 - "$ROOT/docs/stackshot-contracts.md" "$ROOT/lib" "$MJ" <<'PY' && ok "the contract's sample and the real body have the same shape: machines.KEYS then READING_KEYS, online true/false/null, last_seen a whole second or null, versions text to text (16 at most), checked a whole second" || bad "sample shape"
+python3 - "$ROOT/docs/stackshot-contracts.md" "$LIB_MACHINES_PY_DIR" "$MJ" <<'PY' && ok "the contract's sample and the real body have the same shape: machines.KEYS then READING_KEYS, online true/false/null, last_seen a whole second or null, versions text to text (16 at most), checked a whole second" || bad "sample shape"
 import json, re, sys
 sys.path.insert(0, sys.argv[2]); import machines as mc
 sec = open(sys.argv[1], encoding="utf-8").read().split("## 39. Machines")[1].split("\n## ")[0]
@@ -385,7 +389,7 @@ done
 for k in SALA_MACHINES_POST SALA_MACHINES_POST_CMD SALA_MACHINES_POST_TIMEOUT SALA_MACHINES_POST_MAX_BODY; do
     grep -q "^#$k=" "$ROOT/config.example" && ok "config.example lists $k" || bad "config.example lacks $k"
 done
-grep -q 'machines.json' "$ROOT/lib/heartbeat.sh" && grep -q 'machines.json' "$ROOT/docs/heartbeat-store.md" && ok "the heartbeat header and docs/heartbeat-store.md name the file" || bad "docs"
+grep -q 'machines.json' "$LIB_HEARTBEAT" && grep -q 'machines.json' "$ROOT/docs/heartbeat-store.md" && ok "the heartbeat header and docs/heartbeat-store.md name the file" || bad "docs"
 
 [ "$fail" = 0 ] && echo "machinespost: pass" || echo "machinespost: FAIL"
 exit $fail

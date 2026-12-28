@@ -19,6 +19,8 @@ set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_DEFER_QUESTIONS SALA_DEFER_TOOLS SALA_QUESTION_FILE_CMD SALA_QUESTION_ANSWER_CMD SALA_QUESTION_LABEL SALA_STACKSHOT_CLIENT FAKE_TOOL FAKE_INPUT FAKE_SECOND FAKE_SID FAKE_SHAPE FAKE_STDERR FAKE_STDOUT_PRE FAKE_FAIL
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r permission-host.py; export LIB_PERMISSION_HOST_PY=$LIB_FILE
+lib_r question.py; export LIB_QUESTION_PY=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 trap 'rm -rf "$HOME"' EXIT
 mkdir -p "$HOME/.local/bin" "$HOME/work" "$HOME/fakedir"
@@ -180,7 +182,7 @@ out=$(FAKE_SHAPE=legacy "$SALA" question run --cwd "$HOME/work" --label shape-le
 [ "$rc" = 10 ] && has "$out" "parked: question" && ok "the old shape (stop_reason tool_deferred, no terminal_reason): still parked" || bad "rc $rc: $out"
 out=$(FAKE_SHAPE=legacy "$SALA" question run --cwd "$HOME/work" --json "x" 2>/dev/null); rc=$?
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["stop_reason"]=="tool_deferred" and "terminal_reason" not in d' "$out" 2>/dev/null && [ "$rc" = 10 ] && ok "--json on the old shape: raw result, exit 10" || bad "rc $rc: $out"
-QPY() { SALA_STATE_DIR="$STATE" python3 -I -S "$ROOT/lib/question.py" "$@"; }
+QPY() { SALA_STATE_DIR="$STATE" python3 -I -S "$LIB_QUESTION_PY" "$@"; }
 RSID="9d1f7c52-3b8a-4e0d-a6c1-0123456789ab"; RTU="toolu_01TESTTESTTESTTESTTEST00"
 RIN='{"questions":[{"question":"Which colour?","header":"Colour","options":[{"label":"Red","description":"Pick Red"},{"label":"Blue","description":"Pick Blue"}],"multiSelect":false}]}'
 real_json() {  # <tool_use id> [keys to override, JSON] → the real result JSON, key for key as the first real run printed it
@@ -243,13 +245,13 @@ out=$(env -u SALA_CLAUDE PATH=$SYSPATH "$SALA" question run --cwd "$HOME/work" -
 out=$(env PATH=$SYSPATH SALA_CLAUDE="$HOME/not-executable" "$SALA" question run --cwd "$HOME/work" --label noclaude "x" 2>&1); rc=$?
 [ "$rc" = 1 ] && has "$out" "claude was not found" && ok "SALA_CLAUDE not an executable (and nothing else to find): not found, exit 1" || bad "rc $rc: $out"
 mv "$HOME/claude.off" "$HOME/.local/bin/claude"
-python3 - "$(env PATH=$SYSPATH SALA_BIN="$SALA" python3 -I -S "$ROOT/lib/question.py" settings-json)" "$(env PATH=$SYSPATH python3 -I -S "$ROOT/lib/question.py" host-json)" "$SALA" <<'PY' && ok "the hook command is salamander's absolute path and the permission host starts python by its absolute path (neither needs a PATH)" || bad "settings/host json"
+python3 - "$(env PATH=$SYSPATH SALA_BIN="$SALA" python3 -I -S "$LIB_QUESTION_PY" settings-json)" "$(env PATH=$SYSPATH python3 -I -S "$LIB_QUESTION_PY" host-json)" "$SALA" <<'PY' && ok "the hook command is salamander's absolute path and the permission host starts python by its absolute path (neither needs a PATH)" || bad "settings/host json"
 import json, os, sys
 cmd = json.loads(sys.argv[1])["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 assert cmd == sys.argv[3] + " hook ask" and os.path.isabs(cmd.split()[0]), cmd
 h = json.loads(sys.argv[2])["mcpServers"]["salahost"]; assert os.path.isabs(h["command"]) and os.access(h["command"], os.X_OK), h
 PY
-python3 - "$(env PATH=$SYSPATH SALA_BIN="/opt/with space/salamander" python3 -I -S "$ROOT/lib/question.py" settings-json)" <<'PY' && ok "a salamander path with a space is quoted in the hook command" || bad "quoting"
+python3 - "$(env PATH=$SYSPATH SALA_BIN="/opt/with space/salamander" python3 -I -S "$LIB_QUESTION_PY" settings-json)" <<'PY' && ok "a salamander path with a space is quoted in the hook command" || bad "quoting"
 import json, shlex, sys
 cmd = json.loads(sys.argv[1])["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 assert shlex.split(cmd) == ["/opt/with space/salamander", "hook", "ask"], cmd
@@ -257,7 +259,7 @@ PY
 
 echo "== the permission host: it denies, always"
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"approve","arguments":{"tool_name":"Bash","input":{"command":"ls"}}}}' | python3 -I -S "$ROOT/lib/permission-host.py")
+      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"approve","arguments":{"tool_name":"Bash","input":{"command":"ls"}}}}' | python3 -I -S "$LIB_PERMISSION_HOST_PY")
 python3 - "$out" <<'PY' && ok "initialize answered, one tool 'approve', a call answered with behavior deny and a message" || bad "host: $out"
 import json, sys
 r = [json.loads(l) for l in sys.argv[1].splitlines()]

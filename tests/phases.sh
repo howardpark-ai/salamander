@@ -7,6 +7,7 @@ set -eu
 unset TMUX_PANE XDG_STATE_HOME   # a pane of the real server the test may run from: never a pane of this one; sala state under the sandbox HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
+lib_r revive.sh; export LIB_REVIVE=$LIB_FILE
 export SALA_EXIT_END=0   # the step that ends a claude ignoring /exit by its pid is off here: e below must stay skipped (tests/stuckexit.sh covers the step)
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
@@ -130,7 +131,7 @@ grep -q never-held-was-held "$HOME/holdclock.out" && bad "inbox: d was held alth
 echo "$out" | grep -q "sala-test-g:0: registry says 'busy'.*it was not idle once its inbox was held, /exit not sent" && ok "g deferred: a turn started after the hold, the re-check before the /exit saw it (a transient skip: retried later)" || bad "g: no 'not idle once its inbox was held' row"
 # queued for retry, not only skipped: skip() puts a row on the retry list when transient_skip matches its text, and a recycle's or --only's sweep
 # starts the retry worker for that list. The row printed above is the real one; the function is the real one, cut out of lib/revive.sh.
-eval "$(grep '^transient_skip()' "$ROOT/lib/revive.sh")"
+eval "$(grep '^transient_skip()' "$LIB_REVIVE")"
 grow=$(echo "$out" | grep "sala-test-g:0: registry says 'busy'.*it was not idle once its inbox was held" | head -1)
 [ -n "$grow" ] && transient_skip "$grow" && ok "g's skip row is transient, so g goes on the retry list (and a recycle starts its retry worker): the pane is not left behind for good" || bad "g's skip row is not transient: '$grow'"
 grep -q "^exit $UG " "$FAKE_LOG" && bad "g got an /exit although a turn had started (it would have been killed)" || ok "g was not exited (/exit never typed over its turn)"

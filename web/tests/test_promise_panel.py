@@ -589,7 +589,7 @@ def round_of(tmp_path, monkeypatch, settings, now):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_WEB_BOARDS", str(tmp_path / "no-boards"))
     monkeypatch.delenv("STACKSHOT_URL", raising=False)
-    sess = SimpleNamespace(name=NAME, agent_id="", cwd="/w", session_id=SID, status="idle", sleeping=None, pid=1)
+    sess = SimpleNamespace(name=NAME, agent_id="row-1", cwd="/w", session_id=SID, status="idle", sleeping=None, pid=1)
     PWA.tick(SimpleNamespace(promise_cache={}), settings, lambda: [sess], now, send=lambda *a: 0)
 
 

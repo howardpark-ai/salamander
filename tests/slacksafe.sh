@@ -13,12 +13,17 @@
 # The zero-width space is built at run time (Z): no invisible character sits in this file. A temporary HOME and config; nothing outside them
 # is touched.
 # Usage: bash tests/slacksafe.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r op.sh; export LIB_OP=$LIB_FILE
+lib_r slacksafe.sh; export LIB_SLACKSAFE=$LIB_FILE
+lib_r stuck.sh; export LIB_STUCK=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 trap 'rm -rf "$HOME"' EXIT
-. "$ROOT/lib/slacksafe.sh"
+. "$LIB_SLACKSAFE"
 Z=$(printf '\xe2\x80\x8b')   # U+200B, written as bytes
 POSTS=$HOME/posts.txt
 safe() { printf '%s' "$1" | sala_slack_safe; }
@@ -76,7 +81,7 @@ printf 'a:0: \xff\xfe b' | sala_slack_safe > "$HOME/inv"; printf 'a:0\xe2\x80\x8
 lin() {  # <what> <python expression for the text>
     local t0 t1 n
     python3 -c "import sys; sys.stdout.write($2)" > "$HOME/long.txt"
-    t0=$(date +%s.%N); timeout 60 bash -c '. "$1"; sala_slack_safe' _ "$ROOT/lib/slacksafe.sh" < "$HOME/long.txt" > "$HOME/long.out"; t1=$(date +%s.%N)
+    t0=$(date +%s.%N); timeout 60 bash -c '. "$1"; sala_slack_safe' _ "$LIB_SLACKSAFE" < "$HOME/long.txt" > "$HOME/long.out"; t1=$(date +%s.%N)
     n=$(wc -c < "$HOME/long.out")
     if awk -v a="$t0" -v b="$t1" 'BEGIN { exit !(b - a < 2) }' && [ "$n" = "$(wc -c < "$HOME/long.txt")" ]; then ok "linear: $1 filters in under 2 s (unchanged, $n bytes)"
     else bad "linear: $1 took $(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }') s, $n bytes out"; fi
@@ -95,7 +100,8 @@ for mode in fails empty; do
         rm -f "$POSTS" "$HOME/log/salamander-watch.log"; mkdir -p "$HOME/log"
         (
             export SALA_NOTIFY_CMD="cat > $POSTS" SALA_LOG_DIR=$HOME/log
-            . "$ROOT/lib/common.sh" >/dev/null 2>&1; . "$ROOT/lib/stuck.sh" >/dev/null 2>&1
+            # shellcheck source=/dev/null
+            . "$LIB_COMMON" >/dev/null 2>&1; . "$LIB_STUCK" >/dev/null 2>&1
             if [ "$mode" = fails ]; then sala_slack_safe() { cat >/dev/null; return 1; }; else sala_slack_safe() { cat >/dev/null; return 0; }; fi
             if [ "$path" = sala_post ]; then sala_post "⚠️ *waits*" "sess-h:0: idle at 04:00: ok"; else sq_send "⚠️ *waits*" "sess-h:0: idle at 04:00: ok"; fi
             echo $? > "$HOME/send-rc"
@@ -114,7 +120,7 @@ BD=board   # the id is built at run time (${BD}#N): no literal board id sits in 
 POSTS=$HOME/posts.txt
 (
     export SALA_NOTIFY_CMD="cat > $POSTS" SALA_STACKSHOT_WEB=$W
-    . "$ROOT/lib/common.sh" >/dev/null 2>&1
+    . "$LIB_COMMON" >/dev/null 2>&1
     sala_post "🛑 *Ended a process*" "<${SESS}sess-a|sess-a>:0: pid 9 ended" "at 04:00: it resumes"
 )
 want="🛑 *Ended a process*"$'\n'"    • <${SESS}sess-a|sess-a>:0${Z}: pid 9 ended"$'\n'"    • at 04:00${Z}: it resumes"
@@ -122,7 +128,7 @@ want="🛑 *Ended a process*"$'\n'"    • <${SESS}sess-a|sess-a>:0${Z}: pid 9 e
 rm -f "$POSTS"
 (
     export SALA_NOTIFY_CMD="cat > $POSTS" SALA_STACKSHOT_WEB=$W
-    . "$ROOT/lib/common.sh" >/dev/null 2>&1
+    . "$LIB_COMMON" >/dev/null 2>&1
     sala_notify_raw "<${SESS}sess-b|sess-b>:0: waits; ${BD}#7:"
 )
 [ "$(cat "$POSTS" 2>/dev/null)" = "<${SESS}sess-b|sess-b>:0${Z}: waits; <$W/items/7|${BD}#7>:" ] && ok "sala_notify_raw: the escape runs after the board links, a board link's URL is whole" || bad "sala_notify_raw: $(show "$(cat "$POSTS" 2>/dev/null)")"
@@ -132,7 +138,8 @@ grep -qF "<${SESS}sess-c|sess-c>:0${Z}: failed" "$POSTS" 2>/dev/null && ok "sala
 rm -f "$POSTS"
 (
     export SALA_NOTIFY_CMD="cat > $POSTS" SALA_STACKSHOT_WEB=$W
-    . "$ROOT/lib/common.sh" >/dev/null 2>&1; . "$ROOT/lib/stuck.sh" >/dev/null 2>&1
+    # shellcheck source=/dev/null
+    . "$LIB_COMMON" >/dev/null 2>&1; . "$LIB_STUCK" >/dev/null 2>&1
     sq_send "⚠️ *waits*" "sess-d:0: asks a question"
 )
 grep -qF "sess-d:0${Z}: asks a question" "$POSTS" 2>/dev/null && ok "sq_send (the stuck-question post): escaped" || bad "sq_send: $(show "$(cat "$POSTS" 2>/dev/null)")"
@@ -143,7 +150,8 @@ rm -f "$POSTS"
 # word that names no session ("worker:0: timed out" is a worker id)
 op_tail() {  # <sessions the stub tmux lists> → the tail of the lines in op-out.1
     (
-        . "$ROOT/lib/common.sh" >/dev/null 2>&1; . "$ROOT/lib/op.sh" >/dev/null 2>&1
+        # shellcheck source=/dev/null
+        . "$LIB_COMMON" >/dev/null 2>&1; . "$LIB_OP" >/dev/null 2>&1
         op_out() { echo "$HOME/op-out.$1"; }
         if [ -n "$1" ]; then tmux() { [ "$1" = list-sessions ] && printf '%s\n' sess-f sess-g; return 0; }; else tmux() { return 1; }; fi
         op_out_tail 1 7
@@ -157,7 +165,7 @@ got=$(op_tail "")
 
 # the briefings carry their own copy of the function (a copy of contrib/briefing alone has no lib/): the two bodies are the same text, and a lone copy escapes
 body() { awk '/^sala_slack_safe\(\) \{/ { p = 1 } p { print } p && /^\}/ { exit }' "$1"; }
-[ -n "$(body "$ROOT/lib/slacksafe.sh")" ] && [ "$(body "$ROOT/lib/slacksafe.sh")" = "$(body "$ROOT/contrib/briefing/lib.sh")" ] && ok "contrib/briefing/lib.sh: its sala_slack_safe is the same text as lib/slacksafe.sh's" || bad "the two sala_slack_safe bodies differ"
+[ -n "$(body "$LIB_SLACKSAFE")" ] && [ "$(body "$LIB_SLACKSAFE")" = "$(body "$ROOT/contrib/briefing/lib.sh")" ] && ok "contrib/briefing/lib.sh: its sala_slack_safe is the same text as lib/slacksafe.sh's" || bad "the two sala_slack_safe bodies differ"
 mkdir -p "$HOME/solo" "$HOME/blog"; cp -r "$ROOT/contrib/briefing" "$HOME/solo/briefing"
 BRIEFING_LOGDIR=$HOME/blog BRIEFING_NO_POST=1 BRIEFING_SESSIONS_CMD=true BRIEFING_BOARD_DIR= BRIEFING_COMMIT_REPOS= \
     bash -c '. "$1/lib.sh"; post_slack "$2"' _ "$HOME/solo/briefing" $'📬 *Summary*\n• sess-i:0: idle; at 04:00: ok; :100:' >/dev/null 2>&1

@@ -378,7 +378,9 @@ def test_the_two_paths_are_the_only_new_routes_and_nothing_stores_to_disk(client
     written = [p for p in tmp_path.rglob("*") if p.is_file() and SECRET in p.read_text(errors="ignore")]
     assert written == []
     paths = {r.path for r in client.app.routes if r.path.startswith("/app-signin")}
-    assert paths == {"/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout",   # these four are appgoogle.py's
+    assert paths == {"/app-signin/start", "/app-signin/pickup", "/app-signin/done",
+                     "/app-signin/nonce", "/app-signin/google", "/app-signin/verify",
+                     "/app-signin/signout",   # these four are appgoogle.py's
                      "/app-signin/link"}   # routes_emergency.py's
 
 
@@ -526,3 +528,107 @@ def test_the_relay_path_logs_no_key_cookie_or_code(board, caplog):
         assert secret not in text
     mine = [x.getMessage() for x in caplog.records if x.getMessage().startswith("app-signin: ")]
     assert all(re.fullmatch(r"app-signin: (issued|picked up|refused: [a-z ]+)", m) for m in mine), mine
+
+
+# --- the return as a verified app link ---------------------------------------------------------------
+
+CERT = ":".join(["AB"] * 32)
+LINK_BASE = "https://sala.example.test"
+
+
+@pytest.fixture
+def app_link(monkeypatch):
+    monkeypatch.setenv("SALA_APP_LINK_URL", LINK_BASE)
+    monkeypatch.setenv("SALA_APP_LINK_CERT_SHA256", CERT.lower())
+
+
+def start_link(c, r="link"):
+    headers = {"cookie": f"{COOKIE}={SECRET}"}
+    params = {"c": CHALLENGE, "s": STATE, "r": r}
+    return c.get("/app-signin/start", params=params, headers=headers, follow_redirects=False)
+
+
+def test_a_start_that_asks_for_the_link_returns_to_it_and_the_code_picks_up(client, app_link):
+    r = start_link(client)
+    assert r.status_code == 303 and r.headers["cache-control"] == "no-store"
+    u = urlsplit(r.headers["location"])
+    # no query and no other path: nothing a server would be sent
+    assert (u.scheme, u.netloc, u.path, u.query) == ("https", "sala.example.test", "/app-signin/done", "")
+    q = parse_qs(u.fragment)
+    assert q["state"] == [STATE]
+    assert pickup(client, q["code"][0]).status_code == 303
+
+
+def test_a_start_that_does_not_ask_still_gets_the_scheme_with_links_set_up(client, app_link):
+    assert start(client).headers["location"].startswith("hp.ops.calltest.trial://signin?code=")
+
+
+@pytest.mark.parametrize("name,value", [("SALA_APP_LINK_URL", ""), ("SALA_APP_LINK_URL", "http://sala.example.test"),
+                                        ("SALA_APP_LINK_URL", "https://sala.example.test/?x=1"),
+                                        ("SALA_APP_LINK_URL", "https://a@sala.example.test"),
+                                        ("SALA_APP_LINK_CERT_SHA256", ""), ("SALA_APP_LINK_CERT_SHA256", "AB:CD"),
+                                        ("SALA_APP_LINK_PACKAGE", "not a package")])
+def test_a_link_that_is_not_set_up_is_refused_with_no_code_and_never_the_scheme(
+        client, app_link, monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    r = start_link(client)
+    assert r.status_code == 400 and r.text == "app link not set up" and "location" not in r.headers
+    assert client.app.state.app_signin._codes == {}
+
+
+@pytest.mark.parametrize("r", ["", "scheme", "Link"])
+def test_an_unknown_return_is_a_bad_request(client, app_link, r):
+    assert start_link(client, r=r).status_code == 400
+    assert client.app.state.app_signin._codes == {}
+
+
+def test_assetlinks_names_the_app_and_its_certificate(client, app_link):
+    r = client.get("/.well-known/assetlinks.json", follow_redirects=False)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/json"
+    assert r.json() == [{"relation": ["delegate_permission/common.handle_all_urls"],
+                         "target": {"namespace": "android_app", "package_name": "hp.ops.calltest",
+                                    "sha256_cert_fingerprints": [CERT]}}]
+
+
+def test_assetlinks_is_404_until_a_certificate_is_set(client):
+    assert client.get("/.well-known/assetlinks.json", follow_redirects=False).status_code == 404
+
+
+def test_the_page_for_a_browser_that_stayed_shows_nothing_it_was_given(client, app_link):
+    code = "c" * 43
+    # even a code sent in the query is not echoed
+    r = client.get("/app-signin/done", params={"code": code, "state": STATE})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert code not in r.text and STATE not in r.text and "<a " not in r.text and "<script" not in r.text
+    assert r.headers["cache-control"] == "no-store" and r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["content-security-policy"] == "default-src 'none'" and "set-cookie" not in r.headers
+
+
+# --- the scheme return turned off --------------------------------------------------------------------
+
+@pytest.mark.parametrize("value", ["1", "true", "on", "Yes"])
+def test_link_only_gives_a_start_with_anyone_elses_challenge_no_code_on_the_scheme(
+        client, app_link, monkeypatch, value):
+    monkeypatch.setenv("SALA_APP_SIGNIN_LINK_ONLY", value)
+    # not the app's verifier
+    foreign = base64.urlsafe_b64encode(hashlib.sha256(b"w" * 43).digest()).rstrip(b"=").decode()
+    r = start(client, challenge=foreign, state="state-chosen-by-another")
+    assert r.status_code == 400 and r.text == "update the app to sign in" and "location" not in r.headers
+    assert client.app.state.app_signin._codes == {}
+
+
+def test_link_only_still_returns_to_the_link(client, app_link, monkeypatch):
+    monkeypatch.setenv("SALA_APP_SIGNIN_LINK_ONLY", "1")
+    assert start_link(client).headers["location"].startswith(LINK_BASE + "/app-signin/done#code=")
+
+
+def test_link_only_with_links_not_set_up_issues_nothing_either_way(client, monkeypatch):
+    monkeypatch.setenv("SALA_APP_SIGNIN_LINK_ONLY", "1")
+    assert start(client).status_code == 400 and start_link(client).status_code == 400
+    assert client.app.state.app_signin._codes == {}
+
+
+@pytest.mark.parametrize("value", ["", "0", "false", "no", "off"])
+def test_the_scheme_return_stays_while_link_only_is_off(client, monkeypatch, value):
+    monkeypatch.setenv("SALA_APP_SIGNIN_LINK_ONLY", value)
+    assert start(client).headers["location"].startswith("hp.ops.calltest.trial://signin?code=")

@@ -22,6 +22,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r ci-repos; export LIB_CI_REPOS=$LIB_FILE  # lib/ci-repos
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-cipoll.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 SOCK="sala-cipoll-$$"; listener=
@@ -255,7 +256,7 @@ wait "$bgpid"
 # the default list and the user's
 fresh; unset SALA_CIPOLL_REPOS; mkruns alice/app-a 1 "301:completed:success:$SHA1"; mkruns alice/app-b 1 "302:completed:success:$SHA1"
 poll 1
-grep -q "repo list $ROOT/lib/ci-repos" "$T/poll.log" && grep -q "names no repo" "$T/poll.log" && [ -z "$(ls "$SALA_CIRUNS_DIR" 2>/dev/null)" ] \
+grep -q "repo list $LIB_CI_REPOS" "$T/poll.log" && grep -q "names no repo" "$T/poll.log" && [ -z "$(ls "$SALA_CIRUNS_DIR" 2>/dev/null)" ] \
     && ok "no ~/.config/salamander/ci-repos: the tracked lib/ci-repos names no repo, nothing is polled and the log says so" || bad "default list: $(cat "$T/poll.log") $(ls "$SALA_CIRUNS_DIR" 2>&1)"
 fresh; unset SALA_CIPOLL_REPOS; mkdir -p "$HOME/.config/salamander"; printf 'o/r\n' > "$HOME/.config/salamander/ci-repos"; mkruns o/r 1 "101:completed:success:$SHA1"
 poll 1

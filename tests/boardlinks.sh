@@ -7,12 +7,15 @@
 # `sala alert`, and the briefings' post_slack (BRIEFING_NO_POST: the finished text goes to a file, nothing is sent).
 # A temporary HOME and config; nothing outside them is touched.
 # Usage: bash tests/boardlinks.sh   (exit 0 = pass; a second or two)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r boardlinks.sh; export LIB_BOARDLINKS=$LIB_FILE
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 trap 'rm -rf "$HOME"' EXIT
-. "$ROOT/lib/boardlinks.sh"
+. "$LIB_BOARDLINKS"
 W=https://board.example.com; I=$W/items
 bl() { printf '%s\n' "$1" | sala_board_links "${2-$W}"; }
 check() {  # <what> <input> <expected> [address]
@@ -78,12 +81,12 @@ once=$(bl "<$I/g46|g46> <$I/g9007> <$I/g9008|see this> board#9009"); twice=$(bl 
 POSTS=$HOME/posts.txt
 (
     export SALA_NOTIFY_CMD="cat > $POSTS" SALA_STACKSHOT_WEB=$W
-    . "$ROOT/lib/common.sh" >/dev/null 2>&1
+    . "$LIB_COMMON" >/dev/null 2>&1
     sala_post "⚠️ *board#40 needs you*" "see board#41"
 )
 [ "$(cat "$POSTS" 2>/dev/null)" = "⚠️ *<$I/40|board#40> needs you*"$'\n'"    • see <$I/41|board#41>" ] && ok "sala_post: the post's ids leave as links" || bad "sala_post: $(cat "$POSTS" 2>/dev/null)"
 rm -f "$POSTS"
-( export SALA_NOTIFY_CMD="cat > $POSTS"; unset SALA_STACKSHOT_WEB; . "$ROOT/lib/common.sh" >/dev/null 2>&1; sala_notify_raw "*board#40*" )
+( export SALA_NOTIFY_CMD="cat > $POSTS"; unset SALA_STACKSHOT_WEB; . "$LIB_COMMON" >/dev/null 2>&1; sala_notify_raw "*board#40*" )
 [ "$(cat "$POSTS" 2>/dev/null)" = '*board#40*' ] && ok "sala_notify_raw with no board address: the post is unchanged" || bad "no address: $(cat "$POSTS" 2>/dev/null)"
 rm -f "$POSTS"
 SALA_NOTIFY_CMD="cat > $POSTS" SALA_STACKSHOT_WEB=$W SALA_LOG_DIR=$HOME/log "$ROOT/bin/salamander" alert "*board#50 failed*" "see board#51" >/dev/null 2>&1

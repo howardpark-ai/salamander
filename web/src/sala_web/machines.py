@@ -16,6 +16,7 @@ Sources (all read-only; a missing or unreadable one makes the tab say "no readin
   stackshot.toml                  [fleet] publisher_letter (the machine that runs stackshot), [paths] state / fleet_names; the Settings fields name where each file is (config.py).
   machine-follow/machines.toml    the machines that follow the coordinator (run_on; one [machines.<host>] table each).
   machine-follow/<host>.json      when each one last followed (at_epoch), written by machine-follow.
+  machine-health/<name>.json      each machine's CPU and memory readings (lib/machinehealth.py, docs/machine-health.md).
 
 WHICH machines there are, with their names and letters, comes from sala's own list of the fleet, `machine_list()` in lib/machines.py (the fleet names
 file, and beside it the candidates, ssh and host-record files, with the follow list: the machines registry the CLI's `sala machines` prints). A
@@ -134,23 +135,37 @@ def _fact_epoch(v: Any) -> float | None:
 
 # ---- which machines, in which order (stackshot fleet.py) -------------------------------------------------------------
 
-def _machines_lib():
-    """lib/machines.py of the sala checkout this app runs from (as formpass.py finds lib/stackshot_key.py), loaded once; None when it is not there."""
-    mod = sys.modules.get("sala_lib_machines")
+def _sala_lib(file: str, name: str):
+    """A module of lib/ in the sala checkout this app runs from, loaded once
+    (as formpass.py finds lib/stackshot_key.py); None when it is not there."""
+    mod = sys.modules.get(name)
     if mod is not None:
         return mod
-    for p in (Path(__file__).resolve().parents[3] / "lib" / "machines.py", Path.home() / "salamander" / "lib" / "machines.py"):
+    for p in (Path(__file__).resolve().parents[3] / "lib" / file, Path.home() / "salamander" / "lib" / file):
         if not p.is_file():
             continue
         try:
-            spec = importlib.util.spec_from_file_location("sala_lib_machines", p)
+            spec = importlib.util.spec_from_file_location(name, p)
+            if spec is None or spec.loader is None:
+                continue
             mod = importlib.util.module_from_spec(spec)
-            sys.modules["sala_lib_machines"] = mod
+            sys.modules[name] = mod
             spec.loader.exec_module(mod)
             return mod
         except Exception:
-            sys.modules.pop("sala_lib_machines", None)
+            sys.modules.pop(name, None)
     return None
+
+
+def _machines_lib():
+    return _sala_lib("machines.py", "sala_lib_machines")
+
+
+def health(s: Settings, name: str, now: float) -> dict | None:
+    """The machine's last 24 hours of CPU and memory (lib/machinehealth.py `view`); None with no reading."""
+    lib = _sala_lib("machinehealth.py", "sala_lib_machinehealth")
+    path = lib.doc_path(s.machine_health_dir, name) if lib else None
+    return lib.view(lib.read_doc(path), now) if path else None
 
 
 def machine_list(s: Settings) -> list[dict]:
@@ -448,6 +463,9 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
     server = server_commit(s.stackshot_state)
     listed = list_readings(s, now)
     minutes = online_minutes(toml)
+    lib = _machines_lib()
+    shown = lib.shown(machine_list(s), s.fleet_names_file) if lib else []
+    listed_names = {x["letter"]: x["name"] for x in shown if x.get("letter")}
     cards = []
     for e in order:
         m = _json(s.stackshot_state / "clients" / "fleet" / e.letter / "machine.json") if e.letter else None
@@ -456,8 +474,10 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         puller = puller_online(e.letter, packages, m, now, minutes)
         own = list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else []
         heard = puller is not None or isinstance(m, dict) or bool(own)
+        filed = listed_names.get(e.letter, e.name)   # the collector files under the list's name
         cards.append({"name": e.name, "online": resolve_online(Signals(puller, lr)), "alert": bool(alerts), "rows": _list_rows(own, lr),
-                      "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard)})
+                      "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard),
+                      "health": health(s, filed, now)})
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 
 

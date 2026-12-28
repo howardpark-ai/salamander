@@ -25,6 +25,10 @@ Code: `machines.py`, `GET /api/machines`, `static/machines.js`, `static/machines
 - **A missing reading** is a line in the tab ("No reading yet. stackshot has not written the machines' versions yet."), never an error page, and the footer is blank.
   The files are read with a size cap, nothing in the answer is a token or a session name, and the names from the files are set as text, never as markup.
 
+- **The last 24 hours** of CPU and memory close each card: a graph each of use and of the time work waited, the overloaded readings shaded, the peaks with their
+  times, "WSL side" where the figures are WSL's, and the explanation behind a (?) pressed. A gap in the readings is a gap in the line; a machine with none says so.
+  The collector, the file and the overload rule are `../../../docs/machine-health.md`. Tests: `tests/test_machines_health.py`, `tests/test_machines_health_ui.py`.
+
 Tests: `tests/test_machines.py` (the core over a made-up fleet in a temporary folder), `tests/test_machines_registry.py` (the tab's machines against the machine list), `tests/test_machines_ui.py` (headless Chromium at 1280 px and 390 px); the first and last build
 their fleet with `tests/machines_world.py`.
 

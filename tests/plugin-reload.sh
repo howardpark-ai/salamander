@@ -19,12 +19,14 @@
 #   The watch's own pass runs it only with SALA_PLUGIN_RELOAD=on, and the settings are read from the config file.
 # Nothing is typed into a pane. Isolated HOME in a temp folder (locked while the suite runs, removed at the end), a private tmux server started with
 # -f /dev/null, the compiled fake claude. Usage: bash tests/plugin-reload.sh   (exit 0 = pass; two to three minutes)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH CLAUDE_CODE_PLUGIN_DIRS SALA_MOD_DIR \
       SALA_PLUGIN_RELOAD SALA_PLUGIN_RELOAD_IDS SALA_PLUGIN_RELOAD_MAX SALA_PLUGIN_RELOAD_RETRY SALA_PLUGIN_RELOAD_TRIES SALA_PLUGIN_RELOAD_WAIT \
       SALA_IDLE_WRAPUP SALA_IDLE_WRAPUP_MIN SALA_IDLE_WRAPUP_MAX_AGE SALA_IDLE_SETTLE SALA_RC_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 TD=""; SOCK="sala-plugins-$$"; FAKEMOD=""; FAKEBIN=""
 cleanup() {
     [ -n "$TD" ] || return 0
@@ -47,7 +49,7 @@ export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SA
 SALA="$ROOT/bin/salamander"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 RUN="$XDG_RUNTIME_DIR/sala/mod"; HEARD="$TD/heard"; : > "$HEARD"
 WLOG="$SALA_LOG_DIR/salamander-watch.log"; STATE="$SALA_STATE_DIR/plugin-reload.tsv"
 mkdir -p "$RUN" "$SALA_STATE_DIR" "$SALA_LOG_DIR"

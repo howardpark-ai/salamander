@@ -6,6 +6,7 @@
 # fakes: no network, no live page, no real pull request.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/tests/lib.sh"
+lib_r stackshot-path.sh; export LIB_STACKSHOT_PATH=$LIB_FILE
 for v in $(compgen -e | grep -E '^(RELEASE_|REGEN_|STACKSHOT_|SALA_(DEPLOY|LIVE_GUARD|LOG_DIR|CONFIG|STACKSHOT_DIR|WEB_SOCKET))'); do unset "$v"; done
 T="$(mktemp -d)"
 HOLDER=""
@@ -73,7 +74,7 @@ CSS=web/src/sala_web/static/style.css; I18N=web/src/sala_web/static/i18n-en.js
 g() { "$REAL_GIT" -C "$CO" "$@"; }
 mkdir -p "$CO/lib" "$CO/.github/scripts" "$CO/tests" "$CO/web/src/sala_web/static" "$CO/docs"
 "$REAL_GIT" init -q -b main "$CO"
-cp "$ROOT/release.sh" "$CO/"; cp "$ROOT/lib/stackshot-path.sh" "$CO/lib/"
+cp "$ROOT/release.sh" "$CO/"; cp "$LIB_STACKSHOT_PATH" "$CO/lib/"
 cp "$ROOT/.github/scripts/after-release.sh" "$ROOT/.github/scripts/fastlane.py" "$CO/.github/scripts/"
 printf '[report]\nto = "pages/demo"\n' > "$CO/release.toml"   # the guard's messages go where it says
 printf '#!/usr/bin/env bash\necho "regen $*" >> "$FAKE_DIR/calls"\n' > "$CO/.github/scripts/regen-pr.sh"

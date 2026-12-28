@@ -22,47 +22,33 @@
 # claude is tests/fake-claude.c; the stackshot answers are stub files and commands inside that HOME; no real pane, server, ~/.claude or claude process is read or touched. Posts go to a file.
 # Usage: bash tests/agentsleep.sh   (exit 0 = pass)
 set -u
-unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND SALA_SLEEP_DIR \
-      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_BARE_REVIVE SALA_IDLE_WRAPUP SALA_SESSION_ID SALA_STACKSHOT_INBOX \
+unset SALA_MASTER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND SALA_SLEEP_DIR \
+      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_BOOT_ID SALA_BARE_REVIVE SALA_IDLE_WRAPUP SALA_SESSION_ID SALA_STACKSHOT_INBOX \
       SALA_STACKSHOT_DIR SALA_STACKSHOT_CLIENT SALA_AGENT_CHECK_SCRIPT SALA_PROJECT_RECORD SALA_ROLES_FILE SALA_OP_ID SALA_OP_FROM SALA_OP_REASON_FROM SALA_OP_REASON SALA_CHAT_SESSION \
       SALA_IDLE_SLEEP SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_WAKE_PER_RUN SALA_SLEEP_RETRY SALA_WAKE_RETRY SALA_SLEEP_QUIET SALA_ACTIVITY_CMD SALA_ACTIVITY_TIMEOUT SALA_SLEEP_PIN_DIR \
       SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_RETIRE_ITEMS_CMD SLEEP_SETTLE_SECONDS
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-SANDBOX=""; SOCK="sala-agentsleep-$$"; T="tmux -L $SOCK -f /dev/null"
-cleanup() {
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    [ -z "$SANDBOX" ] || { kill_fake_claude "$FAKEBIN"; exec 8<&-; rm -rf "$SANDBOX" 2>/dev/null; }
-    true
-}; trap cleanup EXIT   # set before the temp folder exists
-SANDBOX=$(mktemp -d); export HOME=$SANDBOX SALA_TZ=Etc/UTC SALA_CONFIG=/dev/null
-case "$HOME" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "agentsleep: HOME is not a temporary directory ($HOME) - refusing to run"; exit 1;; esac
-exec 8< "$SANDBOX"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
+sandbox_init --tmux --fake-claude
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.claude-team" "$HOME/work"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
+mkdir -p "$HOME/.claude-team" "$HOME/work"
 printf '{"fake":true}\n' > "$HOME/.claude-team/.credentials.json"
-FAKEBIN="$HOME/.local/share/claude/versions/9.9.9"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$FAKEBIN" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }
-ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/systemd-run"
 cat > "$HOME/.local/bin/systemctl" <<'EOF'
 #!/bin/bash
 case "$*" in *is-active*) exit 3 ;; *is-system-running*) echo running; exit 0 ;; *cat*tmux.service*) exit 1 ;; *) exit 0 ;; esac
 EOF
-chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; : > "$POSTS"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
+chmod +x "$HOME/.local/bin/systemctl"
+: > "$POSTS"
+export SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off   # the other watches: not under test
 export SALA_OP_STUCK=off SALA_OP_QUEUE=off SALA_BARE_REVIVE=off   # a queued marker is written and nothing starts it; no bare-pane heal runs beside the passes under test
-SALA="$ROOT/bin/salamander"
-export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-case "$SOCK" in sala-agentsleep-*) ;; *) echo "agentsleep: not a private socket - refusing to run"; exit 1;; esac
 WLOG="$HOME/.claude/salamander-watch.log"; : > "$WLOG"
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
 $T new-session -d -s sala-test-keep -x 200 -y 50 -c "$HOME"; $T set -g exit-empty off   # a server that outlives its last fake
-. "$ROOT/lib/common.sh"; . "$ROOT/lib/wrapup.sh"
+lib_r common.sh; COMMON=$LIB_FILE; lib_r wrapup.sh; WRAPUP=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"
+# shellcheck source=/dev/null
+. "$WRAPUP"
 MAP="$SALA_SIDECAR"
 now0=$(date +%s); START=$((now0 - 10800)); TURN=$((now0 - 7200))   # the fakes' process started 3 h ago; their last turn ended 2 h ago
 mk() {  # <suffix> <uuid n> [tmux -e options…] → a fake claude in sala-test-<suffix>
@@ -224,7 +210,7 @@ has "$(line_of "$OUT" alp-new)" "not yet 43200 s" && [ "$(SALA_AGENT_SLEEP_QUIET
 [ "${SALA_IDLE_SLEEP:-off}" = off ] && has "$(SALA_AGENT_SLEEP=off "$SALA" sleep --candidates 2>&1)" "SALA_IDLE_SLEEP is off" && ok "the old whole-project tick is still there, off by default, and its report still prints" || bad "project tick report missing"
 
 echo "== leading zeros: 08 and 010 are eight and ten, not an octal error"
-z=$(SALA_AGENT_SLEEP_AFTER=0000 SALA_AGENT_SLEEP_PER_TICK=08 SALA_AGENT_SLEEP_QUIET=010 SALA_AGENT_SLEEP_RETRY=09 bash -c ". '$ROOT/lib/common.sh'; . '$ROOT/lib/wrapup.sh'; echo \$(agent_sleep_after) \$(agent_sleep_cap) \$(agent_sleep_quiet) \$(agent_sleep_retry)" 2>&1)
+z=$(SALA_AGENT_SLEEP_AFTER=0000 SALA_AGENT_SLEEP_PER_TICK=08 SALA_AGENT_SLEEP_QUIET=010 SALA_AGENT_SLEEP_RETRY=09 bash -c ". '$COMMON'; . '$WRAPUP'; echo \$(agent_sleep_after) \$(agent_sleep_cap) \$(agent_sleep_quiet) \$(agent_sleep_retry)" 2>&1)
 [ "$z" = "43200 8 10 9" ] && ok "AFTER=0000 is the default 43200, PER_TICK=08 is 8, QUIET=010 is 10, RETRY=09 is 9" || bad "zeros: $z"
 OUT=$(SALA_AGENT_SLEEP_AFTER=08 SALA_AGENT_SLEEP_QUIET=010 SALA_AGENT_SLEEP_RETRY=09 SALA_AGENT_SLEEP_PER_TICK=08 "$SALA" sleep --candidates 2>&1)
 has "$OUT" "back agents" && ! has "$OUT" "too great" && has "$(line_of "$OUT" alp-new)" "candidate" && ok "the report with all four settings written with a leading zero prints (no 'value too great for base')" || bad "zeros report: $OUT"
@@ -236,12 +222,12 @@ sleep_locked() { echo CALLED >> "$HOME/project.calls"; }
 sleep_tick
 EOF
 : > "$HOME/project.calls"; : > "$ULOG"
-SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=on inproc bash -c ". '$ROOT/lib/common.sh'; . '$ROOT/lib/wrapup.sh'; wlog() { echo \"\$*\" >> '$ULOG'; }; . '$HOME/unit-tick.sh'" >/dev/null 2>&1
+SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=on inproc bash -c ". '$COMMON'; . '$WRAPUP'; wlog() { echo \"\$*\" >> '$ULOG'; }; . '$HOME/unit-tick.sh'" >/dev/null 2>&1
 [ ! -s "$HOME/project.calls" ] && [ "$(grep -c 'the whole-project tick stands aside' "$ULOG")" = 1 ] && ok "both on: sleep_tick does not run the project pass and says so in one log line" || bad "both on: calls $(cat "$HOME/project.calls"), log $(cat "$ULOG")"
 OUT=$(SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=on "$SALA" sleep --candidates 2>&1)
 ! grep -q '^p-' <<< "$OUT" && has "$OUT" "the per-agent sleep is in charge" && [ "$(grep -c 'sala-test-alp-eng (' <<< "$OUT")" = 1 ] && ok "both on: the report has no project section, one line saying the per-agent pass is in charge, and each agent once" || bad "both on report: $OUT"
 : > "$HOME/project.calls"; : > "$ULOG"
-SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=off inproc bash -c ". '$ROOT/lib/common.sh'; . '$ROOT/lib/wrapup.sh'; wlog() { :; }; . '$HOME/unit-tick.sh'" >/dev/null 2>&1
+SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=off inproc bash -c ". '$COMMON'; . '$WRAPUP'; wlog() { :; }; . '$HOME/unit-tick.sh'" >/dev/null 2>&1
 [ -s "$HOME/project.calls" ] && ok "the agent switch off, the project switch on: the project tick runs as before" || bad "project tick did not run with the agent switch off"
 OUT=$(SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=off "$SALA" sleep --candidates 2>&1)
 grep -q '^p-alpha' <<< "$OUT" && ! has "$OUT" "the per-agent sleep is in charge" && ok "the agent switch off: the project lines are in the report as before" || bad "off report: $OUT"

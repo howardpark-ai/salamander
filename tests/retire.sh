@@ -10,32 +10,25 @@
 # Isolated HOME, a private tmux socket, the compiled fake claude (tests/fake-claude.c).
 # Usage: bash tests/retire.sh   (exit 0 = pass; ~40 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm
-SANDBOX=""; SLEEPER=""; SOCK="sala-retire-$$"; T="tmux -L $SOCK -f /dev/null"
-cleanup() {
+sandbox_init --tmux
+unset SALA_AUTO_RECYCLE SALA_AGENT_CHECK   # not set by this suite: the code under test runs at its defaults
+SLEEPER=""
+on_cleanup() {
     local e p
-    [ -n "$SLEEPER" ] && kill "$SLEEPER" 2>/dev/null
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    if [ -n "$SANDBOX" ]; then
-        for e in /proc/[0-9]*/exe; do [ "$e" -ef "$SANDBOX/.local/bin/claude" ] || continue; p=${e#/proc/}; kill -9 "${p%/exe}" 2>/dev/null; done   # only our fakes, found by their exe
-        rm -rf "$SANDBOX" 2>/dev/null
-    fi; true
-}; trap cleanup EXIT   # set before the temp folder exists
-SANDBOX=$(mktemp -d); export HOME=$SANDBOX; export SALA_CONFIG=/dev/null
-exec 8< "$SANDBOX"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
+    [ -n "${SLEEPER:-}" ] && kill "$SLEEPER" 2>/dev/null
+    for e in /proc/[0-9]*/exe; do [ "$e" -ef "$SANDBOX/.local/bin/claude" ] || continue; p=${e#/proc/}; kill -9 "${p%/exe}" 2>/dev/null; done   # only our fakes, found by their exe
+}
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
+mkdir -p "$HOME/work"
 cc -o "$HOME/.local/bin/claude" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-export PATH="$HOME/.local/bin:$PATH"; export FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"   # no post leaves the box
-export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
-SALA="$ROOT/bin/salamander"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-. "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"; LOG="$SALA_LEDGER_LOG"
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # literal socket: the children run set -u
+export FAKE_LOG="$HOME/fake.log"
+export SALA_NOTIFY_CMD="cat >> $POSTS"   # posts with no separator between them, as this suite reads them
+export SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
+lib_r common.sh; COMMON=$LIB_FILE; lib_r stackshot_form.py; FORMLIB=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"; MAP="$SALA_SIDECAR"; LOG="$SALA_LEDGER_LOG"
 tmux new-session -d -s sala-test-anchor -c "$HOME/work"   # a plain shell that outlives every case: a server with no session left saves no snapshot (snapshot.sh do_save) and has no current session for tmux_socket
 row() { awk -F'\t' -v s="$1" '$1==s' "$MAP" 2>/dev/null; }
 pane_claude() { claude_pid_under "$(tmux display -p -t "$1" '#{pane_pid}' 2>/dev/null)"; }   # <session> → its claude's pid
@@ -234,7 +227,7 @@ mode() { printf '%s\n' "$1" > "$HOME/client-mode"; }
 ncalls() { wc -l < "$CALLS" | tr -d ' '; }
 lastcall() { tail -1 "$CALLS" | tr '\037' ' '; }
 # <printed text> → 0 when its retire command runs through the key wrapper (`python3 <lib/stackshot_form.py> run <client> post project-agent-retire`), never the bare `python3 <client> post project-agent-retire` (that goes out on the machine token)
-wrapped_hint() { grep -qF "python3 $ROOT/lib/stackshot_form.py run " <<< "$1" && grep -qF " post project-agent-retire " <<< "$1" && ! grep -qE 'python3 [^ ]+ post project-agent-retire' <<< "$1"; }
+wrapped_hint() { grep -qF "python3 $FORMLIB run " <<< "$1" && grep -qF " post project-agent-retire " <<< "$1" && ! grep -qE 'python3 [^ ]+ post project-agent-retire' <<< "$1"; }
 UQ1=0a000011-0000-4000-8000-000000000091 UQ2=0a000012-0000-4000-8000-000000000092 UQ3=0a000013-0000-4000-8000-000000000093
 UQ4=0a000014-0000-4000-8000-000000000094 UQ5=0a000015-0000-4000-8000-000000000095 UQ6=0a000016-0000-4000-8000-000000000096
 tagged() {  # <session> <uuid> [project] — a session by hand with a registry row (adopt), tagged with a project unless none is given

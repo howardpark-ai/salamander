@@ -12,11 +12,14 @@
 # running; the stale post once per fingerprint; --check recording nothing; --status; provision --quiet alone refused.
 # Isolated HOME, no tmux, nothing real.
 # Usage: bash tests/settingsapply.sh   (exit 0 = pass; ~20 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SETTINGS_APPLY SALA_SETTINGS_STEPS SALA_SETTINGS_SPEC_DIR SALA_SETTINGS_INPUTS
 export SALA_SETTINGS_APPLY=on   # the default is off: the tick and the watch tests below run with the service on; the kill-switch tests set off themselves
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r settings-apply.sh; export LIB_SETTINGS_APPLY=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 as_op_unit   # the unit's command runs here, in this shell — its provision stands for the service's unit, which no Claude session launches (tests/lib.sh, 5)
 TOP="$HOME"
@@ -95,8 +98,8 @@ export SALA_FLEET_HOSTS="t-host-b t-host-c" SALA_HEARTBEAT_STATE_DIR="$HOME/flee
 export SALA_SETTINGS_STEPS="settings deny-rules guard-hook" SALA_SETTINGS_SPEC_DIR="$HOME/demo-ops" SALA_SETTINGS_INPUTS="MACHINE_SPEC.md spec/all-machines.md spec/missing.md"
 export SALA_SETTINGS_RETRY=0 SALA_SETTINGS_LOCK_WAIT=1
 SALA="$ROOT/bin/salamander"; LOG="$HOME/.claude/salamander-settings-apply.log"; STATE="$HOME/.local/state/salamander/settings-apply.state"
-. "$ROOT/lib/common.sh"
-. "$ROOT/lib/settings-apply.sh"   # sa_get / sa_set, for reading the state back (and one offline backoff reset)
+. "$LIB_COMMON"
+. "$LIB_SETTINGS_APPLY"   # sa_get / sa_set, for reading the state back (and one offline backoff reset)
 nlaunch() { local n; n=$(grep -c -- '--unit=sala-auto-settings' "$HOME/systemd-run.txt" 2>/dev/null); echo "${n:-0}"; }
 lastlaunch() { tail -1 "$HOME/systemd-run.txt" 2>/dev/null | sed 's/.*settings-apply --run //; s/ >>.*//'; }
 model() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("model",""))' "$1" 2>/dev/null; }
@@ -237,7 +240,8 @@ grep -q "^settings apply: on · steps: (none: SALA_SETTINGS_STEPS is empty)" <<<
 
 echo "== the inputs are the config's own list: a change to a script or a data file in it changes the fingerprint"
 (
-    export SALA_SETTINGS_INPUTS="SPEC.md scripts/steps.sh data/settings.json" SALA_SETTINGS_SPEC_DIR="$HOME/specdef"; . "$ROOT/lib/settings-apply.sh"
+    # shellcheck source=/dev/null
+    export SALA_SETTINGS_INPUTS="SPEC.md scripts/steps.sh data/settings.json" SALA_SETTINGS_SPEC_DIR="$HOME/specdef"; . "$LIB_SETTINGS_APPLY"
     mkdir -p "$SALA_SETTINGS_SPEC_DIR/scripts" "$SALA_SETTINGS_SPEC_DIR/data"
     printf 'm\n' > "$SALA_SETTINGS_SPEC_DIR/SPEC.md"; printf 'p\n' > "$SALA_SETTINGS_SPEC_DIR/scripts/steps.sh"; printf '{}\n' > "$SALA_SETTINGS_SPEC_DIR/data/settings.json"
     d1=$(sa_fingerprint); printf '{"a": 1}\n' > "$SALA_SETTINGS_SPEC_DIR/data/settings.json"; d2=$(sa_fingerprint)

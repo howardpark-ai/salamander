@@ -7,6 +7,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
+lib_r promise-alert.sh; export LIB_PROMISE_ALERT=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-promise-alert.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null
 trap 'exec 8<&-; rm -rf "$T"' EXIT
@@ -31,7 +32,7 @@ led = {"id": "prj_1", "key": "projects/led", "type": "project", "agents": {"demo
 json.dump({"schema": 1, "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "by_key": {"projects/led": "prj_1"}, "projects": {"prj_1": led}}, open(sys.argv[2], "w"))
 PY
 
-A="bash $ROOT/lib/promise-alert.sh"
+A="bash $LIB_PROMISE_ALERT"
 check "--who names the lead of the project before the session that spawned it" "$($A --who demo-front </dev/null | xargs)" "demo-lead demo-boss"
 check "--who never names the lead for its own promise" "$($A --who demo-lead </dev/null | xargs)" "demo-boss"
 check "--who names the spawner when the project has no page" "$($A --who demo-worker </dev/null)" "demo-boss"

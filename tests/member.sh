@@ -15,6 +15,7 @@
 #   GitHub tokens  --github-app-slug writes app.json and the fetch units; a failed fetch fails the unit; an app.json with a key is refused
 #   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
 #   the way back   way-back-test.sh on stubs: it retires what it started, and touches nothing but a throwaway's name
+#   builder tools  builder-tools.sh on stubbed apt and snap: what it installs and writes, and that a second run changes nothing
 #   the listener   its config is one a Caddy without fallback_sni takes (2.6.2); a proxy that does not stay up fails the install with its log
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
 # Usage: bash tests/member.sh   (exit 0 = pass; seconds)
@@ -176,6 +177,8 @@ tm() { env -u TMUX TMUX_TMPDIR="$T" "$REALTMUX" -L member -f /dev/null "$@"; }
 eval "tm ${start:-no-such-command}" >/dev/null 2>&1; rc=$?
 is "a node: the unit's command leaves a server up with no session" '[ $rc = 0 ] && tm list-sessions >/dev/null 2>&1 && [ -z "$(tm list-sessions)" ]'
 tm kill-server >/dev/null 2>&1
+is "a node: the restore at start is linked, enabled and not started by the install" '[ "$(readlink "$NU/sala-restore.service")" = "$NH/salamander/contrib/member/systemd/sala-restore.service" ] && grep -qx "systemctl --user enable sala-restore.service" "$T/calls" && ! enabled sala-restore.service'
+is "a node: the restore at start runs restore --missing after the tmux server" 'grep -qx "ExecStart=%h/.local/bin/salamander restore --missing" "$NU/sala-restore.service" && grep -qx "After=tmux.service" "$NU/sala-restore.service" && grep -qx "KillMode=process" "$NU/sala-restore.service"'
 rm "${NU:?}/tmux.service"; printf '[Service]\nExecStart=/bin/true\n' >"$NU/tmux.service"; cp "$NU/tmux.service" "$T/own-tmux"; : >"$T/calls"; node >"$T/node" 2>&1
 is "a node: a tmux.service already written there is left alone" '[ ! -L "$NU/tmux.service" ] && cmp -s "$T/own-tmux" "$NU/tmux.service" && ! enabled tmux.service'
 rm "${NU:?}/tmux.service"; : >"$T/calls"; node >"$T/node" 2>&1
@@ -418,6 +421,27 @@ is "once it would not, the update moves the checkout and installs" '[ $rc = 0 ] 
 [ $rc = 0 ] || sed 's/^/    /' "$T/update"
 printf '#!/usr/bin/env bash\necho "older install $*" >>"%s/calls"\n' "$T" >"$UP/contrib/member/install.sh"; commit back; : >"$T/calls"; update; rc=$?
 is "an install with no --check is moved to and run, once" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && [ "$(grep -c "^older install " "$T/calls")" = 1 ] && ! grep -q -- --check "$T/calls"'
+
+# the builder VM's root script, on stubs: nothing is installed, and /etc is a folder of this run
+B="$T/b"; mkdir -p "$B/bin" "$B/etc" "$B/hm/salamander/.githooks" "$B/hm/stackshot/.githooks"
+printf 'PATH="/usr/bin"\n' >"$B/etc/environment"
+printf '#!/bin/sh\necho 0\n' >"$B/bin/id"; printf '#!/bin/sh\necho "x:x:1:1::%s/hm:/bin/sh"\n' "$B" >"$B/bin/getent"
+printf '#!/bin/sh\necho "apt-get $*" >>"%s/calls"\n' "$B" >"$B/bin/apt-get"
+printf '#!/bin/sh\necho "snap $*" >>"%s/calls"\n[ "$1" != list ]\n' "$B" >"$B/bin/snap"
+printf '#!/bin/sh\necho "runuser $*" >>"%s/calls"\n[ "$4" != env ] || { shift 3; exec "$@"; }\n' "$B" >"$B/bin/runuser"
+mkdir -p "$B/hm/.local/bin"; : >"$B/hm/stackshot/uv.lock"
+printf '#!/bin/sh\necho "uv $* HOME=$HOME venv=$UV_PROJECT_ENVIRONMENT" >>"%s/calls"\n' "$B" >"$B/hm/.local/bin/uv"
+chmod +x "$B"/bin/* "$B/hm/.local/bin/uv"
+tools() { PATH="$B/bin:$PATH" SALA_BUILDER_ETC="$B/etc" "$ROOT/contrib/member/builder-tools.sh" "$@" >"$B/out" 2>&1; }
+tools hp && tools hp; rc=$?
+is "builder tools: compiler, node, database client, gh and Chromium are installed" '[ $rc = 0 ] && grep -q "^apt-get install .* build-essential nodejs npm postgresql-client sqlite3 gh$" "$B/calls" && grep -qx "snap install chromium" "$B/calls"'
+is "builder tools: a missing browser is set to fail, once after two runs" '[ "$(grep -cx SALA_TEST_BROWSER=required "$B/etc/environment")" = 1 ] && grep -qx "PATH=\"/usr/bin\"" "$B/etc/environment"'
+is "builder tools: each pane is capped, and both clones run their own hooks" 'grep -qx MemoryMax=8G "$B/etc/systemd/user/tmux-spawn-.scope.d/50-memory.conf" && grep -q "^runuser -u hp -- git -C $B/hm/salamander config core.hooksPath .githooks$" "$B/calls" && grep -q "git -C $B/hm/stackshot config core.hooksPath" "$B/calls"'
+is "builder tools: each run gets the locked Playwright Chromium, as the user, with the user's uv" '[ "$(grep -cxF "uv run --directory $B/hm/stackshot --locked --only-group tests playwright install chromium HOME=$B/hm venv=$B/hm/.cache/stackshot/test-venv" "$B/calls")" = 2 ] && [ "$(grep -c "^runuser -u hp -- env .* playwright install chromium$" "$B/calls")" = 2 ]'
+rm "$B/hm/stackshot/uv.lock"; : >"$B/calls"
+is "builder tools: with no stackshot clone the download is skipped and said" 'tools hp && ! grep -q "^uv " "$B/calls" && grep -q "Chromium was not downloaded" "$B/out"'
+rm -r "$B/hm/salamander/.githooks"; : >"$B/calls"
+is "builder tools: refused before the clone, with nothing installed" '! tools hp && [ ! -s "$B/calls" ]'
 
 # the throwaway way-back test, on stubs: a salamander that writes the answer to a transcript, a tmux that knows the session only while it runs
 W="$T/w"; mkdir -p "$W/bin" "$W/hm/.claude/projects/p"
