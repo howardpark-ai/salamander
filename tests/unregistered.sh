@@ -18,31 +18,18 @@
 # Isolated HOME, a private tmux server started with -f /dev/null, the compiled fake claude, a stub project record (SALA_PROJECT_RECORD); every post lands in a file.
 # Usage: bash tests/unregistered.sh   (exit 0 = pass; ~25 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_RC_SESSION SALA_NO_RELAUNCH SALA_FLEET_HOSTS SALA_UNREGISTERED_CHECK SALA_UNREGISTERED_GRACE SALA_UNREGISTERED_BACKOFF SALA_STACKSHOT_CLIENT
+unset SALA_RC_SESSION SALA_FLEET_HOSTS SALA_UNREGISTERED_CHECK SALA_UNREGISTERED_GRACE SALA_UNREGISTERED_BACKOFF SALA_STACKSHOT_CLIENT
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 8< "$HOME"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off
+sandbox_init --tmux --fake-claude
+unset SALA_AGENT_CHECK   # not set by this suite: the code under test runs at its defaults
+export SALA_NOTIFY_CMD="cat >> $POSTS"   # posts with no separator between them, as this suite reads them
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_SIGNIN_ALERT=off SALA_STUCK_POST=0   # the other watches: not under test
 export SALA_PROJECT_RECORD="$HOME/projects.json" SALA_STACKSHOT_DIR="" SALA_SHELL_SESSION=delta-demo-shell
-SALA="$ROOT/bin/salamander"; SOCK="sala-unreg-$$"; T="tmux -L $SOCK -f /dev/null"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 WLOG="$HOME/.claude/salamander-watch.log"; WSTATE="$HOME/.claude/salamander-watch.state"
-cleanup() {  # only this suite's own server and the fakes whose executable is our copy (never by name)
-    local p
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+lib_r common.sh; COMMON=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"
 mk() {  # <session name> <uuid> — a fake claude in a tmux session of that name
     $T new-session -d -s "$1" -x 160 -y 40 -c "$HOME" -e FAKE_SESSION_ID="$2" -e FAKE_NAME="$1" -e FAKE_LOG="$FAKE_LOG"
     $T send-keys -t "$1" "claude" Enter

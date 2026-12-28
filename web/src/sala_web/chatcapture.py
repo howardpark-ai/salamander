@@ -51,13 +51,16 @@ CHUNK = 64 << 10
 
 def chat_transcript(settings) -> Path | None:
     """The chat session's transcript, or None (no chat session set, the session is gone, or it has no transcript yet). The setting names the session by its
-    registry id (or a unique prefix of it) or by its name (sessionref.pick): the id keeps the transcript found across a rename."""
+    registry id (or a unique prefix of it) or by its name (sessionref.pick): the id keeps the transcript found across a rename. A run sala never registered is
+    never it, whatever its name: nothing of it goes into the record."""
     name = chat_session()
     if not name:
         return None
     live = S.read_live_sessions(settings)
     sess = SR.pick(live + S.read_sleeping_sessions(settings, live), name)
-    return TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
+    if sess is None or not sess.agent_id:
+        return None
+    return TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id)
 
 
 def events_of(lines: list[dict], builder: "CT.TurnBuilder | None" = None) -> list[dict]:

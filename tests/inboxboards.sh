@@ -12,9 +12,13 @@
 #   no other board (the default of a machine with one board): the same calls as before, no `--board` anywhere; every board is asked in the same time as one (the calls run at once).
 # SAFETY: no kill, no tmux, no process is started but the fake client and the helper; HOME and every file are in one mktemp -d, held with flock and removed on exit.
 # Usage: bash tests/inboxboards.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r inboxhold.py; export LIB_INBOXHOLD_PY=$LIB_FILE
+lib_r wrapup.sh; export LIB_WRAPUP=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-inboxboards.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 exec 7< "$T"; flock -n 7 2>/dev/null
@@ -22,13 +26,14 @@ export HOME="$T/home"; mkdir -p "$HOME/.claude"
 unset SALA_INBOX_CACHE_DIR XDG_STATE_HOME XDG_CONFIG_HOME TMUX TMUX_PANE STACKSHOT_URL STACKSHOT_CONFIG ANCHOR_PUSH_MODE SALA_STACKSHOT_DIR SALA_STACKSHOT_INBOX FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON
 export SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_INBOX_HOLD_DIR="$T/hold" FAKE_INBOX_DIR="$T/fake" SALA_INBOX_TIMEOUT=2 SALA_INBOX_BREAKER=0
 FC="$ROOT/tests/fake-inbox-client.py"; export SALA_STACKSHOT_CLIENT="$FC"
-. "$ROOT/lib/common.sh"; . "$ROOT/lib/wrapup.sh"
+# shellcheck source=/dev/null
+. "$LIB_COMMON"; . "$LIB_WRAPUP"
 LEDGER="$SALA_INBOX_LEDGER"
 st_set() { :; }; wlog() { :; }   # the watch's state and log writers, which wake_candidates reaches only to note an unknown
 case "$LEDGER" in "$T"/*) ;; *) bad "the ledger is outside the sandbox: $LEDGER"; exit 1 ;; esac
 CALLS="$FAKE_INBOX_DIR/calls.log"
 NAME=session-a UUID=33333333-0000-4000-8000-000000000003
-helper() { SALA_INBOX_CLIENT=$FC python3 -I -S "$ROOT/lib/inboxhold.py" "$@"; }
+helper() { SALA_INBOX_CLIENT=$FC python3 -I -S "$LIB_INBOXHOLD_PY" "$@"; }
 reset() { rm -rf "$HOME/.local/state/salamander/inbox-boards.json" "$FAKE_INBOX_DIR" "$SALA_INBOX_HOLD_DIR"; : > "$LEDGER" 2>/dev/null || { mkdir -p "$(dirname "$LEDGER")"; : > "$LEDGER"; }; _INBOX_DOWN=0; mkdir -p "$FAKE_INBOX_DIR/inbox/msg" "$FAKE_INBOX_DIR/inbox/hub" "$FAKE_INBOX_DIR/boards/second/inbox/msg" "$FAKE_INBOX_DIR/boards/second/inbox/hub" "$FAKE_INBOX_DIR/boards/third/inbox/msg" "$FAKE_INBOX_DIR/boards/third/inbox/hub"; export SALA_INBOX_BOARDS=second,third; unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON; }
 line() { printf '{"to": "%s", "text": "a notice"}\n' "$NAME" > "$FAKE_INBOX_DIR/${1:+boards/$1/}inbox/${2:-msg}/n1.json"; }   # <board|''> [hub|msg] → one waiting line
 held() { python3 -c 'import json, sys
@@ -136,7 +141,7 @@ else:
     runpy.run_path("$FC", run_name="__main__")
 PYEOF
 RC="$FR/stackshot/fleet/client.py"
-rhelper() { SALA_INBOX_CLIENT=$RC python3 -I -S "$ROOT/lib/inboxhold.py" "$@"; }
+rhelper() { SALA_INBOX_CLIENT=$RC python3 -I -S "$LIB_INBOXHOLD_PY" "$@"; }
 BL="$FAKE_INBOX_DIR/boards.log"
 reset; unset SALA_INBOX_BOARDS; line second hub
 run rhelper waiting "$NAME" "$UUID"
@@ -250,7 +255,8 @@ inbox_release "$U" "$NAME" wait 2>/dev/null
 reset; export SALA_INBOX_BOARDS=second; SLEPT=0
 inbox_release "$U" "$NAME" 2>/dev/null
 [ "$SLEPT" = 0 ] && ok "no wait argument: no wait" || bad "w8: slept=$SLEPT"
-unset -f sleep live_pane_for_uuid session_socket; . "$ROOT/lib/common.sh"
+# shellcheck source=/dev/null
+unset -f sleep live_pane_for_uuid session_socket; . "$LIB_COMMON"
 echo "-- server mode: hold reaches the board that holds the line"
 export SALA_INBOX_MODE=server; reset; export SALA_INBOX_BOARDS=second; line second msg
 inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?

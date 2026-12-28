@@ -20,9 +20,21 @@
 # ($CLEAN_TEXT_DENY, else ~/.config/salamander/clean-text-deny; tests/deny_source.py), print counts and line numbers only, and skip with a notice where there is none.
 # Isolated HOME in a temp folder (locked while the suite runs, removed at the end), no tmux, nothing real.
 # Usage: bash tests/neutral-defaults.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r ci-notify-repos; export LIB_CI_NOTIFY_REPOS=$LIB_FILE  # lib/ci-notify-repos
+lib_r ci-repos; export LIB_CI_REPOS=$LIB_FILE  # lib/ci-repos
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r guard.py; export LIB_GUARD_PY_DIR=$LIB_DIR
+lib_r provision.sh; export LIB_PROVISION=$LIB_FILE
+lib_r question.py; export LIB_QUESTION_PY=$LIB_FILE
+lib_r settings-apply.sh; export LIB_SETTINGS_APPLY=$LIB_FILE
+lib_r side.sh; export LIB_SIDE=$LIB_FILE
+lib_r spawn.sh; export LIB_SPAWN=$LIB_FILE
+lib_r unit-repos.tsv; export LIB_UNIT_REPOS_TSV=$LIB_FILE
+lib_r unitjob.py; export LIB_UNITJOB_PY_DIR=$LIB_DIR
 T=""
 trap '[ -n "$T" ] && rm -rf "$T"' EXIT
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-neutral.XXXXXX")
@@ -35,7 +47,7 @@ for v in $(compgen -v | grep -E '^SALA_LANE_'); do unset "$v"; done
 EMPTY="$T/empty-config"; : > "$EMPTY"
 
 # sh_in <config file> '<script>' — the script runs in a fresh bash that sources lib/common.sh (and settings-apply.sh) under that config
-sh_in() { SALA_CONFIG="$1" SALA_ROOT="$ROOT" bash -c '. "$SALA_ROOT/lib/common.sh"; . "$SALA_ROOT/lib/settings-apply.sh"; '"$2" 2>&1; }
+sh_in() { SALA_CONFIG="$1" SALA_ROOT="$ROOT" bash -c '. "$LIB_COMMON"; . "$LIB_SETTINGS_APPLY"; '"$2" 2>&1; }
 
 echo "== no config: the neutral defaults"
 [ "$(sh_in "$EMPTY" 'echo "$SALA_JOB_LANE"')" = subscription-1 ] && ok "SALA_JOB_LANE defaults to subscription-1" || bad "job lane: $(sh_in "$EMPTY" 'echo "$SALA_JOB_LANE"')"
@@ -115,7 +127,7 @@ for v in SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX; do
     echo "$out" | grep -qE -- "^$v( |$)" && ok "config print lists $v" || bad "config print misses $v"
 done
 # suggest_prefix alone, the way the mandate test above takes one function out of lib/spawn.sh
-pfx() { SALA_CONFIG="$1" SALA_ROOT="$ROOT" bash -c '. "$SALA_ROOT/lib/common.sh"; eval "$(sed -n "/^suggest_prefix() {/,/^}/p" "$SALA_ROOT/lib/spawn.sh")"; suggest_prefix "$1"' _ "$2" 2>&1; }
+pfx() { SALA_CONFIG="$1" SALA_ROOT="$ROOT" bash -c '. "$LIB_COMMON"; eval "$(sed -n "/^suggest_prefix() {/,/^}/p" "$LIB_SPAWN")"; suggest_prefix "$1"' _ "$2" 2>&1; }
 printf 'SALA_SCOPES="work home"\n' > "$T/config-scopes"
 printf 'SALA_SCOPES="work home"\nSALA_DEFAULT_SCOPE=home\n' > "$T/config-scopes-default"
 [ "$(pfx "$EMPTY" projects/garden)" = garden ] && [ "$(pfx "$EMPTY" work/garden)" = garden ] && ok "no scopes: the page-name prefix is the slug alone, whatever the directory" || bad "no scopes: $(pfx "$EMPTY" projects/garden) $(pfx "$EMPTY" work/garden)"
@@ -260,7 +272,7 @@ case "$out" in *"profile is not set"*) bad "bedrock with the profile named still
 [ "$(SALA_SESSION_URL= sh_in "$EMPTY" 'session_url alice bridge_01Abc')" = "https://claude.ai/code/session_01Abc" ] && ok "SALA_SESSION_URL set empty is the claude.ai link too" || bad "empty template"
 
 echo "== a side session's mandate: the board link only when the address is set"
-eval "$(sed -n '/^side_write_mandate() {/,/^}/p' "$ROOT/lib/spawn.sh")"
+eval "$(sed -n '/^side_write_mandate() {/,/^}/p' "$LIB_SPAWN")"
 _mkparent() { mkdir -p "$(dirname "$1")"; }
 SALA_OWNER_NAME="the owner"   # this shell never sourced common.sh, which sets it for the function above
 SALA_ROOT="$ROOT"             # the function asks lib/itemweb.py (which board's address the item is under) from here
@@ -271,17 +283,17 @@ SIDE_MFILE="$T/mandate-b.md"; SALA_STACKSHOT_WEB="https://board.example.com/" si
 grep -q '(https://board.example.com/items/12)' "$SIDE_MFILE" && ok "SALA_STACKSHOT_WEB set: the mandate links <address>/items/12" || bad "mandate with address: $(grep -n 'board#12' "$SIDE_MFILE")"
 
 echo "== the CI poller and the unit jobs name no owner"
-R="$ROOT/lib/ci-repos"
+R="$LIB_CI_REPOS"
 [ -z "$(grep -vE '^[[:space:]]*(#|$)' "$R")" ] && ok "lib/ci-repos holds comments only" || bad "lib/ci-repos names: $(grep -vE '^[[:space:]]*(#|$)' "$R")"
-R="$ROOT/lib/ci-notify-repos"
+R="$LIB_CI_NOTIFY_REPOS"
 [ -z "$(grep -vE '^[[:space:]]*(#|$)' "$R")" ] && ok "lib/ci-notify-repos holds comments only" || bad "lib/ci-notify-repos names: $(grep -vE '^[[:space:]]*(#|$)' "$R")"
-U="$ROOT/lib/unit-repos.tsv"
+U="$LIB_UNIT_REPOS_TSV"
 [ -z "$(grep -vE '^[[:space:]]*(#|$)' "$U")" ] && ok "lib/unit-repos.tsv holds comments only" || bad "lib/unit-repos.tsv names: $(grep -vE '^[[:space:]]*(#|$)' "$U")"
 out=$(env -u SALA_CIPOLL_REPOS HOME="$HOME" SALA_CIPOLL_CYCLES=1 SALA_CIPOLL_INTERVAL=0.1 SALA_CIRUNS_DIR="$T/runs" PATH="$PATH" bash "$ROOT/bin/salamander" ci-poll 2>&1)
 case "$out" in *"names no repo"*) ok "ci-poll with no list says so and polls nothing";; *) bad "ci-poll: $out";; esac
 [ -z "$(ls "$T/runs" 2>/dev/null)" ] && ok "and writes no file" || bad "files: $(ls "$T/runs")"
-[ "$(env -u SALA_JOB_GITHUB python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob; print(repr(unitjob.GITHUB_DEFAULT))' "$ROOT/lib")" = "''" ] && ok "unitjob.GITHUB_DEFAULT is empty without SALA_JOB_GITHUB" || bad "GITHUB_DEFAULT"
-[ "$(SALA_JOB_GITHUB=alice/app python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob; print(unitjob.GITHUB_DEFAULT)' "$ROOT/lib")" = alice/app ] && ok "SALA_JOB_GITHUB=alice/app is read" || bad "GITHUB_DEFAULT with setting"
+[ "$(env -u SALA_JOB_GITHUB python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob; print(repr(unitjob.GITHUB_DEFAULT))' "$LIB_UNITJOB_PY_DIR")" = "''" ] && ok "unitjob.GITHUB_DEFAULT is empty without SALA_JOB_GITHUB" || bad "GITHUB_DEFAULT"
+[ "$(SALA_JOB_GITHUB=alice/app python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob; print(unitjob.GITHUB_DEFAULT)' "$LIB_UNITJOB_PY_DIR")" = alice/app ] && ok "SALA_JOB_GITHUB=alice/app is read" || bad "GITHUB_DEFAULT with setting"
 
 echo "== the tracked defaults carry no owner address, and every setting is documented"
 if deny_have; then
@@ -313,24 +325,24 @@ printf 'SALA_OWNER_NAME=%q\n' '"$()`\' > "$T/config-onlyjunk"
 printf 'SALA_OWNER_NAME=%q\n' "O'Neil-Smith Jr." > "$T/config-apos"
 [ "$(sh_in "$T/config-apos" 'printf %s "$SALA_OWNER_NAME"')" = "O'Neil-Smith Jr." ] && ok "letters, space . _ ' - survive the cleaning" || bad "apostrophe name: $(sh_in "$T/config-apos" 'printf %s "$SALA_OWNER_NAME"')"
 # provision's PROMPT is re-parsed by the remote shell inside -p "...": expand it under the hostile name, hand it to a second shell the way the ssh line does
-out=$(sh_in "$T/config-hostile" 'eval "$(grep -m1 "^PROMPT=" "$SALA_ROOT/lib/provision.sh")"; extra="x"; cmd="printf %s \"$PROMPT $extra\""; r=$(bash -c "$cmd"); [ "$r" = "$PROMPT $extra" ] && echo same || echo "differs: $r"')
+out=$(sh_in "$T/config-hostile" 'eval "$(grep -m1 "^PROMPT=" "$LIB_PROVISION")"; extra="x"; cmd="printf %s \"$PROMPT $extra\""; r=$(bash -c "$cmd"); [ "$r" = "$PROMPT $extra" ] && echo same || echo "differs: $r"')
 [ "$out" = same ] && ok "provision's PROMPT survives the remote shell's second parse under a hostile name" || bad "PROMPT re-parse: $out"
 [ ! -e "$T/pwn" ] && [ ! -e "$T/pwn2" ] && [ ! -e "$T/pwn3" ] && ok "and no command in the name ran" || bad "a command in the owner's name ran: $(ls "$T" | grep pwn | tr '\n' ' ')"
 # SALA_FALLBACK_WORDS is a default, so the config can override it
 printf 'SALA_FALLBACK_WORDS="custom standing pick"\n' > "$T/config-words"
 [ "$(sh_in "$T/config-words" 'printf %s "$SALA_FALLBACK_WORDS"')" = "custom standing pick" ] && ok "a SALA_FALLBACK_WORDS line in the config overrides the default" || bad "fallback words override: $(sh_in "$T/config-words" 'printf %s "$SALA_FALLBACK_WORDS"')"
 # the Python helpers with the variable unset say 'the owner' (guard.py through its module, question.py through its hook: it runs its mode at import)
-out=$(env -u SALA_OWNER_NAME python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import guard; print(guard.OWNER)' "$ROOT/lib" 2>&1 | tail -1)
+out=$(env -u SALA_OWNER_NAME python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import guard; print(guard.OWNER)' "$LIB_GUARD_PY_DIR" 2>&1 | tail -1)
 [ "$out" = "the owner" ] && ok "guard.py with SALA_OWNER_NAME unset says 'the owner'" || bad "guard.py unset: $out"
 QSTATE="$T/qstate"; mkdir -p "$QSTATE"
 QPAY='{"tool_name":"AskUserQuestion","session_id":"s1","tool_use_id":"t1","cwd":"/tmp","tool_input":{"questions":[{"question":"q?"}]}}'
-printf '%s' "$QPAY" | env -u SALA_OWNER_NAME -u SALA_BIN SALA_STATE_DIR="$QSTATE" python3 -I -S "$ROOT/lib/question.py" hook >/dev/null 2>&1
+printf '%s' "$QPAY" | env -u SALA_OWNER_NAME -u SALA_BIN SALA_STATE_DIR="$QSTATE" python3 -I -S "$LIB_QUESTION_PY" hook >/dev/null 2>&1
 QREC=$(ls "$QSTATE"/questions/*/record.json 2>/dev/null | head -1)
 python3 -I -S -c 'import json,sys; p=sys.argv[1]; r=json.load(open(p)); r.update(state="answered", decision="deny"); json.dump(r, open(p, "w"))' "$QREC" 2>/dev/null
-out=$(printf '%s' "$QPAY" | env -u SALA_OWNER_NAME -u SALA_BIN SALA_STATE_DIR="$QSTATE" python3 -I -S "$ROOT/lib/question.py" hook 2>&1)
+out=$(printf '%s' "$QPAY" | env -u SALA_OWNER_NAME -u SALA_BIN SALA_STATE_DIR="$QSTATE" python3 -I -S "$LIB_QUESTION_PY" hook 2>&1)
 case "$out" in *'"The owner declined; nothing was granted"'*) ok "question.py with SALA_OWNER_NAME unset: the reason starts 'The owner declined'";; *) bad "question.py unset: $out";; esac
 # provision's post helper (the PYPOST heredoc): a manual step "for the owner" with the variable unset
-mkdir -p "$T/prov"; sed -n "/<<'PYPOST'/,/^PYPOST\$/p" "$ROOT/lib/provision.sh" | sed '1d;$d' > "$T/prov/post.py"
+mkdir -p "$T/prov"; sed -n "/<<'PYPOST'/,/^PYPOST\$/p" "$LIB_PROVISION" | sed '1d;$d' > "$T/prov/post.py"
 printf '#\n' > "$T/prov/words.tsv"
 printf 'STEP|manual|apple-id|sign in once|owner\n' > "$T/prov/hostx.steps"; printf 'x' > "$T/prov/hostx.mark"
 out=$(env -u SALA_OWNER_NAME python3 -I -S "$T/prov/post.py" "$T/prov" "$T/prov" "$T/prov/words.tsv" hostx 2>&1)
@@ -352,7 +364,7 @@ case "$out" in *'`touch'*|*'$('*) bad "hook: shell characters of the name reache
 
 echo "== no config: the instance's page dirs, brain mirror, spec, units, backfill map, briefing and release-watch values are settings"
 [ "$(sh_in "$EMPTY" 'echo "$SALA_PAGE_DIRS"')" = projects ] && ok "SALA_PAGE_DIRS defaults to projects" || bad "page dirs: $(sh_in "$EMPTY" 'echo "$SALA_PAGE_DIRS"')"
-grep -qF ': "${SALA_BRAIN_DIR:=}"' "$ROOT/lib/side.sh" && ok "SALA_BRAIN_DIR (side done's brain mirror) is empty by default" || bad "SALA_BRAIN_DIR default"
+grep -qF ': "${SALA_BRAIN_DIR:=}"' "$LIB_SIDE" && ok "SALA_BRAIN_DIR (side done's brain mirror) is empty by default" || bad "SALA_BRAIN_DIR default"
 [ -z "$(sh_in "$EMPTY" 'printf %s "$SALA_SETTINGS_SPEC_DIR"')" ] && ok "SALA_SETTINGS_SPEC_DIR is empty by default" || bad "spec dir: $(sh_in "$EMPTY" 'printf %s "$SALA_SETTINGS_SPEC_DIR"')"
 out=$(sh_in "$EMPTY" 'sa_status 2>&1 | sed -n 2p'); case "$out" in "spec: (no spec: SALA_SETTINGS_SPEC_DIR is not set)"*) ok "settings-apply's status: no spec";; *) bad "spec status: $out";; esac
 [ -z "$(sh_in "$EMPTY" 'printf %s "$SALA_SETTINGS_STEPS"')" ] && ok "SALA_SETTINGS_STEPS is empty by default (no instance step)" || bad "steps: $(sh_in "$EMPTY" 'printf %s "$SALA_SETTINGS_STEPS"')"

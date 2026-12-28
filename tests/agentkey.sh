@@ -11,10 +11,14 @@
 #   launch line   lane_args and resume_cmd carry --mcp-config <pane file> exactly once on every lane but sdk, beside the api lane's shared file, never --strict-mcp-config
 #   no block      a failing ensure costs one lanes.log line (no key in it) and the line has no flag; retire's drop calls revoke and survives a failed one
 # Usage: bash tests/agentkey.sh   (exit 0 = pass; seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_LANE_API_MCP_CONFIG SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r retire.sh; export LIB_RETIRE=$LIB_FILE
+lib_r spawn.sh; export LIB_SPAWN=$LIB_FILE
 export HOME; HOME=$(mktemp -d "${TMPDIR:-/tmp}/sala-agentkey.XXXXXX")
 exec 8< "$HOME"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 cleanup() { rm -rf "$HOME"; }; trap cleanup EXIT
@@ -138,7 +142,7 @@ echo "== the launch line (common.sh: lane_args, resume_cmd) and the launch's fai
 printf '{"schema":1,"generated":"%s","board":"alpha","agents":{"agent-one":{"board":"alpha"},"agent-two":{"board":"alpha"}},"projects":{}}\n' "$(date -u +%FT%TZ)" > "$SALA_ROSTER_FILE"
 rm -rf "$KD"; : > "$SSHLOG"
 # the library functions, with the suite's own config read the way every sala command reads it
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 UX=$(uuid 9); mkdir -p "$HOME/.config/claude-lanes"; echo '{"mcpServers":{}}' > "$HOME/.config/claude-lanes/api-mcp.json"
 writecfg 'agent-one'; . "$SALA_CONFIG"
 [ "$(lane_args subscription-1 agent-one)" = "" ] && ok "feature on, no files yet: lane_args adds nothing (the line is built after ensure)" || bad "lane_args before ensure: $(lane_args subscription-1 agent-one)"
@@ -175,8 +179,8 @@ agent_key_prepare agent-one; : > "$SALA_LANE_LOG"; : > "$SSHLOG"
 FAKE_SSH_FAIL=1 agent_key_drop agent-one; rc=$?
 [ "$rc" = 0 ] && [ -e "$KD/agent-one.key" ] && grep -q 'agent-key	agent-one	revoke failed' "$SALA_LANE_LOG" && ok "a failed revoke: rc 0, one log line, the file stays" || bad "failed drop: rc=$rc"
 : > "$SSHLOG"; agent_key_drop never-had-a-key; [ ! -s "$SSHLOG" ] && ok "a session with no key: no call" || bad "drop with no key called ssh"
-grep -q '^agent_key_drop "\$name"' "$ROOT/lib/retire.sh" && ok "lib/retire.sh calls agent_key_drop after the pane is closed" || bad "retire.sh does not call agent_key_drop"
-grep -q 'agent_key_prepare "\$NAME"' "$ROOT/lib/spawn.sh" && grep -q 'lane_args "\$LANE" "\$NAME"' "$ROOT/lib/spawn.sh" && ok "lib/spawn.sh prepares the key and passes the session to lane_args" || bad "spawn.sh wiring"
+grep -q '^agent_key_drop "\$name"' "$LIB_RETIRE" && ok "lib/retire.sh calls agent_key_drop after the pane is closed" || bad "retire.sh does not call agent_key_drop"
+grep -q 'agent_key_prepare "\$NAME"' "$LIB_SPAWN" && grep -q 'lane_args "\$LANE" "\$NAME"' "$LIB_SPAWN" && ok "lib/spawn.sh prepares the key and passes the session to lane_args" || bad "spawn.sh wiring"
 leak "$HOME/.claude" "$SALA_LANE_LOG" && bad "the key is in a log" || ok "the key is in no log"
 
 echo "== a reused name: a key issued to an earlier session is replaced, never handed on"

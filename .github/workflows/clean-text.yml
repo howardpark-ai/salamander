@@ -23,8 +23,15 @@ concurrency:
   group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
+  route:
+    uses: ./.github/workflows/route.yml   # may this run use a self-hosted runner? (docs/ci.md, "VM builders' branches")
+    permissions:
+      contents: read
+      pull-requests: read
   clean-text:
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON('["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: reads text and runs one python3 script (tests.yml, WHERE THE JOBS RUN); unset or empty it is a hosted runner; a merge-queue entry (GitHub's queue, or a push to queue/**) is hosted
+    needs: route
+    if: ${{ !cancelled() }}   # it runs, on a hosted runner, even when the route job did not: a skipped check reads as a verdict
+    runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON('["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: reads text and runs one python3 script (tests.yml, WHERE THE JOBS RUN); unset or empty it is a hosted runner; a merge-queue entry (GitHub's queue, or a push to queue/**) is hosted
     timeout-minutes: 70
     steps:
       - name: scratch goes to the runner's temp folder

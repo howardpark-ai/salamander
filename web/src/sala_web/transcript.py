@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from . import sentimages as SI
+from . import slashesc
 
 UUID_RE = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
@@ -84,7 +85,7 @@ def _tag_inner(text: str, tag: str) -> str:
 
 def _user_text_block(text: str) -> dict | None:
     """Classify a user text: plain prompt, slash command, command output, or a notice. None = nothing to show."""
-    text = PASTED_RE.sub("", REMINDER_RE.sub("", text)).strip()
+    text = slashesc.unescape(PASTED_RE.sub("", REMINDER_RE.sub("", text)).strip()).strip()
     if not text:
         return None
     m = TAG_RE.match(text)

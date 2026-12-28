@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from conftest import CDP, chromium_binary
+from conftest import CDP, chromium_binary, no_browser
 
 FONT_HOST = b"cdn.jsdelivr.net"
 
@@ -49,7 +49,7 @@ def silent_outside(monkeypatch):
 def open_app(served, outside: bool) -> CDP:
     binary = chromium_binary()
     if not binary:
-        pytest.skip("no headless Chromium")
+        no_browser("no headless Chromium")
     c = CDP(binary, 390, 844, outside=outside)   # a Chromium of its own: the proxy is read from the environment it starts in
     c.send("Page.enable")
     c.send("Page.addScriptToEvaluateOnNewDocument", {"source": "localStorage.setItem('sala.font', '1')"})   # the stylesheet is linked in the head

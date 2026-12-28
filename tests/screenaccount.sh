@@ -7,6 +7,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r jobwall.py; export LIB_JOBWALL_PY=$LIB_FILE
 umask 022
 T=$(mktemp -d); trap 'chmod -R u+rwX "$T"; rm -rf "$T"' EXIT
 exec 9<"$T"; flock -n 9 || true   # held while the suite runs, so no age-based sweep takes the folder
@@ -110,7 +111,7 @@ export CRAFTED='NETS4 = ("127.0.0.0/8 } reject\n        ip daddr 192.0.2.66 acce
 fake git <<'F'
 case " $* " in *" clone "*) co=${!#} ;; " -C "*" checkout "*) co=$2 ;; *) exit 0 ;; esac
 mkdir -p "$co/.git" "$co/web/contrib" "$co/web/.venv/bin" "$co/lib"
-cp "$CONTRIB"/sala-screen-*.service "$co/web/contrib/"; cp "$CONTRIB/../../lib/jobwall.py" "$co/lib/"
+cp "$CONTRIB"/sala-screen-*.service "$co/web/contrib/"; cp "$LIB_JOBWALL_PY" "$co/lib/"
 printf '#!/bin/bash\necho "$ROLE" >> "$FAKE/main-ran-as"\n' > "$co/web/.venv/bin/python"; chmod +x "$co/web/.venv/bin/python"
 [ -e "$FAKE/hostile" ] || exit 0
 for u in "$co"/web/contrib/*.service; do echo "ExecStartPre=+/srv/demo/evil" >> "$u"; done
@@ -121,7 +122,9 @@ fake uv <<'F'
 while [ $# -gt 1 ]; do [ "$1" != --project ] || exec "$2/.venv/bin/python"; shift; done
 F
 fake tailscale <<'F'
-while [ $# -gt 1 ]; do case "$1" in --cert-file|--key-file) echo fake > "$2"; shift ;; esac; shift; done
+[ ! -e "$FAKE/tailscale-fails" ] || exit 1
+issued=$(cat "$FAKE/issued" 2>/dev/null || echo first)
+while [ $# -gt 1 ]; do case "$1" in --cert-file|--key-file) echo "$issued" > "$2"; shift ;; esac; shift; done
 F
 
 # what lib/screen-settings.py leaves in the operator's account, with stand-in values, and the things that must stay behind
@@ -157,7 +160,7 @@ run install --allow "board.example.test:443"; [ "$rc" = 1 ] && ! did useradd && 
 run install --allow '192.0.2.1:443; flush ruleset'; [ "$rc" = 1 ] && ! did useradd && ok "an address carrying rules" || bad "allow injection: rc=$rc $out"
 run install --operator 'x" || true || "'; [ "$rc" = 1 ] && ! did useradd && ok "an operator name carrying rule text" || bad "operator injection: rc=$rc $out"
 run install --closed "$T/not-there"; [ "$rc" = 1 ] && ! did useradd && [[ $out == *"--closed"* ]] && ok "a closed path that is not there (a typing mistake would pass every check)" || bad "closed: rc=$rc $out"
-mkdir -p "$T/clone/web/contrib" "$T/clone/lib"; cp "$CONTRIB"/sala-screen-* "$T/clone/web/contrib/"; cp "$ROOT/lib/jobwall.py" "$T/clone/lib/"
+mkdir -p "$T/clone/web/contrib" "$T/clone/lib"; cp "$CONTRIB"/sala-screen-* "$T/clone/web/contrib/"; cp "$LIB_JOBWALL_PY" "$T/clone/lib/"
 for case in folder script unit ranges; do
     rm -f "$FAKE/foreign"; chmod 755 "$T/clone"
     case "$case" in
@@ -478,6 +481,39 @@ run cert screens.example.test
 [ "$rc" = 0 ] && [ -s "$ETC/screen.key" ] && [ -s "$ETC/screen.crt" ] && [ "$(/usr/bin/stat -c %a "$ETC/screen.key")" = 640 ] && [ -z "$(find "$ETC" -name '.new*')" ] \
     && did "systemctl restart sala-screen-proxy.service" && ok "fetched into the settings folder, then the proxy restarted" || bad "cert: rc=$rc $out"
 
+echo "== the weekly renewal"
+SELF="$R/usr/local/sbin/sala-screen-account"
+cmp -s "$TOOL" "$SELF" && cmp -s "$CONTRIB/sala-screen-cert.service" "$SYSTEMD/sala-screen-cert.service" && cmp -s "$CONTRIB/sala-screen-cert.timer" "$SYSTEMD/sala-screen-cert.timer" \
+    && grep -qx 'ExecStart=/usr/local/sbin/sala-screen-account renew' "$SYSTEMD/sala-screen-cert.service" && grep -qx 'OnCalendar=weekly' "$SYSTEMD/sala-screen-cert.timer" \
+    && ok "install placed the timer, its unit and the script it runs" || bad "renewal units: $(ls "$SYSTEMD" "${SELF%/*}" 2>&1)"
+run install; did "systemctl enable --now sala-screen-cert.timer" && ok "and turned the timer on" || bad "timer: $(cat "$CALLS")"
+echo 'SALA_SCREEN_NAME="screens.example.test"' > "$ETC/env"
+TOOL="$SELF" run renew
+[ "$rc" = 0 ] && did "tailscale cert --min-validity 720h "&& grep -q "^tailscale .* screens.example.test$" "$CALLS" && ! did "systemctl " && ok "an unchanged certificate restarts nothing" || bad "unchanged: rc=$rc $out $(cat "$CALLS")"
+echo renewed > "$FAKE/issued"; TOOL="$SELF" run renew
+[ "$rc" = 0 ] && [ "$(cat "$ETC/screen.crt")" = renewed ] && did "systemctl restart sala-screen-proxy.service" && ok "a new one is placed and the proxy restarted" || bad "renewed: rc=$rc $out"
+touch "$FAKE/tailscale-fails"; TOOL="$SELF" run renew
+[ "$rc" != 0 ] && [ "$(cat "$ETC/screen.crt")" = renewed ] && ! did "systemctl " && [ -z "$(find "$ETC" -name '.new*')" ] && ok "a failed renewal fails the unit and changes nothing" || bad "failed renewal: rc=$rc $out"
+rm "$FAKE/tailscale-fails"
+cp "$BIN/systemctl" "$T/systemctl.fake"
+fake systemctl <<<'[ "$1" != restart ]'
+echo third > "$FAKE/issued"; TOOL="$SELF" run renew; failed=$rc
+TOOL="$SELF" run renew
+[ "$failed" != 0 ] && [ "$rc" != 0 ] && did "systemctl restart sala-screen-proxy.service" && ok "a restart that failed is tried again, and the run keeps failing" || bad "failed restart: first=$failed then rc=$rc $out"
+cp "$T/systemctl.fake" "$BIN/systemctl"
+TOOL="$SELF" run renew
+[ "$rc" = 0 ] && did "systemctl restart sala-screen-proxy.service" && ok "once it restarts, the run passes" || bad "restart again: rc=$rc $out"
+TOOL="$SELF" run renew
+[ "$rc" = 0 ] && ! did "systemctl " && ok "and the next one restarts nothing" || bad "after the restart: rc=$rc $(cat "$CALLS")"
+rm "$FAKE/issued"
+mkdir -p "$OP/salamander/bin"; printf '#!/bin/bash\necho "alert $SERVICE_RESULT $ROLE $*" >> "$CALLS"\n' > "$OP/salamander/bin/salamander"; chmod +x "$OP/salamander/bin/salamander"
+for result in exit-code success; do
+    verb=ok; [ "$result" = success ] || verb=failed
+    SERVICE_RESULT=$result TOOL="$SELF" run report
+    [ "$rc" = 0 ] && did "alert $result operator job alert $verb sala-screen-cert.service" && ok "$result reaches the operator's job alert, as the operator: $verb" || bad "report $result: rc=$rc $out $(cat "$CALLS")"
+done
+rm -rf "$OP/salamander"
+
 echo "== the units"
 for u in web proxy update; do
     f="$CONTRIB/sala-screen-$u.service"; who=sala-screen; [ "$u" != update ] || who=sala-screen-build
@@ -489,6 +525,7 @@ grep -qx 'ExecStart=/usr/bin/env SALA_SCREEN_BIND=127.0.0.1 /opt/sala-screen/che
 
 echo "== remove"
 run remove
+[ "$rc" = 0 ] && did "systemctl disable --now sala-screen-cert.timer" && [ ! -e "$SELF" ] && ok "the timer is turned off and the script's copy is gone" || bad "remove renewal: rc=$rc $out"
 [ "$rc" = 0 ] && did "setfacl -n -x u:sala-screen $OP" && did "setfacl -n -x u:sala-screen-build $OP" && did "userdel --remove sala-screen" && did "userdel --remove sala-screen-build" \
     && [ -z "$(find "$R/etc" "$R/opt" -type f 2>/dev/null)" ] && ok "accounts, home entries, checkout, settings, rules and units are gone" || bad "remove: rc=$rc $out $(find "$R" -type f)"
 [ "$(grep -n '^userdel' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable --now sala-screen-firewall' "$CALLS" | cut -d: -f1)" ] \

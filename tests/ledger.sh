@@ -7,10 +7,12 @@
 # tests/ledger-recycle.sh, split out so the two run side by side. Isolated HOME, a private tmux socket, the compiled fake
 # claude (tests/fake-claude.c); every Slack post lands in a file.
 # Usage: bash tests/ledger.sh   (exit 0 = pass; ~50 s, much of it spawn's own waits)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME   # never a pane of the real server; the default state path is what is under test
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work-a" "$HOME/work-b" "$HOME/work-c" "$HOME/work-m"
@@ -40,7 +42,7 @@ spawn() { $T set-environment -g FAKE_SESSION_ID "$2"; $T set-environment -g FAKE
 
 echo "== setup: a session made by hand (the watch tests' session), then the library"
 hand sala-test-m "$UM" "$HOME/work-m"; fake_up sala-test-m
-. "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"; LOG="$SALA_LEDGER_LOG"
+. "$LIB_COMMON"; MAP="$SALA_SIDECAR"; LOG="$SALA_LEDGER_LOG"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # literal socket: the children run set -u
 pane_claude() { claude_pid_under "$(tmux display -p -t "$1" '#{pane_pid}' 2>/dev/null)"; }   # <session> → its claude's pid
 kill_wait() {  # <session>… — kill each tmux session and wait until the claude it ran is gone
@@ -58,7 +60,7 @@ mkdir -p "$H2/.claude" "$OLD2/map-history"; ln -s "$H1/.claude/sessions" "$H2/.c
 printf 'sala-test-m\t%s\tsala-test-m\nsala-test-dead\t%s\tdead\n' "$UM" "$UX" > "$OLD2/claude-pane-map.tsv"
 printf 'sala-test-old\t%s\told\n' "$UX" > "$OLD2/map-history/claude-pane-map.20250101T000000.tsv"
 ( export HOME="$H2"; unset SALA_SIDECAR SALA_RESURRECT_DIR SALA_LOG_DIR SALA_RESURRECT_SAVE SALA_INBOX_HOLD_DIR; fail=0
-  . "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"; LOG="$SALA_LEDGER_LOG"     # the end of common.sh runs ledger_migrate
+  . "$LIB_COMMON"; MAP="$SALA_SIDECAR"; LOG="$SALA_LEDGER_LOG"     # the end of common.sh runs ledger_migrate
   [ "$MAP" = "$NEW2/pane-map.tsv" ] && ok "SALA_SIDECAR defaults to the state dir" || bad "SALA_SIDECAR=$MAP"
   [ -f "$MAP" ] && [ ! -L "$MAP" ] && ok "the map is at the new path" || bad "no map at $MAP"
   [ "$(readlink "$OLD2/claude-pane-map.tsv")" = "$MAP" ] && ok "a symlink stays at the old path" || bad "old path: $(ls -l "$OLD2")"
@@ -69,7 +71,8 @@ printf 'sala-test-old\t%s\told\n' "$UX" > "$OLD2/map-history/claude-pane-map.202
   h=$(ls "$NEW2"/map-history/pane-map.*.tsv 2>/dev/null | head -1); [ -n "$h" ] && awk -F'\t' 'NF!=3 {bad=1} END {exit bad}' "$h" && ok "the 3-column map was kept in map-history/ before the fill" || bad "no 3-column copy: $(ls "$NEW2/map-history")"
   [ "$(logn migrate -)" = 2 ] && grep -q "	migrate	-	$OLD2/claude-pane-map.tsv → $MAP (2 rows, a symlink left at the old path, map-history/ with it)	" "$LOG" \
       && grep -q "	migrate	-	2 row(s) without a cwd → filled in: 1 from a live session, 1 with $H2	" "$LOG" && ok "two ledger-log lines: the move, the fill" || bad "log: $(<"$LOG")"
-  cp "$MAP" "$H2/before"; . "$ROOT/lib/common.sh"
+  # shellcheck source=/dev/null
+  cp "$MAP" "$H2/before"; . "$LIB_COMMON"
   same_file "$MAP" "$H2/before" && [ "$(logn migrate -)" = 2 ] && ok "sourcing again changes nothing (done once)" || bad "a second source changed the map or logged again: $(tail -2 "$LOG")"
   ledger_write add sala-test-n "$UC" sala-test-n "$H2" >/dev/null 2>&1
   [ "$(wc -l < "$OLD2/claude-pane-map.tsv")" = 3 ] && ok "a write lands at the new path and shows through the symlink" || bad "old path after a write: $(<"$OLD2/claude-pane-map.tsv")"

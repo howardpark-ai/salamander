@@ -41,9 +41,11 @@
 #     dry run too; a pinned one is held out and named, a SALA_NO_RELAUNCH one left alone, a Fable one stays where the target cannot run it, a dormant target
 #     goes to its fallback; a repeat pass queues nothing for it; nothing that relaunches (revive, recycle, restore, wake) is ever queued.
 # Isolated HOME in a temp folder (locked while the suite runs, removed at the end). Usage: bash tests/backlane.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 unset SALA_ROLES_FILE_MAX_AGE SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_NO_RELAUNCH SALA_BACK_LANE_RULE SALA_BACK_LANE_ORDER SALA_BACK_LANE_THRESHOLD SALA_BACK_LANE_MAX_AGE \
       SALA_BACK_LANE_WORDS SALA_BACK_LANE_STATE SALA_BACK_LANE_FRONT_THRESHOLD SALA_LANE_FALLBACK SALA_FABLE_LANES TMUX TMUX_PANE
 export SALA_FABLE_LANES="subscription-1 aws-platform"   # the rule's mechanics are tested with a second Fable-capable lane; the default list (Ultra only) is the last section
@@ -100,7 +102,7 @@ export FAKE_LANES="$ST/lanes.tsv"
 cat > "$T/drv.sh" <<'EOF'
 #!/bin/bash
 export SALA_ROOT="$ROOT"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 SALA_BIN="$T/fakebin/salamander"
 tmux() { [ "${1:-}" = has-session ] && grep -qx -- "${3#=}" "$FAKE_LIVE" 2>/dev/null; }
 eval "real_$(declare -f lane_check)"

@@ -17,9 +17,17 @@
 # Isolated HOME, XDG folders and log folder in a temporary folder (locked while the suite runs, removed at the end). Needs python3 with `cryptography`; without it a virtual environment is made
 # with uv in the temporary folder, and without uv the suite says SKIP.
 # Usage: bash tests/stackshotkey.sh   (exit 0 = pass; under a minute)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r bgagents.py; export LIB_BGAGENTS_PY=$LIB_FILE
+lib_r bgagents.sh; export LIB_BGAGENTS=$LIB_FILE
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r stackshot_form.py; export LIB_STACKSHOT_FORM_PY=$LIB_FILE
+lib_r stackshot_form.py; export LIB_STACKSHOT_FORM_PY_DIR=$LIB_DIR
+lib_r stackshot_key.py; export LIB_STACKSHOT_KEY_PY=$LIB_FILE
+lib_r stuck.sh; export LIB_STUCK=$LIB_FILE
 T=""; STUB_PID=""; STUB2_PID=""; PASSES2=""
 cleanup() {
     [ -n "$STUB_PID" ] && { kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null; }   # by its PID, never by name
@@ -44,7 +52,7 @@ unset SALA_STACKSHOT_PASS SALA_STACKSHOT_KEY_DIR SALA_STACKSHOT_PASS_DIR STACKSH
 export SALA_STACKSHOT_PASS_BACKOFF=0   # a failed trade is asked again at once here (production: 30 s); the backoff has its own case
 KEYF="$XDG_STATE_HOME/salamander/stackshot-key/key"; KEYD=${KEYF%/*}
 CACHE="$XDG_RUNTIME_DIR/salamander/stackshot-pass"; LOG="$SALA_LOG_DIR/salamander-stackshot-key.log"; MARK="$SALA_STATE_DIR/stackshot-key-logged"
-KEY="$ROOT/lib/stackshot_key.py"; FORM="$ROOT/lib/stackshot_form.py"; CLIENT="$ROOT/tests/stackshotkey_client.py"; SALA="bash $ROOT/bin/salamander"
+KEY="$LIB_STACKSHOT_KEY_PY"; FORM="$LIB_STACKSHOT_FORM_PY"; CLIENT="$ROOT/tests/stackshotkey_client.py"; SALA="bash $ROOT/bin/salamander"
 export FAKE_OUT="$T/client.records"
 
 # the stub server, and the helper that asks it things
@@ -293,7 +301,7 @@ cap $SALA stackshot-key enroll --web --web
 
 echo "== the call sites go through the wrapper"
 rm -f "$FAKE_OUT"; rm -f "$CACHE"; admin '{"reset_log": true}'
-sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_STACKSHOT_CLIENT="$CLIENT" bash -c '. "$SALA_ROOT/lib/common.sh"; '"$1" 2>&1; }
+sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_STACKSHOT_CLIENT="$CLIENT" bash -c '. "$LIB_COMMON"; '"$1" 2>&1; }
 sx 'agent_register projects/x some-agent r front "a mandate"; echo "rc=$?"' > "$T/out/site1.txt"
 sx 'RL_HUB=projects/x; rename_list_run old-agent new-agent; echo "rc=$?"' > "$T/out/site2.txt"
 sx 'RL_HUB=projects/x RL_ROLE=r RL_LINE="a line"; rename_side_run new-agent; echo "rc=$?"' > "$T/out/site3.txt"
@@ -306,13 +314,13 @@ chk 'len([e for e in L if e["op"]=="pass"])==1' && ok "four calls of one command
 labels=$(sx 'printf "%s\n" "$SALA_SPAWN_SENDER" "$SALA_RENAME_SENDER" "$SALA_RENAME_LIST_SENDER" "$SALA_RETIRE_SENDER"')
 badlabel=""; while IFS= read -r l; do case "$l" in sala-?*) ;; *) badlabel="$badlabel [$l]" ;; esac; done <<< "$labels"
 [ -z "$badlabel" ] && [ "$(grep -c . <<< "$labels")" = 4 ] && ok "the default labels of spawn, rename, rename-list and retire start with sala-: $(tr '\n' ' ' <<< "$labels")" || bad "labels: $labels $badlabel"
-grep -q '"SALA_BGAGENTS_SENDER") or "sala-web"' "$ROOT/lib/bgagents.py" && ok "bg-agents' default label is sala-web" || bad "bg-agents' default label changed"
+grep -q '"SALA_BGAGENTS_SENDER") or "sala-web"' "$LIB_BGAGENTS_PY" && ok "bg-agents' default label is sala-web" || bad "bg-agents' default label changed"
 grep -hn '^SENDER = ' "$ROOT"/web/src/sala_web/*.py | grep -q 'SENDER = "sala-web"' && ok "the web app's one label is sala-web" || bad "the web app's label is not sala-web"
-grep -q 'python3 \$SALA_FORM_PY run \$_bg_client post project-agent' "$ROOT/lib/bgagents.sh" && ok "bg-agents' default post command is the wrapper around the client" || bad "bgagents.sh's default post command is not the wrapper"
-bad_sites=$(grep -n 'python3 "\$[A-Za-z_]*" post project-agent' "$ROOT"/lib/*.sh | grep -v '^.*:[0-9]*:[[:space:]]*#' || true)
+grep -q 'python3 \$SALA_FORM_PY run \$_bg_client post project-agent' "$LIB_BGAGENTS" && ok "bg-agents' default post command is the wrapper around the client" || bad "bgagents.sh's default post command is not the wrapper"
+bad_sites=$(grep -n 'python3 "\$[A-Za-z_]*" post project-agent' "$ROOT"/lib --include='*.sh' -r | grep -v '^.*:[0-9]*:[[:space:]]*#' || true)
 [ -z "$bad_sites" ] && ok "no form call in lib/ still runs the client directly" || bad "a form call bypasses the wrapper: $bad_sites"
-grep -q 'post terminal-prompt' "$ROOT/lib/stuck.sh" && ! grep -q 'stackshot_form' "$ROOT/lib/stuck.sh" && ok "a call that is not the form's (stuck's terminal-prompt row) keeps the machine token: not wrapped" || bad "stuck.sh changed"
-grep -q 'SALA_BGAGENTS_POST_CMD+x' "$ROOT/lib/bgagents.sh" && ok "an explicit SALA_BGAGENTS_POST_CMD still wins (used as written, not wrapped)" || bad "the override is gone"
+grep -q 'post terminal-prompt' "$LIB_STUCK" && ! grep -q 'stackshot_form' "$LIB_STUCK" && ok "a call that is not the form's (stuck's terminal-prompt row) keeps the machine token: not wrapped" || bad "stuck.sh changed"
+grep -q 'SALA_BGAGENTS_POST_CMD+x' "$LIB_BGAGENTS" && ok "an explicit SALA_BGAGENTS_POST_CMD still wins (used as written, not wrapped)" || bad "the override is gone"
 
 echo "== a pass for each other board: the board's public address is the audience, the address it is reached at is where the trade goes"
 python3 "$ROOT/tests/stackshotkey_stub.py" "$T/port2" "https://boards.example.test/other-board" & STUB2_PID=$!
@@ -335,14 +343,14 @@ web = "https://boards.example.test/gone-board"
 TOML
 BLINE="stackshot_form.py: no pass for board"
 admin '{"approve": true, "fail": 0, "reset_log": true}'
-python3 - "$ROOT/lib" <<'PY' && ok "the variable's name: upper case, every non-alphanumeric character an underscore" || bad "pass_env_name"
+python3 - "$LIB_STACKSHOT_FORM_PY_DIR" <<'PY' && ok "the variable's name: upper case, every non-alphanumeric character an underscore" || bad "pass_env_name"
 import sys
 sys.path.insert(0, sys.argv[1])
 import stackshot_form as k
 assert k.pass_env_name("stackshot-dev") == "STACKSHOT_CLIENT_PASS_STACKSHOT_DEV"
 assert k.pass_env_name("a.b_c9") == "STACKSHOT_CLIENT_PASS_A_B_C9"
 PY
-python3 - "$ROOT/lib" <<'PY' && ok "two boards whose names give one variable get no pass in it (neither is read for the other)" || bad "pass_env_name collision"
+python3 - "$LIB_STACKSHOT_FORM_PY_DIR" <<'PY' && ok "two boards whose names give one variable get no pass in it (neither is read for the other)" || bad "pass_env_name collision"
 import io, os, sys, contextlib, types
 sys.path.insert(0, sys.argv[1])
 import stackshot_form as f

@@ -9,9 +9,12 @@
 #   project) · a record whose `agent_prefix` is no name (a number, a blank, a word with a space) is read as having none.
 # Isolated HOME in a temp folder (locked while the suite runs, removed at the end); no tmux, no process started but bash and python3.
 # Usage: bash tests/agentnames.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r spawn.sh; export LIB_SPAWN=$LIB_FILE
 T=""
 trap '[ -n "$T" ] && rm -rf "$T"' EXIT
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-agentnames.XXXXXX")
@@ -48,9 +51,9 @@ json.dump({"generated": gen, "sessions": {}}, open(os.path.join(st, "roles.json"
 PY
 mk() { python3 -I "$HOME/mk.py" "$1"; }
 # sx <script>: a fresh bash with lib/common.sh sourced under an empty config, the record, the roster and the roles list as written above
-sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_PROJECT_RECORD="$REC" SALA_ROSTER_FILE="$ROS" SALA_ROLES_FILE="$ROLES" bash -c '. "$SALA_ROOT/lib/common.sh"; '"$1" 2>&1; }
+sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_PROJECT_RECORD="$REC" SALA_ROSTER_FILE="$ROS" SALA_ROLES_FILE="$ROLES" bash -c '. "$LIB_COMMON"; '"$1" 2>&1; }
 # the functions of spawn.sh the checks call, taken as the suite stackshotpath does (spawn.sh runs a command when sourced)
-SPAWN_FNS='eval "$(sed -n "/^shell_dq() {/,/^}/p; /^register_cmd() {/,/^}/p; /^side_prefix() {/,/^}/p; /^project_record_naming() {/,/^}/p" "$SALA_ROOT/lib/spawn.sh")"; suggest_prefix() { echo "fallback-prefix"; }'
+SPAWN_FNS='eval "$(sed -n "/^shell_dq() {/,/^}/p; /^register_cmd() {/,/^}/p; /^side_prefix() {/,/^}/p; /^project_record_naming() {/,/^}/p" "$LIB_SPAWN")"; suggest_prefix() { echo "fallback-prefix"; }'
 
 # answers <key> <new name that starts with the project's prefix> <the prefix> → one line per lookup, the way its callers ask
 answers() {

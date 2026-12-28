@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from conftest import NAME, transcript_file
+from conftest import NAME, SID, register_session, transcript_file
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import open_at
@@ -51,6 +51,7 @@ def test_an_answer_and_an_urgent_send_show_and_ring_and_the_second_answer_waits(
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
     root = served["settings"].sala_state_dir
+    register_session(served, NAME, SID)      # the notifier rings a registered session only
     clock = [time.time() - 30]
     subscriptions = WP.Store(tmp_path / "push")      # a store of its own: the served app's notifier never sees this device
     subscriptions.add(device.sub)

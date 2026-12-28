@@ -21,11 +21,14 @@
 # the API), Slack is a file. Isolated HOME, a private tmux socket, the compiled fake claude; no real session, pane or unit
 # is touched. The guards with no session special to them are tests/nomaster.sh's.
 # Usage: bash tests/op.sh   (exit 0 = pass; ~90 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
       SALA_SESSION_URL SALA_OP_URL SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_CHAT_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm; the lane variables unset
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r op.sh; export LIB_OP=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/anc"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
@@ -84,7 +87,7 @@ cleanup() {
     rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"; SOCKLOG="$HOME/sock.log"
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 pane() { tmux display -p -t "sala-test-$1" '#{pane_id}'; }
@@ -106,7 +109,7 @@ plain_post() {  # <post> → 0 when it carries none of what the old post carried
 echo "== the queue verbs' flag table (op_verb_flags_r) agrees with the queue, the help and the parsers"
 # every probe of a parser is a --dry-run of a name that is not there; a subshell, so lib/op.sh's names stay out of this suite's
 (
-    . "$ROOT/lib/op.sh"; set +e
+    . "$LIB_OP"; set +e
     fail=0
     help=$("$SALA_BIN" --help 2>&1); full=$(op_shapes)
     lane=${SALA_LANES_KNOWN%% *}; lane=${lane%,}

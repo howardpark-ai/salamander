@@ -9,7 +9,7 @@
 #           transcript gives waiting (sent), answered (the peer's reply landed), then drawn (the digesting reply is in the delivered log), in SALA_TZ
 #   settle, remove  through the dispatcher: a wrong call exits 2; a record that is not there and a reply the chat never showed are refused (exit 1); a shown answer
 #           closes the record, and `remove` closes one the owner asked to have removed (web/tests/test_promise_panel.py holds the rules)
-#   send    through the dispatcher: help, a wrong call (exit 2), a session that is not the chat session (exit 1, nothing stored), a stored message
+#   send    through the dispatcher: help, a wrong call (exit 2), an unregistered run under the chat session's name (exit 1, nothing stored), a stored message
 #           (web/tests/test_chat_send.py holds the rules)
 #   check   exit 0 for a message that was rendered (by its whole text, its whole id or hash), 1 for one that was not, a session with no log, and a message of another
 #           session; --check prints one last line (check found / check not found); a wrong call exits 2
@@ -145,15 +145,18 @@ out=$($D --session chat-a m-1a2b3c4d 2>&1)
 export SALA_CHAT_SESSION=chat-send SALA_OWNER_NAME=Rowan CLAUDE_CODE_SESSION_ID=11111111-2222-3333-4444-555555555555
 unset SALA_CHAT_SEND_CHECK SALA_CHAT_STORE SALA_REG_DIR
 mkdir -p "$HOME/.claude/sessions"
-printf '{"name": "chat-send", "sessionId": "%s"}\n' "$CLAUDE_CODE_SESSION_ID" > "$HOME/.claude/sessions/1.json"
+printf '{"pid": 1, "name": "chat-send", "sessionId": "%s"}\n' "$CLAUDE_CODE_SESSION_ID" > "$HOME/.claude/sessions/1.json"
+COPY=99999999-2222-3333-4444-555555555555   # a run under the chat session's name that sala never registered
+printf '{"pid": 2, "name": "chat-send", "sessionId": "%s"}\n' "$COPY" > "$HOME/.claude/sessions/2.json"
+printf '{"schema":1,"sessions":{"s2":{"id":"s2","name":"chat-send","state":"live","transcripts":[{"id":"%s"}]}}}\n' "$CLAUDE_CODE_SESSION_ID" > "$SALA_STATE_DIR/sessions.json"
 out=$($S send --help 2>&1); rc=$?
 [ "$rc" = 0 ] && [[ $out == *"sala chat send --kind"* ]] && ok "send --help prints its usage and exit 0" || bad "send --help: rc=$rc [$out]"
 out=$($S send </dev/null 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ $out == *"sala chat send --kind"* ]] && ok "send: a wrong call: exit 2 and the usage" || bad "send bare: rc=$rc [$out]"
-out=$(echo "Hello." | CLAUDE_CODE_SESSION_ID=99999999-2222-3333-4444-555555555555 $S send --kind news 2>&1); rc=$?
-[ "$rc" = 1 ] && [ ! -e "$SALA_STATE_DIR/chat-record/store/chat-send.jsonl" ] && ok "send: not the chat session: exit 1, nothing stored" || bad "send other session: rc=$rc [$out]"
+out=$(echo "Hello." | CLAUDE_CODE_SESSION_ID=$COPY $S send --kind news 2>&1); rc=$?
+[ "$rc" = 1 ] && ! grep -rqs "Hello" "$SALA_STATE_DIR/chat-record/store" && ok "send: the chat session's name on an unregistered run: exit 1, nothing stored" || bad "send other session: rc=$rc [$out]"
 out=$(echo "Hello." | $S send --kind news 2>&1); rc=$?
-[ "$rc" = 0 ] && [[ $out == "sent r:chat-send:1"* ]] && grep -q '"src":"send"' "$SALA_STATE_DIR/chat-record/store/chat-send.jsonl" && ok "send: the chat session's message is stored" || bad "send: rc=$rc [$out]"
+[ "$rc" = 0 ] && [[ $out == "sent r:chat-send:1"* ]] && grep -q '"src":"send"' "$SALA_STATE_DIR/chat-record/store/s2.jsonl" && ok "send: the chat session's message is stored" || bad "send: rc=$rc [$out]"
 
 echo "chat: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

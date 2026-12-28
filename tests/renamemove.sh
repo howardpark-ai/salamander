@@ -5,14 +5,16 @@
 # the apply moves only exact matches (OLD=a leaves a-b and xa alone, a value that merely contains OLD, a commented line and an unrelated setting); quotes, a trailing comment,
 # the file mode and a symlinked config survive; the settings are named, their values never printed; a second run moves nothing and rewrites nothing; no file at all is no error.
 # The end-to-end rename (a sleeper with no tmux session, and a dry run) is in tests/renamesleeper.sh. Usage: bash tests/renamemove.sh (exit 0 = pass; ~3 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_CHAT_SESSION SALA_PSET_TARGET SALA_HELP_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_TZ=Etc/UTC
 trap 'rm -rf "$HOME" 2>/dev/null; true' EXIT
 export SALA_CONFIG="$HOME/cfg/config"; mkdir -p "$HOME/cfg"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 mkdir -p "$SALA_STATE_DIR"
 T=$'\t'
 cat > "$SALA_CONFIG" <<'CFG'

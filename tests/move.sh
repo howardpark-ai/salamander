@@ -17,6 +17,8 @@ unset TMUX TMUX_PANE XDG_STATE_HOME XDG_CONFIG_HOME SALA_SET SALA_SET_SELF SALA_
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_ID SALA_OP_FROM SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_OWNER_GATE SALA_SESSION_ID SALA_STATE_DIR SALA_WEB_STATE_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r chatstore.py; export LIB_CHATSTORE_PY=$LIB_FILE
+lib_r movebundle.py; export LIB_MOVEBUNDLE_PY_DIR=$LIB_DIR
 BASE=$(mktemp -d) || exit 1
 case "$BASE" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "move: not a temporary directory ($BASE) - refusing to run"; exit 1;; esac
 exec {BASE_FD}<"$BASE" && flock -n "$BASE_FD"   # held while the suite runs, so an age sweep of /tmp leaves the folder
@@ -168,7 +170,7 @@ U=$(uuid 2)
 sala 1 lane subscription-1 $N-a >/dev/null 2>&1; sala 1 model opus $N-a >/dev/null 2>&1
 ID=$(rowid 1 $N-a)
 CHAT1="$BASE/h1/.local/state/salamander/chat-record/store"; mkdir -p "$BASE/h1/.local/state/sala-web/uploads"
-said() { echo "$1" | on 1 env SALA_STATE_DIR="$BASE/h1/.local/state/salamander" SALA_REG_DIR="$BASE/h1/.claude/sessions" python3 -I -S "$ROOT/lib/chatstore.py" "$2"; }
+said() { echo "$1" | on 1 env SALA_STATE_DIR="$BASE/h1/.local/state/salamander" SALA_REG_DIR="$BASE/h1/.claude/sessions" python3 -I -S "$LIB_CHATSTORE_PY" "$2"; }
 FOLDER=0123456789abcdef0123456789abcdef; mkdir -p "$BASE/h1/.local/state/sala-web/uploads/$FOLDER"
 echo report > "$BASE/h1/.local/state/sala-web/uploads/$FOLDER/report.pdf"
 said "{\"session_id\":\"$U\",\"prompt\":\"hello $BASE/h1/.local/state/sala-web/uploads/$FOLDER/report.pdf\"}" prompt
@@ -498,7 +500,7 @@ OUT=$(sala 1 move --settle $N-k 2>&1); settled k 45 2 && [ -n "$(find "$BASE/h1/
 drop k
 
 echo "== a set-aside copy across file systems, stopped half way, is not put back over the whole file"
-python3 -I - "$ROOT/lib" "$BASE/xfs" <<'PY' && ok "the whole file survives" || bad "a partial copy replaced the transcript"
+python3 -I - "$LIB_MOVEBUNDLE_PY_DIR" "$BASE/xfs" <<'PY' && ok "the whole file survives" || bad "a partial copy replaced the transcript"
 import errno, os, shutil, sys
 sys.path.insert(0, sys.argv[1]); import movebundle as m
 base = sys.argv[2]; src, away = base + "/projects/p/t.jsonl", base + "/aside/p/t.jsonl"
@@ -741,13 +743,17 @@ mkx ''; record_put $EVIL box-2 owned
 OUT=$(staged); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "on its way" && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: a name this machine owns, with no pane-map row and no move of it" || { bad "owned here, no move (rc=$rc): $OUT"; unstage; }
 OUT=$(sala 2 move-recv finish $EVIL $XF 2>&1); [ $? != 0 ] && has "$OUT" "nothing is staged here" && ok "and there is nothing to finish" || bad "finish with no move: $OUT"
-record_put $EVIL box-1 moving; OUT=$(staged) || bad "stage: $OUT"
+record_put $EVIL box-1 moving; echo $EVIL > "$BASE/never"
+OUT=$(SALA_NEVER_START_FILE=$BASE/never staged); [ $? != 0 ] && has "$OUT" "never-start list" && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: a name on this machine's never-start list" || { bad "a never-start name: $OUT"; unstage; }
+OUT=$(staged) || bad "stage: $OUT"
 mkx 'files[0][2] = b"y\n"'; OUT=$(staged); [ $? != 0 ] && has "$OUT" "not the one this machine took" && ok "refused: other bytes for the transfer that is recorded" || bad "other bytes: $OUT"
 mkx 'meta["xfer"] = "00000000-0000-4000-8000-000000000001"'; OUT=$(sala 2 move-recv stage $EVIL 00000000-0000-4000-8000-000000000001 < "$BASE/evil.tgz" 2>&1)
 [ $? != 0 ] && has "$OUT" "another transfer" && ok "refused: a second transfer of the same move" || bad "second transfer: $OUT"
 record_put $EVIL box-2 owned 4; OUT=$(sala 2 move-recv stage $EVIL 00000000-0000-4000-8000-000000000001 < "$BASE/evil.tgz" 2>&1)
 [ $? != 0 ] && has "$OUT" "on its way" && ok "refused: another transfer once the recorded one changed owner" || bad "another after the commit: $OUT"
 mkx ''; rm -f "${S2:?}/moves-in/$EVIL/bundle"; OUT=$(staged) && ok "the recorded transfer's own bytes are taken again when the copy here is lost" || bad "sent again: $OUT"
+OUT=$(SALA_NEVER_START_FILE=$BASE/never sala 2 move-recv finish $EVIL $XF 2>&1)
+[ $? != 0 ] && has "$OUT" "never-start list" && [ ! -e "$H2/.claude/projects/$SLUG/$EU.jsonl" ] && ok "and it is not installed once its name is on that list" || bad "a never-start name installed: $OUT"
 record_put $EVIL box-2 owned 6; OUT=$(sala 2 move-recv finish $EVIL $XF 2>&1)
 [ $? != 0 ] && has "$OUT" "has changed since this transfer" && [ ! -e "$H2/.claude/projects/$SLUG/$EU.jsonl" ] && ok "refused: installing what was staged for an earlier epoch of the record" || bad "a stale transfer: $OUT"
 OUT=$(tick 2 2>&1); [ ! -e "$S2/moves-in/.arrivals/$EVIL" ] && [ ! -e "$S2/moves-in/$EVIL" ] && ok "and the watch drops it" || bad "the stale copy stays: $OUT"
@@ -786,7 +792,7 @@ read -r rc mb OUT <<< "$PEAK"
 [ "$rc" != 0 ] && [ "$mb" -lt 100 ] && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: a 200 MB header in a small bundle, in $mb MB of memory" || { bad "a big header (rc=$rc, $mb MB): $OUT"; unstage; }
 unset SALA_MOVE_MAX_MB
 mkx 'files.append(["uploads", "small", bytes(1000)])'
-OUT=$(python3 -I "$ROOT/lib/movebundle.py" install --bundle "$BASE/evil.tgz" --name $EVIL --sessions "$ROWS2" --map "$S2/pane-map.tsv" --accepted 0 --was-here 0 --keep-free 4000000000000000 \
+OUT=$(python3 -I "$LIB_MOVEBUNDLE_PY_DIR/movebundle.py" install --bundle "$BASE/evil.tgz" --name $EVIL --sessions "$ROWS2" --map "$S2/pane-map.tsv" --accepted 0 --was-here 0 --keep-free 4000000000000000 \
     --projects "$H2/.claude/projects" --chat "$S2/chat-record" --uploads "$UP2" 2>&1)
 [ $? != 0 ] && has "$OUT" "must stay free" && [ ! -e "$UP2/small" ] && ok "an install that would take the disk's reserve writes nothing" || bad "reserve: $OUT"
 # off is off, for all four, while a copy that could be finished is here

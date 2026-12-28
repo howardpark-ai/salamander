@@ -5,10 +5,12 @@
 # with no claude -p. The verb itself is a stub (a wrapper standing in for the sala binary: its `sleep` answers from a plan file,
 # one "exit code|text" line per call), so nothing here touches a session, a pane or a unit; Slack is a file, the helper a stub.
 # Usage: bash tests/opretry.sh   (exit 0 = pass; ~10 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE TMUX XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_LOCK_WHO SALA_LOCK_WAIT SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_STUCK SALA_OP_RETRIES SALA_OP_RETRY_DELAY SALA_OP_RETRY_VERBS
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 cleanup() { rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
 mkdir -p "$HOME/.claude" "$HOME/.local/bin"
@@ -46,7 +48,7 @@ export SALA_BIN="$HOME/root/bin/salamander" SALA_ROOT="$HOME/root" SALA_AUTO_UPD
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off
 export SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_POLL=1 SALA_OP_LOCK_WAIT=5 SALA_OP_HELPER_CWD="$HOME"
 SALA="$HOME/root/bin/salamander"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"; mkdir -p "$OPS"
 mval() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; awk -F= -v k="$2" '$1==k {print substr($0, length(k)+2); exit}' "$f" 2>/dev/null; }
 mvals() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; awk -F= -v k="$2" '$1==k {print substr($0, length(k)+2)}' "$f" 2>/dev/null; }

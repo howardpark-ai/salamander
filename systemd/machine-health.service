@@ -1,0 +1,11 @@
+[Unit]
+Description=Reads each machine's CPU and memory for the Machines tab
+X-Model-Lane=none
+X-Project=sala/salamander
+X-Runs-With=sessions
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/salamander/lib/machinehealth.py sample
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n

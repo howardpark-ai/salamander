@@ -35,6 +35,11 @@ What is sent:
   waiting row. A reply of a turn the owner typed, and of a scheduled turn, sends as before;
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
+Replies ring only for a session sala has registered: one with a live row in its session registry
+([session-registry.md](../../../docs/session-registry.md)). Any other Claude Code run on the machine (a throwaway or
+headless run, or one started by hand) rings nothing, and its turns are not written to the chat store; `sala adopt`
+registers a hand-started one. A name or tmux session alone registers nobody (*Which session a run is* there). With `SALA_SESSIONS=off` no new session is registered, so a new one rings nothing.
+
 **A replaced message changes its notification.** When the chat session replaces a sent message whose notification is still out (`--replaces`, *The chat session*), the notification is sent again under its tag, without sound, with the new message's first line; a replacement that rings by itself is not sent twice. Only with the preview set to the first line, and not in quiet hours or while a page is visible (then at a later round).
 
 **A handled notice leaves.** When an item goes off the Your move list (answered, step ticked, withdrawn, completed,
@@ -62,7 +67,7 @@ The settings are lines in `~/.config/salamander/config`, read again each time, s
 | Setting | Values (default first) |
 |---|---|
 | `SALA_PUSH_YOURMOVE` | `on`, `off` |
-| `SALA_PUSH_REPLIES` | `chat` (as above), `mine` (the chat session too sends only final answers to turns the owner typed), `all` (every final reply of every session), `off` |
+| `SALA_PUSH_REPLIES` | `chat` (as above), `mine` (the chat session too sends only final answers to turns the owner typed), `all` (every final reply of every registered session), `off` |
 | `SALA_PUSH_SCHEDULED` | `on`, `off` |
 | `SALA_PUSH_PREVIEW` | `line` (the first line), `kind` (only the kind of event; no text leaves the machine) |
 | `SALA_PUSH_QUIET` | `off`, or quiet hours `HH:MM-HH:MM` (e.g. `23:00-07:00`) in `SALA_TZ`'s zone. What happens inside is sent once, combined, when they end |

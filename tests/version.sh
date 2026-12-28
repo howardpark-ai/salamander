@@ -12,6 +12,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r version.sh; export LIB_VERSION=$LIB_FILE
 T=""
 cleanup() { [ -z "$T" ] || { exec 8<&-; rm -rf "$T" 2>/dev/null; }; true; }; trap cleanup EXIT
 T=$(mktemp -d "${TMPDIR:-/tmp}/version-XXXXXX")
@@ -21,7 +22,7 @@ mkdir -p "$HOME"
 unset GIT_DIR GIT_WORK_TREE SALA_BIN SALA_ROOT
 R=$T/repo
 mkdir -p "$R/bin" "$R/lib"
-cp "$ROOT/bin/salamander" "$R/bin/salamander"; cp "$ROOT/lib/version.sh" "$R/lib/version.sh"
+cp "$ROOT/bin/salamander" "$R/bin/salamander"; cp "$LIB_VERSION" "$R/lib/version.sh"
 g() { git -C "$R" -c user.email=t@t -c user.name=t "$@"; }
 git init -q -b main "$R"
 sala() { out=$(bash "$R/bin/salamander" "$@" 2>&1); rc=$?; }

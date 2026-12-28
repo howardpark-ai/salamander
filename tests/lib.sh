@@ -78,6 +78,9 @@
 #                                 . "$LIB_FILE" with `# shellcheck source=/dev/null` above it
 #      lib_fn <file name> <fn>    one shell function's text:  eval "$(lib_fn revive.sh ordered_panes)"
 #    Keep the file name in the call: tests/suitemap.sh picks a suite for a changed lib/ file by that name.
+#    A suite that uses a file more than once keeps it in an exported LIB_<NAME> right after sourcing this file, so a child
+#    shell (`bash -c '. "$LIB_COMMON"'`) sees it too; a child started with `env -i` is handed it. python's sys.path takes
+#    LIB_<NAME>_PY_DIR:  lib_r unitjob.py; export LIB_UNITJOB_PY_DIR=$LIB_DIR
 #
 # 7. THE SANDBOX. sandbox_init [--tmux] [--fake-claude] gives the temporary HOME, the stub systemd-run, SALA_BIN and SALA_ROOT,
 #    the private tmux socket (SOCK, T), the compiled fake claude, and the one cleanup (a suite's own steps go in on_cleanup).
@@ -316,7 +319,8 @@ sandbox_init() {  # [--tmux] [--fake-claude] — call it at top level, right aft
     unset SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_STATUS \
         SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_STATUS \
         SALA_LANE_AWSPLATFORM_PROJECT SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL   # (the profiles and regions are this file's exports above)
-    SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/sala-$name.XXXXXX") || exit 1
+    # the folder's name holds no suite name: checks search outputs that hold $HOME for words such as a suite's own ("sleep")
+    SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/sala-t.XXXXXX") || exit 1
     SANDBOX_TMUX=""; SANDBOX_FAKE=""
     trap sandbox_cleanup EXIT
     { exec {SANDBOX_LOCK}< "$SANDBOX" && flock -n "$SANDBOX_LOCK"; } 2>/dev/null   # systemd-tmpfiles ageing leaves a locked folder alone

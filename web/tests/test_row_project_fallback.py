@@ -19,7 +19,7 @@ def row(name, **kw):
 
 def grouped(rows, names, roles=None, types=None):
     live = [sess(n) for n in names]
-    S.attach_agent_ids(live, rows)
+    S.attach_agent_ids(live, rows, lambda s, row: False)
     out = S.group_sessions(live, roles or {}, None, types)
     return {s["name"]: (g["key"], s) for sc in out for g in sc["groups"] for s in g["sessions"]}, out
 

@@ -29,10 +29,12 @@
 # those whose rename is older than --older-than (3d; no rename time counts as old), --keep keeps one, a backup copy and a read-back, a dropped alias
 # not filled again by `sessions --migrate`, resolve still finding the aliases that stay, a malformed store refused.
 # Usage: bash tests/sessions.sh   (exit 0 = pass; ~25 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/share/tmux/resurrect"
 export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_LEDGER_CALLER=sessions-test
@@ -40,7 +42,7 @@ SALA="$ROOT/bin/salamander"; SOCK="sala-sessions-$$"
 export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # no server runs on it: on_fleet_server is true, tmux calls find nothing
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # never the real server, whatever the environment
 cleanup() { command tmux -L "$SOCK-other" -f /dev/null kill-server 2>/dev/null; tmux_socket_rm "$SOCK-other"; tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
-. "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"; REG="$SALA_SESSIONS_FILE"; RLOG="$SALA_SESSIONS_LOG"
+. "$LIB_COMMON"; MAP="$SALA_SIDECAR"; REG="$SALA_SESSIONS_FILE"; RLOG="$SALA_SESSIONS_LOG"
 U1=aaaaaaaa-0000-4000-8000-000000000001 U2=bbbbbbbb-0000-4000-8000-000000000002 U3=cccccccc-0000-4000-8000-000000000003
 U4=dddddddd-0000-4000-8000-000000000004 U5=eeeeeeee-0000-4000-8000-000000000005
 
@@ -147,7 +149,8 @@ sessions_dual_write() { return 0; }   # the registry's half "killed" for the nex
 ledger_write add eps "$U5" eps "$HOME/we" >/dev/null 2>&1                      # add never recorded
 ledger_write rename gamma gamma2 "$U1" "$HOME/wa" >/dev/null 2>&1              # rename never recorded
 ledger_write retire delta >/dev/null 2>&1                                      # retire never recorded
-unset -f sessions_dual_write; . "$ROOT/lib/common.sh"
+# shellcheck source=/dev/null
+unset -f sessions_dual_write; . "$LIB_COMMON"
 cp "$REG" "$HOME/reg.drift"
 out=$("$SALA" sessions --check --dry-run 2>&1); rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q "would repair: eps: in the pane map, no live registry row" && echo "$out" | grep -q "would repair: gamma2: the registry row .* still has the name before the rename" && echo "$out" | grep -q "would repair: delta: live in the registry, no pane-map row" && ok "--check --dry-run exits 1 and names the three drifts" || bad "rc=$rc: $out"
@@ -207,25 +210,25 @@ for mode in off write broken; do
     d="$HOME/cmp-$mode"; mkdir -p "$d"
     ( export SALA_SIDECAR="$d/pane-map.tsv"; unset SALA_SESSIONS_FILE; SALA_SESSIONS=write
       [ "$mode" = off ] && SALA_SESSIONS=off
-      . "$ROOT/lib/common.sh"
+      . "$LIB_COMMON"
       [ "$mode" = broken ] && { printf 'this is not json {' > "$SALA_SESSIONS_FILE"; }
       SALA_LANES="$d/lanes.tsv" SALA_MODELS="$d/models.tsv" seq_ops )
 done
 same_file "$HOME/cmp-off/pane-map.tsv" "$HOME/cmp-write/pane-map.tsv" && same_file "$HOME/cmp-off/pane-map.tsv" "$HOME/cmp-broken/pane-map.tsv" && [ "$(wc -l < "$HOME/cmp-off/pane-map.tsv")" = 2 ] \
     && ok "the pane map is byte-identical with the registry off, on, and on a corrupt file (2 rows)" || bad "maps differ: off $(<"$HOME/cmp-off/pane-map.tsv") | write $(<"$HOME/cmp-write/pane-map.tsv") | broken $(<"$HOME/cmp-broken/pane-map.tsv")"
 [ "$(<"$HOME/cmp-broken/sessions.json")" = 'this is not json {' ] && grep -q "	error	" "$HOME/cmp-broken/sessions.log" && ok "a corrupt registry is left as it was and logged, never overwritten" || bad "broken: $(<"$HOME/cmp-broken/sessions.json") | $(cat "$HOME/cmp-broken/sessions.log" 2>&1)"
-( export SALA_SIDECAR="$HOME/cmp-broken/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"
+( export SALA_SIDECAR="$HOME/cmp-broken/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"
   ledger_write add p9 "$U5" p9 /w/9 >/dev/null 2>&1; echo "rc=$?" > "$HOME/rc.add"
   out=$("$SALA" sessions 2>&1); echo "rc=$?" > "$HOME/rc.list"; echo "$out" > "$HOME/out.list" )
 [ "$(<"$HOME/rc.add")" = rc=0 ] && grep -q "^p9	" "$HOME/cmp-broken/pane-map.tsv" && ok "an add against the corrupt file still returns 0 with the row in the map" || bad "add rc: $(<"$HOME/rc.add")"
 [ "$(<"$HOME/rc.list")" = rc=1 ] && grep -q "not readable JSON" "$HOME/out.list" && ok "sala sessions says the file is unreadable (exit 1)" || bad "list: $(<"$HOME/rc.list") $(<"$HOME/out.list")"
-( export SALA_SIDECAR="$HOME/cmp-write/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"; SALA_SESSIONS_PY=/nonexistent/sessions.py
+( export SALA_SIDECAR="$HOME/cmp-write/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"; SALA_SESSIONS_PY=/nonexistent/sessions.py
   ledger_write add p8 "$U5" p8 /w/8 >/dev/null 2>&1; echo "rc=$?" > "$HOME/rc.nopy" )
 [ "$(<"$HOME/rc.nopy")" = rc=0 ] && grep -q "^p8	" "$HOME/cmp-write/pane-map.tsv" && grep -q "add p8 failed" "$HOME/cmp-write/sessions.log" && ok "a missing helper: the map write returns 0 and the failure is one log line" || bad "nopy: $(<"$HOME/rc.nopy"); log: $(tail -2 "$HOME/cmp-write/sessions.log")"
 
 echo "== SALA_SESSIONS=off writes nothing"
 D3="$HOME/off3"; mkdir -p "$D3"
-( export SALA_SIDECAR="$D3/pane-map.tsv" SALA_SESSIONS=off; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"
+( export SALA_SIDECAR="$D3/pane-map.tsv" SALA_SESSIONS=off; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"
   ledger_write add o1 "$U1" o1 /w/o >/dev/null 2>&1; lane_write o1 api >/dev/null 2>&1; model_write o1 opus >/dev/null 2>&1; ledger_write rename o1 o2 "$U1" /w/o >/dev/null 2>&1; ledger_write retire o2 >/dev/null 2>&1 )
 [ -z "$(ls "$D3" | grep -E 'sessions' )" ] && ok "no sessions.json, log or history after add, lane, model, rename and retire" || bad "off wrote: $(ls "$D3")"
 out=$(SALA_SESSIONS=off SALA_SIDECAR="$D3/pane-map.tsv" "$SALA" sessions --migrate 2>&1); rc=$?
@@ -233,14 +236,14 @@ out=$(SALA_SESSIONS=off SALA_SIDECAR="$D3/pane-map.tsv" "$SALA" sessions --migra
 
 echo "== the registry shares the pane map's lock; parallel adds all land"
 D4="$HOME/lock4"; mkdir -p "$D4"
-( export SALA_SIDECAR="$D4/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"
+( export SALA_SIDECAR="$D4/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"
   ledger_write add l1 "$U1" l1 /w/l >/dev/null 2>&1
   ( flock 6; sleep 3 ) 6>>"$SALA_SIDECAR.lock" & H=$!; sleep 0.5
   t0=$(date +%s); lane_write l1 api >/dev/null 2>&1; t1=$(date +%s); wait "$H"
   echo "$((t1 - t0))" > "$HOME/lock.wait"; python3 "$HOME/regq.py" "$SALA_SESSIONS_FILE" l1 lane > "$HOME/lock.lane" )
 [ "$(<"$HOME/lock.wait")" -ge 2 ] && [ "$(<"$HOME/lock.lane")" = '"api"' ] && ok "a field copy waits for the pane map's lock, then lands ($(<"$HOME/lock.wait") s)" || bad "wait $(<"$HOME/lock.wait") lane $(<"$HOME/lock.lane")"
 D5="$HOME/par5"; mkdir -p "$D5"
-( export SALA_SIDECAR="$D5/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"
+( export SALA_SIDECAR="$D5/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"
   for i in 1 2 3 4 5 6 7 8; do ( ledger_write add "w$i" "00000000-0000-4000-8000-00000000000$i" "w$i" "/w/$i" >/dev/null 2>&1 ) & done; wait
   echo "$(wc -l < "$SALA_SIDECAR") $(python3 "$HOME/regq.py" "$SALA_SESSIONS_FILE" count live) $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d["sessions"]), len({r["name"] for r in d["sessions"].values()}))' "$SALA_SESSIONS_FILE")" > "$HOME/par.out" )
 [ "$(<"$HOME/par.out")" = "8 8 8 8" ] && ok "eight parallel adds: 8 map rows, 8 live registry rows, 8 distinct names, a valid file" || bad "parallel: $(<"$HOME/par.out")"
@@ -275,18 +278,18 @@ ledger_write retire rec1 >/dev/null 2>&1
 out=$("$SALA" sessions record rec1 --transcript "$R2" --why clear 2>&1); rc=$?
 [ "$rc" != 0 ] && echo "$out" | grep -q "no session" && ok "a retired session's name no longer resolves" || bad "retired name: rc=$rc $out"
 D6="$HOME/off6"; mkdir -p "$D6"
-( export SALA_SIDECAR="$D6/pane-map.tsv" SALA_SESSIONS=write; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"; ledger_write add o6 "$R1" o6 /w/o6 >/dev/null 2>&1 )
+( export SALA_SIDECAR="$D6/pane-map.tsv" SALA_SESSIONS=write; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"; ledger_write add o6 "$R1" o6 /w/o6 >/dev/null 2>&1 )
 cp "$D6/sessions.json" "$D6/before.json"; cp "$D6/sessions.log" "$D6/before.log"
 out=$(SALA_SESSIONS=off SALA_SIDECAR="$D6/pane-map.tsv" "$SALA" sessions record o6 --transcript "$R2" --why clear 2>&1); rc=$?
 [ "$rc" = 0 ] && same_file "$D6/sessions.json" "$D6/before.json" && same_file "$D6/sessions.log" "$D6/before.log" && ok "SALA_SESSIONS=off: record writes nothing and is not an error" || bad "off: rc=$rc $out"
-( export SALA_SIDECAR="$D6/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"; ( flock 6; sleep 3 ) 6>>"$SALA_SIDECAR.lock" & H=$!; sleep 0.5
+( export SALA_SIDECAR="$D6/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"; ( flock 6; sleep 3 ) 6>>"$SALA_SIDECAR.lock" & H=$!; sleep 0.5
   t0=$(date +%s); "$SALA" sessions record o6 --transcript "$R2" --why clear >/dev/null 2>&1; echo "$(( $(date +%s) - t0 ))" > "$HOME/rec.wait"; wait "$H"
   python3 "$HOME/regq.py" "$SALA_SESSIONS_FILE" o6 transcripts | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))' > "$HOME/rec.n" )
 [ "$(<"$HOME/rec.wait")" -ge 2 ] && [ "$(<"$HOME/rec.n")" = 2 ] && ok "record shares the pane map's lock: it waits for it, then lands ($(<"$HOME/rec.wait") s)" || bad "lock: waited $(<"$HOME/rec.wait"), transcripts $(<"$HOME/rec.n")"
 
 echo "== phase 2: sessions prepare/abandon (what spawn calls)"
 D7="$HOME/prep7"; mkdir -p "$D7"
-( export SALA_SIDECAR="$D7/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"
+( export SALA_SIDECAR="$D7/pane-map.tsv"; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"
   P1=$(sessions_prepare p7 p7 /w/p7); P1b=$(sessions_prepare p7 p7 /w/p7)
   echo "$P1 $P1b" > "$HOME/prep.ids"
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); r=list(d["sessions"].values()); print(len(r), r[0]["state"], len(r[0]["transcripts"]), r[0]["name"], r[0]["cwd"])' "$SALA_SESSIONS_FILE" > "$HOME/prep.row"
@@ -335,7 +338,7 @@ HOUT=$(printf '{"session_id":"%s","source":"clear"}' "$H2" | TMUX_PANE="$HOOK_PA
 HOUT=$(TMUX_PANE="$HOOK_PANE" SALA_SESSION_ID="$HID" "$SALA" hook session-start </dev/null 2>&1); HRC=$?
 [ "$HRC" = 0 ] && [ -z "$HOUT" ] && ok "empty stdin: exit 0, silent" || bad "empty stdin: rc=$HRC '$HOUT'"
 D8="$HOME/hookoff8"; mkdir -p "$D8"
-( export SALA_SIDECAR="$D8/pane-map.tsv" SALA_SESSIONS=write; unset SALA_SESSIONS_FILE; . "$ROOT/lib/common.sh"; ledger_write add h8 "$H1" h8 /w/h8 >/dev/null 2>&1; python3 -c 'import json,sys; print(list(json.load(open(sys.argv[1]))["sessions"])[0])' "$SALA_SESSIONS_FILE" > "$HOME/h8.id" )
+( export SALA_SIDECAR="$D8/pane-map.tsv" SALA_SESSIONS=write; unset SALA_SESSIONS_FILE; . "$LIB_COMMON"; ledger_write add h8 "$H1" h8 /w/h8 >/dev/null 2>&1; python3 -c 'import json,sys; print(list(json.load(open(sys.argv[1]))["sessions"])[0])' "$SALA_SESSIONS_FILE" > "$HOME/h8.id" )
 cp "$D8/sessions.json" "$D8/before.json"
 HOUT=$(printf '{"session_id":"%s","source":"clear"}' "$H2" | TMUX_PANE="$HOOK_PANE" SALA_SESSIONS=off SALA_SIDECAR="$D8/pane-map.tsv" SALA_SESSION_ID="$(<"$HOME/h8.id")" "$SALA" hook session-start 2>&1); HRC=$?
 [ "$HRC" = 0 ] && [ -z "$HOUT" ] && same_file "$D8/sessions.json" "$D8/before.json" && ok "SALA_SESSIONS=off: the hook writes nothing" || bad "hook off: rc=$HRC '$HOUT'"
@@ -345,6 +348,13 @@ HP=$(tmux list-panes -t =hookpane -F '#{pane_id}' 2>/dev/null | head -1)
 ledger_write add hookpane "$H1" hookpane "$HOME/wh" >/dev/null 2>&1
 HOUT=$(printf '{"session_id":"%s","source":"clear"}' "$H2" | env -u SALA_SESSION_ID TMUX_PANE="$HP" "$SALA" hook session-start 2>&1); HRC=$?
 [ "$HRC" = 0 ] && [ -z "$HOUT" ] && [ "$(ntr hookpane)" = "2 $H2:clear" ] && ok "no SALA_SESSION_ID: the row named like the pane's tmux session takes it" || bad "fallback: rc=$HRC '$HOUT' :: $(ntr hookpane)"
+
+# a `claude -p` the pane's own claude starts keeps its TMUX_PANE and entrypoint: two shells with registry rows, one under the other, stand in
+CID=22222222-0000-4000-8000-0000000000bb; cp "$REG" "$HOME/reg.before"
+nest='echo "{\"pid\":$$}" > "$HOME/.claude/sessions/$$.json"; trap "rm -f \"$HOME/.claude/sessions/$$.json\"" EXIT'
+payload=$(printf '{"session_id":"%s","source":"startup"}' "$CID")
+printf '%s' "$payload" | TMUX_PANE="$HOOK_PANE" SALA_SESSION_ID="$HID" bash -c "$nest"'; bash -c '\''echo "{\"pid\":$$}" > "$HOME/.claude/sessions/$$.json"; "$1" hook session-start; rm -f "$HOME/.claude/sessions/$$.json"'\'' _ "$1"; :' _ "$SALA" >/dev/null 2>&1
+same_file "$REG" "$HOME/reg.before" && grep -q "started by another claude" "$SALA_SESSIONS_LOG" && ok "a claude started by the row's own claude records nothing" || bad "nested: $(ntr hook1)"
 
 echo "== phase 2: the hook records only for the claude in the row's own pane (SALA_SESSION_ID is inherited by every claude started from the pane's shell)"
 # A throwaway `claude` on a private tmux server, in another tmux session, in another pane or window of the row's session, or with no tmux at all

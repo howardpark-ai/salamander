@@ -53,16 +53,26 @@ class World:
         (self.claude / "sessions").mkdir(parents=True)
         (self.claude / "projects").mkdir()
         self.settings = SimpleNamespace(sessions_dir=self.claude / "sessions", projects_dir=self.claude / "projects", sala_state_dir=self.state,
-                                        sleep_dir=base / "no-sleeping", pane_map=base / "no-pane-map.tsv")
+                                        sleep_dir=base / "no-sleeping", pane_map=base / "no-pane-map.tsv",
+                                        tmux_socket_name="salaweb-pytest-unused")
         self.n = 0
+        self.rows: dict[str, dict] = {}
+
+    def register(self, name: str, sid: str) -> None:
+        """sala's registry: the session `name` has the conversation."""
+        new = {"id": f"row-{name}", "name": name, "state": "live", "transcripts": []}
+        self.rows.setdefault(name, new)["transcripts"].append({"id": sid})
+        (self.state / "sessions.json").write_text(json.dumps({"sessions": {r["id"]: r for r in self.rows.values()}}))
 
     def session(self, name: str, replies: list[str], alive: bool = False, hook: list[tuple[str, int]] | None = None, minute: int = 5) -> str:
-        """A session `name`: a registry row (a live process or a dead one), a transcript that ends in `replies`, and a store holding `hook` (text, ts) lines."""
+        """A session `name`: its row in sala's registry and in the CLI's (a live process or a dead one), a transcript
+        that ends in `replies`, and a store holding `hook` (text, ts) lines."""
         self.n += 1
         sid = f"{self.n:08d}-2222-3333-4444-555555555555"
         pid = os.getpid() if alive else _dead_pid()
         (self.claude / "sessions" / f"{pid}-{self.n}.json").write_text(json.dumps(
             {"pid": pid, "sessionId": sid, "name": name, "cwd": CWD, "status": "idle", "procStart": S.proc_start(pid) if alive else "1"}))
+        self.register(name, sid)
         lines = [human("hello", 1)] + [assistant(t, minute + i) for i, t in enumerate(replies)]
         p = self.claude / "projects" / TR.project_slug(CWD) / f"{sid}.jsonl"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -187,9 +197,11 @@ def test_tick_over_70_sessions_is_fast(w):
 def test_session_with_only_an_old_name_file_is_adopted_and_its_reply_is_not_doubled(w):
     """A reply kept under a name the session had: reconcile moves that file under the session's id, sees the reply there, and writes nothing."""
     rid = str(uuid.uuid4())
-    w.session("demo-b", ["The tide chart is updated."], minute=6)      # the transcript's reply is stamped at the stored line's minute: reconcile reaches the duplicate check
+    # the transcript's reply is stamped at the stored line's minute: reconcile reaches the duplicate check
+    sid = w.session("demo-b", ["The tide chart is updated."], minute=6)
     CS.write_reply(w.state, "demo-a", "The tide chart is updated.", ts_ms=REPLY_TS)      # written before the registry knew the session: under the old name
-    (w.state / "sessions.json").write_text(json.dumps({"sessions": {rid: {"id": rid, "name": "demo-b", "state": "live", "aliases": ["demo-a"]}}}))
+    row = {"id": rid, "name": "demo-b", "state": "live", "aliases": ["demo-a"], "transcripts": [{"id": sid}]}
+    (w.state / "sessions.json").write_text(json.dumps({"sessions": {rid: row}}))
     old = CS._dir(w.state) / "demo-a.jsonl"
     before = old.read_bytes()
     assert w.tick() == []

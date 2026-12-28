@@ -39,3 +39,26 @@
 #ov-machines .mc-st { font-size: 12px; color: var(--faint); white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
 #ov-machines .mc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; }
 #ov-machines .mc-dot-online { background: var(--state-active); }
+
+/* the last 24 hours: use (accent) and waiting (text colour) as lines, overloaded readings shaded */
+#ov-machines .mc-hl { display: grid; gap: 4px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border); min-width: 0; }
+#ov-machines .mc-hlh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; }
+#ov-machines .mc-side { font-weight: 400; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+#ov-machines .mc-key { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--faint); }
+#ov-machines .mc-key span::before { content: ""; display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 4px; }
+#ov-machines .mc-k-use::before { background: var(--accent); }
+#ov-machines .mc-k-wait::before { background: var(--text); }
+#ov-machines .mc-key .mc-k-over::before { height: 8px; background: var(--error); opacity: .3; }
+#ov-machines .mc-hl-none { font-size: 12px; color: var(--faint); }
+#ov-machines .mc-m { display: grid; gap: 4px; min-width: 0; }
+#ov-machines .mc-mh { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; }
+#ov-machines .mc-vd { text-align: right; color: var(--faint); }
+#ov-machines .mc-vd-over { color: var(--error); font-weight: 600; }
+#ov-machines .mc-vd-busy { color: var(--call); }
+#ov-machines .mc-graph { width: 100%; height: 56px; overflow: visible; border-bottom: 1px solid var(--border); }
+#ov-machines .mc-graph path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+#ov-machines .mc-use { stroke: var(--accent); }
+#ov-machines .mc-wait { stroke: var(--text); }
+#ov-machines .mc-over { fill: var(--error); opacity: .2; }
+#ov-machines .mc-peak { font-size: 12px; color: var(--muted); }
+#ov-machines .mc-ax { display: flex; justify-content: space-between; font-size: 12px; color: var(--faint); }

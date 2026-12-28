@@ -427,7 +427,8 @@ mv_here() {
 # mv_taken_why <name> <uuid> [ours] → 0 with the reason when this machine has a session of that name, or the conversation. `ours`: the transfer has changed owner,
 # so a pane-map row on its conversation, and a tmux session with no claude in it, are what an earlier try left
 mv_taken_why() {
-    if ledger_frozen; then echo "its pane map is frozen"
+    if ! name_start_ok "$1"; then echo "$NAME_WHY"
+    elif ledger_frozen; then echo "its pane map is frozen"
     elif [ -e "$MV_OUT/$1/journal" ]; then echo "a move of '$1' away from there has not finished (salamander move --settle $1 there)"
     elif [ -n "$(ledger_row "$1")" ] && ! { [ -n "${3:-}" ] && [ "$(sidecar_uuid_for_session "$1")" = "$2" ]; }; then echo "its pane map already has '$1'"
     elif tmux has-session -t "=$1" 2>/dev/null && ! { [ -n "${3:-}" ] && [ -z "$(mv_pane_claudes "$1")" ]; }; then echo "a tmux session '$1' is already there"

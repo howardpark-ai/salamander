@@ -17,7 +17,7 @@ import shutil
 
 import pytest
 
-from conftest import advanced_on
+from conftest import SID, advanced_on
 from helpers_board_items_ui import wait_for
 from helpers_chat_layer_ui import append, write
 from helpers_chat_session_view_ui import DESKTOP, open_page
@@ -83,7 +83,7 @@ def test_an_open_plain_session_moves_to_its_new_name(served, browser, monkeypatc
     st = served["settings"].sala_state_dir       # sala's registry keeps the old name as an alias of the session (what api/resolve reads)
     st.mkdir(parents=True, exist_ok=True)
     row = {"id": "b" * 8 + "-0000-4000-8000-000000000002", "name": NEW, "aliases": [OLD], "project": "projects/demo-a", "role": "front", "state": "live",
-           "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": []}
+           "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": [{"id": SID}]}
     (st / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {row["id"]: row}}))
     browser.evaluate("loadSessions(); ''")
     assert wait_for(browser, f"state.selected === {NEW!r} && !!state.current && state.current.name === {NEW!r}", 15.0), browser.evaluate("state.selected")

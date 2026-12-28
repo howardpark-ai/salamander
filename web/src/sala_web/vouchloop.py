@@ -32,8 +32,7 @@ def _vouch_path(st, settings, s: S.Session) -> Path | None:
 
 
 def _vouch_targets(st, settings, r: dict) -> list[VCH.Target]:
-    live = S.read_live_sessions(settings)
-    S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json"))
+    live = [s for s in S.read_live_sessions(settings) if s.agent_id]   # a run sala never registered vouches for nobody
     return VCH.front_targets(live, r, lambda s: _vouch_path(st, settings, s))
 
 

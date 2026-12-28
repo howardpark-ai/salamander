@@ -42,7 +42,7 @@
 #SALA_PROMISE_ALERT_MINUTES=    # web UI: how long an answer promised in the chat (a promise record) may stay open before the lead of the session's project is told, once (never the owner, never the session itself). An alert delay only: the record stays open until the chat shows the answer. Default: 60
 # web UI: notifications (Web Push). Nothing is sent until a browser or the Android app turns them on (sidebar, Settings, Notifications), nor while a sala page is visible on any device. A change applies within seconds, no restart
 #SALA_PUSH_YOURMOVE=on            # a new item on the Your move list: on | off
-#SALA_PUSH_REPLIES=chat           # session replies: chat (every message from the session that the chat view shows, progress lines and questions included; in other sessions the final answer to a turn you typed) | mine (only final answers to turns you typed) | all (every final reply of every session) | off
+#SALA_PUSH_REPLIES=chat           # session replies: chat (every message from the session that the chat view shows, progress lines and questions included; in other sessions the final answer to a turn you typed) | mine (only final answers to turns you typed) | all (every final reply of every session) | off; only sessions sala registered ring
 #SALA_PUSH_SCHEDULED=on           # the reply to a scheduled turn ([scheduled-turn]): on | off
 #SALA_PUSH_PREVIEW=line           # what a notification shows: line (the reply's or item's first line) | kind (only what kind of event it is)
 #SALA_PUSH_QUIET=off              # quiet hours in SALA_TZ's zone: off | HH:MM-HH:MM, e.g. 23:00-07:00 (may cross midnight). What happens in them is sent once, combined, when they end
@@ -88,6 +88,13 @@
                                  #   (seconds the queue's runner waits for the asking session to end its turn)
 #SALA_NO_RELAUNCH=               # tmux sessions managed outside sala, space-separated, e.g. "pane-a": no recycle, revive, restore or reboot
                                  #   restore relaunches them (they say so and are never counted as skipped); a stopgap
+#SALA_NEVER_START_FILE=            # a file of session names THIS machine never starts or takes (another machine owns them): names split on spaces or lines,
+                                 #   `#` starts a comment. Spawn (--dry-run and the queued and auto spawns too), rename into, adopt, revive, restore, wake,
+                                 #   recycle and a move's receiving side refuse such a name and say which list. Listed but unreadable: nothing is refused by
+                                 #   it, the start says so on stderr and the watch posts it once. Unset (the default): nothing changes
+#SALA_ONLY_START_FILE=             # a file of the ONLY session names this machine may start or take, same format and same refusals (an auto engineer's
+                                 #   <lead>-N too, so list the numbers it may use). Listed but unreadable: NOTHING is started (the SALA_RC_SESSION pane
+                                 #   excepted, under either list). Unset (the default): nothing changes
 #SALA_LANE_API_KEY_FILE=~/.config/anthropic/api-key          # lanes (`sala lane`; lib/common.sh "lanes"): subscription-1 · subscription-2 · api · bedrock · aws-platform (the first two were called max and team: the old words are still read as them), the
                                  #   account or key a pane's claude runs on. api: the key file, read by the PANE'S shell at launch ($(cat <file>)
                                  #   on the typed line — sala never holds or logs the value); 0600, an absolute path with no shell-special characters

@@ -4,10 +4,12 @@
 # holds there. With the setting empty the lists are what they were. Names are invented (machines alpha-box and beta-box). A sandbox HOME and state dir;
 # a private tmux socket with no server, no claude.
 # Usage: bash tests/sharedmachines.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SHARED_MACHINES SALA_HEARTBEAT_STATE_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # ok/bad
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 fail=0
 HOME=$(mktemp -d); export HOME SALA_CONFIG=/dev/null
 exec 9< "$HOME"; command -v flock >/dev/null 2>&1 && flock -n 9   # held while the suite runs, so tmpfiles ageing leaves it
@@ -18,7 +20,7 @@ export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # no server ru
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # never the real server
 cleanup() { tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
 printf '#!/bin/sh\nexit 0\n' > "$HOME/claude"; chmod +x "$HOME/claude"; export SALA_CLAUDE="$HOME/claude"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 
 export SALA_FLEET_NAMES="$HOME/fleet-names.tsv"
 printf 'here.example\talpha-box\ta\nthere.example\tbeta-box\tb\n' > "$SALA_FLEET_NAMES"

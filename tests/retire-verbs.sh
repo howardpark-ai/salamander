@@ -17,43 +17,35 @@
 #     session, a prefix, a session still running something), the exact name;
 #   - forget-row: dry run and real (the row, lane and model rows), refusals (a live session either kind, no row, the RC name);
 #   - the queue (`sala op`): close-shell and forget-row are verbs with the same words rules, their plans are the dry runs, the new flags reach the marker.
-# Isolated HOME, a private tmux socket (sala-retverbs-<pid>), the compiled fake claude (tests/fake-claude.c), a stackshot stub (a script); nothing real is
+# Isolated HOME, a private tmux socket (sala-retire-verbs-<pid>), the compiled fake claude (tests/fake-claude.c), a stackshot stub (a script); nothing real is
 # touched. Every file, session and process it made is removed at the end, pass or fail.
 # Usage: bash tests/retire-verbs.sh   (exit 0 = pass; ~90 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME SALA_SESSION_ID SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT \
-      SALA_RELAUNCH_KIND SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH \
+unset SALA_SESSION_ID SALA_LOCK_WHO SALA_LOCK_WAIT \
+      SALA_RELAUNCH_KIND SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS \
       SALA_STACKSHOT_DIR SALA_STACKSHOT_CLIENT SALA_AGENT_CHECK_SCRIPT SALA_PROJECT_RECORD
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm, as_op_unit
-SANDBOX=""; SOCK="sala-retverbs-$$"; T="tmux -L $SOCK -f /dev/null"
-cleanup() {
+sandbox_init --tmux
+on_cleanup() {
     local e p
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    if [ -n "$SANDBOX" ]; then
-        for e in /proc/[0-9]*/exe; do   # only our own fakes and drivers, found by their exe (never by name)
-            [ "$e" -ef "$SANDBOX/.local/share/claude/versions/2.1.0-test" ] || [ "$e" -ef "$SANDBOX/.local/share/claude/versions/drv-bash" ] || continue
-            p=${e#/proc/}; kill -9 "${p%/exe}" 2>/dev/null
-        done
-        exec 8<&-; rm -rf "$SANDBOX" 2>/dev/null
-    fi; true
-}; trap cleanup EXIT   # set before the temp folder exists
-SANDBOX=$(mktemp -d); export HOME=$SANDBOX; export SALA_CONFIG=/dev/null
-exec 8< "$SANDBOX"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
+    for e in /proc/[0-9]*/exe; do   # only our own fakes and drivers, found by their exe (never by name)
+        [ "$e" -ef "$SANDBOX/.local/share/claude/versions/2.1.0-test" ] || [ "$e" -ef "$SANDBOX/.local/share/claude/versions/drv-bash" ] || continue
+        p=${e#/proc/}; kill -9 "${p%/exe}" 2>/dev/null
+    done
+}
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work" "$HOME/.local/share/claude/versions"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
+mkdir -p "$HOME/work" "$HOME/.local/share/claude/versions"
 # the fake claude lives where a real install does (the caller check trusts a claude by its exe path, common.sh claude_exe_trusted)
 cc -o "$HOME/.local/share/claude/versions/2.1.0-test" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 ln -sf "$HOME/.local/share/claude/versions/2.1.0-test" "$HOME/.local/bin/claude"
-export PATH="$HOME/.local/bin:$PATH"; export FAKE_LOG="$HOME/fake.log"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"   # no post leaves the box
-export SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
+export FAKE_LOG="$HOME/fake.log"
+export SALA_NOTIFY_CMD="cat >> $POSTS"   # posts with no separator between them, as this suite reads them
+export SALA_SNAPSHOT_CMD="touch $HOME/snap.done"
 export SALA_OP_STUCK=off SALA_OP_QUEUE=off   # a queued marker is written and nothing starts it
-SALA="$ROOT/bin/salamander"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-. "$ROOT/lib/common.sh"; MAP="$SALA_SIDECAR"
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # literal socket: the children run set -u
+lib_r common.sh; COMMON=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"; MAP="$SALA_SIDECAR"
 tmux new-session -d -s sala-test-anchor -c "$HOME/work"   # a plain shell that outlives every case
 OPS="$SALA_STATE_DIR/ops"
 row() { awk -F'\t' -v s="$1" '$1==s' "$MAP" 2>/dev/null; }

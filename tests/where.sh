@@ -15,6 +15,7 @@ set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_STATE_DIR SALA_REG_DIR SALA_MACHINE_FOLLOW_MACHINES SALA_WHERE_ENVIRON_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r where.py; export LIB_WHERE_PY_DIR=$LIB_DIR
 T=""
 cleanup() { [ -z "$T" ] || { exec 8<&-; rm -rf "$T" 2>/dev/null; }; true; }; trap cleanup EXIT
 T=$(mktemp -d "${TMPDIR:-/tmp}/where-XXXXXX")
@@ -104,9 +105,9 @@ out=$(TZ=Etc/UTC "$SALA" where); [[ $out == *"(told, 07:13 KST, "* ]] && [[ $out
 out=$(TZ=America/New_York "$SALA" where); [[ $out == *"(told, 07:13 KST, "* ]] && ok "same under another TZ" || bad "ny: $out"
 echo "-- the notice carries the KST time too"
 "$SALA" where clear >/dev/null 2>&1
-python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import where; where.post_notice("box-a", 1700000000)' "$ROOT/lib" >/dev/null 2>&1
+python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import where; where.post_notice("box-a", 1700000000)' "$LIB_WHERE_PY_DIR" >/dev/null 2>&1
 grep -q 'the owner is now on box-a (since 07:13 KST)' "$NF" && ! grep -q 'UTC' "$NF" && ok "notice: since 07:13 KST, no UTC" || bad "notice time: $(cat "$NF" 2>/dev/null)"
-TZ=Etc/UTC python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import where; assert where.clock(1700000000) == "07:13 KST"' "$ROOT/lib" && ok "clock() ignores TZ" || bad "clock under UTC"
+TZ=Etc/UTC python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import where; assert where.clock(1700000000) == "07:13 KST"' "$LIB_WHERE_PY_DIR" && ok "clock() ignores TZ" || bad "clock under UTC"
 "$SALA" where clear >/dev/null 2>&1
 
 echo "== clear"

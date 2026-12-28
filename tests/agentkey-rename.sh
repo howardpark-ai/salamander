@@ -4,11 +4,13 @@
 # A fake `ssh` stands for the key service (it logs its arguments and prints a FAKE key; the real issue and revoke are never run). Isolated HOME, a private tmux
 # socket, the compiled fake claude (tests/fake-claude.c).
 # Usage: bash tests/agentkey-rename.sh   (exit 0 = pass; ~40 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH SALA_CHAT_SESSION
 unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME; HOME=$(mktemp -d "${TMPDIR:-/tmp}/sala-agentkey-rename.XXXXXX")
 exec 8< "$HOME"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 FBIN="$HOME/.local/share/claude/versions/9.9.9"
@@ -50,7 +52,7 @@ SALA_HEARTBEAT_LETTER=a
 EOF
 printf '{"schema":1,"generated":"%s","board":"alpha","agents":{%s},"projects":{}}\n' "$(date -u +%FT%TZ)" \
     "$(for n in queued-old queued-new hand-old hand-new gone-agent far-agent earlier-name; do printf '"%s":{"board":"alpha"},' "$n"; done | sed 's/,$//')" > "$SALA_ROSTER_FILE"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 fail=0
 pane_args() { local p; p=$(claude_pid_under "$(tmux display -p -t "=$1:" '#{pane_pid}')"); [ -n "$p" ] && tr '\0' ' ' < "/proc/$p/cmdline"; }
 on_key() { [[ "$(pane_args "$1") " == *"--mcp-config $KD/$2.mcp.json "* ]]; }   # <session> <name>

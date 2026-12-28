@@ -4,8 +4,9 @@
 whose pid is this process and a sample transcript; `browser` drives a headless Chromium over --remote-debugging-pipe
 (JSON messages, NUL-separated, on fds 3 and 4), so no browser library is needed. A Chromium is looked for on PATH
 (chromium, chromium-browser, google-chrome) and in playwright's cache (~/.cache/ms-playwright, chrome-headless-shell);
-without one, or when it cannot start here, a test that asks for `browser` is skipped. Nothing here touches a tmux
-server: the page is only read, and the fake session points at no pane.
+without one, or when it cannot start here, a test that asks for `browser` is skipped, or fails where
+SALA_TEST_BROWSER=required. Nothing here touches a tmux server: the page is only read, and the fake session points at no
+pane.
 """
 
 from __future__ import annotations
@@ -729,18 +730,23 @@ def needs_own_chromium(request) -> bool:
     return _OWN_LAUNCH[path]
 
 
+def no_browser(why: str):
+    """Skips a page test on a machine with no usable browser; fails it where SALA_TEST_BROWSER=required."""
+    (pytest.fail if os.environ.get("SALA_TEST_BROWSER") == "required" else pytest.skip)(why)
+
+
 @pytest.fixture
 def browser(request):
     """A headless Chromium page at a phone's width (390 x 844), in a browser context of its own in the session's one Chromium; skipped
     when none is installed or it cannot start. A test file that reads the clipboard gets a Chromium of its own (needs_own_chromium)."""
     binary = chromium_binary()
     if not binary:
-        pytest.skip("no headless Chromium (chromium / google-chrome on PATH, or playwright's chrome-headless-shell)")
+        no_browser("no headless Chromium (chromium / google-chrome on PATH, or playwright's chrome-headless-shell)")
     if needs_own_chromium(request):
         try:
             c = CDP(binary, 390, 844)
         except RuntimeError as e:
-            pytest.skip(f"{binary} did not start headless here: {e}")
+            no_browser(f"{binary} did not start headless here: {e}")
         yield c
         c.close()
         return
@@ -752,6 +758,6 @@ def browser(request):
             c = CDP(binary, 390, 844, parent=SharedChromium.get(binary))
     except RuntimeError as e:
         SharedChromium.stop()
-        pytest.skip(f"{binary} did not start headless here: {e}")
+        no_browser(f"{binary} did not start headless here: {e}")
     yield c
     c.close()

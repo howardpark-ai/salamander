@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from conftest import NAME, transcript_file
+from conftest import NAME, SID, register_session, transcript_file
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import open_at
@@ -57,6 +57,7 @@ def test_only_what_was_sent_is_a_new_chat_line(served, browser, monkeypatch, tmp
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
     root = served["settings"].sala_state_dir
+    register_session(served, NAME, SID)      # the notifier rings a registered session only
     now = int(time.time())
     clock = [now - 60]
     transcript = []

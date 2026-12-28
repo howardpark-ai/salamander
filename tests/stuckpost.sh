@@ -17,10 +17,13 @@
 # a refusing client leaving the post, its dedup and the hook unharmed, a refused clear retried four times at most.
 # Isolated HOME, a private tmux server started with -f /dev/null, the compiled fake claude; no real session is touched.
 # Usage: bash tests/stuckpost.sh   (exit 0 = pass; ~20 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_RC_SESSION SALA_NO_RELAUNCH SALA_STUCK_POST SALA_STUCK_CONFIRM SALA_STUCK_RETRIES SALA_FLEET_HOSTS
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r stuck.sh; export LIB_STUCK=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
@@ -41,7 +44,7 @@ cleanup() {
     rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 mk() {  # <suffix> <uuid> [prompt file] — a fake claude in tmux session sala-test-<suffix>, wide enough that no dialog line wraps
     local n="$1" u="$2" pf="${3:-}"
     $T new-session -d -s "sala-test-$n" -x 160 -y 40 -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" ${pf:+-e FAKE_PROMPT_FILE="$pf"}
@@ -293,7 +296,7 @@ unset SALA_STACKSHOT_CLIENT
 [ -z "$(stv s.sala-test-stuck.hash)" ] && [ -z "$(stv s.sala-test-stuck.row)" ] && grep -q 'stuck: sala-test-stuck is gone — its record dropped' "$WLOG" && [ "$(posts)" = "$P_END" ] && ok "gone: the record dropped, logged, nothing posted" || bad "state: $(<"$STATE"); log: $(tail -2 "$WLOG")"
 
 echo "== the prompt box's border line is not part of the question"
-. "$ROOT/lib/stuck.sh"
+. "$LIB_STUCK"
 BD="$HOME/border-q.txt"
 dash=$(printf '╌%.0s' $(seq 1 150)); spaced=$(printf -- '- %.0s' $(seq 1 75))
 $T new-session -d -s sala-test-border -x 160 -y 40 -c "$HOME" "cat $BD; sleep 600"
@@ -539,7 +542,7 @@ waitfor "$T2 capture-pane -p -t probe | grep -q 'Do you want to proceed'" 20 || 
 probe() {  # <fleet socket> — what a probe's code does: source the libs, tmux reaching the probe's server, SALA_TMUX_SOCKET as given; prints the exit code of sq_send
     ( unset TMUX; export SALA_TMUX_SOCKET="$1" SALA_NOTIFY_CMD="cat >> $MARK" WLOG="$PLOG" SALA_STACKSHOT_CLIENT="$FC/client.py"
       eval "tmux() { command tmux -L $SOCK2 -f /dev/null \"\$@\"; }"
-      . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"
+      . "$LIB_COMMON"; . "$LIB_STUCK"
       sq_send "probe headline" "a bullet"; echo "send=$?"
       sq_row_open probe-sess s.probe %1 "Bash command · ls · Do you want to proceed?" )
 }
@@ -562,7 +565,7 @@ export SALA_STACKSHOT_CLIENT="$FC/client.py"   # (unset again by the real-client
 export SALA_ROSTER_FILE="$HOME/roster.json"
 printf '{"schema":1,"generated":"%s","board":"home","projects":{},"agents":{"sala-test-far":{"board":"other"},"sala-test-near":{"board":"home"}}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SALA_ROSTER_FILE"
 row() {  # <session> <open|settle> [summary] — sq_row_open / sq_settle as the watch calls them, under the fleet's socket
-    ( . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; on_fleet_server() { return 0; }
+    ( . "$LIB_COMMON"; . "$LIB_STUCK"; on_fleet_server() { return 0; }
       if [ "$2" = open ]; then sq_row_open "$1" "s.$1" %1 "${3:-Bash command · ls · Do you want to proceed?}"; else sq_settle "$1" "s.$1"; fi ) > "$HOME/row.out" 2>&1 || echo "row $1 $2: $(<"$HOME/row.out")"
 }
 for s in far:other near: unlisted:; do
@@ -584,7 +587,7 @@ echo "== a refusal is logged whole, the warnings ahead of it notwithstanding"
 grep -q 'terminal-prompt open failed (exit 1): stackshot: terminal prompt not opened \[400\] rrr.*END-OF-REASON' "$WLOG" && ok "the whole refusal, first on the line" || bad "log: $(grep 'terminal-prompt open failed' "$WLOG" | tail -1 | cut -c1-400)"
 
 echo "== the board-choice seam gets SALA_QUESTION_PROJECT, set in the config and never exported"
-r=$( unset SALA_QUESTION_PROJECT; . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"
+r=$( unset SALA_QUESTION_PROJECT; . "$LIB_COMMON"; . "$LIB_STUCK"
      SALA_QUESTION_PROJECT=projects/example SALA_CHOICE_RAISE_CMD='printf "project=%s" "$SALA_QUESTION_PROJECT"'; sq_board_run RAISE </dev/null )
 [ "$r" = "project=projects/example" ] && ok "the seam's command sees it" || bad "seam: $r"
 
@@ -647,7 +650,7 @@ put() {  # <text the screen ends with> — the screen on stdin, up in the pane a
     { printf '\033[H\033[2J'; cat; } > "$MF"; : > "$KL"; tmux send-keys -t sala-test-dlg Enter
     waitfor "screen dlg | grep -q '$1'" 20 || bad "the screen did not show: $(screen dlg)"
 }
-kind() { ( unset SALA_LANE_MODELS_SET; export SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6; . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; sq_heal_kind sala-test-dlg "$(pane dlg)" ); }
+kind() { ( unset SALA_LANE_MODELS_SET; export SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6; . "$LIB_COMMON"; . "$LIB_STUCK"; sq_heal_kind sala-test-dlg "$(pane dlg)" ); }
 quoted() {  # <kind> <footer word> <prompt text>
     printf '%s\n' "$3" | put "$2"
     [ "$(kind)" = "$1" ] && ok "a 98-row pane: the $1 prompt alone is read" || bad "the $1 fixture alone is not read: $(screen dlg)"

@@ -14,6 +14,15 @@ our queue runners while at least 8 of them are free, else hosted. (`web-shard` r
 (`hosted-setup.sh` warns on another). A `suites-shard` job, hosted or self-hosted, runs two suites per CPU at once and never more than 8 (passed as `tests/run.sh -j`), not all of them.
 Several runners can share one machine, so at most one `suites-shard` job per 10 CPUs (at least one) runs its suites on a machine at a time (`.github/scripts/suite-slot.sh`: a `flock` per slot, under the runners' shared `HOME`). A job with no free slot waits, says so in its log, and after 30 minutes runs anyway. A merge-queue job (event `merge_group`, or a push to `queue/**`) goes first: while one waits, no other job on that machine takes a slot. A hosted runner has one job and never waits. The limit holds between runners of one user; runners under different users do not see each other's slots.
 
+**A VM builder's branches.** A builder in a VM makes branches that are pushed as `vm/<vm-name>/<branch>`. Their code never runs on a self-hosted runner: not on the pull request, and not in any merge-queue entry that holds it, its own or a later one stacked on it. Whatever the variables above say:
+
+- `.github/workflows/route.yml` decides once a run. It is hosted, checks out nothing and answers `self_hosted`. Every job whose `runs-on:` can name a self-hosted runner needs it (`needs: route`) and starts the expression with `needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') ||`. A job added without that fails `tests/vmrunner.sh`. `runner-guard-selftest.yml` is left out: it runs on `repository_dispatch` only, from `main`'s copy.
+- A pull request: the head branch's name. A push or a manual run: hosted on `vm/**` and `queue/**`, so a `sala mq` entry is hosted.
+- An entry of GitHub's queue names no member's branch, so the decision walks its merge commits from the head down to `main` and reads the head branch of the pull request behind each one's second parent. A failed lookup, a commit that is not such a merge (another merge method), or a comparison longer than one reply is hosted.
+- What this rests on, outside these files: the delivery of a VM's branch refuses any change under `.github/` (a pull request runs its own copy of the workflows); every branch that carries a VM's commits is pushed under `vm/`, since the name is all GitHub sees; and no self-hosted runner carries the label `ubuntu-latest`, `windows-latest` or `macos-latest`.
+- So this holds only while the branch's workflows are unedited: a commit that reaches a `vm/` branch by another way and changes them can name any runner, and only a check on the runner itself holds against that.
+- Once reviewed and merged, the code is `main`'s, and `main`'s runs use the self-hosted runners as before.
+
 A hosted runner is a bare image, so a job that needs tools asks the local action `.github/actions/hosted-tools` (every step asks
 `runner.environment`). It installs, per job:
 

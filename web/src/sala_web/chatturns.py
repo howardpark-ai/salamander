@@ -81,6 +81,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import slashesc
 from . import transcript as TR
 
 WINDOW_FIRST = 2 << 20          # the first read from the end of the transcript, doubled until it reaches back far enough or hits the cap
@@ -145,7 +146,7 @@ def _texts(content: object) -> tuple[str, int]:
 
 
 def _clean(text: str) -> str:
-    return TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
+    return slashesc.unescape(TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()).strip()
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")   # what a line of the chat session may not hold

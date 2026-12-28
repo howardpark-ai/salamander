@@ -141,19 +141,18 @@ def parse(argv: list[str]) -> dict:
 
 
 def caller(state: Path) -> str:
-    """The chat session's name, when the calling session is it."""
+    """The chat session's name, when the calling session is it: the live registry row of the calling conversation, never the name the caller runs under."""
     sys.path.insert(0, str(HERE))
-    import chatstore as hook      # lib/chatstore.py: the hooks' reading of the live-session registry
-    from sala_web import chatstore as CS, config as CFG, sessionref
+    import chatstore as hook      # lib/chatstore.py: the hooks' identity check
+    from sala_web import config as CFG, sessionref
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
-    name = hook._name(os.environ.get("SALA_REG_DIR", ""), sid) if sid else ""
+    row = hook.registered(str(state), os.environ.get("SALA_REG_DIR", ""), sid) if sid else None
     chat = CFG.chat_session()
     if not chat:
         raise Refused("no chat session is configured (SALA_CHAT_SESSION)")
-    row = CS._writer_row(state, name) if name else None
-    if not name or not sessionref.is_ref(SimpleNamespace(name=name, agent_id=(row or {}).get("id")), chat):
-        raise Refused(f"only the chat session ({chat}) may send; this call is from {name or 'no session sala knows'}")
-    return name
+    if row is None or not sessionref.is_ref(SimpleNamespace(name=row["name"], agent_id=row["id"]), chat):
+        raise Refused(f"only the chat session ({chat}) may send; this call is from {row['name'] if row else 'no session sala knows'}")
+    return row["name"]
 
 
 def check(command: str, message: dict) -> None:

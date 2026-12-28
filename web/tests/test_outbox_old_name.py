@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 from sala_web import sessions as S
-from helpers_outbox_send import NAME, env  # noqa: F401  (the fixture)
+from helpers_outbox_send import NAME, SID, env  # noqa: F401  (the fixture)
 
 
 def registry(env, *rows):
@@ -15,8 +15,9 @@ def registry(env, *rows):
     (d / "sessions.json").write_text(json.dumps({"sessions": {r["id"]: r for r in rows}}))
 
 
-def row(rid, name, aliases):
-    return {"id": rid, "name": name, "pane": name, "state": "live", "aliases": list(aliases), "transcripts": []}
+def row(rid, name, aliases, conversation=SID):
+    return {"id": rid, "name": name, "pane": name, "state": "live", "aliases": list(aliases),
+            "transcripts": [{"id": conversation}]}
 
 
 def test_a_post_under_an_old_name_lands_in_the_list_of_the_current_name(env):
@@ -49,7 +50,7 @@ def test_the_current_name_still_works_and_says_nothing_of_a_rename(env):
 
 
 def test_an_old_name_two_sessions_share_matches_neither(env):
-    registry(env, row("demo-id-1", NAME, ["demo-a"]), row("demo-id-2", "demo-b", ["demo-a"]))
+    registry(env, row("demo-id-1", NAME, ["demo-a"]), row("demo-id-2", "demo-b", ["demo-a"], "demo-id-3"))
     ppid = os.getppid()                                                       # a second live process for a second session
     (env.claude / "sessions" / f"{ppid}.json").write_text(json.dumps({"pid": ppid, "sessionId": "demo-id-3", "cwd": "/tmp", "name": "demo-b",
                                                                       "status": "idle", "tmux": "demo-b:@1.%9", "procStart": S.proc_start(ppid)}))
@@ -59,6 +60,6 @@ def test_an_old_name_two_sessions_share_matches_neither(env):
 
 
 def test_a_live_name_wins_over_the_same_name_as_an_old_one(env):
-    registry(env, row("demo-id-1", "demo-b", [NAME]))
+    registry(env, row("demo-id-1", "demo-b", [NAME], "demo-id-3"), row("demo-id-2", NAME, []))
     assert env.post("hello").status_code == 200
     assert "renamedTo" not in env.client.post(f"/api/outbox/{NAME}", json={"text": "again"}).json()

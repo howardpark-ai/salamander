@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""machinehealth.py: each machine's CPU and memory over the last 24 hours, for the web Machines tab (docs/machine-health.md).
+
+  machinehealth.py sample [--dry-run]   one reading of every listed machine (a job runs it every 5 minutes): this box's /proc is read
+                                        here, another machine's over ssh with BatchMode (no prompt, no window, nothing installed).
+                                        --dry-run says whom it would ask and asks nobody.
+
+One file a machine, `<dir>/<name in lower case>.json` (SALA_MACHINE_HEALTH_DIR, else $XDG_STATE_HOME/machine-health):
+
+  {"schema": 1, "side": "linux" | "wsl", "last": {the last reading's raw counters}, "points": [[t, cpu, cpu_wait, mem, mem_wait, seconds], ...]}
+
+A point is the interval of `seconds` that ends at t (epoch s), its figures in percent: cpu = time the CPUs were busy (/proc/stat), cpu_wait = time at least one
+task waited for a CPU (PSI cpu `some`), mem = memory not available at t (MemTotal - MemAvailable), mem_wait = time every non-idle task
+was stalled on memory at once (PSI memory `full`). A wait is null on a kernel without PSI. Both waits come from PSI's cumulative
+`total=`, so nothing between two readings is missed. A machine that was not reached, restarted, or was last read more than MAX_STEP_S
+ago gets no point: a gap, never a zero. Points older than KEEP_S are dropped; a malformed stored point or reading is skipped.
+
+THE OVERLOAD RULE (work falling behind, as apart from high use): cpu_wait >= CPU_LIMIT or mem_wait >= MEM_LIMIT over one point.
+`some` and `full` are as the Linux kernel defines them (Documentation/accounting/psi, J. Weiner, April 2018,
+https://docs.kernel.org/accounting/psi.html); the two limits are sala's own choice, that document names none.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+PERIOD_S = 300
+MAX_STEP_S = 660            # two readings further apart than this make no point, and the graph's line breaks there
+WINDOW_S = 24 * 3600
+KEEP_S = 48 * 3600
+CPU_LIMIT = 50.0
+MEM_LIMIT = 10.0
+SSH_TIMEOUT = 30
+MAX_BYTES = 1024 * 1024
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+# POSIX sh, run as is on this box and on another over ssh's stdin; it only reads /proc
+PROBE = """cat /proc/sys/kernel/random/boot_id || exit 1
+cat /proc/sys/kernel/osrelease
+head -n 1 /proc/stat
+grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
+sed 's/^/psi-cpu /' /proc/pressure/cpu 2>/dev/null
+sed 's/^/psi-mem /' /proc/pressure/memory 2>/dev/null
+exit 0
+"""
+
+
+def _lib(file: str, name: str):
+    """A module of this folder loaded by path (machine-follow.py has a hyphen; the web app loads these files from outside)."""
+    mod = sys.modules.get(name)
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / file)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def parse(text: str, now: float) -> dict | None:
+    """The PROBE's output as one raw reading; None when it is not a Linux machine's."""
+    lines = text.splitlines()
+    try:
+        raw = {"t": int(now), "boot": lines[0].strip(), "side": "wsl" if "microsoft" in lines[1].lower() else "linux",
+               "cpu_us": None, "mem_us": None}
+        mem = {}
+        for ln in lines[2:]:
+            w = ln.split()
+            if w[0] == "cpu":          # user nice system idle iowait irq softirq steal (guest time is inside user)
+                ticks = [int(x) for x in w[1:9]]
+                raw["total"] = sum(ticks)
+                raw["busy"] = raw["total"] - ticks[3] - ticks[4]
+            elif w[0] in ("MemTotal:", "MemAvailable:"):
+                mem[w[0]] = int(w[1])
+            elif (w[0], w[1]) == ("psi-cpu", "some"):
+                raw["cpu_us"] = int(w[-1].removeprefix("total="))
+            elif (w[0], w[1]) == ("psi-mem", "full"):
+                raw["mem_us"] = int(w[-1].removeprefix("total="))
+        raw["mem"] = round(100 * (1 - mem["MemAvailable:"] / mem["MemTotal:"]), 1)
+        return raw if raw["boot"] and "busy" in raw else None
+    except (IndexError, KeyError, ValueError, ZeroDivisionError):
+        return None
+
+
+def point(last: dict | None, raw: dict) -> list | None:
+    """The point between two readings, or None where there is none to give (see the module's head)."""
+    if not last or last.get("boot") != raw["boot"]:
+        return None
+    dt = raw["t"] - last.get("t", 0)
+    ticks = raw["total"] - last.get("total", 0)
+    if not 0 < dt <= MAX_STEP_S or ticks <= 0:
+        return None
+
+    def wait(key: str) -> float | None:
+        a, b = last.get(key), raw[key]
+        return None if a is None or b is None or b < a else round(min(100.0, (b - a) / (dt * 10_000)), 1)
+
+    cpu = round(max(0.0, min(100.0, 100 * (raw["busy"] - last["busy"]) / ticks)), 1)
+    return [raw["t"], cpu, wait("cpu_us"), raw["mem"], wait("mem_us"), dt]
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float))
+
+
+def _good_point(p) -> bool:
+    return isinstance(p, list) and len(p) == 6 and all(_num(p[i]) for i in (0, 1, 3, 5)) and all(p[i] is None or _num(p[i]) for i in (2, 4))
+
+
+def _good_last(r) -> bool:
+    return (isinstance(r, dict) and isinstance(r.get("boot"), str) and all(_num(r.get(k)) for k in ("t", "total", "busy", "mem"))
+            and all(r.get(k) is None or _num(r[k]) for k in ("cpu_us", "mem_us")))
+
+
+def read_doc(path: Path) -> dict:
+    """A machine's file; {} when it is missing, too big or not one. What is malformed inside it is left out."""
+    try:
+        if path.stat().st_size > MAX_BYTES:
+            return {}
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(doc, dict) or doc.get("schema") != 1:
+        return {}
+    points = doc.get("points")
+    doc["points"] = [p for p in points if _good_point(p)] if isinstance(points, list) else []
+    if not _good_last(doc.get("last")):
+        doc.pop("last", None)
+    return doc
+
+
+def doc_path(folder: Path, name: str) -> Path | None:
+    return folder / f"{name.lower()}.json" if NAME_RE.fullmatch(name) else None
+
+
+def record(folder: Path, name: str, raw: dict) -> None:
+    path = doc_path(folder, name)
+    if path is None:
+        return
+    doc = read_doc(path)
+    points = [p for p in doc.get("points", []) if p[0] > raw["t"] - KEEP_S]
+    new = point(doc.get("last"), raw)
+    if new:
+        points.append(new)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "side": raw["side"], "last": raw, "points": points}, f, separators=(",", ":"))
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _over(p: list, i: int, limit: float) -> bool:
+    return p[i] is not None and p[i] >= limit
+
+
+def view(doc: dict, now: float) -> dict | None:
+    """What the page draws for one machine: the last 24 hours' points and, for cpu and mem, the peak of use ([t, %, overloaded then]),
+    the peak of waiting ([t, %] or null without PSI) and the seconds spent overloaded. None when there is no point in the window."""
+    points = [p for p in doc.get("points", []) if now - WINDOW_S < p[0] <= now + PERIOD_S]
+    if not points:
+        return None
+    out = {"side": "wsl" if doc.get("side") == "wsl" else "linux", "from": now - WINDOW_S, "to": now,
+           "maxStep": MAX_STEP_S, "points": points}
+    for key, use, wait, limit in (("cpu", 1, 2, CPU_LIMIT), ("mem", 3, 4, MEM_LIMIT)):
+        top = max(points, key=lambda p: p[use])
+        waited = [p for p in points if p[wait] is not None]
+        worst = max(waited, key=lambda p: p[wait]) if waited else None
+        out[key] = {"limit": limit, "use": [top[0], top[use], _over(top, wait, limit)], "wait": [worst[0], worst[wait]] if worst else None,
+                    "overS": sum(p[5] for p in points if _over(p, wait, limit))}
+    return out
+
+
+# ---- the job ---------------------------------------------------------------------------------------------------------
+
+def state_dir(setting) -> Path:
+    v = setting("SALA_MACHINE_HEALTH_DIR")
+    if v:
+        return Path(v).expanduser()
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "machine-health"
+
+
+def targets(setting) -> list[tuple[str, str | None]]:
+    """(name, ssh target) for every machine the Machines tab lists; "" is this box, None a machine with no way to reach it (no `Host`
+    alias in the ssh file and not tagged as a fleet host)."""
+    m = _lib("machines.py", "sala_lib_machines")
+    names = setting("SALA_FLEET_NAMES") or None
+    here = {n.lower() for n in m.self_names()}
+    out = []
+    for e in m.shown(m.machine_list(names, setting("SALA_MACHINE_FOLLOW_MACHINES") or None), names):
+        if {e["name"].lower(), e["hostname"].lower()} & here:
+            out.append((e["name"], ""))
+        else:
+            out.append((e["name"], e["ssh"] or (e["name"] if m.FLEET_HOST_TAG in e["tags"] else None)))
+    return out
+
+
+def _ask(target: str, command: str) -> tuple[int | None, str]:
+    """`command` on `target` ("" = `sh -s` here) with the PROBE on stdin: (exit code, stdout); (None, "") when it could not run."""
+    argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, command] if target else ["sh", "-s"]
+    try:
+        r = subprocess.run(argv, input=PROBE, capture_output=True, text=True, errors="replace", timeout=SSH_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+    return r.returncode, r.stdout if r.returncode == 0 else ""
+
+
+def probe(target: str) -> str:
+    """The PROBE's output from `target` ("" = here); "" when it did not answer. ssh's own messages are not kept: they name addresses.
+    A Windows machine's ssh login answers with a Windows command interpreter, where `sh` fails: when the other side was reached and the
+    command failed (ssh's own failure is 255), the probe is asked of a WSL distribution that is already running. A stopped WSL is left
+    stopped (no reading): started for each sample it would boot and shut down again between two, and no two readings would share a boot."""
+    rc, out = _ask(target, "sh -s")
+    if not target or rc in (None, 0, 255):
+        return out
+    running = _ask(target, "wsl.exe --list --running --quiet")[1].replace("\0", "").splitlines()  # wsl.exe writes UTF-16
+    distro = next((ln.strip() for ln in running if NAME_RE.fullmatch(ln.strip())), None)
+    return _ask(target, f"wsl.exe -d {distro} -e sh -s")[1] if distro else ""
+
+
+def sample(dry: bool = False) -> int:
+    setting = _lib("machine-follow.py", "sala_lib_machine_follow").sala_setting
+    listed = targets(setting)
+    if not listed:
+        print("machine-health: no machine listed (SALA_FLEET_NAMES)", file=sys.stderr)
+        return 1
+    if dry:
+        for name, target in listed:
+            print(f"{name}: {'this box' if target == '' else 'no way to reach it' if target is None else 'over ssh'}")
+        return 0
+    folder = state_dir(setting)
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("machine-health: another run holds the lock")
+            return 0
+
+        def one(item: tuple[str, str | None]) -> bool:
+            name, target = item
+            raw = parse(probe(target), time.time()) if target is not None else None
+            if not raw:
+                return False
+            try:
+                record(folder, name, raw)
+            except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as e:  # a bad file or a failed write is this machine's alone
+                print(f"machine-health: {name}: not recorded ({type(e).__name__})", file=sys.stderr)
+                return False
+            return True
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            read = list(pool.map(one, listed))
+    missed = [name for (name, _), ok in zip(listed, read, strict=True) if not ok]
+    print(f"machine-health: {sum(read)} of {len(listed)} read" + (f"; not read: {', '.join(missed)}" if missed else ""))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="machinehealth.py")
+    sub = ap.add_subparsers(dest="verb", required=True)
+    sub.add_parser("sample").add_argument("--dry-run", action="store_true")
+    return sample(ap.parse_args(argv).dry_run)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
