@@ -2,7 +2,8 @@
 """lib/movebundle.py: the files a session takes to another machine (lib/move.sh, `salamander move`). Standard library only.
 
   pack --out F --name N --uuid U --cwd D --awake 0|1 --lane L --model M --effort E --xfer X --sessions F --projects D --chat D --uploads D
-  verify --bundle F                  every member is the one its manifest names
+  verify --bundle F [--max-bytes N] [--name N --sessions F --map F --left A,B --projects D --chat D --uploads D]
+                                     every member is the one its manifest names; with a receiver's folders, it writes nothing that is not this session's
   held --name N --sessions F --outbox D              how many messages the web outbox still holds for the session
   get --bundle F KEY                 one value of the bundle's meta
   row --bundle F --out F             the session's registry row, 1 when it has none
@@ -31,6 +32,8 @@ import tempfile
 
 ROOTS = ("projects", "chat", "uploads")
 PART = ".move."   # a file still being written; never read, carried or put back
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+RUNS = (".git", ".claude", ".mcp.json")   # git and claude run what these say; no path of a bundle has one, in any case
 
 
 def files_under(root: str, path: str) -> list[str]:
@@ -77,11 +80,15 @@ def registry_row(path: str, name: str) -> dict | None:
     return live[-1] if live else None
 
 
+def chat_name(stem: str) -> re.Pattern:
+    return re.compile(re.escape(stem) + r"\.(jsonl|sends-only|sends-only\.shown|\d{4}-\d\d-\d\d\.\d+\.jsonl\.gz)")
+
+
 def chat_files(chat: str, stems: list) -> list[str]:
     """The chat store's files of a session (chatstore.py: under its registry id, else its name), and no other session's whose name begins the same."""
     out = []
     for stem in filter(None, stems):
-        own = re.compile(re.escape(stem) + r"\.(jsonl|sends-only|sends-only\.shown|\d{4}-\d\d-\d\d\.\d+\.jsonl\.gz)")
+        own = chat_name(stem)
         store = os.path.join(chat, "store")
         out += [os.path.join("store", n) for n in (os.listdir(store) if os.path.isdir(store) else []) if own.fullmatch(n)]
     return out
@@ -143,20 +150,39 @@ def pack(a) -> None:
     flush(a.out)   # a destination that lost its copy is sent this one again
 
 
-def safe(entry: dict) -> bool:
-    rel = entry.get("path", "")
-    return entry.get("root") in ROOTS and bool(rel) and not os.path.isabs(rel) and ".." not in rel.split("/")
+def conversations(meta: dict) -> set:
+    return {meta.get("uuid")} | {t.get("id") for t in (meta.get("row") or {}).get("transcripts") or []}
 
 
-def load(path: str):
+def safe(entry: dict, meta: dict) -> bool:
+    """A transcript of one of the session's conversations, a chat file of its own, or an upload; no part of the path is `..`, empty or one of RUNS."""
+    root, parts = entry.get("root"), str(entry.get("path", "")).split("/")
+    if root not in ROOTS or any(p in ("", ".", "..") or p.lower() in RUNS for p in parts):
+        return False
+    if root == "projects":
+        ids = {i for i in conversations(meta) if isinstance(i, str) and UUID.fullmatch(i)}
+        return len(parts) > 1 and bool(re.fullmatch(r"[A-Za-z0-9-]+", parts[0])) and (parts[1] in ids if len(parts) > 2 else parts[1].removesuffix(".jsonl") in ids and parts[1].endswith(".jsonl"))
+    if root == "chat":
+        stems = filter(None, [(meta.get("row") or {}).get("id"), meta.get("name")])
+        return len(parts) == 2 and parts[0] == "store" and any(chat_name(str(s)).fullmatch(parts[1]) for s in stems)
+    return True
+
+
+def load(path: str, limit: int = 0):
     """(meta, iterator of (entry, bytes)); every entry is checked against the manifest as it is read."""
     t = tarfile.open(path, "r:gz")
+    if limit:
+        total = 0
+        for member in t:   # by the headers, before anything is read into memory or written
+            total += member.size
+            if total > limit:
+                raise SystemExit(f"the bundle unpacks to more than {limit} bytes")
     meta = json.load(t.extractfile("meta.json"))
 
     def members():
         for n, entry in enumerate(meta["files"]):
-            if not safe(entry):
-                raise SystemExit(f"the bundle names a file outside its folders: {entry}")
+            if not safe(entry, meta):
+                raise SystemExit(f"the bundle names a file that a move does not write: {entry.get('root')}/{entry.get('path')}")
             data = t.extractfile(f"f/{n}").read()
             if hashlib.sha256(data).hexdigest() != entry["sha256"]:
                 raise SystemExit(f"checksum of {entry['path']} does not match")
@@ -165,9 +191,52 @@ def load(path: str):
     return meta, members()
 
 
+def not_another(meta: dict, a) -> None:
+    """Nothing the bundle names belongs to another session here. `--left` names the sessions that moved away and are not settled: their rows are stale."""
+    mine = {a.name, *a.left.split(",")}
+    row = meta.get("row")
+    if row and (row.get("name") != a.name or not isinstance(row.get("id"), str)):
+        raise SystemExit("the bundle's registry row is not this session's")
+    ids, rid = conversations(meta), (row or {}).get("id")
+    try:
+        with open(a.map, encoding="utf-8") as f:
+            panes = [line.rstrip("\n").split("\t") for line in f]
+    except FileNotFoundError:
+        panes = []
+    theirs = [c[0] for c in panes if len(c) > 1 and c[1] in ids]
+    try:
+        with open(a.sessions, encoding="utf-8") as f:
+            rows = json.load(f)["sessions"]
+    except FileNotFoundError:
+        rows = {}
+    theirs += [r.get("name") for i, r in rows.items() if r.get("state") == "live" and (i == rid or ids & {t.get("id") for t in r.get("transcripts") or []})]
+    for name in theirs:
+        if name not in mine:
+            raise SystemExit(f"the bundle names a conversation or a registry id of '{name}' here")
+
+
+def in_place(entry: dict, data: bytes, a) -> None:
+    """Nothing is written through a link under a root, and a transcript or an upload that is there is only ever added to."""
+    path = getattr(a, entry["root"])
+    for part in entry["path"].split("/"):
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            raise SystemExit(f"{path} is a link here: a move does not write through it")
+    if entry["root"] == "chat" or not os.path.exists(path):
+        return
+    with open(path, "rb") as f:
+        there = f.read(len(data))
+    if not data.startswith(there):
+        raise SystemExit(f"{path} is here with other content")
+
+
 def verify(a) -> None:
-    for _ in load(a.bundle)[1]:
-        pass
+    meta, members = load(a.bundle, a.max_bytes)
+    if a.projects:
+        not_another(meta, a)
+    for entry, data in members:
+        if a.projects:
+            in_place(entry, data, a)
 
 
 def get(a) -> None:
@@ -193,7 +262,7 @@ def grown(path: str, data: bytes) -> bool:
 
 
 def install(a) -> None:
-    verify(a)   # nothing is written from a bundle with one bad member
+    verify(a)   # nothing is written from a bundle with one bad member, or one that would write what is not this session's
     written = []
     for entry, data in load(a.bundle)[1]:
         dest = os.path.join(getattr(a, entry["root"]), entry["path"])
@@ -233,8 +302,9 @@ def shift(src: str, dst: str) -> None:
 
 def aside(a) -> None:
     moved = []
-    for entry in load(a.bundle)[0]["files"]:
-        if entry["root"] == "projects" and safe(entry):
+    meta = load(a.bundle)[0]
+    for entry in meta["files"]:
+        if entry["root"] == "projects" and safe(entry, meta):
             src, dst = os.path.join(a.projects, entry["path"]), os.path.join(a.into, entry["path"])
             shift(src, dst)
             moved += [dst, src]
@@ -256,9 +326,10 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="movebundle.py")
     p.add_argument("cmd", choices=["pack", "verify", "get", "row", "install", "aside", "restore", "held", "flush"])
     p.add_argument("paths", nargs="*")   # get: the key; flush: the paths
-    for opt in ("out", "bundle", "name", "uuid", "cwd", "awake", "lane", "model", "effort", "xfer", "sessions", "projects", "chat", "uploads", "into", "outbox"):
+    for opt in ("out", "bundle", "name", "uuid", "cwd", "awake", "lane", "model", "effort", "xfer", "sessions", "projects", "chat", "uploads", "into", "outbox", "map", "left"):
         p.add_argument("--" + opt, default="")
     p.add_argument("--from", dest="from_", default="")
+    p.add_argument("--max-bytes", type=int, default=0)
     a = p.parse_args()
     {"pack": pack, "verify": verify, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held, "flush": lambda a: flush(*a.paths)}[a.cmd](a)
 

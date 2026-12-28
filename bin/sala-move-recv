@@ -14,6 +14,6 @@ cmd=${SSH_ORIGINAL_COMMAND-}
 IFS=' ' read -r -a words <<< "$cmd"
 # the rejoined words must be the whole line: a newline, a tab or a doubled space is refused, not dropped
 [ "${words[*]}" = "$cmd" ] && move_args_ok "${words[@]}" || deny "not a move-recv command"
-unset SSH_ORIGINAL_COMMAND "${!LC_@}"   # sshd passes a caller's LANG and LC_* on (AcceptEnv)
+unset SSH_ORIGINAL_COMMAND SALA_MOVE_SETTLING "${!LC_@}"   # sshd passes a caller's LANG and LC_* on (AcceptEnv)
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH="$HOME/.local/bin:$PATH"
 exec "${self%/*}/salamander" move-recv "${words[@]}"

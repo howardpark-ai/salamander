@@ -56,12 +56,17 @@ and answers the server's address alone, so ssh does not go that way. The host it
    GUEST_ADDRESS is the address `vm/create.py` gave the guest. Put the VM's host key in that known-hosts file from the VM itself (`/etc/ssh/ssh_host_ed25519_key.pub`), under the name `sala-move-MACHINE`;
    an unknown or changed key is refused. A rebuilt VM has a new host key.
 
-4. In the operator machine's salamander config: `SALA_MOVE_TRANSPORT=` the full path of `bin/sala-move-ssh` (a path without spaces).
+4. In the operator machine's salamander config, and in the VM's: `SALA_MOVE_TRANSPORT=` the full path of `bin/sala-move-ssh` (a path without
+   spaces). `move-recv` refuses on a machine whose config names no transport. In the VM it opens nothing: the VM has no move key.
 
 ## What the move key can do
 
 Run `move-recv check`, `stage`, `finish` and `discard` in the VM, with a session name and a transfer id of the shapes `lib/move-args.sh` holds.
 No shell, no other verb, no file copy, no forwarding: the caller's command line reaches the receiving script as one string that no shell reads.
+`stage` takes a bundle only for a session the owner record has on its way to this machine. The bundle holds the transcripts of that session's
+conversations, its own chat files and uploads, and nothing else: no `.git`, `.claude` or `.mcp.json` in any path, nothing through a link, no
+change to a file there other than adding to it (chat files aside), no other session's conversation or registry id. The session is never
+resumed inside a folder a move writes. A bundle may take `SALA_MOVE_MAX_MB` (4096) and always leaves 100 MB of disk free.
 It can still do what a move does: whoever holds the key can install a conversation in the VM and have it resumed, so guard it as access to the
 VM's account.
 

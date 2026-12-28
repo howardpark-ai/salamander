@@ -443,7 +443,11 @@ with tarfile.open(sys.argv[1], "w:gz") as t:
     i = tarfile.TarInfo("meta.json"); i.size = len(data); t.addfile(i, io.BytesIO(data))
 PY
 }
+record_put() {  # <name> <machine> <state>
+    python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":sys.argv[3],"epoch":3,"state":sys.argv[4]}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" "$@"
+}
 badbundle "$BASE/bad.tgz" $N-bad
+record_put $N-bad box-1 moving; record_put $N-cut box-1 moving
 OUT=$(sala 2 move-recv stage $N-bad t1 < "$BASE/bad.tgz" 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "conversation id" && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-bad" ] && ok "stage refuses it and leaves no folder" || bad "stage (rc=$rc): $OUT"
 OUT=$(head -c 100 "$BASE/bad.tgz" | sala 2 move-recv stage $N-cut t1 2>&1); rc=$?
@@ -573,6 +577,122 @@ OUT=$(sala 2 move --settle $N-p4 2>&1); rc=$?
 OUT=$(sala 1 move --settle $N-p4 2>&1)
 settled p4 73 2 && ok "and the source sends the bundle again" || bad "resend: $OUT $(state p4 73)"
 drop p4
+
+echo "== a journal that is gone: one more settle finishes what the first could not"
+export SALA_EXIT_WAIT=5
+new p6 75 || exit 1
+SALA_MOVE_STOP_AT=after-aside sala 1 move $N-p6 --to box-2 >/dev/null 2>&1
+rm -f "${S1:?}/moves/$N-p6/journal"
+"$BASE/on" 1 bash -c 'tmux new-session -d -s holder -c "$1" -e FAKE_SESSION_ID="$2" -e FAKE_NAME=holder && tmux send-keys -t holder claude Enter' _ "$WORK" "$(uuid 75)"
+waitfor "[ \"\$(claudes 1 $(uuid 75))\" = 1 ]" 40 || bad "no claude elsewhere"
+OUT=$(sala 1 move --settle $N-p6 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "not running" && ok "it says the session is not running yet" || bad "first settle (rc=$rc): $OUT $(state p6 75)"
+tm 1 kill-session -t =holder; waitfor "[ \"\$(claudes 1 $(uuid 75))\" = 0 ]" 20
+OUT=$(sala 1 move --settle $N-p6 2>&1); rc=$?
+sala 2 move --settle $N-p6 >/dev/null 2>&1   # the copy staged over there, which a lost journal cannot name
+[ "$rc" = 0 ] && settled p6 75 1 && ok "the next settle resumes it" || bad "second settle (rc=$rc): $OUT $(state p6 75)"
+drop p6
+unset SALA_EXIT_WAIT
+
+echo "== a journal that is gone while the owner server is down: nothing is removed"
+new p7 76 || exit 1
+SALA_MOVE_STOP_AT=after-pack sala 1 move $N-p7 --to box-2 >/dev/null 2>&1
+rm -f "${S1:?}/moves/$N-p7/journal"; touch "$BASE/srv/down"
+OUT=$(sala 1 move --settle $N-p7 2>&1); rc=$?
+rm -f "${BASE:?}/srv/down"
+[ "$rc" != 0 ] && [ -f "$S1/moves/$N-p7/bundle" ] && ! has "$OUT" "no unfinished move" && ok "the bundle stays and it says it cannot tell" || bad "server down (rc=$rc): $OUT $(state p7 76)"
+OUT=$(sala 1 move --settle $N-p7 2>&1); settled p7 76 1 && ok "and one settle undoes it once the server answers" || bad "after: $OUT $(state p7 76)"
+drop p7
+
+echo "== a journal that is gone, and a commit that lands while the source undoes: the record is taken back first"
+new p8 77 || exit 1
+SALA_MOVE_STOP_AT=after-aside sala 1 move $N-p8 --to box-2 >/dev/null 2>&1
+rm -f "${S1:?}/moves/$N-p8/journal"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); json.dump([sys.argv[2], d[sys.argv[2]]["epoch"], "box-2"], open(sys.argv[3],"w"))' "$BASE/srv/owners.json" $N-p8 "$BASE/srv/late.restore"
+OUT=$(sala 1 move --settle $N-p8 2>&1); sala 2 move --settle $N-p8 >/dev/null 2>&1
+settled p8 77 1 && ok "the late commit is refused: it stays and runs here" || bad "late commit on a lost journal: $OUT $(state p8 77)"
+rm -f "${BASE:?}/srv/late.restore"; drop p8
+
+echo "== move-recv is off where no transport is configured, and settle still finishes there"
+OUT=$(SALA_MOVE_TRANSPORT='' on 2 env SSH_ORIGINAL_COMMAND="check $N-off" "$ROOT/bin/sala-move-recv" </dev/null 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "SALA_MOVE_TRANSPORT is not set" && ok "the forced command refuses check" || bad "off check (rc=$rc): $OUT"
+record_put $N-off box-1 moving
+OUT=$(SALA_MOVE_TRANSPORT='' on 2 env SSH_ORIGINAL_COMMAND="stage $N-off $(uuid 1)" "$ROOT/bin/sala-move-recv" </dev/null 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "SALA_MOVE_TRANSPORT is not set" && [ ! -e "$S2/moves-in/$N-off" ] && ok "and stage" || bad "off stage (rc=$rc): $OUT"
+new p9 78 || exit 1
+DEST_STOP=dest-mid-install sala 1 move $N-p9 --to box-2 >/dev/null 2>&1
+OUT=$(SALA_MOVE_TRANSPORT='' sala 2 move --settle $N-p9 2>&1); OUT+=$'\n'$(sala 1 move --settle $N-p9 2>&1)
+settled p9 78 2 && ok "settle there finishes what was staged" || bad "settle with no transport: $OUT $(state p9 78)"
+drop p9
+
+echo "== stage takes a bundle only for a session on its way here, of a bounded size, that writes only what a move writes"
+new own 79 || exit 1   # another session, living on box-2: nothing a bundle names may be its
+OWNID=$(sala 1 move $N-own --to box-2 >/dev/null 2>&1; rowid 2 $N-own)
+[ -n "$OWNID" ] || bad "no session on box-2 to protect"
+EVIL=$N-evil; EU=$(uuid 80); H2="$BASE/h2"
+mkb() {  # <cwd> <row id, or -> <root> <path> [<size> <random|zero>] → $BASE/evil.tgz
+    python3 -I - "$BASE/evil.tgz" "$EVIL" "$EU" "$@" <<'PY'
+import hashlib, io, json, os, sys, tarfile
+out, name, uuid, cwd, rid, root, path, *size = sys.argv[1:]
+data = (os.urandom(int(size[0])) if size[1] == "random" else bytes(int(size[0]))) if size else b"x\n"
+row = None if rid == "-" else {"id": rid, "name": name, "transcripts": []}
+meta = {"name": name, "uuid": uuid, "cwd": cwd, "awake": "0", "lane": "", "model": "", "effort": "", "xfer": "00000000-0000-4000-8000-000000000000", "row": row,
+        "files": [{"root": root, "path": path, "sha256": hashlib.sha256(data).hexdigest(), "mtime_ns": 0}]}
+with tarfile.open(out, "w:gz") as t:
+    for n, b in (("meta.json", json.dumps(meta).encode()), ("f/0", data)):
+        i = tarfile.TarInfo(n); i.size = len(b); t.addfile(i, io.BytesIO(b))
+PY
+}
+staged() { sala 2 move-recv stage $EVIL 00000000-0000-4000-8000-000000000000 < "$BASE/evil.tgz" 2>&1; }
+taken() {  # <what> <text expected> <mkb args…> → refused, and nothing is kept
+    local what=$1 want=$2 out rc; shift 2; mkb "$@"; out=$(staged); rc=$?
+    [ "$rc" != 0 ] && has "$out" "$want" && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: $what" || bad "$what (rc=$rc): $out"
+}
+mkb "$WORK" - projects "$SLUG/$EU.jsonl"
+record_put $EVIL box-2 moving; OUT=$(staged) && bad "a record moving here took it: $OUT"
+record_put $EVIL box-1 owned; OUT=$(staged); [ $? != 0 ] && has "$OUT" "on its way" && ok "refused: a session that is not on its way here" || bad "owned elsewhere: $OUT"
+record_put $EVIL box-1 moving; OUT=$(staged) && ok "a sound bundle of a session on its way is taken" || bad "sound bundle: $OUT"
+rm -rf "${S2:?}/moves-in/$EVIL"
+W="not one a move writes"
+taken "git config in the memory folder" "a move does not write" "$WORK" - projects "$SLUG/memory/.git/config"
+taken ".git under a conversation, in capitals" "a move does not write" "$WORK" - projects "$SLUG/$EU/.GIT/config"
+taken "a .claude folder among the uploads" "a move does not write" "$WORK" - uploads "d/.Claude/settings.json"
+taken "an .mcp.json among the uploads" "a move does not write" "$WORK" - uploads "d/.mcp.json"
+taken "a memory file" "a move does not write" "$WORK" - projects "$SLUG/memory/MEMORY.md"
+taken "another conversation's transcript" "a move does not write" "$WORK" - projects "$SLUG/$(uuid 81).jsonl"
+taken "another session's chat file" "a move does not write" "$WORK" - chat "store/$OWNID.jsonl"
+taken "another session's registry id" "of '$N-own' here" "$WORK" "$OWNID" projects "$SLUG/$EU.jsonl"
+EU=$(uuid 79); taken "another session's conversation" "of '$N-own' here" "$WORK" - projects "$SLUG/$EU.jsonl"; EU=$(uuid 80)
+mkdir -p "$BASE/target" "$H2/.local/state/sala-web/uploads"; ln -s "$BASE/target" "$H2/.claude/projects/linked"; ln -s "$BASE/target" "$H2/.local/state/sala-web/uploads/linked"
+taken "a write through a linked project folder" "is a link" "$WORK" - projects "linked/$EU.jsonl"
+taken "a write through a linked upload folder" "is a link" "$WORK" - uploads "linked/f"
+[ -z "$(ls -A "$BASE/target")" ] || bad "something was written through a link"
+echo keep > "$H2/.local/state/sala-web/uploads/kept"
+taken "an upload that is there with other content" "other content" "$WORK" - uploads "kept"
+mkdir -p "$H2/.local/state/sala-web/uploads/d"
+taken "a folder among the uploads to resume in" "may not run in" "$H2/.local/state/sala-web/uploads/d" - uploads "d/CLAUDE.md"
+taken "a relative folder to resume in" "may not run in" "work" - projects "$SLUG/$EU.jsonl"
+export SALA_MOVE_MAX_MB=1
+taken "a bundle over the size limit" "is larger than" "$WORK" - uploads "big" 2000000 random
+taken "a small bundle that unpacks over the limit" "unpacks to more than" "$WORK" - uploads "big" 4000000 zero
+unset SALA_MOVE_MAX_MB
+# finish checks again: a folder that became a link after the bundle was staged
+mkb "$WORK" - projects "later/$EU.jsonl"; OUT=$(staged) || bad "stage: $OUT"
+ln -s "$BASE/target" "$H2/.claude/projects/later"; record_put $EVIL box-2 owned
+OUT=$(sala 2 move-recv finish $EVIL 00000000-0000-4000-8000-000000000000 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "is a link" && [ -z "$(ls -A "$BASE/target")" ] && ok "finish refuses a link made since" || bad "finish through a link (rc=$rc): $OUT"
+rm -rf "${S2:?}/moves-in/$EVIL"; rm -f "${H2:?}/.claude/projects/linked" "${H2:?}/.claude/projects/later" "${H2:?}/.local/state/sala-web/uploads/linked" "${H2:?}/.local/state/sala-web/uploads/kept"
+drop own
+
+echo "== the memory pull on arrival runs no hook of the memory folder"
+git init -q --bare "$BASE/mem.git" && git clone -q "$BASE/mem.git" "$BASE/mem-src" 2>/dev/null && git -C "$BASE/mem-src" commit -q --allow-empty -m one && git -C "$BASE/mem-src" push -q origin HEAD 2>/dev/null &&
+    git clone -q "$BASE/mem.git" "$H2/.claude/projects/$SLUG/memory" 2>/dev/null && echo two > "$BASE/mem-src/note" && git -C "$BASE/mem-src" add note &&
+    git -C "$BASE/mem-src" commit -qm two && git -C "$BASE/mem-src" push -q origin HEAD 2>/dev/null || bad "the memory repo could not be made"
+printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$BASE" > "$H2/.claude/projects/$SLUG/memory/.git/hooks/post-merge"; chmod +x "$H2/.claude/projects/$SLUG/memory/.git/hooks/post-merge"
+new mem 82 || exit 1
+OUT=$(sala 1 move $N-mem --to box-2 2>&1)
+[ -f "$H2/.claude/projects/$SLUG/memory/note" ] && [ ! -e "$BASE/hook-ran" ] && ok "pulled, and no hook ran" || bad "memory pull: $(ls "$H2/.claude/projects/$SLUG/memory"; [ -e "$BASE/hook-ran" ] && echo hook ran): $OUT"
+drop mem; rm -rf "${BASE:?}/h2/.claude/projects/$SLUG/memory"
 
 echo "== the destination settles alone when the source is gone after the commit"
 new z 30 || exit 1

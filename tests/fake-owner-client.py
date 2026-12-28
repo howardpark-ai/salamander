@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A fake stackshot client.py for tests/owner.sh, tests/owner-start.sh and tests/move.sh: the calls lib/owner.py makes, `get owners` and `post owner claim|release|rename|set`, with the real ones' exit codes
 (0 done, 3 the server refused, 1 no answer). `post project-agent` (the spawn gate's registration) is always refused. Records live in $FAKE_OWNER_DIR/owners.json; this machine is $FAKE_OWNER_ME (`box-one` when unset). A file $FAKE_OWNER_DIR/down stands for a server
-that does not answer, $FAKE_OWNER_DIR/deny for one that refuses this machine's token, $FAKE_OWNER_DIR/status for one that answers with the HTTP status written in it, $FAKE_OWNER_DIR/norelease for one that has no release; $FAKE_OWNER_DIR/late loses the answer of the next `set` to another machine and applies it later. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
+that does not answer, $FAKE_OWNER_DIR/deny for one that refuses this machine's token, $FAKE_OWNER_DIR/status for one that answers with the HTTP status written in it, $FAKE_OWNER_DIR/norelease for one that has no release; $FAKE_OWNER_DIR/late loses the answer of the next `set` to another machine and applies it later; $FAKE_OWNER_DIR/late.restore (JSON [name, epoch, machine]) is a commit that lands just before this machine's next `set … owned` of the name. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
 import json
 import os
 import sys
@@ -67,6 +67,15 @@ def main(argv):
             json.dump({"args": rest, "reads": 0}, f)
         print("[0] server not reached")
         return 1
+    path = os.path.join(DIR, "late.restore")
+    if os.path.exists(path) and op == "set" and rest[2:] == [ME, "owned"]:
+        with open(path) as f:
+            late_name, epoch, to = json.load(f)
+        os.remove(path)
+        if owners.get(late_name, {}).get("epoch") == epoch:
+            owners[late_name] = {"machine": to, "epoch": epoch + 1, "state": "owned"}
+            with open(STORE, "w") as f:
+                json.dump(owners, f)
     rec = owners.get(name)
     if op == "claim":
         if rec and (rec["machine"] != ME or rec["state"] != "owned"):
