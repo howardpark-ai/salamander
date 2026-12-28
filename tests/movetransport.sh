@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The transport of `salamander move` (bin/sala-move-ssh, bin/sala-move-recv, docs/move-transport.md), against a stand-in salamander that records what it is run with.
-#  - the sender runs ssh with its own configuration and no agent or forwarding, and runs nothing for a command line that is not move-recv's;
+#  - the sender runs ssh with its own configuration and no agent or forwarding, to the machine and to a jump host, and runs nothing for a command line that is not move-recv's;
 #  - the forced command runs move-recv for the four command lines and refuses a shell, another verb, another program and every injection;
 #  - over a real sshd, when there is one here (SALA_TEST_SSHD names it): the same refusals, the bytes both ways, a jump host and a connection cut mid-stream.
 # SAFETY: the only processes killed are the test's own sshd and ssh client, by pid, after checking /proc/<pid>/exe. Everything is under one mktemp -d.
@@ -93,14 +93,28 @@ out=$(SSH_ORIGINAL_COMMAND="check s" "$GATE" check s 2>&1); [ $? = 126 ] && [ ! 
 echo "== the sender"
 printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "%s/argv"; cat > "%s/stdin"; echo answer; exit "${FAKE_RC:-0}"\n' "$BASE" "$BASE" > "$BASE/path/ssh"; chmod +x "$BASE/path/ssh"
 : > "$BASE/conf"
+export XDG_STATE_HOME="$BASE/state"; USED="$XDG_STATE_HOME/salamander/move-ssh.used"   # the file ssh is given: the settings that always hold, then conf
 send() { rm -f "$BASE/argv"; PATH="$BASE/path:$PATH" SALA_MOVE_SSH_CONFIG="$BASE/conf" "$ROOT/bin/sala-move-ssh" "$@" 2>&1; }
 out=$(echo bytes | send box-2 stage s "$U"); rc=$?; argv=$(tr '\n' ' ' < "$BASE/argv")
-[ "$rc" = 0 ] && [ "$out" = answer ] && [ "$(cat "$BASE/stdin")" = bytes ] && [[ $argv == "-F $BASE/conf -T -a -x "*" -- sala-move-box-2 stage s $U " ]] && ok "ssh gets the configuration, the host and the words" || bad "send (rc=$rc): $out / $argv"
-miss=""
-for o in BatchMode=yes StrictHostKeyChecking=yes IdentitiesOnly=yes IdentityAgent=none ForwardAgent=no ForwardX11=no ClearAllForwardings=yes Tunnel=no ControlPath=none PermitLocalCommand=no; do
-    has "$argv" "-o $o " || miss="$miss $o"
-done
-[ -z "$miss" ] && ok "no agent, forwarding, shared connection or unknown host key" || bad "missing:$miss"
+[ "$rc" = 0 ] && [ "$out" = answer ] && [ "$(cat "$BASE/stdin")" = bytes ] && [ "$argv" = "-F $USED -T -a -x -- sala-move-box-2 stage s $U " ] && [ "$(stat -c %a "$USED")" = 600 ] && ok "ssh gets the configuration, the host and the words" || bad "send (rc=$rc): $out / $argv"
+# a jump host is reached by a second ssh, which is handed the -F file and no option of the command line: what ssh makes of that file for each of the two
+SSH=$(command -v ssh || true)
+if [ -z "$SSH" ]; then echo "  skip no ssh here"
+else
+    printf '%s\n' "Host jump sala-move-box-2" "    HostName host.example.test" "    IdentityFile $BASE/key" "    BatchMode no" "    StrictHostKeyChecking no" "    IdentitiesOnly no" "    IdentityAgent $BASE/agent" \
+        "    ForwardAgent yes" "    ForwardX11 yes" "    Tunnel yes" "    ControlPath $BASE/shared" "    PermitLocalCommand yes" "    RemoteCommand id" "    GSSAPIDelegateCredentials yes" \
+        "Host sala-move-box-2" "    ProxyJump jump" > "$BASE/conf"
+    echo | send box-2 check s >/dev/null; mapfile -t A < "$BASE/argv"
+    for h in jump sala-move-box-2; do
+        if [ "$h" = jump ]; then got=$("$SSH" -G "${A[@]:0:2}" "$h" 2>/dev/null); else got=$("$SSH" -G "${A[@]:0:${#A[@]}-3}" "$h" 2>/dev/null); fi; miss=""
+        for o in "batchmode yes" "stricthostkeychecking true" "identitiesonly yes" "identityagent none" "forwardagent no" "forwardx11 no" "tunnel false" "clearallforwardings yes" "permitlocalcommand no" "gssapidelegatecredentials no" "identityfile $BASE/key"; do
+            grep -qxF -- "$o" <<< "$got" || miss+=" $o;"
+        done
+        ! grep -qE '^(controlpath|remotecommand) ' <<< "$got" || miss+=" a shared connection or a command;"
+        [ -n "$got" ] && [ -z "$miss" ] && ok "$h: no agent, forwarding, shared connection or unknown host key, whatever the file asks" || bad "$h: missing:$miss"
+    done
+    : > "$BASE/conf"
+fi
 echo | FAKE_RC=255 send box-2 check s >/dev/null; [ $? = 255 ] && ok "a lost connection is ssh's status" || bad "status"
 nosend() {  # <what> <args…>
     local what=$1 out rc; shift; out=$(send "$@" </dev/null); rc=$?
@@ -159,6 +173,12 @@ EOF
     out=$(T stage s "$U" < "$BASE/blob" 2>"$S/err"); rc=$?
     [ "$rc" = 0 ] && [ "$out" = "$(sha256sum < "$BASE/blob" | cut -d' ' -f1)" ] && cmp -s "$BASE/blob" "$BASE/got" && ok "through the jump host: the bytes arrive and the answer returns" || bad "sshd stage (rc=$rc): $out $(cat "$S/err")"
     grep -qx 'agent=' "$BASE/env" && grep -qx 'tty=no' "$BASE/env" && ok "no agent and no terminal there, whatever the file asks" || bad "env: $(cat "$BASE/env")"
+    # the jump host's key is one nobody has checked, and the file says to take it
+    cp "$BASE/conf" "$S/conf.good"; : > "$S/unknown"
+    sed "0,/UserKnownHostsFile/s|UserKnownHostsFile .*|UserKnownHostsFile $S/unknown\n    StrictHostKeyChecking no|" "$S/conf.good" > "$BASE/conf"; rm -f "$BASE/ran"
+    out=$(T check s </dev/null 2>&1); rc=$?
+    [ "$rc" = 255 ] && [ ! -e "$BASE/ran" ] && [ ! -s "$S/unknown" ] && ok "an unknown jump host is refused, whatever the file asks" || bad "unknown jump host (rc=$rc): $out"
+    mv "$S/conf.good" "$BASE/conf"
     # a caller that holds the move key and calls ssh itself, asking for everything
     raw() { rm -f "$BASE/ran" "$BASE/env"; ssh -F "$BASE/conf" -o BatchMode=yes -o ClearAllForwardings=yes "$@" 2>&1; }
     denied() {  # <what> <text that shows who refused> <ssh args…>: the key was accepted, and nothing ran

@@ -43,6 +43,7 @@ and answers the server's address alone, so ssh does not go that way. The host it
        HostName host.example.test
        User operator
        IdentityFile ~/.ssh/id_ed25519
+       UserKnownHostsFile ~/.ssh/known_hosts
 
    Host sala-move-MACHINE
        HostName GUEST_ADDRESS
@@ -56,6 +57,11 @@ and answers the server's address alone, so ssh does not go that way. The host it
    GUEST_ADDRESS is the address `vm/create.py` gave the guest. Put the VM's host key in that known-hosts file from the VM itself (`/etc/ssh/ssh_host_ed25519_key.pub`), under the name `sala-move-MACHINE`;
    an unknown or changed key is refused. A rebuilt VM has a new host key.
 
+   `sala-move-ssh` puts its own settings above this file's, for MACHINE and for the jump host: no agent, no forwarding, no shared connection, only
+   the key named here, only a known host key, never a question. ssh hands a jump host this file and none of the command line's options, so the
+   settings go in as the head of the file ssh is given, `~/.local/state/salamander/move-ssh.used`, which each run writes again. So the jump
+   host's key has to be in a known-hosts file and its `IdentityFile` named here, as above.
+
 4. In the operator machine's salamander config, and in the VM's: `SALA_MOVE_TRANSPORT=` the full path of `bin/sala-move-ssh` (a path without
    spaces). `move-recv` refuses on a machine whose config names no transport. In the VM it opens nothing: the VM has no move key.
 
@@ -63,18 +69,35 @@ and answers the server's address alone, so ssh does not go that way. The host it
 
 Run `move-recv check`, `stage`, `finish` and `discard` in the VM, with a session name and a transfer id of the shapes `lib/move-args.sh` holds.
 No shell, no other verb, no file copy, no forwarding: the caller's command line reaches the receiving script as one string that no shell reads.
-`stage` takes a bundle only for a session the owner record has on its way to this machine. The bundle holds the transcripts of that session's
-conversations, its own chat files and uploads, and nothing else: no `.git`, `.claude` or `.mcp.json` in any path, nothing through a link, no
-change to a file there other than adding to it (chat files aside), no other session's conversation or registry id. The session is never
-resumed inside a folder a move writes. A bundle may take `SALA_MOVE_MAX_MB` (4096) and always leaves 100 MB of disk free.
-It can still do what a move does: whoever holds the key can install a conversation in the VM and have it resumed, so guard it as access to the
-VM's account.
+All four refuse unless the VM's own config names a transport and has `SALA_OWNER_GATE=on`.
+
+The VM decides what it accepts from its own files and from the owner record, never from what the bundle says about itself:
+
+- **Only a session that is on its way.** `stage` takes a bundle while the owner record has that session moving on another machine, and writes down
+  which transfer it took, the bundle's sha256 and the record's epoch (`moves-in/.arrivals/NAME`). `finish` installs those bytes and no others, and
+  only when the record then went to this machine at the very next epoch. A name this machine owns already is no way in, whatever its state here.
+- **Nothing of another session.** The conversation, the registry id, the chat files, the uploads and the name have to be the session's own or new
+  here. A registry id that is here in any state, live or retired, is refused unless this machine itself marked that row as one that moved away
+  from here. Aliases and earlier conversations that another session has are left out of the row. The row is built again from the fields a move
+  carries, so a bundle cannot add one.
+- **Plain files in the session's own places.** A member that is not a regular file (a link of either kind, a device) is refused, and so is a path
+  with `.git`, `.claude` or `.mcp.json`, anything through a link, an upload folder another session uses, and a change to a file that is here other
+  than adding to it (the session's own chat files aside). The session is never resumed inside a folder a move writes.
+- **A bounded size.** A bundle may take `SALA_MOVE_MAX_MB` (4096), packed and unpacked, its headers counted, and 100 MB of disk stays free.
+
+What is left to it: whoever holds the key can send the bundle of a session that is really on its way there before the machine it leaves does. That
+move then fails and is undone, because the machine it leaves compares the sha256 before it gives the session up. So guard the key all the same.
 
 ## A cut connection
 
 `ssh` exits 255 and the move sees a failed step. A cut during `stage` leaves a short bundle, which the receiving side refuses, and the source
-has not committed, so the move is undone. A cut during `finish` leaves the destination the owner with an unfinished install: run
-`salamander move --settle NAME`, which runs `finish` again.
+has not committed, so the move is undone. A cut during `finish` leaves the destination the owner with an unfinished install.
+
+Nobody has to do anything about it, nor after a power loss on either machine: `salamander watch` (its timer, every two minutes) runs
+`salamander move --settle` on each machine for the moves that are unfinished there, and each side finishes or undoes its half by the owner record.
+It writes `salamander-move.log`. A side that cannot tell yet (the owner record or the other machine does not answer) changes nothing and tries
+again at the next run. One case waits for the machine that sent: a copy that is staged while the record still has the session moving there stays
+until that machine is back.
 
 ## Design note: out of a VM, and from VM to VM
 

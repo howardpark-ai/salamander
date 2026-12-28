@@ -4,9 +4,11 @@
 #  - there and back: transcripts, subagent files, chat record, upload, lane, model and the registry id go along; only the owner has a resumable transcript;
 #  - a sleeping session moves and stays asleep; a front agent moves;
 #  - refusals that change nothing: gate off, no transport, uncommitted work, another machine's session, the name taken or the other machine not answering;
-#  - a forced stop (kill -9) at every step, the source's and the destination's: at most one claude on the conversation right after it, and after `move --settle`
-#    on both, exactly one owner, its claude up, the other host with neither a claude nor a resumable transcript, and no journal or staged copy left;
-#  - a power loss: what each step relies on is fsynced by then (a preload that logs every fsync), and `--settle` with a journal or a staged copy gone deletes
+#  - a power loss (kill -9 of the run, then of every claude and of the tmux server) at every step, the source's, the destination's and both: at most one claude on the
+#    conversation right after the stop, and once the watch (lib/watch.sh) ran on both, exactly one owner, its claude up, the other host with neither a claude nor a resumable
+#    transcript, and no journal or staged copy left. No test there runs `move --settle` by hand;
+#  - what the receiving side takes: only a transfer it recorded itself, plain files, a bounded size with the headers counted, nothing of another session;
+#  - what each step relies on is fsynced by then (a preload that logs every fsync), and `--settle` with a journal or a staged copy gone deletes
 #    no transcript and carries on or says what to do.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is a host's compiled fake claude (or move.sh killing its own shell, $$); the tmux servers are private sockets
 # (tmux -L sala-move-<pid>-N -f /dev/null); both HOMEs are under one mktemp -d; the server is tests/fake-owner-client.py. Usage: bash tests/move.sh (exit 0 = pass)
@@ -37,9 +39,10 @@ for n in 1 2; do
     touch "$h/.claude/salamander-rc.stopped"
     cp "$BASE/fake-claude" "$h/.local/share/claude/versions/9.9.9"
     ln -s "$h/.local/share/claude/versions/9.9.9" "$h/.local/bin/claude"
-    printf '#!/bin/sh\nexit 0\n' > "$h/.local/bin/systemd-run"
+    printf '#!/bin/bash\ncase "$*" in *--unit=sala-auto-movesettle*) while [ "$1" != bash ]; do shift; done; exec "$@" ;; esac\nexit 0\n' > "$h/.local/bin/systemd-run"
     printf '#!/bin/bash\ncase "$*" in *is-active*) exit 3 ;; *is-system-running*) echo running; exit 0 ;; *cat*tmux.service*) exit 1 ;; *) exit 0 ;; esac\n' > "$h/.local/bin/systemctl"
-    chmod +x "$h/.local/bin/systemd-run" "$h/.local/bin/systemctl"
+    printf '#!/bin/bash\nd=$HOME/.local/share/tmux/resurrect; tmux list-sessions -F "#S" > "$d/tmux_resurrect_1.txt" && ln -sfn tmux_resurrect_1.txt "$d/last"\n' > "$h/save.sh"   # the layout, as tmux-resurrect saves it
+    chmod +x "$h/.local/bin/systemd-run" "$h/.local/bin/systemctl" "$h/save.sh"
 done
 # the work folder both hosts have at one path, committed and pushed
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
@@ -51,7 +54,7 @@ WORK=$(cd "$BASE/work" && pwd -P); SLUG=${WORK//[^A-Za-z0-9]/-}
 cat > "$BASE/on" <<EOF
 #!/bin/bash
 n=\$1; shift
-export HOME="$BASE/h\$n" FAKE_OWNER_ME="box-\$n"
+export HOME="$BASE/h\$n" FAKE_OWNER_ME="box-\$n" SALA_RESURRECT_SAVE="$BASE/h\$n/save.sh"
 export SALA_TMUX_SOCKET="\${TMUX_TMPDIR:-/tmp}/tmux-\$EUID/sala-move-$RUN-\$n" PATH="$BASE/h\$n/.local/bin:$PATH" FAKE_LOG="$BASE/h\$n/fake.log"
 unset TMUX TMUX_PANE
 eval "tmux() { command tmux -L sala-move-$RUN-\$n -f /dev/null \"\\\$@\"; }"; export -f tmux
@@ -196,24 +199,44 @@ OUT=$(SALA_CHAT_SESSION=$N-f sala 1 move $N-f --to box-2 2>&1); rc=$?
 [ "$rc" = 0 ] && settled f 4 2 && ok "a front agent moved" || bad "front (rc=$rc): $OUT $(state f 4)"
 drop f
 
+power_loss() {  # <host…>: every claude and the tmux server of the host end at once, and it starts again with the tmux sessions it last saved, a shell in each
+    local h p s
+    for h in "$@"; do
+        tm "$h" kill-server 2>/dev/null
+        for p in /proc/[0-9]*; do [ "$BASE/h$h/.local/share/claude/versions/9.9.9" -ef "$p/exe" ] && kill -9 "${p#/proc/}" 2>/dev/null; done
+        waitfor "! tm $h has-session 2>/dev/null" 20; on "$h" bash -c 'tmux new-session -d -s base -c "$HOME"' || bad "box-$h did not start again"
+        while read -r s; do [ "$s" = base ] || on "$h" bash -c 'tmux new-session -d -s "$1" -c "$2"' _ "$s" "$WORK"; done < <(cat "$BASE/h$h/.local/share/tmux/resurrect/last" 2>/dev/null)
+    done
+}
+tick() { local h; for h in "$@"; do sala "$h" watch --moves; tail -n 20 "$BASE/h$h/.claude/salamander-move.log" 2>/dev/null; done; }   # what the watch's timer does about moves, on each host in turn
 n=10
-stop_at() {  # <source|dest> <point> <the host that owns it once settled>
-    local side=$1 point=$2 want=$3 s u out rc both
+stop_at() {  # <source|dest> <point> <the host that owns it once settled> [both]: the power goes on that side (or on both), and nobody runs --settle
+    local side=$1 point=$2 want=$3 lost=1 s u out rc both h
     n=$((n + 1)); s="x$n"; u=$(uuid "$n")
     new "$s" "$n" || return
     if [ "$side" = source ]; then out=$(SALA_MOVE_STOP_AT=$point sala 1 move "$N-$s" --to box-2 2>&1); rc=$?
-    else out=$(DEST_STOP=$point sala 1 move "$N-$s" --to box-2 2>&1); rc=$?; fi
+    else lost=2; out=$(DEST_STOP=$point sala 1 move "$N-$s" --to box-2 2>&1); rc=$?; fi
     both=$(( $(claudes 1 "$u") + $(claudes 2 "$u") ))
     { [ "$rc" != 0 ] && [ "$both" -le 1 ]; } || { bad "$side stop at $point: rc=$rc claudes=$both: $out"; drop "$s"; return; }
-    out+=$'\n'$(sala 1 move --settle "$N-$s" 2>&1); out+=$'\n'$(sala 2 move --settle "$N-$s" 2>&1)
-    settled "$s" "$n" "$want" && ok "$side stop at $point: box-$want owns it, and it alone" || bad "$side stop at $point: $(state "$s" "$n"): $out"
+    if [ "${4:-}" = both ]; then
+        lost="1 2"; power_loss 1 2
+        for h in 1 2; do out+=$'\n'$(timeout 300 "$BASE/on" "$h" "$SALA_BIN" watch 2>&1); done   # the whole watch, as its timer runs it
+    else
+        power_loss "$lost"
+        [ "$point" != dest-after-done ] || out+=$'\n'$(sala 2 revive 2>&1)   # the move is over there: it comes back as every session does after a boot
+        if [ $((n % 2)) = 0 ]; then out+=$'\n'$(tick 1 2 2>&1); else out+=$'\n'$(tick 2 1 2>&1); fi   # either side may be back first
+    fi
+    settled "$s" "$n" "$want" && grep -q "\"session\":\"$N-$s\"" "$(tfile "$want" "$u")" && ok "$side stop at $point, power lost on box-${lost/ / and box-}: box-$want owns it, and it alone, with nobody settling it" ||
+        bad "$side stop at $point: $(state "$s" "$n"): $out"
     drop "$s"
 }
-echo "== a forced stop at every step of the source"
+echo "== a power loss at every step of the source"
 for p in after-journal after-moving after-stop after-pack after-stage after-aside; do stop_at source "$p" 1; done
 for p in after-commit after-finish; do stop_at source "$p" 2; done
-echo "== a forced stop at every step of the destination (after the commit: only it may start the session)"
-for p in dest-before-install dest-mid-install dest-after-install dest-after-resume; do stop_at dest "$p" 2; done
+echo "== a power loss at every step of the destination (after the commit: only it may start the session)"
+for p in dest-before-install dest-mid-install dest-after-row dest-after-install dest-after-resume dest-after-done; do stop_at dest "$p" 2; done
+echo "== a power loss on both"
+stop_at source after-aside 1 both; stop_at source after-commit 2 both; stop_at dest dest-mid-install 2 both; stop_at dest dest-after-resume 2 both
 
 echo "== a session used on the destination before the move was settled keeps what it wrote there"
 used() {  # <suffix> <n> <stop point> <awake|asleep> <how it is started there, or ->
@@ -374,13 +397,15 @@ settled v 49 2 && [ -n "$ID" ] && [ "$(rowid 2 $N-v)" = "$ID" ] && grep -q "$N-v
     ok "settle finishes it with its lane, model and registry id" || bad "settle (id '$ID' there '$(rowid 2 $N-v)'): $OUT $(state v 49)"
 drop v
 
-echo "== the destination could not be reached when the move was undone: settle there drops the staged copy"
+echo "== the destination could not be reached when the move was undone: its watch drops the staged copy"
 new o 50 || exit 1
 SALA_MOVE_STOP_AT=after-stage sala 1 move $N-o --to box-2 >/dev/null 2>&1
 touch "$BASE/unreachable"; OUT=$(sala 1 move --settle $N-o 2>&1); rm -f "$BASE/unreachable"
 [ -e "$BASE/h2/.local/state/salamander/moves-in/$N-o/bundle" ] || bad "no staged copy left to drop: $OUT"
-OUT=$(sala 2 move --settle $N-o 2>&1)
-[ -z "$(left)" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
+flock "$BASE/h2/.local/state/salamander/moves-in/$N-o.lock" "$BASE/on" 2 "$SALA_BIN" watch --moves >/dev/null 2>&1
+[ -e "$BASE/h2/.local/state/salamander/moves-in/$N-o/bundle" ] && ok "a move that a run is at work on is left to that run" || bad "settled beside a run at work"
+OUT=$(tick 2 2>&1)
+[ -z "$(left)" ] && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/.arrivals/$N-o" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
 drop o
 
 echo "== a commit write that lands late: the source takes the record back before it discards anything"
@@ -438,24 +463,24 @@ echo "== a bundle whose conversation id is not one is refused"
 badbundle() {  # <file> <name>
     python3 -I - "$1" "$2" <<'PY'
 import io, json, sys, tarfile
-data = json.dumps({"name": sys.argv[2], "uuid": "x; touch pwned", "xfer": "t1", "files": [], "cwd": "/", "awake": "1"}).encode()
+data = json.dumps({"name": sys.argv[2], "uuid": "x; touch pwned", "xfer": "00000000-0000-4000-8000-000000000000", "files": [], "cwd": "/", "awake": "1"}).encode()
 with tarfile.open(sys.argv[1], "w:gz") as t:
     i = tarfile.TarInfo("meta.json"); i.size = len(data); t.addfile(i, io.BytesIO(data))
 PY
 }
-record_put() {  # <name> <machine> <state>
-    python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":sys.argv[3],"epoch":3,"state":sys.argv[4]}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" "$@"
+record_put() {  # <name> <machine> <state> [<epoch>]
+    python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":sys.argv[3],"epoch":int((sys.argv[5:] or [3])[0]),"state":sys.argv[4]}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" "$@"
 }
 badbundle "$BASE/bad.tgz" $N-bad
 record_put $N-bad box-1 moving; record_put $N-cut box-1 moving
-OUT=$(sala 2 move-recv stage $N-bad t1 < "$BASE/bad.tgz" 2>&1); rc=$?
+OUT=$(sala 2 move-recv stage $N-bad 00000000-0000-4000-8000-000000000000 < "$BASE/bad.tgz" 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "conversation id" && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-bad" ] && ok "stage refuses it and leaves no folder" || bad "stage (rc=$rc): $OUT"
-OUT=$(head -c 100 "$BASE/bad.tgz" | sala 2 move-recv stage $N-cut t1 2>&1); rc=$?
+OUT=$(head -c 100 "$BASE/bad.tgz" | sala 2 move-recv stage $N-cut 00000000-0000-4000-8000-000000000000 2>&1); rc=$?
 [ "$rc" != 0 ] && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/$N-cut" ] && ok "a stream cut mid-way leaves no folder" || bad "cut stream (rc=$rc): $OUT"
 mkdir -p "$BASE/h2/.local/state/salamander/moves-in/$N-bad"; cp "$BASE/bad.tgz" "$BASE/h2/.local/state/salamander/moves-in/$N-bad/bundle"
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":"box-2","epoch":3,"state":"owned"}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" $N-bad
-OUT=$(sala 2 move-recv finish $N-bad t1 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$OUT" "conversation id" && ! tm 2 has-session -t "=$N-bad" 2>/dev/null && ok "finish refuses it" || bad "finish (rc=$rc): $OUT"
+OUT=$(sala 2 move-recv finish $N-bad 00000000-0000-4000-8000-000000000000 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "nothing is staged here" && ! tm 2 has-session -t "=$N-bad" 2>/dev/null && ok "finish installs nothing this machine did not record taking" || bad "finish (rc=$rc): $OUT"
 rm -rf "${BASE:?}/h2/.local/state/salamander/moves-in/$N-bad"
 
 echo "== a plain sleep does not take the move's waivers"
@@ -528,7 +553,7 @@ SALA_MOVE_STOP_AT=after-journal logged sala 1 move $N-p1 --to box-2
 flushed "the journal and its folders, before the record says moving" "$S1/moves/$N-p1/journal.new" "$S1/moves/$N-p1" "$S1/moves" "$S1"
 sala 1 move --settle $N-p1 >/dev/null 2>&1
 SALA_MOVE_STOP_AT=after-stage logged sala 1 move $N-p1 --to box-2
-flushed "the bundle and its folders, on both machines, before the source goes on" "$S2/moves-in/$N-p1/bundle.new" "$S2/moves-in/$N-p1" "$S2/moves-in" "$S2" "$S1/moves/$N-p1/bundle"
+flushed "the bundle, the record of its arrival and their folders, on both machines, before the source goes on" "$S2/moves-in/$N-p1/bundle.new" "$S2/moves-in/$N-p1" "$S2/moves-in/.arrivals/$N-p1" "$S2/moves-in/.arrivals" "$S2/moves-in" "$S2" "$S1/moves/$N-p1/bundle"
 logged sala 1 move --settle $N-p1
 waitfor "[ \"\$(claudes 1 $U)\" = 1 ]" 40
 SALA_MOVE_STOP_AT=after-aside logged sala 1 move $N-p1 --to box-2
@@ -539,7 +564,7 @@ waitfor "[ \"\$(claudes 1 $U)\" = 1 ]" 40
 DEST_STOP=dest-after-install logged sala 1 move $N-p1 --to box-2
 flushed "the installed files and rows, before the mark that skips them" "$P2" "$P2/$U/subagents" "$S2/pane-map.tsv" "$S2"
 logged sala 2 move --settle $N-p1
-flushed "the rows and the mark that it finished, before the staged bundle goes" "$S2/pane-map.tsv" "$S2/moves-in/$N-p1.done" "$S2/moves-in"
+flushed "the rows and the mark that it finished, before the staged bundle goes" "$S2/pane-map.tsv" "$S2/moves-in/.done/$N-p1" "$S2/moves-in/.done" "$S2/moves-in"
 logged sala 1 move --settle $N-p1
 flushed "the kept transcripts, before the source drops its journal" "$S1/moved-away" "$S1/pane-map.tsv"
 settled p1 70 2 && ok "and it ends moved" || bad "end: $(state p1 70)"
@@ -646,13 +671,13 @@ PY
 staged() { sala 2 move-recv stage $EVIL 00000000-0000-4000-8000-000000000000 < "$BASE/evil.tgz" 2>&1; }
 taken() {  # <what> <text expected> <mkb args…> → refused, and nothing is kept
     local what=$1 want=$2 out rc; shift 2; mkb "$@"; out=$(staged); rc=$?
-    [ "$rc" != 0 ] && has "$out" "$want" && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: $what" || bad "$what (rc=$rc): $out"
+    [ "$rc" != 0 ] && has "$out" "$want" && [ ! -e "$S2/moves-in/$EVIL" ] && [ ! -e "$S2/moves-in/.arrivals/$EVIL" ] && ok "refused: $what" || { bad "$what (rc=$rc): $out"; unstage; }
 }
 mkb "$WORK" - projects "$SLUG/$EU.jsonl"
 record_put $EVIL box-2 moving; OUT=$(staged) && bad "a record moving here took it: $OUT"
 record_put $EVIL box-1 owned; OUT=$(staged); [ $? != 0 ] && has "$OUT" "on its way" && ok "refused: a session that is not on its way here" || bad "owned elsewhere: $OUT"
 record_put $EVIL box-1 moving; OUT=$(staged) && ok "a sound bundle of a session on its way is taken" || bad "sound bundle: $OUT"
-rm -rf "${S2:?}/moves-in/$EVIL"
+unstage() { rm -rf "${S2:?}/moves-in/$EVIL"; rm -f "${S2:?}/moves-in/.arrivals/$EVIL"; }; unstage
 W="not one a move writes"
 taken "git config in the memory folder" "a move does not write" "$WORK" - projects "$SLUG/memory/.git/config"
 taken ".git under a conversation, in capitals" "a move does not write" "$WORK" - projects "$SLUG/$EU/.GIT/config"
@@ -678,10 +703,112 @@ taken "a small bundle that unpacks over the limit" "unpacks to more than" "$WORK
 unset SALA_MOVE_MAX_MB
 # finish checks again: a folder that became a link after the bundle was staged
 mkb "$WORK" - projects "later/$EU.jsonl"; OUT=$(staged) || bad "stage: $OUT"
-ln -s "$BASE/target" "$H2/.claude/projects/later"; record_put $EVIL box-2 owned
+ln -s "$BASE/target" "$H2/.claude/projects/later"; record_put $EVIL box-2 owned 4
 OUT=$(sala 2 move-recv finish $EVIL 00000000-0000-4000-8000-000000000000 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "is a link" && [ -z "$(ls -A "$BASE/target")" ] && ok "finish refuses a link made since" || bad "finish through a link (rc=$rc): $OUT"
-rm -rf "${S2:?}/moves-in/$EVIL"; rm -f "${H2:?}/.claude/projects/linked" "${H2:?}/.claude/projects/later" "${H2:?}/.local/state/sala-web/uploads/linked" "${H2:?}/.local/state/sala-web/uploads/kept"
+unstage; rm -f "${H2:?}/.claude/projects/linked" "${H2:?}/.claude/projects/later" "${H2:?}/.local/state/sala-web/uploads/linked" "${H2:?}/.local/state/sala-web/uploads/kept"
+
+echo "== what a sender may not choose"
+cat > "$BASE/mkx.py" <<'PY'
+"""mkx.py OUT NAME UUID SLUG WORK OTHER CHANGE: a sound bundle, but for what the statements in CHANGE do to it."""
+import gzip, hashlib, json, sys, tarfile
+out, name, uuid, slug, work, other, change = sys.argv[1:]
+files = [["projects", f"{slug}/{uuid}.jsonl", b"x\n"]]
+row = {"id": "00000000-0000-4000-8000-0000000000ee", "name": name, "state": "live", "aliases": [], "transcripts": [{"id": uuid}]}
+meta = {"name": name, "uuid": uuid, "cwd": work, "awake": "0", "lane": "", "model": "", "effort": "", "xfer": "00000000-0000-4000-8000-000000000000"}
+kinds, pax, tail = {}, {}, b""   # file number → (member type, link name); a PAX header's fields; what follows the archive's end
+exec(change)
+meta["row"] = row
+meta["files"] = [{"root": r, "path": p, "sha256": hashlib.sha256(b).hexdigest(), "mtime_ns": 0} for r, p, b in files]
+import io
+with gzip.GzipFile(out, "wb", mtime=0) as g:   # the same bytes every time
+    with tarfile.open(fileobj=g, mode="w", format=tarfile.PAX_FORMAT if pax else tarfile.GNU_FORMAT, pax_headers=pax) as t:
+        for n, data in enumerate([json.dumps(meta).encode()] + [f[2] for f in files]):
+            i = tarfile.TarInfo(f"f/{n - 1}" if n else "meta.json"); i.type, i.linkname = kinds.get(n - 1, (tarfile.REGTYPE, ""))
+            i.size = len(data) if i.type == tarfile.REGTYPE else 0; t.addfile(i, io.BytesIO(data))
+    g.write(tail)
+PY
+XF=00000000-0000-4000-8000-000000000000; RID=00000000-0000-4000-8000-0000000000ee; STORE2="$S2/chat-record/store"; ROWS2="$S2/sessions.json"
+mkx() { python3 -I "$BASE/mkx.py" "$BASE/evil.tgz" "$EVIL" "$EU" "$SLUG" "$WORK" "$N-own" "$1" || bad "no bundle for: $1"; }
+turned() {  # <what> <text expected> <change> → refused, and nothing is kept
+    local out rc; mkx "$3"; out=$(staged); rc=$?
+    [ "$rc" != 0 ] && has "$out" "$2" && [ ! -e "$S2/moves-in/$EVIL" ] && [ ! -e "$S2/moves-in/.arrivals/$EVIL" ] && ok "refused: $1" || { bad "$1 (rc=$rc): $out"; unstage; }
+}
+rowof() { python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["sessions"].get(sys.argv[2]) or {}; print(eval(sys.argv[3]))' "$ROWS2" "$1" "$2"; }   # <id> <expression over r>
+rowset() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["sessions"][sys.argv[2]].update(json.loads(sys.argv[3])); json.dump(d,open(sys.argv[1],"w"))' "$ROWS2" "$@"; }   # <id> <json>
+# whose move: only this machine's own record of the transfer counts, not what the owner record alone would allow
+mkx ''; record_put $EVIL box-2 owned
+OUT=$(staged); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "on its way" && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: a name this machine owns, with no pane-map row and no move of it" || { bad "owned here, no move (rc=$rc): $OUT"; unstage; }
+OUT=$(sala 2 move-recv finish $EVIL $XF 2>&1); [ $? != 0 ] && has "$OUT" "nothing is staged here" && ok "and there is nothing to finish" || bad "finish with no move: $OUT"
+record_put $EVIL box-1 moving; OUT=$(staged) || bad "stage: $OUT"
+mkx 'files[0][2] = b"y\n"'; OUT=$(staged); [ $? != 0 ] && has "$OUT" "not the one this machine took" && ok "refused: other bytes for the transfer that is recorded" || bad "other bytes: $OUT"
+mkx 'meta["xfer"] = "00000000-0000-4000-8000-000000000001"'; OUT=$(sala 2 move-recv stage $EVIL 00000000-0000-4000-8000-000000000001 < "$BASE/evil.tgz" 2>&1)
+[ $? != 0 ] && has "$OUT" "another transfer" && ok "refused: a second transfer of the same move" || bad "second transfer: $OUT"
+record_put $EVIL box-2 owned 4; OUT=$(sala 2 move-recv stage $EVIL 00000000-0000-4000-8000-000000000001 < "$BASE/evil.tgz" 2>&1)
+[ $? != 0 ] && has "$OUT" "on its way" && ok "refused: another transfer once the recorded one changed owner" || bad "another after the commit: $OUT"
+mkx ''; rm -f "${S2:?}/moves-in/$EVIL/bundle"; OUT=$(staged) && ok "the recorded transfer's own bytes are taken again when the copy here is lost" || bad "sent again: $OUT"
+record_put $EVIL box-2 owned 6; OUT=$(sala 2 move-recv finish $EVIL $XF 2>&1)
+[ $? != 0 ] && has "$OUT" "has changed since this transfer" && [ ! -e "$H2/.claude/projects/$SLUG/$EU.jsonl" ] && ok "refused: installing what was staged for an earlier epoch of the record" || bad "a stale transfer: $OUT"
+OUT=$(tick 2 2>&1); [ ! -e "$S2/moves-in/.arrivals/$EVIL" ] && [ ! -e "$S2/moves-in/$EVIL" ] && ok "and the watch drops it" || bad "the stale copy stays: $OUT"
+unstage; record_put $EVIL box-1 moving
+# a session that is retired here, and one that is live
+new ret 83 || exit 1
+RETID=$(sala 1 move $N-ret --to box-2 >/dev/null 2>&1; rowid 2 $N-ret); [ -n "$RETID" ] || bad "no session to retire on box-2"
+waitfor "[ \"\$(claudes 2 $(uuid 83))\" = 1 ]" 40; OUT=$(sala 2 retire $N-ret 2>&1) || bad "retire on box-2: $OUT"
+mkdir -p "$STORE2"; for i in "$RETID" "$OWNID" "$N-own"; do echo "$i keeps this" > "$STORE2/$i.jsonl"; done; cp "$ROWS2" "$BASE/rows.before"
+turned "a retired session's registry id" "of '$N-ret' here" "row['id'] = '$RETID'"
+turned "a retired session's registry id, with its chat file" "of '$N-ret' here" "row['id'] = '$RETID'; files.append(['chat', 'store/$RETID.jsonl', b'gone\n'])"
+turned "a retired session's conversation" "of '$N-ret' here" "row['transcripts'].append({'id': '$(uuid 83)'}); files.append(['projects', slug + '/$(uuid 83).jsonl', b'gone\n'])"
+turned "a live session's name as the registry id, with the chat store of that name" "is not this session's" "row['id'] = other; files.append(['chat', 'store/' + other + '.jsonl', b'gone\n'])"
+turned "a registry id of another shape" "is not this session's" "row['id'] = '../x'"
+echo "an earlier session of the name" > "$STORE2/$EVIL.jsonl"
+turned "the chat store another session left under the name" "other content" "files.append(['chat', 'store/' + name + '.jsonl', b'gone\n'])"
+[ "$(cat "$STORE2/$RETID.jsonl" "$STORE2/$OWNID.jsonl" "$STORE2/$N-own.jsonl" "$STORE2/$EVIL.jsonl")" = "$RETID keeps this"$'\n'"$OWNID keeps this"$'\n'"$N-own keeps this"$'\n'"an earlier session of the name" ] &&
+    cmp -s "$ROWS2" "$BASE/rows.before" && ok "and their chat files and registry rows are as they were" || bad "changed: $(head -c 300 "$STORE2/"*.jsonl)"
+rm -f "${STORE2:?}/$EVIL.jsonl"
+rowset "$OWNID" "{\"aliases\":[\"$EVIL\"]}"; turned "a name that is an alias of another session" "is a name of another session here" ''
+rowset "$OWNID" '{"aliases":[],"role":"front","project":"p"}'; turned "a second front session of a project" "is the front session of p" 'row.update(role="front", project="p")'; rowset "$OWNID" '{"role":null,"project":null}'
+UP2="$H2/.local/state/sala-web/uploads"; mkdir -p "$UP2/fedcba98"; echo theirs > "$UP2/fedcba98/a"
+turned "a new file in the upload folder of another session" "is an upload folder of another session" 'files.append(["uploads", "fedcba98/b", b"in\n"])'
+[ "$(ls "$UP2/fedcba98")" = a ] && ok "and that folder is as it was" || bad "written: $(ls "$UP2/fedcba98")"
+# the archive: plain files only, and every byte it unpacks to is counted, a header's too
+export SALA_MOVE_MAX_MB=1
+turned "hard links, which take another member's bytes" "other than plain files" 'files += [["uploads", "big%d" % n, bytes(900000)] for n in range(60)]; kinds.update({n: (tarfile.LNKTYPE, "f/1") for n in range(2, 61)})'
+turned "a symbolic link" "other than plain files" 'files.append(["uploads", "l", b""]); kinds[1] = (tarfile.SYMTYPE, "/etc/hostname")'
+turned "a device" "other than plain files" 'files.append(["uploads", "l", b""]); kinds[1] = (tarfile.CHRTYPE, "")'
+turned "a long-name header" "other than plain files" 'files.append(["uploads", "l", b""]); kinds[1] = (tarfile.GNUTYPE_LONGNAME, "")'
+turned "bytes after the archive's end" "after its last file" 'tail = bytes(3000000) + b"x"'
+mkx 'pax["comment"] = "a" * 200000000'   # 200 KB packed
+PEAK=$(python3 -c 'import resource,subprocess,sys; r=subprocess.run(sys.argv[2:], stdin=open(sys.argv[1]), capture_output=True, text=True); print(r.returncode, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024, (r.stdout + r.stderr).strip().splitlines()[-1:])' \
+    "$BASE/evil.tgz" "$BASE/on" 2 "$SALA_BIN" move-recv stage $EVIL $XF)
+read -r rc mb OUT <<< "$PEAK"
+[ "$rc" != 0 ] && [ "$mb" -lt 100 ] && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: a 200 MB header in a small bundle, in $mb MB of memory" || { bad "a big header (rc=$rc, $mb MB): $OUT"; unstage; }
+unset SALA_MOVE_MAX_MB
+mkx 'files.append(["uploads", "small", bytes(1000)])'
+OUT=$(python3 -I "$ROOT/lib/movebundle.py" install --bundle "$BASE/evil.tgz" --name $EVIL --sessions "$ROWS2" --map "$S2/pane-map.tsv" --accepted 0 --was-here 0 --keep-free 4000000000000000 \
+    --projects "$H2/.claude/projects" --chat "$S2/chat-record" --uploads "$UP2" 2>&1)
+[ $? != 0 ] && has "$OUT" "must stay free" && [ ! -e "$UP2/small" ] && ok "an install that would take the disk's reserve writes nothing" || bad "reserve: $OUT"
+# off is off, for all four, while a copy that could be finished is here
+mkx ''; OUT=$(SALA_OWNER_GATE=off staged); [ $? != 0 ] && has "$OUT" SALA_OWNER_GATE && [ ! -e "$S2/moves-in/$EVIL" ] && ok "refused: a session on its way here while the owner record is off here" || { bad "stage, the gate off: $OUT"; unstage; }
+OUT=$(staged) || bad "stage: $OUT"; record_put $EVIL box-2 owned 4
+for off in SALA_MOVE_TRANSPORT= SALA_OWNER_GATE=off; do
+    miss=""
+    for v in "check $EVIL" "stage $EVIL $XF" "finish $EVIL $XF" "discard $EVIL $XF"; do
+        OUT=$(env "$off" SALA_MOVE_SETTLING= "$BASE/on" 2 "$SALA_BIN" move-recv $v < "$BASE/evil.tgz" 2>&1); { [ $? != 0 ] && has "$OUT" "${off%%=*}"; } || miss+=" $v: $OUT;"
+    done
+    [ -z "$miss" ] && [ -e "$S2/moves-in/$EVIL/bundle" ] && [ ! -e "$H2/.claude/projects/$SLUG/$EU.jsonl" ] && ok "check, stage, finish and discard all refuse with $off" || bad "$off:$miss"
+done
+OUT=$(sala 2 rename $N-own $EVIL --dry-run 2>&1); [ $? != 0 ] && has "$OUT" "move --settle" && ok "no session here is renamed to a name that is arriving" || bad "rename to an arriving name: $OUT"
+unstage; record_put $EVIL box-1 moving
+# a bundle that is taken: what its row says of others is left out
+mkx "row.update(aliases=[other, 'fine-alias', '$RETID'], evil={'a': 1}, spawned_by=['x'], machine='box-9'); row['transcripts'] += [{'id': '$(uuid 79)'}, {'id': 'x; y'}, {'id': '$(uuid 84)', 'machine': 'box-1', 'at': 'then', 'why': 'clear'}]"
+OUT=$(staged) || bad "stage: $OUT"; record_put $EVIL box-2 owned 4; OUT=$(sala 2 move-recv finish $EVIL $XF 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(rowof $RID '[r.get("name"), r.get("state"), r.get("aliases"), [t["id"] for t in r.get("transcripts", [])], r.get("evil"), r.get("spawned_by"), r.get("machine") != "box-9"]')" = \
+    "['$EVIL', 'live', ['fine-alias'], ['$EU', '$(uuid 84)'], None, None, True]" ] && [ "$(rowid 2 $N-own)" = "$OWNID" ] &&
+    ok "a sound bundle is installed, without another session's name, id or conversation in its row" || bad "installed row (rc=$rc): $OUT $(rowof $RID r)"
+OUT=$(sala 2 move-recv stage $EVIL $XF < "$BASE/evil.tgz" 2>&1); [ $? != 0 ] && has "$OUT" "on its way" && ok "refused: a transfer that finished, sent again" || { bad "replay: $OUT"; unstage; }
+tm 2 kill-session -t "=$EVIL" 2>/dev/null
 drop own
 
 echo "== the memory pull on arrival runs no hook of the memory folder"

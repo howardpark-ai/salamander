@@ -236,8 +236,9 @@
                                  #   started only for a session whose owner record in stackshot names this machine. Claim the records first (`sala owner claim --all`).
                                  #   While stackshot gives no answer (not on a 4xx), a person at a terminal starts one by hand: `salamander owner start <session>`
 #SALA_MOVE_TRANSPORT=            # `salamander move`: the command that reaches another machine, run as `<command> MACHINE VERB ARGS…` with stdin and stdout; it runs `salamander
-                                 #   move-recv VERB ARGS…` there. Empty (the default): move refuses, and so does move-recv on this machine (docs/move-transport.md)
-#SALA_MOVE_MAX_MB=4096           # the most a moved session's bundle may take on the receiving machine, packed or unpacked; 100 MB of disk stays free whatever this says
+                                 #   move-recv VERB ARGS…` there. Empty (the default): move refuses, and so does move-recv on this machine, as both do while SALA_OWNER_GATE is
+                                 #   off. A move cut off half way is finished or undone by `salamander watch`, with this set or not (docs/move-transport.md)
+#SALA_MOVE_MAX_MB=4096           # the most a moved session's bundle may take on the receiving machine, packed or unpacked, tar headers counted; 100 MB of disk stays free whatever this says
 #SALA_DRAIN=on                   # drain mode (`salamander hook pre-tool`; docs/recycle.md): while a relaunch waits for a session, the session's OWN turn may not start a
                                  #   background subagent (Agent/Task with run_in_background), a Monitor or a background Bash call: each is refused (never asked) with the way out in
                                  #   the reason. A call inside a subagent is never refused. Needs the hook in settings.json (PreToolUse, matcher "Bash|Agent|Task|Monitor"). Each refusal is
