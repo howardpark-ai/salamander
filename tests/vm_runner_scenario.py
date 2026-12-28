@@ -183,4 +183,28 @@ check("a failed route job skips no job: every job below it has a status function
 plain = {"a.yml": {"jobs": {"route": {}, "one": {"needs": "route", "if": "${{ !cancelled() }}"}, "two": {"needs": ["one"]}, "three": {"needs": "route", "if": "github.event_name == 'push'"}}}}
 check("that check finds a job without one, also behind another job", skipped_without_route(plain) == [("a.yml", "two"), ("a.yml", "three")])
 
+# A job that reads a secret does not start for a vm/ pull request: the term is one of the `&&` terms of its `if:` (startsWith ignores letter case). clean-text.yml is not covered here.
+NOT_VM = "!startsWith(github.head_ref, 'vm/')"
+
+
+def refuses_vm(condition):
+    """True when the condition is a chain of `&&` with NOT_VM as one of its terms, so no other term can let a vm/ pull request in"""
+    depth, top = 0, ""
+    for ch in str(condition).replace(NOT_VM, "NOT_VM"):
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        top += ch if depth == 0 and ch != ")" else ""
+    return "||" not in top and "NOT_VM" in [t.strip() for t in top.split("&&")]
+
+
+def secret_jobs_open_to_vm(workflows):
+    return [(name, jid) for name, flow in workflows.items() if name != "clean-text.yml" and {"pull_request", "pull_request_target"} & set(triggers(flow))
+            for jid, job in flow["jobs"].items() if re.search(r"secrets(\.|: inherit|': 'inherit)", str(job)) and not refuses_vm(job.get("if", ""))]
+
+
+check("no job with a secret starts for a vm/ pull request", not secret_jobs_open_to_vm(flows), secret_jobs_open_to_vm(flows))
+step = {"env": {"T": "${{ secrets.T }}"}}
+made = {"a.yml": {True: ["pull_request"], "jobs": {"bare": {"steps": [step]}, "good": {"if": f"a == 'b' &&\n{NOT_VM} && (c || d)", "steps": [step]},
+                                                   "or": {"if": f"{NOT_VM} || true", "steps": [step]}, "nested": {"if": f"({NOT_VM} || c) && d", "steps": [step]}}}}
+check("that check finds a job with a secret and no refusal, also one whose `||` lets it in", secret_jobs_open_to_vm(made) == [("a.yml", "bare"), ("a.yml", "or"), ("a.yml", "nested")], secret_jobs_open_to_vm(made))
+
 sys.exit(1 if failed else 0)
