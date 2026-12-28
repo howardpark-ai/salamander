@@ -7950,7 +7950,9 @@ leave_shell_mode() {
 #   - never type onto someone's unsubmitted line (it would be appended and sent as one message) —
 #     EXCEPT a line that is exactly a command sala itself left behind, which is cleared first;
 #   - never type into a box in shell mode (an empty "!" box): leave_shell_mode sends an Escape first, and fails, typing nothing, if it stays;
-#   - verify the composer is empty afterwards; one extra Enter if not; else fail loudly.
+#   - verify the composer is empty afterwards; one extra Enter if not; else fail loudly;
+#   - one typist at a time: a flock per pane id, which the web server's idle compaction takes too (web/src/sala_web/
+#     idlecompact.py, composer-locks/), so neither types into the other's half-sent line. Held 30 s by another: fail.
 # THE MESSAGE MARKER (Mon Oct 12th 2026; asked for by the board for its quote-origin check). Every MESSAGE sala
 # types — text the session reads as a user turn: spawn's brief line, its --prompt — goes in with `<!-- sala -->` and a
 # space in front, so the transcript's line reads `<!-- sala --> Read … in full …`. The CLI records a typed message with
@@ -7966,6 +7968,13 @@ leave_shell_mode() {
 SALA_MSG_MARK='<!-- sala -->'   # fixed, not a config knob: stackshot matches this exact string at the start of a recorded user message
 SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|rename( .*)?)$)"
 tui_send() {
+    local id dir="$SALA_STATE_DIR/composer-locks"
+    command -v flock >/dev/null 2>&1 || { _tui_send "$@"; return; }
+    id=$(tmux display -p -t "$1" '#{pane_id}' 2>/dev/null)
+    mkdir -p "$dir" 2>/dev/null
+    ( flock -w 30 7 || { echo "tui_send: '$1' is held by another sender; not typing \"$2\"" >&2; exit 1; }; _tui_send "$@" ) 7>>"$dir/${id:-$1}"
+}
+_tui_send() {
     local pane="$1" text="$2" d
     case "$text" in /*) ;; *) text="$SALA_MSG_MARK $text" ;; esac
     unmode "$pane"

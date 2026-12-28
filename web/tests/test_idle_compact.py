@@ -1,15 +1,18 @@
-"""Compacting a named session while it is idle (idlecompact.py), driven through the app's own wiring with a fake clock, made-up
-transcripts and a pane made of three functions: no tmux server, no claude. Names and texts are invented; every temporary folder is
-removed as the test ends."""
+"""Compacting a named session while it is idle (idlecompact.py), driven through the app's own wiring with a fake clock,
+made-up transcripts and a pane made of three functions: no tmux server, no claude. Names and texts are invented; every
+temporary folder is removed as the test ends."""
 
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import os
 import shutil
+import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
@@ -56,11 +59,12 @@ class Pane:
 
 
 def rec(kind: str, ago_ms: int, tokens: int = 0, **more) -> dict:
-    at = datetime.fromtimestamp((NOW - ago_ms) / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
+    at = datetime.fromtimestamp((NOW - ago_ms) / 1000, UTC).isoformat().replace("+00:00", "Z")
     d = {"type": kind, "timestamp": at, "uuid": f"u-{ago_ms}-{tokens}", "isSidechain": False, **more}
     if kind == "assistant":
         d.setdefault("message", {"stop_reason": "end_turn", "usage": {
-            "input_tokens": 2, "cache_read_input_tokens": tokens - 1002, "cache_creation_input_tokens": 500, "output_tokens": 500}})
+            "input_tokens": 2, "cache_read_input_tokens": tokens - 1002,
+            "cache_creation_input_tokens": 500, "output_tokens": 500}})
     return d
 
 
@@ -70,7 +74,8 @@ def boundary(ago_ms: int, **meta) -> dict:
 
 class World:
     def __init__(self, tmp_path, monkeypatch):
-        self.settings = Settings(claude_dir=tmp_path / "claude", state_dir=tmp_path / "web", sala_state_dir=tmp_path / "sala")
+        self.settings = Settings(claude_dir=tmp_path / "claude", state_dir=tmp_path / "web",
+                                 sala_state_dir=tmp_path / "sala")
         self.settings.sala_state_dir.mkdir()
         self.transcript = self.settings.projects_dir / "-srv-demo" / f"{SID}.jsonl"
         self.transcript.parent.mkdir(parents=True)
@@ -84,13 +89,14 @@ class World:
 
         monkeypatch.setattr(T, "pane_pid", pane_pid)
         monkeypatch.setattr(S, "read_live_sessions", lambda settings: [S.Session(
-            pid=os.getpid(), session_id=SID, name=NAME, cwd="/srv/demo", status=self.status, tmux="demo:@1.%1", agent_id="agent-demo")])
+            pid=os.getpid(), session_id=SID, name=NAME, cwd="/srv/demo", status=self.status, tmux="demo:@1.%1",
+            agent_id="agent-demo")])
         monkeypatch.setattr(S, "read_sleeping_sessions", lambda settings, live: [])
         monkeypatch.setattr(IC, "PASTE_DRAW_WAIT", 0)
         monkeypatch.setattr(SND, "PASTE_DRAW_WAIT", 0)
         monkeypatch.setenv("SALA_IDLE_COMPACT", NAME)
 
-        async def keep(st, settings, rows, readiness):      # the app hands the loop these; the tests call the ticks themselves
+        async def keep(st, settings, rows, readiness):      # what the app hands the loop; the tests call the ticks
             self.wired = (st, settings, rows, readiness)
 
         monkeypatch.setattr(IC, "watch_loop", keep)
@@ -244,6 +250,72 @@ def test_a_command_the_pane_does_not_take_is_removed_from_the_box(world, monkeyp
     world.idle_at(300_000)
     world.tick()
     assert world.pane.box == "" and [r["event"] for r in world.log] == ["trigger", "not_typed"]
+
+
+def test_nothing_is_typed_while_tui_send_holds_the_pane(world):
+    world.idle_at(300_000)
+    folder = world.settings.sala_state_dir / "composer-locks"
+    folder.mkdir()
+    with open(folder / "%1", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        world.tick()
+        assert world.pane.submitted == [] and world.pane.box == "" and world.log == []
+    world.tick()
+    assert world.pane.submitted == ["/compact"]
+
+
+def test_tui_send_waits_for_the_compaction_to_finish_typing(tmp_path):
+    """The shell's side of the same lock: its typing is replaced by a marker file, tmux by the pane id."""
+    lib = Path(__file__).resolve().parents[2] / "lib" / "common.sh"
+    typed = tmp_path / "typed"
+    script = f'. "{lib}"; tmux() {{ echo %1; }}; _tui_send() {{ : > "{typed}"; }}; echo ready; tui_send %1 hello'
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state")}
+    with subprocess.Popen(["bash", "-c", "read -r go; " + script], env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as shell:
+        with IC._composer(tmp_path / "state" / "salamander", "%1") as mine:
+            assert mine
+            shell.stdin.write("go\n")
+            shell.stdin.flush()
+            assert shell.stdout.readline() == "ready\n"
+            with pytest.raises(subprocess.TimeoutExpired):
+                shell.wait(1)
+            assert not typed.exists()
+        assert shell.wait(10) == 0
+    assert typed.exists()
+
+
+def test_text_typed_beside_the_command_is_neither_sent_nor_cleared(world, monkeypatch):
+    paste = world.pane.paste
+
+    async def with_company(settings, pane, text):
+        world.pane.box = "hel"
+        await paste(settings, pane, text)
+
+    monkeypatch.setattr(T, "paste", with_company)
+    world.idle_at(300_000)
+    world.tick()
+    assert world.pane.submitted == [] and world.pane.box == "hel/compact"
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed"]
+
+
+def test_text_typed_after_the_last_enter_is_not_cleared(world, monkeypatch):
+    async def clear(settings, pane):
+        world.pane.box = ""
+        return True, ""
+
+    monkeypatch.setattr(T, "clear_box", clear)
+    world.pane.takes_enter = False
+    presses = []
+
+    async def enter(settings, pane):
+        presses.append(pane)
+        if len(presses) == 2:
+            world.pane.box += " and more"
+
+    monkeypatch.setattr(T, "send_enter", enter)
+    world.idle_at(300_000)
+    world.tick()
+    assert world.pane.box == "/compact and more"
 
 
 def test_the_app_runs_the_loop(tmp_path, monkeypatch):
