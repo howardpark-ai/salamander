@@ -23,6 +23,8 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
 
   Stores one message for the owner's chat. Only the chat session may send (SALA_CHAT_SESSION). The message is read from stdin.
 
+  An http(s) address in inline backticks is refused unless the message also links it: write it as [name](url). Text to paste elsewhere goes in a fenced block.
+
   --kind answer     the answer to what the owner asked
   --kind urgent     something that cannot wait; needs --reason
   --kind news       something he did not ask for

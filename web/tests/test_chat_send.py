@@ -111,7 +111,7 @@ def test_each_kind_is_stored_with_src_send_through_sala(box):
 def test_help_and_a_wrong_call_teach_the_command(box):
     for args in (["--help"], ["-h"]):
         r = ok(send(box, "", *args, via_sala=True))
-        assert "usage: sala chat send --kind answer|urgent|news" in r.stdout and "--interim" in r.stdout
+        assert "usage: sala chat send --kind answer|urgent|news" in r.stdout and "--interim" in r.stdout and "[name](url)" in r.stdout
     r = subprocess.run(["bash", str(ROOT / "bin" / "salamander"), "chat", "--help"], capture_output=True, text=True, env={**os.environ, **box[1]}, timeout=60)
     assert r.returncode == 0 and "sala chat send --kind" in r.stdout
     for args in ([], ["--kind", "gossip"], ["--kind"], ["--kind", "urgent"], ["--kind", "news", "--interim"], ["--kind", "answer", "--to", "r:x:1"], ["--kind", "answer", "words"]):
@@ -149,6 +149,53 @@ def test_a_refused_check_stores_nothing_and_a_passing_one_sees_the_message(box, 
 def test_a_refused_message_stores_nothing(box, args, body):
     r = send(box, body, *args)
     assert r.returncode in (1, 2) and not (box[0] / "chat-record").exists()
+
+
+U = "https://example.org/a/b?q=1"
+
+
+@pytest.mark.parametrize("body", [
+    f"Open `{U}` now.",
+    f"Open ``{U}`` now.",
+    f"Run `curl {U}` first.",
+    f"Open `HTTP://example.org/x`.",
+    f"Open `{U}`, or [the other page](https://example.org/other).",
+    f"Open `{U}`. The shape is `[name]({U})`.",
+    f"Open `{U}`.\n\n```\n[name]({U})\n```",
+    f"![shot]({U}) is `{U}`",
+    f"```\ncode\n```\nThen `{U}`.",
+], ids=["plain", "double-tick", "in-a-command", "upper-scheme", "other-address-linked", "link-in-code", "link-in-fence", "image-only", "after-a-fence"])
+def test_a_backticked_address_with_no_link_is_refused(box, body):
+    r = send(box, body, "--kind", "answer")
+    assert r.returncode == 1 and "nothing stored" in r.stderr and "[name](url)" in r.stderr, r.stderr
+    assert not (box[0] / "chat-record").exists()
+
+
+def test_a_backticked_address_in_the_urgent_reason_is_refused(box):
+    r = send(box, "Words.", "--kind", "urgent", "--reason", f"`{U}` is down")
+    assert r.returncode == 1 and "[name](url)" in r.stderr and not (box[0] / "chat-record").exists()
+
+
+@pytest.mark.parametrize("body", [
+    f"Open [the page]({U}).",
+    f"Open {U} now.",
+    f"Open `{U}`, that is [the page]({U}).",
+    f"Open [`{U}`]({U}).",
+    f"Open `{U}.` or [the page]({U}).",
+    f'Open `{U}`: [the page](<{U}> "title").',
+    "`https://example.org/A_(b)` is [this](https://example.org/A_(b)).",
+    f"Paste this:\n\n```\nsee `{U}`\ncurl {U}\n```",
+    f"Paste this:\n~~~~\n`{U}`\n~~~~",
+    f"Paste this:\n```sh\n`{U}`",
+    "Open `chrome://extensions` and `chrome://settings/?u=https://example.org`.",
+    "The `http` and `https://` schemes, and `example.org/a`.",
+    f"A stray ` mark, then {U} and nothing closes it.",
+    f"One ` mark.\n\n{U}\n\nAnother ` mark.",
+], ids=["link", "bare", "linked-too", "code-as-link-text", "sentence-dot", "angle-and-title", "parens", "fence", "tilde-fence", "open-fence", "chrome", "no-address",
+        "stray-tick", "ticks-in-two-paragraphs"])
+def test_a_message_that_can_be_clicked_or_pasted_is_stored(box, body):
+    ok(send(box, body, "--kind", "news"))
+    assert [r["body"] for r in sent(box)] == [body.strip()]
 
 
 def test_a_failed_write_exits_non_zero_and_stores_nothing(box):
