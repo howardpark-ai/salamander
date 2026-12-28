@@ -87,8 +87,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  route:
+    uses: ./.github/workflows/route.yml   # may this run use a self-hosted runner? (docs/ci.md, "VM builders' branches")
+    permissions:
+      contents: read
+      pull-requests: read
   changes:
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: git, bash and python3 only, no install; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
+    needs: route
+    runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: git, bash and python3 only, no install; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 70
     outputs:
       sala: ${{ steps.paths.outputs.sala }}
@@ -200,9 +206,9 @@ jobs:
     # at most two per CPU and never more than 8 at once, hosted or self-hosted; on one machine, at most one job per 10 CPUs runs its suites
     # at a time and the others wait, a merge-queue job first in line. The check every consumer reads is the `suites` job below, which gathers the shards.
     name: suites-shard (${{ matrix.shard }})
-    needs: changes
+    needs: [route, changes]
     if: needs.changes.outputs.sala == 'true'
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.HEAVY_RUNNER || '["ubuntu-latest"]') }}   # heavy: the long suites; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
+    runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.HEAVY_RUNNER || '["ubuntu-latest"]') }}   # heavy: the long suites; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 90
     strategy:
       fail-fast: false   # every shard reports, so one red shard does not hide another's failures
@@ -266,9 +272,9 @@ jobs:
     # The gate over suites-shard: the check named `suites` that the branch ruleset, release.sh, the merge queue and `gate` read. It passes
     # only when every shard passed. When `changes` says no suite is needed (a docs-only PR, a push to main), the shards and this job are
     # skipped together, which release.sh reads as a verdict.
-    needs: [changes, suites-shard]
+    needs: [route, changes, suites-shard]
     if: always() && needs.changes.outputs.sala == 'true'
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: this gate runs one shell test, so it never holds a heavy slot; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
+    runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: this gate runs one shell test, so it never holds a heavy slot; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 10
     steps:
       - name: every suites-shard job passed
@@ -284,9 +290,9 @@ jobs:
     # consumer reads is the `web` job below, which gathers the shards. Runs on a PR that changed web/ and on every queue entry;
     # inert until web/ exists (changed.sh says web=false without web/pyproject.toml).
     name: web-shard (${{ matrix.shard }})
-    needs: changes
+    needs: [route, changes]
     if: needs.changes.outputs.web == 'true'
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_WEB_RUNNER || vars.WEB_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.WEB_RUNNER || '["ubuntu-latest"]') }}   # browser: a merge-queue entry runs on QUEUE_WEB_RUNNER (WEB_RUNNER when unset), a pull request on WEB_RUNNER; both name runners that carry the `browser` label; see WHERE THE JOBS RUN above
+    runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_WEB_RUNNER || vars.WEB_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.WEB_RUNNER || '["ubuntu-latest"]') }}   # browser: a merge-queue entry runs on QUEUE_WEB_RUNNER (WEB_RUNNER when unset), a pull request on WEB_RUNNER; both name runners that carry the `browser` label; see WHERE THE JOBS RUN above
     timeout-minutes: 80
     env:
       BOARD_TEST: tests/test_board_touch_real_ui.py   # needs a second repository's source and playwright: its own step below, in the shard dealt it
@@ -361,9 +367,9 @@ jobs:
     # The gate over web-shard: the check named `web` that release.sh, the merge queue and any required-check rule read. It passes
     # only when every shard passed. When `changes` says the web tests are not needed (a PR that left web/ alone, a push to main),
     # the shards and this job are skipped together, which release.sh reads as a verdict.
-    needs: [changes, web-shard]
+    needs: [route, changes, web-shard]
     if: always() && needs.changes.outputs.web == 'true'
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: this gate runs one shell test; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
+    runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: this gate runs one shell test; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 10
     steps:
       - name: every web-shard job passed
@@ -444,9 +450,9 @@ jobs:
     # THE FAST LANE: with fast=true, `changes` says sala=false and web=false, so the four test jobs are skipped by design, and `fast-check` must be success; with
     # anything else in `fast` (empty included) `fast-check` must be skipped and every other job is judged exactly as before: a skipped need never passes the gate
     # on the full path. A failed or cancelled fast-check fails it; so does a failed `changes`. The table is tests/ci.sh.
-    needs: [changes, lint, suites-shard, suites, web-shard, web, fast-check, regen-check]
+    needs: [route, changes, lint, suites-shard, suites, web-shard, web, fast-check, regen-check]
     if: always()
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}   # a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER, every other event hosted; see WHERE THE JOBS RUN above
+    runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}   # a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER, every other event hosted; see WHERE THE JOBS RUN above
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
