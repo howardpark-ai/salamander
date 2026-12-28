@@ -110,7 +110,7 @@ SALA_NEVER_START_FILE=$NEVER run restore scratch-plain --dry-run
 [ "$RC" = 0 ] && ok "an ordinary name is still restored" || bad "ordinary restore: rc=$RC — $OUT"
 
 echo "== a move's receiving side"
-SALA_OWNER_GATE=on SALA_MOVE_TRANSPORT=/bin/true never move-recv check scratch-owned < /dev/null; refused "move-recv check answers no" "no 'scratch-owned' is on this machine's never-start list"
+SALA_OWNER_GATE=on SALA_MOVE_TRANSPORT=/bin/true never move-recv check scratch-owned <<< "uuid=$(uuid 9)"; refused "move-recv check answers no" "no 'scratch-owned' is on this machine's never-start list"
 
 [ "$fail" = 0 ] && echo "nameown: all ok" || echo "nameown: FAILURES"
 exit "$fail"
