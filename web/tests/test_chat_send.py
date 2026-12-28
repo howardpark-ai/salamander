@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sala_web import chatlinks as LK
 from sala_web import chatrendered as RN
 from sala_web import chatstore as CS
 from sala_web import chatthread as CTH
@@ -111,7 +112,8 @@ def test_each_kind_is_stored_with_src_send_through_sala(box):
 def test_help_and_a_wrong_call_teach_the_command(box):
     for args in (["--help"], ["-h"]):
         r = ok(send(box, "", *args, via_sala=True))
-        assert "usage: sala chat send --kind answer|urgent|news" in r.stdout and "--interim" in r.stdout and "[name](url)" in r.stdout
+        assert "usage: sala chat send --kind answer|urgent|news" in r.stdout and "--interim" in r.stdout
+        assert "[name](url)" in r.stdout
     r = subprocess.run(["bash", str(ROOT / "bin" / "salamander"), "chat", "--help"], capture_output=True, text=True, env={**os.environ, **box[1]}, timeout=60)
     assert r.returncode == 0 and "sala chat send --kind" in r.stdout
     for args in ([], ["--kind", "gossip"], ["--kind"], ["--kind", "urgent"], ["--kind", "news", "--interim"], ["--kind", "answer", "--to", "r:x:1"], ["--kind", "answer", "words"]):
@@ -158,13 +160,26 @@ U = "https://example.org/a/b?q=1"
     f"Open `{U}` now.",
     f"Open ``{U}`` now.",
     f"Run `curl {U}` first.",
-    f"Open `HTTP://example.org/x`.",
+    "Open `HTTP://example.org/x`.",
     f"Open `{U}`, or [the other page](https://example.org/other).",
     f"Open `{U}`. The shape is `[name]({U})`.",
     f"Open `{U}`.\n\n```\n[name]({U})\n```",
     f"![shot]({U}) is `{U}`",
     f"```\ncode\n```\nThen `{U}`.",
-], ids=["plain", "double-tick", "in-a-command", "upper-scheme", "other-address-linked", "link-in-code", "link-in-fence", "image-only", "after-a-fence"])
+    f"- ```sh\n  make\n  ```\n\nThen `{U}`.",
+    f"1. ```\n   make\n   ```\n2. Open `{U}`.",
+    f"- ```\n  make\nThen `{U}`.",
+    f"> ```\n> make\nThen `{U}`.",
+    f"Words\n    ```\n\nThen `{U}`.",
+    f"Words.\n\n    ```\n\nThen `{U}`.",
+    f"A backslash \\\\`{U}` here.",
+    f"`{U}`\n\n[unused]: {U}",
+    f'`{U}` <img src="{U}">',
+    f"`{U}` <!-- {U} -->",
+], ids=["plain", "double-tick", "in-a-command", "upper-scheme", "other-address-linked", "link-in-code", "link-in-fence",
+        "image-only", "after-a-fence", "after-a-list-fence", "after-a-numbered-fence", "after-an-unclosed-list-fence",
+        "after-an-unclosed-quote-fence", "after-an-indented-tick-line", "after-indented-code", "after-two-backslashes",
+        "unused-reference", "image-tag-only", "comment-only"])
 def test_a_backticked_address_with_no_link_is_refused(box, body):
     r = send(box, body, "--kind", "answer")
     assert r.returncode == 1 and "nothing stored" in r.stderr and "[name](url)" in r.stderr, r.stderr
@@ -191,11 +206,35 @@ def test_a_backticked_address_in_the_urgent_reason_is_refused(box):
     "The `http` and `https://` schemes, and `example.org/a`.",
     f"A stray ` mark, then {U} and nothing closes it.",
     f"One ` mark.\n\n{U}\n\nAnother ` mark.",
-], ids=["link", "bare", "linked-too", "code-as-link-text", "sentence-dot", "angle-and-title", "parens", "fence", "tilde-fence", "open-fence", "chrome", "no-address",
-        "stray-tick", "ticks-in-two-paragraphs"])
+    f"`{U}` or {U} now.",
+    f"`{U}` or <{U}>.",
+    f"`{U}` or **{U}**",
+    f"`{U}` or [the page][p].\n\n[p]: {U}",
+    f"`{U}` or [the page].\n\n[the page]: <{U}>",
+    f'`{U}` or <a href="{U}">the page</a>.',
+    f"[![shot](https://example.org/i.png)]({U}) is `{U}`",
+    f"> ```\n> curl `{U}`\n> ```",
+    f"- Paste:\n\n  ```\n  `{U}`\n  ```",
+    f"Paste this:\n\n    curl `{U}`",
+    f"- Paste:\n\n      curl `{U}`",
+    "`https://example.org/a_(b_(c))` is [this](https://example.org/a_(b_(c))).",
+    f"`{U}` is [a [nested [label]]]({U}).",
+    f"`{U}` is [this]({U} (a title)).",
+    "Give `https://...` or `https://<host>/x`, or `https://\u2026`.",
+], ids=["link", "bare", "linked-too", "code-as-link-text", "sentence-dot", "angle-and-title", "parens", "fence",
+        "tilde-fence", "open-fence", "chrome", "no-address", "stray-tick", "ticks-in-two-paragraphs",
+        "bare-too", "angle-too", "bold-too", "reference", "shortcut-reference", "html-link",
+        "linked-image", "quoted-fence", "list-fence", "indented-code", "indented-code-in-list", "nested-parens",
+        "nested-label", "paren-title", "placeholder"])
 def test_a_message_that_can_be_clicked_or_pasted_is_stored(box, body):
     ok(send(box, body, "--kind", "news"))
     assert [r["body"] for r in sent(box)] == [body.strip()]
+
+
+def test_a_long_code_span_is_read_at_once():
+    began = time.monotonic()
+    assert LK.unlinked("`" + "a" * 19900 + "`") is None
+    assert time.monotonic() - began < 1
 
 
 def test_a_failed_write_exits_non_zero_and_stores_nothing(box):

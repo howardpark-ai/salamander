@@ -1061,8 +1061,8 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     if len(body) > CT.TEXT_MAX:
         raise ValueError(f"the message is over {CT.TEXT_MAX} characters")
     if address := LK.unlinked(body):
-        raise ValueError(f"{address} is in backticks, which the chat shows as neither a link nor a copy box: write it as [name](url), "
-                         "or put text to paste elsewhere in a fenced block")
+        raise ValueError(f"{address} is in backticks, which the chat shows as neither a link nor a copy box: "
+                         "write it as [name](url), or put text to paste elsewhere in a fenced block")
     extra: dict = {"send": send, **({"soon": True} if soon else {}), **({"reason": reason} if reason else {})}
     kept: list[str] = []
     if to_id:
