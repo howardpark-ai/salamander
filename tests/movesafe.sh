@@ -62,7 +62,7 @@ new o 50 || exit 1
 SALA_MOVE_STOP_AT=after-stage sala 1 move $N-o --to box-2 >/dev/null 2>&1
 touch "$BASE/unreachable"; OUT=$(sala 1 move --settle $N-o 2>&1); rm -f "$BASE/unreachable"
 [ -e "$BASE/h2/.local/state/salamander/moves-in/$N-o/bundle" ] || bad "no staged copy left to drop: $OUT"
-flock "$BASE/h2/.local/state/salamander/moves-in/$N-o.lock" "$BASE/on" 2 "$SALA_BIN" watch --moves >/dev/null 2>&1
+flock "$BASE/h2/.local/state/salamander/moves-in/.$N-o.lock" "$BASE/on" 2 "$SALA_BIN" watch --moves >/dev/null 2>&1
 [ -e "$BASE/h2/.local/state/salamander/moves-in/$N-o/bundle" ] && ok "a move that a run is at work on is left to that run" || bad "settled beside a run at work"
 OUT=$(tick 2 2>&1)
 [ -z "$(left)" ] && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/.arrivals/$N-o" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
@@ -213,7 +213,7 @@ SALA_MOVE_STOP_AT=after-journal logged sala 1 move $N-p1 --to box-2
 flushed "the journal and its folders, before the record says moving" "$S1/moves/$N-p1/journal.new" "$S1/moves/$N-p1" "$S1/moves" "$S1"
 sala 1 move --settle $N-p1 >/dev/null 2>&1
 SALA_MOVE_STOP_AT=after-stage logged sala 1 move $N-p1 --to box-2
-flushed "the bundle, the record of its arrival and their folders, on both machines, before the source goes on" "$S2/moves-in/$N-p1/bundle.new" "$S2/moves-in/$N-p1" "$S2/moves-in/.arrivals/$N-p1" "$S2/moves-in/.arrivals" "$S2/moves-in" "$S2" "$S1/moves/$N-p1/bundle"
+flushed "the bundle, the record of its arrival and their folders, on both machines, before the source goes on" "$(grep -m1 -x "$S2/moves-in/$N-p1/bundle[.]new[.][A-Za-z0-9]*" "$BASE/fsync.log")" "$S2/moves-in/$N-p1" "$S2/moves-in/.arrivals/$N-p1" "$S2/moves-in/.arrivals" "$S2/moves-in" "$S2" "$S1/moves/$N-p1/bundle"
 logged sala 1 move --settle $N-p1
 waitfor "[ \"\$(claudes 1 $U)\" = 1 ]" 40
 SALA_MOVE_STOP_AT=after-aside logged sala 1 move $N-p1 --to box-2

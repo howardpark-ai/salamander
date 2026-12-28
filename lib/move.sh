@@ -165,7 +165,8 @@ mv_send() {  # <machine> <verb> <args…>: the transport, with the caller's stdi
     "${t[@]}" "$@"
 }
 # one run per session at a time: the run re-executes itself under flock (-o: no child inherits the lock, so a tmux server it starts never holds it). The receiving side
-# waits for its lock: a caller that was cut off may still be at work here
+# waits for its lock: a caller that was cut off may still be at work here. A lock file's name begins with a dot, as no session's name does, so no name reaches
+# another session's lock
 mv_locked() {  # <lock file> <argv of this verb…>
     local lock=$1; shift
     if [ "${SALA_MOVE_LOCKED:-}" != "$lock" ]; then
@@ -428,6 +429,10 @@ mv_here() {
 # so a pane-map row on its conversation, and a tmux session with no claude in it, are what an earlier try left
 mv_taken_why() {
     if ! name_start_ok "$1"; then echo "$NAME_WHY"
+    # a name sala never starts here: taken, it would have an owner and no claude, and the move would never settle
+    elif [ "$1" = "${SALA_RC_SESSION:-}" ]; then echo "'$1' is its Remote Control server's session there (SALA_RC_SESSION)"
+    elif is_shell_session "$1"; then echo "'$1' is its web shell's session there (SALA_SHELL_SESSION)"
+    elif [[ " ${SALA_NO_RELAUNCH//[$'\t\n']/ } " == *" $1 "* ]]; then echo "'$1' is managed outside sala there (SALA_NO_RELAUNCH)"
     elif ledger_frozen; then echo "its pane map is frozen"
     elif [ -e "$MV_OUT/$1/journal" ]; then echo "a move of '$1' away from there has not finished (salamander move --settle $1 there)"
     elif [ -n "$(ledger_row "$1")" ] && ! { [ -n "${3:-}" ] && [ "$(sidecar_uuid_for_session "$1")" = "$2" ]; }; then echo "its pane map already has '$1'"
@@ -460,7 +465,7 @@ mv_recv_check() {  # <name>, the spec on stdin → `ok <this machine's name on t
     echo "ok $R_HERE"
 }
 mv_recv_stage() {  # <name> <xfer>, the bundle on stdin → its sha256, once it is known whole, this session's, and one that can be installed here
-    local name=$1 xfer=$2 d="$MV_IN/$1" b="$MV_IN/$1/bundle.new" room sha epoch why accepted=0
+    local name=$1 xfer=$2 d="$MV_IN/$1" b room sha epoch why accepted=0
     mv_uuid_ok "$xfer" || die "'$xfer' is not a transfer id"
     mv_record "$name" || die "$R_WHY"
     mv_arrival "$name" || true
@@ -470,7 +475,7 @@ mv_recv_stage() {  # <name> <xfer>, the bundle on stdin → its sha256, once it 
     elif [ "$A_XFER" = "$xfer" ] && mv_committed && ! mv_finished "$name" "$xfer"; then epoch=$A_EPOCH; accepted=1   # this machine lost its copy: the bundle sent again
     else die "'$name': the record does not have it on its way here, so no bundle is taken"; fi
     [ -z "$A_XFER" ] || [ "$A_XFER" = "$xfer" ] || die "'$name': this machine has the bundle of another transfer on its way here, so no other is taken"
-    mv_private "$MV_IN" "$d" || die "cannot make $d"
+    mv_private "$MV_IN" "$d" && b=$(mktemp "$d/bundle.new.XXXXXX") || die "cannot make $d"   # this run's own file
     refuse_bundle() { rm -f "${b:?}"; rmdir "$d" 2>/dev/null || true; die "the bundle of '$name' $1"; }
     room=$(mv_room)
     [ "$room" -gt 0 ] || refuse_bundle "finds no free disk here"
@@ -513,7 +518,11 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
     [ -n "$A_XFER" ] || die "'$name': nothing is staged here"
     [ "$A_XFER" = "$xfer" ] || die "'$name': what is staged here is another transfer"
     mv_committed || die "'$name': the record has changed since this transfer, so it is not installed"
-    if [ "$(sha256sum 2>/dev/null < "$b" | cut -d' ' -f1)" != "$A_SHA" ]; then rm -f "$b"; die "'$name': nothing is staged here"; fi   # gone or damaged: it is sent again
+    [ -r "$b" ] || die "'$name': nothing is staged here"
+    # summed and then read from a copy of this run's own, so what is installed is what was summed
+    ( umask 077; cp -f "$b" "$d/bundle.summed" ) || { rm -f "${d:?}/bundle.summed"; die "'$name': what is staged here could not be copied to install it"; }
+    if [ "$(sha256sum < "$d/bundle.summed" | cut -d' ' -f1)" != "$A_SHA" ]; then rm -f "${b:?}" "${d:?}/bundle.summed"; die "'$name': nothing is staged here"; fi   # gone or damaged: it is sent again
+    b="$d/bundle.summed"
     mv_facts "$b" && [ "$B_UUID" = "$A_UUID" ] && mv_cwd_ok "$B_CWD" || die "'$name': what is staged here cannot be installed"
     uuid=$B_UUID
     mv_stop dest-before-install
@@ -591,7 +600,7 @@ if [ "${sub:-}" = move-recv ]; then
     [ -n "${SALA_MOVE_TRANSPORT:-}${SALA_MOVE_SETTLING:-}" ] || { echo "no SALA_MOVE_TRANSPORT is not set there"; exit 1; }
     owner_gate_on || { echo "no the owner record is off there (SALA_OWNER_GATE)"; exit 1; }
     ops_guard move "$rn"
-    mv_locked "$MV_IN/$rn.lock" move-recv "$@"
+    mv_locked "$MV_IN/.$rn.lock" move-recv "$@"
     case "$rv" in
         check) mv_recv_check "$rn" ;;
         stage) mv_recv_stage "$rn" "$rx" ;;
@@ -622,12 +631,12 @@ if [ "$settle" = 1 ]; then
         for d in "$MV_OUT"/*/ "$MV_IN"/*/ "$MV_COMING"/*; do [ ! -e "$d" ] || { d=${d%/}; names+="${d##*/}"$'\n'; }; done
         while read -r name; do
             mv_name_ok "$name" || continue
-            for d in "$MV_OUT" "$MV_IN"; do [ ! -e "$d/$name.lock" ] || flock -n "$d/$name.lock" true || continue 2; done
+            for d in "$MV_OUT" "$MV_IN"; do [ ! -e "$d/.$name.lock" ] || flock -n "$d/.$name.lock" true || continue 2; done
             "$SALA_BIN" move --settle "$name" </dev/null || bad=1
         done < <(sort -u <<< "$names")
         exit "$bad"
     fi
-    mv_locked "$MV_OUT/$name.lock" move "${args[@]}"
+    mv_locked "$MV_OUT/.$name.lock" move "${args[@]}"
     # leaving first: a move away from here that is not settled holds the name, and no other is taken until it is
     if mv_journal_read "$name" && [ -n "$MVJ_DEST" ]; then mv_settle_out "$name" || exit
     elif [ -e "$MV_OUT/$name" ] || ! { [ -e "$MV_COMING/$name" ] || [ -e "$MV_IN/$name" ]; }; then mv_settle_lost "$name"; fi
@@ -636,5 +645,5 @@ if [ "$settle" = 1 ]; then
 fi
 [ -n "$name" ] && [ -n "$to" ] || die "$usage"
 case "$to" in -*|*[[:space:]]*) die "'$to' is not a machine" ;; esac
-if [ "$dry" = 0 ]; then ops_guard move "$name"; mv_locked "$MV_OUT/$name.lock" move "${args[@]}"; fi
+if [ "$dry" = 0 ]; then ops_guard move "$name"; mv_locked "$MV_OUT/.$name.lock" move "${args[@]}"; fi
 mv_run "$name" "$to" "$dry"

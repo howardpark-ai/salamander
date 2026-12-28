@@ -76,6 +76,8 @@ The VM decides what it accepts from its own files and from the owner record, nev
 - **Only a session that is on its way.** `stage` takes a bundle while the owner record has that session moving on another machine, and writes down
   which transfer it took, the bundle's sha256 and the record's epoch (`moves-in/.arrivals/NAME`). `finish` installs those bytes and no others, and
   only when the record then went to this machine at the very next epoch. A name this machine owns already is no way in, whatever its state here.
+- **Only a name it starts.** A name on the VM's never-start list, off its only-these list, in `SALA_NO_RELAUNCH`, or that of its Remote Control
+  server or web shell is refused: the session would have an owner there and never run.
 - **Nothing of another session.** The conversation, the registry id, the chat files, the uploads and the name have to be the session's own or new
   here. A registry id that is here in any state, live or retired, is refused unless this machine itself marked that row as one that moved away
   from here. Aliases and earlier conversations that another session has are left out of the row. The row is built again from the fields a move
