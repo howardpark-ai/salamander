@@ -590,6 +590,13 @@ def _after_files(rest: str, e: dict) -> str | None:
     return rest
 
 
+def _whole_row(row: str, images: int, e: dict) -> bool:
+    files = _after_files(row, e)
+    left = row if files is None else files
+    want = norm_text(e["text"])
+    return left == want and bool(want or (e.get("uploads") and (images or files is not None)))
+
+
 def delivered_ids(queued: list[dict], rows: list[tuple[int, str, int]]) -> list[str]:
     """The ids among `queued` (oldest first, each with a sentAt) that the transcript rows show the session took.
 
@@ -598,9 +605,13 @@ def delivered_ids(queued: list[dict], rows: list[tuple[int, str, int]]) -> list[
     (or its end, for a file's path before it) takes that part, and the rest of the row goes to the next. A message of images alone
     takes a row with no text, and one of files alone (a video) a row that is only their paths. Nothing is matched earlier than the message's own time (less SLACK_MS). An older message that matches
     nothing does not stop the ones after it; one found past it must start the row with whole words (the row's end counts only for a
-    message with an upload)."""
-    out: list[str] = []
-    todo = [e for e in queued if e.get("sentAt")]
+    message with an upload).
+
+    A failed message of unknown outcome (unsettled) takes no part of a row and no turn in that order: only a row that is its whole text, after
+    its files' paths, is its own."""
+    lost = [e for e in queued if e.get("sentAt") and e.get("state") == FAILED and e.get("why") == "unsure"]
+    out = [e["id"] for e in lost if any(t >= e["sentAt"] - SLACK_MS and _whole_row(text, n, e) for t, text, n in rows)]
+    todo = [e for e in queued if e.get("sentAt") and e not in lost]
     for t, text, n in rows:
         rest = text
         i = 0

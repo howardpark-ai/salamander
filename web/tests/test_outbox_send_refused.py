@@ -10,6 +10,7 @@ import time
 
 import pytest
 from sala_web import modbox as MB
+from sala_web import outbox as OB
 from helpers_outbox_send import append, cancel, env, settled, transcript, until, user_line  # noqa: F401  (a fixture)
 
 
@@ -75,13 +76,13 @@ def test_a_box_that_never_takes_it_ends_as_not_sent_and_can_be_dismissed(env, mo
     assert [x["state"] for x in env.msgs()] == ["withdrawn"]
 
 
-def unsure(env) -> None:
+def unsure(env, text="please look") -> None:
     """One message whose Enter did not take it: the box is empty afterwards and nothing says whether it went in."""
     env.pane.swallow = True
-    env.post("please look")
-    assert until(lambda: [m["state"] for m in env.msgs()] == ["failed"]), env.msgs()
+    env.post(text)
+    assert until(lambda: [m["state"] for m in env.msgs()][-1:] == ["failed"]), env.msgs()
     env.pane.swallow = False
-    (m,) = env.msgs()
+    m = env.msgs()[-1]
     assert m["why"] == "unsure" and "check the terminal" not in m["error"], m
 
 
@@ -100,6 +101,41 @@ def test_the_line_of_a_later_message_with_the_same_words_does_not_settle_the_fai
     assert until(lambda: [m["state"] for m in env.msgs()] == ["failed", "delivered"]), env.msgs()
     settled(env)
     assert [m["state"] for m in env.msgs()] == ["failed", "delivered"]
+
+
+def test_an_earlier_message_s_line_that_ends_with_its_words_does_not_settle_the_failed_one(env, mod):
+    env.post("please go")
+    assert until(lambda: [m["state"] for m in env.msgs()] == ["queued"]), env.msgs()
+    unsure(env, "go")
+    append(transcript(env), [user_line("please go", int(time.time() * 1000), "u1")])
+    assert until(lambda: env.msgs()[0]["state"] == "delivered"), env.msgs()
+    settled(env)
+    assert [m["state"] for m in env.msgs()] == ["delivered", "failed"]
+
+
+def test_a_later_message_s_line_that_starts_with_its_letters_does_not_settle_the_failed_one(env, mod):
+    unsure(env, "go")
+    env.post("good morning")
+    assert until(lambda: [m["state"] for m in env.msgs()] == ["failed", "queued"]), env.msgs()
+    append(transcript(env), [user_line("good morning", int(time.time() * 1000), "u1")])
+    assert until(lambda: env.msgs()[1]["state"] == "delivered"), env.msgs()
+    settled(env)
+    assert [m["state"] for m in env.msgs()] == ["failed", "delivered"]
+
+
+def test_a_line_of_no_message_that_starts_with_its_letters_does_not_settle_the_failed_one(env, mod):
+    unsure(env, "go")
+    append(transcript(env), [user_line("gonna check the logs", int(time.time() * 1000), "u1")])
+    settled(env)
+    assert [m["state"] for m in env.msgs()] == ["failed"]
+    append(transcript(env), [user_line("go", int(time.time() * 1000), "u2")])
+    assert until(lambda: [m["state"] for m in env.msgs()] == ["delivered"]), env.msgs()
+
+
+def test_a_lost_message_with_a_file_is_the_line_of_its_path_and_its_whole_text():
+    e = {"id": "a", "state": "failed", "why": "unsure", "text": "go", "sentAt": 10_000, "uploads": ["d/clip.mp4"]}
+    assert OB.delivered_ids([e], [(10_000, "/tmp/u/d/clip.mp4 go", 0)]) == ["a"]
+    assert OB.delivered_ids([e], [(10_000, "/tmp/u/d/clip.mp4 please go", 0)]) == []
 
 
 @pytest.mark.parametrize("first_is_delivered", [False, True])
