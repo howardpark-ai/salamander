@@ -68,6 +68,9 @@ OUT=$(tick 2 2>&1)
 [ -z "$(left)" ] && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/.arrivals/$N-o" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
 drop o
 
+record_put() {  # <name> <machine> <state> [<epoch>]
+    python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":sys.argv[3],"epoch":int((sys.argv[5:] or [3])[0]),"state":sys.argv[4]}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" "$@"
+}
 echo "== a staged copy whose move never comes to anything: the watch does not run settle at every tick for it"
 S2W="$BASE/h2/.local/state/salamander"; L2="$BASE/h2/.claude"
 kept() { grep -c "$N-r: a copy is staged here" "$L2/salamander-move.log" 2>/dev/null; }   # one line a settle run
@@ -177,9 +180,6 @@ data = json.dumps({"name": sys.argv[2], "uuid": "x; touch pwned", "xfer": "00000
 with tarfile.open(sys.argv[1], "w:gz") as t:
     i = tarfile.TarInfo("meta.json"); i.size = len(data); t.addfile(i, io.BytesIO(data))
 PY
-}
-record_put() {  # <name> <machine> <state> [<epoch>]
-    python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]={"machine":sys.argv[3],"epoch":int((sys.argv[5:] or [3])[0]),"state":sys.argv[4]}; json.dump(d,open(p,"w"))' "$BASE/srv/owners.json" "$@"
 }
 badbundle "$BASE/bad.tgz" $N-bad
 record_put $N-bad box-1 moving; record_put $N-cut box-1 moving
