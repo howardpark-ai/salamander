@@ -845,7 +845,7 @@ quota 5 $W1 0 '"errorKind": "sign_in"'; out=$(tick); [ "$(ops)" = 1 ] && ok "a f
 echo '{' > "$T/web/quota-subscription-1.json"; out=$(tick); [ "$(ops)" = 1 ] && ok "an unreadable answer never counts as a drop" || bad "garbled drop: $out"
 rm -f "$T/web/quota-subscription-1.json"; out=$(tick); [ "$(ops)" = 1 ] && ok "a missing answer never counts as a drop" || bad "missing drop: $out"
 quota 73 $W1
-out=$(ROOT="$ROOT" T="$T" PATH="$T/fakebin:$PATH" bash "$ROOT/bin/salamander" watch --back-lanes --dry-run 2>&1); cp "$STATE" "$T/state.before"
+out=$(env ROOT="$ROOT" T="$T" PATH="$T/fakebin:$PATH" bash "$ROOT/bin/salamander" watch --back-lanes --dry-run 2>&1)
 has "$out" "would: step 3" && has "$out" "fell from 93% to 73%" && [ "$(ops)" = 1 ] && ok "dry run: says the agents would go home, queues nothing" || bad "drop dry run: $out"
 out=$(tick); [ "$(ops)" = 2 ] && has "$out" "moved: step 3" && [ "$(lane_of back-a)" = subscription-1 ] && ok "20 points down in the same window: the agents go home" || bad "early reset: ops=$(ops) $out"
 out=$(tick); [ "$(ops)" = 2 ] && ok "a repeat tick queues nothing" || bad "early reset repeat: ops=$(ops) $out"
