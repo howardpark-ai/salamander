@@ -6,7 +6,9 @@ hosts on one box. `rehearse.sh` shows it on two throwaway VMs, where a lost mach
 ## What it needs
 
 - Two libvirt VMs made with stackshot's `vm/create.py` (`--account sala`), running, with no sala installed. No login, key or token
-  of a person goes into them. The script refuses when either has `~/salamander` or `~/.config/salamander`.
+  of a person goes into them. The script refuses when either `sala` account already has `~/salamander`, `~/.config/salamander`,
+  stackshot settings or a token, an `authorized_keys` with content, or a `claude`.
+- Each `VM=ADDRESS` pair has to be one machine: the guest's product UUID is compared with the domain's before anything is done.
 - To run on the VM host itself, by a user with passwordless `sudo virsh`, and the maintenance key the VMs were made with.
 - `--server`: an address and free port of that host, the one the VMs' firewalls allow (`create.py --server`). The stand-in owner
   server binds it for the length of the run.
@@ -30,8 +32,12 @@ machine, its transcript and subagent file there are the bytes it had before the 
 could resume, and no journal or staged copy is left.
 
 `--only 'after-commit:lose-a dest-mid-install:lose-b'` runs chosen cases (modes: `kill`, `lose-a`, `lose-b`, `lose-both`).
-`--reuse` runs again on VMs the script has set up. `--out DIR` holds `results.tsv` and one log per case. All cases take about
-an hour. The exit code is 1 when a case fails, and that case's session is left as it is. Remove the VMs afterwards.
+A case also fails when a machine gives no answer to a check, or when any check sees two live copies, counted by conversation and
+by session name. An unknown point or mode, or an empty selection, is refused before anything runs.
+
+`--reuse` runs again on VMs the script has set up, and refuses one without its mark (`~/.move-rehearsal`). `--out DIR` holds
+`results.tsv` and one log per case. All cases take about an hour. The exit code is 1 unless every case asked for passed; a failed
+case's session is left as it is. Remove the VMs afterwards.
 
 ## What it does not show
 
@@ -39,4 +45,5 @@ an hour. The exit code is 1 when a case fails, and that case's session is left a
 - The fake `claude` holds no conversation and writes no transcript, so nothing here tests a resume's content.
 - Every move is from A to B, of an awake session. Moving back and sleeping sessions are `tests/move.sh`'s.
 - The forward stands in for the network between two machines; a cut connection by itself is not a case.
+- The power cut comes seconds after the stop, so writes the system had time to flush on its own are not put at risk.
 - A power cut is `virsh destroy`. Disk encryption and its unlock at start are not covered.

@@ -9,18 +9,30 @@ set -u
 usage="usage: rehearse.sh --key KEYFILE --a VM=ADDR --b VM=ADDR --server IP:PORT [--ref REF] [--out DIR] [--only 'POINT:MODE …'] [--reuse]"
 POINTS="after-journal after-moving after-stop after-pack after-stage after-aside after-commit after-finish dest-before-install dest-mid-install dest-after-row dest-after-install dest-after-resume dest-after-done"
 BOTH="after-aside after-commit dest-mid-install dest-after-resume"   # the points where both machines are also lost at once
-KEY="" SERVER="" A="" B="" REF=origin/main OUT="" ONLY="" REUSE=""
+STACKSHOT=e7994ef0e53afcfae304cff07d57f4e05838ef57   # the stackshot commit the stand-in's owner record and the nodes' checkout come from
+KEY="" SERVER="" A="" B="" REF=origin/main OUT="" ONLY="" ONLYSET="" REUSE=""
 while [ $# -gt 0 ]; do
     [ "$1" != --reuse ] || { REUSE=1; shift; continue; }
     [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }
     case "$1" in
-        --key) KEY=$2 ;; --a) A=$2 ;; --b) B=$2 ;; --server) SERVER=$2 ;; --ref) REF=$2 ;; --out) OUT=$2 ;; --only) ONLY=$2 ;;
+        --key) KEY=$2 ;; --a) A=$2 ;; --b) B=$2 ;; --server) SERVER=$2 ;; --ref) REF=$2 ;; --out) OUT=$2 ;; --only) ONLY=$2 ONLYSET=1 ;;
         *) echo "$usage" >&2; exit 2 ;;
     esac
     shift 2
 done
 [ -n "$KEY" ] && [ -n "$SERVER" ] && [ -n "$A" ] && [ -n "$B" ] || { echo "$usage" >&2; exit 2; }
 AN=${A%%=*} AA=${A#*=} BN=${B%%=*} BA=${B#*=}
+# the cases, checked before anything is touched: a mistyped one would run with no fault and pass
+if [ -z "$ONLYSET" ]; then
+    for p in $POINTS; do for m in kill lose-a lose-b; do ONLY+="$p:$m "; done; done
+    for p in $BOTH; do ONLY+="$p:lose-both "; done
+fi
+read -r -d '' -a CASES <<<"$ONLY"
+[ "${#CASES[@]}" -gt 0 ] || { echo "rehearse.sh: --only selects no case" >&2; exit 2; }
+for c in "${CASES[@]}"; do
+    [[ $c == *:* && " $POINTS " == *" ${c%:*} "* && ${c##*:} =~ ^(kill|lose-a|lose-b|lose-both)$ ]] ||
+        { echo "rehearse.sh: no case '$c': POINT is one of $POINTS; MODE is kill, lose-a, lose-b or lose-both" >&2; exit 2; }
+done
 HERE=$(cd "$(dirname "$0")" && pwd)
 PORT2=2222   # on VM A, the port that reaches VM B's sshd
 
@@ -53,7 +65,7 @@ virsh_() { sudo -n virsh -c qemu:///system "$@"; }
 
 # ── the stand-in owner server, on this host ───────────────────────────────────────────────────────────────────────────
 server_up() {
-    local raw=https://raw.githubusercontent.com/howardpark-ai/stackshot/main/stackshot
+    local raw=https://raw.githubusercontent.com/howardpark-ai/stackshot/$STACKSHOT/stackshot
     cp "$HERE/../failure-return/standin_owner.py" "$TMP/" || die "stand-in not copied"
     curl -fsS -o "$TMP/owners.py" "$raw/fleet/owners.py" && curl -fsS -o "$TMP/flock.py" "$raw/core/flock.py" || die "owners.py not fetched"
     python3 -I "$TMP/standin_owner.py" --bind "${SERVER%:*}" --port "${SERVER#*:}" --state "$TMP/owners.json" --machines "$AN,$BN" \
@@ -97,6 +109,7 @@ command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 [ -d salamander ] || git clone -q https://github.com/howardpark-ai/salamander.git
 git -C salamander fetch -q origin && git -C salamander checkout -q --detach $REF
 [ -d stackshot ] || git clone -q https://github.com/howardpark-ai/stackshot.git
+git -C stackshot checkout -q --detach $STACKSHOT
 mkdir -p .local/bin .local/share/fake .claude/sessions .config/stackshot .ssh
 chmod 700 .ssh
 cc -pthread -o .local/share/fake/claude salamander/tests/fake-claude.c
@@ -123,6 +136,7 @@ grep -q '^SALA_OWNER_GATE=' .config/salamander/config || printf 'SALA_OWNER_GATE
 # the runner does the move tick itself, so a timer never settles a case between the stop and the loss of a machine
 systemctl --user disable --now sala-watch.timer
 salamander owner | grep -qx 'this machine: $vm'
+touch .move-rehearsal && sync   # --reuse takes only a machine that holds this
 EOF
 }
 transport_setup() {  # a key made inside A, held by B to the move's forced command
@@ -177,18 +191,22 @@ EOF
 }
 
 # ── a case ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-probe() {  # <address> <uuid> → claudes=N main=<sha256|-> sub=<sha256|-> resumable=N left=<paths>
-    g "$1" <<EOF
-u=$2 n=0 m=- s=- c=0
+probe() {  # <address> <uuid> <session> → claudes=N resumable=N main=<sha256|-> sub=<sha256|-> left=<paths>; nothing, and it fails, with no such answer
+    local out
+    out=$(g "$1" <<EOF
+u=$2 t=$3 n=0 m=- s=- c=0
 for f in .claude/sessions/*.json; do
     p=\${f##*/}; p=\${p%.json}
-    [ -e "\$f" ] && [ "\$(readlink /proc/\$p/exe 2>/dev/null)" = "\$HOME/.local/share/fake/claude" ] && grep -q "\$u" "\$f" && n=\$((n + 1))
+    [ -e "\$f" ] && [ "\$(readlink /proc/\$p/exe 2>/dev/null)" = "\$HOME/.local/share/fake/claude" ] && grep -q -e "\$u" -e "\"name\":\"\$t\"" -e "\"tmux\":\"\$t:" "\$f" && n=\$((n + 1))
 done
 for f in .claude/projects/*/\$u.jsonl; do [ -f "\$f" ] && { c=\$((c + 1)); m=\$(sha256sum < "\$f" | cut -c1-16); }; done
 for f in .claude/projects/*/\$u/subagents/agent-a.jsonl; do [ -f "\$f" ] && s=\$(sha256sum < "\$f" | cut -c1-16); done
 left=\$(ls -d .local/state/salamander/moves/*/ .local/state/salamander/moves-in/*/ .local/state/salamander/moves-in/.arrivals/* 2>/dev/null | tr '\n' ' ')
 echo "claudes=\$n resumable=\$c main=\$m sub=\$s left=\${left// /,}"
 EOF
+    ) || return 1
+    [[ $out =~ ^claudes=[0-9]+\ resumable=[0-9]+\ main= ]] || return 1
+    echo "$out"
 }
 field() { local v=" $1 "; v=${v#* $2=}; echo "${v%% *}"; }   # <probe line> <key>
 tick() {  # <address> — the watch timer's move tick, and the settle it starts
@@ -213,15 +231,21 @@ echo "\$u"
 EOF
 }
 
+pair_ok() {  # <probe> <probe> <when> — the case's `why` gets an empty probe, or two live copies; the first reason stays
+    if [ -z "$1" ] || [ -z "$2" ]; then why=${why:-a probe gave nothing $3}; return; fi
+    local n=$(( $(field "$1" claudes) + $(field "$2" claudes) ))
+    [ "$n" -le 1 ] || why=${why:-$n claudes $3}
+}
+
 N=0 FAILS=0
 run_case() {  # <stop point> <kill|lose-a|lose-b|lose-both>
-    local point=$1 mode=$2 hit s u log want wa wx before rc pa pb po px rec both ok="" round why="" first second
+    local point=$1 mode=$2 hit s u log want wa wx before rc pa pb po="" px="" rec ok="" round why="" first second
     N=$((N + 1)); s=$(printf 'mv%02d-%s' "$N" "$RUN"); log="$OUT/$(printf '%02d' "$N")-$point-$mode.log"
     case "$point" in after-journal|after-moving|after-stop|after-pack|after-stage|after-aside) want=$AN ;; *) want=$BN ;; esac
     if [ "$want" = "$AN" ]; then wa=$AA wx=$BA; else wa=$BA wx=$AA; fi
     u=$(new_session "$s" 2>>"$log" | tail -1)
     [[ $u =~ ^[0-9a-f-]{36}$ ]] || { verdict FAIL "$point" "$mode" "no session was made (see $log)"; return; }
-    for _ in $(seq 20); do before=$(probe "$AA" "$u"); [ "$(field "$before" claudes)" = 1 ] && break; sleep 1; done
+    for _ in $(seq 20); do before=$(probe "$AA" "$u" "$s"); [ "$(field "$before" claudes)" = 1 ] && break; sleep 1; done
     [ "$(field "$before" claudes)" = 1 ] && [ "$(record "$s")" = "$AN owned" ] || { verdict FAIL "$point" "$mode" "the session did not start: $before, record $(record "$s")"; return; }
     echo "before: $before record=$(record "$s")" >>"$log"
     hit=""
@@ -233,11 +257,10 @@ run_case() {  # <stop point> <kill|lose-a|lose-b|lose-both>
         *) g "$AA" <<<"SALA_MOVE_STOP_AT=$point salamander move $s --to $BN" >>"$log" 2>&1; rc=$?
             [ "$rc" != 137 ] || hit=$point ;;
     esac
-    pa=$(probe "$AA" "$u"); pb=$(probe "$BA" "$u")
-    both=$(( $(field "$pa" claudes) + $(field "$pb" claudes) ))
+    pa=$(probe "$AA" "$u" "$s"); pb=$(probe "$BA" "$u" "$s")
     echo "stopped: rc=$rc record=$(record "$s") $AN: $pa | $BN: $pb" >>"$log"
     [ "$rc" != 0 ] && [ "$hit" = "$point" ] || why="the run was not stopped at $point (rc $rc)"
-    [ "$both" -le 1 ] || why="$both claudes right after the stop"
+    pair_ok "$pa" "$pb" "right after the stop"
     case "$mode" in
         lose-a) lose "$AN"; back "$AN" "$AA"; tunnel_up ;;
         lose-b) lose "$BN"; back "$BN" "$BA" ;;
@@ -247,8 +270,9 @@ run_case() {  # <stop point> <kill|lose-a|lose-b|lose-both>
     if [ $((N % 2)) = 0 ]; then first=$AA second=$BA; else first=$BA second=$AA; fi
     for round in 1 2 3 4 5 6; do
         { echo "tick $round"; tick "$first"; tick "$second"; } >>"$log" 2>&1
-        po=$(probe "$wa" "$u"); px=$(probe "$wx" "$u"); rec=$(record "$s")
+        po=$(probe "$wa" "$u" "$s"); px=$(probe "$wx" "$u" "$s"); rec=$(record "$s")
         echo "after tick $round: record=$rec owner: $po | other: $px" >>"$log"
+        pair_ok "$po" "$px" "at tick $round"
         if [ "$rec" = "$want owned" ] && [ "$(field "$po" claudes)" = 1 ] && [ "$(field "$px" claudes)" = 0 ] &&
             [ "$(field "$po" resumable)" = 1 ] && [ "$(field "$px" resumable)" = 0 ] &&
             [ "$(field "$po" main)" = "$(field "$before" main)" ] && [ "$(field "$po" sub)" = "$(field "$before" sub)" ] &&
@@ -256,8 +280,9 @@ run_case() {  # <stop point> <kill|lose-a|lose-b|lose-both>
         sleep 5
     done
     if [ -n "$ok" ]; then   # and it stays so: no second claude comes up later
-        sleep 10; po=$(probe "$wa" "$u"); px=$(probe "$wx" "$u")
-        [ "$(field "$po" claudes)$(field "$px" claudes)" = 10 ] || { ok=""; why="claudes changed after settling: owner $po | other $px"; }
+        sleep 10; po=$(probe "$wa" "$u" "$s"); px=$(probe "$wx" "$u" "$s")
+        pair_ok "$po" "$px" "after settling"
+        [ "$(field "$po" claudes)$(field "$px" claudes)" = 10 ] || { ok=""; why=${why:-claudes changed after settling: owner $po | other $px}; }
     fi
     if [ -n "$ok" ] && [ -z "$why" ]; then
         verdict PASS "$point" "$mode" "rc=$rc, then $want alone owns and runs it, same transcript ($round tick(s))"
@@ -276,15 +301,25 @@ verdict() {  # <PASS|FAIL> <point> <mode> <what was seen>
 
 # ── the run ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 for vm in "$AN" "$BN"; do [ "$(virsh_ domstate "$vm" 2>/dev/null)" = running ] || die "$vm is not a running VM on this host"; done
-for addr in "$AA" "$BA"; do
+for pair in "$AN $AA" "$BN $BA"; do
+    read -r vm addr <<<"$pair"
     for _ in $(seq 90); do vssh "$addr" true </dev/null 2>/dev/null && break; sleep 2; done
-    [ -z "$REUSE" ] || continue
+    # power is cut by name and everything else goes to the address: the two have to be one machine
+    id=$(virsh_ domuuid "$vm") && got=$(vssh "$addr" 'sudo cat /sys/class/dmi/id/product_uuid' </dev/null) || die "$vm: its id or that of $addr could not be read"
+    [ -n "$id" ] && [ "${id,,}" = "${got,,}" ] || die "$vm: the machine at $addr is not that VM"
+    if [ -n "$REUSE" ]; then
+        g "$addr" <<<'[ -f .move-rehearsal ]' || die "$addr: not a machine this script set up (no ~/.move-rehearsal): --reuse refuses it"
+        continue
+    fi
     got=$(g "$addr" <<'EOF'
-for p in salamander .config/salamander; do [ ! -e "$p" ] && [ ! -L "$p" ] || { echo "$p"; exit 0; }; done
-echo clean
+for p in salamander .config/salamander .config/stackshot/stackshot.toml .config/stackshot/secrets/client.token .local/bin/claude; do
+    [ ! -e "$p" ] && [ ! -L "$p" ] || { echo "~/$p"; exit 0; }
+done
+[ ! -s .ssh/authorized_keys ] || { echo "~/.ssh/authorized_keys"; exit 0; }
+command -v claude || echo clean
 EOF
-) || die "$addr: could not check it for an earlier sala"
-    [ "$got" = clean ] || die "$addr: ~/$got exists there, and the run needs a machine with no sala"
+) || die "$addr: could not check it for what the run would overwrite"
+    [ "$got" = clean ] || die "$addr: $got is there already, and the run needs a machine with no sala, stackshot sign-in, SSH key or claude"
 done
 say "stand-in and two nodes, salamander $REF; logs in $OUT"
 server_up
@@ -295,10 +330,9 @@ tunnel_up
 for addr in "$AA" "$BA"; do say "$addr: salamander $(g "$addr" <<<'git -C salamander rev-parse HEAD')"; done
 
 RUN=$$   # in every session name, so a second run on the same VMs meets none of the first's
-if [ -z "$ONLY" ]; then
-    for p in $POINTS; do for m in kill lose-a lose-b; do ONLY+="$p:$m "; done; done
-    for p in $BOTH; do ONLY+="$p:lose-both "; done
-fi
-for c in $ONLY; do run_case "${c%%:*}" "${c#*:}"; done
-say "$N cases, $FAILS failed; logs and results.tsv in $OUT"
-[ "$FAILS" = 0 ]
+passes() { cat "$OUT/results.tsv" 2>/dev/null | grep -c $'\tPASS\t'; }
+had=$(passes)   # an --out used before keeps its lines
+for c in "${CASES[@]}"; do run_case "${c%:*}" "${c##*:}"; done
+passed=$(( $(passes) - had ))
+say "${#CASES[@]} cases asked, $passed passed, $FAILS failed; logs and results.tsv in $OUT"
+[ "$FAILS" = 0 ] && [ "$passed" = "${#CASES[@]}" ]
