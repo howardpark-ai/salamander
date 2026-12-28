@@ -116,12 +116,12 @@ def env():
     os.environ.pop("SALA_TRUSTED_PROXY_KEY_HEADER", None)
     up = FakeUpstream(str(tmp / "w.sock"), FakeHandler)
     up.seen, up.answers, up.redirects = [], {}, {}
-    threading.Thread(target=up.serve_forever, daemon=True).start()
+    threading.Thread(target=up.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     doors = []
 
     def make(lang=None, samples=False):
         door = VD.Door(("unix", str(tmp / "w.sock")), lang, VD.Log(str(tmp / "state")), **({"samples": True} if samples else {}))
-        threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         doors.append(door)
         return door
 
@@ -421,13 +421,13 @@ class StubHandler(BaseHTTPRequestHandler):
 def board(env):
     stub = StubBoard(("127.0.0.1", 0), StubHandler)
     stub.seen, stub.redirect, stub.home = [], None, "/demo-board/"
-    threading.Thread(target=stub.serve_forever, daemon=True).start()
+    threading.Thread(target=stub.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     cdir = env["tmp"] / "stackshot"
     cdir.mkdir()
     (cdir / "render-cookie").write_text(FAKE_COOKIE + "\n")
     route = VD.BoardRoute(f"http://127.0.0.1:{stub.server_address[1]}", str(cdir))
     door = VD.Door(("unix", str(env["tmp"] / "w.sock")), None, VD.Log(str(env["state"])), route)
-    threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     try:
         yield {"stub": stub, "door": door, "cookie_file": cdir / "render-cookie"}
     finally:
@@ -1008,7 +1008,7 @@ def sample_door(env, board):
     """A door on the sample route, the stub board standing in for the sample server."""
     door = VD.Door(("unix", str(env["tmp"] / "w.sock")), None, VD.Log(str(env["state"])),
                    VD.SampleBoard(f"http://127.0.0.1:{board['stub'].server_address[1]}"), samples=True)
-    threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     try:
         yield door
     finally:

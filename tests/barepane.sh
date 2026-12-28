@@ -64,7 +64,7 @@ mk h "$(uuid 8)" -e FAKE_RESUME_FAIL=1
 fake_up sala-test-a sala-test-b sala-test-c sala-test-d sala-test-e sala-test-f sala-test-g sala-test-h || exit 1
 for n in a b c d e f g h; do "$SALA" adopt "sala-test-$n" >/dev/null 2>&1 || bad "adopt sala-test-$n failed"; done
 [ "$($T display -p '#{socket_path}')" = "$SALA_TMUX_SOCKET" ] && ok "the tmux server is the suite's private socket ($SOCK)" || bad "socket: $($T display -p '#{socket_path}')"
-export SALA_BARE_GRACE=4 SALA_BARE_MAX=2 SALA_BARE_RETRY=1 SALA_BARE_TRIES=2
+export SALA_BARE_GRACE=1 SALA_BARE_MAX=2 SALA_BARE_RETRY=1 SALA_BARE_TRIES=2
 
 echo "== control: every pane has its claude - a tick revives nothing, posts nothing"
 tick
@@ -84,7 +84,7 @@ tick
 ! grep -q "^bare.sala-test-g=\|^bare.sala-test-e=" "$ST" && ok "g (busy shell) and e (side done) have no clock" || bad "state: $(grep bare "$ST")"
 
 echo "== after the grace: the longest-bare two are revived (cap 2), one post; c waits for the next tick"
-sleep 5
+sleep 1
 tick
 waitfor 'hasclaude a && hasclaude b' 40 && ok "a and b have a claude again" || bad "a/b not back: $(tail -8 "$WLOG")"
 [ "$(n_starts 1)" = "$((a0 + 1))" ] && [ "$(n_starts 2)" = "$((b0 + 1))" ] && ok "each resumed once, on its own conversation (the fake's start log)" || bad "starts a=$(n_starts 1) b=$(n_starts 2)"
@@ -96,51 +96,51 @@ waitfor 'hasclaude c' 40 && [ "$(n_starts 3)" = "$((c0 + 1))" ] && [ "$(n_starts
 [ "$(nposts 'whose claude had died')" = 2 ] && has "$(post 'revived 1 pane')" "revived 1 pane whose claude had died: sala-test-c" && ok "second post names c" || bad "posts: $(<"$POSTS")"
 
 echo "== left alone: retired (d), side done (e), a command in the shell (g), however long they stay bare"
-sleep 5; tick; tick
+sleep 1; tick; tick
 ! hasclaude d && ! hasclaude e && [ "$(n_starts 4)" = "$d0" ] && [ "$(n_starts 5)" = "$e0" ] && [ "$(n_starts 7)" = "$g0" ] && ok "d, e and g were not revived" || bad "starts d=$(n_starts 4) e=$(n_starts 5) g=$(n_starts 7)"
 grep -q "'sala-test-d' is retired in the session registry — left alone" "$WLOG" && ok "d: logged as retired in the registry" || bad "log: $(grep -c . "$WLOG") lines; $(grep sala-test-d "$WLOG" | tail -3)"
 [ "$(n_starts 6)" = "$f0" ] && [ "$(nposts 'whose claude had died')" = 2 ] && ok "f (with its claude) untouched; no further post" || bad "f=$(n_starts 6), posts: $(<"$POSTS")"
 
 echo "== SALA_NO_RELAUNCH: a session managed outside sala is not revived"
 killfake sala-test-f; waitfor '! hasclaude f' 40
-export SALA_NO_RELAUNCH=sala-test-f; tick; sleep 5; tick; unset SALA_NO_RELAUNCH
+export SALA_NO_RELAUNCH=sala-test-f; tick; sleep 1; tick; unset SALA_NO_RELAUNCH
 ! hasclaude f && [ "$(n_starts 6)" = "$f0" ] && ok "f stays bare while it is listed" || bad "f: starts $(n_starts 6)"
 
 echo "== a recycle lock held: nothing is revived and the clocks start over"
-( flock 9; sleep 24 ) 9>>"$LOCK" & LOCKPID=$!
+( flock 9; exec sleep 300 ) 9>>"$LOCK" & LOCKPID=$!
 waitfor 'recycle_locked' 40 || bad "the lock was not taken"
-tick; sleep 5; tick
+tick; sleep 1; tick
 ! hasclaude f && [ "$(n_starts 6)" = "$f0" ] && grep -q 'skip: a resurrect restore or a salamander revive is running' "$WLOG" && ! grep -q '^bare\.' "$ST" && ok "f untouched past the grace, watch's busy skip in the log, no clock kept" || bad "f starts $(n_starts 6); $(tail -4 "$WLOG"); state $(grep bare "$ST")"
-wait "$LOCKPID" 2>/dev/null; LOCKPID=""
+kill "$LOCKPID" 2>/dev/null; wait "$LOCKPID" 2>/dev/null; LOCKPID=""   # the lock is let go once the checks under it are done
 tick
 ! hasclaude f && [ "$(n_starts 6)" = "$f0" ] && grep -q "^bare.sala-test-f=" "$ST" && ok "the lock gone: a fresh clock, not revived on the first tick" || bad "after the lock: f starts $(n_starts 6); $(tail -3 "$WLOG")"
-sleep 5; tick
+sleep 1; tick
 waitfor 'hasclaude f' 40 && [ "$(n_starts 6)" = "$((f0 + 1))" ] && ok "revived once the grace passed after the lock" || bad "f: $(tail -6 "$WLOG")"
 
 echo "== a pane revive cannot bring back (its resume dies): SALA_BARE_TRIES tries, one 'could not revive' post, then left"
 killfake sala-test-h; waitfor '! hasclaude h' 40
-tick; sleep 5; tick; sleep 2; tick; sleep 2; tick; sleep 2; tick
+tick; sleep 1; tick; sleep 1; tick; sleep 1; tick; sleep 1; tick
 [ "$(n_starts 8)" -le "$((h0 + 2))" ] && [ "$(wlogn "bare panes: reviving 1 — sala-test-h")" = 2 ] && ok "tried exactly twice" || bad "h starts $(n_starts 8) (was $h0); revive lines $(wlogn "bare panes: reviving 1 — sala-test-h"); $(tail -8 "$WLOG")"
 [ "$(nposts 'could not revive')" = 1 ] && has "$(post 'could not revive')" "sala-test-h" && ok "one 'could not revive' post naming h" || bad "posts: $(<"$POSTS")"
 ! hasclaude h && ok "h is left bare" || bad "h has a claude?"
 
 echo "== SALA_BARE_REVIVE=off revives nothing"
 killfake sala-test-b; waitfor '! hasclaude b' 40
-b1=$(n_starts 2); export SALA_BARE_REVIVE=off; tick; sleep 5; tick; unset SALA_BARE_REVIVE
+b1=$(n_starts 2); export SALA_BARE_REVIVE=off; tick; sleep 1; tick; unset SALA_BARE_REVIVE
 ! hasclaude b && [ "$(n_starts 2)" = "$b1" ] && ok "b stays bare with the switch off" || bad "b: $(n_starts 2) vs $b1"
-tick; sleep 5; tick
+tick; sleep 1; tick
 waitfor 'hasclaude b' 40 && ok "and is revived with it back on (the clock restarted)" || bad "b: $(tail -5 "$WLOG")"
 
 echo "== a pane named like the one a SALA_MASTER line left in the config) is revived like any other"
 killfake sala-test-b; waitfor '! hasclaude b' 40
 b2=$(n_starts 2); export SALA_MASTER=sala-test-b
-tick; sleep 5; tick
+tick; sleep 1; tick
 unset
 waitfor 'hasclaude b' 40 && [ "$(n_starts 2)" = "$((b2 + 1))" ] && ok "b (the name SALA_MASTER still holds): not skipped, revived once on its own conversation" || bad "b: starts $(n_starts 2) vs $b2; $(tail -6 "$WLOG")"
 ! grep -q "SALA_MASTER" <<< "$(grep -i "sala-test-b" "$WLOG" | grep -i "skip\|left alone")" && ok "no skip in the log" || bad "log: $(grep sala-test-b "$WLOG" | tail -3)"
 
 echo "== a mapped session whose tmux session is GONE (gone_tick): said once, ahead of the busy exit, after the grace; restored by nothing"
-unset SALA_MASTER; export SALA_MISSING_GRACE=4
+unset SALA_MASTER; export SALA_MISSING_GRACE=1
 GSEEN="$HOME/pl1434-gone.seen"
 gone_keys() { grep -c '^gone\.' "$ST" 2>/dev/null || true; }
 # a revive that runs "for hours": a copy of bash (so only this suite's own exe is ever signalled) running a script whose path ends bin/salamander revive …,
@@ -156,14 +156,14 @@ tick
 [ "$(wlogn "'sala-test-a' is in the pane map but has no tmux session (first seen)")" = 1 ] && grep -q '^gone.sala-test-a=' "$ST" && grep -q '^gone.sala-test-b=' "$ST" && ok "first tick: a and b seen gone, clocks started" || bad "log/state: $(grep gone "$WLOG" | tail -3) / $(grep gone "$ST")"
 ! grep -q '^gone.sala-test-[cde]=' "$ST" && ok "c (sleeping), d (retired in the registry) and e (side done) have no clock" || bad "state: $(grep gone "$ST")"
 [ "$(( $(nposts 'lost their tmux session') + $(nposts 'lost its tmux session') ))" = 0 ] && ok "nothing posted inside the grace" || bad "posts: $(<"$POSTS")"
-sleep 5; tick
+sleep 1; tick
 P=$(post "lost their tmux session")
 [ "$(nposts 'lost their tmux session')" = 1 ] && has "$P" "2 mapped sessions lost their tmux session: sala-test-a, sala-test-b" && ok "one post names a and b" || bad "post: $(<"$POSTS")"
 has "$P" 'sala restore --missing' && has "$P" 'watch does not do it by itself' && ok "it names \`sala restore --missing\` and says nothing is restored by itself" || bad "post: $P"
 ! has "$P" sala-test-c && ! has "$P" sala-test-d && ! has "$P" sala-test-e && ok "no sleeper, retired or side-done session in it" || bad "post: $P"
 [ "$(wlogn 'skip: a resurrect restore or a salamander revive is running')" -gt 0 ] && ok "the busy exit was true in those ticks (the fake revive), and the flag came out all the same" || bad "no busy skip in the log: $(tail -5 "$WLOG")"
 ! $T has-session -t =sala-test-a 2>/dev/null && ! $T has-session -t =sala-test-b 2>/dev/null && ok "watch recreated nothing" || bad "a session came back by itself"
-tick; sleep 2; tick
+tick; sleep 1; tick
 [ "$(nposts 'lost their tmux session')" = 1 ] && grep -q '^gone.sala-test-a=[0-9]* [1-9]' "$ST" && ok "later ticks: no second post (once per session per incident)" || bad "posts: $(<"$POSTS"); state $(grep gone "$ST")"
 kill_busy() { [ -n "${BUSYPID:-}" ] && [ "$HOME/pl1434-bash" -ef "/proc/$BUSYPID/exe" ] && kill "$BUSYPID" 2>/dev/null; BUSYPID=""; true; }
 kill_busy
@@ -172,26 +172,26 @@ echo "== the incident ends when the session is back; a second loss is a new inci
 $T new-session -d -s sala-test-a -c "$HOME" || bad "could not recreate a"
 tick
 ! grep -q '^gone.sala-test-a=' "$ST" && grep -q '^gone.sala-test-b=' "$ST" && [ "$(wlogn 'gone sessions: sala-test-a is back')" = 1 ] && ok "a's key is gone, b's (still gone, already said) stays" || bad "state: $(grep gone "$ST"); $(tail -3 "$WLOG")"
-$T kill-session -t =sala-test-a; tick; sleep 5; tick
+$T kill-session -t =sala-test-a; tick; sleep 1; tick
 [ "$(nposts 'lost its tmux session')" = 1 ] && has "$(post 'lost its tmux session')" "1 mapped session lost its tmux session: sala-test-a" && ! has "$(post 'lost its tmux session')" sala-test-b && ok "a is said again alone; b is not said twice" || bad "posts: $(<"$POSTS")"
 
 echo "== SALA_MISSING_CHECK=off says nothing and keeps no clock; on again, a fresh grace and one post"
 $T kill-session -t =sala-test-g; export SALA_MISSING_CHECK=off
-tick; sleep 5; tick
+tick; sleep 1; tick
 [ "$(nposts 'lost its tmux session: sala-test-g')" = 0 ] && ! grep -q '^gone.sala-test-g=' "$ST" && ok "off: no clock, no post for g" || bad "state: $(grep gone "$ST"); posts $(<"$POSTS")"
 unset SALA_MISSING_CHECK
-tick; sleep 5; tick
+tick; sleep 1; tick
 has "$(post 'lost its tmux session: sala-test-g')" "sala-test-g" && ok "on again: g is said after a fresh grace" || bad "posts: $(<"$POSTS")"
 
 echo "== a recycle lock held (sessions are legitimately absent): no clock, the grace starts after it"
 $T kill-session -t =sala-test-h
-( flock 9; sleep 14 ) 9>>"$LOCK" & LOCKPID=$!
+( flock 9; exec sleep 300 ) 9>>"$LOCK" & LOCKPID=$!
 waitfor 'recycle_locked' 40 || bad "the lock was not taken"
-tick; sleep 5; tick
+tick; sleep 1; tick
 ! grep -q '^gone.sala-test-h=' "$ST" && [ "$(wlogn 'gone sessions: standing aside — the recycle lock is held')" -ge 2 ] && [ "$(nposts 'lost its tmux session: sala-test-h')" = 0 ] && ok "h: no clock kept and nothing posted while the lock is held" || bad "state: $(grep gone "$ST"); $(tail -4 "$WLOG")"
-wait "$LOCKPID" 2>/dev/null; LOCKPID=""
+kill "$LOCKPID" 2>/dev/null; wait "$LOCKPID" 2>/dev/null; LOCKPID=""   # the lock is let go once the checks under it are done
 tick; grep -q '^gone.sala-test-h=' "$ST" && [ "$(nposts 'lost its tmux session: sala-test-h')" = 0 ] && ok "the lock gone: a fresh clock, not said on the first tick" || bad "state: $(grep gone "$ST"); posts $(<"$POSTS")"
-sleep 5; tick
+sleep 1; tick
 has "$(post 'lost its tmux session: sala-test-h')" sala-test-h && ok "said once the grace passed after the lock" || bad "posts: $(<"$POSTS")"
 
 [ "$fail" = 0 ] && echo "barepane: pass" || echo "barepane: FAIL"
