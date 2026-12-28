@@ -1299,28 +1299,41 @@ question_sweep_tick() {
 # A MOVE THAT SETTLE LEAVES AS IT IS (a staged copy whose move never committed, a record or machine that does not answer) is still tried, at longer gaps: three
 # runs at successive ticks, then 4, 8, 16 and from there 30 minutes apart. It is never given up, since a commit made elsewhere changes nothing here. An unfinished
 # move that is new, or whose journal or arrival record changed, starts the count again. $tries holds the count and what was unfinished; its mtime is the last run.
+# Only a tick that starts settle is counted: a move whose lock a run holds is left out, as settle skips it, and a refused launch writes nothing. A date in the
+# future starts the count over.
 move_settle_tick() {
-    local d f sig="" tries="$SALA_STATE_DIR/movesettle.tries" n="" was="" gap
+    local d f name any="" sig="" tries="$SALA_STATE_DIR/movesettle.tries" n="" was="" gap age
     for d in "$SALA_STATE_DIR"/moves/*/ "$SALA_STATE_DIR"/moves-in/*/ "$SALA_STATE_DIR"/moves-in/.arrivals/*; do
         [ -e "$d" ] || continue
+        any=1; name=${d%/}; name=${name##*/}
+        for f in "$SALA_STATE_DIR/moves/.$name.lock" "$SALA_STATE_DIR/moves-in/.$name.lock"; do
+            [ ! -e "$f" ] || flock -n "$f" true || continue 2
+        done
         f=$d; [ ! -d "$d" ] || f=${d}journal
         sig+="$d"$'\n'; [ ! -f "$f" ] || sig+="$(cat "$f" 2>/dev/null)"$'\n'
     done
-    [ -n "$sig" ] || { rm -f "$tries"; return 0; }
+    [ -n "$any" ] || { rm -f "$tries"; return 0; }
     ! ledger_frozen && ! pgrep_mine 'tmux-resurrect/scripts/[r]estore.sh' >/dev/null || return 0
     tmux_server_up || ! systemctl --user cat tmux.service >/dev/null 2>&1 || return 0
     systemctl --user is-active --quiet sala-auto-movesettle 2>/dev/null && return 0   # the last one is still at work
+    [ -n "$sig" ] || { rm -f "$tries"; return 0; }   # a run is at work on each of them: what it leaves starts a new count
     sig=$(cksum <<< "$sig"); sig=${sig// /-}
     read -r n was 2>/dev/null < "$tries"
     [ "$was" = "$sig" ] && [[ $n =~ ^[0-9]+$ ]] || n=0
     if [ "$n" -ge 3 ]; then
-        gap=$((240 << (n < 6 ? n - 3 : 3))); [ "$gap" -le 1800 ] || gap=1800
-        [ $(( $(date +%s) - $(stat -c %Y "$tries") )) -ge "$gap" ] || return 0
+        age=$(( $(date +%s) - $(stat -c %Y "$tries") ))
+        [ "$age" -ge 0 ] || n=0
     fi
-    [ "$n" -lt 2 ] || wlog "moves: still unfinished after $((n + 1)) settle runs with the one starting now — later ones come at longer gaps, up to 30 minutes; what each said is in salamander-move.log"
+    if [ "$n" -ge 3 ]; then
+        gap=$((240 << (n < 6 ? n - 3 : 3))); [ "$gap" -le 1800 ] || gap=1800
+        [ "$age" -ge "$gap" ] || return 0
+    fi
+    if ! wd_launch --fixed movesettle "$SALA_LOG_DIR/salamander-move.log" move --settle -- -p RuntimeMaxSec=21600 "--setenv=PATH=$(dirname "$SALA_CLAUDE"):$PATH"; then
+        wlog "moves: systemd-run refused to launch sala-auto-movesettle — tried again at the next tick"
+        return 0
+    fi
     echo "$((n + 1)) $sig" > "$tries"
-    wd_launch --fixed movesettle "$SALA_LOG_DIR/salamander-move.log" move --settle -- -p RuntimeMaxSec=21600 "--setenv=PATH=$(dirname "$SALA_CLAUDE"):$PATH" \
-        || wlog "moves: systemd-run refused to launch sala-auto-movesettle — tried again at the next tick"
+    [ "$n" -lt 2 ] || wlog "moves: still unfinished after $((n + 1)) settle runs with the one just started — later ones come at longer gaps, up to 30 minutes; what each said is in salamander-move.log"
     return 0
 }
 # THE UNIT-GAP PASS (lib/unitjob.py, docs/units.md): a timer of ours (a unit file not shipped under /usr/ or /lib/) with no
