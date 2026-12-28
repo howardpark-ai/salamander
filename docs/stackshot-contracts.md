@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 104
+contract-version: 105
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -369,6 +369,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **102** — Sun Dec 27th 2026. Interfaces 25 and 34 (`project-agent-retire`): sala reads the wording of one 400. When the answer's reason holds `is not a hub page: the agents map is kept on <key>;` and `<key>` has a hub page key's shape, `_retire_call_follow` asks a second time about `<key>` (before a pane is closed, and in `forget-row`'s after-the-fact call), and that call's answer is the answer. Any other 400, or a `<key>` sala would not ask about, is the refusal as before. stackshot changes that sentence only with a version bump here. No new route or request field.
 - **103** — Sun Dec 27th 2026. Interface 20 (project record): sala also reads the roster's `fields.front` and `fields.back` (the board record's own two agents; `lib/roster.py board-side`). Only on a machine with `SALA_MEMBER_AGENTS` set: `spawn` accepts those two names with no project, and the unregistered-agent watch passes over them.
 - **104** — Sun Dec 27th 2026. Interface 46: `salamander move` also writes the record, with `post owner set` (the current owner, at the record's epoch).
+- **105** — Mon Dec 28th 2026. Interface 43 (agent key commands): the configured `issue` command now always runs with `STACKSHOT_KEY_MARK=ordinary`, which says which kind of key is asked for. A stackshot that does not read the variable ignores it.
 
 ## How each entry reads
 
@@ -1335,9 +1336,9 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 ## 43. Agent key commands
 
 - **Direction**: sala → stackshot (ssh to the board host). Listed in version 87.
-- **Mechanism**: `sala agent-key ensure` and `revoke` run the commands set in `SALA_AGENT_KEY_ISSUE_CMD` and `SALA_AGENT_KEY_REVOKE_CMD`, meant to be stackshot's `tools/agent_keys.py issue <agent>` and `revoke <agent>`. `issue` prints the key alone on standard output. When the session has a registry id that is a UUID, the issue command runs as `export STACKSHOT_KEY_SESSION=<id>; <command>` and stackshot notes that id on the key.
+- **Mechanism**: `sala agent-key ensure` and `revoke` run the commands set in `SALA_AGENT_KEY_ISSUE_CMD` and `SALA_AGENT_KEY_REVOKE_CMD`, meant to be stackshot's `tools/agent_keys.py issue <agent>` and `revoke <agent>`. `issue` prints the key alone on standard output. The issue command runs as `export STACKSHOT_KEY_MARK=ordinary; <command>`. When the session has a registry id that is a UUID, `export STACKSHOT_KEY_SESSION=<id>;` follows the mark and stackshot notes that id on the key.
 - **Owners**: sala `lib/agent_key.py` (`cmd_ensure`, `remote_cmd`), `docs/agent-keys.md`. stackshot `tools/agent_keys.py`, `service/agent_key_store.py`.
-- **Absent or changed**: a failed issue leaves no key and the pane starts without one. A stackshot that does not read the variable ignores it and notes the session its published registry shows.
+- **Absent or changed**: a failed issue leaves no key and the pane starts without one. A stackshot that does not read `STACKSHOT_KEY_MARK` ignores it. One that does not read `STACKSHOT_KEY_SESSION` notes the session its published registry shows.
 - **Test**: `tests/agentkey.sh` (a stub ssh, made-up keys).
 - **Stable**: unstable (first release; off by default).
 
