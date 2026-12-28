@@ -17,6 +17,8 @@
    said it was pressed (tapped), or else under the finger, or last pressed, or else most in view (seenFrame()) where it is, at the thread's end too; a frame made again starts at the height the last one said,
    a changed question keeps its room until the new one says its own, and app.js takes its jump button away while it would lie over a frame (covers()). A new reply still takes a thread at its end to the end
    (chatScroll.heldAt). Room kept for a box that shrank is let go when the box next changes or is out of view (release()).
+   For timing.press ms after a frame says it was pressed, what would grow or shrink anywhere else waits and is done then (keepPlace()): the app's WebView
+   cancels the touch when something above the frame grows under a finger, even with the frame held where it is. The pressed frame's own changes go on.
 
    CARDS ARE ASKED FOR. A card stands only where an assistant reply has a marker line of its own, `[card: <id>]` or `[card: [<label>](<item url>)]`,
    outside code and quotes (markers()); the marker lines are then taken out of the reply's text (hideMarks()). Several markers give several cards in the
@@ -35,7 +37,9 @@
    open, the list takes the pane but THREAD px, which the thread keeps (chatanswer.css, body.ans-kbd). A frame's "typing" is a soft keyboard only where the
    pointer is coarse: on a PC, a focused field in the frame leaves the list at its usual bound (40vh), so the thread stays readable beside it. */
 window.SalaAnswerFrame = (() => {
-  const timing = { silent: 8000, again: 10000 };   // ms: no message by then shows the plain link; the least time between two reloads for a changed question
+  // ms: no message by then shows the plain link; the least time between two reloads for a changed question; how long after a frame's `pressed` the
+  // others' changes wait (a frame says no release, so this is a time: longer than a slow tap)
+  const timing = { silent: 8000, again: 10000, press: 1000 };
   const FIRST = 160, LOW = 40, HIGH = 2000;        // a frame's height before it says one, and the range a said one is held to
   const STEP_FRESH = 15000, STEP_PARALLEL = 2, STEP_KEEP = 80;   // the server keeps an item's read as long as STEP_FRESH, so a copy younger than that is shown as it is
   const THREAD = 72;                               // about three lines
@@ -159,6 +163,8 @@ window.SalaAnswerFrame = (() => {
   const kept = new Set();     // boxes holding the room they had before they shrank (holdStill), until release() or their next change
   let pressed = null;         // a card's own link, button or field a pointer is down on; the page hears no press inside a frame
   let tapped = null;          // the frame that last said it was pressed, until the page hears a press of its own or a mouse elsewhere
+  let press = null;           // {frame, timer}: the frame pressed less than timing.press ms ago
+  const later = [];           // {node, change}: what keepPlace() holds back during a press, in the order it came
   let openId = null, made = 0, redraw = null, ui = null, makeRow = null;   // makeRow: app.js's row maker, given to strip(): a card is drawn with it
 
   const theme = () => {
@@ -218,7 +224,7 @@ window.SalaAnswerFrame = (() => {
     if (!box || e.origin !== box.origin) return;
     const m = read(e.data, box.item);
     if (!m) return;
-    if (m.pressed) { tapped = box.frame; return; }
+    if (m.pressed) { tapped = box.frame; holdPress(box.frame); return; }
     clearTimeout(box.timer);
     Object.assign(box, { reported: true, silent: false, typing: m.typing, state: m.state });
     // a frame is seen from its first report; with a height to take, only once it has it, so that keepPlace() does not count it as seen before
@@ -300,9 +306,28 @@ window.SalaAnswerFrame = (() => {
       updateJump();
     }
   }
+  // a second press starts the time again, and what waits goes on waiting
+  function holdPress(frame) {
+    if (press) clearTimeout(press.timer);
+    press = { frame, timer: setTimeout(endPress, timing.press) };
+  }
+  function endPress() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press = null;
+    for (const w of later.splice(0)) place(w.node, w.change);
+    layoutSoon();
+  }
+  // every change that may grow or shrink something goes through here: during a press, one that is not of the pressed frame's own place waits
+  function keepPlace(node, change) {
+    if (press && !node.contains(press.frame)) { later.push({ node, change }); return; }
+    // a box pressed now may have changes waiting from the press before: they go first
+    for (const w of later.filter((x) => x.node === node)) { later.splice(later.indexOf(w), 1); place(node, w.change); }
+    place(node, change);
+  }
   // the pane keeps its place while something in it grows or shrinks: a card frame in view does not move; with none in view, at the thread's end it stays
   // there, and what is above the reader moves nothing
-  function keepPlace(node, change) {
+  function place(node, change) {
     const own = change;
     change = () => {   // the next change of a box lets go of the room it kept
       for (const room of kept) if (node.contains(room) || room.contains(node)) { room.style.minHeight = ""; kept.delete(room); }
@@ -637,6 +662,7 @@ window.SalaAnswerFrame = (() => {
   }
   // one row is open at a time; closing one hides its frame and keeps it
   function toggle(it) {
+    endPress();   // a click of the page's own: no finger is left on a frame
     openId = openId === it.id ? null : it.id;
     const r = it.row;
     if (openId === it.id && !r.box) { r.box = make(it, "sala-progress"); r.slot.append(r.box.frame); }
