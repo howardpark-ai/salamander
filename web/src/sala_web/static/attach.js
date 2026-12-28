@@ -470,7 +470,8 @@
         const fit = await fitImage(send, limits);
         if (!fit) throw new Error(tr("app.up.imgTooBig", { size: humanSize(send.size), limit: humanSize(limits.perImageSource) }));
         send = fit;
-        const r = await doFetch(endpoint, { method: "POST", headers: { "Content-Type": send.type }, body: send });
+        const r = await doFetch(endpoint, { method: "POST", headers: { "Content-Type": send.type }, body: send })
+          .catch(() => { throw new Error(tr("app.up.lost")); });   // no answer: the browser's own words stay out of the line
         const d = await r.json().catch(() => ({}));
         if (!r.ok || !d.ok) throw new Error(serverWhy(r.status, d));
         u.name = d.name;

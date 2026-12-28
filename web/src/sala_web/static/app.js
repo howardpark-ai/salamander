@@ -327,6 +327,13 @@ function mdWatchFormulas(box) {
 // muted "image not shown: <reason>" takes its place (never a broken-image icon) and the caption stays. A local path the
 // server offered no URL for (a reply's text that was cut, a narration line) gets the same line without a request.
 const isLocalSrc = (s) => (s.startsWith("/") && !s.startsWith("//")) || s.startsWith("~/");
+// Why the server did not serve an image a reply names, by the "code" of its answer (sentimages.py WHY_CODES)
+const IMG_WHY = {
+  imgNotNamed: "app.img.noName", imgNotPath: "app.img.why.notPath", imgNotImage: "app.img.why.notImage",
+  imgNotAbsolute: "app.img.why.notAbsolute", imgNotFound: "app.img.why.notFound", imgTooBig: "app.img.why.tooBig",
+  imgNotRegular: "app.img.why.notRegular", imgUnreadable: "app.img.why.unreadable", imgHidden: "app.img.why.hidden",
+  imgOutside: "app.img.why.outside",
+};
 function localImage(img, url) {
   const caption = (img.getAttribute("alt") || "").trim();
   const box = el("span", { class: "md-local" });
@@ -339,12 +346,12 @@ function localImage(img, url) {
   box.append(el("a", { href: url, target: "_blank", rel: "noopener", title: tl("app.img.open") }, pic));
   if (caption) box.append(el("span", { class: "md-local-cap", text: caption }));
   pic.addEventListener("error", async () => {
-    let why = tl("app.img.loadFail");
+    let code = "";
     try {
       const r = await fetch(url);
-      if (!r.ok) why = ((await r.json()).error) || why;
+      if (!r.ok) code = (await r.json()).code;
     } catch { /* keep the generic reason */ }
-    note(why);
+    note(tl(Object.hasOwn(IMG_WHY, code) ? IMG_WHY[code] : "app.img.loadFail"));
   }, { once: true });
   return box;
 }
@@ -3841,7 +3848,8 @@ function persistHeld() {
   for (const p of state.pending) {
     if (!p.hold || p.merged || (p.status !== "held" && p.status !== "sending")) continue;
     const e = out[p.session] || (out[p.session] = { op: (waking.get(p.session) || {}).op || "", msgs: [] });
-    e.msgs.push({ text: p.text, at: p.sentAt, images: p.images.map((im) => ({ name: im.name, fileName: im.file ? im.file.name : "", size: im.file ? im.file.size : 0 })) });
+    e.msgs.push({ text: p.text, at: p.sentAt, images: p.images.map((im) => ({ name: im.name, fileName: im.file ? im.file.name : "", size: im.file ? im.file.size : 0 })),
+      ...(p.status === "sending" || p.tried ? { tried: true } : {}) });   // its request may have reached the server
   }
   for (const [name, w] of waking) {   // the wake a server-held message waits on
     if (w.op && !out[name] && (w.kept || SalaWaiting.active(name))) { w.kept = true; out[name] = { op: w.op, msgs: [] }; }
@@ -3856,7 +3864,7 @@ function restoreHeld(asked) {
     if (!e || !Array.isArray(e.msgs)) continue;
     for (const m of e.msgs) {
       if (!m || typeof m.text !== "string") continue;
-      const p = { id: ++pendingSeq, session: name, text: m.text, status: "held", hold: true, sentAt: Number.isFinite(m.at) ? m.at : Date.now(),
+      const p = { id: ++pendingSeq, session: name, text: m.text, status: "held", hold: true, sentAt: Number.isFinite(m.at) ? m.at : Date.now(), tried: m.tried === true,
                   images: (Array.isArray(m.images) ? m.images : []).filter((im) => im && typeof im.name === "string")
                     .map((im) => ({ name: im.name, url: null, file: { name: im.fileName || im.name, size: im.size || 0 } })) };
       state.pending.push(p);
@@ -3882,8 +3890,12 @@ function settleHeld(asked) {
     if (!isSleeping(s)) releaseHeld(name);
   }
 }
-function failHeld(name, why) {
-  for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) { p.status = "failed"; p.why = why; p.hold = false; redrawPending(p); }
+// `behind`: they waited on a refused message. Each shows its reason; a "!" command says it was not run for that
+function failHeld(name, why, httpStatus, behind = false) {
+  for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) {
+    Object.assign(p, { status: "failed", why: behind && isBang(p.text) ? "behind" : why, httpStatus, hold: false });
+    redrawPending(p);
+  }
   persistHeld();
 }
 async function releaseHeld(name) {
@@ -3904,7 +3916,7 @@ async function releaseHeld(name) {
         out = await deliver(p);
         if (out === "notReady") await sleep(HELD_READY_POLL_MS);
       } while (out === "notReady" && !p.merged && p.status === "sending");
-      if (p.status === "failed") { failHeld(name, "behind"); return; }   // the rest were never sent: each says so, not the first one's reason
+      if (p.status === "failed") { failHeld(name, p.why, p.httpStatus, true); return; }   // the rest wait on the first: Retry or Edit on each
     }
   } finally { releasing.delete(name); }
 }
@@ -5012,7 +5024,7 @@ const PEND_WHY = {
   takeBackStillThere: "app.pend.why.takeBackStillThere", takeBackUnconfirmed: "app.pend.why.takeBackUnconfirmed",
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
-  noInput: "app.pend.why.noInput", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason", behind: "app.pend.why.behind",
+  noInput: "app.pend.why.noInput", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
 };
 const BANG_WHY = {
   notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog",
@@ -5022,8 +5034,10 @@ const BANG_WHY = {
 // a 4xx is the server turning the request down before it ran anything; a tmux failure, a 5xx or no answer leaves it open
 const bangKey = (p) => (Object.hasOwn(BANG_WHY, p.why) ? BANG_WHY[p.why]
   : String(p.httpStatus || "").startsWith("4") ? "app.pend.why.bang.refused" : "app.pend.why.bang");
-const failedLine = (p) => tl(isBang(p.text) ? bangKey(p) : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other",
-  { status: p.httpStatus || "" }).replace("  ", " ");   // a line that names a status closes up when there is none
+// `tried`: it was being sent when the page was reloaded, so whatever was answered since, it may have gone
+const whyKey = (p) => (p.tried ? (isBang(p.text) ? "app.pend.why.bang" : "app.pend.unsure")
+  : isBang(p.text) ? bangKey(p) : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other");
+const failedLine = (p) => tl(whyKey(p), { status: p.httpStatus || "" }).replace("  ", " ");   // a line that names a status closes up when there is none
 // a send's refusal as an error that carries its code; a request that got no answer (fetch throws a TypeError) is "noNet"
 const refusal = (r, d) =>
   Object.assign(new Error(d.error || ""), { why: d.why || (d.error ? null : "noReason"), httpStatus: `${r.status} ${r.statusText}`.trim() });
