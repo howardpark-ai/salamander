@@ -481,6 +481,11 @@ op_shell_retire_ok() {  # <name> → 0 when this call from a plain shell may que
     [ -n "$1" ] || return 1
     op_own_target_ok "$1" "" ""
 }
+op_shell_note() {  # the shell door's note: --from is only what was typed, so the record also keeps the Unix user and, over ssh, the source address
+    local u a=${SSH_CONNECTION:-}
+    u=$(id -un 2>/dev/null) || u="uid $EUID"; a=${a%% *}
+    printf 'words: none (throwaway, retired from a shell on a builder machine: user %s%s)' "${u//[^A-Za-z0-9._ -]/?}" "${a:+, ssh from ${a//[^A-Za-z0-9.:%]/?}}"
+}
 op_self_retire_ok() {  # <name> <retire's flags…> → 0 unless <name> is the session this call runs in and --self is not among the flags; else 1, the reason in OP_SELF_WHY
     # A retire of the asker's own session ends the very call that queued it. retire's own dry run (the plan) refuses it too, when it runs in that pane; this
     # is the same rule asked first and in one plain sentence. The caller is placed by process ancestry (common.sh ancestry_session), as op_own_retire_ok does,
@@ -1735,7 +1740,7 @@ op_main() {
                     throwaway)   # the one operation a session queues with none, first door: it ends a throwaway
                         if op_own_flags_ok "${args[@]}"; then
                             if op_own_retire_ok "$OP_TARGETS" "$from"; then nowords=$(op_own_note); ownrow=$OP_OWN_ROWID
-                            elif op_shell_retire_ok "$OP_TARGETS"; then nowords="words: none (throwaway, retired from a shell on a builder machine)"; ownrow=$OP_OWN_ROWID; viashell=1; fi
+                            elif op_shell_retire_ok "$OP_TARGETS"; then nowords=$(op_shell_note); ownrow=$OP_OWN_ROWID; viashell=1; fi
                         fi ;;
                     reason)      # the other: it revives sessions, with a reason on the record
                         if { [ "$verb" = restore ] && op_reason_restore_ok "$from" "$item" "$why" ${args[@]+"${args[@]}"}; } || { [ "$verb" = revive ] && op_reason_revive_ok "$from" "$item" "$why" ${args[@]+"${args[@]}"}; } || { case "$verb" in sleep|wake) op_reason_sw_ok "$verb" "$from" "$item" "$why" ${args[@]+"${args[@]}"};; *) false;; esac; }; then
@@ -2765,7 +2770,7 @@ op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing 
     if [ "$st" = stuck ] && [ -n "$(op_val "$id" autoretire)" ]; then op_auto_stuck "$id" "$res"
     else op_post "$id" "$st" "$ptot" "$pnf" "$ss"; fi   # the one post (THE OP POST, above)
     op_event "$id" "$st" "$n" "$nf" "$line" "$res"   # stackshot hears the end too (THE OP-END EVENT, above); never changes the outcome
-    if [ -n "$nowords" ]; then asked="Queued by $from at $when with no words ($nowords): $(case "$verb" in revive) echo "the session revived the sessions named, for the reason in the note";; restore) echo "the session restored the sessions named, for the reason in the note";; sleep) echo "the session put the sessions named to sleep, for the reason in the note";; wake) echo "the session woke the sessions named, for the reason in the note";; *) echo "the session ended a throwaway (the rule is in the note)";; esac)."
+    if [ -n "$nowords" ]; then asked="Queued by $from at $when with no words ($nowords): $(case "$verb" in revive) echo "the session revived the sessions named, for the reason in the note";; restore) echo "the session restored the sessions named, for the reason in the note";; sleep) echo "the session put the sessions named to sleep, for the reason in the note";; wake) echo "the session woke the sessions named, for the reason in the note";; *) if [ "$(op_val "$id" shell)" = 1 ]; then echo "a builder machine's shell ended a throwaway (the rule is in the note)"; else echo "the session ended a throwaway (the rule is in the note)"; fi;; esac)."
     else asked="Words from ${SALA_OWNER_NAME} (quoted by $from; queued at $when): \"$words\"."; fi
     if [ "$st" = stuck ] && [ -n "$(op_val "$id" autoretire)" ]; then op_log "no reply sent: $id is a stuck auto retire (no session asked for it); no Slack post was made"; op_archive "$id"; op_kick_end; return 0; fi
     if [ "$from" = sala-watch ]; then op_log "no reply sent: $id was queued by the watch itself (no session waits on it); the Slack post stands"; op_archive "$id"; op_kick_end; return 0; fi

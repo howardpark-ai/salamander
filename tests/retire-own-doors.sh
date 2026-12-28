@@ -123,7 +123,8 @@ rc=$(runop "$IDT")
 dropall
 
 echo "== a builder machine's shell: SALA_OP_SHELL_THROWAWAY=on queues a throwaway's retire from a plain shell with no words"
-NW_SHELL="words: none (throwaway, retired from a shell on a builder machine)"
+NW_SHELL="words: none (throwaway, retired from a shell on a builder machine: user $(id -un))"
+export SSH_CONNECTION=   # the run itself may have come over ssh; the source address is set only in the case that asks for it
 TAGGED=1 spawn sala-test-shell1 "$(uuid 410)" >/dev/null || bad "spawn shell1"
 refuse "a plain shell with the setting off (the default)" "pass --words in a plain shell" "" retire sala-test-shell1 --from sala-test-owner
 SALA_OP_SHELL_THROWAWAY=on refuse "setting on: a project agent" "is a project agent" "" retire sala-test-proj --from sala-test-owner
@@ -141,7 +142,19 @@ rc=$(runop "$IDS")
 dropall
 SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-test-shell1 --from sala-test-owner; IDS=$ID
 rc=$(SALA_OP_SHELL_THROWAWAY=on runop "$IDS")
-[ "$(dval "$IDS" state)" = done ] && ! tmux has-session -t =sala-test-shell1 2>/dev/null && ok "queued from a shell and run: done, session gone" || bad "shell run: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+[ "$(dval "$IDS" state)" = "done" ] && ! tmux has-session -t =sala-test-shell1 2>/dev/null && ok "queued from a shell and run: done, session gone" || bad "shell run: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+dropall
+# the record says who ran the shell, beside the claimed --from, and the reply does not call that shell a session
+SLOG="$HOME/shell-sock.log"; : > "$SLOG"
+tmux set-environment -g FAKE_SOCK_LOG "$SLOG"; spawn sala-test-shellask "$(uuid 411)" >/dev/null || bad "spawn shellask"; tmux set-environment -gu FAKE_SOCK_LOG
+TAGGED=1 spawn sala-test-shell2 "$(uuid 412)" >/dev/null || bad "spawn shell2"
+SALA_OP_SHELL_THROWAWAY=on SSH_CONNECTION='203.0.113.7 50000 198.51.100.1 22' enq_as "" retire sala-test-shell2 --from sala-test-shellask; IDS=$ID
+NW_SSH="words: none (throwaway, retired from a shell on a builder machine: user $(id -un), ssh from 203.0.113.7)"
+[ "$RC" = 0 ] && [ -n "$IDS" ] && [ "$(mval "$IDS" nowords)" = "$NW_SSH" ] && grep -qF -- "$NW_SSH" "$HOME/.claude/salamander-op.log" && ok "over ssh: the marker and the op log add the Unix user and the source address" || bad "ssh shell door: rc=$RC — $OUT"
+rc=$(SALA_OP_SHELL_THROWAWAY=on runop "$IDS")
+for _ in $(seq 1 100); do grep -q "sala op $IDS\]" "$SLOG" && break; sleep 0.1; done
+TOLD=$(grep "sala op $IDS\]" "$SLOG" | head -1)
+has "$TOLD" "a builder machine's shell ended a throwaway" && ! has "$TOLD" "the session ended a throwaway" && ok "the reply says a shell ended it, not a session" || bad "reply: rc=$rc — ${TOLD:-nothing told: $(tail -3 "$HOME/.claude/salamander-op.log")}"
 dropall
 
 echo "== the reason door: a revive of live sessions with --item or --why is queued with no words (the words policy; every other verb keeps the refusal)"
