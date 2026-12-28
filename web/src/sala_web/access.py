@@ -12,8 +12,6 @@ The sign-in guard (signin_guard.py) is a separate, earlier question, "is there a
 
 from __future__ import annotations
 
-import logging
-
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
@@ -21,6 +19,7 @@ from starlette.routing import Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import owner as OW
+from . import refusal_log
 from .door import is_app_door, is_key_door
 
 OPEN = "open"            # anyone the proxy and the sign-in guard let through: the pages and doors a sign-in itself needs, and the app's public files
@@ -29,8 +28,6 @@ OWNER = "owner"
 ADMIN = "admin"          # owner.Owner.is_admin: the owner's rule and, where a board server is named, the admin role
 
 WS_POLICY_CLOSE = 1008
-
-log = logging.getLogger("sala_web")
 
 # by the route's path as app.routes writes it
 LEVELS: dict[str, str] = {
@@ -122,7 +119,8 @@ class AccessGate:
         if passes:
             await self.app(scope, receive, send)
             return
-        log.warning("access refused: %r, %s", scope["path"][:100], "admin only" if level == ADMIN else "owner only")   # the path alone: who asked is never written
+        reason = refusal_log.NOT_ADMIN if level == ADMIN else refusal_log.NOT_OWNER
+        refusal_log.refused(reason, refusal_log.route_of(scope["path"]))
         if kind == "websocket":
             await receive()   # the connect event; closing instead of accepting refuses the handshake
             await send({"type": "websocket.close", "code": WS_POLICY_CLOSE})

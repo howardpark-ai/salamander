@@ -122,6 +122,18 @@ echo c > "$DIR/screen.crt"
 run --check screenbox
 [ "$rc" = 0 ] && ok "all required there: exit 0" || bad "check, complete: rc=$rc $out"
 
+echo "== --check reads the account's list of the live settings, not the staging copy"
+export SALA_SCREEN_ROOT="$T/screen-root"; mkdir -p "$SALA_SCREEN_ROOT/etc/sala-screen"
+run --check screenbox
+[ "$rc" = 0 ] && [[ $out == *"has no list of its settings: run its install again"* ]] && ok "no list yet: it says so and reads the copy" || bad "unlisted: rc=$rc $out"
+printf '%s\n' SALA_SIGNIN_CHECK_URL SALA_SCREEN_NAME SALA_SCREEN_SESSION_ADDRESS SALA_SCREEN_SESSION_NAME SALA_TRUSTED_PROXY_KEY_FILE \
+    'SALA_SCREEN_CERT nofile' SALA_SCREEN_TLS_KEY > "$SALA_SCREEN_ROOT/etc/sala-screen.names"
+run --check screenbox
+[ "$rc" = 1 ] && line "SALA_SCREEN_NAME: present (required)" && line "SALA_BOARD_URL: missing (optional)" \
+    && line "SALA_SCREEN_CERT: missing (set, but the file it names is not there) (required)" && [[ $out == *"/etc/sala-screen.names"* ]] \
+    && ok "the list's names, whatever the copy holds" || bad "live: rc=$rc $out"
+unset SALA_SCREEN_ROOT
+
 echo "== failures say no value"
 : > "$SECOND/down"
 run --from "$T/screen.env" screenbox

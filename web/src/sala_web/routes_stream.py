@@ -41,6 +41,7 @@ from . import lanes as LN
 from . import outbox as OB
 from . import panelstore as PS
 from . import promises as PM
+from . import refusal_log
 from . import routes_chat
 from . import routes_logincard
 from . import routes_outbox
@@ -96,13 +97,17 @@ def _refreshing(doc: object) -> bool:
 def admitted(owners, request: Request) -> bool:
     """Whether an open stream may go on, this one or the per-session one (routes_transcript.py): what was asked at the open, asked again. Blocking."""
     if owners.gated():                        # the board server's answer can change under an open stream (signin_gate.py)
-        if not owners.holds(request, "stream"):
+        if not owners.holds(request):
             return False
     elif SG.stands(request.headers) and not owners.signed_in(request):
+        refusal_log.refused(refusal_log.NO_IDENTITY, refusal_log.route_of(request.scope.get("path", "")))
         return False
     if is_key_door(request.headers) and not proxy_key_matches(request.headers):   # asked at the open (key_door_guard.py); the key can change under an open stream
         return False
-    return ACS.may_see(owners, request)       # asked at the open (access.py); the owner list can change under an open stream
+    if not ACS.may_see(owners, request):      # asked at the open (access.py); the list can change under an open stream
+        refusal_log.refused(refusal_log.NOT_OWNER, refusal_log.route_of(request.scope.get("path", "")))
+        return False
+    return True
 
 
 def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_sleeping, chat_doc, config_doc, session_named,

@@ -10,7 +10,8 @@ sala-web.service, sala's config file. The second machine gets ~/.config/sala-scr
 name, mode 600. Its other lines are kept. Where it holds a different value, nothing at all is written unless --overwrite is given; the
 same where a *_FILE setting there names a file outside that folder which does not already hold these bytes. In a value sent as it is,
 a leading ~ and $HOME mean the second machine's home.
---check writes nothing and says for each name whether that machine has it.
+--check writes nothing and says for each name whether that machine has it: the running server's settings where its account's install has
+listed their names (/etc/sala-screen.names), else ~/.config/sala-screen/env.
 
 No value is printed, and none is an argument of any command: they travel on ssh's standard input only.
 Exit: 0 done; 1 something required is missing, differs or failed there; 2 usage; 3 ssh failed.
@@ -124,6 +125,14 @@ def run(job):
     name_of = lambda line: (re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)=", line) or [None, None])[1]
     have = {name_of(l): unquote(l.split("=", 1)[1]) for l in lines if name_of(l)}
     if job["check"]:
+        if job["live"]:   # the account's settings are closed to this user; its install lists the names that are set
+            root = os.environ.get("SALA_SCREEN_ROOT", "")   # the tests' stand-in for /
+            listed = read(root + "/etc/sala-screen.names")
+            if listed is not None:
+                job["source"] = "live"
+                set_there = dict((l.split() + [""])[:2] for l in listed.decode("utf-8").splitlines() if l.strip())
+                return {n: "missing" if n not in set_there else "nofile" if set_there[n] else "present" for n in job["names"]}
+            job["source"] = "unlisted" if os.path.isdir(root + "/etc/sala-screen") else ""
         state = {}
         for name in job["names"]:
             value = have.get(name, "")
@@ -173,7 +182,9 @@ def run(job):
     return {n: "replaced" if s == "differs" else s for n, s in state.items()}
 
 try:
-    print(json.dumps({"state": run(json.load(sys.stdin))}))
+    job = json.load(sys.stdin)
+    state = run(job)
+    print(json.dumps({"state": state, "source": job.get("source", "")}))
 except BaseException as e:   # the type alone: a message or a traceback could carry a value
     print(json.dumps({"error": type(e).__name__}))
 '''
@@ -188,6 +199,13 @@ WORDS = {
     "present": "present",
     "missing": "missing",
     "nofile": "missing (set, but the file it names is not there)",
+}
+
+# what --check says about where the names below were read
+SOURCES = {
+    "live": "The running server's settings, by name (/etc/sala-screen.names there):",
+    "unlisted": "The screen server's account is installed there but has no list of its settings: run its install again.\n"
+                "Read from the copy in ~/.config/sala-screen instead:",
 }
 
 CERTIFICATE = """\
@@ -280,7 +298,7 @@ def gather(found: dict[str, str]) -> tuple[dict, dict]:
     return values, files
 
 
-def ask(host: str, job: dict) -> dict[str, str]:
+def ask(host: str, job: dict) -> tuple[dict[str, str], str]:
     command = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "python3 -c " + shlex.quote(REMOTE)]
     try:
         done = subprocess.run(command, input=json.dumps(job), capture_output=True, text=True, timeout=120)
@@ -293,7 +311,7 @@ def ask(host: str, job: dict) -> dict[str, str]:
         if "error" in answer:
             error = str(answer["error"])
             stop(f"failed on the second machine ({error if error.isidentifier() else 'unreadable'})", 1)
-        return {n: s for n, s in answer["state"].items() if n in NEED and s in WORDS}
+        return {n: s for n, s in answer["state"].items() if n in NEED and s in WORDS}, str(answer.get("source", ""))
     except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         stop(f"no answer from the second machine (exit {done.returncode}); it needs python3", 1)
 
@@ -309,7 +327,9 @@ def main(argv: list[str] | None = None) -> int:
         stop("that is not an ssh destination")
 
     if args.check:
-        state = ask(args.host, {"check": True, "names": list(NEED), "paths": [*FILES, *THERE]})
+        state, source = ask(args.host, {"check": True, "live": True, "names": list(NEED), "paths": [*FILES, *THERE]})
+        if source in SOURCES:
+            print(SOURCES[source])
         for name, need in NEED.items():
             print(f"{name}: {WORDS[state.get(name, 'missing')]} ({need})")
         return int(any(state.get(n) != "present" for n, need in NEED.items() if need == REQUIRED))
@@ -321,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     values, files = gather(found)
     there = {name: file for name, (_, file) in THERE.items() if name not in values}
     job = {"check": False, "overwrite": args.overwrite, "values": values, "files": files, "there": there}
-    state = ask(args.host, job)
+    state, _ = ask(args.host, job)
     for name, need in NEED.items():
         print(f"{name}: {WORDS[state[name]] if name in state else f'not set here ({need})'}")
     if "differs" in state.values():
@@ -338,8 +358,8 @@ def main(argv: list[str] | None = None) -> int:
     if "SALA_OWNER_IDENTITY_HEADER" not in values:
         print("\nSALA_OWNER_IDENTITY_HEADER is not set here. Unless the second machine has it, nobody who comes through a sign-in proxy is known there.")
     print("\n" + CERTIFICATE)
-    print("\nThen --check says what that machine still lacks.")
-    check = ask(args.host, {"check": True, "names": list(NEED), "paths": [*FILES, *THERE]})
+    print("\nOnce the first of these has run, --check says what the running server still lacks.")
+    check, _ = ask(args.host, {"check": True, "live": False, "names": list(NEED), "paths": [*FILES, *THERE]})
     lacking = [n for n, need in NEED.items() if need == REQUIRED and check.get(n) != "present"]
     if lacking:
         print("\nStill missing there: " + ", ".join(lacking))
