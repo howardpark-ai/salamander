@@ -63,6 +63,7 @@ REASONS = ("asleep",           # the session sleeps: its pane has no Claude (the
            "draft",            # the terminal's input line holds text that sala could not clear (`detail` is that text)
            "ahead")            # an earlier message waits first
 RETAIN_S = 6 * 3600            # a delivered, withdrawn or failed entry stays this long (the page shows the last states, then it is gone)
+SETTLE_WATCH_S = 3600      # how long after its failure a message of unknown outcome is looked for in the transcript
 MAX_ENTRIES = 200
 MAX_TEXT = 200_000
 MAX_UNREAD = 1000              # chat-store lines of dropped entries that were never delivered, kept per session (not_read)
@@ -146,8 +147,8 @@ class Outbox:
         changed = False
         for e in entries:
             if e["state"] == TYPING:
-                e.update(state=FAILED, reason=None, error="sala-web restarted while this message was being typed; check the terminal before sending it again",
-                         updated=self._clock())
+                e.update(state=FAILED, reason=None, why="unsure", updated=self._clock(),
+                         error="sala-web restarted while this message was being typed; it may or may not have been sent")
                 changed = True
         return changed
 
@@ -282,9 +283,15 @@ class Outbox:
         return None
 
     def names_with_work(self) -> list[str]:
-        """Sessions that have a held, typing or queued entry: the ones the sender and the transcript check look at."""
+        """Sessions that have a held, typing or queued entry: those the sender or the transcript check has work for."""
         self._scan()
         return [n for n, box in self._boxes.items() if any(e["state"] in (HELD, TYPING, QUEUED) for e in box)]
+
+    def names_unsettled(self) -> list[str]:
+        """Sessions that have a failed entry of unknown outcome the transcript check still looks for (`unsettled`)."""
+        self._scan()
+        now = self._clock()
+        return [n for n, box in self._boxes.items() if unsettled(box, now)]
 
     def counts(self, name: str) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -440,7 +447,22 @@ def tap_view(msgs: list[dict]) -> list[dict]:
 
 
 # ── what the page is given ────────────────────────────────────────────────────────────────────────────────
-PUBLIC = ("id", "cid", "text", "uploads", "state", "reason", "detail", "error", "created", "updated", "sentAt", "attempts", "resent")
+PUBLIC = ("id", "cid", "text", "uploads", "state", "reason", "detail", "error", "created", "updated", "sentAt", "attempts", "resent",
+          "why")
+
+
+def unsettled(entries: list[dict], now: int) -> list[dict]:
+    """The failed entries of unknown outcome that the transcript may still show (SETTLE_WATCH_S from the failure),
+    each with `sentAt` set to when it was written: no line before that is its own. One whose words another entry also
+    has (unless withdrawn) is left out: the line may be that one's."""
+    out = []
+    for i, e in enumerate(entries):
+        if e["state"] != FAILED or e.get("why") != "unsure" or now - e.get("updated", 0) > SETTLE_WATCH_S * 1000:
+            continue
+        others = entries[:i] + entries[i + 1:]
+        if not any(x["state"] != WITHDRAWN and norm_text(x["text"]) == norm_text(e["text"]) for x in others):
+            out.append({**e, "sentAt": e.get("created")})
+    return out
 
 
 def public(entries: list[dict]) -> list[dict]:
@@ -568,6 +590,13 @@ def _after_files(rest: str, e: dict) -> str | None:
     return rest
 
 
+def _whole_row(row: str, images: int, e: dict) -> bool:
+    files = _after_files(row, e)
+    left = row if files is None else files
+    want = norm_text(e["text"])
+    return left == want and bool(want or (e.get("uploads") and (images or files is not None)))
+
+
 def delivered_ids(queued: list[dict], rows: list[tuple[int, str, int]]) -> list[str]:
     """The ids among `queued` (oldest first, each with a sentAt) that the transcript rows show the session took.
 
@@ -576,9 +605,13 @@ def delivered_ids(queued: list[dict], rows: list[tuple[int, str, int]]) -> list[
     (or its end, for a file's path before it) takes that part, and the rest of the row goes to the next. A message of images alone
     takes a row with no text, and one of files alone (a video) a row that is only their paths. Nothing is matched earlier than the message's own time (less SLACK_MS). An older message that matches
     nothing does not stop the ones after it; one found past it must start the row with whole words (the row's end counts only for a
-    message with an upload)."""
-    out: list[str] = []
-    todo = [e for e in queued if e.get("sentAt")]
+    message with an upload).
+
+    A failed message of unknown outcome (unsettled) takes no part of a row and no turn in that order: only a row that
+    is its whole text, after its files' paths, is its own."""
+    lost = [e for e in queued if e.get("sentAt") and e.get("state") == FAILED and e.get("why") == "unsure"]
+    out = [e["id"] for e in lost if any(t >= e["sentAt"] - SLACK_MS and _whole_row(text, n, e) for t, text, n in rows)]
+    todo = [e for e in queued if e.get("sentAt") and e not in lost]
     for t, text, n in rows:
         rest = text
         i = 0

@@ -236,7 +236,7 @@ def test_a_failed_message_is_withdrawn_before_it_is_sent_again(served, browser):
     opened(browser, served)
     show(browser, msg(1, "broke", "failed", error="the pane went away"))
     got = bubbles(browser)
-    assert "failed" in got[0]["cls"] and got[0]["note"] == "Not sent: the pane went away" and got[0]["buttons"] == ["Retry", "Edit"], got
+    assert "failed" in got[0]["cls"] and got[0]["note"] == "Not sent: the pane went away" and got[0]["buttons"] == ["Retry", "Edit", "Dismiss"], got
     press(browser, "broke", "Retry")
     browser.evaluate("__answer(200, { ok: true, messages: [] }); ''")
     assert wait_for(browser, "__posts.length === 2", 5.0)
@@ -244,6 +244,25 @@ def test_a_failed_message_is_withdrawn_before_it_is_sent_again(served, browser):
     assert posts[0]["url"].endswith("/m1/cancel") and posts[1]["url"] == f"api/outbox/{NAME}", posts
     assert posts[1]["body"]["text"] == "broke" and posts[1]["body"]["cid"] != "c1", posts
     assert wait_for(browser, "document.querySelector('#chat > .msg.local.waiting') !== null", 5.0)
+
+
+def test_dismiss_takes_a_failed_message_back_and_types_nothing(served, browser):
+    opened(browser, served)
+    show(browser, msg(1, "broke", "failed", error="the pane went away"))
+    press(browser, "broke", "Dismiss")
+    browser.evaluate("__answer(200, { ok: true, messages: [] }); ''")
+    assert wait_for(browser, "!document.querySelector('#chat > .msg.local')", 5.0), bubbles(browser)
+    posts = browser.evaluate("__posts")
+    assert len(posts) == 1 and posts[0]["url"].endswith("/m1/cancel"), posts
+    assert browser.evaluate("document.querySelector('#input').textContent") == ""
+
+
+@pytest.mark.parametrize("why, says", [("unsure", "Could not confirm"), ("notTaken", "the session did not take it")])
+def test_a_reason_the_server_names_is_said_in_the_page_s_words(served, browser, why, says):
+    opened(browser, served)
+    show(browser, {**msg(1, "broke", "failed", error="server words"), "why": why})
+    note = bubbles(browser)[0]["note"]
+    assert says in note and "server words" not in note and "terminal" not in note, note
 
 
 def test_a_send_with_no_answer_keeps_its_id_for_the_retry(served, browser):
