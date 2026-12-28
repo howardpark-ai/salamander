@@ -94,6 +94,7 @@ jobs:
       pull-requests: read
   changes:
     needs: route
+    if: ${{ !cancelled() }}
     runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: git, bash and python3 only, no install; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 70
     outputs:
@@ -207,7 +208,7 @@ jobs:
     # at a time and the others wait, a merge-queue job first in line. The check every consumer reads is the `suites` job below, which gathers the shards.
     name: suites-shard (${{ matrix.shard }})
     needs: [route, changes]
-    if: needs.changes.outputs.sala == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.sala == 'true' }}
     runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.HEAVY_RUNNER || '["ubuntu-latest"]') }}   # heavy: the long suites; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 90
     strategy:
@@ -291,7 +292,7 @@ jobs:
     # inert until web/ exists (changed.sh says web=false without web/pyproject.toml).
     name: web-shard (${{ matrix.shard }})
     needs: [route, changes]
-    if: needs.changes.outputs.web == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' }}
     runs-on: ${{ needs.route.outputs.self_hosted != 'true' && fromJSON('["ubuntu-latest"]') || (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_WEB_RUNNER || vars.WEB_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.WEB_RUNNER || '["ubuntu-latest"]') }}   # browser: a merge-queue entry runs on QUEUE_WEB_RUNNER (WEB_RUNNER when unset), a pull request on WEB_RUNNER; both name runners that carry the `browser` label; see WHERE THE JOBS RUN above
     timeout-minutes: 80
     env:
@@ -383,7 +384,7 @@ jobs:
     # is, and the destination suite (tests/destination.sh scans every file of docs/) when a docs file is. clean-text.yml is its own workflow and runs on every PR
     # as before. The browser tests (test_look_*, test_i18n_browser) are heavy and stay on the full path. `gate` needs this job.
     needs: changes
-    if: needs.changes.outputs.fast == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.fast == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
