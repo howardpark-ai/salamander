@@ -530,12 +530,14 @@ grep -qx 'ExecStart=/usr/bin/env SALA_SCREEN_BIND=127.0.0.1 /opt/sala-screen/che
     && ok "the proxy listens on loopback whatever the settings say" || bad "bind"
 
 echo "== remove"
+had=0; [ -e "$R/etc/sala-screen.names" ] && had=1
 run remove
 [ "$rc" = 0 ] && did "systemctl disable --now sala-screen-cert.timer" && [ ! -e "$SELF" ] && ok "the timer is turned off and the script's copy is gone" || bad "remove renewal: rc=$rc $out"
 [ "$rc" = 0 ] && did "setfacl -n -x u:sala-screen $OP" && did "setfacl -n -x u:sala-screen-build $OP" && did "userdel --remove sala-screen" && did "userdel --remove sala-screen-build" \
     && [ -z "$(find "$R/etc" "$R/opt" -type f 2>/dev/null)" ] && ok "accounts, home entries, checkout, settings, rules and units are gone" || bad "remove: rc=$rc $out $(find "$R" -type f)"
 [ "$(grep -n '^userdel' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable --now sala-screen-firewall' "$CALLS" | cut -d: -f1)" ] \
     && ok "the limits go after the accounts' processes" || bad "remove order: $(cat "$CALLS")"
+[ "$had" = 1 ] && [ ! -e "$R/etc/sala-screen.names" ] && ok "the list of setting names goes too" || bad "names list after remove: had=$had"
 run remove; [ "$rc" = 0 ] && ! did userdel && ok "remove twice" || bad "remove again: rc=$rc $out"
 for gone in account "home folder"; do
     fresh; run install

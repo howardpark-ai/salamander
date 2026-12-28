@@ -156,6 +156,10 @@ def lines(caplog) -> list[str]:
     return [r.getMessage().partition(" time=")[0] for r in caplog.records if r.name in loggers]
 
 
+def refusals_of(caplog) -> list[str]:
+    return [x for x in lines(caplog) if x.startswith("sign-in refused:")]
+
+
 def said(caplog, words: str) -> bool:
     """A warning of the gate holds `words`, within five seconds: the watcher's first look runs beside the server's start."""
     for _ in range(250):
@@ -342,11 +346,19 @@ def app_cookie(c, email=ADDRESS) -> dict:
     return {"cookie": value}
 
 
-@pytest.mark.parametrize("word,status,body", [("no", 400, "sign-in failed"), ("down", 503, "unavailable")])
-def test_the_native_google_sign_in_follows_the_board(c, env, word, status, body):
+@pytest.mark.parametrize("word,status,body,reason", [
+    ("no", 400, "sign-in failed", "unknown_address"), ("down", 503, "unavailable", "no_answer")])
+def test_the_native_google_sign_in_follows_the_board(c, env, journal, word, status, body, reason):
     env.default = word
     r = app_sign_in(c, "alice@example.com")                             # on the app's own allow list
     assert r.status_code == status and r.text == body and "set-cookie" not in r.headers
+    assert refusals_of(journal) == [f"sign-in refused: reason={reason} route=/app-signin/google"]
+
+
+def test_a_phone_notice_that_is_not_sent_writes_one_refusal_line(app, env, journal):
+    env.default = "no"
+    assert app.state.signin_gate.may_notify({"who": ADDRESS, "device": "app"}) is False
+    assert refusals_of(journal) == ["sign-in refused: reason=unknown_address route=push-notice"]
 
 
 @pytest.mark.parametrize("word,status", [("no", 403), ("down", 503)])

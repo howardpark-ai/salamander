@@ -792,3 +792,10 @@ def test_the_signout_answer_is_the_same_with_or_without_a_subscription(client, c
     held = client.get("/app-signin/signout", headers=headers, follow_redirects=False)
     assert (held.status_code, held.headers.get_list("set-cookie"), held.headers["location"], held.text) == \
            (bare.status_code, bare.headers.get_list("set-cookie"), bare.headers["location"], bare.text)
+
+
+def test_a_verify_with_no_cookie_writes_one_refusal_line(client, caplog):
+    caplog.set_level(logging.INFO, logger="sala_web.refusals")
+    assert verify(client, None).status_code == 401
+    said = [r.getMessage().partition(" time=")[0] for r in caplog.records if r.name == "sala_web.refusals"]
+    assert said == ["sign-in refused: reason=no_identity route=/app-signin/verify"]
