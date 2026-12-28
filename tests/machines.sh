@@ -414,5 +414,16 @@ printf 'Host oldbox newbox\n  HostName box.example.invalid\n' > "$RD/ssh/fleet.c
 got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$ROOT/lib/machines.py" retired)
 [ "$got" = oldbox ] && ok "a retired name does not retire the other name of its Host block" || bad "retired: $(echo $got)"
 
+printf 'ProxyCommand ssh gate.example.invalid -W %%n:22\nHost vm1 vm2\n  HostName gate.example.invalid\n' > "$RD/ssh/fleet.conf"
+: > "$RD/fleet-names.tsv"
+got=$(RN '[x["name"] for x in m]')
+[ "$got" = '["vm1", "vm2"]' ] && ok "a %n setting above the first Host line counts too" || bad "%n above Host: $got"
+printf 'srv-os\tsrv\t-\n' > "$RD/fleet-names.tsv"; printf 'Host box\n  HostName 192.0.2.5\n' > "$RD/ssh/fleet.conf"
+got=$(RN '[x["name"] for x in m]' '{"Peer": {"a": {"HostName": "srv-os", "DNSName": "box.example.invalid."}}}')
+[ "$got" = '["srv", "box"]' ] && ok "a tailnet name does not take a machine whose ssh HostName leads elsewhere" || bad "off-tailnet namesake: $got"
+printf 'Host box\n  HostName box.example.invalid\n' > "$RD/ssh/fleet.conf"
+got=$(RN '[x["name"] for x in m]' '{"Peer": {"a": {"HostName": "srv-os", "DNSName": "box.example.invalid."}}}')
+[ "$got" = '["srv"]' ] && ok "...and one whose HostName is that node is taken" || bad "node by HostName: $got"
+
 [ "$fail" = 0 ] && echo "machines: pass" || echo "machines: FAIL"
 exit $fail

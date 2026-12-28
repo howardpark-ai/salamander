@@ -147,6 +147,7 @@ class _Book:
         self.alias: dict[str, str] = {}
         self.missed: list[str] = []    # the files that were named and could not be
         self.also: dict[str, set[str]] = {}   # key -> every name the machine was met under, lower-cased
+        self.targets: dict[str, set[str]] = {}   # ssh alias, lower-cased -> the HostName its block names
 
     def key(self, name: str) -> str:
         return self.alias.get(name.lower(), name.lower())
@@ -228,17 +229,17 @@ _ROUTE_KEYS = ("hostname", "port", "user", "proxyjump", "proxycommand", "remotec
 
 
 def _ssh_blocks(lines: list[str]):
-    """Each `Host` block of an ssh file as (its aliases without the patterns, whether they all reach one machine). They do when the block names a HostName and
+    """Each `Host` block of an ssh file as (its aliases without the patterns, whether they all reach one machine, the HostName it names, lower-cased). They do when the block names a HostName and
     every block that sets something applies to all of them or to none: another block can give one alias its own port, user or jump host, and one gateway then
     leads to two machines. So can `%n`, which differs by alias, in a setting that picks where the connection goes."""
-    blocks: list[tuple[str, list[str], list[list[str]]]] = []   # (host or match, the line's words, its settings)
+    blocks: list[tuple[str, list[str], list[list[str]]]] = [("host", ["*"], [])]   # (host or match, the line's words, its settings); first, those above every line
     for ln in lines:
         w = ln.split("#", 1)[0].replace("=", " ").split()
         if not w:
             continue
         if w[0].lower() in ("host", "match"):
             blocks.append((w[0].lower(), w[1:] if w[0].lower() == "host" else [x for v in w[1:] for x in v.split(",")], []))
-        elif blocks:
+        else:
             blocks[-1][2].append([w[0].lower(), *w[1:]])
 
     def applies(patterns: list[str], alias: str) -> bool:
@@ -253,7 +254,7 @@ def _ssh_blocks(lines: list[str]):
             hit = {applies(patterns, a) for a in names}
             if other and (len(hit) > 1 or True in hit and any(x[0] in _ROUTE_KEYS and "%n" in v for x in other for v in x)):
                 one = False
-        yield names, one
+        yield names, one, {x[1].lower().rstrip(".") for x in settings if x[0] == "hostname" and len(x) > 1 and "%" not in x[1]}
 
 
 def _addresses(values) -> set[str]:
@@ -266,10 +267,15 @@ def _addresses(values) -> set[str]:
     return out
 
 
+def _node_targets(node: dict) -> set[str]:
+    """what an ssh HostName can say to reach this node: its names, its full DNS name, its addresses"""
+    return _node_names(node) | {str(node.get("DNSName") or "").rstrip(".").lower()} | _addresses(node.get("TailscaleIPs"))
+
+
 def _join_nodes(b: _Book, status: dict) -> None:
     """Join the entries that reach one tailnet node: by its addresses (which a rename keeps), else by a name no other node answers to (its HostName and DNS
     label can be the old and the new one; two machines can share an OS HostName). An entry that reaches two nodes joins nothing, two rows of the names file
-    stay two machines, and a retired one joins nothing."""
+    stay two machines, and a retired one joins nothing. A name alone does not take a machine outside the names file whose ssh HostName leads somewhere else."""
     peers = status.get("Peer")
     nodes = [n for n in [status.get("Self"), *(peers.values() if isinstance(peers, dict) else [])] if isinstance(n, dict)]
     count = Counter(name for n in nodes for name in _node_names(n))
@@ -277,7 +283,13 @@ def _join_nodes(b: _Book, status: dict) -> None:
     hits = {}
     for k in live:
         mine = _addresses(b.by[k]["addresses"])
-        found = [i for i, n in enumerate(nodes) if mine & _addresses(n.get("TailscaleIPs"))] or [i for i, n in enumerate(nodes) if any(count[x] == 1 for x in b.names(k) & _node_names(n))]
+        found = [i for i, n in enumerate(nodes) if mine & _addresses(n.get("TailscaleIPs"))]
+        if not found:
+            named = [i for i, n in enumerate(nodes) if any(count[x] == 1 for x in b.names(k) & _node_names(n))]
+            targets = set().union(*(b.targets.get(x, set()) for x in b.also[k]))
+            if targets and NAMES_FILE not in b.by[k]["sources"]:   # off the tailnet under a name one of its nodes has
+                named = [i for i in named if targets & _node_targets(nodes[i])]
+            found = named
         hits[k] = found[0] if len(found) == 1 else None
     for i, node in enumerate(nodes):
         members = [k for k in live if k in b.by and hits[k] == i]
@@ -336,7 +348,9 @@ def _list(p: dict, status: dict | None = None, also: dict | None = None) -> tupl
     # ssh/fleet.conf: `Host <alias> ...` (a pattern is no machine)
     lines = _lines(p.get("ssh"))
     seen(SSH_FILE, lines is not None, p.get("ssh"))
-    for names, one in _ssh_blocks(lines or []):
+    for names, one, targets in _ssh_blocks(lines or []):
+        for a in names:
+            b.targets.setdefault(a.lower(), set()).update(targets)
         # the other names of this Host block are the machine its first known one names; a retired name is no evidence for another
         if one and not any(b.by.get(b.key(a), {}).get("retired") for a in names):
             known = [b.key(a) for a in names if b.key(a) in b.by]
