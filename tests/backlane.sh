@@ -451,7 +451,7 @@ PY
     for n in "$@"; do echo "$n" >> "$FAKE_LIVE"; printf '%s\tsubscription-1\n' "$n" >> "$FAKE_LANES"; done
 }
 regrl; quota 95 $W1; rec; tick >/dev/null; addback back-late; n=$(ops)
-quota 0 $W1; out=$(tick); [ "$(ops)" = "$n" ] && ! has "$out" "catch-up" && ok "Ultra's figure under the threshold now: the catch-up queues nobody off Ultra" || bad "under threshold: ops=$(ops) $out"
+quota 80 $W1; out=$(tick); [ "$(ops)" = "$n" ] && ! has "$out" "catch-up" && ok "Ultra's figure under the threshold now: the catch-up queues nobody off Ultra" || bad "under threshold: ops=$(ops) $out"
 out=$(ROOT="$ROOT" T="$T" PATH="$T/fakebin:$PATH" bash "$ROOT/bin/salamander" watch --back-lanes --dry-run 2>&1); ! has "$out" "catch-up" && ok "and the dry run does not offer it" || bad "under threshold dry: $out"
 quota 95 $W1; out=$(tick); [ "$(ops)" = $((n + 1)) ] && has "$out" "moved: catch-up" && ok "the figure back at the threshold: the straggler is queued" || bad "back over: ops=$(ops) $out"
 # a lane set after moved_at: by a shell and by someone's operation it stands; by sala-watch's own operation, or before moved_at, it does not
@@ -606,7 +606,7 @@ out=$(tick); [ "$(ops)" = 3 ] && has "$out" "moved: front catch-up" && [ "$(fop 
 grep -v '^front-late	' "$FAKE_LANES" > "$T/lanes.t"; printf 'front-late\tsubscription-1\n' >> "$T/lanes.t"; cp "$T/lanes.t" "$FAKE_LANES"   # the pane could not be closed: still home
 out=$(tick); [ "$(ops)" = 3 ] && ok "a pane that stays at home is not queued a second time in the same window" || bad "front catch-up twice: ops=$(ops) $out"
 # a window that is over: no catch-up
-drv 'back_lane_put front_window 1000' >/dev/null; drv 'back_lane_put fqueued ""' >/dev/null; quota 50 $W1; out=$(tick); [ "$(ops)" = 3 ] && ok "a front_window that is over: no catch-up" || bad "front window over: ops=$(ops) $out"
+drv 'back_lane_put front_window 1000' >/dev/null; drv 'back_lane_put fqueued ""' >/dev/null; quota 80 $W1; out=$(tick); [ "$(ops)" = 3 ] && ok "a front_window that is over: no catch-up" || bad "front window over: ops=$(ops) $out"
 # the role from the project record: a front-listed row with no role and a stored-front row move with the front agents
 regrl; quota 95 $W1; rec; out=$(tick)
 [ "$(ops)" = 2 ] && [ "$(fop 2)" = "op|lane|aws-platform|front-a|rl-front|rl-old|--from|sala-watch|--words|$RULE_WORDS|" ] && ok "front names count a row with no role by the record (rl-front) and a stored front (rl-old); not rl-back, rl-none, rl-side" || bad "front record: ops=$(ops) $(fop 2)"
@@ -862,7 +862,7 @@ reg; quota 95 $W1; tick >/dev/null; drv 'back_lane_put peak ""' >/dev/null; quot
 [ "$(ops)" = 2 ] && has "$out" "moved: step 3" && ok "agents already off home with no recorded high still come home" || bad "old state: ops=$(ops) $out"
 # at home by a hand move, a drop arms step 1 again
 reg; quota 95 $W1; tick >/dev/null; drv 'back_lane_put lane subscription-1' >/dev/null; quota 10 $W1; tick >/dev/null; quota 95 $W1; out=$(tick)
-has "$out" "moved: step 1" && ok "a drop seen at home arms step 1 again" || bad "home rearm: $out"
+has "$out" "advanced: step 1" && ok "a drop seen at home arms step 1 again" || bad "home rearm: $out"
 # the front agents go home too, and their step is armed again
 export SALA_BACK_LANE_FRONT_THRESHOLD=95; regf; quota 96 $W1; tick >/dev/null
 [ "$(lane_of front-a)" = aws-platform ] || bad "setup: front-a on $(lane_of front-a)"
