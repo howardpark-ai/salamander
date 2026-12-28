@@ -3840,7 +3840,8 @@ async function wakeSleeper(name, { how = "button", op = "" } = {}) {
    no Claude. It waits on the wake (wakeSleeper, "send") and goes through deliver() once the session is listed live and the server has typed what it
    held, then once the pane draws its input box (the server's noInputBox answer is asked again every HELD_READY_POLL_MS for HELD_READY_MS, nothing
    typed meanwhile). Sent once: a message leaves "held" for "sending" before its first request, a retry after a refusal is the bubble's own button,
-   and the server's duplicate window refuses a copy. */
+   and the server's duplicate window refuses a copy. That window is short and does not outlive the server, so a "!" command whose request was out at
+   a reload (`tried`) is never sent again. */
 const HELD_KEY = "salaweb.held";
 const releasing = new Set();
 function persistHeld() {
@@ -3849,7 +3850,7 @@ function persistHeld() {
     if (!p.hold || p.merged || (p.status !== "held" && p.status !== "sending")) continue;
     const e = out[p.session] || (out[p.session] = { op: (waking.get(p.session) || {}).op || "", msgs: [] });
     e.msgs.push({ text: p.text, at: p.sentAt, images: p.images.map((im) => ({ name: im.name, fileName: im.file ? im.file.name : "", size: im.file ? im.file.size : 0 })),
-      ...(p.status === "sending" || p.tried ? { tried: true } : {}) });   // its request may have reached the server
+      ...((p.status === "sending" && !p.noRequest) || p.tried ? { tried: true } : {}) });   // its request may have reached the server
   }
   for (const [name, w] of waking) {   // the wake a server-held message waits on
     if (w.op && !out[name] && (w.kept || SalaWaiting.active(name))) { w.kept = true; out[name] = { op: w.op, msgs: [] }; }
@@ -3908,7 +3909,9 @@ async function releaseHeld(name) {
       while (state.pending.some((x) => x.session === name && x.status === "held") && await SalaWaiting.unsent(name)) await sleep(HELD_READY_POLL_MS);
       const p = state.pending.find((x) => x.session === name && x.status === "held");   // the oldest first
       if (!p) return;
+      if (p.tried && isBang(p.text)) { failHeld(name, null, undefined, true); return; }   // it may have run; the rest wait on it
       p.status = "sending"; p.sentAt = Date.now(); p.ready = Date.now() + HELD_READY_MS; redrawPending(p);
+      p.noRequest = true;   // until deliver() sends it, a reload leaves it unsent
       persistHeld();
       let out;
       do {
@@ -5074,7 +5077,8 @@ function pendingNode(p) {
     // clearing the box (the server clears it only while it still reads exactly this text)
     const held = typeof p.boxText === "string";
     if (held) {
-      box.append(el("div", { class: "note err", text: tl(p.boxChanged ? "app.pend.boxChanged" : "app.pend.boxHas") }),
+      // both box lines say nothing was sent, which a message that was out at a reload cannot say
+      box.append(el("div", { class: "note err", text: p.tried ? failedLine(p) : tl(p.boxChanged ? "app.pend.boxChanged" : "app.pend.boxHas") }),
         el("pre", { class: "box-text", text: p.boxText }),
         ...(p.boxHidden ? [el("div", { class: "note", text: tl("app.pend.boxMore") })] : []));
     } else {
@@ -5138,6 +5142,7 @@ async function deliver(p, retry = false, replace = null) {
   delete p.boxText; delete p.boxChanged; delete p.boxHidden;
   try {
     if (!s) throw Object.assign(new Error(), { why: "notLive" });
+    if (p.noRequest) { p.noRequest = false; persistHeld(); }   // from here the server may run it
     const r = await fetch(`api/s/${s.pid}/send`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       // retry: this is the bubble's Retry, so a box that already holds this very message is submitted, not pasted again.
@@ -5158,7 +5163,7 @@ async function deliver(p, retry = false, replace = null) {
       return;
     }
     // a message that waited for a wake, asked again: the woken session's pane has no input box yet (nothing was typed), so it is asked again for a while
-    if (r.status === 409 && d.noInputBox === true && p.ready && Date.now() < p.ready) return "notReady";
+    if (r.status === 409 && d.noInputBox === true && p.ready && Date.now() < p.ready) { p.noRequest = true; return "notReady"; }   // nothing typed
     if (!r.ok || !d.ok) throw refusal(r, d);
     if (d.dialogAnswer) {  // a keypress answering a dialog: it never shows in the transcript, so no bubble waits for it
       dropPending(p);
