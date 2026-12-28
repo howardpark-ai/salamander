@@ -40,8 +40,10 @@ for n in read(sys.argv[2], lambda b: [r["name"] for r in json.loads(b)["sessions
   ! grep -qixF -- "$name" <<<"$tmux_out"$'\n'"$names" || die "'$name' is held on this machine (a session, a pane-map row or a registry row): not listed"
   name_list_scan "$list" "$name" 1
   if [ "$NL_HIT" != 1 ]; then
-    last=$(tail -c1 "$list" 2>/dev/null | od -An -tx1 | tr -d ' \n')   # as hex: $(…) alone would drop a trailing NUL byte
-    [ -z "$last" ] || [ "$last" = 0a ] || printf '\n' >>"$list"
+    if [ -s "$list" ]; then   # no file yet: nothing to end with a newline
+      last=$(tail -c1 "$list" | od -An -tx1 | tr -d ' \n')   # as hex: $(…) alone would drop a trailing NUL byte
+      [ "$last" = 0a ] || printf '\n' >>"$list"
+    fi
     printf '%s\n' "$name" >>"$list"
   fi
   echo "never-start: '$name' is listed in $list: this machine does not start it"

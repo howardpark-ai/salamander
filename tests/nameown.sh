@@ -198,6 +198,8 @@ mkdir -p "$HOME/list-cfg"; printf 'SALA_NEVER_START_FILE=never-start\n' > "$HOME
 LIST="$HOME/list-cfg/never-start"
 listing() { OUT=$(SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" "$@" 2>&1); RC=$?; }
 starts() { SALA_NEVER_START_FILE=$LIST run spawn "$1" --dry-run; }
+listing add scratch-first   # no list file yet
+[ "$RC" = 0 ] && [ "$(cat "$LIST" 2>/dev/null)" = scratch-first ] && ok "the first add makes the list" || bad "first add, no list file: rc=$RC — $OUT"
 printf '# kept\nscratch-older' > "$LIST"
 listing add scratch-vm1
 [ "$RC" = 0 ] && grep -qxF scratch-vm1 "$LIST" && grep -qxF scratch-older "$LIST" && ok "add lists the name, one per line" || bad "add: rc=$RC — $OUT"
