@@ -157,40 +157,62 @@ TOLD=$(grep "sala op $IDS\]" "$SLOG" | head -1)
 has "$TOLD" "a builder machine's shell ended a throwaway" && ! has "$TOLD" "the session ended a throwaway" && ok "the reply says a shell ended it, not a session" || bad "reply: rc=$rc — ${TOLD:-nothing told: $(tail -3 "$HOME/.claude/salamander-op.log")}"
 dropall
 
-echo "== a builder machine with no project record at all: the shell door still ends a throwaway"
-REC="$HOME/.local/state/stackshot/projects.json"
-TAGGED=1 spawn sala-plain-norec "$(uuid 420)" >/dev/null || bad "spawn norec"
+echo "== a builder machine with no stackshot key: the shell door ends a throwaway's name without asking the board"
+# Keyless is read from this machine's own files and environment, never from a call: the stub client fails every call (or is slow), and the open-items
+# check is NOT stubbed (SALA_RETIRE_ITEMS_CMD empty). The account's home is this sandbox too, by a stub getent.
+printf '#!/bin/sh\necho "u:x:0:0::$(cat "%s/account-home"):/bin/sh"\n' "$HOME" > "$HOME/.local/bin/getent"; chmod +x "$HOME/.local/bin/getent"
+echo "$HOME" > "$HOME/account-home"
+CALLS="$HOME/client.calls"
+cat > "$HOME/board-client.py" <<'PY'
+import os, sys, time
+with open(os.path.join(os.environ["HOME"], "client.calls"), "a") as f: f.write(" ".join(sys.argv[1:]) + "\n")
+mode = os.environ.get("BOARD_STUB", "down")
+if mode == "slow":
+    if sys.argv[1:3] == ["get", "items"]: print('{"items": []}'); sys.exit(0)
+    time.sleep(5)
+sys.exit(1)
+PY
+SAVED_ITEMS_CMD=$SALA_RETIRE_ITEMS_CMD
+export SALA_RETIRE_ITEMS_CMD= SALA_STACKSHOT_CLIENT="$HOME/board-client.py" SALA_OP_SHELL_THROWAWAY=on
+CFG="$HOME/.config/stackshot"
 record_set missing
-for st in stale garbage; do
-    record_set "$st"
-    SALA_OP_SHELL_THROWAWAY=on refuse "a record that is there and $st" "could not confirm that 'sala-plain-norec' is unlisted" "" retire sala-plain-norec --from sala-test-owner
-done
-record_set fresh; chmod 000 "$REC"
-SALA_OP_SHELL_THROWAWAY=on refuse "a record that is there and may not be read" "could not confirm that 'sala-plain-norec' is unlisted" "" retire sala-plain-norec --from sala-test-owner
-chmod 600 "$REC"; record_set missing; ln -s "$HOME/no-such-record" "$REC"
-SALA_OP_SHELL_THROWAWAY=on refuse "a record that is a link to nothing" "could not confirm that 'sala-plain-norec' is unlisted" "" retire sala-plain-norec --from sala-test-owner
-rm -f "$REC"
-refuse "no record, the setting off" "pass --words in a plain shell" "" retire sala-plain-norec --from sala-test-owner
-SALA_OP_SHELL_THROWAWAY=on refuse "no record: a Claude session's call gains nothing" "could not confirm that 'sala-plain-norec' is unlisted" "$PO" retire sala-plain-norec --from sala-test-owner
-SALA_OP_SHELL_THROWAWAY=on refuse "no record: a project agent" "is a project agent" "" retire sala-test-proj --from sala-test-owner
-SALA_OP_SHELL_THROWAWAY=on refuse "no record: a side session" "is a side session" "" retire sala-test-sidey --from sala-test-owner
-SALA_OP_SHELL_THROWAWAY=on refuse "no record: an untagged row whose name is no throwaway's" "name is not a throwaway's" "" retire sala-plain-nospawn --from sala-test-owner
-SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-plain-norec --from sala-test-owner; IDS=$ID
-[ "$RC" = 0 ] && [ -n "$IDS" ] && [ "$(mval "$IDS" nowords)" = "$NW_SHELL" ] && ok "no record: a tagged throwaway of any name is queued from a plain shell" || bad "no record, tagged: rc=$RC — $OUT"
-record_set stale
-rc=$(SALA_OP_SHELL_THROWAWAY=on runop "$IDS")
-[ "$(dval "$IDS" state)" = stuck ] && tmux has-session -t =sala-plain-norec 2>/dev/null && ok "the runner asks again: a stale record by then ends nothing" || bad "stale at run time: rc=$rc state=$(dval "$IDS" state)"
-record_set missing; dropall
-SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-plain-norec --from sala-test-owner; IDS=$ID
-rc=$(SALA_OP_SHELL_THROWAWAY=on runop "$IDS")
-[ "$(dval "$IDS" state)" = "done" ] && ! tmux has-session -t =sala-plain-norec 2>/dev/null && ok "no record: queued and run: done, session gone" || bad "no record run: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+spawn scratch-keyless "$(uuid 420)" >/dev/null; spawn sala-test-keyed "$(uuid 421)" >/dev/null; TAGGED=1 spawn sala-plain-keyless "$(uuid 422)" >/dev/null
+# a keyed machine: whatever is slow or fails, it refuses
+keyed_refuses() { refuse "keyed ($1)" "could not confirm that 'sala-test-keyed' is unlisted" "" retire sala-test-keyed --from sala-test-owner; }
+mkdir -p "$CFG"
+for f in client.token client.url stackshot.toml; do : > "$CFG/$f"; keyed_refuses "$f, the server failing"; rm -f "$CFG/$f"; done
+: > "$CFG/client.token"
+BOARD_STUB=slow SALA_RECORD_LIVE_TIMEOUT=1 keyed_refuses "a token, the record ask timing out and the items call answering"
+rm -f "$CFG/client.token"
+export STACKSHOT_URL=http://127.0.0.1:1; keyed_refuses "a server address in the environment"; unset STACKSHOT_URL
+mkdir -p "$HOME/.local/state/salamander/agent-keys"; : > "$HOME/.local/state/salamander/agent-keys/x.key"
+keyed_refuses "a pane's agent key"; rm -f "$HOME/.local/state/salamander/agent-keys/x.key"
+mkdir -p "$HOME/account/.config/stackshot"; : > "$HOME/account/.config/stackshot/client.token"; echo "$HOME/account" > "$HOME/account-home"
+keyed_refuses "a token in the account's home while HOME names another"; echo "$HOME" > "$HOME/account-home"; rm -rf "$HOME/account"
+rmdir "$CFG"; ln -s "$HOME/no-such-folder" "$CFG"; keyed_refuses "a client folder that is a link to nothing"; rm -f "$CFG"
+mkdir -p "$CFG"; chmod 000 "$CFG"; keyed_refuses "a client folder that may not be read"; chmod 700 "$CFG"; rmdir "$CFG"
+# keyed, queued on a fresh record: the runner still asks for open items, and the server's failure still stops it
+record_set fresh; mkdir -p "$CFG"; : > "$CFG/client.token"
+enq_as "" retire sala-test-keyed --from sala-test-owner; IDS=$ID
+rc=$(runop "$IDS")
+[ "$(dval "$IDS" state)" = stuck ] && tmux has-session -t =sala-test-keyed 2>/dev/null && has "$(cat "$HOME/run.out")" "stackshot could not be asked whether" && ok "keyed: the open-items check still runs and its failure still stops the retire" || bad "keyed items: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+rm -f "$CFG/client.token"; rmdir "$CFG"; record_set missing; dropall
+# no key at all
+refuse "keyless: a tagged row whose name is no throwaway's" "could not confirm that 'sala-plain-keyless' is unlisted" "" retire sala-plain-keyless --from sala-test-owner
+refuse "keyless: a project agent" "is a project agent" "" retire sala-test-proj --from sala-test-owner
+refuse "keyless: a side session" "is a side session" "" retire sala-test-sidey --from sala-test-owner
+callin "$PO" env SALA_OP_SHELL_THROWAWAY=on SALA_STACKSHOT_CLIENT="$SALA_STACKSHOT_CLIENT" SALA_RETIRE_ITEMS_CMD= "$SALA" op retire sala-test-keyed --from sala-test-owner
+[ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "could not confirm that 'sala-test-keyed' is unlisted" && ok "keyless: a Claude session's call gains nothing" || bad "keyless, a Claude call: rc=$RC — $OUT"
 dropall
-# an untagged throwaway name, with a stackshot client that does not answer and no file copy
-printf 'import sys\nsys.exit(1)\n' > "$HOME/deaf-client.py"
-SALA_STACKSHOT_CLIENT="$HOME/deaf-client.py" SALA_RECORD_LIVE_TTL=0 SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-test-nospawn --from sala-test-owner
-[ "$RC" = 0 ] && [ -n "$ID" ] && [ "$(mval "$ID" nowords)" = "$NW_SHELL" ] && ok "no record and stackshot not answering: an untagged throwaway name is queued" || bad "no record, deaf client: rc=$RC — $OUT"
+: > "$CALLS"
+enq_as "" retire scratch-keyless --from sala-test-owner; IDS=$ID
+[ "$RC" = 0 ] && [ -n "$IDS" ] && [ "$(mval "$IDS" nowords)" = "$NW_SHELL" ] && ok "keyless: a throwaway's name is queued from a plain shell" || bad "keyless queue: rc=$RC — $OUT"
+rc=$(runop "$IDS")
+[ "$(dval "$IDS" state)" = "done" ] && ! tmux has-session -t =scratch-keyless 2>/dev/null && ok "keyless: run with the items check unstubbed: done, session gone" || bad "keyless run: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+grep -q 'items\|projects' "$CALLS" && bad "keyless: the board was asked: $(cat "$CALLS")" || ok "keyless: neither the record nor the open items were asked for"
 dropall
-record_set fresh
+export SALA_RETIRE_ITEMS_CMD=$SAVED_ITEMS_CMD; unset SALA_STACKSHOT_CLIENT SALA_OP_SHELL_THROWAWAY
+rm -f "$HOME/.local/bin/getent"; record_set fresh
 
 echo "== the reason door: a revive of live sessions with --item or --why is queued with no words (the words policy; every other verb keeps the refusal)"
 RA=sala-test-theirs; RB=sala-test-own2; RC_=sala-plain-nospawn   # three live rows (and tmux sessions) to revive; owner and other ask
