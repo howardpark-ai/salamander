@@ -107,7 +107,11 @@ node_setup() {  # <vm> <address>
 set -e
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 [ -d salamander ] || git clone -q https://github.com/howardpark-ai/salamander.git
-git -C salamander fetch -q origin && git -C salamander checkout -q --detach $REF
+# a branch name means the branch as just fetched: the local one a clone made stays where it was
+git -C salamander fetch -q --prune origin
+ref=$REF b=$REF; b=\${b#refs/}; b=\${b#heads/}
+! git -C salamander rev-parse -q --verify "refs/remotes/origin/\$b" >/dev/null || ref=origin/\$b
+git -C salamander checkout -q --detach "\$ref"
 [ -d stackshot ] || git clone -q https://github.com/howardpark-ai/stackshot.git
 git -C stackshot checkout -q --detach $STACKSHOT
 mkdir -p .local/bin .local/share/fake .claude/sessions .config/stackshot .ssh
@@ -131,8 +135,12 @@ EOF
     token_place "$vm" "$addr"
     g "$addr" <<EOF >"$OUT/$vm.install.log" 2>&1 || { tail -20 "$OUT/$vm.install.log"; die "$vm: node install failed"; }
 set -e
+# the install turns the watch timer on: off again however this ends
+trap 'systemctl --user disable --now sala-watch.timer 2>/dev/null || true' EXIT
 salamander/contrib/member/install.sh --node --board fc --email owner@example.com --proxy-key-file /etc/stackshot-vm/relay.key --tls-cert /etc/stackshot-vm/tls.crt --tls-key /etc/stackshot-vm/tls.key
 grep -q '^SALA_OWNER_GATE=' .config/salamander/config || printf 'SALA_OWNER_GATE=on\nSALA_AGENT_CHECK=off\nSALA_STACKSHOT_DIR=%s/stackshot\nSALA_MOVE_TRANSPORT=%s/salamander/bin/sala-move-ssh\n' "\$HOME" "\$HOME" >> .config/salamander/config
+# a second install leaves a running follow on the code it started with
+systemctl --user restart sala-follow.service
 # the runner does the move tick itself, so a timer never settles a case between the stop and the loss of a machine
 systemctl --user disable --now sala-watch.timer
 salamander owner | grep -qx 'this machine: $vm'
@@ -324,7 +332,10 @@ done
 say "stand-in and two nodes, salamander $REF; logs in $OUT"
 server_up
 # --reuse with --ref sets the two up again: what was installed there follows the ref, not only the checkout
-if [ -z "$REUSE" ] || [ -n "$REFSET" ]; then node_setup "$AN" "$AA"; node_setup "$BN" "$BA"
+if [ -z "$REUSE" ] || [ -n "$REFSET" ]; then
+    # both marks go before either is touched: a second setup that fails part way leaves machines a later --reuse refuses
+    [ -z "$REUSE" ] || for addr in "$AA" "$BA"; do g "$addr" <<<'rm -f .move-rehearsal && sync' || die "$addr: its setup mark was not removed"; done
+    node_setup "$AN" "$AA"; node_setup "$BN" "$BA"
 else token_place "$AN" "$AA"; token_place "$BN" "$BA"; fi
 transport_setup
 tunnel_up
