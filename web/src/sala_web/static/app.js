@@ -360,12 +360,35 @@ function localImages(d, offered) {
     (host && host.parentNode ? host : img).replaceWith(box);
   }
 }
+// Inline code holding nothing but an http(s) address is a link to it; no other scheme matches. Inline code alone on its line
+// (an address or any other value) becomes a <pre>, so md() boxes it with the copy button of a fenced block. Code in a
+// sentence, a table cell, a heading, a link of its own or a board fragment keeps its place.
+const MD_ADDRESS = /^https?:\/\/[^\s]+$/i;
+const MD_LINE_BREAKS = "br, p, ul, ol, pre, div, table, blockquote";
+const mdCodeValues = (box) => {
+  const ends = (n, next) => {
+    while (n && n.nodeType === 3 && !n.data.trim()) n = n[next];
+    return !n || (n.nodeType === 1 && n.matches(MD_LINE_BREAKS));
+  };
+  // which codes are alone is read before any of them is moved
+  const codes = [...box.querySelectorAll("code")].filter((c) => !c.closest("pre, a, [data-ss-fragment]") && !c.childElementCount && c.textContent.trim())
+    .map((c) => ({ c, alone: c.parentElement.matches("p, li") && ends(c.previousSibling, "previousSibling") && ends(c.nextSibling, "nextSibling") }));
+  for (const { c, alone } of codes) {
+    const text = c.textContent;
+    if (MD_ADDRESS.test(text)) c.replaceChildren(el("a", { href: text, ...linkTarget(text), text }));
+    if (!alone) continue;
+    const block = el("pre");
+    c.replaceWith(block);
+    block.append(c);
+  }
+};
 function md(text, offered = null) {
   try {
     const html = marked.parse(mdPrep(text), { gfm: true, breaks: true });  // a single newline is a line break, as claude.ai renders it
     const d = el("div", { class: "md" });
     d.append(mdSanitize(html));
     localImages(d, offered);
+    mdCodeValues(d);
     // a copy button in the top-right corner of each fenced code block (outside the <pre>, so it does not scroll away)
     for (const p of d.querySelectorAll("pre")) {
       const raw = (p.querySelector("code") || p).textContent.replace(/\n$/, "");  // marked adds one trailing newline
