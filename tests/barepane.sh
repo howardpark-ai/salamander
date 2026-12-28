@@ -14,36 +14,25 @@
 #  - SALA_BARE_REVIVE=off revives nothing;
 #  - a pane whose name is still SALA_MASTER (a line left in a config) is revived like any other, never skipped.
 # SAFETY: every kill in this suite is a `kill -9` of ONE pid, taken only after /proc/<pid>/exe is the suite's own compiled fake
-# claude and /proc/<pid>/environ names this suite's temporary HOME (killfake, cleanup). The tmux server is a private socket
+# claude and /proc/<pid>/environ names this suite's temporary HOME (killfake, sandbox_cleanup). The tmux server is a private socket
 # (tmux -L sala-barepane-<pid> -f /dev/null, SALA_TMUX_SOCKET pointing at it), HOME is a mktemp -d, the claude is tests/fake-claude.c;
-# no real pane, server, ~/.claude or claude process is read or touched, and the suite refuses to start if any of that is not so.
+# no real pane, server, ~/.claude or claude process is read or touched (tests/lib.sh, sandbox_init).
 # Posts go to a file. Usage: bash tests/barepane.sh   (exit 0 = pass; ~90 s)
 set -u
-unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
-      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_BARE_REVIVE
+unset SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
+      SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_BOOT_ID SALA_BARE_REVIVE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_TZ=Etc/UTC SALA_CONFIG=/dev/null
-case "$HOME" in /tmp/*|"${TMPDIR:-/tmp}"/*) ;; *) echo "barepane: HOME is not a temporary directory ($HOME) - refusing to run"; exit 1;; esac
+sandbox_init --tmux --fake-claude
+FAKEBIN=$SANDBOX_FAKE
 as_op_unit   # the guarded verbs this suite runs itself (adopt) stand for the queue's runner (tests/lib.sh, 5)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
-touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
-FAKEBIN="$HOME/.local/share/claude/versions/9.9.9"
-mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$FAKEBIN" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
-ln -s "$FAKEBIN" "$HOME/.local/bin/claude"
-printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/systemd-run"
 cat > "$HOME/.local/bin/systemctl" <<'EOF'
 #!/bin/bash
 case "$*" in *is-active*) exit 3 ;; *is-system-running*) echo running; exit 0 ;; *cat*tmux.service*) exit 1 ;; *) exit 0 ;; esac
 EOF
-chmod +x "$HOME/.local/bin/systemd-run" "$HOME/.local/bin/systemctl"
-export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_TYPED_LOG="$HOME/typed.log"
-POSTS="$HOME/posts.txt"; : > "$POSTS"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
+chmod +x "$HOME/.local/bin/systemctl"
+: > "$POSTS"
 export SALA_LIMIT_ALERT=off SALA_LIMIT_RESUME=off SALA_STUCK_POST=off   # the other watches: not under test
-SALA="$ROOT/bin/salamander"; SOCK="sala-barepane-$$"; T="tmux -L $SOCK -f /dev/null"
-export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
-case "$SOCK" in sala-barepane-*) ;; *) echo "barepane: not a private socket - refusing to run"; exit 1;; esac
 LOCK="$HOME/.claude/salamander-recycle.lock"; WLOG="$HOME/.claude/salamander-watch.log"; ST="$HOME/.claude/salamander-watch.state"
 LOCKPID=""; BUSYPID=""; : > "$WLOG"
 # killfake <tmux session> → SIGKILL the suite's fake claude under that session's pane, and only it: the pid must be a child of the pane's
@@ -56,16 +45,13 @@ killfake() {
     done
     return 0
 }
-cleanup() {
-    local p
-    [ -n "$LOCKPID" ] && kill "$LOCKPID" 2>/dev/null
-    [ -n "$BUSYPID" ] && [ "$HOME/pl1434-bash" -ef "/proc/$BUSYPID/exe" ] && kill "$BUSYPID" 2>/dev/null   # the fake long revive: only a pid whose exe is this suite's own copy of bash
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$FAKEBIN" -ef "/proc/$p/exe" ] && grep -qz "^HOME=$HOME\$" "/proc/$p/environ" 2>/dev/null && kill -9 "$p" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+on_cleanup() {   # the suite's own helpers, before sandbox_cleanup stops the server and the fakes
+    [ -n "${LOCKPID:-}" ] && kill "$LOCKPID" 2>/dev/null
+    [ -n "${BUSYPID:-}" ] && [ "$HOME/pl1434-bash" -ef "/proc/$BUSYPID/exe" ] && kill "$BUSYPID" 2>/dev/null   # the fake long revive: only a pid whose exe is this suite's own copy of bash
+}
+lib_r common.sh; COMMON=$LIB_FILE
+# shellcheck source=/dev/null
+. "$COMMON"
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 hasclaude() { local pp; pp=$($T list-panes -t "=sala-test-$1" -F '#{pane_pid}' 2>/dev/null | head -1); [ -n "$pp" ] && [ -n "$(claude_pid_under "$pp" 2>/dev/null)" ]; }   # <suffix>
 tick() { "$SALA" watch >/dev/null 2>&1; }

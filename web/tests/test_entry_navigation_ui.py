@@ -25,6 +25,7 @@ from helpers_v3_item_ui import wait_open
 from helpers_v3_rail_ui import SHOWN, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from sala_web import app as A
+from sala_web import appsignin as AS
 from sala_web import emergency as EM
 from sala_web import notify as NT
 
@@ -32,7 +33,9 @@ WIDE = (1280, 800)
 PHONE = (390, 844)
 SIZES = [pytest.param(WIDE, id="wide"), pytest.param(PHONE, id="phone")]
 NAME = BASE.strip("/")   # the stub's board sits in a folder named as its home board, so the board's item path is under the board's address
-SIGNED_OUT = {EM.ROUTE}   # pages of a sign-in step, opened by a browser with no session: the emergency link's (routes_emergency.py)
+# pages of a sign-in step, opened by a browser with no session: the emergency link's (routes_emergency.py),
+# and the app link's fallback page (appsignin.py)
+SIGNED_OUT = {EM.ROUTE, AS.DONE_PATH}
 
 SEEN = lambda i: f"{SHOWN}(document.getElementById('{i}'))"
 NAV = {True: f"(({SEEN('v3-rail-open')} && {SEEN('v3-tabs')}) || {SEEN('term-rail')} || {SEEN('term-home')} || !!document.querySelector('.term-bar a'))",

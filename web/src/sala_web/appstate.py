@@ -94,6 +94,7 @@ class AppState:
         self.outbox_kick = asyncio.Event()                 # set when a message is added: the sender looks now, not at its next tick
         self.track_seen: dict[str, tuple] = {}             # what the transcript check last looked at, per session: nothing new, nothing read
         self.track_deep: dict[str, set[str]] = {}          # per session: the queued entries whose own time the transcript check has read back to (once each)
+        self.refused_seen: dict[str, set] = {}             # per session: the refusal lines (ts, "/name") already used
         self.typed_direct: dict[str, list[dict]] = {}      # per pane: what api/s/<pid>/send typed in the last LINE_PATIENCE s (a take-back waits for its line too)
         self.prefs_lock = asyncio.Lock()
         # the New session form (spawn.py): the project pages, cached; one spawn through the queue at a time
