@@ -44,6 +44,8 @@ none ruff.toml docs/principles.md docs/test-coverage.md LICENSE .gitignore */.gi
 none contrib/member/README.md
 # The verify-sala skill's pages: prose that an agent reads and no suite parses.
 none .claude/skills/verify-sala/*.md
+# The package list a no-network test run fills its cache from, before any suite starts: no suite opens it.
+none .box-deps
 # text: the suites that read most of the repo as data.
 text syntax lanefields
 # firstline: opens every tracked file for line 1 only.

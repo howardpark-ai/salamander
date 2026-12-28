@@ -1,0 +1,2 @@
+# What a test run with no lockfile takes through `uv run --with`, one requirement a line (tests/ci.sh).
+pyyaml==6.0.2
