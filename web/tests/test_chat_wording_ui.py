@@ -18,8 +18,7 @@ from helpers_i18n_browser import choose
 from helpers_question_card_ui import choice, serve_card
 from helpers_sleeper_transcript import open_sleeper, readable  # noqa: F401
 from helpers_sleeping_sessions import slept, wake  # noqa: F401
-from helpers_waiting_ui import STUB, msg, opened, show
-from test_composer_editable import enter, typed
+from helpers_waiting_ui import msg, opened, show
 from test_i18n import KO
 from test_image_shrink import start
 
@@ -33,15 +32,16 @@ CONFIRM_KO = "\uba85\ub839\uc774 \uc2e4\ud589\ub410\ub294\uc9c0 \ud655\uc778\ud5
 
 # requests whose URL holds `part` are answered here: a status and a JSON body, or no answer at all (status 0)
 ANSWER = """(() => { const real = window.fetch;
-  window.fetch = (u, o) => !String(u).includes(%s) || (%s && (o || {}).method !== "POST") ? real(u, o)
-    : %d === 0 ? Promise.reject(new TypeError("Failed to fetch"))
-    : Promise.resolve(new Response(%s, { status: %d, headers: { "Content-Type": "application/json" } }));
+  window.fetch = (u, o) => !String(u).includes(PART) || (ONLY && (o || {}).method !== "POST") ? real(u, o)
+    : CODE === 0 ? Promise.reject(new TypeError("Failed to fetch"))
+    : Promise.resolve(new Response(BODY, { status: CODE, headers: { "Content-Type": "application/json" } }));
   return true; })()"""
 
 
 def answering(browser, part: str, status: int, body: dict | str | None = None, post_only: bool = True) -> None:
     raw = body if isinstance(body, str) else json.dumps(body or {})
-    assert browser.evaluate(ANSWER % (json.dumps(part), "true" if post_only else "false", status, json.dumps(raw), status))
+    script = ANSWER.replace("PART", json.dumps(part)).replace("ONLY", "true" if post_only else "false")
+    assert browser.evaluate(script.replace("CODE", str(status)).replace("BODY", json.dumps(raw)))
 
 
 def worded(text: str) -> None:
@@ -53,7 +53,7 @@ def ko(key: str, **values: object) -> str:
     text = KO.get(key, "")
     assert text, key
     for name, value in values.items():
-        text = text.replace("{%s}" % name, str(value))
+        text = text.replace("{" + name + "}", str(value))
     return text
 
 
@@ -64,7 +64,7 @@ def ko(key: str, **values: object) -> str:
     (0, None),
     "the queued operation fails",
 ], ids=["refused", "error", "no-answer", "op-failed"])
-def test_a_failed_wake_is_worded_by_the_page(readable, wake, browser, post):  # noqa: F811
+def test_a_failed_wake_is_worded_by_the_page(readable, wake, browser, post):
     open_sleeper(browser, readable)
     choose(browser, "ko")
     if isinstance(post, str):
@@ -124,8 +124,9 @@ def test_a_file_the_server_refuses(served, browser, status):
     # a file goes up in an XMLHttpRequest, for its progress
     browser.evaluate("""window.XMLHttpRequest = class {
       upload = {}; open() {} setRequestHeader() {} abort() {}
-      send() { this.status = %d; this.responseText = %s; setTimeout(() => this.onload(), 0); } }; ''"""
-                     % (status, json.dumps(json.dumps({"ok": False, "error": ENGLISH}))))
+      send() { this.status = CODE; this.responseText = BODY; setTimeout(() => this.onload(), 0); } }; ''"""
+                     .replace("CODE", str(status))
+                     .replace("BODY", json.dumps(json.dumps({"ok": False, "error": ENGLISH}))))
     browser.evaluate("(async () => feed(new File(['x'], 'a.txt', { type: 'text/plain' })))()")
     assert wait_for(browser, f"{STATUS} !== ''", 10.0)
     worded(browser.evaluate(STATUS))
@@ -142,7 +143,8 @@ def failed_bang(browser, status: int, body: dict | str | None) -> dict:
                      "document.querySelector('#chat').append(p.node); deliver(p); window.__p = p; } ''")
     assert wait_for(browser, "__p.status === 'failed'", 10.0)
     return browser.evaluate("({ note: __p.node.querySelector('.note.err').textContent, "
-                            "buttons: [...__p.node.querySelectorAll('.note-actions button')].map((b) => b.textContent) })")
+                            "buttons: [...__p.node.querySelectorAll('.note-actions button')]"
+                            ".map((b) => b.textContent) })")
 
 
 REFUSED = [(404, "notLive"), (409, "noPane"), (409, "dialog"), (409, "noInput"), (409, "inputBox"), (409, "notTaken"),
@@ -195,7 +197,7 @@ def test_two_failed_row_lines_read_as_not_sent_and_without_a_gap(served, browser
     ({"why": "otherMachine", "machine": "demo-box"}, "otherMachine"),
     ("the queued operation fails", "notResumed"),
 ], ids=["refused", "other-machine", "op-failed"])
-def test_a_failed_wake_keeps_the_servers_reason(readable, wake, browser, answer, key):  # noqa: F811
+def test_a_failed_wake_keeps_the_servers_reason(readable, wake, browser, answer, key):
     open_sleeper(browser, readable)
     choose(browser, "ko")
     if isinstance(answer, str):
@@ -211,7 +213,8 @@ def test_a_failed_wake_keeps_the_servers_reason(readable, wake, browser, answer,
 def test_a_refused_image_says_the_limit(served, browser):
     start(served, browser)
     choose(browser, "ko")
-    answering(browser, "api/upload", 413, {"ok": False, "error": ENGLISH, "code": "imageTooBig", "limit": 2 * 1024 * 1024})
+    answering(browser, "api/upload", 413, {"ok": False, "error": ENGLISH, "code": "imageTooBig",
+              "limit": 2 * 1024 * 1024})
     browser.evaluate("(async () => feed(await makeImage(40, 40, 'gradient', 'image/png', 'a.png')))()")
     assert wait_for(browser, f"{STATUS} !== ''", 10.0)
     line = browser.evaluate(STATUS)
@@ -224,7 +227,8 @@ def test_a_refused_file_says_the_limit(served, browser):
     body = json.dumps({"ok": False, "error": ENGLISH, "code": "fileTooBig", "limit": 3 * 1024 * 1024})
     browser.evaluate("""window.XMLHttpRequest = class {
       upload = {}; open() {} setRequestHeader() {} abort() {}
-      send() { this.status = 413; this.responseText = %s; setTimeout(() => this.onload(), 0); } }; ''""" % json.dumps(body))
+      send() { this.status = 413; this.responseText = BODY;
+              setTimeout(() => this.onload(), 0); } }; ''""".replace("BODY", json.dumps(body)))
     browser.evaluate("(async () => feed(new File(['x'], 'a.txt', { type: 'text/plain' })))()")
     assert wait_for(browser, f"{STATUS} !== ''", 10.0)
     line = browser.evaluate(STATUS)

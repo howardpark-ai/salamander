@@ -185,7 +185,8 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         try:
             rc, out, err = await SP.run(argv, SP.QUEUE_TIMEOUT)
         except (OSError, TimeoutError) as e:
-            return JSONResponse({"ok": False, "code": "error", "why": "runError", "error": f"could not run sala: {e}"}, status_code=502)
+            return JSONResponse({"ok": False, "code": "error", "why": "runError", "error": f"could not run sala: {e}"},
+                                status_code=502)
         status, payload = SP.parse_wake(rc, out, err, name)
         return JSONResponse(payload, status_code=status, headers={"Cache-Control": "no-store"})
 

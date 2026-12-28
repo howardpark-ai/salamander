@@ -363,8 +363,9 @@
     // the server's limit as it stands: humanSize rounds to the size of a chip, too coarse for a limit
     const exact = (n) => {
       if (!(n >= 0)) return "";
-      const [size, unit] = [[1024 ** 3, "GB"], [1024 ** 2, "MB"], [1024, "KB"]].find(([s]) => n >= s) || [1, "B"];
-      return +(n / size).toPrecision(6) + " " + unit;
+      let v = n, unit = 0;
+      while (v >= 1024 && unit < 3) { v /= 1024; unit++; }
+      return +v.toPrecision(6) + " " + ["B", "KB", "MB", "GB"][unit];
     };
     // by the server's code; an answer with none (a proxy's) by its status
     const serverWhy = (status, d) => tr(d && Object.hasOwn(UPLOAD_CODE, d.code) ? UPLOAD_CODE[d.code] : UPLOAD_WHY[status] || "app.why.http",

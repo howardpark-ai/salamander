@@ -98,7 +98,8 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                         return _err(409, "this question takes several answers; nothing sent", code="severalAnswers")
                     answer = "Escape" if key.strip().lower() == "esc" else key.strip()
                     if answer != "Escape" and answer not in numbers:
-                        return _err(409, f"{key} is not one of the options ({', '.join(numbers)}); nothing sent", code="notAnOption")
+                        return _err(409, f"{key} is not one of the options ({', '.join(numbers)}); nothing sent",
+                                    code="notAnOption")
                     await T.send_key(settings, pane, answer)
                     if answer == "Escape" or not got.get("preview"):
                         return JSONResponse({"ok": True, "sent": [answer]})
@@ -110,13 +111,15 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                     if left is None or not left.get("preview") or left["text"] != got["text"]:
                         return JSONResponse({"ok": True, "sent": [answer]})
                     if left["focus"] != int(answer):
-                        return _err(409, f"the focus did not move to option {answer}; Enter not pressed", code="focusStuck", option=answer, sent=[answer])
+                        return _err(409, f"the focus did not move to option {answer}; Enter not pressed",
+                                    code="focusStuck", option=answer, sent=[answer])
                     await T.send_key(settings, pane, "Enter")
                     return JSONResponse({"ok": True, "sent": [answer, "Enter"]})
                 if got["kind"] != "multi":
                     return _err(409, "this question takes one answer; nothing sent", code="oneAnswer")
                 if len(set(picks)) != len(picks) or any(str(n) not in numbers for n in picks):
-                    return _err(409, f"picks must be among the options ({', '.join(numbers)}); nothing sent", code="picksNotOptions")
+                    return _err(409, f"picks must be among the options ({', '.join(numbers)}); nothing sent",
+                                code="picksNotOptions")
                 sent: list[str] = []
                 for o in got["options"]:
                     if (o["n"] in picks) != o["checked"]:
@@ -128,16 +131,19 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                     await asyncio.sleep(T.SETTLE_S)
                     multi = T.multi_dialog(await T.capture(settings, pane))
                     if multi is None:
-                        return _err(409, f"the question went away while the choices were set; {button} was not pressed", code="questionGone", sent=sent)
+                        return _err(409, f"the question went away while the choices were set; {button} was not pressed",
+                                    code="questionGone", sent=sent)
                     marks = {r["n"] for r in multi["rows"] if r["checked"]}
                     if marks != set(picks):
-                        return _err(409, f"the choices could not be set as asked; {button} was not pressed", code="choicesNotSet", sent=sent)
+                        return _err(409, f"the choices could not be set as asked; {button} was not pressed",
+                                    code="choicesNotSet", sent=sent)
                     if multi["focus"] == "submit":
                         break
                     await T.send_key(settings, pane, "Down")
                     sent.append("Down")
                 else:
-                    return _err(409, f"the {button} row could not be reached; {button} was not pressed", code="rowUnreachable", sent=sent)
+                    return _err(409, f"the {button} row could not be reached; {button} was not pressed",
+                                code="rowUnreachable", sent=sent)
                 await T.send_key(settings, pane, "Enter")
                 sent.append("Enter")
             except T.TmuxError as e:

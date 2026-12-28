@@ -1,4 +1,4 @@
-"""A refusal the chat page words itself carries a stable code, and the limit as a number, beside the server's own words."""
+"""A refusal the chat page words itself carries a stable code (a limit as a number) beside the server's own words."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ PLAN = "✗ refused: the plan (salamander wake x --dry-run) did not pass (exit 1
 REASONS = [
     ("x: its pane-map row has no conversation id", "noConversation"),
     ("x: its conversation is live already (pid 7 in y); a conversation is never resumed twice", "liveElsewhere"),
-    ("x: 'x' is on this machine's never-start list (SALA_NEVER_START_FILE, f): another machine owns the name", "listed"),
+    ("x: 'x' is on this machine's never-start list (SALA_NEVER_START_FILE, f): another machine owns the name",
+     "listed"),
     ("x: 'x' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, f)", "listed"),
     ("x: a move of it to this machine is not finished: salamander move --settle x", "movingIn"),
     ("x: owner record: 'x' is owned by demo-box", "otherMachine"),
@@ -43,7 +44,8 @@ def test_an_exit_without_a_queued_operation_says_so():
 
 @pytest.mark.parametrize("state, result, why", [
     ("stuck", "systemd-run refused to launch its unit sala-op-1", "launch"),
-    ("stuck", "its runner (unit sala-op-1) ended without a result, and the stuck handler could not be launched", "noResult"),
+    ("stuck", "its runner (unit sala-op-1) ended without a result, and the stuck handler could not be launched",
+     "noResult"),
     ("stuck", "a reboot or power-off is under way", "reboot"),
     ("stuck", "it conflicts with queued op 1 (wake x, from y): both name the same session", "busy"),
     ("stuck", "salamander wake x exited 1: ✗ x: marker off, not resumed — no verdict from revive", "notResumed"),
@@ -73,5 +75,6 @@ def test_a_refused_upload_carries_its_code(tmp_path, kw, ctype, params, size, st
 def test_a_full_disk_carries_the_free_space_floor(tmp_path):
     c, st = make(tmp_path)
     st.min_free_bytes = 10**18
-    d = c.post("/api/upload", params={"name": "x.bin"}, content=b"12345", headers={"Content-Type": "application/octet-stream"}).json()
+    d = c.post("/api/upload", params={"name": "x.bin"}, content=b"12345",
+               headers={"Content-Type": "application/octet-stream"}).json()
     assert (d.get("code"), d.get("limit")) == ("diskFloor", 10**18), d
