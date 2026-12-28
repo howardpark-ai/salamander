@@ -45,6 +45,10 @@
     "app.up.removeImage": "Remove image",
     "app.up.tooLarge": "too large ({size}; the limit is {max})",
     "app.up.unknownType": "unknown type",
+    "app.up.server.disk": "the server is out of disk space",
+    "app.up.server.size": "the file is over the server's size limit",
+    "app.up.server.type": "the server does not take this type",
+    "app.why.http": "the server answered {status}",
     "ui.cmp.attach": "Attach files",
     "ui.cmp.menu": "Attach menu",
     "ui.cmp.photos": "Photos and videos",
@@ -330,6 +334,10 @@
       return typeof v === "string" && v && v !== key ? v : fill(DEFAULT_WORDS[key] || key, vars);
     };
 
+    // the server's refusal of an upload, worded by its status (its own words are English)
+    const UPLOAD_WHY = { 413: "app.up.server.size", 415: "app.up.server.type", 507: "app.up.server.disk" };
+    const serverWhy = (status) => tr(UPLOAD_WHY[status] || "app.why.http", { status });
+
     let uploads = [];   // {id, name, url, uploading}
     let uploadSeq = 0;
 
@@ -430,8 +438,8 @@
         if (!fit) throw new Error(tr("app.up.imgTooBig", { size: humanSize(send.size), limit: humanSize(limits.perImageSource) }));
         send = fit;
         const r = await doFetch(endpoint, { method: "POST", headers: { "Content-Type": send.type }, body: send });
-        const d = await r.json();
-        if (!r.ok || !d.ok) throw new Error(d.error || r.statusText);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) throw new Error(serverWhy(r.status));
         u.name = d.name;
       } catch (e) {
         status(() => tr("app.up.imgFailed", { msg: e.message }), "error");
@@ -469,7 +477,7 @@
           if (xhr.status === 401 && cfg.onUnauthorized) cfg.onUnauthorized();
           let d = {};
           try { d = JSON.parse(xhr.responseText); } catch (e) { /* not JSON: a proxy's page */ }
-          resolve({ status: xhr.status, d, text: xhr.statusText });
+          resolve({ status: xhr.status, d });
         };
         xhr.onerror = () => reject(new Error(tr("app.up.lost")));
         xhr.onabort = () => resolve(null);
@@ -477,7 +485,7 @@
       });
     }
     const okAnswer = (r) => r.status >= 200 && r.status < 300 && r.d.ok;
-    const whyNot = (r) => r.d.error || r.text || "HTTP " + r.status;
+    const whyNot = (r) => serverWhy(r.status);
     async function sendWhole(u, file) {
       const r = await xhrSend(u, "POST", endpoint + "?name=" + encodeURIComponent(u.fileName), file, (n) => { u.loaded = n; paintFileChip(u); });
       if (!r) return null;

@@ -22,17 +22,21 @@
     return { ok: r.ok && d.ok, status: r.status, d };
   }
 
+  // why an answer did not go, by the status (the route sends no code, and its English is not shown)
+  const whyNot = (status) => (!status ? tl("app.pend.noNet") : status === 404 ? tl("app.pend.notLive")
+    : status === 409 ? tl("app.st.cardNotTaken") : tl("app.why.http", { status }));
+
   async function answer(body) {
     if (cur.busy || !cur.card) return;
     cur.busy = true;
     cur.node.classList.add("q-busy");
     for (const b of cur.node.querySelectorAll("button, input")) b.disabled = true;
     let res;
-    try { res = await post({ expect: cur.card.text, ...body }); } catch { res = { ok: false, d: { error: "no answer from the server" } }; }
+    try { res = await post({ expect: cur.card.text, ...body }); } catch { res = { ok: false, status: 0 }; }
     cur.busy = false;
     if (res.ok) setStatus(() => tl("app.st.cardSent"), "ok");
     else if (res.d && res.d.changed) setStatus(() => tl("app.st.cardChanged"), "error");
-    else setStatus(() => tl("app.st.cardFail", { why: (res.d && res.d.error) || "" }), "error");
+    else setStatus(() => tl("app.st.cardFail", { why: whyNot(res.status) }), "error");
     cur.sig = "";   // drawn again from what the pane shows now
     poll();
     setTimeout(poll, 700);
