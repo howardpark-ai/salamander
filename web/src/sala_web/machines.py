@@ -169,13 +169,15 @@ def health(s: Settings, name: str, now: float) -> dict | None:
 
 
 def machine_list(s: Settings, also: dict | None = None) -> list[dict]:
-    """The fleet's machines as sala's registry reads them (lib/machines.py `machine_list`) from the files this app is set to read, with this box's tailnet
-    reading so one machine under two names is one entry (`also` is filled with each one's names); [] when the module is missing."""
+    """The fleet's machines as sala's registry reads them (lib/machines.py `machine_list`) from the files this
+    app is set to read, with this box's tailnet reading so one machine under two names is one entry (`also`
+    is filled with each one's names); [] when the module is missing."""
     lib = _machines_lib()
     if lib is None:
         return []
     try:
-        return lib.machine_list(s.fleet_names_file, s.follow_machines_file, status=lib.tailnet_status(TAILNET_TIMEOUT_S), also=also)
+        status = lib.tailnet_status(TAILNET_TIMEOUT_S)
+        return lib.machine_list(s.fleet_names_file, s.follow_machines_file, status=status, also=also)
     except Exception:
         return []
 
@@ -434,24 +436,28 @@ def card_alerts(m: dict, server: str = "") -> list[dict]:
     return out
 
 
-def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: Path, heard: bool = True, also: set[str] | None = None) -> dict:
+def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: Path, heard: bool = True,
+                also: set[str] | None = None) -> dict:
     """How the machine stays current: {kind: publisher | follows | self | unreported | unknown, source, at}; `source` ("" when unnamed) and `at`
     (epoch or None) speak for `follows`. `follow` is machines.toml as read (None: not readable). `heard`: stackshot's files hold a reading of the
     machine's own (a puller check-in, its machine.json or a version row); a machine outside the follow list with none is `unreported`, not `self`.
     `also` are the machine's other names (lower case): the list and the records may still be under one."""
     run_on = _text(follow.get("run_on")) if follow else ""
-    machines = follow.get("machines") if follow and isinstance(follow.get("machines"), dict) else {}
+    table = follow.get("machines") if follow else None
+    machines = table if isinstance(table, dict) else {}
     names = {name.casefold()} | (also or set())
     key = name if name in machines else next((k for k in machines if k.casefold() in names), name)
     entry = machines.get(key) if isinstance(machines.get(key), dict) else None
     line = {"kind": "self", "source": "", "at": None}
-    if name == publisher_name or (run_on and run_on.casefold() in names) or (entry and _text(entry.get("run_on")).casefold() in names):
+    runs_it = run_on and run_on.casefold() in names
+    if name == publisher_name or runs_it or (entry and _text(entry.get("run_on")).casefold() in names):
         return {**line, "kind": "publisher"}
     if follow is None:
         return {**line, "kind": "unknown"}
     if entry is None:
         return line if heard else {**line, "kind": "unreported"}
-    recs = [_json(state_dir / f"{n}.json") for n in dict.fromkeys((name, key)) if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", n)]
+    recs = [_json(state_dir / f"{n}.json") for n in dict.fromkeys((name, key))
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", n)]
     at = max((_num(r.get("at_epoch")) or 0 for r in recs if isinstance(r, dict)), default=0)
     return {"kind": "follows", "source": run_on or publisher_name, "at": at or None}
 
@@ -482,13 +488,15 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         alerts = card_alerts(m, server) if isinstance(m, dict) else []
         filed = listed_names.get(e.letter, e.name)   # the collector files under the list's name
         names = also.get(filed.casefold(), set()) | {filed.casefold(), e.name.casefold()}
-        lr = min((listed[n] for n in names if n in listed), key=lambda r: r.age, default=None)   # the newest reading under any of its names
+        # the newest reading under any of its names
+        lr = min((listed[n] for n in names if n in listed), key=lambda r: r.age or 0.0, default=None)
         puller = puller_online(e.letter, packages, m, now, minutes)
         own = list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else []
         heard = puller is not None or isinstance(m, dict) or bool(own)
         graph = next((g for g in (health(s, n, now) for n in dict.fromkeys((filed, *sorted(names)))) if g), None)
-        cards.append({"name": e.name, "online": resolve_online(Signals(puller, lr)), "alert": bool(alerts), "rows": _list_rows(own, lr),
-                      "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard, names),
+        line = follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard, names)
+        cards.append({"name": e.name, "online": resolve_online(Signals(puller, lr)), "alert": bool(alerts),
+                      "rows": _list_rows(own, lr), "alerts": alerts, "follow": line,
                       "health": graph})
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 

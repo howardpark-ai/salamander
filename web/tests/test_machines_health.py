@@ -204,7 +204,8 @@ def test_a_renamed_machine_keeps_its_history_by_the_install_s_own_id(tmp_path):
 
     H.record(tmp_path, "sample-old", raw(1000), {"sample-old"})
     H.record(tmp_path, "sample-old", raw(1300), {"sample-old"})
-    H.record(tmp_path, "sample-twin", raw(1300), {"sample-old", "sample-twin"})   # a clone's equal id takes nothing from a listed machine
+    # a clone's equal id takes nothing from a listed machine
+    H.record(tmp_path, "sample-twin", raw(1300), {"sample-old", "sample-twin"})
     H.record(tmp_path, "sample-new", raw(1600), {"sample-new", "sample-twin"})
     assert [p[0] for p in H.read_doc(tmp_path / "sample-new.json")["points"]] == [1300, 1600]
     assert not (tmp_path / "sample-old.json").exists()

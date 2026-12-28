@@ -363,7 +363,7 @@ else
     echo "  skip real script: SALA_PARITY_MACHINE_HOLDS names none (set it to the owner's machine_holds.py); a machine without it skips this section"
 fi
 
-echo "== a renamed machine stays one entry (an ssh Host block, a board letter, a tailnet node; no list of former names)"
+echo "== a renamed machine stays one entry (an ssh Host block or a tailnet node; no list of former names)"
 RD=$T/renamed; mkdir -p "$RD/claude/tailnet-route" "$RD/ssh"
 printf '%s\t%s\t%s\n' sample-new-os sample-new k  other-os sample-other -  > "$RD/fleet-names.tsv"
 printf 'host sample-old 192.0.2.50 2001:db8::50\n' > "$RD/claude/tailnet-route/candidates.conf"
@@ -388,9 +388,31 @@ got=$(RN '[x["name"] for x in m]' "$NODE")
 NODE='{"Peer": {"n": {"HostName": "sample-new-os", "DNSName": "other-os.example.invalid."}}}'
 got=$(RN '[x["name"] for x in m][:2]' "$NODE")
 [ "$got" = '["sample-new", "sample-other"]' ] && ok "two rows of the names file stay two machines whatever one node answers to" || bad "two rows: $got"
-printf '%s\t%s\t%s\n' sample-old-os sample-old k  sample-new-os sample-new k > "$RD/fleet-names.tsv"
-got=$(RN '[[x["name"], x["letter"], x["retired"]] for x in m][:2]')
-[ "$got" = '[["sample-old", "k", false], ["sample-p", "", false]]' ] && ok "two live rows with one board letter are one machine" || bad "one letter: $got"
+
+echo "== two names join only on evidence that they are one machine"
+got=$(printf '%s\t%s\t%s\n' box box k > "$RD/fleet-names.tsv"; : > "$RD/claude/tailnet-route/candidates.conf"; printf 'Host box-1\n' > "$RD/ssh/fleet.conf"
+      RN '[x["name"] for x in m]' '{"Peer": {"a": {"HostName": "box", "DNSName": "box.example.invalid."}, "b": {"HostName": "box", "DNSName": "box-1.example.invalid."}}}')
+[ "$got" = '["box", "box-1"]' ] && ok "two tailnet nodes that share an OS HostName are two machines" || bad "shared HostName: $got"
+printf '%s\t%s\t%s\t%s\t%s\n' a-os alpha k active -  b-os beta k active sala-fleet-host > "$RD/fleet-names.tsv"
+printf 'Host alpha\n  HostName alpha.example.invalid\nHost beta\n  HostName beta.example.invalid\n' > "$RD/ssh/fleet.conf"
+got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$ROOT/lib/machines.py" fleet-hosts)
+[ "$got" = beta ] && ok "a shared board letter leaves the tagged machine as the one reached" || bad "shared letter, fleet-hosts: $got"
+got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import where
+print(where.resolve("beta", where.fleet()))' "$ROOT")
+[ "$got" = beta ] && ok "...and its name resolves to itself" || bad "shared letter, where: $got"
+printf '%s\t%s\t%s\n' old-os old k  new-os new k > "$RD/fleet-names.tsv"; : > "$RD/ssh/fleet.conf"
+got=$(RN '[[x["name"], x["retired"]] for x in m]')
+[ "$got" = '[["old", false], ["new", false]]' ] && ok "two live rows are two entries, so the list shows each row that removing one leaves live" || bad "two rows, one letter: $got"
+: > "$RD/fleet-names.tsv"
+printf 'Host vm1 vm2\n  HostName gate.example.invalid\nHost vm1\n  Port 2201\nHost vm2\n  Port=2202\n' > "$RD/ssh/fleet.conf"
+got=$(RN '[x["name"] for x in m]')
+[ "$got" = '["vm1", "vm2"]' ] && ok "one gateway HostName with a port per alias is two machines" || bad "gateway: $got"
+printf '# m = oldbox, retired\n' > "$RD/fleet-names.tsv"
+printf 'Host oldbox newbox\n  HostName box.example.invalid\n' > "$RD/ssh/fleet.conf"
+got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$ROOT/lib/machines.py" retired)
+[ "$got" = oldbox ] && ok "a retired name does not retire the other name of its Host block" || bad "retired: $(echo $got)"
 
 [ "$fail" = 0 ] && echo "machines: pass" || echo "machines: FAIL"
 exit $fail

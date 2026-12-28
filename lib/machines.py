@@ -36,9 +36,10 @@ web tab and `sala host` are untouched). Four keys, after the ones above, each op
 The machines are in the names file's order (retired ones after the others), then those only the other files name, in the order the files are read. Names meet
 without regard to case, and a hostname the names file lists (`HOST-OS10`) meets its fleet name.
 
-A machine under two names (a rename, with some files still on the old one) is one entry, by what stays the same: live names-file rows with one board letter,
-the aliases of one ssh `Host` block that names a HostName, and, where the caller reads the tailnet (`status=`: the Machines tab, the health job,
-`sala machines`), the names that reach one tailnet node (by address, HostName or DNS label). No list of former names is kept. Standard library only; nothing is ever written here.
+A machine under two names (a rename, with some files still on the old one) is one entry only on evidence that both names reach it: the aliases of one ssh `Host`
+block that names a HostName and that no other block tells apart, and, where the caller reads the tailnet (`status=`: the Machines tab, the health job,
+`sala machines`), the names that reach one tailnet node (by address, or by a name no other node has). A board letter is no evidence, two rows of the names file
+are two machines, and a retired one joins nothing. No list of former names is kept. Standard library only; nothing is ever written here.
 The names file has this one parser (`_names_items`): `machine_list`, `names_rows(path)` (its rows alone, for the heartbeat) and `machines.py retired` / `fleet-hosts` / `self HOSTNAME`
 (a box's own row as `<fleet name> TAB <letter>`) / `letter FLEETNAME` (what the shell side and the heartbeat ask) all read it, so no other code splits that file's lines.
 `shared ...` (and `shared_lists`) read the session lists of the other machines one sala runs on (SALA_SHARED_MACHINES).
@@ -58,7 +59,9 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections import Counter
 from datetime import datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 NAMES_FILE = "fleet-names.tsv"
@@ -202,42 +205,55 @@ def names_rows(fleet_names) -> list[dict]:
     return [dict(zip(("hostname", "name", "letter", "status", "tags"), f, strict=False)) for kind, *f in _names_items(_lines(_path(fleet_names)) or []) if kind == "row"]
 
 
-def machine_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None, status: dict | None = None, also: dict | None = None,
-                 by_letter: bool = True) -> list[dict]:
+def machine_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None, status: dict | None = None,
+                 also: dict | None = None) -> list[dict]:
     """Every machine the files name, as the entries described at the top of this file. `fleet_names` and `follow` are paths (or None); the other three
     default to the places beside the names file (paths()). `status` (`tailnet_status()`) also joins the names that reach one tailnet node; `also`, a dict
-    when given, is filled with every name of each entry (its name, casefolded -> the set, lower-cased). `by_letter=False` keeps two names-file rows with one
-    letter as two machines: for a caller that removes what it finds. Never raises for a missing or malformed file."""
-    return read_list(fleet_names, follow, candidates=candidates, ssh=ssh, holds=holds, status=status, also=also, by_letter=by_letter)[0]
+    when given, is filled with every name of each entry (its name, casefolded -> the set, lower-cased). Never raises for a missing or malformed file."""
+    return read_list(fleet_names, follow, candidates=candidates, ssh=ssh, holds=holds, status=status, also=also)[0]
 
 
-def read_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None, status: dict | None = None, also: dict | None = None,
-              by_letter: bool = True) -> tuple[list[dict], list[str]]:
+def read_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None, status: dict | None = None,
+              also: dict | None = None) -> tuple[list[dict], list[str]]:
     """`machine_list` and, with it, the files that were named and could not be read (the file names, as `sala machines` says them): what the heartbeat posts to stackshot
     (lib/machinespost.py) and `sala machines --json` carries as `not_read`. The one reader; nothing else builds the list."""
     p = paths(fleet_names, follow)
     for k, v in (("candidates", candidates), ("ssh", ssh), ("holds", holds)):
         if v is not None:
             p[k] = _path(v)
-    return _list(p, status, also, by_letter)
+    return _list(p, status, also)
+
+
+_ROUTE_KEYS = ("hostname", "port", "user", "proxyjump", "proxycommand", "remotecommand")   # the ssh settings that pick where a connection ends
 
 
 def _ssh_blocks(lines: list[str]):
-    """Each `Host` block of an ssh file as (its aliases without the patterns, whether they all reach one machine: the block names one HostName with no `%`)."""
-    names: list[str] = []
-    one = False
-    for ln in [*lines, "Match"]:
-        w = ln.split("#", 1)[0].split()
-        if len(w) < 2 and w != ["Match"]:
+    """Each `Host` block of an ssh file as (its aliases without the patterns, whether they all reach one machine). They do when the block names a HostName and
+    every block that sets something applies to all of them or to none: another block can give one alias its own port, user or jump host, and one gateway then
+    leads to two machines. So can `%n`, which differs by alias, in a setting that picks where the connection goes."""
+    blocks: list[tuple[str, list[str], list[list[str]]]] = []   # (host or match, the line's words, its settings)
+    for ln in lines:
+        w = ln.split("#", 1)[0].replace("=", " ").split()
+        if not w:
             continue
-        word = w[0].lower()
-        if word in ("host", "match"):
-            if names:
-                yield names, one
-            names = [a for a in w[1:] if not any(ch in a for ch in "*?!")] if word == "host" else []
-            one = False
-        elif word == "hostname" and "%" not in w[1]:
-            one = True
+        if w[0].lower() in ("host", "match"):
+            blocks.append((w[0].lower(), w[1:] if w[0].lower() == "host" else [x for v in w[1:] for x in v.split(",")], []))
+        elif blocks:
+            blocks[-1][2].append([w[0].lower(), *w[1:]])
+
+    def applies(patterns: list[str], alias: str) -> bool:
+        return any(fnmatchcase(alias, p) for p in patterns) and not any(p[:1] == "!" and fnmatchcase(alias, p[1:]) for p in patterns)
+
+    for kind, words, settings in blocks:
+        names = [a for a in words if not any(ch in a for ch in "*?!")] if kind == "host" else []
+        if not names:
+            continue
+        one = any(x[0] == "hostname" and len(x) > 1 and "%" not in x[1] for x in settings)
+        for _, patterns, other in blocks:
+            hit = {applies(patterns, a) for a in names}
+            if other and (len(hit) > 1 or True in hit and any(x[0] in _ROUTE_KEYS and "%n" in v for x in other for v in x)):
+                one = False
+        yield names, one
 
 
 def _addresses(values) -> set[str]:
@@ -251,29 +267,34 @@ def _addresses(values) -> set[str]:
 
 
 def _join_nodes(b: _Book, status: dict) -> None:
-    """Join the entries that reach one tailnet node: by its addresses (which a rename keeps), else by a name it answers to (its HostName and DNS label
-    can be the old and the new one). Two rows of the names file stay two machines, and a retired one joins nothing."""
+    """Join the entries that reach one tailnet node: by its addresses (which a rename keeps), else by a name no other node answers to (its HostName and DNS
+    label can be the old and the new one; two machines can share an OS HostName). An entry that reaches two nodes joins nothing, two rows of the names file
+    stay two machines, and a retired one joins nothing."""
     peers = status.get("Peer")
     nodes = [n for n in [status.get("Self"), *(peers.values() if isinstance(peers, dict) else [])] if isinstance(n, dict)]
+    count = Counter(name for n in nodes for name in _node_names(n))
     live = [k for k, e in b.by.items() if not e["retired"]]
     hits = {}
     for k in live:
         mine = _addresses(b.by[k]["addresses"])
-        hits[k] = [i for i, n in enumerate(nodes) if mine & _addresses(n.get("TailscaleIPs"))] or [i for i, n in enumerate(nodes) if b.names(k) & _node_names(n)]
+        found = [i for i, n in enumerate(nodes) if mine & _addresses(n.get("TailscaleIPs"))] or [i for i, n in enumerate(nodes) if any(count[x] == 1 for x in b.names(k) & _node_names(n))]
+        hits[k] = found[0] if len(found) == 1 else None
     for i, node in enumerate(nodes):
-        members = [k for k in live if k in b.by and i in hits[k]]
+        members = [k for k in live if k in b.by and hits[k] == i]
         if len(members) < 2:
             continue
         listed = [k for k in members if NAMES_FILE in b.by[k]["sources"]]
         label = str(node.get("DNSName") or "").split(".")[0].lower()
-        first = (listed or members)[0]
-        keep = first if len(listed) == 1 else next((k for k in listed or members if label in b.names(k)), first)
+        named = [k for k in listed or members if label in b.names(k)]
+        if len(listed) > 1 and len(named) != 1:   # which row the other names belong to is a guess
+            continue
+        keep = listed[0] if len(listed) == 1 else (named or members)[0]
         for k in members:
             if k != keep and k not in listed:
                 b.join(keep, k)
 
 
-def _list(p: dict, status: dict | None = None, also: dict | None = None, by_letter: bool = True) -> tuple[list[dict], list[str]]:
+def _list(p: dict, status: dict | None = None, also: dict | None = None) -> tuple[list[dict], list[str]]:
     b = _Book()
 
     def seen(label: str, ok: bool, path) -> None:
@@ -283,7 +304,6 @@ def _list(p: dict, status: dict | None = None, also: dict | None = None, by_lett
     # fleet-names.tsv: <os hostname> <fleet name> <letter>; the retired comment reserves a letter
     lines = _lines(p.get("fleet_names"))
     seen(NAMES_FILE, lines is not None, p.get("fleet_names"))
-    letters: dict[str, str] = {}   # a live row's letter -> its entry: the letter is the machine's id, so a second name under it is the same machine
     for kind, *f in _names_items(lines or []):
         if kind == "comment":
             letter, name = f
@@ -291,10 +311,6 @@ def _list(p: dict, status: dict | None = None, also: dict | None = None, by_lett
             e["letter"], e["retired"] = e["letter"] or letter, True
             continue
         host, name, letter, state, tags = f
-        if by_letter and letter and state != "retired":
-            owner = letters.setdefault(letter, b.key(name))
-            if b.key(name) not in b.by and owner != b.key(name):
-                b.alias[name.lower()] = owner
         e = b.get(name, NAMES_FILE)
         e["hostname"], e["letter"] = e["hostname"] or host, e["letter"] or letter
         e["retired"] = e["retired"] or state == "retired"
@@ -321,7 +337,8 @@ def _list(p: dict, status: dict | None = None, also: dict | None = None, by_lett
     lines = _lines(p.get("ssh"))
     seen(SSH_FILE, lines is not None, p.get("ssh"))
     for names, one in _ssh_blocks(lines or []):
-        if one:   # the other names of this Host block are the machine its first known one names
+        # the other names of this Host block are the machine its first known one names; a retired name is no evidence for another
+        if one and not any(b.by.get(b.key(a), {}).get("retired") for a in names):
             known = [b.key(a) for a in names if b.key(a) in b.by]
             main = next((k for k in known if NAMES_FILE in b.by[k]["sources"]), known[0] if known else b.key(names[0]))
             for a in names:
