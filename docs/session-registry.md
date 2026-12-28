@@ -214,8 +214,24 @@ Tests: `tests/retire-own-doors.sh` (sections on the reason door and on restore),
 `SALA_SESSIONS=off|write|read` in the config (default `write`). `off` writes nothing (`--migrate`/`--check` refuse to write, `record` and
 the hook do nothing and exit 0, `spawn` makes no id and exports none);
 `read` is reserved for a later phase and acts as `write` now. Phase 3: `off` also stops the heartbeat's publish of `session-registry.json`. To revert: set `SALA_SESSIONS=off`, or delete `sessions.json`
-(the next writes start a new file; `sessions-history/` keeps the previous copies for 30 days). A reply is pushed and written to the chat store only for a session with a live row here, so while the file is deleted, and for a session made under `off`, neither happens. The row is known by the conversation id it lists. While the conversation is not listed yet, the row's name or tmux session counts only for the claude in the first pane of that session on sala's own tmux server, with no other claude above it (a conversation parked in a background job: the pane that parked it), so a run that copies the name, or has the same pane id on another server, is not taken for it. Without the file the no-words retire and the guard's pid stop
+(the next writes start a new file; `sessions-history/` keeps the previous copies for 30 days). A reply is pushed and written to the chat store, and `sala chat send` takes a message, only for a session with a live row here (*Which session a run is*), so while the file is deleted, and for a session made under `off`, none of the three happens. Without the file the no-words retire and the guard's pid stop
 (which read `spawned_by`) fall back to the owner's words and the queue.
+
+## Which session a run is
+
+Any Claude run can be given any name, so a name proves nothing. One check, `registered_rows` in `web/src/sala_web/sessions.py`, says which live row a run
+is, or that it is none. The web app's session list, its notifier, the chat page, the chat record's capture and the reconcile job ask it through the two readers of the
+live and the sleeping sessions; the chat store's hook and `sala chat send` ask it for their caller (`registered` in `lib/chatstore.py`).
+
+- A row is known by the conversation ids it lists. While a conversation is not listed yet (a new session, a `/clear`), the row's name or tmux session
+  counts only for the claude in the first pane of that session on sala's own tmux server, with no other claude above it (a conversation parked in a
+  background job: the pane that parked it). A run that copies the name, or has the same pane id on another server, is not taken for it.
+- A registered session goes by its row's name, whatever its own claude says.
+- A run that is no row's is still on the web page's list, since shell sessions are too, with no id and nothing of a registered session's (project,
+  chat, unread count), and it never rings. When its name is one a row has or had (or a row's id, or one of its conversation ids), it is listed as `pid-<pid>`. `sala adopt` registers a hand-started one.
+- A dead run's last reply is recovered into the chat store only by the conversation id a row lists.
+
+Tests: `web/tests/test_registered_only.py` (every path, a registered session and a copy of its name), `web/tests/test_agent_id.py`, `tests/chatstore.sh`.
 
 ## The lock
 

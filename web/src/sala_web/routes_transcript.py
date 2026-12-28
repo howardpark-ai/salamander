@@ -94,8 +94,8 @@ class SessionFeed:
         self.ob_key = await run_in_threadpool(self._outbox_key, self.s)
 
     def _outbox_key(self, s: S.Session) -> str:
-        """The key the session's outbox list is kept under: its registry id (find_session gives none), else its name; the move of a list kept by name is left to the callers that hold the live rows (session_named, the pump)."""
-        S.attach_agent_ids([s], S.load_agent_rows(self.settings.sala_state_dir / "sessions.json"))
+        """The key the session's outbox list is kept under: its registry id, else its name; the move of a list kept by
+        name is left to the callers that hold the live rows (session_named, the pump)."""
         return self.st.outbox.adopt_for(s, ())
 
     async def step(self, now: float):

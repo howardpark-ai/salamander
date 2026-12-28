@@ -20,7 +20,7 @@ import uuid
 
 import pytest
 
-from conftest import NAME
+from conftest import NAME, SID
 from helpers_board_items_ui import wait_for
 
 WIDTHS = [320, 360, 390]
@@ -42,7 +42,7 @@ def registry(served) -> None:
     st.mkdir(parents=True, exist_ok=True)
     rows = [
         {"id": LIVE_ID, "name": NAME, "aliases": [OLD], "project": "projects/demo-a", "role": "front", "state": "live", "created": "2026-01-01T00:00:00Z",
-         "retired_at": None, "transcripts": []},
+         "retired_at": None, "transcripts": [{"id": SID}]},
         {"id": str(uuid.uuid4()), "name": LONG, "aliases": [], "project": "projects/demo-a", "role": "back", "state": "retired", "created": "2026-01-02T00:00:00Z",
          "retired_at": "2026-03-01T12:00:00Z", "transcripts": []},
     ]

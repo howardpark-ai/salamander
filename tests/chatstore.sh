@@ -112,7 +112,7 @@ hook stop "{\"session_id\":\"$U7\",\"last_assistant_message\":\"a copy\",\"backg
 rm -f "$HOME/.claude/sessions/107.json"
 U6=$(uuid 6); row 106 "$U6" "renamed inside"; register delta "$U6"
 hook stop "{\"session_id\":\"$U6\",\"last_assistant_message\":\"known by id\",\"background_tasks\":[]}" >/dev/null
-ls "$ST"/\~renamed_inside-*.jsonl >/dev/null 2>&1 && ok "registered by its conversation, under another name: written" || bad "by conversation: $(ls "$ST")"
+grep -q "known by id" "$ST/delta.jsonl" 2>/dev/null && ! ls "$ST"/\~renamed_inside-*.jsonl >/dev/null 2>&1 && ok "registered by its conversation, running under another name: written under the row's name" || bad "by conversation: $(ls "$ST")"
 b=$(n alpha); SALA_CHAT_STORE=off hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"off\",\"background_tasks\":[]}" >/dev/null; SALA_CHAT_STORE=off hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"off\"}" >/dev/null
 [ "$(n alpha)" = "$b" ] && ok "SALA_CHAT_STORE=off: nothing written" || bad "off still wrote"
 [ ! -e "$ST/alpha.sends-only.shown" ] && ok "off, no session under the send-only rule: no span kept" || bad "span kept with no rule"

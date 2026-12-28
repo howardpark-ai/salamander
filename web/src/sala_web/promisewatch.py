@@ -197,11 +197,13 @@ def expire(root: Path, name: str, now_ms: int, limit_ms: float, send=send_alert)
 
 
 def _chat(settings, rows):
-    """(the name, the Session or None) of the chat session, the one whose messages the page reports drawn; None when none is set. `rows()`: the live and sleeping sessions."""
+    """(the name, the Session or None) of the chat session, the one whose messages the page reports drawn; None when
+    none is set. `rows()`: the live and sleeping sessions; only a registered one can be it, for its answers close
+    promises and release held ones."""
     ref = chat_session()
     if not ref:
         return None
-    sess = SR.pick(rows(), ref)
+    sess = SR.pick([s for s in rows() if s.agent_id], ref)
     return (sess.name if sess else (SR.find(CS._registry_rows(settings.sala_state_dir), ref) or {}).get("name") or ref), sess
 
 

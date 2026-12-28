@@ -15,7 +15,7 @@ import pytest
 
 from sala_web import sessions as S
 from sala_web import unread as UR
-from helpers_outbox_send import NAME, env  # noqa: F401  (the fixture of the HTTP case)
+from helpers_outbox_send import NAME, SID, env  # noqa: F401  (the fixture of the HTTP case)
 from helpers_unread_count import scopes_of
 
 T0 = 1_790_000_000_000
@@ -23,7 +23,8 @@ CWD = "/srv/u/work"
 
 
 def reg_row(rid, name, aliases=(), state="live", **extra):
-    return {"id": rid, "name": name, "pane": name, "state": state, "aliases": list(aliases), "transcripts": [], **extra}
+    return {"id": rid, "name": name, "pane": name, "state": state, "aliases": list(aliases),
+            "transcripts": [{"id": SID}] if rid == "demo-id-1" else [], **extra}
 
 
 def registry(root, *rows):

@@ -213,8 +213,10 @@ def read_live_sessions(settings: Settings) -> list[Session]:
     the same name. They are ONE session: the pane's row carries the identity (pane, name) and is marked
     `parked_job`; its status is the job's (the viewer's own is always "shell"), its sessionId the job's conversation (the
     transcript and the model are read from there), and the job's row is not listed. A job with no pane row stays listed.
+    Each comes identified (identify): its registry id and name, or neither for a run sala never registered.
     A status of "busy" means a turn in progress: a "busy" row whose turn is over (background work alone) reads "idle" (turnstate.py)."""
     out: list[Session] = []
+    since: dict[int, object] = {}   # a pid -> when its status changed
     names = live_tmux_names()
     rows: list[dict] = []
     for f in settings.sessions_dir.glob("*.json"):
@@ -242,7 +244,7 @@ def read_live_sessions(settings: Settings) -> list[Session]:
         parked = d.get("parkedJobId") if isinstance(d.get("parkedJobId"), str) and d.get("parkedJobId") else None
         job = jobs.get(pid)
         status, sid, updated = d.get("status", "unknown"), d.get("sessionId", ""), d.get("updatedAt")
-        since = (job or d).get("statusUpdatedAt")
+        since[pid] = (job or d).get("statusUpdatedAt")
         if job is not None:
             status = job.get("status", "unknown")
             sid = job.get("sessionId") or sid
@@ -254,7 +256,7 @@ def read_live_sessions(settings: Settings) -> list[Session]:
             session_id=sid,
             name=d.get("name") or f"pid-{pid}",
             cwd=d.get("cwd", ""),
-            status=TS.shown_status(settings.sala_state_dir, d.get("name") or "", status, since),
+            status=status,
             tmux=_with_live_name(d.get("tmux", ""), names),
             updated_at=updated,
             lane=proc_lane(pid),
@@ -263,7 +265,11 @@ def read_live_sessions(settings: Settings) -> list[Session]:
         ))
     # the Shell drawer's tmux session is no Claude session: a registry row that points into it (a claude started by
     # hand inside it) is not listed either, so no list, count or send can ever aim at the owner's shell
-    return [s for s in out if s.tmux_session != SHELL_SESSION]
+    out = [s for s in out if s.tmux_session != SHELL_SESSION]
+    identify(settings, out)
+    for s in out:   # by the identified name: a copied name never reads another session's turns
+        s.status = TS.shown_status(settings.sala_state_dir, s.name, s.status, since[s.pid])
+    return out
 
 
 SLEEP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")   # one word that cannot read as an option: what a marker may name, and what a wake may be asked for
@@ -274,8 +280,9 @@ def read_sleeping_sessions(settings: Settings, live: list[Session]) -> list[Sess
     no registry file lists them and read_live_sessions never will. One marker file a session, `<sleeping dir>/<conversation id>`, one line `<ISO-Z time> <name>`;
     a row of the pane map with that id must exist (a marker left behind by a session that is gone is no session), and it gives the working directory. Each is a
     Session with pid 0, status "sleeping" and `sleeping` set to the marker's time, so the sidebar and the overview list it and every pid-keyed call
-    (transcript, stream, send) finds nothing at pid 0. A conversation a live session already runs (a wake in flight) or a name a live session already has is
-    not listed twice. Read-only; [] when there is no marker."""
+    (transcript, stream, send) finds nothing at pid 0. A session that is live already (a wake in flight: its
+    conversation, its registry row or, for a conversation no row has, its name) is not listed twice. `live` is
+    read_live_sessions(), and the sleepers come identified as those do. Read-only; [] when there is no marker."""
     try:
         files = sorted(p for p in settings.sleep_dir.iterdir() if p.is_file() and not p.name.startswith("."))
     except OSError:
@@ -292,6 +299,8 @@ def read_sleeping_sessions(settings: Settings, live: list[Session]) -> list[Sess
         return []
     have_sid = {s.session_id for s in live}
     have_name = {s.name for s in live}
+    have_id = {s.agent_id for s in live if s.agent_id}
+    row_of = by_conversation(load_registry_rows(settings.sala_state_dir / "sessions.json"))
     out: list[Session] = []
     for p in files:
         try:
@@ -299,9 +308,12 @@ def read_sleeping_sessions(settings: Settings, live: list[Session]) -> list[Sess
         except (OSError, IndexError):
             continue
         name = name.strip()
-        if p.name not in rows or not name or not SLEEP_NAME_RE.match(name) or p.name in have_sid or name in have_name:
+        if p.name not in rows or not name or not SLEEP_NAME_RE.match(name) or p.name in have_sid:
+            continue
+        if row_of[p.name]["id"] in have_id if p.name in row_of else name in have_name:
             continue
         out.append(Session(pid=0, session_id=p.name, name=name, cwd=rows[p.name][1], status="sleeping", tmux="", sleeping=when or ""))
+    identify(settings, out)
     return out
 
 
@@ -787,11 +799,6 @@ def load_registry_rows(path: Path) -> list[dict]:
     return [r for r in rows.values() if isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"]]
 
 
-def load_agent_rows(path: Path) -> list[dict]:
-    """The live rows of sala's session registry; [] when the file is missing or unreadable. Read-only."""
-    return [r for r in load_registry_rows(path) if r.get("state") == "live"]
-
-
 def fleet_pane_pids(socket_name: str = "") -> dict[str, int]:
     """tmux session name -> the pid of its first pane, on sala's own tmux server (sala's fleet_socket), whichever
     server the caller is in. A pane id repeats from server to server, a pid does not. {} if it cannot be asked."""
@@ -845,33 +852,75 @@ def _is_claude(sessions_dir: Path, pid: int) -> bool:
         return False
 
 
-def attach_agent_ids(sessions: list[Session], rows: list[dict],
-                     own: Callable[[Session, dict], bool] | None = None) -> None:
-    """Give each session the permanent id of its registry row (and the names that row had), so a saved order survives what
-    changes a name: a rename, a recycle that resumes a new conversation, a /clear. A live session finds its row by its
-    Claude session id (the row's `transcripts`), else by its name, else by its tmux session (`pane`; the registry keeps one
-    live row per name). A session with no row (a headless run, a side session before it is recorded) gets none, and the page
-    keys it on its name. A row belongs to one session: a second session that would take the same row gets none.
-    With `own` (own_pane_check: what a push and the chat store ask), a name or tmux match counts only when `own`
-    says the session is the row's own claude: a name can be copied, so it alone registers nobody."""
-    by_sid: dict[str, dict] = {}
-    by_name: dict[str, dict] = {}
-    by_pane: dict[str, dict] = {}
-    for r in rows:
+def by_conversation(rows: list[dict]) -> dict[str, dict]:
+    """Conversation id -> the registry row it belongs to (its `transcripts`); a live row wins over a retired one."""
+    out: dict[str, dict] = {}
+    for r in sorted(rows, key=lambda r: r.get("state") == "retired"):
         for t in r.get("transcripts") or []:
-            if isinstance(t, dict) and isinstance(t.get("id"), str):
-                by_sid.setdefault(t["id"], r)
-        if isinstance(r.get("name"), str):
-            by_name.setdefault(r["name"], r)
-        if isinstance(r.get("pane"), str):
-            by_pane.setdefault(r["pane"], r)
-    taken: set[str] = set()
+            if isinstance(t, dict) and isinstance(t.get("id"), str) and t["id"]:
+                out.setdefault(t["id"], r)
+    return out
 
-    def take(s: Session, row: dict | None) -> None:
-        if row is None or row["id"] in taken or s.agent_id:
-            return
-        taken.add(row["id"])
+
+def registered_rows(sessions: list[Session], rows: list[dict],
+                    own: Callable[[Session, dict], bool]) -> list[dict | None]:
+    """THE IDENTITY CHECK: for each session, the live row of sala's registry it is; None for a run never registered.
+    Whatever asks which session a process, a transcript or a reply belongs to asks here: the lists and the notifier
+    (through read_live_sessions), the chat store's hook and `sala chat send` (lib/chatstore.py).
+    A session is a row's by its conversation id (the row's `transcripts`). A conversation not recorded yet (a new
+    session, a /clear) is the row's when `own` (own_pane_check) says its claude is the one in the row's own pane.
+    A name proves nothing, any claude can be given one: here it only finds the row to ask `own` about, as the tmux
+    session does. A row is one session's: of several with its conversations, the one in its pane, else the latest."""
+    live = [r for r in rows if r.get("state") != "retired"]
+    row_of = by_conversation(live)
+    out: list[dict | None] = [None] * len(sessions)
+    taken: set[str] = set()
+    holders: dict[str, list[int]] = {}
+    for i, s in enumerate(sessions):
+        if s.session_id in row_of:
+            holders.setdefault(row_of[s.session_id]["id"], []).append(i)
+    # the conversation first, for every session, so no other match takes a row another session owns by it
+    for rid, found in holders.items():
+        row = row_of[sessions[found[0]].session_id]
+        if len(found) > 1:
+            order = [t.get("id") for t in row["transcripts"] if isinstance(t, dict)]
+            found.sort(key=lambda i: (own(sessions[i], row), order.index(sessions[i].session_id)), reverse=True)
+        out[found[0]] = row
+        taken.add(rid)
+    for i, s in enumerate(sessions):
+        if out[i] is None:
+            free = (r for r in live if r["id"] not in taken)
+            asked = (r for r in free if r.get("name") == s.name or r.get("pane") == s.tmux_session)
+            mine = next((r for r in asked if own(s, r)), None)
+            if mine is not None:
+                out[i] = mine
+                taken.add(mine["id"])
+    return out
+
+
+def _held(name: str, rows: list[dict]) -> bool:
+    """Whether `name` addresses a registry row, live or retired: its name, one it had, its id (or the start of it), one
+    of its conversations."""
+    return name in by_conversation(rows) or any(
+        name in (r["id"], r.get("name"), *(r.get("aliases") or ())) or (len(name) >= 8 and r["id"].startswith(name))
+        for r in rows)
+
+
+def attach_agent_ids(sessions: list[Session], rows: list[dict], own: Callable[[Session, dict], bool]) -> None:
+    """Make each session what the registry says it is (registered_rows). One with a row gets the row's permanent id, so
+    a saved order survives what changes a name (a rename, a recycle that resumes a new conversation, a /clear), its name
+    (the claude's own record may still carry the old one, or one typed into it), its old names and its project.
+    One with no row (a headless run, one started by hand) gets no id, and keeps its name only while no row has or had
+    it: a run that goes by a registered session's name is listed as `pid-<pid>`, as a claude with no name is. So whatever is
+    looked up by a session's name afterwards (role, project, read marker, outbox, chat) is never another session's."""
+    for s, row in zip(sessions, registered_rows(sessions, rows, own), strict=True):
+        if row is None:
+            if _held(s.name, rows):
+                s.name = f"pid-{s.pid}" if s.pid else s.session_id
+            continue
         s.agent_id = row["id"]
+        if isinstance(row.get("name"), str) and row["name"]:
+            s.name = row["name"]
         s.aliases = tuple(a for a in row.get("aliases") or [] if isinstance(a, str) and a)
         if row.get("surface") == "slack":
             s.surface = "slack"
@@ -881,11 +930,12 @@ def attach_agent_ids(sessions: list[Session], rows: list[dict],
         elif row.get("no_role"):
             s.own_project = project   # `spawn --role none`: the row, not stackshot's roles map, knows the project
 
-    for s in sessions:   # the conversation first, for every session, so a name match never takes a row another session owns by it
-        take(s, by_sid.get(s.session_id))
-    for s in sessions:
-        found = (r for r in (by_name.get(s.name), by_pane.get(s.tmux_session)) if r is not None)
-        take(s, next((r for r in found if own is None or own(s, r)), None))
+
+def identify(settings: Settings, sessions: list[Session]) -> None:
+    """attach_agent_ids with this box's registry and panes. The two readers call it, so no caller holds a session that
+    was not identified."""
+    attach_agent_ids(sessions, load_registry_rows(settings.sala_state_dir / "sessions.json"),
+                     own_pane_check(settings.sessions_dir, settings.tmux_socket_name))
 
 
 def side_records(side_dir: Path | None) -> dict[str, dict]:

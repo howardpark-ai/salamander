@@ -487,9 +487,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         """The live sessions, then the sleeping ones (sala ended their claude on purpose and kept their pane: pid 0, status "sleeping"): every list a person
         reads shows both, and only the live ones have a process to open, read or send to."""
         live = S.read_live_sessions(settings)
-        rows = live + S.read_sleeping_sessions(settings, live)
-        S.attach_agent_ids(rows, S.load_agent_rows(settings.sala_state_dir / "sessions.json"))   # each carries its registry id: what a list is kept under (outbox.key_of)
-        return rows
+        # each carries its registry id: what a list is kept under (outbox.key_of)
+        return live + S.read_sleeping_sessions(settings, live)
 
     def dormant_lanes() -> dict[str, dict]:
         """The lanes sala's record says are dormant (lanestate.py; read at each request, a small file): their card is one
@@ -691,7 +690,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not isinstance(name, str) or not name:
             return _err(400, 'body must be {"name": "<session name>"}')
         live = await run_in_threadpool(S.read_live_sessions, settings)
-        await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
         found = next((x for x in live if x.name == name), None)
         if found is None:      # a client that only knows an old name: the session that is the only one to have had it (the chat store's rule)
             row = await run_in_threadpool(CS._writer_row, settings.sala_state_dir, name)
@@ -924,11 +922,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     def _handoff_rows() -> list[dict] | None:
         # the chat session's strip rows, read with no page open: the handoff loop's input (handoff.py). None when no chat session is set.
+        # The loop posts them to the board, so only a registered session's are read.
         from . import chatcausal as CC     # here, not at the top: chatcausal builds on chatkeep, which imports the chat page
         name = chat_session()
         if not name:
             return None
-        sess = SR.pick(_live_and_sleeping(), name)
+        sess = SR.pick([s for s in _live_and_sleeping() if s.agent_id], name)
         return SS.rows(sess, settings.projects_dir, settings.sala_state_dir, time.time(), handoff_cache, CC._FACTS, CC._LOCK)
 
     screen = settings.role == SCREEN_ROLE
