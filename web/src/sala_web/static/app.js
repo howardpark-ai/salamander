@@ -3888,9 +3888,11 @@ function settleHeld(asked) {
     if (asked && !asked.has(name)) continue;
     const s = state.byName.get(name);
     if (!s) { failHeld(name, "notLive"); continue; }
-    if (!isSleeping(s)) releaseHeld(name);
+    if (!isSleeping(s) || outBang(name)) releaseHeld(name);   // a command that was out waits for no wake: releaseHeld says so
   }
 }
+// the oldest held one is a "!" command whose request was out at a reload: it may have run
+const outBang = (name) => { const p = state.pending.find((x) => x.session === name && x.status === "held"); return !!p && p.tried && isBang(p.text); };
 // `behind`: they waited on a refused message. Each shows its reason; a "!" command says it was not run for that
 function failHeld(name, why, httpStatus, behind = false) {
   for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) {
@@ -3905,11 +3907,11 @@ async function releaseHeld(name) {
   try {
     for (;;) {
       if (!state.pending.some((x) => x.session === name && x.status === "held")) return;
+      if (outBang(name)) { failHeld(name, null, undefined, true); return; }   // never sent again; the rest wait on it
       // what the server holds was sent before these: it goes first
       while (state.pending.some((x) => x.session === name && x.status === "held") && await SalaWaiting.unsent(name)) await sleep(HELD_READY_POLL_MS);
       const p = state.pending.find((x) => x.session === name && x.status === "held");   // the oldest first
       if (!p) return;
-      if (p.tried && isBang(p.text)) { failHeld(name, null, undefined, true); return; }   // it may have run; the rest wait on it
       p.status = "sending"; p.sentAt = Date.now(); p.ready = Date.now() + HELD_READY_MS; redrawPending(p);
       p.noRequest = true;   // until deliver() sends it, a reload leaves it unsent
       persistHeld();
@@ -5078,7 +5080,7 @@ function pendingNode(p) {
     const held = typeof p.boxText === "string";
     if (held) {
       // both box lines say nothing was sent, which a message that was out at a reload cannot say
-      box.append(el("div", { class: "note err", text: p.tried ? failedLine(p) : tl(p.boxChanged ? "app.pend.boxChanged" : "app.pend.boxHas") }),
+      box.append(el("div", { class: "note err", text: tl(p.tried ? "app.pend.unsureBox" : p.boxChanged ? "app.pend.boxChanged" : "app.pend.boxHas") }),
         el("pre", { class: "box-text", text: p.boxText }),
         ...(p.boxHidden ? [el("div", { class: "note", text: tl("app.pend.boxMore") })] : []));
     } else {
