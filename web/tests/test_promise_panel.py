@@ -55,6 +55,13 @@ def _rm_tmp(tmp_path, monkeypatch):
     shutil.rmtree(tmp_path, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def _no_age_roll(monkeypatch):
+    """The lines are written at fixed dates, so the store's age limits stay out of these tests."""
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 10 ** 6)
+
+
 @pytest.fixture
 def root(tmp_path):
     d = tmp_path / "state"
