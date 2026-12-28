@@ -43,6 +43,7 @@
 /* the last 24 hours: use (accent) and waiting (text colour) as lines, overloaded readings shaded */
 #ov-machines .mc-hl { display: grid; gap: 4px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border); min-width: 0; }
 #ov-machines .mc-hlh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; }
+#ov-machines .mc-hlh .exp { display: flex; }   /* the ? level with the title, not on a text baseline */
 #ov-machines .mc-side { font-weight: 400; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 #ov-machines .mc-key { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--faint); }
 #ov-machines .mc-key span::before { content: ""; display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 4px; }
@@ -51,6 +52,7 @@
 #ov-machines .mc-key .mc-k-over::before { height: 8px; background: var(--error); opacity: .3; }
 #ov-machines .mc-hl-none { font-size: 12px; color: var(--faint); }
 #ov-machines .mc-m { display: grid; gap: 4px; min-width: 0; }
+#ov-machines .mc-m + .mc-m { margin-top: 8px; }   /* Memory's title must not read as CPU's last line */
 #ov-machines .mc-mh { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; }
 #ov-machines .mc-vd { text-align: right; color: var(--faint); }
 #ov-machines .mc-vd-over { color: var(--error); font-weight: 600; }
