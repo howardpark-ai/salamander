@@ -1,5 +1,5 @@
-"""A message the pane's input box did not take through the mod: no Enter was pressed, so it is typed again, a few times, and never
-reported as "can not tell". One whose outcome is unknown is delivered once the transcript shows it.
+"""A message the pane's input box did not take through the mod: no Enter was pressed, so it is typed again, a few times, and
+never reported as "can not tell". One whose outcome is unknown is delivered once the transcript shows it.
 
 The pane is the made-up screen of helpers_outbox_send.py; the mod is a stand-in for modbox.fill and modbox.draft.
 """
@@ -9,20 +9,24 @@ import time
 
 import pytest
 from sala_web import modbox as MB
-from helpers_outbox_send import append, cancel, env, settled, transcript, until, user_line
+from helpers_outbox_send import append, cancel, env, settled, transcript, until, user_line  # noqa: F401  (env: a fixture)
 
 
 @pytest.fixture
 def mod(env):
-    """The pane's mod over the made-up pane. `misses` fills of a text get no answer; `clear_answers` says whether the clear after one does."""
-    state = {"misses": 0, "clear_answers": True, "fills": 0}
+    """The pane's mod over the made-up pane. `misses` fills of a text get no answer; `clear_answers` says whether the clear after
+    one does. With `late`, the first look at the box after an Enter still sees the text, which then goes in."""
+    state = {"misses": 0, "clear_answers": True, "fills": 0, "late": False}
 
     def filled(text):
         return MB.Filled(True, None, text, len(text))
 
     async def fill(_settings, _pid, text, mode="replace", wait=0):
         if mode == "insert":
-            return filled(env.pane.draft)
+            seen = filled(env.pane.draft)
+            if state["late"] and env.pane.enters:
+                env.pane.draft, state["late"], state["misses"] = "", False, 1
+            return seen
         if not text:
             if not state["clear_answers"]:
                 return None
@@ -94,3 +98,29 @@ def test_the_line_of_a_later_message_with_the_same_words_does_not_settle_the_fai
     assert until(lambda: [m["state"] for m in env.msgs()] == ["failed", "delivered"]), env.msgs()
     settled(env)
     assert [m["state"] for m in env.msgs()] == ["failed", "delivered"]
+
+
+@pytest.mark.parametrize("first_is_delivered", [False, True])
+def test_the_line_of_an_earlier_message_with_the_same_words_does_not_settle_the_failed_one(env, mod, first_is_delivered):
+    env.post("please look")
+    assert until(lambda: [m["state"] for m in env.msgs()] == ["queued"]), env.msgs()
+    if first_is_delivered:
+        append(transcript(env), [user_line("please look", int(time.time() * 1000), "u1")])
+        assert until(lambda: [m["state"] for m in env.msgs()] == ["delivered"]), env.msgs()
+    env.pane.swallow = True
+    env.post("please look")
+    assert until(lambda: [m["state"] for m in env.msgs()][1:] == ["failed"]), env.msgs()
+    if not first_is_delivered:
+        append(transcript(env), [user_line("please look", int(time.time() * 1000), "u1")])
+        assert until(lambda: env.msgs()[0]["state"] == "delivered"), env.msgs()
+    settled(env)
+    assert [m["state"] for m in env.msgs()] == ["delivered", "failed"]
+
+
+def test_a_retry_whose_box_emptied_late_is_not_typed_again(env, mod):
+    """An Enter was pressed and the clear after it got no answer; the text then goes in while the Retry is on its way."""
+    env.pane.swallow, mod["clear_answers"], mod["late"] = True, False, True
+    env.post("please look")
+    assert until(lambda: [m["state"] for m in env.msgs()] == ["failed"]), env.msgs()
+    settled(env)
+    assert env.pane.enters == 1 and env.msgs()[0]["why"] == "unsure", env.msgs()
