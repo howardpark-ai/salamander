@@ -107,14 +107,15 @@ class Ctx:
         names = e.get("SALA_FLEET_NAMES") or ""
         follow = e.get("SALA_MACHINE_FOLLOW_MACHINES") or None
         self.paths = self.mod.paths(names or None, follow)
-        self.machines = self.mod.machine_list(names or None, follow) if names else []
+        known: dict = {}
+        self.machines = self.mod.machine_list(names or None, follow, also=known) if names else []
         self.name = name
         self.also = also
         key = {name.lower(), *[a.lower() for a in also]}
-        self.entry = next((m for m in self.machines if key & {m["name"].lower(), m["hostname"].lower(), m["ssh"].lower()}), None)
+        self.entry = next((m for m in self.machines if key & known[m["name"].casefold()]), None)
         self.skipped: list[str] = []
         self.needles: list[str] = []
-        for n in [name, *( [self.entry["hostname"], self.entry["ssh"]] if self.entry else [] ), *also]:
+        for n in [name, *( [self.entry["hostname"], self.entry["ssh"], *sorted(known[self.entry["name"].casefold()])] if self.entry else [] ), *also]:
             if n and not valid_name(n):
                 self.skipped.append(f"ignored the name {n!r} the machine files give: it is not a name of {MIN_NAME} or more letters, digits, . _ -")
             elif n and n.lower() not in [x.lower() for x in self.needles]:
