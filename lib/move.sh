@@ -18,7 +18,8 @@
 # The journal $SALA_STATE_DIR/moves/NAME says which half applies, and `--settle` reads the record, never the journal's step, to decide. While it is here, sala-web
 # refuses a message for the session (web/src/sala_web/moving.py): one held on this machine would never reach a session that has left.
 # NOBODY HAS TO RUN `--settle`: `salamander watch` runs it for every unfinished move, on both machines, from its timer (lib/watch.sh, move_settle_tick), so after a
-# power loss or a cut connection the two sides finish or undo the move themselves. A run that cannot settle one changes nothing and is run again.
+# power loss or a cut connection the two sides finish or undo the move themselves. A run that cannot settle one changes nothing and is run again, at longer gaps
+# when nothing changes here (up to 30 minutes).
 # A POWER LOSS: what a later step or `--settle` needs is flushed to disk before that step (movebundle.py flush): the journal before the record says `moving`, the
 # set-aside transcripts and the staged bundle before the commit, the installed files and rows before the staged bundle or the journal is removed.
 # NOT CARRIED: background shells, monitors, crons, the scratchpad; the work folder (committed and pushed, the same commit there); memory goes by its own git repo.
@@ -37,6 +38,7 @@ usage="usage: salamander move NAME --to MACHINE [--dry-run] | --settle [NAME]
 MV_OUT="$SALA_STATE_DIR/moves"; MV_IN="$SALA_STATE_DIR/moves-in"; MV_KEPT="$SALA_STATE_DIR/moved-away"
 MV_COMING="$MV_IN/.arrivals"; MV_DONE="$MV_IN/.done"   # no session's name begins with a dot
 MV_KEEP_FREE=$((100 * 1024 * 1024))   # bytes of a disk that a move leaves free
+MV_SPEC_MAX=16384   # bytes `move-recv check` reads: a few short lines, the longest a folder's path
 MV_CHAT="$SALA_STATE_DIR/chat-record"; MV_UPLOADS="$SALA_WEB_STATE_DIR/uploads"   # the chat store is sala's (chatstore.py); uploads and the outbox are sala-web's
 mv_py() { python3 -I "$SALA_ROOT/lib/movebundle.py" "$@"; }
 mv_flush() { mv_py flush "$@"; }
@@ -445,9 +447,12 @@ mv_facts() {  # <bundle> → 0 with the B_ variables
         B_MODEL=$(mv_py get --bundle "$1" model) && B_EFFORT=$(mv_py get --bundle "$1" effort)
 }
 mv_recv_check() {  # <name>, the spec on stdin → `ok <this machine's name on the record>` or `no <why>`
-    local name=$1 k v uuid="" cwd="" commit="" sala="" claude="" lane="" kb=0 free why
-    while IFS='=' read -r k v; do case "$k" in uuid) uuid=$v ;; cwd) cwd=$v ;; commit) commit=$v ;; sala) sala=$v ;; claude) claude=$v ;; lane) lane=$v ;; kb) kb=$v ;; esac; done
+    local name=$1 k v uuid="" cwd="" commit="" sala="" claude="" lane="" kb=0 free why spec
     no() { echo "no $*"; exit 1; }
+    # the closing dot keeps trailing newlines in the count, and a NUL, which a variable cannot hold, is counted as `?`
+    spec=$(head -c "$((MV_SPEC_MAX + 1))" | tr '\0' '?'; echo .); spec=${spec%.}
+    [ "$(LC_ALL=C; echo "${#spec}")" -le "$MV_SPEC_MAX" ] || no "the check's input is over $MV_SPEC_MAX bytes"
+    while IFS='=' read -r k v; do case "$k" in uuid) uuid=$v ;; cwd) cwd=$v ;; commit) commit=$v ;; sala) sala=$v ;; claude) claude=$v ;; lane) lane=$v ;; kb) kb=$v ;; esac; done <<< "$spec"
     mv_uuid_ok "$uuid" || no "'$uuid' is not a conversation id"
     why=$(mv_taken_why "$name" "$uuid") && no "$why"
     tmux_server_up || no "its tmux server is not running"
