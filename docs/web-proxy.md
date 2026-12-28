@@ -631,7 +631,13 @@ sudo -u sala-screen env HOME=/var/lib/sala-screen STACKSHOT_URL=<SALA_SIGNIN_CHE
 - `install` prints every file it places. Run it again to change the settings or the allowed addresses (the list is replaced each time).
   For a change to the units or the rules, move the clone to a commit you have read and run it again: a release never places them. A run
   that fails leaves the rules that were in place.
-- `cert` again renews the certificate.
+- `install` also places `sala-screen-cert.timer`, and a root-owned copy of the script in `/usr/local/sbin` for it to run. Each week it
+  runs `tailscale cert --min-validity 720h` for `SALA_SCREEN_NAME`, so a certificate with less than 30 days left is renewed, and the proxy
+  restarts only when the certificate or its key changed. `cert` does the same by hand.
+- A failed renewal fails `sala-screen-cert.service`, and the operator's `~/salamander` posts it to stackshot (`sala job alert`); the next
+  good run closes it. Without that checkout there, only the unit and its journal show it.
+- An existing setup gets the timer by moving the clone to a commit that has it and running `install` again, with the same `--allow` and
+  `--closed`.
 - An emergency sign-in link: `sudo -u sala-screen env HOME=/var/lib/sala-screen python3 -I
   /opt/sala-screen/checkout/web/src/sala_web/emergency.py`.
 

@@ -19,6 +19,10 @@ RULE=$ROOT/etc/polkit-1/rules.d/50-sala-screen.rules
 SERVICES=(sala-screen-web.service sala-screen-proxy.service)
 UPDATE=sala-screen-update.service
 FIREWALL=sala-screen-firewall.service
+RENEW=sala-screen-cert.service
+TIMER=sala-screen-cert.timer
+SELF=$ROOT/usr/local/sbin/sala-screen-account   # install's copy of this script, which the renewal runs
+MIN_VALIDITY=720h   # `tailscale cert` renews in this run when less than this is left; without it, the cached one is handed back
 DROPIN=sala-screen-nftables.conf   # loads the limits again after a start of nftables.service
 DROPPED=$SYSTEMD/nftables.service.d/50-sala-screen.conf
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -41,7 +45,7 @@ usage() {
     cat <<'USAGE'
 usage: sudo bash sala-screen-account install [--settings DIR] [--allow ADDRESS:PORT]... [--closed PATH]... [--operator NAME]
        sudo bash sala-screen-account cert NAME
-       sudo bash sala-screen-account remove
+       sudo bash sala-screen-account renew | report | remove
 
   Run it from a root-owned clone at a reviewed commit; it refuses a copy that another account can change.
 
@@ -53,7 +57,9 @@ usage: sudo bash sala-screen-account install [--settings DIR] [--allow ADDRESS:P
            --closed    a file or folder neither account may read, such as another server's settings, keys or database sign-in; the
                        install stops when one can. The operator's home is always checked
            --operator  the account that releases start the update as, and whose home is closed (default: the one that ran sudo)
-  cert     fetch NAME's tailnet certificate into /etc/sala-screen
+  cert     fetch NAME's tailnet certificate into /etc/sala-screen; the proxy restarts only when it changed
+  renew    cert for the SALA_SCREEN_NAME of the settings, what the weekly timer runs
+  report   the renewal's result, to the operator's `sala job alert` (the unit runs it)
   remove   delete the accounts, their homes, the checkout, the settings, the units and the rules
 USAGE
 }
@@ -234,7 +240,7 @@ check_ca() {
             || die "SALA_SCREEN_SESSION_CA names neither a file in the settings folder nor one only root can change that $ACCOUNT can read; nothing was taken over"
         return
     fi
-    [[ " env env.raw operator firewall.nft screen.crt screen.key ${FILES[*]} " != *" $base "* ]] \
+    [[ " env env.raw operator firewall.nft screen.crt screen.key proxy-restart-due ${FILES[*]} " != *" $base "* ]] \
         || die "SALA_SCREEN_SESSION_CA takes a file name of its own; nothing was taken over"
     take "$1" "$2/$base" > "$SCRATCH/$base" || rc=$?
     case "$rc" in
@@ -286,7 +292,7 @@ install_account() {
     [[ $operator =~ ^[a-z_][a-z0-9_-]*$ && $operator != root && $operator != "$ACCOUNT" && $operator != "$BUILDER" ]] \
         || die "name the operator with --operator"
     ophome=$(home_of "$operator"); [ -d "$ophome" ] || die "$operator has no home folder"
-    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "$DROPIN" "$WALLS"; do
+    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "$RENEW" "$TIMER" "$DROPIN" "$WALLS"; do
         [ -f "$HERE/$unit" ] || die "there is no $HERE/$unit; run this from a clone"
         root_only "$HERE/$unit"
     done
@@ -306,7 +312,7 @@ install_account() {
     make_account "$BUILDER" "$OPT"
     chmod 700 "$HOME_DIR"
     chmod 755 "$OPT"
-    mkdir -p "$ETC" "$SYSTEMD" "${RULE%/*}"
+    mkdir -p "$ETC" "$SYSTEMD" "${RULE%/*}" "${SELF%/*}"
     chown "root:$ACCOUNT" "$ETC"
     chmod 750 "$ETC"
     printf '%s\n' "$operator" > "$ETC/operator"
@@ -326,7 +332,9 @@ install_account() {
     rules "$(id -u "$ACCOUNT")" "$(id -u "$BUILDER")" ${allow[@]+"${allow[@]}"} > "$SCRATCH/firewall.nft"
     nft -c -f "$SCRATCH/firewall.nft" || die "nft refuses the rules; the ones in place stay"
     place firewall.nft
-    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL"; do
+    cp "$HERE/${0##*/}" "$SELF"
+    chmod 755 "$SELF"
+    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "$RENEW" "$TIMER"; do
         cp "$HERE/$unit" "$SYSTEMD/$unit"
         chmod 644 "$SYSTEMD/$unit"
     done
@@ -338,12 +346,14 @@ install_account() {
 
     systemctl daemon-reload
     systemctl enable "$FIREWALL" "${SERVICES[@]}"
+    systemctl enable --now "$TIMER"
     systemctl reload-or-restart "$FIREWALL" || die "$FIREWALL failed (journalctl -u $FIREWALL)"
     # the code is fetched, and the services (re)started where their settings are there, the same way a release does it
     systemctl start "$UPDATE" || die "$UPDATE failed (journalctl -u $UPDATE -u ${SERVICES[0]} -u ${SERVICES[1]})"
 
     echo "$ACCOUNT and $BUILDER are set up. Root-owned, placed by this run and never by a release:"
-    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL"; do echo "  $SYSTEMD/$unit"; done
+    for unit in "${SERVICES[@]}" "$UPDATE" "$FIREWALL" "$RENEW" "$TIMER"; do echo "  $SYSTEMD/$unit"; done
+    echo "  $SELF"
     printf '  %s\n' "$DROPPED" "$RULE" "$ETC/operator" "$ETC/firewall.nft"
     for tool in env "${FILES[@]}" screen.crt screen.key; do [ ! -e "$ETC/$tool" ] || echo "  $ETC/$tool"; done
     echo "$BUILDER's, moved by releases and only read by the server:"
@@ -357,10 +367,36 @@ fetch_cert() {
     check_account "$ACCOUNT" "$HOME_DIR"
     [ -d "$ETC" ] || die "run install first"
     make_scratch
-    tailscale cert --cert-file "$SCRATCH/screen.crt" --key-file "$SCRATCH/screen.key" "$name"
-    for file in screen.crt screen.key; do place "$file"; done
+    tailscale cert --min-validity "$MIN_VALIDITY" --cert-file "$SCRATCH/screen.crt" --key-file "$SCRATCH/screen.key" "$name"
+    # a restart drops the open streams, so only for a new pair. The mark, made before the pair is placed, outlives a restart that
+    # failed or a run that was killed: the next run restarts the proxy although the files are the same by then
+    if ! cmp -s "$SCRATCH/screen.crt" "$ETC/screen.crt" || ! cmp -s "$SCRATCH/screen.key" "$ETC/screen.key"; then
+        : > "$ETC/proxy-restart-due"
+        for file in screen.crt screen.key; do place "$file"; done
+    elif [ ! -e "$ETC/proxy-restart-due" ]; then
+        echo "the certificate has not changed"
+        return
+    fi
     systemctl restart "${SERVICES[1]}"
+    rm "$ETC/proxy-restart-due"
     echo "certificate written to $ETC"
+}
+
+renew_cert() {
+    local name
+    name=$(sed -n 's/^[ \t]*SALA_SCREEN_NAME=//p' "$ETC/env" | tail -n 1 | tr -d "\"' \t")
+    [ -n "$name" ] || die "$ETC/env has no SALA_SCREEN_NAME"
+    fetch_cert "$name"
+}
+
+# A system unit cannot write the operator's alert state, so root hands its result over, as the job walls' hook does.
+report_renewal() {
+    local operator home result=${SERVICE_RESULT:-success} verb=ok
+    operator=$(cat "$ETC/operator")
+    home=$(home_of "$operator")
+    [ "$result" = success ] || verb=failed
+    cd /
+    runuser -u "$operator" -- env HOME="$home" SERVICE_RESULT="$result" "$home/salamander/bin/salamander" job alert "$verb" "$RENEW"
 }
 
 remove_account() {
@@ -369,6 +405,7 @@ remove_account() {
     cd /
     # the right to start an update goes first
     rm -f "$RULE"
+    [ ! -e "$SYSTEMD/$TIMER" ] || systemctl disable --now "$TIMER"
     for unit in "$UPDATE" "${SERVICES[@]}"; do
         [ ! -e "$SYSTEMD/$unit" ] || { systemctl disable --now "$unit" 2>/dev/null || systemctl stop "$unit"; }
     done
@@ -383,8 +420,8 @@ remove_account() {
     done
     # the limits go last, after the last of the accounts' processes
     [ ! -e "$SYSTEMD/$FIREWALL" ] || systemctl disable --now "$FIREWALL"
-    for unit in "$UPDATE" "${SERVICES[@]}" "$FIREWALL"; do rm -f "$SYSTEMD/$unit"; done
-    rm -f "$DROPPED"
+    for unit in "$UPDATE" "${SERVICES[@]}" "$FIREWALL" "$RENEW" "$TIMER"; do rm -f "$SYSTEMD/$unit"; done
+    rm -f "$DROPPED" "$SELF"
     [ ! -d "${DROPPED%/*}" ] || rmdir --ignore-fail-on-non-empty "${DROPPED%/*}"
     rm -rf "$OPT" "$ETC"
     systemctl daemon-reload
@@ -394,7 +431,7 @@ remove_account() {
 verb=${1:-}; [ $# = 0 ] || shift
 case "$verb" in
     -h|--help|help) usage; exit 0 ;;
-    install|cert|remove) ;;
+    install|cert|renew|report|remove) ;;
     *) usage >&2; exit 2 ;;
 esac
 [ "$(id -u)" = 0 ] || die "run it with sudo"
@@ -402,5 +439,7 @@ root_only "$0"
 case "$verb" in
     install) install_account "$@" ;;
     cert) fetch_cert "$@" ;;
+    renew) renew_cert ;;
+    report) report_renewal ;;
     remove) remove_account ;;
 esac
