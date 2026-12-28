@@ -956,7 +956,8 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
     if [ "$rc" = 0 ]; then lane=$(lane_row "$lead"); [ -n "$lane" ] || { op_bad "'$lead' has no lane row: the engineer takes its lead's own lane, so nothing is spawned (sala lane <lane> $lead sets one)"; rc=14; }; fi
     if [ "$rc" = 0 ]; then   # <lead>-N, N the lowest free number from 2 (spawn's registry of live and recorded names); a name another auto marker holds counts as taken
         held=""; for f in "$SALA_AUTO_DIR"/*; do op_auto_valid "$f" && held="$held,$(basename "$f")"; done
-        name=$("$SALA_BIN" spawn --suggest-name --project "$project" --role back --numbered-of "$lead" --except "${held#,}" 2>/dev/null) && agent_name_ok "$name" || { op_bad "no free engineer name for $project (sala spawn --suggest-name --project $project --role back --numbered-of $lead)"; rc=15; }
+        local ask=("$SALA_BIN" spawn --suggest-name --project "$project" --role back --numbered-of "$lead" --except "${held#,}") why
+        name=$("${ask[@]}" 2>/dev/null) && agent_name_ok "$name" || { why=$("${ask[@]}" 2>&1 >/dev/null | tail -n 1); op_bad "no free engineer name for $project${why:+: $why} (sala spawn --suggest-name --project $project --role back --numbered-of $lead)"; rc=15; }
     fi
     if [ "$rc" = 0 ] && [ -e "$SALA_AUTO_DIR/$name" ]; then op_bad "'$name' already has an auto marker"; rc=15; fi
     if [ "$rc" = 0 ] && prior=$(op_auto_unread "$name"); then op_bad "'$name' is not queued again for a day: its last auto spawn (op $prior) ended with stackshot's yes to the registration and no record of the name"; rc=15; fi

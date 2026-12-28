@@ -12,6 +12,7 @@
 name="${1:-}"; case "$name" in ''|-*) die "usage: salamander adopt NAME";; esac
 [ $# -eq 1 ] || die "usage: salamander adopt NAME"
 ops_guard adopt "$name"
+name_start_ok "$name" || die "'$name': not adopted — $NAME_WHY"
 ledger_frozen_die adopt   # a recycle or reboot holds the pane map
 [ "$name" = "$SALA_RC_SESSION" ] && die "'$name' is the Remote Control server — it is never in the pane map"
 is_shell_session "$name" && die "'$name' is the web UI's shell, a plain bash and not a Claude session — it is never in the pane map"

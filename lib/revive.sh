@@ -507,6 +507,8 @@ for s in ${ONLY_LIST[@]+"${ONLY_LIST[@]}"}; do
         [ -n "$RELAUNCH_CWD" ] || die "no tmux session '$s'"
         CWD_MISSING=1   # created in the folder further down, as restore creates one in its row's
     fi
+    # a name this machine does not start: a lone --only refuses outright (before a tmux session is made for it); among several, the sweep skips that one and says why
+    [ ${#ONLY_LIST[@]} -gt 1 ] || name_start_ok "$s" || die "$s: --only refused — $NAME_WHY"
     [ -z "$RELAUNCH_CWD" ] || ! is_sleeping "$s" || die "$(no_relaunch_line "$s") — --only refused; wake it there instead: salamander wake --only $s --cwd $(cwd_quote "$RELAUNCH_CWD")"
     # managed outside sala (common.sh, no_relaunch): `--only` names it, so it refuses outright rather than sweeping nothing
     no_relaunch "$s" && die "$(no_relaunch_line "$s") — --only refused; $(no_relaunch_fix "$s" "relaunch it the way it was launched, or take it out of SALA_NO_RELAUNCH")"

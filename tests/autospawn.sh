@@ -423,6 +423,14 @@ call ops#506 projects/numb gamma-numb-engineer-2; NB1=$(nameof)
 call ops#507 projects/numc gamma-numc-engineer-2; NC1=$(nameof)
 [ "$RC" = 0 ] && [ "$NC1" = gamma-numc-engineer-2-2 ] && ok "a lead named <x>-2 where <x> is no lead: the whole name is the base" || bad "lead -2 alone: rc=$RC name=$NC1 — $OUT"
 resetauto
+# the machine's name lists (tests/nameown.sh has the rest): the door passes over a number another machine owns, and a refusal says which list
+printf 'gamma-numa-engineer-2\n' > "$HOME/never-names"; : > "$HOME/only-names"
+SALA_NEVER_START_FILE="$HOME/never-names" call ops#508 projects/numa gamma-numa-engineer; NL1=$(nameof)
+[ "$RC" = 0 ] && [ "$NL1" = gamma-numa-engineer-3 ] && ok "a number on the never-start list is passed over (-3)" || bad "never-start: rc=$RC name=$NL1 — $OUT"
+resetauto; S0=$(state)
+SALA_ONLY_START_FILE="$HOME/only-names" call ops#509 projects/numa gamma-numa-engineer
+[ "$RC" = 15 ] && [ "$(state)" = "$S0" ] && grep -qF 'only-these-names list' <<< "$OUT" && ok "an only-these list that holds no engineer name refuses the door, saying which list; nothing queued" || bad "only-these: rc=$RC $(state) — $OUT"
+resetauto
 # model and effort: the lead's own row, read at queue time; none recorded means neither flag
 call ops#510 projects/nume gamma-nume-engineer; OPM0=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
 [ "$RC" = 0 ] && [ "$(mvals "$OPM0" arg | sed -n 8,9p | paste -sd' ' -)" = "--lane subscription-1" ] && [ "$(mvals "$OPM0" arg | wc -l)" = 9 ] && ok "a lead with no model row: no --model, no --effort (the spawn's own default)" || bad "no row: rc=$RC args=$(mvals "$OPM0" arg | paste -sd' ' -)"
