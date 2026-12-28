@@ -1,7 +1,9 @@
-"""A notice the CLI writes into the chat session is never drawn as the owner's message, in a headless Chromium (skipped when none is installed).
+"""A notice the CLI writes into the chat session is never drawn as the owner's message, in a headless Chromium
+(skipped when none is installed).
 
-The CLI hands such a notice to the prompt hook as if it were a prompt, and the payload says nothing of who wrote it. One is stored before the page opens as the
-owner's (what the store holds from before the rule knew it) and the rest arrive while it is open, each as the CLI records it: a transcript line it marks as its own
+The CLI hands such a notice to the prompt hook as if it were a prompt, and the payload says nothing of who
+wrote it. One is stored before the page opens as the owner's (what the store holds from before the rule knew
+it) and the rest arrive while it is open, each as the CLI records it: a transcript line it marks as its own
 (isMeta, promptSource "system") and the hook's write to the store. All words invented."""
 
 from __future__ import annotations
@@ -51,7 +53,8 @@ def test_a_harness_notice_is_not_the_owners_bubble_in_history_or_live(served, br
         transcript_file(served).write_text("".join(json.dumps(e) + "\n" for e in lines))
 
     def injected(text: str, n: int) -> dict:
-        return {"type": "user", "uuid": f"notice-{n}", "isMeta": True, "promptSource": "system", "message": {"role": "user", "content": text}}
+        message = {"role": "user", "content": text}
+        return {"type": "user", "uuid": f"notice-{n}", "isMeta": True, "promptSource": "system", "message": message}
 
     recorded(human(ASKED, 1))
     recorded(injected(OLD_NOTICE, 0))
@@ -67,6 +70,7 @@ def test_a_harness_notice_is_not_the_owners_bubble_in_history_or_live(served, br
         recorded(injected(text, n + 1))
         CS.write_input(root, NAME, text, "hook-prompt", ts_ms=now + n)
     recorded(human(LATER, 20))
-    CS.write_input(root, NAME, LATER, "hook-prompt", ts_ms=now + len(NOTICES))      # typed after them: once it shows, the notices have arrived too
+    # typed after them: once it shows, the notices have arrived too
+    CS.write_input(root, NAME, LATER, "hook-prompt", ts_ms=now + len(NOTICES))
     assert wait_for(browser, f"{MINE}.includes({LATER!r})", 15.0), browser.evaluate(MINE)
     assert [w for w in NEEDLES if w in browser.evaluate(MINE)] == [], browser.evaluate(MINE)
