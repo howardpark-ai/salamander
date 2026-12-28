@@ -68,6 +68,56 @@ OUT=$(tick 2 2>&1)
 [ -z "$(left)" ] && [ ! -e "$BASE/h2/.local/state/salamander/moves-in/.arrivals/$N-o" ] && [ "$(record $N-o)" = "box-1 owned" ] && ok "dropped, and the record is still box-1's" || bad "orphan: $OUT $(state o 50)"
 drop o
 
+echo "== a staged copy whose move never comes to anything: the watch does not run settle at every tick for it"
+S2W="$BASE/h2/.local/state/salamander"; L2="$BASE/h2/.claude"
+kept() { grep -c "$N-r: a copy is staged here" "$L2/salamander-move.log" 2>/dev/null; }   # one line a settle run
+ticks() { local i; for ((i = 0; i < $1; i++)); do sala 2 watch --moves >/dev/null 2>&1; done; }
+later() { touch -d "$1 ago" "$S2W/movesettle.tries" 2>/dev/null; }   # as if the last run were that long ago
+new r 55 || exit 1
+SALA_MOVE_STOP_AT=after-stage sala 1 move $N-r --to box-2 >/dev/null 2>&1
+ticks 8
+n=$(kept)
+[ "$n" = 3 ] && ok "eight ticks: three settle runs" || bad "eight ticks ran settle $n times"
+grep -q "still unfinished after 3 settle runs" "$L2"/salamander-watch.log && ok "and the watch log says it is still unfinished" || bad "nothing in the watch log"
+later '31 minutes'; ticks 2
+[ "$(kept)" = 4 ] && ok "it is run again once the gap has passed" || bad "after the gap: $(kept) runs"
+for i in 1 2 3 4 5 6; do later '1 hour'; ticks 1; done
+n=$(kept); later '31 minutes'; ticks 1
+[ "$(kept)" = $((n + 1)) ] && ok "and the gap stays at half an hour or less" || bad "the gap grew: $n runs, then $(kept)"
+touch "$BASE/srv/down"; later '31 minutes'; ticks 4; rm -f "${BASE:?}/srv/down"
+grep -q "$N-r.*stays as it is" "$L2/salamander-move.log" && ok "a run that fails says so in the move log" || bad "no failure logged"
+record_put $N-r box-2 owned 4   # the commit lands, and the source is not heard from: nothing on box-2 changes
+later '31 minutes'; ticks 1
+waitfor "[ \"\$(claudes 2 $(uuid 55))\" = 1 ]" 40
+[ "$(claudes 2 "$(uuid 55)")" = 1 ] && [ ! -e "$S2W/moves-in/.arrivals/$N-r" ] && ok "a later run finishes it" || bad "not finished: $(state r 55)"
+sala 1 move --settle $N-r >/dev/null 2>&1
+settled r 55 2 && ok "and it ends moved" || bad "end: $(state r 55)"
+drop r
+
+echo "== a new unfinished move is settled at once, whatever an older one has used up"
+new r2 56 || exit 1; new r3 57 || exit 1
+SALA_MOVE_STOP_AT=after-stage sala 1 move $N-r2 --to box-2 >/dev/null 2>&1
+ticks 6
+SALA_MOVE_STOP_AT=after-stage sala 1 move $N-r3 --to box-2 >/dev/null 2>&1
+ticks 1
+grep -q "$N-r3: a copy is staged here" "$L2/salamander-move.log" && ok "the next tick runs settle for it" || bad "not run for the new one"
+sala 1 move --settle $N-r2 >/dev/null 2>&1; sala 1 move --settle $N-r3 >/dev/null 2>&1; ticks 1
+[ -z "$(left)" ] && ok "both are dropped once their source undoes them" || bad "left: $(left)"
+drop r2; drop r3
+
+echo "== move-recv check takes an input of a bounded size"
+new big 58 || exit 1
+cat > "$BASE/at-check" <<HOOK
+cat > "$BASE/spec"; exec < "$BASE/spec"
+HOOK
+sala 1 move $N-big --to box-2 --dry-run >/dev/null 2>&1
+rm -f "${BASE:?}/at-check"
+OUT=$(sala 2 move-recv check $N-big < "$BASE/spec" 2>&1)
+[ "$OUT" = "ok box-2" ] || bad "the plain spec was not taken: $OUT"
+OUT=$({ cat "$BASE/spec"; head -c 100000 /dev/zero | tr '\0' '\n'; } | sala 2 move-recv check $N-big 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "input is over" && ok "an oversized one is refused" || bad "oversized (rc=$rc): $OUT"
+drop big
+
 echo "== a commit write that lands late: the source takes the record back before it discards anything"
 new l 54 || exit 1
 touch "$BASE/srv/late"
