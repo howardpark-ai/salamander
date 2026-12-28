@@ -42,7 +42,7 @@
 #SALA_PROMISE_ALERT_MINUTES=    # web UI: how long an answer promised in the chat (a promise record) may stay open before the lead of the session's project is told, once (never the owner, never the session itself). An alert delay only: the record stays open until the chat shows the answer. Default: 60
 # web UI: notifications (Web Push). Nothing is sent until a browser or the Android app turns them on (sidebar, Settings, Notifications), nor while a sala page is visible on any device. A change applies within seconds, no restart
 #SALA_PUSH_YOURMOVE=on            # a new item on the Your move list: on | off
-#SALA_PUSH_REPLIES=chat           # session replies: chat (every message from the session that the chat view shows, progress lines and questions included; in other sessions the final answer to a turn you typed) | mine (only final answers to turns you typed) | all (every final reply of every session) | off
+#SALA_PUSH_REPLIES=chat           # session replies: chat (every message from the session that the chat view shows, progress lines and questions included; in other sessions the final answer to a turn you typed) | mine (only final answers to turns you typed) | all (every final reply of every session) | off; only sessions sala registered ring
 #SALA_PUSH_SCHEDULED=on           # the reply to a scheduled turn ([scheduled-turn]): on | off
 #SALA_PUSH_PREVIEW=line           # what a notification shows: line (the reply's or item's first line) | kind (only what kind of event it is)
 #SALA_PUSH_QUIET=off              # quiet hours in SALA_TZ's zone: off | HH:MM-HH:MM, e.g. 23:00-07:00 (may cross midnight). What happens in them is sent once, combined, when they end

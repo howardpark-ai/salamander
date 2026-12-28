@@ -8,7 +8,7 @@ import os
 import threading
 from types import SimpleNamespace
 from sala_web import outbox as OB
-from helpers_outbox_send import NAME, env  # noqa: F401  (the fixture)
+from helpers_outbox_send import NAME, SID, env  # noqa: F401  (the fixture)
 
 RID = "demo-id-1"
 
@@ -20,7 +20,9 @@ def registry(env, *rows):
 
 
 def row(rid, name, aliases=()):
-    return {"id": rid, "name": name, "pane": name, "state": "live", "aliases": list(aliases), "transcripts": []}
+    """A registry row: demo-id-2 has the conversation of the tests' second live process, any other that of the first."""
+    return {"id": rid, "name": name, "pane": name, "state": "live", "aliases": list(aliases),
+            "transcripts": [{"id": "demo-id-3" if rid == "demo-id-2" else SID}]}
 
 
 def texts(env, ref):

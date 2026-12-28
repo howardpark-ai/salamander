@@ -1,10 +1,10 @@
 """The reconcile job: the last reply of a session that died before its Stop hook ran, put into the chat store.
 
 The Stop hook writes a reply into the session's store file (chatstore.py) the moment the reply is written. A session killed first leaves the reply in its Claude
-transcript only. Once a minute this job looks at every session that has no live process (a registry row whose process is gone, or a sleeping session), reads the
+transcript only. Once a minute this job looks at every registered session that has no live process (a CLI record whose process is gone, or a sleeping session), reads the
 LAST reply from the end of its transcript (never the whole file), and when no store line holds that reply appends it as a line marked `recovered` (src "reconcile").
 
-What it never does: touch a session with a live process (its hook is still to come); double a reply the hook wrote (the words are compared with the store's end,
+What it never does: write the reply of a run sala never registered, whatever its name; touch a session with a live process (its hook is still to come); double a reply the hook wrote (the words are compared with the store's end,
 once here and again under the store's file lock when it writes, so a hook write that lands in between is seen); fill in a reply that was refused when it was written (that
 line is in the store as refused and its words match, so it counts as stored); recover into a session that has no store file or a reply older than the file's first
 line (the store had not begun then, and a reply from before it is not a lost one); read more than the end of a transcript.
@@ -63,48 +63,43 @@ def last_reply(path: Path, first: int = TAIL_FIRST, cap: int = TAIL_CAP) -> dict
 
 
 def dead_sessions(settings) -> list[SimpleNamespace]:
-    """The sessions with no live process: (name, session_id, cwd). A registry row whose process is gone (a killed session leaves its row) and a sleeping session
-    (sala ended its claude on purpose). A name or a conversation a live process has is never listed; a name with several dead rows is listed once, with the row whose
-    transcript changed last."""
-    live_names: set[str] = set()
-    live_ids: set[str] = set()
-    dead: list[dict] = []
-    try:
-        files = list(Path(settings.sessions_dir).glob("*.json"))
-    except OSError:
-        files = []
-    for f in files:
+    """The registered sessions with no live process: (name, session_id, cwd). A CLI record whose process is gone (a
+    killed session leaves its record) and a sleeping session (sala ended its claude on purpose). A dead process has no
+    pane to ask, so its conversation id alone says whose reply it left (the `transcripts` of a row of sala's registry),
+    never the name it ran under: a run sala never registered is not listed. Neither is a session with a live process,
+    nor a retired one whose name another session has now. A session with several dead records is listed once, with the
+    conversation whose transcript changed last."""
+    root = Path(settings.sala_state_dir)
+    row_of = S.by_conversation(S.load_registry_rows(root / "sessions.json"))
+    live = S.read_live_sessions(settings)
+    running = {s.agent_id for s in live if s.agent_id}
+    ended: list[tuple[object, object]] = []      # (conversation id, cwd)
+    for f in Path(settings.sessions_dir).glob("*.json"):
         try:
             d = json.loads(f.read_text())
-            pid = int(d["pid"])
-        except (OSError, ValueError, KeyError, TypeError):
+            if not S.pid_alive(int(d["pid"]), d.get("procStart")):
+                ended.append((d.get("sessionId"), d.get("cwd")))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        if not isinstance(d, dict):
-            continue
-        if S.pid_alive(pid, d.get("procStart")):
-            if isinstance(d.get("name"), str):
-                live_names.add(d["name"])
-            if isinstance(d.get("sessionId"), str):
-                live_ids.add(d["sessionId"])
-        else:
-            dead.append(d)
-    out: dict[str, tuple[float, SimpleNamespace]] = {}
-    rows = [(d.get("name"), d.get("sessionId"), d.get("cwd", "")) for d in dead]
-    live = [SimpleNamespace(name=n, session_id="") for n in live_names] + [SimpleNamespace(name="", session_id=i) for i in live_ids]      # all read_sleeping_sessions asks of a row
     try:
-        rows += [(s.name, s.session_id, s.cwd) for s in S.read_sleeping_sessions(settings, live)]
-    except Exception as e:      # noqa: BLE001 - the sleepers are an extra; the registry rows still count
+        ended += [(s.session_id, s.cwd) for s in S.read_sleeping_sessions(settings, live)]
+    except Exception as e:      # noqa: BLE001 - the sleepers are an extra; the dead records still count
         log.warning("reconcile: sleeping list failed: %s", type(e).__name__)
-    for name, sid, cwd in rows:
-        if not isinstance(name, str) or not name or not isinstance(sid, str) or not sid or name in live_names or sid in live_ids:
+    out: dict[str, tuple[float, SimpleNamespace]] = {}
+    for sid, cwd in ended:
+        row = row_of.get(sid) if isinstance(sid, str) else None
+        if row is None or row["id"] in running or not isinstance(row.get("name"), str):
             continue
-        path = TR.transcript_path(Path(settings.projects_dir), cwd if isinstance(cwd, str) else "", sid)
+        if (CS._writer_row(root, row["name"]) or {}).get("id") != row["id"]:
+            continue      # the store files the name under another session now
+        cwd = cwd if isinstance(cwd, str) else ""
+        path = TR.transcript_path(Path(settings.projects_dir), cwd, sid)
         try:
             mtime = path.stat().st_mtime if path else -1.0
         except OSError:
             mtime = -1.0
-        if name not in out or mtime > out[name][0]:
-            out[name] = (mtime, SimpleNamespace(name=name, session_id=sid, cwd=cwd if isinstance(cwd, str) else ""))
+        if row["id"] not in out or mtime > out[row["id"]][0]:
+            out[row["id"]] = (mtime, SimpleNamespace(name=row["name"], session_id=sid, cwd=cwd))
     return [v[1] for v in out.values()]
 
 
