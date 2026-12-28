@@ -396,3 +396,9 @@ def test_an_image_that_will_not_decode_says_so_not_a_broken_icon(root, served, b
     got = browser.evaluate(PROBE.replace("__N__", "1"))
     (box,) = got["boxes"]
     assert not box["hasImg"] and box["missing"].startswith("image not shown: ") and box["caption"] == "photo", got
+
+
+def test_route_gives_each_refusal_a_code_the_page_can_word(client):
+    for url, code in ((md_url(0, 1), "imgHidden"), (md_url(0, 2), "imgNotImage"), (md_url(0, 3), "imgNotFound"),
+                      (md_url(0, 4), "imgOutside"), (md_url(0, 5), "imgNotNamed")):
+        assert client.get(url).json().get("code") == code, url

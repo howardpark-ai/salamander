@@ -220,7 +220,8 @@ def test_a_number_not_offered_and_a_bad_body_send_nothing(pane):
 
 def test_no_question_open_sends_nothing(pane):
     pane["screen"] = (FIX / "capture-empty.txt").read_text()
-    assert pane["answer"]({"expect": "x", "key": "1"}).status_code == 409 and pane["sent"] == []
+    r = pane["answer"]({"expect": "x", "key": "1"})
+    assert r.status_code == 409 and pane["sent"] == [] and r.json().get("code") == "noQuestion"
 
 
 # ---------- several answers
@@ -251,6 +252,7 @@ def test_a_key_that_the_pane_ignores_stops_before_enter(pane):
     pane["ignore"].add("3")
     r = pane["answer"]({"expect": text, "picks": [1, 3]})
     assert r.status_code == 409 and "Submit was not pressed" in r.json()["error"]
+    assert r.json().get("code") == "choicesNotSet"
     assert "Enter" not in pane["sent"]
 
 
@@ -335,6 +337,7 @@ def test_a_preview_answer_whose_focus_does_not_move_presses_no_enter(pane):
     pane["open_preview"](moves=False)
     r = pane["answer"]({"expect": pane["card"]()["text"], "key": "2"})
     assert r.status_code == 409 and "Enter not pressed" in r.json()["error"]
+    assert r.json().get("code") == "focusStuck" and r.json()["option"]
     assert pane["sent"] == ["2"] and pane.get("chosen") is None
 
 
