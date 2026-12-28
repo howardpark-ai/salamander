@@ -4,6 +4,7 @@ In a headless Chromium, with the stand-in board of helpers_chat_answer_ui.py.
 Held here:
   - at the thread's end, a frame in view that grows or shrinks stays where it is, and so does one under another card
     that changes;
+  - of two frames in view, the one being pressed for the first time or last tapped stays put while the other grows;
   - a frame made again for an item (a newer reply takes the card) starts at the height the last one said, not at the
     first guess;
   - a frame that says its question changed keeps its room until the new question says its own height;
@@ -13,7 +14,7 @@ Held here:
 
 from __future__ import annotations
 
-from helpers_chat_answer_ui import Frames, frames, own_setup, ready, wait  # noqa: F401  (fixtures)
+from helpers_chat_answer_ui import Frames, frames, own_setup, ready, until, wait  # noqa: F401  (fixtures)
 from helpers_chat_layer_ui import append
 from helpers_v3_strip_ui import open_answer_v3
 from test_chat_answer_ui import CARDS, card_frame, say
@@ -133,6 +134,58 @@ def test_a_press_lands_on_the_same_spot_while_frames_above_and_below_load_late_a
     for i, height in ((0, 520), (2, 440), (0, 90), (2, 60)):
         grow(browser, i, height)
         assert pressed(browser, x, y) == was, (i, height, was, pressed(browser, x, y))
+
+
+def touch(browser, kind: str, at: list | None = None) -> None:
+    browser.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": at[0], "y": at[1]}] if at else []})
+
+
+def taps(frames) -> list:
+    return [d["item"] for d in frames.heard if d.get("tapped")]
+
+
+def two_frames(browser, served, monkeypatch, frames, upper_top: int) -> list:
+    """Two cards' frames in view, the upper one's top `upper_top` px under the pane's; a point on the lower one."""
+    open_answer(browser, served, monkeypatch, [frames.row(1), frames.row(2, "Pick a venue")],
+                replies=(LONG + "\n\nitem#1 is ready.\n[card: item#1]", "item#2 too.\n[card: item#2]", LONG))
+    ready(frames, "1")
+    ready(frames, "2")
+    wait(browser, f"{card_frame(0)}.style.height === '200px' && {card_frame(1)}.style.height === '200px'")
+    settle(browser)
+    browser.evaluate(f"(() => {{ const p = document.querySelector('#chat-pane'); p.scrollTop += {card_frame(0)}"
+                     f".getBoundingClientRect().top - p.getBoundingClientRect().top - ({upper_top}); }})()")
+    settle(browser)
+    return browser.evaluate(f"(() => {{ const r = {card_frame(1)}.getBoundingClientRect(); "
+                            "return [Math.round(r.left + 30), Math.round(r.top + 20)]; })()")
+
+
+def test_a_first_press_on_the_lower_frame_lands_while_the_upper_one_grows(served, browser, monkeypatch, frames):
+    point = two_frames(browser, served, monkeypatch, frames, -83)
+    at = top(browser, 1)
+    touch(browser, "touchStart", point)
+    grow(browser, 0, 420)
+    touch(browser, "touchEnd")
+    until(lambda: taps(frames) == ["2"], "the tap in the lower frame", 5)
+    assert abs(top(browser, 1) - at) <= 1, (at, top(browser, 1))
+
+
+def test_the_frame_last_tapped_stays_put_though_another_is_more_in_view(served, browser, monkeypatch, frames):
+    two_frames(browser, served, monkeypatch, frames, 0)
+    browser.evaluate(f"(() => {{ const p = document.querySelector('#chat-pane'); p.scrollTop += {card_frame(1)}"
+                     ".getBoundingClientRect().bottom - p.getBoundingClientRect().bottom - 80; })()")
+    settle(browser)
+    assert browser.evaluate(f"{card_frame(0)}.getBoundingClientRect().bottom > "
+                            "document.querySelector('#chat-pane').getBoundingClientRect().top")
+    point = browser.evaluate(f"(() => {{ const r = {card_frame(1)}.getBoundingClientRect(); "
+                             "return [Math.round(r.left + 30), Math.round(r.top + 20)]; })()")
+    touch(browser, "touchStart", point)
+    touch(browser, "touchEnd")
+    until(lambda: taps(frames) == ["2"], "the tap in the lower frame", 5)
+    settle(browser)
+    at = top(browser, 1)
+    for height in (420, 120):
+        grow(browser, 0, height)
+        assert abs(top(browser, 1) - at) <= 1, (height, at, top(browser, 1))
 
 
 def test_the_jump_button_never_lies_over_a_cards_frame(served, browser, monkeypatch, frames):
