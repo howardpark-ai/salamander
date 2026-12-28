@@ -62,7 +62,8 @@ NOT_LIVE = "no live session with that pid"
 NO_PANE = "session has no tmux pane on record"
 TMUX_FAILED = "tmux failed: {detail}"
 # Every refusal the route answers, with the "code" it sends beside the sentence: the page words it in its own language by
-# that code (static/app.js SEND_NOW_WHY, the keys app.sendnow.why.<code>, whose English is the sentence here).
+# that code (static/app.js SEND_NOW_WHY, the keys app.sendnow.why.<code>, whose English is the sentence here, tmux's
+# excepted: the page does not show what tmux said).
 CODES = {
     CROSS_ORIGIN: "crossOrigin", NOT_JSON: "notJson", NOT_LIVE: "notLive", NO_PANE: "noPane", TMUX_FAILED: "tmux",
     JUST_PRESSED: "again", NOT_READY["dialog"]: "dialog", NOT_READY["draft"]: "draft", NOT_READY["noInput"]: "noInput",
