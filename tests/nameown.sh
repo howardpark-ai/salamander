@@ -112,5 +112,86 @@ SALA_NEVER_START_FILE=$NEVER run restore scratch-plain --dry-run
 echo "== a move's receiving side"
 SALA_OWNER_GATE=on never move-recv check scratch-owned < /dev/null; refused "move-recv check answers no" "no 'scratch-owned' is on this machine's never-start list"
 
+echo "== a never-start list written with commas, quotes, a BOM, CR endings or capitals still refuses"
+L="$HOME/form-names"
+form() {  # <label> <printf format of the file>
+    printf "$2" > "$L"; SALA_NEVER_START_FILE=$L run spawn scratch-listed --dry-run; refused "$1" "is on this machine's never-start list"
+}
+form "commas" 'scratch-a,scratch-listed,scratch-b\n'
+form "quotes" '"scratch-listed" '"'"'scratch-b'"'"'\n'
+form "a byte order mark" '\357\273\277scratch-listed\n'
+form "CR-only line endings" '# owned elsewhere\rscratch-a\rscratch-listed\r'
+form "capitals" 'Scratch-Listed\n'
+printf 'Scratch-Mine\n' > "$L"; SALA_ONLY_START_FILE=$L run spawn scratch-mine --dry-run; refused "only-these keeps capitals exact" "is not on this machine's only-these-names list"
+
+echo "== a line the reader cannot understand"
+printf 'scratch-listed\nscratch-a;scratch-b\n' > "$L"
+SALA_NEVER_START_FILE=$L run spawn scratch-free2 --dry-run
+[ "$RC" = 0 ] && has "$OUT" "not a list of names (line 2)" && ok "never-start: an ordinary start goes on and the line is reported" || bad "never bad line: rc=$RC — $OUT"
+SALA_NEVER_START_FILE=$L run spawn scratch-listed --dry-run; refused "never-start: the names it could read are still refused" "is on this machine's never-start list"
+SALA_NEVER_START_FILE=$L run watch --check
+has "$OUT" "not a list of names (line 2)" && ok "watch --check reports the line" || bad "watch bad line: rc=$RC — $OUT"
+printf 'scratch-mine\nscratch-a;scratch-b\n' > "$L"
+SALA_ONLY_START_FILE=$L run spawn scratch-mine --dry-run; refused "only-these: anything not understood starts nothing" "no name is started"
+printf 's\0c\0\n' > "$L"; SALA_ONLY_START_FILE=$L run spawn scratch-mine --dry-run; refused "only-these: a two-byte encoded file starts nothing" "no name is started"
+
+echo "== a relative list path is beside the config file, whatever the current directory"
+mkdir -p "$HOME/cfg" "$HOME/elsewhere"; : > "$HOME/cfg/config"; printf 'scratch-listed\n' > "$HOME/cfg/rel-names"; : > "$HOME/elsewhere/rel-names"
+cd "$HOME/elsewhere" || exit 1
+SALA_CONFIG="$HOME/cfg/config" SALA_NEVER_START_FILE=rel-names run spawn scratch-listed --dry-run; refused "the list beside the config file is the one read" "is on this machine's never-start list"
+cd "$HOME" || exit 1
+
+echo "== a list that changes while a spawn is under way"
+mkdir -p "$HOME/shim"; printf 'scratch-other\n' > "$L"
+cat > "$HOME/shim/python3" <<EOF
+#!/bin/bash
+case "\$*" in *sessions.py*" prepare "*) echo scratch-raced >> "$L" ;; esac
+exec $(command -v python3) "\$@"
+EOF
+chmod +x "$HOME/shim/python3"
+PATH="$HOME/shim:$PATH" SALA_NEVER_START_FILE=$L run spawn scratch-raced
+grep -qx scratch-raced "$L" && ok "(the list took the name after the first check)" || bad "the list was not changed: $OUT"
+refused "spawn asks again right before the pane" "is on this machine's never-start list"
+! exists scratch-raced && ok "...and no tmux session is made" || bad "a session was made"
+rm -f "$HOME/shim/python3"
+
+echo "== a list that changes while a rename waits for a busy pane"
+printf 'scratch-other\n' > "$L"; mk scratch-busy 7
+pid=$(claude_pid_under "$(tmux display -p -t scratch-busy '#{pane_pid}')"); REG="$SALA_REG_DIR/$pid.json"
+sed -i 's/"status":"idle"/"status":"busy"/' "$REG"
+cat > "$HOME/shim/sleep" <<EOF
+#!/bin/bash
+if [ "\$1" = 7 ]; then echo scratch-late >> "$L"; sed -i 's/"status":"busy"/"status":"idle"/' "$REG"; exec $(command -v sleep) 0.2; fi
+# the fake claude takes no /rename, so its row gets the name in the wait that follows the typing
+if [ "\$1" = 2 ] && grep -qx scratch-late "$L"; then sed -i 's/"name":"scratch-busy"/"name":"scratch-late"/' "$REG"; fi
+exec $(command -v sleep) "\$@"
+EOF
+chmod +x "$HOME/shim/sleep"
+PATH="$HOME/shim:$PATH" SALA_RENAME_RETRY_EVERY=7 SALA_NEVER_START_FILE=$L run rename scratch-busy scratch-late --retry-worker
+grep -qx scratch-late "$L" && ok "(the list took the name during the wait)" || bad "the worker did not wait: $OUT"
+exists scratch-busy && ! exists scratch-late && ok "the worker asks again: the session keeps its name" || bad "renamed: rc=$RC — $OUT"
+rm -f "$HOME/shim/sleep"
+
+echo "== a session renamed by hand into a listed name comes back under its own name"
+printf 'scratch-owned\n' > "$L"
+byhand() {  # <session> <uuid n> → a pane whose conversation's stored title is the listed name, as after a hand /rename
+    tmux new-session -d -s "$1" -c "$HOME/work" -e FAKE_SESSION_ID="$(uuid "$2")" -e FAKE_NAME="$1" -e FAKE_RESUME_TITLE=scratch-owned
+    ledger_write add "$1" "$(uuid "$2")" "$1" "$HOME/work" >/dev/null 2>&1
+}
+named_after() {  # <session> → the name its running claude registers
+    local p; p=$(claude_pid_under "$(tmux display -p -t "$1" '#{pane_pid}')"); [ -n "$p" ] && registry_field "$p" name
+}
+byhand scratch-hand 8
+tmux send-keys -t scratch-hand 'claude' Enter; fake_up scratch-hand >/dev/null || bad "scratch-hand did not come up"
+hpid=$(claude_pid_under "$(tmux display -p -t scratch-hand '#{pane_pid}')")   # the fake claude takes no /rename: the row a hand rename leaves is written
+sed -i 's/"name":"scratch-hand",/"name":"scratch-owned","nameSource":"user",/' "$SALA_REG_DIR/$hpid.json"
+[ "$(registry_field "$hpid" name)" = scratch-owned ] && [ "$(registry_field "$hpid" nameSource)" = user ] && ok "(it carries the listed name, set by hand)" || bad "the hand rename was not set up"
+SALA_NEVER_START_FILE=$L run revive --force --only scratch-hand
+[ "$(named_after scratch-hand)" = scratch-hand ] && ok "a running one is relaunched under the session's name" || bad "revive: claude is named '$(named_after scratch-hand)' — $OUT"
+byhand Scratch_Shell 9   # at a shell, and a name with a capital and '_'
+pane_wait_shell "$(tmux_win_t Scratch_Shell)" >/dev/null 2>&1
+SALA_NEVER_START_FILE=$L run revive --only Scratch_Shell
+[ "$(named_after Scratch_Shell)" = Scratch_Shell ] && ok "one at a shell is resumed under the session's name" || bad "shell: claude is named '$(named_after Scratch_Shell)' — $OUT"
+
 [ "$fail" = 0 ] && echo "nameown: all ok" || echo "nameown: FAILURES"
 exit "$fail"

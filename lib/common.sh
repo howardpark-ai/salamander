@@ -1480,28 +1480,47 @@ inbox_release_orphans() {
 : "${SALA_RENAME_SENDER:=sala-rename}"
 : "${SALA_RENAME_MARK:=$SALA_STATE_DIR/rename-listed.tsv}"   # epoch TAB OLD TAB NEW: the renames sala started on a page (kept 3 days)
 # THE NAMES THIS MACHINE STARTS (two machines that each run sala): SALA_NEVER_START_FILE lists names another machine owns; SALA_ONLY_START_FILE, when set, lists the
-# only names this machine starts. Each is a file, names separated by blanks or newlines, `#` to the end of a line a comment. Both unset: nothing is refused.
-# A never-start file that cannot be read refuses nothing and is reported (stderr, and one watchdog notice); an only-these file that cannot be read refuses every name.
-name_file_has() {  # <file> <name> → 0 listed · 1 not listed · 2 the file cannot be read
-    [ -f "$1" ] && [ -r "$1" ] || return 2
-    awk -v n="$2" '{ sub(/#.*/, ""); gsub(/\r/, ""); for (i = 1; i <= NF; i++) if ($i == n) found = 1 } END { exit found ? 0 : 1 }' "$1" 2>/dev/null
+# only names this machine starts. Each is a file of names separated by blanks, newlines (LF, CRLF or CR), commas or quotes, `#` to the end of a line a comment, a
+# byte order mark skipped; a relative path is beside the config file. The never-start list is matched whatever the capitals, the only-these list exactly. Both unset:
+# nothing is refused. A never-start file that cannot be read, or holds a word that cannot be a session name, is reported (stderr, and one watchdog notice) and refuses
+# only the names read from it; an only-these file in either state refuses every name.
+name_list_path_r() {  # <var> <setting> → the file it names: `~` is HOME, a relative path is beside the config file, never in the current directory
+    local _p=${2/#\~/$HOME}
+    case $_p in /*) ;; *) _p="$(dirname "$SALA_CONFIG")/$_p" ;; esac
+    printf -v "$1" '%s' "$_p"
+}
+name_list_scan() {  # <file> <name> <1: whatever the capitals> → NL_HIT=1 when the file lists the name; NL_WHY = why the file is not wholly read (empty: it is)
+    local out bad; NL_HIT=0 NL_WHY="cannot be read"
+    case $1 in /*) ;; *) return 0 ;; esac
+    [ -f "$1" ] && [ -r "$1" ] || return 0
+    out=$(set -o pipefail; LC_ALL=C tr '\000' '\001' < "$1" 2>/dev/null | LC_ALL=C awk -v n="$2" -v fold="$3" '
+        BEGIN { if (fold) n = tolower(n) }
+        { sub(/\r$/, ""); m = split($0, part, "\r"); if (!m) line++
+          for (j = 1; j <= m; j++) {
+              line++; s = part[j]; sub(/^\357\273\277/, "", s); sub(/#.*/, "", s); gsub(/[,"\047]/, " ", s)
+              k = split(s, word)
+              for (i = 1; i <= k; i++) {
+                  if (word[i] !~ /^[A-Za-z0-9_-]+$/) { if (!bad) bad = line }
+                  else if ((fold ? tolower(word[i]) : word[i]) == n) hit = 1 } } }
+        END { print hit + 0, bad + 0 }' 2>/dev/null) || return 0
+    read -r NL_HIT bad <<< "$out"; NL_WHY=""
+    [ "$bad" = 0 ] || NL_WHY="has a line that is not a list of names (line $bad)"
 }
 name_start_ok() {  # <session> → 0 this machine may start or take the name · 1 refused, NAME_WHY = which list and why
-    local f rc; NAME_WHY=""
+    local f; NAME_WHY=""
     [ "$1" != "${SALA_RC_SESSION:-}" ] || return 0   # the Remote Control server is each machine's own, not a session anyone owns
     if [ -n "${SALA_ONLY_START_FILE:-}" ]; then
-        f=${SALA_ONLY_START_FILE/#\~/$HOME}; rc=0; name_file_has "$f" "$1" || rc=$?
-        case "$rc" in
-            1) NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1 ;;
-            2) NAME_WHY="this machine's only-these-names list (SALA_ONLY_START_FILE, $f) cannot be read, so no name is started until it can"; return 1 ;;
-        esac
+        name_list_path_r f "$SALA_ONLY_START_FILE"; name_list_scan "$f" "$1" 0
+        [ -z "$NL_WHY" ] || { NAME_WHY="this machine's only-these-names list (SALA_ONLY_START_FILE, $f) $NL_WHY, so no name is started until it can be read"; return 1; }
+        [ "$NL_HIT" = 1 ] || { NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1; }
     fi
     [ -n "${SALA_NEVER_START_FILE:-}" ] || return 0
-    f=${SALA_NEVER_START_FILE/#\~/$HOME}; rc=0; name_file_has "$f" "$1" || rc=$?
-    case "$rc" in
-        0) NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1 ;;
-        2) [ -n "${_NAME_NEVER_SAID:-}" ] || { _NAME_NEVER_SAID=1; echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) cannot be read: no name on it is refused until it can" >&2; } ;;
-    esac
+    name_list_path_r f "$SALA_NEVER_START_FILE"; name_list_scan "$f" "$1" 1
+    [ "$NL_HIT" != 1 ] || { NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1; }
+    [ -n "$NL_WHY" ] && [ -z "${_NAME_NEVER_SAID:-}" ] || return 0
+    _NAME_NEVER_SAID=1
+    if [ "$NL_WHY" = "cannot be read" ]; then echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) cannot be read: no name on it is refused until it can" >&2
+    else echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) $NL_WHY: only the names read from it are refused until that line is fixed" >&2; fi
     return 0
 }
 owner_gate_on() { case "${SALA_OWNER_GATE:-off}" in ''|off|0|no|false) return 1 ;; esac; return 0; }
@@ -7380,6 +7399,8 @@ resume_env_prefix() { printf 'CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=999999999 '; }
 resume_cmd() {
     local flags eff fam lane rec rmod reff cmp nm=""; flags=$(_resume_flags_for_uuid "$1")
     [ "${3:-}" = parked -o "${3:-}" = named ] && [[ ${2:-} =~ ^[a-z0-9][a-z0-9-]*$ ]] && nm=" --name $2"
+    # with a name list set every resume names the session: the transcript's stored title (a /rename typed by hand) may be a name this machine does not start
+    [ -n "${SALA_NEVER_START_FILE:-}${SALA_ONLY_START_FILE:-}" ] && [[ ${2:-} =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] && nm=" --name $2"
     eff=${flags%%$'\t'*}; fam=""; [[ $flags == *$'\t'* ]] && fam=${flags#*$'\t'}; fam=${fam%%$'\t'*}   # cut -f1, cut -f2 -s
     rec=$(model_row "${2:-}")
     if [ -n "$rec" ]; then

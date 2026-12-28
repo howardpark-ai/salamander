@@ -909,6 +909,7 @@ spawn_owner_release() {  # a record this spawn made goes back when no tmux sessi
 trap 'spawn_registered_note; spawn_owner_release; [ -z "$SPAWN_UP" ] && [ -n "$SPAWN_SID" ] && sessions_abandon "$SPAWN_SID"' EXIT
 # the claim comes after the registration gate and the mandate, right before the pane, so only the pane's own failure has a record to give back
 if owner_gate_on; then why=$(owner_py claim "$NAME" 2>&1) || die "$why: no pane made"; [ "$why" != made ] || OWNER_MADE=1; fi
+name_start_ok "$NAME" || die "$NAME_WHY: no pane made"   # asked again: the registration above can take minutes, and a list may have changed
 if [ -n "$SPAWN_SID" ]; then
     tmux new-session -d -s "$NAME" -c "$CWD" -e "SALA_SESSION_ID=$SPAWN_SID" 2>/dev/null || tmux new-session -d -s "$NAME" -c "$CWD" || die "tmux new-session failed"
 else
