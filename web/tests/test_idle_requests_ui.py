@@ -136,7 +136,8 @@ class Page:
         return sent
 
     def _read(self) -> bool:
-        """Takes in the DevTools events not read yet (requests in flight, the stream's latest answer of each topic); whether any is news."""
+        """Takes in the DevTools events not read yet (requests in flight, the stream's latest answer of each topic);
+        whether any is news."""
         news = False
         for e in self.c.events[self.read:]:
             method, params = e.get("method"), e.get("params", {})
@@ -147,7 +148,9 @@ class Page:
                 if url.startswith(self.origin) and not template(url).endswith("/stream"):
                     self.flying[params["requestId"]] = url
                     news = True
-            elif method in ("Network.responseReceived", "Network.loadingFinished", "Network.loadingFailed") and params["requestId"] in self.flying:
+            elif method in (
+                "Network.responseReceived", "Network.loadingFinished", "Network.loadingFailed",
+            ) and params["requestId"] in self.flying:
                 del self.flying[params["requestId"]]
                 news = True
             elif method == "Network.eventSourceMessageReceived" and params["eventName"] == "changed":
@@ -159,8 +162,9 @@ class Page:
         return news
 
     def answered(self, timeout: float = 20.0) -> None:
-        """Waits until the server has no answer left to give: no request of the page is in flight, no topic's latest answer on the stream
-        says a read still runs behind it (the server reads that one again 2 s later), and nothing new came for a moment."""
+        """Waits until the server has no answer left to give: no request of the page is in flight, no topic's
+        latest answer on the stream says a read still runs behind it (the server reads that one again 2 s later),
+        and nothing new came for a moment."""
         end = time.time() + timeout
         quiet = time.time()
         while True:
@@ -170,7 +174,9 @@ class Page:
             running = [topic for topic, doc in self.docs.items() if routes_stream._refreshing(doc)]
             if not self.flying and not running and time.time() - quiet >= 0.5:
                 return
-            assert time.time() < end, f"still answering: {len(self.flying)} requests, reads behind {running} " + str(self.flying)
+            assert time.time() < end, (
+                f"still answering: {len(self.flying)} requests, reads behind {running} " + str(self.flying)
+            )
             time.sleep(0.05)
 
     def idle(self, seconds: int = IDLE_S) -> Counter:
