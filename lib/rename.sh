@@ -212,7 +212,9 @@ if [ "${SALA_RENAME_SYNC:-}" != 1 ]; then
                # writes, and it would keep the old name. Say so with the exact command, never silently (the pane still renames).
                case "$RL_WHY" in *"on no project's agents map"*)
                    gap_p=$(_row_project "$OLD")
-                   [ -z "$gap_p" ] || echo "⚠ '$OLD' is on no project's agents map in this board's project record, but its registry row says project $gap_p: an entry of it on another board's record keeps the old name. Rename it there with: python3 $(stackshot_client || echo client.py) post project-agent-rename $gap_p $OLD $NEW --sender ${SALA_RENAME_SENDER:-sala-rename}" ;;
+                   if own=$(board_own_side "$OLD"); then echo "ℹ '$OLD' is the board's own $own agent, on no project: stackshot moves the board's $own setting to '$NEW' itself when this machine reports the session under that name (nothing to post from here)"
+                   else [ -z "$gap_p" ] || echo "⚠ '$OLD' is on no project's agents map in this board's project record, but its registry row says project $gap_p: an entry of it on another board's record keeps the old name. Rename it there with: python3 $(stackshot_client || echo client.py) post project-agent-rename $gap_p $OLD $NEW --sender ${SALA_RENAME_SENDER:-sala-rename}"
+                   fi ;;
                esac ;;
             1) die "rename refused, nothing renamed: stackshot's project record cannot say whether '$OLD' has an entry on a project's agents map ($RL_WHY), so sala cannot tell whether an entry needs renaming; try again once stackshot has rewritten the record (a few minutes)" ;;
             3) die "rename refused, nothing renamed: $RL_WHY; take the entry off the projects it should not be on (or rename it on its project by hand), then run the rename again" ;;

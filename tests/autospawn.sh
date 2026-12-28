@@ -484,6 +484,36 @@ REG=$(python3 -c 'import json,os,sys; d=json.load(open(os.environ["SALA_PROJECT_
 [ "$REG" = "maintain the proj-x service and merge its pull requests (scoped to one item)" ] && has "$REG" maintain && ok "the registered line is the lead's line + ' (scoped to one item)', whole, item ops#102 with its #" || bad "registered: '$REG'"
 tmux kill-session -t "=$NG" 2>/dev/null
 
+echo "== the board's back agent on no project is still the lead of the project its registry row names (stackshot sends it for a project that lists no agent)"
+resetauto; rm -f "$TSV"
+python3 -I - "$SALA_PROJECT_RECORD" "$HOME/roster.json" <<'PY'
+import datetime, json, sys
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+d = json.load(open(sys.argv[1])); d["generated"] = now
+for i, key in (("prj_acme", "projects/acme-seat"), ("prj_idle", "projects/idle-seat")):
+    d["projects"][i] = {"id": i, "key": key, "agents": {}}; d["by_key"][key] = i
+json.dump(d, open(sys.argv[1], "w"))
+json.dump({"schema": 1, "generated": now, "board": "alpha", "projects": {}, "fields": {"front": "acme-cos", "back": "acme-cos-back"},
+           "agents": {n: {"board": "alpha", "front": n == "acme-cos", "projects": []} for n in ("acme-cos", "acme-cos-back")}}, open(sys.argv[2], "w"))
+PY
+for n in acme-cos acme-cos-back; do lane_set "$n" subscription-1; done
+export SALA_ROSTER_FILE="$HOME/roster.json"
+tmux set-environment -g FAKE_SESSION_ID "$(uuid 64)"; tmux set-environment -g FAKE_NAME acme-cos-back
+OUT=$("$SALA" spawn acme-cos-back --project projects/acme-seat --role back --mandate "the back agent" --lane subscription-1 2>&1); RC=$?
+[ "$RC" = 0 ] && has "$OUT" "not listed: the board's own back agent, on no project" && ok "the back agent's session, its row on projects/acme-seat, listed nowhere" || bad "back spawn: rc=$RC — $OUT"
+call ops#601 projects/idle-seat acme-cos-back
+[ "$RC" = 13 ] && ok "a project the back agent's row does not name: refused as before" || bad "back, other project: rc=$RC — $OUT"
+call ops#601 projects/acme-seat acme-cos
+[ "$RC" = 13 ] && ok "the board's front agent is no auto engineer's lead: refused" || bad "front as lead: rc=$RC — $OUT"
+call ops#601 projects/acme-seat acme-cos-back
+OPC=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); NC=$(mval "$OPC" arg); MC=$(mvals "$OPC" arg | sed -n 7p)
+[ "$RC" = 0 ] && [ "$NC" = acme-cos-back-2 ] && [ "$(firstline "$MC")" = "acme-cos-back engineer (scoped to one item)" ] && ok "the back agent on no project gets its engineer on the project its row names" || bad "back as lead: rc=$RC name=$NC — $OUT"
+tmux set-environment -g FAKE_SESSION_ID "$(uuid 63)"; tmux set-environment -g FAKE_NAME "$NC"
+"$SALA" op --run "$OPC" >"$HOME/run-c.out" 2>&1
+[ "$(mval "$OPC" state)" = "done" ] && ok "the engineer started and was listed" || bad "run: state=$(mval "$OPC" state) — $(tail -5 "$HOME/run-c.out")"
+tmux kill-session -t "=$NC" 2>/dev/null; tmux kill-session -t =acme-cos-back 2>/dev/null
+unset SALA_ROSTER_FILE; rm -f "$HOME/roster.json"; rebuild_rec
+
 echo "== hardening: a cap that is not a number, finished markers swept, the mandate's words, the refusal's caller facts"
 resetauto; rm -f "$TSV"; : > "$OPLOG"
 setconf SALA_OP_AUTOSPAWN=on SALA_OP_AUTOSPAWN_FROM=203.0.113.9 SALA_OP_AUTOSPAWN_CAP_PROJECT=many SALA_OP_AUTOSPAWN_CAP_TOTAL=lots

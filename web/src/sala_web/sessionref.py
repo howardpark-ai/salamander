@@ -83,9 +83,22 @@ def lead_of(record: Path, key) -> str | None:
     return None
 
 
-def answer(registry: Path, record: Path, ref: str) -> dict:
-    row = find(S.load_registry_rows(registry), ref)
+def board_lead(roles: dict, rows: list[dict], agent_id: str) -> str | None:
+    """The board's front agent, when `agent_id` is one of the board's own two agents on no project
+    (sessions.board_pair, matched by registry id); else None. Its name is the one its registry row has now: the roles
+    map keeps the name from before a rename until stackshot writes it again. With no row here, the map's name."""
+    pair = S.board_pair(roles)
+    front = pair.get("front")
+    if front is None or agent_id not in [e["id"] for e in pair.values()]:
+        return None
+    return next((r.get("name") for r in rows if r["id"] == front["id"]), None) or front["name"]
+
+
+def answer(registry: Path, record: Path, ref: str, roles: dict | None = None) -> dict:
+    rows = S.load_registry_rows(registry)
+    row = find(rows, ref)
     if row is None:
         return {"found": False}
+    lead = lead_of(record, row.get("project")) or board_lead(roles or {}, rows, row["id"])
     return {"found": True, "state": "retired" if row.get("state") == "retired" else "live", "name": row.get("name"), "agentId": row["id"],
-            "project": row.get("project"), "role": row.get("role"), "retired_at": row.get("retired_at"), "lead": lead_of(record, row.get("project"))}
+            "project": row.get("project"), "role": row.get("role"), "retired_at": row.get("retired_at"), "lead": lead}

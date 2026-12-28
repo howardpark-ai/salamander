@@ -96,7 +96,10 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         wanted = [s for s in rows if any(s is p for p in picked)]
         side = await run_in_threadpool(S.side_records, settings.sala_state_dir / "side")
         ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)   # the role and project lists as the list route reads them
-        scopes = S.group_sessions(wanted, await st.roles.listed(ended), side, await st.pages.listed_types(ended))
+        roles = await st.roles.listed(ended)
+        registry = await run_in_threadpool(S.load_registry_rows, settings.sala_state_dir / "sessions.json")
+        S.keep_board_pair(wanted, roles, registry)
+        scopes = S.group_sessions(wanted, roles, side, await st.pages.listed_types(ended))
         await run_in_threadpool(st.read_state.annotate, scopes)
         return JSONResponse({"sessions": [r for sc in scopes for g in sc["groups"] for r in g["sessions"]]}, headers={"Cache-Control": "no-store"})
 

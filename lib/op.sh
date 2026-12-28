@@ -951,7 +951,9 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
     fi
     if [ "$rc" = 0 ]; then
         project_listing_r "$project" "$lead"; m=$?; rec=$LIST_REC   # stackshot may send a sub-page's key with the hub's lead
-        case "$m" in 0|5) ;; *) op_bad "'$lead' is not on $LIST_KEY's agents map (stackshot's project record: $(op_one_line "$(sed -n 1p <<< "$rec")")): an auto engineer is for a project's lead"; rc=13 ;; esac
+        # the board's back agent on no project is still the lead of the project its registry row names (stackshot sends it for a project that lists no agent)
+        case "$m" in 0|5) ;; *) if [ "$m" = 3 ] && [ "$(board_own_side "$lead")" = back ] && case "$(_row_project "$lead")" in "$project"|"$LIST_KEY") true ;; *) false ;; esac; then :
+            else op_bad "'$lead' is not on $LIST_KEY's agents map (stackshot's project record: $(op_one_line "$(sed -n 1p <<< "$rec")")): an auto engineer is for a project's lead"; rc=13; fi ;; esac
     fi
     if [ "$rc" = 0 ]; then lane=$(lane_row "$lead"); [ -n "$lane" ] || { op_bad "'$lead' has no lane row: the engineer takes its lead's own lane, so nothing is spawned (sala lane <lane> $lead sets one)"; rc=14; }; fi
     if [ "$rc" = 0 ]; then   # <lead>-N, N the lowest free number from 2 (spawn's registry of live and recorded names); a name another auto marker holds counts as taken

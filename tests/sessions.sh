@@ -804,6 +804,14 @@ out=$("$SALA" sessions tag --auto ex 2>&1); rc=$?
 out=$(SALA_SESSIONS=off "$SALA" sessions tag --auto 2>&1); rc=$?
 [ "$rc" != 0 ] && echo "$out" | grep -q "SALA_SESSIONS=off" && same_file "$REG" "$HOME/reg.before" && ok "SALA_SESSIONS=off: --auto refuses, nothing written" || bad "off: rc=$rc $out"
 
+echo "== phase 5: the board's own pair on no project takes its role from the roster"
+python3 -I -c 'import datetime, json; print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "projects": {}, "fields": {"front": "cf", "back": "cb"}, "agents": {n: {"board": "alpha", "front": n == "cf", "projects": []} for n in ("cf", "cb")}}))' > "$HOME/pair-roster.json"
+ledger_write add cf "44444444-0000-4000-8000-000000000093" cf "$HOME/wa-cf" >/dev/null 2>&1; ledger_write add cb "44444444-0000-4000-8000-000000000094" cb "$HOME/wa-cb" >/dev/null 2>&1; sessions_set cb throwaway=1 >/dev/null 2>&1
+out=$(SALA_RECORD_LIVE=off SALA_ROSTER_FILE="$HOME/pair-roster.json" "$SALA" sessions tag --auto 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(q cf role)" = '"front"' ] && [ "$(q cb role)" = '"back"' ] && [ "$(q cf project)" = null ] && [ "$(q cb project)" = null ] && [ "$(q cb throwaway)" = null ] && ok "--auto gives the board's front and back agent their role and no project" || bad "board pair: rc=$rc $out :: $(q cf role) $(q cb role) $(q cb throwaway)"
+[ "$(q nl role)" = null ] && ok "and a row the roster does not name is still left" || bad "nl: $(q nl role)"
+ledger_write retire cf >/dev/null 2>&1; ledger_write retire cb >/dev/null 2>&1; rm -f "$HOME/pair-roster.json"
+
 echo "== phase 5: the rule's reader counts a row with no role by the record; the watch's fill"
 n=$(sessions_py back-names --record "$REC" --record-max-age 600 2>&1 | paste -sd' ')
 [ "$n" = "ba late tagm" ] && ok "back-names: a stored role back (tagm, from phase 4) and a record-listed back; no front, no side session, no unlisted, no retired row" || bad "back-names: '$n'"
