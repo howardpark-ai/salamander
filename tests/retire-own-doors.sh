@@ -191,9 +191,10 @@ mkdir -p "$HOME/account/.config/stackshot"; : > "$HOME/account/.config/stackshot
 keyed_refuses "a token in the account's home while HOME names another"; echo "$HOME" > "$HOME/account-home"; rm -rf "$HOME/account"
 rmdir "$CFG"; ln -s "$HOME/no-such-folder" "$CFG"; keyed_refuses "a client folder that is a link to nothing"; rm -f "$CFG"
 mkdir -p "$CFG"; chmod 000 "$CFG"; keyed_refuses "a client folder that may not be read"; chmod 700 "$CFG"; rmdir "$CFG"
-# keyed, queued on a fresh record: the runner still asks for open items, and the server's failure still stops it
+# keyed, queued while the open items could be asked: the runner asks them again, and the server's failure then stops it
 record_set fresh; mkdir -p "$CFG"; : > "$CFG/client.token"
-enq_as "" retire sala-test-keyed --from sala-test-owner; IDS=$ID
+SALA_RETIRE_ITEMS_CMD=$SAVED_ITEMS_CMD enq_as "" retire sala-test-keyed --from sala-test-owner; IDS=$ID
+[ -n "$IDS" ] || bad "keyed queue: rc=$RC — $OUT"
 rc=$(runop "$IDS")
 [ "$(dval "$IDS" state)" = stuck ] && tmux has-session -t =sala-test-keyed 2>/dev/null && has "$(cat "$HOME/run.out")" "stackshot could not be asked whether" && ok "keyed: the open-items check still runs and its failure still stops the retire" || bad "keyed items: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
 rm -f "$CFG/client.token"; rmdir "$CFG"; record_set missing; dropall

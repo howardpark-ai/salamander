@@ -1771,7 +1771,8 @@ op_main() {
         # a model switch's and a rename's plan run without TMUX_PANE: the runner's unit has none, so a switch of the asker's own
         # session is relaunched there by `revive --force --only`, and a rename of it is typed from outside once the pane is idle;
         # the plan shows that verdict, not the direct run's path (model.sh's `revive --self`, rename.sh's "nothing typed")
-        out=$(case "$verb" in model|rename) unset TMUX_PANE;; esac; SALA_OP_PLAN=1 SALA_OP_FROM="$from" SALA_OP_WORDS="$words" "$SALA_BIN" "${OP_PLAN[@]}" 2>&1 9>&-); rc=$?
+        # SALA_OP_DOOR: the plan of a shell door's retire is judged as its run is (lib/retire.sh, NO STACKSHOT KEY), or a keyless machine could queue nothing
+        out=$(case "$verb" in model|rename) unset TMUX_PANE;; esac; SALA_OP_DOOR="$([ "$viashell" = 1 ] && echo shell)" SALA_OP_PLAN=1 SALA_OP_FROM="$from" SALA_OP_WORDS="$words" "$SALA_BIN" "${OP_PLAN[@]}" 2>&1 9>&-); rc=$?
         printf '%s\n' "$out" | sed 's/^/   /'
         case "$verb:$out" in sleep:*"the asking session sleeps once idle"*) OP_ASKER_SLEEPS=1;; esac   # the sleep's plan says the asker is one of the sleepers (lib/sleep.sh)
         if [ "$rc" != 0 ]; then
