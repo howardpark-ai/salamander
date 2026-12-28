@@ -78,6 +78,9 @@
 #                                 . "$LIB_FILE" with `# shellcheck source=/dev/null` above it
 #      lib_fn <file name> <fn>    one shell function's text:  eval "$(lib_fn revive.sh ordered_panes)"
 #    Keep the file name in the call: tests/suitemap.sh picks a suite for a changed lib/ file by that name.
+#    A suite that uses a file more than once keeps it in an exported LIB_<NAME> right after sourcing this file, so a child
+#    shell (`bash -c '. "$LIB_COMMON"'`) sees it too; a child started with `env -i` is handed it. python's sys.path takes
+#    LIB_<NAME>_PY_DIR:  lib_r unitjob.py; export LIB_UNITJOB_PY_DIR=$LIB_DIR
 #
 # 7. THE SANDBOX. sandbox_init [--tmux] [--fake-claude] gives the temporary HOME, the stub systemd-run, SALA_BIN and SALA_ROOT,
 #    the private tmux socket (SOCK, T), the compiled fake claude, and the one cleanup (a suite's own steps go in on_cleanup).

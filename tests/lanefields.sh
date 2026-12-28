@@ -10,12 +10,14 @@
 # and never rewritten by any read-only form or refusal (an unknown-word or sdk row stays byte for byte, the unknown row flagged under
 # the table and launched on the default). No tmux server is started: the private socket named below never exists, so the
 # table finds no panes and the live fleet is never asked. Isolated HOME. Usage: bash tests/lanefields.sh (exit 0 = pass; ~5 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
 unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR
 for v in $(compgen -v | grep -E '^SALA_LANE_(MAX|TEAM|API|BEDROCK|AWSPLATFORM)_(LABEL|PROVIDER|CLIENT|ORG|PROJECT|BILLING|PAYMENT|PLAN|ACCOUNT|CREDENTIAL|REGION|STATUS)$'); do unset "$v"; done
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 unset SALA_LANE_BEDROCK_REGION SALA_LANE_AWSPLATFORM_REGION   # lib.sh's fixture regions: this suite reads the table's own value, which is empty (no region has a default)
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 mkdir -p "$HOME/.claude" "$HOME/.local/bin"
@@ -27,7 +29,7 @@ SALA="$ROOT/bin/salamander"; SOCK="sala-lanefields-$$"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # never started: the table finds no panes
 cleanup() { rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: nothing here reaches the fleet's server
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 STATE="$SALA_STATE_DIR"; mkdir -p "$STATE"
 
 # want <lane> <field> <value> — one field as the spec states it (an empty value = the lane leaves the field out)

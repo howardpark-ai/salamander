@@ -24,12 +24,15 @@
 #   (http://127.0.0.1:<port> of the second throwaway server) and SALA_E2E_BOARD2_CONFIG (that instance's stackshot.toml), which the suite always sets. The case needs none; no value may contain a space.
 # Needs: a stackshot checkout (SALA_E2E_STACKSHOT) or a clone source (SALA_E2E_STACKSHOT_REPO; neither: the suite prints skip and passes), and network for `uv sync` (PyPI) unless SALA_E2E_STACKSHOT names a checkout and uv's cache is warm. No board folder of the owner, no live server, no real session.
 # SALA_E2E_STACKSHOT_REF: the ref the clone takes (default main). Usage: bash tests/registration-e2e.sh   (exit 0 = pass; ~90 s with a warm uv cache)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE \
       SALA_NO_RELAUNCH SALA_SPAWN_REGISTER SALA_AGENT_CHECK SALA_BACK_CWD SALA_OP_FROM SALA_OP_WORDS SALA_OP_ID SALA_OP_PLAN SALA_UNREGISTERED_CHECK SALA_UNREGISTERED_GRACE \
       SALA_UNREGISTERED_BACKOFF SALA_STACKSHOT_CLIENT SALA_PROJECT_RECORD SALA_RECORD_LIVE SALA_STACKSHOT_PASS STACKSHOT_URL STACKSHOT_CONFIG STACKSHOT_CLIENT_PASS CLAUDE_CODE_SESSION_ID
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r stackshot_key.py; export LIB_STACKSHOT_KEY_PY=$LIB_FILE
 REAL_HOME=$HOME
 TD=""; SERVER_PID=""; SERVER2_PID=""; SOCK="sala-regE2E-$$"; T="tmux -L $SOCK -f /dev/null"
 cleanup() {  # only this suite's own server, tmux server and fakes whose executable is our copy (never by name)
@@ -98,7 +101,7 @@ export SALA_PROJECT_RECORD="$HOME/no-file-copy.json" SALA_SHELL_SESSION=demo-she
 SALA="$ROOT/bin/salamander"; CLIENT="$SRC/stackshot/fleet/client.py"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 WLOG="$HOME/.claude/salamander-watch.log"; WSTATE="$HOME/.claude/salamander-watch.state"; : > "$POSTS"; [ -e "$WSTATE" ] || : > "$WSTATE"
 HEAD='is live but not registered on stackshot'
 nmiss() { grep -c "$HEAD" "$POSTS" 2>/dev/null || true; }
@@ -106,10 +109,10 @@ uw() { env "$@" "$SALA" watch --unregistered >/dev/null 2>&1; }   # [VAR=valueâ€
 $T new-session -d -s keep-alive; $T set-environment -g FAKE_LOG "$FAKE_LOG"   # the tmux server the spawn lands on
 
 echo "== setup: sala's own key, enrolled on the server and approved there (the pass the register call carries)"
-ENR=$(python3 "$ROOT/lib/stackshot_key.py" enroll 2>&1); FP=$(sed -n 's/^key: //p' <<< "$ENR" | head -1)
+ENR=$(python3 "$LIB_STACKSHOT_KEY_PY" enroll 2>&1); FP=$(sed -n 's/^key: //p' <<< "$ENR" | head -1)
 [ -n "$FP" ] && grep -q '^state: pending' <<< "$ENR" && ok "sala's key $FP is enrolled and pending" || bad "enroll: $ENR"
 APP=$(python3 "$CLIENT" keys approve "$FP" 2>&1); grep -q '^approved ' <<< "$APP" && ok "approved on the server: $APP" || bad "approve: $APP"
-ST=$(python3 "$ROOT/lib/stackshot_key.py" status 2>&1); grep -q '^server: approved' <<< "$ST" && ok "sala trades its key for a pass (status: server approved)" || bad "key status: $ST"
+ST=$(python3 "$LIB_STACKSHOT_KEY_PY" status 2>&1); grep -q '^server: approved' <<< "$ST" && ok "sala trades its key for a pass (status: server approved)" || bad "key status: $ST"
 
 N=demo-builder-2; G=demo-ghost-3; MAND="builds the demo's changes"
 echo "== a: sala's real spawn of $N: the gate reads the record from the server (rc 3), registers it through the key wrapper, reads it back, starts the pane"

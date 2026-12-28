@@ -16,6 +16,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r release-daily.sh; export LIB_RELEASE_DAILY=$LIB_FILE
 T=""
 cleanup() { [ -z "$T" ] || { exec 8<&- 2>/dev/null; rm -rf "$T" 2>/dev/null; }; true; }; trap cleanup EXIT
 T=$(mktemp -d "${TMPDIR:-/tmp}/release-daily-XXXXXX")
@@ -24,7 +25,7 @@ export HOME=$T/home GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null TMPD
 mkdir -p "$HOME" "$TMPDIR" "$T/bin" "$T/fake"
 unset GIT_DIR GIT_WORK_TREE XDG_CONFIG_HOME GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN SALA_RELEASE_ALLOW_TOKEN SALA_RELEASE_TODAY
 export CLEAN_TEXT_DENY=$'quillmachine\nquill-box-[0-9]+' SALA_RELEASE_LOCK=$T/release.lock
-JOB=$ROOT/lib/release-daily.sh
+JOB=$LIB_RELEASE_DAILY
 F=$T/fake   # the fake gh's state: prs.tsv, published (the last tag's release time), fail-list, fail-create, calls.log
 O=$T/origin.git; R=$T/root
 

@@ -34,6 +34,9 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
+lib_r bgagents.py; export LIB_BGAGENTS_PY=$LIB_FILE
+lib_r bgagents.py; export LIB_BGAGENTS_PY_DIR=$LIB_DIR
+lib_r bgagents.sh; export LIB_BGAGENTS=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-bgagents.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 trap 'exec 8<&-; rm -rf "$T"' EXIT
@@ -688,7 +691,7 @@ SALA_BGAGENTS_RAISE_TIMEOUT=1 FAKE_CLIENT_HANG=3 run; [ "$RC" = 1 ] && [[ $OUT =
 reset; printf '%s\n' "$KEY example example-main" > "$T/list.txt"; seed "$KEY" example; echo 40 > "$T/prefixes.sleep"      # a read that would take 40 s: the job cuts it off at the timeout it is given, and the stub's own clock says how long it was let live
 SALA_BGAGENTS_RAISE_TIMEOUT=1 run; LIVED=$(( ($(cat "$T/prefixes.beat" 2>/dev/null || echo 0) - $(cat "$T/prefixes.start" 2>/dev/null || echo 0)) / 1000 ))      # ms the read was let live (a timeout of 1 s: about 1000; a hard-coded 10 s would give about 10000)
 [ "$RC" = 0 ] && [ -s "$T/prefixes.start" ] && [ "$LIVED" -ge 0 ] && [ "$LIVED" -lt 5000 ] && [ "$(led $KEY raised)" = True ] && ok "...and so does the read of the instance's prefixes (a timeout there falls back to the default scope)" || bad "prefixes timeout: rc=$RC the read was let live $LIVED ms (started: $([ -s "$T/prefixes.start" ] && echo yes || echo no)) [$OUT]"
-[ "$(env -u SALA_BGAGENTS_RAISE_TIMEOUT python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import bgagents; print(bgagents.config()["raise_timeout"])' "$ROOT/lib")" = 30.0 ] && ok "the raise timeout defaults to 30 s" || bad "default raise timeout"
+[ "$(env -u SALA_BGAGENTS_RAISE_TIMEOUT python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import bgagents; print(bgagents.config()["raise_timeout"])' "$LIB_BGAGENTS_PY_DIR")" = 30.0 ] && ok "the raise timeout defaults to 30 s" || bad "default raise timeout"
 grep -q 'SALA_BGAGENTS_RAISE_TIMEOUT=30' "$ROOT/config.example" && grep -q 'SALA_BGAGENTS_RAISE_TIMEOUT' "$ROOT/docs/bg-agents.md" && ok "the setting is in config.example and docs/bg-agents.md" || bad "setting undocumented"
 rm -f "$T/ask.sleep" "$T/prefixes.sleep"
 
@@ -749,7 +752,7 @@ done
 run; [ "$RC" = 0 ] && [ "$(calls "$T/alive.log")" = 3 ] && ok "six live projects: three checks in one run (the start phase two, the raise one)" || bad "probe cap: $(calls "$T/alive.log") calls [$OUT]"
 NOW=$((N0+1)) run; [ "$(calls "$T/alive.log")" = 6 ] && [ "$(sort -u "$T/alive.log" | wc -l)" = 6 ] && [ "$(calls "$T/spawn.log")" = 0 ] && [ "$(qcalls)" = 0 ] && ok "the least recently checked go first: the rest are done at the next run, and none was started or raised for" || bad "probe rotation: $(tr '\n' ' ' < "$T/alive.log") spawn=$(calls "$T/spawn.log")"
 rm -f "$T/alive.log"; SALA_BGAGENTS_MAX_PROBES=5 NOW=$((N0+2)) run; [ "$(calls "$T/alive.log")" = 5 ] && ok "SALA_BGAGENTS_MAX_PROBES sets the cap" || bad "max probes: $(calls "$T/alive.log")"
-grep -q 'SALA_BGAGENTS_MAX_PROBES' "$ROOT/config.example" && grep -q 'SALA_BGAGENTS_MAX_PROBES' "$ROOT/docs/bg-agents.md" && grep -q 'SALA_BGAGENTS_MAX_PROBES' "$ROOT/lib/bgagents.sh" && ok "the setting is in config.example, docs/bg-agents.md and the wrapper's export list" || bad "max probes undocumented"
+grep -q 'SALA_BGAGENTS_MAX_PROBES' "$ROOT/config.example" && grep -q 'SALA_BGAGENTS_MAX_PROBES' "$ROOT/docs/bg-agents.md" && grep -q 'SALA_BGAGENTS_MAX_PROBES' "$LIB_BGAGENTS" && ok "the setting is in config.example, docs/bg-agents.md and the wrapper's export list" || bad "max probes undocumented"
 
 # 8. only a confirmed "not live" lets a running project back into the start path
 for how in rc7 nocmd; do
@@ -1076,7 +1079,7 @@ grep -q "^projects/b-two .*attempts 5/5 .*given up" <<<"$OUT" && grep -q "^proje
 reset; printf '%s\n' "$KEY example example-main" > "$T/list.txt"; run
 cp "$L" "$T/before.json"
 # a crash between the temporary file and the rename (a forked child dies there) leaves the old whole ledger, then the next save sweeps the leftover
-python3 -I - "$ROOT/lib" "$L" <<'PY' || bad "the crash probe itself failed"
+python3 -I - "$LIB_BGAGENTS_PY_DIR" "$L" <<'PY' || bad "the crash probe itself failed"
 import os, sys
 sys.path.insert(0, sys.argv[1]); import bgagents
 path = sys.argv[2]
@@ -1095,7 +1098,7 @@ ls -A "$SALA_STATE_DIR" | grep -q '^\.bgagents\..*\.tmp$' && ok "...and only an 
 NOW=$((N0+3000)) run; ls -A "$SALA_STATE_DIR" | grep -q '^\.bgagents\..*\.tmp$' && bad "the leftover survived the next save" || ok "the next save sweeps the leftover temporary file"
 # a crash in the middle of an attempt (the child dies inside the start) leaves the attempt counted and the listing recorded
 reset; printf '%s\n' "$KEY example example-main" > "$T/list.txt"
-python3 -I - "$ROOT/lib" "$L" "$T" <<'PY' || bad "the mid-attempt crash probe failed"
+python3 -I - "$LIB_BGAGENTS_PY_DIR" "$L" "$T" <<'PY' || bad "the mid-attempt crash probe failed"
 import os, sys
 sys.path.insert(0, sys.argv[1]); import bgagents
 os.environ.update(SALA_BGAGENTS="on", SALA_BGAGENTS_LEDGER=sys.argv[2], SALA_BGAGENTS_NOW="1800000000", SALA_BGAGENTS_LOADAVG=sys.argv[3] + "/loadavg",
@@ -1142,8 +1145,8 @@ unset SALA_BGAGENTS_LEDGER
 # -- the help and the entry ----------------------------------------------------------------------------------------------------------------------
 $S --help > "$T/h" 2>&1; rc=$?; [ "$rc" = 0 ] && grep -q '^usage: sala bg-agents' "$T/h" && grep -q 'SALA_BGAGENTS_MAX_LOAD' "$T/h" && ok "--help prints the usage (exit 0)" || bad "help rc=$rc"
 bash "$ROOT/bin/salamander" --help | grep -q 'salamander bg-agents' && ok "sala --help lists the subcommand" || bad "top-level help"
-grep -rn 'board#[0-9]' "$ROOT/lib/bgagents.py" "$ROOT/lib/bgagents.sh" "$ROOT/tests/bgagents.sh" "$ROOT/docs/bg-agents.md" 2>/dev/null | grep -v 'board#[0-9]*[^0-9]*$' >/dev/null; \
-    ! grep -nE 'board#[0-9]' "$ROOT/lib/bgagents.py" "$ROOT/lib/bgagents.sh" "$ROOT/tests/bgagents.sh" "$ROOT/docs/bg-agents.md" 2>/dev/null | grep -v 'grep' >/dev/null && ok "no literal board id in the job's files" || bad "a literal board id is in a new file"
+grep -rn 'board#[0-9]' "$LIB_BGAGENTS_PY" "$LIB_BGAGENTS" "$ROOT/tests/bgagents.sh" "$ROOT/docs/bg-agents.md" 2>/dev/null | grep -v 'board#[0-9]*[^0-9]*$' >/dev/null; \
+    ! grep -nE 'board#[0-9]' "$LIB_BGAGENTS_PY" "$LIB_BGAGENTS" "$ROOT/tests/bgagents.sh" "$ROOT/docs/bg-agents.md" 2>/dev/null | grep -v 'grep' >/dev/null && ok "no literal board id in the job's files" || bad "a literal board id is in a new file"
 
 echo "bgagents: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

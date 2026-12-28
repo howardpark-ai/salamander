@@ -22,6 +22,9 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
+lib_r job.sh; export LIB_JOB=$LIB_FILE
+lib_r jobalert.py; export LIB_JOBALERT_PY_DIR=$LIB_DIR
+lib_r watch.sh; export LIB_WATCH=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-jobalert.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 trap 'exec 8<&-; rm -rf "$T"' EXIT
@@ -160,7 +163,7 @@ $S job remove steady > /dev/null 2>&1
 out=$($S job add sysjob "${ADD[@]}" --scope system 2>&1)
 grep -q '^OnFailure=sala-job-failed@%n.service$' "$T/hub/units/systemd-system/sysjob.service" && grep -q '^ExecStopPost=-' "$T/hub/units/systemd-system/sysjob.service" && ok "add --scope system writes the lines too" || bad "system scope: $out"
 rm -f "$T/hub/units/systemd-system/sysjob."*
-grep -q 'job alert ok' "$ROOT/lib/job.sh" && out=$($S job --help 2>&1) && case "$out" in *"sala job set-alert NAME"*"sala job alert failed|ok|retry UNIT"*"alert failed UNIT"*"alert retry UNIT"*"job-flow.tsv"*) ok "sala job --help names set-alert and alert" ;; *) bad "help: $out" ;; esac
+grep -q 'job alert ok' "$LIB_JOB" && out=$($S job --help 2>&1) && case "$out" in *"sala job set-alert NAME"*"sala job alert failed|ok|retry UNIT"*"alert failed UNIT"*"alert retry UNIT"*"job-flow.tsv"*) ok "sala job --help names set-alert and alert" ;; *) bad "help: $out" ;; esac
 
 # ---- a failing run -------------------------------------------------------------------------------------------------------------------------------
 : > "$T/ctl.log"
@@ -333,7 +336,7 @@ fresh; run_unit $U 1; age "20 min"; touch "$T/client.fail"; sweep
 [ "$(cat "$M")" = "$(printf '%s\tprojects/example\tunsent\tclient exit 1: stackshot: refused (test)' "$FAILED_Z")" ] && ok "a post that does not go leaves an unsent marker with the refusal" || bad "refused sweep: $(cat "$M")"
 rm -f "$T/client.fail"; : > "$LOG"; age "2 hours"; sweep
 [ "$(cat "$LOG")" = "$POSTED" ] && ok "and the next sweep posts it" || bad "second sweep: $(cat "$LOG")"
-grep -q '^\[ "$CHECK_ONLY" = 1 \] || job_retry_tick' "$ROOT/lib/watch.sh" && ok "the ordinary watch run sweeps too" || bad "watch.sh does not call job_retry_tick on a tick"
+grep -q '^\[ "$CHECK_ONLY" = 1 \] || job_retry_tick' "$LIB_WATCH" && ok "the ordinary watch run sweeps too" || bad "watch.sh does not call job_retry_tick on a tick"
 
 # posted at once: at_once <what> <the reason in the log> [unit] [exit code]
 at_once() {
@@ -456,7 +459,7 @@ case "$out" in *"sala-job-failed@.service is not installed in"*) ok "set-alert n
 n=0; missing=""
 for t in "$ROOT"/systemd/*.timer "$ROOT"/contrib/*/systemd/*.timer; do
     [ -e "$t" ] || continue; sv=${t%.timer}.service; [ -f "$sv" ] || continue; n=$((n+1))
-    python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import jobalert as j; t = open(sys.argv[2], encoding="utf-8").read(); sys.exit(0 if j.with_alert(t) == t and t.count(j.ONFAILURE_LINE) == 1 and t.count(j.STOPPOST_LINE) == 1 else 1)' "$ROOT/lib" "$sv" || missing="$missing ${sv#$ROOT/}"
+    python3 -I -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import jobalert as j; t = open(sys.argv[2], encoding="utf-8").read(); sys.exit(0 if j.with_alert(t) == t and t.count(j.ONFAILURE_LINE) == 1 and t.count(j.STOPPOST_LINE) == 1 else 1)' "$LIB_JOBALERT_PY_DIR" "$sv" || missing="$missing ${sv#$ROOT/}"
 done
 [ "$n" -gt 0 ] && [ -z "$missing" ] && ok "every shipped service that has a timer ($n) carries OnFailure= and ExecStopPost= once, in the right sections" || bad "services with a timer but no (or a doubled) alert line:$missing"
 [ ! -e "$ROOT/systemd/sala-unit-gaps.timer" ] && ! grep -q '^OnFailure=' "$ROOT/systemd/sala-unit-gaps.service" && ok "a unit with no timer (sala-unit-gaps) is left alone" || bad "sala-unit-gaps.service changed shape"
@@ -506,7 +509,7 @@ print(j.with_alert(c) == c)                                                  # i
 print(j.with_alert("[Service]\nExecStart=/x\n") is None, j.with_alert("[Unit]\nDescription=d\n") is None)
 src = ["[Unit]", "X=1", "", "[Service]", "ExecStart=/x", ""]
 print(j.with_alert_lines(src) == ["[Unit]", "X=1", OF, "", "[Service]", "ExecStart=/x", SP, ""])
-' "$ROOT/lib" 2>&1)
+' "$LIB_JOBALERT_PY_DIR" 2>&1)
 [ "$res" = "$(printf 'True True True True True\nTrue\nTrue\nTrue\nTrue True\nTrue')" ] && ok "with_alert: blank lines kept, no trailing newline, another OnFailure= kept, idempotent, a file without [Unit] or [Service] is None" || bad "with_alert: $res"
 
 # ---- a post that stackshot refuses is not forgotten ------------------------------------------------------------------------------------------------

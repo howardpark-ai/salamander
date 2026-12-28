@@ -11,9 +11,13 @@
 #   the explicit setting winning, an empty dir meaning none. The web app's roles command is in web/tests/test_roles_cmd.py.
 # Isolated HOME in a temp folder (locked while the suite runs, removed at the end), no tmux, no process started but bash and python3.
 # Usage: bash tests/stackshotpath.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r side.sh; export LIB_SIDE=$LIB_FILE
+lib_r spawn.sh; export LIB_SPAWN=$LIB_FILE
 T=""
 trap '[ -n "$T" ] && rm -rf "$T"' EXIT
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-sspath.XXXXXX")
@@ -33,7 +37,7 @@ LAYOUTS="new old both none"
 for l in $LAYOUTS; do mk "$l" "$T/ss-$l"; done
 
 # sx <script>: a fresh bash with lib/common.sh sourced under an empty config, SALA_STACKSHOT_DIR as the caller set it
-sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" bash -c '. "$SALA_ROOT/lib/common.sh"; '"$1" 2>&1; }
+sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" bash -c '. "$LIB_COMMON"; '"$1" 2>&1; }
 
 echo "== the shell helper: package path when it exists, else the old root path, else the package path"
 want_of() {  # <layout> <name> → the relative path the helper must answer
@@ -45,7 +49,7 @@ want_of() {  # <layout> <name> → the relative path the helper must answer
 for l in $LAYOUTS; do
     all=1
     for n in client publish open_item_text; do
-        got=$(SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" bash -c '. "$SALA_ROOT/lib/common.sh"; stackshot_prog "$1" "$2"' _ "$T/ss-$l" "$n" 2>&1)
+        got=$(SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" bash -c '. "$LIB_COMMON"; stackshot_prog "$1" "$2"' _ "$T/ss-$l" "$n" 2>&1)
         [ "$got" = "$T/ss-$l/$(want_of "$l" "$n")" ] || { all=0; bad "layout $l, $n: '$got'"; }
     done
     [ "$all" = 1 ] && ok "layout $l: client, publish and open_item_text each at the expected path"
@@ -82,8 +86,8 @@ rm -rf "$HOME/stackshot"
 
 echo "== the default commands of side.sh (its own lines, run as written; spawn.sh has none any more: the keeper message is gone)"
 side_defaults() {  # <dir> → the three SALA_SIDE_*_CMD defaults, one per line
-    SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SSDIR="$1" bash -c '. "$SALA_ROOT/lib/common.sh"; SALA_STACKSHOT_DIR=$SSDIR
-        eval "$(sed -n "/^stackshot_prog_r _SIDE_CLIENT/,/^: \"\${SALA_SIDE_MSG_CMD=/p" "$SALA_ROOT/lib/side.sh")"
+    SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SSDIR="$1" bash -c '. "$LIB_COMMON"; SALA_STACKSHOT_DIR=$SSDIR
+        eval "$(sed -n "/^stackshot_prog_r _SIDE_CLIENT/,/^: \"\${SALA_SIDE_MSG_CMD=/p" "$LIB_SIDE")"
         printf "%s\n%s\n%s\n" "$SALA_SIDE_ITEMS_CMD" "$SALA_SIDE_PAGE_TS_CMD" "$SALA_SIDE_MSG_CMD"' 2>&1
 }
 for l in new old both; do
@@ -93,17 +97,17 @@ python3 $T/ss-$l/$rel get page-ts
 python3 $T/ss-$l/$rel message"
     got=$(side_defaults "$T/ss-$l")
     [ "$got" = "$exp" ] && ok "side.sh, layout $l: items, page-ts and message all go to $rel" || bad "side.sh $l: '$got'"
-    ! grep -q '^stackshot_prog_r _SPAWN_CLIENT\|SALA_SPAWN_ASK_CMD' "$ROOT/lib/spawn.sh" && ok "spawn.sh, layout $l: no client default of its own (nobody is messaged)" || bad "spawn.sh still names a keeper ask"
+    ! grep -q '^stackshot_prog_r _SPAWN_CLIENT\|SALA_SPAWN_ASK_CMD' "$LIB_SPAWN" && ok "spawn.sh, layout $l: no client default of its own (nobody is messaged)" || bad "spawn.sh still names a keeper ask"
 done
 got=$(side_defaults ""); [ -z "$got" ] && ok "side.sh, SALA_STACKSHOT_DIR empty: the three defaults are empty" || bad "side.sh empty: '$got'"
-got=$(SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SSDIR="$T/ss-old" bash -c '. "$SALA_ROOT/lib/common.sh"; SALA_STACKSHOT_DIR=$SSDIR; SALA_SIDE_ITEMS_CMD="my own cmd"
-        eval "$(sed -n "/^stackshot_prog_r _SIDE_CLIENT/,/^: \"\${SALA_SIDE_MSG_CMD=/p" "$SALA_ROOT/lib/side.sh")"; echo "$SALA_SIDE_ITEMS_CMD"' 2>&1)
+got=$(SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SSDIR="$T/ss-old" bash -c '. "$LIB_COMMON"; SALA_STACKSHOT_DIR=$SSDIR; SALA_SIDE_ITEMS_CMD="my own cmd"
+        eval "$(sed -n "/^stackshot_prog_r _SIDE_CLIENT/,/^: \"\${SALA_SIDE_MSG_CMD=/p" "$LIB_SIDE")"; echo "$SALA_SIDE_ITEMS_CMD"' 2>&1)
 [ "$got" = "my own cmd" ] && ok "a SALA_SIDE_ITEMS_CMD that is set stays as it is" || bad "named side cmd: '$got'"
 
 echo "== the register command spawn prints names the client as this box has it"
 reg() {  # <dir> → the command register_cmd prints for one agent
-    SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SSDIR="$1" bash -c '. "$SALA_ROOT/lib/common.sh"; SALA_STACKSHOT_DIR=$SSDIR
-        eval "$(sed -n "/^shell_dq() {/,/^}/p; /^register_cmd() {/,/^}/p" "$SALA_ROOT/lib/spawn.sh")"
+    SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SSDIR="$1" bash -c '. "$LIB_COMMON"; SALA_STACKSHOT_DIR=$SSDIR
+        eval "$(sed -n "/^shell_dq() {/,/^}/p; /^register_cmd() {/,/^}/p" "$LIB_SPAWN")"
         register_cmd projects/foo back example-foo-worker "" example-foo-main' 2>&1
 }
 got=$(reg "$T/ss-new"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout new: ~/stackshot/stackshot/fleet/client.py" || bad "register new: '$got'"

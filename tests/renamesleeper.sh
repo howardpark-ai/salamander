@@ -17,12 +17,15 @@
 # SAFETY: the tmux server is a private socket (tmux -L sala-renamesleeper-<pid> -f /dev/null, SALA_TMUX_SOCKET pointing at it); HOME is a mktemp -d held with flock; there is no kill
 # in this suite but the private server's own kill-server; no real pane, server, ~/.claude or claude process is read or touched. Posts go to a file.
 # Usage: bash tests/renamesleeper.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND SALA_SLEEP_DIR \
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_NO_RELAUNCH SALA_BOOT_ID SALA_CONFIG SALA_BARE_REVIVE SALA_IDLE_WRAPUP SALA_SESSION_ID SALA_STACKSHOT_INBOX \
       SALA_STACKSHOT_DIR SALA_STACKSHOT_CLIENT SALA_AGENT_CHECK_SCRIPT SALA_PROJECT_RECORD SALA_ROLES_FILE SALA_OP_ID SALA_OP_FROM SALA_OP_PLAN SALA_OP_REASON_FROM
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r op.sh; export LIB_OP=$LIB_FILE
 SANDBOX=""; SOCK="sala-renamesleeper-$$"; T="tmux -L $SOCK -f /dev/null"
 cleanup() {
     $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
@@ -52,7 +55,7 @@ export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server 
 case "$SOCK" in sala-renamesleeper-*) ;; *) echo "renamesleeper: not a private socket - refusing to run"; exit 1;; esac
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
 $T new-session -d -s sala-test-keep -x 200 -y 50 -c "$HOME"; $T set -g exit-empty off   # a server that outlives its last session
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 MAP="$SALA_SIDECAR"; OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"
 export SALA_SLEEP_DIR   # the children read the same directory (its default under SALA_STATE_DIR)
 row() { awk -F'\t' -v s="$1" '$1==s' "$MAP" 2>/dev/null; }
@@ -143,7 +146,7 @@ if [ "$RC" = 0 ] && [ -n "$M" ]; then
     grep -q "renamed sala-test-beta to sala-test-beta-main" "$POSTS" 2>/dev/null && ok "the post says it renamed beta" || bad "post: $(tail -4 "$POSTS" | tr '\n' ' ')"
 else bad "op rename beta: rc=$RC — $OUT"; fi
 # the verify step on its own: it takes a session with no tmux session only when it sleeps
-. "$ROOT/lib/op.sh" 2>/dev/null || true
+. "$LIB_OP" 2>/dev/null || true
 if declare -F op_verify >/dev/null; then
     mkdir -p "$OPS"; printf 'id=v1\nverb=rename\narg=sala-test-gamma-old\narg=sala-test-gamma\nstate=running\n' > "$OPS/v1.op"
     ! op_verify v1 && has "$OP_VERIFY_WHY" "no tmux session 'sala-test-gamma'" && ok "op_verify: a NEW that is no sleeper and no tmux session fails" || bad "op_verify gamma: why=$OP_VERIFY_WHY"

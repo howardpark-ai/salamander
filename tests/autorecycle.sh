@@ -12,10 +12,12 @@
 # What launches and when is checked, never the posts' or the log's wording.
 # Isolated HOME, a private tmux socket, the compiled fake claude.
 # Usage: bash tests/autorecycle.sh   (exit 0 = pass; ~30 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 as_op_unit   # the guarded verbs this suite runs itself stand for the queue's runner (tests/lib.sh, 5)
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/work"
@@ -58,7 +60,7 @@ hand sala-test-m "$UM"; hand sala-test-a "$UA"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
 age 3600 "$UM" "$UA"
 fake_up sala-test-m sala-test-a   # no wait for the registry's 10 s idle settle: the fake claude stamps its row 60 s old
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 [ -n "$(claude_pid_under "$(tmux display -p -t sala-test-a '#{pane_pid}')")" ] && ok "fake claudes up" || { echo "no fake claude"; exit 1; }
 
 echo "== nothing wanted: the board prints 0 and nobody asked → nothing happens"

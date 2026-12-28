@@ -22,11 +22,13 @@
 # a session is, lifted when the file is back; two lanes breaking in one tick → one post; the knob off → nothing asked or
 # kept; a plain `watch` tick runs the step; no key value, email or alarming word in any post, log or state.
 # Usage: bash tests/signin.sh   (exit 0 = pass; ~15 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_TZ CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN
 unset SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_TEAM_DIR SALA_CLAUDE SALA_SIGNIN_ALERT
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export SALA_SIGNIN_ALERT=on   # lib.sh turns the step off for every other suite (their fake does not answer `auth status`); this is its suite
 export SALA_LANE_TEAM_ORG=Example-Org   # the team lane's expected org is a setting with no default (empty = any org): a made-up one here
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
@@ -106,7 +108,7 @@ API_PID=$!
 cleanup() { kill "$API_PID" 2>/dev/null; tmux kill-server 2>/dev/null; tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
 waitfor '[ -s "$HOME/api.port" ]' 40 || { echo "  FAIL the API stub did not come up"; exit 1; }
 PORT=$(<"$HOME/api.port"); export SALA_SIGNIN_API_URL="http://127.0.0.1:$PORT/v1/messages"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 sw() { "$SALA" watch --signin >/dev/null 2>&1; }
 calls() { local n; n=$(grep -c -- "$1" "$CALLS" 2>/dev/null); echo "${n:-0}"; }
 apireqs() { local n; n=$(grep -c . "$API_LOG" 2>/dev/null); echo "${n:-0}"; }

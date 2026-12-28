@@ -20,6 +20,8 @@ unset TMUX TMUX_PANE XDG_STATE_HOME XDG_CONFIG_HOME SALA_MASTER SALA_FLEET_HOSTS
       SALA_HEARTBEAT_NAME SALA_LOG_DIR MACHINE_FOLLOW_STATE MACHINE_HOLDS_TOML MACHINE_HOLDS_CANDIDATES TNR_CONF RETIRE_MACHINE_PLACES RETIRE_MACHINE_HOST
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r machines.py; export LIB_MACHINES_PY=$LIB_FILE
+lib_r retire-machine.py; export LIB_RETIRE_MACHINE_PY=$LIB_FILE
 T=""
 cleanup() { [ -z "$T" ] || { exec 8<&-; rm -rf "$T" 2>/dev/null; }; true; }; trap cleanup EXIT   # set before the folder exists
 T=$(mktemp -d "${TMPDIR:-/tmp}/s2retmach-XXXXXX")
@@ -163,7 +165,7 @@ grep -qx "alpha-os${TAB}alpha${TAB}a" "$F" && grep -qx "beta-os${TAB}beta${TAB}b
 before=$(cat "$F"); rm_run gamma
 [ "$rc" = 0 ] && has "$out" "nothing to clear" && [ "$(cat "$F")" = "$before" ] && ok "a second run on the flipped row: nothing to clear, file untouched" || bad "second gamma run: rc=$rc $out"
 rm_run eps-os; [ "$rc" = 0 ] && has "$out" "nothing to clear" && [ "$(cat "$F")" = "$before" ] && ok "a row already retired is allowed, is no hit and stays as it is" || bad "eps: rc=$rc $out"
-out=$(SALA_FLEET_NAMES="$F" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1)
+out=$(SALA_FLEET_NAMES="$F" python3 "$LIB_MACHINES_PY" fleet-hosts 2>&1)
 ! has "$out" "gamma" && ! has "$out" "eps" && ok "the names file's fleet list no longer has a flipped machine" || bad "fleet-hosts after the flip: $out"
 build; printf 'eta-os\teta\tq\tactive\n' >> "$F"; echo 'SALA_FLEET_HOSTS="alpha-ssh eta beta-ssh"' >> "$CFG"
 rm_run eta; [ "$rc" = 0 ] && grep -q 'SALA_FLEET_HOSTS="alpha-ssh beta-ssh"' "$CFG" && ok "a SALA_FLEET_HOSTS line that spells the list out still loses the retired name" || bad "eta: rc=$rc $(grep HOSTS "$CFG")"
@@ -207,7 +209,7 @@ rm_run "${ARGS[@]}" --dry-run; [ "$rc" = 2 ] && ok "the dry run refuses too" || 
 
 echo "== a name or letter the machine files give that is not a name is skipped, and said"
 printf '%s\t%s\t%s\n' fx box-f-os zz > "$T/odd-names.tsv"
-SALA_FLEET_NAMES="$T/odd-names.tsv" python3 - "$ROOT/lib/retire-machine.py" <<'PY' && ok "a 2-character hostname and a 2-character letter from a machine file are skipped, with a sentence" || bad "an odd name or letter from a machine file was used"
+SALA_FLEET_NAMES="$T/odd-names.tsv" python3 - "$LIB_RETIRE_MACHINE_PY" <<'PY' && ok "a 2-character hostname and a 2-character letter from a machine file are skipped, with a sentence" || bad "an odd name or letter from a machine file was used"
 import importlib.util, sys
 sp = importlib.util.spec_from_file_location("rm_mod", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 c = m.Ctx("box-f-os", [])
@@ -227,7 +229,7 @@ b=$(ls -d "$BK"/box-d-* 2>/dev/null | head -1)
 [ -s "$b/MANIFEST.tsv" ] && grep -q "fleet-record-dir" "$b/MANIFEST.tsv" && grep -q "box-d-os.json" "$b/MANIFEST.tsv" && ! grep -q "box-d-os.lock" "$b/MANIFEST.tsv" && ok "MANIFEST.tsv lists what was backed up before the stop" || bad "manifest: $(cat "$b/MANIFEST.tsv" 2>&1)"
 
 echo "== a path outside the folders the inventory names is never removed"
-python3 - "$ROOT/lib/retire-machine.py" <<'PY' && ok "safe_rm_target needs a root the inventory names" || bad "safe_rm_target accepts a path outside every root"
+python3 - "$LIB_RETIRE_MACHINE_PY" <<'PY' && ok "safe_rm_target needs a root the inventory names" || bad "safe_rm_target accepts a path outside every root"
 import importlib.util, sys
 from pathlib import Path
 sp = importlib.util.spec_from_file_location("rm_mod", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)

@@ -2,10 +2,12 @@
 # Portability smoke test: tmux + a compiled fake `claude` → the proc_* helpers, the process-tree
 # functions and the read-only commands must agree with the ground truth on Linux AND macOS.
 # Runs in an isolated HOME. Usage: bash tests/smoke.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -eu
 unset XDG_STATE_HOME   # the pane map goes under the sandbox HOME, never a state dir of the real user
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
 as_op_unit   # the guarded verbs this suite runs itself (adopt) stand for the queue's runner (tests/lib.sh, 5)
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
@@ -18,7 +20,7 @@ UUID=11111111-1111-4111-8111-111111111111
 $T new-session -d -s smoke -c "$HOME" -e FAKE_SESSION_ID=$UUID -e FAKE_NAME=smoke
 $T send-keys -t smoke 'claude' Enter
 fake_up smoke || true   # wait for its registry row, not a fixed 2 s: a login shell under load (a CI runner, a parallel run) can start `claude` later than that
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # literal socket: the child runs set -u
 echo "== $(uname -s) $(uname -m) · tmux $(command tmux -V) · ps/lsof helpers"
 panepid=$(tmux display -p -t smoke '#{pane_pid}')

@@ -8,10 +8,12 @@
 #     push that works tells them; a session that is not live (exit 2) still counts as told after the post.
 # Isolated HOME, nothing real: no Slack, no session, no tmux server.
 # Usage: bash tests/inbox-pick.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_PSET_WORKER SALA_PSET_TARGET
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec {HOMELK}< "$HOME" && flock -n "$HOMELK"   # held while the suite runs: tmpfiles ageing leaves the folder alone
 NEST="$HOME/nest/claude"
@@ -23,7 +25,7 @@ mkdir -p "$HOME/.claude/sessions" "$HOME/nest"
 cp "$(command -v bash)" "$NEST"
 POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AGENT_CHECK=off
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 nposts() { awk -v RS='%%\n' 'NF {n++} END {print n+0}' "$POSTS" 2>/dev/null; }
 
 echo "== two claudes, the outer without a registry row, the inner (its child) with one and a socket"

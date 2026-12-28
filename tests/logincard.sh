@@ -11,10 +11,14 @@
 # once (the resume text typed once); a card never used and the pane answered by hand = dropped; the method screen answered on a subscription lane only and never while
 # somebody is at the pane; lc_step (the watch's side) writes no secret to the log and does nothing with the flag off.
 # Usage: bash tests/logincard.sh   (exit 0 = pass)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_LOGIN_CARD SALA_LOGIN_TTL SALA_LOGIN_RESUME_TEXT SALA_TMUX_SOCKET SALA_WEB_TMUX_SOCKET
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r logincard.sh; export LIB_LOGINCARD=$LIB_FILE
+lib_r stuck.sh; export LIB_STUCK=$LIB_FILE
 export HOME; HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec 9> "$HOME/.lock"; flock 9   # the temp folder is in use while this runs (systemd-tmpfiles ageing honours the lock)
 SOCK="sala-logincard-$$"; T="tmux -L $SOCK -f /dev/null"
@@ -172,7 +176,8 @@ step meth-b --lane-ok 1 >/dev/null; waitfor "grep -q . $HOME/keys.meth-b" 20; [ 
 
 echo "== the watch's side (lib/logincard.sh lc_step)"
 unset SALA_LOGIN_CARD
-. "$ROOT/lib/common.sh"; export SALA_STATE_DIR="$HOME/state"; . "$ROOT/lib/stuck.sh"; . "$ROOT/lib/logincard.sh"
+# shellcheck source=/dev/null
+. "$LIB_COMMON"; export SALA_STATE_DIR="$HOME/state"; . "$LIB_STUCK"; . "$LIB_LOGINCARD"
 WLOG="$HOME/watch.log"; : > "$WLOG"; wlog() { echo "$*" >> "$WLOG"; }
 tmux() { command tmux -S "$SALA_TMUX_SOCKET" "$@"; }
 export -f tmux 2>/dev/null

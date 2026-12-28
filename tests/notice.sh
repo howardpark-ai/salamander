@@ -18,6 +18,7 @@ set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_STATE_DIR SALA_REG_DIR SALA_NOTICE_PRE SALA_NOTICE_SKIP
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r notice.py; export LIB_NOTICE_PY=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec 8< "$HOME"; flock -n 8 || { rm -rf "$HOME"; exit 1; }          # the temp folder is locked for the run (systemd-tmpfiles ageing honors it)
 trap 'rm -rf "$HOME"' EXIT
@@ -194,7 +195,7 @@ for h in --help -h help; do
     [ "$rc" = 0 ] && [[ $out == *"usage: sala notice add"* ]] && [ "$(slurp "$NF" 2>/dev/null)" = "$before" ] && ok "add $h: usage, exit 0, store unchanged" || bad "add $h: rc=$rc $out"
     out=$("$SALA" notice add "$h" --from tester 2>&1); rc=$?
     [ "$rc" = 0 ] && [[ $out == *"usage: sala notice add"* ]] && [ "$(slurp "$NF" 2>/dev/null)" = "$before" ] && ok "add $h --from tester: usage, exit 0, store unchanged" || bad "add $h --from: rc=$rc $out"
-    out=$(python3 -I -S "$ROOT/lib/notice.py" add "$h" --from tester 2>&1); rc=$?
+    out=$(python3 -I -S "$LIB_NOTICE_PY" add "$h" --from tester 2>&1); rc=$?
     [ "$rc" = 0 ] && [ "$(slurp "$NF" 2>/dev/null)" = "$before" ] && ok "lib/notice.py add $h (the second guard): exit 0, store unchanged" || bad "py add $h: rc=$rc $out"
 done
 for t in -5 "-5 degrees" "- a bullet" "-x"; do

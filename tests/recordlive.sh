@@ -11,9 +11,13 @@
 #   a stackshot that is merely down is not asked twice.
 # Isolated HOME in a temp folder (locked while the suite runs, removed at the end), no tmux, no process started but bash, python3 and the stub (a `sleep` it starts ends by itself).
 # Usage: bash tests/recordlive.sh   (exit 0 = pass; under a minute)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r bgagents.py; export LIB_BGAGENTS_PY_DIR=$LIB_DIR
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r stackshot_record.py; export LIB_STACKSHOT_RECORD_PY=$LIB_FILE
 T=""
 trap '[ -n "$T" ] && rm -rf "$T"' EXIT
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-reclive.XXXXXX")
@@ -100,7 +104,7 @@ calls() { local n; n=$(grep -c "^get $1" "$CALLS" 2>/dev/null); echo "${n:-0}"; 
 reset() { : > "$CALLS"; rm -f "$LOG" "$MODE" "$HOME/.local/state/salamander/record-live"/*; }
 
 # sx <script>: a fresh bash with lib/common.sh sourced under an empty config; the settings the caller exports are the suite's
-sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_PROJECT_RECORD="$FILE_REC" SALA_ROLES_FILE="$FILE_ROLES" bash -c '. "$SALA_ROOT/lib/common.sh"; '"$1" 2>&1; }
+sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_PROJECT_RECORD="$FILE_REC" SALA_ROLES_FILE="$FILE_ROLES" bash -c '. "$LIB_COMMON"; '"$1" 2>&1; }
 export SALA_STACKSHOT_CLIENT="$HOME/fake-ss.py"
 
 echo "== stackshot answers: its answer is read, the file copy is not"
@@ -200,17 +204,17 @@ mkrec "$FILE_REC" 125 projects/alpha:alpha-main:front projects/alpha:alpha-oldco
 mkroles "$LIVE_ROLES" 5 alpha-newcomer:projects/alpha:back
 mkroles "$FILE_ROLES" 125 alpha-oldcopy:projects/alpha:back
 reset
-out=$(python3 -I "$ROOT/lib/stackshot_record.py" resolve projects --fallback "$FILE_REC" --max-age 600 --client "$SALA_STACKSHOT_CLIENT" --state-dir "$HOME/.local/state/salamander" --log-dir "$HOME/.claude" --ttl 0); rc=$?
+out=$(python3 -I "$LIB_STACKSHOT_RECORD_PY" resolve projects --fallback "$FILE_REC" --max-age 600 --client "$SALA_STACKSHOT_CLIENT" --state-dir "$HOME/.local/state/salamander" --log-dir "$HOME/.claude" --ttl 0); rc=$?
 IFS=$'\t' read -r p s n w <<< "$out"
 [ "$rc" = 0 ] && [ "$s" = live ] && [ -z "$n" ] && [ "$p" != "$FILE_REC" ] && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["schema"]==1 and "alpha-newcomer" in d["projects"][d["by_key"]["projects/alpha"]]["agents"] else 1)' "$p" && ok "the command: source live, a file holding stackshot's record (schema 1)" || bad "command live: rc=$rc '$out'"
 mode down
-out=$(python3 -I "$ROOT/lib/stackshot_record.py" resolve projects --fallback "$FILE_REC" --max-age 600 --client "$SALA_STACKSHOT_CLIENT" --state-dir "$HOME/.local/state/salamander" --log-dir "$HOME/.claude" --ttl 0); rc=$?
+out=$(python3 -I "$LIB_STACKSHOT_RECORD_PY" resolve projects --fallback "$FILE_REC" --max-age 600 --client "$SALA_STACKSHOT_CLIENT" --state-dir "$HOME/.local/state/salamander" --log-dir "$HOME/.claude" --ttl 0); rc=$?
 IFS=$'\t' read -r p s n w <<< "$out"
 [ "$rc" = 0 ] && [ "$s" = file ] && [ "$p" = "$FILE_REC" ] && has "$n" "is 2 min" && [ -n "$w" ] && ok "the command, stackshot down: source file, the copy's path, its age and why stackshot did not answer" || bad "command down: rc=$rc '$out'"
-out=$(python3 -I "$ROOT/lib/stackshot_record.py" resolve projects --fallback "$HOME/nothing.json" --max-age 600 --client "$SALA_STACKSHOT_CLIENT" --state-dir "$HOME/.local/state/salamander" --log-dir "$HOME/.claude" --ttl 0); rc=$?
+out=$(python3 -I "$LIB_STACKSHOT_RECORD_PY" resolve projects --fallback "$HOME/nothing.json" --max-age 600 --client "$SALA_STACKSHOT_CLIENT" --state-dir "$HOME/.local/state/salamander" --log-dir "$HOME/.claude" --ttl 0); rc=$?
 IFS=$'\t' read -r p s n w <<< "$out"
 [ "$rc" = 1 ] && [ "$s" = none ] && [ "$p" = "$HOME/nothing.json" ] && ok "the command, nothing to read: exit 1, source none, the copy's path still printed" || bad "command none: rc=$rc '$out'"
-python3 -I "$ROOT/lib/stackshot_record.py" resolve nothing >/dev/null 2>&1; [ $? = 2 ] && ok "a bad kind is a usage error (exit 2)" || bad "bad kind exit"
+python3 -I "$LIB_STACKSHOT_RECORD_PY" resolve nothing >/dev/null 2>&1; [ $? = 2 ] && ok "a bad kind is a usage error (exit 2)" || bad "bad kind exit"
 cat > "$HOME/bg.py" <<'PY'
 import os, sys, time
 sys.path.insert(0, sys.argv[1]); import bgagents
@@ -221,16 +225,16 @@ print(bgagents.record_link("alpha-oldcopy", "projects/alpha", "back", now)[0], b
 PY
 export SALA_PROJECT_RECORD="$FILE_REC" SALA_ROLES_FILE="$FILE_ROLES" SALA_STATE_DIR="$HOME/.local/state/salamander" SALA_LOG_DIR="$HOME/.claude"
 mode ok; reset
-got=$(python3 -I -S "$HOME/bg.py" "$ROOT/lib"); [ "$got" = "True False
+got=$(python3 -I -S "$HOME/bg.py" "$LIB_BGAGENTS_PY_DIR"); [ "$got" = "True False
 ok ok
 no no" ] && ok "bgagents.py, stackshot answering: the project record (agent_on_map, link 1) and the roles list (link 2) are stackshot's, the copy's names are not on them" || bad "bgagents live: '$got'"
 reset; mode down
-got=$(python3 -I -S "$HOME/bg.py" "$ROOT/lib"); [ "$got" = "False True
+got=$(python3 -I -S "$HOME/bg.py" "$LIB_BGAGENTS_PY_DIR"); [ "$got" = "False True
 no no
 ok ok" ] && ok "bgagents.py, stackshot down: the copies answer" || bad "bgagents down: '$got'"
 mkrec "$FILE_REC" 64800 projects/alpha:alpha-main:front
 reset; mode down
-got=$(python3 -I -S -c 'import sys,time; sys.path.insert(0, sys.argv[1]); import bgagents; r = bgagents.record_link("alpha-main", "projects/alpha", "front", int(time.time())); print(r[0] + " | " + r[1])' "$ROOT/lib")
+got=$(python3 -I -S -c 'import sys,time; sys.path.insert(0, sys.argv[1]); import bgagents; r = bgagents.record_link("alpha-main", "projects/alpha", "front", int(time.time())); print(r[0] + " | " + r[1])' "$LIB_BGAGENTS_PY_DIR")
 has "$got" "cannot | it is stale (written" && has "$got" "stackshot did not answer" && has "$got" "is 18 h old" && ok "bgagents.py: a stale copy is a link that cannot answer, and the reason says stackshot was asked and the copy's age" || bad "bgagents stale: '$got'"
 unset SALA_PROJECT_RECORD SALA_ROLES_FILE SALA_STATE_DIR SALA_LOG_DIR
 mkrec "$FILE_REC" 5 projects/alpha:alpha-main:front projects/alpha:alpha-oldcopy:back
@@ -258,7 +262,7 @@ reset; mode down
 sx 'project_record_agent "" alpha-oldcopy >/dev/null'
 [ "$(calls projects-record)" = 1 ] && [ "$(calls state-files)" = 0 ] && ok "a stackshot that is down (not a 404) is asked once, never with the older read" || bad "down calls: $(calls projects-record) / $(calls state-files)"
 reset; mode old
-out=$(python3 -I "$ROOT/lib/stackshot_record.py" resolve projects --fallback "$FILE_REC" --max-age 600 --client "$SALA_STACKSHOT_CLIENT" --state-dir "$HOME/.local/state/salamander" --log-dir "$HOME/.claude" --ttl 0); rc=$?
+out=$(python3 -I "$LIB_STACKSHOT_RECORD_PY" resolve projects --fallback "$FILE_REC" --max-age 600 --client "$SALA_STACKSHOT_CLIENT" --state-dir "$HOME/.local/state/salamander" --log-dir "$HOME/.claude" --ttl 0); rc=$?
 IFS=$'\t' read -r p s n w <<< "$out"
 [ "$rc" = 0 ] && [ "$s" = live ] && [ -z "$n" ] && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["schema"]==1 and "alpha-newcomer" in d["projects"][d["by_key"]["projects/alpha"]]["agents"] else 1)' "$p" && ok "the command, old stackshot: source live, the file holds the record itself (not the state-files wrapper)" || bad "command old: rc=$rc '$out'"
 mkroles "$LIVE_ROLES" 5 gamma-worker:projects/live-project:back
@@ -352,7 +356,7 @@ mkrec "$LIVE_REC" 5 projects/delta:delta-main:back projects/delta:delta-helper:b
 is "an invalid SALA_CHAT_SESSION counts as unset in lib/roster.py too: a back -main agent is no front" "$(SALA_CHAT_SESSION='not a name' seats delta)" "||"
 mkrec "$LIVE_REC" 5 $recs
 # cfg_seats <config line> → seats alpha under a config file holding that line, not exported
-cfg_seats() { printf '%s\n' "$1" > "$HOME/roster.conf"; env -u SALA_ROSTER_FILE -u SALA_ROSTER_MAX_AGE SALA_CONFIG="$HOME/roster.conf" SALA_ROOT="$ROOT" SALA_PROJECT_RECORD="$FILE_REC" SALA_ROLES_FILE="$FILE_ROLES" bash -c '. "$SALA_ROOT/lib/common.sh"; project_record_agent projects/alpha ghost' 2>&1 | sed -n '2,4p' | paste -sd'|'; }
+cfg_seats() { printf '%s\n' "$1" > "$HOME/roster.conf"; env -u SALA_ROSTER_FILE -u SALA_ROSTER_MAX_AGE SALA_CONFIG="$HOME/roster.conf" SALA_ROOT="$ROOT" SALA_PROJECT_RECORD="$FILE_REC" SALA_ROLES_FILE="$FILE_ROLES" bash -c '. "$LIB_COMMON"; project_record_agent projects/alpha ghost' 2>&1 | sed -n '2,4p' | paste -sd'|'; }
 mkroster "$HOME/elsewhere-roster.json" main $base; reset; mode down
 is "SALA_ROSTER_FILE set in the config file: lib/roster.py reads that copy" "$(cfg_seats "SALA_ROSTER_FILE=$HOME/elsewhere-roster.json")" "desk-front|board|alpha-engineer"
 mkroster "$ROSTER" main $base; sed -i 's/"generated": "[^"]*"/"generated": "'"$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)"'"/' "$ROSTER"; reset

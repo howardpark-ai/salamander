@@ -12,10 +12,12 @@
 # `claude`, which is all claude_pid_under looks for. Its processes are
 # ended by pid (every pane pid is recorded when the pane is made), and the private tmux server by its own kill-server.
 # Usage: bash tests/box.sh   (exit 0 = pass; a few seconds)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_RECYCLE SALA_RETRY_WORKER CLAUDE_CODE_PLUGIN_DIRS SALA_MOD_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-box.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 export HOME=$T/home SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC XDG_RUNTIME_DIR=$T/run SALA_MOD_WAIT=1
@@ -35,7 +37,7 @@ cleanup() {
 }
 trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 
 # the fake claude: draws the screen file once, then sits; a key typed into it is logged (the verb must type none)
 cat > "$T/bin/claude" <<'FAKE'

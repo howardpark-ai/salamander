@@ -25,11 +25,14 @@
 # Slack is a file (SALA_NOTIFY_CMD); the API of the sign-in watch is never reached (no key file; its URL points at a closed port);
 # a private tmux socket that is never started, so no real pane is touched except the throwaway fake claude of the credit case.
 # Isolated HOME. Usage: bash tests/lanedormant.sh   (exit 0 = pass; ~40 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_TZ CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN
 unset SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_CLAUDE SALA_SIGNIN_ALERT SALA_WEB_STATE_DIR SALA_LANE_REVIVE_EVERY
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r watch.sh; export LIB_WATCH=$LIB_FILE
 export SALA_SIGNIN_ALERT=on   # lib.sh turns the step off for every other suite; the signals live in it
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 TEAM="$HOME/.claude-team"; P="$HOME/.claude/projects/x"
@@ -64,7 +67,7 @@ signed_in() {  # <dir> <subscriptionType or ""> <orgName>
 signed_out() { printf '{\n  "loggedIn": false,\n  "authMethod": "none",\n  "apiProvider": "firstParty",\n  "configDirectory": "%s"\n}\n' "$1" > "$1/auth.json"; echo 1 > "$1/auth.rc"; }
 printf '{"fake":true}\n' > "$TEAM/.credentials.json"
 signed_in "$HOME/.claude" max "someone@example.com's Organization"; signed_in "$TEAM" team ExampleOrg
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 REC="$SALA_LANE_STATE"; LOGF="$SALA_LANE_LOG"
 sw() { "$SALA" watch --signin >/dev/null 2>&1; }
 lw() { SALA_LIMIT_CONFIRM=0 SALA_LIMIT_PSTART="*=0" "$SALA" watch --limit >/dev/null 2>&1; }
@@ -277,7 +280,7 @@ sw; sw; [ "$(dposts)" = 1 ] && ok "never twice for the episode" || bad "dormant 
 [ "$(dposts)" = "$before" ] && ok "a third episode with no session on the lane: nothing posted" || bad "posted with none"
 
 echo "== the signal reads existing detections only: no new network call"
-awk '/^# THE DORMANT RECORD.S SIGNALS/,/^# SIGN-IN WATCH/' "$ROOT/lib/watch.sh" | grep -v '^#' | grep -qE 'curl|urllib|http|wget|nc ' && bad "the signals' code makes a network call" || ok "the dormant signals' code has no curl, urllib or http call"
+awk '/^# THE DORMANT RECORD.S SIGNALS/,/^# SIGN-IN WATCH/' "$LIB_WATCH" | grep -v '^#' | grep -qE 'curl|urllib|http|wget|nc ' && bad "the signals' code makes a network call" || ok "the dormant signals' code has no curl, urllib or http call"
 
 [ "$fail" = 0 ] && echo "lanedormant: pass" || echo "lanedormant: FAIL"
 exit $fail

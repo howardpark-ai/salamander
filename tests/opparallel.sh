@@ -23,12 +23,15 @@
 #     retire behind it; SALA_OP_PARALLEL=1 is serial end to end.
 # Isolated HOME, a private tmux socket, the compiled fake claude (a wrapper gives each spawned fake its own conversation id and name).
 # Usage: bash tests/opparallel.sh   (exit 0 = pass; SALA_OPPAR_ROUNDS=<n> sets the rounds of the race section, default 20; ~4 min)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
       SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_SPAWN_REGISTER SALA_OP_PARALLEL \
       SALA_AGENT_CHECK SALA_AGENT_CHECK_SCRIPT SALA_SPAWN_ASK_CMD SALA_SPAWN_ASK_EVERY SALA_OP_FROM SALA_OP_WORDS SALA_OP_ID SALA_OP_PLAN SALA_OP_KICK_END
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm; the lane variables unset
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r op.sh; export LIB_OP=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec {HOMELOCK}< "$HOME"; flock -x "$HOMELOCK"   # the temp folder is locked while the suite runs (systemd-tmpfiles' ageing skips a locked one)
 ROUNDS=${SALA_OPPAR_ROUNDS:-20}
@@ -184,7 +187,8 @@ cleanup() {
     sleep 1; rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT; trap "exit 143" TERM INT HUP
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"; . "$ROOT/lib/op.sh"   # (op_line, op_shape: the suite reads the verbs' own declarations)
+# shellcheck source=/dev/null
+. "$LIB_COMMON"; . "$LIB_OP"   # (op_line, op_shape: the suite reads the verbs' own declarations)
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"; SOCKLOG="$HOME/sock.log"; : > "$SOCKLOG"; TYPED="$HOME/typed.log"; MAP="$SALA_SIDECAR"
 mval() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; awk -F= -v k="$2" '$1==k {print substr($0, length(k)+2); exit}' "$f" 2>/dev/null; }
 queued() { ls "$OPS"/*.op 2>/dev/null | wc -l; }

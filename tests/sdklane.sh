@@ -21,12 +21,14 @@
 # pane at its shell with a line, resumed by the next revive on sdk; the wrapper's own credit gate running the fallback's line; the
 # switch refused once the window is closed; spawn refused on a default of sdk. Posts stubbed to a file; isolated HOME, a
 # private tmux socket. Usage: bash tests/sdklane.sh   (exit 0 = pass; ~50 s)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
 unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR
 unset SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD SALA_LANE_SDK_NOW FAKE_SDK API_CREDIT_RETRY_S
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC XDG_RUNTIME_DIR="$HOME/run"   # the mod's stamps and replies stay in this HOME
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.config/anthropic" "$HOME/.config/claude-lanes" "$XDG_RUNTIME_DIR"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
@@ -53,7 +55,7 @@ cleanup() {
     rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: the children run set -u
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 80; }
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -x 110 -y 30 -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" -e FAKE_LANE_LOG="$FAKE_LANE_LOG" -e FAKE_TYPED_LOG="$FAKE_TYPED_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 panepid() { tmux display -p -t "sala-test-$1" '#{pane_pid}'; }

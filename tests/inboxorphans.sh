@@ -11,9 +11,11 @@
 #   stackshot's held-resume-msg.txt and held-resume-hub.txt (its reboot resume's own files) are never read, written or freed;
 #   a missing hold folder is a no-op; the sweep waits for the hold lock, and takes it only for itself (nothing left held).
 # Usage: bash tests/inboxorphans.sh   (exit 0 = pass; seconds; no tmux)
+# shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-inboxorphans.XXXXXX") || exit 1
 trap 'kill "${HP:-}" 2>/dev/null; rm -rf "$T"' EXIT
 exec 7< "$T"; flock -n 7 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock (fd 8 is the hold lock's)
@@ -21,7 +23,7 @@ export HOME="$T/home"; mkdir -p "$HOME"
 unset XDG_STATE_HOME XDG_CONFIG_HOME TMUX TMUX_PANE
 export SALA_CONFIG=/dev/null SALA_INBOX_HOLD_DIR="$T/hold"
 mkdir -p "$SALA_INBOX_HOLD_DIR" "$HOME/.claude"
-. "$ROOT/lib/common.sh"
+. "$LIB_COMMON"
 SEEN="$SALA_STATE_DIR/inbox-held-unaccounted.tsv"; LEDGER="$SALA_INBOX_LEDGER"; HM="$SALA_INBOX_HOLD_DIR/held-msg.txt"; HH="$SALA_INBOX_HOLD_DIR/held-hub.txt"
 case "$LEDGER" in "$T"/*) ;; *) bad "the ledger is outside the sandbox: $LEDGER"; exit 1 ;; esac
 case "$SEEN" in "$T"/*) ;; *) bad "the first-seen file is outside the sandbox: $SEEN"; exit 1 ;; esac
