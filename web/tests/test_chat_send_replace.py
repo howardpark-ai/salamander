@@ -135,6 +135,36 @@ def test_an_answer_that_came_since_the_last_try_is_said_so(box):
     assert r.returncode == 1 and "new since your last try, waiting\n  | Another answer." in r.stderr, r.stderr
 
 
+def test_a_read_number_named_beside_is_left_out_and_the_send_goes_out(box, tmp_path):
+    ok(answer(box, "First answer."))
+    marker(tmp_path, sent(box)[0]["ts"])
+    ok(answer(box, "Second answer.", "--soon"))      # drawn at once, so the marker can cover it
+    marker(tmp_path, sent(box)[1]["ts"])
+    ok(answer(box, "Third answer."))      # unread
+    a, b, c = (str(r["seq"]) for r in sent(box))
+    r = answer(box, "Fourth answer.", "--same-topic", f"{a},{c}", "--other-topic", b)
+    ok(r)
+    assert r.stdout.startswith("sent ") and r.stderr == "sala chat send: 2 already read: leave them out\n", r.stderr
+    assert sent(box)[3]["same_topic"] == [sent(box)[2]["id"]]
+
+
+def test_a_read_message_named_in_replaces_is_marked_as_before(box, tmp_path):
+    ok(answer(box, "First answer."))
+    marker(tmp_path, sent(box)[0]["ts"])
+    r = answer(box, "Second answer.", "--replaces", str(sent(box)[0]["seq"]))
+    ok(r)
+    assert r.stderr == "" and sent(box)[1]["replaces"] == [sent(box)[0]["id"]]
+
+
+def test_a_refusal_asks_for_its_unread_numbers_only_and_a_read_one_is_no_earlier_try(box, tmp_path):
+    ok(answer(box, "First answer."))
+    marker(tmp_path, sent(box)[0]["ts"])
+    ok(answer(box, "Second answer."))
+    r = answer(box, "Third answer.", "--other-topic", str(sent(box)[0]["seq"]))
+    assert r.returncode == 1 and "Name only the unread numbers listed here" in r.stderr and "no list is carried" in r.stderr, r.stderr
+    assert "new since your last try" not in r.stderr and "already read: leave them out" not in r.stderr
+
+
 # ── what a declaration does ────────────────────────────────────────────────────
 def test_a_replaced_unread_answer_is_folded_everywhere(box, tmp_path, no_age_roll):
     asked(box)
