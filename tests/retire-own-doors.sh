@@ -173,7 +173,7 @@ if mode == "slow":
 sys.exit(1)
 PY
 SAVED_ITEMS_CMD=$SALA_RETIRE_ITEMS_CMD
-export SALA_RETIRE_ITEMS_CMD= SALA_STACKSHOT_CLIENT="$HOME/board-client.py" SALA_OP_SHELL_THROWAWAY=on
+export SALA_RETIRE_ITEMS_CMD='' SALA_STACKSHOT_CLIENT="$HOME/board-client.py" SALA_OP_SHELL_THROWAWAY=on
 CFG="$HOME/.config/stackshot"
 record_set missing
 spawn scratch-keyless "$(uuid 420)" >/dev/null; spawn sala-test-keyed "$(uuid 421)" >/dev/null; TAGGED=1 spawn sala-plain-keyless "$(uuid 422)" >/dev/null
@@ -220,7 +220,7 @@ printf '[client]\nurl = "http://127.0.0.1:1"\n[paths]\nsecrets = "~/.config/stac
 refuse "keyless: a tagged row whose name is no throwaway's" "could not confirm that 'sala-plain-keyless' is unlisted" "" retire sala-plain-keyless --from sala-test-owner
 refuse "keyless: a project agent" "is a project agent" "" retire sala-test-proj --from sala-test-owner
 refuse "keyless: a side session" "is a side session" "" retire sala-test-sidey --from sala-test-owner
-callin "$PO" env SALA_OP_SHELL_THROWAWAY=on SALA_STACKSHOT_CLIENT="$SALA_STACKSHOT_CLIENT" SALA_RETIRE_ITEMS_CMD= "$SALA" op retire sala-test-keyed --from sala-test-owner
+callin "$PO" env SALA_OP_SHELL_THROWAWAY=on SALA_STACKSHOT_CLIENT="$SALA_STACKSHOT_CLIENT" SALA_RETIRE_ITEMS_CMD='' "$SALA" op retire sala-test-keyed --from sala-test-owner
 [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "could not confirm that 'sala-test-keyed' is unlisted" && ok "keyless: a Claude session's call gains nothing" || bad "keyless, a Claude call: rc=$RC — $OUT"
 dropall
 : > "$CALLS"
