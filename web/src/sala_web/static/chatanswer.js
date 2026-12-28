@@ -12,9 +12,9 @@
    in the document: the others are put around it, and the style `order` gives what is seen. A card stands after its message as an element of its own. A strip
    row's frame is made at the row's first opening and then kept, hidden while the row is closed. The row is the one row of both tabs (app.js), drawn once.
 
-   A CARD'S FRAME IN VIEW DOES NOT MOVE (keepPlace()): a finger may be on a button in it. While one is in view, a height change anywhere keeps the topmost one
-   where it is, at the thread's end too; a frame made again starts at the height the last one said, a changed question keeps its room until the new one says
-   its own, and app.js takes its jump button away while it would lie over a frame (covers()). A new reply still takes a thread at its end to the end
+   A CARD'S FRAME IN VIEW DOES NOT MOVE (keepPlace()): a finger may be on a button in it. While one is in view, a height change anywhere keeps the one under
+   the finger, or last pressed, or else most in view (seenFrame()) where it is, at the thread's end too; a frame made again starts at the height the last one said,
+   a changed question keeps its room until the new one says its own, and app.js takes its jump button away while it would lie over a frame (covers()). A new reply still takes a thread at its end to the end
    (chatScroll.heldAt). Room kept for a box that shrank is let go when the box next changes or is out of view (release()).
 
    CARDS ARE ASKED FOR. A card stands only where an assistant reply has a marker line of its own, `[card: <id>]` or `[card: [<label>](<item url>)]`,
@@ -243,15 +243,15 @@ window.SalaAnswerFrame = (() => {
   /* ---------- drawing ---------- */
   // the card frames a person sees or could: in the thread, not hidden
   const cardFrames = () => [...frames.keys()].filter((f) => $("#chat").contains(f) && f.getClientRects().length && getComputedStyle(f).visibility !== "hidden");
-  // the topmost card frame in view: a finger may be on it
+  // The card frame in view a finger may be on: the one under the pointer, else the one last pressed (a frame's own events never reach this page, but it keeps
+  // :hover and the focus after a press). A first press shows neither until the finger lifts: then the one with the largest share of itself in view, the
+  // topmost of equals.
   function seenFrame() {
     const view = pane().getBoundingClientRect();
-    let seen = null, top = view.bottom;
-    for (const f of cardFrames()) {
-      const r = f.getBoundingClientRect();
-      if (r.bottom > view.top && r.top < top) { seen = f; top = r.top; }
-    }
-    return seen;
+    const share = (f) => { const r = f.getBoundingClientRect(); return Math.max(0, Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top)) / r.height; };
+    const seen = cardFrames().filter((f) => share(f) > 0).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    return seen.find((f) => f.matches(":hover")) || seen.find((f) => f === document.activeElement)
+      || seen.reduce((best, f) => (!best || share(f) > share(best) + 0.01 ? f : best), null);
   }
   // true when `node` lies over a card's frame (app.js takes its jump button away there: nothing of the page's own covers a frame's buttons)
   function covers(node) {
