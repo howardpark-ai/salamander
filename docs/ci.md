@@ -239,7 +239,8 @@ environment variable `CLEAN_TEXT_DENY` when it holds a pattern, else from `$XDG_
 Every rule uses ASCII word boundaries, so non-ASCII text directly before or after a name, host or id does not hide it.
 
 **The check** is `.github/workflows/clean-text.yml`, job `clean-text`, which runs `.github/scripts/clean_text.py` on every PR
-(opened, edited, synchronized, reopened). It reads the head branch name, the title, the body and every non-merge commit in the
+(opened, edited, synchronized, reopened). The script that runs is the base branch's copy, so a PR's change to it takes effect once
+merged; `pr-title-version` checks out the base branch for the same reason. It reads the head branch name, the title, the body and every non-merge commit in the
 PR's range (the commits `refs/remotes/origin/<base branch>` lacks, fetched fresh within 120 seconds, so a branch that merged the
 base back in is not blamed for the base's own commits; the base sha is the fallback when the fetch fails or times out), prints each hit as `<where>: <the matched text> (<rule>)`, one per line, and fails. It never prints a whole body.
 Editing the title or the body runs it again, so fixing the text there turns a red check green without a push; a commit
