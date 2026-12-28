@@ -70,7 +70,7 @@ suite chatstore lib/chatstore.py lib/hook.sh lib/notice.py web/src/sala_web/__in
 suite choicewindow lib/common.sh lib/stuck.sh
 suite ci .github/scripts/changed.sh .github/scripts/gate.sh .github/scripts/suite-slot.sh
 suite cipoll lib/ci-notify-repos lib/ci-repos lib/cipoll-tell.sh lib/cipoll.py lib/cipoll.sh lib/unit-repos.tsv systemd/sala-cipoll.service
-suite cleantext .githooks/chain-global .githooks/commit-msg .githooks/pre-commit .githooks/pre-merge-commit .githooks/pre-push .github/scripts/clean_text.py
+suite cleantext .githooks/chain-global .githooks/commit-msg .githooks/pre-commit .githooks/pre-merge-commit .githooks/pre-push .github/scripts/clean_text.py .github/scripts/single-writer.sh .github/workflows/clean-text.yml
 suite codex-review lib/codex-review.py lib/codex-review.sh
 suite continuedin lib/adopt.sh lib/barepane.sh lib/continuedin.sh lib/note.sh lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/roster.py lib/sessions.py lib/settings-apply.sh lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite deal .github/scripts/deal.py .github/scripts/update_timings.py tests/timings.json web/tests/timings.json
