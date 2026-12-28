@@ -37,6 +37,13 @@ def _rm_tmp(tmp_path):
     shutil.rmtree(tmp_path, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def _no_age_roll(monkeypatch):
+    """The lines are written at the transcript's own fixed dates, so the store's age limits stay out of these tests."""
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 10 ** 6)
+
+
 def _dead_pid() -> int:
     p = subprocess.Popen(["true"])
     p.wait()
