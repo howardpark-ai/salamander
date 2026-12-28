@@ -186,7 +186,8 @@ def send_core(st, settings):
             # the box did not take the message as it is (or the mod did not say): leave nothing of it there
             await MB.fill(settings, s.pid, "", "replace")
             log.info("send: the pane's box did not take the message through the mod; cleared, nothing sent")
-            return _err(409, NOT_SUBMITTED), None
+            # noEnter: no Enter was pressed, so the message did not go in and may be typed again
+            return JSONResponse({"ok": False, "error": NOT_SUBMITTED, "noEnter": True}, status_code=409), None
         return await _enter_by_mod(s.pid, pane, want, resubmitted=False), None
 
     async def _enter_by_mod(pid: int, pane: str, want: str, resubmitted: bool) -> Response:

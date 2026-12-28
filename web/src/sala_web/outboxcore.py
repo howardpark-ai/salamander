@@ -30,6 +30,8 @@ from . import transcript as TR
 from .apphelpers import log
 from .config import chat_session
 
+REFUSED_TRIES = 5      # how often a message the pane's box did not take (no Enter pressed) is typed before it is failed
+
 
 def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back):
     async def _session_named(ref: str) -> S.Session | None:
@@ -78,7 +80,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
 
     def _outcome(resp: Response) -> tuple[str, str | None, str, str]:
         """What `_send_locked` answered, as (kind, reason, detail, error). kind: ok (typed and submitted), key (a dialog's option was pressed),
-        hold (nothing was typed: wait), pasted (typed, not submitted: the text may sit in the box), fail."""
+        hold (nothing was typed: wait), refused (the box did not take it and no Enter was pressed: type it again), pasted (typed, not
+        submitted: the text may sit in the box), fail."""
         try:
             body = json.loads(bytes(resp.body))
         except ValueError:
@@ -93,6 +96,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         if err.startswith("a dialog is open in the pane"):
             return "hold", "dialog", "", err
         if err == NOT_SUBMITTED:
+            if body.get("noEnter"):
+                return "refused", None, "", err
             return "pasted", "draft", "", err
         if err.startswith("pane ") or err == "session has no tmux pane on record":
             return "hold", "pane", "", err
@@ -154,8 +159,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 if reason == "draft" and T.retry_matches(detail, cur["text"]):
                     reason = None
                 elif reason in (None, "draft"):
-                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False,
-                                  error="the message left the pane's input box and sala can not tell whether it was sent; check the terminal")
+                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False, why="unsure",
+                                  error="the message left the pane's input box and sala can not tell whether it was sent")
                     continue
             elif reason == "draft" and not _box_kept(name, pane):
                 reason = None     # text in the input line is not the owner's: it is cleared below, never waited for
@@ -182,6 +187,14 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 await asyncio.sleep(gap_s())
             elif kind == "key":
                 st.outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="", sentAt=int(time.time() * 1000))
+            elif kind == "refused":
+                n = cur.get("refused", 0) + 1
+                if n < REFUSED_TRIES:     # typed again at a later tick; text the clear left in the box is cleared first, as any is
+                    st.outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="", pasted=False, refused=n)
+                else:
+                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False, refused=n, why="notTaken",
+                                     error="the pane's input box did not take the message; not sent")
+                return
             elif kind == "pasted":
                 st.outbox.update(name, mid, state=OB.HELD, reason="draft", detail="", pasted=True, error=err)
                 return
@@ -195,9 +208,12 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
     async def _track(name: str, s: S.Session | None) -> None:
         """Messages sent and not yet shown by the transcript: a user line (or a queued_command attachment) that has them makes them delivered. A
         message the session's process never read (the process ended, and the transcript has the CLI's enqueue line for it and no line that took
-        it) is lost with that process: it is held again and sent again. No other evidence moves it; with none it stays queued."""
+        it) is lost with that process: it is held again and sent again. No other evidence moves it; with none it stays queued.
+        A failed one whose outcome is unknown (why "unsure") is delivered by the same user line; with none it stays failed."""
         queued = sorted((e for e in st.outbox.entries(name) if e["state"] == OB.QUEUED), key=lambda e: e.get("sentAt") or 0)
-        if not queued or s is None:
+        unsure = OB.unsettled(st.outbox.entries(name), int(time.time() * 1000))
+        looked = queued + unsure
+        if not looked or s is None:
             return
         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
         if path is None:
@@ -207,7 +223,7 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         except OSError:
             return
         dead = [e["id"] for e in queued if e.get("pid") and not S.pid_alive(e["pid"], e.get("procStart"))]
-        key = ((fstat.st_size, fstat.st_mtime_ns), tuple(e["id"] for e in queued), tuple(dead))
+        key = ((fstat.st_size, fstat.st_mtime_ns), tuple(e["id"] for e in looked), tuple(dead))
         if st.track_seen.get(name) == key:
             return
         st.track_seen[name] = key
@@ -215,18 +231,19 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         # a message typed before the page's first line (a long turn since) is looked for further back: once per entry, so that one never
         # delivered does not read the transcript again at each pump
         done = st.track_deep.setdefault(name, set())
-        done &= {e["id"] for e in queued}
-        deep = [e["sentAt"] for e in queued if e.get("sentAt") and e["id"] not in done]
+        done &= {e["id"] for e in looked}
+        deep = [e["sentAt"] for e in looked if e.get("sentAt") and e["id"] not in done]
         if deep and OB.needs_back(msgs, cur, min(deep) - OB.SLACK_MS):
             msgs = await run_in_threadpool(OB.read_back_to, path, s.session_id, msgs, cur, min(deep) - OB.SLACK_MS)
-        done.update(e["id"] for e in queued)
+        done.update(e["id"] for e in looked)
         rows = OB.rows_from_messages(msgs)
         # a message typed before a /clear (another conversation, the same live process) is matched apart, so that it never stands in the way
         # of the ones typed after it
-        old = [e for e in queued if e.get("sessionId") not in ("", None, s.session_id) and e["id"] not in dead]
-        took = set(OB.delivered_ids([e for e in queued if e not in old], rows)) | set(OB.delivered_ids(old, rows))
+        old = [e for e in looked if e.get("sessionId") not in ("", None, s.session_id) and e["id"] not in dead]
+        now_run = sorted((e for e in looked if e not in old), key=lambda e: e.get("sentAt") or 0)
+        took = set(OB.delivered_ids(now_run, rows)) | set(OB.delivered_ids(old, rows))
         for mid in took:
-            st.outbox.update(name, mid, state=OB.DELIVERED)
+            st.outbox.update(name, mid, state=OB.DELIVERED, error="", why=None)
         waiting = [e for e in queued if e["id"] not in took and e["id"] not in dead and e.get("sentAt")]
         # a chat message the CLI took for an unknown command never gets a user line: failed, so it can be sent again
         slashed = [e for e in waiting if slashesc.is_slash(e["text"])]
@@ -255,11 +272,11 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             await _release(name, s)
 
     async def _pump_all() -> None:
-        if not st.outbox.names_with_work():
+        if not st.outbox.names_with_work() and not st.outbox.names_unsettled():
             return
         rows = await run_in_threadpool(_live_and_sleeping)
         await run_in_threadpool(lambda: [st.outbox.adopt_for(x, rows) for x in rows])   # a list kept under a name before lists were kept by id moves under the id (a session with no id keeps its name)
-        names = st.outbox.names_with_work()
+        names = list(dict.fromkeys([*st.outbox.names_with_work(), *st.outbox.names_unsettled()]))
         by_key = {OB.key_of(x): x for x in rows}
         for name in names:
             try:

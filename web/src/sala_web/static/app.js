@@ -4996,7 +4996,8 @@ function pendingNode(p) {
         el("pre", { class: "box-text", text: p.boxText }),
         ...(p.boxHidden ? [el("div", { class: "note", text: tl("app.pend.boxMore") })] : []));
     } else {
-      box.append(el("div", { class: "note err", text: tl("app.pend.notSent", { error: p.error }) }));
+      // a reason the server names (p.why) is said in the page's own words; any other keeps the server's
+      box.append(el("div", { class: "note err", text: p.why ? tl(p.why === "unsure" ? "app.pend.unsure" : "app.pend.notTaken") : tl("app.pend.notSent", { error: p.error }) }));
     }
     box.append(
       el("div", { class: "note-actions" },
@@ -5004,7 +5005,8 @@ function pendingNode(p) {
                                    onclick: () => replacePending(p) })] : []),
         // no Retry for a shell command: the failed request may have reached the pane, and a second send would run it twice
         ...(isBang(p.text) ? [] : [el("button", { type: "button", text: tl("app.pend.retry"), onclick: () => retryPending(p) })]),
-        ...(SalaWaiting.isReadyTap(p) ? [] : [el("button", { type: "button", text: tl("app.pend.edit"), onclick: () => editPending(p) })])));
+        ...(SalaWaiting.isReadyTap(p) ? [] : [el("button", { type: "button", text: tl("app.pend.edit"), onclick: () => editPending(p) })]),
+        el("button", { type: "button", text: tl("app.pend.dismiss"), onclick: () => (p.ob ? SalaWaiting.dismiss(p) : dropPending(p)) })));
   }
   box.append(copyBar(p.text, waits ? null : p.sentAt));   // a waiting message has no time: the one shown is when it reached Claude
   return box;
