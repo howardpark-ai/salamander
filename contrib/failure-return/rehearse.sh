@@ -2,8 +2,8 @@
 # contrib/failure-return/rehearse.sh — failure and return, on two throwaway VMs (README.md beside this file).
 # It installs sala as a node on both with a fake claude, runs a stand-in owner server, destroys, returns, rolls back and pauses
 # VM A, and prints one line per case: PASS, FAIL, or GAP (a known hole, shown by the run). Exit 1 when any case is FAIL.
-# Needs two VMs with no sala on them and passwordless `sudo virsh` on the VM host. It snapshots both first and puts them back at the
-# end, so it can be run again. It never creates or removes a VM.
+# Needs two VMs with no sala on them (it refuses otherwise) and passwordless `sudo virsh` on the VM host. It snapshots both first and
+# puts them back at the end, so it can be run again. It deletes only the snapshots it made, and never creates or removes a VM.
 set -u
 
 usage="usage: rehearse.sh --host SSHHOST --key KEYFILE --a VM=ADDR --b VM=ADDR --server-host SSHHOST --server IP:PORT [--ref REF]"
@@ -16,7 +16,7 @@ while [ $# -gt 0 ]; do
     esac
     shift 2
 done
-[ -n "$HOST" ] && [ -n "$KEY" ] && [ -n "$SH" ] && [ -n "$SERVER" ] && [ -n "$A" ] && [ -n "$B" ] || { echo "$usage" >&2; exit 2; }
+[ -n "$HOST" ] && [ -n "$KEY" ] && [ -n "$SH" ] && [ -n "$SERVER" ] && [ -n "$A" ] && [ -n "$B" ] && [ -n "$REF" ] || { echo "$usage" >&2; exit 2; }
 AN=${A%%=*} AA=${A#*=} BN=${B%%=*} BA=${B#*=}
 HERE=$(cd "$(dirname "$0")" && pwd)
 
@@ -24,6 +24,7 @@ TMP=$(mktemp -d) || exit 1
 exec 9< "$TMP"; flock 9   # ageing leaves a locked folder alone
 SDIR=""
 CLEAN=()   # the VMs whose state before the run is kept as fc-clean
+MADE=()    # the other snapshots of A that this run made
 
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
 die() { say "ABORT: $*"; exit 2; }
@@ -43,7 +44,7 @@ virsh_() { host "sudo -n virsh -c qemu:///system $*"; }
 cleanup() {
     local rc=$? s
     trap '' INT TERM
-    for s in fc-old fc-mem; do virsh_ "snapshot-delete $AN $s" >/dev/null 2>&1; done
+    for s in "${MADE[@]}"; do virsh_ "snapshot-delete $AN $s" >/dev/null 2>&1; done
     for s in "${CLEAN[@]}"; do
         if virsh_ "snapshot-revert $s fc-clean --force" >/dev/null; then virsh_ "snapshot-delete $s fc-clean" >/dev/null
         else say "$s was not put back: its snapshot fc-clean is kept"; fi
@@ -117,9 +118,11 @@ salamander $*
 EOF
 }
 crash() {  # <address> <session> — its pane and claude are gone, the pane map keeps the row
-    g "$1" <<EOF
+    g "$1" <<EOF || die "$2 was not up or did not go down, so there is no crash to test"
 $PRE
-tmux kill-session -t =$2
+tmux kill-session -t =$2 || exit 1
+for i in \$(seq 25); do tmux has-session -t =$2 2>/dev/null || exit 0; sleep 0.2; done
+exit 1
 EOF
 }
 flush() { g "$1" <<<'sync'; }
@@ -131,6 +134,18 @@ case_() {  # <PASS|FAIL|GAP> <name> <what was seen>
 expect() {  # <case> <got> <wanted>
     if [ "$2" = "$3" ]; then case_ PASS "$1" "running: [$2]"; else case_ FAIL "$1" "running: [$2], wanted [$3]"; fi
 }
+# A case that wants nothing to start passes only on the restore's own refusal line: a restore that never ran starts nothing too.
+NOANSWER="not recreated — owner record: stackshot did not answer"
+ELSEWHERE="left alone — owner record: 'scratch-moved' is owned by $BN"
+starts_nothing() {  # <case> <restore's output> <session>… — A runs nothing, and each session was refused for no answer
+    local got s
+    got=$(running "$AA")
+    [ -z "$got" ] || { case_ FAIL "$1" "running: [$got], wanted []"; return; }
+    for s in "${@:3}"; do
+        grep -qF "$s: $NOANSWER" <<<"$2" || { case_ FAIL "$1" "no refusal line for $s: its restore may not have run"; return; }
+    done
+    case_ PASS "$1" "refused, running: []"
+}
 FAILS=0
 
 # ── VM power ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -138,13 +153,15 @@ destroy() { virsh_ "destroy $AN" >/dev/null || die "destroy $AN failed"; }
 boot_a() {  # start VM A and wait until its start-up restore has run
     virsh_ "start $AN" >/dev/null || die "start $AN failed"
     wait_a
+    local up=""
     for _ in $(seq 60); do
-        g "$AA" <<EOF && break
+        g "$AA" <<EOF && { up=1; break; }
 $PRE
 [ "\$(systemctl --user show -p ActiveState --value sala-restore.service)" != activating ] && [ -n "\$(systemctl --user show -p ExecMainExitTimestamp --value sala-restore.service)" ]
 EOF
         sleep 3
     done
+    [ -n "$up" ] || die "the start-up restore of $AN did not finish"
     sleep 20   # what revive leaves retrying
 }
 wait_a() { for _ in $(seq 60); do vssh "$AA" true 2>/dev/null && return 0; sleep 3; done; die "$AN does not answer"; }
@@ -156,6 +173,17 @@ EOF
 }
 
 # ── the run ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+unused() {  # <vm> <address> — refuse a machine that already has sala: the run installs, destroys and rolls back
+    local got
+    got=$(g "$2" <<'EOF'
+for p in salamander .config/salamander; do [ ! -e "$HOME/$p" ] && [ ! -L "$HOME/$p" ] || { echo "$p"; exit 0; }; done
+echo clean
+EOF
+) || die "$1: could not check it for an earlier sala"
+    [ "$got" = clean ] || die "$1: ~/$got exists there, and the run needs a machine with no sala"
+}
+unused "$AN" "$AA"; unused "$BN" "$BA"
+
 say "stand-in and two nodes"
 for s in "$AN" "$BN"; do virsh_ "snapshot-create-as $s fc-clean" >/dev/null || die "$s: no snapshot (left from an earlier run?)"; CLEAN+=("$s"); done
 server_make; server_up
@@ -167,9 +195,11 @@ sala_on "$BA" "spawn scratch-b --cwd \$HOME/sala-work" >"$TMP/out" || { cat "$TM
 # Two earlier states of A, both from before scratch-moved leaves it: a memory image of the running VM, and its disks after a clean shutdown.
 flush "$AA"
 virsh_ "snapshot-create-as $AN fc-mem" >/dev/null || die "memory snapshot failed"
+MADE+=(fc-mem)
 virsh_ "shutdown $AN" >/dev/null
 for _ in $(seq 60); do virsh_ "domstate $AN" | grep -q 'shut off' && break; sleep 3; done
 virsh_ "snapshot-create-as $AN fc-old" >/dev/null || die "disk snapshot failed"
+MADE+=(fc-old)
 boot_a
 expect "control: a restart with the server up brings A's sessions back" "$(running "$AA")" "scratch-moved scratch-own"
 
@@ -203,7 +233,7 @@ else case_ FAIL "return: the refusal names the owner" "no such line in the start
 say "A returns, server unreachable"
 destroy; server_down
 boot_a
-expect "return: with no server A starts nothing, its own session included" "$(running "$AA")" ""
+starts_nothing "return: with no server A starts nothing, its own session included" "$(restore_log)" scratch-own scratch-moved
 server_up
 
 say "A's disks from before the move"
@@ -211,19 +241,23 @@ destroy
 virsh_ "snapshot-revert $AN fc-old" >/dev/null || die "disk revert failed"
 server_down
 boot_a
-expect "old disk: with no server it starts nothing" "$(running "$AA")" ""
+starts_nothing "old disk: with no server it starts nothing" "$(restore_log)" scratch-own scratch-moved
 destroy
 virsh_ "snapshot-revert $AN fc-old" >/dev/null || die "disk revert failed"
 server_up
 boot_a
 got=$(running "$AA")
+log=$(restore_log)
 case " $got " in
     *" scratch-moved "*|" ? ") case_ FAIL "old disk: a moved session does not start" "running: [$got]" ;;
-    *) case_ PASS "old disk: a moved session does not start" "running: [$got]" ;;
+    *) if grep -qF "scratch-moved: $ELSEWHERE" <<<"$log"; then case_ PASS "old disk: a moved session does not start" "refused, running: [$got]"
+       else case_ FAIL "old disk: a moved session does not start" "no refusal line for scratch-moved: its restore may not have run"; fi ;;
 esac
 case " $got " in
     *" scratch-own "*) case_ GAP "old disk: starts nothing" "it starts scratch-own, which the record still gives to A: nothing tells an old disk from a current one (no boot stamp yet)" ;;
-    *) case_ PASS "old disk: starts nothing" "running: [$got]" ;;
+    " ? ") case_ FAIL "old disk: starts nothing" "the VM does not answer" ;;
+    *) if grep -qE "scratch-own: (left alone|not recreated) — owner record:" <<<"$log"; then case_ PASS "old disk: starts nothing" "refused, running: [$got]"
+       else case_ FAIL "old disk: starts nothing" "no refusal line for scratch-own: its restore may not have run"; fi ;;
 esac
 
 say "A paused and resumed"
@@ -237,11 +271,7 @@ virsh_ "resume $AN" >/dev/null || die "resume failed"
 wait_a; sleep 5
 crash "$AA" scratch-own
 sala_on "$AA" "restore scratch-own" >"$TMP/out"
-got=$(running "$AA")
-case " $got " in
-    *" scratch-own "*) case_ FAIL "pause: with no server a resumed A starts nothing" "the kept answer was still trusted after 60 s paused" ;;
-    *) expect "pause: with no server a resumed A starts nothing" "$got" "" ;;
-esac
+starts_nothing "pause: with no server a resumed A starts nothing" "$(cat "$TMP/out")" scratch-own
 
 say "A's memory image from before the move"
 destroy
@@ -253,15 +283,21 @@ got=$(running "$AA")
 case " $got " in
     *" scratch-own "*) case_ FAIL "memory image: with no server it starts nothing" "restarted a crashed session on a stale kept answer: [$got]" ;;
     " ? ") case_ FAIL "memory image: with no server it starts nothing" "the VM does not answer" ;;
-    *) case_ PASS "memory image: with no server it starts nothing" "restore refused, running: [$got]" ;;
+    *) if grep -qF "scratch-own: $NOANSWER" "$TMP/out"; then case_ PASS "memory image: with no server it starts nothing" "restore refused, running: [$got]"
+       else case_ FAIL "memory image: with no server it starts nothing" "no refusal line for scratch-own: its restore may not have run"; fi ;;
 esac
+image=$got   # what the image came back running
 server_up
 sleep 180   # several watch ticks
 got=$(running "$AA")
 case " $got " in
     *" scratch-moved "*) case_ GAP "memory image: no second copy of a moved session" "the resumed claude of scratch-moved still runs 3 minutes after the server answers: the gate judges starts only" ;;
     " ? ") case_ FAIL "memory image: no second copy of a moved session" "the VM does not answer" ;;
-    *) case_ PASS "memory image: no second copy of a moved session" "running: [$got]" ;;
+    *)  # gone: that counts only if it ran in the image and a start of it is now refused
+       g "$AA" <<<"$PRE; tmux kill-session -t =scratch-moved 2>/dev/null"
+       sala_on "$AA" "restore scratch-moved" >"$TMP/out"
+       if [[ " $image " == *" scratch-moved "* ]] && grep -qF "scratch-moved: $ELSEWHERE" "$TMP/out"; then case_ PASS "memory image: no second copy of a moved session" "stopped and refused, running: [$got]"
+       else case_ FAIL "memory image: no second copy of a moved session" "not shown: in the image [$image], start said: $(tail -1 "$TMP/out")"; fi ;;
 esac
 
 say "$FAILS case(s) failed"
