@@ -1,5 +1,6 @@
 """A message the pane's input box did not take through the mod: no Enter was pressed, so it is typed again,
-a few times, and never reported as "can not tell". One whose outcome is unknown is delivered once the transcript shows it.
+a few times, and never reported as "can not tell". One whose outcome is unknown is delivered once the transcript
+shows it.
 
 The pane is the made-up screen of helpers_outbox_send.py; the mod is a stand-in for modbox.fill and modbox.draft.
 """
@@ -15,7 +16,8 @@ from helpers_outbox_send import append, cancel, env, settled, transcript, until,
 @pytest.fixture
 def mod(env):
     """The pane's mod over the made-up pane. `misses` fills of a text get no answer; `clear_answers` says whether
-    the clear after one does. With `late`, the first look at the box after an Enter still sees the text, which then goes in."""
+    the clear after one does. With `late`, the first look at the box after an Enter still sees the text, which then
+    goes in."""
     state = {"misses": 0, "clear_answers": True, "fills": 0, "late": False}
 
     def filled(text):
