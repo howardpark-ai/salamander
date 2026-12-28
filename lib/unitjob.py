@@ -22,7 +22,7 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
   archive NAME                   run by lib/jobrun.py after a one-off's run succeeded: switches its timer off and archives its record
   remove NAME [--checkout DIR]   stop, clear the timer's stamp (systemctl clean), disable, unlink (skipping a link disable already removed), daemon-reload, reset-failed, delete the files from the repo checkout; prints what to commit; drops the job's rows from sala's config tables and removes its record (post job remove; a finished one-off's stays, archived)
   --checkout DIR on set-*, unset-record, set-alert and remove: only DIR's copy is changed or deleted, in a flow-main repo too
-  relink NAME                    point a job's links at the production checkout once its pull request is deployed
+  relink NAME                    point every link to a job (.wants and .requires too) at the production checkout once its pull request is deployed
   check [--post] [--quiet]       the gap watcher: our timers with no Description=, no X-Model-Lane=, no X-Project= or not in git; --post opens each gap as one
                                  board item (client.py post job-gap open; stackshot sets its mover to the builder of the repo that owns the
                                  script; deduped by unit + gap code) and, for a gap that is fixed, closes the item (post job-gap clear) and
@@ -1471,6 +1471,17 @@ def cmd_remove(args):
     return 0
 
 
+def links_to_unit(base):
+    """Every symlink to the unit named base: its own, an alias, and the ones `systemctl enable` put in another unit's .wants/.requires/.upholds."""
+    top = user_dir()
+    dirs = [top] + sorted(os.path.join(top, d) for d in os.listdir(top) if d.endswith((".wants", ".requires", ".upholds")))
+    for d in dirs:
+        for n in sorted(os.listdir(d) if os.path.isdir(d) else []):
+            p = os.path.join(d, n)
+            if os.path.islink(p) and base in (n, os.path.basename(os.readlink(p))):
+                yield p
+
+
 def cmd_relink(args):
     pos, _ = parse_flags(args, {}, "relink")
     if len(pos) != 1:
@@ -1491,12 +1502,13 @@ def cmd_relink(args):
         new = os.path.join(prod, os.path.relpath(real, os.path.realpath(root)))
         if os.path.realpath(root) == prod:
             say("%s already links into the production checkout" % tilde(link))
-            continue
-        if not os.path.isfile(new) or read_text(new) != read_text(real):
+        elif not os.path.isfile(new) or read_text(new) != read_text(real):
             die("%s is not in the production checkout %s yet, or differs: wait for the release to deploy" % (os.path.relpath(real, root), tilde(prod)), "relink", 1)
-        link_force(new, link)
-        say("relinked %s -> %s" % (tilde(link), tilde(new)))
-        done += 1
+        for other in list(links_to_unit(name + e)):
+            if os.path.realpath(other) != os.path.realpath(new):
+                link_force(new, other)
+                say("relinked %s -> %s" % (tilde(other), tilde(new)))
+                done += 1
     if done:
         r = ctl("daemon-reload")
         say("daemon-reload %s" % ("done" if r.returncode == 0 else "failed: " + one_line(r.stderr)[:200]))

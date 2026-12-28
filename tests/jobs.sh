@@ -273,9 +273,18 @@ case "$out" in *"git -C $T/sal-wt push -u origin HEAD"*"gh pr create"*"sal note 
 out=$($S job relink saljob 2>&1); rc=$?
 [ "$rc" = 1 ] && case "$out" in *"not in the production checkout"*) true;; *) false;; esac && ok "relink refuses before the release deployed the files" || bad "relink early (exit $rc): $out"
 mkdir -p "$T/sal/systemd"; cp "$T/sal-wt/systemd/saljob.service" "$T/sal-wt/systemd/saljob.timer" "$T/sal/systemd/"
+# the links `systemctl enable` makes (*.wants/, *.requires/) name the worktree file too: relink moves them with the unit
+mkdir -p "$T/u/timers.target.wants" "$T/u/other.target.requires"
+WANTS="$T/u/timers.target.wants/saljob.timer" REQS="$T/u/other.target.requires/saljob.service"
+ln -s "$T/sal-wt/systemd/saljob.timer" "$WANTS"; ln -s "$T/sal-wt/systemd/saljob.service" "$REQS"
 : > "$T/ctl.log"
 out=$($S job relink saljob 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(readlink "$WANTS")" = "$T/sal/systemd/saljob.timer" ] && [ "$(readlink "$REQS")" = "$T/sal/systemd/saljob.service" ] && ! grep -q disable "$T/ctl.log" && ok "relink repoints the .wants and .requires links too, without disable" || bad "relink wants (exit $rc): $out"
 [ "$rc" = 0 ] && [ "$(readlink "$T/u/saljob.timer")" = "$T/sal/systemd/saljob.timer" ] && [ "$(readlink "$T/u/saljob.service")" = "$T/sal/systemd/saljob.service" ] && grep -qx -- '--user daemon-reload' "$T/ctl.log" && ok "relink points the links at the production checkout and reloads" || bad "relink (exit $rc): $out"
+ln -sfn "$T/sal-wt/systemd/saljob.timer" "$WANTS"; : > "$T/ctl.log"
+out=$($S job relink saljob 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(readlink "$WANTS")" = "$T/sal/systemd/saljob.timer" ] && grep -qx -- '--user daemon-reload' "$T/ctl.log" && ok "relink again repairs a .wants link left behind while the unit links are already in production" || bad "relink stale wants (exit $rc): $out"
+rm "$WANTS" "$REQS"
 
 # ---- remove -----------------------------------------------------------------------------------------------------------------------------
 out=$($S job remove saljob 2>&1); rc=$?
