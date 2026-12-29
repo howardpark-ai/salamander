@@ -349,13 +349,11 @@ function asOfText(ms) {
   const d = new Date(ms);
   return (zoneDay.format(d) === zoneDay.format(new Date()) ? "" : zoneDate.format(d) + " ") + zoneTime.format(d);
 }
-// The Machines and Usage tabs hide the Agents list, so its api/overview is not polled there. The Agents tab's count and the fleet line
-// still show on them: they are then drawn from the session list app.js reads anyway (the same sessions, with its own status word)
+// The Machines and Usage pages hide the Agents list, so its api/overview is not polled there. The fleet line
+// still shows on Usage analysis: they are then drawn from the session list app.js reads anyway (the same sessions, with its own status word)
 const agentsShown = () => !["machines", "usage"].includes(document.getElementById("overview-pane").dataset.tab);
 function paintCounts() {
   const rows = agentsShown() ? allRows() : liveSessions().map((s) => ({ status: s.status === "waiting" ? "needs input" : s.status }));
-  const n = document.getElementById("ov-n-agents");
-  if (n) n.textContent = String(rows.length);   // the Agents tab's count
   if (window.SalaV3Advanced) SalaV3Advanced.fleet(rows);   // the one line of the fleet
   if (!agentsShown() && rows.length) window.SalaLate?.drawn();   // with Advanced off that line is what the Overview shows (app.js SalaLate)
 }

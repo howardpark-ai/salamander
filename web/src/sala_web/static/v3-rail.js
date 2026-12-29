@@ -78,6 +78,7 @@
   };
   const IC = {
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+    agents: '<circle cx="9" cy="8.5" r="3.5"/><path d="M3 19c.8-3 3.2-4.5 6-4.5s5.2 1.5 6 4.5M16 5.5a3.5 3.5 0 0 1 0 6.5M18 15c1.6.6 2.6 2 3 4"/>',
     overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
     jobs: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
@@ -141,7 +142,7 @@
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
   const screens = groupNav("v3-screens", "v3.menu.sessions");
   const top = el("nav", { id: "v3-screens-top", class: "v3-screens" });
-  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["jobs", "jobs.title", "#jobs", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
+  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#overview"], ["agents", "ui.ov.agents", "#sessions", "plain"], ["jobs", "jobs.title", "#jobs", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
   const L = {};
   // a count at the row's end: drawn only while it holds a number this page has (never a made-up one); `hot` is the accent chip of the unread and Your move counts
   const countOf = () => el("span", { class: "v3-nav-count", "aria-hidden": "true", hidden: "" });   // THE badge: every count of the rail is this one element and one style (v3-rail.css)
@@ -163,7 +164,8 @@
   const notOwner = root.dataset.owner === "0";
   // an account that is not an admin (data-admin="0", the server's answer: access.py) has no Machines, Usage or Runners row: not made, the same way
   const notAdmin = root.dataset.admin === "0";
-  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "machines" || name === "usage")) && !(notAdmin && (name === "machines" || name === "usage"))) L[name] = rowOf(name, key, (addr && hash && addr.path(hash)) || "./", "v3-go-" + name, count);
+  // the Overview is the lane cards and Usage analysis: an account without the latter has no row for it, its cards being on the Agents page
+  for (const [name, key, hash, count] of SCREENS) if (!((notOwner || notAdmin) && name === "overview") && !(notOwner && (name === "jobs" || name === "machines" || name === "usage")) && !(notAdmin && (name === "machines" || name === "usage"))) L[name] = rowOf(name, key, (addr && hash && addr.path(hash)) || "./", "v3-go-" + name, count);
   const links = Object.values(L);
   top.append(L.chat);
   screens.append(...links.filter((a) => a !== L.chat));
@@ -263,7 +265,7 @@
   const runnersData = () => (runners && addr && addr.board ? addr.board.at("/runners.json") : null);
   function showRunners(yes) {
     if (!yes) runners.remove();
-    else if (!runners.isConnected) (L.jobs || L.overview).after(runners);
+    else if (!runners.isConnected) (L.jobs || L.agents).after(runners);
   }
   let runnersKnown = false, runnersAsking = false;
   function askRunners() {
@@ -332,7 +334,7 @@
   const tabs = el("nav", { id: "v3-tabs", class: "v3-tabs", label: "v3.rail.tabs" });
   const tabOf = (key, name, href) => el("a", { class: "v3-tab", id: "v3-tab-" + name, href }, icon(IC[name]), el("span", { class: "v3-tab-t", text: key }));
   const tabChat = tabOf("ui.hdr.chat", "chat", L.chat.getAttribute("href"));
-  const tabOvw = tabOf("common.overview", "overview", L.overview.getAttribute("href"));
+  const tabOvw = L.overview ? tabOf("common.overview", "overview", L.overview.getAttribute("href")) : tabOf("ui.ov.agents", "agents", L.agents.getAttribute("href"));
   const tabJobs = L.jobs ? tabOf("jobs.tab", "jobs", L.jobs.getAttribute("href")) : null;   // the recurring jobs' page; owners only, as its row is
   tabs.append(tabChat, tabOvw);
   if (tabJobs) tabs.append(tabJobs);
@@ -453,7 +455,7 @@
     tabChat.setAttribute("href", chatHref);
     mark.setAttribute("href", chatHref);
     const here = addr ? addr.here() : "";
-    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#jobs" || here.startsWith("#job=") ? "jobs" : ["#machines", "#usage"].includes(here) ? here.slice(1) : "";
+    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#overview" ? "overview" : here === "#sessions" ? "agents" : here === "#jobs" || here.startsWith("#job=") ? "jobs" : ["#machines", "#usage"].includes(here) ? here.slice(1) : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     for (const a of Object.values(B)) { if (a.dataset.view && a.dataset.view === here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     // the runners page is a board page with an entry of its own: it marks Runners, never the Board

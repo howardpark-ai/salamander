@@ -87,7 +87,7 @@ def moves(page, view: str, want: str, home: str) -> None:
 
 def views(live: str) -> list[tuple[str, str, str]]:
     """(view form, address, the page's name)."""
-    return [("#sessions", "/overview", "Overview"), ("#machines", "/machines", "Machines"), ("#usage", "/usage", "Usage"),
+    return [("#sessions", "/agents", "Agents"), ("#overview", "/overview", "Overview"), ("#machines", "/machines", "Machines"), ("#usage", "/usage", "Usage"),
             ("#lane=api", "/lane/api", "Lane metered"), ("#jobs", "/jobs", "Scheduled jobs"), ("#job=nightly-sync", "/jobs/nightly-sync", "nightly-sync"),
             ("#new", "/new", "New session"), ("#side=", "/side", "Quick session"), ("#search", "/find", "Search"), ("#harness", "/harness", "Harness"),
             (f"#s={NAME}", f"/s/{live}", NAME), ("#s=demo-other", "/s/demo-other", "demo-other"), (f"#s={GONE}", f"/s/{GONE}", "demo-gone"),

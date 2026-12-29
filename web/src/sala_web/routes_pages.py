@@ -29,8 +29,8 @@ from .prefix_header import chat_root_prefix
 
 # The pages at the root of the address (prefix_header.chat_root_prefix): the first segment of each page's address there. "find" is the search page,
 # /search being the board's at the root; _NEW_NAMES is what an older name of a page under the app's root moved to.
-_AT_ROOT = frozenset(("chat", "s", "overview", "machines", "usage", "lane", "jobs", "new", "side", "find", "harness", "board"))
-_NEW_NAMES = {"search": "find", "list": "overview", "schedules": "jobs"}
+_AT_ROOT = frozenset(("chat", "s", "agents", "overview", "machines", "usage", "lane", "jobs", "new", "side", "find", "harness", "board"))
+_NEW_NAMES = {"search": "find", "list": "agents", "schedules": "jobs"}
 _LINK = re.compile(r'(<a\b[^>]*?\shref=")([^"#?:]+)"')
 
 
@@ -110,17 +110,17 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         pfx = chat_root_prefix(request)
         # the Overview and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
         view = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/")
-        late = view.split("/")[0] in ("overview", "jobs")
+        late = view.split("/")[0] in ("overview", "agents", "jobs")
         title = await run_in_threadpool(page_name, request, owner)
         if pfx:   # the page is at the root of the address, outside the app's root: <base> names the root itself, so assets and the API stay under it
             page = _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late, admin=admin)
         else:
             page = _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late, admin=admin)
         # the two list views draw their first rows before the other scripts (first_rows.py); with Advanced off the Overview has no table of rows
-        if owner and view in ("overview", "jobs"):
+        if owner and view in ("agents", "jobs"):
             advanced = (await run_in_threadpool(_read_prefs, prefs_path))["v3Advanced"] is True
-            if advanced or view == "jobs":
-                return await run_in_threadpool(first_rows.response, static(), page, view, advanced, request.headers)
+            if advanced or view == "jobs":   # "overview" names the pane the Agents rows are drawn in
+                return await run_in_threadpool(first_rows.response, static(), page, "overview" if view == "agents" else view, advanced, request.headers)
         return page
 
     async def session_page(request: Request, ui: str = "") -> Response:
@@ -181,9 +181,9 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         return moved(request, rest) or RedirectResponse(up + rest + ("?" + query if query else ""), status_code=302)
 
     async def to_agents(request: Request) -> Response:
-        # /list was the Session list; the Agents tab of the Overview has it all now. Relative, the query kept, like to_root
+        # /list was the Session list; the Agents page has it all now. Relative, the query kept, like to_root
         query = request.scope["query_string"].decode("latin-1")
-        return moved(request, "list") or RedirectResponse("overview" + ("?" + query if query else ""), status_code=302)
+        return moved(request, "list") or RedirectResponse("agents" + ("?" + query if query else ""), status_code=302)
 
     async def to_jobs(request: Request) -> Response:
         # /schedules was the Overview's Schedules tab; the Jobs page lists those jobs now. Relative, the query kept, like to_agents
@@ -209,7 +209,7 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
 
     return [
         Route("/", root_page),
-        *(Route(path, index_v3) for path in ("/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board", "/jobs")),
+        *(Route(path, index_v3) for path in ("/agents", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board", "/jobs")),
         Route("/search", search_page),
         _RootOnly("/find", index_v3),
         Route("/list", to_agents),

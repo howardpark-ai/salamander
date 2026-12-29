@@ -152,7 +152,7 @@ def test_a_redirect_lands_inside_the_prefix(site):
     r = c.get(where + "/app-signin/signout", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == where + "/"
     # the relative redirects stay relative: they resolve against the page's own address, so the prefix is kept by the browser
-    assert c.get(where + "/sessions", follow_redirects=False).headers["location"] == "./overview"
+    assert c.get(where + "/sessions", follow_redirects=False).headers["location"] == "./agents"
     assert c.get(where + "/v3/overview", follow_redirects=False).headers["location"] == "../overview"
 
 

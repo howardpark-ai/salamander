@@ -32,6 +32,7 @@ from helpers_v3_bar_ui import SCHEMES, open_at
 
 # page -> (address as opened, the route's path in the table). The route of each is in the app's table; the terminal page is a page of its own, the rest are views of the one page.
 PAGES = {
+    "agents": ("/agents", "/agents"),
     "overview": ("/overview", "/overview"),
     "machines": ("/machines", "/machines"),
     "usage": ("/usage", "/usage"),
@@ -54,7 +55,7 @@ NO_LOGO = {"/board": "the board's view has no icon"}
 CLOSED_ON_V3: dict[str, str] = {}
 # the routes that are not a page of the app (a person never reads them as one): data, an asset, a redirect, a plain-text log
 NOT_PAGES = {
-    "/manifest.webmanifest": "the install manifest", "/sw.js": "the service worker", "/sessions": "a redirect to /overview", "/list": "a redirect to /overview", "/schedules": "a redirect to /jobs",
+    "/manifest.webmanifest": "the install manifest", "/sw.js": "the service worker", "/sessions": "a redirect to /agents", "/list": "a redirect to /agents", "/schedules": "a redirect to /jobs",
     "/mockup": "a redirect to the board's canvas", "/mockup/{n:path}": "a redirect to the board's canvas",
     "/op": "a plain-text log of an operation", "/op/{id:path}": "a plain-text log of an operation",
     "/oauth2/callback": "where Google returns the emergency button's sign-in: it hands the token to the app and moves"

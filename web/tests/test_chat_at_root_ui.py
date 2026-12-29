@@ -28,7 +28,7 @@ FRAME = "document.getElementById('board-frame')"
 # the frame holds the board's home, and no copy of this app
 BOARD_HOME = f"!!{FRAME}.contentDocument.getElementById('board-home') && !{FRAME}.contentDocument.getElementById('sidebar')"
 EMPTIED = f"{FRAME}.contentWindow.location.href === 'about:blank'"
-PAGES = re.compile(r"/(chat|overview|machines|usage|new|harness|side|find|board|jobs(/.*)?|s/.+|lane/.+)")
+PAGES = re.compile(r"/(chat|agents|overview|machines|usage|new|harness|side|find|board|jobs(/.*)?|s/.+|lane/.+)")
 BOARD = b'<!doctype html><title>board</title><h1 id="board-home">Board</h1><a id="to-chat" href="/chat">Chat</a> <a id="to-root" href="/">Home</a>'
 
 
