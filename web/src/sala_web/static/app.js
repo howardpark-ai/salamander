@@ -1285,7 +1285,10 @@ function sessionsRead(rows, asked) {
   // keep the selection in step with the registry (a relaunched session gets a new pid)
   if (state.selected && (!asked || state.chatOpen || asked.has(state.selected))) {
     const s = state.byName.get(state.selected);
-    if (isSleeping(s)) { if (state.sleepView !== s.name) selectSession(state.selected, { force: true }); else paintSleeping(s); }   // a sleeper has no pid: it is shown once, not reopened on every poll
+    if (isSleeping(s)) {   // a sleeper has no pid: it is shown once, not reopened on every poll
+      if (state.sleepView !== s.name || opensAs(s)) selectSession(state.selected, { force: true });
+      else paintSleeping(s);
+    }
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
     else if (s) { renameAsked.delete(s.name); updateHeader(s); }
     else if (state.current && state.current.name === state.selected) followRename(state.selected);   // it was open and the list lost it: renamed, or gone
@@ -1454,14 +1457,20 @@ function sessRow(s) {
   return el("a", {
     class: "sess" + (s.name === state.selected ? " selected" : ""),
     href: viewHref("#s=" + encodeURIComponent(s.name), "s/" + encodeURIComponent(s.name)),
-    title: `${SalaHost.bare(s.name)}${s.host ? " · " + s.host : ""} · ${s.status}${isSleeping(s) && sleptAt(s.sleeping) ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}${s.role ? " · " + s.role : ""}${s.parkedJob ? " · " + tl("app.sess.bgJob", { job: s.parkedJob }) : ""}`,
+    title: `${SalaHost.bare(s.name)}${s.host ? " · " + SalaHost.tag(s.host) : ""} · `
+      + `${s.movedTo ? tl("ov.row.inOwnVm") : s.status}`
+      + `${isSleeping(s) && !s.movedTo && sleptAt(s.sleeping)
+        ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}`
+      + `${s.role ? " · " + s.role : ""}`
+      + `${s.parkedJob ? " · " + tl("app.sess.bgJob", { job: s.parkedJob }) : ""}`,
     "data-key": s.name, "data-okey": sessKey(s), draggable: "false",
     onclick: (e) => { if (!(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) setDrawer(false); },  // hidden now; its history entry goes with the navigation (go)
     // a press that moves reorders it within its project; one that does not is the link's click
     onpointerdown: (e) => dragStart(e, e.currentTarget),
   }, el("span", { class: "dot " + dotClass(s.status) }), el("span", { class: "label", text: SalaHost.bare(s.name) }),
-     s.host ? el("span", { class: "hosttag", text: s.host }) : null,
-     isSleeping(s) ? el("span", { class: "slp", text: tl("app.sleeping.tag") }) : null,
+     s.host ? el("span", { class: "hosttag", text: SalaHost.tag(s.host) }) : null,
+     isSleeping(s)
+       ? el("span", { class: "slp", text: s.movedTo ? tl("ov.row.inOwnVm") : tl("app.sleeping.tag") }) : null,
      s.role && s.role !== "front" ? el("span", { class: "role", text: s.role }) : null,
      rowMenuBtn(s), (() => { const n = unreadOf(s); return n ? unreadChip(n, unreadLabel(n, s.name)) : null; })());  // the ⋯ sits left of the count: the count stays at the row's far right, hovered or not
 }
@@ -1809,7 +1818,7 @@ function updateHeader(s) {
   // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: its name, no tooltip. Written once: the real name
   // is never on the page ahead of the label
   const shown = shownName(s.name, s);
-  if (s.host) $("#title .name").replaceChildren(shown, el("span", { class: "hosttag", text: s.host }));
+  if (s.host) $("#title .name").replaceChildren(shown, el("span", { class: "hosttag", text: SalaHost.tag(s.host) }));
   else if (shown === s.name) $("#title .name").textContent = s.name;
   else $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
   // the bar keeps the dynamic badge only (working / needs input); the menu's Session section has the static facts: its
@@ -3775,6 +3784,8 @@ function selectSession(name, { force = false } = {}) {
   // the chat's thread drawn ahead of the session list (chatlayer.js) is this one's: until the list has answered, opening it changes nothing
   const early = !!window.SalaThreadLayer && SalaThreadLayer.holds(name);
   if (early && !state.listRead) return;
+  const there = opensAs(state.byName.get(name));
+  if (there) { navWrite(nav.cur, "#s=" + encodeURIComponent(there), false); name = there; }
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
@@ -3842,6 +3853,14 @@ function selectSession(name, { force = false } = {}) {
   openStream(s);
 }
 
+// a sleeper moved into a VM (the list's `opensIn`): the name its row on that machine goes by, "" until the list has it
+const opensAs = (s) => {
+  if (!s || !s.opensIn) return "";
+  const there = [...state.byName.values()].filter((x) => x.host === s.opensIn);
+  const row = there.find((x) => SalaHost.bare(x.sessionId) === s.sessionId)
+    || there.find((x) => SalaHost.bare(x.name) === s.name);
+  return row ? row.name : "";
+};
 /* ---------- a sleeping session ----------
    sala can end the claude of an idle session on purpose and keep its pane and its place in every list (`sala sleep`); the server lists it with
    `sleeping` (the time it went to sleep) and pid 0, and it shows as "sleeping" in the sidebar and the Overview, never as a dead or crashed

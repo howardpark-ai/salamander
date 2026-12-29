@@ -33,12 +33,13 @@ import h11
 import wsproto
 from wsproto import events as WE
 
-from .config import sala_setting
+from .config import config_path, sala_setting
 
 log = logging.getLogger("sala_web.vmhosts")
 
 FILE_ENV = "SALA_PEERS_FILE"
 CHAT_ENV = "SALA_VM_CHAT_HOSTS"
+NEVER_ENV = "SALA_NEVER_START_FILE"
 HOME_ENV = "SALA_CHAT_HOST"
 MAX_HOSTS = 8
 KEY_HEADER = "x-sala-peer-key"
@@ -46,6 +47,7 @@ USER_HEADER = "x-sala-peer-user"  # who is signed in at the machine that asks
 VERSION_HEADER = "x-sala-version"
 FROM_HEADER = "x-sala-peer-from"  # set by the listener in front of the asked machine: the address that reached it
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+VERSION_WORD = re.compile(r"[A-Za-z0-9._-]{1,64}")  # another machine's version, fit to say back to it
 
 
 def _code_version() -> str:
@@ -67,6 +69,7 @@ class Peer(NamedTuple):
     port: int
     key_file: str
     cert_file: str
+    tag: str = ""  # the peers file's "label": what the page shows for this machine. The name stays its address
 
     @property
     def loopback(self) -> bool:
@@ -105,7 +108,8 @@ def _peer(x: object) -> Peer | None:
         return None
     if at.scheme != "https" or not at.hostname or port is None or at.path not in ("", "/") or at.query or at.username:
         return None
-    return Peer(name, at.hostname, port, key, cert)
+    tag = x.get("label")
+    return Peer(name, at.hostname, port, key, cert, tag if isinstance(tag, str) and _NAME.fullmatch(tag) else "")
 
 
 def hosts() -> list[Peer]:
@@ -120,6 +124,41 @@ def hosts() -> list[Peer]:
         log.warning("%s cannot be read as a list of peers", FILE_ENV)
         return []
     return list({p.label: p for p in found}.values())
+
+
+def _never_start() -> set[str]:
+    """The names of SALA_NEVER_START_FILE, lower case, read as lib/common.sh name_list_scan reads them; none when it is
+    unset or cannot be read."""
+    path = sala_setting(NEVER_ENV).strip()
+    if not path:
+        return set()
+    at = Path(config_path()).parent / Path(path).expanduser()   # an absolute path stays as it is
+    try:
+        text = at.read_bytes().decode("latin-1") if at.is_file() else ""
+    except OSError:
+        return set()
+    words = (w for line in re.split(r"[\r\n]", text)
+             for w in re.split(r"""[ \t,"']+""", line.removeprefix("\xef\xbb\xbf").split("#")[0]))
+    return {w.lower() for w in words if re.fullmatch(r"[A-Za-z0-9_-]+", w)}
+
+
+def released() -> dict[str, set[str]]:
+    """Host name -> the session names (lower case) whose sleeping copy on this machine gives way to that host's session:
+    in the host's own "released" list in SALA_PEERS_FILE and on the never-start list. A name two hosts list is released
+    to neither. Nothing when either file cannot be read. Nothing a host sends counts here."""
+    try:
+        got = json.loads(Path(sala_setting(FILE_ENV).strip()).expanduser().read_text())["peers"]
+        entries = {p.label: x for x in got[:MAX_HOSTS] if (p := _peer(x))}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return {}
+    lists = {}
+    for label, x in entries.items():
+        names = x.get("released")
+        if isinstance(names, list) and all(isinstance(n, str) for n in names):
+            lists[label] = {n.lower() for n in names}
+    never = _never_start()
+    return {label: {n for n in names & never if sum(n in other for other in lists.values()) == 1}
+            for label, names in lists.items()}
 
 
 def host(name: str) -> Peer | None:
@@ -221,6 +260,7 @@ async def request(
     user: str | None = None,
     body: bytes | None = None,
     content_type: str | None = None,
+    version: str = VERSION,  # said as this side's: the host's own for a read of a host that runs other code
     seconds: float = 20.0,
     connect_seconds: float = 5.0,
 ) -> Answer:
@@ -240,7 +280,7 @@ async def request(
         headers = [
             ("Host", f"{peer.host}:{peer.port}"),
             (KEY_HEADER, key),
-            (VERSION_HEADER, VERSION),
+            (VERSION_HEADER, version),
             ("Accept-Encoding", "identity"),
             ("Connection", "close"),
         ]

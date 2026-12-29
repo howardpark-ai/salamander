@@ -736,3 +736,24 @@ or path needs that variable set to match (`web/README.md`, *Settings*).
   `sala-web-ttyd-attach` too, if the unit gets the same `Environment=` line.
 - ttyd serves one shell per open tab, as your user, with your whole home reachable. Treat the login as the key to the machine.
 - The web UI reads sala's files under your home and `~/.claude`; it needs no other access, and runs as your user, not as root.
+
+## A machine's tag, and what its rows say
+
+The page tags another machine's sessions with the `name` of its entry in `SALA_PEERS_FILE`. An optional `"label"` in
+that entry (lowercase letters, digits, dashes) is shown instead; `name` stays the machine's address in links and
+settings. A row shows the role, model, effort, lane and board that machine reports; both machines need the version
+that sends them.
+
+## A session moved into a VM
+
+A moved session leaves a sleeping copy on the front machine. For that copy to give way to the VM's row, do both on the
+front machine: list the name with `contrib/member/never-start.sh add NAME`, and release it to that one VM by adding
+`"released": ["NAME"]` to the VM's own entry in `SALA_PEERS_FILE`. The file is read at each request. A name that two
+VMs list is released to neither, and a session awake on the front machine is never replaced. A sleeping copy also
+gives way to an awake session of the same name there, when its conversation is new since the move. Without a release,
+a copy whose move mark (below) names a linked VM still gives way to that VM's row of the same conversation, and its
+old address opens that row. To make the front copy count again, run `contrib/member/never-start.sh remove NAME`.
+
+A sleeping copy whose move mark (`<sleeping dir>.moving/<conversation id>`, the VM's name; `sleep --for-move` writes
+it) names a VM that `SALA_PEERS_FILE` does not list reads "in its own VM" instead of "sleeping", from that record
+alone.

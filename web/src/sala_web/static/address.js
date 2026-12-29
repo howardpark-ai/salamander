@@ -48,6 +48,7 @@ const SalaHost = (() => {
   const BIG = 2 ** 32, hosts = [""];
   const KEY = /^(.+)@([^@]+)$/;
   const own = new Set();   // this machine's names that hold an "@": they name no host
+  const tags = new Map();  // a host's name -> what the page shows for it, where its row says (`tag`)
   const split = (v) => (own.has(v) ? null : KEY.exec(String(v || "")));
   const bare = (v) => { const m = split(v); return m ? m[1] : v; };
   const hostOf = (v) => { const m = split(v); return m ? m[2] : ""; };
@@ -60,6 +61,9 @@ const SalaHost = (() => {
   }
   function row(s) {
     if (s && !s.host) for (const v of [s.name, ...(s.aliases || [])]) if (String(v).includes("@")) own.add(v);
+    if (s && typeof s.host === "string" && s.host) {
+      tags.set(s.host, typeof s.tag === "string" && s.tag ? s.tag : s.host);
+    }
     if (!s || typeof s.host !== "string" || !s.host || s.qualified) return s;
     const join = (v) => (v ? `${v}@${s.host}` : v);
     s.qualified = true;
@@ -91,7 +95,8 @@ const SalaHost = (() => {
     }
     return host ? on(seg.join("/") + query, host) : url;
   }
-  const api = { bare, hostOf, on, row, path, now: "", here: (url) => on(url, api.now) };
+  const tag = (host) => tags.get(host) || host;
+  const api = { bare, hostOf, on, row, path, tag, now: "", here: (url) => on(url, api.now) };
   if (window.fetch) {
     const real = window.fetch;
     window.fetch = (input, init) => real.call(window, typeof input === "string" ? path(input) : input, init);
