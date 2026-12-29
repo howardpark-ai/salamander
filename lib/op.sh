@@ -1753,6 +1753,8 @@ op_main() {
             fi
         fi
     fi
+    # the plan of a retire with no words goes through the shell door too, so it is judged as the queued retire would be
+    if [ "$mode" = plan ] && [ "$verb" = retire ] && [ -z "$words" ] && [ "$stdin" = 0 ] && op_own_flags_ok ${args[@]+"${args[@]}"} && op_shell_retire_ok "$OP_TARGETS"; then viashell=1; fi
     # a retire of the asker's own session needs --self (a no-words retire of it was refused above, with its own sentence)
     if [ "$verb" = retire ] && [ -n "$OP_TARGETS" ]; then op_self_retire_ok "$OP_TARGETS" ${args[@]+"${args[@]}"} || die "refused: $OP_SELF_WHY"; fi
     # a rename of the asker's own pane (this very pane's session, or the --from it was queued as): the queued run has no pane of its own
