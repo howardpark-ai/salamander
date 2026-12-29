@@ -298,7 +298,7 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
         e = events[0]
         if preview == "line":
             title = words["yourmove"] if e["kind"] == "yourmove" else e["who"]
-            body = e["line"]
+            body = e["line"] or words[e["kind"]]      # another machine's reply comes with no words of its own
         else:
             title, body = "sala", words[e["kind"]]
         out = {"title": title, "body": body, "tag": e["tag"], "url": e["url"]}
@@ -306,7 +306,7 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
             out["id"] = e["id"]      # the message the tap opens the chat at (also in the url's fragment)
             # a query no other page has: a link that differs from the open page by its fragment alone loads nothing, and the Android app waits for a load
             path, _, fragment = e["url"].partition("#")
-            out["url"] = f"{path}{'&' if '?' in path else '?'}notice={quote(e['id'], safe='')}#{fragment}"
+            out["url"] = f"{path}?notice={quote(e['id'], safe='')}#{fragment}"
         if e.get("board") and e.get("item"):
             shell = shell_address(e["board"], e["item"]) if framed else ""
             if shell:
@@ -315,7 +315,8 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
                 out["board"], out["item"] = e["board"], e["item"]
         return out
     if preview == "line":
-        lines = [f"{e['who'] or words[e['kind']]}: {e['line']}"[:LINE_MAX] for e in events[:LINES_SHOWN]]
+        said = [(e["who"] or words[e["kind"]], e["line"] or words[e["kind"]]) for e in events[:LINES_SHOWN]]
+        lines = [f"{who}: {line}"[:LINE_MAX] for who, line in said]
         body = "\n".join(lines + (["…"] if len(events) > LINES_SHOWN else []))
     else:
         kinds = [e["kind"] for e in events]
@@ -617,11 +618,8 @@ class Notifier:
                 if not (prefs.scheduled if e["kind"] == "scheduled" else prefs.replies != "off"):
                     continue
                 url = f"{'chat' if e['chat'] else 's/' + quote(e['agent'], safe='')}?host={name}"
-                event = {"kind": e["kind"], "key": key, "tag": f"sala-chat:{name}:{e['agent']}", "url": url,
-                         "who": e["who"] or name, "line": e["line"]}
-                if e["message"]:
-                    event.update(id=e["message"], url=f"{url}#m={quote(e['message'], safe='')}")
-                out.append(event)
+                out.append({"kind": e["kind"], "key": key, "tag": f"sala-chat:{name}:{e['agent']}", "url": url,
+                            "who": e["who"] or name, "line": ""})
         return out
 
     def _by_store(self, s, prefs: Prefs) -> bool:

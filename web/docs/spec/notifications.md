@@ -80,15 +80,23 @@ registration, send and failure, never the text or the address.
 
 ## Sessions on another machine
 
-One sala-web notifies for replies of sessions that run on other machines, each with its own sala-web. `SALA_PUSH_VMS_FILE` names a JSON file, read at
-every tick; unset, nothing changes:
+One sala-web notifies for replies of sessions that run on other machines, each with its own sala-web.
+
+On each **session machine**, `SALA_PUSH_EVENTS_KEY_FILE` names a file with a secret of its own, not the peer key's. It opens
+`GET /api/push/events` and nothing else: every other route and method gets 403. The answer says that a reply came, in which
+session and when: ids, the kind (reply or scheduled), the session's name and the time, no word of the reply. Unset the
+setting and the read is refused.
+
+On the **page machine**, `SALA_PUSH_VMS_FILE` names a JSON file, read at every tick; unset, nothing is asked:
 
     {"vms": [{"name": "vm-a", "url": "http://127.0.0.1:18443", "key_file": "/path/vm-a.key"}]}
 
-- `url` is the local end of a forward to that machine's sala-web; only a loopback address is taken. `key_file` holds that machine's peer key
-  (`SALA_PEER_KEY_FILE` there, docs/web-proxy.md).
-- The one read is `GET /api/push/events`. Which replies ring is that machine's rule, the same as here, under this side's `SALA_PUSH_REPLIES`; scheduled
-  replies, preview, quiet hours and visible pages are judged here. The push key and the subscriptions never leave this machine.
-- Each machine is asked on its own. A reply rings once, over a restart of either side or an outage; one older than 6 hours rings no more.
+- `url` is the local end of a forward to that machine's sala-web; only a loopback address is taken. `key_file` holds that
+  machine's events key.
+- Which replies ring is that machine's rule, the same as here, under this side's `SALA_PUSH_REPLIES`; scheduled replies,
+  preview, quiet hours and visible pages are judged here. The notification's words are written here: the session's name and
+  "New reply". The push key and the subscriptions never leave this machine.
+- Each machine is asked on its own. A reply rings once, over a restart of either side or an outage; one older than 6 hours
+  rings no more.
 - A tap opens `s/<agent id>?host=<name>`, or `chat?host=<name>` for that machine's chat session.
 - Not covered: Your move items of that machine, and withdrawing its notice once the conversation was opened.

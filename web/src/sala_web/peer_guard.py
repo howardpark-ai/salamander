@@ -1,5 +1,5 @@
-"""The peer key (docs/web-proxy.md, *The peer key*): another machine of the same person reads this one's session list,
-chats and the replies that ring, and nothing else.
+"""The peer key (docs/web-proxy.md, *The peer key*): another machine of the same person reads this one's session list
+and chats, and nothing else.
 
 A request that carries the header `X-Sala-Peer-Key` is a peer request, whatever else it carries, and is judged here
 alone:
@@ -12,7 +12,12 @@ alone:
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
 this one let it through: the key is
-its whole identity, and no owner address is asked. A request without the header is passed on untouched.
+its whole identity, and no owner address is asked. A request without either header is passed on untouched.
+
+THE EVENTS KEY is a second, narrower one, for another machine's notifier (vmpush.py): the header `X-Sala-Events-Key`
+and the file SALA_PUSH_EVENTS_KEY_FILE names. It opens EVENTS alone: no list, no conversation, nothing that types,
+whatever SALA_PEER_SEND says. It is refused (401) while the setting is unset, when it holds the peer key's or the
+relay key's secret, and when the request carries the peer key's header too.
 """
 
 from __future__ import annotations
@@ -31,6 +36,10 @@ from .config import sala_setting
 HEADER = "x-sala-peer-key"
 KEY_FILE_ENV = "SALA_PEER_KEY_FILE"
 SCOPE_MARK = "sala.peer"
+EVENTS_HEADER = "x-sala-events-key"
+EVENTS_KEY_FILE_ENV = "SALA_PUSH_EVENTS_KEY_FILE"
+EVENTS = ("GET", "/api/push/events")  # all that the events key opens
+EVENTS_MARK = "sala.events"
 WS_POLICY_CLOSE = 1008
 SEND_ENV = "SALA_PEER_SEND"  # typing into a session, for both ends; off unless set
 SEND = (
@@ -60,15 +69,19 @@ ALLOWED = frozenset(
         ("GET", "/api/s/{pid:int}/transcript"),  # a live session's conversation
         ("GET", "/api/sleeping/{name}/transcript"),  # a sleeping session's
         ("GET", "/api/chat/thread"),  # the chat session's thread
-        ("GET", "/api/push/events"),  # the replies that ring, for the other machine's notifier (vmpush.py)
     }
 )
 
 log = logging.getLogger("sala_web.peer_guard")
 
 
+def is_events(scope: Scope) -> bool:
+    """This request passed the guard with the events key."""
+    return scope.get(EVENTS_MARK) is True
+
+
 def is_peer(scope: Scope) -> bool:
-    """This request passed the guard with the peer key."""
+    """This request passed the guard with the peer key or the events key: the sign-in guards let it through."""
     return scope.get(SCOPE_MARK) is True
 
 
@@ -101,12 +114,24 @@ def typed_refused(text: str) -> str | None:
     return None
 
 
-def key_matches(headers: Headers) -> bool:
-    secret = OW.file_key(KEY_FILE_ENV, "the peer key is refused")
-    sent = headers.getlist(HEADER)
+def _matches(headers: Headers, header: str, secret: bytes | None) -> bool:
+    sent = headers.getlist(header)
     if not secret or len(sent) != 1 or secret == OW._proxy_key():
         return False
     return hmac.compare_digest(sent[0].strip().encode("latin-1", "replace"), secret)
+
+
+def key_matches(headers: Headers) -> bool:
+    return _matches(headers, HEADER, OW.file_key(KEY_FILE_ENV, "the peer key is refused"))
+
+
+def events_key_matches(headers: Headers) -> bool:
+    if HEADER in headers or not sala_setting(EVENTS_KEY_FILE_ENV).strip():
+        return False
+    secret = OW.file_key(EVENTS_KEY_FILE_ENV, "the events key is refused")
+    if secret and secret == OW.file_key(KEY_FILE_ENV, "the peer key is refused"):
+        return False
+    return _matches(headers, EVENTS_HEADER, secret)
 
 
 class PeerGuard:
@@ -114,13 +139,16 @@ class PeerGuard:
         self.app = app
         self.routes = routes
 
-    def allowed(self, scope: Scope) -> bool:
+    def asked(self, scope: Scope) -> tuple[str, str] | None:
         """The router's own choice of route, so what is checked here is what would run."""
         for route in self.routes:
             if route.matches(scope)[0] is Match.FULL:
-                asked = (scope["method"], getattr(route, "path", ""))
-                return asked in ALLOWED or (asked == SEND and send_on())
-        return False
+                return (scope["method"], getattr(route, "path", ""))
+        return None
+
+    def allowed(self, scope: Scope) -> bool:
+        asked = self.asked(scope)
+        return asked in ALLOWED or (asked == SEND and send_on())
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
@@ -128,12 +156,20 @@ class PeerGuard:
             await self.app(scope, receive, send)
             return
         scope.pop(SCOPE_MARK, None)
+        scope.pop(EVENTS_MARK, None)
         headers = Headers(scope=scope)
-        if HEADER not in headers:
+        if HEADER not in headers and EVENTS_HEADER not in headers:
             await self.app(scope, receive, send)
             return
         status = 401
-        if key_matches(headers):
+        if EVENTS_HEADER in headers:
+            if events_key_matches(headers):
+                if kind == "http" and self.asked(scope) == EVENTS:
+                    scope[SCOPE_MARK] = scope[EVENTS_MARK] = True
+                    await self.app(scope, receive, send)
+                    return
+                status = 403
+        elif key_matches(headers):
             if kind == "http" and self.allowed(scope):
                 scope[SCOPE_MARK] = True
                 await self.app(scope, receive, send)

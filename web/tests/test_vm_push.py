@@ -6,6 +6,7 @@ up."""
 import asyncio
 import json
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -14,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import uvicorn
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from sala_web import notify as NF
 from sala_web import tmuxio as T
@@ -23,7 +25,8 @@ from sala_web.app import create_app
 from test_push import NAME, PushService, Rig
 
 KEY = "made-up-vm-key"
-HEAD = {"X-Sala-Peer-Key": KEY}
+HEAD = {"X-Sala-Events-Key": KEY}
+PEER = "made-up-peer-key"
 
 
 @pytest.fixture
@@ -47,9 +50,7 @@ def far_event(rig, key="r-1", **more) -> dict:
         "agent": "ag1",
         "chat": False,
         "kind": "reply",
-        "message": key,
         "who": "quay",
-        "line": "The build is done.",
         "ts": int(rig.clock * 1000),
         **more,
     }
@@ -69,7 +70,7 @@ class FakeVM:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                fake.asked.append((self.path, self.headers.get("X-Sala-Peer-Key")))
+                fake.asked.append((self.path, self.headers.get("X-Sala-Events-Key")))
                 if fake.delay:
                     fake.release.wait(fake.delay)
                 body = json.dumps({"events": fake.events}).encode()
@@ -105,8 +106,8 @@ def test_a_reply_there_rings_once_and_its_tap_opens_that_session(here):
     assert tick(here, {"vm-a": []}) == []
     event = far_event(here)
     (got,) = tick(here, {"vm-a": [event]})
-    assert (got["title"], got["body"], got["tag"]) == ("quay", "The build is done.", "sala-chat:vm-a:ag1")
-    assert got["url"] == "s/ag1?host=vm-a&notice=r-1#m=r-1"
+    assert (got["title"], got["body"], got["tag"]) == ("quay", "New reply", "sala-chat:vm-a:ag1")
+    assert got["url"] == "s/ag1?host=vm-a"
     assert tick(here, {"vm-a": [event]}) == []
     assert tick(here, {"vm-a": []}) == []  # an outage
     assert tick(here, {"vm-a": [event]}) == []  # and the same answer after it
@@ -117,7 +118,7 @@ def test_a_reply_there_rings_once_and_its_tap_opens_that_session(here):
 def test_the_chat_session_there_opens_as_its_chat(here):
     tick(here, {"vm-a": []})
     (got,) = tick(here, {"vm-a": [far_event(here, chat=True)]})
-    assert got["url"] == "chat?host=vm-a&notice=r-1#m=r-1"
+    assert got["url"] == "chat?host=vm-a"
 
 
 def test_two_machines_with_the_same_ids_both_ring(here):
@@ -147,26 +148,24 @@ def test_this_side_s_settings_decide_what_rings(here, setting, kind):
     assert tick(here, {"vm-a": [far_event(here, kind=kind)]}) == []
 
 
-def test_their_words_are_cut_and_hold_no_address_or_tag():
+def test_only_the_listed_fields_are_taken_and_no_text_of_theirs():
     ok = {
         "id": "r-1",
         "agent": "ag1",
         "kind": "reply",
         "ts": 5,
-        "line": "see https://evil.example/x <img src=x> now\u202e\n" + "y" * 500,
-        "who": "w" * 500,
+        "who": "see https://evil.example/x <img src=x> now\u202e " + "w" * 500,
+        "line": "words of theirs",
         "url": "https://evil.example",
-        "message": "../../x",
     }
     (got,) = VP.clean({"events": [ok]})
-    assert got["line"].startswith("see now y") and len(got["line"]) <= NF.LINE_MAX and "\u202e" not in got["line"]
-    assert len(got["who"]) <= VP.WHO_MAX and got["message"] is None and "url" not in got
+    assert set(got) == {"id", "agent", "chat", "kind", "ts", "who"}
+    assert got["who"].startswith("see now w") and len(got["who"]) <= VP.WHO_MAX and "\u202e" not in got["who"]
     bad = [
         {**ok, "id": "a/b"},
         {**ok, "agent": "a?host=x"},
         {**ok, "kind": "yourmove"},
         {**ok, "ts": "5"},
-        {**ok, "line": "https://only.example"},
         7,
     ]
     assert VP.clean({"events": bad}) == []
@@ -237,16 +236,17 @@ def far(tmp_path, monkeypatch, service):
     rig = Rig(tmp_path / "far", monkeypatch, service)
     rig.clock = time.time()
     (tmp_path / "peer-key").write_text(KEY + "\n")
-    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer-key"))
+    monkeypatch.delenv("SALA_PEER_KEY_FILE", raising=False)
+    monkeypatch.setenv("SALA_PUSH_EVENTS_KEY_FILE", str(tmp_path / "peer-key"))
     rig.app = create_app(rig.settings)
     rig.app.state.shutting_down.set()
     rig.client = TestClient(rig.app)
     return rig
 
 
-def test_words_sent_from_the_page_are_typed_as_the_owner_s_own(far, monkeypatch):
-    """A turn there is the owner's when the line holds what was typed and no mark of sala's: a peer's send pastes the
-    words as they are."""
+def test_words_sent_with_the_peer_key_are_typed_as_the_owner_s_own(far, tmp_path, monkeypatch):
+    """A turn there is the owner's when the line holds what was typed and no mark of sala's: a send pastes the words as
+    they are."""
     pasted = []
 
     async def pane_pid(*a):
@@ -262,16 +262,57 @@ def test_words_sent_from_the_page_are_typed_as_the_owner_s_own(far, monkeypatch)
     for name, fake in (("pane_pid", pane_pid), ("capture", capture), ("paste", paste)):
         monkeypatch.setattr(T, name, fake)
     monkeypatch.setattr(T, "input_box", lambda captured: ("empty", ""))
+    (tmp_path / "send-key").write_text(PEER)
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "send-key"))
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     far.client.post(
         f"/api/s/{os.getpid()}/send",
-        headers=HEAD,
+        headers={"X-Sala-Peer-Key": PEER},
         json={"text": "is it done?", "sessionId": "11111111-2222-3333-4444-555555555555"},
     )
     assert pasted == ["is it done?"]
 
 
-def test_the_far_read_answers_a_reply_to_the_owner_and_nothing_of_another_turn(far):
+def every_request(app):
+    for route in app.routes:
+        path = re.sub(r"\{[^}]*:int\}", "1", getattr(route, "path", ""))
+        path = re.sub(r"\{[^}]*\}", "x", path)
+        for method in sorted(getattr(route, "methods", None) or {"GET", "POST"}):
+            yield method, path or "/"
+
+
+def test_the_events_key_opens_the_one_read_and_refuses_every_other_route(far, tmp_path, monkeypatch):
+    """A machine set up for notifications alone, and one with typing on for its peers: neither is opened further."""
+    for send in ("", "on"):
+        monkeypatch.setenv("SALA_PEER_SEND", send)
+        asked = [r for r in every_request(far.app) if r != ("GET", "/api/push/events")]
+        assert len(asked) > 100
+        for method, path in asked:
+            got = far.client.request(method, path, headers=HEAD)
+            assert got.status_code == 403 and not got.content, (method, path, got.status_code)
+    assert far.client.get("/api/push/events", headers=HEAD).status_code == 200
+    with pytest.raises(WebSocketDisconnect):
+        with far.client.websocket_connect("/ws", headers=HEAD):
+            pass
+
+
+def test_the_peer_key_and_no_key_do_not_open_the_read_and_unsetting_switches_it_off(far, tmp_path, monkeypatch):
+    peer = {"X-Sala-Peer-Key": PEER}
+    (tmp_path / "send-key").write_text(PEER)
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "send-key"))
+    assert far.client.get("/api/push/events", headers=peer).status_code == 403
+    assert far.client.get("/api/push/events").status_code == 403
+    assert far.client.get("/api/push/events", headers={**HEAD, **peer}).status_code == 401
+    assert far.client.get("/api/sessions", headers={"X-Sala-Peer-Key": KEY}).status_code == 401
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer-key"))  # one secret for both opens nothing narrow
+    assert far.client.get("/api/push/events", headers=HEAD).status_code == 401
+    monkeypatch.delenv("SALA_PEER_KEY_FILE")
+    assert far.client.get("/api/push/events", headers=HEAD).status_code == 200
+    monkeypatch.delenv("SALA_PUSH_EVENTS_KEY_FILE")
+    assert far.client.get("/api/push/events", headers=HEAD).status_code == 401
+
+
+def test_the_far_read_says_that_a_reply_came_and_none_of_its_words(far):
     far.delivered("please look")
     far.reply("I looked at it.")
     assert far.client.get("/api/push/events", headers=HEAD).json() == {"events": []}
@@ -281,10 +322,10 @@ def test_the_far_read_answers_a_reply_to_the_owner_and_nothing_of_another_turn(f
     far.hooks_passed()
     first = far.client.get("/api/push/events", headers=HEAD).json()["events"]
     (event,) = first
-    assert set(event) == {"id", "kind", "agent", "chat", "message", "who", "line", "ts"}
-    assert (event["id"], event["agent"], event["kind"], event["line"]) == (message, NAME, "reply", "It is done.")
+    assert set(event) == {"id", "kind", "agent", "chat", "who", "ts"}
+    assert (event["id"], event["agent"], event["who"], event["kind"]) == (message, NAME, NAME, "reply")
     assert far.client.get("/api/push/events", headers=HEAD).json()["events"] == first  # asked again, it still says it
-    assert far.client.get("/api/push/events", headers={"X-Sala-Peer-Key": "wrong"}).status_code == 401
+    assert far.client.get("/api/push/events", headers={"X-Sala-Events-Key": "wrong"}).status_code == 401
     assert far.client.get("/api/push/events?replies=every", headers=HEAD).status_code == 400
     assert not (far.settings.state_dir / NF.STATE_FILE).exists()
 
@@ -316,5 +357,5 @@ def test_a_reply_on_a_real_far_app_is_fetched_and_rings_here(tmp_path, far, here
     with served(far.app) as url:
         events = VP.fetch(VP.VM("vm-a", "127.0.0.1", int(url.rsplit(":", 1)[1]), str(tmp_path / "vm.key")), "chat")
     (got,) = tick(here, {"vm-a": events}, later=5)
-    assert (got["title"], got["body"]) == (NAME, "It is done.")
-    assert got["url"].startswith(f"s/{NAME}?host=vm-a&notice=")
+    assert (got["title"], got["body"]) == (NAME, "New reply")
+    assert got["url"] == f"s/{NAME}?host=vm-a"

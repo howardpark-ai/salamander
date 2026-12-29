@@ -11,9 +11,8 @@ the owner's.
                                 socket, which deploy.sh reads before it restarts the app (no route gives it out)
   GET  /api/push/gone           {"gone": [str]}: the tags of the notices withdrawn lately (pushwithdraw.py)
 
-  GET  /api/push/events         {"events": [...]}: the replies here that ring, for another machine's notifier (vmpush.py); also the
-                                peer key's
-                                (peer_guard.py), which every other route of this file refuses
+  GET  /api/push/events         {"events": [...]}: that a reply came, in which session and when, for another machine's
+                                notifier (vmpush.py). Served to the events key alone (peer_guard.py)
 
 A subscribe with "withdraw": true beside "app" is an app that takes withdrawals.
 
@@ -35,7 +34,7 @@ from .owner import proxy_key_matches
 from .apphelpers import _err, log
 from .config import board_origins
 from .notify import mark_viewed
-from .peer_guard import is_peer
+from .peer_guard import is_events
 
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -112,18 +111,15 @@ def routes(notifier, owned, read_json_post, owners=None) -> list[Route]:
         return JSONResponse({"gone": await run_in_threadpool(notifier.gone)}, headers=NO_STORE)
 
     async def events(request: Request) -> Response:
+        if not is_events(request.scope):
+            return _err(403, "the events key only")
         mode = request.query_params.get("replies", "chat")
         if mode not in VP.MODES:
             return _err(400, "replies is chat, mine, all or off")
         return JSONResponse({"events": await run_in_threadpool(reader.events, mode)}, headers=NO_STORE)
 
-    owners_events = owned(events)
-
-    async def peer_or_owner(request: Request) -> Response:
-        return await (events if is_peer(request.scope) else owners_events)(request)
-
     return [
-        Route(VP.ROUTE, peer_or_owner),
+        Route(VP.ROUTE, events),
         Route("/api/push", owned(state)),
         Route("/api/push/gone", owned(gone)),
         Route("/api/push/key", owned(key)),

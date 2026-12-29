@@ -464,8 +464,12 @@ A second machine of the same person can read this one's session list and chats w
 With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain text (`web/docs/spec/peers.md`, *Typing*); off by default.
 
 With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
-`GET /api/chat/thread`, and `GET /api/push/events` (the replies that ring, for the other machine's notifications). Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
+`GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
 `web/src/sala_web/peer_guard.py`. A peer's read of the session list leaves the unread marks as they were.
+
+**The events key** is a narrower one, for another machine's notifications (`web/docs/spec/notifications.md`). `SALA_PUSH_EVENTS_KEY_FILE`
+names its file; the caller sends it in `X-Sala-Events-Key`. It serves `GET /api/push/events` alone, and the peer key does not serve that route.
+A front proxy that asks sala-web first must pass this header's requests to sala-web alone, as for the peer key.
 
 The header alone makes a request a peer request, so it is refused (401) with the setting unset, with an empty, unreadable or wrong key, and
 when the two key files hold the same secret. The file is read again when its modification time changes: emptying it switches the peer off.
