@@ -24,6 +24,7 @@ from . import tmuxio as T
 from .apphelpers import _err, log
 from .appconst import MOD_ENTER_POLL, MOD_ENTER_WAIT, MOD_SEND_MAX
 from .config import chat_session
+from .peer_guard import chat_on
 
 PASTE_DRAW_WAIT = 0.3   # seconds after the text is pasted for the pane to draw it, before the box is read (a test with a made-up pane sets it to 0)
 
@@ -81,7 +82,7 @@ def send_core(st, settings):
         (the owner never writes in the terminal, so it is not his), kept in the cleared-text log, and a box the keys cannot empty is refused with its text, nothing typed, as before. A Retry (`retry`) keeps its own rule: a box
         that holds that very message is submitted, a box with anything else is refused with its text.
         plain_only (another machine's typing): only into an empty prompt, never a dialog's key and never a box in shell
-        mode."""
+        mode; a box that holds text is refused with it, and Retry and Replace treat it as they do here."""
         text = MB.enter_safe(text)      # a trailing backslash would turn the Enter into a line break (every path below presses one)
         if SR.is_ref(s, chat_session()):
             text = slashesc.escape(text)    # the chat page's words never run as a command
@@ -92,7 +93,8 @@ def send_core(st, settings):
         if not S.is_same_or_descendant(s.pid, ppid):
             return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent", why="noPane"), None
         captured = await T.capture(settings, pane)
-        if plain_only and (T.overlay(captured) or T.shell_mode(captured) or T.input_box(captured)[0] != "empty"):
+        at_prompt = T.input_box(captured)[0] in (("empty", "text") if chat_on() else ("empty",))   # off: the box is never read back
+        if plain_only and (T.overlay(captured) or T.shell_mode(captured) or not at_prompt):
             return _err(409, "the session is not at an empty prompt; nothing typed", why="inputBox"), None
         # the pane's mod, when it answers, says what the prompt box holds and whether a dialog holds the keys: the box is then
         # judged by the box itself and the screen only refuses (_send_by_mod); with no answer, or a send it does not take

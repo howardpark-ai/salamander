@@ -200,7 +200,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                              attempts=cur["attempts"] + 1)
             try:
                 async with contextlib.nullcontext() if locked else st.send_locks.setdefault(pane, asyncio.Lock()):
-                    resp, _answered = await _send_locked(s, pane, cur["text"], paths, None, retry, None, clear_stray=True)
+                    resp, _answered = await _send_locked(s, pane, cur["text"], paths, None, retry, None, clear_stray=True,
+                                                      plain_only=bool(cur.get("plain")))
             except T.TmuxError as ex:
                 st.outbox.update(name, mid, state=OB.HELD, reason="tmux", detail="", error=str(ex)[:200])
                 _tried(name, mid)

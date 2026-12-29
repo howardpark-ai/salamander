@@ -415,3 +415,31 @@ def test_the_phone_results_box_takes_the_full_width_and_searches_again(served, b
     wait(browser, 'window.__searchCalls.length === 3 && document.querySelectorAll("#se-hits .se-hit").length === 1', "the new query")
     assert address(browser) == {"q": "answer", **DEFAULTS, "tools": "1"}
     assert browser.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+
+FAR = """(() => {
+  const real = window.fetch.bind(window), json = { headers: { "Content-Type": "application/json" } };
+  const answer = (d) => Promise.resolve(new Response(JSON.stringify(d), json));
+  window.fetch = (url, opts) => {
+    const u = String(url);
+    if (u === "api/peers") return answer({ peers: [{ name: "vm-a", chat: true }, { name: "vm-b", chat: true }] });
+    const far = (name) => u.startsWith("api/search") && u.includes("host=" + name);
+    if (far("vm-b")) return new Promise(() => {});   // one that never answers
+    const hit = { host: "vm-a", name: "bob", agent: "a1", role: "front", sub: false, kind: "messages", tool: "",
+                  session: "", uuid: "u9", target: "u9", pos: 0, ts: Date.now() + 60000, when: "now", at: "now",
+                  snippet: [["zebra far", 0]] };
+    if (far("vm-a")) return answer({ matches: 1, capped: false, timedOut: false,
+                                     counts: { agents: {}, content: {} }, results: [hit] });
+    return real(url, opts);
+  };
+})();"""
+
+
+def test_another_machine_s_results_join_this_one_s_and_a_silent_machine_holds_nothing_back(served, browser):
+    open_page(served, browser)
+    browser.evaluate(FAR)
+    box_search(browser, "zebra")
+    wait(browser, 'document.querySelectorAll("#se-hits .se-hit").length === 4',
+        "three of this machine's and one of the other's")
+    first = browser.evaluate('document.querySelector("#se-hits .se-hit").textContent')
+    assert "bob" in first and "vm-a" in first and "zebra far" in first

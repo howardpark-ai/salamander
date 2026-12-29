@@ -1289,3 +1289,7 @@ body.shell-dragging .shell-term iframe { pointer-events: none; }
 .top-tools .shell-btn:focus-visible { outline-offset: -2px; }
 .top-tools .shell-btn[aria-expanded="true"] { background: none; color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
 .top-tools .shell-label { display: inline; }
+
+/* a session of another machine: the machine's name, quiet, on its row and in the header; no Shell (it is this machine's) */
+.hosttag { margin-left: 8px; font-size: 12px; font-weight: 400; opacity: .6; white-space: nowrap; }
+body.remote-session #shell-btn { display: none; }

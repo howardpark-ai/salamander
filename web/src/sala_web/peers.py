@@ -27,9 +27,6 @@ import socket
 import ssl
 import threading
 import time
-from pathlib import Path
-from typing import NamedTuple
-from urllib.parse import urlsplit
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -39,13 +36,14 @@ from starlette.routing import Route
 from . import sessions as S
 from . import transcript as TR
 from .apphelpers import _cross_origin, _err
-from .config import sala_setting
 from . import owner as OW
 from .peer_guard import is_peer, send_on, typed_refused
+from . import vmhosts as VM
+from .vmhosts import Failed, Peer
+from .vmhosts import hosts as configured
 
 log = logging.getLogger("sala_web.peers")
 
-FILE_ENV = "SALA_PEERS_FILE"
 LIST_EVERY = 10.0  # an older list answer is read again, behind the request that found it
 LIST_KEEP = 600.0  # how long the last good list stays up while the machine does not answer
 LIST_SECONDS = 8.0
@@ -53,12 +51,10 @@ READ_SECONDS = 20.0
 LIST_BYTES = 2 << 20
 READ_BYTES = 8 << 20
 SEND_BYTES = 16 << 10
-MAX_PEERS = 8
 MAX_ROWS = 200
 MAX_MESSAGES = 200
 MAX_BLOCKS = 100
 MAX_PID = 1 << 22
-_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _TIME = re.compile(r"[0-9TZ:.+ -]{0,40}")
 _WHY = re.compile(r"[A-Za-z]{1,20}")
@@ -77,63 +73,11 @@ _BLOCKS: dict[str, dict[str, int]] = {
 }
 
 
-class Peer(NamedTuple):
-    label: str  # the peers file's "name"
-    host: str
-    port: int
-    key_file: str
-    cert_file: str
-
-
-class Failed(Exception):
-    """A read that gave nothing usable; the argument is a fixed word, never the other side's text."""
-
-
-def _peer(x: object) -> Peer | None:
-    if not isinstance(x, dict):
-        return None
-    name, url, key, cert = (x.get(k) for k in ("name", "url", "key_file", "cert_file"))
-    if not (
-        isinstance(name, str)
-        and _NAME.fullmatch(name)
-        and isinstance(url, str)
-        and isinstance(key, str)
-        and isinstance(cert, str)
-    ):
-        return None
-    try:
-        at = urlsplit(url)
-        port = at.port
-    except ValueError:
-        return None
-    if at.scheme != "https" or not at.hostname or port is None or at.path not in ("", "/") or at.query or at.username:
-        return None
-    return Peer(name, at.hostname, port, key, cert)
-
-
-def configured() -> list[Peer]:
-    """The peers of SALA_PEERS_FILE, read now; [] when it is unset, unreadable or not of the shape above."""
-    path = sala_setting(FILE_ENV).strip()
-    if not path:
-        return []
-    try:
-        got = json.loads(Path(path).expanduser().read_text())["peers"]
-        found = [p for p in map(_peer, got[:MAX_PEERS]) if p]
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        log.warning("%s cannot be read as a list of peers", FILE_ENV)
-        return []
-    return list({p.label: p for p in found}.values())
-
-
-def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: bytes | None = None) -> tuple[int, dict]:
+def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: bytes | None = None,
+        user: str | None = None) -> tuple[int, dict]:
     """One request to `peer`: (status, the JSON object it answered). Blocking. Failed for anything else."""
-    try:
-        key = Path(peer.key_file).expanduser().read_text().strip()
-        pin = ssl.PEM_cert_to_DER_cert(Path(peer.cert_file).expanduser().read_text().strip())
-    except (OSError, ValueError):
-        raise Failed("files") from None
-    if not key:
-        raise Failed("off")
+    key, pin = VM.credentials(peer)
+    chat = peer.label in VM.chat_names()
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE  # the pin below is the check: the one certificate, before a byte of the request
@@ -155,6 +99,8 @@ def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: by
             body,
             {
                 "X-Sala-Peer-Key": key,
+                **({VM.VERSION_HEADER: VM.VERSION} if chat else {}),
+                **({VM.USER_HEADER: user} if chat and user else {}),
                 "Accept-Encoding": "identity",
                 "Connection": "close",
                 **({"Content-Type": "application/json"} if body is not None else {}),
@@ -163,6 +109,8 @@ def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: by
         r = conn.getresponse()
         if r.getheader("content-encoding") not in (None, "identity"):
             raise Failed("encoding")
+        if chat and r.status != 401 and r.getheader(VM.VERSION_HEADER) != VM.VERSION:
+            raise Failed("version")
         raw = bytearray()
         while chunk := r.read(65536):
             raw += chunk
@@ -260,8 +208,22 @@ def clean_messages(msgs: list) -> list[dict]:
     return out
 
 
+def own_rows(doc: dict, label: str) -> dict:
+    """`doc` without the rows that name another machine: an "@host" in a name or an id, or a host field not `label`."""
+    def ours(x: object) -> bool:
+        return isinstance(x, dict) and not any("@" in str(x.get(k) or "") for k in ("name", "sessionId", "agentId")) \
+            and all(x.get(k) in (None, label) for k in ("host", "machine"))
+
+    groups = doc.get("groups")
+    if not isinstance(groups, list):
+        return doc
+    return {"groups": [{"sessions": [x for x in g["sessions"] if ours(x)]}
+                       for g in groups if isinstance(g, dict) and isinstance(g.get("sessions"), list)]}
+
+
 class Collector:
-    def __init__(self):
+    def __init__(self, own=lambda: set()):
+        self._own = own  # the ids of this machine's sessions
         self._kept: dict[Peer, tuple[float, list[dict]]] = {}  # the last good list and when
         self._tried: dict[Peer, float] = {}
         self._failed: dict[Peer, str] = {}
@@ -274,7 +236,13 @@ class Collector:
             status, doc = await run_in_threadpool(ask, peer, "GET", "/api/sessions", LIST_SECONDS, LIST_BYTES)
             if status != 200:
                 raise Failed("off" if status == 401 else "refused")
-            self._kept[peer] = (time.monotonic(), clean_rows(doc))
+            foreign = self.foreign(peer) if peer.label in VM.chat_names() else set()
+            rows = clean_rows(doc)
+            kept = [r for r in clean_rows(own_rows(doc, peer.label) if foreign or peer.label in VM.chat_names() else doc) if r["sessionId"] not in foreign]
+            if len(kept) < len(rows):
+                log.warning("peer list peer=%s dropped %d rows with another machine's id",
+                            peer.label, len(rows) - len(kept))
+            self._kept[peer] = (time.monotonic(), kept)
             self._failed.pop(peer, None)
         except Failed as e:
             word = str(e)
@@ -306,7 +274,7 @@ class Collector:
         if first:  # only a peer never read yet is waited for, and not for long
             await asyncio.wait(first, timeout=2.0)
         rows = []
-        for peer in peers:
+        for peer in [p for p in peers if p.label not in VM.chat_names()]:   # those are in the session list itself
             far = {r["sessionId"]: r for r in self._rows_of(peer)}
             sessions = [
                 S.Session(
@@ -331,7 +299,8 @@ class Collector:
         return {
             "on": bool(peers),
             "send": bool(peers) and send_on(),
-            "peers": [{"name": p.label, "error": self._failed.get(p)} for p in peers],
+            "peers": [{"name": p.label, "error": self._failed.get(p), **({"chat": True} if p.label in VM.chat_names() else {})}
+                      for p in peers],
             "rows": rows,
         }
 
@@ -351,12 +320,62 @@ class Collector:
             raise Failed("unreachable" if peer in self._failed else "unknown")
         return peer, row
 
-    async def transcript(self, key: str, before: int | None) -> dict:
+    async def session_at(self, peer: Peer, pid: int) -> str | None:
+        """The id of the live session the kept list has at `pid` there, the list read once if it has none."""
+        def look() -> str | None:
+            return next((r["sessionId"] for r in self._rows_of(peer)
+                         if r["pid"] == pid and r["sleeping"] is None), None)
+
+        if look() is None and (task := self._refresh(peer)):
+            await asyncio.wait([task], timeout=5.0)
+        return look()
+
+    def foreign(self, peer: Peer) -> set[str]:
+        """The session ids that are not `peer`'s to claim: this machine's, and another peer's."""
+        return set(self._own()) | {r["sessionId"] for p, (_, rows) in self._kept.items() if p != peer for r in rows}
+
+    async def sleeps_at(self, peer: Peer, name: str) -> bool:
+        """The kept list has a sleeping session of this name there, so its chat can be opened here."""
+        def look() -> bool:
+            return any(r["name"] == name and r["sleeping"] is not None for r in self._rows_of(peer))
+
+        if not look() and (task := self._refresh(peer)):
+            await asyncio.wait([task], timeout=5.0)
+        return look()
+
+    def session_rows(self) -> list[dict]:
+        """Every host's kept sessions in the shape of this machine's own rows, each with `host`. Never waits: a list
+        that is old or missing is read behind this answer."""
+        peers, out = VM.chat_hosts(), []
+        for peer in peers:
+            self._refresh(peer)
+            for r in self._rows_of(peer):
+                s = S.Session(pid=r["pid"], session_id=r["sessionId"], name=r["name"], cwd="", status=r["status"],
+                              tmux="", lane=r["lane"], sleeping=r["sleeping"])
+                out.append({**s.to_json(), "host": peer.label})
+        return out
+
+    def overview_rows(self) -> list[dict]:
+        """The kept sessions in the shape of the Agents table's rows (GET /api/overview), each with `host`."""
+        out = []
+        for row in self.session_rows():
+            s = S.Session(pid=row["pid"], session_id=row["sessionId"], name=row["name"], cwd="", status=row["status"],
+                          tmux="", lane=row["lane"], sleeping=row.get("sleeping"))
+            for got in S.overview_rows([s], {}):
+                got.update(S.running_model({}, None, {}, None))
+                out.append({**got, "host": row["host"]})
+        return out
+
+    def errors(self) -> dict[str, str]:
+        return {p.label: w for p in VM.chat_hosts() if (w := self._failed.get(p))}
+
+    async def transcript(self, key: str, before: int | None, user: str | None) -> dict:
         peer, row = await self.find(key)
         at = f"/api/sleeping/{row['sessionId']}" if row["sleeping"] is not None else f"/api/s/{row['pid']}"
         query = f"?n={MAX_MESSAGES}" + (f"&before={before}" if before is not None else "")
         async with self._reads:
-            status, doc = await run_in_threadpool(ask, peer, "GET", f"{at}/transcript{query}", READ_SECONDS, READ_BYTES)
+            status, doc = await run_in_threadpool(ask, peer, "GET", f"{at}/transcript{query}", READ_SECONDS, READ_BYTES,
+                                                  None, user)
         session, msgs = doc.get("session"), doc.get("messages")
         # the id too: a process number can have passed to another session since the list was read
         if (
@@ -374,13 +393,13 @@ class Collector:
             "start": doc.get("start") is not False or cursor is None,
         }
 
-    async def send(self, key: str, text: str) -> tuple[int, dict]:
+    async def send(self, key: str, text: str, user: str | None) -> tuple[int, dict]:
         peer, row = await self.find(key)
         if row["sleeping"] is not None:
             return 409, {"ok": False, "why": "notLive"}
         body = json.dumps({"text": text, "sessionId": row["sessionId"]}).encode()
         status, doc = await run_in_threadpool(
-            ask, peer, "POST", f"/api/s/{row['pid']}/send", READ_SECONDS, LIST_BYTES, body
+            ask, peer, "POST", f"/api/s/{row['pid']}/send", READ_SECONDS, LIST_BYTES, body, user
         )
         log.info("peer send peer=%s status=%d", peer.label, status)
         if status == 200 and doc.get("ok") is True:
@@ -425,7 +444,8 @@ def routes(collector: Collector, owners) -> list[Route]:
         if before is not None and not (before.isascii() and before.isdigit() and len(before) <= 18):
             return _err(400, "bad cursor")
         try:
-            got = await collector.transcript(request.path_params["key"], None if before is None else int(before))
+            got = await collector.transcript(request.path_params["key"], None if before is None else int(before),
+                                             await run_in_threadpool(owners.email_of, request))
         except Failed as e:
             return _refusal(e)
         return JSONResponse(got, headers=_NO_STORE)
@@ -452,7 +472,8 @@ def routes(collector: Collector, owners) -> list[Route]:
         if why := typed_refused(text):
             return _err(400, why)
         try:
-            status, got = await collector.send(request.path_params["key"], text)
+            status, got = await collector.send(request.path_params["key"], text,
+                                               await run_in_threadpool(owners.email_of, request))
         except Failed as e:
             return _refusal(e)
         return JSONResponse(got, status_code=status, headers=_NO_STORE)

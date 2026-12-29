@@ -99,25 +99,70 @@ async function run(f) {
   loadBoard(f.q);
   if (se.ctl) { se.ctl.abort(); se.ctl = null; }
   const seq = ++se.seq;
-  se.data = null; se.error = null;
+  se.data = null; se.error = null; se.local = null; se.far = new Map();
   if (!f.q) { se.msg = { key: "srch.msg.type", cls: "error" }; render(); return; }
   if (f.hours === "dates" && !f.from) { se.msg = { key: "srch.msg.pickFrom", cls: "error" }; render(); return; }
   const ctl = se.ctl = new AbortController();
   se.msg = { key: "srch.msg.searching", cls: "" };
   render();
+  runFar(f, ctl, seq);   // beside this machine's search, never ahead of it
   try {
     const r = await apiFetch("api/search?" + params(f), { cache: "no-store", signal: ctl.signal }, { tries: 1 });
     const d = await r.json().catch(() => ({}));
     if (seq !== se.seq) return;
     if (!r.ok) throw d.error ? new Error(d.error) : Object.assign(new Error("the server answered " + r.status), { status: r.status });
-    se.data = d; se.shown = PAGE; se.msg = null;
+    se.local = d; se.data = merged(); se.shown = PAGE; se.msg = null;
   } catch (e) {
     if (seq !== se.seq || (e && e.name === "AbortError")) return;
     se.error = { status: e && e.status, detail: e && e.message ? e.message : String(e) };
     se.msg = null;
   }
-  se.ctl = null;
+  if (!se.farLeft) se.ctl = null;
   render();
+}
+
+/* other machines' chats, each asked through this server (?host=) and drawn as it answers; one that is slow or down is named
+   under the summary and holds nothing back */
+async function runFar(f, ctl, seq) {
+  se.farLeft = 1;
+  let hosts = [];
+  try {
+    const r = await fetch("api/peers", { cache: "no-store", signal: ctl.signal });
+    if (r.ok) hosts = ((await r.json()).peers || []).filter((p) => p.chat).map((p) => String(p.name));   // only those this server forwards to
+  } catch { /* this machine's search stands alone */ }
+  await Promise.all(hosts.map(async (host) => {
+    let got = null;
+    try {
+      const r = await fetch(SalaHost.on("api/search?" + params(f), host), { cache: "no-store", signal: ctl.signal });
+      if (r.ok) got = await r.json();
+    } catch { /* named below */ }
+    if (seq !== se.seq || ctl.signal.aborted) return;
+    se.far.set(host, got);
+    if (se.local) { se.data = merged(); render(); }
+  }));
+  if (seq !== se.seq) return;
+  se.farLeft = 0;
+  if (se.local && se.ctl === ctl) se.ctl = null;
+}
+
+/* this machine's answer with the others' results in it, newest first */
+function merged() {
+  const d = structuredClone(se.local);
+  d.failed = [];
+  if (!se.far.size) return d;
+  for (const [host, far] of se.far) {
+    if (!far || !Array.isArray(far.results)) { d.failed.push(host); continue; }
+    d.results.push(...far.results);
+    d.matches += far.matches;
+    d.capped = d.capped || far.capped;
+    d.timedOut = d.timedOut || far.timedOut;
+    for (const g of ["agents", "content"]) for (const k of Object.keys(d.counts[g])) d.counts[g][k] += far.counts[g][k] || 0;
+  }
+  d.results.sort((a, b) => b.ts - a.ts);
+  d.results.length = Math.min(d.results.length, d.cap);
+  d.shown = d.results.length;
+  d.capped = d.capped || d.matches > d.shown;
+  return d;
 }
 
 /* a filter changed on the page: the address follows (in place) and the search runs again */
@@ -283,19 +328,21 @@ function snippetNodes(parts) {
 }
 
 function hitRow(h) {
-  const live = state.byName.has(h.name);
+  const name = h.host ? `${h.name}@${h.host}` : h.name;   // the id a row of another machine goes by (address.js)
+  const live = state.byName.has(name);
   const kind = (h.kind === "tools" && h.tool ? tl(KIND_WORD.tools) + " · " + h.tool : KIND_WORD[h.kind] ? tl(KIND_WORD[h.kind]) : h.kind);
   const meta = el("div", { class: "se-meta" },
     el("span", { class: "se-t", title: h.at || null, text: h.when || "" }),
     el("span", { class: "se-name", text: h.name }),
+    h.host ? el("span", { class: "hosttag", text: h.host }) : null,
     el("span", { class: "se-role " + h.role, text: ROLE_WORD[h.role] ? tl(ROLE_WORD[h.role]) : h.role }),
     h.sub ? el("span", { class: "se-sub", text: tl("srch.hit.sub") }) : null,
     live ? null : el("span", { class: "se-gone", text: tl("srch.hit.gone") }),
     el("span", { class: "se-kind", text: kind }));
   const body = el("div", { class: "se-x" + (h.kind === "tools" ? " code" : "") }, ...snippetNodes(h.snippet));
-  const li = el("li", { class: "se-hit" + (live ? " open" : ""), "data-agent": h.agent });
+  const li = el("li", { class: "se-hit" + (live ? " open" : ""), "data-agent": h.host ? `${h.agent}@${h.host}` : h.agent });
   if (!live) { li.append(meta, body); return li; }
-  const a = el("a", { class: "se-link", href: viewHref("#s=" + encodeURIComponent(h.name), "s/" + encodeURIComponent(h.name)), title: tl("srch.hit.open", { name: h.name }) }, meta, body);
+  const a = el("a", { class: "se-link", href: viewHref("#s=" + encodeURIComponent(name), "s/" + encodeURIComponent(name)), title: tl("srch.hit.open", { name }) }, meta, body);
   a.addEventListener("click", (e) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -303,7 +350,7 @@ function hitRow(h) {
     // that started the subagent; an older server sends neither, and a subagent's entry then opens the chat at its end
     const target = h.target !== undefined ? h.target : (h.sub ? "" : h.uuid);
     // a line the chat session sent (`sent`) is in its chat view alone, at no transcript line: opened there, paged back to until it is in the thread
-    openAt(h.name, target, { pos: Number.isInteger(h.pos) ? h.pos : null, session: h.session, chat: !!h.sent, answer: !!h.sent });
+    openAt(name, target, { pos: Number.isInteger(h.pos) ? h.pos : null, session: h.session, chat: !!h.sent, answer: !!h.sent });
   });
   li.append(a);
   return li;
@@ -363,7 +410,8 @@ function renderChat(scope) {
   if (!d.matches) sum.append(" " + tl("srch.none") + (scope === "all" ? "" : emptyHint(d)));
   if (d.capped) sum.append(el("div", { class: "se-warn", text: tl("srch.capped", { shown: num(d.shown), matches: num(d.matches) }) }));
   if (d.timedOut) sum.append(el("div", { class: "se-warn", text: tl("srch.timedOut", { secs: num(d.deadlineS) }) }));
-  sum.hidden = scope === "all" && d.matches > 0 && !d.timedOut;   // All: the heading says the range; the count line is the Chat scope's
+  if (d.failed.length) sum.append(el("div", { class: "se-warn", text: tl("srch.host.failed", { list: d.failed.join(", ") }) }));
+  sum.hidden = scope === "all" && d.matches > 0 && !d.timedOut && !d.failed.length;   // All: the heading says the range; the count line is the Chat scope's
   const rows = d.results.slice(0, scope === "all" ? TOP : se.shown).map(hitRow);
   list.replaceChildren(...rows);
   drawMore(more, d.results.length, rows.length, scope);

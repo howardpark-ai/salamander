@@ -213,6 +213,11 @@ function sessionRow(r) {
     td(cellText.board(r) ? span("sp-board", cellText.board(r), cellText.board(r)) : span("sp-muted", tl("ov.common.none"))),
   );
   if (r.machine) tr.firstElementChild.append(" ", span("sp-pill sp-peer", r.machine));
+  if (r.host) {   // the name without the machine the page's id carries, and the machine beside it
+    link.textContent = SalaHost.bare(r.name);
+    link.title = link.title.replace(r.name, SalaHost.bare(r.name));
+    tr.firstElementChild.append(" ", span("hosttag", r.host));
+  }
   return tr;
 }
 // A row of the Agents table is a link wherever it is pressed, so a middle-click and "open in new tab" work anywhere on it. The name's link is stretched over
@@ -408,7 +413,7 @@ function holdRows(data) {
   sp.kept = data.asOf !== undefined;
   sp.keptAt = data.asOf || 0;
   sp.asOf = data.stale ? data.asOf : 0;
-  sp.rows = data.sessions || [];
+  sp.rows = (data.sessions || []).map(SalaHost.row);
   sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
 }
 // first-rows.js: the rows of the server's kept answer, drawn before app.js is in, in the saved grouping and folds. False, and nothing drawn, when they cannot
