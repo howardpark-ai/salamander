@@ -4155,7 +4155,7 @@ function liveSync() {
   topicStream.es?.close();
   topicStream.url = url;
   topicStream.es = url ? SalaLive.source(url, { reopen: true }) : null;
-  topicStream.es?.addEventListener("version", (e) => { const d = streamed(JSON.parse(e.data)); noteVersion(d.version, d.styles); });
+  topicStream.es?.addEventListener("version", () => checkPage());   // a stream opened: the server may have been deployed
 }
 const liveSoon = () => queueMicrotask(liveSync);
 // each takes the answer the stream brought (`doc`), and reads the route when it brought none
@@ -4163,7 +4163,7 @@ const took = (doc, take, read) => (doc === undefined ? read() : take(doc));
 for (const [topic, fn] of Object.entries({
   rows: (doc) => took(doc, takeList, async () => { const r = await refreshSessions(); return r !== false && !r?.failed; }),
   chat: (doc) => took(doc, chatMarks, loadChatMarks),
-  config: (doc) => took(doc, (c) => { upd.lastCheck = Date.now(); const d = streamed(c); applyConfig(d); return d.asked; }, checkVersion),
+  config: (doc) => took(doc, heardConfig, checkVersion),
   board: (doc) => took(doc, takeBoard, () => (document.body.classList.contains("new-open") ? loadBoard() : true)),
   outbox: (doc) => took(doc, (d) => SalaWaiting.take(d), () => SalaWaiting.tick()),
   dialog: (doc) => took(doc, (d) => window.SalaQuestionCard?.take(d), () => window.SalaQuestionCard?.poll()),
@@ -4196,10 +4196,10 @@ function openStream(s, { resume = false } = {}) {
     if (es.readyState === EventSource.CLOSED) { window.SalaSignin?.check(); scheduleReopen(s.name); }   // no status here: an ended sign-in?
   });
   es.remote = !!s.host;
-  es.addEventListener("version", (e) => {
+  es.addEventListener("version", () => {
     if (s.host) return;   // another machine's build says nothing about this page's
     if (!events++) perfMark("stream:first-event");  // the server's first event on every stream
-    try { const d = streamed(JSON.parse(e.data)); noteVersion(d.version, d.styles); } catch { /* ignore */ }
+    checkPage();
   });
   es.addEventListener("reset", (e) => {
     const t0 = performance.now();
@@ -5700,17 +5700,20 @@ function watchForInsertedImages(host) {
   }).observe(host, { childList: true, subtree: true });
 }
 /* ---------- deploys: the reload banner, the connection state, drafts across a reload ---------- */
-// The page remembers the version it loaded (rendered into the HTML) and compares it with the server's: at the start of
-// every stream, every 60 s, and when the tab comes back into view. The version is a hash of the page's own files (the
-// style sheets left out: pageversion.py), so only a change to the page shows the banner; a server restart that changes
+// The page remembers the version it loaded (rendered into the HTML) and compares it with that of the server that draws the page
+// (api/page-version): at the start of every stream, every 60 s, and when the tab comes back into view. api/config and the streams may
+// be answered by another machine (split.py), so the versions they carry only make the page ask. The version is a hash of the page's own
+// files (the style sheets left out: pageversion.py), so only a change to the page shows the banner; a server restart that changes
 // none of them shows nothing. The page reloads by itself only when nothing can be lost (tab hidden, composer empty, no
-// upload or unsent message), else it waits for the click. The Terminal iframe is left alone until the page reloads.
+// upload or unsent message), else it waits for the click. After a reload that still does not have the server's version, the banner says
+// so and nothing asks for another. The Terminal iframe is left alone until the page reloads.
 // The style sheets have a version of their own: a change there is swapped into the open page (swapStyles), no banner, no
 // reload, nothing of the scroll position or the composer lost.
 const LOADED_VERSION = document.querySelector('meta[name="sala-web-version"]')?.content || "";
 const LOADED_STYLES = document.querySelector('meta[name="sala-web-styles"]')?.content || "";
-const upd = { available: false, lastCheck: 0, styles: LOADED_STYLES, configSeen: false, asked: 0, took: 0 };
+const upd = { available: false, stale: false, server: "", lastCheck: 0, styles: LOADED_STYLES, configSeen: false, asked: 0, took: 0 };
 const AUTO_RELOAD_GAP_MS = 60000;  // never more than one automatic reload a minute in a tab (no reload loop)
+const RELOADED_KEY = "salaweb.updateReload";   // {from, to}: the versions of the last reload made for the banner, until the two agree
 
 // A new style version: every local sheet's <link> is copied with the new ?v=, put right after the old one (the cascade order holds)
 // and the old one removed when the copy has loaded, so the page is never unstyled and nothing reloads. A copy that fails to load goes
@@ -5733,8 +5736,20 @@ function swapStyles(v) {
 function noteVersion(v, styles) {
   perfMark("version", { server: v || "", loaded: LOADED_VERSION, same: v === LOADED_VERSION });
   if (styles) swapStyles(styles);
-  if (!v || !LOADED_VERSION || v === LOADED_VERSION) return;
+  if (!v || !LOADED_VERSION) return;
+  if (v === LOADED_VERSION) {
+    try { sessionStorage.removeItem(RELOADED_KEY); } catch { /* storage unavailable */ }
+    return;
+  }
+  upd.server = v;
   upd.available = true;
+  let last = null;
+  try { last = JSON.parse(sessionStorage.getItem(RELOADED_KEY)); } catch { /* storage unavailable */ }
+  upd.stale = !!last && (last.to === v || last.from === v);   // that reload did not bring this version, or the server went back
+  const words = $("#update-banner span"), key = upd.stale ? "ui.banner.stale" : "ui.banner.updated";
+  words.dataset.i18n = key;
+  words.textContent = tl(key);
+  $("#reload-btn").hidden = upd.stale;
   $("#update-banner").hidden = false;
   maybeAutoReload();
 }
@@ -5743,7 +5758,7 @@ function safeToAutoReload() {
     !state.pending.some((p) => p.status === "sending" || p.status === "failed");
 }
 function maybeAutoReload() {
-  if (!upd.available || !safeToAutoReload()) return;
+  if (!upd.available || upd.stale || !safeToAutoReload()) return;
   let last = 0;
   try { last = Number(sessionStorage.getItem("salaweb.autoReloadAt")) || 0; } catch { /* storage unavailable */ }
   if (Date.now() - last < AUTO_RELOAD_GAP_MS) return;
@@ -5751,7 +5766,13 @@ function maybeAutoReload() {
   reloadPage("auto");
 }
 // cause: who asked (auto, banner, menu, overview, late), marked for the timing log before the page goes
-function reloadPage(cause) { perfMark("reload", { cause: cause || "unknown" }); saveDraft(); leaving(true); location.reload(); }
+function reloadPage(cause) {
+  perfMark("reload", { cause: cause || "unknown" });
+  if (upd.available) {
+    try { sessionStorage.setItem(RELOADED_KEY, JSON.stringify({ from: LOADED_VERSION, to: upd.server })); } catch { /* storage unavailable */ }
+  }
+  saveDraft(); leaving(true); location.reload();
+}
 // What api/config tells: read at start and again by every version check (the 60 s one, a tab coming back, a focus), so a
 // changed title suffix, zone, scope list or Shell name shows without a reload.
 function applyConfig(c) {
@@ -5777,29 +5798,36 @@ function applyConfig(c) {
   }
   upd.configSeen = true;
   paintShellNames();
-  noteVersion(c.version, c.styles);
 }
-// An older answer never restyles the page over a newer one (the versions are hashes, so their order comes from when they were
-// asked for). Two reads of api/config can be answered out of order: of those, an earlier-asked one that comes in last keeps no
-// style version. A stream's answer can have been read before what the page has read since: a style version there that differs
-// only makes the page ask (`asked`: how that went, for live.js to run a config message again when it failed).
-function latestRead(n, c) {
-  if (n < upd.took) return { ...c, styles: "" };
-  upd.took = n;
-  return c;
+// The drawing server's versions. Two reads can be answered out of order: an earlier-asked one that comes in last is dropped, so it
+// never restyles the page over a newer one (the versions are hashes, so their order comes from when they were asked for).
+async function checkPage() {
+  const n = ++upd.asked;
+  try {
+    const r = await fetch("api/page-version", { cache: "no-store" });
+    if (!r.ok) return false;
+    const d = await r.json();
+    if (n >= upd.took) { upd.took = n; noteVersion(d.version, d.styles); }
+    return true;
+  } catch { return false; /* the server is restarting: the next check or the stream will tell */ }
 }
-function streamed(d) {
-  if (!d.styles || d.styles === upd.styles) return d;
-  return { ...d, styles: "", asked: checkVersion() };
+// a config answer a stream brought: when its versions are not the page's, the drawing server is asked (live.js runs the message again when that fails)
+function heardConfig(c) {
+  upd.lastCheck = Date.now();
+  applyConfig(c);
+  return (c.version && c.version !== LOADED_VERSION) || (c.styles && c.styles !== upd.styles) ? checkPage() : undefined;
 }
 async function checkVersion() {
   upd.lastCheck = Date.now();
-  const n = ++upd.asked;
-  try {
-    const r = await fetch("api/config", { cache: "no-store" });
-    if (r.ok) applyConfig(latestRead(n, await r.json()));
-    return r.ok;
-  } catch { return false; /* the server is restarting: the next check or the stream will tell */ }
+  const readConfig = async () => {
+    try {
+      const r = await fetch("api/config", { cache: "no-store" });
+      if (r.ok) applyConfig(await r.json());
+      return r.ok;
+    } catch { return false; }
+  };
+  const [config, page] = await Promise.all([readConfig(), checkPage()]);
+  return config && page;
 }
 const checkSoon = () => { if (Date.now() - upd.lastCheck > 5000) checkVersion(); };
 
@@ -6327,8 +6355,7 @@ paintShellTip();
     (async () => {
       try {
         upd.lastCheck = Date.now();
-        const n = ++upd.asked;
-        applyConfig(latestRead(n, await (await apiFetch("api/config", { cache: "no-store" })).json()));
+        applyConfig(await (await apiFetch("api/config", { cache: "no-store" })).json());
       } catch { /* default */ }
     })(),
     loadPrefs(),

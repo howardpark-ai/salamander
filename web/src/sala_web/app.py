@@ -501,6 +501,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
                 **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})}
 
+    async def page_version(request: Request) -> Response:
+        # the versions of the files THIS server draws the page from: an open page compares them with what it loaded (a SCREEN route, sides.py)
+        page, styles = page_versions()
+        return JSONResponse({"version": page, "styles": styles}, headers={"Cache-Control": "no-store"})
+
     async def config(request: Request) -> Response:
         return JSONResponse(await config_doc(), headers={"Cache-Control": "no-store"})
 
@@ -958,6 +963,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/op/{id:path}", op_log_app),
         Route("/op", op_log_app),
         Route("/api/config", config),
+        Route("/api/page-version", page_version),
         Route("/api/avatar/{name}", avatar),
         Route("/api/account", api_account),
         Route("/api/tty-auth", owned(tty_auth)),   # what the proxy asks before it hands /tty/ to ttyd (docs/web-proxy.md)
