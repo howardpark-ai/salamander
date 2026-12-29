@@ -122,6 +122,125 @@ rc=$(runop "$IDT")
 [ "$(dval "$IDT" state)" = done ] && [ "$(dval "$IDT" nowords)" = "$NW_TAG" ] && ! tmux has-session -t =sala-plain-tag2 2>/dev/null && ok "queued by an unrelated session and run: done, session gone, the archived marker keeps '$NW_TAG'" || bad "tag run: rc=$rc marker: $(cat "$OPS/done/$IDT.op" "$OPS/$IDT.op" 2>/dev/null | tail -8) log: $(tail -5 "$HOME/run.out")"
 dropall
 
+echo "== a builder machine's shell: SALA_OP_SHELL_THROWAWAY=on queues a throwaway's retire from a plain shell with no words"
+NW_SHELL="words: none (throwaway, retired from a shell on a builder machine: user $(id -un))"
+export SSH_CONNECTION=   # the run itself may have come over ssh; the source address is set only in the case that asks for it
+TAGGED=1 spawn sala-test-shell1 "$(uuid 410)" >/dev/null || bad "spawn shell1"
+refuse "a plain shell with the setting off (the default)" "pass --words in a plain shell" "" retire sala-test-shell1 --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "setting on: a project agent" "is a project agent" "" retire sala-test-proj --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "setting on: a side session" "is a side session" "" retire sala-test-sidey --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "setting on: a name on a project's agents map" "is on a project's agents map" "" retire sala-test-mapped --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "setting on: --from naming the live spawner of an untagged row proves nothing from a shell" "is still live" "" retire sala-test-theirs --from sala-test-other
+SALA_OP_SHELL_THROWAWAY=on refuse "setting on: an untagged row whose name is no throwaway's" "name is not a throwaway's" "" retire sala-plain-nospawn --from sala-test-owner
+SALA_OP_SHELL_THROWAWAY=on refuse "setting on: no bypass flag" "takes no bypass flag" "" retire sala-test-shell1 --from sala-test-owner --busy
+callin "$PO" env SALA_OP_SHELL_THROWAWAY=on "$SALA" op retire sala-test-theirs --from sala-test-owner
+[ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "is still live" && ok "setting on: a Claude session's call gains nothing" || { bad "claude call with the setting: rc=$RC — $OUT"; dropall; }
+SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-test-shell1 --from sala-test-owner; IDS=$ID
+[ "$RC" = 0 ] && [ -n "$IDS" ] && [ "$(mval "$IDS" nowords)" = "$NW_SHELL" ] && [ "$(mval "$IDS" shell)" = 1 ] && ok "setting on: a tagged throwaway is queued from a plain shell, note '$NW_SHELL'" || bad "shell door: rc=$RC — $OUT"
+rc=$(runop "$IDS")
+[ "$(dval "$IDS" state)" = stuck ] && tmux has-session -t =sala-test-shell1 2>/dev/null && ok "the runner asks again: the setting off by then ends nothing" || bad "setting off at run time: rc=$rc state=$(dval "$IDS" state)"
+dropall
+SALA_OP_SHELL_THROWAWAY=on enq_as "" retire sala-test-shell1 --from sala-test-owner; IDS=$ID
+rc=$(SALA_OP_SHELL_THROWAWAY=on runop "$IDS")
+[ "$(dval "$IDS" state)" = "done" ] && ! tmux has-session -t =sala-test-shell1 2>/dev/null && ok "queued from a shell and run: done, session gone" || bad "shell run: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+dropall
+# the record says who ran the shell, beside the claimed --from, and the reply does not call that shell a session
+SLOG="$HOME/shell-sock.log"; : > "$SLOG"
+tmux set-environment -g FAKE_SOCK_LOG "$SLOG"; spawn sala-test-shellask "$(uuid 411)" >/dev/null || bad "spawn shellask"; tmux set-environment -gu FAKE_SOCK_LOG
+TAGGED=1 spawn sala-test-shell2 "$(uuid 412)" >/dev/null || bad "spawn shell2"
+SALA_OP_SHELL_THROWAWAY=on SSH_CONNECTION='203.0.113.7 50000 198.51.100.1 22' enq_as "" retire sala-test-shell2 --from sala-test-shellask; IDS=$ID
+NW_SSH="words: none (throwaway, retired from a shell on a builder machine: user $(id -un), ssh from 203.0.113.7)"
+[ "$RC" = 0 ] && [ -n "$IDS" ] && [ "$(mval "$IDS" nowords)" = "$NW_SSH" ] && grep -qF -- "$NW_SSH" "$HOME/.claude/salamander-op.log" && ok "over ssh: the marker and the op log add the Unix user and the source address" || bad "ssh shell door: rc=$RC — $OUT"
+rc=$(SALA_OP_SHELL_THROWAWAY=on runop "$IDS")
+for _ in $(seq 1 100); do grep -q "sala op $IDS\]" "$SLOG" && break; sleep 0.1; done
+TOLD=$(grep "sala op $IDS\]" "$SLOG" | head -1)
+has "$TOLD" "a builder machine's shell ended a throwaway" && ! has "$TOLD" "the session ended a throwaway" && ok "the reply says a shell ended it, not a session" || bad "reply: rc=$rc — ${TOLD:-nothing told: $(tail -3 "$HOME/.claude/salamander-op.log")}"
+dropall
+
+echo "== a builder machine with no stackshot key: the shell door ends a throwaway's name without asking the board"
+# Keyless is read from this machine's own files and environment, never from a call: the stub client fails every call (or is slow), and the open-items
+# check is NOT stubbed (SALA_RETIRE_ITEMS_CMD empty). The account's home is this sandbox too, by a stub getent.
+printf '#!/bin/sh\necho "u:x:0:0::$(cat "%s/account-home"):/bin/sh"\n' "$HOME" > "$HOME/.local/bin/getent"; chmod +x "$HOME/.local/bin/getent"
+echo "$HOME" > "$HOME/account-home"
+CALLS="$HOME/client.calls"
+cat > "$HOME/board-client.py" <<'PY'
+import os, sys, time
+with open(os.path.join(os.environ["HOME"], "client.calls"), "a") as f: f.write(" ".join(sys.argv[1:]) + "\n")
+mode = os.environ.get("BOARD_STUB", "down")
+if mode == "slow":
+    if sys.argv[1:3] == ["get", "items"]: print('{"items": []}'); sys.exit(0)
+    time.sleep(5)
+sys.exit(1)
+PY
+SAVED_ITEMS_CMD=$SALA_RETIRE_ITEMS_CMD
+export SALA_RETIRE_ITEMS_CMD='' SALA_STACKSHOT_CLIENT="$HOME/board-client.py" SALA_OP_SHELL_THROWAWAY=on
+CFG="$HOME/.config/stackshot"
+record_set missing
+spawn scratch-keyless "$(uuid 420)" >/dev/null; spawn sala-test-keyed "$(uuid 421)" >/dev/null; TAGGED=1 spawn sala-plain-keyless "$(uuid 422)" >/dev/null
+# a keyed machine: whatever is slow or fails, it refuses
+keyed_refuses() { refuse "keyed ($1)" "could not confirm that 'sala-test-keyed' is unlisted" "" retire sala-test-keyed --from sala-test-owner; }
+mkdir -p "$CFG"
+: > "$CFG/client.token"; keyed_refuses "a token, the server failing"; rm -f "$CFG/client.token"
+: > "$CFG/client.token"
+BOARD_STUB=slow SALA_RECORD_LIVE_TIMEOUT=1 keyed_refuses "a token, the record ask timing out and the items call answering"
+rm -f "$CFG/client.token"
+for v in STACKSHOT_CLIENT_PASS STACKSHOT_CLIENT_PASS_OTHER; do export "$v=x"; keyed_refuses "$v in the environment"; unset "$v"; done
+# a settings file names the secrets folder the client reads the token in; one that cannot be read or followed counts as keyed
+mkdir -p "$HOME/vault"; : > "$HOME/vault/client.token"
+printf '[paths]\nsecrets = "~/vault"\n' > "$CFG/stackshot.toml"; keyed_refuses "a token in the secrets folder the settings file names"
+printf '[paths]\nsecrets = "~/.config/stackshot"\n' > "$HOME/other.toml"
+STACKSHOT_CONFIG="$HOME/other.toml" keyed_refuses "the same, with the environment naming another settings file"
+rm -f "$CFG/stackshot.toml"
+printf '[paths]\nsecrets = "%s/vault"\n' "$HOME" > "$HOME/named.toml"
+STACKSHOT_CONFIG="$HOME/named.toml" keyed_refuses "a token folder named by the STACKSHOT_CONFIG file"
+BOARD_MCP_CONFIG="$HOME/named.toml" keyed_refuses "a token folder named by the BOARD_MCP_CONFIG file"
+STACKSHOT_CONFIG="$HOME/no-such.toml" keyed_refuses "a STACKSHOT_CONFIG file that is not there"
+printf 'include = "%s/named.toml"\n' "$HOME" > "$CFG/stackshot.toml"; keyed_refuses "a token folder named by the included base"
+printf 'include = "no-such.toml"\n' > "$CFG/stackshot.toml"; keyed_refuses "an included base that is not there"
+printf '[paths\n' > "$CFG/stackshot.toml"; keyed_refuses "a settings file that cannot be parsed"
+printf '[paths]\nsecrets = "vault"\n' > "$CFG/stackshot.toml"; keyed_refuses "a secrets folder that is relative"
+ln -sfn "$HOME/no-such-folder" "$HOME/gone"; printf '[paths]\nsecrets = "~/gone"\n' > "$CFG/stackshot.toml"; keyed_refuses "a secrets folder that is a link to nothing"
+rm -rf "$HOME/vault"; rm -f "$HOME/gone" "$HOME/other.toml" "$HOME/named.toml" "$CFG/stackshot.toml"
+mkdir -p "$HOME/.local/state/salamander/agent-keys"; : > "$HOME/.local/state/salamander/agent-keys/x.key"
+keyed_refuses "a pane's agent key"; rm -f "$HOME/.local/state/salamander/agent-keys/x.key"
+mkdir -p "$HOME/account/.config/stackshot"; : > "$HOME/account/.config/stackshot/client.token"; echo "$HOME/account" > "$HOME/account-home"
+keyed_refuses "a token in the account's home while HOME names another"; echo "$HOME" > "$HOME/account-home"; rm -rf "$HOME/account"
+rmdir "$CFG"; ln -s "$HOME/no-such-folder" "$CFG"; keyed_refuses "a client folder that is a link to nothing"; rm -f "$CFG"
+mkdir -p "$CFG"; chmod 000 "$CFG"; keyed_refuses "a client folder that may not be read"; chmod 700 "$CFG"; rmdir "$CFG"
+# keyed, queued while the open items could be asked: the runner asks them again, and the server's failure then stops it
+record_set fresh; mkdir -p "$CFG"; : > "$CFG/client.token"
+SALA_RETIRE_ITEMS_CMD=$SAVED_ITEMS_CMD enq_as "" retire sala-test-keyed --from sala-test-owner; IDS=$ID
+[ -n "$IDS" ] || bad "keyed queue: rc=$RC — $OUT"
+rc=$(runop "$IDS")
+[ "$(dval "$IDS" state)" = stuck ] && tmux has-session -t =sala-test-keyed 2>/dev/null && has "$(cat "$HOME/run.out")" "stackshot could not be asked whether" && ok "keyed: the open-items check still runs and its failure still stops the retire" || bad "keyed items: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+rm -f "$CFG/client.token"; rmdir "$CFG"; record_set missing; dropall
+# no key at all, as a builder machine is set up: an address and a settings file, and no token
+mkdir -p "$CFG"; echo http://127.0.0.1:1 > "$CFG/client.url"
+printf '[client]\nurl = "http://127.0.0.1:1"\n[paths]\nsecrets = "~/.config/stackshot"\n' > "$CFG/stackshot.toml"
+refuse "keyless: a tagged row whose name is no throwaway's" "could not confirm that 'sala-plain-keyless' is unlisted" "" retire sala-plain-keyless --from sala-test-owner
+refuse "keyless: a project agent" "is a project agent" "" retire sala-test-proj --from sala-test-owner
+refuse "keyless: a side session" "is a side session" "" retire sala-test-sidey --from sala-test-owner
+callin "$PO" env SALA_OP_SHELL_THROWAWAY=on SALA_STACKSHOT_CLIENT="$SALA_STACKSHOT_CLIENT" SALA_RETIRE_ITEMS_CMD='' "$SALA" op retire sala-test-keyed --from sala-test-owner
+[ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "could not confirm that 'sala-test-keyed' is unlisted" && ok "keyless: a Claude session's call gains nothing" || bad "keyless, a Claude call: rc=$RC — $OUT"
+dropall
+# the plan form is judged as the queued retire is: from a plain shell it goes through the same door
+: > "$CALLS"
+OUT=$("$SALA" op --plan retire scratch-keyless 2>&1); RC=$?
+[ "$RC" = 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "has no stackshot key" && ! has "$OUT" "could not be asked" && ok "keyless: the plan of a throwaway's retire from a plain shell does not ask the board" || bad "keyless plan: rc=$RC — $OUT"
+grep -q 'items\|projects' "$CALLS" && bad "keyless plan: the board was asked: $(cat "$CALLS")" || ok "keyless: the plan asked for neither the record nor the open items"
+callin "$PO" env SALA_OP_SHELL_THROWAWAY=on SALA_STACKSHOT_CLIENT="$SALA_STACKSHOT_CLIENT" SALA_RETIRE_ITEMS_CMD='' "$SALA" op --plan retire scratch-keyless
+[ "$RC" != 0 ] && has "$OUT" "could not be asked whether" && ok "keyless: the plan from a Claude session's call still asks" || bad "keyless plan, a Claude call: rc=$RC — $OUT"
+: > "$CALLS"
+enq_as "" retire scratch-keyless --from sala-test-owner; IDS=$ID
+[ "$RC" = 0 ] && [ -n "$IDS" ] && [ "$(mval "$IDS" nowords)" = "$NW_SHELL" ] && ok "keyless: a throwaway's name is queued from a plain shell" || bad "keyless queue: rc=$RC — $OUT"
+rc=$(runop "$IDS")
+[ "$(dval "$IDS" state)" = "done" ] && ! tmux has-session -t =scratch-keyless 2>/dev/null && ok "keyless: run with the items check unstubbed: done, session gone" || bad "keyless run: rc=$rc state=$(dval "$IDS" state) — $(cat "$HOME/run.out")"
+grep -q 'items\|projects' "$CALLS" && bad "keyless: the board was asked: $(cat "$CALLS")" || ok "keyless: neither the record nor the open items were asked for"
+dropall
+rm -f "$CFG/client.url" "$CFG/stackshot.toml"; rmdir "$CFG"
+export SALA_RETIRE_ITEMS_CMD=$SAVED_ITEMS_CMD; unset SALA_STACKSHOT_CLIENT SALA_OP_SHELL_THROWAWAY
+rm -f "$HOME/.local/bin/getent"; record_set fresh
+
 echo "== the reason door: a revive of live sessions with --item or --why is queued with no words (the words policy; every other verb keeps the refusal)"
 RA=sala-test-theirs; RB=sala-test-own2; RC_=sala-plain-nospawn   # three live rows (and tmux sessions) to revive; owner and other ask
 nstart() { local n; n=$(grep -c "^start $1" "$FAKE_LOG" 2>/dev/null); echo "${n:-0}"; }   # <uuid> → how many times that fake claude was started

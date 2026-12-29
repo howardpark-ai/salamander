@@ -76,9 +76,9 @@ def test_the_waits_are_drawn_at_every_width():
     assert not re.search(r'#sidebar #v3-waits \{ display: none; \}', css)
 
 
-def test_the_popup_rows_press_the_pages_own_buttons_and_are_drawn_at_every_width():
+def test_the_reload_row_presses_the_pages_own_button_and_shell_is_the_sidebars_row_only():
     js = code("v3-menu.js")
-    assert 'toolRow("v3-acc-shell"' in js and 'toolRow("v3-acc-reload"' in js
+    assert 'toolRow("v3-acc-reload"' in js and "v3-acc-shell" not in js and '"v3-go-shell"' in code("v3-rail.js")
     assert not re.search(r"@media \(min-width: 761px\)[^}]*#v3-sec-tools \{ display: none; \}", code("v3-menu.css"))
     assert "v3-shell-row" not in code("v3-bar.js") + code("v3-bar.css") + (S / "index.html").read_text()
 

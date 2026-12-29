@@ -238,9 +238,9 @@ qs_resume() {
     IFS=$'\t' read -r state sid cwd pmode tool item label filed <<< "$row"
     [ "$state" != done ] || { echo "question $qid is finished already" >&2; return 4; }
     local mb why   # a conversation half moved here is not resumed, headless either (common.sh, move_in_unready)
-    for mb in "$SALA_STATE_DIR"/moves-in/*/bundle; do
-        [ -e "$mb" ] && [ "$(python3 -I "$SALA_ROOT/lib/movebundle.py" get --bundle "$mb" uuid 2>/dev/null)" = "$sid" ] || continue
-        mb=${mb%/bundle}; why=$(move_in_unready "${mb##*/}") && { echo "question $qid is not resumed: $why" >&2; return 4; }
+    for mb in "$SALA_STATE_DIR"/moves-in/.arrivals/*; do
+        [ "$(_kv_first "$mb" uuid)" = "$sid" ] || continue
+        why=$(move_in_unready "${mb##*/}") && { echo "question $qid is not resumed: $why" >&2; return 4; }
     done
     mkdir -p "$QS_DIR/$qid"; exec 9>>"$QS_DIR/$qid/lock"
     flock -n 9 || { echo "question $qid is being resumed right now" >&2; return 4; }

@@ -1544,6 +1544,94 @@ stackshot_client() {  # → the path of stackshot's client (SALA_STACKSHOT_CLIEN
     [ -n "$c" ] && [ -f "$c" ] || return 1
     echo "$c"
 }
+# NO STACKSHOT KEY ON THIS MACHINE (lib/op.sh THE SHELL DOOR, lib/retire.sh, lib/spawn.sh): decided from what is on this machine alone, never from a call that failed or was slow.
+# → 0 only when no credential for this machine's own board is there: no client.token in the default secrets folder or in a folder a settings file names under [paths]
+# secrets (stackshot's client reads it there), no pane's agent key, no STACKSHOT_CLIENT_PASS* value, and no items command of the operator's. A server address alone
+# (client.url, [client] url) is no credential. Every settings file the client could read is looked at, the ones the environment names added to the usual ones and
+# never in their place, and both homes ($HOME and the account's own), so a changed environment hides no key. A settings file that cannot be read or parsed, one the
+# environment names that is not there, and a path that cannot be told absent (a link to nothing anywhere on it, no permission) count as keyed.
+stackshot_keyless() {
+    local h c; h=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6); c=$(stackshot_client 2>/dev/null) || c=""
+    python3 -I - "${SALA_STATE_DIR:-}" "${SALA_STACKSHOT_DIR:-}" "$c" "${SALA_RETIRE_ITEMS_CMD:-}" "$HOME" "$h" <<'PY'
+import os, stat, sys, tomllib
+state, checkout, client, items_cmd, *homes = sys.argv[1:]
+homes = [h for h in homes if h]
+def keyed():
+    sys.exit(1)
+def absent(path):
+    at = "/"
+    for part in filter(None, os.path.abspath(path).split("/")):
+        at = os.path.join(at, part)
+        try:
+            link = stat.S_ISLNK(os.lstat(at).st_mode)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        if link:
+            try: os.stat(at)
+            except OSError: return False
+    return False
+def expand(path):   # "~" is each home in turn: the client expands it with its own HOME
+    if path == "~" or path.startswith("~/"):
+        return [h + path[1:] for h in homes]
+    return [os.path.expanduser(path)]
+def table(path):
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode): keyed()
+        with open(path, "rb") as f: return tomllib.load(f)
+    except (OSError, ValueError):
+        keyed()
+def secrets_in(doc):
+    paths = doc.get("paths", {})
+    if not isinstance(paths, dict): keyed()
+    if "secrets" not in paths: return []
+    v = paths["secrets"]
+    if not isinstance(v, str) or not v.strip() or v.startswith("host:"): keyed()
+    folders = expand(v)
+    if not all(map(os.path.isabs, folders)): keyed()   # a relative folder is read from whatever folder the client runs in
+    return folders
+def configured(path):   # the folders this settings file and the base it includes name
+    doc = table(path)
+    found = secrets_in(doc)
+    if "include" in doc:
+        inc = doc["include"]
+        if not isinstance(inc, str) or not inc.strip(): keyed()
+        for q in expand(inc.strip()):
+            q = q if os.path.isabs(q) else os.path.join(os.path.dirname(os.path.abspath(path)), q)
+            base = table(q)
+            if "include" in base: keyed()
+            found += secrets_in(base)
+    return found
+roots = [checkout] if checkout else []
+if client:
+    up = os.path.dirname(os.path.abspath(client))
+    if client.endswith("/stackshot/fleet/client.py"): roots.append(os.path.dirname(os.path.dirname(up)))
+    elif client.endswith("/client.py"): roots.append(up)
+settings = [os.path.join(r, "stackshot.toml") for r in roots]
+secrets, keys = [], []
+if state: keys.append(os.path.join(state, "agent-keys"))
+for h in homes:
+    settings += [os.path.join(h, ".config/stackshot/stackshot.toml"), os.path.join(h, "stackshot/stackshot.toml")]
+    secrets.append(os.path.join(h, ".config/stackshot"))
+    keys.append(os.path.join(h, ".local/state/salamander/agent-keys"))
+for name in ("STACKSHOT_CONFIG", "BOARD_MCP_CONFIG"):
+    if os.environ.get(name):
+        for q in expand(os.environ[name]):
+            secrets += configured(q)
+for q in settings:
+    if not absent(q):
+        secrets += configured(q)
+if items_cmd or any(v.strip() and k.startswith("STACKSHOT_CLIENT_PASS") for k, v in os.environ.items()): keyed()
+if not all(absent(os.path.join(f, "client.token")) for f in secrets): keyed()
+for folder in keys:
+    if absent(folder): continue
+    try:
+        if any(n.endswith(".key") for n in os.listdir(folder)): keyed()
+    except OSError:
+        keyed()
+PY
+}
 # THE NEW SESSION FORM'S CALLS GO WITH A PASS WHEN SALA HAS ONE (docs/stackshot-contracts.md, "sala's own key"): `post project-agent`, `post project-agent-rename` and
 # `post project-agent-retire` are run as `python3 "$SALA_FORM_PY" run <client.py> post …` instead of `python3 <client.py> post …`. The wrapper (lib/stackshot_form.py) gets a pass
 # from the key sala made (`sala stackshot-key enroll`; lib/stackshot_key.py) and execs the client with it in STACKSHOT_CLIENT_PASS for that child only; with no key, a key still waiting,
@@ -4522,16 +4610,17 @@ ledger_freeze_stale() {  # → 0 when the freeze file names an owner dead on thi
 }
 # move_pending_why <name> → 0 with the reason when a move of it (lib/move.sh) is unfinished on this machine, leaving or arriving: nothing ends or renames it until then
 move_pending_why() {
-    [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/$1/bundle" ] || return 1
+    [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/.arrivals/$1" ] || return 1
     echo "a move of it has not finished: salamander move --settle $1"
 }
 # move_in_unready <name> → 0 with the reason while a session moved here is staged and not yet configured (lib/move.sh): nothing starts it, or takes its name,
-# until then, so it cannot come up without its lane, model and registry row. `configured` names the transfer whose rows and settings are written.
+# until then, so it cannot come up without its lane, model and registry row. `.arrivals/NAME` is this machine's record of the transfer; `configured` names the
+# one whose rows and settings are written, and `.done/NAME` lists those that finished.
 move_in_unready() {
-    local d="$SALA_STATE_DIR/moves-in/$1" x
-    [ -e "$d/bundle" ] || return 1
-    x=$(python3 -I "$SALA_ROOT/lib/movebundle.py" get --bundle "$d/bundle" xfer 2>/dev/null) || x=""
-    [ -z "$x" ] || [ "$(cat "$d/configured" 2>/dev/null)" != "$x" ] || return 1
+    local d="$SALA_STATE_DIR/moves-in" x
+    [ -e "$d/.arrivals/$1" ] || return 1
+    x=$(_kv_first "$d/.arrivals/$1" xfer)
+    [ -z "$x" ] || { [ "$(cat "$d/$1/configured" 2>/dev/null)" != "$x" ] && ! grep -qsxF -- "$x" "$d/.done/$1"; } || return 1
     echo "a move of it to this machine is not finished: salamander move --settle $1"
 }
 ledger_frozen_die() { ledger_frozen || return 0; die "the pane map is $(ledger_freeze_line) — $1 would change it; try again once that run is done (a freeze whose owner is gone is cleared by sala watch within minutes)"; }   # <verb>

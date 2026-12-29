@@ -110,7 +110,7 @@ SALA_NEVER_START_FILE=$NEVER run restore scratch-plain --dry-run
 [ "$RC" = 0 ] && ok "an ordinary name is still restored" || bad "ordinary restore: rc=$RC — $OUT"
 
 echo "== a move's receiving side"
-SALA_OWNER_GATE=on never move-recv check scratch-owned < /dev/null; refused "move-recv check answers no" "no 'scratch-owned' is on this machine's never-start list"
+SALA_OWNER_GATE=on SALA_MOVE_TRANSPORT=/bin/true never move-recv check scratch-owned <<< "uuid=$(uuid 9)"; refused "move-recv check answers no" "no 'scratch-owned' is on this machine's never-start list"
 
 echo "== a never-start list written with commas, quotes, a BOM, CR endings or capitals still refuses"
 L="$HOME/form-names"
@@ -192,6 +192,66 @@ byhand Scratch_Shell 9   # at a shell, and a name with a capital and '_'
 pane_wait_shell "$(tmux_win_t Scratch_Shell)" >/dev/null 2>&1
 SALA_NEVER_START_FILE=$L run revive --only Scratch_Shell
 [ "$(named_after Scratch_Shell)" = Scratch_Shell ] && ok "one at a shell is resumed under the session's name" || bad "shell: claude is named '$(named_after Scratch_Shell)' — $OUT"
+
+echo "== listing another machine's name by hand (contrib/member/never-start.sh)"
+mkdir -p "$HOME/list-cfg"; printf 'SALA_NEVER_START_FILE=never-start\n' > "$HOME/list-cfg/config"; : > "$HOME/list-cfg/unset"
+LIST="$HOME/list-cfg/never-start"
+listing() { OUT=$(SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" "$@" 2>&1); RC=$?; }
+starts() { SALA_NEVER_START_FILE=$LIST run spawn "$1" --dry-run; }
+listing add scratch-first   # no list file yet
+[ "$RC" = 0 ] && [ "$(cat "$LIST" 2>/dev/null)" = scratch-first ] && ok "the first add makes the list" || bad "first add, no list file: rc=$RC — $OUT"
+printf '# kept\nscratch-older' > "$LIST"
+listing add scratch-vm1
+[ "$RC" = 0 ] && grep -qxF scratch-vm1 "$LIST" && grep -qxF scratch-older "$LIST" && ok "add lists the name, one per line" || bad "add: rc=$RC — $OUT"
+starts scratch-vm1; refused "...and this machine no longer starts it" "never-start list"
+listing add scratch-vm1
+[ "$RC" = 0 ] && [ "$(grep -cxF scratch-vm1 "$LIST")" = 1 ] && ok "a second add writes nothing more" || bad "add twice: rc=$RC — $OUT"
+listing remove scratch-vm1
+[ "$RC" = 0 ] && [ "$(cat "$LIST")" = "$(printf '# kept\nscratch-older')" ] && ok "remove takes that line only" || bad "remove: rc=$RC — $OUT"
+starts scratch-vm1
+[ "$RC" = 0 ] && ok "...and the name starts here again" || bad "after remove: rc=$RC — $OUT"
+listing add Scratch-Free; refused "a name a session here holds (any capitals) is not listed" "is held on this machine"
+listing add scratch-plain; refused "a name the pane map still holds is not listed" "is held on this machine"
+! grep -qiE 'scratch-(free|plain)' "$LIST" && ok "...the list is unchanged" || bad "a held name was listed"
+for bad_name in 'a b' 'x;y' '' '../x'; do listing add "$bad_name"; [ "$RC" != 0 ] || bad "name '$bad_name' was taken"; done
+ok "only a session name is taken"
+printf 'scratch-vm2 scratch-vm3\n' > "$LIST"
+listing remove scratch-vm2; refused "a name on a shared line is left for a hand edit" "by hand"
+OUT=$(SALA_CONFIG="$HOME/list-cfg/unset" bash "$ROOT/contrib/member/never-start.sh" add scratch-vm1 2>&1); RC=$?
+refused "no list set: nothing to write to, said" "SALA_NEVER_START_FILE is not set"
+# the list is edited byte for byte: a damaged line elsewhere in it never costs another line
+printf 'kept-a\0x\nscratch-vm1\nkept-b\n' > "$LIST"; printf 'kept-a\0x\nkept-b\n' > "$HOME/list.want"
+listing remove scratch-vm1
+[ "$RC" = 0 ] && cmp -s "$LIST" "$HOME/list.want" && ok "remove keeps a line holding a NUL byte" || bad "NUL: rc=$RC — $OUT / $(od -c "$LIST")"
+printf 'kept-\377\nscratch-vm1\nkept-b\n' > "$LIST"; printf 'kept-\377\nkept-b\n' > "$HOME/list.want"
+LC_ALL=C.UTF-8 listing remove scratch-vm1
+[ "$RC" = 0 ] && cmp -s "$LIST" "$HOME/list.want" && ok "remove keeps a line that is not UTF-8" || bad "UTF-8: rc=$RC — $OUT / $(od -c "$LIST")"
+printf 'kept-b\n' > "$LIST"
+listing add -n
+[ "$RC" != 0 ] && [ "$(cat "$LIST")" = kept-b ] && ok "a name that reads as an option is refused, nothing written" || bad "add -n: rc=$RC — $OUT / $(od -c "$LIST")"
+# add and remove share one lock, and remove swaps a finished file in
+printf 'scratch-vm1\nkept-b\n' > "$LIST"; chmod 640 "$LIST"
+for verb in "remove scratch-vm1" "add scratch-vm9"; do
+    before=$(cat "$LIST"); exec 7>>"$LIST.lock"; flock 7
+    SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" $verb >/dev/null 2>&1 7>&- & bg=$!
+    sleep 2
+    [ "$(cat "$LIST")" = "$before" ] && kill -0 "$bg" 2>/dev/null && ok "$verb waits while the list's lock is held" || bad "$verb did not wait: $(cat "$LIST")"
+    exec 7>&-; wait "$bg" || bad "$verb after the lock: rc=$?"
+done
+[ "$(cat "$LIST")" = "$(printf 'kept-b\nscratch-vm9')" ] && ok "...and both edits are there afterwards" || bad "after the lock: $(cat "$LIST")"
+ino=$(ls -i "$LIST" | awk '{print $1}')
+listing remove scratch-vm9
+[ "$RC" = 0 ] && [ "$(ls -i "$LIST" | awk '{print $1}')" != "$ino" ] && [ "$(ls -l "$LIST" | cut -c1-10)" = -rw-r----- ] && ! compgen -G "$LIST.??????" >/dev/null \
+    && ok "remove renames a new file over the list, mode kept, no temp file left" || bad "rename: rc=$RC — $(ls -li "$HOME/list-cfg")"
+# add fails closed: what holds a name here must be readable, not assumed empty
+printf 'kept-b\n' > "$LIST"
+OUT=$(tmux() { echo "error connecting to /tmp/x (Permission denied)" >&2; return 1; }; export -f tmux; SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" add scratch-vm4 2>&1); RC=$?
+[ "$RC" != 0 ] && has "$OUT" "tmux cannot be read" && [ "$(cat "$LIST")" = kept-b ] && ok "tmux unreadable: nothing listed" || bad "tmux unreadable: rc=$RC — $OUT"
+printf 'other-row\tu\tother-row\t/tmp\n' > "$HOME/list.map"; chmod 000 "$HOME/list.map"
+SALA_SIDECAR="$HOME/list.map" listing add scratch-vm4
+[ "$RC" != 0 ] && has "$OUT" "pane map" && [ "$(cat "$LIST")" = kept-b ] && ok "pane map unreadable: nothing listed" || bad "pane map unreadable: rc=$RC — $OUT"
+OUT=$(tmux() { echo "no server running on /tmp/x" >&2; return 1; }; export -f tmux; SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" add scratch-vm4 2>&1); RC=$?
+[ "$RC" = 0 ] && grep -qxF scratch-vm4 "$LIST" && ok "no tmux server at all holds no name: listed" || bad "no server: rc=$RC — $OUT"
 
 [ "$fail" = 0 ] && echo "nameown: all ok" || echo "nameown: FAILURES"
 exit "$fail"

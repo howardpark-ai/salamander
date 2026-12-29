@@ -643,10 +643,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(404, "no transcript")
         named = await run_in_threadpool(TR.find_md_image, path, uuid, request.path_params["i"], request.path_params["n"])
         if not named:
-            return _err(404, "the reply does not name this image")
+            return _err(404, "the reply does not name this image", code="imgNotNamed")
         got = await run_in_threadpool(SI.check_image, named[0], named[1], settings.image_roots, settings.max_sent_image_bytes)
         if isinstance(got, str):
-            return _err(404, got)
+            return _err(404, got, code=SI.WHY_CODES.get(got))
         mt, data = got
         return Response(data, media_type=mt, headers={"Cache-Control": "private, max-age=300", **IMAGE_HEADERS})
 

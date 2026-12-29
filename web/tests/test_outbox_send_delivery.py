@@ -55,7 +55,8 @@ def test_a_session_that_is_not_listed_holds_it_and_after_a_long_while_fails_it_w
     assert env.client.post(f"/api/outbox/{NAME}", json={"text": "to nobody"}).status_code == 404   # a name nothing lists is not a session to send to
     assert until(lambda: [x["state"] for x in env.msgs() if x["id"] == held["id"]] == ["failed"])
     failed = next(x for x in env.msgs() if x["id"] == held["id"])
-    assert failed["text"] == "kept for it" and "did not come back" in failed["error"] and env.pane.submitted == []
+    assert failed["text"] == "kept for it" and "did not come back" in failed["error"] and failed["why"] == "lost"
+    assert env.pane.submitted == []
     r = env.client.post(f"/api/outbox/{NAME}/{held['id']}/cancel")                       # Edit still takes it back
     assert r.status_code == 200 and r.json()["message"]["text"] == "kept for it"
 
@@ -97,7 +98,7 @@ def test_an_upload_that_is_gone_fails_the_message_without_typing_a_path(env):
     (env.settings.uploads_dir / up).unlink()
     env.pane.mode = "idle"
     assert until(lambda: [x["state"] for x in env.msgs()] == ["failed"])
-    assert env.msgs()[0]["error"] == "an uploaded file is missing" and env.pane.submitted == []
+    assert env.msgs()[0]["why"] == "fileMissing" and env.pane.submitted == []
 
 
 def test_bad_requests_are_refused_before_anything_is_kept(env):

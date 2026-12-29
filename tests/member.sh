@@ -164,6 +164,7 @@ DENY="$NH/.config/salamander/clean-text-deny"; mkdir -p "${DENY%/*}"; printf 'zz
 is "a node install ends 0 and leaves another user's key file alone" '[ $rc = 0 ]'
 [ $rc = 0 ] || sed 's/^/    /' "$T/node"
 is "a node: no chat session, no unit-gap pass" 'grep -qxF "SALA_CHAT_SESSION=" "$NCFG" && grep -qxF SALA_UNIT_GAPS=off "$NCFG"'
+is "a node: a plain shell may queue a throwaway's retire with no words" 'grep -qxF SALA_OP_SHELL_THROWAWAY=on "$NCFG"'
 is "a node: no member agents, so spawn accepts no name from the board's record" '! grep -q "^SALA_MEMBER_AGENTS=" "$NCFG"'
 is "a node: units are linked to the checkout, no roles, no update timer" '[ "$(readlink "$NU/sala-watch.timer")" = "$NH/salamander/systemd/sala-watch.timer" ] && [ -L "$NU/sala-follow.service" ] && [ ! -e "$NH/cos" ] && [ ! -e "$NU/sala-member-update.timer" ]'
 # sala-follow on a fresh account: Claude Code has not run, so there is no ~/.claude/sessions yet
@@ -185,6 +186,7 @@ rm "${NU:?}/tmux.service"; : >"$T/calls"; node >"$T/node" 2>&1
 for u in $HOMEUNITS; do is "without --home-jobs $u is not there" '[ ! -e "$NU/$u" ] && ! enabled "$u"'; done
 : >"$T/calls"; node --home-jobs >"$T/node" 2>&1; rc=$?
 is "--home-jobs ends 0 and names the chat session" '[ $rc = 0 ] && grep -qxF SALA_CHAT_SESSION=acme-cos "$NCFG" && ! grep -q "^SALA_UNIT_GAPS=" "$NCFG"'
+is "--home-jobs: no shell door for a throwaway's retire" '! grep -q "^SALA_OP_SHELL_THROWAWAY=" "$NCFG"'
 for u in $HOMEUNITS; do
   is "--home-jobs links and enables $u" '[ -L "$NU/$u" ] && [ -s "$NU/$u" ] && [ -s "$NU/${u%.*}.service" ] && enabled "$u"'
 done

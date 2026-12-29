@@ -182,6 +182,7 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
     echo "SALA_CHAT_SESSION="   # the chat session and its record are on the machine with the home jobs
     echo "SALA_UNIT_GAPS=off"
+    echo "SALA_OP_SHELL_THROWAWAY=on"   # its one session cannot end its own throwaways' rows, and whoever comes in over ssh has no pane
   else
     echo "SALA_CHAT_SESSION=$FRONT"
   fi

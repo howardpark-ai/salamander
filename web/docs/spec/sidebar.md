@@ -281,6 +281,7 @@ the take-back's transcript check), with the sender in `app.py`; the page's side 
   message is typed (text found in the box is cleared first, with the keys the page's Replace uses, and kept in `outbox-cleared.jsonl`; it is not waited for; `POST /api/s/<pid>/send` itself still refuses a box with text, as before) through the same code as `POST /api/s/<pid>/send` (`_send_locked` with `clear_stray`, under the pane's send lock) and becomes `queued`. It does **not** read the
   web `busy` status: a turn in progress does not hold a message (Claude Code queues it). A pasted message the pane did not submit (`pasted`) is submitted
   only while the box holds exactly its text, else it is `failed`: never typed twice. A message the box did not take through the mod had no Enter pressed: it is typed again, and is `failed` (`why` `notTaken`) after 5 tries.
+  Every failure carries a `why` code beside its English `error`. The bubble's red line words the code in the page's language (`PEND_WHY` in `app.js`); a code it does not list, or none, gets one line that names no reason. The server's English is never shown there.
 - **Delivered, and lost.** A transcript user line (or a `queued_command` line, or a line that joins several queued messages) with the message's text,
   stamped no earlier than the message was sent (3 s of slack), marks it `delivered`; an older message that no line matches does not stop the
   ones after it. A `queued` message that a `popAll` line stamped
@@ -432,9 +433,9 @@ Every pid-keyed route (`/api/s/<pid>/...`) finds nothing at pid 0, and spend, us
   against the transcript), sent once the server has typed what it holds, one at a time, each leaving `held` for `sending` before its first request.
   A woken pane draws its input box some seconds after its registry file appears, and the server answers a send to a pane with no input box with a 409
   that carries `noInputBox: true` (nothing was typed); a page-held message is asked again every 2 s for a minute on that answer alone, and
-  fails with the server's words after that. Every other refusal is the bubble's `Not sent: ...` as for any message, with Retry and Edit. A refused or
+  fails after that, worded by its `why` code. Every other refusal is the bubble's red line as for any message, with Retry and Edit. A refused or
   stuck wake, or four minutes without one, shows the reason in the band (with *Try again*) and, on a page-held message, in its bubble (*Not sent
-  yet: NAME did not wake (why). The message is kept.*); the message stays held, *Try again* asks for the wake again and the message goes in once it
+  yet: NAME did not wake. The message is kept. Press Try again.*); the message stays held, *Try again* asks for the wake again and the message goes in once it
   is back, *Edit* puts it back in the composer and nothing is sent. Where a message lives while it waits: the server's outbox, or for a page-held one
   the page (`state.pending`) and `localStorage` `salaweb.held` (`{name: {op, msgs: [{text, at, images}]}}`, text and the names of what was uploaded;
   a pasted image's thumbnail is not kept and shows as a file chip), written when a message is held and removed when its request is answered, dropped

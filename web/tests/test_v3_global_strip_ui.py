@@ -126,7 +126,7 @@ def test_the_menu_and_the_shell_button_work_beside_the_strip_on_the_overview(ser
     t = browser.evaluate("(() => { const r = document.getElementById('top-tools').getBoundingClientRect(); return [r.left, r.right, r.bottom, innerWidth, innerHeight]; })()")
     assert t[0] >= 0 and t[1] <= t[3] and t[2] <= t[4], t
     assert browser.evaluate("document.getElementById('shell-btn').getClientRects().length === 0 && document.getElementById('v3-bar').contains(document.getElementById('chat-strip-wait'))"), "a phone's bar draws no Shell button"
-    open_menu(browser)   # the Shell row of the account popup is the phone's way to the shell
-    assert browser.evaluate("document.getElementById('v3-acc-shell').getClientRects().length > 0")
-    browser.evaluate("document.getElementById('v3-acc-shell').click(); ''")
+    open_menu(browser)   # the drawer's Shell row is the phone's way to the shell
+    assert browser.evaluate("document.getElementById('v3-go-shell').getClientRects().length > 0")
+    browser.evaluate("document.getElementById('v3-go-shell').click(); ''")
     assert wait_for(browser, "shell.open === true && document.body.classList.contains('shell-open')", 10.0)

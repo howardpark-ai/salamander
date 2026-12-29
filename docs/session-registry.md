@@ -39,6 +39,8 @@ stackshot is a [proposal](session-registry-contract-proposal.md); its sala-to-st
 | `add`, `adopt` | reuse the live row with that name (update pane and cwd, append a new conversation) or mint one |
 | `rename` | the same row: `name` and `pane` change, the old name goes to `aliases` |
 | `retire` | `state=retired`, `retired_at` set |
+| `move`, on the machine it leaves | as `retire`, and `left` is set to the transfer: only a row with this mark may come back from another machine under its id |
+| `move`, on the machine it goes to | the row under the id it had, built from the fields a move carries; an alias or an earlier conversation that another row here has is left out |
 | `follow` | nothing |
 
 `lane_write`, `model_write` and `model_drop` copy their field in (after their own lock is released, then under the pane map's lock
@@ -75,6 +77,10 @@ Both unset (the default) changes nothing. Refused: `spawn` (its `--dry-run`, the
 (`--sync`, which follows a `/rename` typed by hand, too), `adopt`, `revive`, `restore` (the boot's too), `wake`, `recycle` (the session is skipped and keeps
 running), the watch's heals and a move's receiving side. The refusal names the list. A running session with a refused name is not stopped, and it can still be put
 to sleep or moved away. The `SALA_RC_SESSION` pane is under neither list. Not covered: a `claude` started or renamed by hand outside sala.
+
+`contrib/member/never-start.sh add|remove NAME` writes the never-start list by hand, for a name another machine starts. `add` refuses a name a session, a pane-map
+row or a live registry row here holds, so a listing never stops a session this machine already runs or can restore. It lists nothing when tmux, the pane map or the registry cannot be read. `add` and
+`remove` share one lock.
 
 The never-start list is matched whatever the capitals; the only-these list exactly. A list that is set and cannot be read, or holds a word that cannot be a session
 name: the never-start list refuses only the names read from it (a line on stderr at each start, and the watch posts it once); the only-these list refuses every start
@@ -118,6 +124,14 @@ one that carries the tag), a row on a project's agents map (the check **fails cl
 stuck with nothing ended, no `claude -p` helper); the asker queues it again once the target is idle. **A row with no tag** (spawned before the tag, or by hand) keeps the rules of
 the section below unchanged: its spawner, or any session when the spawner is gone and the name is a throwaway's name. A pane with no row id (before row ids) is still bound by
 its name alone, so even a tagged row there must carry a throwaway's name and a fresh agents-map answer: the conservative choice.
+
+**The shell door** (`SALA_OP_SHELL_THROWAWAY=on`, a builder machine; off by default): `sala op retire NAME --from WHO` run by no Claude session (a shell, ssh) is
+queued with no words when the row carries the tag, or has no live spawner and a throwaway's name (note `words: none (throwaway, retired from a shell on a builder
+machine: user U, ssh from A)`, the address only over ssh). `--from` proves nothing from a shell, so the spawner rule never applies there. Every refusal above stands, and the runner asks again,
+with one exception. On a machine with no stackshot key at all, this door ends a throwaway's name (`scratch-*`, `*-check-*`, `*-test-*`, `*-probe-*`) without asking for
+the project record or the open board items. Keyless means no credential for the machine's own board, read from the machine alone: no `client.token` in the default secrets folder or in one a
+`stackshot.toml` names under `[paths] secrets`, no pane's agent key, no `STACKSHOT_CLIENT_PASS*` value and no items command set. A server address alone is no
+credential. A settings file that cannot be read or parsed counts as keyed. A keyed machine whose server is slow or failing refuses as before.
 
 ## A throwaway's spawner: `spawned_by`
 

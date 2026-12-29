@@ -333,5 +333,6 @@ def test_the_page_words_every_refusal_the_route_can_give():
     assert sorted(listed) == sorted((code, code) for code in SN.CODES.values())
     for sentence, code in SN.CODES.items():
         key = f"app.sendnow.why.{code}"
-        assert EN[key] == sentence, key
+        if sentence != SN.TMUX_FAILED:   # tmux's own words: the page says the terminal did not answer
+            assert EN[key] == sentence, key
         assert HANGUL.search(KO[key]), key

@@ -29,7 +29,7 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
             return _err(415, "send takes application/json")
         s = session(request)
         if not s:
-            return _err(404, "no live session with that pid")
+            return _err(404, "no live session with that pid", why="notLive")
         try:
             body = await request.json()
         except ValueError:
@@ -45,12 +45,12 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
         if any(p is None for p in paths):
             return _err(400, "bad upload names")
         if any(not p.is_file() for p in paths):
-            return _err(400, "an uploaded file is missing")
+            return _err(400, "an uploaded file is missing", why="fileMissing")
         if not text.strip() and not paths:
             return _err(400, "nothing to send")
         pane = s.pane_id
         if not pane:
-            return _err(409, "session has no tmux pane on record")
+            return _err(409, "session has no tmux pane on record", why="noPane")
         lock = st.send_locks.setdefault(pane, asyncio.Lock())
         async with lock:
             # the same message to the same pane within DUP_WINDOW seconds is a double submit: refuse the copy. A
@@ -72,7 +72,7 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
                         st.typed_direct[pane].append({"text": text, "uploads": names, "sentAt": now, "sessionId": s.session_id})
                 return resp
             except T.TmuxError as e:
-                return _err(502, f"tmux failed: {e}")
+                return _err(502, f"tmux failed: {e}", why="tmux")
 
     return [
         Route("/api/s/{pid:int}/send", logged("send", send), methods=["POST"]),
