@@ -16,7 +16,8 @@ from pathlib import Path
 # page's laneNorm in static/shared.js is the same table). RENAMED are old names of a lane that still stand in what sala wrote before
 # the rename and in a pane that runs on the old word: awsplatform became aws-platform, max became subscription-1 and
 # team subscription-2. Nothing stored is rewritten; a read says the new code, a write carries it.
-RENAMED = {"awsplatform": "aws-platform", "max": "subscription-1", "team": "subscription-2", "ultra-2": "subscription-3"}
+RENAMED = {"awsplatform": "aws-platform", "max": "subscription-1", "team": "subscription-2",
+           "ultra-2": "subscription-3"}
 ALIASES = {"sdk": "api", **RENAMED}   # sdk is also a word for api (a lane-state.tsv row, a log line), which is not an old name
 
 

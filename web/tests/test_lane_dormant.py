@@ -168,7 +168,8 @@ def test_the_form_leaves_a_dormant_lane_out_and_refuses_it(env):
            ("sdk", "dormant", "credit used up", SINCE, "", "signal"))
     assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-3", "bedrock", "aws-platform"]     # team, and api by its sdk word
     r = c.post("/api/spawn", json={**GOOD, "lane": "subscription-2"})
-    assert r.status_code == 400 and "lane must be one of subscription-1, subscription-3, bedrock, aws-platform" in r.json()["error"]
+    assert r.status_code == 400
+    assert "lane must be one of subscription-1, subscription-3, bedrock, aws-platform" in r.json()["error"]
     assert sala_.spawns() == []                                        # nothing reached sala
     record(env["settings"].sala_state_dir / "lane-state.tsv", ("subscription-2", "active", "", SINCE, "", ""))
     assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-2", "subscription-3", "api", "bedrock", "aws-platform"]

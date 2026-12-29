@@ -488,7 +488,8 @@ def page_app(tmp_path, monkeypatch):
     def start(saved_credit=None, saved_age_h=1.0):
         if saved_credit is not None:
             SWR.write_atomic(state / "api-spend.json", saved_credit)
-            for lane, plan in (("subscription-1", "Max (20x)"), ("subscription-2", "Team"), ("subscription-3", "Max (20x)")):
+            for lane, plan in (("subscription-1", "Max (20x)"), ("subscription-2", "Team"),
+                               ("subscription-3", "Max (20x)")):
                 SWR.write_atomic(state / f"quota-{lane}.json", {
                     "lane": lane, "plan": plan, "fetchedAt": int((time.time() - saved_age_h * 3600) * 1000),
                     "limits": [{"label": "Current session", "percent": 5, "severity": "normal", "resetsAt": "2026-10-14T10:10:00Z"},

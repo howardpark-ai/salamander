@@ -107,7 +107,8 @@ def test_a_spawn_payload_with_an_old_word_is_the_new_lane_and_the_error_lists_th
 
 
 def test_the_spawn_lanes_are_the_new_codes():
-    assert S.SPAWN_LANES[:3] == (NEW1, NEW2, NEW3) and set(S.SPAWN_LANES) == {NEW1, NEW2, NEW3, "api", "bedrock", "aws-platform"}
+    assert S.SPAWN_LANES[:3] == (NEW1, NEW2, NEW3)
+    assert set(S.SPAWN_LANES) == {NEW1, NEW2, NEW3, "api", "bedrock", "aws-platform"}
     assert set(S.LANE_DIRS) == {NEW2, NEW3}
 
 
