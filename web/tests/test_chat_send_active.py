@@ -59,16 +59,26 @@ def test_a_tap_counts_as_much_as_a_message(box):
     assert decisions(box)[-1].endswith("shown=1 msg=0 tap=1 screen=1")
 
 
-def test_a_release_the_server_makes_on_its_own_is_no_tap(box, monkeypatch):
+def test_a_line_the_server_writes_on_its_own_is_no_tap(box, monkeypatch):
     closed = {"id": "row-1", "why": PW.PM.SHOWN, "closed_at": int(time.time() * 1000)}
-    monkeypatch.setattr(PW.PM, "of_session", lambda root, name: [(None, closed)])
-    monkeypatch.setattr(PW.SS, "held", lambda *a: [{"past": False, "ids": ["row-1"]}])
     typed(box, 10)
-    PW.release_held(box[0], NAME, object(), box[0], "Rowan", {}, closed["closed_at"])
+    with monkeypatch.context() as m:      # one held "on it" whose record closed
+        m.setattr(PW.PM, "of_session", lambda root, name: [(None, closed)])
+        m.setattr(PW.SS, "held", lambda *a: [{"past": False, "ids": ["row-1"], "release": ["row-1"]}])
+        m.setattr(PW.CS, "lines", lambda root, name: [{"id": "row-1", "label": "pre-answer"}])
+        PW.drop_held(box[0], NAME, object(), box[0], "Rowan", {}, closed["closed_at"])
     assert "row-1" in SUP.released(box[0])
     on_screen(box)
     assert two_answers(box) == DQ.WAITING
     assert decisions(box)[-1].endswith("shown=0 msg=0 tap=0 screen=1")
+
+
+def test_a_tap_that_asks_for_a_fresh_writing_counts(box):
+    typed(box, 10)
+    SUP.add_tap(box[0], ["row-1"], ["row-1"], "tag")
+    on_screen(box)
+    assert two_answers(box) == DQ.SHOWN
+    assert decisions(box)[-1].endswith("shown=1 msg=0 tap=1 screen=1")
 
 
 @pytest.mark.parametrize("minutes,tap_ago,screen_ago,flags", [

@@ -25,6 +25,7 @@ OWNER = "Rowan"
 ASKED = "Where does the release stand?"
 A, B, C = "The release is out.", "The notes are still being written.", "Writes to the release host fail now."
 ROW = "document.querySelector('#chat-strip-onit-panel .back-row')"
+B_AFRESH = "Half of the notes are written now."
 DRAWN = "(() => [...document.querySelectorAll('#chat > .msg')].map((m) => m.innerText).join(' | '))()"
 
 
@@ -83,7 +84,14 @@ def test_an_answer_and_an_urgent_send_show_and_ring_and_the_second_answer_waits(
     assert wait_for(browser, f"!!{ROW}", 15.0)
     assert B in browser.evaluate(f"{ROW}.innerText")
 
-    browser.evaluate(f"{ROW}.click(); ''")      # the tap
-    assert wait_for(browser, f"{DRAWN}.includes({B!r})", 20.0), browser.evaluate(DRAWN)
+    number = next(r["seq"] for r in CS.lines(root, NAME) if r.get("body") == B)
+    browser.evaluate(f"{ROW}.click(); ''")      # the tap: the session is asked to write it afresh
+    assert wait_for(browser, f"{ROW}.innerText.includes('Writing...')", 20.0)
+    assert B not in browser.evaluate(DRAWN)
+    clock[0] += 1
+    CS.write_send(root, NAME, B_AFRESH, send="answer", tapped=number, owner=OWNER, ts_ms=int(clock[0] * 1000),
+                  transcript=transcript_file(served))
+    assert wait_for(browser, f"{DRAWN}.includes({B_AFRESH!r})", 20.0), browser.evaluate(DRAWN)
+    assert B not in browser.evaluate(DRAWN)
     assert wait_for(browser, f"!{ROW}", 20.0)
-    assert tick() == []
+    assert tick() == [B_AFRESH]      # the fresh writing rings as any answer does, the stored draft never

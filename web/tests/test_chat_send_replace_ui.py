@@ -1,7 +1,7 @@
 """Waiting answers as the chat page shows them, at phone and desktop width, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
 
-Two things are held. A tap on a waiting answer goes to where it was sent, however far up that is. A replaced answer is one line that opens it again and leads to the new
-one, and the panel has one row per topic. The store, the server and the page are the real ones; all words are invented."""
+A replaced answer is one line that opens it again and leads to the new one, which is written afresh when it still waits, and the panel
+has one row per topic. The store, the server and the page are the real ones; all words are invented."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from sala_web import chatstore as CS
 from test_chatturns import human
 
 OWNER = "Rowan"
+C_AFRESH = "It is six now that the release goes out."
 ASKED = "Where does the release stand?"
 A, B, C, D = "The release goes out at three.", "The notes are still being written.", "The release moved to five.", "The notes will name the new hour."
 ROWS = "[...document.querySelectorAll('#chat-strip-onit-panel .back-row')]"
@@ -63,26 +64,6 @@ def on_screen(words: str) -> str:
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_tap_on_a_waiting_answer_goes_to_where_it_was_sent(served, browser, monkeypatch, chat, size):
-    chat.send(A)
-    b = chat.send(B)
-    later = [f"Writes to host {n} fail now. " + "The disk there is full. " * 12 for n in range(8)]
-    for words in later:
-        chat.send(words, "urgent", other_topic=(b,))
-    open_at(browser, served, monkeypatch, "/chat", size, chat=NAME, layer=True)
-    assert wait_for(browser, on_screen("Writes to host 7"), 15.0), browser.evaluate(DRAWN)
-    assert B not in browser.evaluate(DRAWN)
-    assert wait_for(browser, f"{ROWS}.length === 1", 15.0)
-
-    browser.evaluate(f"{ROWS}[0].click(); ''")      # the tap
-    assert wait_for(browser, on_screen(B), 20.0), browser.evaluate(DRAWN)
-    time.sleep(2)      # and it stays: nothing that lands after the tap puts the thread back at its end
-    assert browser.evaluate(on_screen(B)), browser.evaluate(DRAWN)
-    drawn = browser.evaluate(DRAWN)
-    assert drawn.index(A) < drawn.index(B) < drawn.index("Writes to host 0"), drawn
-
-
-@pytest.mark.parametrize("size", SIZES)
 def test_a_replaced_answer_is_a_line_that_leads_on_and_each_topic_has_one_row(served, browser, monkeypatch, chat, size):
     monkeypatch.setattr(CA, "shows", lambda seen: False)      # as when he is not in the chat: with its page open a further answer would show at once (chatactive.py)
     a = chat.send(A)
@@ -99,8 +80,15 @@ def test_a_replaced_answer_is_a_line_that_leads_on_and_each_topic_has_one_row(se
     browser.evaluate("document.querySelector('#chat .msg.cl-folded button.cl-changed-word').click(); ''")
     assert A not in browser.evaluate(DRAWN)
 
-    browser.evaluate("document.querySelector('#chat .cl-changed-new').click(); ''")      # on to the new answer
-    assert wait_for(browser, on_screen(C), 20.0), browser.evaluate(DRAWN)
+    browser.evaluate("document.querySelector('#chat .cl-changed-new').click(); ''")      # it waits: written afresh
+    writing = f"[...{ROWS}].some((r) => r.innerText.includes('Writing...'))"
+    assert wait_for(browser, writing, 20.0), browser.evaluate(DRAWN)
+    number = next(r["seq"] for r in CS.lines(served["settings"].sala_state_dir, NAME) if r.get("body") == C)
+    chat.send(C_AFRESH, tapped=number, other_topic=(b,), transcript=transcript_file(served))
+    assert wait_for(browser, on_screen(C_AFRESH), 20.0), browser.evaluate(DRAWN)
+    assert C not in browser.evaluate(DRAWN)
+    browser.evaluate("document.querySelector('#chat .cl-changed-new').click(); ''")      # it leads there now
+    assert wait_for(browser, on_screen(C_AFRESH), 20.0), browser.evaluate(DRAWN)
     assert wait_for(browser, f"{ROWS}.length === 1", 20.0)
     assert browser.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 

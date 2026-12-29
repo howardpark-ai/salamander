@@ -23,6 +23,7 @@ ROWS = "document.querySelectorAll('#chat-strip-onit-panel .back-row')"
 ASKED = "check the demo build"
 PROMISE = "Looking into the demo build."
 RESULT = "The demo build passes."
+AFRESH = "Checked again: the demo is green."
 
 
 @pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])
@@ -57,11 +58,17 @@ def test_a_row_stays_until_its_answer_is_drawn(served, browser, monkeypatch, siz
 
     assert wait_for(browser, f"{ROWS}.length === 1 && {ROWS}[0].classList.contains('pressable') && {ROWS}[0].textContent.includes('{RESULT}')", 40.0)
     assert not browser.evaluate(in_chat)
-    browser.evaluate(f"{ROWS}[0].click(); ''")
-    assert wait_for(browser, in_chat, 20.0)
+    number = next(r["seq"] for r in CS.lines(root, NAME) if r["id"] == answer)
+    browser.evaluate(f"{ROWS}[0].click(); ''")      # the tap: the stored answer is written afresh
+    assert wait_for(browser, f"{ROWS}[0].textContent.includes('Writing...')", 20.0)
+    assert not browser.evaluate(in_chat)
+    fresh, _ = CS.write_send(root, NAME, AFRESH, send="answer", owner=OWNER, tapped=number,
+                             transcript=transcript_file(served))
+    assert wait_for(browser, f"document.querySelector('#chat').textContent.includes('{AFRESH}')", 20.0)
+    assert not browser.evaluate(in_chat)
     assert wait_for(browser, f"{ROWS}.length === 0", 40.0)
     (rec,) = PM.all_records(root)
-    assert (rec["state"], rec["why"], rec["closed_by"]) == (PM.CLOSED, PM.SHOWN, answer)
+    assert (rec["state"], rec["why"], rec["closed_by"]) == (PM.CLOSED, PM.SHOWN, fresh)
 
 
 @pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])

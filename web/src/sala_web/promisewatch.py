@@ -12,8 +12,10 @@ OVERDUE. Time closes nothing. A record open for SALA_PROMISE_ALERT_MINUTES (defa
 (lib/promise-alert.sh: sala's own inbox push; never to the session itself, never to the owner), whether no answer was written or one was and the chat never showed it.
 The alert is marked sent only when the send said so. A send that failed or was cut off is due again later, so the lead may read one twice and never misses one.
 
-THE HELD PROMISE. A record can close while the reply that made it still waits to be seen (its answer shown first). No row is left for it, so it is released then
-(`release_held`): the chat draws it, and no message is lost. A tap on the row of an answer releases the promise with it (`release_ids`).
+THE HELD PROMISE. A record can close while the "on it" that made it still waits to be seen (its answer shown first).
+No row is left for it and it says nothing any more,
+so it is superseded then (`drop_held`): a stored draft is never drawn. A tap on the row of an answer has the promise's
+drafts written afresh with it (`draft_ids`).
 
 NOT IN THE CHAT. A record that promises nothing in this chat (promises.void_outside) is voided first: it is no row and nobody is alerted about it."""
 
@@ -45,7 +47,7 @@ TICK_S = 10.0
 DEFAULT_ALERT_MIN = 60.0
 RETRY_MS = 10 * 60 * 1000          # an alert not known to have arrived is tried again this much later
 GIVE_UP_MS = 24 * 3600 * 1000      # and given up this long after it first fell due
-RELEASE_WINDOW_MS = 24 * 3600 * 1000      # a record closed longer ago than this has no held reply the chat still lists
+DROP_WINDOW_MS = 24 * 3600 * 1000      # a record closed longer ago than this has no held reply the chat still lists
 ALERT_SH = Path(__file__).resolve().parents[3] / "lib" / "promise-alert.sh"
 
 
@@ -121,28 +123,37 @@ def reconcile(root: Path, name: str, sess, projects_dir: Path, owner: str, cache
     return closed
 
 
-def release_ids(root: Path, name: str, held: list[dict], uuid: str) -> list[str] | None:
-    """The store ids a tap on the held reply `uuid` releases (`held`: stripsource.held), with the held promise that reply keeps, in the order they were written; None
-    when a tap releases nothing for `uuid`."""
+def draft_ids(root: Path, name: str, held: list[dict], uuid: str) -> tuple[list[str], list[str]] | None:
+    """(the store ids of the drafts a tap on the held reply `uuid` has written afresh (`held`: stripsource.held), with
+    the held promise that reply keeps, in the
+    order written; every id those replies go by); None when `uuid` is no stored draft."""
     tapped = next((h for h in held if h["answer"] == uuid and h.get("release")), None)
     if tapped is None:
         return None
     kept = {k for d in CS.lines(root, name) if d.get("id") in tapped["ids"] for k in d.get("kept") or []}
-    return list(dict.fromkeys(i for h in held if h is tapped or kept & set(h["ids"]) for i in h.get("release") or []))
+    rows = [h for h in held if h is tapped or h.get("release") and kept & set(h["ids"])]
+    drafts = list(dict.fromkeys(i for h in rows for i in h["release"]))
+    return drafts, list(dict.fromkeys(i for h in rows for i in h["ids"]))
 
 
-def release_held(root: Path, name: str, sess, projects_dir: Path, owner: str, cache: dict, now_ms: int) -> None:
-    """Release the held reply of each record of session `name` that closed because its answer was shown (THE HELD PROMISE, above)."""
+def drop_held(root: Path, name: str, sess, projects_dir: Path, owner: str, cache: dict, now_ms: int) -> None:
+    """Supersede the held "on it" of each record of session `name` that closed because its answer was shown (THE HELD
+    PROMISE, above)."""
     if sess is None:
         return
     closed = {r["id"] for _, r in PM.of_session(root, name)
-              if r.get("why") in (PM.SHOWN, PM.SETTLED) and now_ms - (r.get("closed_at") or 0) < RELEASE_WINDOW_MS} - SUP.released(root)
+              if r.get("why") in (PM.SHOWN, PM.SETTLED)
+              and now_ms - (r.get("closed_at") or 0) < DROP_WINDOW_MS} - SUP.uuids(root)
     if not closed:
         return
     held = SS.held(sess, projects_dir, root, now_ms / 1000, cache, CC._FACTS, CC._LOCK, owner)
-    ids = [i for h in held if not h["past"] and closed & set(h["ids"]) for i in h.get("release") or h["ids"]]
+    interim = {d.get("id") for d in CS.lines(root, name) if d.get("label") == "pre-answer"}
+    ids = [i for h in held if not h["past"] and h.get("release") and closed & set(h["ids"]) and set(h["release"]) <= interim
+           for i in h["ids"]]
     if ids:
+        # released, so the send queue counts it as passed and no later send waits behind it; superseded, so it is never drawn
         SUP.add(root, ids, now_ms / 1000, key="released", auto=True)
+        SUP.add(root, ids, now_ms / 1000, auto=True)
 
 
 def alert_text(records: list[tuple[dict, str]], session: str, minutes: float) -> str:
@@ -213,7 +224,8 @@ def chat_reconcile(st, settings, rows, now_ms: int) -> int:
     if not chat:
         return 0
     closed = reconcile(settings.sala_state_dir, *chat, settings.projects_dir, owner_name(), st.promise_cache, now_ms)
-    release_held(settings.sala_state_dir, *chat, settings.projects_dir, owner_name(), st.promise_cache.setdefault("held", {}), now_ms)
+    held = st.promise_cache.setdefault("held", {})
+    drop_held(settings.sala_state_dir, *chat, settings.projects_dir, owner_name(), held, now_ms)
     return closed
 
 
@@ -225,7 +237,8 @@ def tick(st, settings, rows, now_ms: int, send=send_alert) -> None:
     PM.void_outside(settings.sala_state_dir, chat[0], now_ms)
     PM.fill_asked(settings.sala_state_dir, chat[0], st.promise_cache.setdefault("asked", set()))      # before reconcile, which notes the request's transcript uuid
     reconcile(settings.sala_state_dir, *chat, settings.projects_dir, owner_name(), st.promise_cache, now_ms)      # before the alerts: an answer that was drawn is not late
-    release_held(settings.sala_state_dir, *chat, settings.projects_dir, owner_name(), st.promise_cache.setdefault("held", {}), now_ms)
+    held = st.promise_cache.setdefault("held", {})
+    drop_held(settings.sala_state_dir, *chat, settings.projects_dir, owner_name(), held, now_ms)
     try:
         PL.link(settings, *chat, st.promise_cache.setdefault("link", {}), now_ms)      # after reconcile, which notes the request's transcript uuid
     except Exception as e:      # noqa: BLE001 - a link that fails leaves a row drawn; the alerts still go
