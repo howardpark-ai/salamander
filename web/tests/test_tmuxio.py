@@ -486,7 +486,9 @@ def test_overlay_footer_on_a_narrow_pane_runs_onto_two_lines():
 
 LONG_TITLES = [
     "Invented title: tidy the orchard ledger and recount every basket before the autumn fair opens",
-    "\uac00\uc0c1\uc758 \uc81c\ubaa9 \uacfc\uc218\uc6d0 \uc7a5\ubd80\ub97c \uc815\ub9ac\ud558\uace0 \uac00\uc744 \uc7a5\ud130 \uc804\uc5d0 \ubc14\uad6c\ub2c8\ub97c \ub2e4\uc2dc \uc138\uae30 \uadf8\ub9ac\uace0 \uacb0\uacfc\ub97c \ubcbd\uc5d0 \ubd99\uc774\uae30 \uae4c\uc9c0",
+    "\uac00\uc0c1\uc758 \uc81c\ubaa9 \uacfc\uc218\uc6d0 \uc7a5\ubd80\ub97c \uc815\ub9ac\ud558\uace0 "
+    "\uac00\uc744 \uc7a5\ud130 \uc804\uc5d0 \ubc14\uad6c\ub2c8\ub97c \ub2e4\uc2dc \uc138\uae30 "
+    "\uadf8\ub9ac\uace0 \uacb0\uacfc\ub97c \ubcbd\uc5d0 \ubd99\uc774\uae30 \uae4c\uc9c0",
 ]
 
 
@@ -500,16 +502,18 @@ def test_a_box_under_a_long_session_title_is_found_at_any_width(title, lead):
     top = "─" * lead + f" {title} ──"
     assert tmuxio.input_box(_titled_box(top)) == ("empty", "")
     assert tmuxio.input_box(_titled_box(top, prompt="❯ typed")) == ("text", "typed")
-    assert tmuxio.input_box(_titled_box(top, prompt="❯\u00a0\x1b[2mPress up to edit queued messages\x1b[0m"))[0] == "empty"
+    queued = "❯\u00a0\x1b[2mPress up to edit queued messages\x1b[0m"
+    assert tmuxio.input_box(_titled_box(top, prompt=queued))[0] == "empty"
     assert tmuxio.shell_mode(_titled_box(top, prompt="! ls"))
     assert tmuxio.count_chips(_titled_box(top, prompt="❯ [Image #1]")) == 1
 
 
 @pytest.mark.parametrize("cap", [
-    "\n".join(["─── " + LONG_TITLES[0] + " ──", "plain output", "─" * 60]),                       # no prompt line under it
-    "\n".join(["─── " + LONG_TITLES[0] + " ──", "❯ an earlier prompt", "● a reply", "─" * 60]),   # output, not the box's rows
-    "\n".join(["─── " + LONG_TITLES[0] + " ──", "❯ ", "  footer"]),                               # nothing closes it
-    "\n".join(["  ─── " + LONG_TITLES[0] + " ──", "❯ ", "─" * 60]),                               # an indented output line
+    "\n".join(["─── " + LONG_TITLES[0] + " ──", "plain output", "─" * 60]),  # no prompt line under it
+    # output, not the box's rows
+    "\n".join(["─── " + LONG_TITLES[0] + " ──", "❯ an earlier prompt", "● a reply", "─" * 60]),
+    "\n".join(["─── " + LONG_TITLES[0] + " ──", "❯ ", "  footer"]),  # nothing closes it
+    "\n".join(["  ─── " + LONG_TITLES[0] + " ──", "❯ ", "─" * 60]),  # an indented output line
 ], ids=["no-prompt", "output-inside", "no-bottom", "indented"])
 def test_a_long_labelled_line_anywhere_else_is_not_a_rule(cap):
     assert tmuxio.input_box(cap) == ("missing", "")

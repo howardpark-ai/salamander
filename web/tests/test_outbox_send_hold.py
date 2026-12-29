@@ -183,7 +183,7 @@ def test_edit_withdraws_the_old_message_and_the_new_one_joins_at_the_end(env):
 
 
 def test_a_picture_under_a_long_session_title_is_held_while_no_box_shows_and_then_goes_in(env):
-    """The box's top rule carries a long title with spaces: it read as no box, so a send with a file was held for good."""
+    """The box's top rule carries a long title with spaces: it read as no box, so a file send was held for good."""
     env.pane.title = "Invented title: tidy the orchard ledger and recount every basket before the autumn fair opens"
     env.settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     name = "0123456789abcdef0123456789abcdef.png"

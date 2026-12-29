@@ -347,7 +347,8 @@ def _rules(lines: list[str]) -> list[int]:
             continue
         end = plain(lines[bottom]).strip()
         inside = (plain(x).replace("\u00a0", " ") for x in lines[top + 2:bottom])
-        if (not end.strip(RULE_CHAR) or MORE_BELOW_RE.search(end)) and all(not x.strip() or x[0] == " " for x in inside):
+        closes = not end.strip(RULE_CHAR) or MORE_BELOW_RE.search(end)
+        if closes and all(not x.strip() or x[0] == " " for x in inside):
             titled.append(top)
     return sorted(rules + titled)
 
