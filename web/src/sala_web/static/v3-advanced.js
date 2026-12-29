@@ -8,7 +8,7 @@
      when "owner"      shown with Advanced on, and with it off too for the owner's own account (any other account's page is marked data-owner="0", and its api answers 403)
      when "never"      no state shows it (no row uses it today: the New session page and its quick form are Advanced's, the owner's only)
 
-   A row with `admin: true` is a piece of the Machines or Usage analysis pages: absent in every state for an account the server marks data-admin="0" (access.py
+   A row with `admin: true` is a piece of the Machines or Usage analysis pages, the lane cards or a lane's page: absent in every state for an account the server marks data-admin="0" (access.py
    refuses it those pages). Such an account is no "owner" to a `when: "owner"` row either: those are there for Usage analysis.
 
    Absent is not in the page: with Advanced off the element is taken out of the document (`replaceWith` a comment that holds its place) and is put back, the same
@@ -36,6 +36,8 @@
   const GATE = [
     { name: "terminal-tab", kind: "element", at: "#menu-view .tabs", when: "advanced" },
     { name: "session-facts", kind: "element", at: "#menu-session", when: "advanced" },
+    // the Overview's lane cards and API spend: an admin's, with Advanced off or on
+    { name: "lane-cards", kind: "element", at: "#quota", when: "owner", admin: true },
     // the Sessions group's rows (v3-rail.js): Machines is Advanced's, Usage is the owner's
     { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced", admin: true },
     { name: "usage-row", kind: "element", at: "#v3-go-usage", when: "owner", admin: true },
@@ -52,7 +54,7 @@
     { name: "usage-panel", kind: "element", at: "#ov-usage", when: "owner", admin: true },
     { name: "machines-view", kind: "view", at: "^#machines$", when: "advanced", admin: true },
     { name: "usage-view", kind: "view", at: "^#usage$", when: "owner", admin: true },
-    { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced" },
+    { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced", admin: true },
     { name: "new-view", kind: "view", at: "^#new$", when: "advanced" },
     { name: "side-view", kind: "view", at: "^#side=", when: "advanced" },
   ];

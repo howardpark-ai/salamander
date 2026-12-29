@@ -17,6 +17,8 @@ is not read from an address list. With no board server named there are no roles,
 Runners page is the board's own: the board refuses it and its data to anyone but its admin. The refusal of a yes that is not an admin's is one log line,
 `sign-in refused: reason=not_admin route=/api/usage time=<when>` ([the log](sign-in-check.md)).
 
+**The lane cards and API spend are an admin's too.** `/lane/<id>`, `GET /api/quota`, `/api/credit`, `/api/spend`, `/api/bedrock-key` and `/api/lanes/<id>` ask the same two rules, the page's stream brings no one else their answers, and the Overview of an account that is not an admin has no lane cards: nothing of them is asked or drawn.
+
 **The Usage analysis is the one fleet piece the owner keeps with Advanced off.** The Overview's tab bar then holds the Usage analysis tab alone (Reload at its
 right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Machines tab
 and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage`, and the gate row says `when: "owner"`
