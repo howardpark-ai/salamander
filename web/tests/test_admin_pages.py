@@ -25,7 +25,7 @@ from test_signin_gate import DECIDES, HEADER, BoardServer
 ADMIN, MEMBER, STRANGE = "admin@example.test", "member@example.test", "nobody@example.test"
 PAGES = ["/machines", "/usage", "/lane/api"]
 DATA = ["/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies",
-        "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/api"]   # the last five: the lane cards and the API spend
+        "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/api"]   # last 5: lane cards, spend
 CARD_TOPICS = ["quota", "credit", "spend", "bedrock", "lane"]       # the same answers, pushed on the page's stream
 # what every account the server lets in keeps
 KEPT = ["/", "/overview", "/jobs", "/api/sessions"]
@@ -118,7 +118,7 @@ def test_a_member_is_refused(env, path):
 
 
 def carried(env, who) -> set:
-    """The lane-card topics the page's stream says it brings this account (the stream of a server shutting down ends at once)."""
+    """The lane-card topics the page's stream says it brings this account (a stopping server's stream ends at once)."""
     r = get(env, "/api/stream?lane=api&watch=rows," + ",".join(CARD_TOPICS), who)
     said = json.loads(r.text.split("event: version\ndata: ", 1)[1].split("\n", 1)[0])
     assert "rows" in said["carries"]

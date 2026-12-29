@@ -143,7 +143,8 @@ def test_a_member_s_overview_has_no_lane_cards_or_api_spend_and_asks_for_none(si
     assert wait_for(page, "document.body.classList.contains('overview-open') && !document.getElementById('quota')")
     assert page.evaluate("['quota', 'q-cards', 'q-strip'].filter((i) => document.getElementById(i))") == []
     assert page.evaluate("document.querySelectorAll('.q-card').length") == 0
-    asked = "performance.getEntriesByType('resource').map((e) => e.name).filter((n) => /api\\/(quota|credit|spend|bedrock-key|lanes)/.test(n))"
+    asked = ("performance.getEntriesByType('resource').map((e) => e.name)"
+             ".filter((n) => /api\\/(quota|credit|spend|bedrock-key|lanes)/.test(n))")
     assert page.evaluate(asked) == []
     page.evaluate("go('#lane=api'); ''")
     assert wait_for(page, "SalaAddress.here() !== '#lane=api'")
