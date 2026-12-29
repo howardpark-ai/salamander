@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 CHECK_TIMEOUT = 60
 
 USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-promise] [--interim] [--soon]
-                      [--reason TEXT] [--replaces N,..] [--same-topic N,..] [--other-topic N,..] <<'MSG'
+                      [--reason TEXT] [--replaces N,..] [--same-topic N,..] [--other-topic N,..] [--tapped N] <<'MSG'
        the message, in the words the owner reads
        MSG
 
@@ -37,6 +37,8 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-
                     board item is followed there and keeps no chat row open
   --soon            he has to decide within the hour
   --reason TEXT     why it is urgent (one line, 3 characters or more)
+  --tapped N        this is the fresh writing of the draft N he tapped (the prompt the tap typed names N): it shows at once, keeps the draft's promise, and
+                    the draft is never shown. Not with --interim
 
   While an answer, urgent or news message is unread, a send that leaves it unnamed is refused, stores nothing and lists it with its number N. In --same-topic and
   --other-topic name only the unread numbers that refusal lists; no list is carried between sends (a read one named there is dropped). Each listed one goes in one of:
@@ -119,7 +121,7 @@ def unnamed(e) -> str:
 
 
 def parse(argv: list[str]) -> dict:
-    opts = {"kind": "", "to": None, "interim": False, "no_promise": False, "soon": False, "reason": "", "replaces": [], "same_topic": [], "other_topic": []}
+    opts = {"kind": "", "to": None, "interim": False, "no_promise": False, "soon": False, "reason": "", "replaces": [], "same_topic": [], "other_topic": [], "tapped": None}
     args = list(argv)
     while args:
         a = args.pop(0)
@@ -135,6 +137,14 @@ def parse(argv: list[str]) -> dict:
                 opts["to"] = (opts["to"] or []) + value.split(",")
             else:
                 opts[name[2:]] = value
+        elif name == "--tapped":
+            if not eq:
+                if not args:
+                    raise Wrong(f"{name} needs a value")
+                value = args.pop(0)
+            if not (value.isascii() and value.isdigit()):
+                raise Wrong(f"{name} takes one message number")
+            opts["tapped"] = int(value)
         elif name in DECLARE:
             if not eq:
                 if not args:
@@ -156,6 +166,8 @@ def parse(argv: list[str]) -> dict:
         raise Wrong("--kind urgent needs --reason with at least 3 characters")
     if opts["to"] not in (None, [""]) and not all(t.startswith("q:") and len(t) > 2 for t in opts["to"]):
         raise Wrong("--to takes q:<id>, the id of a promise, several comma-separated")
+    if opts["interim"] and opts["tapped"] is not None:
+        raise Wrong("an 'on it' is no fresh writing: give --tapped to the answer itself")
     if opts["interim"] and opts["replaces"]:
         raise Wrong("an 'on it' replaces nothing: give --replaces to the answer itself")
     named = [n for f in DECLARE for n in set(opts[f[2:].replace("-", "_")])]
@@ -224,7 +236,7 @@ def send(opts: dict) -> str:
         rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
                                    reason=opts["reason"], to_id=",".join(ids), zone=zone, transcript=transcript(), replaces=opts["replaces"],
                                    same_topic=opts["same_topic"], other_topic=opts["other_topic"], read_ms=RM.marker(CFG.web_state_dir(), state, name),
-                                   no_promise=opts["no_promise"])
+                                   tapped=opts["tapped"], no_promise=opts["no_promise"])
     except CS.Unread as e:
         raise Listed(listed(e, zone, int(time.time() * 1000))) from e
     except CS.Unnamed as e:

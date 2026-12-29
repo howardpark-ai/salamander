@@ -10,7 +10,8 @@ THE MESSAGES, in time order.
      (the store keeps the line); one to the owner's own message is.
      A held reply stays held however old it is, until the owner reads or answers it (a release).
      A message the chat session sent (`sala chat send`) is drawn whatever started its turn, when the queue shows it (deliveryqueue.send_states): one that waits on
-     its "answer ready" row is not drawn until a tap, and one the owner's next message withdrew is not drawn at all. A released one is drawn where it was sent.
+     its "answer ready" row is not drawn (a tap has it written afresh), and one the owner's next message withdrew is
+     not drawn at all. One a tap of an earlier version released is drawn where it was sent.
      A message another send replaced stays where it was sent and is listed in `changed` {uuid: {"by": the uuid of the one in its place, "at": that one's time,
      "folded": replaced while unread, "waiting": the new one still waits}}: the page folds or marks it (chatstore.changed_sends).
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
@@ -336,9 +337,10 @@ def sent_lines(state_dir: Path, session: str, owner: str) -> list[tuple[str, int
     rows = CS.lines(Path(state_dir), session)
     queued, changed = CS.send_states(rows, SUP.released_at(state_dir)), CS.changed_sends(rows, SUP.released_at(state_dir))
     mark = CT._mark_re(owner)
+    replaced = SUP.uuids(state_dir)
     out = []
     for ln in _lines(rows, mark):
-        if ln.sent and ln.shown and ln.words and _draws(ln.r["id"], queued, changed):
+        if ln.sent and ln.shown and ln.words and ln.r["id"] not in replaced and _draws(ln.r["id"], queued, changed):
             m = _built(ln.r, ln.role, mark)
             if m is not None:
                 out.append((ln.r["id"], ln.ts, _words(m)))
@@ -532,8 +534,10 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     rows = CS.lines(Path(state_dir), name) if state_dir is not None else []
     lines = _lines(rows, mark)
     queued, changed = CS.send_states(rows, SUP.released_at(state_dir)), CS.changed_sends(rows, SUP.released_at(state_dir))
+    replaced = SUP.uuids(state_dir)     # what was written afresh or dropped: never drawn
     for ln in lines:
-        if not _draws(ln.r["id"], queued, changed):      # a send that waits on its ready row, that his message withdrew, or folded and never shown
+        # a send that waits on its ready row, that his message withdrew, or folded and never shown
+        if ln.r["id"] in replaced or not _draws(ln.r["id"], queued, changed):
             ln.shown = False
     cut = _cursor(before) if before is not None else None
     if not lines:       # no store line: the transcript alone, as the old path draws it
@@ -585,7 +589,6 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for, or that wait
     copy_of = {id(ln): all_msgs[i].get("uuid") for i, ln in matched.items()}
     opened = SUP.released(state_dir)    # the held replies a tap on their ready row released
-    replaced = SUP.uuids(state_dir)
     for ln in page:                    # the hold: a waiting line is neither drawn as the transcript's message nor built from the line
         if _waits(ln, mark, owner, copy_of.get(id(ln)), drawable, now, opened, replaced):
             got.add(id(ln))
