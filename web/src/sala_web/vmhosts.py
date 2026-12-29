@@ -39,6 +39,7 @@ log = logging.getLogger("sala_web.vmhosts")
 
 FILE_ENV = "SALA_PEERS_FILE"
 CHAT_ENV = "SALA_VM_CHAT_HOSTS"
+HOME_ENV = "SALA_CHAT_HOST"
 MAX_HOSTS = 8
 KEY_HEADER = "x-sala-peer-key"
 USER_HEADER = "x-sala-peer-user"  # who is signed in at the machine that asks
@@ -137,6 +138,12 @@ def chat_hosts() -> list[Peer]:
 
 def chat_host(name: str) -> Peer | None:
     return next((p for p in chat_hosts() if p.label == name), None)
+
+
+def chat_home() -> Peer | None:
+    """The VM the owner's chat session lives in (SALA_CHAT_HOST), while it is one of chat_hosts(). None: it is here."""
+    name = sala_setting(HOME_ENV).strip()
+    return chat_host(name) if name else None
 
 
 def credentials(peer: Peer) -> tuple[str, bytes]:

@@ -23,6 +23,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, quote
 
 from starlette.applications import Starlette
@@ -387,7 +388,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 else re.sub(r"<!--help-->.*?<!--/help-->", "", html, flags=re.S))
         # static/chatboot.js, which keeps the chat session's address from showing another view while it loads, is told the session; with none set the page has no such script
         chat = chat_session()
-        html = (html.replace("{{chatSession}}", htmllib.escape(chat)) if chat
+        home = PR.chat_home(settings.sala_state_dir)   # a chat that lives in a VM is "name@host" on the page
+        told = f"{home.name}@{home.peer.label}" if home else chat
+        html = (html.replace("{{chatSession}}", htmllib.escape(told)) if chat
                 else re.sub(r"<!--chatboot-->.*?<!--/chatboot-->\n", "", html, flags=re.S))
         # the sala logo at the left of the bar on every page but the chat (static/v3-bar.css, #v3-home) goes to the chat view; with no chat session set
         # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
@@ -905,12 +908,33 @@ def create_app(settings: Settings | None = None) -> Starlette:
         live = S.read_live_sessions(settings)
         return {x for s in [*live, *S.read_sleeping_sessions(settings, live)] for x in (s.session_id, s.agent_id) if x}
 
-    collector = PR.Collector(own_ids)
+    def chat_named(name: str, refs: frozenset[str]) -> bool:
+        # sessionref's test for a setting that holds an id or a name, given the name alone: ids match whole (`in refs`), never by prefix
+        return any(SR.is_ref(SimpleNamespace(name=name, agent_id=None), ref) for ref in refs)
+
+    def moved_ids(label: str) -> set[str]:   # the chat session's ids, which its VM may claim: never one awake here
+        home = PR.chat_home(settings.sala_state_dir)
+        if home is None or home.peer.label != label:
+            return set()
+        live = S.read_live_sessions(settings)
+        asleep = {x for s in S.read_sleeping_sessions(settings, live) if chat_named(s.name, home.refs) or s.agent_id in home.refs
+                  for x in (s.session_id, s.agent_id)}
+        awake = {x for s in live for x in (s.session_id, s.agent_id) if x}
+        return (set(home.refs) | {x for x in asleep if x}) - awake
+
+    collector = PR.Collector(own_ids, moved_ids)
 
     async def remote_rows(request: Request, topic: str = "rows") -> tuple[list[dict], dict[str, str]]:
         if is_peer(request.scope) or not await run_in_threadpool(PR.may_see, owners, request):
             return [], {}
-        return collector.overview_rows() if topic == "overview" else collector.session_rows(), collector.errors()
+        if topic == "overview":
+            return collector.overview_rows(), collector.errors()
+        rows = collector.session_rows()
+        if home := PR.chat_home(settings.sala_state_dir):
+            for r in rows:   # the chat session, in the VM: the page's own chat (static/address.js)
+                if r["host"] == home.peer.label and (chat_named(r["name"], home.refs) or r["sessionId"] in home.refs):
+                    r["chat"] = r["chatHere"] = True
+        return rows, collector.errors()
 
     reads = routes_reads.docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset)   # the Overview's answers: its routes and the page's stream
 
@@ -1049,7 +1073,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     role_gate = [Middleware(ScreenOnly)] if screen else []   # before any sign-in or handler (screenrole.py)
     # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after
     # it (access.py)
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector)])
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
