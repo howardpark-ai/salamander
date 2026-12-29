@@ -868,5 +868,3 @@ async def notify_loop(st, notifier: Notifier, watch=None) -> None:
             await asyncio.wait_for(st.push_stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
-    if watch:
-        watch.stop()
