@@ -173,6 +173,14 @@ systemctl --user list-timers 'sala-*'      # the timers are still enabled and sc
 `ln -sf` replaces the regular file with the link in one step, so the unit is never missing. `sala-follow.service` is resident and keeps
 the code it started with; the reload does not restart it.
 
+## Installing a job the repo already holds
+
+`sala job add NAME --repo REPO --existing` installs the `NAME.service` and `NAME.timer` already in the repo's unit folder, for a job that
+moves to or also runs on another machine. It takes the job from those files, rewrites none, keeps links that already point at them and needs no
+`--checkout`. `--off` (with or without `--existing`) enables the timer and leaves it off, as `sala job off` does; `sala job on NAME` starts it.
+Each machine needs `REPO` in its own `~/.config/salamander/unit-repos.tsv` (the tracked table lists no repo). `sala job remove` also deletes the
+unit files from the checkout, so restore them with git when only this machine is meant to stop running the job.
+
 ## The daily release job
 
 `lib/release-daily.sh` (`--dry-run`, `--root`, `--repo`, `--branch`, `--remote`; no model call, lane `none`) tags the deployed main commit with the next
