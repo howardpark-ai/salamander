@@ -36,8 +36,11 @@
 # the project is not pinned (the owner's words do not lift a pin: `--unpin` first), and every session is ready (idle with nothing in flight, nothing waiting in its inbox, ...).
 # Without --asked a project sleeps by the quiet rule only, as the watch's tick has it. The asking session may be one of the sessions that sleep (the one case the refusal "a sleep
 # would end the call that made it" stood for): the queue's runner is outside every pane, so it waits, as a model switch waits for its asker (lib/model.sh), until the asking session has
-# ended its turn (sleep_ready passes it; up to SALA_SLEEP_ASKER_WAIT seconds, 90), then puts the whole project to sleep with the asker last; a project the asker is not part of
-# sleeps at once. The same wait serves `sala op sleep --only NAME --words …` when NAME is the asker. The plan (`sala op --plan sleep --project KEY`, this verb's --dry-run run in
+# ended its turn (sleep_ready passes it), then puts the whole project to sleep with the asker last; a project the asker is not part of
+# sleeps at once. One run waits SALA_SLEEP_ASKER_WAIT seconds (90); past that, and for any other reason that time or the session ends (a subagent, a message), this verb exits 76
+# and the queue runs it again until the asker is ready, up to SALA_OP_ASKER_WINDOW after it was queued (lib/op.sh, THE ASKER'S OWN TURN): nothing is cut and nothing alarms
+# meanwhile. The asker's own notes do not hold it awake: they stay and are handed back after the wake (lib/wrapup.sh, sleep_note_waits).
+# The same wait serves `sala op sleep --only NAME --words …` when NAME is the asker. The plan (`sala op --plan sleep --project KEY`, this verb's --dry-run run in
 # the asking pane under SALA_OP_PLAN) says "the asking session sleeps once idle". The result post goes to Slack; the line into the asker's inbox is not sent to a session that has
 # gone to sleep (it would wake it).
 #
@@ -60,7 +63,8 @@ usage="usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--
   --project KEY: every session of one project, together; the watch's idle sleep tick (SALA_IDLE_SLEEP=on, off by default) sleeps a project only when it has had no external
     anchor notice and no input from its owner for SALA_SLEEP_QUIET (2 days), every one of its sessions is idle with nothing in flight, and it is not pinned
   --asked (with --project; \`sala op sleep --project KEY --from YOU --words \"<the owner's words>\"\` queues it): the owner asked for it now, so the quiet rule and the settle time do not apply;
-    the activity reading, the pin and every in-flight check still do. A session of the project that asks is put to sleep once its turn has ended (a session cannot run this raw: queue it)
+    the activity reading, the pin and every in-flight check still do. A session of the project that asks is put to sleep by itself once its turn has ended, however long the turn runs
+    (the queue tries again; nothing is cut and you have nothing to finish by hand); your own sala notes stay and are handed back after the wake (a session cannot run this raw: queue it)
   --list --json: one JSON array, an object a sleeper (name, conversation, since, and the lane, model, effort and ANTHROPIC_DEFAULT_*_MODEL ids its wake would launch it with, read as the wake's own launch line reads them); changes nothing
   --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; then one line per back agent (sleeping, awake, pinned, front or open-item, its idle time and
     the first reason it would not fall asleep: the per-agent sleep, SALA_AGENT_SLEEP=on, off by default, which puts a back agent to sleep after SALA_AGENT_SLEEP_AFTER (12 h) of rest and, while on, replaces the project tick, which then does nothing and is not listed; a message wakes it into the same conversation); changes nothing
@@ -174,14 +178,21 @@ asker_ok() {  # <name> → 0 when <name> is the asking session and the queue is 
     [ -n "${SALA_OP_ID:-}" ] && return 0
     [ "$DRY" = 1 ] && [ "${SALA_OP_PLAN:-}" = 1 ] && [ "${SALA_OP_FROM:-}" = "$1" ]
 }
-# asker_wait <name> → 0 once the asking session passes sleep_ready (its turn has ended); 1 when it does not within SALA_SLEEP_ASKER_WAIT s, or never can (its reason in SLEEP_WHY).
+# asker_why → what holds the asking session, in words: a registry row that says busy is a turn still running, whatever the first refusing check was
+asker_why() {  # <name>
+    local pp p st=""
+    pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1); p=$(claude_pid_registered "$pp" 2>/dev/null)
+    [ -z "$p" ] || registry_field_r st "$p" status
+    if [ "$st" = busy ]; then printf 'its turn is still running'; else printf '%s' "$SLEEP_WHY"; fi
+}
+# asker_wait <name> → 0 once the asking session passes sleep_ready (its turn has ended); 76 when it does not within SALA_SLEEP_ASKER_WAIT s (the queue runs the sleep again); 1 when it never can (its reason in SLEEP_WHY).
 # The queue's runner starts while the asker is still finishing the turn that queued the sleep; as a model switch does (lib/model.sh), it waits for that one session.
 asker_wait() {
     local n="$1" deadline said=0; deadline=$(( $(date +%s) + SALA_SLEEP_ASKER_WAIT ))
     sleep_ready "$n" "$SMODE" asker >/dev/null || return 1   # what a turn's end cannot change (a front agent, no claude, the sdk lane): no wait
     while ! sleep_ready "$n" "$SMODE" >/dev/null; do
-        [ "$(date +%s)" -lt "$deadline" ] || return 1
-        [ "$said" = 1 ] || { echo "  the asking session '$n' is still in its turn ($SLEEP_WHY): waiting up to ${SALA_SLEEP_ASKER_WAIT}s for it to be idle"; said=1; }
+        [ "$(date +%s)" -lt "$deadline" ] || return 76
+        [ "$said" = 1 ] || { echo "  the asking session '$n' is not ready to sleep yet ($(asker_why "$n")): waiting up to ${SALA_SLEEP_ASKER_WAIT}s"; said=1; }
         sleep 1
     done
     return 0
@@ -201,9 +212,17 @@ if [ -n "$PROJ" ]; then
         fi
     done
     if [ "$ASKED" = 1 ]; then SLEEP_QUIET_WAIVE=1; SLEEP_SETTLE_WAIVE=all; fi
+    SLEEP_NOTE_ASKER=$ASKER   # before the wait: the asker's own notes do not hold it (lib/wrapup.sh, sleep_note_waits)
     if [ -n "$ASKER" ]; then
         if [ "$DRY" = 1 ]; then SLEEP_ASKER_LATER=$ASKER
-        else asker_wait "$ASKER" || pref "the asking session '$ASKER' is not ready within ${SALA_SLEEP_ASKER_WAIT}s: $SLEEP_WHY; nothing was touched (ask again once it is idle)"; fi
+        else
+            asker_wait "$ASKER"; rc=$?
+            case "$rc" in
+                0) ;;
+                76) echo "✗ project $pkey: not put to sleep yet — the asking session '$ASKER' is not ready within ${SALA_SLEEP_ASKER_WAIT}s: $(asker_why "$ASKER"); nothing was touched, the queue tries it again"; exit 76 ;;
+                *) pref "the asking session '$ASKER' cannot sleep: $SLEEP_WHY; nothing was touched" ;;
+            esac
+        fi
     fi
     sleep_project_check "$pkey" || pref "$SP_WHY"
     NAMES=()
@@ -211,6 +230,7 @@ if [ -n "$PROJ" ]; then
     [ -z "$ASKER" ] || NAMES+=("$ASKER")   # the asking session last: the others' results are in before its pane ends
 else
     for m in "${NAMES[@]}"; do if asker_ok "$m"; then ASKER=$m; SLEEP_SETTLE_WAIVE=$m; fi; done
+    SLEEP_NOTE_ASKER=$ASKER
     if [ -n "$ASKER" ] && [ "${#NAMES[@]}" -gt 1 ]; then
         _o=(); for m in "${NAMES[@]}"; do [ "$m" = "$ASKER" ] || _o+=("$m"); done; NAMES=("${_o[@]}" "$ASKER")
     fi
@@ -220,7 +240,12 @@ fi
 # that session's move journal (or as the dry run a move asks before it writes one): the variable alone waives nothing
 if [ "${SALA_MOVE:-}" = 1 ] && [ -z "$PROJ" ] && [ "${#NAMES[@]}" = 1 ] && { [ "$DRY" = 1 ] || [ -e "$SALA_STATE_DIR/moves/${NAMES[0]}/journal" ]; }; then SMODE=move; SLEEP_SETTLE_WAIVE=all; fi
 
-# sleep_one <name> → 0 asleep (or, in a dry run, could be) · 1 refused or not done; its one line on stdout, the refusal on stderr in a dry run's form
+# not_slept <name> <why> → the refusal line; 76 for the asking session (what holds it ends by itself or by its own hand: the queue runs the sleep again), else 1
+not_slept() {
+    if [ "$1" = "$ASKER" ]; then echo "✗ $1: not put to sleep yet — $2"; return 76; fi
+    echo "✗ $1: not put to sleep — $2"; return 1
+}
+# sleep_one <name> → 0 asleep (or, in a dry run, could be) · 1 refused or not done · 76 the asking session, not yet; its one line on stdout, the refusal on stderr in a dry run's form
 sleep_one() {
     local n="$1" pane ppid pid uuid i rc scr why
     if [ -n "$caller" ] && [ "$caller" = "$n" ] && [ "$n" != "$ASKER" ]; then
@@ -230,15 +255,24 @@ sleep_one() {
     fi
     if [ "$n" = "$ASKER" ] && [ "$DRY" = 1 ]; then   # the plan: the asking session is in its turn now, so only what a turn's end cannot change is asked
         if ! sleep_ready "$n" "$SMODE" asker >/dev/null; then dry "would refuse: $n: $SLEEP_WHY"; return 1; fi
+        ppid=$(tmux list-panes -t "$(tmux_win_t "$n")" -F '#{pane_pid}' 2>/dev/null | head -1); pid=$(claude_pid_registered "$ppid" 2>/dev/null); registry_conv_r uuid "$pid"
+        if sleep_has_job "$uuid"; then dry "$n: your last turn left a scheduled job, which a sleep would lose: delete it (CronList, CronDelete) before this turn ends, or the sleep waits for it to be gone and ends stuck when it stays"; fi
         dry "$n: the asking session sleeps once idle — the queue's runner waits up to ${SALA_SLEEP_ASKER_WAIT}s for its turn to end, then ends its claude${pkey:+ with the rest of the project}; it wakes with: sala wake $n"
         return 0
     fi
-    if [ "$n" = "$ASKER" ] && [ -z "$pkey" ] && ! asker_wait "$n"; then   # (a project's asker was waited for before the project was judged)
-        echo "✗ $n: not put to sleep — it is the asking session and was not ready within ${SALA_SLEEP_ASKER_WAIT}s: $SLEEP_WHY"; return 1
+    # a run again (SALA_OP_AGAIN): the sessions an earlier run already put to sleep are done, not refused
+    if [ -n "${SALA_OP_AGAIN:-}" ] && [ -n "$ASKER" ] && [ "$n" != "$ASKER" ] && is_sleeping "$n"; then echo "✅ $n: asleep since an earlier run of this operation"; return 0; fi
+    if [ "$n" = "$ASKER" ] && [ -z "$pkey" ]; then   # (a project's asker was waited for before the project was judged)
+        asker_wait "$n"; rc=$?
+        case "$rc" in
+            0) ;;
+            76) not_slept "$n" "it is the asking session and was not ready within ${SALA_SLEEP_ASKER_WAIT}s: $(asker_why "$n")"; return ;;
+            *) echo "✗ $n: not put to sleep — $SLEEP_WHY"; return 1 ;;
+        esac
     fi
     if ! sleep_ready "$n" "$SMODE" >/dev/null; then
-        if [ "$DRY" = 1 ]; then dry "would refuse: $n: $SLEEP_WHY"; else echo "✗ $n: not put to sleep — $SLEEP_WHY"; fi
-        return 1
+        if [ "$DRY" = 1 ]; then dry "would refuse: $n: $SLEEP_WHY"; return 1; fi
+        not_slept "$n" "$SLEEP_WHY"; return
     fi
     pane=$(tmux list-panes -t "$(tmux_win_t "$n")" -F '#{pane_id}' 2>/dev/null | head -1)
     ppid=$(tmux list-panes -t "$(tmux_win_t "$n")" -F '#{pane_pid}' 2>/dev/null | head -1)
@@ -252,16 +286,16 @@ sleep_one() {
     if ! inbox_hold "$uuid" "$n" 2>/dev/null; then inbox_release "$uuid" "$n" 2>/dev/null; echo "✗ $n: not put to sleep — its stackshot inbox could not be held: $INBOX_WHY"; return 1; fi
     unmode "$pane"
     send_feedback_drafts "$pane" "$uuid" || echo "• $n: feedback draft(s) not sent — they stay queued while it sleeps"   # a file on disk; the wait below passes the drafts gate
-    if ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — a terminal prompt is showing"; return 1; fi
+    if ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$n"; not_slept "$n" "a terminal prompt is showing"; return; fi
     # THE RE-CHECK, with the hold in place: a line handed out before it started a turn, and an /exit typed by keys would end that turn
-    if ! sleep_ready "$n" "$SMODE" >/dev/null; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — it was not ready once its inbox was held: $SLEEP_WHY"; return 1; fi
+    if ! sleep_ready "$n" "$SMODE" >/dev/null; then inbox_release "$uuid" "$n"; not_slept "$n" "it was not ready once its inbox was held: $SLEEP_WHY"; return; fi
     if [ -n "${SLEEP_AGENT_PROJECT:-}" ]; then   # the per-agent pass (lib/wrapup.sh): what agent_check asked, asked again with the hold in place
         _ar=0; sleep_pin_r _ap "$SLEEP_AGENT_PROJECT" && _ar=1
         [ "$_ar" = 1 ] && { inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — its project $SLEEP_AGENT_PROJECT was pinned since the check"; return 1; }
         retire_open_items "$n" "$uuid"; _ar=$?
         if [ "$_ar" != 0 ]; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — it moves open board item(s) or stackshot could not be asked since the check (${RETIRE_ITEMS:-$RETIRE_ITEMS_WHY})"; return 1; fi
     fi
-    if [ "$(claude_pid_registered "$ppid" 2>/dev/null)" != "$pid" ]; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — the claude in its pane changed since the check"; return 1; fi
+    if [ "$(claude_pid_registered "$ppid" 2>/dev/null)" != "$pid" ]; then inbox_release "$uuid" "$n"; not_slept "$n" "the claude in its pane changed since the check"; return; fi
     sleeping_mark "$uuid" "$n" || { inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — its sleeping marker could not be written"; return 1; }
     scr=$(pane_exit "$pane" "$pid" 2>/dev/null); rc=$?
     case "$rc" in
@@ -271,24 +305,30 @@ sleep_one() {
         4) why="a turn is running${scr:+ (held by $scr)}" ;;
         *) why="the pane did not take /exit (composer not empty, or the Enter was dropped twice)" ;;
     esac
-    if [ "$rc" != 0 ]; then sleeping_clear "$uuid"; inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — $why; its claude is left as it is"; return 1; fi
+    if [ "$rc" != 0 ]; then
+        sleeping_clear "$uuid"; inbox_release "$uuid" "$n"
+        case "$rc" in 2|3|4) not_slept "$n" "$why; its claude is left as it is"; return ;; esac
+        echo "✗ $n: not put to sleep — $why; its claude is left as it is"; return 1
+    fi
     if ! wait_exit "$pane" "$SALA_EXIT_WAIT"; then
         sleeping_clear "$uuid"; inbox_release "$uuid" "$n"
         echo "✗ $n: not put to sleep — its claude was still running ${SALA_EXIT_WAIT}s after /exit (a dialog may hold it: attach and look); nothing was signalled and its marker is off again"; return 1
     fi
     inbox_release "$uuid" "$n"; sleep_log sleep "$n"
-    echo "✅ $n: asleep — its claude (pid $pid) ended, the pane and the pane-map row stay, conversation $uuid; wake it with: sala wake $n"
+    echo "✅ $n: asleep — its claude (pid $pid) ended, the pane and the pane-map row stay, conversation $uuid; wake it with: sala wake $n${SLEEP_NOTES_KEPT:+ (its note(s) $SLEEP_NOTES_KEPT stay and are handed back once it is awake)}"
     return 0
 }
-bad=0
-for n in "${NAMES[@]}"; do sleep_one "$n" || bad=$((bad + 1)); done
+bad=0; later=0
+for n in "${NAMES[@]}"; do sleep_one "$n"; rc=$?; [ "$rc" = 0 ] || bad=$((bad + 1)); [ "$rc" != 76 ] || later=1; done
 if [ -n "$pkey" ]; then
     if [ "$DRY" = 1 ]; then
         [ "$ASKED" = 0 ] || dry "project $pkey: asked in ${SALA_OWNER_NAME}'s words: the quiet rule (SALA_SLEEP_QUIET) and the settle time (SALA_SLEEP_AFTER) do not apply; the activity reading, the pin and every in-flight check still do"
         [ "$bad" = 0 ] && dry "project $pkey: would put ${#NAMES[@]} session(s) to sleep together: ${NAMES[*]}"
+    elif [ "$later" = 1 ] && [ "$bad" = 1 ]; then echo "… project $pkey: $((${#NAMES[@]} - bad)) of ${#NAMES[@]} sessions asleep, the asking session not yet: the queue tries it again"
     elif [ "$bad" = 0 ]; then echo "✅ project $pkey: asleep — ${#NAMES[@]} session(s): ${NAMES[*]}"
     else echo "✗ project $pkey: only $((${#NAMES[@]} - bad)) of ${#NAMES[@]} sessions asleep — the others are left as they are and $([ "$ASKED" = 1 ] && echo "stay so until it is asked again" || echo "are asked again after the retry time")"; fi
 fi
 [ "$DRY" = 1 ] && dry "nothing was changed"
 [ ${#NAMES[@]} -gt 1 ] && [ -z "$pkey" ] && echo "$((${#NAMES[@]} - bad)) of ${#NAMES[@]} asleep"
+[ "$later" = 1 ] && [ "$bad" = 1 ] && exit 76   # only the asking session is left: the queue runs it again
 [ "$bad" = 0 ]

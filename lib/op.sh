@@ -226,7 +226,7 @@
 # THE ASKED SLEEP: a sleep that needs the owner's words has no reason door. `sleep --project KEY --words …` runs `sleep --project KEY --asked` (lib/sleep.sh): a whole project, front agents too, with no
 # quiet rule and no settle time; it is solo (the sessions are known only when it runs) and holds the recycle lock. And `sleep --only NAME --words …` may name YOU: a reason-door sleep of YOU is
 # still refused (op_sleep_target_ok), a words sleep is not. The asking session being one of the sleepers, the runner (outside every pane, SALA_OP_ID and SALA_OP_FROM set) waits for its turn to end
-# (SALA_SLEEP_ASKER_WAIT, 90 s: the wait of a model switch for its asker), then sleeps everything with the asker last; the plan says "the asking session sleeps once idle". The result line into the asker's inbox is not
+# (however long it runs: THE ASKER'S OWN TURN, below; one run waits SALA_SLEEP_ASKER_WAIT, 90 s), then sleeps everything with the asker last; the plan says "the asking session sleeps once idle". The result line into the asker's inbox is not
 # sent once it sleeps (op_finish): it would wake it; the post stands.
 #
 # THE PLAN comes first: `op` runs the verb's own dry run (retire --dry-run, rename --dry-run, lane --dry-run, revive --dry-run
@@ -312,6 +312,7 @@
 : "${SALA_OP_POLL:=5}"                                   # seconds between the runner's looks at the lock, the waiter's at the set
 : "${SALA_OP_RETRIES:=3}"                                   # THE RETRY: how many more times sala runs an operation of SALA_OP_RETRY_VERBS again after a failure that can pass on a retry (0 = never); the delay before the n-th retry is SALA_OP_RETRY_DELAY x 2^(n-1)
 : "${SALA_OP_RETRY_DELAY:=60}"                             # seconds before the first retry (then twice as long each time: 60, 120, 240)
+: "${SALA_OP_ASKER_WINDOW:=7200}" "${SALA_OP_ASKER_DELAY:=30}"  # THE ASKER'S OWN TURN: how long after queueing a sleep or retire waits for the session that asked, and the pause between two runs
 : "${SALA_OP_RETRY_VERBS:=spawn sleep wake}"               # the verbs whose run is safe to run again (a repeat of one that did not finish changes nothing it did not change the first time)
 : "${SALA_OP_STUCK:=on}"                                   # a stuck operation gets one claude -p
 : "${SALA_OP_CLAUDE:=}"                                    # the command that claude -p runs as (the tests: a stub); empty = SALA_CLAUDE
@@ -1149,7 +1150,7 @@ op_shapes() {
                                             every NAME is a live Claude session of the registry; never a flag or a sweep. The plan is `sleep --dry-run`: it refuses (nothing queued) a session that is busy, not idle long enough or a front agent
   sleep --project KEY                       every session of one project, front agents with them, asleep together NOW, with no quiet rule (the 2 days) and no settle time: the owner's words (--words "…"), never --item or --why. The project must not be pinned, its activity must be readable,
                                             and every session must be idle with nothing in flight, nothing waiting in its inbox (the plan, `sleep --project KEY --asked --dry-run`, shows the first refusal). YOU may be one of its sessions (or, with `--only YOU --words`, the one session):
-                                            the asking session sleeps once idle: the runner waits for its turn to end (SALA_SLEEP_ASKER_WAIT, 90 s), then puts the whole project to sleep with it last; the post carries the result
+                                            the asking session sleeps once idle: it sleeps by itself once its turn has ended, however long that runs (the queue tries again up to SALA_OP_ASKER_WINDOW, 2 h; its own notes stay for after the wake; nothing to finish by hand), the whole project with it last; the post carries the result
   wake --only NAME [--only NAME]…           resume a sleeping session by its conversation id (the marker off, then revive --only resumes it in its pane: lane, model and effort kept). Needs the owner's words, EXCEPT the reason path above:
                                             every NAME is a sleeping session of the pane map; never a flag or a sweep. The plan is `wake --dry-run`; a name that is not asleep queues nothing
   wake --only NAME --cwd DIR                one sleeper resumed in DIR (as for revive --cwd), and DIR written into its pane-map row. The owner's words only, never the reason path
@@ -1299,7 +1300,7 @@ op_shape() {
         if [ -n "$proj" ]; then   # THE ASKED SLEEP (the header): a whole project on the owner's words; the sessions are known only when it runs, so it names none and runs alone
             [ ${#only[@]} -eq 0 ] || { op_bad "sleep --project and --only each stand alone: a project, or named sessions"; return 1; }
             OP_RUN=(sleep --project "$proj" --asked); OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_TARGETS=""
-            OP_PLAN_NOTE="would put every session of project $proj to sleep together, its front agents too (never one session alone), with no quiet rule and no settle time: the activity reading, the pin and every in-flight check still hold. When the asking session is one of them, the asking session sleeps once idle (the runner waits for its turn to end, then puts it to sleep last); the plan below is sleep --project $proj --asked --dry-run"
+            OP_PLAN_NOTE="would put every session of project $proj to sleep together, its front agents too (never one session alone), with no quiet rule and no settle time: the activity reading, the pin and every in-flight check still hold. When the asking session is one of them, the asking session sleeps once idle (by itself once its turn has ended, however long that runs, last of all); the plan below is sleep --project $proj --asked --dry-run"
             return 0
         fi
         OP_TARGETS="${only[*]-}"
@@ -1809,7 +1810,7 @@ op_main() {
     echo "   the result comes as one post ($(sala_post_destination)) and one line into $from's inbox; salamander op --status $id shows its record"
     case "$verb" in recycle|update|provision) [ -n "${TMUX_PANE:-}" ] && echo "   this pane ('$from') will be relaunched once it is idle — finish or hand off anything half-done now" ;;
         rename) [ "$OP_RENAME_SELF" = 1 ] && echo "   this pane ('${OP_RUN[1]}') will have /rename ${OP_RUN[2]} typed into it once it is idle, right after this turn ends — nothing for ${SALA_OWNER_NAME} to type" ;;
-        sleep) [ "$OP_ASKER_SLEEPS" = 1 ] && echo "   this pane ('$from') sleeps with it once it is idle (the runner waits up to ${SALA_SLEEP_ASKER_WAIT}s for this turn to end) — finish or hand off anything half-done now; the result is posted only to $(sala_post_destination) (a line into its inbox would wake it), and sala wake $from resumes it" ;;
+        sleep) [ "$OP_ASKER_SLEEPS" = 1 ] && echo "   this pane ('$from') sleeps with it once it is idle (by itself once this turn has ended, even a long one: the queue tries again for up to $(op_dur "$SALA_OP_ASKER_WINDOW"), so nothing is left for you to finish by hand; your sala notes stay and come back after the wake) — finish or hand off anything half-done now; the result is posted only to $(sala_post_destination) (a line into its inbox would wake it), and sala wake $from resumes it" ;;
         model) # the asking session names itself (this very pane's session, or the --from it was queued as): a switch relaunches it; --clear relaunches nothing
             # the single shape names it first, the batch anywhere after the model (and its --effort); --clear in either form relaunches nothing
             local _me="" _x; for _x in "${OP_RUN[@]:1}"; do [ "$_x" = "$from" ] && _me="$_x"; [ -n "${TMUX_PANE:-}" ] && [ "$_x" = "$(op_hearer)" ] && _me="$_x"; done
@@ -2052,6 +2053,19 @@ op_retry() {  # <id> <failure text> → rc 0 the operation is queued again (not 
     op_log "op $id attempt $n of $((max + 1)) failed ($(op_one_line "$why")); retry in $(op_dur "$d")"
     return 0
 }
+# THE ASKER'S OWN TURN: a sleep or a retire the asking session asked for itself exits 76 while that session is not ready (its turn runs on, a subagent, a message just
+# delivered). Nothing was done to it, so the operation goes back to `queued` and runs again: no attempt is counted, nothing is posted and no one is asked to finish it by
+# hand. Only when the session is still not ready SALA_OP_ASKER_WINDOW seconds after the operation was queued does it end stuck, naming what held it.
+op_asker_later() {  # <id> → 0 queued again · 1 the window is over
+    local id="$1" why n
+    why=$(op_out_tail "$id" 1)
+    [ "$(( $(date +%s) - $(op_val "$id" time) ))" -lt "$SALA_OP_ASKER_WINDOW" ] 2>/dev/null || return 1
+    n=$(op_val "$id" askerwaits); case "$n" in ''|*[!0-9]*) n=0;; esac
+    op_put "$id" askerwaits "$((n + 1))"; op_put "$id" notbefore "$(( $(date +%s) + SALA_OP_ASKER_DELAY ))"; op_put "$id" state queued
+    op_say "$id" "waiting for the asking session, queued again: $why"
+    op_log "op $id waits for the asking session: $why"
+    return 0
+}
 op_run() {  # <id> — the unit's main process
     local id="$1" verb rc t0 set c w lk rw snap door=""   # door: "shell" when the marker came in by the shell door
     [ -n "$id" ] && [ -f "$(op_file "$id")" ] || die "no operation '$id'"
@@ -2115,10 +2129,15 @@ op_run() {  # <id> — the unit's main process
     t0=$(date +%s); snap=$(op_pids_of "$OP_TARGETS")   # who runs in each named pane before the verb: a relaunch is a different claude process after it
     op_say "$id" "running: salamander ${OP_RUN[*]}"
     export SALA_OP_DOOR="$door" SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
+    [ -z "$(op_val "$id" askerwaits)" ] || export SALA_OP_AGAIN=1   # this operation ran before and waited for its asker
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"
     if [ "$rc" = 0 ] && op_is_reboot_family "$verb" && [ -n "$(reboot_queued_unit)" ]; then op_queued_wait "$id" "$verb"; return 0; fi
+    if [ "$rc" = 76 ] && { [ "$verb" = sleep ] || [ "$verb" = retire ]; }; then   # THE ASKER'S OWN TURN
+        op_asker_later "$id" && return 0
+        op_finish "$id" stuck "$(op_run_words): the asking session was still not ready $(op_dur "$SALA_OP_ASKER_WINDOW") after this was queued: $(op_out_tail "$id" 1)"; return 0
+    fi
     if [ "$rc" != 0 ] && op_retry_verb "$verb"; then   # THE RETRY: a failure a later run can pass queues the operation again (an auto spawn keeps its place); any other is the one notice, with no claude -p (a second model try is no retry of a failure that stays)
         rw="$(op_run_words) exited $rc: $(op_out_tail "$id" 4)"
         op_retry "$id" "$rw" && return 0

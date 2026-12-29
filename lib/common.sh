@@ -2977,7 +2977,7 @@ sleep_log() {  # <sleep|wake> <session> → one line in sleep.log; never fails t
 # SALA_WAKE_PER_RUN: sleepers woken per run for a waiting message line.
 : "${SALA_IDLE_SLEEP:=off}" "${SALA_SLEEP_PER_TICK:=1}" "${SALA_WAKE_PER_RUN:=5}" "${SALA_SLEEP_RETRY:=1800}" "${SALA_WAKE_RETRY:=600}" "${SALA_SLEEP_QUIET:=172800}"
 # SALA_SLEEP_ASKER_WAIT: seconds the queue's runner waits, for a sleep the owner asked for in words (lib/sleep.sh, THE ASKED SLEEP), for the ASKING session to end the turn that queued
-# it, before the sleep is refused (the way SALA_MODEL_INPLACE_ASKER_WAIT waits for the asker of a model switch).
+# it in one run, before the run ends and the queue runs the sleep again (lib/op.sh, THE ASKER'S OWN TURN; the way SALA_MODEL_INPLACE_ASKER_WAIT waits for the asker of a model switch).
 : "${SALA_SLEEP_ASKER_WAIT:=90}"
 # THE SLEEP OF IDLE BACK AGENTS (lib/wrapup.sh, agent_sleep_tick): a background agent of a project that has rested SALA_AGENT_SLEEP_AFTER seconds (12 h) falls asleep by itself and wakes into the same
 # conversation when a message line waits for it (wake_tick). SALA_AGENT_SLEEP: OFF by default (on|1|yes|true turns it on). SALA_AGENT_SLEEP_PER_TICK: agents put to sleep per watch run (0 = none).

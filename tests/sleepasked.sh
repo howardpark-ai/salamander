@@ -12,7 +12,9 @@
 #    pane-map rows kept; the same run again is "already asleep";
 #  - the asker among the sleepers: the plan says "the asking session sleeps once idle" and still refuses a project that has a session with work in flight; the runner waits
 #    for the asker's turn to end (busy at first, idle once the verb waits), then sleeps the whole project with the asker last; an asker that stays busy past SALA_SLEEP_ASKER_WAIT leaves
-#    the whole project untouched; a member asking without the queue's runner (no SALA_OP_ID) is refused as before;
+#    the whole project untouched (exit 76: the queue runs it again);
+#  - the queued self-asked sleep through a turn longer than one run's wait: queued again with no post and no attempt counted, done once the turn ends; past SALA_OP_ASKER_WINDOW it ends
+#    stuck naming the blocker; the asker's own note does not hold it, and a wake hands that note back; a note not yet handed to it is waited for; retire --self waits the same way; a member asking without the queue's runner (no SALA_OP_ID) is refused as before;
 #  - `--only YOU` with the words: a background agent that asks about itself sleeps once idle; a front agent alone is still refused (a front agent sleeps only with its project);
 #  - the queue: `op sleep --project KEY` with no words, with --item or --why, with --only beside it, with a bad key, or twice is refused and queues nothing; the plan names the
 #    asker; with the words it queues one marker (verb sleep, arg --project KEY, the words verbatim, no reason fields), the runner puts the project to sleep, the operation ends
@@ -202,9 +204,9 @@ echo "== the runner waits for the asker's turn to end, then sleeps the whole pro
 # The turn ends when the verb says it is waiting for it (not after a fixed 4 s: a loaded runner can start the verb later than that); the wait is only a cap.
 regstatus two-eng busy
 SALA_OP_ID=1760000000-7 SALA_OP_FROM=sala-test-two-eng SALA_SLEEP_ASKER_WAIT=120 "$SALA" sleep --project p-two --asked > "$HOME/asker.out" 2>&1 & AP=$!
-waitfor 'grep -q "still in its turn" "$HOME/asker.out"' 120; regstatus two-eng idle
+waitfor 'grep -q "not ready to sleep yet" "$HOME/asker.out"' 120; regstatus two-eng idle
 wait "$AP"; RC=$?; OUT=$(<"$HOME/asker.out"); rm -f "$HOME/asker.out"
-[ "$RC" = 0 ] && has "$OUT" "the asking session 'sala-test-two-eng' is still in its turn" && has "$OUT" "project p-two: asleep — 2 session(s): sala-test-two-main sala-test-two-eng" && allasleep $U_TWO && ok "busy at first, idle once the verb waits: p-two asleep, asker named last" || bad "asker wait: rc=$RC $OUT"
+[ "$RC" = 0 ] && has "$OUT" "the asking session 'sala-test-two-eng' is not ready to sleep yet (its turn is still running)" && has "$OUT" "project p-two: asleep — 2 session(s): sala-test-two-main sala-test-two-eng" && allasleep $U_TWO && ok "busy at first, idle once the verb waits: p-two asleep, asker named last" || bad "asker wait: rc=$RC $OUT"
 L1=$(grep -n "two-main: asleep" <<< "$OUT" | cut -d: -f1); L2=$(grep -n "two-eng: asleep" <<< "$OUT" | cut -d: -f1)
 [ -n "$L1" ] && [ -n "$L2" ] && [ "$L1" -lt "$L2" ] && ok "the asker's own line comes after the other session's" || bad "order: main line $L1, asker line $L2: $OUT"
 ! hasclaude two-main && ! hasclaude two-eng && ok "both claudes ended" || bad "claudes of p-two still run"
@@ -212,7 +214,7 @@ L1=$(grep -n "two-main: asleep" <<< "$OUT" | cut -d: -f1); L2=$(grep -n "two-eng
 echo "== an asker that stays busy past SALA_SLEEP_ASKER_WAIT: the whole project is left as it is"
 regstatus fiv-eng busy
 OUT=$(SALA_OP_ID=1760000000-7 SALA_OP_FROM=sala-test-fiv-eng SALA_SLEEP_ASKER_WAIT=3 "$SALA" sleep --project p-fiv --asked 2>&1); RC=$?
-[ "$RC" = 1 ] && has "$OUT" "the asking session 'sala-test-fiv-eng' is not ready within 3s" && has "$OUT" "nothing was touched" && noneasleep $U_FIV && hasclaude fiv-main && hasclaude fiv-eng && ok "refused after 3 s: no session of p-fiv touched, the line says ask again" || bad "asker timeout: rc=$RC $OUT"
+[ "$RC" = 76 ] && has "$OUT" "the asking session 'sala-test-fiv-eng' is not ready within 3s: its turn is still running" && has "$OUT" "nothing was touched, the queue tries it again" && noneasleep $U_FIV && hasclaude fiv-main && hasclaude fiv-eng && ok "not yet after 3 s (exit 76): no session of p-fiv touched, the line names the turn and says the queue tries again" || bad "asker timeout: rc=$RC $OUT"
 regstatus fiv-eng idle
 OUT=$(SALA_OP_ID=1760000000-8 SALA_OP_FROM=sala-test-ctl SALA_SLEEP_ASKER_WAIT=3 "$SALA" sleep --project p-fiv --asked 2>&1); RC=$?
 [ "$RC" = 0 ] && has "$OUT" "project p-fiv: asleep" && allasleep $U_FIV && ok "idle again, asked by a session outside it: p-fiv asleep at once" || bad "fiv again: rc=$RC $OUT"
@@ -224,9 +226,9 @@ OUT=$(SALA_OP_FROM=sala-test-sol-eng "$SALA" sleep sala-test-sol-eng 2>&1); RC=$
 [ "$RC" = 1 ] && has "$OUT" "the session this command runs in" && ! asleep 73 && ok "outside the queue's runner it is refused as before" || bad "only raw: rc=$RC $OUT"
 regstatus sol-eng busy
 SALA_OP_ID=1760000000-9 SALA_OP_FROM=sala-test-sol-eng SALA_SLEEP_ASKER_WAIT=120 "$SALA" sleep sala-test-sol-eng > "$HOME/asker.out" 2>&1 & AP=$!
-waitfor 'grep -q "still in its turn" "$HOME/asker.out"' 120; regstatus sol-eng idle
+waitfor 'grep -q "not ready to sleep yet" "$HOME/asker.out"' 120; regstatus sol-eng idle
 wait "$AP"; RC=$?; OUT=$(<"$HOME/asker.out"); rm -f "$HOME/asker.out"
-[ "$RC" = 0 ] && has "$OUT" "still in its turn" && has "$OUT" "sala-test-sol-eng: asleep" && asleep 73 && ok "the runner waited for its turn to end, then put it to sleep" || bad "only real: rc=$RC $OUT"
+[ "$RC" = 0 ] && has "$OUT" "its turn is still running" && has "$OUT" "sala-test-sol-eng: asleep" && asleep 73 && ok "the runner waited for its turn to end, then put it to sleep" || bad "only real: rc=$RC $OUT"
 OUT=$(SALA_OP_PLAN=1 SALA_OP_FROM=sala-test-sol-main "$SALA" sleep sala-test-sol-main --dry-run 2>&1); RC=$?
 [ "$RC" = 1 ] && has "$OUT" "a front agent" && has "$OUT" "sala op sleep --project KEY" && ok "a front agent asking about itself alone: refused, the line points at its whole project" || bad "front alone: rc=$RC $OUT"
 OUT=$(SALA_OP_ID=1760000000-9 SALA_OP_FROM=sala-test-sol-main "$SALA" sleep sala-test-sol-main 2>&1); RC=$?
@@ -303,6 +305,84 @@ allasleep 76 77 && ok "p-gam asleep, front agent (the asker) included" || bad "p
 grep -q "no reply sent: sala-test-gam-main went to sleep with op $MID" "$SALA_LOG_DIR/salamander-op.log" 2>/dev/null && ok "the log says no reply was sent to the sleeping asker" || bad "no 'no reply sent' line: $(grep "$MID" "$SALA_LOG_DIR/salamander-op.log" 2>/dev/null | tail -5)"
 grep -q "put project p-gam to sleep" "$POSTS" && ok "the Slack post stands" || bad "post p-gam: $(tail -5 "$POSTS")"
 ! grep -q "salamander op $MID\]" "$HOME/.local/state/stackshot/inbox"/*/* 2>/dev/null && ok "and nothing was written to a stackshot inbox for it" || bad "an inbox line was written"
+
+echo "== a turn longer than the runner's wait: the queued self-asked sleep goes back to the queue and finishes once the turn ends"
+SOCKLOG="$HOME/sock.log"; NOTES="$SALA_LOG_DIR/salamander-notes.tsv"
+mkself() {  # <suffix> <uuid n> → a background agent that may ask to sleep alone
+    mk "$1" "$2" -e FAKE_IDLE_AGE=$IDLE -e FAKE_SOCK_LOG="$SOCKLOG"; fake_up "sala-test-$1" || exit 1
+    "$SALA" adopt "sala-test-$1" >/dev/null 2>&1 || bad "adopt sala-test-$1 failed"; sessions_set "sala-test-$1" role=back >/dev/null 2>&1 || bad "tag $1 failed"; stoprec "$2"
+}
+leave() { TMUX_PANE=$($T list-panes -t "=sala-test-$1" -F '#{pane_id}' | head -1) "$SALA" note "$2" >/dev/null 2>&1; awk -F'\t' -v s="sala-test-$1" '$2 == s {id = $1} END {print id}' "$NOTES"; }   # <suffix> <text> → the note's id
+oprun() { env SALA_OP_STUCK=off SALA_SLEEP_ASKER_WAIT=2 SALA_OP_ASKER_DELAY=0 "$@" "$SALA" op --run "$ID" >> "$HOME/op-$ID.log" 2>&1; }   # (the unit appends this to the operation's log)
+mkself lng 80
+NOTE=$(leave lng "tell the owner the move is done")
+[ -n "$NOTE" ] && ok "the asker's own note is in the store ($NOTE)" || bad "no note: $(cat "$NOTES" 2>/dev/null)"
+run sleep sala-test-lng --dry-run
+[ "$RC" = 1 ] && has "$OUT" "note $NOTE waits for it" && ok "for anyone else's sleep of it the note still holds it awake, named by id" || bad "note, other asker: rc=$RC $OUT"
+enq sleep --only sala-test-lng --from sala-test-lng --words "owner: sleep yourself"
+[ "$RC" = 0 ] && has "$OUT" "nothing is left for you to finish by hand" && ok "queued; the answer says it finishes by itself after the turn" || bad "queue: rc=$RC $OUT"
+M="$OPS/$ID.op"; sed -i "s/^time=.*/time=$(($(date +%s) - 600))/" "$M"   # queued 10 min ago: the turn has run far past one run's wait
+regstatus lng busy
+posts0=$(grep -c . "$POSTS")
+oprun
+[ -f "$M" ] && [ "$(mval "$M" state)" = queued ] && [ "$(mval "$M" askerwaits)" = 1 ] && [ -z "$(mval "$M" attempts)" ] && ! asleep 80 && hasclaude lng && ok "the turn still runs: queued again, no attempt counted, the session left alone" || bad "after a long turn: state=$(mval "$M" state) $(tail -5 "$HOME/op-$ID.log" 2>/dev/null)"
+[ "$(grep -c . "$POSTS")" = "$posts0" ] && ok "and nothing was posted: no stuck notice" || bad "posted: $(tail -3 "$POSTS")"
+grep -q "waiting for the asking session, queued again: .*its turn is still running" "$HOME/op-$ID.log" && ok "the operation's log names the turn as what holds it" || bad "log: $(tail -5 "$HOME/op-$ID.log")"
+regstatus lng idle; sleep 4   # past SLEEP_ASKED_SETTLE
+oprun
+[ -f "$DONE/$ID.op" ] && [ "$(mval "$DONE/$ID.op" state)" = done ] && asleep 80 && ! hasclaude lng && ok "the turn ended: the same operation put it to sleep and ended done" || bad "after the turn: $(ls "$OPS" "$DONE" | tr '\n' ' ') $(tail -5 "$HOME/op-$ID.log")"
+! grep "$ID" "$POSTS" | grep -q stuck && ! grep -q "stuck" "$HOME/op-$ID.log" && ok "one success, no stuck anywhere" || bad "stuck: $(grep "$ID" "$POSTS")"
+
+echo "== the asker's own note is kept through the sleep and handed back by the wake"
+grep -q "^$NOTE	" "$NOTES" && grep -q "its note(s) $NOTE stay" "$HOME/op-$ID.log" && ok "note $NOTE is still in the store and the result line says so" || bad "note after sleep: $(cat "$NOTES") $(tail -3 "$HOME/op-$ID.log")"
+run wake sala-test-lng
+[ "$RC" = 0 ] && waitfor 'hasclaude lng' 40 && ok "woken" || bad "wake: rc=$RC $OUT"
+run note --deliver
+waitfor "grep -q 'sala note $NOTE' '$SOCKLOG'" 40 && ok "note --deliver (the watch's pass) hands note $NOTE to the woken conversation" || bad "not delivered: $OUT // $(cat "$SOCKLOG" 2>/dev/null)"
+
+echo "== a project asked by a member with its own open note: the whole project sleeps, the note kept"
+mk ntp-main 84 -e FAKE_IDLE_AGE=$IDLE; mk ntp-eng 85 -e FAKE_IDLE_AGE=$IDLE; fake_up sala-test-ntp-main sala-test-ntp-eng || exit 1
+for n in ntp-main ntp-eng; do "$SALA" adopt "sala-test-$n" >/dev/null 2>&1 || bad "adopt sala-test-$n failed"; done
+"$SALA" sessions tag sala-test-ntp-main --project projects/p-ntp --role front >/dev/null 2>&1; "$SALA" sessions tag sala-test-ntp-eng --project projects/p-ntp --role back >/dev/null 2>&1
+stoprec 84; stoprec 85; setact p-ntp - 2340
+PNOTE=$(leave ntp-eng "check the list after the wake")
+OUT=$(SALA_OP_ID=1760000000-14 SALA_OP_FROM=sala-test-ntp-eng SALA_SLEEP_ASKER_WAIT=20 "$SALA" sleep --project p-ntp --asked 2>&1); RC=$?
+[ "$RC" = 0 ] && allasleep 84 85 && has "$OUT" "its note(s) $PNOTE stay" && grep -q "^$PNOTE	" "$NOTES" && ok "p-ntp asleep, the asker's note $PNOTE kept" || bad "project with own note: rc=$RC $OUT"
+
+echo "== a note the process has not been handed yet, and a one-time [stop] note, are waited for"
+mkself new 81
+printf 'aa01\tsala-test-new\t%s\t%s\t1\t0\t0\tleft before a relaunch\n' "$(uuid 81)" "$(date +%s)" >> "$NOTES"
+OUT=$(SALA_OP_ID=1760000000-11 SALA_OP_FROM=sala-test-new SALA_SLEEP_ASKER_WAIT=2 "$SALA" sleep sala-test-new 2>&1); RC=$?
+[ "$RC" = 76 ] && has "$OUT" "note aa01 waits for it" && ! asleep 81 && ok "not yet handed over: exit 76, the note named" || bad "undelivered: rc=$RC $OUT"
+run note --deliver
+waitfor "grep -q 'sala note aa01' '$SOCKLOG'" 40 || bad "aa01 not delivered: $OUT"
+OUT=$(SALA_OP_ID=1760000000-11 SALA_OP_FROM=sala-test-new SALA_SLEEP_ASKER_WAIT=30 "$SALA" sleep sala-test-new 2>&1); RC=$?
+[ "$RC" = 0 ] && asleep 81 && grep -q "^aa01	" "$NOTES" && ok "handed over: it sleeps, the note kept" || bad "after delivery: rc=$RC $OUT"
+mkself stp 82
+printf 'aa02\tsala-test-stp\t%s\t%s\t%s\t0\t0\t[stop] restart coming\n' "$(uuid 82)" "$(date +%s)" "$(cpid stp)" >> "$NOTES"
+OUT=$(SALA_OP_ID=1760000000-12 SALA_OP_FROM=sala-test-stp SALA_SLEEP_ASKER_WAIT=2 "$SALA" sleep sala-test-stp 2>&1); RC=$?
+[ "$RC" = 76 ] && has "$OUT" "note aa02 waits for it" && ! asleep 82 && ok "a [stop] note is handed once to the live process only: waited for" || bad "stop note: rc=$RC $OUT"
+
+echo "== a scheduled job left by the asker's last turn: said when it asks, waited for, and the sleep runs once it is gone"
+mkself job 86; stoprec 86 1
+enq sleep --only sala-test-job --from sala-test-job --words "owner: sleep yourself"
+[ "$RC" = 0 ] && has "$OUT" "your last turn left a scheduled job" && has "$OUT" "CronDelete" && ok "queued, and the answer says to delete the job before the turn ends" || bad "job, queue: rc=$RC $OUT"
+oprun
+[ -f "$OPS/$ID.op" ] && [ "$(mval "$OPS/$ID.op" state)" = queued ] && ! asleep 86 && grep -q "scheduled job" "$HOME/op-$ID.log" && ok "the job is still there: queued again, no stuck" || bad "job waits: $(cat "$HOME/op-$ID.log" 2>/dev/null | tail -4)"
+stoprec 86
+oprun
+[ -f "$DONE/$ID.op" ] && [ "$(mval "$DONE/$ID.op" state)" = done ] && asleep 86 && ok "the job is gone (the next turn's record): the same operation put it to sleep" || bad "job gone: $(tail -4 "$HOME/op-$ID.log" 2>/dev/null)"
+
+echo "== still not ready when the window is over: one stuck, naming the blocker"
+mkself ovr 83
+enq sleep --only sala-test-ovr --from sala-test-ovr --words "owner: sleep yourself"
+regstatus ovr busy
+oprun SALA_OP_ASKER_WINDOW=0
+[ -f "$DONE/$ID.op" ] && [ "$(mval "$DONE/$ID.op" state)" = stuck ] && has "$(mval "$DONE/$ID.op" result)" "still not ready" && has "$(mval "$DONE/$ID.op" result)" "its turn is still running" && ! asleep 83 && ok "stuck with the true blocker, nothing touched" || bad "window over: $(cat "$DONE/$ID.op" 2>/dev/null)"
+
+echo "== retire --self asked through the queue waits the same way"
+OUT=$(SALA_OP_ID=1760000000-13 SALA_OP_FROM=sala-test-ovr SALA_RETIRE_SELF_WAIT=2 "$SALA" retire sala-test-ovr --self --leave-items 2>&1); RC=$?
+[ "$RC" = 76 ] && has "$OUT" "not retired yet" && hasclaude ovr && $T has-session -t "=sala-test-ovr" 2>/dev/null && ok "busy past its wait: exit 76, nothing ended" || bad "retire self: rc=$RC $OUT"
 
 echo "== the teaching text names the verb"
 run sleep --help

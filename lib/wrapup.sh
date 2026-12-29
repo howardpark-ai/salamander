@@ -251,6 +251,7 @@ wrapup_tick() {
 # be known while the asking session is still in the turn that queued the sleep (the static refusals: kind, front agent, no pane, no claude, sdk lane): the plan uses it, the runner asks the whole question once the turn has ended. SALA_STACKSHOT_INBOX: the directory of stackshot's inbox (hub/ and msg/ under it; it may be missing).
 : "${SALA_STACKSHOT_INBOX:=$HOME/.local/state/stackshot/inbox}"
 SLEEP_WHY=""; SLEEP_SETTLE_WAIVE=""; SLEEP_QUIET_WAIVE=0; SLEEP_ASKER_LATER=""; SLEEP_ASKED_SETTLE=3
+SLEEP_NOTE_ASKER=""; SLEEP_NOTES_KEPT=""   # the asking session of a queued sleep, whose own notes do not hold it awake (sleep_note_waits); their ids
 _sleep_no() { SLEEP_WHY=$1; printf '%s\n' "$1"; return 1; }
 # the seams of the two scans that need the watch's own tables: a missing one says "not stopped" (a test replaces either)
 _sleep_limit_stopped() {  # <session> <claude pid> <lane> → 0 when the limit scan finds the pane stopped on a limit
@@ -320,6 +321,31 @@ sys.exit(1)' "$1" "$2" "${cand[@]}" 2>/dev/null; then INBOX_WAIT_KIND=$tw; retur
     esac
 }
 _sleep_net_stopped() { local o; o=$(net_stopped_sessions "$1" 2>/dev/null); [ -n "$o" ]; }   # <session> → 0 when its claude is stopped on a network error
+# sleep_note_waits <session> <pane-map uuid> <conversation id> <claude pid> → 0 when a note holds the session awake, its id in SLEEP_NOTE_ID. Any note of its conversation or name
+# does, except for the session that asked for this sleep (SLEEP_NOTE_ASKER): a note of its conversation that this very process already has (the pid column: it wrote it, or was
+# handed it) is handed back after the wake, the next relaunch (lib/note.sh), so it is kept and listed in SLEEP_NOTES_KEPT; one not handed to this process yet, and a "[hold] " or
+# "[stop] " note (handed once, to the live process only), wait for the watch's `note --deliver`. A note of another conversation under its name is not touched by a sleep.
+sleep_note_waits() {
+    local out
+    SLEEP_NOTE_ID=""; SLEEP_NOTES_KEPT=""
+    [ -s "$SALA_LOG_DIR/salamander-notes.tsv" ] || return 1
+    out=$(awk -F'\t' -v s="$1" -v u="$2" -v c="$3" -v p="$4" -v own="$([ "$1" = "$SLEEP_NOTE_ASKER" ] && echo 1)" '
+        !own { if ($3 == u || $3 == c || $2 == s) { print "wait " $1; exit } next }
+        $3 != u && $3 != c { next }
+        $3 == u && $5 == p && $8 !~ /^\[(hold|stop)\] / { kept = kept " " $1; next }
+        { print "wait " $1; w = 1; exit }
+        END { if (!w && kept != "") print "kept" kept }' "$SALA_LOG_DIR/salamander-notes.tsv" 2>/dev/null)
+    case "$out" in
+        "wait "*) SLEEP_NOTE_ID=${out#wait }; return 0 ;;
+        "kept "*) SLEEP_NOTES_KEPT=${out#kept } ;;
+    esac
+    return 1
+}
+# sleep_has_job <conversation id> → 0 when the Stop hook's record of its last turn holds a scheduled job (a cron dies with the conversation's process)
+sleep_has_job() {
+    local n; _kv_first_r n "$SALA_BUSY_DIR/$1" crons
+    [ "${n:-0}" -gt 0 ] 2>/dev/null || grep -q '^cron=' "$SALA_BUSY_DIR/$1" 2>/dev/null
+}
 sleep_ready() {
     local sess="${1:-}" pane ppid pid conv uuid stamp age k v f id lane crons tw st settle
     SLEEP_WHY=""
@@ -349,8 +375,7 @@ sleep_ready() {
     [ "$age" -ge "$settle" ] || { _sleep_no "idle for $((age / 60)) min, not yet $settle s"; return 1; }
     if ! wrap_ready "$sess" "$pane" "$pid" "$conv" "$age" clear; then _sleep_no "${WRAP_WHY:-not idle}"; return 1; fi
     # a scheduled job: the Stop hook's record of its last turn (a cron dies with the conversation's process)
-    _kv_first_r crons "$SALA_BUSY_DIR/$conv" crons
-    if [ "${crons:-0}" -gt 0 ] 2>/dev/null || grep -q '^cron=' "$SALA_BUSY_DIR/$conv" 2>/dev/null; then _sleep_no "its last turn left a scheduled job"; return 1; fi
+    if sleep_has_job "$conv"; then _sleep_no "its last turn left a scheduled job"; return 1; fi
     # a queued, running or waiting operation that names it (the marker's arg= lines: its sessions, old and new names alike)
     for f in "${SALA_OP_DIR:-$SALA_STATE_DIR/ops}"/*.op; do
         [ -f "$f" ] || continue
@@ -360,9 +385,7 @@ sleep_ready() {
         if grep -qxF -- "arg=$sess" "$f" 2>/dev/null; then id=${f##*/}; _sleep_no "operation ${id%.op} ($st) names it"; return 1; fi
     done
     # a note not yet handled (the store holds only unhandled ones): by its conversation, or by the session name
-    if [ -s "$SALA_LOG_DIR/salamander-notes.tsv" ] && awk -F'\t' -v u="$uuid" -v c="$conv" -v s="$sess" '$3 == u || $3 == c || $2 == s {f = 1} END {exit !f}' "$SALA_LOG_DIR/salamander-notes.tsv" 2>/dev/null; then
-        _sleep_no "a note waits for it (sala note --list)"; return 1
-    fi
+    if sleep_note_waits "$sess" "$uuid" "$conv" "$pid"; then _sleep_no "note $SLEEP_NOTE_ID waits for it (sala note --list)"; return 1; fi
     # a relaunch that waits for it: the deferred list, an open recycle or revive set, the waiting flag
     if [ -s "$SALA_DEFERRED" ] && awk -F'\t' -v s="$sess" '$1 == s {f = 1} END {exit !f}' "$SALA_DEFERRED" 2>/dev/null; then _sleep_no "on the deferred list (a relaunch waits for it)"; return 1; fi
     for f in "$SALA_SET_DIR"/*; do

@@ -318,7 +318,7 @@ fi
 
 if [ "$SLEEPING" = 0 ] && [ "$asker" = 1 ] && [ "$SELF" = 1 ] && [ "$BUSY" = 0 ]; then
     # the queue starts its runner at once, while the asker's turn (the one that queued this) is still running: wait for that turn to end, then the usual idle
-    # check below; a pane still busy after SALA_RETIRE_SELF_WAIT seconds (a dialog, a background task) is refused as any busy pane is
+    # check below; a pane still busy after SALA_RETIRE_SELF_WAIT seconds (a long turn, a dialog, a background task) ends this run with 76 and the queue runs it again (lib/op.sh, THE ASKER'S OWN TURN)
     w=0; wmax=${SALA_RETIRE_SELF_WAIT:-300}
     while [ -n "$(is_idle_reason "$cpid")" ] && [ "$w" -lt "$wmax" ]; do
         [ "$w" = 0 ] && echo "ℹ '$name' queued this retire itself and is mid-turn: waiting up to ${wmax}s for its turn to end"
@@ -326,6 +326,7 @@ if [ "$SLEEPING" = 0 ] && [ "$asker" = 1 ] && [ "$SELF" = 1 ] && [ "$BUSY" = 0 ]
     done
 fi
 why=""; [ "$SLEEPING" = 1 ] || why=$(SALA_IDLE_OWN_TURN=$OWN_TURN is_idle_reason "$cpid")
+if [ -n "$why" ] && [ "$BUSY" = 0 ] && [ "$asker" = 1 ] && [ "$SELF" = 1 ] && [ -n "${SALA_OP_ID:-}" ]; then echo "✗ '$name' is not retired yet — it is not idle: $why; nothing was touched, the queue tries it again"; exit 76; fi
 if [ -n "$why" ] && [ "$BUSY" = 0 ]; then die "'$name' is not idle: $why — wait, or pass --busy to retire it anyway"; fi
 [ -n "$why" ] && echo "⚠ retiring '$name' while it is not idle ($why)"
 other_claude_pids() {  # → the pids of the claude processes in the panes of this session other than the one being retired, one per line
