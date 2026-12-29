@@ -74,6 +74,22 @@ async def rows_doc(st, settings, _live_and_sleeping, save: bool = True) -> dict:
     return {"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]], "rolesError": st.roles.last_error}
 
 
+def with_remote(doc: dict, rows: list[dict], errors: dict[str, str]) -> dict:
+    """The list with other machines' sessions: one more scope per host, each row with `host`; `hostErrors` names a host
+    whose list cannot be read and the word for why."""
+    scopes, groups = list(doc["scopes"]), list(doc["groups"])
+    for name in sorted({r["host"] for r in rows}):
+        group = {"key": f"host:{name}", "title": name, "scope": f"host:{name}",
+                 "sessions": [r for r in rows if r["host"] == name]}
+        scopes.append({"key": f"host:{name}", "title": name, "host": name, "groups": [group]})
+        groups.append(group)
+    return {**doc, "scopes": scopes, "groups": groups, **({"hostErrors": errors} if errors else {})}
+
+
+def with_remote_overview(doc: dict, rows: list[dict]) -> dict:
+    return {**doc, "sessions": [*doc["sessions"], *rows]}
+
+
 def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[str, Callable[[], Awaitable[object]]]:
     """The Overview's answers, each what its GET sends: the routes below serve them, and the page's stream (routes_stream.py) reads them."""
     # the Overview's three stackshot reads, each a command that takes hundreds of milliseconds once its cache expires
@@ -189,9 +205,13 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
     return {"overview": overview, "kept_overview": kept_overview, "quota": quota, "credit": credit, "spend": spend, "bedrock": bedrock}
 
 
-def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
+def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) -> list[Route]:
     async def list_sessions(request: Request) -> Response:
-        return JSONResponse(await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope)))
+        doc = await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope))
+        rows, errors = await remote_rows(request)
+        if rows or errors:
+            doc = with_remote(doc, rows, errors)
+        return JSONResponse(doc)
 
     def answer(name: str):
         async def get(request: Request) -> Response:
@@ -200,7 +220,11 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
 
     async def get_overview(request: Request) -> Response:
         read = reads["kept_overview" if request.query_params.get("cached") == "1" else "overview"]
-        return JSONResponse(await read(), headers={"Cache-Control": "no-store"})
+        doc = await read()
+        rows, _errors = await remote_rows(request, "overview")
+        if rows:
+            doc = with_remote_overview(doc, rows)
+        return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def get_lane_names(request: Request) -> Response:
         return JSONResponse(await st.lane_names.get(), headers={"Cache-Control": "no-store"})

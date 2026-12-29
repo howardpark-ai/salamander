@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
+from sala_web import vmhosts as VM
 from sala_web import sessions as S
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -476,9 +477,12 @@ def _peer_send(env, pid, monkeypatch, tmp_path, text):
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     (tmp_path / "peer-key").write_text("fake-peer-key-for-tests")
     monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer-key"))
+    monkeypatch.setenv("SALA_PEER_OWNER_EMAILS", "user@example.test")
     body = {"text": text, "sessionId": "aaaaaaaa-0000-0000-0000-000000000000"}
     client = TestClient(create_app(env["settings"]))
-    return client.post(f"/api/s/{pid}/send", headers={"X-Sala-Peer-Key": "fake-peer-key-for-tests"}, json=body)
+    return client.post(f"/api/s/{pid}/send", json=body, headers={
+        "X-Sala-Peer-Key": "fake-peer-key-for-tests", "X-Sala-Version": VM.VERSION,
+        "X-Sala-Peer-User": "user@example.test", "X-Sala-Peer-From": "127.0.0.1"})
 
 
 def test_a_peer_s_words_are_typed_into_an_empty_prompt(tmux_env, monkeypatch, tmp_path):

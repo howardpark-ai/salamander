@@ -10,19 +10,60 @@ is unchanged (app.py splats this list where the Route line was).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
+import re
 import time
+from pathlib import Path
 
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
 from . import tmuxio as T
-from .appconst import DUP_WINDOW
+from .appconst import BOX_MAX, DUP_WINDOW
 from .apphelpers import _cross_origin, _err, logged
-from .peer_guard import is_peer, typed_refused
+from .peer_guard import attached_refused, chat_on, is_peer, typed_refused
 
 log = logging.getLogger("sala_web.routes_send")
+
+PEER_SENDS = "peer-sends.json"      # another machine's send ids: "typing" (it may be in the pane) or "sent"
+PEER_SENDS_MAX = 1000
+_SEND_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+_PEER_KEYS = {"text", "sessionId", "uploads", "retry", "replace", "sendId"}
+
+
+def _peer_again_refused(body: dict) -> str | None:
+    """Why the fields of a second try are not right, or None: Retry and Replace only with the send's id."""
+    if "sendId" in body and not (isinstance(body["sendId"], str) and _SEND_ID.fullmatch(body["sendId"])):
+        return "bad send id"
+    if body.get("retry", True) is not True:
+        return "retry is true or absent"
+    if "replace" in body and not (isinstance(body["replace"], str) and len(body["replace"]) <= BOX_MAX):
+        return "replace must be the text the page saw in the input box"
+    if ("retry" in body or "replace" in body) and "sendId" not in body:
+        return "retry and replace take the send's id"
+    return None
+
+
+def _mark_send(path: Path, send_id: str, state: str | None) -> None:
+    """Write what became of `send_id` (None: nothing typed, forget it). On disk: a restart does not type it again."""
+    sent = _sends(path)
+    sent.pop(send_id, None)
+    if state:
+        sent[send_id] = state
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(dict(list(sent.items())[-PEER_SENDS_MAX:])))
+    os.replace(tmp, path)
+
+
+def _sends(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
 
 
 def _peer_stopped(s, session_id: str) -> Response | None:
@@ -34,7 +75,9 @@ def _peer_stopped(s, session_id: str) -> Response | None:
     return None
 
 
-def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> list[Route]:
+def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_patience) -> list[Route]:
+    sends = state_dir / PEER_SENDS
+
     async def send(request: Request) -> Response:
         if _cross_origin(request):
             return _err(403, "cross-origin request refused")
@@ -49,10 +92,21 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
             return _err(400, "body must be JSON")
         # another machine's typing (peer_guard.SEND): words to this very session, at its empty prompt, and no more
         peer = is_peer(request.scope)
-        if peer:
+        if peer and not chat_on():
             if not (isinstance(body, dict) and set(body) == {"text", "sessionId"} and isinstance(body["text"], str)):
                 return _err(400, "send takes text and sessionId")
-            if refused := typed_refused(body["text"]):
+        if peer:
+            if not (isinstance(body, dict) and {"text", "sessionId"} <= set(body) <= _PEER_KEYS
+                    and isinstance(body["text"], str)):
+                return _err(400, "send takes text, sessionId and uploads")
+            if refused := _peer_again_refused(body):
+                return _err(400, refused)
+            attached = body.get("uploads", [])
+            if refused := attached_refused(attached):
+                return _err(400, refused)
+            if attached and not body["text"].strip():
+                body["text"] = ""      # attachments alone: nothing else is typed
+            elif refused := typed_refused(body["text"]):
                 return _err(400, refused)
             if stopped := _peer_stopped(s, body["sessionId"]):
                 return stopped
@@ -79,6 +133,11 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
                 s = session(request)
                 if stopped := _peer_stopped(s, body["sessionId"]):
                     return stopped
+            send_id = body.get("sendId") if peer else None
+            if send_id and (known := _sends(sends).get(send_id)):
+                if known == "sent":
+                    return duplicate()
+                return _err(409, "it may already have been typed there; look before sending it again", why="unknown")
             # the same message to the same pane within DUP_WINDOW seconds is a double submit: refuse the copy. A
             # dialog answer is a copy only while the same dialog is still open or the input box is back ("1" twice
             # to two dialogs in a row is two answers), so that check waits for the capture in _send_locked.
@@ -88,13 +147,19 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
             if repeat and prev[2] is None:
                 return duplicate()
             try:
+                if send_id:
+                    _mark_send(sends, send_id, "typing")   # before any key: a failure from here on is unknown
                 resp, answered = await send_locked(s, pane, text, paths, prev[2] if repeat else None,
                                                   body.get("retry") is True, replace,
                                                   **({"plain_only": True} if peer else {}))
+                if send_id:
+                    _mark_send(sends, send_id, "sent" if resp.status_code == 200 else None)
                 if resp.status_code == 200:
                     if peer:      # who, where and how long, never the words
-                        log.info("peer send accepted: by the peer key, pid %d, session %s, %d characters",
-                                 s.pid, s.session_id, len(text))
+                        action = "replace" if replace is not None else "retry" if body.get("retry") else "send"
+                        what = f"{action}, " if chat_on() else ""   # switched off, the line is as it was
+                        log.info("peer send accepted: by the peer key, %spid %d, session %s, %d characters",
+                                 what, s.pid, s.session_id, len(text))
                     st.last_sent[pane] = (sig, time.monotonic(), answered)
                     if answered is None:      # typed, not a dialog's key
                         now = int(time.time() * 1000)

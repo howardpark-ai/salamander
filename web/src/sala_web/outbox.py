@@ -336,12 +336,14 @@ class Outbox:
         ids.update(line for key, line in self._posting.values() if key == name and line and line not in held)
         return ids
 
-    def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, line: str | None = None) -> tuple[dict, bool]:
+    def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, line: str | None = None,
+            plain: bool = False) -> tuple[dict, bool]:
         """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False."""
         with self._add_lock:
-            return self._add(name, text, uploads, cid, line)
+            return self._add(name, text, uploads, cid, line, plain)
 
-    def _add(self, name: str, text: str, uploads: list[str], cid: str | None, line: str | None) -> tuple[dict, bool]:
+    def _add(self, name: str, text: str, uploads: list[str], cid: str | None, line: str | None,
+             plain: bool) -> tuple[dict, bool]:
         box = self._load(name)
         if cid:
             for e in box:
@@ -351,6 +353,8 @@ class Outbox:
         e = {"id": secrets.token_hex(5), "cid": cid or "", "text": text[:MAX_TEXT], "uploads": list(uploads), "state": HELD, "reason": None,
              "detail": "", "error": "", "created": now, "updated": now, "sentAt": None, "attempts": 0, "resent": False,
              "pasted": False, "pid": None, "procStart": None, "sessionId": ""}
+        if plain:
+            e["plain"] = True     # another machine's words: typed only into an empty prompt (sendcore.py)
         if line:
             e["line"] = line      # this message's line in the chat store (not_read; a cancel voids it)
         box.append(e)

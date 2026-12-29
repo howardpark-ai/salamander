@@ -27,10 +27,25 @@ https://:@PORT@ {
 		reverse_proxy @peer unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock {
 			# set it again: a request that names the header in Connection would reach sala-web without it, past forward_auth
 			header_up X-Sala-Peer-Key {http.request.header.X-Sala-Peer-Key}
+			# the chat of a session is served only where this is loopback (a forwarded port ends there); replaces what was sent
+			header_up X-Sala-Peer-From {remote_host}
 		}
 		# <<< peer <<<
 		# every request, the pages and the terminal alike, is asked of sala-web first: 204 only for the owner's address sent with the proxy key, else 403
-		forward_auth unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock {
+		@remote {
+			query host=*
+			not path /tty /tty/*
+		}
+		forward_auth @remote unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock {
+			uri /api/tty-auth?
+			header_up -Upgrade
+			header_up -Connection
+		}
+		@here not {
+			query host=*
+			not path /tty /tty/*
+		}
+		forward_auth @here unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock {
 			uri /api/tty-auth
 			header_up -Upgrade
 			header_up -Connection
