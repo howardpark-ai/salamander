@@ -186,9 +186,10 @@ def last_reading(s: Settings, names: list[str]) -> dict | None:
 
 def health(s: Settings, names: list[str], now: float) -> dict | None:
     """One machine's last 24 hours of CPU and memory (lib/machinehealth.py `view`); None with no reading. `names` are its
-    names, the present one first. The files of its other names add what is older than the first file's points, unless
-    they are of another install."""
-    docs = [d for d in _health_docs(s, names) if d.get("points")]
+    names. The file read last is the base (a rename leaves the card under either name); the others add what is older
+    than its points, unless they are of another install."""
+    docs = sorted((d for d in _health_docs(s, names) if d.get("points")),
+                  key=lambda d: d.get("last", {}).get("t", 0), reverse=True)
     if not docs:
         return None
     base = docs[0]

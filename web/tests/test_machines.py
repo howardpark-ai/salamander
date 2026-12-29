@@ -546,6 +546,15 @@ def test_two_names_with_one_install_id_are_one_card_under_the_present_name_with_
     assert kept                                                  # its recorded data stays in the file
 
 
+def test_a_card_named_by_the_name_with_the_older_file_still_draws_the_newer_files_points():
+    with world() as w:
+        old, new = point(w.now - 7200, 5.0), point(w.now - 300, 9.0)
+        sampled(w, "eps-host", "one", ago=7000, points=[old])   # the card's name, not read since the rename
+        sampled(w, "zeta-host", "one", points=[new])
+        d = collect(w)
+    assert card(d, "eps-host")["health"]["points"] == [old, new]
+
+
 def test_two_installs_stay_two_cards_and_so_does_a_copied_install_answering_from_two_boots():
     with world() as w:
         sampled(w, "eps-host", "one")
