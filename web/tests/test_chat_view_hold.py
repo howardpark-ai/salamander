@@ -433,7 +433,7 @@ def test_the_strip_reads_the_transcript_no_more_than_the_view_did(pw, monkeypatc
     assert calls == [1]
 
 
-def test_a_tap_on_the_row_releases_the_reply_into_the_chat_and_the_row_is_gone(live, monkeypatch):
+def test_a_tap_on_the_row_has_the_reply_written_afresh_and_the_stored_one_is_never_drawn(live, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_FROM", raising=False)      # the tests' default is the old path (conftest)
     base = time.time() - 600
     live["put"](shifted(peer_lines(), base), notes=False)
@@ -454,10 +454,15 @@ def test_a_tap_on_the_row_releases_the_reply_into_the_chat_and_the_row_is_gone(l
     assert [r["answer"] for r in motion()] == [uuid] and motion()[0]["pressable"] is True
     assert HELD_ANSWER not in repr(thread())
     code, doc = open_(live, uuid)
-    assert code == 200 and doc["ok"] is True and doc["again"] is False and doc["released"] == [uuid]
-    assert motion() == [] and HELD_ANSWER in repr(thread())
+    assert code == 200 and doc["ok"] is True and doc["again"] is False
+    # the row stays until a message is stored
+    assert HELD_ANSWER not in repr(thread()) and [r["answer"] for r in motion()] == [uuid]
     code, doc = open_(live, uuid)
     assert code == 200 and doc["again"] is True
+    number = next(x["seq"] for x in CS.lines(state, live["name"]) if x["id"] == uuid)
+    CS.write_send(state, live["name"], "Take the second one.", send="answer", tapped=number, owner="Rowan",
+                  transcript=live["path"])
+    assert motion() == [] and HELD_ANSWER not in repr(thread()) and "Take the second one." in repr(thread())
     assert open_(live, "not-a-held-reply")[0] == 404
 
 

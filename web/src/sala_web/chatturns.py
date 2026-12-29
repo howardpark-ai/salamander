@@ -104,8 +104,8 @@ _BANG_OUTPUT = ("<bash-stdout>", "<bash-stderr>")
 SALA_MARK = "<!-- sala -->"      # lib/common.sh SALA_MSG_MARK, docs/stackshot-contracts.md interface 2: fixed, the start of every line sala types
 _SALA_MARK_AT_START = re.compile(r"^\s*" + re.escape(SALA_MARK) + r"(?:\s+|$)")
 SCHEDULED_MARK = "[scheduled-turn]"    # a script writes it as the start of a message's text: the turn it starts is a timed one, and shows every reply
-CLICK_TAG = "[open-reply"      # the first word of the turn a click on a "Reply ready" row types (chatopen.py): `[open-reply <first 8 of the reply's uuid>]`
-_CLICK_AT_START = re.compile(r"^\s*\[open-reply [A-Za-z0-9._:-]{1,16}\]")
+CLICK_TAG = "[open-reply"      # the first word of the turn a click on a "Reply ready" row types (chatopen.py): `[open-reply <chatopen.tag>]`
+_CLICK_AT_START = re.compile(r"^\s*\[open-reply [A-Za-z0-9._:-]{1,128}\]")
 
 
 def is_click(text: str) -> bool:
