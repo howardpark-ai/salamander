@@ -553,6 +553,9 @@ def test_typing_is_refused_while_off_on_both_ends(tmp_path, monkeypatch, certifi
         "as said <task-notification>done",
         'mail <cross-session-message from="x">',
         "<b>bold",
+        "[ready-tap] 09:00 ready",
+        "  [open-reply 1a2b3c4d]\nsecret words",
+        "[note] hello",
         "fine\n  <div>",
         "1",
         " 12 \n",
@@ -572,7 +575,10 @@ def test_words_that_are_not_plain_text_are_refused_on_both_ends(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    "text", ["a < b", "use List<int> here", "option 1", "2 apples", "1.5", "what is a system reminder?"]
+    "text",
+    [
+        "a < b", "use List<int> here", "option 1", "2 apples", "1.5", "what is a system reminder?", "see [1] above",
+    ]
 )
 def test_words_that_only_look_close_to_refused_ones_pass(text):
     assert PG.typed_refused(text) is None

@@ -89,6 +89,8 @@ def typed_refused(text: str) -> str | None:
         return "the text holds a tag of the program's own"
     if any(line.lstrip().startswith("<") for line in text.split("\n")):
         return "a line may not start with <"
+    if text.lstrip().startswith("["):  # "[ready-tap]", "[open-reply <id>]": both pages show such a turn as "ready" only
+        return "the text may not start with ["
     if text.strip().isdigit():  # a lone number can answer a prompt that appears as it is typed
         return "a number alone is not sent"
     if any(line.lstrip().startswith(_COMMAND_MARKS) for line in text.split("\n")):
