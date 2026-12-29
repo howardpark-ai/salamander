@@ -57,10 +57,15 @@ Pictures, files, links, cards and every other field are dropped. The page draws 
 Off unless `SALA_PEER_SEND=on` is set on both machines; either one alone refuses. A peer's text goes only to a live session, only at an empty
 prompt: never as the answer to a permission or question dialog, never into shell mode, no line that starts with `!`, `/`, `#` or `&`, no lone `exit`,
 `quit`, `:q` or `:wq` (with or without `!`), no line that starts with `<`, no text that starts with `[`, none of the program's own tags (`<system-reminder>` and the like,
-anywhere in the text), no text that is only digits, no control characters or variation selectors U+E0100 to U+E01EF, no files. A refused and an
+anywhere in the text), no text that is only digits, no control characters or variation selectors U+E0100 to U+E01EF. A refused and an
 accepted send are both logged on the receiving machine, never with the text. Words typed to a session are instructions it may act on with everything that session may do.
 They arrive as the owner's own words, with nothing that says where they came from. Switching typing on makes every copy of the read key a typing key:
 set a fresh peer key at that moment.
+
+Pictures and files go with the words, at most 8 a message, under the same setting and key (`POST /api/upload` there). A png, jpeg, gif or webp is
+judged by its bytes, has the image upload's size limit and a random name. Any other file is 64 MB at most, sent in one request (the chunked routes
+stay closed to the key), and stored not executable in a random folder of the uploads folder under its own name made safe. The disk floor applies,
+no path goes back and the key reads no upload. The session gets the stored path, as with a file attached on its own machine.
 
 ## Not there
 
