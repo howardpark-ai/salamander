@@ -3744,7 +3744,7 @@ function retitle() {
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else if (SalaPeers.isKey(state.selected)) SalaPeers.paintHead(state.selected);
-  else if (state.awayView === state.selected && isAway(state.byName.get(state.selected))) showAway(state.byName.get(state.selected));
+  else if (state.awayView && state.awayView === state.selected) showAway(state.awayRow);
   else {
     const shown = state.selected && shownName(state.selected);
     if (state.selected) setTitle(notLiveTitle(state.selected, refAsked.get(state.selected)));   // with none open the tab keeps its title: this runs at a load too
@@ -3976,6 +3976,7 @@ const isAway = (s) => !!s && !!(s.unreachable || s.movedTo);
 const showAway = (s) => {
   state.current = null;
   state.awayView = s.name;
+  state.awayRow = s;
   const name = shownName(s.name, s), machine = s.unreachable ? SalaHost.tag(s.host) : s.movedTo;
   const tag = tl(s.unreachable ? "app.unreachable.tag" : "ov.row.inOwnVm");
   const note = tl(s.unreachable ? "app.unreachable.note" : "app.moved.note", { name: SalaHost.bare(s.name), machine });
