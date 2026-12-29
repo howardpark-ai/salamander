@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -110,7 +111,7 @@ class Install(unittest.TestCase):
         top = Path(temp.name)
         home, stubs = top / "home", top / "bin"
         (home / ".config/sala-member").mkdir(parents=True)
-        (home / ".config/sala-member/Caddyfile").write_text("")
+        (home / ".config/sala-member/Caddyfile").write_text(f"import {home}/.config/sala-member/routes/*.caddy\n")
         stubs.mkdir()
         (stubs / "systemctl").write_text(f'#!/bin/sh\necho "$*" >>"{top}/systemctl.log"\n')
         (stubs / "gh").write_text("#!/bin/sh\nexit 0\n")
@@ -119,12 +120,22 @@ class Install(unittest.TestCase):
         (top / "picker.py").write_text("")
         env = {"HOME": str(home), "PATH": f"{stubs}:{os.environ['PATH']}", "SALA_JOB_SYSTEMCTL": str(stubs / "systemctl")}
         command = [shutil.which("bash"), str(HERE / "install.sh"), "--repo", REPO, "--picker", str(top / "picker.py"), "--unit", "pick-ready"]
+        units_dir = home / ".config/systemd/user"
+        units_dir.mkdir(parents=True)
+        tracked = top / "tracked-unit"  # as a unit that member/install.sh linked into the checkout
+        tracked.write_text("tracked\n")
+        for name in ("release-daily.service", "release-daily.timer", "pick-ready.service", "app-release-daily.service"):
+            (units_dir / name).symlink_to(tracked)
         for _ in range(2):  # a second run gives the same result
             done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(done.returncode, 0, done.stderr)
         said = (top / "systemctl.log").read_text().split("\n")
         self.assertFalse([line for line in said if "enable" in line or "--now" in line or " start" in line])
-        units = {p.name: p.read_text() for p in (home / ".config/systemd/user").iterdir()}
+        self.assertEqual(tracked.read_text(), "tracked\n")
+        units = {p.name: p.read_text() for p in units_dir.iterdir() if not p.is_symlink()}
+        # member/install.sh stops, disables or relinks units by name: none of ours may be one it names
+        member = (HERE.parent / "member/install.sh").read_text()
+        self.assertFalse([name for name in units if re.search(rf"(?<![\w-]){re.escape(name)}", member)])
         self.assertIn("Environment=PICK_READY_LIVE=no", units["pick-ready.service"])
         self.assertIn(f"installation.py check --repo {REPO}", units["pick-ready.service"])
         self.assertFalse([name for name, text in units.items() if "@" in text.replace("sala-job-failed@%n", "")])
@@ -132,6 +143,25 @@ class Install(unittest.TestCase):
                                 env=env, capture_output=True, text=True).stdout.split("\n")
         self.assertEqual(len(helper), 3)  # the empty reset, ours, and the last line end
         self.assertIn("installation.py", helper[1])
+
+    def test_it_refuses_before_writing_anything(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        top = Path(temp.name)
+        caddyfile = top / ".config/sala-member/Caddyfile"
+        caddyfile.parent.mkdir(parents=True)
+        imports = f"import {top}/.config/sala-member/routes/*.caddy\n"
+        for name in ("picker.py", "a&b.py"):
+            (top / name).write_text("")
+        for why, text, picker in (("routes", "", "picker.py"), ("letters", imports, "a&b.py")):
+            with self.subTest(why):
+                caddyfile.write_text(text)
+                done = subprocess.run([shutil.which("bash"), str(HERE / "install.sh"), "--repo", REPO, "--unit", "pick-ready",
+                                       "--picker", str(top / picker)], env={"HOME": str(top), "PATH": os.environ["PATH"]},
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(why, done.stderr)
+                self.assertFalse((top / ".local").exists() or (top / ".config/systemd").exists())
 
 
 if __name__ == "__main__":

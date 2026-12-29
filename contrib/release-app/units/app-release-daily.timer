@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily at 23:30 Korea time: release-daily.service
+Description=Daily at 23:30 Korea time: app-release-daily.service
 
 [Timer]
 OnCalendar=*-*-* 23:30:00 Asia/Seoul

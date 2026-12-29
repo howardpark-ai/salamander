@@ -26,7 +26,7 @@ alone, with the permissions registered. A token is kept for 5 minutes at most.
 | Job | Unit | Signs in to GitHub with |
 | --- | --- | --- |
 | Queue ready pull requests, merge and deploy them | `NAME.timer`, `NAME-refill.path` | the App |
-| Tag the deployed commit and publish the release | `release-daily.timer` | the App |
+| Tag the deployed commit and publish the release | `app-release-daily.timer` | the App |
 
 stackshot's releases do not move here: they keep running where its existing bot token already is, and a stackshot
 database change stays its owner's to release. No key of stackshot's comes to this node.
@@ -53,6 +53,11 @@ Each of these is needed and none is done by `install.sh`.
 - The picker's own needs: the release engine checkout (`~/stackshot`), a board sign-in for the autonomy check, and the
   public scan with its private list.
 - The daily release needs its deny list (`lib/release-daily.sh`).
+- Not tried: merging a pull request that changes `.github/workflows`. The App has no `workflows` permission, and GitHub
+  may refuse it such a merge or push; then someone else merges those. The permission is left out because it would let
+  the App rewrite the checks that gate `main`.
+- The App can only read commit statuses. `main` requires the `gate` check alone today; if it comes to require a status
+  such as `review` that the releaser has to post, it needs `statuses: write` first.
 - The App is added to the two rulesets, as below.
 - The same jobs are stopped on the machine that runs them now. That machine's checkout then needs another way to follow
   main, because a release deploys only where it runs.
