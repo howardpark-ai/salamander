@@ -1,5 +1,5 @@
 """A session put to sleep for a move into a VM (`sala op sleep --only NAME --for-move VM`, the mark in `<sleep
-dir>.moving/`) is not woken by the page, and what is typed to it is held until a session of that name runs in that VM,
+dir>.moving/`) is not woken by the page, and what is typed to it is held until its conversation runs in that VM,
 then sent there. All values are invented.
 
 The pane is a made-up screen (helpers_outbox_send.py); the VM is a stand-in for the two peer reads.
@@ -52,7 +52,7 @@ def test_a_message_is_held_and_sent_to_the_session_in_the_vm(env):
     m = env.post("after the move").json()["message"]
     time.sleep(0.4)
     assert (m["state"], m["reason"]) == ("held", "asleep") and sent == []
-    rows.append({"machine": "vm-a", "name": NAME, "key": "vm-a:x", "sleeping": None})
+    rows.append({"machine": "vm-a", "sessionId": SID, "key": "vm-a:x", "sleeping": None})
     assert until(lambda: [x["state"] for x in env.msgs()] == ["delivered"])
     time.sleep(0.4)
     assert sent == [("vm-a:x", "after the move")] and env.pane.submitted == []

@@ -151,21 +151,21 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         for i in _box_kept(name, pane):
             st.outbox.update(name, i, keptBox=None)
 
-    async def _to_vm(name: str, mid: str, vm: str, session: str) -> bool:
-        """A message for a session slept for a move goes to the session of that name in the VM, once one runs there: the
+    async def _to_vm(name: str, mid: str, vm: str, conversation: str) -> bool:
+        """A message for a session slept for a move goes to the same conversation in the VM, once it runs there: the
         peer send (peers.py, SALA_PEER_SEND), text only. False: it stays held here. A send with no clear answer is failed,
         never sent twice."""
         e = st.outbox.get(name, mid)
         if e is None or e["uploads"] or not send_on() or typed_refused(e["text"]):
             return False
         rows = (await peers.listing())["rows"]
-        row = next((r for r in rows if r["machine"] == vm and r["name"] == session and not r.get("sleeping")), None)
+        row = next((r for r in rows if r["machine"] == vm and r["sessionId"] == conversation and not r.get("sleeping")), None)
         if row is None:
             return False
         try:
-            status, got = await peers.send(row["key"], e["text"])
+            status, _ = await peers.send(row["key"], e["text"])
         except PR.Failed:
-            status, got = 502, {}
+            status = 502
         if status == 200:
             st.outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="")
             return True
@@ -190,7 +190,7 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 _wait(name, mid, "gone")
                 return
             if s.sleeping or not s.pid:
-                if s.sleeping and (vm := MV.vm_of(settings.sleep_dir, s.session_id)) and await _to_vm(name, mid, vm, s.name):
+                if s.sleeping and (vm := MV.vm_of(settings.sleep_dir, s.session_id)) and await _to_vm(name, mid, vm, s.session_id):
                     continue
                 _wait(name, mid, "asleep")
                 return
