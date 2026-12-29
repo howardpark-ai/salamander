@@ -31,8 +31,10 @@ has started in still shows the first-run screens, so finish them there once.
   is launched on it, and the sign-in watch reports it. The login in the lane's directory does not stand in for it. A
   pane relaunched without that check shows `cat`'s error.
 - The watch does not ask whose account a token is.
-- A job (`sala lane env`, `lane exec`, `SALA_JOB_LANE`) is not handed the token. It runs on the lane only when the
-  directory holds a login of its own, and is refused otherwise.
+- `sala lane exec` hands its command the token in `CLAUDE_CODE_OAUTH_TOKEN`, read from the file, in the command's
+  environment and on no command line. A file it cannot use stops the run with a message that names it.
+- `sala lane env` and `SALA_JOB_LANE` are not handed the token. They run on the lane only when the directory holds a
+  login of its own, and are refused otherwise.
 
 A `settings.json` `env` block replaces the shell's values, so the unsets and the prefix cannot beat it. The `bedrock` and
 `aws-platform` lines therefore also pass their three model pins as `--settings '{"env": {…}}'`, which outranks user settings;
