@@ -15,7 +15,8 @@
    another tab) writes back a text it has not changed since; after a Sign out none writes at all.
 
    The copy is a picture, never the app's page: it lies over the real pane, carries no handler, address or control that works, and goes the moment the real
-   pane has drawn what the server answered. It runs at the end of the body, ahead of the other scripts there.
+   pane has drawn what the server answered. It runs at the end of the body, ahead of the other scripts there but the first rows' (first_rows.py),
+   which may have drawn the real rows while this file was fetched: then no copy of them is drawn.
 
    With a thread's copy goes a plain text box in the composer's place, so typing works before the composer's scripts are in. app.js takes its text as it
    mounts the composer (SalaLastView.hand), the one thing it asks of this file. */
@@ -233,6 +234,7 @@
     if (!kept || kept.lang !== document.documentElement.lang || !fresh(kept)) return;
     const thread = kind === "thread", pane = $(thread ? "#chat-pane" : "#overview-pane"), main = $("#main");
     if (!pane || !main) return;
+    if (!thread && $("#sp-table tbody td:not(.sp-empty)")) return;   // the first rows are in already (first-rows.js)
     // the same ids and classes as the real pane, so every style holds; it comes after the real one, so a lookup by id finds the real one
     const copy = document.createElement("section");
     copy.id = pane.id;

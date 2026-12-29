@@ -196,6 +196,24 @@ def test_the_overviews_sessions_are_on_screen_before_the_server_answers(who, ser
         browser.send("Fetch.disable")
 
 
+def test_the_first_rows_that_beat_the_modules_file_are_not_covered(who, served, browser):
+    put_advanced(served, True)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS})
+    browser.open(served["url"] + "/overview")
+    rows = "#sp-table tbody td:not(.sp-empty)"
+    browser.wait_ready(f"!!document.querySelector('{rows}')")
+    load_held(browser, served, "overview", "*/static/lastview.js\\?*", APP_JS)
+    try:
+        until(browser, "performance.getEntriesByName('overview:rows').length === 1")
+        go_on(browser, "/static/lastview.js")
+        until(browser, "!!window.SalaLastView")
+        assert stored(browser)["views"], "there was a copy to draw"
+        assert browser.evaluate(f"!document.querySelector('{COPY}')")
+    finally:
+        browser.send("Fetch.disable")
+
+
 def test_an_open_record_says_what_the_server_knew(served):
     events = TD.with_server([{"name": "open"}, {"name": "hello"}])
     assert events[0]["server"]["up"] >= 0 and "server" not in events[1]

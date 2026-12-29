@@ -624,7 +624,8 @@ def test_unsent_text_is_kept_per_session_and_the_composer_is_emptied_on_a_switch
     # the Overview round trip: the text is kept while it is shown and back after
     open_drawer(browser)
     tap(browser, "#sidebar a.v3-nav[href='overview']")
-    assert browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{A}')") == "draft for A unsent" and browser.evaluate("getText()") == ""
+    assert browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{A}')") == "draft for A unsent"
+    assert browser.evaluate("getText()") == ""
     tap(browser, table(A))
     assert browser.evaluate("getText()") == "draft for A unsent"
     # a closed app: the tab's sessionStorage gone, the text still there after a reload
