@@ -223,11 +223,11 @@ let mdReplies = 0;   // each one's names get a prefix of their own
 // route at the address that machine's server offered.
 const FAR_ATTRS = new Set(("class id alt title align valign start reversed value type checked disabled colspan rowspan open dir lang " +
   "width height role name").split(" "));
-function farElement(e, tag) {
+const farElement = (e, tag) => {
   const src = tag === "img" ? e.getAttribute("src") || "" : "";
   for (const a of e.getAttributeNames()) if (!(FAR_ATTRS.has(a) || a.startsWith("aria-") || (a === "href" && tag === "a"))) e.removeAttribute(a);
   if (src) e.setAttribute("data-far-src", src);
-}
+};
 function mdSanitize(html) {
   const nodes = DOMPurify.sanitize(html, MD_PURIFY);
   const prefix = `md${++mdReplies}-`;
@@ -3852,8 +3852,8 @@ async function wakeSleeper(name, { how = "button", op = "" } = {}) {
     if (waking.get(name) !== w) return;
     let told = {};
     try {   // another machine's operations are not read from here: the list alone says when it is awake
-      const r = SalaHost.hostOf(name) ? { ok: false } : await fetch(SalaHost.on(`api/spawn/status?op=${encodeURIComponent(w.op)}`, SalaHost.hostOf(name)), { cache: "no-store" });
-      if (r.ok) told = await r.json();
+      const r = SalaHost.hostOf(name) ? null : await fetch(SalaHost.on(`api/spawn/status?op=${encodeURIComponent(w.op)}`, SalaHost.hostOf(name)), { cache: "no-store" });
+      if (r?.ok) told = await r.json();
     } catch { /* the next tick asks again */ }
     await refreshSessions();   // drops this entry and opens the session when it is live again
     if (waking.get(name) !== w) return;
@@ -5283,6 +5283,17 @@ function setTab(tab) {
   updateJump();
   if (tab === "terminal") loadTerminal();
 }
+// a session of another machine: this machine's own terminal view (remote-terminal.html), which shows that session's pane alone. Its pid goes bare,
+// with the host beside it (SalaHost keeps them apart in the page's own ids)
+const loadRemoteTerminal = (s, host) => {
+  const pid = s.pid % 2 ** 32, at = `${s.host}/${pid}/${s.sessionId}`;
+  if (state.termLoadedFor === at && host.querySelector("iframe")) return;
+  state.termLoadedFor = at;
+  if (!(pid > 0) || isSleeping(s)) { host.replaceChildren(el("div", { class: "empty", ...tx("term.remote.asleep") })); return; }
+  const src = `static/remote-terminal.html?${new URLSearchParams({ host: s.host, pid: String(pid), sid: SalaHost.bare(s.sessionId || ""), lang: document.documentElement.lang })}`;
+  host.replaceChildren(el("iframe", { src, title: tl("term.frameTitleFor", { name: SalaHost.bare(s.name) }) }));
+};
+
 function loadTerminal() {
   const s = state.current;
   const host = $("#terminal-pane");
@@ -5294,17 +5305,6 @@ function loadTerminal() {
   host.replaceChildren(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);   // D2Coding 14px, as in the Shell; the key log is the Shell's alone
-}
-
-// a session of another machine: this machine's own terminal view (remote-terminal.html), which shows that session's pane alone. Its pid goes bare,
-// with the host beside it (SalaHost keeps them apart in the page's own ids)
-function loadRemoteTerminal(s, host) {
-  const pid = s.pid % 2 ** 32, at = `${s.host}/${pid}/${s.sessionId}`;
-  if (state.termLoadedFor === at && host.querySelector("iframe")) return;
-  state.termLoadedFor = at;
-  if (!(pid > 0) || isSleeping(s)) { host.replaceChildren(el("div", { class: "empty", ...tx("term.remote.asleep") })); return; }
-  const src = `static/remote-terminal.html?${new URLSearchParams({ host: s.host, pid: String(pid), sid: SalaHost.bare(s.sessionId || ""), lang: document.documentElement.lang })}`;
-  host.replaceChildren(el("iframe", { src, title: tl("term.frameTitleFor", { name: SalaHost.bare(s.name) }) }));
 }
 
 /* ---------- composer ---------- */

@@ -5,7 +5,8 @@
 (() => {
   const q = new URLSearchParams(location.search);
   const host = q.get("host") || "", pid = q.get("pid") || "", sid = q.get("sid") || "";
-  const screen = document.getElementById("screen"), state = document.getElementById("state"), box = document.getElementById("keys");
+  const screen = document.getElementById("screen"), state = document.getElementById("state");
+  const box = /** @type {HTMLTextAreaElement} */ (document.getElementById("keys"));
   SalaI18n.setLang(q.get("lang"));
   state.textContent = tl("term.remote.connecting");
   if (!host || !/^\d+$/.test(pid) || !sid) { state.textContent = tl("term.remote.none"); return; }
