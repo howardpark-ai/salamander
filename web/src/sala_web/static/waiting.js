@@ -42,9 +42,9 @@
   const newCid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   // an older page sent a tap on a ready row as a turn that starts with this tag; a transcript may still hold one, and it is drawn as a short bubble
   // any user turn that starts with the tag, whatever follows (a turn of an older shape too); a message that only mentions it further in is none
-  // the turn a click on a "Reply ready" row types now starts with [open-reply <first 8 of the reply's uuid>] (chatopen.py; the server's chatturns.is_click reads the same shape)
+  // the turn a click on a "Reply ready" row types now starts with [open-reply <chatopen.tag>] (chatopen.py; the server's chatturns.is_click reads the same shape)
   // and is drawn as the same short bubble ("↩ ready": it names no line)
-  const isReadyTapText = (t) => /^\[ready-tap\]/.test(String(t || "")) || /^\s*\[open-reply [A-Za-z0-9._:-]{1,16}\]/.test(String(t || ""));
+  const isReadyTapText = (t) => /^\[ready-tap\]/.test(String(t || "")) || /^\s*\[open-reply [A-Za-z0-9._:-]{1,128}\]/.test(String(t || ""));
   // What the owner sees of a tap's turn, the same text as outbox.py ready_tap_short: "↩ <ref> <line>" (no ref when the turn names none), "↩ ready" when the line is empty.
   // The server gives the transcript's copy of a tap this way already; a page asks here for its own pending turn, and for a turn it is given raw.
   const TAP_MARK = "↩";

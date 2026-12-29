@@ -519,6 +519,7 @@ window.SALA_I18N_EN = {
   "chat.open.noAddresses": "No session is running, so nothing was sent, and the record holds no original message for this reply.",
   "chat.open.noRecord": "Nothing was sent, and the record holds no original message for this reply.",
   "chat.open.noSession": "No session is running, so nothing was sent. The original messages this reply answered:",
+  "chat.open.noWriter": "No session is running, so nothing was sent. The answer stays ready.",
   "chat.open.received": "Received {time}",
   "chat.onit.ready": "Reply ready",
   "chat.onit.tabs": "Chat lists",

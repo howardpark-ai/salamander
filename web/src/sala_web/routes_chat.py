@@ -21,12 +21,14 @@ from . import chatrecord as CREC
 from . import chatsuperseded as CS
 from . import deliveryqueue as DQ
 from . import chatrendered as RN
+from . import chatstore
 from . import chatthread as CTH
 from . import chatview as CV
 from . import itemref as IR
 from . import modbox as MB
 from . import moving as MV
 from . import outbox as OB
+from . import promises as PM
 from . import promisewatch as PWA
 from . import sessions as S
 from . import spawn as SP
@@ -144,9 +146,12 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
     peer_cache: dict = {}      # the strip's read of the open route's own (stripsource.held): a tap is rare, so a cold read of it is no cost to the polls
 
     async def api_chat_open(request: Request) -> Response:
-        # a click on the head "Reply ready" row (chatopen.py): the chat session is asked to write the answer fresh from the chat record. With a live session one prompt is
-        # typed through the outbox (the typed-prompt route's helper, one turn for one reply: the cid is fixed) and the held reply is superseded (chatsuperseded.py); with a
-        # sleeping, dead or missing session nothing is sent or superseded and the answer is the ready route's body, for the page to draw. Same guards as the report.
+        # a click on a "Reply ready" row (chatopen.py): the chat session is asked to write the answer fresh. With a live
+        # session one prompt is typed through the outbox (the typed-prompt route's helper). A held send or peer reply is
+        # a stored draft: the prompt carries it, and it is superseded only when the fresh message is stored
+        # (chatstore.write_send). Any other held reply is written from the chat record and superseded at the tap (the
+        # cid is fixed: one turn for one reply). With a sleeping, dead or missing session nothing is sent or superseded
+        # and the answer is the ready route's body, for the page to draw. Same guards as the report.
         if _cross_origin(request):
             return _err(403, "cross-origin request refused")
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
@@ -180,15 +185,23 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                 return 200, {"ok": True, "again": True, "opened": uuid}      # opened already: no new turn
             if sess is not None:      # a held reply of a turn another session started (the chat's hold, chatview.holds): the tap releases it, and the chat draws it
                 held = SS.held(sess, settings.projects_dir, state_dir, time.time(), peer_cache, CC._FACTS, CC._LOCK, owner)
-                ids = PWA.release_ids(state_dir, name, held, uuid)
-                if ids is not None:
-                    CS.add(state_dir, ids, key="released")
-                    try:      # the uuid the thread draws the tapped reply under: the page goes there
-                        at = PWA.drawn_ids(state_dir, name, {uuid}, sess, settings.projects_dir, owner, {}).get(uuid, uuid)
-                    except Exception as e:      # noqa: BLE001 - the release is written: the page then aims at the store's own id
-                        log.warning("chat/open: the released reply's place not read: %s", type(e).__name__)
-                        at = uuid
-                    return 200, {"ok": True, "again": False, "opened": uuid, "released": ids, "at": at}
+                got = PWA.draft_ids(state_dir, name, held, uuid)
+                # a stored draft: the session writes it afresh, and the draft itself is never drawn
+                if got is not None:
+                    drafts, ids = got
+                    if not live:      # nobody to write it: nothing is sent, and the row stays
+                        return 200, {"uuid": uuid, "items": [], "no_addresses": True, "session": False, "draft": True}
+                    now = time.time()
+                    if drafts[-1] in chatstore.writing(state_dir, name, path, now):
+                        return 200, {"ok": True, "again": True, "opened": uuid}
+                    lines = [d for d in chatstore.lines(state_dir, name) if d.get("id") in drafts]
+                    kept = {k for d in lines for k in (d["id"], *(d.get("kept") or []))}
+                    promises = [(r["id"], (r.get("asked") or {}).get("title") or r.get("text") or "")
+                                for _, r in PM.open_of(state_dir, name) if r["id"] in kept]
+                    # the cid: one turn for two presses at once, a new one for a retry
+                    taps = sum(1 for t in CS.taps(state_dir) if drafts[-1] in t[1])
+                    text = CO.build_drafts(uuid, lines, promises, int(now * 1000), TZ.zone())
+                    return {"cid": f"open-{uuid}-{taps}", "text": text, "drafts": drafts, "ids": ids, "at": now}
             first = frozenset()
             if sess is not None:      # a session that is not listed at all has no transcript to read the queue from: the original is still given back
                 queue = CC.held(path, owner, state_dir)
@@ -213,12 +226,14 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         if why := MV.why(state_dir, sess.name if sess is not None else name):
             return _err(409, why)
         try:
-            text = CO.build(uuid, got["items"], int(time.time() * 1000), TZ.zone())
-            view = await enqueue(sess.name if sess is not None else name, sess, text, [], "open-" + uuid)
+            text = got.get("text") or CO.build(uuid, got["items"], int(time.time() * 1000), TZ.zone())
+            cid = got.get("cid") or "open-" + uuid
+            view = await enqueue(sess.name if sess is not None else name, sess, text, [], cid)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         try:
-            await run_in_threadpool(lambda: CS.add(state_dir, got["first"]))
+            await run_in_threadpool(lambda: CS.add_tap(state_dir, got["drafts"], got["ids"], CO.tag(uuid), now=got["at"]) if "drafts" in got
+                                    else CS.add(state_dir, got["first"]))
         except OSError:
             return _err(500, "the click could not be written")
         message = {"state": view.get("state"), "id": view.get("id")} if isinstance(view, dict) else None
