@@ -71,7 +71,7 @@ def test_the_vm_row_reads_as_a_local_one(machines, served, width):
     browser, url = served
     browser.width = width
     advanced_on({"settings": machines[0].state.settings})
-    browser.open(url + "/overview")
+    browser.open(url + "/agents")
     browser.wait_ready()
     row = "[...document.querySelectorAll('#sp-table tbody tr')].map((t) => t.textContent).join('|')"
     until(browser, f"({row}).includes('{TAG}') && ({row}).includes('{BOARD}')")
