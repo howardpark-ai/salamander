@@ -109,7 +109,7 @@ cp "$SS/stackshot/core/config.py" "$T/config.kept"; cp "$T/shipped.py" "$SS/stac
 r=$(SALA_INBOX_CLIENT=$C FAKE_SS_URL=$REMOTE helper mode); [ "$r" = server ] && ok "a box with no config file of its own (the client reads the shipped example): its push_mode is nobody's choice, the URL rule decides" || bad "shipped example: $r"
 cp "$T/config.kept" "$SS/stackshot/core/config.py"
 r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=local FAKE_SS_URL=$REMOTE helper mode); [ "$(head -n1 <<< "$r")" = files ] && grep -q 'SALA_INBOX_MODE=server' <<< "$r" && ok "push_mode=local with a client URL on another machine: files, and it says why and what to set" || bad "local+remote says: $r"
-r=$(SALA_INBOX_CLIENT=$C FAKE_SS_URL= helper mode); [ "$(head -n1 <<< "$r")" = files ] && grep -q 'cannot tell' <<< "$r" && ok "no server address at all: files, and it says it cannot tell" || bad "no url: $r"
+r=$(SALA_INBOX_CLIENT=$C FAKE_SS_URL='' helper mode); [ "$(head -n1 <<< "$r")" = files ] && grep -q 'cannot tell' <<< "$r" && ok "no server address at all: files, and it says it cannot tell" || bad "no url: $r"
 printf '[client]\nurl = "%s"\npush_mode = "local"\n' "$REMOTE" > "$T/cfg.toml"
 r=$(STACKSHOT_CONFIG=$T/cfg.toml helper mode | head -n1); [ "$r" = files ] && ok "no client to ask: push_mode of the config file (local is files, whatever the URL)" || bad "toml local: $r"
 printf '[client]\nurl = "http://localhost:9"\npush_mode = "server"\n' > "$T/cfg.toml"
