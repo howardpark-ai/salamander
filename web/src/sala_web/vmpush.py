@@ -35,7 +35,6 @@ from urllib.parse import urlsplit
 
 from starlette.concurrency import run_in_threadpool
 
-from . import chatturns as CT
 from . import notify as NF
 from . import webpush as WP
 from .config import sala_setting
@@ -50,10 +49,10 @@ SECONDS = 5.0  # the whole of one ask
 BYTES = 256 << 10
 MAX_VMS = 8
 MAX_EVENTS = 200
-WHO_MAX = 80
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
-_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S*|www\.\S*|<[^<>]*>")
+# a session name that may be a title: no dot, colon, slash or bracket, so it can never read as an address or a tag
+_TITLE = re.compile(r"[\w -]{1,64}")
 
 
 # ── the far end ──────────────────────────────────────────────────────────────
@@ -93,7 +92,7 @@ class Reader:
 
 # ── this end ─────────────────────────────────────────────────────────────────
 class VM(NamedTuple):
-    name: str
+    label: str  # the file's "name"
     host: str
     port: int
     key_file: str
@@ -127,15 +126,7 @@ def configured() -> list[VM]:
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         log.warning("%s cannot be read as a list of machines", FILE_ENV)
         return []
-    return list({v.name: v for v in found}.values())
-
-
-def _words(v: object, limit: int) -> str:
-    """Their text as one plain line: no address, tag or character that is not printed."""
-    if not isinstance(v, str):
-        return ""
-    v = _ADDRESS.sub("", v[: limit * 4])
-    return CT._clip("".join(c for c in v if c.isprintable() or c.isspace()), limit)
+    return list({v.label: v for v in found}.values())
 
 
 def clean(doc: object) -> list[dict]:
@@ -164,7 +155,7 @@ def clean(doc: object) -> list[dict]:
                 "chat": x.get("chat") is True,
                 "kind": kind,
                 "ts": ts,
-                "who": _words(x.get("who"), WHO_MAX),
+                "who": who if isinstance(who := x.get("who"), str) and _TITLE.fullmatch(who) else "",
             }
         )
     return out
@@ -212,23 +203,23 @@ class Watch:
 
     async def _load(self, vm: VM, mode: str) -> None:
         try:
-            self._latest[vm.name] = await run_in_threadpool(fetch, vm, mode)
+            self._latest[vm.label] = await run_in_threadpool(fetch, vm, mode)
         except Exception as e:  # only the type is said: an error's text could hold what was sent
-            if vm.name not in self._down:
-                self._down.add(vm.name)
-                log.warning("push: no events from %s: %s", vm.name, type(e).__name__)
+            if vm.label not in self._down:
+                self._down.add(vm.label)
+                log.warning("push: no events from %s: %s", vm.label, type(e).__name__)
             return
-        self._down.discard(vm.name)
+        self._down.discard(vm.label)
 
     def poll(self, mode: str) -> dict[str, list[dict]]:
         """Starts an ask of every machine that has none out, and gives each one's last answer without waiting: {name:
         events}."""
         vms = configured()
         for vm in vms:
-            task = self._tasks.get(vm.name)
+            task = self._tasks.get(vm.label)
             if task is None or task.done():
-                self._tasks[vm.name] = asyncio.create_task(self._load(vm, mode))
-        return {vm.name: self._latest.get(vm.name, []) for vm in vms}
+                self._tasks[vm.label] = asyncio.create_task(self._load(vm, mode))
+        return {vm.label: self._latest.get(vm.label, []) for vm in vms}
 
     def stop(self) -> None:
         for task in self._tasks.values():

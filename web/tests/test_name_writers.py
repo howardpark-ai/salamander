@@ -16,7 +16,7 @@ WRITER = re.compile(r"""["'`]s/["'`$]|["'`]s/["'`]\s*\+|\bf["']s/\{""")
 # per file, the substrings a line may hold: what makes the writer an id (or the hook's own answer), never a bare name
 ALLOWED = {
     "routes_pages.py": ['"s/" + quote(row["id"]'],
-    "notify.py": ['"s/" + quote(s.agent_id'],
+    "notify.py": ['"s/" + quote(s.agent_id', '"s/" + quote(agent_id'],
     "static/address.js": ['"s/" + encodeURIComponent(ref)'],   # the fallback of `path`, which the hook above it answers first outside Advanced
     "static/app.js": ['"s/" + encodeURIComponent(s.agentId)', 'test(name)) return "s/" + name', "viewHref("],
     "static/sessions.js": ["viewHref("],

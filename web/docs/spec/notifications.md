@@ -99,4 +99,7 @@ On the **page machine**, `SALA_PUSH_VMS_FILE` names a JSON file, read at every t
 - Each machine is asked on its own. A reply rings once, over a restart of either side or an outage; one older than 6 hours
   rings no more.
 - A tap opens `s/<agent id>?host=<name>`, or `chat?host=<name>` for that machine's chat session.
+- A machine rings five times a minute at most and a session there once in 30 seconds; what is over waits. A reply timed
+  more than five minutes ahead is refused. The title is the session's name when it holds only letters, digits, `_`, `-` and
+  spaces, else the machine's name.
 - Not covered: Your move items of that machine, and withdrawing its notice once the conversation was opened.

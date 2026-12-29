@@ -86,6 +86,12 @@ from . import sessionref as SR
 from . import tz as TZ
 
 STATE_FILE = "push-state.json"
+# what another machine may make this one send: its answers are not trusted (vmpush.py)
+VM_WINDOW_S = 60.0
+VM_RINGS = 5                  # rings of one machine in VM_WINDOW_S; the rest wait for a later tick
+VM_SESSION_GAP_S = 30.0       # between two rings of one session there
+VM_HELD = 10                  # kept of one machine through quiet hours, so it cannot push out the others
+VM_AHEAD_S = 300.0            # a reply timed further ahead is refused: it would never age out of the state
 TICK_S = 5.0
 START_GRACE_S = 20.0          # after a start, the open pages need a moment to say they are visible
 PRESENCE_TTL_S = 25.0         # a visible page says so every 10 s (static/v3-push.js)
@@ -370,6 +376,9 @@ class Notifier:
         if quiet_now:
             for e in events:
                 state["held"] = [h for h in state["held"] if h["tag"] != e["tag"]] + [e]
+            for machine in vms or ():
+                theirs = [h for h in state["held"] if h["tag"].startswith(f"sala-chat:{machine}:")]
+                state["held"] = [h for h in state["held"] if h not in theirs[:-VM_HELD]]
             state["held"] = state["held"][-HELD_MAX:]
             batches = []
         else:
@@ -607,19 +616,27 @@ class Notifier:
         if not vms:
             return []
         first = state.setdefault("vms", {})
-        out = []
-        for name, events in vms.items():
-            floor = max(state["since"], first.setdefault(name, self.now()), self.now() - MAX_AGE_S)
-            for e in events:
-                key, at = f"vm:{name}:{e['id']}", e["ts"] / 1000
+        rang = state.setdefault("vm_rang", {})     # machine -> [[when, session]] of the last VM_WINDOW_S
+        out, now = [], self.now()
+        for machine, events in vms.items():
+            floor = max(state["since"], first.setdefault(machine, now), now - MAX_AGE_S)
+            recent = rang[machine] = [r for r in rang.get(machine, []) if now - r[0] < VM_WINDOW_S]
+            timely = [e for e in events if e["ts"] / 1000 <= now + VM_AHEAD_S]
+            newest = {e["agent"]: e for e in sorted(timely, key=lambda e: e["ts"])}
+            for e in sorted(newest.values(), key=lambda e: e["ts"]):
+                key, at = f"vm:{machine}:{e['id']}", e["ts"] / 1000
                 if at < floor or key in state["done"]:
                     continue
+                if len(recent) >= VM_RINGS or any(a == e["agent"] and now - t < VM_SESSION_GAP_S for t, a in recent):
+                    continue      # not marked done: it rings at a later tick
                 state["done"][key] = at
                 if not (prefs.scheduled if e["kind"] == "scheduled" else prefs.replies != "off"):
                     continue
-                url = f"{'chat' if e['chat'] else 's/' + quote(e['agent'], safe='')}?host={name}"
-                out.append({"kind": e["kind"], "key": key, "tag": f"sala-chat:{name}:{e['agent']}", "url": url,
-                            "who": e["who"] or name, "line": ""})
+                recent.append([now, e["agent"]])
+                agent_id = e["agent"]     # that machine's permanent id of the session, never its name
+                url = ("chat" if e["chat"] else "s/" + quote(agent_id, safe="")) + f"?host={machine}"
+                out.append({"kind": e["kind"], "key": key, "tag": f"sala-chat:{machine}:{e['agent']}", "url": url,
+                            "who": e["who"] or machine, "line": ""})
         return out
 
     def _by_store(self, s, prefs: Prefs) -> bool:

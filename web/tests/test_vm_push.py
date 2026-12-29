@@ -154,13 +154,12 @@ def test_only_the_listed_fields_are_taken_and_no_text_of_theirs():
         "agent": "ag1",
         "kind": "reply",
         "ts": 5,
-        "who": "see https://evil.example/x <img src=x> now\u202e " + "w" * 500,
+        "who": "quay-main",
         "line": "words of theirs",
         "url": "https://evil.example",
     }
     (got,) = VP.clean({"events": [ok]})
-    assert set(got) == {"id", "agent", "chat", "kind", "ts", "who"}
-    assert got["who"].startswith("see now w") and len(got["who"]) <= VP.WHO_MAX and "\u202e" not in got["who"]
+    assert set(got) == {"id", "agent", "chat", "kind", "ts", "who"} and got["who"] == "quay-main"
     bad = [
         {**ok, "id": "a/b"},
         {**ok, "agent": "a?host=x"},
@@ -359,3 +358,49 @@ def test_a_reply_on_a_real_far_app_is_fetched_and_rings_here(tmp_path, far, here
     (got,) = tick(here, {"vm-a": events}, later=5)
     assert (got["title"], got["body"]) == (NAME, "New reply")
     assert got["url"] == f"s/{NAME}?host=vm-a"
+
+
+@pytest.mark.parametrize(
+    "name", ["w<i>ww.evil.example", "www.evil.example", "https://evil.example", "a\u202eb", "x" * 65, 7]
+)
+def test_a_name_that_could_read_as_an_address_is_no_title(here, name):
+    tick(here, {"vm-a": []})
+    (event,) = VP.clean({"events": [far_event(here, who=name)]})
+    assert event["who"] == ""
+    (got,) = tick(here, {"vm-a": [event]})
+    assert got["title"] == "vm-a"
+
+
+def test_one_answer_cannot_send_many_pushes_and_the_rest_ring_later(here):
+    tick(here, {"vm-a": [], "vm-b": []})
+    flood = [far_event(here, f"r-{n}", agent=f"ag{n}") for n in range(VP.MAX_EVENTS)]
+    got = tick(here, {"vm-a": flood, "vm-b": [far_event(here)]})
+    assert len(got) == NF.VM_RINGS + 1  # the other machine's still rings
+    assert tick(here, {"vm-a": flood}) == []
+    assert len(tick(here, {"vm-a": flood}, later=NF.VM_WINDOW_S)) == NF.VM_RINGS
+
+
+def test_one_session_there_rings_once_in_a_while(here):
+    tick(here, {"vm-a": []})
+    many = [far_event(here, f"r-{n}") for n in range(50)]
+    assert len(tick(here, {"vm-a": many})) == 1
+    later = far_event(here, "r-next")
+    later["ts"] += 2000
+    assert tick(here, {"vm-a": [later]}) == []
+    assert len(tick(here, {"vm-a": [later]}, later=NF.VM_SESSION_GAP_S)) == 1
+
+
+def test_a_machine_cannot_fill_what_quiet_hours_keep(here):
+    tick(here, {"vm-a": []})
+    here.set(quiet="00:00-23:59")
+    for n in range(10):
+        tick(here, {"vm-a": [far_event(here, f"r-{n}-{i}", agent=f"ag{n}-{i}") for i in range(5)]}, later=61)
+    assert len(json.loads(here.notifier.path.read_text())["held"]) == NF.VM_HELD
+
+
+def test_a_reply_timed_far_ahead_is_refused_and_not_saved(here):
+    tick(here, {"vm-a": []})
+    event = far_event(here)
+    event["ts"] += 10**10
+    assert tick(here, {"vm-a": [event]}) == []
+    assert not [k for k in json.loads(here.notifier.path.read_text())["done"] if k.startswith("vm:")]
