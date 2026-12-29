@@ -103,6 +103,23 @@ def released_at(state_dir) -> dict:
     return dict(_entry(state_dir, f, (st.st_size, st.st_mtime_ns, st.st_ino))[3])
 
 
+def last_tap(state_dir) -> float:
+    """Epoch seconds of his newest tap on a ready row, of either kind; 0 for none, or when the log cannot be read."""
+    newest = 0.0
+    try:
+        with open(Path(state_dir) / FILE, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and isinstance(d.get("t"), (int, float)) and not isinstance(d["t"], bool):
+                    newest = max(newest, d["t"])
+    except OSError:
+        return 0.0
+    return newest
+
+
 def _trimmed(old: bytes, more: int, released: bool) -> bytes:
     """The log `old` made ready for a line of `more` bytes that is a release or not: each kind past its cap keeps its newest half, the order kept."""
     rows = old.splitlines(keepends=True)

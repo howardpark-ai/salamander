@@ -45,6 +45,7 @@ or was withdrawn is deliveryqueue.send_states over these lines (`send_states`). 
 ready: the first answer or news send (not an interim one) of a later turn that brings back work the scheduled turn
 started (chatreturns.py) is stored `at_once` too, while no send names that turn yet. `summary_of` on a send holds the
 id of the scheduled message it is the summary of; one such send closes it.
+A send that would wait is also stored `at_once` while the owner is in the chat (chatactive.py).
 
 LIMITS AND NAMES. The live file stays under ROLL_BYTES (8 MiB) and holds no day older than ROLL_DAYS (90): past either, the writer (right after it wrote its line, still
 under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip, byte for byte, and keeps the newest lines, at most KEEP_BYTES, in the live file. `seq`
@@ -82,6 +83,7 @@ import unicodedata
 import zlib
 from pathlib import Path
 
+from . import chatactive as CA
 from . import chatrecord as RC
 from . import chatsuperseded as SUP
 from . import config as CFG
@@ -1097,6 +1099,8 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         except Exception as e:      # as above
             log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
 
+    seen: dict[str, bool] = {}      # what `chatactive` saw, for a send that would have waited
+
     def repeats(r: dict) -> bool:
         named = {k for k in r.get("kept") or [] if k not in ids_of(r, "inherited")}      # a promise taken over from a folded answer is no --to
         named.update(filter(None, str(r.get("reply_to") or "").split(",")))
@@ -1121,6 +1125,10 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             extra["summary_of"] = owed
         if scheduled or owed or _at_once(root, session, raw, code, ts_ms, marks):
             extra["at_once"] = True
+        else:      # it would wait on its row: not while he is in the chat
+            seen.update(CA.look(root, _typed_ms(raw), ts_ms))
+            if CA.shows(seen):
+                extra["at_once"] = True
         return None
 
     def declare(raw: list[dict]) -> None:
@@ -1162,6 +1170,8 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         PM.open_for(root, session, line, stem)
     rid = append(root, session, frm=session, to="user", body=body, label="pre-answer" if interim else "answer" if send == "answer" else None, src="send",
                  ts_ms=ts_ms, zone=zone, kept=kept, extra=extra, once=once, within=opened if interim else None, strict=True)
+    if seen and not had:
+        CA.note(root, rid, seen)
     return rid, not had
 
 
@@ -1193,6 +1203,11 @@ def _owed(raw: list[dict], returned: list[str]) -> str | None:
         return None
     had = {r.get("summary_of") for r in raw if r.get("src") == "send" and r.get("status") == "ok"}
     return next((i for i in returned if i not in had), None)
+
+
+def _typed_ms(raw: list[dict]) -> int:
+    """When the owner's newest message among the lines `raw` was stored, epoch ms; 0 for none."""
+    return max((r["ts"] for r in _fold(raw) if r.get("kind") == "text" and type(r.get("ts")) is int and chat_code(r) == "owner"), default=0)
 
 
 def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, marks: tuple[int, int]) -> bool:
