@@ -50,6 +50,7 @@ SIDES: dict[str, str] = {
         "/api/spend", "/api/bedrock-key", "/api/schedules", "/api/schedules/{job}/runs", "/api/machines", "/api/harness", "/api/usage",
         "/api/usage/digest", "/api/usage/replies", "/api/jobs", "/api/jobs/{job}/runs", "/api/jobs/{job}/switch", "/api/jobs/{job}/run",
         "/api/search", "/api/lanes/{lane}",
+        "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send",
         "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/s/{pid:int}/stream", "/api/stream",
         "/api/s/{pid:int}/send", "/api/s/{pid:int}/stop", "/api/s/{pid:int}/send-now", "/api/s/{pid:int}/dialog",
         "/api/s/{pid:int}/logincard", "/api/s/{pid:int}/logincard/open", "/api/s/{pid:int}/logincard/code", "/api/s/{pid:int}/logincard/rearm",
@@ -67,6 +68,18 @@ SIDES: dict[str, str] = {
         "/api/debug/{kind}",
     ), SESSION),
 }
+
+
+# Other machines' sessions (peers.py). With SALA_PEERS_FILE set on the machine that draws the screens, these are the
+# screens': it holds the
+# peers' keys and collects, so moving the collecting there is a setting and a new proxy configuration (split.py), not a
+# change here
+PEER_SEND = "/api/peers/{key}/send"   # the one of them that takes a POST
+PEERS = ("/api/peers", "/api/peers/{key}/transcript", PEER_SEND)
+
+
+def placed(peers_here: bool) -> dict[str, str]:
+    return {**SIDES, **dict.fromkeys(PEERS, SCREEN)} if peers_here else SIDES
 
 
 def side_of(path: str) -> str:

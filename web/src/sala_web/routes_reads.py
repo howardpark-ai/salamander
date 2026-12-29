@@ -31,6 +31,7 @@ from . import transcript as TR
 from . import usage as USG
 from . import usage_digest as USGD
 from .config import sala_setting
+from .peer_guard import is_peer
 
 
 LAST_ANSWER_GRACE = 0.005  # a cache that is still fresh answers well inside this; a longer read is left to run for the next ask
@@ -59,15 +60,16 @@ class LastAnswer:
         return self._last[0]
 
 
-async def rows_doc(st, settings, _live_and_sleeping) -> dict:
-    """GET /api/sessions' answer."""
+async def rows_doc(st, settings, _live_and_sleeping, save: bool = True) -> dict:
+    """GET /api/sessions' answer. `save=False` (a peer's ask): the read markers are not touched."""
     live = await run_in_threadpool(_live_and_sleeping)
     # the role and project lists as last read, refreshed behind the answer: a queued operation that ended since (or a project the page changed) is waited for
     ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
     r = await st.roles.listed(ended)
     S.keep_board_pair(live, r, await run_in_threadpool(S.load_registry_rows, settings.sala_state_dir / "sessions.json"))
     scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.listed_types(ended))
-    await run_in_threadpool(st.read_state.annotate, scopes)   # sets each session's "unread_count" and "unread"
+    # sets each session's "unread_count" and "unread"
+    await run_in_threadpool(st.read_state.annotate, scopes, None, save)
     # "groups" is the same projects as a flat list, for clients that predate scopes
     return {"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]], "rolesError": st.roles.last_error}
 
@@ -189,7 +191,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
 
 def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
     async def list_sessions(request: Request) -> Response:
-        return JSONResponse(await rows_doc(st, settings, _live_and_sleeping))
+        return JSONResponse(await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope)))
 
     def answer(name: str):
         async def get(request: Request) -> Response:

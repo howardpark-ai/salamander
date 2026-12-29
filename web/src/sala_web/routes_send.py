@@ -19,6 +19,7 @@ from starlette.routing import Route
 from . import tmuxio as T
 from .appconst import DUP_WINDOW
 from .apphelpers import _cross_origin, _err, logged
+from .peer_guard import is_peer, typed_refused
 
 
 def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> list[Route]:
@@ -34,6 +35,17 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
             body = await request.json()
         except ValueError:
             return _err(400, "body must be JSON")
+        # another machine's typing (peer_guard.SEND): words to this very session, at its empty prompt, and no more
+        peer = is_peer(request.scope)
+        if peer:
+            if not (isinstance(body, dict) and set(body) == {"text", "sessionId"} and isinstance(body["text"], str)):
+                return _err(400, "send takes text and sessionId", why="shape")
+            if body["sessionId"] != s.session_id:
+                return _err(409, "that process is another session now; nothing sent", why="notLive")
+            if refused := typed_refused(body["text"]):
+                return _err(400, refused, why="text")
+            if s.status == "waiting":
+                return _err(409, "the session is waiting on an answer; nothing typed", why="dialog")
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
         names = body.get("uploads") or []
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
@@ -63,7 +75,8 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
                 return duplicate()
             try:
                 resp, answered = await send_locked(s, pane, text, paths, prev[2] if repeat else None,
-                                                  body.get("retry") is True, replace)
+                                                  body.get("retry") is True, replace,
+                                                  **({"plain_only": True} if peer else {}))
                 if resp.status_code == 200:
                     st.last_sent[pane] = (sig, time.monotonic(), answered)
                     if answered is None:      # typed, not a dialog's key

@@ -35,4 +35,4 @@ class ScreenOnly:
 
     @staticmethod
     def serves(method: str, path: str) -> bool:
-        return (method, path) == ("GET", split.OWNER_ASK) or split.screen_serves(method, path)
+        return (method, path) == ("GET", split.OWNER_ASK) or split.screen_serves(method, path, split.placed())

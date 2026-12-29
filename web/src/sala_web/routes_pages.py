@@ -139,6 +139,9 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         """Where a /s/<ref> goes with Advanced off, or None when it is the page: a session's name is never an address there (a name is renamed and reused).
         The chat session, by its name or an old one, is /chat; another session is /s/<its id>; a name the registry does not know is /chat. An id (the whole
         id, or a unique hex prefix) is the page itself."""
+        # another machine's session (peers.py): its key is the address, there is no id here to send it to
+        if name.startswith("peer:"):
+            return None
         rows = S.load_registry_rows(settings.sala_state_dir / "sessions.json")
         row = SR.find(rows, name)
         if row is None:

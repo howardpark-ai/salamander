@@ -7,6 +7,8 @@ ADMIN routes, the Machines and Usage analysis pages and their data, ask owner.Ow
 answer "admin" for the identity, so an ordinary member and a person whose role is not known are refused. It is asked with no owner list too. The Runners
 page is the board's own: the board refuses it and its data to anyone but its admin, and this server has no route of it.
 
+A request with the peer key (peer_guard.py) was already held to its own short list and passes here.
+
 The sign-in guard (signin_guard.py) is a separate, earlier question, "is there an identity at all"; this one is "is it the owner's".
 """
 
@@ -21,6 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from . import owner as OW
 from . import refusal_log
 from .door import is_app_door, is_key_door
+from .peer_guard import is_peer
 
 OPEN = "open"            # anyone the proxy and the sign-in guard let through: the pages and doors a sign-in itself needs, and the app's public files
 APP_DOOR = "app-door"    # open on the app-only door and on the key door with the proxy's key (door.py), else the owner's: the app's update
@@ -39,7 +42,8 @@ LEVELS: dict[str, str] = {
         "/app-signin/done", "/.well-known/assetlinks.json",
     ), OPEN),
     **dict.fromkeys(("/app-update/latest", "/app-update/apk"), APP_DOOR),
-    **dict.fromkeys(("/machines", "/usage", "/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies"), ADMIN),
+    **dict.fromkeys(("/machines", "/usage", "/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies",
+                    "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send"), ADMIN),
     **dict.fromkeys((
         "/", "/overview", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
         "/jobs", "/search", "/find", "/list", "/schedules", "/s/{name:path}", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}", "/terminal",
@@ -108,7 +112,7 @@ class AccessGate:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
-        if kind not in ("http", "websocket") or (not self.owners.gated() and OW.owners() is None):
+        if kind not in ("http", "websocket") or is_peer(scope) or (not self.owners.gated() and OW.owners() is None):
             await self.app(scope, receive, send)
             return
         level = level_of(self.routes, scope)

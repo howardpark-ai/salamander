@@ -456,6 +456,24 @@ sends the identity header or a key header without a matching key has the identit
 cookie) is judged as before. Do not point `SALA_OWNER_IDENTITY_HEADER` at a header that a sign-in door above also sends, because that door would then need the key too.
 An empty or unreadable key file fails closed for this path only: no request passes the key check, and one log line (never the secret) says so.
 
+## The peer key
+
+A second machine of the same person can read this one's session list and chats with a key that opens nothing else. It is off by default.
+`SALA_PEER_KEY_FILE` names a file with the secret; the caller sends it in `X-Sala-Peer-Key`, and needs no owner address.
+
+With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain text (`web/docs/spec/peers.md`, *Typing*); off by default.
+
+With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
+`GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
+`web/src/sala_web/peer_guard.py`. A peer's read of the session list leaves the unread marks as they were.
+
+The header alone makes a request a peer request, so it is refused (401) with the setting unset, with an empty, unreadable or wrong key, and
+when the two key files hold the same secret. The file is read again when its modification time changes: emptying it switches the peer off.
+On the key door a request needs the relay's key first, so a peer is not served there.
+
+A front proxy that asks sala-web before it passes a request on (`forward_auth`) must pass a request with `X-Sala-Peer-Key` to sala-web
+alone, without asking first and never to the terminal; asked first, sala-web refuses it. `contrib/member/install.sh --peer-key-file` does this.
+
 ## Under a path prefix
 
 The app can be one path of a site, for example `https://sala.example.com/sessions/`, behind a reverse proxy that **strips the prefix** before it reaches

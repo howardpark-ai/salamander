@@ -3557,6 +3557,7 @@ function retitle() {
   else if (on("board-open")) boardTitle();
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
+  else if (SalaPeers.isKey(state.selected)) SalaPeers.paintHead(state.selected);
   else {
     const shown = state.selected && shownName(state.selected);
     if (state.selected) setTitle(notLiveTitle(state.selected, refAsked.get(state.selected)));   // with none open the tab keeps its title: this runs at a load too
@@ -3676,14 +3677,18 @@ function selectSession(name, { force = false } = {}) {
   if (switching) {
     if (!early) chatScroll.pinned = true;   // opening a session lands at the bottom; a thread already on screen keeps the reader's place
     leaveComposer();  // the old one's draft is kept
-    if (state.selected && !document.hidden) markRead(state.selected, { force: true });  // a reply that came in while it was open is read too
+    if (state.selected && !document.hidden && !SalaPeers.isKey(state.selected)) markRead(state.selected, { force: true });  // a reply that came in while it was open is read too
   }
   state.selected = name;
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   liveSoon();   // once the stream below is open, or is not
   $("#sleep-band").hidden = true;
-  if (!document.hidden) markRead(name, { force: true });  // opening a session reads its latest reply
+  const far = SalaPeers.isKey(name);   // another machine's session (peers.js): its own view, nothing here acts on it
+  if (!far) SalaPeers.leave();
+  document.body.classList.toggle("peer-view", far);
+  $("#peer-band").hidden = !far;
+  if (!document.hidden && !far) markRead(name, { force: true });  // opening a session reads its latest reply
   if (switching) restoreDraft(name);
   if (!early) { state.modelInfo = null; updateModelLine(); }   // a thread drawn ahead keeps the model line it came with
   const s = state.byName.get(name);
@@ -3695,6 +3700,7 @@ function selectSession(name, { force = false } = {}) {
   renderSidebar();
   chatSync();   // the strip, for the chat session
   const chat = $("#chat");
+  if (far) { if (state.tab !== "chat") setTab("chat"); SalaPeers.show(name); return; }
   if (!s) {
     state.current = null;
     const shown = name && shownName(name);
