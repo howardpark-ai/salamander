@@ -790,7 +790,7 @@ def live_text(captured: str, command: str = "", max_lines: int = LIVE_LINES) -> 
 # removes what lies after the cursor. A paste of four lines or more is one "[Pasted text #1 +3 lines]" chip, which one Ctrl+U
 # removes. Ctrl+C would clear the box in one key but also stops a running turn, and on a box already empty it arms "Press Ctrl-C
 # again to exit"; a double Escape did not clear it in the same measurement. So neither is used.
-EDIT_KEYS = frozenset({"C-u", "End", "Delete"})
+EDIT_KEYS = frozenset({"C-u", "End", "Delete", "Left", "BSpace"})
 CLEAR_MAX_KEYS = 120       # the keys one clear may send in all; past it the box is reported as not cleared
 CLEAR_SETTLE = 0.06        # seconds a redraw gets before the box is read after a key
 CLEAR_STALL_SETTLE = 0.15  # the second look at a box that did not change, before the key is judged to have done nothing
@@ -800,8 +800,9 @@ CLEAR_PLAN = (("C-u",), ("End", "C-u"), ("Delete",))
 
 
 async def send_edit_key(settings: Settings, pane: str, key: str) -> None:
-    """One editing key into the pane's input box, from EDIT_KEYS only (Ctrl+U, End, Delete). Only the page's Replace and the outbox's
-    clearing of text in the box send them, and only to clear the box. Nothing else is ever sent this way."""
+    """One editing key into the pane's input box, from EDIT_KEYS only (Ctrl+U, End, Delete, Left, Backspace). The page's Replace and
+    the outbox's clearing send them to clear the box, idle compaction to take its own `/compact` out. Nothing else is ever sent
+    this way."""
     _check_pane(pane)
     if key not in EDIT_KEYS:
         raise TmuxError(f"refusing to send key {key!r}")

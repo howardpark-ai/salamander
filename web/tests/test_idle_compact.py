@@ -45,9 +45,23 @@ class Pane:
         self.box = ""
         self.submitted: list[str] = []
         self.takes_enter = True
+        self.back = 0
 
     async def capture(self, settings, pane):
         return "\n".join(["old output", "─" * 40, f"❯ {self.box}", "─" * 40])
+
+    async def edit_key(self, settings, pane, key):
+        """Ctrl+U, Left, Backspace and End on one line; `back` is how far the cursor is from its end."""
+        assert key in T.EDIT_KEYS
+        at = len(self.box) - self.back
+        if key == "C-u":
+            self.box = self.box[at:]
+        elif key == "BSpace":
+            self.box = self.box[:max(at - 1, 0)] + self.box[at:]
+        elif key == "Left":
+            self.back += 1
+        elif key == "End":
+            self.back = 0
 
     async def paste(self, settings, pane, text):
         self.box += text
@@ -84,6 +98,7 @@ class World:
         self.pane = Pane()
         for name in ("capture", "paste", "send_enter"):
             monkeypatch.setattr(T, name, getattr(self.pane, name))
+        monkeypatch.setattr(T, "send_edit_key", self.pane.edit_key)
 
         async def pane_pid(settings, pane):
             return os.getpid()
@@ -242,15 +257,10 @@ def test_a_subagents_records_say_nothing_about_the_session(world):
 
 
 def test_a_command_the_pane_does_not_take_is_removed_from_the_box(world, monkeypatch):
-    async def clear(settings, pane, key):
-        assert key == "C-u"
-        world.pane.box = ""
-
-    monkeypatch.setattr(T, "send_edit_key", clear)
     world.pane.takes_enter = False
     world.idle_at(300_000)
     world.tick()
-    assert world.pane.box == "" and [r["event"] for r in world.log] == ["trigger", "not_typed"]
+    assert world.pane.box == "" and [r["event"] for r in world.log] == ["trigger", "not_typed", "cleared"]
 
 
 def test_nothing_is_typed_while_tui_send_holds_the_pane(world):
@@ -285,26 +295,23 @@ def test_tui_send_waits_for_the_compaction_to_finish_typing(tmp_path):
     assert typed.exists()
 
 
-def test_text_typed_beside_the_command_is_neither_sent_nor_cleared(world, monkeypatch):
+@pytest.mark.parametrize("before,after,kept", [("hel", "", "hel"), ("", "lo there", "lo there"), ("hel", "lo", "hello")])
+def test_text_typed_beside_the_command_is_kept_and_the_command_is_taken_out(world, monkeypatch, before, after, kept):
     paste = world.pane.paste
 
     async def with_company(settings, pane, text):
-        world.pane.box = "hel"
+        world.pane.box = before
         await paste(settings, pane, text)
+        world.pane.box += after
 
     monkeypatch.setattr(T, "paste", with_company)
     world.idle_at(300_000)
     world.tick()
-    assert world.pane.submitted == [] and world.pane.box == "hel/compact"
-    assert [r["event"] for r in world.log] == ["trigger", "not_typed"]
+    assert world.pane.submitted == [] and world.pane.box == kept
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed", "cleared"]
 
 
-def test_text_typed_after_the_last_enter_is_not_cleared(world, monkeypatch):
-    async def clear(settings, pane, key):
-        assert key == "C-u"
-        world.pane.box = ""
-
-    monkeypatch.setattr(T, "send_edit_key", clear)
+def test_text_typed_after_the_last_enter_stays_without_the_command(world, monkeypatch):
     world.pane.takes_enter = False
     presses = []
 
@@ -316,7 +323,43 @@ def test_text_typed_after_the_last_enter_is_not_cleared(world, monkeypatch):
     monkeypatch.setattr(T, "send_enter", enter)
     world.idle_at(300_000)
     world.tick()
-    assert world.pane.box == "/compact and more"
+    assert world.pane.box == " and more"
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed", "cleared"]
+
+
+def drawn_after_the_attempt(world, monkeypatch):
+    """One attempt whose paste the pane has not drawn when the loop gives up."""
+    async def paste(settings, pane, text):
+        pass
+
+    monkeypatch.setattr(T, "paste", paste)
+    world.idle_at(300_000)
+    world.tick()
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed"]
+
+
+@pytest.mark.parametrize("box,kept", [("/compact", ""), ("hel/compact", "hel"), ("/compactlo", "lo")])
+def test_a_command_drawn_after_the_attempt_is_taken_out_at_a_later_look(world, monkeypatch, box, kept):
+    drawn_after_the_attempt(world, monkeypatch)
+    world.pane.box = box
+    world.tick(NOW + MIN)
+    assert world.pane.submitted == [] and world.pane.box == kept
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed", "cleared"]
+
+
+@pytest.mark.parametrize("box,at_ms", [("/compact keep the plan", MIN), ("/compact", 16 * MIN)])
+def test_a_command_someone_typed_is_left_after_an_attempt(world, monkeypatch, box, at_ms):
+    drawn_after_the_attempt(world, monkeypatch)
+    world.pane.box = box
+    world.tick(NOW + at_ms)
+    assert world.pane.box == box and world.pane.submitted == []
+
+
+def test_a_cursor_that_is_not_at_the_end_costs_one_character_at_most(world, monkeypatch):
+    drawn_after_the_attempt(world, monkeypatch)
+    world.pane.box, world.pane.back = "hel/compact", 3
+    world.tick(NOW + MIN)
+    assert len(world.pane.box) == len("hel/compact") - 1
     assert [r["event"] for r in world.log] == ["trigger", "not_typed"]
 
 
@@ -416,8 +459,8 @@ def test_a_command_the_pane_draws_late_is_still_submitted(world, monkeypatch):
     assert [r["event"] for r in world.log] == ["trigger"]
 
 
-@pytest.mark.parametrize("draft,kept", [("/compact", False), ("/compact keep the plan", True)])
-def test_tui_send_clears_only_a_bare_leftover_command(tmp_path, draft, kept):
+@pytest.mark.parametrize("draft,kept", [("/compact", True), ("/compact keep the plan", True), ("/exit", False)])
+def test_tui_send_leaves_an_unsent_compact_in_the_box(tmp_path, draft, kept):
     lib = Path(__file__).resolve().parents[2] / "lib" / "common.sh"
     keys = tmp_path / "keys"
     script = (f'. "{lib}"; tmux() {{ echo "$*" >> "{keys}"; }}; unmode() {{ :; }}; sleep() {{ :; }}; '
