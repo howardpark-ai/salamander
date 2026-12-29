@@ -325,6 +325,7 @@ $S job remove pyjob > /dev/null 2>&1; rm -rf "$T/hub/units"; rm -f "$T/u"/* "$T/
 
 # ---- add --existing / --off: the repo already holds the unit files; a timer left off ------------------------------------------------
 argv_of() { grep -P "^post\tjob\t$1\t$2(\t|$)" "$T/client.log" | tr '\t' '|'; }
+export SALA_JOB_RECORD=on   # tests/lib.sh turns records off; these cases read the record calls
 EX=$T/hub/units/moved/systemd; mkdir -p "$EX"
 printf '[Unit]\nDescription=moved job\nX-Model-Lane=none\nX-Project=projects/example\n\n[Service]\nType=oneshot\nExecStart=%s\n' "$T/hub/scripts/job.sh" > "$EX/moved.service"
 printf '[Timer]\nOnCalendar=daily\n\n[Install]\nWantedBy=timers.target\n' > "$EX/moved.timer"
@@ -352,6 +353,7 @@ out=$($S job add moved --repo hub --existing --off 2>&1); rc=$?
 out=$($S job add offnew "${ADD[@]}" --class server --off 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -f "$SALA_STATE_DIR/job-off/offnew" ] && ! grep -q -- '--now offnew' "$T/ctl.log" && case "$out" in *"left it off"*"to commit"*) true;; *) false;; esac && ok "add --off on a new job: written, enabled, left off" || bad "new --off (exit $rc): $out"
 $S job on offnew >/dev/null 2>&1   # leaves no drop-in folder in the user unit folder
+export SALA_JOB_RECORD=off
 
 # ---- the job's record on the board server: add writes it, remove takes it away ------------------------------------------------------
 HOSTN=$(python3 -c 'import socket; print(socket.gethostname().split(".")[0].lower())')
