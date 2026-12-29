@@ -17,7 +17,7 @@
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
    On a phone (under 760 px) Chat, Overview and the Board are a tab bar at the bottom of the main column (#v3-tabs), and Search is the drawer's own box (the bar has no icon for it). The chat strip has no tabs on a phone: the drawer's top has an "On it" row (and a "Your move" row where
-   the bar has no Board tab), and the account popup has Shell and Reload (v3-menu.js); the drawer holds both groups, the search box and the foot. The bar is hidden while the
+   the bar has no Board tab), and the account popup has Reload (v3-menu.js); the drawer holds both groups, the search box and the foot. The bar is hidden while the
    composer's editor has the focus, so the keyboard never leaves it floating over the composer.
 
    The sidebar lists no session: the sessions are on the Overview's Agents tab. renderSidebar (app.js) hands the drawing to paint() here, and
@@ -167,10 +167,17 @@
   const links = Object.values(L);
   top.append(L.chat);
   screens.append(...links.filter((a) => a !== L.chat));
-  // the Shell (Advanced's, the owner's only: v3-advanced.js): app.js's drawer, over the page the reader is on
+  // the Shell (the owner's only, whatever Advanced says): app.js's drawer, over the page the reader is on. The row says whether the drawer is open, as the page's own button does
   const shellRow = notOwner ? null : el("button", { type: "button", id: "v3-go-shell", class: "v3-nav", label: "common.shell" }, icon(IC.shell), el("span", { class: "v3-lbl", text: "common.shell" }));
   if (shellRow) {
     shellRow.addEventListener("click", () => { if (typeof closeDrawer === "function") closeDrawer(); setShell(true); });
+    const shellBtn = $("#shell-btn");
+    if (shellBtn && window.MutationObserver) {
+      const say = () => shellRow.setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false");
+      shellRow.setAttribute("aria-controls", "shell-drawer");
+      say();
+      new window.MutationObserver(say).observe(shellBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
+    }
     screens.append(shellRow);
   }
   const boardLink = $("#v3-board");

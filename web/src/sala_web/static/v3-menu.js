@@ -24,7 +24,7 @@
    not to the page: the Session facts and the Chat / Terminal switch (the page's own #menu-session and #menu-view), both Advanced only. With Advanced off the
    menu is empty and v3-rail.css does not draw its button.
 
-   The Shell button is an icon button on the bar, next to Reload (v3-bar.js); on a phone the bar has no room for it and the menu has a Shell entry that presses it. The page's thinking and tool-call toggle is not in the menu
+   The Shell button stays in the page, out of sight; the sidebar's Shell row (v3-rail.js, the owner's only) opens the same drawer. The page's thinking and tool-call toggle is not in the menu
    either: the page always hides them (body.hide-tools is kept on below), and the toggle stays in the page, out of sight, because app.js reads and writes it.
 
    Every element the page wired is moved with `append`, never cloned, so its handlers stay on it.
@@ -427,22 +427,15 @@
      everything. The tip box is in the body: the sidebar and the menu both open it, and the sidebar clips what is inside it ---- */
   side.append(sSearch, foot);
   // Advanced is the owner's (owner.py): the server marks the page data-owner="0" for any other account, and then the switch is not in the page at all
-  // Shell and Reload, the popup's two (the bar has neither button, on a phone or on a wide screen): each presses the page's own button (hidden, its one handler and its aria-expanded stay the page's), after the popup shuts; a key press (detail 0) leaves the focus on the account row
-  const shellBtn = $("#shell-btn"), reloadBtn = $("#menu-reload");
+  // Reload, the popup's one tool (the bar has no button for it, on a phone or on a wide screen): it presses the page's own button (hidden, its one handler stays the page's), after the popup shuts; a key press (detail 0) leaves the focus on the account row. Shell is a row of the sidebar (v3-rail.js)
+  const reloadBtn = $("#menu-reload");
   const toolRow = (id, icon, key, target) => {
     const b = el("button", { type: "button", class: "v3-row v3-acc-tool", id }, rowIcon(icon), el("span", { class: "v3-grow", text: key }));
-    b.addEventListener("click", (e) => { closePop(e.detail === 0); if (icon === "shell" && typeof closeDrawer === "function") closeDrawer(); target.click(); });
+    b.addEventListener("click", (e) => { closePop(e.detail === 0); target.click(); });
     return b;
   };
   const toolRows = [];
-  const shellMine = shellBtn && document.documentElement.dataset.owner !== "0";   // the Shell is the owner's
-  if (shellMine) toolRows.push(toolRow("v3-acc-shell", "shell", "common.shell", shellBtn));
-  if (shellMine) { toolRows[0].setAttribute("aria-controls", "shell-drawer"); toolRows[0].setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false"); }
   if (reloadBtn) toolRows.push(toolRow("v3-acc-reload", "reload", "common.reload", reloadBtn));
-  if (shellMine && window.MutationObserver) {
-    const shellRow = toolRows[0];
-    new window.MutationObserver(() => shellRow.setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false")).observe(shellBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
-  }
   pop.append(sAccount);
   if (toolRows.length) pop.append(section("tools", null, ...toolRows));
   pop.append(sSettings);   // the Advanced switch joins Settings, Sign out is the last
