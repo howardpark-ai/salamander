@@ -134,3 +134,22 @@ def test_the_terminal_page_s_rail(signed, who, shown):
     page = signed(who, path="/sessions/terminal", ready="!!document.getElementById('term-go-jobs')")
     assert page.evaluate(f"['term-go-machines', 'term-go-usage'].map((i) => {SHOWN}(document.getElementById(i)))") == [shown, shown]
     assert page.evaluate(f"{SHOWN}(document.getElementById('term-go-jobs'))") is True
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])
+@pytest.mark.parametrize("advanced", [True, False], ids=["advanced", "daily"])
+def test_a_member_s_overview_has_no_lane_cards_or_api_spend_and_asks_for_none(signed, advanced, size):
+    page = signed(MEMBER, size, path="/overview", advanced=advanced)
+    assert wait_for(page, "document.documentElement.hasAttribute('data-v3-advanced') && document.body.classList.contains('overview-open')")
+    assert page.evaluate("['quota', 'q-cards', 'q-strip'].filter((i) => document.getElementById(i))") == []
+    assert page.evaluate("document.querySelectorAll('.q-card').length") == 0
+    asked = "performance.getEntriesByType('resource').map((e) => e.name).filter((n) => /api\\/(quota|credit|spend|bedrock-key|lanes)/.test(n))"
+    assert page.evaluate(asked) == []
+    page.evaluate("go('#lane=api'); ''")
+    assert wait_for(page, "SalaAddress.here() !== '#lane=api'")
+    assert not page.evaluate("document.body.classList.contains('lane-open')")
+
+
+def test_an_admin_s_overview_keeps_the_lane_cards(signed):
+    page = signed(ADMIN, path="/overview")
+    assert wait_for(page, "document.querySelectorAll('#q-cards .q-card').length > 0")

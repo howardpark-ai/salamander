@@ -10,6 +10,7 @@ Not covered: the Runners page's own refusal (it is the board's page and the boar
 
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
@@ -22,10 +23,12 @@ from test_signin_check import key  # noqa: F401  (key is a fixture)
 from test_signin_gate import DECIDES, HEADER, BoardServer
 
 ADMIN, MEMBER, STRANGE = "admin@example.test", "member@example.test", "nobody@example.test"
-PAGES = ["/machines", "/usage"]
-DATA = ["/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies"]
+PAGES = ["/machines", "/usage", "/lane/api"]
+DATA = ["/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies",
+        "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/api"]   # the last five: the lane cards and the API spend
+CARD_TOPICS = ["quota", "credit", "spend", "bedrock", "lane"]       # the same answers, pushed on the page's stream
 # what every account the server lets in keeps
-KEPT = ["/", "/overview", "/jobs", "/api/sessions", "/api/quota"]
+KEPT = ["/", "/overview", "/jobs", "/api/sessions"]
 
 
 @pytest.fixture
@@ -106,6 +109,25 @@ def test_a_yes_that_does_not_say_admin_is_refused(env, deciding):
     assert codes(env, who) == {403}
     assert [p for p in KEPT if get(env, p, who).status_code >= 300] == []
     assert passes(env, ADMIN) == set(PAGES + DATA)
+
+
+@pytest.mark.parametrize("path", PAGES + DATA)
+def test_a_member_is_refused(env, path):
+    assert refused(get(env, path, let_in_without_admin(env)))
+    assert not refused(get(env, path, ADMIN))
+
+
+def carried(env, who) -> set:
+    """The lane-card topics the page's stream says it brings this account (the stream of a server shutting down ends at once)."""
+    r = get(env, "/api/stream?lane=api&watch=rows," + ",".join(CARD_TOPICS), who)
+    said = json.loads(r.text.split("event: version\ndata: ", 1)[1].split("\n", 1)[0])
+    assert "rows" in said["carries"]
+    return set(said["carries"]) & set(CARD_TOPICS)
+
+
+def test_the_stream_brings_a_member_no_lane_card(env):
+    assert carried(env, let_in_without_admin(env)) == set()
+    assert carried(env, ADMIN) == set(CARD_TOPICS)
 
 
 def test_an_emergency_session_is_an_admin(env):
