@@ -342,5 +342,30 @@ $T set-environment -gu FAKE_RESUME_FAIL; $T set-environment -gu FAKE_RESUME_DELA
 [ "$rc" != 0 ] && echo "$out" | grep -q 'claude started and died in sala-test-dead:0' && ok "spawn fails: claude started and died" || bad "dying spawn: rc=$rc $out"
 ! grep -qs 'sala-test-dead' "$SALA_SIDECAR" && ok "no pane-map row for the dead pane" || bad "mapped: $(grep sala-test-dead "$SALA_SIDECAR")"
 
+echo "== the same name again, and a claude a lane move left as 'Branched session': through the mod only, never typed"
+UN=eeeeeeee-0000-4000-8000-00000000000e; BT='Branched session (Branch 2)'; NS=sala-test-n
+$T set-environment -g FAKE_SESSION_ID "$UN"; $T set-environment -g FAKE_NAME "$NS"; $T set-environment -g FAKE_RESUME_TITLE "$BT"
+"$SALA" spawn "$NS" --cwd "$HOME" >/dev/null 2>&1; $T set-environment -gu FAKE_RESUME_TITLE
+NP=$(tmux list-panes -t "=$NS" -F '#{pane_id}' | head -1); npid() { claude_pid_under "$(tmux display -p -t "$NP" '#{pane_pid}')"; }
+NC=$(npid); [ -n "$NC" ] || bad "no fake claude in $NS"
+echo "$UN" > "$HOME/fakemod.sid"; point_socket "$NC"; stamp "$RUN" "$UN"; echo ok > "$MODE"
+renames() { grep -c "^\"\[sala-mod\] rename [0-9-]* $NS\\\\n" "$HEARD"; }
+typed() { grep -c "^$UN /rename" "$TYPED"; }
+r0=$(renames); t0=$(typed)
+out=$("$SALA" rename "$NS" "$NS" --dry-run 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "nothing typed" && [ "$(renames)" = "$r0" ] && ok "rename NAME NAME --dry-run: said, nothing sent" || bad "same-name dry run: rc=$rc $out"
+out=$("$SALA" rename "$NS" "$NS" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(renames)" = $((r0 + 1)) ] && [ "$(typed)" = "$t0" ] && ok "rename NAME NAME: the mod runs /rename NAME, nothing typed" || bad "same name: rc=$rc $out / $(tail -1 "$HEARD")"
+echo silent > "$MODE"
+out=$("$SALA" rename "$NS" "$NS" 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$out" "not re-asserted (no reply in 1s); nothing typed" && [ "$(typed)" = "$t0" ] && ok "no answer from the mod: refused, still nothing typed" || bad "same name, silent: rc=$rc $out"
+# the move's own flow: the relaunched claude comes up under the branch's name; its mod stamps it a moment later
+echo ok > "$MODE"; rm -f "$RUN/$UN.json"; r0=$(renames)
+( for ((i=0; i<600; i++)); do c=$(npid); [ -n "$c" ] && [ "$c" != "$NC" ] && [ -s "$HOME/.claude/sessions/$c.json" ] && { point_socket "$c"; stamp "$RUN" "$UN"; break; }; sleep 0.1; done ) & STAMPER=$!
+out=$(SALA_RETRY_WORKER=1 "$SALA" revive --only "$NS" --force 2>&1); echo "$out" | grep -E "$NS|phase" | sed 's/^/    /'
+wait "$STAMPER"
+[ "$(registry_field "$(npid)" name)" = "$BT" ] && has "$out" "name restored" && [ "$(renames)" = $((r0 + 1)) ] && [ "$(typed)" = "$t0" ] \
+    && ok "a relaunch that came up as '$BT': the mod renames it to $NS, nothing typed, the row says so" || bad "restore: $out / heard $(tail -1 "$HEARD") / typed $(typed) vs $t0"
+
 echo "mod: $([ "$fail" = 0 ] && echo pass || echo FAIL)"
 exit $fail

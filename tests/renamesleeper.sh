@@ -154,6 +154,10 @@ if declare -F op_verify >/dev/null; then
     op_verify v2 && ok "op_verify: a sleeper with a map row and no tmux session passes" || bad "op_verify alpha: why=$OP_VERIFY_WHY"
     printf 'id=v3\nverb=rename\narg=sala-test-alpha\narg=sala-test-beta-main\nstate=running\n' > "$OPS/v3.op"
     ! op_verify v3 && has "$OP_VERIFY_WHY" "still holds a row for 'sala-test-alpha'" && ok "op_verify: a sleeper whose old name still has a row fails" || bad "op_verify v3: why=$OP_VERIFY_WHY"
+    $T new-session -d -s sala-test-same
+    printf 'id=v4\nverb=rename\narg=sala-test-same\narg=sala-test-same\nstate=running\n' > "$OPS/v4.op"
+    op_verify v4 && ok "op_verify: a rename to the same name (the name re-asserted) passes with its tmux session there" || bad "op_verify same: why=$OP_VERIFY_WHY"
+    $T kill-session -t =sala-test-same
     rm -f "$OPS"/v?.op
 else bad "op_verify is not defined after sourcing lib/op.sh"; fi
 
