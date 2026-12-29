@@ -50,6 +50,8 @@ TD=$(mktemp -d "${TMPDIR:-/tmp}/sala-spawn.XXXXXX")
 exec 8< "$TD"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 export HOME="$TD"; export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/pages/projects" "$HOME/pages/example"
+# this box holds a board key, so a record that cannot answer refuses (the keyless section at the end takes it away)
+mkdir -p "$HOME/.config/stackshot"; : > "$HOME/.config/stackshot/client.token"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
 mkdir -p "$HOME/.local/share/claude/versions"; cc -o "$HOME/.local/share/claude/versions/9.9.9" "$ROOT/tests/fake-claude.c" || { rm -rf "$HOME"; exit 1; }   # the temp HOME goes with this exit (an EXIT trap may not exist yet here)
 ln -s "$HOME/.local/share/claude/versions/9.9.9" "$HOME/.local/bin/claude"
@@ -1267,6 +1269,45 @@ SALA_SPAWN_CWD="$HOME/work" run gamma-test-wd --cwd "$HOME" --dry-run
 [ "$RC" = 0 ] && ! has "$OUT" "cwd $HOME/work" && ok "SALA_SPAWN_CWD: --cwd wins" || bad "spawn cwd with --cwd: rc=$RC — $OUT"
 SALA_SPAWN_CWD="$HOME/no-such-dir" run gamma-test-wd --dry-run
 [ "$RC" != 0 ] && has "$OUT" "SALA_SPAWN_CWD" && ok "SALA_SPAWN_CWD set but missing: refused" || bad "spawn cwd missing: rc=$RC — $OUT"
+
+echo "== a box with no stackshot key: a plain spawn has no board to ask; a keyed one refuses as before; local names still collide"
+# the account's home is this sandbox too, by a stub getent; the stub client fails every call
+printf '#!/bin/sh\necho "u:x:0:0::%s:/bin/sh"\n' "$HOME" > "$HOME/.local/bin/getent"; chmod +x "$HOME/.local/bin/getent"
+echo 'import sys; sys.exit(1)' > "$HOME/board-client.py"
+export SALA_STACKSHOT_CLIENT="$HOME/board-client.py" SALA_PROJECT_RECORD="$HOME/projects.json"
+CFG="$HOME/.config/stackshot"; rm -rf "$HOME/.config/stackshot"; rm -f "$SALA_PROJECT_RECORD"
+# an items command (tests/lib.sh sets one) and a pane's agent key (left by the sections above) are both keys: take them away
+SAVED_ITEMS_CMD=$SALA_RETIRE_ITEMS_CMD; export SALA_RETIRE_ITEMS_CMD=''
+KEYS="$HOME/.local/state/salamander/agent-keys"; rm -rf "$HOME/.local/state/salamander/agent-keys"
+keyless_plans() {  # <what is on the box>
+    run gamma-keyless-plain --dry-run
+    [ "$RC" = 0 ] && has "$OUT" "[dry-run] would spawn 'gamma-keyless-plain'" && has "$OUT" "this machine has no stackshot key" && ok "no key, $1: a plain spawn passes" || bad "keyless, $1: rc=$RC — $OUT"
+}
+keyless_plans "no address file"
+mkdir -p "$CFG"; echo "https://board.example.com" > "$CFG/client.url"; keyless_plans "an address file"
+printf '[client]\nurl = "https://board.example.com"\n' > "$CFG/stackshot.toml"; keyless_plans "an address in the settings file"
+fakeenv "$(uuid 81)" gamma-keyless-plain; run gamma-keyless-plain
+[ "$RC" = 0 ] && has "$OUT" "gamma-keyless-plain" && tmux has-session -t "=gamma-keyless-plain" 2>/dev/null && ok "no key: the real spawn makes the session, with no override" || bad "keyless real spawn: rc=$RC — $OUT"
+run gamma-keyless-plain
+[ "$RC" != 0 ] && has "$OUT" "tmux session 'gamma-keyless-plain' already exists" && ok "no key: a name already live is still refused" || bad "keyless collision: rc=$RC — $OUT"
+tmux kill-session -t "=gamma-keyless-plain" 2>/dev/null
+run gamma-keyless-plain --role worker --mandate "do the work" --dry-run
+[ "$RC" = 6 ] && ok "no key: a spawn that asks to be registered is still refused" || bad "keyless register: rc=$RC — $OUT"
+run gamma-keyless-plain --project projects/foo --role front --dry-run
+[ "$RC" = 6 ] && ok "no key: a project spawn is still refused" || bad "keyless project: rc=$RC — $OUT"
+keyed_refuses() {  # <what makes it keyed>
+    run gamma-keyless-plain --dry-run
+    [ "$RC" = 6 ] && has "$OUT" "stackshot's project record cannot answer (" && ok "keyed ($1): the spawn is refused" || bad "keyed, $1: rc=$RC — $OUT"
+}
+: > "$CFG/client.token"; keyed_refuses "a token, the board not reached"
+chmod 000 "$CFG/client.token"; keyed_refuses "a token that cannot be read"; rm -f "$CFG/client.token"
+ln -s "$HOME/no-such-token" "$CFG/client.token"; keyed_refuses "a token that is a link to nothing"; rm -f "$CFG/client.token"
+STACKSHOT_CLIENT_PASS=x keyed_refuses "a pass in the environment"
+printf '[paths\n' > "$CFG/stackshot.toml"; keyed_refuses "a settings file that cannot be parsed"; rm -f "$HOME/.config/stackshot/stackshot.toml"
+SALA_RETIRE_ITEMS_CMD=true keyed_refuses "an items command"
+mkdir -p "$KEYS"; : > "$KEYS/gamma-some-pane.key"; keyed_refuses "a pane's agent key"
+rm -rf "$HOME/.config/stackshot" "$HOME/.local/state/salamander/agent-keys"; rm -f "$HOME/.local/bin/getent" "$HOME/board-client.py"
+export SALA_RETIRE_ITEMS_CMD=$SAVED_ITEMS_CMD; unset SALA_STACKSHOT_CLIENT
 
 [ "$fail" = 0 ] && echo "spawn: pass" || echo "spawn: FAIL"
 exit $fail
