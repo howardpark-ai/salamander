@@ -4,6 +4,7 @@ message once, whatever was lost on the way. All values are invented."""
 from __future__ import annotations
 
 import os
+import time
 
 import httpx2
 import pytest
@@ -111,6 +112,23 @@ def test_a_retry_submits_the_message_the_box_already_holds(far):
     pane.draft = "once"
     assert send(here, retry=True).json()["resubmitted"] is True
     assert pane.submitted == ["once"]
+
+
+def test_a_held_line_leaves_text_typed_in_the_box_there(far):
+    here, pane, app, _ = far
+    pane.draft = "half typed"
+    r = here.post("/api/outbox/ada?host=vm-a", json={"text": "held one", "cid": "c9"},
+                  headers={"Origin": "https://testserver"})
+    assert r.status_code == 200
+    box = app.state.outbox
+    for _ in range(200):      # until it has been tried once and that try has ended
+        tried = [e for k in list(box._boxes) for e in box.entries(k)
+                 if e["attempts"] and e["state"] != "typing"]
+        if tried or pane.submitted:
+            break
+        time.sleep(0.05)
+    assert (pane.draft, pane.submitted) == ("half typed", [])
+    assert [e["state"] for e in tried] == ["held"]
 
 
 def test_only_the_owner_on_both_ends_and_only_with_the_send_s_id(far, certificate):

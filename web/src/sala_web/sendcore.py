@@ -123,7 +123,7 @@ def send_core(st, settings):
         if answered_before is not None:
             return _duplicate(), None  # the dialog this answered is gone: a copy now would be typed as a prompt
         hidden = T.box_hidden(captured)
-        if clear_stray and state == "text" and replace is None and not retry:
+        if clear_stray and not plain_only and state == "text" and replace is None and not retry:
             replace = T.shown_text(box_text)      # text in the line is not the owner's: cleared (and logged) below, not refused (a Retry still is)
         if state == "text" and replace is not None and not (retry and not paths and T.retry_matches(box_text, text, *hidden)):
             refused = await _replace_box(s, pane, captured, box_text, replace)
