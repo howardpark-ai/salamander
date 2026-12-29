@@ -251,7 +251,7 @@ sala.example.com {
 		}
 
 		# public: exactly these paths, compared as sent (a `path` matcher would also pass other spellings of them)
-		@public expression `{path} in ['/manifest.webmanifest', '/static/icons/apple-touch-icon.png', '/static/icons/icon-192.png', '/static/icons/icon-512.png', '/static/icons/icon-512-maskable.png']`
+		@public expression `{path} in ['/manifest.webmanifest', '/static/icons/apple-touch-icon.png', '/static/icons/stackshot-apple-touch-icon.png', '/static/icons/icon-192.png', '/static/icons/icon-512.png', '/static/icons/icon-512-maskable.png']`
 		handle @public {
 			reverse_proxy unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock
 		}
@@ -391,7 +391,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 **View door samples.** Some cards and pages are drawn from a read the door refuses, so under it they were blank, hidden or missing. The door now answers those `GET`s and `HEAD`s itself with invented data that says SAMPLE on screen (`lib/view_door_samples.py`; `docs/subcommands/696-view-door.md` lists what is sampled). The samples are in the door only: sala-web does not load the file, so no sign-in can be sent one, and the refused request is never forwarded. A refused page (`/machines`, `/harness`, `/new`, `/side`, `/search`, `/find`, `/lane/<id>`, `/jobs/<name>`) is the HTML of `/overview` served at that address. Under samples every session view shows the choice, login and usage-limit cards, whatever the session's state, so `--no-samples` is the switch for a look at the page as this machine's data draws it. No real terminal is drawn: every terminal frame is pointed at `/tty/`, which the door answers itself with a stand-in page of invented text (that page only, no socket or token), and `/sample-shell` is the shell at `/overview` with the Shell drawer and its Paste box open; the one POST the drawer makes is answered inside the page and never sent. A write is refused as before, and the `/terminal` page and an operation's log are not sampled. No mode reaches a real terminal: `/api/config` and the event streams name the door's own `tty/?arg=` as the terminal address, and a redirect that would leave the door is refused.
 
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
-the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
+the five icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`, `stackshot-apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
 `POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it); `GET`/`POST` of `/oauth2/callback`, where Google sends the browser back when the button's page asked it who is there (it sets a cookie only for the owner). `GET /app-signin/signout?to=sign-out` or `?to=switch` (a browser's Sign out and Switch account) is answered with no identity too, so it always reaches the proxy's sign-out.
 
@@ -467,9 +467,33 @@ With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`
 `GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
 `web/src/sala_web/peer_guard.py`. A peer's read of the session list leaves the unread marks as they were.
 
-The header alone makes a request a peer request, so it is refused (401) with the setting unset, with an empty, unreadable or wrong key, and
-when the two key files hold the same secret. The file is read again when its modification time changes: emptying it switches the peer off.
+The header alone makes a request a peer request, so it is refused (401) with no peer key set, with a wrong key, with one whose file is empty
+or unreadable, and with one that equals the relay's key. A key file is read again when its modification time changes: emptying it switches
+that key off.
 On the key door a request needs the relay's key first, so a peer is not served there.
+
+### Two keys
+
+`SALA_PEER_KEY_FILE_2` names a second key file, and either key is served with the same reach. Use it to add the key of a new collecting
+machine while the old one keeps its own: add the line to sala's config by hand, outside the member install block, with the file at mode 600
+(`contrib/member/install.sh` neither writes nor checks it). The proxy route for peers is the one `--peer-key-file` writes, so keep that option.
+To finish the change, empty the old key's file, or put the new key in `SALA_PEER_KEY_FILE` and unset the second setting.
+
+### Only from this machine
+
+`SALA_PEER_LOCAL_ONLY=on` (off by default) refuses (403) every request with a right key that does not come from this machine: the connection,
+or the address the listener in front reports in `X-Sala-Peer-From`, has to be loopback. Turn it on where the collecting machine's ssh forward
+ends on this machine and connects to the listener at `127.0.0.1`. A forward that ends on another host, or that connects to this machine's
+network address, is refused too. It says where a request came from, not who sent it: any local user who holds a key passes. A listener in front
+has to set `X-Sala-Peer-From` over whatever was sent, as the member install's does. A terminal or stream that is already open stays open:
+restart sala-web after turning it on.
+
+### The log
+
+Each accepted peer request is one line in sala-web's journal: method, path without the query, source address (`unknown` when there is none) and
+the setting that names the key used, never a header, a key or a body. The session list is asked about every 10 seconds, so it is logged at most
+once per source and key in 5 minutes; every other accepted request is logged each time. "Accepted" is the key check's verdict: the route can
+still answer with an error. A websocket is logged when it opens.
 
 A front proxy that asks sala-web before it passes a request on (`forward_auth`) must pass a request with `X-Sala-Peer-Key` to sala-web
 alone, without asking first and never to the terminal; asked first, sala-web refuses it. `contrib/member/install.sh --peer-key-file` does this.

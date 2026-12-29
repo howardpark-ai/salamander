@@ -12,6 +12,8 @@
 #   user manager   on an account with none, linger is turned on before the first systemctl --user, and a refused linger is one line; a
 #                  timer the old home loses is not left failed (stubs that behave as systemd does here)
 #   spend stop     --daily-model-usd wires the hooks; run as installed they refuse at the limit, or when the spend cannot be counted
+#   own model key  without --node: the two flags wire the spend stop, the bedrock lane is ready from a profile and prints no secret, and a
+#                  second install keeps both
 #   GitHub tokens  --github-app-slug writes app.json and the fetch units; a failed fetch fails the unit; an app.json with a key is refused
 #   the update     update.sh leaves the checkout where it was when the incoming install would refuse; --check changes nothing
 #   the way back   way-back-test.sh on stubs: it retires what it started, and touches nothing but a throwaway's name
@@ -305,7 +307,6 @@ is "without the two flags a node has no spend stop" '! grep -q spend-stop "$SET"
 cp "$NCFG" "$T/ncfg"
 is "refused: one spend flag without the other" 'refused "--model-day-start is missing" --daily-model-usd 10 && refused "--daily-model-usd is missing" --model-day-start 00:00+09:00'
 is "refused: a limit of nothing, a word, or a day start with no offset" 'refused "--daily-model-usd is missing" --daily-model-usd 0 --model-day-start 00:00+09:00 && refused "--daily-model-usd is missing" --daily-model-usd ten --model-day-start 00:00+09:00 && refused "--model-day-start is missing" --daily-model-usd 10 --model-day-start 00:00'
-is "refused: the spend stop not on a node" '! run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" "${CAP[@]}" >"$T/node" 2>&1 && grep -q "is for a --node install" "$T/node"'
 cp "$SET" "$T/set0"; node "${CAP[@]}" >"$T/node" 2>&1; rc=$?; cp "$SET" "$T/set1"
 for e in UserPromptSubmit PreToolUse PostToolBatch PreCompact Stop SubagentStop; do
   is "the spend stop is on $e once, with the limit and the day start" '[ "$(hooked $e | grep -c -- "--usd 10 --day-start 00:00+09:00")" = 1 ]'
@@ -364,6 +365,23 @@ fi
 chmod 600 "$TR"; hook UserPromptSubmit
 is "and is read again once it can be" '[ ! -s "$T/answer" ]'
 is "--daily-model-usd off takes the stop out and nothing else" 'node --daily-model-usd off >"$T/node" 2>&1 && cmp -s "$T/set0" "$SET"'
+
+# a member's VM with its own model key: an install without --node takes the stop, and the bedrock lane reads the key's profile
+MH="$T/m"; MCFG="$MH/.config/salamander/config"; mkdir -p "$MH/.aws"
+H="$MH" run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" "${CAP[@]}" >"$T/member" 2>&1; rc=$?
+is "without --node the two flags are taken" '[ $rc = 0 ]'
+[ $rc = 0 ] || sed 's/^/    /' "$T/member"
+for e in UserPromptSubmit PreToolUse PostToolBatch PreCompact Stop SubagentStop; do
+  is "without --node the spend stop is on $e once, with the limit and the day start" '[ "$(SET="$MH/.claude/settings.json" hooked $e | grep -c -- "--usd 10 --day-start 00:00+09:00")" = 1 ]'
+done
+printf '[member]\naws_access_key_id = made-up-key-id\naws_secret_access_key = made-up-secret-for-tests\n' >"$MH/.aws/credentials"
+printf 'SALA_LANE_BEDROCK_PROFILE=member\nSALA_LANE_BEDROCK_REGION=us-east-1\n' >>"$MCFG"
+H="$MH" run "$MH/.local/bin/salamander" lane env bedrock >"$T/laneenv" 2>&1; rc=$?
+is "the bedrock lane is ready from that profile, and prints no secret" '[ $rc = 0 ] && grep -qx AWS_PROFILE=member "$T/laneenv" && grep -qx AWS_REGION=us-east-1 "$T/laneenv" && ! grep -q "made-up-secret" "$T/laneenv"'
+[ $rc = 0 ] || sed 's/^/    /' "$T/laneenv"
+cp "$MH/.claude/settings.json" "$T/mset"
+H="$MH" run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" >"$T/member" 2>&1; rc=$?
+is "a second install keeps the bedrock lines and the spend stop" '[ $rc = 0 ] && grep -qx SALA_LANE_BEDROCK_PROFILE=member "$MCFG" && grep -qx SALA_LANE_BEDROCK_REGION=us-east-1 "$MCFG" && grep -q spend-stop.py "$T/mset" && cmp -s "$T/mset" "$MH/.claude/settings.json"'
 
 # GitHub tokens on a node: stackshot is a stub that writes the file it is told to, or fails while $T/nofetch is there
 APPD="$NH/.config/demo-app-conf"; APPJ="$APPD/app.json"; APPOPTS=(--github-app-slug demo-app --github-app-dir "$APPD")

@@ -28,7 +28,7 @@ from .config import redirect_old_address_to
 from .door import is_app_door
 
 KEY_DOOR_PORT = 8445
-PAGE_PATHS = frozenset(("/", "/overview", "/schedules", "/machines", "/usage", "/new", "/side", "/search", "/harness", "/board", "/jobs", "/list", "/chat", "/terminal"))
+PAGE_PATHS = frozenset(("/", "/overview", "/schedules", "/machines", "/usage", "/new", "/side", "/search", "/harness", "/board", "/jobs", "/list", "/chat", "/terminal", "/shell"))
 PAGE_PREFIXES = ("/lane/", "/s/", "/jobs/")
 
 

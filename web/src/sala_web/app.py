@@ -425,18 +425,22 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # is the whole site. The page links it with crossorigin="use-credentials" (the login in front of the site: without the
         # cookie the fetch gets the login redirect and the browser sees no manifest). Re-checked on every load, like
         # the static files, so a change shows at the next reload.
+        if not on_stackshot():
+            return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json",
+                                headers={"Cache-Control": "no-cache"})
+        made = json.loads((STATIC / "manifest.webmanifest").read_text())
+        made.update(PT.STACKSHOT_APP)
         pfx = chat_root_prefix(request)
         if pfx:
             # the pages are at the root of the address: the app is the whole address and opens on the chat. "id" keeps the identity an installed app has (its old start_url)
-            made = json.loads((STATIC / "manifest.webmanifest").read_text())
             made.update(id=pfx + "/", start_url=routes_pages.root_address(""), scope="/")
-            return JSONResponse(made, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
-        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json",
-                            headers={"Cache-Control": "no-cache"})
+        return JSONResponse(made, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
 
     async def service_worker(request: Request) -> Response:
         # At the root, not under /static/: a service worker controls only what is under the path it is served
         # from. No-cache: the browser re-reads it on every check, so a changed worker takes over at the next load.
+        if on_stackshot():
+            return Response(PT.worker_as_site((STATIC / "sw.js").read_text()), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
         return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
     async def mockup_page(request: Request) -> Response:
@@ -496,6 +500,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
                 "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
                 **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})}
+
+    async def page_version(request: Request) -> Response:
+        # the versions of the files THIS server draws the page from: an open page compares them with what it loaded (a SCREEN route, sides.py)
+        page, styles = page_versions()
+        return JSONResponse({"version": page, "styles": styles}, headers={"Cache-Control": "no-store"})
 
     async def config(request: Request) -> Response:
         return JSONResponse(await config_doc(), headers={"Cache-Control": "no-store"})
@@ -954,6 +963,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/op/{id:path}", op_log_app),
         Route("/op", op_log_app),
         Route("/api/config", config),
+        Route("/api/page-version", page_version),
         Route("/api/avatar/{name}", avatar),
         Route("/api/account", api_account),
         Route("/api/tty-auth", owned(tty_auth)),   # what the proxy asks before it hands /tty/ to ttyd (docs/web-proxy.md)
