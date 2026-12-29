@@ -2,8 +2,8 @@
 # contrib/member/install.sh — unattended install of sala for one person inside their own VM (contrib/member/README.md).
 # Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE --board NAME [--front NAME] [--back NAME]
 #                   [--peer-key-file FILE]
-#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs] [--agent NAME]... [--github-app-slug SLUG --github-app-dir DIR]
-#                   [--daily-model-usd USD|off --model-day-start HH:MM+HH:MM]] [--check]
+#                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs] [--agent NAME]... [--github-app-slug SLUG --github-app-dir DIR]]
+#                   [--daily-model-usd USD|off --model-day-start HH:MM+HH:MM] [--check]
 # --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
 # --peer-key-file: a second key that only reads the session list and chats (docs/web-proxy.md, The peer key). Without it there is none.
 #   An empty or missing file is accepted here and refuses every peer request, so emptying it keeps it off across updates.
@@ -13,7 +13,7 @@
 # --node: one of two machines that run one person's sala (README.md). --home-jobs: the once-only jobs run here. --agent: a session with a placed key.
 # --github-app-slug: a node that fetches its own short-lived GitHub tokens with stackshot, for the GitHub App of that slug.
 #   --github-app-dir: the directory your git and gh tooling reads that App's app.json from.
-# --daily-model-usd: a node that refuses new model use past this many US dollars a day (spend-stop.py); --model-day-start: when the day
+# --daily-model-usd: a VM that refuses new model use past this many US dollars a day (spend-stop.py); --model-day-start: when the day
 #   begins, a time and its offset from UTC. Both or neither, and neither has a default. `--daily-model-usd off` alone takes the stop out.
 # It refuses another user's proxy or TLS key file that everyone can use; --home-jobs needs gh signed in, push access to origin and a deny list.
 # --check: make the refusals only and change nothing (update.sh asks a new commit this before it moves the checkout to it).
@@ -82,7 +82,6 @@ if [ "$SLUGGED" = 1 ]; then
   shape --github-app-dir "$APPDIR" '^/[A-Za-z0-9._/-]+$' "an absolute path of letters, digits and . _ / -"
 fi
 if [ "$CAPPED" = 1 ]; then
-  [ "$NODE" = 1 ] || die "--daily-model-usd is for a --node install"
   if [ "$USD" = off ]; then
     [ -z "$DAYSTART" ] || die "--daily-model-usd off takes no --model-day-start"
   else
