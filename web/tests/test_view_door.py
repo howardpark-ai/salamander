@@ -211,7 +211,8 @@ def test_upgrade_and_a_body_are_refused(env):
     "/api/image/aaaa1111/bbbb2222/1/x", "/api/image/aaaa1111/bbbb2222/1/1/extra", "/api/image/../config/aaaa1111/1/1", "/api/image/zz/bbbb2222/1/1", "/api/bedrock-key", "/api/s/1/dialog", "/api/s/abc/transcript", "/api/s/1/send", "/api/machines", "/api/schedules/nightly/runs", "/api/usage/replies", "/api/usage/other", "/api/jobs/x/switch", "/api/lanes/ultra", "/jobs/nightly", "/usage/x", "/schedules/x",
     "/api/outbox/x", "/machines", "/new", "/s/a/b", "/api/config/x", "/static/../app.py", "/static/%2e%2e/app.py", "/static/a/../../x",
     "/api//config", "/api/config%00", "/static/a\\b", "/sw.js",
-    "/api/page-version/", "/api/page-version/x", "/api/page-versions", "/api/page", "/x/api/page-version", "/api/page%2Dversion"])
+    "/api/page-version/", "/api/page-version/x", "/api/page-versions", "/api/page",
+    "/x/api/page-version", "/api/page%2Dversion"])
 def test_a_path_off_the_list_is_refused(env, path):
     door = env["make"]()
     assert ask(door, path=path)[0] == 403
