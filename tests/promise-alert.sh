@@ -48,7 +48,18 @@ cat > "$T/client.py" <<'PY'
 import os, sys, time
 d = os.path.dirname(os.path.abspath(__file__))
 mode = open(os.path.join(d, "mode")).read().strip()
+if sys.argv[1] != "message":   # job-failed / job-ok: an unknown unit is pending until a run past its grace
+    open(os.path.join(d, "jobs"), "a").write(" ".join(sys.argv[1:]) + "\n")
+    if mode == "vm-down": print("stackshot: %s not sent [0] URLError" % sys.argv[1], file=sys.stderr); sys.exit(1)
+    if sys.argv[1] == "job-failed":
+        runs = sum(l.startswith("job-failed " + sys.argv[2] + " ") for l in open(os.path.join(d, "jobs")))
+        if runs < 2: print("stackshot: job-failed noted, no item yet (1 failed run(s) so far)", file=sys.stderr)
+        else: print("demo#7")
+    sys.exit(0)
 open(os.path.join(d, "attempts"), "a").write(sys.argv[2] + "\n")
+if mode in ("vm", "vm-down") or mode == "vm-one" and sys.argv[2] == "demo-back":
+    print("[403] Refused: this call is not open to a VM's board token."); sys.exit(1)
+if mode == "vm-one": print("[403] not a member of this board"); sys.exit(1)
 if mode == "refuse": print("[403] not a member of this board"); sys.exit(1)
 if mode == "unsure": print("[0] TimeoutError: timed out"); sys.exit(1)
 if mode == "down": print("[0] URLError: <urlopen error [Errno 111] Connection refused>"); sys.exit(1)
@@ -78,4 +89,66 @@ check "a send cut off by the timeout: possibly delivered too" "$rc:$(xargs < "$T
 : > "$T/glob-bait"; export SALA_ALERT_MESSAGE_TO='*'; echo up > "$T/mode"; : > "$T/attempts"
 ( cd "$T" && echo x | $A demo-alone >/dev/null 2>&1 )
 check "a name is never expanded against the folder's files" "$(cat "$T/attempts")" "*"
+
+# a VM's board token may send no message at all: the alert is filed as a job alert, and --over closes it
+export SALA_ALERT_MESSAGE_TO="demo-back,demo-two"; : > "$T/jobs"
+jobs() { [ -e "$T/jobs" ] && cat "$T/jobs"; }
+over() { $A --over demo-alone >/dev/null 2>&1; }
+send refuse; check "another refusal files no job alert" "$rc:$(jobs)" "5:"
+send vm-one; check "one name refused for another reason: no job alert" "$rc:$(jobs)" "5:"
+send unsure; check "a possibly delivered message files no job alert" "$rc:$(jobs)" "0:"
+over; check "nothing was filed, so --over calls nothing" "$?:$(jobs)" "0:"
+send vm
+unit=$(jobs | awk 'NR==1 {print $2}')
+check "every name refused as a VM's token: delivered as a job alert" "$rc:$out" "0:job alert $unit"
+check "the unit names the kind and the session" "$(sed -E 's/\.[0-9]+$//' <<<"$unit")" "sala-promise.demo-alone"
+check "one job-failed, with the session's project" \
+    "$(jobs | awk '{print $1, $2, $5}' | xargs)" "job-failed $unit projects/demo"
+true_time=$(jobs | python3 -c 'import sys, datetime as d
+t = d.datetime.strptime(sys.stdin.read().split()[3], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=d.timezone.utc)
+print(abs((d.datetime.now(d.timezone.utc) - t).total_seconds()) < 60)')
+check "its time is the time it was sent, not a dated-back one" "$true_time" "True"
+check "no word of the alert's text goes into the call" "$(jobs | grep -c overdue)" "0"
+: > "$T/jobs"; send vm
+check "a later alert while it is open goes to the same unit" "$(jobs | awk '{print $2}' | sort -u)" "$unit"
+: > "$T/jobs"; echo vm-down > "$T/mode"; over; rc=$?
+check "a job-ok that did not go: --over says so, the caller tries again" \
+    "$rc:$(jobs | awk '{print $1, $2}')" "5:job-ok $unit"
+: > "$T/jobs"; echo vm > "$T/mode"; over; rc=$?
+check "the promise kept: job-ok closes it" "$rc:$(jobs | awk '{print $1, $2}')" "0:job-ok $unit"
+: > "$T/jobs"; over; check "once" "$?:$(jobs)" "0:"
+send vm-down
+logged=$(grep -c 'job alert about demo-alone not filed' "$SALA_LOG_DIR/salamander-watch.log")
+check "a job alert that did not go: exit 5, tried again, the reason logged" "$rc:$logged" "5:1"
+over
+: > "$T/jobs"; export SALA_JOB_ALERT_FALLBACK=projects/spare; echo vm > "$T/mode"
+echo x | $A demo-unlisted >/dev/null 2>&1
+check "a session with no project: the fallback setting" "$(jobs | awk 'NR==1 {print $5}')" "projects/spare"
+: > "$T/jobs"; unset SALA_JOB_ALERT_FALLBACK; echo x | $A 'demo other$(id)' >/dev/null 2>&1
+check "neither: '-'; a name is cut to safe characters" \
+    "$(jobs | awk 'NR==1 {sub(/\.[0-9]+$/, "", $2); print $2, $5}')" "sala-promise.demo_other__id_ -"
+
+# when a job-ok is held, and what follows a session (lib/common.sh _alert_job_held, alert_job_rename, alert_job_drop)
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
+left() {  # <state lines…> -- <alert-jobs file=unit…> → the files left, then the units a job-ok was sent for
+    ( . "$LIB_COMMON"; SALA_STATE_DIR=$T/held; rm -rf "$T/held"; mkdir -p "$T/held/alert-jobs"; : > "$T/jobs"
+      while [ "$1" != -- ]; do echo "$1" >> "$T/held/stuck.state"; shift; done; shift
+      for kv in "$@"; do echo "${kv#*=}" > "$T/held/alert-jobs/${kv%%=*}"; done
+      ${DO:-alert_job_flush} >/dev/null 2>&1
+      echo "$(ls "$T/held/alert-jobs" | sed -E 's/\.[0-9]+\.over$/.over/' | xargs):$(awk \
+          '$1 == "job-ok" {print $2}' "$T/jobs" | xargs)" )
+}
+echo up > "$T/mode"; now=$(date +%s); old="question.demo.$now.over=sala-question.demo.1"
+check "an ended question: job-ok" "$(left -- "$old")" ":sala-question.demo.1"
+check "a newer question of the session waits, not told yet: held, the alert open again" \
+    "$(left s.demo.hash=h2 -- "$old")" "question.demo:"
+check "a newer alert of the session holds the item: the old job-ok is not sent" \
+    "$(left -- "$old" question.demo=sala-question.demo.2)" "question.demo:"
+check "another session's question holds nothing" "$(left s.demo2.hash=h2 -- "$old")" ":sala-question.demo.1"
+check "a rename takes the open and the ended alerts along" \
+    "$(DO='alert_job_rename demo renamed' left -- "$old" promise.demo=sala-promise.demo.3)" \
+    "promise.renamed question.renamed.over:"
+check "a retired session's alerts are over, both kinds" \
+    "$(DO='alert_job_drop demo' left -- question.demo=sala-question.demo.1 promise.demo=sala-promise.demo.3)" \
+    "promise.demo.over question.demo.over:"
 exit "$fail"

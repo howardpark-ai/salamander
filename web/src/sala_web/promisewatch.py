@@ -11,6 +11,8 @@ unmarked answer in the chat closes the record by naming it: `sala chat settle <r
 OVERDUE. Time closes nothing. A record open for SALA_PROMISE_ALERT_MINUTES (default 60) stays open, and one message naming it goes to the lead of the session's project
 (lib/promise-alert.sh: sala's own inbox push; never to the session itself, never to the owner), whether no answer was written or one was and the chat never showed it.
 The alert is marked sent only when the send said so. A send that failed or was cut off is due again later, so the lead may read one twice and never misses one.
+Once none of the records it was sent for is open, the script is run with `--over`, which closes the board item where the
+alert had to be filed as one.
 
 THE HELD PROMISE. A record can close while the "on it" that made it still waits to be seen (its answer shown first).
 No row is left for it and it says nothing any more,
@@ -157,6 +159,46 @@ def drop_held(root: Path, name: str, sess, projects_dir: Path, owner: str, cache
         SUP.add(root, ids, now_ms / 1000)
 
 
+def send_over(session: str) -> int:
+    """lib/promise-alert.sh --over: closes the job alert filed for this session's late promises, if one was. 0 done."""
+    cmd = ["bash", str(ALERT_SH), "--over", session]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=SEND_TIMEOUT_S).returncode
+
+
+def settle_alerts(root: Path, name: str, now_ms: int, over=send_over) -> None:
+    """Once no record an alert was tried for is open, say so (`over`), once; a failure is tried again RETRY_MS later. An
+    alert not known to have gone counts too: a send cut off may have arrived."""
+    mine = PM.of_session(root, name)
+    alerted = [(p, r) for p, r in mine if (r.get("alert") or {}).get("state")]
+    ended = [p for p, r in alerted if r.get("state") != PM.OPEN and not r["alert"].get("over")]
+    still = any(r.get("state") == PM.OPEN or r["alert"].get("over_next", 0) > now_ms for _, r in alerted)
+    if not ended or still:
+        return
+    try:
+        code = over(name)
+    except Exception as e:      # noqa: BLE001 - tried again, as a failed exit is
+        log.warning("promise: alert of %s not closed: %s", name, type(e).__name__)
+        code = -1
+    if code:
+        log.warning("promise: alert of %s not closed (exit %d)", name, code)
+    done = {"over_next": now_ms + RETRY_MS} if code else {"over": True}
+    for path in ended:
+        PM.update(root, path, lambda r: r["alert"].update(done))
+
+
+def settle_all(root: Path, now_ms: int, over=send_over) -> None:
+    """`settle_alerts` for every session with an ended record whose alert is not closed yet: a record ends for a session
+    that is no longer the chat too (`void_outside`, `sala chat settle`)."""
+    rows = CS._registry_rows(root)
+    names = set()
+    for _, r in PM.entries(root):
+        alert = r.get("alert") or {}
+        if alert.get("state") and not alert.get("over") and r.get("state") != PM.OPEN:
+            names.add((SR.find(rows, r.get("sid")) or {}).get("name") or r.get("session"))
+    for name in sorted(n for n in names if n):
+        settle_alerts(root, name, now_ms, over)
+
+
 def alert_text(records: list[tuple[dict, str]], session: str, minutes: float) -> str:
     """What the lead reads: each record by id with where its answer stands, never a message's words. `records`: (record, the id of its written answer or "")."""
     each = "; ".join("%s (%s)" % (r["id"], "answer %s is written, not shown in the chat" % a if a else "no answer written") for r, a in records)
@@ -231,10 +273,11 @@ def chat_reconcile(st, settings, rows, now_ms: int) -> int:
     return closed
 
 
-def tick(st, settings, rows, now_ms: int, send=send_alert) -> None:
+def tick(st, settings, rows, now_ms: int, send=send_alert, over=send_over) -> None:
     """One round for the chat session."""
     chat = _chat(settings, rows)
     if chat is None:
+        settle_all(settings.sala_state_dir, now_ms, over)
         return
     PM.void_outside(settings.sala_state_dir, chat[0], now_ms)
     PM.fill_asked(settings.sala_state_dir, chat[0], st.promise_cache.setdefault("asked", set()))      # before reconcile, which notes the request's transcript uuid
@@ -245,6 +288,7 @@ def tick(st, settings, rows, now_ms: int, send=send_alert) -> None:
         PL.link(settings, *chat, st.promise_cache.setdefault("link", {}), now_ms)      # after reconcile, which notes the request's transcript uuid
     except Exception as e:      # noqa: BLE001 - a link that fails leaves a row drawn; the alerts still go
         log.warning("promise: link failed: %s", type(e).__name__)
+    settle_all(settings.sala_state_dir, now_ms, over)
     expire(settings.sala_state_dir, chat[0], now_ms, alert_after_ms(), send)
 
 
