@@ -142,7 +142,7 @@ def release_held(root: Path, name: str, sess, projects_dir: Path, owner: str, ca
     held = SS.held(sess, projects_dir, root, now_ms / 1000, cache, CC._FACTS, CC._LOCK, owner)
     ids = [i for h in held if not h["past"] and closed & set(h["ids"]) for i in h.get("release") or h["ids"]]
     if ids:
-        SUP.add(root, ids, now_ms / 1000, key="released")
+        SUP.add(root, ids, now_ms / 1000, key="released", auto=True)
 
 
 def alert_text(records: list[tuple[dict, str]], session: str, minutes: float) -> str:

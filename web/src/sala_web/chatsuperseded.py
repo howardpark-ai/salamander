@@ -104,7 +104,8 @@ def released_at(state_dir) -> dict:
 
 
 def last_tap(state_dir) -> float:
-    """Epoch seconds of his newest tap on a ready row, of either kind; 0 for none, or when the log cannot be read."""
+    """Epoch seconds of his newest tap on a ready row, of either kind; 0 for none, or when the log cannot be read.
+    A line the server wrote on its own (`auto`) is no tap."""
     newest = 0.0
     try:
         with open(Path(state_dir) / FILE, encoding="utf-8", errors="replace") as fh:
@@ -113,7 +114,8 @@ def last_tap(state_dir) -> float:
                     d = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(d, dict) and isinstance(d.get("t"), (int, float)) and not isinstance(d["t"], bool):
+                if (isinstance(d, dict) and not d.get("auto") and isinstance(d.get("t"), (int, float))
+                        and not isinstance(d["t"], bool)):
                     newest = max(newest, d["t"])
     except OSError:
         return 0.0
@@ -131,12 +133,13 @@ def _trimmed(old: bytes, more: int, released: bool) -> bytes:
     return b"".join(rows)
 
 
-def add(state_dir, replies, now: float | None = None, key: str = "uuids") -> None:
-    """Appends one line: the replies of one held group, superseded together (`key` "released": released together, see `released`). Raises OSError when the file
-    cannot be written (the route answers 500)."""
+def add(state_dir, replies, now: float | None = None, key: str = "uuids", auto: bool = False) -> None:
+    """Appends one line: the replies of one held group, superseded together (`key` "released": released together,
+    see `released`). `auto`: no tap of his asked for it. Raises OSError when the file cannot be written (the route answers 500)."""
     root = Path(state_dir)
     root.mkdir(parents=True, exist_ok=True)
-    line = json.dumps({"t": int(time.time() if now is None else now), key: sorted(replies)}) + "\n"
+    mark = {"auto": True} if auto else {}
+    line = json.dumps({"t": int(time.time() if now is None else now), key: sorted(replies), **mark}) + "\n"
     lock = os.open(root / LOCK, os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)

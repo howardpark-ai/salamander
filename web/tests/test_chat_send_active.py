@@ -12,6 +12,7 @@ import pytest
 from sala_web import chatstore as CS
 from sala_web import chatsuperseded as SUP
 from sala_web import deliveryqueue as DQ
+from sala_web import promisewatch as PW
 from test_chat_send import NAME, _rm_tmp, box, hook, lines, ok, send, sent      # noqa: F401 - fixtures
 from test_chat_send_queue import URGENT, naming, queue
 
@@ -56,6 +57,18 @@ def test_a_tap_counts_as_much_as_a_message(box):
     on_screen(box)
     assert two_answers(box) == DQ.SHOWN
     assert decisions(box)[-1].endswith("shown=1 msg=0 tap=1 screen=1")
+
+
+def test_a_release_the_server_makes_on_its_own_is_no_tap(box, monkeypatch):
+    closed = {"id": "row-1", "why": PW.PM.SHOWN, "closed_at": int(time.time() * 1000)}
+    monkeypatch.setattr(PW.PM, "of_session", lambda root, name: [(None, closed)])
+    monkeypatch.setattr(PW.SS, "held", lambda *a: [{"past": False, "ids": ["row-1"]}])
+    typed(box, 10)
+    PW.release_held(box[0], NAME, object(), box[0], "Rowan", {}, closed["closed_at"])
+    assert "row-1" in SUP.released(box[0])
+    on_screen(box)
+    assert two_answers(box) == DQ.WAITING
+    assert decisions(box)[-1].endswith("shown=0 msg=0 tap=0 screen=1")
 
 
 @pytest.mark.parametrize("minutes,tap_ago,screen_ago,flags", [
