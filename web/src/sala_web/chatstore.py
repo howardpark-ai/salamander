@@ -1176,9 +1176,10 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             named.update(r["seq"] for r in twins)
             extra["tapped"] = tapped
         drafts = {r["id"] for r in group}
-        # the owed scheduled message takes over its own waiting copy; one already delivered is left as it is, and so is a tapped draft
+        # the owed scheduled message takes over its own waiting copy; a delivered one is left as it is, as is a tapped draft
         copies = [n for n, r in sends.items()
-                  if late and states.get(r["id"]) == DQ.WAITING and _words_of(r.get("body")) == words and r["id"] not in pending | drafts]
+                  if late and r["id"] not in pending | drafts
+                  and states.get(r["id"]) == DQ.WAITING and _words_of(r.get("body")) == words]
         replaced = list(dict.fromkeys([*replaces, *copies]))
         named.update(copies)
         for n in replaces:
@@ -1194,7 +1195,8 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         if read:
             extra["read_left_out"] = len(read)
         over = [*replaced, *(r["seq"] for r in twins if r not in group)]
-        for key, numbers in (("replaces", over), ("same_topic", [n for n in same_topic if n not in read and n not in copies])):
+        beside = [n for n in same_topic if n not in read and n not in copies]
+        for key, numbers in (("replaces", over), ("same_topic", beside)):
             if numbers:
                 extra[key] = [sends[n]["id"] for n in dict.fromkeys(numbers)]
         # the fresh writing stands in its drafts' place: a "Changed" line that led to one of them leads on to it
@@ -1358,8 +1360,8 @@ def briefing_left(root: Path, session: str, transcript: Path) -> str | None:
     return None
 
 
-# the send where a command starts, plain or behind an ordinary wrapper, so a search for its words that finds nothing is no
-# refused send
+# the send where a command starts, plain or behind an ordinary wrapper,
+# so a search for its words that finds nothing is no refused send
 _WRAPPER = (r"(?:(?:then|do|else|!|nohup|\w+=\S*"
             r"|env(?:[ \t]+(?:-u[ \t]*\S+|\w+=\S*))*"
             r"|timeout(?:[ \t]+(?:-[ks][ \t]*\S+|--[\w-]+(?:=\S+)?|-v))*[ \t]+\d+(?:\.\d+)?[smhd]?"
