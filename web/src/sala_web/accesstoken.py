@@ -1,9 +1,10 @@
-"""Cloudflare Access service token headers for the calls made here to the board's `/<board>/client/` routes, so a machine that holds only
-a service token can reach them.
+"""Cloudflare Access service token headers for the calls made here to the board's `/<board>/client/` routes, so a
+machine that holds only a service token can reach them.
 
-The token is CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET: the environment, else ~/.config/stackshot/access-token.env (NAME=value
-lines). With neither, a request is left as it was; with one alone, neither is sent. The headers go only over https to the configured
-board's origin, only on a path under /<board>/client/, and as unredirected headers, so no redirect carries them on.
+The token is CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET: the environment, else
+~/.config/stackshot/access-token.env (NAME=value lines). With neither, a request is left as it was; with one alone,
+neither is sent. The headers go only over https to the configured board's origin, only on a path under
+/<board>/client/, and as unredirected headers, so no redirect carries them on.
 
 Standard library only: contrib/briefing/holds.py loads this file by path.
 """
@@ -29,7 +30,8 @@ def _token() -> dict[str, str]:
     global _said_half
     found: dict[str, str] = {}
     try:
-        for line in (Path.home() / ".config" / "stackshot" / "access-token.env").read_text(encoding="utf-8").splitlines():
+        path = Path.home() / ".config" / "stackshot" / "access-token.env"
+        for line in path.read_text(encoding="utf-8").splitlines():
             name, sep, value = line.partition("=")
             if sep and name.strip() in HEADERS:
                 found[name.strip()] = value.strip()
@@ -52,7 +54,8 @@ def _home() -> str:
         return url
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
-        return Path(os.environ.get("SALA_WEB_STACKSHOT_URL") or config / "stackshot" / "client.url").read_text(encoding="utf-8").strip()
+        path = Path(os.environ.get("SALA_WEB_STACKSHOT_URL") or config / "stackshot" / "client.url")
+        return path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
         return ""
 
@@ -63,11 +66,13 @@ def _origin(url: str) -> tuple[str, str | None, int]:
 
 
 def add(req: urllib.request.Request, board: str = "") -> None:
-    """Put the headers on `req` when it goes to a client route of the configured board. `board` is the configured address the call was built
-    from, where that is not this machine's own (the sign-in check's); another listed board on another origin gets nothing."""
+    """Put the headers on `req` when it goes to a client route of the configured board. `board` is the configured
+    address the call was built from, where that is not this machine's own (the sign-in check's); another listed board
+    on another origin gets nothing."""
     try:
         origin = _origin(req.full_url)
-        if origin[0] != "https" or not CLIENT_PATH.match(urllib.parse.urlsplit(req.full_url).path) or origin != _origin(board or _home()):
+        if (origin[0] != "https" or not CLIENT_PATH.match(urllib.parse.urlsplit(req.full_url).path)
+                or origin != _origin(board or _home())):
             return
     except ValueError:
         return

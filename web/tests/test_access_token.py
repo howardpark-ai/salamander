@@ -1,5 +1,6 @@
-"""The Cloudflare Access service token on the calls made to the board's client routes (accesstoken.py), seen on the wire: an https
-connection is pointed at a plain local server, which records what arrives."""
+"""The Cloudflare Access service token on the calls made to the board's client routes (accesstoken.py), seen on the
+wire: an https connection is pointed at a plain local server, which records what arrives.
+"""
 
 from __future__ import annotations
 
@@ -19,14 +20,17 @@ BOARD = "https://board.example.test/main"
 TOKEN = {"cf-access-client-id": "id-of-the-test", "cf-access-client-secret": "secret-of-the-test"}
 ENV_FILE = "CF_ACCESS_CLIENT_ID=id-of-the-test\nCF_ACCESS_CLIENT_SECRET=secret-of-the-test\n"
 
-_spec = importlib.util.spec_from_file_location("holds", Path(__file__).resolve().parents[2] / "contrib" / "briefing" / "holds.py")
+_spec = importlib.util.spec_from_file_location(
+    "holds", Path(__file__).resolve().parents[2] / "contrib" / "briefing" / "holds.py"
+)
 holds = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(holds)
 
 
 @pytest.fixture
 def seen(monkeypatch, tmp_path):
-    """The requests that arrived, as (path, lower-case headers). A path holding `moved` answers a redirect to another origin."""
+    """The requests that arrived, as (path, lower-case headers). A path holding `moved` answers a redirect to another
+    origin."""
     got: list[tuple[str, dict]] = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
