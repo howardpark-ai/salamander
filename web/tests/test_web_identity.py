@@ -220,18 +220,24 @@ def test_the_command_prints_the_header_lines_and_nothing_while_the_guard_is_off(
     assert on.returncode == 0 and on.stdout.splitlines() == [f"{HEADER}: {OWNER}", f"{KEY_HEADER}: {KEY}"] and on.stderr == ""
 
 
-@pytest.mark.parametrize("args,rc", [(["--help"], 0), (["-h"], 0), ([], 2), (["--hepl"], 2), (["--headers", "--verbose"], 2), (["--headers", "--help"], 0)])
+ASKS = [(["--help"], 0), (["-h"], 0), ([], 2), (["--hepl"], 2),
+        (["--headers", "--verbose"], 2), (["--headers", "--help"], 0)]
+
+
+@pytest.mark.parametrize("args,rc", ASKS)
 def test_no_value_is_printed_unless_headers_are_asked_for(tmp_path, args, rc):
     (tmp_path / "proxy-key").write_text(KEY + "\n")
     cfg = tmp_path / "config"
-    cfg.write_text(f"SALA_REQUIRE_SIGNIN=1\nSALA_OWNER_IDENTITY_HEADER={HEADER}\nSALA_OWNER_EMAILS={OWNER}\nSALA_TRUSTED_PROXY_KEY_FILE={tmp_path}/proxy-key\n")
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SALA_CONFIG": str(cfg)}   # nothing of this machine's own settings
+    cfg.write_text(f"SALA_REQUIRE_SIGNIN=1\nSALA_OWNER_IDENTITY_HEADER={HEADER}\nSALA_OWNER_EMAILS={OWNER}\n"
+                   f"SALA_TRUSTED_PROXY_KEY_FILE={tmp_path}/proxy-key\n")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SALA_CONFIG": str(cfg)}   # none of this box's own
 
     def run(*a):
-        return subprocess.run(["bash", str(ROOT / "bin" / "salamander"), "web-identity", *a], env=env, capture_output=True, text=True, timeout=30)
+        argv = ["bash", str(ROOT / "bin" / "salamander"), "web-identity", *a]
+        return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30)
 
     r = run(*args)
     said = r.stdout + r.stderr
     assert KEY not in said and OWNER not in said
     assert r.returncode == rc and "usage: sala web-identity --headers" in said
-    assert run("--headers").stdout == f"{HEADER}: {OWNER}\n{KEY_HEADER}: {KEY}\n"   # the fake config does hold a value to leak
+    assert run("--headers").stdout == f"{HEADER}: {OWNER}\n{KEY_HEADER}: {KEY}\n"   # the config holds a value
