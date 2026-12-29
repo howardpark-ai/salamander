@@ -3019,8 +3019,15 @@ sleeping_mark() {  # <conversation uuid> <name> → writes the marker (one line,
 }
 sleeping_clear() {  # <conversation uuid> → removes the marker (none: nothing to do)
     _sleep_uuid_ok "${1:-}" || return 0
-    rm -f "$SALA_SLEEP_DIR/$1" 2>/dev/null; return 0
+    rm -f "$SALA_SLEEP_DIR/$1" "$SALA_SLEEP_DIR.moving/$1" 2>/dev/null; return 0
 }
+# THE MOVE MARK, $SALA_SLEEP_DIR.moving/<uuid> (the VM's name): a sleeper on its way into a VM, or gone there. The watch never wakes it for a waiting line, so the
+# line waits for the session in the VM, and sala-web sends what it holds for it to that session. A wake by hand takes the mark off with the marker (sleeping_clear).
+sleeping_moving_mark() {  # <conversation uuid> <vm>
+    _sleep_uuid_ok "${1:-}" || return 1
+    mkdir -p "$SALA_SLEEP_DIR.moving" 2>/dev/null && printf '%s\n' "${2:-}" > "$SALA_SLEEP_DIR.moving/$1"
+}
+sleeping_moving() { _sleep_uuid_ok "${1:-}" && [ -f "$SALA_SLEEP_DIR.moving/$1" ]; }
 sleeping_rename() {  # <conversation uuid> <new name> → the marker keeps its time and takes the new name (a rename of a sleeping session); no marker: nothing to do
     _sleep_uuid_ok "${1:-}" && [ -f "$SALA_SLEEP_DIR/$1" ] || return 0
     local t="" n tmp; read -r t n < "$SALA_SLEEP_DIR/$1" 2>/dev/null || true

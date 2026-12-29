@@ -20,6 +20,9 @@ import time
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
+from . import moving as MV
+from . import peers as PR
+from .peer_guard import send_on, typed_refused
 from . import modbox as MB
 from . import outbox as OB
 from . import sessionref as SR
@@ -34,6 +37,8 @@ REFUSED_TRIES = 5      # how often a message the pane's box did not take (no Ent
 
 
 def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back):
+    peers = PR.Collector()
+
     async def _session_named(ref: str) -> S.Session | None:
         """The session a request names: by its registry id or a unique id prefix (sessionref.find), by its name, or by an old name (the one session
         that had it; two that share an old name match none). The session's list is moved under its id here, once (Outbox.adopt_for)."""
@@ -146,6 +151,30 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         for i in _box_kept(name, pane):
             st.outbox.update(name, i, keptBox=None)
 
+    async def _to_vm(name: str, mid: str, vm: str, conversation: str) -> bool:
+        """A message for a session slept for a move goes to the same conversation in the VM, once it runs there: the
+        peer send (peers.py, SALA_PEER_SEND), text only. False: it stays held here. A send with no clear answer is failed,
+        never sent twice."""
+        e = st.outbox.get(name, mid)
+        if e is None or e["uploads"] or not send_on() or typed_refused(e["text"]):
+            return False
+        rows = (await peers.listing())["rows"]
+        row = next((r for r in rows if r["machine"] == vm and r["sessionId"] == conversation and not r.get("sleeping")), None)
+        if row is None:
+            return False
+        try:
+            status, _ = await peers.send(row["key"], e["text"])
+        except PR.Failed:
+            status = 502
+        if status == 200:
+            st.outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="")
+            return True
+        if status >= 500:
+            st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", why="unsure",
+                             error=f"the send to {vm} got no clear answer: look there before sending it again")
+            return True
+        return False                                          # the VM's session cannot take it yet
+
     async def _release(name: str, s: S.Session | None, locked: bool = False) -> None:
         """Send the held messages of one session, oldest first, for as long as the pane can take the next. The first one
         it can not send stops the others behind it, unless it is marked `passed` (_tried): those then go, and it stays
@@ -161,6 +190,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 _wait(name, mid, "gone")
                 return
             if s.sleeping or not s.pid:
+                if s.sleeping and (vm := MV.vm_of(settings.sleep_dir, s.session_id)) and await _to_vm(name, mid, vm, s.session_id):
+                    continue
                 _wait(name, mid, "asleep")
                 return
             pane = s.pane_id

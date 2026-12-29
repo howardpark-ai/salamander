@@ -12,3 +12,12 @@ def why(state_dir: Path | str, name: str) -> str | None:
         return None
     return (f"'{name}' is moving to another machine, so the message was not sent: send it there once the move is done "
             f"(a move that stopped half way: salamander move --settle {name})")
+
+
+def vm_of(sleep_dir: Path | str, uuid: str) -> str | None:
+    """The VM a sleeping conversation was put to sleep for (`sala op sleep --only NAME --for-move VM`, lib/common.sh,
+    THE MOVE MARK), or None. Such a sleeper is never woken for a message here."""
+    try:
+        return Path(f"{sleep_dir}.moving", uuid).read_text().strip() or None
+    except OSError:
+        return None
