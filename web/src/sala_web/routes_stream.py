@@ -301,7 +301,9 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         elif topic == "lane":
                             key, t = f"lane:{path_prefix()}:{lane}", lane_topic(lane)
                         else:
-                            key, t = f"{topic}:{path_prefix()}:{shell_page()}", shared[topic]   # holds door paths
+                            key, t = f"{topic}:{path_prefix()}", shared[topic]   # an answer can hold the door's prefix
+                            if topic == "config":   # and this one its shellPage; the other keys are poked by name above
+                                key += f":{shell_page()}"
                         # an answer this stream carries for the first time is read after it opened: the page's own request may be newer than one held
                         fp, gap = hub.look(key, t, since=hub_opened if t.push and not render and topic not in sent else None), t.gap
                     if fp is None or sent.get(topic) == fp:
