@@ -6,6 +6,8 @@
    says when one changed and carries the cards' answers; the timers here ask only while no stream is up, and only while shown: app.js calls overview.start() when the view opens and overview.stop() when it leaves. laneLabel
    and modelLabel come from shared.js. Everything else stays inside this closure, so nothing clashes with app.js's names. */
 const overview = (() => {
+// the lane cards and API spend are an admin's (access.py): for an account the server marks data-admin="0" nothing of them is asked or drawn
+const mayCards = () => document.documentElement?.dataset?.admin !== "0";
 const REFRESH_MS = 10000;
 const QUOTA_MS = 60000;
 const CREDIT_MS = 900000;  // the server asks the Admin API at most this often, so polling faster gains nothing
@@ -1244,6 +1246,7 @@ document.getElementById("q-strip").addEventListener("click", () => {
 });
 function stripTitle() {
   const b = document.getElementById("q-strip");
+  if (!b) return;   // none for an account that is no admin (v3-advanced.js)
   b.title = tl(b.getAttribute("aria-expanded") === "true" ? "ov.strip.hide" : "ov.strip.show");
 }
 function drawCards() {
@@ -1276,10 +1279,12 @@ function placeholders() {
 }
 function renderQNote() {
   const note = document.getElementById("q-note");
+  if (!note) return;
   note.className = "q-note" + (sp.qerr ? " error" : "");
   note.textContent = sp.qerr ? tl("ov.err.quota", { msg: sp.qerr }) : "";   // the line is only for an error (the loose "metered and sdk: billed per use" text is gone)
 }
 async function loadCards(which = { quota: true, credit: true, spend: true, bedrock: true }, follow = false) {
+  if (!mayCards()) return;
   if (!follow) sp.tries = 0;
   const [q, c, w, b] = await Promise.all([
     which.quota ? getJson("api/quota").then((ok) => ({ ok }), (err) => ({ err })) : null,
@@ -1471,7 +1476,7 @@ function schedule() {
 // what the view as it stands wants from the page's stream (app.js liveSync)
 function watch() {
   if (!sp.active) return { topics: [], lane: null };
-  return { topics: [...(agentsShown() ? ["overview"] : []), "quota", "credit", "spend", "bedrock", ...(sp.lane ? ["lane"] : [])], lane: laneId() };
+  return { topics: [...(agentsShown() ? ["overview"] : []), ...(mayCards() ? ["quota", "credit", "spend", "bedrock"] : []), ...(sp.lane ? ["lane"] : [])], lane: laneId() };
 }
 // the stream brings each topic's answer. A word with no answer in it (the server's own read failed): the route is read, which says what is wrong
 const card = (topic, apply) => (doc) => (doc === undefined ? loadCards({ [topic]: true }) : apply(doc));
@@ -1498,7 +1503,7 @@ SalaI18n.onChange(() => {
 function start() {
   if (sp.active) return;
   sp.active = true;
-  if (!sp.ccard) placeholders();  // the first open: the cards' slots are in the first paint
+  if (!sp.ccard && mayCards()) placeholders();  // the first open: the cards' slots are in the first paint
   refreshAll();
 }
 function stop() {
