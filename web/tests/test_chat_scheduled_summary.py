@@ -229,7 +229,7 @@ def test_the_summary_is_a_scheduled_reply_for_the_count_and_the_push(s):
     assert sent(s.box)[-1]["summary_of"] == asked
 
 
-# ---- the owed scheduled message: sent late with --briefing, and never set aside after a refusal ------------------------------------
+# ---- the owed scheduled message: sent late with --briefing, and never set aside after a refusal ----
 
 BRIEF = ("--kind", "news", "--briefing")
 SEND = "sala chat send --kind news --briefing <<'EOF'\nThree things today.\nEOF"
@@ -238,16 +238,22 @@ SEND = "sala chat send --kind news --briefing <<'EOF'\nThree things today.\nEOF"
 def refused(s, command: str = SEND, call: str = "toolu_01Send") -> None:
     """A send that a PreToolUse hook refused: the transcript holds the call and its error result, the store nothing."""
     s.write("assistant", message={"role": "assistant", "model": "claude-opus-5-5", "stop_reason": "tool_use",
-                                  "content": [{"type": "tool_use", "id": call, "name": "Bash", "input": {"command": command}}]})
-    done = {"type": "tool_result", "tool_use_id": call, "is_error": True, "content": "chat send refused: a claim with no source"}
+                                  "content": [{"type": "tool_use", "id": call, "name": "Bash",
+                                               "input": {"command": command}}]})
+    done = {"type": "tool_result", "tool_use_id": call, "is_error": True,
+            "content": "chat send refused: a claim with no source"}
     s.write("user", message={"role": "user", "content": [done]})
 
 
 def stop(s, via_sala: bool = False, **payload) -> str:
     """One Stop with the transcript named; what the hook printed."""
-    cmd = ["bash", str(ROOT / "bin" / "salamander"), "hook", "stop"] if via_sala else [sys.executable, "-I", "-S", str(ROOT / "lib" / "chatstore.py"), "stop"]
-    data = {"session_id": SID, "transcript_path": str(s.path), "last_assistant_message": "No response requested.", "background_tasks": [], **payload}
-    r = subprocess.run(cmd, input=json.dumps(data), capture_output=True, text=True, env={**os.environ, **s.box[1]}, timeout=60)
+    cmd = [sys.executable, "-I", "-S", str(ROOT / "lib" / "chatstore.py"), "stop"]
+    if via_sala:
+        cmd = ["bash", str(ROOT / "bin" / "salamander"), "hook", "stop"]
+    data = {"session_id": SID, "transcript_path": str(s.path), "last_assistant_message": "No response requested.",
+            "background_tasks": [], **payload}
+    r = subprocess.run(cmd, input=json.dumps(data), capture_output=True, text=True,
+                       env={**os.environ, **s.box[1]}, timeout=60)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
 
@@ -305,7 +311,11 @@ def test_the_same_words_sent_first_without_the_flag_still_get_the_right(s):
     assert s.news("Three things today.", *BRIEF, "--other-topic", last(s)) == "shown"
 
 
-@pytest.mark.parametrize("args", [("--kind", "answer"), ("--kind", "urgent", "--reason", "writes fail now"), ("--kind", "answer", "--interim")])
+NOT_NEWS = [("--kind", "answer"), ("--kind", "urgent", "--reason", "writes fail now"),
+            ("--kind", "answer", "--interim")]
+
+
+@pytest.mark.parametrize("args", NOT_NEWS)
 def test_the_flag_goes_with_news_only(s, args):
     r = send(s.box, "Three things today.", *args, "--briefing")
     assert r.returncode == 2 and "--briefing goes with --kind news" in r.stderr
@@ -320,23 +330,78 @@ def test_a_refused_scheduled_send_blocks_the_stop(s, via_sala):
     assert stop(s, via_sala=via_sala, stop_hook_active=True) == ""      # once a turn
 
 
-def test_it_blocks_again_on_a_later_turn_until_the_message_goes_out(s):
+def test_one_refusal_blocks_once_also_after_a_plain_resend(s):
+    s.scheduled()
+    s.typed("Is the backup done?")      # so the plain resend does not count as the scheduled turn's summary
+    refused(s)
+    assert blocked(stop(s))
+    s.news("Three things today.")      # sent again without the flag
+    s.peer()
+    assert stop(s) == ""
+
+
+def test_a_new_refusal_on_a_later_turn_blocks_again(s):
     s.scheduled()
     refused(s)
     assert blocked(stop(s))
     s.peer()
+    refused(s, call="toolu_02Send")
     assert blocked(stop(s))
+
+
+SEARCHES = ['grep -rn "sala chat send --kind news --briefing" docs/', "rg 'salamander chat send --briefing' lib"]
+
+
+@pytest.mark.parametrize("command", SEARCHES)
+def test_a_failed_search_for_the_command_is_not_a_refusal(s, command):
+    s.scheduled()
+    refused(s, command)
+    assert stop(s) == ""
+
+
+LATER = [f"cd /tmp && {SEND}", "printf x | SALA_X=1 bin/salamander chat send --kind news --briefing"]
+
+
+@pytest.mark.parametrize("command", LATER)
+def test_a_refused_send_later_in_a_command_blocks(s, command):
+    s.scheduled()
+    refused(s, command)
+    assert blocked(stop(s))
+
+
+@pytest.mark.parametrize("hours, at_once", [(5, True), (7, False), (72, False)])
+def test_only_a_recent_scheduled_message_is_owed(s, hours, at_once):
+    s.scheduled()
+    s.end()
     s.peer()
-    s.news("Three things today.", *BRIEF)
-    assert stop(s) == ""
+    later = int((time.time() + hours * 3600) * 1000)
+    rid, _ = CS.write_send(s.box[0], NAME, "Three things today.", send="news", owner="Rowan",
+                           briefing=True, ts_ms=later)
+    line = next(r for r in sent(s.box) if r["id"] == rid)
+    assert (bool(line.get("at_once")), "summary_of" in line) == (at_once, at_once)
 
 
-def test_a_scheduled_turn_with_nothing_to_say_is_not_blocked(s):
+@pytest.mark.parametrize("named", ["--other-topic", "--same-topic"])
+def test_the_flag_takes_over_the_waiting_copy(s, named):
     s.scheduled()
-    assert stop(s) == ""
+    s.typed("Is the backup done?")
+    s.news("Yes.", "--kind", "answer")      # he is answered: what follows would wait
+    s.end()
+    s.peer()
+    assert s.news("Three things today.") == "waiting"
+    plain = sent(s.box)[-1]["id"]
+    assert s.news("Three things today.", *BRIEF, named, last(s)) == "shown"
+    states = CS.send_states(CS.lines(s.box[0], NAME), {})
+    assert states[plain] == "folded"
+    assert sent(s.box)[-1]["replaces"] == [plain] and named[2:].replace("-", "_") not in sent(s.box)[-1]
 
 
-def test_a_refused_ordinary_send_is_not_blocked(s):
+def test_the_flag_leaves_a_delivered_copy_alone(s):
     s.scheduled()
-    refused(s, "sala chat send --kind answer <<'EOF'\nYes, see --briefing.\nEOF")
-    assert stop(s) == ""
+    s.typed("Is the backup done?")
+    assert s.news("Three things today.") == "shown"
+    plain = sent(s.box)[-1]["id"]
+    s.end()
+    s.peer()
+    assert s.news("Three things today.", *BRIEF, "--other-topic", last(s)) == "shown"
+    assert CS.send_states(CS.lines(s.box[0], NAME), {})[plain] == "shown" and "replaces" not in sent(s.box)[-1]
