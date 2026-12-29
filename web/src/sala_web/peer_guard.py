@@ -232,7 +232,7 @@ class PeerGuard:
             if route.matches(scope)[0] is Match.FULL:
                 asked = (scope.get("method", "WS"), getattr(route, "path", ""))
                 entry = CHAT.get(asked) if on else None
-                if version is None and asked in ALLOWED:
+                if version is None and asked == ("GET", "/api/chat/thread"):
                     entry = None      # a reader with the key alone (the chat's thread): as with SALA_PEER_CHAT off
                 if entry is None:
                     if asked not in ALLOWED and not (asked == SEND and send_on()):

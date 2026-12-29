@@ -388,7 +388,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # static/chatboot.js, which keeps the chat session's address from showing another view while it loads, is told the session; with none set the page has no such script
         chat = chat_session()
         home = PR.chat_home(settings.sala_state_dir)   # a chat that lives in a VM is "name@host" on the page
-        html = (html.replace("{{chatSession}}", htmllib.escape(f"{home.name}@{home.peer.label}" if home else chat)) if chat
+        told = f"{home.name}@{home.peer.label}" if home else chat
+        html = (html.replace("{{chatSession}}", htmllib.escape(told)) if chat
                 else re.sub(r"<!--chatboot-->.*?<!--/chatboot-->\n", "", html, flags=re.S))
         # the sala logo at the left of the bar on every page but the chat (static/v3-bar.css, #v3-home) goes to the chat view; with no chat session set
         # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
@@ -906,14 +907,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
         live = S.read_live_sessions(settings)
         return {x for s in [*live, *S.read_sleeping_sessions(settings, live)] for x in (s.session_id, s.agent_id) if x}
 
-    def moved_ids(label: str) -> set[str]:   # the chat session's ids: the VM it lives in may claim them, never one awake here
+    def moved_ids(label: str) -> set[str]:   # the chat session's ids, which its VM may claim: never one awake here
         home = PR.chat_home(settings.sala_state_dir)
         if home is None or home.peer.label != label:
             return set()
         live = S.read_live_sessions(settings)
         asleep = {x for s in S.read_sleeping_sessions(settings, live) if s.name in home.refs or s.agent_id in home.refs
                   for x in (s.session_id, s.agent_id)}
-        return (set(home.refs) | asleep) - {x for s in live for x in (s.session_id, s.agent_id) if x}
+        awake = {x for s in live for x in (s.session_id, s.agent_id) if x}
+        return (set(home.refs) | {x for x in asleep if x}) - awake
 
     collector = PR.Collector(own_ids, moved_ids)
 

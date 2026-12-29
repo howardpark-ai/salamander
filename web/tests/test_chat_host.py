@@ -184,6 +184,16 @@ def test_another_member_s_chat_never_reaches_the_vm(apps, page, caplog):
     assert not [m for m in caplog.messages if m.startswith("forward ") and not m.endswith("refused")]
 
 
+def test_with_no_owner_named_here_nothing_is_forwarded(apps, page, monkeypatch, caplog):
+    """The gates in front pass everyone then: the forwarder's own owner check is what refuses."""
+    caplog.set_level(logging.INFO, "sala_web.front")
+    monkeypatch.delenv("SALA_OWNER_EMAILS")
+    for path in ("/api/chat", "/api/chat/thread", "/api/chat/session"):
+        r = page.get(path)
+        assert r.status_code == 403 and FAR not in r.text, (path, r.status_code)
+    assert not [m for m in caplog.messages if m.startswith("forward ") and not m.endswith("refused")]
+
+
 def test_no_parameter_reaches_another_session(apps, page):
     url = apps[2]
     with httpx2.Client(base_url=url, verify=False) as vm:

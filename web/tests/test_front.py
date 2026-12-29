@@ -234,6 +234,8 @@ def test_the_other_machine_itself_refuses_another_member(tmp_path, monkeypatch, 
 
 
 def test_a_write_needs_the_switch_and_this_origin(hostile, here, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")   # the chat lives there, so its writes are forwarded too
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
     monkeypatch.delenv("SALA_PEER_SEND")
     writes = [(m, r) for (m, r), e in PG.CHAT.items() if e.write]
     for method, route in writes:

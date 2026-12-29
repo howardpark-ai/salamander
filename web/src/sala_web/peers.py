@@ -359,7 +359,8 @@ class Collector:
     def foreign(self, peer: Peer) -> set[str]:
         """The session ids that are not `peer`'s to claim: this machine's (but for a session that lives there), and
         another peer's."""
-        return (set(self._own()) - self._moved(peer.label)) | {r["sessionId"] for p, (_, rows) in self._kept.items() if p != peer for r in rows}
+        others = {r["sessionId"] for p, (_, rows) in self._kept.items() if p != peer for r in rows}
+        return (set(self._own()) - self._moved(peer.label)) | others
 
     async def sleeps_at(self, peer: Peer, name: str) -> bool:
         """The kept list has a sleeping session of this name there, so its chat can be opened here."""

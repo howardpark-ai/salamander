@@ -47,5 +47,6 @@ def test_the_page_draws_the_vm_s_chat_and_sends_to_it(served_apps, path):
     time.sleep(3)
     assert pane.submitted == ["typed on the page"]
     # still the VM's chat after the lists and the stream have been read again
+    seen = f"[state.selected, state.current && state.current.name, [...state.byName.keys()], {THREAD}.slice(0, 600)]"
     assert browser.evaluate(f"state.current.name === 'ada@vm-a' && {THREAD}.includes('{FAR}')"), browser.evaluate(
-        f"JSON.stringify([state.selected, state.current && state.current.name, [...state.byName.keys()], {THREAD}.slice(0, 600)])")
+        f"JSON.stringify({seen})")

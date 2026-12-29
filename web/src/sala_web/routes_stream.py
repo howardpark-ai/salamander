@@ -257,8 +257,9 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             away = await run_in_threadpool(chat_away)
             shell, styles = page_versions()
             # `carries`: the topics whose answer this stream brings this reader; the page reads nothing else's for them
-            unsaid = {"push", "chat", "rows", "thread"} if away else {"push"}    # topics whose answer the page reads itself
-            yield sse("version", {"version": shell, "styles": styles, "carries": [] if render else [t for t in topics if t not in unsaid]})
+            unsaid = {"push", "chat", "rows", "thread"} if away else {"push"}   # the page reads these itself
+            carries = [] if render else [t for t in topics if t not in unsaid]
+            yield sse("version", {"version": shell, "styles": styles, "carries": carries})
             feed = None
             if s0 is not None:
                 feed = SessionFeed(st, settings, own_pane, s0, request)
@@ -319,7 +320,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         fp = str(st.outbox.version(box_key))
                     elif away and topic == "thread":
                         continue
-                    elif away and topic == "chat":     # no doc and nothing here to watch: the page asks, and that is forwarded
+                    # no doc and nothing here to watch: the page asks, and that is forwarded
+                    elif away and topic == "chat":
                         fp = str(int(now // AWAY_CHAT_S))
                     else:
                         if topic == "thread":
@@ -351,7 +353,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         doc = (routes_reads.with_remote(doc, rows, errors) if topic == "rows"
                                else routes_reads.with_remote_overview(doc, rows))
                     word = {"topic": topic}
-                    if doc is not None and not render and not (away and topic == "rows"):   # its chat row is read from the VM
+                    # its chat row is read from the VM
+                    if doc is not None and not render and not (away and topic == "rows"):
                         allowed = await run_in_threadpool(guards)     # asked again: nothing leaves a sign-in that has ended
                         if allowed is None:
                             return

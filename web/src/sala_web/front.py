@@ -383,7 +383,8 @@ class Front:
                 self._dropped(peer, dropped)
                 if view is not None:
                     if doc.get("configured") is False:
-                        return _fail(409, "the other machine has no chat session set (SALA_CHAT_SESSION)", "noChat")
+                        why = "the other machine has no chat session set (SALA_CHAT_SESSION)"
+                        return _fail(409, why, "noChat")
                     doc = await self._as_here(request, route, peer, doc)
             return JSONResponse(doc, status_code=answer.status, headers=_HEADERS)
         except (VM.Failed, ValueError, RecursionError):
@@ -410,8 +411,8 @@ class Front:
         return doc if isinstance(doc, dict) else {}
 
     async def _as_here(self, request: Request, route: str, peer: VM.Peer, doc: dict) -> dict:
-        """The VM's chat answer as this page takes it: the session is "name@host", as the page knows a session of another
-        machine (static/address.js), and what is this machine's own stays its own."""
+        """The VM's chat answer as this page takes it: the session is "name@host", as the page knows a session of
+        another machine (static/address.js), and what is this machine's own stays its own."""
         if route == "/api/chat/session":   # the chat session's row from there, and the other rows asked about from here
             got = doc.get("sessions")
             far = [r for r in got if isinstance(r, dict) and r.get("chat") is True and isinstance(r.get("name"), str)
