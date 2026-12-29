@@ -22,7 +22,7 @@ The button is 36 px wide (its tap area is 44 px), and "Your move" keeps one line
 A handle on its top edge (a 44 by 4 px bar, `ns-resize`) is dragged to resize it, or focused and moved with the arrow keys; the
 height is kept in `api/prefs` as **`shellHeight`** (120 to 4000, default 300), so it follows the owner across
 browsers; the drawer is never taller than 75 percent of the visible page. Its header holds "Shell", a chip
-"<this machine's short hostname> · <SALA_SHELL_SESSION>" (both from `GET /api/config`: `host`, `shellSession`), a note line for a failure, **Open full size** (`/terminal?arg=<SALA_SHELL_SESSION>` in a new tab: the full-size page below) and a
+"<this machine's short hostname> · <SALA_SHELL_SESSION>" (both from `GET /api/config`: `host`, `shellSession`), a note line for a failure, **Open full size** (`/terminal?arg=<SALA_SHELL_SESSION>` in a new tab: the full-size page below; `/shell?arg=` where the terminal page is there) and a
 close button. Closing never ends the shell: the bash keeps running in its tmux session and the next open attaches to it
 again. **Whether it is open** is kept per browser in `localStorage` (a key of its own), not in `api/prefs`: it stays across
 page loads and across switching session, and a second device starts with its own choice. A phone gets the same
@@ -31,7 +31,7 @@ drawer as a **bottom sheet** (`@media (max-width: 760px)`): over the chat with a
 
 **Owner only, and how else it opens.** The button, the account menu's Shell row and the menu's Shell entry (in the Sessions group, with Advanced on) are
 shown to the owner alone; the server refuses everyone else whatever the page draws. A **Shell link** (the Shell's full-size address for
-`SALA_SHELL_SESSION`, on this origin or on the board's, `/sessions/terminal?arg=...`) tapped on a narrow screen or in the Android app opens the
+`SALA_SHELL_SESSION`, on this origin or on the board's, `/sessions/terminal?arg=...`, and `/shell?arg=...` where the terminal page is there, see [*Hosts*](hosts.md)) tapped on a narrow screen or in the Android app opens the
 drawer in the page, in a chat reply, an item sheet or a board page, and Back closes it; on a wide browser it stays an ordinary link.
 
 **The terminal.** The sheet embeds the same ttyd the Terminal view uses, as an iframe of `state.terminalUrl` plus
