@@ -1285,8 +1285,11 @@ function sessionsRead(rows, asked) {
   // keep the selection in step with the registry (a relaunched session gets a new pid)
   if (state.selected && (!asked || state.chatOpen || asked.has(state.selected))) {
     const s = state.byName.get(state.selected);
-    if (isSleeping(s)) {   // a sleeper has no pid: it is shown once, not reopened on every poll
-      if (state.sleepView !== s.name || opensAs(s)) selectSession(state.selected, { force: true });
+    if (isAway(s)) {   // no pid either: shown once, and opened again when it is here or its machine answers
+      if (state.awayView !== s.name) selectSession(state.selected, { force: true });
+    }
+    else if (isSleeping(s)) {   // a sleeper has no pid: it is shown once, not reopened on every poll
+      if (state.sleepView !== s.name) selectSession(state.selected, { force: true });
       else paintSleeping(s);
     }
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
@@ -1458,7 +1461,7 @@ function sessRow(s) {
     class: "sess" + (s.name === state.selected ? " selected" : ""),
     href: viewHref("#s=" + encodeURIComponent(s.name), "s/" + encodeURIComponent(s.name)),
     title: `${SalaHost.bare(s.name)}${s.host ? " · " + SalaHost.tag(s.host) : ""} · `
-      + `${s.movedTo ? tl("ov.row.inOwnVm") : s.status}`
+      + `${s.movedTo ? tl("ov.row.inOwnVm") : s.unreachable ? tl("app.unreachable.tag") : s.status}`
       + `${isSleeping(s) && !s.movedTo && sleptAt(s.sleeping)
         ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}`
       + `${s.role ? " · " + s.role : ""}`
@@ -1469,8 +1472,9 @@ function sessRow(s) {
     onpointerdown: (e) => dragStart(e, e.currentTarget),
   }, el("span", { class: "dot " + dotClass(s.status) }), el("span", { class: "label", text: SalaHost.bare(s.name) }),
      s.host ? el("span", { class: "hosttag", text: SalaHost.tag(s.host) }) : null,
-     isSleeping(s)
-       ? el("span", { class: "slp", text: s.movedTo ? tl("ov.row.inOwnVm") : tl("app.sleeping.tag") }) : null,
+     s.unreachable ? el("span", { class: "slp", text: tl("app.unreachable.tag") })
+       : isSleeping(s)
+         ? el("span", { class: "slp", text: s.movedTo ? tl("ov.row.inOwnVm") : tl("app.sleeping.tag") }) : null,
      s.role && s.role !== "front" ? el("span", { class: "role", text: s.role }) : null,
      rowMenuBtn(s), (() => { const n = unreadOf(s); return n ? unreadChip(n, unreadLabel(n, s.name)) : null; })());  // the ⋯ sits left of the count: the count stays at the row's far right, hovered or not
 }
@@ -3740,6 +3744,7 @@ function retitle() {
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else if (SalaPeers.isKey(state.selected)) SalaPeers.paintHead(state.selected);
+  else if (state.awayView === state.selected && isAway(state.byName.get(state.selected))) showAway(state.byName.get(state.selected));
   else {
     const shown = state.selected && shownName(state.selected);
     if (state.selected) setTitle(notLiveTitle(state.selected, refAsked.get(state.selected)));   // with none open the tab keeps its title: this runs at a load too
@@ -3845,8 +3850,6 @@ function selectSession(name, { force = false } = {}) {
   // the chat's thread drawn ahead of the session list (chatlayer.js) is this one's: until the list has answered, opening it changes nothing
   const early = !!window.SalaThreadLayer && SalaThreadLayer.holds(name);
   if (early && !state.listRead) return;
-  const there = opensAs(state.byName.get(name));
-  if (there) { navWrite(nav.cur, "#s=" + encodeURIComponent(there), false); name = there; }
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
@@ -3870,6 +3873,7 @@ function selectSession(name, { force = false } = {}) {
   if (SalaHost.now && shell.open) setShell(false, false);
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
+  state.awayView = null;    // and showAway this one
   liveSoon();   // once the stream below is open, or is not
   $("#sleep-band").hidden = true;
   const far = SalaPeers.isKey(name);   // another machine's session (peers.js): its own view, nothing here acts on it
@@ -3907,6 +3911,7 @@ function selectSession(name, { force = false } = {}) {
     updateJump();
     return;
   }
+  if (isAway(s)) { showAway(s); return; }
   if (isSleeping(s)) { showSleeping(s); return; }
   updateHeader(s);
   if (!(early && chat.hasAttribute("data-cl-in"))) chat.replaceChildren(el("div", { class: "empty", text: tl("app.loadingTranscript"), "data-i18n": "app.loadingTranscript" }));
@@ -3915,14 +3920,6 @@ function selectSession(name, { force = false } = {}) {
   openStream(s);
 }
 
-// a sleeper moved into a VM (the list's `opensIn`): the name its row on that machine goes by, "" until the list has it
-const opensAs = (s) => {
-  if (!s || !s.opensIn) return "";
-  const there = [...state.byName.values()].filter((x) => x.host === s.opensIn);
-  const row = there.find((x) => SalaHost.bare(x.sessionId) === s.sessionId)
-    || there.find((x) => SalaHost.bare(x.name) === s.name);
-  return row ? row.name : "";
-};
 /* ---------- a sleeping session ----------
    sala can end the claude of an idle session on purpose and keep its pane and its place in every list (`sala sleep`); the server lists it with
    `sleeping` (the time it went to sleep) and pid 0, and it shows as "sleeping" in the sidebar and the Overview, never as a dead or crashed
@@ -3938,7 +3935,7 @@ const WAKE_WHY = {
   listed: "app.sleeping.why.listed", movingIn: "app.sleeping.why.movingIn", otherMachine: "app.sleeping.why.otherMachine",
   owner: "app.sleeping.why.owner", noTmux: "app.sleeping.why.noTmux", notInMap: "app.sleeping.why.notInMap", busy: "app.sleeping.why.busy",
   reboot: "app.sleeping.why.reboot", launch: "app.sleeping.why.launch", noResult: "app.sleeping.why.noResult", cancelled: "app.sleeping.why.cancelled",
-  noOp: "app.sleeping.why.noOp", runError: "app.sleeping.why.runError",
+  noOp: "app.sleeping.why.noOp", runError: "app.sleeping.why.runError", movedAway: "app.sleeping.why.movedAway",
 };
 const wakeWhy = (d) => (Object.hasOwn(WAKE_WHY, d.why) ? tl(WAKE_WHY[d.why], { machine: d.machine }) : "");
 const WAKE_POLL_MS = 2000, WAKE_GIVE_UP_MS = 240000;
@@ -3973,6 +3970,30 @@ function paintSleepNote(s) {
   olderReset(null);
   updateJump();
 }
+// a session that cannot be typed to from here: its VM does not answer, or it runs in one this page cannot ask (`movedTo`)
+const isAway = (s) => !!s && !!(s.unreachable || s.movedTo);
+// a note, and no box to type in (the band takes the composer's place, as for peers.js)
+const showAway = (s) => {
+  state.current = null;
+  state.awayView = s.name;
+  const name = shownName(s.name, s), machine = s.unreachable ? SalaHost.tag(s.host) : s.movedTo;
+  const tag = tl(s.unreachable ? "app.unreachable.tag" : "ov.row.inOwnVm");
+  const note = tl(s.unreachable ? "app.unreachable.note" : "app.moved.note", { name: SalaHost.bare(s.name), machine });
+  $("#title .dot").className = "dot";
+  $("#title .dot").title = tag;
+  $("#title .name").replaceChildren(name, el("span", { class: "hosttag", text: machine }));
+  clearHeaderBadges();
+  titleBar.status.replaceChildren(el("span", { class: "pill", text: tag }));
+  setTitle(name);
+  layoutHeader();
+  document.body.classList.add("peer-view");
+  const band = $("#peer-band");
+  band.hidden = false;
+  band.replaceChildren(el("span", { text: note }));
+  $("#chat").replaceChildren(el("div", { class: "empty", text: note }));
+  olderReset(null);
+  updateJump();
+};
 async function showSleeping(s) {
   state.current = null;
   state.sleepView = s.name;
@@ -4093,6 +4114,7 @@ function settleHeld(asked) {
     if (asked && !asked.has(name)) continue;
     const s = state.byName.get(name);
     if (!s) { failHeld(name, "notLive"); continue; }
+    if (s.unreachable) continue;   // held until its machine answers
     if (!isSleeping(s) || outBang(name)) releaseHeld(name);   // a command that was out waits for no wake: releaseHeld says so
   }
 }
@@ -5236,6 +5258,7 @@ const PEND_WHY = {
   unknownCommand: "app.pend.why.unknownCommand", pulledBack: "app.pend.why.pulledBack", takeBackUnread: "app.pend.why.takeBackUnread",
   takeBackStillThere: "app.pend.why.takeBackStillThere", takeBackUnconfirmed: "app.pend.why.takeBackUnconfirmed",
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
+  movedAway: "app.pend.why.movedAway",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
   noInput: "app.pend.why.noInput", unknown: "app.pend.why.unknown", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
 };

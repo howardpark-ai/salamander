@@ -24,7 +24,7 @@ const SPEND_STALE_MS = 900000;                   // an answer older than this sh
 const PLACEHOLDER_ROWS = 3;                 // a lane's usual limits: session, week, one model's week
 const ROLE_RANK = { front: 1, back: 2 };  // any other role (an old registry row) ranks after back
 const STATUS_DOT = { working: "busy", idle: "idle", shell: "shell", "needs input": "waiting", sleeping: "sleeping" };
-const STATUS_KEY = { working: "ov.status.working", idle: "ov.status.idle", shell: "ov.status.shell", "needs input": "ov.status.needsInput", sleeping: "ov.status.sleeping" };
+const STATUS_KEY = { working: "ov.status.working", idle: "ov.status.idle", shell: "ov.status.shell", "needs input": "ov.status.needsInput", sleeping: "ov.status.sleeping", unreachable: "app.unreachable.tag" };
 const statusText = (s) => (s && Object.hasOwn(STATUS_KEY, s) ? tl(STATUS_KEY[s]) : s || "");   // a status this page does not know shows as the server sent it
 
 const sp = { laneDrag: false, laneRedraw: false, rows: [], key: null, dir: 1, timer: null, qtimer: null, ctimer: null, follow: null, tries: 0,
@@ -146,7 +146,7 @@ function modelCell(r) {
   const n = span("sp-model", "", modelTitle(r));
   n.append(span("sp-tag fam-" + m.family, m.label));
   // the space: for a screen reader. A sleeper never says it: its model is the one its wake will start (sala's answer, resolved to a version), and the words would only widen its row
-  if (m.unknown && r.sleeping === undefined) n.append(" ", span("sp-warn sp-vu", tl("ov.row.versionUnknown")));
+  if (m.unknown && r.sleeping === undefined && !r.unreachable) n.append(" ", span("sp-warn sp-vu", tl("ov.row.versionUnknown")));
   if (r.modelSource === "default") n.append(" ", span("sp-muted sp-def", tl("ov.row.default")));
   return n;
 }
