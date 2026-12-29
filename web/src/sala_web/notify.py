@@ -73,6 +73,7 @@ from . import chatturns as CT
 from . import chatunread as CU
 from . import deliveryqueue as DQ
 from . import itemref as IR
+from . import peers as PR
 from . import pushwithdraw as PW
 from . import replyclass as RC
 from . import sessions as S
@@ -86,6 +87,12 @@ from . import sessionref as SR
 from . import tz as TZ
 
 STATE_FILE = "push-state.json"
+# what another machine may make this one send: its answers are not trusted (vmpush.py)
+VM_WINDOW_S = 60.0
+VM_RINGS = 5                  # rings of one machine in VM_WINDOW_S; the rest wait for a later tick
+VM_SESSION_GAP_S = 30.0       # between two rings of one session there
+VM_HELD = 10                  # kept of one machine through quiet hours, so it cannot push out the others
+VM_AHEAD_S = 300.0            # a reply timed further ahead is refused: it would never age out of the state
 TICK_S = 5.0
 START_GRACE_S = 20.0          # after a start, the open pages need a moment to say they are visible
 PRESENCE_TTL_S = 25.0         # a visible page says so every 10 s (static/v3-push.js)
@@ -296,12 +303,15 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
     words = WORDS.get(lang, WORDS["en"])
     if not combined:
         e = events[0]
+        url = e["url"]
         if preview == "line":
             title = words["yourmove"] if e["kind"] == "yourmove" else e["who"]
-            body = e["line"]
+            body = e["line"] or words[e["kind"]]      # another machine's reply comes with no words of its own
         else:
-            title, body = "sala", words[e["kind"]]
-        out = {"title": title, "body": body, "tag": e["tag"], "url": e["url"]}
+            title, body = e.get("vm") or "sala", words[e["kind"]]     # theirs: this side's name for it
+            if e.get("vm") and url != "chat":
+                url = "overview"      # its address holds the session's name, and its ids resolve nowhere here
+        out = {"title": title, "body": body, "tag": e["tag"], "url": url}
         if e.get("id"):
             out["id"] = e["id"]      # the message the tap opens the chat at (also in the url's fragment)
             # a query no other page has: a link that differs from the open page by its fragment alone loads nothing, and the Android app waits for a load
@@ -315,12 +325,17 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
                 out["board"], out["item"] = e["board"], e["item"]
         return out
     if preview == "line":
-        lines = [f"{e['who'] or words[e['kind']]}: {e['line']}"[:LINE_MAX] for e in events[:LINES_SHOWN]]
+        local_first = sorted(events, key=lambda e: "vm" in e)
+        said = [(e["who"] or words[e["kind"]], e["line"] or words[e["kind"]]) for e in local_first[:LINES_SHOWN]]
+        lines = [f"{who}: {line}"[:LINE_MAX] for who, line in said]
         body = "\n".join(lines + (["…"] if len(events) > LINES_SHOWN else []))
     else:
         kinds = [e["kind"] for e in events]
         body = ", ".join(f"{words[k]} {kinds.count(k)}" for k in ("yourmove", "reply", "scheduled") if k in kinds)
-    return {"title": words["many"].format(n=len(events)), "body": body, "tag": "sala-quiet", "url": "chat"}
+    title = words["many"].format(n=len(events))
+    if machines := sorted({e["vm"] for e in events if "vm" in e}):
+        title += " · " + ", ".join(machines)
+    return {"title": title, "body": body, "tag": "sala-quiet", "url": "chat"}
 
 
 class Notifier:
@@ -349,9 +364,11 @@ class Notifier:
         self.path.unlink(missing_ok=True)
 
     # ---- one tick ----
-    def tick(self, items: list[dict] | None, boards: list[str] | tuple[str, ...] = ("",)) -> None:
+    def tick(self, items: list[dict] | None, boards: list[str] | tuple[str, ...] = ("",),
+             vms: dict[str, list[dict]] | None = None) -> None:
         """`items`: the Your move list as YourMoveCache.watched gives it (None when it cannot be read now). `boards`: the boards that list
-        holds, as YourMoveCache.boards_read names them."""
+        holds, as YourMoveCache.boards_read names them. `vms`:
+        the other machines configured and what each last answered (vmpush.Watch.poll)."""
         if not self.store.subscriptions():
             self._forget()
             return
@@ -362,10 +379,17 @@ class Notifier:
         withdrawn = self._take_back(state, items, boards)      # before the events: an item that comes back is new to them
         prefs = read_prefs()
         events = self._item_events(state, items, boards, prefs) + self._reply_events(state, prefs)
+        events += self._vm_events(state, vms or {}, prefs)
         quiet_now = in_quiet(prefs.quiet, self.now())
         if quiet_now:
             for e in events:
                 state["held"] = [h for h in state["held"] if h["tag"] != e["tag"]] + [e]
+            for machine in vms or ():
+                theirs = [h for h in state["held"] if h.get("vm") == machine]
+                state["held"] = [h for h in state["held"] if h not in theirs[:-VM_HELD]]
+            if (over := len(state["held"]) - HELD_MAX) > 0:     # theirs go first, never one of here's
+                dropped = [h for h in state["held"] if h.get("vm")][:over]
+                state["held"] = [h for h in state["held"] if h not in dropped]
             state["held"] = state["held"][-HELD_MAX:]
             batches = []
         else:
@@ -595,6 +619,45 @@ class Notifier:
                 self._seen[s.session_id] = stamp
         return list({e["tag"]: e for e in out}.values())     # a conversation has one notification: its newest
 
+    def _vm_events(self, state: dict, vms: dict[str, list[dict]], prefs: Prefs) -> list[dict]:
+        """The events of the replies on other machines that have not rung. A reply is done under "vm:<name>:<id>", saved
+        with the others, so neither a restart here or there nor an outage rings it twice. What a machine holds when it
+        is first configured is not news; a name is never forgotten, so a file that cannot be read for a while loses
+        nothing."""
+        if not vms:
+            return []
+        home = PR.chat_home(self.settings.sala_state_dir)     # the machine whose chat is the page's own chat view
+        first = state.setdefault("vms", {})
+        rang = state.setdefault("vm_rang", {})     # machine -> [[when, session]] of the last VM_WINDOW_S
+        out, now = [], self.now()
+        for machine, events in vms.items():
+            floor = max(state["since"], first.setdefault(machine, now), now - MAX_AGE_S)
+            recent = rang[machine] = [r for r in rang.get(machine, []) if now - r[0] < VM_WINDOW_S]
+            timely = [e for e in events if e["ts"] / 1000 <= now + VM_AHEAD_S]
+            newest = {e["agent"]: e for e in sorted(timely, key=lambda e: e["ts"])}
+            for e in sorted(newest.values(), key=lambda e: e["ts"]):
+                key, at = f"vm:{machine}:{e['id']}", e["ts"] / 1000
+                if at < floor or key in state["done"]:
+                    continue
+                if len(recent) >= VM_RINGS or any(a == e["agent"] and now - t < VM_SESSION_GAP_S for t, a in recent):
+                    continue      # not marked done: it rings at a later tick
+                state["done"][key] = at
+                recent.append([now, e["agent"]])     # a kind that is off counts too: `done` grows no faster than this
+                if not (prefs.scheduled if e["kind"] == "scheduled" else prefs.replies != "off"):
+                    continue
+                # another machine's session is addressed as name@host here: its ids resolve nowhere on this page
+                if e["chat"] and home and home.peer.label == machine:
+                    url = "chat"
+                elif e["name"] and machine in PR.VM.chat_names():     # the page shows no other machine's sessions
+                    url = "s/" + quote(f"{e['name']}@{machine}", safe="")
+                else:
+                    url = "overview"
+                # the title opens with this side's name for the machine: no session name there passes for one here
+                who = f"{machine} · {e['who']}" if e["who"] else machine
+                out.append({"kind": e["kind"], "key": key, "tag": f"sala-chat:{machine}:{e['agent']}", "url": url,
+                            "who": who, "line": "", "vm": machine})
+        return out
+
     def _by_store(self, s, prefs: Prefs) -> bool:
         """Whether the chat session's replies come from the chat store (the cards, files and error lines of its turns still come from the transcript)."""
         if prefs.replies != "chat" or not SR.is_ref(s, chat_session()) or not CU.from_store(self.settings.sala_state_dir):
@@ -823,15 +886,16 @@ class Notifier:
         return event
 
 
-async def notify_loop(st, notifier: Notifier) -> None:
+async def notify_loop(st, notifier: Notifier, watch=None) -> None:
     """Started by app.py's lifespan; ended by `st.shutting_down` and `st.push_stop`."""
     while not st.shutting_down.is_set():
         try:
             # the list's cache starts its own refresh on the running loop, so it is read here and not in the thread
-            items, boards = None, []
+            items, boards, vms = None, [], None
             if notifier.store.subscriptions():
                 items, boards = st.your_move_cache.watched(), st.your_move_cache.boards_read()
-            await run_in_threadpool(notifier.tick, items, boards)
+                vms = watch.poll(read_prefs().replies) if watch else None     # never waits for a machine
+            await run_in_threadpool(notifier.tick, items, boards, vms)
         except Exception as e:
             log.warning("push: %s", type(e).__name__)
         try:

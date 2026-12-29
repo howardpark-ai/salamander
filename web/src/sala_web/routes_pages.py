@@ -23,6 +23,7 @@ from . import pagetitle as PT
 from . import peers as PR
 from . import sessionref as SR
 from . import sessions as S
+from . import vmhosts as VM
 from . import wheresight as WS
 from .apphelpers import _read_prefs
 from .config import chat_session, on_stackshot, prefix_or
@@ -178,7 +179,9 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         rows = S.load_registry_rows(settings.sala_state_dir / "sessions.json")
         row = SR.find(rows, name)
         if row is None:
-            return "chat"
+            # a session of a machine whose sessions this list holds, as name@host: the page knows it by that alone
+            _, at, host = name.rpartition("@")
+            return None if at and host in VM.chat_names() else "chat"
         if SR.names_id(row["id"], name):
             return None
         mine = SR.find(rows, chat_session()) if chat_session() else None

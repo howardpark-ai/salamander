@@ -583,7 +583,7 @@ SalaAddress.named((name) => {
   if (advancedOn()) return null;
   const s = state.byName.get(name) || [...state.byName.values()].find((x) => (x.aliases || []).includes(name));   // an old name of a listed session is that session
   if (V3 && (s ? s.chat === true : name === chatSessionName())) return "chat";
-  if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : s.host ? null : "";
+  if (s) return s.host ? null : s.agentId ? "s/" + encodeURIComponent(s.agentId) : "";   // another machine's: name@host, its id resolves nowhere here
   if (/^[0-9a-f-]{8,}$/.test(name)) return "s/" + name;
   return listFresh() ? "" : null;
 });

@@ -13,11 +13,16 @@ alone:
     Everything else gets a bare 403 (a websocket is closed).
 
 Each served request is logged (method, path, source address, the key's setting name); the session list at most once per
-source and key in LIST_LOG_EVERY_S.
+source and key in LIST_LOG_EVERY_S, and the events read the same.
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
 this one let it through: the key is
-its whole identity, and no owner address is asked. A request without the header is passed on untouched.
+its whole identity, and no owner address is asked. A request without either header is passed on untouched.
+
+THE EVENTS KEY is a second, narrower one, for another machine's notifier (vmpush.py): the header `X-Sala-Events-Key`
+and the file SALA_PUSH_EVENTS_KEY_FILE names. It opens EVENTS alone: no list, no conversation, nothing that types,
+whatever SALA_PEER_SEND says. It is refused (401) while the setting is unset, when it holds either peer key's or the
+relay key's secret, and when the request carries the peer key's header too. SALA_PEER_LOCAL_ONLY holds for it.
 """
 
 from __future__ import annotations
@@ -45,6 +50,10 @@ HEADER = "x-sala-peer-key"
 # two, so a second machine's key is added while the first keeps its own
 KEY_FILE_ENVS = ("SALA_PEER_KEY_FILE", "SALA_PEER_KEY_FILE_2")
 SCOPE_MARK = "sala.peer"
+EVENTS_HEADER = "x-sala-events-key"
+EVENTS_KEY_FILE_ENV = "SALA_PUSH_EVENTS_KEY_FILE"
+EVENTS = ("GET", "/api/push/events")  # all that the events key opens
+EVENTS_MARK = "sala.events"
 WS_POLICY_CLOSE = 1008
 SEND_ENV = "SALA_PEER_SEND"  # typing into a session, for both ends; off unless set
 SEND = (
@@ -53,7 +62,7 @@ SEND = (
 )  # the one write, allowed only while SEND_ENV is on (routes_send.py holds a peer to plain text)
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
-LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
+LIST_LOG_EVERY_S = 300  # the session list and the events are polled: one line per source and key in this long
 TYPED_MAX = 4000
 ATTACHED_MAX = 8  # pictures and files together in one message from another machine
 # a line that opens with one of these is a command of the program and not words to the session: a shell command, a
@@ -140,8 +149,13 @@ OWNERS_ENV = "SALA_PEER_OWNER_EMAILS"  # who the asking machine's signed-in acco
 log = logging.getLogger("sala_web.peer_guard")
 
 
+def is_events(scope: Scope) -> bool:
+    """This request passed the guard with the events key."""
+    return scope.get(EVENTS_MARK) is True
+
+
 def is_peer(scope: Scope) -> bool:
-    """This request passed the guard with the peer key."""
+    """This request passed the guard with the peer key or the events key: the sign-in guards let it through."""
     return scope.get(SCOPE_MARK) is True
 
 
@@ -206,6 +220,18 @@ def key_matches(headers: Headers) -> str | None:
     return used
 
 
+def events_key_matches(headers: Headers) -> bool:
+    if HEADER in headers or not sala_setting(EVENTS_KEY_FILE_ENV).strip():
+        return False
+    secret = OW.file_key(EVENTS_KEY_FILE_ENV, "the events key is refused")
+    sent = headers.getlist(EVENTS_HEADER)
+    if not secret or len(sent) != 1 or secret == OW._proxy_key():
+        return False
+    if any(secret == OW.file_key(env, "that peer key is refused") for env in KEY_FILE_ENVS):
+        return False
+    return hmac.compare_digest(sent[0].strip().encode("latin-1", "replace"), secret)
+
+
 def peer_owner(headers: Headers) -> bool:
     """The account signed in at the asking machine is an owner here. No list set here: nobody is."""
     listed = frozenset(x for x in re.split(r"[,\s]+", sala_setting(OWNERS_ENV).strip().lower()) if x)
@@ -259,7 +285,7 @@ class PeerGuard:
 
     def log_accepted(self, scope: Scope, headers: Headers, key: str) -> None:
         method, path, source = str(scope.get("method", "WS")), str(scope.get("path", "")), _source(scope, headers)
-        if (method, path) == ("GET", "/api/sessions"):
+        if (method, path) in (("GET", "/api/sessions"), EVENTS):   # both are polled
             now = monotonic()
             self.listed = {k: t for k, t in self.listed.items() if now - t < LIST_LOG_EVERY_S}
             if (source, key) in self.listed:
@@ -267,31 +293,36 @@ class PeerGuard:
             self.listed[source, key] = now
         log.info("peer accepted %r %r from %s with %s", method[:20], path[:200], source, key)
 
+    def asked(self, scope: Scope) -> tuple[str, str] | None:
+        """The router's own choice of route, so what is checked here is what would run."""
+        for route in self.routes:
+            if route.matches(scope)[0] is Match.FULL:
+                return (scope.get("method", "WS"), getattr(route, "path", ""))
+        return None
+
     def refused(self, scope: Scope, headers: Headers) -> int | None:
-        """The status a peer's request is refused with, or None. The router's own choice of route, so what is checked
-        here is what would run."""
+        """The status a peer's request is refused with, or None."""
         if local_only() and not from_this_machine(scope, headers):
             return 403
         on = chat_on()      # off: the reach is ALLOWED, and SEND while SEND_ENV is on, with no other check
         version = headers.get(VM.VERSION_HEADER) if on else None
-        for route in self.routes:
-            if route.matches(scope)[0] is Match.FULL:
-                asked = (scope.get("method", "WS"), getattr(route, "path", ""))
-                entry = CHAT.get(asked) if on else None
-                if version is None and asked == ("GET", "/api/chat/thread"):
-                    entry = None      # a reader with the key alone (the chat's thread): as with SALA_PEER_CHAT off
-                if entry is None:
-                    if asked not in ALLOWED and not (asked == SEND and send_on()):
-                        return 403
-                    return 409 if version not in (None, VM.VERSION) else None
-                if (entry.write and not send_on()) or not peer_owner(headers) or not from_this_machine(scope, headers):
-                    return 403
-                if asked in CHAT_VIEW:
-                    query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
-                    if any(k not in CHAT_VIEW[asked] for k, _ in query):
-                        return 403
-                return 409 if version != VM.VERSION else None
-        return 403
+        asked = self.asked(scope)
+        if asked is None:
+            return 403
+        entry = CHAT.get(asked) if on else None
+        if version is None and asked == ("GET", "/api/chat/thread"):
+            entry = None      # a reader with the key alone (the chat's thread): as with SALA_PEER_CHAT off
+        if entry is None:
+            if asked not in ALLOWED and not (asked == SEND and send_on()):
+                return 403
+            return 409 if version not in (None, VM.VERSION) else None
+        if (entry.write and not send_on()) or not peer_owner(headers) or not from_this_machine(scope, headers):
+            return 403
+        if asked in CHAT_VIEW:
+            query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
+            if any(k not in CHAT_VIEW[asked] for k, _ in query):
+                return 403
+        return 409 if version != VM.VERSION else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
@@ -299,14 +330,23 @@ class PeerGuard:
             await self.app(scope, receive, send)
             return
         scope.pop(SCOPE_MARK, None)
+        scope.pop(EVENTS_MARK, None)
         headers = Headers(scope=scope)
-        if HEADER not in headers:
+        if HEADER not in headers and EVENTS_HEADER not in headers:
             await self.app(scope, receive, send)
             return
         status: int | None = 401
         extra: list[tuple[bytes, bytes]] = []
-        used = key_matches(headers)
-        if used:
+        if EVENTS_HEADER in headers:
+            if events_key_matches(headers):
+                if (kind == "http" and self.asked(scope) == EVENTS
+                        and (not local_only() or from_this_machine(scope, headers))):
+                    scope[SCOPE_MARK] = scope[EVENTS_MARK] = True
+                    self.log_accepted(scope, headers, EVENTS_KEY_FILE_ENV)
+                    await self.app(scope, receive, send)
+                    return
+                status = 403
+        elif used := key_matches(headers):
             extra = [(VM.VERSION_HEADER.encode(), VM.VERSION.encode())] if chat_on() else []
             status = self.refused(scope, headers)
             if status is None:

@@ -498,6 +498,45 @@ still answer with an error. A websocket is logged when it opens.
 A front proxy that asks sala-web before it passes a request on (`forward_auth`) must pass a request with `X-Sala-Peer-Key` to sala-web
 alone, without asking first and never to the terminal; asked first, sala-web refuses it. `contrib/member/install.sh --peer-key-file` does this.
 
+## The events key: notifications for sessions on another machine
+
+One sala-web notifies for replies of sessions that run on other machines, each with its own sala-web. It asks each of them with a
+key narrower than the peer key.
+
+On each **session machine**, `SALA_PUSH_EVENTS_KEY_FILE` names a file with a secret of its own, not either peer key's and not the
+relay key's; the caller sends it in `X-Sala-Events-Key`. It serves `GET /api/push/events?replies=chat|mine|all|off` and nothing
+else: every other route and method gets 403, and the peer key does not serve that route. The answer says that a reply came, in
+which session and when: ids, the kind (reply or scheduled), the session's name and the time, no word of the reply. Unset the
+setting and the read is refused. `SALA_PEER_LOCAL_ONLY` holds for this key too, and an accepted read is logged as the peer
+key's are, at most once per source in 5 minutes. A front proxy that asks sala-web first must pass this header's requests to sala-web alone, as
+for the peer key.
+
+On the **page machine**, `SALA_PUSH_VMS_FILE` names a JSON file, read at every tick; unset, nothing is asked:
+
+    {"vms": [{"name": "vm-a", "url": "http://127.0.0.1:18443", "key_file": "/path/vm-a.key"}]}
+
+- `url` is the local end of a forward to that machine's sala-web; only a loopback address is taken. `key_file` holds that
+  machine's events key.
+- Which replies ring is that machine's rule, the same as here, under this side's `SALA_PUSH_REPLIES`; scheduled replies,
+  preview, quiet hours and visible pages are judged here. The notification's words are written here: the title is this
+  machine's name for that one, then the session's name, and the text "New reply". The push key and the subscriptions never
+  leave this machine.
+- Each machine is asked on its own. A reply rings once, over a restart of either side or an outage; one older than 6 hours
+  rings no more.
+- A tap opens `s/<session name>@<name>` (encoded), the page's address of another machine's session, or `chat` for the chat
+  session living on that machine (`SALA_CHAT_HOST`). A machine whose sessions the page does not show (not in
+  `SALA_VM_CHAT_HOSTS`) opens the overview. To have the tap open the session, give the machine the same name in
+  `SALA_PUSH_VMS_FILE`, `SALA_PEERS_FILE` and `SALA_VM_CHAT_HOSTS`.
+- A machine rings five times a minute at most and a session there once in 30 seconds; what is over waits. A reply timed
+  more than five minutes ahead is refused. The session's name is in the title when it holds only letters, digits, `_`, `-`
+  and spaces, else the machine's name stands alone. In quiet hours another machine's notices are dropped before this one's.
+- With `SALA_PUSH_PREVIEW=kind` the title is the machine's name, and a tap opens the overview (or `chat`): the session's
+  address holds its name. The one notice for several things names every machine it holds in its title, and lists this
+  machine's lines first.
+- Not covered: Your move items of that machine, and withdrawing its notice once the conversation was opened. A notice of
+  other machines' replies alone takes no collapse slot.
+- An entry of `SALA_PUSH_VMS_FILE` that cannot be used is logged by its position, never its values.
+
 ## Under a path prefix
 
 The app can be one path of a site, for example `https://sala.example.com/sessions/`, behind a reverse proxy that **strips the prefix** before it reaches
