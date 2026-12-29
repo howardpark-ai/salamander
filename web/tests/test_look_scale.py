@@ -177,4 +177,4 @@ def test_the_script_registers_the_worker_has_no_old_icons_and_checks_at_the_comm
     m = re.search(r"const ICON_CHECK = .*", src)
     assert m and 'stroke-width="2"' in m.group(0) and "2.2" not in m.group(0)
     # the title is the view's name and sala's own, with no mark in front of it
-    assert re.search(r'function setTitle\(page\) \{ titled = true; wantTitle = page \? tl\("app\.tab\.title", \{ page \}\) : "sala"; document\.title = wantTitle; \}', src)
+    assert 'if (!TITLE_END) wantTitle = page ? tl("app.tab.title", { page }) : "sala";' in src

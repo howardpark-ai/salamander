@@ -23,7 +23,7 @@ server's answer for it must be yes. A no gets 403 "owner only", no answer 503 "u
 answered as above. GET /app-signin/signout is then allowed too, so a refused account can still sign the app out. A browser's Sign out and Switch account
 (that path with `?to=`, account.py) is allowed whether the gate stands or not, with no identity too: it must always reach the proxy's sign-out.
 
-The allowed requests are the ones the sign-in proxy's own site file leaves open (GET and HEAD of the manifest, four icons and one script; POST of the
+The allowed requests are the ones the sign-in proxy's own site file leaves open (GET and HEAD of the manifest, five icons and one script; POST of the
 three app sign-in doors), the app link's two GETs (/app-signin/done and /.well-known/assetlinks.json, fixed public answers), the emergency link's page and its POST (routes_emergency.py), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
 service worker file. Two more are open only on the app-only door (door.py: the proxy sets `X-Sala-Door: app` there and deletes it on every other door):
 GET /app-update/latest and GET /app-update/apk. Paths are compared exactly, as the path the app sees (a strip-prefix proxy has removed its prefix).
@@ -63,6 +63,7 @@ ALLOWED: dict[str, tuple[str, ...]] = {
     "/static/icons/icon-512.png": _READ,
     "/static/icons/icon-512-maskable.png": _READ,
     "/static/icons/apple-touch-icon.png": _READ,
+    "/static/icons/stackshot-apple-touch-icon.png": _READ,
     "/static/vendor/cm6-composer.min.js": _READ,
     "/api/account": ("GET",),
     "/app-signin/verify": ("GET",),

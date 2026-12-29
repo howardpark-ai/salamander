@@ -106,16 +106,17 @@
   const keptNameOf = (store) => { const who = store.getItem("sala-v3-who"); return who ? store.getItem("sala-v3-name:" + who) || "" : ""; };
   // </kept-name>
   const keptName = () => { try { return keptNameOf(localStorage); } catch { return ""; } };
+  const siteName = root.dataset.titleEnd ? "stackshot" : "salamander";   // by the address the page is served on (pagetitle.py)
   const brandImg = $(".brand-icon", side);
-  const mark = el("a", { id: "v3-wordmark", class: "v3-wordmark", href: "./", label: "v3.side.home" });
+  const mark = el("a", { id: "v3-wordmark", class: "v3-wordmark", href: "./", label: root.dataset.titleEnd ? "v3.side.homeSite" : "v3.side.home" });
   const markImg = document.createElement("img");
   markImg.className = "v3-wordmark-img";
   markImg.src = brandImg ? brandImg.getAttribute("src") : "static/icons/icon-192.png";
   markImg.width = 24; markImg.height = 24; markImg.alt = "";
-  const markName = el("span", { class: "v3-lbl v3-wordmark-t", raw: keptName() || "salamander" });
+  const markName = el("span", { class: "v3-lbl v3-wordmark-t", raw: keptName() || siteName });
   mark.append(markImg, markName);
   // v3-menu.js (loaded before this script) keeps the name and says so with this event when the answer comes; one that came before this script ran is in the kept name
-  document.addEventListener("sala-v3-name", (e) => { markName.textContent = (e.detail || "").trim() || "salamander"; });
+  document.addEventListener("sala-v3-name", (e) => { markName.textContent = (e.detail || "").trim() || siteName; });
   // the toggle is the first thing in the head, the logo and the name after it; the head is one row, 44 px high, in every state (v3-rail.css)
   const fold = el("button", { type: "button", id: "v3-side-fold", class: "v3-side-fold", "aria-controls": "sidebar", "aria-expanded": "true", label: "v3.side.toggle" });
   fold.append(icon(IC.fold));
