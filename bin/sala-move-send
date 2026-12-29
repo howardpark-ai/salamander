@@ -1,0 +1,19 @@
+#!/bin/bash -p
+# The forced command of the second move key, on a machine a driven move takes a session from (docs/move-transport.md). In authorized_keys:
+#   restrict,command="~/salamander/bin/sala-move-send" ssh-ed25519 AAAA...
+# What the caller asked for arrives only as SSH_ORIGINAL_COMMAND. It is split on single spaces, never read by a shell, and it runs
+# `salamander move-send` when it is one of the sending side's command lines in lib/move-args.sh. Anything else exits 126 and runs nothing.
+export LC_ALL=C
+deny() { echo "sala-move-send: refused: $1" >&2; exit 126; }
+self=$(readlink -f -- "${BASH_SOURCE[0]}") || deny "cannot find itself"
+# shellcheck source=../lib/move-args.sh
+. "${self%/bin/*}/lib/move-args.sh" || deny "its argument check is missing"
+[ $# -eq 0 ] || deny "it takes no arguments of its own"
+cmd=${SSH_ORIGINAL_COMMAND-}
+[ -n "$cmd" ] || deny "no shell here"
+IFS=' ' read -r -a words <<< "$cmd"
+# the rejoined words must be the whole line: a newline, a tab or a doubled space is refused, not dropped
+[ "${words[*]}" = "$cmd" ] && move_send_args_ok "${words[@]}" || deny "not a move-send command"
+unset SSH_ORIGINAL_COMMAND SALA_MOVE_SETTLING "${!LC_@}"   # sshd passes a caller's LANG and LC_* on (AcceptEnv)
+export LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH="$HOME/.local/bin:$PATH"
+exec "${self%/*}/salamander" move-send "${words[@]}"

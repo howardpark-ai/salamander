@@ -93,7 +93,9 @@ move then fails and is undone, because the machine it leaves compares the sha256
 ## A cut connection
 
 `ssh` exits 255 and the move sees a failed step. A cut during `stage` leaves a short bundle, which the receiving side refuses, and the source
-has not committed, so the move is undone. A cut during `finish` leaves the destination the owner with an unfinished install.
+has not committed, so the move is undone. The receiving side may not be told that the connection went: it gives up after 120 seconds in which
+nothing arrived, removes what it had, and frees the session for the next run. A cut during `finish` leaves the destination the owner with an
+unfinished install.
 
 Nobody has to do anything about it, nor after a power loss on either machine: `salamander watch` (its timer, every two minutes) runs
 `salamander move --settle` on each machine for the moves that are unfinished there, and each side finishes or undoes its half by the owner record.
@@ -102,30 +104,67 @@ again at a later run. While the unfinished moves on a machine stay the same, the
 gaps between them, up to 30 minutes, saying so in its log; a new or changed one starts that over. One case waits for the machine that sent: a copy
 that is staged while the record still has the session moving there stays until that machine is back.
 
-## Design note: out of a VM, and from VM to VM
+## Out of a VM, and from VM to VM
 
-**`sala move` as it is cannot pull a session out of a VM without the VM connecting out.** The whole move runs on the source, and the source
-calls the transport to reach the destination. With a VM as the source, that is the VM connecting to the operator machine, or asking for it
-over a channel the operator machine opened. A callback over that ssh session's own input and output is still a way in: the VM would choose
-what the operator machine runs and when. So this transport carries moves **into** a VM, and nothing here opens a path for the other direction.
+`move NAME --to MACHINE` runs on the source, which calls the transport to reach the destination. With a VM as the source that would be the VM
+connecting out, so for that direction the move is **driven** from the operator machine instead:
 
-The smallest change that does: let the machine that starts the move drive the source in steps, and let the source never call a transport.
-The source-side steps already exist in the move; they need to be verbs:
+```
+salamander move NAME --from MACHINE --to MACHINE [--dry-run]
+```
 
-| Verb on the source (`move-send`) | The part of today's move |
+The operator machine opens every connection, to the source with `move-send` and to the destination with `move-recv`. Neither VM connects anywhere,
+and neither gets a key, a route or an address that leads to the operator machine or to the other VM. It is also how a session goes from VM to VM:
+the bundle passes through the operator machine and is deleted there when the run ends. (`lib/move-drive.sh`)
+
+| Verb on the source (`move-send`) | What it does |
 |---|---|
+| `status NAME` | how far a move of NAME is: `none`, or `moving` or `committed` with its transfer id and destination |
 | `offer NAME DEST` | the source's own checks; prints what `check` reads |
-| `pack NAME DEST` | journal, record `moving`, stop claude, pack; the bundle on stdout |
-| `commit NAME TRANSFER SHA256` | when SHA256 is its bundle's: set the transcripts aside, record DEST `owned` |
-| `close NAME TRANSFER` | drop the pane and rows here, keep the transcripts set aside |
-| `abort NAME` | undo a move that has not committed, without calling a transport |
+| `pack NAME DEST TRANSFER` | journal, record `moving`, stop claude, pack; the bundle on stdout (the same bytes when asked again) |
+| `commit NAME TRANSFER SHA256` | when SHA256 is its bundle's: set the transcripts aside, record the destination `owned` |
+| `close NAME TRANSFER` | drop the pane and rows there; the transcripts stay set aside |
+| `abort NAME` | undo a move that has not committed; exit 3 when it already has |
 
-The starting machine then runs `offer`, `check`, `pack`, `stage`, `commit`, `finish`, `close`, pulling from the source with `move-send` and
-pushing to the destination with `move-recv` (locally, when it is the destination). The owner record and the journal stay where they are, so
-every stop still ends in the same two cases: before `commit` it is undone, after it only carried forward.
+The owner record and the journal are where they are in any move, so every stop ends in the same two cases: before `commit` the move is undone,
+after it only carried forward.
 
-The source then needs its own forced command that accepts the `move-send` verbs, on a separate key, so the receiving key stays as narrow as
-above. What a VM hands back is data from a less trusted machine: the receiving side must keep checking every name and path in a bundle.
+### Setting it up (out of a VM)
 
-**VM to VM** is the same drive from a relay host outside both VMs (the operator machine will do), which reaches each through its host. The
-bundle passes through the relay and is deleted there afterwards. The VMs never connect to each other.
+The sending side has its own forced command and its own key, so the receiving key stays as narrow as above.
+
+1. On the operator machine: `ssh-keygen -t ed25519 -N '' -f ~/.ssh/sala-move-send`
+2. In each VM, a second line in `~/.ssh/authorized_keys`:
+
+   ```
+   restrict,command="~/salamander/bin/sala-move-send" ssh-ed25519 AAAA... sala move send
+   ```
+
+3. In `~/.config/salamander/move-ssh`, a second entry for the VM, the same as `sala-move-MACHINE` but for its name and key:
+
+   ```
+   Host sala-move-send-MACHINE
+       HostName GUEST_ADDRESS
+       User member
+       ProxyJump vm-host
+       IdentityFile ~/.ssh/sala-move-send
+       UserKnownHostsFile ~/.ssh/known_hosts.sala-move
+       HostKeyAlias sala-move-MACHINE
+   ```
+
+4. `SALA_MOVE_TRANSPORT` as above, on the operator machine and in both VMs' configs.
+
+Whoever holds this key can read the conversation and chat record of any session of the VM that may move, and stop or hand over that session. It is
+worth more than the receiving key: keep it on the operator machine only. What a VM sends back is data from a less trusted machine; the receiving
+VM checks every name and path in it, and the operator machine only stores and forwards it (up to `SALA_MOVE_MAX_MB`).
+
+### A cut link, on a driven move
+
+Either link may go at any step. Run the same command again once it is back; it takes the move up where it stands.
+
+- **Before `commit`.** The run tries to `abort` on the source. If the source cannot be reached, its own watch undoes the move once no step has been
+  driven for `SALA_MOVE_LEASE` seconds (900). Until then `--settle` leaves it alone, so that it is not undone under a run that is still working.
+  The session is stopped for that long at most, plus the watch's next tick.
+- **After `commit`.** The destination owns the session and finishes the install by itself (its watch). The source keeps a stopped pane, which the
+  next run of the same command closes. The source cannot close it alone: it cannot ask the destination anything.
+- A source that commits late is safe: its watch's undo took the owner record to a later epoch, so the commit is refused.

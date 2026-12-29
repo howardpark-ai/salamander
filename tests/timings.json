@@ -83,6 +83,7 @@
   "tests/models.sh": 77.5,
   "tests/monthlycap.sh": 20.0,
   "tests/move.sh": 475.0,
+  "tests/movedrive.sh": 600.0,
   "tests/movesafe.sh": 364.0,
   "tests/movetransport.sh": 1.0,
   "tests/mq.sh": 214.5,

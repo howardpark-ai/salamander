@@ -247,6 +247,7 @@
                                  #   move-recv VERB ARGS…` there. Empty (the default): move refuses, and so does move-recv on this machine, as both do while SALA_OWNER_GATE is
                                  #   off. A move cut off half way is finished or undone by `salamander watch`, with this set or not (docs/move-transport.md)
 #SALA_MOVE_MAX_MB=4096           # the most a moved session's bundle may take on the receiving machine, packed or unpacked, tar headers counted; 100 MB of disk stays free whatever this says
+#SALA_MOVE_LEASE=900              # a move driven by a third machine (move --from): for this many seconds after its last step the source's own settle leaves it alone
 #SALA_DRAIN=on                   # drain mode (`salamander hook pre-tool`; docs/recycle.md): while a relaunch waits for a session, the session's OWN turn may not start a
                                  #   background subagent (Agent/Task with run_in_background), a Monitor or a background Bash call: each is refused (never asked) with the way out in
                                  #   the reason. A call inside a subagent is never refused. Needs the hook in settings.json (PreToolUse, matcher "Bash|Agent|Task|Monitor"). Each refusal is
