@@ -203,6 +203,24 @@ def test_cant_read_gives_one_plain_sentence_and_never_the_raw_error(world, page,
     assert got["heads"] == []
 
 
+def test_a_dormant_card_is_drawn_as_a_dormant_lane_and_asks_nobody(world, page, browser, fake, monkeypatch):
+    monkeypatch.setenv("SALA_BEDROCK_SM_CARD", "dormant")
+    show(browser, adv(page()), True)
+    drawn = f"!!document.querySelector('{CARD} .lane-chip') && !document.querySelector('#q-cards .q-pending')"
+    assert wait_for(browser, drawn), \
+        browser.evaluate(f"(document.querySelector('{CARD}') || {{}}).outerHTML || 'no card'")
+    got = browser.evaluate(f"""(() => {{
+      const card = document.querySelector('{CARD}'), all = [...document.querySelectorAll('#q-cards > .q-card')];
+      return {{ chip: card.querySelector('.q-head-end .lane-chip').textContent, body: card.children.length,
+        behindActive: all.slice(all.indexOf(card)).every((c) => !c.querySelector('.lane-chip-active')),
+        strip: [...document.querySelectorAll('#q-chips .q-chip')].map((n) => n.textContent) }};
+    }})()""")
+    assert got["chip"] == "dormant" and got["body"] == 1 and got["behindActive"], got
+    assert not [c for c in got["strip"] if c.startswith("Bedrock key")], got
+    assert any(c.endswith(" dormant") for c in got["strip"]), got
+    assert key_calls(fake) == []
+
+
 def test_the_card_is_not_drawn_when_the_setting_is_off_and_nothing_is_asked(world, page, browser, fake, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SALA_BEDROCK_SM_CARD", "off")
     show(browser, adv(page()), True)

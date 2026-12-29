@@ -436,6 +436,16 @@ def _web_setting(name: str) -> str:
     return os.environ.get(name) or sala_setting(name)
 
 
+def board_items_period(default: float) -> float:
+    """SALA_WEB_BOARD_ITEMS_PERIOD (environment, else sala's config file): the seconds between two rounds of board item
+    reads (board.py). `default` when it is unset or not a number of at least 60."""
+    try:
+        v = float(_web_setting("SALA_WEB_BOARD_ITEMS_PERIOD"))
+    except ValueError:
+        return default
+    return v if v >= 60 else default
+
+
 def _optional_path(name: str) -> Path | None:
     v = os.environ.get(name, "").strip()
     return Path(v) if v else None

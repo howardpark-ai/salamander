@@ -115,7 +115,10 @@
   // Any other file is a chip that downloads it. `ref` is the stored "<folder>/<name>".
   const VIDEO_EXT = /\.(mp4|m4v|webm|mov)$/i;
   const isVideoName = (name) => VIDEO_EXT.test(name || "");
-  const uploadUrl = (ref) => "api/upload/" + String(ref).split("/").map(encodeURIComponent).join("/");
+  const uploadUrl = (ref) => {
+    const url = "api/upload/" + String(ref).split("/").map(encodeURIComponent).join("/");
+    return window.SalaHost ? window.SalaHost.here(url) : url;   // the machine whose chat is on screen
+  };
   function videoCard(ref, name) {
     const v = document.createElement("video");
     v.className = "sv-video"; v.controls = true; v.playsInline = true; v.preload = "metadata";
@@ -340,6 +343,7 @@
     const endpoint = cfg.endpoint || "api/upload";
     const doFetch = cfg.fetch || ((...a) => window.fetch(...a));
     const isBusy = cfg.isBusy || (() => false);
+    const onHost = (u, url) => (window.SalaHost ? window.SalaHost.on(url, u.host) + (u.host ? "&session=" + encodeURIComponent(u.session) : "") : url);
     const tr = (key, vars) => {
       const v = cfg.t ? cfg.t(key, vars) : undefined;
       return typeof v === "string" && v && v !== key ? v : fill(DEFAULT_WORDS[key] || key, vars);
@@ -458,7 +462,7 @@
         status(() => tr("app.up.notAttached", { what: file ? file.type || tr("app.up.unknownType") : tr("app.up.noFile") }), "error");
         return;
       }
-      const u = { id: ++uploadSeq, url: URL.createObjectURL(file), uploading: true, name: null };
+      const u = { id: ++uploadSeq, url: URL.createObjectURL(file), uploading: true, name: null, host: window.SalaHost?.now || "", session: window.SalaHost?.nowName || "" };
       uploads.push(u);
       render();
       try {
@@ -470,7 +474,7 @@
         const fit = await fitImage(send, limits);
         if (!fit) throw new Error(tr("app.up.imgTooBig", { size: humanSize(send.size), limit: humanSize(limits.perImageSource) }));
         send = fit;
-        const r = await doFetch(endpoint, { method: "POST", headers: { "Content-Type": send.type }, body: send })
+        const r = await doFetch(onHost(u, endpoint), { method: "POST", headers: { "Content-Type": send.type }, body: send })
           .catch(() => { throw new Error(tr("app.up.lost")); });   // no answer: the browser's own words stay out of the line
         const d = await r.json().catch(() => ({}));
         if (!r.ok || !d.ok) throw new Error(serverWhy(r.status, d));
@@ -486,7 +490,7 @@
     // Any file but a png, jpeg, gif or webp goes up as the raw body of <endpoint>?name=<its name>, in an XMLHttpRequest for
     // its progress (fetch has none for an upload). The server streams it to disk and answers with the reference send takes.
     function addFile(file) {
-      const u = { id: ++uploadSeq, kind: "file", fileName: attachmentName(file), size: file.size, loaded: 0, uploading: true, name: null, error: "" };
+      const u = { id: ++uploadSeq, kind: "file", fileName: attachmentName(file), size: file.size, loaded: 0, uploading: true, name: null, error: "", host: window.SalaHost?.now || "", session: window.SalaHost?.nowName || "" };
       uploads.push(u);
       const fail = (msg) => {
         u.uploading = false; u.error = typeof msg === "function" ? msg() : msg; u.xhr = null;
@@ -504,7 +508,7 @@
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         u.xhr = xhr;
-        xhr.open(method, url);
+        xhr.open(method, onHost(u, url));
         if (body) xhr.setRequestHeader("Content-Type", "application/octet-stream");
         if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded);
         xhr.onload = () => {
@@ -557,11 +561,11 @@
           u.loaded = held; paintFileChip(u);
         }
         const fin = aborted ? null : await xhrSend(u, "POST", url);
-        if (!fin) { doFetch(url, { method: "DELETE" }).catch(() => {}); return null; }
+        if (!fin) { doFetch(onHost(u, url), { method: "DELETE" }).catch(() => {}); return null; }
         if (!okAnswer(fin)) throw new Error(whyNot(fin));
         return fin.d;
       } catch (e) {
-        doFetch(url, { method: "DELETE" }).catch(() => {});   // nothing partial stays on the server (an abandoned one is swept after a day)
+        doFetch(onHost(u, url), { method: "DELETE" }).catch(() => {});   // nothing partial stays on the server (an abandoned one is swept after a day)
         throw e;
       }
     }

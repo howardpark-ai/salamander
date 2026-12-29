@@ -830,6 +830,7 @@ wake_candidates() {
     while IFS=$'\t' read -r u t nm; do
         [ -n "$u" ] || continue
         sess=$(awk -F'\t' -v u="$u" '$2 == u {print $1; exit}' "$SALA_SIDECAR" 2>/dev/null); [ -n "$sess" ] || continue
+        ! sleeping_moving "$u" || continue   # on its way into a VM: the line waits for it there
         inbox_line_waiting "$sess" "$u" || continue
         if [ "$INBOX_WAIT_UNKNOWN" != 0 ]; then   # the server could not be asked: no line was seen, so nothing wakes (and no failed wake is counted)
             _wake_note_unknown "$sess" "$INBOX_WAIT_WHY"; continue

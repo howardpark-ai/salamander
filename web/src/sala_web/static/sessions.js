@@ -213,6 +213,11 @@ function sessionRow(r) {
     td(cellText.board(r) ? span("sp-board", cellText.board(r), cellText.board(r)) : span("sp-muted", tl("ov.common.none"))),
   );
   if (r.machine) tr.firstElementChild.append(" ", span("sp-pill sp-peer", r.machine));
+  if (r.host) {   // the name without the machine the page's id carries, and the machine beside it
+    link.textContent = SalaHost.bare(r.name);
+    link.title = link.title.replace(r.name, SalaHost.bare(r.name));
+    tr.firstElementChild.append(" ", span("hosttag", r.host));
+  }
   return tr;
 }
 // A row of the Agents table is a link wherever it is pressed, so a middle-click and "open in new tab" work anywhere on it. The name's link is stretched over
@@ -408,7 +413,7 @@ function holdRows(data) {
   sp.kept = data.asOf !== undefined;
   sp.keptAt = data.asOf || 0;
   sp.asOf = data.stale ? data.asOf : 0;
-  sp.rows = data.sessions || [];
+  sp.rows = (data.sessions || []).map(SalaHost.row);
   sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
 }
 // first-rows.js: the rows of the server's kept answer, drawn before app.js is in, in the saved grouping and folds. False, and nothing drawn, when they cannot
@@ -1093,13 +1098,18 @@ function bedrockCardBody(a) {
   const head = div("q-head");
   head.append(span("sp-pill lane-bedrock", a.label), span("tmp-tag", tl("ov.bk.temporary")), expEl("ov.bk.tempTip"));
   const state = a.state;
-  const chip = state === "pending" ? laneChip("pending")
+  const chip = state === "dormant" ? laneChip("dormant")   // the chip ranks the card and counts it in the phone strip, as for any dormant lane
+    : state === "pending" ? laneChip("pending")
     : state === "not_connected" ? span("sp-pill lane-chip lane-chip-unconfigured", tl("ov.bk.chip.notConnected"))
     : state === "cant_read" ? span("sp-pill lane-chip lane-chip-error", tl("ov.bk.chip.cantRead")) : laneChip("active");
   const end = span("q-head-end", "");
   end.append(chip);
   head.append(end);
   card.append(head);
+  if (state === "dormant") {   // head only: a setting carries no reason or day for a dormant line, and there is no reading to date
+    card.classList.add("q-dormant");
+    return card;
+  }
   const foot = () => updatedFoot(a.fetchedAt, SPEND_STALE_MS);
   const est = () => {
     const row = div("s-est-row q-end");   // the spend card's own pair: the line keeps to one line and the (?) with its box stands outside it; q-end: it sits at the card's bottom

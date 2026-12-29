@@ -283,7 +283,7 @@ One resume does not ask for the folder: an sdk-lane pane that resumes in place a
 it runs in until the next relaunch.
 
 - A back agent is a live row with `role: back`, of a project or of none, and no `side`. Only the row is read (not stackshot's project record).
-- Every other session keeps its folder: a front agent, a side session, a row with no role, and every session under
+- Every other session keeps its folder (the relaunch is typed with the pane-map row's own folder, which writes nothing): a front agent, a side session, a row with no role, and every session under
   `SALA_SESSIONS=off`.
 - `--cwd` wins, for the run it is given to; the next relaunch without it asks the setting again. With the setting unset, relative or naming no directory, a relaunch changes nothing (`spawn --role back` without `--cwd` is
   refused for a missing directory, as before).

@@ -34,6 +34,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
+from .peer_guard import is_peer
 from . import access as ACS
 from . import chatrendered as RN
 from . import chatsuperseded as CSUP
@@ -100,6 +101,8 @@ def _refreshing(doc: object) -> bool:
 
 def admitted(owners, request: Request) -> bool:
     """Whether an open stream may go on, this one or the per-session one (routes_transcript.py): what was asked at the open, asked again. Blocking."""
+    if is_peer(request.scope):                # the guard checked the key, the owner and the route at the open
+        return True
     if owners.gated():                        # the board server's answer can change under an open stream (signin_gate.py)
         if not owners.holds(request):
             return False
@@ -115,7 +118,7 @@ def admitted(owners, request: Request) -> bool:
 
 
 def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_sleeping, chat_doc, config_doc, session_named,
-           reads, lane_doc) -> list[Route]:
+           reads, lane_doc, remote_rows) -> list[Route]:
     hub = LH.Hub()
     state = settings.sala_state_dir
     presence = notifier.presence
@@ -210,6 +213,10 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                 return _err(404, "no live session with that pid")
         watch = [t for t in TOPICS if t in set(q.get("watch", "").split(","))]
         watch = [t for t in watch if (pid is not None or t not in SESSION_TOPICS) and (pid is None or t != "outbox")]
+        if is_peer(request.scope):   # another machine's page: this session's question and nothing of the rest
+            if pid is None:
+                return _err(404, "no live session with that pid")
+            watch = [t for t in watch if t == "dialog"]
         page = q.get("page", "")
         page = page if 0 < len(page) <= PAGE_ID_MAX and RENDER_HEADER not in request.headers else ""
         name = q.get("name", "")
@@ -227,6 +234,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
 
         def guards() -> tuple[bool, list[str]] | None:
             """(the owner's request, the watched topics it may hear now), None when it is signed in no more."""
+            if is_peer(request.scope):   # the guard checked the key, the owner and the route
+                return False, watch
             if not admitted(owners, request):
                 return None
             owner = owners.is_owner(request)
@@ -257,6 +266,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             ping_at = opened
             looks = 0
             box_key = name
+            far: dict[str, tuple[float, list, dict]] = {}   # topic -> when other machines' rows were last taken, and they
             while not st.shutting_down.is_set() and not await request.is_disconnected():
                 now = time.monotonic()
                 if now - guard_at >= GUARD_S:
@@ -312,6 +322,13 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                                 key += f":{shell_page()}"
                         # an answer this stream carries for the first time is read after it opened: the page's own request may be newer than one held
                         fp, gap = hub.look(key, t, since=hub_opened if t.push and not render and topic not in sent else None), t.gap
+                    rows, errors = [], {}
+                    if topic in ("rows", "overview") and fp is not None:   # an admin's list holds other machines' rows
+                        if now - far.get(topic, (float("-inf"), [], {}))[0] >= 5.0:
+                            far[topic] = (now, *await remote_rows(request, topic))
+                        _at, rows, errors = far[topic]
+                        if rows or errors:
+                            fp = f"{fp}:{LH.fingerprint([rows, errors])}"
                     if fp is None or sent.get(topic) == fp:
                         continue
                     if topic in sent and now - told.get(topic, float("-inf")) < gap:
@@ -320,6 +337,9 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         doc = hub.doc(key)
                     elif topic == "outbox" and not render:
                         doc = await routes_outbox.list_doc(st, session_named, name)
+                    if isinstance(doc, dict) and (rows or errors):
+                        doc = (routes_reads.with_remote(doc, rows, errors) if topic == "rows"
+                               else routes_reads.with_remote_overview(doc, rows))
                     word = {"topic": topic}
                     if doc is not None and not render:
                         allowed = await run_in_threadpool(guards)     # asked again: nothing leaves a sign-in that has ended

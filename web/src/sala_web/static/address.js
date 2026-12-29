@@ -41,6 +41,65 @@
    A launch with no view opens `fallback(chat)`: on the page the chat view when a chat session is set, else the Overview (an address or a saved view wins).
 
    Loaded in the head, before signin.js, chatboot.js and app.js read the address. */
+/* A session of another machine is a row with `host`. The page knows a session by one id (its name, agent id, pid), so such a row's ids carry the host
+   here (name@host, agent@host, a pid above 2^32) and two machines' ids never mix; a request takes the host back off and says it as ?host=. A row
+   without `host` is left as it is. */
+const SalaHost = (() => {
+  const BIG = 2 ** 32, hosts = [""];
+  const KEY = /^(.+)@([^@]+)$/;
+  const own = new Set();   // this machine's names that hold an "@": they name no host
+  const split = (v) => (own.has(v) ? null : KEY.exec(String(v || "")));
+  const bare = (v) => { const m = split(v); return m ? m[1] : v; };
+  const hostOf = (v) => { const m = split(v); return m ? m[2] : ""; };
+  const enc = encodeURIComponent;
+  const dec = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
+  function on(url, host) {
+    if (!host || typeof url !== "string" || /[?&]host=/.test(url)) return url;
+    const [head, ...frag] = url.split("#");
+    return head + (head.includes("?") ? "&" : "?") + "host=" + enc(host) + (frag.length ? "#" + frag.join("#") : "");
+  }
+  function row(s) {
+    if (s && !s.host) for (const v of [s.name, ...(s.aliases || [])]) if (String(v).includes("@")) own.add(v);
+    if (!s || typeof s.host !== "string" || !s.host || s.qualified) return s;
+    const join = (v) => (v ? `${v}@${s.host}` : v);
+    s.qualified = true;
+    s.name = join(s.name);
+    s.agentId = join(s.agentId);
+    s.sessionId = join(s.sessionId);
+    if (s.aliases) s.aliases = s.aliases.map(join);
+    if (s.pid > 0) {
+      let k = hosts.indexOf(s.host);
+      if (k < 0) k = hosts.push(s.host) - 1;
+      s.pid = k * BIG + s.pid;
+    }
+    s.chat = false;   // this page's chat session is one of its own machine
+    return s;
+  }
+  // a request's address: an id that carries a host goes out bare, with the host beside it
+  function path(url) {
+    if (typeof url !== "string" || !url.startsWith("api/")) return url;
+    const at = url.indexOf("?"), seg = (at < 0 ? url : url.slice(0, at)).split("/");
+    let query = at < 0 ? "" : url.slice(at), host = "";
+    if (seg[1] === "s" && Number(seg[2]) >= BIG) {
+      host = hosts[Math.floor(Number(seg[2]) / BIG)];
+      seg[2] = String(Number(seg[2]) % BIG);
+      query = query.replace(/([?&]name=)([^&]*)/, (all, k, v) => k + enc(bare(dec(v))));   // the dialog's session name
+    } else if (["sleeping", "outbox", "resolve"].includes(seg[1]) && seg[2]) {
+      const ref = dec(seg[2]);
+      host = hostOf(ref);
+      if (host) seg[2] = enc(bare(ref));
+    }
+    return host ? on(seg.join("/") + query, host) : url;
+  }
+  const api = { bare, hostOf, on, row, path, now: "", here: (url) => on(url, api.now) };
+  if (window.fetch) {
+    const real = window.fetch;
+    window.fetch = (input, init) => real.call(window, typeof input === "string" ? path(input) : input, init);
+  }
+  return api;
+})();
+window.SalaHost = SalaHost;
+
 (function () {
   const base = document.querySelector("base[href]");
   if (base) base.href = base.href;

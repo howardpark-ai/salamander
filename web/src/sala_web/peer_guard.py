@@ -8,7 +8,7 @@ alone:
     or repeated header, or the same
     secret as SALA_TRUSTED_PROXY_KEY_FILE: a bare 401. So emptying the file switches it off with no restart.
   - With the right key, only the (method, route) pairs of ALLOWED are served, and SEND while SALA_PEER_SEND is on.
-    Everything else, every websocket included, gets a bare 403.
+    Everything else gets a bare 403 (a websocket is closed).
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
 this one let it through: the key is
@@ -18,14 +18,20 @@ its whole identity, and no owner address is asked. A request without the header 
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import re
+
+from typing import NamedTuple
 
 from starlette.datastructures import Headers
 from starlette.routing import Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import owner as OW
+from . import vmhosts as VM
+from .appconst import UPLOAD_RE
+from .apphelpers import valid_file_ref
 from .config import sala_setting
 
 HEADER = "x-sala-peer-key"
@@ -37,7 +43,9 @@ SEND = (
     "POST",
     "/api/s/{pid:int}/send",
 )  # the one write, allowed only while SEND_ENV is on (routes_send.py holds a peer to plain text)
+CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
 TYPED_MAX = 4000
+ATTACHED_MAX = 8  # pictures and files together in one message from another machine
 # a line that opens with one of these is a command of the program and not words to the session: a shell command, a
 # settings command, a memory
 # write, a task sent elsewhere
@@ -63,6 +71,49 @@ ALLOWED = frozenset(
     }
 )
 
+
+
+class Route(NamedTuple):
+    kind: str  # what the answer is: "json", "sse", "image" (checked by its bytes), "file"
+    # (a download) or "tty" (a websocket of text frames, farterm.py)
+    write: bool  # changes something: only while SEND_ENV is on, sent once
+
+
+# The chat of a session on another machine: the one list both ends enforce (front.py forwards these alone; the guard
+# below takes them from a peer only with an owner's address and the same version).
+CHAT: dict[tuple[str, str], Route] = {
+    ("GET", "/api/s/{pid:int}/transcript"): Route("json", False),  # read a live session's conversation
+    ("GET", "/api/sleeping/{name}/transcript"): Route("json", False),  # read a sleeping session's conversation
+    ("GET", "/api/s/{pid:int}/stream"): Route("sse", False),  # follow a live session's new turns and state
+    ("GET", "/api/search"): Route("json", False),  # search its transcripts (front.py keeps known fields)
+    ("GET", "/api/s/{pid:int}/dialog"): Route("json", False),  # read the question the session is waiting on
+    ("GET", "/api/stream"): Route("sse", False),  # the page's stream, cut to one session's question (topic "dialog")
+    ("GET", "/api/outbox/{name}"): Route("json", False),  # read the messages held for a session
+    ("GET", "/api/image/{sid}/{uuid}/{i:int}/{j}"): Route("image", False),  # a picture in a conversation
+    ("GET", "/api/file-image/{sid}/{uuid}/{i:int}/{k:int}"): Route("image", False),  # a picture a session sent
+    ("GET", "/api/md-image/{sid}/{uuid}/{i:int}/{n:int}"): Route("image", False),  # a picture a reply names
+    ("GET", "/api/upload-image/{name}"): Route("image", False),  # a picture that was attached
+    ("GET", "/api/upload/{folder}/{name}"): Route("file", False),  # download a file that was attached
+    ("POST", "/api/upload"): Route("json", True),  # store one picture or file to go with a message
+    ("POST", "/api/upload/chunked"): Route("json", True),  # open a large file's upload, under this machine's limits
+    ("GET", "/api/upload/chunked/{folder}"): Route("json", True),  # how much of that upload is held
+    ("PUT", "/api/upload/chunked/{folder}"): Route("json", True),  # add the next piece
+    ("POST", "/api/upload/chunked/{folder}"): Route("json", True),  # close it into a stored file
+    ("DELETE", "/api/upload/chunked/{folder}"): Route("json", True),  # drop an unfinished upload
+    ("POST", "/api/read"): Route("json", True),  # move a session's read marker
+    ("POST", "/api/outbox/{name}"): Route("json", True),  # hold plain words for a session until its prompt takes them
+    ("POST", "/api/outbox/{name}/{mid}/cancel"): Route("json", True),  # take a held or queued message back
+    ("POST", "/api/outbox/{name}/{mid}/edit"): Route("json", True),  # replace a held or queued message's words
+    ("POST", "/api/wake"): Route("json", True),  # wake a sleeping session whose chat was opened or written to
+    ("WS", "/api/s/{pid:int}/tty"): Route("tty", False),  # see that session's pane; type into it while SEND_ENV is on
+    # type plain words into the session's prompt; Retry submits, and Replace clears, its box's text, once per send id
+    ("POST", "/api/s/{pid:int}/send"): Route("json", True),
+    ("POST", "/api/s/{pid:int}/dialog"): Route("json", True),  # answer that question (this can grant a permission)
+    ("POST", "/api/s/{pid:int}/stop"): Route("json", True),  # stop the session's running ! command
+    ("POST", "/api/s/{pid:int}/send-now"): Route("json", True),  # interrupt the turn so a queued message goes in
+}
+OWNERS_ENV = "SALA_PEER_OWNER_EMAILS"  # who the asking machine's signed-in account must be; else SALA_OWNER_EMAILS
+
 log = logging.getLogger("sala_web.peer_guard")
 
 
@@ -73,6 +124,11 @@ def is_peer(scope: Scope) -> bool:
 
 def send_on() -> bool:
     return sala_setting(SEND_ENV).strip().lower() in ("1", "true", "on", "yes")
+
+
+def chat_on() -> bool:
+    """Whether this machine serves another one its chats and terminal (CHAT), with the identity and version checks."""
+    return sala_setting(CHAT_ENV).strip().lower() in ("1", "true", "on", "yes")
 
 
 def typed_refused(text: str) -> str | None:
@@ -100,6 +156,16 @@ def typed_refused(text: str) -> str | None:
     return None
 
 
+def attached_refused(names: object) -> str | None:
+    """Why `names` may not go with another machine's message, or None: only names the upload route makes."""
+    if not isinstance(names, list) or not all(
+            isinstance(n, str) and (UPLOAD_RE.fullmatch(n) or valid_file_ref(n)) for n in names):
+        return "bad upload names"
+    if len(names) > ATTACHED_MAX:
+        return f"at most {ATTACHED_MAX} attachments in one message"
+    return None
+
+
 def key_matches(headers: Headers) -> bool:
     secret = OW.file_key(KEY_FILE_ENV, "the peer key is refused")
     sent = headers.getlist(HEADER)
@@ -108,18 +174,58 @@ def key_matches(headers: Headers) -> bool:
     return hmac.compare_digest(sent[0].strip().encode("latin-1", "replace"), secret)
 
 
+def peer_owner(headers: Headers) -> bool:
+    """The account signed in at the asking machine is an owner here. No list set here: nobody is."""
+    listed = frozenset(x for x in re.split(r"[,\s]+", sala_setting(OWNERS_ENV).strip().lower()) if x)
+    listed = listed or OW.owners() or frozenset()
+    sent = headers.getlist(VM.USER_HEADER)
+    return len(sent) == 1 and sent[0].strip().lower() in listed
+
+
+def _loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host.strip().strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def from_this_machine(scope: Scope, headers: Headers) -> bool:
+    """The request reached this machine from itself, which is where a forwarded port ends. A listener in front says who
+    reached it (FROM_HEADER, which it sets over whatever was sent); with none in front the connection itself says.
+    Neither: no."""
+    client = scope.get("client")
+    near = client[0] if client else ""
+    try:
+        if not ipaddress.ip_address(near).is_loopback:
+            return False
+    except ValueError:
+        pass      # a unix socket has no address
+    sent = headers.getlist(VM.FROM_HEADER)
+    return len(sent) == 1 and _loopback(sent[0]) if sent else _loopback(near)
+
+
 class PeerGuard:
     def __init__(self, app: ASGIApp, routes: list):
         self.app = app
         self.routes = routes
 
-    def allowed(self, scope: Scope) -> bool:
-        """The router's own choice of route, so what is checked here is what would run."""
+    def refused(self, scope: Scope, headers: Headers) -> int | None:
+        """The status a peer's request is refused with, or None. The router's own choice of route, so what is checked
+        here is what would run."""
+        on = chat_on()      # off: the reach is ALLOWED, and SEND while SEND_ENV is on, with no other check
+        version = headers.get(VM.VERSION_HEADER) if on else None
         for route in self.routes:
             if route.matches(scope)[0] is Match.FULL:
-                asked = (scope["method"], getattr(route, "path", ""))
-                return asked in ALLOWED or (asked == SEND and send_on())
-        return False
+                asked = (scope.get("method", "WS"), getattr(route, "path", ""))
+                entry = CHAT.get(asked) if on else None
+                if entry is None:
+                    if asked not in ALLOWED and not (asked == SEND and send_on()):
+                        return 403
+                    return 409 if version not in (None, VM.VERSION) else None
+                if (entry.write and not send_on()) or not peer_owner(headers) or not from_this_machine(scope, headers):
+                    return 403
+                return 409 if version != VM.VERSION else None
+        return 403
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
@@ -131,13 +237,21 @@ class PeerGuard:
         if HEADER not in headers:
             await self.app(scope, receive, send)
             return
-        status = 401
+        status: int | None = 401
+        extra: list[tuple[bytes, bytes]] = []
         if key_matches(headers):
-            if kind == "http" and self.allowed(scope):
+            extra = [(VM.VERSION_HEADER.encode(), VM.VERSION.encode())] if chat_on() else []
+            status = self.refused(scope, headers)
+            if status is None:
                 scope[SCOPE_MARK] = True
-                await self.app(scope, receive, send)
+
+                async def versioned(message) -> None:
+                    if message["type"] in ("http.response.start", "websocket.accept"):
+                        message = {**message, "headers": [*message.get("headers", []), *extra]}
+                    await send(message)
+
+                await self.app(scope, receive, versioned)
                 return
-            status = 403
         # never the key; the path is the caller's, so repr() and cut short
         log.warning(
             "peer refused %r %r, answered %d",
@@ -149,5 +263,5 @@ class PeerGuard:
             await receive()  # the connect message
             await send({"type": "websocket.close", "code": WS_POLICY_CLOSE})
             return
-        await send({"type": "http.response.start", "status": status, "headers": [(b"content-length", b"0")]})
+        await send({"type": "http.response.start", "status": status, "headers": [(b"content-length", b"0"), *extra]})
         await send({"type": "http.response.body", "body": b""})

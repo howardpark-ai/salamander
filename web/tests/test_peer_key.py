@@ -16,6 +16,7 @@ from sala_web import owner as OW
 from sala_web import peer_guard as PG
 from sala_web import sessions as S
 from sala_web import transcript as TR
+from sala_web import vmhosts as VM
 from sala_web.app import create_app
 from sala_web.config import Settings
 
@@ -26,6 +27,8 @@ PEER = "fake-peer-key-for-tests"
 SID = "11111111-2222-3333-4444-555555555555"
 CWD = "/srv/demo/work"
 HEAD = {"X-Sala-Peer-Key": PEER}
+# a chat is read for the owner's account alone, at the same version
+CHAT_HEAD = {**HEAD, VM.USER_HEADER: OWNER, VM.VERSION_HEADER: VM.VERSION, VM.FROM_HEADER: "127.0.0.1"}
 
 
 @pytest.fixture
@@ -130,15 +133,22 @@ def test_the_list_names_routes_the_app_has_and_reads_only(env):
     assert {method for method, _ in PG.ALLOWED} == {"GET"}
 
 
-def test_the_session_list_and_chats_are_read(env):
+def test_the_key_alone_reads_no_conversation(env, monkeypatch):
+    monkeypatch.setenv("SALA_PEER_CHAT", "on")
+    monkeypatch.setenv("SALA_PEER_OWNER_EMAILS", OWNER)
+    assert env["client"].get(f"/api/s/{env['pid']}/transcript", headers=HEAD).status_code == 403
+
+
+def test_the_session_list_and_chats_are_read(env, monkeypatch):
+    monkeypatch.setenv("SALA_PEER_OWNER_EMAILS", OWNER)
     c = env["client"]
     rows = [
         r for sc in c.get("/api/sessions", headers=HEAD).json()["scopes"] for g in sc["groups"] for r in g["sessions"]
     ]
     assert [(r["name"], r["status"]) for r in rows] == [("ada", "idle")]
-    assert "invented words" in c.get(f"/api/s/{env['pid']}/transcript", headers=HEAD).text
+    assert "invented words" in c.get(f"/api/s/{env['pid']}/transcript", headers=CHAT_HEAD).text
     assert c.get("/api/chat/thread", headers=HEAD).json()["session"] == "ada"
-    r = c.get("/api/sleeping/nobody/transcript", headers=HEAD)
+    r = c.get("/api/sleeping/nobody/transcript", headers=CHAT_HEAD)
     assert (r.status_code, "sleeping session" in r.text) == (404, True)
 
 
@@ -254,7 +264,8 @@ def test_without_the_header_the_owner_is_answered_as_before(env):
     assert env["client"].get("/api/sessions").status_code == 401
 
 
-def test_a_peer_s_reads_write_nothing(env):
+def test_a_peer_s_reads_write_nothing(env, monkeypatch):
+    monkeypatch.setenv("SALA_PEER_OWNER_EMAILS", OWNER)
     def files():
         return {
             str(p): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -264,7 +275,7 @@ def test_a_peer_s_reads_write_nothing(env):
 
     before = files()
     for path in reads(env):
-        assert env["client"].get(path, headers=HEAD).status_code == 200
+        assert env["client"].get(path, headers=CHAT_HEAD).status_code == 200
     assert files() == before
 
 
@@ -273,3 +284,13 @@ def test_the_refusal_log_holds_no_key(env, caplog):
     env["client"].get("/api/sessions", headers={"X-Sala-Peer-Key": "wrong-secret"})
     assert "peer refused" in caplog.text
     assert PEER not in caplog.text and "wrong-secret" not in caplog.text
+
+
+def test_send_on_without_chat_is_as_before(env, monkeypatch):
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    r = env["client"].get(f"/api/s/{env['pid']}/transcript", headers={**HEAD, VM.VERSION_HEADER: "another"})
+    assert r.status_code == 200 and VM.VERSION_HEADER not in r.headers
+    assert env["client"].get(f"/api/s/{env['pid']}/stream", headers=CHAT_HEAD).status_code == 403
+    r = env["client"].post(f"/api/s/{env['pid']}/send", headers=HEAD,
+                           json={"text": "a", "sessionId": SID, "uploads": []})
+    assert r.json()["error"] == "send takes text and sessionId"

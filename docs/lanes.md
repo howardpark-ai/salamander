@@ -20,6 +20,22 @@ lane sets (the API key and header, the Bedrock, Claude Platform and Foundry swit
 switches), so a pane shell or tmux environment that still holds one does not hand it on. `AWS_PROFILE`, `AWS_REGION` and a
 `CLAUDE_CONFIG_DIR` of the user's own stay. To run the default lane on a key, move the session to `api`.
 
+**A token file.** `subscription-2` and `subscription-3` (a third login, in `SALA_LANE_SUBSCRIPTION3_DIR`) may name a
+token file in the config, `SALA_LANE_SUBSCRIPTION2_TOKEN_FILE` or `SALA_LANE_SUBSCRIPTION3_TOKEN_FILE` (empty by
+default: the login in the directory). The lane's line then starts with `CLAUDE_CODE_OAUTH_TOKEN="$(cat <file>)"`, read
+by the pane's own shell, and `CLAUDE_CONFIG_DIR` stays the lane's directory, which must exist. A directory no `claude`
+has started in still shows the first-run screens, so finish them there once.
+
+- While a config names a token file, the other subscription lanes and every job unset `CLAUDE_CODE_OAUTH_TOKEN`.
+- A named file that is missing, unreadable or empty makes the lane not ready, with a message that names it: nothing new
+  is launched on it, and the sign-in watch reports it. The login in the lane's directory does not stand in for it. A
+  pane relaunched without that check shows `cat`'s error.
+- The watch does not ask whose account a token is.
+- `sala lane exec` hands its command the token in `CLAUDE_CODE_OAUTH_TOKEN`, read from the file, in the command's
+  environment and on no command line. A file it cannot use stops the run with a message that names it.
+- `sala lane env` and `SALA_JOB_LANE` are not handed the token. They run on the lane only when the directory holds a
+  login of its own, and are refused otherwise.
+
 A `settings.json` `env` block replaces the shell's values, so the unsets and the prefix cannot beat it. The `bedrock` and
 `aws-platform` lines therefore also pass their three model pins as `--settings '{"env": {…}}'`, which outranks user settings;
 Claude Code's Bedrock startup check does not prompt to update a pin given that way (v2.1.354 or later,

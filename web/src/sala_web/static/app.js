@@ -219,6 +219,16 @@ SalaLate.then(() => {
 // nodes themselves, not their HTML to parse a second time (the same tree; measured as a slice of a long history's render,
 // Wed Oct 14th 2026)
 let mdReplies = 0;   // each one's names get a prefix of their own
+// Another machine's words load nothing by themselves: only the attributes listed here stay (`style`, `src`, `srcset` and the
+// rest go, however they are spelled). A picture's path is kept aside for localImages, which draws it from this app's image
+// route at the address that machine's server offered.
+const FAR_ATTRS = new Set(("class id alt title align valign start reversed value type checked disabled colspan rowspan open dir lang " +
+  "width height role name").split(" "));
+const farElement = (e, tag) => {
+  const src = tag === "img" ? e.getAttribute("src") || "" : "";
+  for (const a of e.getAttributeNames()) if (!(FAR_ATTRS.has(a) || a.startsWith("aria-") || (a === "href" && tag === "a"))) e.removeAttribute(a);
+  if (src) e.setAttribute("data-far-src", src);
+};
 function mdSanitize(html) {
   const nodes = DOMPurify.sanitize(html, MD_PURIFY);
   const prefix = `md${++mdReplies}-`;
@@ -231,6 +241,7 @@ function mdSanitize(html) {
       else if (kept !== was) e.setAttribute(name, kept);
     }
     if (e.hasAttribute("style")) { if (e.style) mdStyle(e.style); else e.removeAttribute("style"); }   // none to edit: none to keep
+    if (window.SalaHost?.now) farElement(e, tag);
   }
   return nodes;
 }
@@ -327,7 +338,8 @@ function mdWatchFormulas(box) {
 // there, lazy, tap to open it full size, the caption under it. When the server refuses it or cannot find the file, a
 // muted "image not shown: <reason>" takes its place (never a broken-image icon) and the caption stays. A local path the
 // server offered no URL for (a reply's text that was cut, a narration line) gets the same line without a request.
-const isLocalSrc = (s) => (s.startsWith("/") && !s.startsWith("//")) || s.startsWith("~/");
+// a browser reads "\\" as "/" and drops tabs and newlines, so a path holding one can name another host
+const isLocalSrc = (s) => !/[\\\t\r\n]/.test(s) && ((s.startsWith("/") && !s.startsWith("//")) || s.startsWith("~/"));
 // Why the server did not serve an image a reply names, by the "code" of its answer (sentimages.py WHY_CODES)
 const IMG_WHY = {
   imgNotNamed: "app.img.noName", imgNotPath: "app.img.why.notPath", imgNotImage: "app.img.why.notImage",
@@ -343,6 +355,7 @@ function localImage(img, url) {
     if (caption) box.append(el("span", { class: "md-local-cap", text: caption }));
   };
   if (!url) { note(tl("app.img.noName")); return box; }
+  url = SalaHost.here(url);
   const pic = el("img", { class: "md-local-img", src: url, alt: caption || tl("app.img.alt"), loading: "lazy", decoding: "async" });
   box.append(el("a", { href: url, target: "_blank", rel: "noopener", title: tl("app.img.open") }, pic));
   if (caption) box.append(el("span", { class: "md-local-cap", text: caption }));
@@ -356,14 +369,17 @@ function localImage(img, url) {
   }, { once: true });
   return box;
 }
+const FAR_IMAGE = /^api\/md-image\/[0-9A-Fa-f-]+\/[0-9A-Fa-f-]+\/\d+\/\d+$/;   // the one form a reply's picture has
 function localImages(d, offered) {
   const byPath = new Map((offered || []).map((o) => [o.src, o.url]));
   for (const img of d.querySelectorAll("img")) {
-    const raw = img.getAttribute("src") || "";
+    const raw = img.getAttribute("src") || img.getAttribute("data-far-src") || "";
     let src = raw;
     try { src = decodeURI(raw); } catch { /* keep it as marked wrote it */ }  // marked writes the href percent-encoded
     if (!isLocalSrc(src)) continue;
-    const box = localImage(img, byPath.get(src) || byPath.get(raw));
+    let url = byPath.get(src) || byPath.get(raw);
+    if (SalaHost.now && !FAR_IMAGE.test(url || "")) url = undefined;
+    const box = localImage(img, url);
     const host = img.closest("a");
     (host && host.parentNode ? host : img).replaceWith(box);
   }
@@ -568,7 +584,7 @@ SalaAddress.named((name) => {
   if (advancedOn()) return null;
   const s = state.byName.get(name) || [...state.byName.values()].find((x) => (x.aliases || []).includes(name));   // an old name of a listed session is that session
   if (V3 && (s ? s.chat === true : name === chatSessionName())) return "chat";
-  if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : "";
+  if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : s.host ? null : "";
   if (/^[0-9a-f-]{8,}$/.test(name)) return "s/" + name;
   return listFresh() ? "" : null;
 });
@@ -590,6 +606,7 @@ const isChatHere = (s) => isChatRow(s) && inChatView(s);
 const shownName = (name, s) => {
   const isChat = s ? s.chat === true : name === chatSessionName();
   const here = !V3 || (state.chatOpen && name === state.selected);
+  name = SalaHost.bare(name);
   return sessionLabelFrom(chatKnown(), isChat && here, name);
 };
 const unreadSessions = () => liveSessions().filter((s) => !isChatRow(s));
@@ -1195,10 +1212,11 @@ async function loadSessions() {
   done?.();
 }
 // GET api/sessions' answer, read or brought by the stream
-const rowsOf = (scopes) => scopes.flatMap((sc) => sc.groups.flatMap((g) => g.sessions));
+const rowsOf = (scopes) => scopes.flatMap((sc) => sc.groups.flatMap((g) => g.sessions.map(SalaHost.row)));
 function takeSessions(data) {
   setConn("api", false);
   state.scopes = data.scopes || [];
+  rowsOf(state.scopes);   // a remote row takes its ids before anything reads them
   migrateSessionOrder();
   rolesNote = data.rolesError ? () => tl("app.roles.unavailable") : ""; showSideNote();
   state.listAt = Date.now(); state.listHeld = true;
@@ -1231,10 +1249,11 @@ async function loadSessionRows(first) {
   const done = window.SalaLive?.reading?.("rows");
   try {
     let r = await first;
-    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", n])), { cache: "no-store" });
+    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", SalaHost.bare(n)])), { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     rows = (await r.json()).sessions;
     if (!Array.isArray(rows)) throw new Error("not the rows");
+    rows.forEach(SalaHost.row);
     perfMark("rows:response", { status: r.status });
   } catch (e) {
     perfMark("rows:error", { msg: String(e && e.message || e).slice(0, 120) });
@@ -1283,9 +1302,10 @@ async function followRename(name) {
   let d = null;
   try { const r = await apiFetch("api/resolve/" + encodeURIComponent(name), { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* the page stays as it is; the list shows the way */ }
   const to = renamedTo(d, name);
-  if (state.selected !== name || !to || !state.byName.get(to)) return;   // the owner moved on, or the list does not hold the new name yet
-  navWrite(nav.cur, "#s=" + encodeURIComponent(to), false);
-  selectSession(to, { force: true });
+  const there = SalaHost.hostOf(name), moved = to && there ? `${to}@${there}` : to;
+  if (state.selected !== name || !moved || !state.byName.get(moved)) return;   // the owner moved on, or the list does not hold the new name yet
+  navWrite(nav.cur, "#s=" + encodeURIComponent(moved), false);
+  selectSession(moved, { force: true });
 }
 
 // background agents and Slack agents (the owner talks to a Slack agent in Slack: its payload carries surface "slack") work out of the
@@ -1331,7 +1351,7 @@ function markRead(name, { force = false } = {}) {
   const was = { unread: !!s.unread, count: s.unread_count };
   s.unread = false; s.unread_count = 0;  // at once, so the count does not wait for the next poll; the server moves the marker
   marking.add(name);
-  apiFetch("api/read", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) })
+  apiFetch(SalaHost.on("api/read", s.host), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: SalaHost.bare(name) }) })
     .catch(() => { s.unread = was.unread; s.unread_count = was.count; })   // not saved: the next poll tells the truth
     .finally(() => { marking.delete(name); renderSidebar(); });
 }
@@ -1435,12 +1455,13 @@ function sessRow(s) {
   return el("a", {
     class: "sess" + (s.name === state.selected ? " selected" : ""),
     href: viewHref("#s=" + encodeURIComponent(s.name), "s/" + encodeURIComponent(s.name)),
-    title: `${s.name} · ${s.status}${isSleeping(s) && sleptAt(s.sleeping) ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}${s.role ? " · " + s.role : ""}${s.parkedJob ? " · " + tl("app.sess.bgJob", { job: s.parkedJob }) : ""}`,
+    title: `${SalaHost.bare(s.name)}${s.host ? " · " + s.host : ""} · ${s.status}${isSleeping(s) && sleptAt(s.sleeping) ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}${s.role ? " · " + s.role : ""}${s.parkedJob ? " · " + tl("app.sess.bgJob", { job: s.parkedJob }) : ""}`,
     "data-key": s.name, "data-okey": sessKey(s), draggable: "false",
     onclick: (e) => { if (!(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) setDrawer(false); },  // hidden now; its history entry goes with the navigation (go)
     // a press that moves reorders it within its project; one that does not is the link's click
     onpointerdown: (e) => dragStart(e, e.currentTarget),
-  }, el("span", { class: "dot " + dotClass(s.status) }), el("span", { class: "label", text: s.name }),
+  }, el("span", { class: "dot " + dotClass(s.status) }), el("span", { class: "label", text: SalaHost.bare(s.name) }),
+     s.host ? el("span", { class: "hosttag", text: s.host }) : null,
      isSleeping(s) ? el("span", { class: "slp", text: tl("app.sleeping.tag") }) : null,
      s.role && s.role !== "front" ? el("span", { class: "role", text: s.role }) : null,
      rowMenuBtn(s), (() => { const n = unreadOf(s); return n ? unreadChip(n, unreadLabel(n, s.name)) : null; })());  // the ⋯ sits left of the count: the count stays at the row's far right, hovered or not
@@ -1454,7 +1475,7 @@ function sessRow(s) {
    conversation of a live claude (lib/spawn.sh side_origin: a tmux session with one in it), so a session with no tmux pane (the
    sdk lane's, which has no transcript to continue) has none. A quick session itself can be forked, as lib/spawn.sh allows
    (the new name is cut at the earlier -side-). */
-const canFork = (s) => !!(s && s.tmuxSession && s.lane !== "sdk");
+const canFork = (s) => !!(s && !s.host && s.tmuxSession && s.lane !== "sdk");
 const rowMenuItems = (s) => [canFork(s) ? { label: tl("app.sess.fork"), hint: tl("app.sess.forkHint"), href: viewHref("#side=from:" + encodeURIComponent(s.name), "side?from:" + encodeURIComponent(s.name)) } : null].filter(Boolean);
 let rowMenu = null;  // {name, node}
 function rowMenuBtn(s) {
@@ -1789,7 +1810,8 @@ function updateHeader(s) {
   // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: its name, no tooltip. Written once: the real name
   // is never on the page ahead of the label
   const shown = shownName(s.name, s);
-  if (shown === s.name) $("#title .name").textContent = s.name;
+  if (s.host) $("#title .name").replaceChildren(shown, el("span", { class: "hosttag", text: s.host }));
+  else if (shown === s.name) $("#title .name").textContent = s.name;
   else $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
   // the bar keeps the dynamic badge only (working / needs input); the menu's Session section has the static facts: its
   // role, its lane, and the tmux name only when it differs (the session name already says scope and project). The status
@@ -1801,7 +1823,7 @@ function updateHeader(s) {
   titleBar.session.prepend(...[
     s.role ? sessionRow(tl("common.role"), el("span", { class: "pill role-" + s.role, text: s.role })) : null,
     s.lane ? sessionRow(tl("common.lane"), el("span", { class: "pill lane-" + laneNorm(s.lane), title: tl("app.hdr.laneTip"), text: laneLabel(s.lane) })) : null,
-    s.tmuxSession && s.tmuxSession !== s.name ? sessionRow("tmux", el("span", { class: "pill mono", title: tl("app.hdr.tmuxTip"), text: s.tmuxSession })) : null].filter(Boolean));
+    s.tmuxSession && s.tmuxSession !== SalaHost.bare(s.name) ? sessionRow("tmux", el("span", { class: "pill mono", title: tl("app.hdr.tmuxTip"), text: s.tmuxSession })) : null].filter(Boolean));
   setTitle(shown);
   if (window.SalaV3Rail && SalaV3Rail.pill) SalaV3Rail.pill(sessKey(s), shown, s.name);   // the floating pill on a phone: an avatar (the session's picture, else a colour from its id) and the name
   layoutHeader();
@@ -1834,7 +1856,7 @@ function updateInflight() {
 
 /* ---------- board items ----------
    Each live session's open stackshot items, from api/board-items: the server reads stackshot's client API at most one
-   round a minute for the live sessions and answers at once from its cache, so a poll here costs it nothing. The page
+   round a period (5 minutes unless set) for the live sessions and answers at once from its cache, so a poll here costs it nothing. The page
    draws nothing of them in a session or on the Overview (the title bar's item count button, the items sheet and the
    Agents table's red count were removed Thu Nov 5th 2026); they are kept for one reader, the New session page's board
    item picker (sdItemRows, "new session" below), which lists the open items of the live sessions from `board.sessions`.
@@ -3678,6 +3700,9 @@ function selectSession(name, { force = false } = {}) {
     if (state.selected && !document.hidden && !SalaPeers.isKey(state.selected)) markRead(state.selected, { force: true });  // a reply that came in while it was open is read too
   }
   state.selected = name;
+  SalaHost.now = SalaHost.hostOf(name); SalaHost.nowName = SalaHost.bare(name);   // what is drawn from here on comes from that machine
+  document.body.classList.toggle("remote-session", !!SalaHost.now);
+  if (SalaHost.now && shell.open) setShell(false, false);
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   liveSoon();   // once the stream below is open, or is not
@@ -3811,7 +3836,7 @@ async function wakeSleeper(name, { how = "button", op = "" } = {}) {
   repaint();
   if (op) { w.state = "queued"; w.op = op; w.kept = true; }
   else {
-    const out = await nsPost("api/wake", { name, how });
+    const out = await nsPost("api/wake" + SalaHost.on(SalaHost.hostOf(name) ? `?session=${encodeURIComponent(SalaHost.bare(name))}` : "", SalaHost.hostOf(name)), { name: SalaHost.bare(name), how });
     if (waking.get(name) !== w) return;
     if (out.status === 200 && out.d.ok) { waking.delete(name); await refreshSessions(); return; }   // not asleep any more: the list says what it is now
     if (out.status !== 202 || !out.d.ok) {
@@ -3827,14 +3852,17 @@ async function wakeSleeper(name, { how = "button", op = "" } = {}) {
     await sleep(WAKE_POLL_MS);
     if (waking.get(name) !== w) return;
     let told = {};
-    try {
-      const r = await fetch(`api/spawn/status?op=${encodeURIComponent(w.op)}`, { cache: "no-store" });
-      if (r.ok) told = await r.json();
+    try {   // another machine's operations are not read from here: the list alone says when it is awake
+      const r = SalaHost.hostOf(name) ? null : await fetch(SalaHost.on(`api/spawn/status?op=${encodeURIComponent(w.op)}`, SalaHost.hostOf(name)), { cache: "no-store" });
+      if (r?.ok) told = await r.json();
     } catch { /* the next tick asks again */ }
     await refreshSessions();   // drops this entry and opens the session when it is live again
     if (waking.get(name) !== w) return;
     if (nsOpPhase(told.state || "") === "failed") { w.state = "failed"; w.why = () => wakeWhy(told) || tl("app.sleeping.why.opFailed"); repaint(); return; }
-    if (Date.now() - w.since > WAKE_GIVE_UP_MS) { w.state = "late"; repaint(); return; }
+    if (Date.now() - w.since > WAKE_GIVE_UP_MS) {
+      if (SalaHost.hostOf(name)) { w.state = "failed"; w.why = () => tl("app.sleeping.why.opFailed"); } else w.state = "late";
+      repaint(); return;
+    }
   }
 }
 
@@ -3854,7 +3882,7 @@ function persistHeld() {
     if (!p.hold || p.merged || (p.status !== "held" && p.status !== "sending")) continue;
     const e = out[p.session] || (out[p.session] = { op: (waking.get(p.session) || {}).op || "", msgs: [] });
     e.msgs.push({ text: p.text, at: p.sentAt, images: p.images.map((im) => ({ name: im.name, fileName: im.file ? im.file.name : "", size: im.file ? im.file.size : 0 })),
-      ...((p.status === "sending" && !p.noRequest) || p.tried ? { tried: true } : {}) });   // its request may have reached the server
+      ...((p.status === "sending" && !p.noRequest) || p.tried ? { tried: true } : {}), ...(p.sendId ? { sendId: p.sendId } : {}) });   // its request may have reached the server
   }
   for (const [name, w] of waking) {   // the wake a server-held message waits on
     if (w.op && !out[name] && (w.kept || SalaWaiting.active(name))) { w.kept = true; out[name] = { op: w.op, msgs: [] }; }
@@ -3869,7 +3897,7 @@ function restoreHeld(asked) {
     if (!e || !Array.isArray(e.msgs)) continue;
     for (const m of e.msgs) {
       if (!m || typeof m.text !== "string") continue;
-      const p = { id: ++pendingSeq, session: name, text: m.text, status: "held", hold: true, sentAt: Number.isFinite(m.at) ? m.at : Date.now(), tried: m.tried === true,
+      const p = { id: ++pendingSeq, session: name, text: m.text, status: "held", hold: true, sentAt: Number.isFinite(m.at) ? m.at : Date.now(), tried: m.tried === true, ...(typeof m.sendId === "string" ? { sendId: m.sendId } : {}),
                   images: (Array.isArray(m.images) ? m.images : []).filter((im) => im && typeof im.name === "string")
                     .map((im) => ({ name: im.name, url: null, file: { name: im.fileName || im.name, size: im.size || 0 } })) };
       state.pending.push(p);
@@ -3948,8 +3976,8 @@ const resting = () => !!window.SalaLive && SalaLive.serving();   // the stream s
 const topicStream = { es: null, url: "" };
 function liveSync() {
   const ov = overview.watch();
-  const url = window.SalaLive && !state.es ? `api/stream?watch=${[LIVE_WATCH, ...ov.topics, ...(state.sleepView ? ["outbox"] : [])].join(",")}`
-    + (state.sleepView ? `&name=${encodeURIComponent(state.sleepView)}` : "") + (ov.lane ? `&lane=${encodeURIComponent(ov.lane)}` : "") : "";
+  const url = window.SalaLive && (!state.es || state.es.remote) ? `api/stream?watch=${[LIVE_WATCH, ...ov.topics, ...(state.sleepView ? ["outbox"] : [])].join(",")}`
+    + (state.sleepView && !SalaHost.hostOf(state.sleepView) ? `&name=${encodeURIComponent(state.sleepView)}` : "") + (ov.lane ? `&lane=${encodeURIComponent(ov.lane)}` : "") : "";
   if (url === topicStream.url) return;
   topicStream.es?.close();
   topicStream.url = url;
@@ -3974,9 +4002,9 @@ function openStream(s, { resume = false } = {}) {
   perfMark("stream:open", { pid: s.pid, resume });
   const layer = window.SalaThreadLayer && SalaThreadLayer.takes(s) ? SalaThreadLayer : null;   // the chat session's own layer draws this thread
   // that layer draws no message of the stream, so it asks for no backlog of old ones
-  const es = window.SalaLive
+  const es = window.SalaLive && !s.host
     ? SalaLive.source(withPlain(`api/stream?watch=${LIVE_WATCH},dialog,logincard,usagecard${layer ? ",thread" : ""}&pid=${s.pid}${layer ? "&backlog=0" : ""}`, s))
-    : new EventSource(withPlain(`api/s/${s.pid}/stream${layer ? "?backlog=0" : ""}`, s));
+    : new EventSource(SalaHost.path(withPlain(`api/s/${s.pid}/stream${layer ? "?backlog=0" : ""}`, s)));
   state.es = es;
   let opens = 0;
   let resumeReset = false;
@@ -3994,7 +4022,9 @@ function openStream(s, { resume = false } = {}) {
     setConn("sse", true);
     if (es.readyState === EventSource.CLOSED) { window.SalaSignin?.check(); scheduleReopen(s.name); }   // no status here: an ended sign-in?
   });
+  es.remote = !!s.host;
   es.addEventListener("version", (e) => {
+    if (s.host) return;   // another machine's build says nothing about this page's
     if (!events++) perfMark("stream:first-event");  // the server's first event on every stream
     try { const d = streamed(JSON.parse(e.data)); noteVersion(d.version, d.styles); } catch { /* ignore */ }
   });
@@ -4196,7 +4226,7 @@ function openAt(name, uuid, place = null) {
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
     // a fresh reset, then openAround; the chat session's own layer reads any entry itself (what its thread keeps back, an earlier transcript's too)
     // (no line, a push's link: only the chat session's layer can find it, and it reads the thread afresh)
-    if (!here && s && (pos !== null ? s.sessionId === f.session || inChatView(state.byName.get(name)) : inChatView(state.byName.get(name)))) {
+    if (!here && s && (pos !== null ? SalaHost.bare(s.sessionId) === f.session || inChatView(state.byName.get(name)) : inChatView(state.byName.get(name)))) {
       // the chat session's own layer reads the thread again itself: a stream opened again sends a "reset" that can land after the entry was lit and put the thread back at its end
       if (!window.SalaThreadLayer || !SalaThreadLayer.takes(state.byName.get(name))) selectSession(name, { force: true });
       else if (state.es === es) SalaThreadLayer.seek();   // go() opened a new stream: its "reset" reads, and looks then
@@ -4735,8 +4765,9 @@ function thumbs(urls) {
 // once; a placeholder keeps the height until it loads, and the pinned view follows the resize), tap to open the full
 // image in a new tab, the caption under it. A file that is gone, too large or not served shows its name instead.
 function sentImage(b) {
-  const img = el("img", { class: "sent-img", src: b.url, alt: b.caption || b.name || tl("app.img.sentAlt"), loading: "lazy", decoding: "async" });
-  const fig = el("figure", { class: "sent" }, el("a", { href: b.url, target: "_blank", rel: "noopener", title: tl("app.img.open") }, img));
+  const url = SalaHost.here(b.url);
+  const img = el("img", { class: "sent-img", src: url, alt: b.caption || b.name || tl("app.img.sentAlt"), loading: "lazy", decoding: "async" });
+  const fig = el("figure", { class: "sent" }, el("a", { href: url, target: "_blank", rel: "noopener", title: tl("app.img.open") }, img));
   img.addEventListener("error", () => fig.replaceChildren(el("div", { class: "sent-missing", text: tl("app.img.missing", { name: b.name || tl("app.img.file") }) })), { once: true });
   if (b.caption) fig.append(el("figcaption", { text: b.caption }));
   return fig;
@@ -4874,7 +4905,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
         break;
       }
       case "image":
-        images.push(b.url);
+        images.push(SalaHost.here(b.url));
         break;
       case "file_image":
         box.append(sentImage(b));
@@ -4888,7 +4919,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
     const f = el("div", { class: "sent-files" }, ...files);
     if (m.role === "user") box.prepend(f); else box.append(f);
   }
-  if (m.role === "user" && !images.length && ownThumbs.has(m.uuid)) images.push(...ownThumbs.get(m.uuid));   // the transcript's copy of a sent message may hold no image block: the sender's own pictures stay
+  if (m.role === "user" && !images.length && ownThumbs.has(`${SalaHost.now}|${m.uuid}`)) images.push(...ownThumbs.get(`${SalaHost.now}|${m.uuid}`));   // the transcript's copy of a sent message may hold no image block: the sender's own pictures stay
   if (images.length) {
     const t = thumbs(images);
     if (m.role === "user") box.prepend(t); else box.append(t);
@@ -5010,7 +5041,7 @@ function mergePending(m, live) {
   const urls = p.images.filter((im) => !im.file && im.url).map((im) => im.url);
   const keep = !!m.uuid && urls.length > 0 && !m.blocks.some((b) => b.kind === "image");
   if (keep) {
-    ownThumbs.set(m.uuid, urls);
+    ownThumbs.set(`${SalaHost.now}|${m.uuid}`, urls);
   }
   dropPending(p, { keepImages: keep });
 }
@@ -5033,7 +5064,7 @@ const PEND_WHY = {
   takeBackStillThere: "app.pend.why.takeBackStillThere", takeBackUnconfirmed: "app.pend.why.takeBackUnconfirmed",
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
-  noInput: "app.pend.why.noInput", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
+  noInput: "app.pend.why.noInput", unknown: "app.pend.why.unknown", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
 };
 const BANG_WHY = {
   notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog",
@@ -5148,6 +5179,8 @@ async function deliver(p, retry = false, replace = null) {
   delete p.boxText; delete p.boxChanged; delete p.boxHidden;
   try {
     if (!s) throw Object.assign(new Error(), { why: "notLive" });
+    // another machine tells a second try of this message from a new one by this id, and so never types it twice
+    if (SalaHost.hostOf(p.session) && !p.sendId) { p.sendId = SalaWaiting.newCid(); persistHeld(); }
     if (p.noRequest) { p.noRequest = false; persistHeld(); }   // from here the server may run it
     const r = await fetch(`api/s/${s.pid}/send`, {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -5155,7 +5188,7 @@ async function deliver(p, retry = false, replace = null) {
       // replace: the text the box held when the send was refused, which the page showed; the server clears the box only
       // while it still reads exactly that
       body: JSON.stringify({ text: p.text, uploads: p.images.map((im) => im.name), ...(retry ? { retry: true } : {}),
-                             ...(replace !== null ? { replace } : {}) }),
+                             ...(replace !== null ? { replace } : {}), ...(p.sendId ? { sendId: p.sendId } : {}) }),
     });
     const d = await r.json().catch(() => ({}));
     if (r.status === 409 && typeof d.boxText === "string") {  // text in the pane's box: show it, and offer Replace
@@ -5251,10 +5284,22 @@ function setTab(tab) {
   updateJump();
   if (tab === "terminal") loadTerminal();
 }
+// a session of another machine: this machine's own terminal view (remote-terminal.html), which shows that session's pane alone. Its pid goes bare,
+// with the host beside it (SalaHost keeps them apart in the page's own ids)
+const loadRemoteTerminal = (s, host) => {
+  const pid = s.pid % 2 ** 32, at = `${s.host}/${pid}/${s.sessionId}`;
+  if (state.termLoadedFor === at && host.querySelector("iframe")) return;
+  state.termLoadedFor = at;
+  if (!(pid > 0) || isSleeping(s)) { host.replaceChildren(el("div", { class: "empty", ...tx("term.remote.asleep") })); return; }
+  const src = `static/remote-terminal.html?${new URLSearchParams({ host: s.host, pid: String(pid), sid: SalaHost.bare(s.sessionId || ""), lang: document.documentElement.lang })}`;
+  host.replaceChildren(el("iframe", { src, title: tl("term.frameTitleFor", { name: SalaHost.bare(s.name) }) }));
+};
+
 function loadTerminal() {
   const s = state.current;
   const host = $("#terminal-pane");
   if (!s) { host.replaceChildren(el("div", { class: "empty", ...tx("app.pickFirst") })); return; }
+  if (s.host) return loadRemoteTerminal(s, host);
   if (state.termLoadedFor === s.tmuxSession && host.querySelector("iframe")) return;
   state.termLoadedFor = s.tmuxSession;
   const frame = el("iframe", { src: state.terminalUrl + encodeURIComponent(s.tmuxSession), title: tl("term.frameTitleFor", { name: s.name }), allow: "clipboard-read; clipboard-write" });
@@ -5384,6 +5429,7 @@ function send() {
   const text = getText() === quotedText ? quotedText.slice(0, -1) : getText();
   const ups = attach.getUploads().filter((u) => u.name);
   if (!text.trim() && !ups.length) return;
+  if (ups.some((u) => (u.host || "") !== SalaHost.hostOf(s.name))) { setStatus(() => tl("app.up.otherHost"), "error"); return; }
   // show it at once, like claude.ai; the composer empties now and the bubble holds the text if sending fails
   // the server's outbox takes the message, so it can be edited or cancelled while it waits. Not a "!" command; nor, to a live session with
   // nothing waiting ahead of it, a slash command (the chat session takes its slash text as words, so it goes as any message does); nor what
@@ -5952,7 +5998,7 @@ function paintShellNames() {
 function paintShellTip() { shellBtn.title = state.host ? tl("app.shell.titleOn", { host: state.host }) + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
-  if (open && (!shellDrawer.isConnected || !shellOwner())) return;   // the Shell is the owner's (the server refuses any other account too)
+  if (open && (!shellDrawer.isConnected || !shellOwner() || SalaHost.now)) return;   // the Shell is the owner's (the server refuses any other account too)
   shell.open = open;
   shellDrawer.hidden = !open;
   document.body.classList.toggle("shell-open", open);

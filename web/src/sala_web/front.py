@@ -1,0 +1,510 @@
+"""The chats of other machines' sessions, served by this one. A request under /api/ that carries `?host=<name>` is about
+that host's session: it is answered here by forwarding it (vmhosts.py), and never reaches a handler of this machine.
+Without `host` nothing changes.
+
+Forwarded: only the routes of peer_guard.CHAT, which the other machine enforces too; only for an admin signed in here
+(peers.may_see); a write only while SALA_PEER_SEND is on, sent once. What comes back is not trusted: the status, the
+content type and every response header are chosen here, and no HTML or script is passed on."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from datetime import datetime
+from typing import cast
+from urllib.parse import parse_qsl, quote, urlencode
+
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.routing import Match
+from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from . import farterm as FT
+from . import peers as PR
+from . import schedules as SCH
+from . import search as SRC
+from . import vmhosts as VM
+from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, UPLOAD_PART_MAX
+from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
+from .peer_guard import CHAT, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
+
+log = logging.getLogger("sala_web.front")
+
+ANSWER_BYTES = 8 << 20
+BODY_BYTES = 256 << 10
+FILE_SECONDS = 120.0
+TTY_BYTES = 1 << 20
+SCREEN_EVERY_S = 0.1
+_SID = re.compile(r"[A-Za-z0-9-]{1,64}")
+GUARD_S = 5.0
+STATUSES = {200, 400, 403, 404, 409, 413, 415, 429, 500, 502, 503}
+_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": PAGE_CSP}
+_WHY = re.compile(r"[A-Za-z]{1,20}")
+SSE_BYTES, SSE_SECONDS = 64 << 20, 900.0        # a live stream past either ends, and the page connects again
+DOWNLOAD_BYTES, DOWNLOAD_SECONDS = 1 << 30, 900.0
+_IMAGE = re.compile(r"api/(?:image|file-image|md-image|upload-image|upload)/[A-Za-z0-9._/-]+")
+_ID_KEYS = ("id", "renamedTo", "sessionId", "agentId", "session")
+_SSE_EVENT = re.compile(r"(?:event|id): ?[A-Za-z0-9_.:-]{0,128}|retry: ?[0-9]{1,9}")
+
+
+def _image(url: object) -> bool:
+    return isinstance(url, str) and _IMAGE.fullmatch(url) is not None and ".." not in url
+
+
+def names_another(key: str, v: object, label: str, foreign: set[str]) -> bool:
+    """A value by which the machine `label` names another one: the page adds the machine itself, from who answered."""
+    if key in ("host", "machine"):
+        return v != label
+    return key in _ID_KEYS and isinstance(v, str) and ("@" in v or v in foreign)
+
+
+def clean_answer(x: object, label: str, foreign: set[str], dropped: list[str]) -> object:
+    """Another machine's JSON with what the page must not take from it left out: an image address that is not one of
+    this app's image routes, a link card, an attachment name no upload makes, an id that is another machine's."""
+    if isinstance(x, list):
+        kept = (v for v in x if not (isinstance(v, dict) and "url" in v and not _image(v["url"])))
+        return [clean_answer(v, label, foreign, dropped) for v in kept]
+    if not isinstance(x, dict):
+        return x
+    out = {}
+    for k, v in x.items():
+        if k == "cards" or (k == "url" and not _image(v)):
+            continue
+        if names_another(k, v, label, foreign):
+            dropped.append(k)
+            continue
+        if k in ("images", "uploads") and isinstance(v, list):
+            good = _image if k == "images" else (lambda n: isinstance(n, str) and attached_refused([n]) is None)
+            v = [n for n in v if good(n)]
+        if k == "ref" and x.get("kind") == "upload" and not (isinstance(v, str) and valid_file_ref(v)):
+            v = ""
+        if k == "session" and isinstance(v, dict) and "@" in str(v.get("name", "")):
+            dropped.append("name")
+            v = {a: b for a, b in v.items() if a != "name"}
+        out[k] = clean_answer(v, label, foreign, dropped)
+    return out
+SEARCH_ROUTE = "/api/search"
+SEARCH_PARAMS = frozenset(("q", "hours", "from", "to", "scope", *SRC.AGENT_CATS, *SRC.KINDS))
+SEARCH_SECONDS = 30.0   # past search.py's own deadline there
+SEARCH_ROWS = 200
+_WORD = re.compile(r"[A-Za-z0-9_.:-]{0,128}")
+
+
+def clean_search(doc: dict, label: str, foreign: set[str], now: float) -> dict:
+    """Another machine's search answer, built anew: only the fields the page reads, each checked, each result marked as
+    that machine's. A result claiming a session of this machine or of a third one is left out."""
+    def count(v: object) -> int:
+        return PR._int(v, 0, 10 ** 9) or 0
+
+    def word(v: object) -> str:
+        return v if isinstance(v, str) and _WORD.fullmatch(v) else ""
+
+    def row(h: object) -> dict | None:
+        if not isinstance(h, dict):
+            return None
+        name, kind, role = PR._str(h.get("name"), 80).strip(), h.get("kind"), h.get("role")
+        sid, ts = word(h.get("session")), PR._int(h.get("ts"), 0, 4 * 10 ** 12)
+        if not name or "@" in name or "\n" in name or kind not in SRC.KINDS or ts is None or sid in foreign:
+            return None
+        snip = h.get("snippet")
+        parts = snip if isinstance(snip, list) else []
+        when = SCH.zone_time(ts / 1000, now)
+        return {"host": label, "agent": word(h.get("agent")), "name": name,
+                "role": role if role in ("front", "back") else "unknown", "sub": h.get("sub") is True, "kind": kind,
+                "tool": word(h.get("tool")), "session": sid, "uuid": word(h.get("uuid")),
+                "target": word(h.get("target")), "pos": PR._int(h.get("pos"), 0, 10 ** 12), "ts": ts,
+                "when": when["when"] if when else "", "at": when["text"] if when else "",
+                "snippet": [[PR._str(p[0], 500), 1 if p[1] == 1 else 0] for p in parts[:2 * SRC.MAX_MARKS + 3]
+                            if isinstance(p, list) and len(p) == 2]}
+
+    got = doc.get("results")
+    results = [r for h in (got if isinstance(got, list) else [])[:SEARCH_ROWS] if (r := row(h))]
+    sent = doc.get("counts")
+    counts: dict = sent if isinstance(sent, dict) else {}
+
+    def group(key: str, names: tuple) -> dict:
+        have = counts.get(key)
+        return {n: count(have.get(n) if isinstance(have, dict) else 0) for n in names}
+
+    return {"matches": count(doc.get("matches")), "capped": doc.get("capped") is True,
+            "timedOut": doc.get("timedOut") is True,
+            "counts": {"agents": group("agents", SRC.AGENT_CATS), "content": group("content", SRC.KINDS)},
+            "results": results}
+
+
+VERSION_ERROR = "the other machine runs a different version of sala; update both to the same one"
+
+
+def _fail(status: int, error: str, why: str) -> Response:
+    return JSONResponse({"ok": False, "error": error, "why": why}, status_code=status, headers=_HEADERS)
+
+
+def _unknown_outcome() -> Response:
+    return _fail(502, "the answer was lost: it may or may not have happened. Look before doing it again.", "unknown")
+
+
+class RefusedWrites:
+    """A write for another machine's session that the sign-in gates in front of Front refuse is logged here, outside
+    them, with the session and the action."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
+        query = dict(parse_qsl(scope.get("query_string", b"").decode("latin-1")))
+        theirs = (scope["type"] == "http" and scope["method"] != "GET" and path.startswith("/api/") and "host" in query
+                  and bool(VM.chat_names()))
+        if not theirs:
+            await self.app(scope, receive, send)
+            return
+
+        async def watched(message) -> None:
+            if message["type"] == "http.response.start" and message["status"] >= 400 and "sala.front" not in scope:
+                parts = path.split("/")   # /api/s/<pid>/<action>, /api/outbox/<name>/..., /api/<action>
+                session = parts[3] if len(parts) > 3 else query.get("session", "-")
+                log.info("forward time=%s host=%r session=%r route=%s %r status=%s refused",
+                         datetime.now().astimezone().isoformat(timespec="seconds"), query["host"][:40], session[:80],
+                         scope["method"], path[:100], message["status"])
+            await send(message)
+
+        await self.app(scope, receive, watched)
+
+
+class Front:
+    def __init__(self, app: ASGIApp, routes: list, owners, collector):
+        self.app, self.routes, self.owners, self.collector = app, routes, owners, collector
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        kind = scope["type"]
+        if kind not in ("http", "websocket") or not scope.get("path", "").startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+        query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
+        names = [v for k, v in query if k == "host"]
+        if not names or not VM.chat_names():     # switched off: as if this were not here
+            await self.app(scope, receive, send)
+            return
+        if kind == "websocket":
+            await self.terminal(WebSocket(scope, receive, send), names, [(k, v) for k, v in query if k != "host"])
+            return
+        scope["sala.front"] = True   # from here on forward() does the logging
+        request = Request(scope, receive)
+        response = await self.forward(request, names, [(k, v) for k, v in query if k != "host"])
+        await response(scope, receive, send)
+
+    def _route(self, scope: Scope) -> tuple[str, dict]:
+        for route in self.routes:
+            match, child = route.matches(scope)
+            if match is Match.FULL:
+                return getattr(route, "path", ""), child.get("path_params", {})
+        return "", {}
+
+    async def forward(self, request: Request, names: list[str], query: list[tuple[str, str]]) -> Response:
+        peer = VM.chat_host(names[0]) if len(names) == 1 else None
+        route, params = self._route(request.scope)
+        session = str(params.get("pid", params.get("name", "")) or dict(query).get("session", "-"))
+
+        if route == SEARCH_ROUTE:
+            session = "-"   # no session is named, and nothing of the query goes into a log
+            query = [(k, v) for k, v in query if k in SEARCH_PARAMS]
+
+        def note(status: object) -> None:  # never the words
+            log.info("forward time=%s host=%s session=%r route=%s %s status=%s",
+                     datetime.now().astimezone().isoformat(timespec="seconds"), peer.label if peer else "?",
+                     session[:80], request.method, route or "?", status)
+
+        def no(status: int, error: str) -> Response:
+            if request.method != "GET" or route == SEARCH_ROUTE:
+                note(f"{status} refused")
+            return _err(status, error)
+
+        if peer is None:
+            return no(404, "unknown host")
+        entry = CHAT.get((request.method, route))
+        if entry is None:
+            return no(403, "not available for a session on another machine")
+        if is_peer(request.scope) or not await run_in_threadpool(PR.may_see, self.owners, request):
+            return no(403, "owner only")
+        user = await run_in_threadpool(self.owners.email_of, request)
+        if not user:
+            return no(403, "sign in to reach another machine")
+        if entry.write:
+            if not send_on():
+                return no(403, "typing into another machine's session is off")
+            if _cross_origin(request):
+                return no(403, "cross-origin request refused")
+        if not peer.loopback:
+            note("notLoopback")
+            return _fail(502, "a host is reached through a forwarded port on this machine only", "notLoopback")
+
+        body, content_type = None, None
+        if route.startswith("/api/upload/chunked"):   # its pieces are bytes; opening and closing carry none
+            kept = {"POST": ("name", "size"), "PUT": ("offset",)}.get(request.method, ())
+            query = [(k, v) for k, v in query if k in kept]
+            if request.method == "PUT":
+                content_type, got = "application/octet-stream", bytearray()
+                async for piece in request.stream():
+                    got += piece
+                    if len(got) > UPLOAD_PART_MAX:
+                        declared = request.headers.get("content-length", "")
+                        note(f"413 refused size={max(len(got), int(declared) if declared.isdigit() else 0)}")
+                        return _err(413, "piece too large", code="pieceTooBig", limit=UPLOAD_PART_MAX)
+                body = bytes(got)
+        elif request.method != "GET":
+            content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+            upload, limit = route == "/api/upload", BODY_BYTES
+            if upload:   # an image as itself; anything else as bytes with its name
+                limit = PEER_FILE_MAX
+                if content_type in IMAGE_TYPES:
+                    query = []
+                else:
+                    content_type = "application/octet-stream"
+                    query = [(k, v) for k, v in query if k == "name"][:1]
+            elif content_type != "application/json":
+                return no(415, "this takes application/json")
+            got = bytearray()
+            async for piece in request.stream():
+                got += piece
+                if len(got) > limit:
+                    return no(413, "body too large")
+            body = bytes(got)
+            if route in ("/api/wake", "/api/read"):
+                try:
+                    name = json.loads(body).get("name")
+                except (ValueError, RecursionError, AttributeError):
+                    name = None
+                session = name if isinstance(name, str) else "-"
+                if route == "/api/wake" and not await self.collector.sleeps_at(peer, session):
+                    note("notAsleep")
+                    return _fail(409, "that session is not asleep in the other machine's list", "notLive")
+            if route == "/api/s/{pid:int}/send":
+                body = await self._send_body(peer, params["pid"], body)
+                if body is None:
+                    note("notLive")
+                    return _fail(409, "that session is not in the other machine's list; nothing sent", "notLive")
+        if route == "/api/stream":   # one session's question, and no other topic of that machine
+            session = next((v for k, v in query if k == "pid"), "")
+            if not (session.isascii() and session.isdigit()):
+                return _err(404, "no live session with that pid")
+            query = [("pid", session), ("watch", "dialog")]
+        path = quote(request.scope["path"], safe="/-._~")
+        target = path + (f"?{urlencode(query)}" if query else "")
+        try:
+            answer = await VM.request(peer, request.method, target, user=user, body=body, content_type=content_type,
+                                      seconds=SEARCH_SECONDS if route == SEARCH_ROUTE else
+                                      (FILE_SECONDS if entry.kind == "file" or route.startswith("/api/upload")
+                                               else 20.0))
+        except VM.Failed as e:
+            note(str(e))
+            if entry.write and e.sent:
+                return _unknown_outcome()
+            return _fail(502, "the other machine does not answer; nothing was done", "unreachable")
+        note(answer.status)
+        streaming = False
+        try:
+            if answer.headers.get(VM.VERSION_HEADER) != VM.VERSION:
+                return _fail(502, VERSION_ERROR, "version")
+            kind = (answer.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if answer.headers.get("content-encoding", "identity") != "identity" or answer.status not in STATUSES:
+                raise VM.Failed("shape", True)
+            if answer.status == 200 and entry.kind == "sse":
+                if kind != "text/event-stream":
+                    raise VM.Failed("shape", True)
+                streaming = True
+                return StreamingResponse(self._events(request, answer, peer), media_type="text/event-stream",
+                                         headers={**_HEADERS, "X-Accel-Buffering": "no"})
+            if answer.status == 200 and entry.kind == "file":   # whatever it is, a download that runs nothing
+                streaming = True
+                name = quote(str(params.get("name", "file")), safe="")
+                pieces = self._pieces(request, answer, DOWNLOAD_SECONDS, DOWNLOAD_BYTES)
+                return StreamingResponse(pieces, media_type="application/octet-stream", headers={
+                    **_HEADERS, "Content-Security-Policy": "default-src 'none'; sandbox",
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
+            if answer.status == 200 and entry.kind == "image":
+                raw = await answer.read(ANSWER_BYTES * 4)
+                if not (found := image_type_of(raw[:16])):
+                    raise VM.Failed("shape", True)
+                return Response(raw, media_type=found, headers={**_HEADERS, **IMAGE_HEADERS})
+            raw = await answer.read(ANSWER_BYTES)
+            if answer.status != 200 and not raw:  # the guard's bare refusal
+                kind, raw = "application/json", b"{}"
+            if kind != "application/json":
+                raise VM.Failed("shape", True)
+            doc = json.loads(raw)
+            if not isinstance(doc, dict):
+                raise VM.Failed("shape", True)
+            if answer.status != 200:  # their refusal: two fields of it, as plain text
+                why, error = doc.get("why"), doc.get("error")
+                steer = {k: doc[k] for k in ("held", "size", "limit") if type(doc.get(k)) is int}
+                if isinstance(code := doc.get("code"), str) and _WHY.fullmatch(code):
+                    steer["code"] = code
+                if route == "/api/s/{pid:int}/send":      # what the page needs to offer Replace, or to drop a copy
+                    flags = ("duplicate", "boxChanged", "boxHidden")
+                    steer.update({k: doc[k] for k in flags if type(doc.get(k)) is bool})
+                    if isinstance(box := doc.get("boxText"), str) and len(box) <= BOX_MAX:
+                        steer["boxText"] = box
+                doc = {
+                    **steer,
+                    "ok": False,
+                    "why": why if isinstance(why, str) and _WHY.fullmatch(why) else "refused",
+                    "error": PR._str(error, 200) or "the other machine refused",
+                }
+            elif route == SEARCH_ROUTE:
+                doc = clean_search(doc, peer.label, self.collector.foreign(peer), time.time())
+            else:
+                dropped: list[str] = []
+                cleaned = clean_answer(doc, peer.label, self.collector.foreign(peer), dropped)
+                assert isinstance(cleaned, dict)   # it was one
+                if route != "/api/upload" and "@" in str(cleaned.get("name", "")):
+                    dropped.append("name")
+                    del cleaned["name"]
+                doc = cleaned
+                self._dropped(peer, dropped)
+            return JSONResponse(doc, status_code=answer.status, headers=_HEADERS)
+        except (VM.Failed, ValueError, RecursionError):
+            if entry.write:
+                return _unknown_outcome()
+            return _fail(502, "the other machine does not answer", "unreachable")
+        finally:
+            if not streaming:
+                answer.close()
+
+    async def terminal(self, ws: WebSocket, names: list[str], query: list[tuple[str, str]]) -> None:
+        """A session's terminal there (farterm.py), relayed: text frames of two shapes and nothing else."""
+        peer = VM.chat_host(names[0]) if len(names) == 1 else None
+        route, params = self._route(ws.scope)
+
+        async def refuse(why: str) -> None:
+            log.info("forward host=%s route=WS %s refused=%s", peer.label if peer else "-", route or "-", why)
+            await ws.close(WS_POLICY_CLOSE, why)
+
+        sid = query[0][1] if len(query) == 1 and query[0][0] == "sid" else ""
+        if peer is None or ("WS", route) not in CHAT or not _SID.fullmatch(sid):
+            return await refuse("not available")
+        asking = cast(Request, ws)      # the sign-in rules read headers and cookies alone
+        if is_peer(ws.scope) or not await run_in_threadpool(PR.may_see, self.owners, asking):
+            return await refuse("owner only")
+        user = await run_in_threadpool(self.owners.email_of, asking)
+        # a browser always names where a websocket comes from, and nothing else stops another site's page opening one
+        if not user or not ws.headers.get("origin") or _cross_origin(asking):
+            return await refuse("cross-origin request refused")
+        if not peer.loopback:
+            return await refuse("notLoopback")
+        try:
+            far = await VM.websocket(peer, quote(ws.scope["path"], safe="/-._~") + f"?sid={sid}", user=user)
+        except VM.Failed as e:
+            return await refuse(VERSION_ERROR if str(e) == "version" else "the other machine does not answer")
+        session, pid = sid, params.get("pid")
+        await ws.accept()
+        log.info("forward time=%s host=%s session=%s pid=%s route=WS %s status=open",
+            FT.now(), peer.label, session, pid, route)
+
+        async def down() -> None:
+            while (text := await far.receive(TTY_BYTES)) is not None:
+                doc = json.loads(text)
+                screen = doc.get("screen") if isinstance(doc, dict) else None
+                if not isinstance(screen, str) or len(screen) > FT.SCREEN_MAX:
+                    return
+                await ws.send_text(json.dumps({"screen": screen, "input": doc.get("input") is True}))
+                await asyncio.sleep(SCREEN_EVERY_S)      # unread frames wait at the other machine
+
+        async def up() -> None:
+            messages, octets = FT.rates()
+            while True:
+                text = await ws.receive_text()
+                if len(text) > FT.MESSAGE_MAX:
+                    return
+                doc = json.loads(text)
+                keys = doc.get("keys") if isinstance(doc, dict) else None
+                if not isinstance(keys, str) or not 0 < len(keys) <= FT.KEYS_MAX:
+                    return
+                if not (messages.take() and octets.take(len(keys.encode("utf-8", "replace")))):
+                    return
+                if send_on():
+                    await far.send(json.dumps({"keys": keys}))
+
+        async def guard() -> None:
+            while True:
+                await asyncio.sleep(GUARD_S)
+                if not await run_in_threadpool(PR.may_see, self.owners, asking):
+                    return
+
+        tasks = [asyncio.create_task(t()) for t in (down, up, guard)]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            log.info("forward time=%s host=%s session=%s pid=%s route=WS %s status=closed",
+                FT.now(), peer.label, session, pid, route)
+            far.close()      # first: a cancelled wait below must not leave it open
+            await FT.stop(tasks)
+            try:
+                await ws.close()
+            except (RuntimeError, WebSocketDisconnect):
+                pass
+
+    async def _send_body(self, peer: VM.Peer, pid: int, raw: bytes) -> bytes | None:
+        """The page's send, as the other machine takes it: the words and the session they were written for."""
+        session_id = await self.collector.session_at(peer, pid)
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
+            return None
+        if session_id is None or not isinstance(body, dict):
+            return None
+        out = {"text": body.get("text"), "sessionId": session_id}
+        if body.get("uploads"):
+            out["uploads"] = body["uploads"]
+        out.update({k: body[k] for k in ("retry", "replace", "sendId") if body.get(k) is not None})
+        return json.dumps(out).encode()
+
+    def _dropped(self, peer: VM.Peer, keys: list[str]) -> None:
+        if keys:
+            log.warning("forward host=%s dropped an id of another machine in %s", peer.label, sorted(set(keys)))
+
+    async def _pieces(self, request: Request, answer: VM.Answer, seconds: float, cap: int):
+        try:
+            async for piece in answer.body(seconds, cap):
+                if not await run_in_threadpool(PR.may_see, self.owners, request):
+                    return
+                yield piece
+        except VM.Failed:
+            return
+        finally:
+            answer.close()
+
+    async def _events(self, request: Request, answer: VM.Answer, peer: VM.Peer):
+        """The other machine's stream, rewritten line by line: only event, id, retry, comment and cleaned JSON data."""
+        foreign, got = self.collector.foreign(peer), b""
+        async for piece in self._pieces(request, answer, SSE_SECONDS, SSE_BYTES):
+            got += piece
+            held = b"\r" if got.endswith(b"\r") else b""   # half of a CR LF
+            *events, got = got[:len(got) - len(held)].replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n\n")
+            got += held
+            if len(got) > ANSWER_BYTES:
+                return
+            for event in events:
+                lines: list[str] = []
+                data: list[str] = []
+                dropped: list[str] = []
+                for line in event.decode("utf-8", "replace").split("\n"):
+                    if line.startswith("data:"):
+                        data.append(line[5:].removeprefix(" "))
+                    elif line.startswith(":"):
+                        lines.append(":")
+                    elif _SSE_EVENT.fullmatch(line):
+                        lines.append(line)
+                if data:
+                    try:
+                        doc = clean_answer(json.loads("\n".join(data)), peer.label, foreign, dropped)
+                    except (ValueError, RecursionError):
+                        continue
+                    lines.append("data: " + json.dumps(doc))
+                self._dropped(peer, dropped)
+                if lines:
+                    yield ("\n".join(lines) + "\n\n").encode()

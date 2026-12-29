@@ -129,7 +129,7 @@
 
   // called with the selected session whenever its status may have changed (app.js updateInflight, beside SalaQuestionCard.sync): a live session is asked every few seconds
   function sync(s) {
-    if (!s || !(s.pid > 0)) { if (cur.pid != null) stop(); return; }
+    if (!s || !(s.pid > 0) || s.host) { if (cur.pid != null) stop(); return; }
     if (cur.pid === s.pid) { if (cur.node) place(cur.node); return; }
     stop();
     cur.pid = s.pid;
