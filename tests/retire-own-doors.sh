@@ -223,6 +223,13 @@ refuse "keyless: a side session" "is a side session" "" retire sala-test-sidey -
 callin "$PO" env SALA_OP_SHELL_THROWAWAY=on SALA_STACKSHOT_CLIENT="$SALA_STACKSHOT_CLIENT" SALA_RETIRE_ITEMS_CMD='' "$SALA" op retire sala-test-keyed --from sala-test-owner
 [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "could not confirm that 'sala-test-keyed' is unlisted" && ok "keyless: a Claude session's call gains nothing" || bad "keyless, a Claude call: rc=$RC — $OUT"
 dropall
+# the plan form is judged as the queued retire is: from a plain shell it goes through the same door
+: > "$CALLS"
+OUT=$("$SALA" op --plan retire scratch-keyless 2>&1); RC=$?
+[ "$RC" = 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "has no stackshot key" && ! has "$OUT" "could not be asked" && ok "keyless: the plan of a throwaway's retire from a plain shell does not ask the board" || bad "keyless plan: rc=$RC — $OUT"
+grep -q 'items\|projects' "$CALLS" && bad "keyless plan: the board was asked: $(cat "$CALLS")" || ok "keyless: the plan asked for neither the record nor the open items"
+callin "$PO" env SALA_OP_SHELL_THROWAWAY=on SALA_STACKSHOT_CLIENT="$SALA_STACKSHOT_CLIENT" SALA_RETIRE_ITEMS_CMD='' "$SALA" op --plan retire scratch-keyless
+[ "$RC" != 0 ] && has "$OUT" "could not be asked whether" && ok "keyless: the plan from a Claude session's call still asks" || bad "keyless plan, a Claude call: rc=$RC — $OUT"
 : > "$CALLS"
 enq_as "" retire scratch-keyless --from sala-test-owner; IDS=$ID
 [ "$RC" = 0 ] && [ -n "$IDS" ] && [ "$(mval "$IDS" nowords)" = "$NW_SHELL" ] && ok "keyless: a throwaway's name is queued from a plain shell" || bad "keyless queue: rc=$RC — $OUT"
