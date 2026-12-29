@@ -23,7 +23,6 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, quote
 
 from starlette.applications import Starlette
@@ -93,6 +92,7 @@ from .old_address import OldAddress
 from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
 from .peer_guard import PeerGuard
+from . import moving as MV
 from . import peers as PR
 from . import vmhosts as VM
 from . import farterm as FT
@@ -908,19 +908,18 @@ def create_app(settings: Settings | None = None) -> Starlette:
         live = S.read_live_sessions(settings)
         return {x for s in [*live, *S.read_sleeping_sessions(settings, live)] for x in (s.session_id, s.agent_id) if x}
 
-    def chat_named(name: str, refs: frozenset[str]) -> bool:
-        # sessionref's test for a setting that holds an id or a name, given the name alone: ids match whole (`in refs`), never by prefix
-        return any(SR.is_ref(SimpleNamespace(name=name, agent_id=None), ref) for ref in refs)
-
-    def moved_ids(label: str) -> set[str]:   # the chat session's ids, which its VM may claim: never one awake here
+    def moved_ids(label: str) -> set[str]:   # ids of this machine's that the VM `label` may claim: never one awake here
+        names = VM.released().get(label) or set()
         home = PR.chat_home(settings.sala_state_dir)
-        if home is None or home.peer.label != label:
-            return set()
+        chat = home.refs if home is not None and home.peer.label == label else frozenset()
         live = S.read_live_sessions(settings)
-        asleep = {x for s in S.read_sleeping_sessions(settings, live) if chat_named(s.name, home.refs) or s.agent_id in home.refs
-                  for x in (s.session_id, s.agent_id)}
+        # asleep here and gone to `label`: released to it, the chat session, or one the move mark here names it for
+        asleep = {x for s in S.read_sleeping_sessions(settings, live)
+                  if s.name.lower() in names or MV.vm_of(settings.sleep_dir, s.session_id) == label
+                  or SR.name_in(s.name, chat) or s.agent_id in chat
+                  for x in (s.session_id, s.agent_id) if x}
         awake = {x for s in live for x in (s.session_id, s.agent_id) if x}
-        return (set(home.refs) | {x for x in asleep if x}) - awake
+        return (set(chat) | asleep) - awake
 
     collector = PR.Collector(own_ids, moved_ids)
 
@@ -932,7 +931,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         rows = collector.session_rows()
         if home := PR.chat_home(settings.sala_state_dir):
             for r in rows:   # the chat session, in the VM: the page's own chat (static/address.js)
-                if r["host"] == home.peer.label and (chat_named(r["name"], home.refs) or r["sessionId"] in home.refs):
+                if r["host"] == home.peer.label and (SR.name_in(r["name"], home.refs) or r["sessionId"] in home.refs):
                     r["chat"] = r["chatHere"] = True
         return rows, collector.errors()
 

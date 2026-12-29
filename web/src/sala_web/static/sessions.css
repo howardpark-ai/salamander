@@ -16,6 +16,8 @@
 #overview-pane .sp-note { font-size: 13px; color: var(--muted); }
 #overview-pane .sp-note:not(:empty) { margin-bottom: 8px; }
 #overview-pane .sp-note.error { color: var(--error); }
+/* other machines that cannot be read or run another version: a short label each, the detail on a press */
+#overview-pane .sp-hosts summary { cursor: pointer; }
 /* A table here never scrolls sideways, at any width (the owner's rule; web/tests/test_agents_no_sideways_scroll.py and test_table_width.py hold it). The box does
    not scroll (clip: it only rounds the corners). The table sizes its columns by their content: each column but the first is as narrow as its widest cell
    (width: 1% with nowrap text) and the Agent column takes the rest and wraps at its hyphens, so a whole name shows wherever the other columns leave room for its

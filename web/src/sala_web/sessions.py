@@ -22,6 +22,7 @@ from pathlib import Path
 from . import scopes as SC
 from . import swr as SWR
 from . import turnstate as TS
+from . import moving as MV
 from .config import SHELL_SESSION, Settings, chat_session, sala_setting
 from .spend import normalize_model
 
@@ -50,6 +51,8 @@ class Session:
     own_project: str | None = None  # the project the registry row names, when the row is marked no_role or carries a role (the fallback when stackshot's roles map misses the session), else None
     row_role: str | None = None  # the role the registry row carries, with a project or without (the fallback when the roles map misses the session; None for a no_role row), else None
     sleeping: str | None = None  # the ISO-Z time a sleeping session went to sleep (sala's marker); None for every live one. A sleeper has no process: pid 0, status "sleeping"
+    # a sleeper's VM by this machine's move mark, when it has no link to that VM: what a row says instead of "sleeping"
+    moved_to: str | None = None
     raw_status: str = ""  # the registry's own word, before turnstate.shown_status: "busy" also while a typed /compact or background work runs
 
     @property
@@ -94,6 +97,8 @@ class Session:
             out["surface"] = "slack"
         if self.sleeping is not None:   # only a sleeping session carries the key, so every other session's payload is as it was
             out["sleeping"] = self.sleeping
+        if self.moved_to:
+            out["movedTo"] = self.moved_to
         if self._is_chat():   # only the chat session (SALA_CHAT_SESSION) carries the key: the page adds its strip to that session's view
             out["chat"] = True
         return out
@@ -315,7 +320,14 @@ def read_sleeping_sessions(settings: Settings, live: list[Session]) -> list[Sess
             continue
         if row_of[p.name]["id"] in have_id if p.name in row_of else name in have_name:
             continue
-        out.append(Session(pid=0, session_id=p.name, name=name, cwd=rows[p.name][1], status="sleeping", tmux="", sleeping=when or ""))
+        out.append(Session(pid=0, session_id=p.name, name=name, cwd=rows[p.name][1], status="sleeping", tmux="",
+                           sleeping=when or "", moved_to=MV.vm_of(settings.sleep_dir, p.name)))
+    if any(s.moved_to for s in out):   # only a VM this machine cannot ask: a linked one says itself what runs there
+        from . import vmhosts as VM   # here: it needs h11, and lib's `python3 -I -S` scripts import this module
+        linked = {h.label for h in VM.hosts()}
+        for s in out:
+            if s.moved_to and (s.moved_to in linked or not VM._NAME.fullmatch(s.moved_to)):
+                s.moved_to = None
     identify(settings, out)
     return out
 
@@ -1185,6 +1197,7 @@ def overview_rows(sessions: list[Session], roles: dict[str, dict], side: dict[st
                     **({"parkedJob": s["parkedJob"]} if s.get("parkedJob") else {}),
                     **({"surface": "slack"} if s.get("surface") == "slack" else {}),
                     **({"sleeping": s["sleeping"]} if s.get("sleeping") is not None else {}),
+                    **({"movedTo": s["movedTo"]} if s.get("movedTo") else {}),
                 })
     return rows
 
