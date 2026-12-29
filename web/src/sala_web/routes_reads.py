@@ -30,6 +30,7 @@ from . import spend as SPD
 from . import transcript as TR
 from . import usage as USG
 from . import usage_digest as USGD
+from .apphelpers import _read_prefs
 from .config import sala_setting
 from .peer_guard import is_peer
 
@@ -295,7 +296,7 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) ->
     async def get_machines(request: Request) -> Response:
         # the Machines tab (machines.py): stackshot's last reading of the machines' versions, a few small files read at each request
         # (in a thread), never cached, never a call to GitHub or to a machine; a missing file is "no reading yet"
-        out = await run_in_threadpool(lambda: MCH.collect(settings))
+        out = await run_in_threadpool(lambda: MCH.collect(settings, saved_order=_read_prefs(st.prefs_path)["machineOrder"]))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def resolve_ref(request: Request) -> Response:

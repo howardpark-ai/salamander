@@ -1168,45 +1168,33 @@ function laneDragStart(e, card) {
   if (e.button) return;
   e.preventDefault();
   const grip = e.currentTarget, box = card.parentElement, id = e.pointerId;
-  const before0 = card.nextElementSibling;
   try { grip.setPointerCapture(id); } catch { /* released */ }
   card.classList.add("q-dragging");
   sp.laneDrag = true;
-  const move = (ev) => {
-    if (ev.pointerId !== id) return;
-    const over = [...box.children].find((x) => {
-      if (x === card) return false;
-      const r = x.getBoundingClientRect();
-      return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+  const place = (x, y) => {
+    const over = [...box.children].find((c) => {
+      if (c === card) return false;
+      const r = c.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     });
     if (!over) return;
     const kids = [...box.children];
     box.insertBefore(card, kids.indexOf(card) > kids.indexOf(over) ? over : over.nextElementSibling);   // before the one it passes going back, after it going on
   };
-  const done = (ok) => {   // on the window, not the handle: the move is followed wherever the pointer goes, captured or not
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    window.removeEventListener("pointercancel", cancel);
+  dragCard(card, id, place, (moved) => {
     card.classList.remove("q-dragging");
     try { grip.releasePointerCapture(id); } catch { /* released */ }
     sp.laneDrag = false;
-    if (ok && card.nextElementSibling !== before0) saveLaneOrder();
-    else if (!ok) box.insertBefore(card, before0);
+    if (moved) saveLaneOrder();
     if (sp.laneRedraw) { sp.laneRedraw = false; drawCards(); }   // an answer landed during the drag: draw it now
-  };
-  const up = (ev) => { if (ev.pointerId === id) done(true); }, cancel = (ev) => { if (ev.pointerId === id) done(false); };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
-  window.addEventListener("pointercancel", cancel);
+  });
 }
 // the keyboard (and a screen reader): left and up on the handle move the card one place earlier, right and down one later
 function laneGripKey(e, card) {
   const back = e.key === "ArrowLeft" || e.key === "ArrowUp", fwd = e.key === "ArrowRight" || e.key === "ArrowDown";
   if (!back && !fwd) return;
   e.preventDefault();
-  const other = back ? card.previousElementSibling : card.nextElementSibling;
-  if (!other) return;
-  card.parentElement.insertBefore(card, back ? other : other.nextElementSibling);
+  if (!stepCard(card, back)) return;
   saveLaneOrder();
   e.currentTarget.focus();
 }
