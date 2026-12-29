@@ -24,13 +24,15 @@ RECORD = """(() => { const all = window.__titles = [];
     .observe(document, { subtree: true, childList: true, characterData: true }); })()"""
 
 
-def t(name: str) -> str:
-    return f"{name} \u00b7 sala"
+def t(name: str, board: str = "") -> str:
+    """The front serves the app under stackshot's prefix, so the titles are stackshot's."""
+    return " - ".join(p for p in (name, board) if p) + " - stackshot"
 
 
 @pytest.fixture(autouse=True)
 def named(tmp_path, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_NAME", "Zed")
+    monkeypatch.setenv("SALA_WEB_HOME_BOARD", "quay")
 
 
 def registry(served) -> str:
@@ -100,31 +102,31 @@ def test_every_view_keeps_its_served_title_and_a_move_back_and_forward_say_the_s
     page.send("Page.addScriptToEvaluateOnNewDocument", {"source": RECORD})
     load(page, served, "/chat", t("Zed"))
     for view, path, name in views(live):
-        load(page, served, path, t(name))
+        load(page, served, path, t(name, "quay" if path == "/board" else ""))
     page.evaluate("localStorage.clear(); ''")   # a phone's launch at the bare root reopens the view it was last on, which no server knows
     load(page, served, "/", t("Zed"))
     load(page, served, "/sessions/terminal?arg=shell-demo", t("shell-demo"))
     load(page, served, "/chat", t("Zed"))
     for view, path, name in views(live):
-        moves(page, view, t(name), t("Zed"))
+        moves(page, view, t(name, "quay" if view == "#board=" else ""), t("Zed"))
 
 
-# (address, the name the address alone gives, the board page's own title once it is in)
-BOARD = [(ITEM, "quay#5", "quay#5 \u00b7 Ship the ferry"), (CANVAS, "Canvas 3", "Harbor plan"), (CLOSED, "Closed", "Closed \u00b7 quay"),
-         (PROJECT, "harbor", "harbor \u00b7 quay"), ("/quay/", "quay", "quay")]
+# (address, the name the address alone gives, the name once the board page's own title is in: its own " \u00b7 quay" is not said twice)
+BOARD = [(ITEM, "quay#5", "quay#5 \u00b7 Ship the ferry"), (CANVAS, "Canvas 3", "Harbor plan"), (CLOSED, "Closed", "Closed"),
+         (PROJECT, "harbor", "harbor"), ("/quay/", "Board", "Board")]
 
 
 def test_a_board_page_is_named_by_its_address_first_and_then_by_its_own_title_also_after_back(page, served):
     page.send("Page.addScriptToEvaluateOnNewDocument", {"source": RECORD})
     for path, first, whole in BOARD:
-        load(page, served, path, *dict.fromkeys((t(first), t(whole))))
+        load(page, served, path, *dict.fromkeys((t(first, "quay"), t(whole, "quay"))))
     load(page, served, "/chat", t("Zed"))
     for path, _, whole in BOARD:
         press(page, path)
-        settle(page, t(whole), path)
+        settle(page, t(whole, "quay"), path)
     for _, _, whole in reversed(BOARD[:-1]):
         page.evaluate("history.back(); ''")
-        settle(page, t(whole), "back")
+        settle(page, t(whole, "quay"), "back")
     page.evaluate("history.back(); ''")
     settle(page, t("Zed"), "back to the chat")
 
@@ -135,6 +137,8 @@ def test_the_page_names_a_board_address_as_the_server_does(page):
     for address, name in PAGES.items():
         if address.startswith("/board?") and address != "/board?board=x":
             view = "#board=" + address.partition("?")[2]
+            # on stackshot's address an id with no board takes the home board's name, and a board's home is the menu's word, its name being in the ending
+            name = {"/board?/items/5": "quay#5", "/board?/quay/": "Board", "/board?/quay/index.html": "Board"}.get(address, name)
             assert page.evaluate(f"boardPageName({json.dumps(view)})") == name, address
     temporary = "/quay/items/board-tmp-box-3"   # a temporary id: both rewrite its last dash, so neither shows the address's own form
     name = PT.page("/board", temporary, owner=True, advanced=True, registry=Path("/nonexistent"), lanes=[])
@@ -164,9 +168,23 @@ def test_an_account_that_is_not_the_owner_s_is_never_shown_a_job_s_name_in_the_t
 
 def test_a_move_inside_the_page_titles_it_in_the_saved_language(page, served):
     ko = table("ko")
-    words = lambda key: ko["app.tab.title"].replace("{page}", ko[key])
+    words = lambda key: t(ko[key])
     (served["settings"].state_dir).mkdir(parents=True, exist_ok=True)
     (served["settings"].state_dir / "prefs.json").write_text(json.dumps({"lang": "ko"}))
     page.send("Page.addScriptToEvaluateOnNewDocument", {"source": RECORD})
     load(page, served, "/overview", words("common.overview"))
     moves(page, "#jobs", words("jobs.title"), words("common.overview"))
+
+
+def test_on_sala_s_own_address_the_titles_and_icon_stay_sala_s_also_after_a_move(served, browser, monkeypatch):
+    from test_chat_at_root_ui import CHAT_VIEW
+
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    browser.send("Page.enable")
+    browser.open(f"{served['url']}/chat")
+    browser.wait_ready(CHAT_VIEW)
+    settle(browser, "Zed \u00b7 sala", "/chat")
+    for view, want in (("#jobs", "Scheduled jobs \u00b7 sala"), ("#harness", "Harness \u00b7 sala"), ("#sessions", "Overview \u00b7 sala")):
+        browser.evaluate(f"go({json.dumps(view)}); ''")
+        settle(browser, want, view)
+    assert not browser.evaluate("document.documentElement.dataset.titleEnd || document.querySelector('link[rel=icon]').href.includes('0%200%2064')")

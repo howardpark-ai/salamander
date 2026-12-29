@@ -1715,12 +1715,20 @@ function mergeOrder(visibleNew, full, saved, maxStale = Infinity) {
   return out.slice(0, 500);
 }
 
-// the tab title is the app's ("sala"): re-assert it if anything (e.g. the framed
+// the tab title is the app's: re-assert it if anything (e.g. the framed
 // terminal) changes it
-// every view's title is its own name, then the app's (app.tab.title); the served page carries its own already (pagetitle.py says the same words), so until a
-// view names itself the tab keeps it
+// every view's title is made here: its own name, then the app's (app.tab.title), or on stackshot's address (the <html>'s data-title-end) its name, its board's
+// for a board page, then that ending; the served page carries its own already (pagetitle.py says the same words), so until a view names itself the tab
+// keeps it
+const TITLE_END = document.documentElement.dataset.titleEnd || "", HOME_BOARD = document.documentElement.dataset.homeBoard || "";
 let wantTitle = document.title, titled = false;
-function setTitle(page) { titled = true; wantTitle = page ? tl("app.tab.title", { page }) : "sala"; document.title = wantTitle; }   // "": a name not known yet
+function setTitle(page, board = "") {   // page "": a name not known yet
+  titled = true;
+  if (!TITLE_END) wantTitle = page ? tl("app.tab.title", { page }) : "sala";
+  else if (!page) wantTitle = "stackshot";
+  else wantTitle = page.endsWith(TITLE_END) ? page : [page, board].filter(Boolean).join(" - ") + TITLE_END;   // a framed page of stackshot's has said it all
+  document.title = wantTitle;
+}
 new MutationObserver(() => { if (document.title !== wantTitle) document.title = wantTitle; })
   .observe(document.querySelector("title"), { childList: true, characterData: true, subtree: true });
 
@@ -3540,15 +3548,19 @@ function setJobsPage(on) {
 }
 // what a board page is called by its address alone, until the page itself is in: the words the server puts in the served title (pagetitle.py `_board`)
 const BOARD_WORDS = { closed: "v3.board.done", open: "v3.board.open", projects: "app.tab.projects", canvas: "v3.board.canvas", runners: "app.tab.runners", audits: "app.tab.audits", search: "app.tab.search" };
-function boardPageName(view) {
+function boardPath(view) {   // [the board's name in the view's path, or ""; what follows it]
   const path = view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")).split(/[?#]/)[0];
-  const segs = path.split("/").filter(Boolean), text = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
+  const segs = path.split("/").filter(Boolean);
   const page = (s) => Object.hasOwn(BOARD_WORDS, s) || ["items", "canvas", "infra", "index.html"].includes(s);
-  const board = segs.length && !page(segs[0]) && /^[A-Za-z][\w-]*$/.test(segs[0]) ? segs.shift() : "", home = tl("v3.menu.board");
-  if (!segs.length || segs[0] === "index.html") return board || home;
+  return [segs.length && !page(segs[0]) && /^[A-Za-z][\w-]*$/.test(segs[0]) ? segs.shift() : "", segs];
+}
+function boardPageName(view) {
+  const [board, segs] = boardPath(view), text = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
+  const home = tl("v3.menu.board");
+  if (!segs.length || segs[0] === "index.html") return TITLE_END ? home : board || home;
   const [head, key = ""] = segs;
   if (head === "items") {
-    if (/^[1-9][0-9]*$/.test(key)) return board + "#" + key;
+    if (/^[1-9][0-9]*$/.test(key)) return (board || (TITLE_END ? HOME_BOARD : "")) + "#" + key;
     const temporary = /^(board-tmp-[a-z0-9-]*[a-z0-9])-([1-9][0-9]*)$/.exec(key);
     return temporary ? temporary[1] + "#" + temporary[2] : /^[a-z][0-9]+$/.test(key) ? key : home;
   }
@@ -3594,7 +3606,12 @@ function boardTitle() {
     else try { const f = $("#board-frame"); if (SalaAddress.board.view(f.contentWindow.location) === boardAt) t = f.contentDocument.title; } catch { /* a page of another origin in the frame */ }
     t = t || boardPageName(boardAt);   // any page but the home, while still on its way, is called by its address
   }
-  setTitle(t || name);
+  const board = boardPath(boardAt)[0] || HOME_BOARD;
+  if (TITLE_END && board) {   // the ending names the board: not twice
+    if (t === board) t = name;
+    else if (t.endsWith(" \u00b7 " + board)) t = t.slice(0, -board.length - 3);
+  }
+  setTitle(t || name, board);
 }
 // the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
 if (window.SalaBoardFragment) SalaBoardFragment.init({

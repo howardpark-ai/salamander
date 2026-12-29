@@ -9,6 +9,7 @@ after the app is built). The route order in create_app is unchanged: app.py spla
 from __future__ import annotations
 
 import re
+from html import escape
 from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
@@ -24,7 +25,7 @@ from . import sessionref as SR
 from . import sessions as S
 from . import wheresight as WS
 from .apphelpers import _read_prefs
-from .config import chat_session, prefix_or
+from .config import chat_session, on_stackshot, prefix_or
 from .prefix_header import chat_root_prefix
 
 # The pages at the root of the address (prefix_header.chat_root_prefix): the first segment of each page's address there. "find" is the search page,
@@ -112,10 +113,14 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         view = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/")
         late = view.split("/")[0] in ("overview", "jobs")
         title = await run_in_threadpool(page_name, request, owner)
+        home = settings.home_board if owner else ""
+        title, board = await run_in_threadpool(PT.of_board, title, view, request.scope["query_string"].decode("latin-1"), home)
+        if home and await run_in_threadpool(on_stackshot):   # app.js names a board page's board with it
+            attrs += f' data-home-board="{escape(home)}"'
         if pfx:   # the page is at the root of the address, outside the app's root: <base> names the root itself, so assets and the API stay under it
-            page = _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late, admin=admin)
+            page = _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late, admin=admin, title_board=board)
         else:
-            page = _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late, admin=admin)
+            page = _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late, admin=admin, title_board=board)
         # the two list views draw their first rows before the other scripts (first_rows.py); with Advanced off the Overview has no table of rows
         if owner and view in ("overview", "jobs"):
             advanced = (await run_in_threadpool(_read_prefs, prefs_path))["v3Advanced"] is True
