@@ -65,7 +65,7 @@ row() {  # <session> <field> <value> → one field of the fake claude's registry
 d=json.load(open(sys.argv[1])); d[sys.argv[2]]=sys.argv[3]; d["statusUpdatedAt"]-=1000; json.dump(d,open(sys.argv[1],"w"),separators=(",",":"))' "$HOME/.claude/sessions/$p.json" "$2" "$3"
 }
 declare -A ID
-kf() { printf '%s/%s' "$KD" "${ID[$1]}"; }   # <the session's first name> → its files' stem
+kf() { printf '%s/alpha-%s' "$KD" "${ID[$1]}"; }   # <the session's first name> → its files' stem
 mk() {  # <session> <n> → a pane launched as sala launches one with a key, and in the pane map
     ID[$1]=$(sessions_prepare "$1" "$1" "$HOME")
     "$SALA" agent-key ensure "$1" >/dev/null 2>&1

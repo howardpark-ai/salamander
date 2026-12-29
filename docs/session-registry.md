@@ -108,7 +108,7 @@ through a rename, a relaunch and a new conversation. A name is matched as writte
 and neither does the id of a retired session (`setting_row` in `lib/sessions.py` is the rule). So an id entry does not guard a new
 session that takes a retired session's name. With an id in a setting and a registry that cannot be read, a setting that grants something
 grants nothing by that id, and `SALA_NO_RELAUNCH` leaves every session alone and says so. `sala rename` turns an entry that is the old name into
-the session's id (`rename_config_move`), or into the new name when the session has no row. A process that has a setting in its environment keeps it.
+the session's id (`rename_config_move`), or into the new name when the session has no row; `SALA_CHAT_SESSION` always takes the new name, since hooks and jobs outside sala compare it by name. A process that has a setting in its environment keeps it.
 
 ## Side sessions: four display fields and `sala sessions transcript`
 

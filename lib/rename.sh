@@ -301,7 +301,7 @@ if [ "$DRY" = 1 ]; then
         echo "  the side record of '$OLD' ends (moved to $SALA_SIDE_DIR/retired/, its registry row's side fields cleared$sdtag): '$NEW' is an ordinary session from then on, so the write-up (sala side done, the summary to $(side_val "$OLD" summary_to)) is no longer owed"
     fi
     mvs=$(rename_config_move "$OLD" "$NEW" count 2>/dev/null | tr '\n' ' '); mvh=$(rename_history_move "$OLD" "$NEW" count 2>/dev/null | tr '\n' ' ')
-    if [ -n "$mvs$mvh" ]; then echo "  it also moves ${mvs:+the settings ${mvs% }}${mvs:+${mvh:+ and }}${mvh:+the history rows ${mvh% }} (rows keyed exactly '$OLD' become '$NEW'; a setting entry '$OLD' becomes the session's id)"; fi
+    if [ -n "$mvs$mvh" ]; then echo "  it also moves ${mvs:+the settings ${mvs% }}${mvs:+${mvh:+ and }}${mvh:+the history rows ${mvh% }} (rows keyed exactly '$OLD' become '$NEW'; a setting entry '$OLD' becomes the session's id, SALA_CHAT_SESSION the new name)"; fi
     if [ "$NOTMUX" = 1 ]; then echo "  pane map, lane and model rows, open notes; then a heartbeat"; else echo "  tmux session, pane map, open notes; then a heartbeat"; fi
     exit 0
 fi

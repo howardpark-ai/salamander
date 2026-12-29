@@ -77,7 +77,7 @@ out=$(rename_config_move demo-b demo-new count | tr '\n' ' ')
 sessions_py dual rename demo-b demo-new 11111111-1111-4111-8111-111111111111 demo-new /tmp   # the apply runs after the registry took the name
 rename_config_move demo-b demo-new apply >/dev/null || bad "apply failed"
 want=$(cat <<CFG
-SALA_CHAT_SESSION=$id
+SALA_CHAT_SESSION=demo-new
 export SALA_PSET_TARGET="$id"   # the pset
 SALA_HELP_SESSION='demo-b-x'
 SALA_NO_RELAUNCH="other $id"
@@ -90,7 +90,7 @@ CFG
 )
 [ "$(slurp "$SALA_CONFIG")" = "$want" ] && ok "each entry equal to OLD is the id; the rest is untouched" || bad "config: $(slurp "$SALA_CONFIG")"
 ( . "$SALA_CONFIG"; no_relaunch demo-new && ! no_relaunch demo-b ) && ok "the converted setting holds the renamed session" || bad "converted setting"
-[ -z "$(rename_config_move demo-new demo-c apply)" ] && ok "a later rename has nothing to move" || bad "second rename moved something"
+[ "$(rename_config_move demo-new demo-c apply)" = SALA_CHAT_SESSION ] && grep -qx SALA_CHAT_SESSION=demo-c "$SALA_CONFIG" && ok "a later rename moves only the chat session, which holds a name" || bad "second rename: $(slurp "$SALA_CONFIG")"
 
 echo "== a quoted list over two lines, and two rewrites at once"
 printf 'SALA_NO_RELAUNCH="other\n  demo-new"   # two lines\nSALA_OTHER="demo-new"\n' > "$SALA_CONFIG"

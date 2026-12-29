@@ -114,21 +114,21 @@ is "--front and --back name the agents with no --board" '[ $rc = 0 ] && grep -qx
 rm "$T/bin/caddy"
 is "a missing program is named" 'run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" 2>&1 | grep -q "missing programs: caddy"'
 
-# placed keys: a live registry row for the name (a key nobody issued here has no owner noted, which elsewhere means "stale, issue again"); the files move to its id
+# placed keys: a live registry row for the name (a key nobody issued here has no owner noted, which elsewhere means "stale, issue again"); the key keeps its name (whoever placed it expects it), found by the owner noted beside it
 K="$H/.local/state/salamander/agent-keys"
 printf 'agent-key-for-tests\n' >"$K/acme-cos.key"
 printf '{"sessions": {"11111111-1111-1111-1111-111111111111": {"name": "acme-cos", "state": "live", "created": "1"}, "33333333-3333-3333-3333-333333333333": {"name": "acme-cos-back", "state": "live", "created": "1"}}}\n' >"$H/.local/state/salamander/sessions.json"
 : >"$T/calls"
 out=$(run "$H/.local/bin/sala" agent-key ensure acme-cos 2>&1); rc=$?
-is "ensure keeps a placed key and writes the config file" '[ $rc = 0 ] && [ "$out" = "already there" ] && [ "$(cat "$K/11111111-1111-1111-1111-111111111111.key")" = agent-key-for-tests ] && [ -s "$K/11111111-1111-1111-1111-111111111111.mcp.json" ]'
+is "ensure keeps a placed key and writes the config file" '[ $rc = 0 ] && [ "$out" = "already there" ] && [ "$(cat "$K/acme-cos.key")" = agent-key-for-tests ] && [ ! -e "$K/11111111-1111-1111-1111-111111111111.key" ] && ls "$K"/*-11111111-1111-1111-1111-111111111111.mcp.json >/dev/null'
 run "$H/.local/bin/sala" agent-key revoke acme-cos >/dev/null 2>&1; rc=$?
-is "revoke keeps a placed key" '[ $rc = 0 ] && [ -s "$K/11111111-1111-1111-1111-111111111111.key" ]'
+is "revoke keeps a placed key" '[ $rc = 0 ] && [ -s "$K/acme-cos.key" ]'
 out=$(run "$H/.local/bin/sala" agent-key ensure acme-cos-back 2>&1); rc=$?
 is "a key that was not placed is refused" '[ $rc = 1 ] && case "$out" in *"no key is placed"*) true ;; *) false ;; esac'
 # the name renamed away and taken again: the key stays with the session that had it
 printf '{"sessions": {"11111111-1111-1111-1111-111111111111": {"name": "other", "aliases": ["acme-cos"], "state": "live", "created": "1"}, "22222222-2222-2222-2222-222222222222": {"name": "acme-cos", "state": "live", "created": "2"}}}\n' >"$H/.local/state/salamander/sessions.json"
 out=$(run "$H/.local/bin/sala" agent-key ensure acme-cos 2>&1); rc=$?
-is "a new session of the name does not get the earlier one's key" '[ $rc = 1 ] && [ ! -e "$K/22222222-2222-2222-2222-222222222222.key" ]'
+is "a new session of the name does not get the earlier one's key" '[ $rc = 1 ] && ! ls "$K"/*22222222-2222-2222-2222-222222222222.key >/dev/null 2>&1'
 run env SALA_SESSION_ID=22222222-2222-2222-2222-222222222222 "$H/.local/bin/sala" agent-key header acme-cos >/dev/null 2>&1; rc=$?
 is "nor by asking with the old config" '[ $rc != 0 ]'
 is "nothing was asked over ssh" '! grep -q "^ssh " "$T/calls"'

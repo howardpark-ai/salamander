@@ -1420,7 +1420,7 @@ agent_key_move() {  # <session> <claude-pid> <the name whose key it runs on> <se
     agent_key_on "$s" || why="agent keys are off for this name"
     [ -n "$why" ] || ! no_relaunch "$s" || why="sala does not relaunch this session"
     if [ -n "$why" ]; then lane_log agent-key "$s" "stays on the key of $old: $why"; st_set "$k" "$(date +%s)"; return 0; fi
-    agent_key_prepare "$s"; kf="$SALA_STATE_DIR/agent-keys/$sid"
+    agent_key_prepare "$s"; kf="$SALA_STATE_DIR/agent-keys/$(agent_key_stem "$sid")"
     [ -r "$kf.agent" ] && read -r now _ < "$kf.agent"
     if [ "$AGENT_KEY_HELD" = "$s" ] || [ "$now" != "$s" ] || [ ! -r "$kf.mcp.json" ] || [ ! -r "$kf.key" ]; then st_set "$k" "$(date +%s)"; return 0; fi   # prepare logged why
     pp=$(tmux display -p -t "$(tmux_win_t "$s")" '#{pane_pid}' 2>/dev/null)
@@ -1433,7 +1433,7 @@ agent_key_move() {  # <session> <claude-pid> <the name whose key it runs on> <se
     else lane_log agent-key "$s" "the relaunch did not go through, it stays on the key of $old"; st_set "$k" "$(date +%s)"; fi
 }
 agent_key_tick() {
-    local kd="$SALA_STATE_DIR/agent-keys" pt s c args stem sid old tm now
+    local kd="$SALA_STATE_DIR/agent-keys" pt s c args stem sid old tm now on
     local -a w
     [ -n "${SALA_AGENT_KEY_MCP_URL//[[:space:]]/}" ] && [ -d "$kd" ] && [ -r "$SALA_SIDECAR" ] && on_fleet_server || return 0
     "$SALA_BIN" agent-key list > /dev/null 2>> "$WLOG" < /dev/null   # moves files still named by a session name to its id
@@ -1444,11 +1444,12 @@ agent_key_tick() {
         [[ $args == *" --mcp-config $kd/"*.mcp.json* ]] || continue
         stem=${args#*" --mcp-config $kd/"}; stem=${stem%%.mcp.json*}
         sid=$(agent_key_id "$s") || continue
-        w=(); [ ! -r "$kd/$sid.agent" ] || mapfile -t w < "$kd/$sid.agent"
+        [[ $stem != *-"$sid" ]] || stem=$sid
+        on=$(agent_key_stem "$sid"); w=(); [ ! -r "$kd/$on.agent" ] || mapfile -t w < "$kd/$on.agent"
         now=${w[0]:-}; now=${now%% *}
         if [ -z "$now" ]; then [ "$stem" != "$sid" ] && [ "$stem" != "$s" ] || continue; old=$stem
         elif [ "$now" != "$s" ]; then old=$now
-        elif [ "${#w[@]}" -gt 1 ] && _ak_older "$c" "$kd/$sid.agent"; then old=${w[1]%% *}
+        elif [ "${#w[@]}" -gt 1 ] && _ak_older "$c" "$kd/$on.agent"; then old=${w[1]%% *}
         else continue; fi
         registry_field_r tm "$c" tmux; [ -n "$tm" ] && ! is_rc_child "$c" || continue
         agent_key_move "$s" "$c" "$old" "$sid" </dev/null

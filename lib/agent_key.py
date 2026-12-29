@@ -8,11 +8,13 @@
   list               the sessions that have a key file (names only)
   orphans            the agent names a key was issued under that its session was renamed away from and no session row or published fleet row carries
   path <session>     the session's MCP config file
+  migrate            move files named by a session name to ids again, after an unmigrate
+  unmigrate [--dry-run]   before a rollback: put the files back under session names, and keep them there until `migrate`
 
 The key is never printed, logged, put in an environment variable, a command line or a settings file: it lives in the key file, and `header` hands it to
 Claude Code on standard output.
 
-<session> is a registry id or the name of a live session (lib/sessions.py). The files are named by the id (<id>.key, .mcp.json, .board, .agent), so a
+<session> is a registry id or the name of a live session (lib/sessions.py). The files are named by the board and the id (<board>-<id>.key, .mcp.json, .board, .agent), so a
 rename moves nothing and a new session of an old name never finds another's key. `.agent` holds the name (and board) the board host issued the key under,
 since it issues and revokes by name; each further line is an earlier one still to be revoked. Files named by a session name (the layout before) are moved
 to their session's id by any verb. A registry that cannot be read refuses every verb that touches a key (with SALA_SESSIONS=off, `revoke` alone still runs). Configuration is read by the caller (bin/salamander sources the config file) from SALA_AGENT_KEY_* variables."""
@@ -37,6 +39,7 @@ PATH_RE = re.compile(r"^[A-Za-z0-9/._~+-]{1,512}$")
 HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 KEY_MAX = 4096
 SESSION_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+KINDS = ("key", "mcp.json", "board", "agent", "pending", "owner")   # the key first: with it gone no launch line carries the config file
 
 
 class Refused(Exception):
@@ -68,25 +71,78 @@ def check_name(s):
     return s
 
 
+def raw_file(disk, ext):
+    """The file of the on-disk stem DISK, as written."""
+    return os.path.join(keys_dir(), check_name(disk) + "." + ext)
+
+
+def variants(sid):
+    """The on-disk stems the files of the id SID are under now: `<prefix>-<id>` or the bare id."""
+    try:
+        names = os.listdir(keys_dir())
+    except OSError:
+        return []
+    pat = re.compile(r"^((?:[A-Za-z0-9][A-Za-z0-9._-]*-)?%s)\.(?:%s)$" % (re.escape(sid), "|".join(map(re.escape, KINDS))))
+    return sorted({m.group(1) for m in map(pat.match, names) if m})
+
+
+def disk(stem):
+    """The on-disk stem of STEM. A bare id is looked up (the stem with the newest key file first); a name, or a stem that has its prefix, is as written."""
+    if not SESSION_ID_RE.fullmatch(stem):
+        return stem
+    def age(v):
+        try:
+            return os.path.getmtime(raw_file(v, "key"))
+        except OSError:
+            return -1.0
+    found = variants(stem)
+    return max(found, key=lambda v: (age(v), v != stem)) if found else stem
+
+
+def logical(stem):
+    """The id an on-disk stem `<prefix>-<id>` holds; any other stem is itself."""
+    m = re.search(r"-(%s)$" % SESSION_ID_RE.pattern, stem)
+    return m.group(1) if m else stem
+
+
+def tagged(sid, name, board):
+    """The on-disk stem of a new file of the id SID. Every key's files begin with the board it is for (else the board its session name begins
+    with, else the name's first word), so a rule that matches paths can tell one board's keys from another's."""
+    if not SESSION_ID_RE.fullmatch(sid):
+        return sid
+    if not WORD_RE.match(board or ""):
+        known = [b for b in board_configs() if name.startswith(b)]
+        board = max(known, key=len) if known else name.split("-")[0]
+    return "%s-%s" % (board, sid) if WORD_RE.match(board) else sid
+
+
 def key_file(stem):
-    return os.path.join(keys_dir(), check_name(stem) + ".key")
+    return raw_file(disk(stem), "key")
 
 
 def mcp_file(stem):
-    return os.path.join(keys_dir(), check_name(stem) + ".mcp.json")
+    return raw_file(disk(stem), "mcp.json")
 
 
 def board_file(stem):
-    return os.path.join(keys_dir(), check_name(stem) + ".board")
+    return raw_file(disk(stem), "board")
 
 
 def agent_file(stem):
-    return os.path.join(keys_dir(), check_name(stem) + ".agent")
+    return raw_file(disk(stem), "agent")
 
 
 def pending_file(stem):
-    """The name an issue is under way for, from before the key file is put in place until `.agent` says so."""
-    return os.path.join(keys_dir(), check_name(stem) + ".pending")
+    """The name an issue is under way for, from before the key file is put in place until `.agent` says so. An id's is looked for under
+    every stem it has: a cut-off issue may have left it under the new one."""
+    for v in variants(stem) if SESSION_ID_RE.fullmatch(stem) else []:
+        if os.path.lexists(raw_file(v, "pending")):
+            return raw_file(v, "pending")
+    return raw_file(disk(stem), "pending")
+
+
+def rollback_marker():
+    return os.path.join(keys_dir(), ".unmigrated")
 
 
 def enabled(s):
@@ -241,7 +297,7 @@ def write_agent(stem, words, at=None):
 
 def stems():
     try:
-        return sorted(f[:-4] for f in os.listdir(keys_dir()) if f.endswith(".key") and NAME_RE.match(f[:-4]))
+        return sorted({logical(f[:-4]) for f in os.listdir(keys_dir()) if f.endswith(".key") and NAME_RE.match(f[:-4])})
     except OSError:
         return []
 
@@ -305,13 +361,26 @@ def note(proc_err, secret=b""):
     return line.decode("utf-8", "replace").replace("\r", "")
 
 
-def drop_files(stem):
-    """The key first: with it gone no launch line carries the config file."""
-    for f in (key_file(stem), mcp_file(stem), board_file(stem), agent_file(stem), pending_file(stem), os.path.join(keys_dir(), stem + ".owner")):
+def unlink(*files):
+    for f in files:
         try:
             os.unlink(f)
         except OSError:
             pass
+
+
+def drop_one(on_disk):
+    """The files of one on-disk stem. A link's own helper file (unmigrate) goes with it."""
+    files = [raw_file(on_disk, k) for k in KINDS]
+    linked = [os.path.join(keys_dir(), os.readlink(f)) for f in files if os.path.islink(f)]
+    helpers = [t for t in linked if not SESSION_ID_RE.fullmatch(logical(os.path.basename(t).split(".")[0]))]
+    unlink(*files, *helpers)
+
+
+def drop_files(stem):
+    """Every file of STEM, under every stem an id has."""
+    for v in (variants(stem) or [stem]) if SESSION_ID_RE.fullmatch(stem) else [stem]:
+        drop_one(v)
 
 
 def run_revoke(host, cmd):
@@ -358,11 +427,11 @@ def in_use(stem, name, before=None):
         p = subprocess.run(["ps", "-ww", "-u", str(os.getuid()), "-o", "etimes=,args="], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
     except (subprocess.TimeoutExpired, OSError):
         return True
-    needles = [" --mcp-config %s " % mcp_file(x) for x in (stem, name)]
+    needles = [re.compile(" --mcp-config %s/%s%s\\.mcp\\.json " % (re.escape(keys_dir()), r"(?:[A-Za-z0-9._-]+-)?" if SESSION_ID_RE.fullmatch(x) else "", re.escape(x))) for x in (stem, name)]
     now = time.time()
     for line in p.stdout.decode("utf-8", "replace").splitlines():
         age, _, args = line.strip().partition(" ")
-        if any(n in " " + args + " " for n in needles) and (before is None or not age.isdigit() or int(now - int(age)) < int(before)):
+        if any(n.search(" " + args + " ") for n in needles) and (before is None or not age.isdigit() or int(now - int(age)) < int(before)):
             return True
     return p.returncode != 0
 
@@ -399,36 +468,121 @@ def claim(rows, name, owner):
     return live
 
 
+def mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return None
+
+
 def migrate(rows):
-    """Moves the files named by a session name to the session's id. The key file is renamed, never copied; its mode is made 0600. Oldest first, so of two
-    names one session had the newest key stays and the earlier name is left to be revoked. A rerun finishes a move that was cut off."""
+    """Moves the files named by a session name to the session's id, under its prefix (tagged). The key file is renamed, never copied; its mode is
+    made 0600. A newer key already under the id is never overwritten: the older name is only noted, to be revoked. A rerun finishes a move that was
+    cut off. Nothing moves for placed keys (the tool that placed them expects the names) or while the files are unmigrated for a rollback."""
     old = [s for s in stems() if not is_id(s, rows)]
-    if not old:
+    if not old or placed() or os.path.lexists(rollback_marker()):
         return
     lock = os.open(os.path.join(keys_dir(), ".migrate.lock"), os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         dated = []
         for name in old:
-            try:
-                dated.append((os.path.getmtime(key_file(name)), name))
-            except OSError:
-                pass   # moved by the call that held the lock
+            at = mtime(key_file(name))
+            if at is not None:   # else: moved by the call that held the lock
+                dated.append((at, name))
         for at, name in sorted(dated):
-            sid = claim(rows, name, first_line(os.path.join(keys_dir(), name + ".owner")))
+            if os.path.islink(key_file(name)):   # unmigrate's link to a key that never left its id
+                drop_one(name)
+                continue
+            sid = claim(rows, name, first_line(raw_file(name, "owner")))
             if not sid:
                 continue
             board = first_line(board_file(name))
-            earlier = [w for w in read_agent(sid) if w[0] != name] if os.path.lexists(key_file(sid)) else []
+            have = mtime(key_file(sid))
+            if have is not None and have >= at:
+                words = read_agent(sid)
+                if words and all(w != name for w, _ in words):
+                    write_agent(sid, words + [(name, board)])
+                drop_one(name)
+                continue
+            new = tagged(sid, name, board)
+            earlier = [w for w in read_agent(sid) if w[0] != name] if have is not None else []
             os.chmod(key_file(name), 0o600)
-            write_agent(sid, [(name, board)] + earlier, at)
+            write_agent(new, [(name, board)] + earlier, at)
             if board:
-                write_private(board_file(sid), (board + "\n").encode("utf-8"))
-            write_private(mcp_file(sid), (json.dumps(mcp_config(sid), indent=2) + "\n").encode("utf-8"))
-            os.rename(key_file(name), key_file(sid))
-            drop_files(name)
+                write_private(board_file(new), (board + "\n").encode("utf-8"))
+            write_private(mcp_file(new), (json.dumps(mcp_config(sid), indent=2) + "\n").encode("utf-8"))
+            os.rename(key_file(name), raw_file(new, "key"))
+            for v in variants(sid):
+                if v != new:
+                    drop_one(v)
+            drop_one(name)
     finally:
         os.close(lock)
+
+
+def placed_stem(rows, sid):
+    """A placed key keeps the name it was put under: the id's own file, else the newest name file that is this session's (claim)."""
+    if not placed() or os.path.lexists(key_file(sid)):
+        return sid
+    mine = [n for n in stems() if not is_id(n, rows) and claim(rows, n, first_line(raw_file(n, "owner"))) == sid]
+    return max(mine, key=lambda n: mtime(key_file(n)) or 0) if mine else sid
+
+
+def cmd_unmigrate(dry):
+    """Puts the files back under session names, for a rollback to a release that reads only those, and stops the move to ids until `migrate`.
+    A key whose prefix its name does not begin with never gets a file of its own under the name: the name's files are links to prefixed ones."""
+    rows = session_rows()
+    if placed():
+        print("placed keys already go by name")
+        return
+    if not os.path.isdir(keys_dir()):
+        print("no key")
+        return
+    moves = {}
+    for sid in stems():
+        if not SESSION_ID_RE.fullmatch(sid):
+            continue
+        words = records()[sid]
+        name = words[0][0] if words and words[0][0] != sid else str((rows.get(sid) or {}).get("name") or "")
+        if not NAME_RE.match(name) or SESSION_ID_RE.fullmatch(name):
+            print("left as it is, no name for it: %s" % disk(sid))
+            continue
+        at = mtime(key_file(sid)) or 0
+        if name not in moves or at > moves[name][0]:
+            moves[name] = (at, sid)
+    if not dry:
+        write_private(rollback_marker(), b"sala agent-key migrate moves the files to ids again\n")
+    for name, (at, sid) in sorted(moves.items()):
+        src = disk(sid)
+        there = mtime(raw_file(name, "key"))
+        if there is not None and there >= at:
+            print("kept, the key under the name is as new: %s" % name)
+            continue
+        tag = src[:-len(sid)]   # `<prefix>-`, or empty
+        link = not name.startswith(tag)
+        print("%s%s -> %s%s" % ("would move " if dry else "", src, name, " (linked)" if link else ""))
+        if dry:
+            continue
+        board = first_line(board_file(src))
+        stem = tag + name if link else name
+        write_private(raw_file(stem, "owner"), (sid + "\n").encode("utf-8"))
+        write_private(raw_file(stem, "mcp.json"), (json.dumps(mcp_config(name), indent=2) + "\n").encode("utf-8"))
+        if link:
+            for kind, target in (("owner", stem), ("mcp.json", stem), ("board", src), ("key", src)):
+                if kind != "board" or board:
+                    unlink(raw_file(name, kind))
+                    os.symlink("%s.%s" % (target, kind), raw_file(name, kind))
+            continue
+        if board:
+            os.rename(raw_file(src, "board"), raw_file(name, "board"))
+        os.rename(raw_file(src, "key"), raw_file(name, "key"))
+        drop_files(sid)
+
+
+def cmd_migrate():
+    unlink(rollback_marker())
+    migrate(session_rows())
 
 
 def ready():
@@ -449,23 +603,30 @@ def cmd_ensure(ref):
         raise Refused(off % name)
     kd = keys_dir()
     private_dir(kd)
-    kf = key_file(sid)
+    if os.path.lexists(rollback_marker()):
+        raise Refused("the key files are back under names for a rollback; `sala agent-key migrate` moves them to ids again")
     lock = os.open(os.path.join(kd, sid + ".lock"), os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)   # one issue at a time: issue replaces an earlier key, so a second one would break the first
+        at_id = placed_stem(rows, sid)
+        kf = key_file(at_id)
         words = records().get(sid, []) if os.path.lexists(kf) else []
         cut = os.path.lexists(pending_file(sid))   # the last issue was cut off: which name the key is under is not known
         have = not cut and bool(words) and words[0][0] in (name, rows[sid].get("pane"))
         if placed():   # nothing is issued here, so the key at the id's file is this session's, whatever name it was issued under
             have = os.path.isfile(kf) and os.path.getsize(kf) > 0
         if placed() and not have:
-            raise Refused("no key is placed for %s (place it at %s)" % (name, kf))
+            raise Refused("no key is placed for %s (place it at %s)" % (name, raw_file(name, "key")))
+        if placed() and at_id != sid:   # remembered, so a rename keeps it and a later session of the name does not get it
+            write_private(raw_file(at_id, "owner"), (sid + "\n").encode("utf-8"))
         if not have:
             host, cmd, board = remote_cmd("issue", name)
             recs = {s: w for s, w in records().items() if s != sid}
             keep_renamed(rows, recs, name)
             cmd = "export STACKSHOT_KEY_SESSION=%s; %s" % (sid, cmd) if SESSION_ID_RE.fullmatch(sid) else cmd   # the published registry the board host reads can trail this one; an older stackshot ignores the variable
             cmd = "export STACKSHOT_KEY_MARK=ordinary; %s" % cmd   # the kind of key asked for; set in the remote command: ssh forwards no local variable
+            old, new = disk(sid), tagged(sid, name, board)
+            kf = raw_file(new, "key")
             tmp = "%s.tmp%d" % (kf, os.getpid())
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
@@ -483,11 +644,13 @@ def cmd_ensure(ref):
                     why = note(err, text) if rc != 0 else "the answer is not a single key"
                     raise Refused("issue failed (exit %s)%s" % (rc, ": " + why if why else ""))
                 os.chmod(tmp, 0o600)
-                write_private(board_file(sid), (board + "\n").encode("utf-8"))
-                write_private(pending_file(sid), (name + "\n").encode("utf-8"))
+                write_private(raw_file(new, "board"), (board + "\n").encode("utf-8"))
+                write_private(raw_file(new, "pending"), (name + "\n").encode("utf-8"))
                 os.rename(tmp, kf)
-                write_agent(sid, [(name, board)] + [w for w in words if w[0] not in (name, sid)], time.time())
-                os.unlink(pending_file(sid))
+                write_agent(new, [(name, board)] + [w for w in words if w[0] not in (name, sid)], time.time())
+                unlink(raw_file(new, "pending"))
+                if old != new:   # the key this one replaced, under its own prefix
+                    drop_one(old)
                 # keys of earlier sessions of the name go only now: the issue replaced theirs, and a failed one leaves them as they were
                 stale = [(s, w) for s, w in recs.items() if w[0][0] == name]
                 for other, w in stale:
@@ -505,7 +668,10 @@ def cmd_ensure(ref):
                     os.unlink(tmp)
                 except OSError:
                     pass
-        write_private(mcp_file(sid), (json.dumps(mcp_config(sid), indent=2) + "\n").encode("utf-8"))
+        stem = disk(sid)
+        if stem == sid and not os.path.lexists(raw_file(sid, "key")):   # a placed key: only the config file is the id's
+            stem = tagged(sid, name, "")
+        write_private(raw_file(stem, "mcp.json"), (json.dumps(mcp_config(sid), indent=2) + "\n").encode("utf-8"))
     finally:
         os.close(lock)
     print("already there" if have else "ok")
@@ -559,7 +725,9 @@ def header_stem(rows, ref):
 
 def cmd_header(ref):
     check_name(ref)
-    k = read_key(header_stem(ready(), ref), ref)
+    rows = ready()
+    stem = header_stem(rows, ref)
+    k = read_key(placed_stem(rows, stem) if stem in rows else stem, ref)
     name = env("HEADER_NAME", "Authorization").strip() or "Authorization"
     fmt = env("HEADER_FORMAT", "Bearer {key}") or "Bearer {key}"
     if not HEADER_NAME_RE.match(name):
@@ -675,7 +843,7 @@ def cmd_orphans():
 
 
 def usage():
-    return ("usage: sala agent-key ensure <session> | header <session> | revoke <session> | list | orphans | path <session>\n"
+    return ("usage: sala agent-key ensure <session> | header <session> | revoke <session> | list | orphans | path <session> | migrate | unmigrate [--dry-run]\n"
             "see sala agent-key --help")
 
 
@@ -687,6 +855,10 @@ def main(argv):
     try:
         if verb in ("list", "orphans") and not rest:
             cmd_list() if verb == "list" else cmd_orphans()
+        elif verb == "migrate" and not rest:
+            cmd_migrate()
+        elif verb == "unmigrate" and rest in ([], ["--dry-run"]):
+            cmd_unmigrate(bool(rest))
         elif verb in ("ensure", "header", "revoke", "path", "enabled") and len(rest) == 1:
             if verb == "path":
                 print(mcp_file(live_session(ready(), check_name(rest[0]))[0]))
@@ -695,7 +867,7 @@ def main(argv):
             else:
                 {"ensure": cmd_ensure, "header": cmd_header, "revoke": cmd_revoke}[verb](rest[0])
         else:
-            sys.stderr.write("salamander agent-key: " + ("unknown verb '%s'" % verb if verb not in ("ensure", "header", "revoke", "path", "list", "orphans") else "wrong arguments") + "\n" + usage() + "\n")
+            sys.stderr.write("salamander agent-key: " + ("unknown verb '%s'" % verb if verb not in ("ensure", "header", "revoke", "path", "list", "orphans", "migrate", "unmigrate") else "wrong arguments") + "\n" + usage() + "\n")
             return 2
     except Refused as e:
         sys.stderr.write("salamander agent-key: %s\n" % e)

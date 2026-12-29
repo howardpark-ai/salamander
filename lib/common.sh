@@ -2409,7 +2409,7 @@ for n in order:
 sys.exit(3 if listed else 2)' "$@"
 }
 # A RENAME MOVES THE SETTINGS AND THE HISTORY THAT NAME THE SESSION (`sala rename`, step 3; lib/rename.sh). Two things outside the state tables still carry OLD after the tables followed:
-# (1) the config settings that name sessions (rename_config_move's list): an entry written as OLD would name nobody, so it is turned into the session's registry id; (2) the history logs lanes.log, models.log and sleep.log (and sleep.log.1), whose third column is the session: "what happened to this session" read by NEW
+# (1) the config settings that name sessions (rename_config_move's list): an entry written as OLD would name nobody, so it is turned into the session's registry id (SALA_CHAT_SESSION into NEW: hooks and jobs outside sala compare it by name); (2) the history logs lanes.log, models.log and sleep.log (and sleep.log.1), whose third column is the session: "what happened to this session" read by NEW
 # must find OLD's rows. Only an entry equal to OLD, and only rows whose column 3 is exactly OLD, move (OLD=a never touches a-b). Each file is rewritten through a temp file beside it and `mv` (the
 # config keeps its mode, a symlinked config is followed to its target); a file with nothing to move is not touched, so a second run is a no-op. Appends that land during the rewrite can be lost
 # (the logs are appended without a lock): the rewrite is one pass over a small file. A watch or web process that has the setting exported in its environment follows at its next start, not now.
@@ -2452,7 +2452,7 @@ rename_config_move() {
     [ "$3" != apply ] || lock=(_rename_locked "$SALA_STATE_DIR/config-rewrite.lock")
     ${lock[@]+"${lock[@]}"} python3 -I -c '
 import os, re, sys, tempfile
-old, to, mode, path = sys.argv[1:5]
+old, to, mode, path, new = sys.argv[1:6]
 path = os.path.realpath(path); hit = []
 names = "CHAT_SESSION|PSET_TARGET|HELP_SESSION|NO_RELAUNCH|AGENT_KEY_PANES|IDLE_COMPACT|MEMBER_AGENTS"
 # a quoted list may run over several lines: the closing quote is what ends it
@@ -2463,7 +2463,8 @@ def moved(m):
     parts = re.split(r"([\s,]+)", value[len(q):len(value) - len(q)])
     if old not in parts: return m.group(0)
     if m.group(2) not in hit: hit.append(m.group(2))
-    return m.group(1) + q + "".join(to if p == old else p for p in parts) + q
+    word = new if m.group(2) == "SALA_CHAT_SESSION" else to
+    return m.group(1) + q + "".join(word if p == old else p for p in parts) + q
 with open(path, newline="") as fh:
     out = setting.sub(moved, fh.read())
 if hit and mode == "apply":
@@ -2475,7 +2476,7 @@ if hit and mode == "apply":
         try: os.unlink(tmp)
         except OSError: pass
         sys.exit(1)
-for nm in hit: print(nm)' "$1" "${id:-$2}" "$3" "$c"
+for nm in hit: print(nm)' "$1" "${id:-$2}" "$3" "$c" "$2"
 }
 # THE RENAME'S NAME CHECK (`sala rename`, its dry run and so `sala op --plan rename`): stackshot's `post project-agent-rename` refuses a NEW whose form or prefix the project does not take, or that clashes
 # with another project's agent, with a 400 or 409 only AFTER the operation was queued and the pane typed into. The same three checks are in `get agent-name` (codes format, prefix, clash), a pure read,
@@ -5967,12 +5968,19 @@ agent_key_id() {  # <session> → the registry id of the live session of the nam
     local i; sessions_on || return 1
     i=$(sessions_py pane-id -- "${1:-}" 2>/dev/null) && [ -n "$i" ] && printf '%s' "$i"
 }
-agent_key_file() { local i; i=$(agent_key_id "$1") && printf '%s/agent-keys/%s.mcp.json' "$SALA_STATE_DIR" "$i"; }   # <session> → its MCP config file (the path of `sala agent-key path`); 1 with no id
+agent_key_stem() {  # <id> → the on-disk stem of its key files, `<board>-<id>` (lib/agent_key.py disk); the bare id when none has a prefix
+    local f; for f in "$SALA_STATE_DIR/agent-keys/"*-"$1".key "$SALA_STATE_DIR/agent-keys/"*-"$1".mcp.json; do
+        [ -e "$f" ] || continue
+        f=${f##*/}; f=${f%.key}; printf '%s' "${f%.mcp.json}"; return 0
+    done
+    printf '%s' "$1"
+}
+agent_key_file() { local i; i=$(agent_key_id "$1") && printf '%s/agent-keys/%s.mcp.json' "$SALA_STATE_DIR" "$(agent_key_stem "$i")"; }   # <session> → its MCP config file (the path of `sala agent-key path`); 1 with no id
 agent_key_args() {  # <session> → " --mcp-config <file>" when the feature is on for it and its key and config file are there; nothing otherwise
     local f; agent_key_on "${1:-}" || return 0
     [ "${AGENT_KEY_HELD:-}" != "$1" ] || return 0   # a renamed session runs on this name's key (agent_key_prepare)
     f=$(agent_key_file "$1") || return 0
-    [ -r "$f" ] && [ -r "${f%.mcp.json}.key" ] && lane_plain_path "$f" && printf ' --mcp-config %s' "$f"
+    [ -r "$f" ] && { [ -r "${f%.mcp.json}.key" ] || [[ ${SALA_AGENT_KEY_PLACED:-} =~ ^(1|on|true|yes)$ ]]; } && lane_plain_path "$f" && printf ' --mcp-config %s' "$f"
     return 0
 }
 agent_key_drop() {  # <session id or name> → on retire: revokes the session's key and deletes its files (`sala agent-key revoke`); never fails, never blocks the retire: a failure is one line in the lanes log
