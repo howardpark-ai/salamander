@@ -150,6 +150,7 @@ cs_print_config() {
     for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SPAWN_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_OWNER_NAME SALA_OWNER_LANG SALA_LOG_DIR \
              SALA_RESURRECT_DIR SALA_RESURRECT_SAVE SALA_CLAUDE SALA_SPAWN_PREFIX SALA_SNAPSHOT_CMD SALA_SNAPSHOT_DELAY SALA_FLEET_HOSTS SALA_POST_UPDATE_CMD SALA_POST_RECYCLE_CMD SALA_WATCH_COOLDOWN SALA_WATCH_NOTIFY_CMD SALA_RETRY_EVERY SALA_RETRY_WINDOW SALA_READY_TTL SALA_READY_WAIT SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN SALA_DRAIN_DENY_TEXT SALA_HOLD_MAX SALA_BOOT_GRACE SALA_BOOT_DEADLINE SALA_HEARTBEAT_REPO SALA_HEARTBEAT_DIR SALA_FLEET_NAMES SALA_REG_DIR SALA_PROJECTS SALA_STATE_DIR SALA_SIDECAR SALA_LEDGER_LOG SALA_SESSIONS SALA_SESSIONS_FILE SALA_MOD_DIR SALA_MOD_WAIT \
              SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SUBSCRIPTION3_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
+             SALA_LANE_SUBSCRIPTION2_TOKEN_FILE SALA_LANE_SUBSCRIPTION3_TOKEN_FILE \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
              SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
@@ -5467,6 +5468,11 @@ fi
 : "${SALA_LANE_AWSPLATFORM_HAIKU_MODEL:=claude-haiku-5-5}"
 : "${SALA_LANE_TEAM_DIR:=$HOME/.claude-team}"                               # subscription-2 (team): its CLAUDE_CONFIG_DIR
 : "${SALA_LANE_SUBSCRIPTION3_DIR:=$HOME/.claude-ultra-2}"                 # subscription-3 (Ultra 2): its CLAUDE_CONFIG_DIR
+# A token file a lane signs in from, in place of the login in its directory: empty (the default) = the directory's
+# own login. The pane's shell reads it into CLAUDE_CODE_OAUTH_TOKEN when it runs the launch line;
+# sala never reads the value.
+: "${SALA_LANE_SUBSCRIPTION2_TOKEN_FILE:=}"
+: "${SALA_LANE_SUBSCRIPTION3_TOKEN_FILE:=}"
 : "${SALA_LANE_SDK_PIN:=claude-agent-sdk==0.2.165}"                         # sdk: the SDK `uv run --with` fetches (the version smoke-tested)
 : "${SALA_LANE_SDK_CMD:=}"      # sdk: the driver's interpreter, in place of `uv run --quiet --no-project --with <pin> python -I` (tests: a stub SDK)
 : "${SALA_LANE_SDK_NOW:=}"      # sdk: the clock the credit record is read against (epoch seconds; tests), else now
@@ -5659,6 +5665,15 @@ lane_row() { local _l; _lane_row_r _l "${1:-}"; [ -n "$_l" ] && printf '%s\n' "$
 _lane_for_session_r() { local _fl; _lane_row_r _fl "${2:-}"; lane_known "$_fl" || _lane_pin_lane_r _fl "${2:-}"; if lane_known "$_fl"; then _lane_effective_r "$1" "$_fl"; else _lane_default_r "$1"; fi; }   # <var> <session>: its row, else its pin's lane (THE PINNED SESSIONS), else the default
 lane_for_session() { local l; _lane_for_session_r l "${1:-}"; printf '%s\n' "$l"; }   # <session> → the lane it launches on (its row, else its pin's lane, else the default; no session → the default; an sdk row after the window → its fallback)
 lane_dir() { local _n; _lane_norm_r _n "${1:-}"; case "$_n" in subscription-2) echo "$SALA_LANE_TEAM_DIR";; subscription-3) echo "$SALA_LANE_SUBSCRIPTION3_DIR";; esac; }   # <lane> → its config directory (subscription-2's: SALA_LANE_TEAM_DIR keeps its name)
+_lane_token_file_r() {  # <var> <lane> → the token file the lane's config names, or nothing
+    local _n; _lane_norm_r _n "${2:-}"
+    case "$_n" in
+        subscription-2) printf -v "$1" %s "$SALA_LANE_SUBSCRIPTION2_TOKEN_FILE" ;;
+        subscription-3) printf -v "$1" %s "$SALA_LANE_SUBSCRIPTION3_TOKEN_FILE" ;;
+        *) printf -v "$1" %s "" ;;
+    esac
+}
+lane_token_ok() { [ -f "$1" ] && [ -r "$1" ] && [ -s "$1" ]; }   # <file> → 0 when there is something to read in it
 lane_rc() { local _n; _lane_norm_r _n "${1:-subscription-1}"; case "$_n" in api|sdk|bedrock|aws-platform) return 1;; esac; return 0; }   # <lane> → 0 when a claude on it can have a Remote Control bridge (a claude.ai login behind it)
 lane_plain_path() { case "$1" in ''|*[!A-Za-z0-9/._~+-]*) return 1;; esac; return 0; }   # typed into a shell unquoted: mod_env_prefix's test
 lane_plain_word() { case "$1" in ''|*[!A-Za-z0-9._:+-]*) return 1;; esac; return 0; }   # a value typed unquoted after VAR= (a profile name, a region, a model id)
@@ -5694,7 +5709,21 @@ lane_check() {
         subscription-2|subscription-3)
              d=$(lane_dir "$_ln"); v=SALA_LANE_TEAM_DIR; [ "$_ln" = subscription-2 ] || v=SALA_LANE_SUBSCRIPTION3_DIR   # the config's name for the directory, as before the rename
              [ -n "$d" ] && [ -d "$d" ] || { echo "$(lane_shown "$_ln") lane: not configured — no config directory at ${d:-?} ($v; make one with: CLAUDE_CONFIG_DIR=${d:-<dir>} claude, and log in there once)"; return 1; }
-             [ -s "$d/.credentials.json" ] || { echo "$(lane_shown "$_ln") lane: $d is not signed in (no .credentials.json there) — log in once with: CLAUDE_CONFIG_DIR=$d claude"; return 1; }
+             local tf; _lane_token_file_r tf "$_ln"
+             # a named token file is the lane's sign-in: the directory's own login does not stand in for it
+             if [ -n "$tf" ]; then
+                 v=SALA_LANE_SUBSCRIPTION${_ln#subscription-}_TOKEN_FILE
+                 lane_token_ok "$tf" ||
+                     { echo "$(lane_shown "$_ln") lane: the token file $tf is missing," \
+                           "unreadable or empty ($v)"; return 1; }
+                 lane_plain_path "$tf" ||
+                     { echo "$_ln lane: the token file's path needs shell quoting:" \
+                           "a typed launch line cannot carry $tf"; return 1; }
+             else
+                 [ -s "$d/.credentials.json" ] ||
+                     { echo "$(lane_shown "$_ln") lane: $d is not signed in (no .credentials.json there)" \
+                           "— log in once with: CLAUDE_CONFIG_DIR=$d claude"; return 1; }
+             fi
              lane_plain_path "$d" || { echo "$_ln lane: the config directory's path needs shell quoting, which a typed launch line cannot carry: $d"; return 1; }
              return 0 ;;
         sdk) # the key and the workspace id as api's (read by the driver, not a shell), then what the pane program needs
@@ -5754,7 +5783,8 @@ lane_env_names() {
     case "$_ln" in
         api) printf 'ANTHROPIC_API_KEY'; [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf ' ANTHROPIC_CUSTOM_HEADERS'; echo ' ENABLE_PROMPT_CACHING_1H' ;;   # the last: a long-lived pane's line only, never a job (lane_env_prefix)
         sdk) printf 'ANTHROPIC_API_KEY'; [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf ' ANTHROPIC_CUSTOM_HEADERS'; echo ;;   # handed to the CLI by the driver, nothing on the typed line (no cache switch: the driver's own call)
-        subscription-2|subscription-3) echo CLAUDE_CONFIG_DIR ;;
+        subscription-2|subscription-3) local _tf; _lane_token_file_r _tf "$_ln"
+            echo CLAUDE_CONFIG_DIR${_tf:+ CLAUDE_CODE_OAUTH_TOKEN} ;;
         bedrock) echo AWS_PROFILE CLAUDE_CODE_USE_BEDROCK AWS_REGION ANTHROPIC_BEDROCK_REGION_PREFIX ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ENABLE_PROMPT_CACHING_1H_BEDROCK ;;   # no secret among them: the AWS keys are the profile's, read by the CLI; the last is for a long-lived pane only, never a job (lane_env_prefix)
         aws-platform) echo AWS_PROFILE CLAUDE_CODE_USE_ANTHROPIC_AWS ANTHROPIC_AWS_WORKSPACE_ID AWS_REGION ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ENABLE_PROMPT_CACHING_1H ;;   # no secret among them: the AWS keys are the profile's, read by the CLI; the last is for a long-lived pane only, never a job (lane_env_prefix)
     esac
@@ -5768,7 +5798,15 @@ SALA_SUBSCRIPTION_UNSET="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_
 lane_unset_names() {
     local _n; _lane_norm_r _n "${1:-}"
     case "$_n" in
-        subscription-1|subscription-2|subscription-3) echo "$SALA_SUBSCRIPTION_UNSET" ;;
+        subscription-1|subscription-2|subscription-3)
+            # once any lane names a token file, a lane without one drops a token the shell still holds, so only its
+            # own lane signs in with it
+            local _tf; _lane_token_file_r _tf "$_n"
+            if [ -z "$_tf" ] && [ -n "$SALA_LANE_SUBSCRIPTION2_TOKEN_FILE$SALA_LANE_SUBSCRIPTION3_TOKEN_FILE" ]; then
+                echo "$SALA_SUBSCRIPTION_UNSET CLAUDE_CODE_OAUTH_TOKEN"
+            else
+                echo "$SALA_SUBSCRIPTION_UNSET"
+            fi ;;
         aws-platform) echo CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY ;;
     esac
 }
@@ -5822,6 +5860,9 @@ lane_unset_args() { local n o="" names; names=$(lane_unset_names "${1:-}"); for 
 # subscription-1 and subscription-2 are subscriptions (billing=subscription) and get the 1 hour on their own; sdk's line is no `claude` line. Same `job` rule.
 # POSIX shells (bash, zsh, sh): `$(cat <path>)` inside double quotes is run by the pane's shell, so the value never appears
 # in what sala types or logs; the paths are absolute and unquoted (lane_check refused any that would need quoting).
+# <token file> [job] → the assignment in front of a token lane's line; a job gets no token (its words are printed and
+# passed as arguments, where a value must not be). It goes before `env`, so the value is in no argv.
+_lane_token_prefix() { [ -z "$1" ] || [ "${2:-}" = job ] || printf 'CLAUDE_CODE_OAUTH_TOKEN="$(cat %s)" ' "$1"; }
 lane_env_prefix() {
     local _ln; _lane_norm_r _ln "${1:-subscription-1}"
     case "$_ln" in
@@ -5829,8 +5870,12 @@ lane_env_prefix() {
               [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf 'ANTHROPIC_CUSTOM_HEADERS="anthropic-workspace-id: $(cat %s)" ' "$SALA_LANE_API_WORKSPACE_FILE"
               [ "${2:-}" = job ] || printf 'ENABLE_PROMPT_CACHING_1H=1 ' ;;
         subscription-1) printf 'env %s ' "$(lane_unset_args subscription-1)" ;;
-        subscription-2) printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-2)" "$SALA_LANE_TEAM_DIR" ;;   # lane_dir subscription-2, without the subshell
-        subscription-3) printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-3)" "$SALA_LANE_SUBSCRIPTION3_DIR" ;;
+        subscription-2) _lane_token_prefix "$SALA_LANE_SUBSCRIPTION2_TOKEN_FILE" "${2:-}"
+              # lane_dir's values, without the subshell
+              printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-2)" "$SALA_LANE_TEAM_DIR" ;;
+        subscription-3) _lane_token_prefix "$SALA_LANE_SUBSCRIPTION3_TOKEN_FILE" "${2:-}"
+              printf 'env %s CLAUDE_CONFIG_DIR=%s ' \
+                  "$(lane_unset_args subscription-3)" "$SALA_LANE_SUBSCRIPTION3_DIR" ;;
         bedrock) local _reg; _lane_field_r _reg bedrock region; printf 'AWS_PROFILE=%s CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=%s ANTHROPIC_BEDROCK_REGION_PREFIX=%s ANTHROPIC_DEFAULT_OPUS_MODEL=%s ANTHROPIC_DEFAULT_SONNET_MODEL=%s ANTHROPIC_DEFAULT_HAIKU_MODEL=%s ' \
                  "$SALA_LANE_BEDROCK_PROFILE" "$_reg" "$SALA_LANE_BEDROCK_PREFIX" "$SALA_LANE_BEDROCK_OPUS_MODEL" "$SALA_LANE_BEDROCK_SONNET_MODEL" "$SALA_LANE_BEDROCK_HAIKU_MODEL"
                  [ "${2:-}" = job ] || printf 'ENABLE_PROMPT_CACHING_1H_BEDROCK=1 ' ;;   # names and ids: lane_check refused any that needs quoting
@@ -5932,6 +5977,11 @@ lane_job_env() {
     lane_known "$_ln" || { echo "unknown lane '${1:-}' (one of: $SALA_LANES_KNOWN)"; return 1; }
     case "$_ln" in api|sdk) echo "the $_ln lane reads its key from a file in a shell and has no environment to hand a job"; return 1;; esac
     why=$(lane_check "$_ln") || { echo "$why"; return 1; }
+    local tf d; _lane_token_file_r tf "$_ln"; d=$(lane_dir "$_ln")
+    if [ -n "$tf" ] && ! [ -s "$d/.credentials.json" ]; then
+        echo "the $_ln lane signs in from a token file, which a job is not handed," \
+             "and $d holds no sign-in of its own"; return 1
+    fi
     prefix=$(lane_env_prefix "$_ln" job)   # job: without the pane-only 1-hour cache switch
     for w in $prefix; do   # unquoted on purpose: words only, no glob characters (lane_plain_word)
         if [ "$skip" = 1 ]; then skip=0; continue; fi
