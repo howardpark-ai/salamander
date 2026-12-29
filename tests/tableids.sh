@@ -70,7 +70,7 @@ echo "== the stuck handler's helper, which acts by name, gets only an operation 
 cp "$HOME/good" "$SALA_SESSIONS_FILE"
 (
     SALA_OP_STUCK=on; said=""; H="$HOME/handed"
-    op_helper() { : > "$H"; echo done; }; op_finish() { said="$2 $3"; }; op_say() { :; }; op_put() { :; }
+    op_helper() { : > "$H"; echo "done"; }; op_finish() { said="$2 $3"; }; op_say() { :; }; op_put() { :; }
     d=$(new demo-h 55555555-5555-4555-8555-555555555555)
     { printf 'id=5\nverb=retire\narg=demo-h\n'; op_sid_lines demo-h; } > "$SALA_OP_DIR/5.op"
     op_stuck 5 "lock held"; [ -e "$H" ] || exit 1
