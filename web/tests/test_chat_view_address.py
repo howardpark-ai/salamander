@@ -342,6 +342,6 @@ def test_the_root_is_served_as_the_one_page_with_no_redirect(client, monkeypatch
 
 def test_the_page_takes_its_default_from_the_one_function_and_a_saved_view_wins():
     app = APP_JS.read_text(encoding="utf-8")
-    assert app.count("SalaAddress.fallback(") == 2 and '"#sessions", false' not in app
+    assert app.count("SalaAddress.fallback(") == 3 and '"#sessions", false' not in app   # third: the app Back stack
     assert 'last === "#sessions" ? last : SalaAddress.fallback(' in app, "a saved view wins over the default"
     assert "SalaAddress.fallback(true)" in BOOT_JS.read_text(encoding="utf-8"), "the first paint holds for the same default"
