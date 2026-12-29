@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The lane fields (lib/common.sh "THE LANE FIELDS", lib/lane.sh --list / --json): what a lane
 # IS (provider, client, org, billing, plan, account, credential, region, status), apart from how it launches. Fields only:
-# nothing is launched and no lane changes. What is checked: every field of subscription-1, subscription-2, api, bedrock and aws-platform as the spec states it
+# nothing is launched and no lane changes. What is checked: every field of subscription-1, subscription-2, subscription-3, api, bedrock and aws-platform as the spec states it
 # (and the values in the spec's lists); an override from config (SALA_LANE_<ID>_<FIELD>) winning, and a value outside its
 # list flagged; an unknown word is no lane (lane_known fails; lane_check / `sala lane <word> …` / `lane default <word>` / spawn refuse it);
 # bedrock known, refused while its AWS profile is missing (the launch itself is tests/bedrocklane.sh); aws-platform known, refused while its workspace id is empty (tests/aws-platform-lane.sh); sdk folded into api as an ALIAS (accepted wherever it was, client
 # claude-agent-sdk, its SDK settings still its own); `sala lane --list` an aligned table, `--json` parsing with the same
-# five lanes and null for a field a lane leaves out, the no-argument table carrying it too; lanes.tsv unchanged in format
+# six lanes and null for a field a lane leaves out, the no-argument table carrying it too; lanes.tsv unchanged in format
 # and never rewritten by any read-only form or refusal (an unknown-word or sdk row stays byte for byte, the unknown row flagged under
 # the table and launched on the default). No tmux server is started: the private socket named below never exists, so the
 # table finds no panes and the live fleet is never asked. Isolated HOME. Usage: bash tests/lanefields.sh (exit 0 = pass; ~5 s)
@@ -43,6 +43,9 @@ want subscription-1 account unconfirmed;   want subscription-1 credential login;
 want subscription-2 id subscription-2;             want subscription-2 label Team;      want subscription-2 provider anthropic; want subscription-2 client claude-code
 want subscription-2 org unconfirmed;      want subscription-2 project "";      want subscription-2 billing subscription; want subscription-2 payment ""; want subscription-2 plan ""
 want subscription-2 account unconfirmed;  want subscription-2 credential login;  want subscription-2 region "";  want subscription-2 status inactive
+want subscription-3 id subscription-3;             want subscription-3 label "Ultra 2";   want subscription-3 provider anthropic; want subscription-3 client claude-code
+want subscription-3 org unconfirmed;      want subscription-3 project "";      want subscription-3 billing subscription; want subscription-3 payment ""; want subscription-3 plan ""
+want subscription-3 account unconfirmed;  want subscription-3 credential login;  want subscription-3 region "";  want subscription-3 status active
 want api id api;               want api label API;        want api provider anthropic;  want api client claude-code
 want api org unconfirmed;      want api billing usage;    want api payment prepaid;     want api plan ""
 want api account unconfirmed;   want api region "";  want api status inactive
@@ -54,10 +57,10 @@ want bedrock account unconfirmed;  want bedrock credential "AWS profile";  want 
 want aws-platform id aws-platform;  want aws-platform label "Claude Platform on AWS";  want aws-platform provider anthropic;  want aws-platform client claude-code
 want aws-platform org "AWS-linked Anthropic organization";  want aws-platform project "";  want aws-platform billing usage;  want aws-platform payment postpaid;  want aws-platform plan ""
 want aws-platform account unconfirmed;  want aws-platform credential "AWS profile";  want aws-platform region "";  want aws-platform status "not set up"
-[ "$SALA_LANES_DEFINED" = "subscription-1 subscription-2 api bedrock aws-platform" ] && ok "five lanes defined, in the spec's order" || bad "SALA_LANES_DEFINED: $SALA_LANES_DEFINED"
+[ "$SALA_LANES_DEFINED" = "subscription-1 subscription-2 subscription-3 api bedrock aws-platform" ] && ok "six lanes defined, in the spec's order" || bad "SALA_LANES_DEFINED: $SALA_LANES_DEFINED"
 [ "$SALA_LANE_FIELDS" = "id label provider client org project billing payment plan account credential region status" ] && ok "the field set and its order" || bad "SALA_LANE_FIELDS: $SALA_LANE_FIELDS"
 n=0; for l in $SALA_LANES_DEFINED; do p=$(lane_fields_problems "$l"); [ -z "$p" ] && n=$((n+1)) || bad "$p"; done
-[ "$n" = 5 ] && ok "every lane's defaults hold to the spec's lists (provider, client, billing, payment, plan, status; no plan on usage, no payment on a subscription)" || bad "problems in the defaults"
+[ "$n" = 6 ] && ok "every lane's defaults hold to the spec's lists (provider, client, billing, payment, plan, status; no plan on usage, no payment on a subscription)" || bad "problems in the defaults"
 lane_field subscription-1 nosuchfield >/dev/null 2>&1 && bad "an unknown field answered" || ok "an unknown field: refused"
 lane_field bogus org >/dev/null 2>&1 && bad "an unknown lane has fields" || ok "an unknown lane has no fields"
 
@@ -118,9 +121,9 @@ case "$SALA_LANE_SDK_PIN" in claude-agent-sdk==*) ok "SALA_LANE_SDK_PIN keeps it
 echo "== sala lane --list and --json"
 out=$("$SALA" lane --list 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(head -1 <<< "$out" | tr -s ' ' | cut -d' ' -f1-12)" = "ID LABEL PROVIDER CLIENT ORG PROJECT BILLING PLAN ACCOUNT CREDENTIAL REGION STATUS" ] && ok "--list: the header names the fields (payment folded into billing)" || bad "--list ($rc): $out"
-rows=$(grep -cE '^(subscription-1|subscription-2|api|bedrock|aws-platform) ' <<< "$out"); [ "$rows" = 5 ] && ok "--list: one row per lane" || bad "--list rows: $rows"
+rows=$(grep -cE '^(subscription-1|subscription-2|subscription-3|api|bedrock|aws-platform) ' <<< "$out"); [ "$rows" = 6 ] && ok "--list: one row per lane" || bad "--list rows: $rows"
 c1=$(awk 'NR==1 {print index($0, "PROVIDER")}' <<< "$out"); same=1
-for l in subscription-1 subscription-2 api bedrock aws-platform; do [ "$(awk -v l="$l" '$1==l {print index($0, "anthropic") + index($0, "amazon-bedrock")}' <<< "$out")" = "$c1" ] || same=0; done
+for l in subscription-1 subscription-2 subscription-3 api bedrock aws-platform; do [ "$(awk -v l="$l" '$1==l {print index($0, "anthropic") + index($0, "amazon-bedrock")}' <<< "$out")" = "$c1" ] || same=0; done
 [ "$c1" -gt 0 ] && [ "$same" = 1 ] && ok "--list: the columns line up (every provider starts under PROVIDER)" || bad "alignment: PROVIDER at $c1 / $out"
 grep -q 'usage (prepaid)' <<< "$out" && grep -q 'usage (postpaid)' <<< "$out" && grep -q 'subscription' <<< "$out" && grep -q 'not set up' <<< "$out" && ok "--list: billing with its payment, the plan, the status" || bad "--list content: $out"
 grep -q '^alias: sdk = api with client claude-agent-sdk' <<< "$out" && ok "--list: names the sdk alias" || bad "--list footer: $out"
@@ -128,10 +131,10 @@ grep -q '^⚠' <<< "$out" && bad "--list flags a default" || ok "--list: no warn
 out2=$(SALA_LANE_MAX_PROVIDER=bogus "$SALA" lane --list 2>&1); grep -q "^⚠ subscription-1 lane: provider 'bogus'" <<< "$out2" && ok "--list: a bad override is flagged under the table" || bad "--list with a bad override: $out2"
 [ "$(SALA_LANE_API_ORG=Example-Org "$SALA" lane --list 2>&1 | awk '$1=="api" && /Example-Org/ {f=1} END {print f+0}')" = 1 ] && ok "--list: a config override shows" || bad "--list override"
 json=$("$SALA" lane --json 2>&1); rc=$?
-JSON="$json" python3 - <<'PY' && ok "--json: valid JSON, five lanes, every field, null for what a lane leaves out, the sdk alias" || bad "--json ($rc): $json"
+JSON="$json" python3 - <<'PY' && ok "--json: valid JSON, six lanes, every field, null for what a lane leaves out, the sdk alias" || bad "--json ($rc): $json"
 import json, os
 d = json.loads(os.environ["JSON"])
-assert [l["id"] for l in d["lanes"]] == ["subscription-1", "subscription-2", "api", "bedrock", "aws-platform"], d["lanes"]
+assert [l["id"] for l in d["lanes"]] == ["subscription-1", "subscription-2", "subscription-3", "api", "bedrock", "aws-platform"], d["lanes"]
 f = "id label provider client org project billing payment plan account credential region status".split()
 assert all(list(l) == f for l in d["lanes"]), [list(l) for l in d["lanes"]]
 by = {l["id"]: l for l in d["lanes"]}
@@ -146,6 +149,8 @@ assert (b["provider"], b["billing"], b["payment"], b["account"], b["credential"]
        ("amazon-bedrock", "usage", "postpaid", "unconfirmed", "AWS profile", None, "not set up"), b
 assert (w["label"], w["provider"], w["client"], w["billing"], w["payment"], w["plan"], w["project"], w["credential"], w["region"], w["status"]) == \
        ("Claude Platform on AWS", "anthropic", "claude-code", "usage", "postpaid", None, None, "AWS profile", None, "not set up"), w
+s = by["subscription-3"]
+assert (s["label"], s["org"], s["billing"], s["plan"], s["credential"], s["status"]) == ("Ultra 2", "unconfirmed", "subscription", None, "login", "active"), s
 assert d["aliases"]["sdk"]["lane"] == "api" and d["aliases"]["sdk"]["client"] == "claude-agent-sdk" and d["default"] == "subscription-1"
 PY
 [ "$("$SALA" lane --list --json 2>&1 | head -c1)" = "{" ] && ok "--list --json is the JSON too" || bad "--list --json"

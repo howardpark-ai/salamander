@@ -50,7 +50,7 @@ eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   
 . "$LIB_COMMON"
 snapf() { local _f _o=""; for _f in "$@"; do _o="$_o|$(slurp "$_f")"; done; printf "%s" "$_o"; }   # the text of each file, to compare before and after
 STATE="$SALA_STATE_DIR"; mkdir -p "$STATE"
-S1=subscription-1; S2=subscription-2
+S1=subscription-1; S2=subscription-2; S3=subscription-3   # S3: the third subscription lane, its word ultra-2
 
 echo "== 1. the names"
 [ "$(lane_norm max)" = $S1 ] && [ "$(lane_norm team)" = $S2 ] && [ "$(lane_norm $S1)" = $S1 ] && [ "$(lane_norm $S2)" = $S2 ] && [ "$(lane_norm api)" = api ] \
@@ -68,14 +68,17 @@ case " $SALA_LANES_KNOWN $SALA_LANES_DEFINED " in *" max "*|*" team "*) bad "an 
     && ok "a config written before (SALA_LANE_MAX_ACCOUNT, SALA_LANE_TEAM_ORG) still counts for the new codes" || bad "the old config names"
 ( SALA_LANE_SUBSCRIPTION1_ACCOUNT=new@example.org; SALA_LANE_MAX_ACCOUNT=old@example.org; [ "$(lane_field $S1 account)" = new@example.org ] ) \
     && ok "the new variable wins over the old one" || bad "the new config name does not win"
-out=$(lane_check bogus 2>&1); grep -q "(one of: $S1 api $S2 sdk bedrock aws-platform)" <<< "$out" && ok "an unknown word lists the lanes by their new codes" || bad "unknown: $out"
+out=$(lane_check bogus 2>&1); grep -q "(one of: $S1 api $S2 $S3 sdk bedrock aws-platform)" <<< "$out" && ok "an unknown word lists the lanes by their new codes" || bad "unknown: $out"
 out=$("$SALA" lane --json 2>&1); python3 -I - "$out" <<'PY' && ok "lane --json: the ids are the new codes, no max or team id" || bad "lane --json"
 import json, sys
 d = json.loads(sys.argv[1]); ids = [r["id"] for r in d["lanes"]]
-assert ids == ["subscription-1", "subscription-2", "api", "bedrock", "aws-platform"], ids
+assert ids == ["subscription-1", "subscription-2", "subscription-3", "api", "bedrock", "aws-platform"], ids
 assert "max" not in ids and "team" not in ids
-assert [r["label"] for r in d["lanes"]][:2] == ["Ultra", "Team"], d["lanes"]
+assert [r["label"] for r in d["lanes"]][:3] == ["Ultra", "Team", "Ultra 2"], d["lanes"]
 PY
+
+[ "$(lane_norm ultra-2)" = $S3 ] && [ "$(lane_norm $S3)" = $S3 ] && lane_known ultra-2 && lane_known $S3 && [ "$(lane_field ultra-2 id)" = $S3 ] && [ "$(lane_varid $S3)" = SUBSCRIPTION3 ] \
+    && case " $SALA_LANES_KNOWN " in *" ultra-2 "*) false;; *" $S3 "*) true;; *) false;; esac && ok "ultra-2 is the word for subscription-3, which the lane lists name" || bad "subscription-3 names: $(lane_norm ultra-2) / $SALA_LANES_KNOWN"
 
 echo "== 2. the old words are read as the new codes"
 OLDSTAMP="2026-01-05T00:00:00Z"
@@ -150,7 +153,7 @@ echo "== 5. the display name"
 ( SALA_LANE_MAX_LABEL=Legacy; [ "$(lane_label $S1)" = Legacy ] ) && ok "the config written before (SALA_LANE_MAX_LABEL) still sets the name" || bad "old label name"
 ( SALA_LANE_SUBSCRIPTION2_LABEL="Second seat"; [ "$(lane_label team)" = "Second seat" ] ) && ok "SALA_LANE_SUBSCRIPTION2_LABEL sets the second lane's name" || bad "subscription-2 label"
 out=$("$SALA" lane --list 2>&1); grep -q 'Ultra' <<< "$out" && ok "sala lane --list shows the display name" || bad "lane --list: $out"
-out=$(SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane --list 2>&1); grep -q 'Zeta' <<< "$out" && ! grep -qw 'Ultra' <<< "$out" && ok "…and the setting changes what it shows, with no Ultra left" || bad "lane --list override: $out"
+out=$(SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane --list 2>&1); grep -q 'Zeta' <<< "$out" && ! grep -qw 'Ultra' <<< "${out//Ultra 2/}" && ok "…and the setting changes what it shows, with no Ultra left" || bad "lane --list override: $out"
 out=$(SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane help 2>&1; SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane nope 2>&1); ! grep -qw 'Ultra' <<< "$out" && ok "the lane usage text spells no display name of its own (Zeta set: no Ultra anywhere)" || bad "usage text spells Ultra"
 # the Python twin: from the state file, else by asking sala; the setting honoured either way
 "$SALA" lane names --write >/dev/null 2>&1
@@ -207,8 +210,9 @@ by = {r["code"]: r for r in d["lanes"]}
 assert by["subscription-1"] == {"code": "subscription-1", "display": "Ultra", "aliases": ["max"]}, by["subscription-1"]
 assert by["subscription-2"] == {"code": "subscription-2", "display": "Team", "aliases": ["team"]}, by["subscription-2"]
 assert by["api"]["aliases"] == [] and by["bedrock"]["aliases"] == [] and by["aws-platform"]["aliases"] == ["awsplatform"], by
+assert by["subscription-3"] == {"code": "subscription-3", "display": "Ultra 2", "aliases": ["ultra-2"]}, by["subscription-3"]
 PY
-out=$(SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane names --json 2>&1); grep -q '"code":"subscription-1","display":"Zeta"' <<< "$out" && ! grep -q Ultra <<< "$out" && ok "the setting shows in --json (Zeta, no Ultra)" || bad "lane names override: $out"
+out=$(SALA_LANE_SUBSCRIPTION1_LABEL=Zeta "$SALA" lane names --json 2>&1); grep -q '"code":"subscription-1","display":"Zeta"' <<< "$out" && ! grep -q Ultra <<< "${out//'"Ultra 2"'/}" && ok "the setting shows in --json (Zeta, no Ultra)" || bad "lane names override: $out"
 out=$("$SALA" lane names --bogus 2>&1); rc=$?; [ "$rc" != 0 ] && grep -q 'usage: salamander lane names' <<< "$out" && ok "an unknown flag prints the usage and fails" || bad "lane names --bogus ($rc): $out"
 "$SALA" lane --help --full 2>&1 | grep -q 'lane names' && ok "lane --help lists the names verb" || bad "lane --help does not list names"
 

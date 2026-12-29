@@ -50,7 +50,7 @@ def test_options_list_the_project_pages_and_what_the_form_offers(env):
     # every page under the page dirs, nested too, sorted by key; a README, a redirect or archive stub, a file outside the
     # dirs and a name that is no key are left out (pages.py's read_pages leaves them out as well)
     assert o["projects"] == [{"key": k, "title": t} for k, (t, _) in sorted(PAGES.items())]
-    assert o["dirs"] == ["projects", "example"] and o["lanes"] == ["subscription-1", "subscription-2", "api", "bedrock", "aws-platform"]   # sdk is not spawned
+    assert o["dirs"] == ["projects", "example"] and o["lanes"] == ["subscription-1", "subscription-2", "subscription-3", "api", "bedrock", "aws-platform"]   # sdk is not spawned
     assert o["efforts"] == ["low", "medium", "high", "xhigh", "max"] and o["nameMax"] == 48 and o["mandateMax"] == 20480
     assert o["error"] is None
 
