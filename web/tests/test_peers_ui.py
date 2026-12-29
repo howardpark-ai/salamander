@@ -145,11 +145,11 @@ def test_a_sent_line_stands_at_once_and_gives_way_to_the_conversation_s_copy(pag
 def test_a_refused_line_says_why_and_is_sent_again_on_retry(page):
     browser, url, fake = page
     fake.doc("/api/s/7/transcript", talk(("assistant", "one")))
-    fake.answers["POST /api/s/7/send"] = (409, {}, b'{"ok": false, "why": "dialog"}')
+    fake.answers["/api/s/7/send"] = (409, {}, b'{"ok": false, "why": "dialog"}')
     opened(browser, url, "one")
     press_enter(browser, "go on")
     until(browser, f"{SENT}.includes('the session is asking a question')")
-    del fake.answers["POST /api/s/7/send"]
+    del fake.answers["/api/s/7/send"]
     browser.evaluate("document.querySelector('#chat .peer-retry').click()")
     until(browser, f"{SENT}.includes('go onSent.')")
     assert len(fake.posted) == 2
@@ -187,3 +187,34 @@ def test_older_messages_stay_while_new_answers_keep_arriving(page):
     until(browser, "document.querySelector('#chat').textContent.includes('newer')")
     text = browser.evaluate("document.querySelector('#chat').textContent")
     assert text.index("long ago") < text.index("recent") < text.index("newer")
+
+
+def test_a_picture_is_attached_and_sent_from_the_box(page, tmp_path):
+    browser, url, fake = page
+    name = "a" * 32 + ".png"
+    fake.answers["/api/upload"] = (200, {}, json.dumps({"ok": True, "name": name}).encode())
+    browser.open(url + "/s/peer:" + KEY_)
+    browser.wait_ready()
+    until(browser, "!!document.querySelector('.peer-row .attach-btn')")
+    pick = (
+        "(async () => {{ const c = document.createElement('canvas'); c.width = c.height = 8;"
+        " const blob = await new Promise((r) => c.toBlob(r, {type!r}));"
+        " const d = new DataTransfer(); d.items.add(new File([blob], {file!r}, {{type: {type!r}}}));"
+        " const i = document.querySelector('.peer-row input[type=file]'); i.files = d.files;"
+        " i.dispatchEvent(new Event('change')); }})()"
+    )
+    browser.evaluate(pick.format(type="text/plain", file="notes.txt"))
+    until(browser, "document.querySelector('.peer-said').textContent.includes('Not attached')")
+    assert fake.posted == []
+    browser.evaluate(pick.format(type="image/png", file="shot.png"))
+    sendable = "!document.querySelector('#peer-send').disabled"
+    until(browser, "!!document.querySelector('.peer-band .chip:not(.uploading) img') && " + sendable)
+    browser.evaluate("document.querySelector('#peer-send').click()")
+    until(browser, "!document.querySelector('.peer-band .chip')")
+    until(browser, f"{SENT}.includes('[Image]Sent.')")
+    assert [p for p, _ in fake.posted] == ["/api/upload", "/api/s/7/send"]
+    assert fake.posted[0][1].startswith(b"\x89PNG")
+    assert fake.posted[1][1] == {"text": "", "sessionId": SID, "uploads": [name]}
+    said = talk(("user", "a question from there"), ("user", "[Image #1]"))
+    fake.doc("/api/s/7/transcript", said)
+    until(browser, "!document.querySelector('#chat .msg.pending')")

@@ -461,7 +461,9 @@ An empty or unreadable key file fails closed for this path only: no request pass
 A second machine of the same person can read this one's session list and chats with a key that opens nothing else. It is off by default.
 `SALA_PEER_KEY_FILE` names a file with the secret; the caller sends it in `X-Sala-Peer-Key`, and needs no owner address.
 
-With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain text (`web/docs/spec/peers.md`, *Typing*); off by default.
+With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain text (`web/docs/spec/peers.md`, *Typing*) and `POST /api/upload` for
+pictures to go with it: png, jpeg, gif or webp alone, judged by the bytes, within the image upload's size limit, stored under a name this machine
+chooses in its uploads folder; off by default.
 
 With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
 `GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in

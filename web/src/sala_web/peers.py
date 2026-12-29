@@ -38,10 +38,11 @@ from starlette.routing import Route
 
 from . import sessions as S
 from . import transcript as TR
-from .apphelpers import _cross_origin, _err
+from .appconst import IMAGE_TYPES, UPLOAD_RE
+from .apphelpers import _cross_origin, _err, image_type_of
 from .config import sala_setting
 from . import owner as OW
-from .peer_guard import is_peer, send_on, typed_refused
+from .peer_guard import is_peer, pictures_refused, send_on, typed_refused
 
 log = logging.getLogger("sala_web.peers")
 
@@ -50,6 +51,7 @@ LIST_EVERY = 10.0  # an older list answer is read again, behind the request that
 LIST_KEEP = 600.0  # how long the last good list stays up while the machine does not answer
 LIST_SECONDS = 8.0
 READ_SECONDS = 20.0
+UPLOAD_SECONDS = 60.0
 LIST_BYTES = 2 << 20
 READ_BYTES = 8 << 20
 SEND_BYTES = 16 << 10
@@ -126,7 +128,8 @@ def configured() -> list[Peer]:
     return list({p.label: p for p in found}.values())
 
 
-def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: bytes | None = None) -> tuple[int, dict]:
+def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: bytes | None = None,
+        content_type: str = "application/json") -> tuple[int, dict]:
     """One request to `peer`: (status, the JSON object it answered). Blocking. Failed for anything else."""
     try:
         key = Path(peer.key_file).expanduser().read_text().strip()
@@ -158,7 +161,7 @@ def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: by
                 "X-Sala-Peer-Key": key,
                 "Accept-Encoding": "identity",
                 "Connection": "close",
-                **({"Content-Type": "application/json"} if body is not None else {}),
+                **({"Content-Type": content_type} if body is not None else {}),
             },
         )
         r = conn.getresponse()
@@ -254,6 +257,10 @@ def clean_messages(msgs: list) -> list[dict]:
             continue
         blocks = [c for c in map(_block, m["blocks"][:MAX_BLOCKS]) if c]
         ts, uuid = m.get("ts"), m.get("uuid")
+        # a prompt that was pictures alone would be left out whole: the word stands for them, never their address
+        if m["role"] == "user" and not any(c["kind"] == "text" for c in blocks):
+            if any(isinstance(b, dict) and b.get("kind") == "image" for b in m["blocks"][:MAX_BLOCKS]):
+                blocks.append({"kind": "text", "text": "[Image]", "truncated": False})
         if blocks:
             out.append(
                 {
@@ -380,11 +387,26 @@ class Collector:
             "start": doc.get("start") is not False or cursor is None,
         }
 
-    async def send(self, key: str, text: str) -> tuple[int, dict]:
+    async def upload(self, key: str, data: bytes, ctype: str) -> tuple[int, dict]:
         peer, row = await self.find(key)
         if row["sleeping"] is not None:
             return 409, {"ok": False, "why": "notLive"}
-        body = json.dumps({"text": text, "sessionId": row["sessionId"]}).encode()
+        status, doc = await run_in_threadpool(
+            ask, peer, "POST", "/api/upload", UPLOAD_SECONDS, LIST_BYTES, data, ctype
+        )
+        log.info("peer upload peer=%s status=%d", peer.label, status)
+        name = doc.get("name")
+        # their name goes back to them in the send, so it is one the image upload makes or nothing
+        if status == 200 and isinstance(name, str) and UPLOAD_RE.fullmatch(name):
+            return 200, {"ok": True, "name": name}
+        return status if status in (413, 415, 507) else 502 if status >= 500 else 409, {"ok": False, "why": "refused"}
+
+    async def send(self, key: str, text: str, uploads: list[str]) -> tuple[int, dict]:
+        peer, row = await self.find(key)
+        if row["sleeping"] is not None:
+            return 409, {"ok": False, "why": "notLive"}
+        said = {"text": text, "sessionId": row["sessionId"], **({"uploads": uploads} if uploads else {})}
+        body = json.dumps(said).encode()
         status, doc = await run_in_threadpool(
             ask, peer, "POST", f"/api/s/{row['pid']}/send", READ_SECONDS, LIST_BYTES, body
         )
@@ -411,7 +433,7 @@ def may_see(owners, request: Request) -> bool:
     return (owners.gated() or OW.owners() is not None) and owners.is_admin(request)
 
 
-def routes(collector: Collector, owners) -> list[Route]:
+def routes(collector: Collector, owners, max_image: int) -> list[Route]:
     def admin(handler):
         """access.ADMIN again, here: the gate in front passes everyone while no list is set, and a peer's own key must
         never reach another peer."""
@@ -455,10 +477,39 @@ def routes(collector: Collector, owners) -> list[Route]:
         text = body.get("text") if isinstance(body, dict) else None
         if not isinstance(text, str):
             return _err(400, "text is a string")
-        if why := typed_refused(text):
+        uploads = body.get("uploads", [])
+        if why := pictures_refused(uploads):
+            return _err(400, why)
+        if uploads and not text.strip():
+            text = ""
+        elif why := typed_refused(text):
             return _err(400, why)
         try:
-            status, got = await collector.send(request.path_params["key"], text)
+            status, got = await collector.send(request.path_params["key"], text, uploads)
+        except Failed as e:
+            return _refusal(e)
+        return JSONResponse(got, status_code=status, headers=_NO_STORE)
+
+    async def post_upload(request: Request) -> Response:
+        """One picture for that machine's session, passed on as it is: the local upload's types and size limit."""
+        if not send_on():
+            return _err(403, "typing into another machine's session is off")
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if ctype not in IMAGE_TYPES or request.url.query:
+            return _err(415, "another machine takes png, jpeg, gif or webp images only", code="imageType", type=ctype)
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > max_image:
+                return _err(413, "that image is over the limit for one image", code="imageTooBig", limit=max_image)
+        if not raw:
+            return _err(400, "that image came through empty", code="empty")
+        if image_type_of(bytes(raw[:16])) != ctype:
+            return _err(415, f"the bytes are not a {ctype} image", code="imageType", type=ctype)
+        try:
+            status, got = await collector.upload(request.path_params["key"], bytes(raw), ctype)
         except Failed as e:
             return _refusal(e)
         return JSONResponse(got, status_code=status, headers=_NO_STORE)
@@ -467,4 +518,5 @@ def routes(collector: Collector, owners) -> list[Route]:
         Route("/api/peers", admin(get_peers)),
         Route("/api/peers/{key}/transcript", admin(get_transcript)),
         Route("/api/peers/{key}/send", admin(post_send), methods=["POST"]),
+        Route("/api/peers/{key}/upload", admin(post_upload), methods=["POST"]),
     ]

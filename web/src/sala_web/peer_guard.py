@@ -7,8 +7,8 @@ alone:
   - SALA_PEER_KEY_FILE names a file with the secret, re-read when its mtime changes. Unset, empty, unreadable, a wrong
     or repeated header, or the same
     secret as SALA_TRUSTED_PROXY_KEY_FILE: a bare 401. So emptying the file switches it off with no restart.
-  - With the right key, only the (method, route) pairs of ALLOWED are served, and SEND while SALA_PEER_SEND is on.
-    Everything else, every websocket included, gets a bare 403.
+  - With the right key, only the (method, route) pairs of ALLOWED are served, and those of WRITES while SALA_PEER_SEND
+    is on. Everything else, every websocket included, gets a bare 403.
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
 this one let it through: the key is
@@ -26,6 +26,7 @@ from starlette.routing import Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import owner as OW
+from .appconst import UPLOAD_RE
 from .config import sala_setting
 
 HEADER = "x-sala-peer-key"
@@ -36,8 +37,11 @@ SEND_ENV = "SALA_PEER_SEND"  # typing into a session, for both ends; off unless 
 SEND = (
     "POST",
     "/api/s/{pid:int}/send",
-)  # the one write, allowed only while SEND_ENV is on (routes_send.py holds a peer to plain text)
+)  # typing, allowed only while SEND_ENV is on (routes_send.py: plain text, pictures)
+UPLOAD = ("POST", "/api/upload")  # a picture to go with it, same setting (routes_upload.py: images only)
+WRITES = frozenset({SEND, UPLOAD})
 TYPED_MAX = 4000
+PICTURES_MAX = 8  # pictures in one message from another machine
 # a line that opens with one of these is a command of the program and not words to the session: a shell command, a
 # settings command, a memory
 # write, a task sent elsewhere
@@ -52,8 +56,8 @@ _HARNESS_TAG = re.compile(
     re.I,
 )
 
-# (method, the route's path as app.routes writes it). Each entry reads and writes nothing; the one write is SEND above,
-# behind its setting.
+# (method, the route's path as app.routes writes it). Each entry reads and writes nothing; the writes are WRITES above,
+# behind their setting.
 ALLOWED = frozenset(
     {
         ("GET", "/api/sessions"),  # the session list, each row with its state
@@ -100,6 +104,15 @@ def typed_refused(text: str) -> str | None:
     return None
 
 
+def pictures_refused(names: object) -> str | None:
+    """Why `names` may not go with another machine's message, or None: only names the image upload makes."""
+    if not isinstance(names, list) or not all(isinstance(n, str) and UPLOAD_RE.fullmatch(n) for n in names):
+        return "bad upload names"
+    if len(names) > PICTURES_MAX:
+        return f"at most {PICTURES_MAX} pictures in one message"
+    return None
+
+
 def key_matches(headers: Headers) -> bool:
     secret = OW.file_key(KEY_FILE_ENV, "the peer key is refused")
     sent = headers.getlist(HEADER)
@@ -118,7 +131,7 @@ class PeerGuard:
         for route in self.routes:
             if route.matches(scope)[0] is Match.FULL:
                 asked = (scope["method"], getattr(route, "path", ""))
-                return asked in ALLOWED or (asked == SEND and send_on())
+                return asked in ALLOWED or (asked in WRITES and send_on())
         return False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

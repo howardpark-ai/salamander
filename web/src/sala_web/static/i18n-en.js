@@ -326,7 +326,7 @@ window.SALA_I18N_EN = {
   "app.peer.lost": "The other machine is not answering. Trying again.",
   "app.peer.older": "Older messages",
   "app.peer.on": "On {machine} \u00b7 read-only",
-  "app.peer.onTyping": "On {machine} \u00b7 plain text only",
+  "app.peer.onTyping": "On {machine} \u00b7 text and pictures",
   "app.peer.refused": "Not sent: {reason}.",
   "app.peer.send": "Send",
   "app.peer.sent": "Sent.",

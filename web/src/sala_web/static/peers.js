@@ -51,7 +51,7 @@ const SalaPeers = (() => {
     layoutHeader();
   }
 
-  // the band in the composer's place: which machine, and, where typing is on, a box for plain text
+  // the band in the composer's place: which machine, and, where typing is on, a box for text and the composer's own attach part for pictures
   function paintBand() {
     const band = $("#peer-band");
     const machine = view.key.split(":")[1];
@@ -66,11 +66,18 @@ const SalaPeers = (() => {
     const box = el("textarea", { id: "peer-text", rows: "2", maxlength: "4000", "aria-label": tl("app.peer.box") });
     box.value = draft(key);
     box.addEventListener("input", () => draft(key, box.value));
+    const said = el("span", { class: "peer-said", role: "status" });
+    let att = null;
+    const ready = () => { send.disabled = !!att?.isUploading(); };
     const go = () => {
-      if (!box.value.trim() || !view?.messages) return;   // not before the conversation is read: what is in it now tells the sent one apart
-      post(key, box.value);
+      const uploads = att.getUploads().filter((u) => u.name).map((u) => u.name);
+      // not before the conversation is read: what is in it now tells the sent one apart
+      if (att.isUploading() || (!box.value.trim() && !uploads.length) || !view?.messages) return;
+      post(key, { text: box.value, uploads });
       box.value = "";
       draft(key, "");
+      att.clear();
+      said.textContent = "";
     };
     // as in the composer: Enter sends on a desktop; on a touch screen it is a new line. Never during an input method's composition
     box.addEventListener("keydown", (e) => {
@@ -79,7 +86,21 @@ const SalaPeers = (() => {
       go();
     });
     const send = el("button", { type: "button", id: "peer-send", text: tl("app.peer.send"), onclick: go });
-    band.replaceChildren(line, box, send);
+    const row = el("div", { class: "peer-row" }, box);
+    band.replaceChildren(line, row, said);
+    att = SalaAttach.create(row, {
+      endpoint: path(key) + "/upload",
+      fetch: apiFetch,
+      imagesOnly: true,
+      limits: { maxFiles: 8 },   // peer_guard.PICTURES_MAX
+      t: tl,
+      onChange: ready,
+      onStatus: (msg) => { said.textContent = typeof msg === "function" ? msg() : msg; },
+      onUnauthorized: () => window.SalaSignin?.check(),
+      dropTarget: row,
+      renderSend: (slot) => slot.append(send),
+    });
+    att.bindPaste(box);
   }
 
   const draftAt = (key) => "salaweb.peerdraft." + key;   // not the composer's key: it clears that one for a view whose editor is empty
@@ -92,8 +113,9 @@ const SalaPeers = (() => {
   }
 
   const idOf = (m) => m.uuid || m.ts + JSON.stringify(m.blocks);
-  const flat = (t) => t.replace(/[ \t]+$/gm, "").trim();
-  const typedIn = (m) => (m.role === "user" ? flat(m.blocks.filter((b) => b.kind === "text").map((b) => b.text).join("\n")) : "");
+  const typedIn = (m) => (m.role === "user" ? m.blocks.filter((b) => b.kind === "text").map((b) => b.text).join("\n") : "");
+  // a picture stands in a prompt as "[Image #N]" (or "[Image]", peers.py); the words around it are what was typed
+  const words_of = (t) => t.replace(/\[Image(?: #\d+)?\]/g, " ").replace(/\s+/g, " ").trim();
 
   // what was sent from here and is now in the conversation gives its place to the conversation's own copy. The same words first; else, as in a
   // local chat, a new message of the owner's takes the oldest one the machine accepted
@@ -105,7 +127,7 @@ const SalaPeers = (() => {
         if (!exact && p.status !== "sent") return true;
         const m = v.messages.find((x) => {
           const t = typedIn(x), id = idOf(x);
-          return t && !taken.has(id) && !p.seen.has(id) && !(Date.parse(x.ts) < p.at - 120000) && (!exact || t === flat(p.text));
+          return t && !taken.has(id) && !p.seen.has(id) && !(Date.parse(x.ts) < p.at - 120000) && (!exact || words_of(t) === words_of(p.text));
         });
         if (m) taken.add(idOf(m));
         return !m;
@@ -115,14 +137,14 @@ const SalaPeers = (() => {
     for (const p of waiting.get(v.key)) for (const id of taken) p.seen.add(id);
   }
 
-  function post(key, text, again) {
-    const p = again || { text, at: Date.now(), seen: new Set(view.messages.map(idOf)) };
+  function post(key, said, again) {
+    const p = again || { ...said, at: Date.now(), seen: new Set(view.messages.map(idOf)) };
     if (!again) waiting.set(key, [...(waiting.get(key) || []), p]);
     Object.assign(p, { status: "sending", why: "" });
     redraw(key, true);
     const run = async () => {
       try {
-        const r = await fetch("api/peers/" + encodeURIComponent(key.slice(5)) + "/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: p.text }) });
+        const r = await fetch("api/peers/" + encodeURIComponent(key.slice(5)) + "/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p.uploads.length ? { text: p.text, uploads: p.uploads } : { text: p.text }) });
         const d = await r.json().catch(() => ({}));
         // "duplicate": the machine typed these words a moment ago, so they are in
         if (r.ok || d.why === "duplicate") p.status = "sent";
@@ -148,10 +170,11 @@ const SalaPeers = (() => {
   }
 
   function pendingNode(p, v) {
-    const box = el("div", { class: "msg user local pending " + p.status }, el("div", { class: "bubble", text: p.text }));
+    const shown = [...p.uploads.map(() => "[Image]"), p.text].filter((x) => x.trim()).join("\n");
+    const box = el("div", { class: "msg user local pending " + p.status }, el("div", { class: "bubble", text: shown }));
     if (p.status === "failed") {
       box.append(el("div", { class: "note err", text: p.why }), el("div", { class: "note-actions" },
-        el("button", { type: "button", class: "peer-retry", text: tl("app.pend.retry"), onclick: () => post(v.key, p.text, p) }),
+        el("button", { type: "button", class: "peer-retry", text: tl("app.pend.retry"), onclick: () => post(v.key, p, p) }),
         el("button", { type: "button", text: tl("app.pend.dismiss"), onclick: () => { waiting.set(v.key, waiting.get(v.key).filter((x) => x !== p)); redraw(v.key); } })));
     } else box.append(el("div", { class: "note", text: tl(p.status === "sending" ? "app.pend.sending" : "app.peer.sent") }));
     return box;

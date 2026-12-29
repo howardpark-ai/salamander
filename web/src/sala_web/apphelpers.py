@@ -119,6 +119,19 @@ def safe_upload_name(raw: str) -> str:
     return (stem + ext).lstrip(".") or "file"
 
 
+def image_type_of(data: bytes) -> str | None:
+    """The image type (a key of IMAGE_TYPES) the first bytes are of, or None."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def valid_file_ref(ref: str) -> bool:
     """"<32 hex>/<name>" with a name that safe_upload_name() could have made: nothing else is a stored file."""
     folder, sep, name = ref.partition("/")
