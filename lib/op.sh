@@ -1195,7 +1195,7 @@ op_vm_start() {  # <id> — every VM asked in the background; op_vm_collect writ
     m=$(op_file "$id")
     if grep -q '^vmwords=' "$m"; then words=$(op_val "$id" vmwords); from=$(op_val "$id" vmfrom); else words=$(op_val "$id" words); from=$(op_val "$id" from); fi
     if grep -q '^vmflags=' "$m"; then read -r -a flags <<< "$(op_val "$id" vmflags)"; else mapfile -t flags < <(op_vals "$id" arg); fi
-    [ "$from" != "$_SALA_HN shell" ] || from=host-shell
+    [ "$from" != "$_SALA_HN shell" ] || from="host-shell"
     while IFS= read -r vm; do
         [ -n "$words" ] || { op_add "$id" vm "$vm: not asked: the operation carries no owner's words"; continue; }
         [[ $from =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || { op_add "$id" vm "$vm: not asked: --from is not a session name"; continue; }
@@ -2797,6 +2797,7 @@ op_dormant_why() {  # <id> → for a lane fallback, the one plain line that says
     if [ -z "$r" ]; then l=${a[1]:-}; [ -n "$l" ] && r=$(lane_state_field "$l" 3 2>/dev/null); r=$(op_plain "$r"); r=${r%.}; [ -z "$r" ] || r="reason: $r"; fi
     printf '%s\n' "$r"
 }
+OP_VM=()   # the linked VMs' lines for the post (op_finish fills it; a direct op_post has none)
 op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among them> <sessions, one per line> — the one post; OP_PF holds the failed or skipped sessions' lines (the cap counts only these), OP_PL the lines about no session
     local id="$1" st="$2" tot="$3" nf="$4" ss="$5" verb foot text step="" why x i=0 cap=5 logp rsn url cz
     verb=$(op_val "$id" verb); logp=$(op_oplog "$id"); logp=${logp/#"$HOME"/\~}; url=$(op_web_link "$id")

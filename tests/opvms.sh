@@ -54,7 +54,7 @@ lib_r common.sh
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"
 mval() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; sed -n "s/^$2=//p" "$f" 2>/dev/null; }
 run() { OUT=$("$SALA" "$@" 2>&1); RC=$?; }
-calls() { ls "$HOME/calls" 2>/dev/null | grep -c '\.argv$'; }
+calls() { local f n=0; for f in "$HOME/calls/"*.argv; do [ ! -e "$f" ] || n=$((n + 1)); done; echo "$n"; }
 reset() { rm -f "$HOME/calls/"* "$POSTS"; }
 peers() { local n out=""; for n in "$@"; do out+="${out:+,}{\"name\":\"$n\"}"; done; printf '{"peers":[%s]}\n' "$out" > "$HOME/peers.json"; }
 runner() {  # <id> — as the tick starts it: the marker running, the call in the unit sala-op-<id>
@@ -70,7 +70,7 @@ run op --plan recycle
 [ "$RC" = 0 ] && ! has "$OUT" "linked VM" && ok "--plan names no VM" || bad "unset plan: rc=$RC $OUT"
 enq recycle --from sala-test-asker --words "recycle claude"; U=$ID
 runner "$U"
-[ "$(mval "$U" state)" = done ] && [ "$(calls)" = 0 ] && ! has "$(mval "$U" result)" "linked VM" && ok "the run calls no VM and its result names none" || bad "unset run: $(mval "$U" state) $(mval "$U" result)"
+[ "$(mval "$U" state)" = "done" ] && [ "$(calls)" = 0 ] && ! has "$(mval "$U" result)" "linked VM" && ok "the run calls no VM and its result names none" || bad "unset run: $(mval "$U" state) $(mval "$U" result)"
 
 export SALA_OP_VM_RUN="$HOME/vm-run" SALA_OP_VM_TIMEOUT=8
 
@@ -90,7 +90,7 @@ ID=$(sed -n 's/^queued op \([0-9-]*\):.*/\1/p' <<< "$OUT" | head -1)
 [ "$RC" = 0 ] && [ -n "$ID" ] && [ "$(calls)" = 0 ] && ok "queued; nothing is sent at queue time" || bad "queue: rc=$RC $OUT"
 runner "$ID"
 R=$(mval "$ID" result)
-[ "$(mval "$ID" state)" = done ] && ok "the local recycle is done" || bad "state $(mval "$ID" state): $R / $OUT"
+[ "$(mval "$ID" state)" = "done" ] && ok "the local recycle is done" || bad "state $(mval "$ID" state): $R / $OUT"
 VID=$(sed -n 's/.*vm-a: queued (op \([0-9-]*\) there).*/\1/p' <<< "$R")
 [ -n "$VID" ] && ok "vm-a: queued, with its op id" || bad "vm-a: $R"
 has "$R" "vm-refuse: refused (exit 3); the VM's own text, unverified: refused the stub VM says no" && ok "vm-refuse: refused with the reason" || bad "vm-refuse: $R"
@@ -108,7 +108,7 @@ echo "== a marker that came from another machine does not fan out, even with the
 reset
 SALA_OP_NO_VMS=1 enq recycle --from sala-test-asker --words "recycle claude"; N=$ID
 runner "$N"
-[ "$(mval "$N" state)" = done ] && [ "$(calls)" = 0 ] && ! has "$(mval "$N" result)" "linked VM" && ok "no VM called" || bad "novms: calls=$(calls) $(mval "$N" result)"
+[ "$(mval "$N" state)" = "done" ] && [ "$(calls)" = 0 ] && ! has "$(mval "$N" result)" "linked VM" && ok "no VM called" || bad "novms: calls=$(calls) $(mval "$N" result)"
 
 echo "== ended before it asked"
 reset
