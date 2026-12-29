@@ -40,7 +40,8 @@ def test_without_such_a_record_the_row_is_as_before(front, vm):
     front.machines["vm-a"].row = None
     if vm:
         mark(front, vm)
-    assert [r.get("movedTo") for r in rows(front)] == [None, None]
+    # a mark for a linked VM hides the copy, and that VM answers without the session: nothing is made up for it
+    assert [r.get("movedTo") for r in rows(front)] == ([] if vm == "vm-a" else [None, None])
 
 
 @pytest.mark.parametrize("width", [390, 1280])

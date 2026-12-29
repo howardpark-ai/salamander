@@ -921,12 +921,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
     def moved_ids(label: str) -> set[str]:   # ids of this machine's that the VM `label` may claim: never one awake here
         names = VM.released().get(label) or set()
         home = PR.chat_home(settings.sala_state_dir)
-        chat = home.refs if home is not None and home.peer.label == label else frozenset()
+        home = home if home is not None and home.peer.label == label else None
+        chat = home.refs if home is not None else frozenset()
         live = S.read_live_sessions(settings)
         # asleep here and gone to `label`: released to it, the chat session, or one the move mark here names it for
         asleep = {x for s in S.read_sleeping_sessions(settings, live)
                   if s.name.lower() in names or MV.vm_of(settings.sleep_dir, s.session_id) == label
-                  or SR.name_in(s.name, chat) or s.agent_id in chat
+                  or (home is not None and home.holds(s))
                   for x in (s.session_id, s.agent_id) if x}
         awake = {x for s in live for x in (s.session_id, s.agent_id) if x}
         return (set(chat) | asleep) - awake
@@ -944,10 +945,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def remote_rows(request: Request, topic: str = "rows") -> tuple[list[dict], dict[str, str]]:
         if is_peer(request.scope) or not await run_in_threadpool(PR.may_see, owners, request):
             return [], {}
+        local = await run_in_threadpool(collector.local)
         if topic == "overview":
-            return collector.overview_rows(), collector.errors()
-        rows = collector.session_rows()
-        if home := PR.chat_home(settings.sala_state_dir):
+            return collector.overview_rows(local), collector.errors()
+        rows = collector.session_rows(local)
+        if home := await run_in_threadpool(PR.chat_home, settings.sala_state_dir):
             for r in rows:   # the chat session, in the VM: the page's own chat (static/address.js)
                 if r["host"] == home.peer.label and (SR.name_in(r["name"], home.refs) or r["sessionId"] in home.refs):
                     r["chat"] = r["chatHere"] = True
@@ -978,7 +980,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/tty-auth", owned(tty_auth)),   # what the proxy asks before it hands /tty/ to ttyd (docs/web-proxy.md)
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
-        *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads, remote_rows, address_rows),   # the read-only JSON APIs (routes_reads.py)
+        *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads, remote_rows, address_rows, owners),   # the read-only JSON APIs (routes_reads.py)
         # other machines' sessions (peers.py; off unless SALA_PEERS_FILE)
         *PR.routes(collector, owners),
         *FT.routes(settings),   # a session's terminal for another machine's page (farterm.py)
