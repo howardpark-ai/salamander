@@ -17,6 +17,7 @@ import fcntl
 import glob
 import json
 import os
+import pwd
 import re
 from pathlib import Path
 import select
@@ -28,6 +29,77 @@ import time
 import uuid
 
 import pytest
+
+# A temporary folder that outlives a killed run is removed by a later one: it is locked while its run lives, and marked.
+PROFILE_PREFIX = "sala-chrome-"
+CONFIG_PREFIX = "salaweb-test-config-"
+# a file in each folder made here, written once it is locked: the sweep removes no other folder
+PROFILE_MARK = "sala-test-profile"
+PROFILE_YOUNG = 60   # seconds: a folder this new may not be locked yet
+RUN_PREFIX = "sala-pt-"   # a run's tmp_path folders; short, for the unix sockets tests make under them
+# `python -c _REMOVER <pid> <folder>`: a process of its own that removes the folder once that one has ended, however
+# it ended
+_REMOVER = """
+import os, select, shutil, sys
+if os.fork():
+    os._exit(0)
+os.setsid()
+try:
+    select.select([os.pidfd_open(int(sys.argv[1]))], [], [])
+except ProcessLookupError:
+    pass
+shutil.rmtree(sys.argv[2], ignore_errors=True)
+"""
+
+
+def _sweep_profiles(root: str | None = None, prefix: str = PROFILE_PREFIX) -> None:
+    """Remove the folders made here (under `root`, else the temp folder) that no live test process holds locked."""
+    for d in Path(root or tempfile.gettempdir()).glob(prefix + "*"):
+        try:
+            if time.time() - d.lstat().st_mtime < PROFILE_YOUNG or not (d / PROFILE_MARK).is_file():
+                continue
+            fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:   # gone, or another account's
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.rmtree(d, ignore_errors=True)
+        except BlockingIOError:
+            pass
+        finally:
+            os.close(fd)
+
+
+def _new_folder(root: str, prefix: str) -> tuple[str, int]:
+    """A new folder under `root` and the locked descriptor that says this process is using it."""
+    _sweep_profiles(root, prefix)
+    path = tempfile.mkdtemp(prefix=prefix, dir=root)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    Path(path, PROFILE_MARK).touch()
+    return path, fd
+
+
+def _run_folder(prefix: str, root: str | None = None) -> str:
+    """A folder that lasts as long as this process: removed at exit, by a process of its own when a signal ends this one
+    (_REMOVER), and by a later run's sweep when both were killed."""
+    path, _lock = _new_folder(root or tempfile.gettempdir(), prefix)   # never unlocked: the lock ends with the process
+    owner = os.getpid()
+    # not at a forked child's exit
+    atexit.register(lambda: os.getpid() == owner and shutil.rmtree(path, ignore_errors=True))
+    if hasattr(os, "pidfd_open"):
+        subprocess.run([sys.executable, "-c", _REMOVER, str(owner), path], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return path
+
+
+@pytest.hookimpl(tryfirst=True)   # before pytest reads basetemp
+def pytest_configure(config):
+    """Without --basetemp pytest keeps the tmp_path folders of its last three runs (pytest-of-<user>/pytest-N): each run
+    gets a folder of its own instead, gone when it ends. A --basetemp that is given is left as it is."""
+    if not config.option.basetemp:
+        config.option.basetemp = os.path.join(_run_folder(RUN_PREFIX), "t")
+
 
 # The sala settings the pages read (sala_web.config.sala_setting) are fixed for the whole run, before sala_web is imported: not this
 # box's real ~/.config/salamander/config, whatever it sets. The zone is Asia/Dubai (UTC+4 all year, no daylight saving, whole hours)
@@ -46,8 +118,7 @@ os.environ["SALA_TZ"] = "Asia/Dubai"
 # file, so an empty config home that is removed when the run ends; the scope names the older tests were written against ("example
 # beta gamma") are the made-up fleet they assume, set here the way a config line would. test_scopes_brand.py sets its own.
 _REAL_XDG_CONFIG_HOME = os.environ.get("XDG_CONFIG_HOME")   # kept for guard_pattern, which reads the owner's deny file
-_CONFIG_HOME = tempfile.mkdtemp(prefix="salaweb-test-config-")
-atexit.register(shutil.rmtree, _CONFIG_HOME, True)
+_CONFIG_HOME = _run_folder(CONFIG_PREFIX)
 os.environ["XDG_CONFIG_HOME"] = _CONFIG_HOME
 os.environ["SALA_SCOPES"] = "example beta gamma"
 os.environ["SALA_DEFAULT_SCOPE"] = "gamma"
@@ -363,40 +434,65 @@ CHAT_READY = ("document.querySelectorAll('#chat > .msg').length >= 1 && !!state.
 # that needs an outside address answers it itself (Fetch.fulfillRequest), which is asked before the request leaves.
 OFFLINE_ARGS = ["--proxy-server=http://127.0.0.1:9"]
 
-# A Chromium given no --user-data-dir makes a `scoped_dir*` profile of its own under ~/.config and ~/.cache and leaves the cache there when it
-# closes (both folders when it is killed). Each launch gets its own temporary folder instead: close() removes it, and the next launch removes
-# one whose test process was killed before it could.
-PROFILE_PREFIX = "sala-chrome-"
-PROFILE_MARK = "sala-test-profile"   # a file in each folder made here, written once it is locked: the sweep removes no other folder
-PROFILE_YOUNG = 60   # seconds: a folder this new may not be locked yet
+# A Chromium given no --user-data-dir makes a `scoped_dir*` profile of its own under ~/.config and ~/.cache and leaves
+# the cache there when it closes (both folders when it is killed). Each launch gets its own folder instead: close()
+# removes it, a process of its own removes it when the run is killed (_LAUNCH), and the next launch removes one that
+# both missed.
+def _real_home() -> str:
+    return pwd.getpwuid(os.getuid()).pw_dir
 
 
-def _sweep_profiles() -> None:
-    """Remove the profile folders made here that no live test process holds locked."""
-    for d in Path(tempfile.gettempdir()).glob(PROFILE_PREFIX + "*"):
-        try:
-            if time.time() - d.lstat().st_mtime < PROFILE_YOUNG or not (d / PROFILE_MARK).is_file():
-                continue
-            fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except OSError:   # gone, or another account's
-            continue
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            shutil.rmtree(d, ignore_errors=True)
-        except BlockingIOError:
-            pass
-        finally:
-            os.close(fd)
+def profile_root(binary: str) -> str:
+    """Where a browser's profile folder goes: the temp folder. A snap's browser (its command is a link to `snap`) has a
+    private /tmp, so a profile named there is written where this process cannot see or remove it: it gets the snap's own
+    folder in the home instead."""
+    if os.path.basename(os.path.realpath(binary)) != "snap":
+        return tempfile.gettempdir()
+    root = os.path.join(_real_home(), "snap", os.path.basename(binary), "common")
+    os.makedirs(root, exist_ok=True)
+    return root
 
 
-def _new_profile() -> tuple[str, int]:
-    """A new profile folder and the locked descriptor that says this process is using it."""
-    _sweep_profiles()
-    path = tempfile.mkdtemp(prefix=PROFILE_PREFIX)
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    Path(path, PROFILE_MARK).touch()
-    return path, fd
+# What launches the browser: `python -c _LAUNCH <pipe in> <pipe out> <run's pid> <profile> <browser> <args...>`. It
+# puts the pipe ends on 3 and 4 and execs the browser: pass_fds alone leaves them at whatever numbers the parent had
+# free (under pytest, 8 and 11), a sh redirection cannot name a two-digit fd (dash: "Bad fd number"), and os.dup makes
+# non-inheritable fds (PEP 446), so 3 and 4 are made inheritable by hand. A browser exits when the pipe closes, which
+# a forked child of the run can prevent and a hung browser never sees. So on Linux it first forks a process that waits
+# for the run or the browser to end, kills the browser if the run ended, and removes the profile. That process has a
+# session of its own, so a kill of the run's process group leaves it. PR_SET_PDEATHSIG covers its own death, but not
+# for a snap's browser: the kernel drops it across the exec of a privileged program.
+_LAUNCH = """
+import ctypes, os, select, shutil, signal, sys, time
+r_in, w_out, run = (int(n) for n in sys.argv[1:4])
+profile, command = sys.argv[4], sys.argv[5:]
+browser = os.getpid()
+if hasattr(os, "pidfd_open") and not os.fork():
+    os.setsid()
+    os.close(r_in)
+    os.close(w_out)
+    ends = [os.pidfd_open(browser)]
+    try:
+        ends.append(os.pidfd_open(run))
+        if ends[1] not in select.select(ends, [], [])[0]:
+            select.select(ends[1:], [], [], 5)   # the browser ended first: a live run is closing it
+        signal.pidfd_send_signal(ends[0], signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    select.select(ends[:1], [], [])
+    for _ in range(20):   # its child processes may still be writing
+        shutil.rmtree(profile, ignore_errors=True)
+        time.sleep(0.1)
+        if not os.path.exists(profile):
+            break
+    os._exit(0)
+sys.platform == "linux" and ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+a, b = os.dup(r_in), os.dup(w_out)
+os.dup2(a, 3)
+os.dup2(b, 4)
+os.set_inheritable(3, True)
+os.set_inheritable(4, True)
+os.execv(command[0], command)
+"""
 
 
 def _page_font_script() -> str:
@@ -454,7 +550,7 @@ class CDP:
                 raise
             self._add_page_font()
             return
-        self.profile, self.profile_lock = _new_profile()
+        self.profile, self.profile_lock = _new_folder(profile_root(binary), PROFILE_PREFIX)
         self.p = self.w = self.r = None
         try:
             self._launch(binary, width, height, scrollbars, outside)
@@ -468,21 +564,11 @@ class CDP:
         args = [binary, f"--user-data-dir={self.profile}", "--headless=new", "--disable-gpu", "--no-sandbox", "--remote-debugging-pipe",
                 *([] if scrollbars else ["--hide-scrollbars"]), f"--window-size={width},{height}",
                 *([] if outside else OFFLINE_ARGS), "about:blank"]
-        # A small python puts the pipe ends on 3 and 4 and execs chromium: pass_fds alone leaves them at whatever
-        # numbers the parent had free (under pytest, 8 and 11), a sh redirection cannot name a two-digit fd (dash:
-        # "Bad fd number"), and os.dup makes non-inheritable fds (PEP 446), so 3 and 4 are made inheritable by hand.
-        # Chromium exits when the pipe closes, which a forked child of the run can prevent and a hung browser never
-        # sees: on Linux the kernel also kills it when this process dies (PR_SET_PDEATHSIG; it follows the launching
-        # thread, so launch from one that lasts).
-        wrap = ("import ctypes, os, signal, sys; "
-                "sys.platform == 'linux' and ctypes.CDLL(None).prctl(1, signal.SIGKILL); "
-                "a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2])); os.dup2(a, 3); os.dup2(b, 4); "
-                "os.set_inheritable(3, True); os.set_inheritable(4, True); os.execv(sys.argv[3], sys.argv[3:])")
         self.w, self.r = os.fdopen(w_in, "wb", 0), os.fdopen(r_out, "rb", 0)
         try:
-            self.p = subprocess.Popen([sys.executable, "-c", wrap, str(r_in), str(w_out), *args],
-                                      pass_fds=(r_in, w_out), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL)
+            launch = [sys.executable, "-c", _LAUNCH, str(r_in), str(w_out), str(os.getpid()), self.profile, *args]
+            self.p = subprocess.Popen(launch, pass_fds=(r_in, w_out), stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         finally:
             os.close(r_in)
             os.close(w_out)
