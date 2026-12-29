@@ -36,7 +36,8 @@ def registry(app, state: str) -> None:
 
 def stored(app, text: str) -> None:
     root = app.state.settings.sala_state_dir
-    CS.write_send(root, NAME, text, send="answer", owner="", ts_ms=1_767_225_660_000)
+    # an hour old, never a fixed date: the store's next write rolls lines older than CS.ROLL_DAYS out of the thread
+    CS.write_send(root, NAME, text, send="answer", owner="", ts_ms=int((time.time() - 3600) * 1000))
 
 
 def set_aside(app) -> None:
