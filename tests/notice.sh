@@ -225,6 +225,47 @@ out=$("$SALA" notice list --full | tail -1); [ "${out#    }" = "$(printf 'x%.0s'
 for n in $("$SALA" notice list --json | python3 -c 'import json, sys; print(*[d["id"] for d in json.load(sys.stdin)])'); do "$SALA" notice drop "$n" >/dev/null; done
 [ "$(count_notices)" = 0 ] && ok "cleaned up: no notice left" || bad "left over: $(slurp "$NF")"
 
+echo "== VMs (SALA_NOTICE_VMS): the line also goes to each live session of each named VM, through a stub client"
+CL="$HOME/client.py"; CALLS="$HOME/client.calls"
+cat > "$CL" <<'PY'
+import json, os, sys
+a = sys.argv[1:]
+with open(os.environ["CALLS"], "a") as fh:
+    fh.write(json.dumps([a, "STACKSHOT_CLIENT_PASS" in os.environ]) + "\n")
+board = a[a.index("--board") + 1] if "--board" in a else ""
+if a[:2] == ["get", "state-files"]:
+    if board == "down":
+        print("server not reached", file=sys.stderr); sys.exit(1)
+    rows = lambda *r: {"u%d" % i: x for i, x in enumerate(r)}
+    print(json.dumps({"fleet": {
+        "e": {"machine": {"fleet": "vm-one"}, "sessions": rows({"name": "alpha"}, {"name": "alpha"}, {"name": "ended", "gone": "2026-01-01T00:00:00Z"},
+              {"name": "asleep", "sleeping": "2026-01-01T00:00:00Z"}, {"name": "--board"}, {"name": "projects/demo"}, {"name": ""}, {"name": "beta"})},
+        "a": {"machine": {"fleet": "this-box"}, "sessions": rows({"name": "local"})}}}))
+elif a[0] == "message" and a[1] == "beta" and os.environ.get("REFUSE"):
+    print("refused: not passed on", file=sys.stderr); sys.exit(1)
+PY
+sent() { python3 -c 'import json, sys
+for l in open(sys.argv[1]):
+    a, p = json.loads(l)
+    if a[0] == "message": print(a[1], " ".join(a[3:]), p)' "$CALLS"; }
+vm_add() { : > "$CALLS"; CALLS="$CALLS" SALA_STACKSHOT_CLIENT="$CL" STACKSHOT_CLIENT_PASS=x SALA_NOTICE_VMS="$1" "$SALA" notice add "$2" --from tester 2>&1; }
+last_id() { "$SALA" notice list --json | python3 -c 'import json, sys; print(json.load(sys.stdin)[-1]["id"])'; }
+out=$(vm_add "vm-one" "stop all merges"); rc=$?
+[ "$rc" = 0 ] && [ "$(sent)" = "alpha --sender sala-notice --fyi False
+beta --sender sala-notice --fyi False" ] && ok "one message per live session: not ended, asleep, another box or an option-like name" || bad "vm send: rc=$rc $out / $(sent)"
+want="[sala notice $(last_id) from tester, until "
+python3 -c 'import json, sys; l = [a for a, _ in map(json.loads, open(sys.argv[1])) if a[0] == "message"][0]; sys.exit(not (l[2].startswith(sys.argv[2]) and l[2].endswith("] stop all merges")))' "$CALLS" "$want" \
+    && ok "the line names the notice, its sender and its end" || bad "line: $(cat "$CALLS")"
+out=$(vm_add "other:vm-one" "on another board"); rc=$?
+[ "$rc" = 0 ] && [ "$(sent | head -1)" = "alpha --sender sala-notice --fyi --board other False" ] && ok "board:machine asks and sends on that board" || bad "board: rc=$rc $(sent)"
+out=$(REFUSE=1 vm_add "vm-one down:vm-two no-such" "partly"); rc=$?
+[ "$rc" = 3 ] && [[ $out == *"VM vm-one: alpha"* ]] && [[ $out == *"vm-one: beta (refused: not passed on): NOT sent"* ]] && [[ $out == *"down:vm-two: its sessions could not be read (server not reached)"* ]] \
+    && [[ $out == *"no-such: the board lists no machine of that name"* ]] && [[ $out == *"posted on this machine"* ]] && ok "what was not sent is named, exit 3" || bad "partial: rc=$rc $out"
+[[ $("$SALA" notice list) == *partly* ]] && ok "the notice stays posted on this box" || bad "partly not posted"
+out=$(vm_add "" "local only"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$CALLS" ] && ok "no SALA_NOTICE_VMS: the client is not called" || bad "unset: rc=$rc $(cat "$CALLS")"
+for n in $("$SALA" notice list --json | python3 -c 'import json, sys; print(*[d["id"] for d in json.load(sys.stdin)])'); do "$SALA" notice drop "$n" >/dev/null; done
+
 echo "== the help text"
 out=$("$SALA" notice --help); [[ $out == *"sala notice add"* ]] && [[ $out == *"hook prompt"* ]] && ok "notice --help" || bad "help: $out"
 out=$("$SALA" hook 2>&1); [[ $out == *"salamander hook prompt"* ]] && ok "hook usage lists prompt" || bad "hook usage: $out"

@@ -42,6 +42,21 @@ the first 512 bytes of the hook input with the shell's own `read` and compares `
 deliver`), once. A notice is text any process of this user can write into every session's context, so it carries its sender and
 `--from` is required; `tests/notice.sh` covers it.
 
+**VMs with their own sala.** A notice lives on the machine it was added on. `SALA_NOTICE_VMS="[board:]machine …"` names the VMs that
+should hear it too: each entry is a machine's fleet name, with the board whose server it reports to (left out: this machine's own
+board). After `add` posts the notice here, `lib/noticerelay.py` reads that board's live sessions (`client.py get state-files`) and sends
+each one on those machines the line as a message (`client.py message … --fyi`, sender `sala-notice`, with this machine's token):
+`[sala notice <id> from <sender>, until <time>] <text>`. It takes the path every message to another machine takes, so the VM needs no
+setting, key or open port: its puller already asks the server for what waits. What differs from a local notice:
+
+- it starts a turn in an idle session, instead of waiting for the next tool call or prompt;
+- it goes to the sessions live at that moment only. A sleeping one is not woken and does not get it later, and a session started after it never does;
+- `--until` is only said in the line, and `drop` does not take a sent line back;
+- the server's own rules apply (a message to a front agent that is not for the owner is refused).
+
+A VM or session it could not reach is named on stderr and `add` exits 3: the notice is posted here, so adding it again would show it
+twice. Nothing is retried. Notices that sala posts itself (`sala where`) stay on their machine.
+
 ## Drain mode: a waiting session starts nothing new
 `salamander hook pre-tool` (PreToolUse, matcher `Bash|Agent|Task|Monitor`; `install.sh` says when the matcher is missing one) is the second half of the
 relaunch-waiting line `post-tool` tells a session once (*Recycle*, `docs/recycle.md`, "Drain mode"). While the flag under `waiting/<session id>` stands, the
