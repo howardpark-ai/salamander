@@ -92,7 +92,7 @@ from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
 from .peer_guard import PeerGuard
 from . import peers as PR
-from .prefix_header import PrefixHeader, chat_root_prefix
+from .prefix_header import PrefixHeader, chat_root_prefix, shell_routed
 from .screenrole import ScreenOnly
 from . import lanenames as LNM
 from . import lanes as LN
@@ -478,7 +478,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})}
 
     async def config(request: Request) -> Response:
-        return JSONResponse(await config_doc(), headers={"Cache-Control": "no-store"})
+        # shellPage: what the page writes its links to the full-size terminal with (prefix_header.shell_routed)
+        return JSONResponse({**await config_doc(), "shellPage": "/shell" if shell_routed(request) else "terminal"}, headers={"Cache-Control": "no-store"})
 
     async def avatar(request: Request) -> Response:
         got = (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).get(request.path_params["name"])   # only a file the folders list: the name is never a path

@@ -206,7 +206,7 @@ def test_upgrade_and_a_body_are_refused(env):
 
 
 @pytest.mark.parametrize("path", [
-    "/terminal", "/tty/", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f", "/api/push", "/api/push/key",
+    "/terminal", "/shell", "/tty/", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f", "/api/push", "/api/push/key",
     "/api/spawn", "/api/spawn/options", "/api/file-image/aaaa1111/bbbb2222/1/1", "/api/md-image/aaaa1111/bbbb2222/1/1", "/api/image", "/api/image/aaaa1111/bbbb2222/1",
     "/api/image/aaaa1111/bbbb2222/1/x", "/api/image/aaaa1111/bbbb2222/1/1/extra", "/api/image/../config/aaaa1111/1/1", "/api/image/zz/bbbb2222/1/1", "/api/bedrock-key", "/api/s/1/dialog", "/api/s/abc/transcript", "/api/s/1/send", "/api/machines", "/api/schedules/nightly/runs", "/api/usage/replies", "/api/usage/other", "/api/jobs/x/switch", "/api/lanes/ultra", "/jobs/nightly", "/usage/x", "/schedules/x",
     "/api/outbox/x", "/machines", "/new", "/s/a/b", "/api/config/x", "/static/../app.py", "/static/%2e%2e/app.py", "/static/a/../../x",
@@ -778,7 +778,7 @@ def test_a_refused_page_is_the_listed_shell_drawn_at_its_address(env, path, base
     assert (row["decision"], row["reason"], row["path"]) == ("sample", "page", path)
 
 
-@pytest.mark.parametrize("path", ["/terminal", "/tty", "/tty/ws", "/tty/token", "/tty/x", "/sample-shell/x", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f.txt",
+@pytest.mark.parametrize("path", ["/terminal", "/shell", "/tty", "/tty/ws", "/tty/token", "/tty/x", "/sample-shell/x", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f.txt",
                                   "/api/push/key", "/api/spawn", "/api/s/1/send", "/api/spawn/job/1", "/api/lanes/ultra/switch", "/sw.js",
                                   "/api/outbox/..", "/api/lanes/%2e%2e", "/api//machines", "/api/avatar/a%2fb"])
 def test_with_samples_on_everything_else_is_still_refused(env, path):

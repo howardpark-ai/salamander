@@ -44,6 +44,7 @@ PAGES = {
     "new": ("/new", "/new"),
     "side": ("/side", "/side"),
     "terminal": ("/terminal?arg=demo", "/terminal"),
+    "shell": ("/shell?arg=demo", "/shell"),
 }
 # the routes that show the chat (or a session's own view of it): no logo there, by the rule
 CHAT_VIEWS = {"/": "the root opens the chat (or the Overview when no chat session is set)", "/chat": "the chat view",
@@ -102,7 +103,7 @@ def _open(browser, served, monkeypatch, name, size, scheme="dark"):
         req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as r:
             assert json.load(r)["v3Advanced"] is True
-    if name == "terminal":
+    if name in ("terminal", "shell"):
         monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
         browser.width, browser.height = size
         browser.send("Page.enable")
@@ -139,8 +140,8 @@ FACTS = r"""(() => {
 
 
 # the bar's logo is drawn where the sidebar is not: a phone (the drawer is shut), and the terminal page (it has no sidebar). On a desktop the sidebar's wordmark is the logo (below).
-IN_BAR = [pytest.param(n, sz, id=f"{n}-{i}") for n in PAGES for sz, i in ((PHONE, "phone"), (DESKTOP, "desktop")) if sz == PHONE or n == "terminal"]
-ON_DESKTOP_SIDEBAR = [pytest.param(n, id=n) for n in PAGES if n != "terminal"]
+IN_BAR = [pytest.param(n, sz, id=f"{n}-{i}") for n in PAGES for sz, i in ((PHONE, "phone"), (DESKTOP, "desktop")) if sz == PHONE or n in ("terminal", "shell")]
+ON_DESKTOP_SIDEBAR = [pytest.param(n, id=n) for n in PAGES if n not in ("terminal", "shell")]
 
 
 @pytest.mark.parametrize("name, size", IN_BAR)

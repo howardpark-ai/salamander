@@ -36,7 +36,7 @@ SIDES: dict[str, str] = {
         # With Advanced off it reads the session registry to pick its redirect: with no registry every session's address lands on the chat.
         "/s/{name:path}",
         # The terminal and what the proxy asks before it hands over ttyd.
-        "/terminal", "/api/tty-auth",
+        "/shell", "/terminal", "/api/tty-auth",
         # Read sala's operation logs, and the app package published under sala's state folder.
         "/op", "/op/{id:path}", "/app-update/latest", "/app-update/apk",
         # Read the board with its token and address files (and the boards file), which a screen server does not hold: its key only asks

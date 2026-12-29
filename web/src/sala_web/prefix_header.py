@@ -20,6 +20,7 @@ from .config import header_prefix, request_prefix
 
 HEADER = "x-forwarded-prefix"
 CHAT_ROOT_HEADER = "x-forwarded-chat-root"
+SHELL_HEADER = "x-forwarded-shell"
 
 
 def trusted_prefix(conn: HTTPConnection) -> str | None:
@@ -38,6 +39,12 @@ def chat_root_prefix(conn: HTTPConnection) -> str | None:
     if conn.headers.get(CHAT_ROOT_HEADER) != "1":
         return None
     return trusted_prefix(conn) or None
+
+
+def shell_routed(conn: HTTPConnection) -> bool:
+    """True when the full-size terminal page's address is /shell: the trusted front server serves the pages at the root and says it routes /shell
+    there (`X-Forwarded-Shell: 1`). Else it stays "terminal" under the app's root."""
+    return conn.headers.get(SHELL_HEADER) == "1" and chat_root_prefix(conn) is not None
 
 
 class PrefixHeader:

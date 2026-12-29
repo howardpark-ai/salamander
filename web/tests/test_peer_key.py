@@ -159,7 +159,7 @@ def test_every_other_route_and_method_is_refused(env):
         ("GET", "/tty/"),
         ("GET", "/tty/ws"),
         ("GET", "/api/tty-auth"),
-        ("GET", "/terminal"),
+        ("GET", "/terminal"), ("GET", "/shell"),
         ("POST", "/api/shell/open"),
         ("POST", "/api/shell/keys"),
         ("GET", "/api/shell/keylog"),

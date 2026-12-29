@@ -114,6 +114,7 @@ const state = {
   tab: "chat",
   terminalUrl: ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)),   // "/tty/?arg=" at the root, under a path prefix the prefix first (the page's <base>); api/config's terminalUrl replaces it
   shellSession: "sala-shell",   // the Shell drawer's tmux session, from api/config (sala's SALA_SHELL_SESSION)
+  shellPage: "terminal",   // the full-size terminal page's address, from api/config
   host: "",             // this machine's short name, from api/config
   termLoadedFor: null,
   sending: false,
@@ -5540,6 +5541,7 @@ function reloadPage(cause) { perfMark("reload", { cause: cause || "unknown" }); 
 function applyConfig(c) {
   if (c.terminalUrl) state.terminalUrl = c.terminalUrl;
   if (c.shellSession) state.shellSession = c.shellSession;
+  if (c.shellPage) state.shellPage = c.shellPage;
   if (typeof c.host === "string") state.host = c.host;
   const cardsChanged = state.loginCard !== c.loginCard || state.usageCard !== c.usageCard;
   state.loginCard = c.loginCard; state.usageCard = c.usageCard;   // false: the card is off on this server and is never asked for
@@ -5944,7 +5946,7 @@ const shellOwner = () => document.documentElement.dataset.owner !== "0";
 const shellTitle = () => (state.host ? tl("app.shell.titleOn", { host: state.host }) : tl("common.shell"));
 function paintShellNames() {
   if (!shellDrawer.isConnected) return;   // with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
-  $("#shell-full").href = "terminal?arg=" + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
+  $("#shell-full").href = state.shellPage + "?arg=" + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
   $("#shell-chip").textContent = (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
   paintShellTip();
 }
@@ -6046,7 +6048,8 @@ function isShellLink(a) {
   try { u = new URL(a.href); } catch { return false; }
   const board = (($("#v3-board") || {}).dataset?.origins || "").split(" ");
   if (u.origin !== location.origin && !board.includes(u.origin.toLowerCase())) return false;
-  return [new URL("terminal", document.baseURI).pathname, "/sessions/terminal"].includes(u.pathname) && u.searchParams.get("arg") === state.shellSession;
+  const own = ["shell", "terminal"].map((p) => new URL(p, document.baseURI).pathname);
+  return [...own, "/shell", "/sessions/shell", "/sessions/terminal"].includes(u.pathname) && u.searchParams.get("arg") === state.shellSession;
 }
 function shellLinkClick(e) {
   if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;

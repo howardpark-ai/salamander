@@ -28,7 +28,7 @@ FRAME = "document.getElementById('board-frame')"
 # the frame holds the board's home, and no copy of this app
 BOARD_HOME = f"!!{FRAME}.contentDocument.getElementById('board-home') && !{FRAME}.contentDocument.getElementById('sidebar')"
 EMPTIED = f"{FRAME}.contentWindow.location.href === 'about:blank'"
-PAGES = re.compile(r"/(chat|overview|machines|usage|new|harness|side|find|board|jobs(/.*)?|s/.+|lane/.+)")
+PAGES = re.compile(r"/(chat|overview|machines|usage|new|harness|side|find|board|jobs(/.*)?|s/.+|lane/.+|shell)")
 BOARD = b'<!doctype html><title>board</title><h1 id="board-home">Board</h1><a id="to-chat" href="/chat">Chat</a> <a id="to-root" href="/">Home</a>'
 
 
@@ -42,7 +42,7 @@ def fronted(monkeypatch, tmp_path):
 
     def create(settings):
         app = real(settings)
-        extra = [(b"x-stackshot-proxy-key", KEY.encode()), (b"x-forwarded-prefix", b"/sessions"), (b"x-forwarded-chat-root", b"1")]
+        extra = [(b"x-stackshot-proxy-key", KEY.encode()), (b"x-forwarded-prefix", b"/sessions"), (b"x-forwarded-chat-root", b"1"), (b"x-forwarded-shell", b"1")]
 
         async def answer(send, status, headers=(), body=b""):
             await send({"type": "http.response.start", "status": status, "headers": list(headers)})
@@ -74,7 +74,7 @@ def fronted(monkeypatch, tmp_path):
                 if path != "/favicon.ico":
                     seen["outside"].append(path)
                 return await answer(send, 404)
-            inner["headers"] = [h for h in scope["headers"] if h[0] not in (b"x-stackshot-proxy-key", b"x-forwarded-prefix", b"x-forwarded-chat-root")] + extra
+            inner["headers"] = [h for h in scope["headers"] if h[0] not in (b"x-stackshot-proxy-key", b"x-forwarded-prefix", b"x-forwarded-chat-root", b"x-forwarded-shell")] + extra
 
             async def noted(message):
                 if message["type"] == "http.response.start" and message["status"] == 200 and path.startswith("/sessions/"):
@@ -104,7 +104,7 @@ def test_the_chat_at_the_root_takes_its_assets_and_data_from_under_the_prefix(pa
     assert page.evaluate("document.baseURI").endswith("/sessions/")
     assert "/sessions/static/app.js" in fronted["under"] and "/sessions/api/chat" in fronted["under"], fronted["under"]
     assert page.evaluate("document.querySelector('#side-ovw').getAttribute('href')") == "/overview"
-    assert page.evaluate("document.querySelector('#shell-full').pathname") == "/sessions/terminal"
+    assert wait_for(page, "document.querySelector('#shell-full').pathname === '/shell'"), page.evaluate("document.querySelector('#shell-full').href")
     assert fronted["outside"] == [], "every asset and fetch was asked for under /sessions/"
 
     page.evaluate("go('#sessions'); ''")

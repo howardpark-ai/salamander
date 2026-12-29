@@ -25,7 +25,7 @@ from . import sessions as S
 from . import wheresight as WS
 from .apphelpers import _read_prefs
 from .config import chat_session, prefix_or
-from .prefix_header import chat_root_prefix
+from .prefix_header import chat_root_prefix, shell_routed
 
 # The pages at the root of the address (prefix_header.chat_root_prefix): the first segment of each page's address there. "find" is the search page,
 # /search being the board's at the root; _NEW_NAMES is what an older name of a page under the app's root moved to.
@@ -96,7 +96,8 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         # ui "v3" (every view of the page): the page's <html data-ui> and its v3 script and style sheet
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
         if "arg" in request.query_params:
-            return RedirectResponse(prefix_or(settings.path_prefix) + "/terminal?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
+            to = "/shell" if shell_routed(request) else prefix_or(settings.path_prefix) + "/terminal"
+            return RedirectResponse(to + "?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
         WS.note(request, settings)   # `sala where`: the box this visit came from (wheresight.py); background, throttled, never fails the page
         # every view's address serves this page. s/<name> and lane/<id> are a folder below the app's root, so the page's <base> climbs back up;
         # counted on the path as sent, where a %2F inside a name is no step
@@ -205,7 +206,15 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         WS.note(request, settings)
         name = request.query_params.get("arg") or ("ui.hdr.terminal", {})   # the owner's route: the session it names is his to see
         admin = await run_in_threadpool(owners.is_admin, request)   # its fixed rail has the Machines and Usage links
-        return _page("terminal.html", pages=bool(chat_root_prefix(request)), title=name, admin=admin)   # the terminal stays under the app's root; its links to the pages move
+        pfx = chat_root_prefix(request)   # at /shell the page is outside the app's root, so <base> names that root, as for the chat
+        return _page("terminal.html", base=pfx + "/" if pfx else "./", pages=bool(pfx), title=name, admin=admin)   # the terminal stays under the app's root; its links to the pages move
+
+    async def old_terminal_page(request: Request) -> Response:
+        # /terminal?arg=<session> is the address of before: where the front server routes /shell it answers 301 there, the query as sent. With no
+        # ?arg= (a bare /shell is the front server's own page for a person's shell), and everywhere else, it is still the page
+        if "arg" not in request.query_params or not shell_routed(request):
+            return await terminal_page(request)
+        return RedirectResponse("/shell?" + request.scope["query_string"].decode("latin-1"), status_code=301, headers={"Cache-Control": "no-store"})
 
     return [
         Route("/", root_page),
@@ -220,6 +229,7 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         Route("/old/{rest:path}", to_root),
         Route("/v3", to_root),
         Route("/v3/{rest:path}", to_root),
-        Route("/terminal", owned(terminal_page)),
+        Route("/shell", owned(terminal_page)),
+        Route("/terminal", owned(old_terminal_page)),
         Route("/chat", chat_page),
     ]
