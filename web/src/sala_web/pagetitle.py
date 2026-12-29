@@ -134,7 +134,10 @@ def page(path: str, query: str, *, owner: bool, advanced: bool, registry: Path, 
     if head == "s":
         return _session(rest, registry)
     if head == "overview":
-        return ("common.overview", {})
+        # the page sends an account with no Usage analysis to the Agents page
+        return ("common.overview", {}) if owner else ("ui.ov.agents", {})
+    if head == "agents":
+        return ("ui.ov.agents", {}) if advanced or not owner else ("common.overview", {})
     if head == "machines":
         return ("common.machines", {}) if advanced else fallback
     if head == "usage":

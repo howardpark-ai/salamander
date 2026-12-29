@@ -105,7 +105,7 @@ def test_the_plan_name_is_on_the_details_page_and_not_on_the_overview(world, pag
         browser.evaluate(f"location.hash = '#lane={lane}'")
         assert wait_for(browser, f"document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .lane-{lane}:not(.q-pending)')")
         assert browser.evaluate("[...document.querySelectorAll('#ld-usage .q-head .q-plan')].map((p) => p.textContent)") == [plan], lane
-        browser.evaluate("location.hash = '#sessions'")
+        browser.evaluate("location.hash = '#overview'")
         assert wait_for(browser, "!document.body.classList.contains('lane-open')")
 
 

@@ -4,7 +4,7 @@ A figure such as "$3.11" must not show gaps between its digits. A figure that st
 line up with, is set in proportional digits, because `font-variant-numeric: tabular-nums` sets every digit in a slot as wide as the widest
 and a narrow "1" then reads as spaced out. Tabular digits are for numbers that line up in a column.
 
-Alone, so proportional: the phone strip's chips (`.q-chip`), the tabs' counts (`.ov-n`) and the figures of the lane's details page (`#ld-usage .c-v`).
+Alone, so proportional: the phone strip's chips (`.q-chip`) and the figures of the lane's details page (`#ld-usage .c-v`).
 In a column, so tabular: the quota rows' percents (`.q-pct`, stacked and right-aligned), the Overview cards' amounts (`#q-cards .c-v`, right-aligned
 in one column: test_lane_card_amounts_ui.py), the models' and sessions' amounts and shares (`.s-usd`, `.s-share`).
 
@@ -30,7 +30,7 @@ READ = """(sels) => Object.fromEntries(sels.map((s) => { const els = [...documen
   return [s, { n: els.length, styles: [...new Set(els.map((e) => getComputedStyle(e).fontVariantNumeric))] }]; }))"""
 
 # alone: proportional
-LONE = [".ov-n"]
+LONE = []
 CHIP = "#q-chips .q-chip"   # the phone strip (sessions.css draws it at 760 px and narrower): measured there
 # in a column: tabular
 COLUMN = ["#q-cards .q-row .q-pct", "#q-cards .c-v"]
@@ -42,7 +42,7 @@ def read(browser, sels: list[str]) -> dict:
 
 @pytest.mark.parametrize("width", [1280, 390])
 def test_a_lone_figure_has_proportional_digits_and_a_column_keeps_tabular(world, page, browser, width):
-    open_with(browser, lambda: adv(page()), answers(), width=width)   # the tabs' counts (.ov-n) are Advanced's
+    open_with(browser, lambda: adv(page()), answers(), width=width)
     assert wait_for(browser, "document.querySelectorAll('#q-chips .q-chip').length > 0 && !!document.querySelector('#q-cards .q-row .q-pct')")
     lone = LONE + ([CHIP] if width <= 760 else [])
     got = read(browser, lone + COLUMN)

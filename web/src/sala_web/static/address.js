@@ -2,12 +2,13 @@
 /* The page's addresses. Each view has a path of its own under the app's root, and the page's code names a view by a short "#..." form:
 
      view form                  address
-     #sessions                  overview
+     #sessions                  agents
+     #overview                  overview
      #machines, #usage,         machines, usage,
      #new, #harness             new, harness
      #jobs                      jobs
      #job=<name>[&on=<machine>] jobs/<name>[/on/<machine>]         (a job's own page: its run history)
-     (#list, list               read as #sessions: the Session list of before is the Agents tab)
+     (#list, list               read as #sessions: the Session list of before is the Agents page)
      (#schedules, schedules     read as #jobs: the Overview's Schedules tab of before is the Jobs page)
      #s=<name>                  s/<name> in Advanced; outside it chat or s/<the session's id> (`named` below)
      #chat                      chat                (the page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
@@ -113,7 +114,7 @@ window.SalaHost = SalaHost;
   const html = document.documentElement;
   const UI = html && html.dataset ? html.dataset.ui : "";
   const V3 = UI === "v3";
-  const PLAIN = new Map([["#sessions", "overview"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
+  const PLAIN = new Map([["#sessions", "agents"], ["#overview", "overview"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
   const SHELL_PAGE = ROOT_PAGES && !!(html && html.dataset) && html.dataset.shell !== undefined;   // the terminal page is a view at /shell?arg=
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
@@ -131,7 +132,7 @@ window.SalaHost = SalaHost;
   function under(view) {
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
-    if (view === "#list") return "overview";
+    if (view === "#list") return "agents";
     if (view === "#schedules") return "jobs";
     if (view === "#chat") return V3 ? "chat" : null;   // the chat view is a view of the page: the session's own address is its plain view
     const own = (t) => t.replace(/#/g, "%23");
@@ -180,7 +181,7 @@ window.SalaHost = SalaHost;
   }
 
   // with data-pages: the path of one of this page's own addresses at the root, less its "/"; null for any other (the bare root and the board's pages)
-  const AT_ROOT = /^(chat|overview|machines|usage|new|harness|side|find|board|jobs|(s|lane|jobs)\/.+)$/;
+  const AT_ROOT = /^(chat|agents|overview|machines|usage|new|harness|side|find|board|jobs|(s|lane|jobs)\/.+)$/;
   const atRoot = (at) => (ROOT_PAGES && (AT_ROOT.test(at.pathname.slice(1)) || (at.pathname === "/shell" && ofPath("shell", at) !== null)) ? at.pathname.slice(1) : null);
   // the path of an address as ofPath reads it: under the app's root, or one of the pages at the root
   const restOf = (at) => { const top = root().pathname; return at.pathname.startsWith(top) ? at.pathname.slice(top.length) : atRoot(at); };
@@ -233,7 +234,7 @@ window.SalaHost = SalaHost;
 
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat
      view when a chat session is configured (`chat`), else the Overview. */
-  const fallback = (chat) => (V3 && chat === true ? "#chat" : "#sessions");
+  const fallback = (chat) => (V3 && chat === true ? "#chat" : "#overview");
 
   // with data-pages: the view of one of this page's own addresses (never the bare root), whatever its query; null otherwise. A document at one
   // inside the board's frame is this app inside itself (app.js boardSync)

@@ -56,7 +56,7 @@ let openedView = "";
   const device = window.matchMedia("(max-width: 760px)").matches ? "phone" : "desktop";
   const headless = !!navigator.webdriver || /HeadlessChrome/.test(navigator.userAgent);   // a check's or a lab's browser, not a person's
   // a view's route by a fixed list of names: nothing of its query, id or title can come through
-  const ROUTES = { s: "session", sessions: "overview", chat: "chat", board: "board", side: "side", search: "search", lane: "lane", jobs: "jobs", job: "job", machines: "machines", usage: "usage", new: "new", harness: "harness" };
+  const ROUTES = { s: "session", sessions: "agents", overview: "overview", chat: "chat", board: "board", side: "side", search: "search", lane: "lane", jobs: "jobs", job: "job", machines: "machines", usage: "usage", new: "new", harness: "harness" };
   const route = (view) => (view === "" ? "home" : ROUTES[(/^#([a-z]+)/.exec(view) || [])[1]] || "other");
   let long = 0, longMs = 0, sent = false;
   try {
@@ -89,7 +89,7 @@ let openedView = "";
   const late = setTimeout(() => send("late"), 60000);
   try {   // told of the mark, not polling for it
     new PerformanceObserver((l) => {
-      const own = route(openedView || landed) + ":painted";   // a session's or the chat's is its history
+      const page = route(openedView || landed), own = (page === "agents" ? "overview" : page) + ":painted";   // a session's or the chat's is its history; the sessions table's marks keep the name "overview"
       if (l.getEntries().some((e) => e.name === "history:painted" || e.name === own)) send("painted");
     }).observe({ type: "mark", buffered: true });
   } catch { /* no mark observer: sent when hidden, left or late */ }
@@ -3050,10 +3050,11 @@ function jobHashMachine(h = here()) {   // the machine a job's address names (#j
 }
 const jobsHash = (h = here()) => h === "#jobs" || jobHashName(h) !== null;
 const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.board.src(h);   // a page of the board, shown in the shell's frame (showBoardPage); with no board on this page's origin the address is no view, and opens the default
-const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
-const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
-const overviewHash = () => here() === "#sessions" || machinesHash() || usageHash();   // any of the Overview's three tabs
-const TAB_HASH = { sessions: "#sessions", machines: "#machines", usage: "#usage" };    // each tab's link
+const machinesHash = (h = here()) => h === "#machines";            // the Machines page
+const usageHash = (h = here()) => h === "#usage";                    // the Usage analysis page
+const agentsHash = (h = here()) => h === "#sessions";                // the Agents page
+const PAGE_HASHES = ["#overview", "#sessions", "#machines", "#usage"];   // the four pages of the one pane (#overview-pane)
+const overviewHash = () => PAGE_HASHES.includes(here());
 // /lane/<id>: a lane's details page, a view of the Overview's pane; null for any other view
 function laneHashId(h = here()) {
   const m = /^#lane=([^&]*)$/.exec(h);
@@ -3097,9 +3098,11 @@ function route() {
   else if (overviewFamily()) {
     if (!document.body.classList.contains("overview-open")) showOverview();
     overview.showLane(laneHashId());  // a lane's details page, or (null) the Overview itself
-    // /machines and /usage open the Overview on their tabs
-    setOverviewTab(laneHashId() !== null ? "sessions" : machinesHash() ? "machines" : usageHash() ? "usage" : window.SalaV3Advanced ? SalaV3Advanced.home() : "sessions");   // no tab named: the first one the page has (v3-advanced.js: with Advanced off, Usage analysis)
+    // a lane's page is drawn over the Agents list; the Overview draws the Usage analysis
+    if (laneHashId() === null) overviewView = here();
+    setOverviewTab(laneHashId() !== null || agentsHash() ? "sessions" : machinesHash() ? "machines" : "usage");
     setOverviewTitle();
+    window.SalaV3Rail?.paint();   // a page of the same pane: the menu's current row moves
   } else selectSession(hashName());
   if (overviewHash() || hashName()) rememberView(here());
 }
@@ -3155,7 +3158,7 @@ function go(hash) {
   }
   if (IN_APP && hash !== here()) { appGo(hash); return; }
   if (hash === here()) { route(); return; }  // where we are already
-  const fromOverview = Object.values(TAB_HASH).includes(shownHash());
+  const fromOverview = PAGE_HASHES.includes(shownHash());
   navWrite({ layers: [], idx: ++nav.idx, under: shownHash() }, hash, true);
   // a lane's page opened from the Overview: the entry under it is the Overview, so its Back button is the browser's Back
   nav.laneIdx = fromOverview && laneHashId(hash) !== null ? nav.idx : -1;
@@ -3280,7 +3283,7 @@ const shownHash = () => (document.body.classList.contains("new-open") ? (sideHas
   : document.body.classList.contains("jobs-open") ? (jobHashName() !== null ? here() : "#jobs")
   : document.body.classList.contains("board-open") ? boardAt
   : document.body.classList.contains("overview-open")
-  ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
+  ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : overviewView)
   : (state.selected ? (V3 && state.chatOpen ? "#chat" : "#s=" + encodeURIComponent(state.selected)) : ""));
 window.addEventListener("popstate", (e) => {
   const was = nav.cur;
@@ -3466,8 +3469,6 @@ function showOverview() {
   markBoardView(false);
   setOverview(true);
   renderSidebar();
-  setTitle(tl("common.overview"));
-  $("#title .name").textContent = tl("common.overview");
   clearHeaderBadges();
   layoutHeader();
   updateJump();
@@ -3757,44 +3758,30 @@ SalaI18n.onChange(() => {
   if (asleep) paintSleeping(asleep);
   for (const p of state.pending) redrawPending(p);
 });
+const PAGE_TITLES = { "#overview": "common.overview", "#sessions": "ui.ov.agents", "#machines": "common.machines", "#usage": "v3.menu.usage" };
 function setOverviewTitle() {
-  const id = overview.laneId(), t = id === null ? tl("common.overview") : tl("app.laneTitle", { name: laneLabel(id) });
-  // the Machines and Usage tabs have an address of their own, so the tab is named by it; the header stays the Overview's
-  setTitle(machinesHash() ? tl("common.machines") : usageHash() ? tl("v3.menu.usage") : t);
+  const id = overview.laneId(), t = id === null ? tl(PAGE_TITLES[overviewView]) : tl("app.laneTitle", { name: laneLabel(id) });
+  setTitle(t);
   $("#title .name").textContent = t;
 }
-/* the Overview's three tabs: "sessions" (Agents, /overview), "machines" (/machines) and "usage" (Usage analysis, /usage). The pane's data-tab shows the
-   one panel (sessions.css); the Machines and Usage tabs read their api when they open, and again on their Reload, never by themselves, so
-   machines.start() / usage.start() run on the change to the tab only and .stop() on any change away (the Overview closing included).
-   Search is not a tab: it is the sidebar's box and a page of its own (search.js) */
-const OV_TABS = ["sessions", "machines", "usage"];
-let overviewTab = "sessions";
+/* one pane, four pages: its data-tab names the one panel drawn (sessions.css), "sessions" (Agents, /agents), "machines" (/machines) or "usage" (Usage
+   analysis, /usage, and the Overview, /overview). The Machines and Usage panels read their api when their page opens, and again on their Reload, never by
+   themselves, so machines.start() / usage.start() run on the change to it only and .stop() on any change away (the pane closing included).
+   The lane cards are the Overview's and Usage analysis's (data-cards).
+   Search is not one of them: it is the sidebar's box and a page of its own (search.js) */
+let overviewTab = "sessions", overviewView = "#overview";
 function setOverviewTab(tab) {
   const was = overviewTab;
   overviewTab = tab;
   liveSoon();   // the view's topics changed: the stream follows (also after a lane's page opened or closed, which names a tab next)
-  $("#overview-pane").dataset.tab = tab;
-  for (const t of OV_TABS) {
-    const a = $("#ov-tab-" + t);
-    if (!a) continue;   // with Advanced off: the tabs are not in the page (v3-advanced.js)
-    a.setAttribute("aria-selected", String(t === tab));
-    a.tabIndex = t === tab ? 0 : -1;
-  }
+  const pane = $("#overview-pane");
+  pane.dataset.tab = tab;
+  pane.toggleAttribute("data-cards", tab === "usage");
   if (tab === was) return;
-  if (tab === "sessions" && document.body.classList.contains("overview-open")) overview.back();   // not polled while another tab showed
+  if (tab === "sessions" && document.body.classList.contains("overview-open")) overview.back();   // not polled while another page showed
   if (tab === "machines") machines.start(); else if (was === "machines") machines.stop();
   if (tab === "usage") usage.start(); else if (was === "usage") usage.stop();
 }
-// arrow keys move between the tabs, as a tab list does (each is a link: Back, a reload and a shared link reach it)
-$("#overview-pane .ov-tabs").addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-  e.preventDefault();
-  const tabs = OV_TABS.filter((t) => $("#ov-tab-" + t));   // the tabs in the page: with Advanced off, Usage analysis alone
-  const to = tabs[(tabs.indexOf(overviewTab) + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
-  if (!to || to === overviewTab) return;
-  go(TAB_HASH[to]);
-  $("#ov-tab-" + to).focus();
-});
 function setOverview(on) {
   document.body.classList.toggle("overview-open", on);
   if (!on) setOverviewTab("sessions");
@@ -3830,7 +3817,7 @@ function notLiveTitle(name, answer) {
   return called || (/^[0-9a-f-]{8,}$/.test(name) ? tl("app.tab.session") : name);
 }
 function refPage(d) {
-  const overview = el("a", { href: viewHref("#sessions", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
+  const overview = el("a", { href: viewHref("#overview", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
   if (d.found === false) return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line", text: tl("app.ref.none"), "data-i18n": "app.ref.none" }), el("div", { class: "ref-line" }, overview));
   if (!d.found || d.state !== "retired") return el("div", { class: "empty" }, el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", overview);
   const when = d.retired_at ? new Date(d.retired_at) : null, day = when && !Number.isNaN(when.getTime()) ? refDay.format(when) : "";
@@ -6374,14 +6361,14 @@ paintShellTip();
   applyShowTools();
   loadChatMarks();   // the sidebar's chat entry: its name and marks, whichever view opens first
   // a page that reads nothing of the session list is drawn now, not after it; one Advanced keeps back is left for below, where its redirect knows the chat
-  const listless = (jobsHash() || harnessHash() || termHash() || machinesHash() || usageHash() || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
+  const listless = (jobsHash() || harnessHash() || termHash() || machinesHash() || usageHash() || here() === "#overview" || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
   const drawnAt = listless ? here() : null;
   if (listless) route();
   // the view the page opens on decides what is read: the address's, or for a launch with none the one it is rewritten to below (one Advanced keeps back is the chat's)
   const bare = hashName() === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !termHash() && !jobsHash() && !boardShown();
   // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents tab), else the default. A wide browser: the default
   const saved = bare && phoneOrApp() ? rememberedView() : "", last = saved === "#list" ? "#sessions" : saved;
-  const opening = !bare ? here() : last === "#sessions" || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
+  const opening = !bare ? here() : PAGE_HASHES.includes(last) || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
   openedView = opening;
   const wholeList = listWanted((window.SalaV3Advanced && SalaV3Advanced.route(opening)) || opening);
   if (wholeList) await lanes;
@@ -6392,7 +6379,7 @@ paintShellTip();
   if (bare) {
     // the launch entry is rewritten (replaceState), so Back is what it is for an /overview deep link; a saved view wins over the default while its session is live
     const lastName = hashName(last);
-    navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);
+    navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || PAGE_HASHES.includes(last) ? last : SalaAddress.fallback(!!chatSessionName()), false);
   }
   const pushedTo = SalaAddress.takeMessage();   // a push's link `chat#m=<id>`: the chat opens at that message (below, as a Search result does)
   if (pushedTo && hashName()) state.focusAt = pendingFocus(hashName(), pushedTo);
