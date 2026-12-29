@@ -19,6 +19,10 @@ folder, 600 for a file). A message is an entry with a state:
   withdrawn  the owner cancelled or edited it before it was typed
   failed     it could not be sent (`error` says why); the text stays, so Edit takes it back
 
+A held entry counts its failed tries (`tries`, up to STUCK_TRIES); from then on the page says why it is not sent. When that many tries
+failed in the message's own send, with the pane ready at the look before each, it is also marked `passed`: the messages behind it are
+sent, and it stays held, tried first at every pass, until it goes in or the owner takes it back.
+
 A held or failed message is taken back by withdrawing it. A queued one that the session has not read yet is first taken out of the
 CLI's own queue (routes_outbox.py, _take_back): one Up pulls the whole queue into the input box, the transcript's popAll lines and the box itself
 say what came back, and the others are typed again in order. The Up is not pressed while a message just typed has no transcript line
@@ -64,6 +68,7 @@ REASONS = ("asleep",           # the session sleeps: its pane has no Claude (the
            "ahead")            # an earlier message waits first
 RETAIN_S = 6 * 3600            # a delivered, withdrawn or failed entry stays this long (the page shows the last states, then it is gone)
 SETTLE_WATCH_S = 3600      # how long after its failure a message of unknown outcome is looked for in the transcript
+STUCK_TRIES = 4                # failed tries after which the page says why a held message is not sent (static/waiting.js, the same number)
 MAX_ENTRIES = 200
 MAX_TEXT = 200_000
 MAX_UNREAD = 1000              # chat-store lines of dropped entries that were never delivered, kept per session (not_read)
@@ -299,12 +304,12 @@ class Outbox:
             out[e["state"]] = out.get(e["state"], 0) + 1
         return out
 
-    def head(self, name: str) -> dict | None:
-        """The message to try next: the oldest held one, and none while another is being typed."""
+    def head(self, name: str, skip: set[str] | frozenset[str] = frozenset()) -> dict | None:
+        """The message to try next: the oldest held one not in `skip`, and none while another is being typed."""
         box = self._load(name)
         if any(e["state"] == TYPING for e in box):
             return None
-        return next((e for e in box if e["state"] == HELD), None)
+        return next((e for e in box if e["state"] == HELD and e["id"] not in skip), None)
 
     # ── writing ───────────────────────────────────────────────────────────────────────────────────────────
     @contextlib.contextmanager
@@ -448,7 +453,7 @@ def tap_view(msgs: list[dict]) -> list[dict]:
 
 # ── what the page is given ────────────────────────────────────────────────────────────────────────────────
 PUBLIC = ("id", "cid", "text", "uploads", "state", "reason", "detail", "error", "created", "updated", "sentAt", "attempts", "resent",
-          "why")
+          "why", "tries", "passed")
 
 
 def unsettled(entries: list[dict], now: int) -> list[dict]:
@@ -466,16 +471,19 @@ def unsettled(entries: list[dict], now: int) -> list[dict]:
 
 
 def public(entries: list[dict]) -> list[dict]:
-    """The entries as the page reads them. A held entry that is not the head says it waits for the one before it."""
+    """The entries as the page reads them. A held entry that is not the head says it waits for the one before it; one marked `passed` is
+    waited for by none. A message being tried again after STUCK_TRIES failures still reads held, so its line on the page does not change."""
     out = []
     seen_active = False
     for e in entries:
         v = {k: e.get(k) for k in PUBLIC}
         v["text"] = CK.unstamp(v["text"])      # the "sent from" line (clientkind.stamp) is for the session, not for the page
+        if e["state"] == TYPING and (e.get("tries") or 0) >= STUCK_TRIES:
+            v["state"] = HELD
         if e["state"] in ACTIVE:
             if seen_active and e["state"] == HELD:
                 v["reason"] = "ahead"
-            seen_active = True
+            seen_active = seen_active or not e.get("passed")
         out.append(v)
     return out
 

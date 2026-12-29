@@ -119,6 +119,22 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             return
         st.outbox.update(name, mid, reason=reason, detail=detail, lostAt=lost)
 
+    def _tried(name: str, mid: str, own: bool = False) -> bool:
+        """One more failed try of a held message. `own`: the pane was ready at the look and this message's send still could not go, so
+        after OB.STUCK_TRIES it is marked `passed`, on disk and in the page's list, before any later message is sent. True when marked."""
+        e = st.outbox.get(name, mid)
+        if e is None or e["state"] != OB.HELD:
+            return False
+        tries = min((e.get("tries") or 0) + 1, OB.STUCK_TRIES)
+        passed = bool(e.get("passed")) or (own and tries >= OB.STUCK_TRIES)
+        st.outbox.update(name, mid, tries=tries, passed=passed)
+        return passed
+
+    def _wait(name: str, mid: str, reason: str) -> None:
+        """A message that waits for the session or its pane: nothing behind it can go either."""
+        _hold(name, mid, reason)
+        _tried(name, mid)
+
     def _box_kept(name: str, pane: str) -> list[str]:
         """The entries that say a take-back left this pane's input line as it was (`keptBox`, on disk with them): while any does, the
         line's text is not cleared by the sender."""
@@ -130,22 +146,23 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
 
     async def _release(name: str, s: S.Session | None, locked: bool = False) -> None:
         """Send the held messages of one session, oldest first, for as long as the pane can take the next. The first one it can not send stops the
-        others behind it; a message that fails does not (its text is kept and the owner is told). `locked`: the caller (a take-back) already
-        holds the pane's send lock."""
+        others behind it, unless it is marked `passed` (_tried): those then go, and it stays held. A message that fails does not stop them either
+        (its text is kept and the owner is told). `locked`: the caller (a take-back) already holds the pane's send lock."""
+        over: set[str] = set()      # marked `passed` and tried in this pass
         while True:
-            e = st.outbox.head(name)
+            e = st.outbox.head(name, over)
             if e is None:
                 return
             mid = e["id"]
             if s is None:
-                _hold(name, mid, "gone")
+                _wait(name, mid, "gone")
                 return
             if s.sleeping or not s.pid:
-                _hold(name, mid, "asleep")
+                _wait(name, mid, "asleep")
                 return
             pane = s.pane_id
             if not pane:
-                _hold(name, mid, "pane")
+                _wait(name, mid, "pane")
                 return
             reason, detail = await _readiness(s, pane)
             if reason is None:
@@ -167,6 +184,7 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 reason = None     # text in the input line is not the owner's: it is cleared below, never waited for
             if reason:
                 _hold(name, mid, reason, detail)
+                _tried(name, mid)
                 return
             paths = [upload_path(n) for n in cur["uploads"]]
             if any(p is None or not p.is_file() for p in paths):
@@ -174,17 +192,19 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                                  error="an uploaded file is missing")
                 continue
             retry = bool(cur["pasted"])
-            st.outbox.update(name, mid, state=OB.TYPING, reason=None, detail="", attempts=cur["attempts"] + 1)
+            stuck = (cur.get("tries") or 0) >= OB.STUCK_TRIES      # its reason stays on the page while it is tried again
+            st.outbox.update(name, mid, state=OB.TYPING, reason=cur["reason"] if stuck else None, detail="", attempts=cur["attempts"] + 1)
             try:
                 async with contextlib.nullcontext() if locked else st.send_locks.setdefault(pane, asyncio.Lock()):
                     resp, _answered = await _send_locked(s, pane, cur["text"], paths, None, retry, None, clear_stray=True)
             except T.TmuxError as ex:
                 st.outbox.update(name, mid, state=OB.HELD, reason="tmux", detail="", error=str(ex)[:200])
+                _tried(name, mid)
                 return
             kind, why, box, err = _outcome(resp)
             if kind == "ok":
                 st.outbox.update(name, mid, state=OB.QUEUED, reason=None, detail="", error="", sentAt=int(time.time() * 1000), pasted=False,
-                              pid=s.pid, procStart=S.proc_start(s.pid), sessionId=s.session_id)
+                              pid=s.pid, procStart=S.proc_start(s.pid), sessionId=s.session_id, tries=0, passed=False)
                 st.last_sent[pane] = ((cur["text"].strip(), tuple(cur["uploads"])), time.monotonic(), None)
                 await asyncio.sleep(gap_s())
             elif kind == "key":
@@ -201,11 +221,15 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 return
             elif kind == "pasted":
                 st.outbox.update(name, mid, state=OB.HELD, reason="draft", detail="", pasted=True, error=err)
-                return
+                if not _tried(name, mid, own=True):
+                    return
+                over.add(mid)
             elif kind == "hold":
                 st.outbox.update(name, mid, state=OB.HELD, error="")
                 _hold(name, mid, why or "noInput", box)
-                return
+                if not _tried(name, mid, own=why in ("noInput", "draft")):
+                    return
+                over.add(mid)
             else:
                 st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error=err, why=why)
 
