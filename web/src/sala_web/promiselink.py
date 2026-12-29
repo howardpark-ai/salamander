@@ -14,6 +14,7 @@ import logging
 import urllib.request
 from pathlib import Path
 
+from . import accesstoken as AT
 from . import itemref as IR      # board.py is imported where the feed is read: the Stop hook loads this module for `item_in` alone
 
 log = logging.getLogger("sala_web")
@@ -43,6 +44,7 @@ def item_in(text: str) -> str:
 
 def _read_board(token: str, url: str) -> list:
     req = urllib.request.Request(f"{url}/client/requests?done_hours={FEED_HOURS}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
+    AT.add(req)
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
         body = json.loads(r.read())
     items = body.get("items") if isinstance(body, dict) else None

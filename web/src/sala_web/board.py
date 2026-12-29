@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import accesstoken as AT
 from . import swr as SWR
 
 TTL = 60.0           # one round of reads per minute, however many pages poll
@@ -186,6 +187,7 @@ def fetch_items(url: str, token: str, key: str, locale: str = "en") -> dict:
     otherwise, with a message that carries neither the token nor the URL."""
     req = urllib.request.Request(f"{url}/client/items?{urllib.parse.urlencode({'key': key, **locale_query(locale)})}",
                                  headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
+    AT.add(req)
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
             return json.loads(r.read())

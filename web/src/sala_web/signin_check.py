@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 from typing import NamedTuple
 
+from . import accesstoken as AT
 from . import clientkind as CK
 from . import formpass as FP
 from .door import is_app_door
@@ -65,6 +66,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _post(url: str, bearer: str, data: bytes, timeout: float) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Authorization": f"Bearer {bearer}", "Content-Type": "application/json", "User-Agent": "sala-web"})
+    AT.add(req, url)      # url is built from the sign-in check's configured address
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
             return r.status, r.read(ANSWER_MAX)
