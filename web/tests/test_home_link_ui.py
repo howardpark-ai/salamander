@@ -62,6 +62,7 @@ NOT_PAGES = {
     "/.well-known/assetlinks.json": "Android's app link check: a JSON file for the app, not a page",
     "/v3": "a redirect to /", "/v3/{rest:path}": "a redirect to /", "/old": "a redirect to /", "/old/{rest:path}": "a redirect to /",
     "/find": "the search page's address with the pages at the root (routes_pages.py): the page is /search's, and there is no such route without the front server's header",
+    "/shell": "the terminal page as a view, only where the front server routes it (test_shell_page_ui.py)",
 }
 # whole families that are not pages: the app's data (/api/...), its files (/static), the apps' sign-in doors
 NOT_PAGE_PREFIXES = {"/api/": "data", "/static": "files", "/app-signin": "the Android app's sign-in doors", "/app-google": "the native Google sign-in doors", "/app-update": "the Android app's version note and update file"}
