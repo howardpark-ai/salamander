@@ -159,7 +159,8 @@ def test_the_layout_is_one_card_to_a_row_and_never_scrolls_sideways(served, brow
     assert m["bar"][0] <= m["bar"][1], m                                                                                      # three tabs and the Reload fit the bar
     assert m["cardCols"] == 1 and m["cardsAcross"] == 6, m                                                                     # six cards, one to a row
     if name == "desktop":   # gamma-box has no version, no alert and no history: its words run along one row
-        assert m["heights"]["gamma-box"] < 56 and m["heights"]["gamma-box"] < m["heights"]["alpha-box"] / 2, m["heights"]
+        short, full = m["heights"]["gamma-box"], m["heights"]["alpha-box"]
+        assert short < 56 and short < full / 2, m["heights"]
     if SHOTS:
         browser.send("Emulation.setDeviceMetricsOverride", {**size, "height": 2400})   # the whole tab in one picture
     screenshot(browser, f"machines-{size['width']}.png")
