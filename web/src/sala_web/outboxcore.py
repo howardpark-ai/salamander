@@ -120,14 +120,16 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         st.outbox.update(name, mid, reason=reason, detail=detail, lostAt=lost)
 
     def _tried(name: str, mid: str, own: bool = False) -> bool:
-        """One more failed try of a held message. `own`: the pane was ready at the look and this message's send still could not go, so
-        after OB.STUCK_TRIES it is marked `passed`, on disk and in the page's list, before any later message is sent. True when marked."""
+        """One more failed try of a held message. `own`: the pane was ready at the look and this message's send still
+        could not go. After OB.STUCK_TRIES such failures in a row (`fails`; any other wait starts it again) it is marked
+        `passed`, on disk and in the page's list, before any later message is sent. True when marked."""
         e = st.outbox.get(name, mid)
         if e is None or e["state"] != OB.HELD:
             return False
         tries = min((e.get("tries") or 0) + 1, OB.STUCK_TRIES)
-        passed = bool(e.get("passed")) or (own and tries >= OB.STUCK_TRIES)
-        st.outbox.update(name, mid, tries=tries, passed=passed)
+        fails = min((e.get("fails") or 0) + 1, OB.STUCK_TRIES) if own else 0
+        passed = bool(e.get("passed")) or fails >= OB.STUCK_TRIES
+        st.outbox.update(name, mid, tries=tries, fails=fails, passed=passed)
         return passed
 
     def _wait(name: str, mid: str, reason: str) -> None:
@@ -145,9 +147,10 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             st.outbox.update(name, i, keptBox=None)
 
     async def _release(name: str, s: S.Session | None, locked: bool = False) -> None:
-        """Send the held messages of one session, oldest first, for as long as the pane can take the next. The first one it can not send stops the
-        others behind it, unless it is marked `passed` (_tried): those then go, and it stays held. A message that fails does not stop them either
-        (its text is kept and the owner is told). `locked`: the caller (a take-back) already holds the pane's send lock."""
+        """Send the held messages of one session, oldest first, for as long as the pane can take the next. The first one
+        it can not send stops the others behind it, unless it is marked `passed` (_tried): those then go, and it stays
+        held. A message that fails does not stop them either (its text is kept and the owner is told). `locked`: the
+        caller (a take-back) already holds the pane's send lock."""
         over: set[str] = set()      # marked `passed` and tried in this pass
         while True:
             e = st.outbox.head(name, over)
@@ -192,8 +195,9 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                                  error="an uploaded file is missing")
                 continue
             retry = bool(cur["pasted"])
-            stuck = (cur.get("tries") or 0) >= OB.STUCK_TRIES      # its reason stays on the page while it is tried again
-            st.outbox.update(name, mid, state=OB.TYPING, reason=cur["reason"] if stuck else None, detail="", attempts=cur["attempts"] + 1)
+            stuck = (cur.get("tries") or 0) >= OB.STUCK_TRIES      # its reason stays up during a retry
+            st.outbox.update(name, mid, state=OB.TYPING, reason=cur["reason"] if stuck else None, detail="",
+                             attempts=cur["attempts"] + 1)
             try:
                 async with contextlib.nullcontext() if locked else st.send_locks.setdefault(pane, asyncio.Lock()):
                     resp, _answered = await _send_locked(s, pane, cur["text"], paths, None, retry, None, clear_stray=True)
@@ -204,7 +208,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             kind, why, box, err = _outcome(resp)
             if kind == "ok":
                 st.outbox.update(name, mid, state=OB.QUEUED, reason=None, detail="", error="", sentAt=int(time.time() * 1000), pasted=False,
-                              pid=s.pid, procStart=S.proc_start(s.pid), sessionId=s.session_id, tries=0, passed=False)
+                              pid=s.pid, procStart=S.proc_start(s.pid), sessionId=s.session_id,
+                              tries=0, fails=0, passed=False)
                 st.last_sent[pane] = ((cur["text"].strip(), tuple(cur["uploads"])), time.monotonic(), None)
                 await asyncio.sleep(gap_s())
             elif kind == "key":
