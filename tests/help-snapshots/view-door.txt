@@ -38,7 +38,7 @@ redirect that would leave the door is refused.
                 and HEAD of these, and no other, to the board at SALA_BOARD_URL with the board's read-only render cookie:
                   under /_board: / (the home), fragment-routes.json, items/<id>, items/<id>/brief, projects/<page>, infra/<page>, runners, closed,
                   projects, canvas, audits, search, open and canvas/<n>;
-                  under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css and fonts/<file>.
+                  under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css, fonts/<file> and items/<id>/brief.
                 A board at its host's root also answers these behind "/<name>", its own name only: the door asks the board for /<name>/ once, and takes the
                 name only when that page is the board's home at that address. Otherwise the address is refused.
                 X-Sala-Shell goes on when the render sends it as 1 (the page's fragment), else not (the whole page). A redirect to a listed path of the same board

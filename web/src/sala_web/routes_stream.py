@@ -36,6 +36,7 @@ from starlette.routing import Route
 
 from . import access as ACS
 from . import chatrendered as RN
+from . import chatsuperseded as CSUP
 from . import livehub as LH
 from . import lanes as LN
 from . import modbox as MB
@@ -78,7 +79,8 @@ SLOW_S = 60.0   # how old the answer of a topic with no file to watch may get be
 SESSION_TOPICS = ("dialog", "logincard", "usagecard", "thread")     # they need a pid
 CARD_TOPICS = ("quota", "credit", "spend", "bedrock")
 TOPICS = ("rows", "chat", "board", "config", "push", "gone", "outbox", "overview", "lane") + CARD_TOPICS + SESSION_TOPICS
-OWNER_TOPICS = ("push", "gone", "lane", "logincard", "usagecard")
+OWNER_TOPICS = ("push", "gone", "logincard", "usagecard")
+ADMIN_TOPICS = CARD_TOPICS + ("lane",)     # the lane cards, API spend and a lane's page: access.ADMIN's answers
 CARD_SWITCH = {"logincard": "SALA_LOGIN_CARD", "usagecard": "SALA_USAGE_CARD"}
 
 
@@ -159,8 +161,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                 return None
         # `later`: the seconds until a reply that waits for its hooks is drawn; nothing else says when they are over
         return LH.Topic(read, every=lambda d: max(d["later"], 0.5) if d and isinstance(d.get("later"), (int, float)) else 30.0,
-                        # a compaction starts and ends with no line in the thread
-                        stamp=lambda: MB.compact_stamp(settings),
+                        # a compaction starts and ends with no line in the thread, and a sent message is stored before the transcript says anything of it
+                        stamp=lambda: (MB.compact_stamp(settings), PS.stamp(state, chat_session())),
                         look=0.7, push=True, volatile=LH.VOLATILE | {"later", "offset"})
 
     # `every` is the period of the page's timer that the topic replaces, so the server reads no more often than one tab made it
@@ -173,7 +175,9 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         **{name: card(name) for name in CARD_TOPICS},
         "gone": LH.Topic(gone_doc, every=SLOW_S, stamp=lambda: LH.file_stamp(notifier.path), owner=True, push=True),
         "chat": LH.Topic(chat_read, every=25.0, look=1.0, gap=1.0, push=True,
-                         stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)), LH.file_stamp(state / RN.LOG_NAME))),
+                         # the supersede log: a tap on one device turns the row to "Writing..." on the others
+                         stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)),
+                                        LH.file_stamp(state / RN.LOG_NAME, state / CSUP.FILE))),
         "board": LH.Topic(board_doc, every=lambda d: 2.0 if d is not None and (d.get("refreshing") or d.get("pending")) else 60.0, push=True),
         "config": LH.Topic(config_doc, every=60.0, stamp=lambda: LH.file_stamp(config_path()), push=True),
         "push": LH.Topic(push_doc, every=60.0, stamp=lambda: LH.file_stamp(notifier.store.subs_path), owner=True),
@@ -226,7 +230,9 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             if not admitted(owners, request):
                 return None
             owner = owners.is_owner(request)
-            return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]
+            admin = any(t in ADMIN_TOPICS for t in watch) and owners.is_admin(request)
+            return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (admin or t not in ADMIN_TOPICS)
+                           and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]
 
         async def gen():
             yield f"retry: {SSE_RETRY_MS}\n\n"

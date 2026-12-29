@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The hooks' write into the chat store (web/src/sala_web/chatstore.py): `python3 -I -S lib/chatstore.py stop|prompt`, the hook payload on stdin. Standard library
-only, a file write and no network, so it works with the web server down. It never fails the turn: every error is one line on stderr and exit 0, and nothing is
-printed on stdout. Needs SALA_STATE_DIR (sala's state dir) and SALA_REG_DIR (the registry of live sessions, which names the session by its id).
+only, a file write and no network, so it works with the web server down. It never fails the turn: every error is one line on stderr and exit 0. The one
+thing printed on stdout is a Stop's `block`, for the owed scheduled message whose send was refused. Needs SALA_STATE_DIR (sala's state dir) and SALA_REG_DIR (the registry of live sessions, which names the session by its id).
 
   stop     the payload's last_assistant_message is the session's final reply; background_tasks and session_crons give the count stored with it. A turn_end line
            follows, for every Stop. A payload with
@@ -79,6 +79,10 @@ def run(verb: str) -> None:
         bg = sum(len(d[k]) for k in ("background_tasks", "session_crons") if isinstance(d.get(k), list))
         CS.write_reply(Path(state), name, d.get("last_assistant_message"), bg, zone, continued=d.get("stop_hook_active") is True)
         CS.write_turn_end(Path(state), name, bg, zone, continued=d.get("stop_hook_active") is True)      # every Stop: the turn is over (the wheel reads this), reply or not
+        tp = d.get("transcript_path")
+        if d.get("stop_hook_active") is not True and isinstance(tp, str) and tp:      # once a turn: the owed scheduled message, refused, is not set aside
+            if reason := CS.briefing_left(Path(state), name, Path(tp)):
+                print(json.dumps({"decision": "block", "reason": reason}))
     elif verb == "prompt":
         CS.write_input(Path(state), name, d.get("prompt"), "hook-prompt", zone)
         CS.mark_if_chat(Path(state), name)

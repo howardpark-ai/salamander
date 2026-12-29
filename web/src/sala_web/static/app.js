@@ -930,7 +930,7 @@ function chatBackRow(m, now) {
     if (typeof m.reply_head === "string" && m.reply_head) row.append(el("div", { class: "back-head", text: m.reply_head }));
   }
   // a reply whose open the server took shows "Writing..." (quiet text, no press) for as long as the strip still lists it (pruneOpening)
-  const writing = state === "held" && !!m.answer && chatView.opening.has(m.answer);
+  const writing = state === "held" && !!m.answer && (m.writing === true || chatView.opening.has(m.answer));
   const pressable = !m.topic && state === "held" && !!m.answer && m.pressable === true && !writing;     // the server says which held reply a press may open
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   row.prepend(chatBackMark(writing ? "working" : state === "held" ? "ready" : state));
@@ -961,7 +961,7 @@ function chatToggleReqs(row) {
   chatPaintReqs(row, Date.now());
 }
 function chatReqButton(q) {
-  const writing = !!q.answer && chatView.opening.has(q.answer), pressable = !!q.answer && q.pressable === true && !writing;
+  const writing = !!q.answer && (q.writing === true || chatView.opening.has(q.answer)), pressable = !!q.answer && q.pressable === true && !writing;
   const word = writing ? el("span", { class: "back-state working", ...tx("chat.onit.writing") }) : pressable ? el("span", { class: "back-state ready", ...tx("chat.onit.ready") })
     : q.state === "arrived" ? el("span", { class: "back-state arrived", ...tx("chat.onit.arrived") }) : null;
   return el("button", { type: "button", class: "back-req", ...(pressable ? { title: tl("chat.onit.pressHint") } : {}), onclick: () => (pressable ? pressHeld(q) : chatToPrompt(q)) },
@@ -1020,17 +1020,13 @@ function pressHeld(m) {
       if (r.status === 429) { u.onitNote.textContent = tl("chat.onit.openMany"); return; }
       if (r.status === 404) { u.onitNote.textContent = tl("chat.onit.openGone"); return; }
       if (!r.ok || !doc || typeof doc !== "object") throw new Error("HTTP " + r.status);
+      if (doc.draft === true && doc.session === false) { u.onitNote.textContent = tl("chat.open.noWriter"); return; }      // nobody to write a stored draft afresh: the row stays
       if (doc.session === false || (doc.no_addresses === true && doc.ok !== true && Array.isArray(doc.items))) { drawOriginals(doc); return; }      // nothing was sent: no live session, or a live one and no original on record
       if (doc.ok !== true) throw new Error("unexpected answer");
       if (u.openOrig) { u.openOrig.hidden = true; u.openOrig.replaceChildren(); }      // an open that was taken ends an earlier originals block
       chatView.opening.set(m.answer, Date.now());      // again:true too: it was sent before, and the row still waits for its end
       chatView.drawn = "";
-      // a held reply of a peer's turn is drawn where it was sent, so the thread goes there (`at`, the uuid it is drawn under) and lights it
-      if (Array.isArray(doc.released) && doc.released.length && chatEntryOn()) {
-        chatView.waitOpen = false;
-        paintChatWait();
-        openAt(d.session, doc.at || doc.released[0], { chat: true, answer: true });
-      } else chatGoChat();      // the fresh answer draws in the chat view: from another page the press takes him there (no-op where he is already)
+      chatGoChat();      // the fresh answer draws in the chat view, last: from another page the press takes him there (no-op where he is already)
     }))
     .catch(() => { u.onitNote.textContent = tl("chat.onit.pressFail"); })
     .finally(() => {
@@ -1061,11 +1057,12 @@ function drawOriginals(doc) {
   box.replaceChildren(...kids);
   box.hidden = false;
 }
-// a reply is no longer "Writing..." once the strip does not list it as held any more (the held reply is superseded when the server takes the open), or after OPENING_MS
-const OPENING_MS = 180000;
+// The press's own "Writing..." only bridges until the server's rows answer for it: a stored draft's row then says `writing` itself (and is ready again when the turn
+// ends with nothing sent), a record's row is no longer listed. OPENING_MS ends a bridge neither did.
+const OPENING_MS = 30000;
 function pruneOpening(d) {
   if (!chatView.opening.size) return;
-  const listed = new Set((d.motion || []).flatMap((m) => [m, ...(m.reqs || [])]).filter((m) => chatBackState(m) === "held" && m.answer).map((m) => m.answer)), now = Date.now();
+  const listed = new Set((d.motion || []).flatMap((m) => [m, ...(m.reqs || [])]).filter((m) => chatBackState(m) === "held" && m.answer && m.writing !== true).map((m) => m.answer)), now = Date.now();
   for (const [uuid, at] of chatView.opening) if (!listed.has(uuid) || now - at > OPENING_MS) chatView.opening.delete(uuid);
 }
 // a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state.
