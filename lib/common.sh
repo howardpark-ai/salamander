@@ -5976,16 +5976,17 @@ print(v if isinstance(v,str) else "?")' "$_f" 2>/dev/null) || return 0
 # THE LANE FOR A JOB (scheduled jobs that call a model can run on a lane of their own, bedrock for one). A systemd unit has no launch
 # line to type a prefix on, so `salamander lane env <lane>` and `salamander lane exec <lane> -- CMD…` hand a job the same environment
 # lane_env_prefix builds: ONE source (the lane's own fields: profile, region, prefix, the pinned model ids), nothing pasted into the units.
-# lane_job_env <lane> → NAME=value lines on stdout, one per variable the lane sets (nothing for subscription-1); returns 1, saying why on stdout, for an
+# lane_job_env <lane> [exec] → NAME=value lines on stdout, one per variable the lane sets (nothing for subscription-1); returns 1, saying why on stdout, for an
 # unknown lane, a lane with no environment to hand (api and sdk read a key file in a shell) or one lane_check refuses. Words only:
 # lane_check refused any value a typed line could not carry, so none needs quoting; no secret is among them (the AWS keys are the profile's).
+# exec: the caller hands the job the lane's token itself (lane exec), so a token lane needs no sign-in in its directory.
 lane_job_env() {
     local _ln w skip=0 prefix why; _lane_norm_r _ln "${1:-}"
     lane_known "$_ln" || { echo "unknown lane '${1:-}' (one of: $SALA_LANES_KNOWN)"; return 1; }
     case "$_ln" in api|sdk) echo "the $_ln lane reads its key from a file in a shell and has no environment to hand a job"; return 1;; esac
     why=$(lane_check "$_ln") || { echo "$why"; return 1; }
     local tf d; _lane_token_file_r tf "$_ln"; d=$(lane_dir "$_ln")
-    if [ -n "$tf" ] && ! [ -s "$d/.credentials.json" ]; then
+    if [ -n "$tf" ] && [ "${2:-}" != exec ] && ! [ -s "$d/.credentials.json" ]; then
         echo "the $_ln lane signs in from a token file, which a job is not handed," \
              "and $d holds no sign-in of its own"; return 1
     fi
@@ -6010,13 +6011,21 @@ lane_job_unset() {
     done
     _out=${_out# }; echo "${_out% }"
 }
-# job_env_args <lane> → JOB_ENV (an array: `env`'s own arguments, -u for each lane_job_unset name, then the lane's NAME=value pairs) for
+# job_env_args <lane> [exec] → JOB_ENV (an array: `env`'s own arguments, -u for each lane_job_unset name, then the lane's NAME=value pairs) for
 # `env "${JOB_ENV[@]}" CMD…`; returns 1 with JOB_ENV_WHY when the lane cannot be handed to a job. subscription-1 too: it sets nothing, so its array is
 # the -u words alone (a job on subscription-1 starts clean of the variables another lane's pane passes down to what it starts).
+# exec, on a lane that names a token file: CLAUDE_CODE_OAUTH_TOKEN is exported here from that file and left out of the -u
+# words, so the value reaches the command in its environment and is in no argv. Only for a caller that execs right after.
 job_env_args() {
-    local _ln w l; JOB_ENV=(); JOB_ENV_WHY=""; _lane_norm_r _ln "${1:-}"
-    w=$(lane_job_env "$_ln") || { JOB_ENV_WHY=$w; return 1; }
-    for l in $(lane_job_unset); do JOB_ENV+=(-u "$l"); done
+    local _ln w l tok tf="" keep=""; JOB_ENV=(); JOB_ENV_WHY=""; _lane_norm_r _ln "${1:-}"
+    w=$(lane_job_env "$_ln" "${2:-}") || { JOB_ENV_WHY=$w; return 1; }
+    [ "${2:-}" != exec ] || _lane_token_file_r tf "$_ln"
+    if [ -n "$tf" ]; then
+        tok=$(cat -- "$tf" 2>/dev/null) && [ -n "$tok" ] ||
+            { JOB_ENV_WHY="the token file $tf is unreadable or empty"; return 1; }
+        export CLAUDE_CODE_OAUTH_TOKEN="$tok"; unset tok; keep=CLAUDE_CODE_OAUTH_TOKEN
+    fi
+    for l in $(lane_job_unset); do [ "$l" = "$keep" ] || JOB_ENV+=(-u "$l"); done
     while IFS= read -r l; do [ -n "$l" ] && JOB_ENV+=("$l"); done <<< "$w"
     return 0
 }
