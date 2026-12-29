@@ -70,8 +70,8 @@
   function readNew() {
     return Promise.all([nsLoadOptions(true), document.body.classList.contains("side-mode") ? sdFillLists() : nsLoadProjects(), loadSessions(), loadBoard()]);
   }
-  // Not in PANES, on purpose: #chat-pane (a drag down there scrolls to older messages, which load by themselves) and #terminal-pane (a live terminal in a frame of its
-  // own, where a drag is the terminal's scrollback).
+  // Not in PANES, on purpose: #chat-pane (a drag down there scrolls to older messages, which load by themselves), and #terminal-pane and #termpage-pane (a live
+  // terminal in a frame of its own, where a drag is the terminal's scrollback).
   // pane id -> what a pull there reads; null: nothing to pull there now
   const PANES = {
     "overview-pane": () => readOverview,

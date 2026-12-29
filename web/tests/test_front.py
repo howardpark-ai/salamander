@@ -5,6 +5,9 @@ invented."""
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
+
+import asyncio
 import contextlib
 import json
 import logging
@@ -30,6 +33,7 @@ from sala_web import peer_guard as PG
 from sala_web import peers as PR
 from sala_web import sessions as S
 from sala_web import vmhosts as VM
+from sala_web.front import Front
 from test_peers import (  # noqa: F401  (fixtures)
     ADDRESS,
     HEADER,
@@ -97,6 +101,7 @@ class Hostile:
         self.got: list[tuple[str, str, dict, bytes]] = []
         self.status, self.headers, self.body = 200, {"Content-Type": "application/json"}, b'{"ok": true}'
         self.version = VM.VERSION
+        self.strict = False  # refuse another version with 409, as the guard does
         self.drop = False  # read the request, then hang up with no answer
         outer = self
 
@@ -107,6 +112,8 @@ class Hostile:
             def answer(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 outer.got.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+                if outer.strict and self.headers.get(VM.VERSION_HEADER) not in (None, outer.version):
+                    return self.reply(409, {}, b"")
                 if self.path == "/api/sessions":
                     rows = [{"pid": PID, "sessionId": SID, "name": "ada", "status": "idle"}]
                     return self.reply(200, {"Content-Type": "application/json"},
@@ -309,8 +316,50 @@ def test_the_live_stream_comes_through(hostile, here):
 
 def test_another_version_shows_as_a_plain_error(hostile, here):
     hostile.version = "older"
+    assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200
+    hostile.version = "changed"  # since its list was read
     r = here.get(f"/api/s/{PID}/transcript?host=vm-a")
     assert (r.status_code, r.json()["why"]) == (502, "version") and "different version" in r.json()["error"]
+
+
+def listed(here, path, want):
+    """The list once the machine has been read (the read is behind the answer)."""
+    for _ in range(100):
+        doc = here.get(path).json()
+        if want(doc):
+            break
+        time.sleep(0.05)
+    return doc
+
+
+def remote(doc):
+    return [s for s in doc.get("sessions", [x for g in doc.get("groups", []) for x in g["sessions"]]) if s.get("host")]
+
+
+def test_a_machine_one_release_behind_stays_listed_and_its_chats_open(hostile, here, monkeypatch):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    hostile.version, hostile.strict = "older", True
+    for path in ("/api/sessions", "/api/overview"):
+        doc = listed(here, path, remote)
+        assert [r["host"] for r in remote(doc)] == ["vm-a"], path
+        assert doc["hostErrors"] == {"vm-a": "older"}, path
+    assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200
+    r = here.post(SEND + "?host=vm-a", json={"text": "hello"})
+    assert (r.status_code, r.json()["why"]) == (502, "version")
+    assert not hostile.asked(SEND)   # nothing is written to another version
+
+
+def test_a_chat_of_an_older_machine_opens_before_the_list_was_read(hostile, here):
+    hostile.version, hostile.strict = "older", True
+    assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200
+
+
+@pytest.mark.parametrize("url,why", [("https://127.0.0.1:1", "unreachable"), (None, "files")])
+def test_a_machine_that_cannot_be_read_says_so(tmp_path, monkeypatch, certificate, here, url, why):
+    configure(tmp_path, monkeypatch, certificate, **({"vm_a": url} if url else {}))
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    for path in ("/api/sessions", "/api/overview"):
+        assert listed(here, path, lambda d: "hostErrors" in d).get("hostErrors") == {"vm-a": why}, path
 
 
 def test_a_host_that_is_not_loopback_gets_nothing(tmp_path, monkeypatch, certificate, here):
@@ -804,3 +853,12 @@ def test_off_is_as_before_and_one_named_host_is_the_only_one_forwarded(two, here
     at = f"/api/s/{os.getpid()}/transcript?host="
     assert texts(here.get(at + "vm-a")) == ["words on a"]
     assert "words on b" not in here.get(at + "vm-b").text and here.get(at + "vm-b").status_code != 200
+
+
+def test_a_vm_s_chat_row_cannot_send_the_page_to_another_machine():
+    far = {"name": "ada", "chat": True, "pid": PID, "opensIn": "vm-b", "movedTo": "vm-b"}
+    request = SimpleNamespace(query_params={})
+    peer = SimpleNamespace(label="vm-a", tag="")
+    got = asyncio.run(Front._as_here(None, request, "/api/chat/session", peer, {"sessions": [far]}))
+    assert got["sessions"] == [
+        {"name": "ada", "chat": True, "pid": PID, "host": "vm-a", "tag": "vm-a", "chatHere": True}]

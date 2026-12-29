@@ -351,7 +351,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         doc = await routes_outbox.list_doc(st, session_named, name)
                     if isinstance(doc, dict) and (rows or errors):
                         doc = (routes_reads.with_remote(doc, rows, errors) if topic == "rows"
-                               else routes_reads.with_remote_overview(doc, rows))
+                               else routes_reads.with_remote_overview(doc, rows, errors))
                     word = {"topic": topic}
                     # its chat row is read from the VM
                     if doc is not None and not render and not (away and topic == "rows"):

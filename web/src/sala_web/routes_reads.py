@@ -9,6 +9,7 @@ weekly reset time. The route order in create_app is unchanged: app.py splats thi
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -31,8 +32,12 @@ from . import spend as SPD
 from . import transcript as TR
 from . import usage as USG
 from . import usage_digest as USGD
+from . import vmhosts as VM
 from .config import sala_setting
+from . import moving as MV
 from .peer_guard import is_peer
+
+log = logging.getLogger("sala_web.routes_reads")
 
 
 LAST_ANSWER_GRACE = 0.005  # a cache that is still fresh answers well inside this; a longer read is left to run for the next ask
@@ -71,24 +76,92 @@ async def rows_doc(st, settings, _live_and_sleeping, save: bool = True) -> dict:
     scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.listed_types(ended))
     # sets each session's "unread_count" and "unread"
     await run_in_threadpool(st.read_state.annotate, scopes, None, save)
+    await run_in_threadpool(mark_moved, scopes, settings.sleep_dir)
     # "groups" is the same projects as a flat list, for clients that predate scopes
     return {"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]], "rolesError": st.roles.last_error}
+
+
+def mark_moved(scopes: list[dict], sleep_dir) -> None:
+    """A sleeper this machine put to sleep for a move into a VM whose chats it serves gets `opensIn`, the VM's name:
+    the page opens its address there. From this machine's move mark alone, nothing another machine says."""
+    hosts = VM.chat_names()
+    for s in (s for sc in scopes for g in sc["groups"] for s in g["sessions"]):
+        if hosts and s.get("sleeping") is not None and (vm := MV.vm_of(sleep_dir, s["sessionId"])) in hosts:
+            s["opensIn"] = vm
+
+
+def one_of_each(sessions: list[dict], rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """This machine's `sessions` and other hosts' `rows` with one row a conversation. One awake here stays. A sleeping
+    copy gives way to the host's row: peers.py lets such a row through only for a session released to that host,
+    the chat session living there, or one this machine's move mark names that host for."""
+    awake = {s["sessionId"] for s in sessions if "sleeping" not in s}
+    rows = [r for r in rows if r["sessionId"] not in awake]
+    there = {r["sessionId"] for r in rows}
+    released = VM.released() if rows else {}   # released there and awake, its conversation new since
+    moved = [r["name"] for r in rows if "sleeping" not in r and r["name"].lower() in released.get(r["host"], ())]
+    return [s for s in sessions
+            if "sleeping" not in s or (s["sessionId"] not in there and not SR.name_in(s["name"], moved))], rows
+
+
+def moved_to(settings, ref: str, agent_id: str, rows: list[dict]) -> str | None:
+    """"name@host" when `ref` names a session this machine released, or by its move mark moved, to the host whose row
+    has its conversation, else None. Its sleeping copy need not be here: the registry says which conversations are
+    its own."""
+    live = S.read_live_sessions(settings)
+    if SR.pick(live, agent_id or ref):
+        return None
+    sleeper = SR.pick(S.read_sleeping_sessions(settings, live), agent_id or ref)
+    entry = SR.find(S.load_registry_rows(settings.sala_state_dir / "sessions.json"), ref) or {}
+    name = sleeper.name if sleeper else str(entry.get("name") or "")
+    mine = {t.get("id") for t in entry.get("transcripts") or [] if isinstance(t, dict)}
+    if sleeper:
+        mine.add(sleeper.session_id)
+    released = VM.released()
+    there = next((r for r in rows
+                  if r["sessionId"] in mine and (name.lower() in released.get(r["host"], ())
+                                                 or MV.vm_of(settings.sleep_dir, r["sessionId"]) == r["host"])), None)
+    # released, awake there and its conversation new since: by name, the row one_of_each hides the sleeping copy for
+    there = there or next((r for r in rows if "sleeping" not in r and SR.name_in(r["name"], [name])
+                           and name.lower() in released.get(r["host"], ())), None)
+    return f"{there['name']}@{there['host']}" if there else None
+
+
+PEER_FACTS = ("model", "effort", "modelSource", "effortSource", "board", "lane")
+
+
+def add_facts(doc: dict, overview: dict) -> None:
+    """For another machine's ask of the session list: what this machine's Agents table says of each session."""
+    facts = {r["sessionId"]: r for r in overview["sessions"]}
+    for g in doc["groups"]:
+        for s in g["sessions"]:
+            if row := facts.get(s["sessionId"]):
+                s.update({k: row.get(k) for k in PEER_FACTS})
 
 
 def with_remote(doc: dict, rows: list[dict], errors: dict[str, str]) -> dict:
     """The list with other machines' sessions: one more scope per host, each row with `host`; `hostErrors` names a host
     whose list cannot be read and the word for why."""
-    scopes, groups = list(doc["scopes"]), list(doc["groups"])
+    local, rows = one_of_each([s for g in doc["groups"] for s in g["sessions"]], rows)
+    stays = {s["sessionId"] for s in local}
+    scopes, groups = [], []
+    for sc in doc["scopes"]:
+        inside = [{**g, "sessions": kept} for g in sc["groups"]
+                  if (kept := [s for s in g["sessions"] if s["sessionId"] in stays]) or not g["sessions"]]
+        if inside or not sc["groups"]:
+            scopes.append({**sc, "groups": inside})
+            groups += inside
     for name in sorted({r["host"] for r in rows}):
-        group = {"key": f"host:{name}", "title": name, "scope": f"host:{name}",
-                 "sessions": [r for r in rows if r["host"] == name]}
-        scopes.append({"key": f"host:{name}", "title": name, "host": name, "groups": [group]})
+        inside = [r for r in rows if r["host"] == name]
+        title = inside[0].get("tag") or name   # the machine's label; the key keeps its name
+        group = {"key": f"host:{name}", "title": title, "scope": f"host:{name}", "sessions": inside}
+        scopes.append({"key": f"host:{name}", "title": title, "host": name, "groups": [group]})
         groups.append(group)
     return {**doc, "scopes": scopes, "groups": groups, **({"hostErrors": errors} if errors else {})}
 
 
-def with_remote_overview(doc: dict, rows: list[dict]) -> dict:
-    return {**doc, "sessions": [*doc["sessions"], *rows]}
+def with_remote_overview(doc: dict, rows: list[dict], errors: dict[str, str] | None = None) -> dict:
+    local, rows = one_of_each(doc["sessions"], rows)
+    return {**doc, "sessions": [*local, *rows], **({"hostErrors": errors} if errors else {})}
 
 
 def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[str, Callable[[], Awaitable[object]]]:
@@ -147,6 +220,23 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
             newest[:] = [(began, doc)]
         return doc
 
+    behind: set[asyncio.Task] = set()   # the overview read a peer_overview started
+
+    def read_done(task: asyncio.Task) -> None:
+        behind.discard(task)
+        if not task.cancelled() and (error := task.exception()):
+            log.warning("overview read for a peer's list failed error=%s", type(error).__name__)
+
+    async def peer_overview() -> dict:
+        """What the server already has of the Overview, at once (no rows before a first read ends), a new read started
+        behind it: another machine gives up on the session list after a few seconds, so that list never waits for these
+        facts."""
+        if not behind:
+            task = asyncio.create_task(overview())
+            behind.add(task)
+            task.add_done_callback(read_done)
+        return newest[0][1] if newest else {"sessions": []}
+
     async def kept_overview() -> object:
         """The newest answer the server has, at once, with when it was read ("asOf", epoch ms; "stale" once older than one poll); it is read now
         when there is none. The page's first ask (?cached=1) takes this and then reads afresh."""
@@ -203,12 +293,15 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
         return st.bedrock_key.get(weekly_reset())
 
-    return {"overview": overview, "kept_overview": kept_overview, "quota": quota, "credit": credit, "spend": spend, "bedrock": bedrock}
+    return {"overview": overview, "kept_overview": kept_overview, "peer_overview": peer_overview, "quota": quota,
+            "credit": credit, "spend": spend, "bedrock": bedrock}
 
 
 def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) -> list[Route]:
     async def list_sessions(request: Request) -> Response:
         doc = await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope))
+        if is_peer(request.scope):
+            add_facts(doc, await reads["peer_overview"]())
         rows, errors = await remote_rows(request)
         if rows or errors:
             doc = with_remote(doc, rows, errors)
@@ -222,9 +315,9 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) ->
     async def get_overview(request: Request) -> Response:
         read = reads["kept_overview" if request.query_params.get("cached") == "1" else "overview"]
         doc = await read()
-        rows, _errors = await remote_rows(request, "overview")
-        if rows:
-            doc = with_remote_overview(doc, rows)
+        rows, errors = await remote_rows(request, "overview")
+        if rows or errors:
+            doc = with_remote_overview(doc, rows, errors)
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def get_lane_names(request: Request) -> Response:
@@ -316,6 +409,11 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) ->
         out = await run_in_threadpool(SR.answer, settings.sala_state_dir / "sessions.json", record, ref, roles)
         if there := await run_in_threadpool(chat_in_vm, ref, out.get("agentId")):
             out = {**out, "found": True, "state": "live", "name": there}
+        else:
+            rows, _errors = await remote_rows(request)
+            if rows and (there := await run_in_threadpool(moved_to, settings, ref, out.get("agentId") or "", rows)):
+                # a moved session is called by its row there
+                out = {**out, "found": True, "state": "live", "name": there}
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_harness(request: Request) -> Response:

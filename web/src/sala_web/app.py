@@ -23,7 +23,6 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, quote
 
 from starlette.applications import Starlette
@@ -93,6 +92,7 @@ from .old_address import OldAddress
 from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
 from .peer_guard import PeerGuard
+from . import moving as MV
 from . import peers as PR
 from . import vmhosts as VM
 from . import farterm as FT
@@ -122,7 +122,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, on_stackshot, owner_name, prefix_or, sala_setting
 from .appconst import PAGE_CSP
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
@@ -366,17 +366,17 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return (f'<meta name="chat-face" data-session="{htmllib.escape(label)}" data-at="{htmllib.escape(face_address(label, got[1]))}" '
                 f'content="data:{AVATAR_TYPES[got[0].suffix]};base64,{data}">')
 
-    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "", title: PT.Name = "", late: bool = False, admin: bool = True) -> Response:
+    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "", title: PT.Name = "", late: bool = False, admin: bool = True, title_board: str = "") -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
-        brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
+        brand = "stackshot" if on_stackshot() else htmllib.escape("salamander : " + suffix if suffix else "salamander")
         page, styles = page_versions()
         lang = _read_prefs(st.prefs_path)["lang"]
-        html = (PV.stamp(STATIC, (STATIC / name).read_text()).replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
+        html = (PV.stamp(STATIC, PT.as_site((STATIC / name).read_text())).replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", lang)   # the saved language is in the served page: no flash of the other
                 .replace("{{base}}", base).replace("{{pages}}", " data-pages" if pages else "").replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"') + ("" if admin else ' data-admin="0"')
-                + (' data-tap="1"' if owner and TAP.enabled() else "") + attrs))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
+                + (' data-tap="1"' if owner and TAP.enabled() else "") + (f' data-title-end="{PT.STACKSHOT_END}"' if on_stackshot() else "") + attrs))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":
             html = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", html, flags=re.S)
@@ -405,7 +405,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
         # the chat session's display name, so the first frame that names it uses it (app.js chatLabel); last, so no placeholder inside a name is filled
         html = html.replace("{{chatName}}", htmllib.escape(PF.chat_name(settings.sala_state_dir / "sessions.json")))
-        html = html.replace("{{title}}", htmllib.escape(PT.tab(STATIC, lang, title)))   # last: a name may come from the address, and no placeholder in it is filled
+        html = html.replace("{{title}}", htmllib.escape(PT.tab(STATIC, lang, title, title_board)))   # last: a name may come from the address, and no placeholder in it is filled
         if "<!--chatface-->" in html:
             html = html.replace("<!--chatface-->", _chat_face())
         if name == "index.html" and VM.chat_names():   # search.js asks other machines only on a page that says so
@@ -908,19 +908,18 @@ def create_app(settings: Settings | None = None) -> Starlette:
         live = S.read_live_sessions(settings)
         return {x for s in [*live, *S.read_sleeping_sessions(settings, live)] for x in (s.session_id, s.agent_id) if x}
 
-    def chat_named(name: str, refs: frozenset[str]) -> bool:
-        # sessionref's test for a setting that holds an id or a name, given the name alone: ids match whole (`in refs`), never by prefix
-        return any(SR.is_ref(SimpleNamespace(name=name, agent_id=None), ref) for ref in refs)
-
-    def moved_ids(label: str) -> set[str]:   # the chat session's ids, which its VM may claim: never one awake here
+    def moved_ids(label: str) -> set[str]:   # ids of this machine's that the VM `label` may claim: never one awake here
+        names = VM.released().get(label) or set()
         home = PR.chat_home(settings.sala_state_dir)
-        if home is None or home.peer.label != label:
-            return set()
+        chat = home.refs if home is not None and home.peer.label == label else frozenset()
         live = S.read_live_sessions(settings)
-        asleep = {x for s in S.read_sleeping_sessions(settings, live) if chat_named(s.name, home.refs) or s.agent_id in home.refs
-                  for x in (s.session_id, s.agent_id)}
+        # asleep here and gone to `label`: released to it, the chat session, or one the move mark here names it for
+        asleep = {x for s in S.read_sleeping_sessions(settings, live)
+                  if s.name.lower() in names or MV.vm_of(settings.sleep_dir, s.session_id) == label
+                  or SR.name_in(s.name, chat) or s.agent_id in chat
+                  for x in (s.session_id, s.agent_id) if x}
         awake = {x for s in live for x in (s.session_id, s.agent_id) if x}
-        return (set(home.refs) | {x for x in asleep if x}) - awake
+        return (set(chat) | asleep) - awake
 
     collector = PR.Collector(own_ids, moved_ids)
 
@@ -932,7 +931,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         rows = collector.session_rows()
         if home := PR.chat_home(settings.sala_state_dir):
             for r in rows:   # the chat session, in the VM: the page's own chat (static/address.js)
-                if r["host"] == home.peer.label and (chat_named(r["name"], home.refs) or r["sessionId"] in home.refs):
+                if r["host"] == home.peer.label and (SR.name_in(r["name"], home.refs) or r["sessionId"] in home.refs):
                     r["chat"] = r["chatHere"] = True
         return rows, collector.errors()
 
