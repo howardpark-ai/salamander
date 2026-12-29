@@ -110,21 +110,22 @@ that is staged while the record still has the session moving there stays until t
 connecting out, so for that direction the move is **driven** from the operator machine instead:
 
 ```
-salamander move NAME --from MACHINE --to MACHINE [--dry-run]
+salamander move NAME --source MACHINE --to MACHINE [--dry-run]
 ```
 
 The operator machine opens every connection, to the source with `move-send` and to the destination with `move-recv`. Neither VM connects anywhere,
 and neither gets a key, a route or an address that leads to the operator machine or to the other VM. It is also how a session goes from VM to VM:
-the bundle passes through the operator machine and is deleted there when the run ends. (`lib/move-drive.sh`)
+the bundle passes through the operator machine, in a file that has no name there, so it is gone when the run ends, also when the run is killed. (`lib/move-drive.sh`)
 
 | Verb on the source (`move-send`) | What it does |
 |---|---|
-| `status NAME` | how far a move of NAME is: `none`, or `moving` or `committed` with its transfer id and destination |
+| `status NAME` | how far a move of NAME is: `none`, `gone MACHINE` when it is not there and the record names another, or `moving` or `committed` with its transfer id and destination |
 | `offer NAME DEST` | the source's own checks; prints what `check` reads |
-| `pack NAME DEST TRANSFER` | journal, record `moving`, stop claude, pack; the bundle on stdout (the same bytes when asked again) |
+| `pack NAME DEST TRANSFER` | refuses a DEST the owner record does not know; journal, record `moving`, stop claude, pack; the bundle on stdout (the same bytes when asked again). A reader that reads nothing for `SALA_MOVE_IDLE` seconds (120) ends it |
+| `renew NAME TRANSFER` | the run is still at work on it: the lease starts again |
 | `commit NAME TRANSFER SHA256` | when SHA256 is its bundle's: set the transcripts aside, record the destination `owned` |
 | `close NAME TRANSFER` | drop the pane and rows there; the transcripts stay set aside |
-| `abort NAME` | undo a move that has not committed; exit 3 when it already has |
+| `abort NAME TRANSFER` | undo that move when it has not committed; exit 3 when it already has, 4 when the unfinished move there is another transfer |
 
 The owner record and the journal are where they are in any move, so every stop ends in the same two cases: before `commit` the move is undone,
 after it only carried forward.
@@ -164,6 +165,7 @@ Either link may go at any step. Run the same command again once it is back; it t
 
 - **Before `commit`.** The run tries to `abort` on the source. If the source cannot be reached, its own watch undoes the move once no step has been
   driven for `SALA_MOVE_LEASE` seconds (900). Until then `--settle` leaves it alone, so that it is not undone under a run that is still working.
+  The lease starts again while the bundle leaves the source, and the run renews it while the destination takes it, so a long transfer is not undone.
   The session is stopped for that long at most, plus the watch's next tick.
 - **After `commit`.** The destination owns the session and finishes the install by itself (its watch). The source keeps a stopped pane, which the
   next run of the same command closes. The source cannot close it alone: it cannot ask the destination anything.

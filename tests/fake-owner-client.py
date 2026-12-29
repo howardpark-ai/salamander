@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A fake stackshot client.py for tests/owner.sh, tests/owner-start.sh and tests/move.sh: the calls lib/owner.py makes, `get owners` and `post owner claim|release|rename|set`, with the real ones' exit codes
 (0 done, 3 the server refused, 1 no answer). `post project-agent` (the spawn gate's registration) is always refused. Records live in $FAKE_OWNER_DIR/owners.json; this machine is $FAKE_OWNER_ME (`box-one` when unset). A file $FAKE_OWNER_DIR/down stands for a server
-that does not answer, $FAKE_OWNER_DIR/deny for one that refuses this machine's token, $FAKE_OWNER_DIR/status for one that answers with the HTTP status written in it, $FAKE_OWNER_DIR/norelease for one that has no release; $FAKE_OWNER_DIR/late loses the answer of the next `set` to another machine and applies it later; $FAKE_OWNER_DIR/late.restore (JSON [name, epoch, machine]) is a commit that lands just before this machine's next `set … owned` of the name. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
+that does not answer, $FAKE_OWNER_DIR/machines the only names a record may be set to (400 for another, as the server), $FAKE_OWNER_DIR/deny for one that refuses this machine's token, $FAKE_OWNER_DIR/status for one that answers with the HTTP status written in it, $FAKE_OWNER_DIR/norelease for one that has no release; $FAKE_OWNER_DIR/late loses the answer of the next `set` to another machine and applies it later; $FAKE_OWNER_DIR/late.restore (JSON [name, epoch, machine]) is a commit that lands just before this machine's next `set … owned` of the name. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
 import json
 import os
 import sys
@@ -94,6 +94,10 @@ def main(argv):
             return 3
         owners[new] = {**owners.pop(name), "epoch": epoch + 1}
     elif op == "set":
+        known = os.path.join(DIR, "machines")
+        if os.path.exists(known) and rest[2] not in open(known).read().split():
+            print("stackshot: owner record not written [400] to = a machine listed", file=sys.stderr)
+            return 3
         epoch, to, state = int(rest[1]), rest[2], rest[3]
         if not rec or rec["machine"] != ME or rec["epoch"] != epoch or state not in ("owned", "moving"):
             print(f"stackshot: owner record not written [409] '{name}' cannot be set", file=sys.stderr)

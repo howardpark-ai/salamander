@@ -51,7 +51,7 @@
 #   salamander close-shell <tmux-session> [--busy] [--dry-run]   close a session whose panes run no Claude (kill · unmap · snapshot)
 #   salamander forget-row <name> [--dry-run]   drop a pane-map row whose tmux session is gone (and its lane and model rows)
 #   salamander move NAME --to MACHINE [--dry-run]   carry an idle session to another machine and resume it there, so that only one machine may start it (needs SALA_OWNER_GATE=on and SALA_MOVE_TRANSPORT; a session queues it: op move)
-#   salamander move NAME --from MACHINE --to MACHINE [--dry-run]   the same, driven from a third machine that opens both connections
+#   salamander move NAME --source MACHINE --to MACHINE [--dry-run]   the same, driven from a third machine that opens both connections
 #   salamander move --settle [NAME]   finish or undo a move that stopped half way (lib/move.sh)
 #   salamander rename OLD NEW [--dry-run]           rename a live pane end to end (/rename · tmux · map · notes · heartbeat; a sleeping session without waking it, its tmux session gone or not; renames OLD's entry on its project's page via stackshot if the page does not list NEW; when OLD is on no agents map of this board's record but its registry row names a project, prints the exact stackshot command that renames its entry on another board's record; a side session renamed to an agent name is listed as a new front agent, or with SALA_CHAT_SESSION set listed as none and kept as a session of its project)
 #   salamander sessions [--all] [--full] [--json] | --check [--dry-run] | --migrate [--dry-run]   the session registry (phases 1 and 2; docs/session-registry.md):

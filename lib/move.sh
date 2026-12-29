@@ -2,9 +2,9 @@
 # lib/move.sh — carry a session to another machine (and back, run on the machine that has it then), so that stopping at any step leaves one owner.
 #
 #   salamander move NAME --to MACHINE [--dry-run]
-#   salamander move NAME --from MACHINE --to MACHINE    drive it from a third machine, neither end opening a connection (lib/move-drive.sh)
+#   salamander move NAME --source MACHINE --to MACHINE  drive it from a third machine, neither end opening a connection (lib/move-drive.sh)
 #   salamander move --settle [NAME]       finish or undo a move that stopped half way, here (either side)
-#   salamander move-send status|offer|pack|commit|abort|close NAME …    the sending side of a driven move; the transport runs it, never a hand
+#   salamander move-send status|offer|pack|renew|commit|abort|close NAME …    the sending side of a driven move; the transport runs it, never a hand
 #   salamander move-recv check|stage|finish|discard NAME …     the receiving side; the transport runs it, never a hand
 #
 # THE ONE OWNER is stackshot's owner record (common.sh, THE OWNER RECORD), so a move needs SALA_OWNER_GATE=on on both machines. The steps, and who may start
@@ -31,10 +31,10 @@
 # side takes from it, and on whose word, is at "the destination" below.
 # SALA_MOVE_STOP_AT=<point> kills the run at that point (the suite's forced stops).
 
-usage="usage: salamander move NAME --to MACHINE [--dry-run] | NAME --from MACHINE --to MACHINE [--dry-run] | --settle [NAME]
+usage="usage: salamander move NAME --to MACHINE [--dry-run] | NAME --source MACHINE --to MACHINE [--dry-run] | --settle [NAME]
   carries an idle session to another machine: stops its claude here, takes its transcripts, chat record and settings along, makes that machine its owner and resumes it there
   to bring it back, run the same command on the machine that owns it then
-  --from MACHINE: run on a third machine, which reaches both and carries the session from the first to the second; run it again to finish after a cut
+  --source MACHINE: run on a third machine, which reaches both and carries the session from the first to the second; run it again to finish after a cut
   --settle [NAME]: finish a move that had already changed owner, or undo one that had not (either machine); salamander watch runs it by itself
   needs SALA_OWNER_GATE=on on both machines and SALA_MOVE_TRANSPORT"
 
@@ -339,7 +339,7 @@ mv_settle_out() {  # <name>: by the record, carry the journaled move forward or 
     mv_record "$name" || { echo "✗ $name: $R_WHY — the move stays as it is: salamander move --settle $name" >&2; return 1; }
     if [ -n "$MVJ_DRIVEN" ]; then   # this machine opens no connection: what needs the destination waits for the driver
         if [ "$R_MACHINE" != "$R_HERE" ]; then
-            echo "• $name: the record names ${R_MACHINE:-nothing}; the machine that drives this move closes it here: salamander move $name --from $R_HERE --to $MVJ_DEST"; return 0
+            echo "• $name: the record names ${R_MACHINE:-nothing}; the machine that drives this move closes it here: salamander move $name --source $R_HERE --to $MVJ_DEST"; return 0
         fi
         local left
         if [ -z "${MV_FORCE:-}" ] && left=$(move_leased "$name"); then echo "• $name: a move of it is being driven from another machine; left as it is for $left s"; return 0; fi
@@ -630,13 +630,24 @@ mv_settle_in() {  # <name>: by the record, finish what was taken here or drop it
 
 # ── the sending side of a driven move ──────────────────────────────────────────────────────────────────────────────────
 # The driver (lib/move-drive.sh) opens both connections. This side never calls a transport; the journal and the owner record stay here, as in a move run here.
-mv_send_status() {  # <name> → none | moving TRANSFER DEST | committed TRANSFER DEST
-    mv_journal_read "$1" || { echo none; return 0; }
+mv_send_status() {  # <name> → none | gone MACHINE | moving TRANSFER DEST | committed TRANSFER DEST
+    if ! mv_journal_read "$1"; then   # nothing unfinished. `gone`: not here any more and another machine's, so an answer lost after `close` is not a refusal
+        if [ -z "$(ledger_row "$1")" ] && mv_record "$1" && [ -n "$R_MACHINE" ] && [ "$R_MACHINE" != "$R_HERE" ] && [ "$R_STATE" = owned ]; then echo "gone $R_MACHINE"; else echo none; fi
+        return 0
+    fi
     mv_record "$1" || die "$R_WHY"
     echo "$([ "$R_MACHINE" = "$R_HERE" ] && echo moving || echo committed) $MVJ_XFER $MVJ_DEST"
 }
+# mv_dest_known <name> <machine>: the server's list of machines is the only one there is. A `set` at epoch 0 writes nothing, as no record is at it, and the server
+# refuses a machine it does not list (400) before it looks at the epoch. Without this a wrong name stops the session, and the commit then fails
+mv_dest_known() {
+    local out
+    out=$(owner_py set "$1" 0 "$2" owned 2>&1) || true
+    [[ $out != *"[400]"* ]] || die "'$1': not moved — the owner record knows no machine '$2'"
+}
 mv_send_offer() {  # <name> <dest> → what `move-recv check` reads
     mv_checks "$1" "$2" 0 >&2
+    mv_dest_known "$1" "$2" >&2
     printf '%s\n' "$C_SPEC"
 }
 mv_send_pack() {  # <name> <dest> <xfer> → the bundle. A transfer already packed here is sent again as it is
@@ -648,11 +659,17 @@ mv_send_pack() {  # <name> <dest> <xfer> → the bundle. A transfer already pack
             mv_journal_write "$name" "$MVJ_STEP" || die "'$name': its journal could not be written"
         else
             mv_checks "$name" "$dest" 0
+            mv_dest_known "$name" "$dest"
             MVJ_TO=$dest; MVJ_DEST=$dest; MVJ_UUID=$C_UUID; MVJ_CWD=$C_CWD; MVJ_AWAKE=$C_AWAKE; MVJ_XFER=$xfer; MVJ_DRIVEN=1
             mv_take_off "$name"
         fi
     } >&2
-    cat "$MV_OUT/$name/bundle"
+    # as it is read, so the lease lives while bytes move; a reader that stops reading does not keep the session's lock
+    mv_py send --bundle "$MV_OUT/$name/bundle" --lease "$MV_OUT/$name/lease" --idle "${SALA_MOVE_IDLE:-120}" || die "'$name': the bundle was not all read"
+}
+mv_send_renew() {  # <name> <xfer>: the driver is at work on this transfer (the destination is taking the bundle)
+    mv_journal_read "$1" && [ "$MVJ_DRIVEN" = 1 ] && [ "$MVJ_XFER" = "$2" ] || die "'$1': no such transfer is unfinished here"
+    : > "$MV_OUT/$1/lease"
 }
 mv_send_commit() {  # <name> <xfer> <sha256 the destination answered>
     local name=$1
@@ -666,10 +683,11 @@ mv_send_commit() {  # <name> <xfer> <sha256 the destination answered>
     mv_commit "$name" >&2
     echo committed
 }
-mv_send_abort() {  # <name>: undone when this machine still owns it; exit 3 when the record has already gone over
+mv_send_abort() {  # <name> <xfer>: undone when this machine still owns it; exit 3 when the record has already gone over, 4 when the move here is another transfer
     local name=$1
     mv_journal_read "$name" || { echo "no unfinished move here"; return 0; }
     [ "$MVJ_DRIVEN" = 1 ] || die "'$name': the move of it was started here: salamander move --settle $name"
+    [ "$MVJ_XFER" = "$2" ] || { echo "'$name': the unfinished move of it here is another transfer"; exit 4; }
     mv_record "$name" || die "$R_WHY"
     [ "$R_MACHINE" = "$R_HERE" ] || { echo "committed: the record names ${R_MACHINE:-nothing}"; exit 3; }
     MV_FORCE=1 mv_settle_out "$name"
@@ -710,7 +728,7 @@ fi
 
 if [ "${sub:-}" = move-send ]; then
     . "$SALA_ROOT/lib/move-args.sh"
-    ( LC_ALL=C; move_send_args_ok "$@" ) || die "usage: salamander move-send status|offer|pack|commit|abort|close NAME …"
+    ( LC_ALL=C; move_send_args_ok "$@" ) || die "usage: salamander move-send status|offer|pack|renew|commit|abort|close NAME …"
     sv=$1; sn=$2
     mv_name_ok "$sn" || die "'$sn' is not a session name"
     [ -n "${SALA_MOVE_TRANSPORT:-}" ] || { echo "no SALA_MOVE_TRANSPORT is not set there" >&2; exit 1; }
@@ -725,8 +743,8 @@ fi
 name=""; from=""; to=""; dry=0; settle=0; args=("$@")
 while [ $# -gt 0 ]; do case "$1" in
     --to) [ $# -gt 1 ] || die "$usage"; to=$2; shift ;;
-    --from) [ $# -gt 1 ] || die "$usage"; from=$2; shift ;;
-    --from=*) from=${1#--from=} ;;
+    --source) [ $# -gt 1 ] || die "$usage"; from=$2; shift ;;
+    --source=*) from=${1#--source=} ;;
     --to=*) to=${1#--to=} ;;
     --dry-run) dry=1 ;;
     --settle) settle=1 ;;
@@ -760,7 +778,7 @@ fi
 [ -n "$name" ] && [ -n "$to" ] || die "$usage"
 case "$to" in -*|*[[:space:]]*) die "'$to' is not a machine" ;; esac
 if [ -n "$from" ]; then
-    mv_name_ok "$from" && mv_name_ok "$to" && [ "$from" != "$to" ] || die "--from and --to name two machines"
+    mv_name_ok "$from" && mv_name_ok "$to" && [ "$from" != "$to" ] || die "--source and --to name two machines"
     if [ "$dry" = 0 ]; then ops_guard move "$name"; mv_locked "$MV_RELAY/.$name.lock" move "${args[@]}"; fi
     . "$SALA_ROOT/lib/move-drive.sh"
     md_run "$name" "$from" "$to" "$dry"
