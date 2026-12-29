@@ -1,0 +1,12 @@
+[Unit]
+Description=After a release queue change: start @UNIT@.service when a slot is free
+After=@UNIT@.service
+StartLimitIntervalSec=0
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/python3 -I -S @PICKER@ --only @REPO@ --slot-free
+ExecStart=/usr/bin/systemctl --user start --no-block @UNIT@.service
+TimeoutStartSec=5min
+ExecStopPost=-@ROOT@/bin/salamander job alert ok %n

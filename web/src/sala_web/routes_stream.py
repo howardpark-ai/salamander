@@ -78,7 +78,8 @@ SLOW_S = 60.0   # how old the answer of a topic with no file to watch may get be
 SESSION_TOPICS = ("dialog", "logincard", "usagecard", "thread")     # they need a pid
 CARD_TOPICS = ("quota", "credit", "spend", "bedrock")
 TOPICS = ("rows", "chat", "board", "config", "push", "gone", "outbox", "overview", "lane") + CARD_TOPICS + SESSION_TOPICS
-OWNER_TOPICS = ("push", "gone", "lane", "logincard", "usagecard")
+OWNER_TOPICS = ("push", "gone", "logincard", "usagecard")
+ADMIN_TOPICS = CARD_TOPICS + ("lane",)     # the lane cards, API spend and a lane's page: access.ADMIN's answers
 CARD_SWITCH = {"logincard": "SALA_LOGIN_CARD", "usagecard": "SALA_USAGE_CARD"}
 
 
@@ -228,7 +229,9 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             if not admitted(owners, request):
                 return None
             owner = owners.is_owner(request)
-            return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]
+            admin = any(t in ADMIN_TOPICS for t in watch) and owners.is_admin(request)
+            return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (admin or t not in ADMIN_TOPICS)
+                           and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]
 
         async def gen():
             yield f"retry: {SSE_RETRY_MS}\n\n"

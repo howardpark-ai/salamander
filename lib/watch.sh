@@ -989,7 +989,9 @@ ld_post_tick() {
 #    "ACME", subscriptionType "team"), exit 0; not signed in → {"loggedIn":false,"authMethod":"none",…}, exit 1, and a
 #    CLAUDE_CONFIG_DIR that is only a path gets a `backups/` folder made in it, so a lane's directory is asked only when it
 #    exists and holds a login (.credentials.json, as lane_check reads it); a key in the environment → authMethod "api_key",
-#    no subscriptionType. The lane is RIGHT when subscriptionType is the expected one and, where an organization is expected,
+#    no subscriptionType. A lane that names a token file (SALA_LANE_SUBSCRIPTION<n>_TOKEN_FILE) is not asked: it is
+#    right while that file can be read, wrong while it cannot.
+#    The lane is RIGHT when subscriptionType is the expected one and, where an organization is expected,
 #    orgName is that organization; WRONG when it is not signed in, signed in with no subscription, or on another subscription
 #    or organization; UNKNOWN when the CLI gave no JSON (missing, hung past 30 s, an older CLI without the verb). the
 #    seat-based lane is asked whenever its directory exists (a signed-out directory is a change: its panes would sit at a
@@ -1148,7 +1150,7 @@ signin_tick() {
     ( flock -n 8 || exit 0; sw_locked ) 8>>"$SW_STATE.lock"
 }
 sw_locked() {
-    local now lane d r e exp seen since fix hl b=() lanes=()
+    local now lane d r e tf exp seen since fix hl b=() lanes=()
     now=$(date +%s); SW_BROKE=(); SW_FIXED=()
     if [ $(( now - $(sw_get login.checked | grep . || echo 0) )) -ge "$SALA_SIGNIN_EVERY" ]; then
         sw_set login.checked "$now"
@@ -1156,6 +1158,13 @@ sw_locked() {
             d=$(lane_dir "$lane")
             if [ -n "$d" ]; then
                 [ -d "$d" ] || continue   # not configured
+                _lane_token_file_r tf "$lane"
+                if [ -n "$tf" ]; then   # a token file is the lane's sign-in: whose account it is, is not asked
+                    r="wrong|its token file is missing, unreadable or empty"
+                    ! lane_token_ok "$tf" || r="ok|a token file (its account is not checked)"
+                    fix="put the token file back at $tf (mode 0600); the lane's panes take it at their next relaunch"
+                    sw_judge "$lane" "${r%%|*}" "${r#*|}" "a token file that can be read" "$fix"; continue
+                fi
                 if ! [ -s "$d/.credentials.json" ]; then
                     # a signed-out team directory is a change: its panes would sit at a login screen
                     sw_judge "$lane" wrong "not signed in" "$(sw_expected "$lane")" "$(sw_login_fix "$lane")"; continue
@@ -1175,7 +1184,11 @@ sw_locked() {
             b+=("$(lane_shown "$lane") lane: expected $exp; seen: $seen, since $(lw_when "$since")" "◦ fix: $fix")
         done
         if [ ${#lanes[@]} = 1 ]; then
-            case "$lane|$seen" in api*) hl="The api lane's key does not work";; *"|not signed in") hl="The $(lane_shown "$lane") lane is not signed in";; *) hl="The $(lane_shown "$lane") lane is signed in to the wrong account";; esac
+            case "$lane|$seen" in
+                api*) hl="The api lane's key does not work";;
+                *"|not signed in") hl="The $(lane_shown "$lane") lane is not signed in";;
+                *"|its token file is"*) hl="The $(lane_shown "$lane") lane's token file cannot be read";;
+                *) hl="The $(lane_shown "$lane") lane is signed in to the wrong account";; esac
         else hl="Sign-in changed on the $(sw_and "${lanes[@]}") lanes"; fi
         [ "$lane" = api ] && [ ${#lanes[@]} = 1 ] || b+=("every pane on a lane runs on what the lane is signed in to: until the lane is signed in again, its panes are on that account")
         wlog "signin: alert: $hl — $(printf '%s\n' "${SW_BROKE[@]}" | awk -F'|' '{printf "%s%s lane: %s", (NR > 1 ? "; " : ""), $1, $3}')"

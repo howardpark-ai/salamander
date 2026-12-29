@@ -34,6 +34,10 @@
   // whether `text` sent to session `name` runs as a command there: the chat session takes it as words (the server types it so)
   // `s`: the session's row when the caller has one
   const isCommand = (name, s, text) => isSlash(text) && !(s ? s.chat === true : name === chatSessionName());
+  const STUCK_TRIES = 4;   // outbox.py STUCK_TRIES: a held message that failed this often says why it is not sent
+  // the one line that says why, by the server's reason (outbox.py REASONS; "ahead" is no failed try)
+  const STUCK_WHY = { asleep: "app.wait.why.asleep", gone: "app.wait.why.gone", pane: "app.wait.why.pane", tmux: "app.wait.why.tmux",
+    noInput: "app.wait.why.noInput", dialog: "app.wait.why.dialog", draft: "app.wait.why.draft" };
   const inPane = (p) => p.state === "queued" || p.state === "typing";
   const newCid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   // an older page sent a tap on a ready row as a turn that starts with this tag; a transcript may still hold one, and it is drawn as a short bubble
@@ -72,6 +76,11 @@
     if (p.back || p.taken) return out;   // being asked about; or the server said Claude has read it, and its line is on the way
     if (asking(p.session)) out.reason = tl("app.wait.dialog");
     if (!p.ob || !p.mid || !p.state || p.state === "delivered") return out;   // the server has not answered yet, or Claude has read it
+    if (p.state === "held" && p.tries >= STUCK_TRIES && Object.hasOwn(STUCK_WHY, p.reason)) {
+      out.words = tl("app.wait.notSent");
+      out.reason = tl(STUCK_WHY[p.reason]) + (p.passed ? " " + tl("app.wait.passed") : "");
+      out.stuck = true;
+    }
     // a message in the pane (the terminal's queue) is sent now, unless a dialog is open (the line above says why); the server refuses
     // what it can not send safely and says why, so an upload or a slash command in the way does not hide it
     if (inPane(p) && !dialogOpen(p.session) && !isReadyTap(p)) out.buttons.push([tl("app.sendnow.button"), (ev) => sendNow(p.session, ev.currentTarget), "send-now"]);
@@ -90,7 +99,7 @@
   const signature = (p) => {
     if (p.status !== "waiting") return JSON.stringify([p.status, p.why || "", p.httpStatus || ""]);
     const v = view(p);
-    return JSON.stringify([p.status, v.words, v.reason, v.buttons.map((b) => b[0])]);
+    return JSON.stringify([p.status, v.words, v.reason, !!v.stuck, v.buttons.map((b) => b[0])]);
   };
 
   // the line under a waiting bubble (app.js pendingNode)
@@ -99,6 +108,7 @@
     p.sig = signature(p);
     const st = el("span", { class: "st" });
     st.append(svgNode(ICON), el("span", {}, el("b", { text: v.words }), v.reason ? " · " + v.reason : ""));
+    if (v.stuck) st.append(...helpFor("stuck-help", "app.wait.notSentTip", "app.wait.notSentHelp"));
     const button = ([text, onclick, cls]) => {
       const now = cls === "send-now";
       const b = el("button", { type: "button", class: cls, text, onclick, ...(now ? tx("app.sendnow.tip", null, "title") : {}) });
@@ -108,11 +118,13 @@
   }
   // What Send now does, as a tooltip: on the button itself where a pointer hovers, and where nothing does (a phone: a tap on the
   // button sends) behind a (?) beside it, whose tap shows the same words over the line. A tap anywhere else, or Escape, shuts it.
-  function withHelp(b) {
-    const pop = el("span", { class: "send-now-pop", role: "note", hidden: true, ...tx("app.sendnow.tip") });
-    const help = el("button", { type: "button", class: "send-now-help", text: "?", "aria-expanded": "false", ...tx("app.sendnow.help", null, "aria-label") });
+  const withHelp = (b) => [b, ...helpFor("", "app.sendnow.tip", "app.sendnow.help")];
+  // a (?) named `label` whose tap shows the words of `tip`
+  function helpFor(cls, tip, label) {
+    const pop = el("span", { class: "send-now-pop", role: "note", hidden: true, ...tx(tip) });
+    const help = el("button", { type: "button", class: ("send-now-help " + cls).trim(), text: "?", "aria-expanded": "false", ...tx(label, null, "aria-label") });
     help.addEventListener("click", () => { const open = pop.hidden; shutHelp(); pop.hidden = !open; help.setAttribute("aria-expanded", String(open)); });
-    return [b, help, pop];
+    return [help, pop];
   }
   function shutHelp() {
     for (const h of document.querySelectorAll('.send-now-help[aria-expanded="true"]')) { h.setAttribute("aria-expanded", "false"); h.nextElementSibling.hidden = true; }
@@ -151,7 +163,7 @@
     return p;
   }
   function apply(p, m) {
-    Object.assign(p, { mid: m.id, state: m.state, reason: m.reason, updated: m.updated, sentAt: m.created });
+    Object.assign(p, { mid: m.id, state: m.state, reason: m.reason, tries: m.tries || 0, passed: !!m.passed, updated: m.updated, sentAt: m.created });
     if (m.state === "failed") { p.status = "failed"; p.why = m.why || null; delete p.back; }
     else p.status = "waiting";
   }

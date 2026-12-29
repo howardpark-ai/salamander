@@ -38,6 +38,9 @@ os.environ["SALA_STACKSHOT_PASS"] = "off"   # the form calls take no pass in the
 os.environ.pop("SALA_SHELL_SESSION", None)
 os.environ["SALA_WEB_SAID_VOUCH"] = "off"   # the app's said-vouch task posts nothing in the tests (vouch.py); test_vouch.py runs the class against a stand-in
 os.environ["SALA_WEB_PROJECTS_CMD"] = "false"   # the New session form's project record is not asked of a real stackshot: it "does not answer" and the pages checkout is scanned; test_pages_record.py gives its own stub
+# No test server or `sala` run asks a real board for its roster: each has a fresh state folder, so nothing is kept.
+os.environ["SALA_WEB_ROSTER_CMD"] = "false"
+os.environ["SALA_RECORD_LIVE"] = "off"
 os.environ["SALA_TZ"] = "Asia/Dubai"
 # The scopes are a setting (scopes.py): stackshot's own file under XDG_CONFIG_HOME first, then SALA_SCOPES. Not this box's stackshot
 # file, so an empty config home that is removed when the run ends; the scope names the older tests were written against ("example

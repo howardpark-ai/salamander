@@ -3,7 +3,7 @@
 With `SALA_OWNER_EMAILS` set, or where the board server decides (signin_gate.py), sala-web answers only the owner (owner.py), except the routes declared OPEN or APP_DOOR below. A route that is not
 declared is the owner's, and tests/test_access.py fails until it is declared. With no list and no board server deciding, every request is the owner's, so this gate passes all.
 
-ADMIN routes, the Machines and Usage analysis pages and their data, ask owner.Owner.is_admin: the owner's rule and, where a board server is named, its
+ADMIN routes, the Machines and Usage analysis pages, the lane pages, the lane cards and API spend, and their data, ask owner.Owner.is_admin: the owner's rule and, where a board server is named, its
 answer "admin" for the identity, so an ordinary member and a person whose role is not known are refused. It is asked with no owner list too. The Runners
 page is the board's own: the board refuses it and its data to anyone but its admin, and this server has no route of it.
 
@@ -43,18 +43,18 @@ LEVELS: dict[str, str] = {
     ), OPEN),
     **dict.fromkeys(("/app-update/latest", "/app-update/apk"), APP_DOOR),
     **dict.fromkeys(("/machines", "/usage", "/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies",
-                    "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send"), ADMIN),
+                    "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send",
+                    "/lane/{id}", "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/{lane}"), ADMIN),
     **dict.fromkeys((
-        "/", "/overview", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
+        "/", "/overview", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
         "/jobs", "/search", "/find", "/list", "/schedules", "/s/{name:path}", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}", "/terminal",
         "/chat", "/sessions", "/mockup", "/mockup/{n:path}", "/op", "/op/{id:path}",
         "/api/tty-auth",
         "/api/chat", "/api/chat/open", "/api/chat/ready", "/api/chat/rendered", "/api/chat/replies", "/api/chat/session", "/api/chat/thread",
         "/api/config", "/api/avatar/{name}", "/api/account/name",
-        "/api/sessions", "/api/resolve/{ref:path}", "/api/overview", "/api/lane-names", "/api/quota", "/api/credit", "/api/spend",
-        "/api/bedrock-key", "/api/schedules", "/api/schedules/{job}/runs", "/api/harness",
+        "/api/sessions", "/api/resolve/{ref:path}", "/api/overview", "/api/lane-names", "/api/schedules", "/api/schedules/{job}/runs", "/api/harness",
         "/api/jobs", "/api/jobs/{job}/runs", "/api/jobs/{job}/switch", "/api/jobs/{job}/run",
-        "/api/search", "/api/lanes/{lane}",
+        "/api/search",
         "/api/board-items", "/api/v3/item/{key}/answer", "/api/v3/item/{key:path}", "/api/v3/canvas/{n}", "/api/colors/combos",
         "/api/colors/combos/delete",
         "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/s/{pid:int}/stream", "/api/stream",

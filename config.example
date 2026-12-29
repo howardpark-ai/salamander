@@ -30,7 +30,7 @@
 #SALA_REQUIRE_SIGNIN=            # web UI: 1 (also true, on, yes) refuses every request that carries no identity (the app's cookie, SALA_OWNER_IDENTITY_HEADER, or a gate cookie SALA_ACCOUNT_SOURCE vouches for) with 401, websockets included, except the sign-in doors, the manifest, the icons and GET /api/account (docs/web-proxy.md). Keep it off while another door bypasses the sign-in proxy. Default: empty = off
 #SALA_SIGNIN_CHECK_URL=         # web UI: the board server whose answer to "may this address sign in?" decides who may use the web server (http or https address), in place of SALA_OWNER_EMAILS and the app's allow list: yes is in, no is 403, no answer is 503, and only `sala sign-in-link` gets in while it cannot be asked. The Machines and Usage analysis pages and their data also need that yes to be an admin's. Approve `sala stackshot-key enroll --web` FIRST: until then everyone is refused (web/docs/spec/sign-in-check.md). Default: empty = the two lists decide
 #SALA_SIGNIN_CHECK_DECIDES=     # web UI: 1 (also true, on, yes) with no SALA_SIGNIN_CHECK_URL refuses everyone but `sala sign-in-link`; with that setting set it has nothing to add (the board server decides whatever this says). Default: empty = off
-#SALA_LOCAL_CALLER_EMAIL=        # web UI: the address scripts on this machine sign themselves as (`sala web-identity`). With SALA_SIGNIN_CHECK_URL set, that board server must allow it; without it and with SALA_OWNER_EMAILS set, it must be on that list. Default: empty = the first SALA_OWNER_EMAILS address; with neither, sala@localhost, or nothing at all where SALA_SIGNIN_CHECK_URL is set
+#SALA_LOCAL_CALLER_EMAIL=        # web UI: the address scripts on this machine sign themselves as (`sala web-identity --headers`). With SALA_SIGNIN_CHECK_URL set, that board server must allow it; without it and with SALA_OWNER_EMAILS set, it must be on that list. Default: empty = the first SALA_OWNER_EMAILS address; with neither, sala@localhost, or nothing at all where SALA_SIGNIN_CHECK_URL is set
 #SALA_SIGNIN_LINK_URL=           # sala sign-in-link: the web server's own address, printed in the emergency link (https://host or https://host/prefix). Set it where SALA_SESSION_URL names another server, such as the board server: the link must work when that one does not answer. Default: empty = SALA_SESSION_URL's address, when that ends in /s/{id}
 #SALA_SCREEN_SSH=                 # deploy.sh: the ssh destination of a second machine that draws the screens (docs/web-proxy.md, *Screens on one machine, sessions on another*). Set, a deploy or a rollback then has the screen server there take main and restart, when one is set up and enabled there; a failure is added to the release's summary line and never fails the deploy. Default: empty = nothing of this runs
 #SALA_HELP_SESSION=               # web UI: the session the overview's "Get Help" chip opens (a session name, e.g. the one that looks after sala's web UI). Default: empty = the page shows no such chip
@@ -108,6 +108,11 @@
 #SALA_LANE_API_MCP_CONFIG=~/.config/claude-lanes/api-mcp.json   # api: `--mcp-config` this file when it exists (the stand-ins for the claude.ai
                                  #   connectors, which a key has no login for: the portal, GitHub); empty = never
 #SALA_LANE_TEAM_DIR=~/.claude-team                           # subscription-2: CLAUDE_CONFIG_DIR of the second claude.ai login (a seat-based login; the variable keeps its name), signed in there once by hand
+#SALA_LANE_SUBSCRIPTION3_DIR=~/.claude-ultra-2               # subscription-3: its CLAUDE_CONFIG_DIR
+#SALA_LANE_SUBSCRIPTION3_TOKEN_FILE=                         # subscription-3: a file holding a token the lane
+                                 #   signs in from, in place of its directory's login; empty = that login.
+                                 #   subscription-2: SALA_LANE_SUBSCRIPTION2_TOKEN_FILE
+                                 #   (docs/lanes.md "A token file")
 #API_CREDIT_RETRY_S=21600                                    # (environment, not this file) how long after the API key's credit refused a call (the shared record
                                  #   ${XDG_STATE_HOME:-~/.local/state}/api-credit/state.json, docs/lanes.md "The sdk lane") the key is not tried again; the briefings and the sdk lane share it
                                  #   sdk (an alias of api with client claude-agent-sdk, and the next two settings are that client's): the api lane's key through the Agent SDK, which the API credit pays for while
@@ -202,7 +207,7 @@
 #SALA_INBOX_MODE=auto            # where sala holds a session's stackshot inbox and asks whether a line waits for it: auto (the default) = what the stackshot client's own setting says,
                                  #   `[client] push_mode` of its config ($ANCHOR_PUSH_MODE overrides it): local = files (the hold files of this box, the stackshot server's own), server = stackshot's client
                                  #   API (`post inbox-hold`, `post inbox-release`, `get inbox-holds`, `get inbox-waiting`), auto = server when the client's URL (STACKSHOT_URL, else the client's own,
-                                 #   else [client] url) names another machine, files otherwise or with no URL. files or server here overrides it for sala alone (docs/subcommands.md, "Inbox holds across machines")
+                                 #   else [client] url) names another machine, files otherwise or with no URL (a push_mode nobody wrote counts as auto). files or server here overrides it for sala alone (docs/subcommands.md, "Inbox holds across machines")
 #SALA_INBOX_HOLD_MINUTES=10      # server mode: how long a hold made through the server lasts after its last touch before the server takes it out itself (1 to 1440; the server refuses 0, so a 0 is sent as 1440)
 #SALA_INBOX_TIMEOUT=5            # server mode: seconds each call to the server may take; a server that does not answer in time is "no answer", never "nothing waits" and never "held"
 #SALA_INBOX_BOARDS=            # server and files mode: the other boards of this machine to ask too (comma list; `none` = no other board); unset = the stackshot client's own list of boards
@@ -331,6 +336,7 @@
 #SALA_SLEEP_RETRY=1800           # seconds before a project whose sleep was refused or failed is asked again
 #SALA_WAKE_PER_RUN=5             # sleepers woken per watch run for a waiting message line
 #SALA_WAKE_RETRY=600             # seconds before a wake that failed is tried again
+#SALA_WAKE_CONFIRM=5             # seconds a woken claude must still run in its pane for the wake to count; else it failed and the session stays asleep
 #SALA_AGENT_SLEEP=off            # watch (lib/wrapup.sh agent_sleep_tick): OFF by default; on|1|yes|true turns it on. When on, a BACKGROUND agent of a project (role back; never a front agent, the Remote Control
                                  #   session, a side session or a session of a pinned project) that has rested SALA_AGENT_SLEEP_AFTER seconds falls asleep BY ITSELF, one agent at a time: its claude ends (its RAM and CPU are
                                  #   freed), its tmux session and pane-map row stay, the conversation is kept on disk. The same watch pass that wakes every sleeper (wake_tick, always on) wakes it into the SAME conversation
@@ -611,7 +617,7 @@
                                  #   The job keeps the newest email's limit, tier and pause date in ~/.local/state/salamander/aws-api-limit.json, which the aws-platform card
                                  #   on the Overview shows as one line. Unset or empty (the default): the job does nothing and the card shows no such line. It reads the
                                  #   mailbox as the digests do (BRIEFING_GMAIL_CONNECTOR, BRIEFING_LEAN_PORTAL_URL above)
-#SALA_BEDROCK_SM_CARD=           # on (1, true, yes or on) draws a TEMPORARY card on the Overview: the token use of a Bedrock key, read from CloudWatch (AWS/Bedrock,
+#SALA_BEDROCK_SM_CARD=           # dormant: the card is drawn as a dormant lane's, and CloudWatch is not asked for it. on (1, true, yes or on) draws a TEMPORARY card on the Overview: the token use of a Bedrock key, read from CloudWatch (AWS/Bedrock,
                                  #   input, output and cache counts of the inference profiles below) for today, this week, last week, this month and last month, per model and in total, with the
                                  #   dollars as an estimate at spend.py's list prices. Off or unset (the default): no card, and nothing is asked of AWS. Read at each ask.
 #SALA_BEDROCK_SM_CREDENTIALS_FILE=   # a SEPARATE shared-credentials file (the AWS format) that holds the key; sala-web only passes its path to the aws command and never

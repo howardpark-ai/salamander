@@ -197,6 +197,7 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   echo "SALA_OWNER_EMAILS=$EMAIL"
   echo "SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email"
   echo "SALA_TRUSTED_PROXY_KEY_FILE=$KEY"
+  echo "SALA_INBOX_MODE=server"   # stackshot's server is another machine: this VM's inbox folders are nobody's
   [ -z "$PEER" ] || echo "SALA_PEER_KEY_FILE=$PEER"
   [ "$NODE" = 1 ] || echo "SALA_BACK_CWD=$HOME/cos/back"
   [ "$NODE" = 0 ] || echo "SALA_SPAWN_CWD=$HOME/sala-work"
@@ -228,7 +229,7 @@ if [ -n "$MCP" ]; then
 fi
 
 # The old file goes first: ../../install.sh links some units into the checkout, and writing through a link would empty the tracked file.
-render() { rm -f "$2"; sed -e "s|@FRONT@|$FRONT|g" -e "s|@BACK@|$BACK|g" -e "s|@HOME@|$HOME|g" -e "s|@ROOT@|$ROOT|g" -e "s|@CERT@|$CERT|g" \
+render() { rm -f "$2"; sed -e "s|@FRONT@|$FRONT|g" -e "s|@BACK@|$BACK|g" -e "s|@HOME@|$HOME|g" -e "s|@CONF@|$CONF|g" -e "s|@ROOT@|$ROOT|g" -e "s|@CERT@|$CERT|g" \
   -e "s|@TLSKEY@|$TLSKEY|g" -e "s|@LISTEN@|$LISTEN|g" -e "s|@PORT@|$PORT|g" -e "s|@STACKSHOT@|$STACKSHOT|g" -e "s|@TOKENS@|$TOKENS|g" -e "s|%h/salamander|$ROOT|g" "$1" >"$2"; }
 link() { local u; for u in "$@"; do ln -sfn "$ROOT/systemd/$u" "$UNITS/$u"; done; }   # linked: a pulled checkout is the unit's new text
 mkdir -p "$CONF/sala-member" "$UNITS"

@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the release queue and start @UNIT@-refill.service after a change
+
+[Path]
+PathChanged=%h/.local/state/salamander/releases/release-queue
+
+[Install]
+WantedBy=default.target
