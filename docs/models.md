@@ -107,7 +107,7 @@ time cannot); this one covers the shorter pauses, can stay on beside it, and lea
 
 - the context holds `SALA_IDLE_COMPACT_TOKENS` tokens or more (default 250000), read from the last usage record of the
   transcript, and has grown by 40000 since the last compaction;
-- no turn runs, and no transcript record has been written for `SALA_IDLE_COMPACT_MINUTES` (default 5);
+- the session registry says `idle` (no turn, no compaction and no background work), and no transcript record has been written for `SALA_IDLE_COMPACT_MINUTES` (default 5);
 - no message sent from a page waits for the session, no answer promised in its chat is open, and its input box is there and
   empty. Text being written in a browser's composer is not seen: sent while the compaction runs, it is queued and answered next.
 
@@ -120,3 +120,4 @@ those of a typed `/compact`.
 While it types, the loop holds the pane's lock (`composer-locks/<pane id>` in the state directory). The shell's `tui_send`,
 which types sala's and other sessions' lines into a pane, takes the same lock, so a message never merges with `/compact`.
 Enter is pressed only when the box holds exactly `/compact`; text typed beside it at the terminal is neither sent nor cleared.
+A `/compact` the pane draws too late to be submitted is sala's own leftover: the next `tui_send` clears it.

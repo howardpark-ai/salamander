@@ -8127,7 +8127,7 @@ leave_shell_mode() {
 # one (measured on 2.1.296: the backslash-Enter two-liner needed a second Enter, the one-liner went on the first). A
 # marked line left in a composer is sala's own (SALA_OWN_RESIDUE): cleared and typed over, as a leftover /exit is.
 SALA_MSG_MARK='<!-- sala -->'   # fixed, not a config knob: stackshot matches this exact string at the start of a recorded user message
-SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|rename( .*)?)$)"
+SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|compact|rename( .*)?)$)"
 tui_send() {
     local id dir="$SALA_STATE_DIR/composer-locks"
     command -v flock >/dev/null 2>&1 || { _tui_send "$@"; return; }

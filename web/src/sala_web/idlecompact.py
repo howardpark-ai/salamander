@@ -3,7 +3,8 @@
 Claude Code compacts by itself when the context nears its window, which is in the middle of work, and (its idle
 compaction) about 54 minutes after the last request, a time that cannot be set. This loop covers the pauses between: for
 each session named in SALA_IDLE_COMPACT (none by default) it types `/compact` into the pane once all of these hold: the
-context holds SALA_IDLE_COMPACT_TOKENS or more, it grew by MIN_GROWTH since the last compaction, no turn runs, no
+context holds SALA_IDLE_COMPACT_TOKENS or more, it grew by MIN_GROWTH since the last compaction, the registry says idle
+(no turn, no compaction, no background work), no
 transcript record has been written for SALA_IDLE_COMPACT_MINUTES, no message from a page waits for the session, no
 promised answer is open in its chat, and its input box is there and empty. At most one `/compact` per usage record, so
 one that does not happen is never typed again before the session has had another turn. A message typed while it runs is
@@ -42,6 +43,7 @@ from .config import sala_setting
 from .sendcore import PASTE_DRAW_WAIT
 
 TICK_S = 30.0
+DRAW_LOOKS = 10      # how many times, PASTE_DRAW_WAIT apart, a pasted command is waited for before it is given up on
 COMMAND = "/compact"
 # Claude Code's own compaction of a 1M model starts near 368,000 and leaves 130,000 to 180,000: from 250,000 there is
 # something to free and still room to finish the next piece of work before it starts.
@@ -182,11 +184,13 @@ def _record(path: Path, now_ms: int, session: str, event: str, **more) -> None:
 
 
 def _waiting(st, root: Path, s, last_ms: int) -> bool:
-    """A page's message the session has not read, or an answer it still owes in the chat. A message typed in before the
-    newest record and still not seen by the transcript check is not waited for: the session has moved on since."""
+    """A page's message the session has not read (the outbox's, or one the send route typed), or an answer it still owes
+    in the chat. A message typed in before the newest record and still not seen by the transcript check is not waited
+    for: the session has moved on since."""
     unread = any(e["state"] in (OB.HELD, OB.TYPING) or (e["state"] == OB.QUEUED and (e.get("sentAt") or 0) > last_ms)
                  for e in st.outbox.entries(OB.key_of(s)))
-    return unread or bool(PM.open_of(root, s.name))
+    direct = any(d["sentAt"] > last_ms for d in st.typed_direct.get(s.pane_id, []))
+    return unread or direct or bool(PM.open_of(root, s.name))
 
 
 @contextlib.contextmanager
@@ -203,30 +207,49 @@ def _composer(root: Path, pane: str):
         yield True
 
 
-async def _only_command(settings, pane: str) -> bool:
-    """Whether the input box holds `/compact`, all of it in view, and nothing else."""
+async def _box(settings, pane: str) -> tuple[str, str, bool]:
+    """The input box's state and text, and whether it holds `/compact`, all of it in view, and nothing else."""
     captured = await T.capture(settings, pane)
     state, box = T.input_box(captured)
-    return state == "text" and box.strip() == COMMAND and not any(T.box_hidden(captured))
+    return state, box, state == "text" and box.strip() == COMMAND and not any(T.box_hidden(captured))
 
 
 async def _type_command(settings, pane: str) -> bool:
-    """`/compact` and Enter, into a box the caller has just seen empty. Enter is pressed, and the box is cleared, only
-    while     it holds exactly the command: anything typed beside it is left as it is."""
+    """`/compact` and Enter, into a box the caller has just seen empty. Enter is pressed, and the box is cleared (one
+    Ctrl+U), only while it holds exactly the command: anything typed beside it is left as it is. False when the command
+    did not go in; one the pane draws later than the wait is left, and `tui_send` clears it as sala's own."""
     await T.paste(settings, pane, COMMAND)
-    await asyncio.sleep(PASTE_DRAW_WAIT)
-    for attempt in (1, 2):      # the command menu takes the first Enter on some versions
-        if not await _only_command(settings, pane):
-            return attempt == 2      # gone after an Enter: it went in
+    for _ in range(DRAW_LOOKS):
+        await asyncio.sleep(PASTE_DRAW_WAIT)
+        state, _text, only = await _box(settings, pane)
+        if state != "empty":
+            break
+    if not only:
+        return False
+    for _attempt in (1, 2):      # the command menu takes the first Enter on some versions
         await T.send_enter(settings, pane)
         await asyncio.sleep(PASTE_DRAW_WAIT)
-    if not await _only_command(settings, pane):
-        return True
-    await T.clear_box(settings, pane)
+        state, text, only = await _box(settings, pane)
+        if not only:      # gone: it went in. Still there with text beside it: it did not
+            return not (state == "text" and COMMAND in text)
+    await T.send_edit_key(settings, pane, "C-u")
     return False
 
 
-async def _one(st, settings, s, readiness, name: str, now_ms: int) -> None:
+async def _quiet(settings, s, now_ms: int, done_record: str) -> Context | None:
+    """The session's context when its registry status and its transcript allow a compaction now, else None."""
+    if s is None or s.sleeping or not s.pid or not s.pane_id or s.parked_job or s.raw_status != "idle":
+        return None
+    path = await run_in_threadpool(TR.transcript_path, settings.projects_dir, s.cwd, s.session_id)
+    ctx = None if path is None else await run_in_threadpool(read_context, path)
+    return ctx if ctx is not None and due(ctx, now_ms, done_record) else None
+
+
+def _live(rows) -> list:
+    return [s for s in rows() if s.agent_id]
+
+
+async def _one(st, settings, s, rows, readiness, name: str, now_ms: int) -> None:
     if s is None:
         return
     root = settings.sala_state_dir
@@ -242,16 +265,19 @@ async def _one(st, settings, s, readiness, name: str, now_ms: int) -> None:
         elif now_ms - last["ts"] >= SETTLE_MS:
             _record(logfile, now_ms, name, "no_compaction", **kept)
         return
-    if s.sleeping or not s.pid or not s.pane_id or s.parked_job or s.status != "idle":
-        return
-    path = await run_in_threadpool(TR.transcript_path, settings.projects_dir, s.cwd, s.session_id)
-    ctx = None if path is None else await run_in_threadpool(read_context, path)
-    if ctx is None or not due(ctx, now_ms, last.get("record", "")):
+    if await _quiet(settings, s, now_ms, last.get("record", "")) is None:
         return
     pane = s.pane_id
     async with st.send_locks.setdefault(pane, asyncio.Lock()):
         with _composer(root, pane) as mine:      # busy: the next tick looks again
-            if not mine or await run_in_threadpool(_waiting, st, root, s, ctx.last_ms):
+            if not mine:
+                return
+            # all of it again: the wait for the lock is when a message gets in
+            seen, s = s, SR.pick(await run_in_threadpool(_live, rows), name)
+            ctx = await _quiet(settings, s, now_ms, last.get("record", ""))
+            if ctx is None or (s.pid, s.session_id, s.pane_id) != (seen.pid, seen.session_id, pane):
+                return
+            if await run_in_threadpool(_waiting, st, root, s, ctx.last_ms):
                 return
             if (await readiness(s, pane))[0] is not None or T.shell_mode(await T.capture(settings, pane)):
                 return
@@ -268,10 +294,10 @@ async def tick(st, settings, rows, readiness, now_ms: int) -> None:
     names = named()
     if not names:
         return
-    live = [s for s in await run_in_threadpool(rows) if s.agent_id]
+    live = await run_in_threadpool(_live, rows)
     for name in names:
         try:
-            await _one(st, settings, SR.pick(live, name), readiness, name, now_ms)
+            await _one(st, settings, SR.pick(live, name), rows, readiness, name, now_ms)
         except Exception as e:      # one session's trouble never stops the others'
             log.warning("idle compaction: %s: %s", name, type(e).__name__)
 

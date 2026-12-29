@@ -80,6 +80,7 @@ class World:
         self.transcript = self.settings.projects_dir / "-srv-demo" / f"{SID}.jsonl"
         self.transcript.parent.mkdir(parents=True)
         self.status = "idle"
+        self.raw_status = None      # the registry's word, when it differs from the shown status
         self.pane = Pane()
         for name in ("capture", "paste", "send_enter"):
             monkeypatch.setattr(T, name, getattr(self.pane, name))
@@ -90,7 +91,7 @@ class World:
         monkeypatch.setattr(T, "pane_pid", pane_pid)
         monkeypatch.setattr(S, "read_live_sessions", lambda settings: [S.Session(
             pid=os.getpid(), session_id=SID, name=NAME, cwd="/srv/demo", status=self.status, tmux="demo:@1.%1",
-            agent_id="agent-demo")])
+            agent_id="agent-demo", raw_status=self.raw_status or self.status)])
         monkeypatch.setattr(S, "read_sleeping_sessions", lambda settings, live: [])
         monkeypatch.setattr(IC, "PASTE_DRAW_WAIT", 0)
         monkeypatch.setattr(SND, "PASTE_DRAW_WAIT", 0)
@@ -241,11 +242,11 @@ def test_a_subagents_records_say_nothing_about_the_session(world):
 
 
 def test_a_command_the_pane_does_not_take_is_removed_from_the_box(world, monkeypatch):
-    async def clear(settings, pane):
+    async def clear(settings, pane, key):
+        assert key == "C-u"
         world.pane.box = ""
-        return True, ""
 
-    monkeypatch.setattr(T, "clear_box", clear)
+    monkeypatch.setattr(T, "send_edit_key", clear)
     world.pane.takes_enter = False
     world.idle_at(300_000)
     world.tick()
@@ -299,11 +300,11 @@ def test_text_typed_beside_the_command_is_neither_sent_nor_cleared(world, monkey
 
 
 def test_text_typed_after_the_last_enter_is_not_cleared(world, monkeypatch):
-    async def clear(settings, pane):
+    async def clear(settings, pane, key):
+        assert key == "C-u"
         world.pane.box = ""
-        return True, ""
 
-    monkeypatch.setattr(T, "clear_box", clear)
+    monkeypatch.setattr(T, "send_edit_key", clear)
     world.pane.takes_enter = False
     presses = []
 
@@ -316,6 +317,7 @@ def test_text_typed_after_the_last_enter_is_not_cleared(world, monkeypatch):
     world.idle_at(300_000)
     world.tick()
     assert world.pane.box == "/compact and more"
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed"]
 
 
 def test_the_app_runs_the_loop(tmp_path, monkeypatch):
@@ -330,3 +332,107 @@ def test_the_app_runs_the_loop(tmp_path, monkeypatch):
         while not w.pane.submitted and time.monotonic() < deadline:
             time.sleep(0.02)
     assert w.pane.submitted == ["/compact"]
+
+
+def test_a_turn_the_page_shows_as_idle_is_left_alone(world):
+    """A typed /compact writes no turn mark, so past the grace the page reads it idle while the registry says busy."""
+    world.idle_at(300_000)
+    world.raw_status = "busy"
+    world.tick()
+    assert world.pane.submitted == [] and world.log == []
+
+
+def test_the_registry_status_is_kept_beside_the_shown_one(tmp_path, monkeypatch):
+    settings = Settings(claude_dir=tmp_path / "claude", state_dir=tmp_path / "web", sala_state_dir=tmp_path / "sala")
+    settings.sessions_dir.mkdir(parents=True)
+    (settings.sessions_dir / "1.json").write_text(json.dumps({"pid": os.getpid(), "status": "busy", "sessionId": SID}))
+    monkeypatch.setattr(S, "live_tmux_names", dict)
+    monkeypatch.setattr(S.TS, "shown_status", lambda *a: "idle")
+    (row,) = S.read_live_sessions(settings)
+    assert (row.status, row.raw_status) == ("idle", "busy")
+
+
+def tick_behind_the_send_lock(world, meanwhile):
+    """One tick that finds the pane's send lock taken; `meanwhile` happens before the lock is let go."""
+    async def run():
+        lock = world.wired[0].send_locks.setdefault("%1", asyncio.Lock())
+        await lock.acquire()
+        task = asyncio.create_task(IC.tick(*world.wired, NOW))
+        for _ in range(1000):
+            if lock._waiters:
+                break
+            await asyncio.sleep(0.01)
+        assert lock._waiters
+        meanwhile()
+        lock.release()
+        await task
+
+    asyncio.run(run())
+
+
+def a_turn_starts(world):
+    world.status = "busy"
+
+
+def a_record_is_written(world):
+    world.write(rec("user", MIN))
+
+
+def the_send_route_types(world):
+    world.wired[0].typed_direct["%1"] = [{"text": "a message", "uploads": [], "sentAt": NOW - MIN, "sessionId": SID}]
+
+
+@pytest.mark.parametrize("meanwhile", [a_turn_starts, a_record_is_written, the_send_route_types])
+def test_what_happens_while_the_lock_is_waited_for_counts(world, meanwhile):
+    world.idle_at(300_000)
+    tick_behind_the_send_lock(world, lambda: meanwhile(world))
+    assert world.pane.submitted == [] and world.pane.box == "" and world.log == []
+
+
+def test_a_message_the_send_route_typed_that_the_transcript_has_passed_is_not_waited_for(world):
+    world.idle_at(300_000)
+    sent = {"text": "a message", "uploads": [], "sentAt": NOW - 20 * MIN, "sessionId": SID}
+    world.wired[0].typed_direct["%1"] = [sent]
+    world.tick()
+    assert world.pane.submitted == ["/compact"]
+
+
+def test_a_command_the_pane_draws_late_is_still_submitted(world, monkeypatch):
+    late: list[str] = []
+
+    async def paste(settings, pane, text):
+        late.extend(["", "", text])      # drawn at the third look
+
+    async def capture(settings, pane):
+        if late:
+            world.pane.box += late.pop(0)
+        return await Pane.capture(world.pane, settings, pane)
+
+    monkeypatch.setattr(T, "paste", paste)
+    monkeypatch.setattr(T, "capture", capture)
+    world.idle_at(300_000)
+    world.tick()
+    assert world.pane.submitted == ["/compact"]
+    assert [r["event"] for r in world.log] == ["trigger"]
+
+
+@pytest.mark.parametrize("draft,kept", [("/compact", False), ("/compact keep the plan", True)])
+def test_tui_send_clears_only_a_bare_leftover_command(tmp_path, draft, kept):
+    lib = Path(__file__).resolve().parents[2] / "lib" / "common.sh"
+    keys = tmp_path / "keys"
+    script = (f'. "{lib}"; tmux() {{ echo "$*" >> "{keys}"; }}; unmode() {{ :; }}; sleep() {{ :; }}; '
+              f'pane_draft() {{ echo "{draft}"; }}; box_is_shell() {{ return 1; }}; leave_shell_mode() {{ :; }}; '
+              'pane_draft_screen() { :; }; _tui_send %1 hello')
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state")}
+    done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, timeout=60)
+    assert done.returncode == (1 if kept else 0)
+    sent = keys.read_text() if keys.exists() else ""
+    assert sent.startswith("send-keys -t %1 C-u") is (not kept)
+
+
+def test_a_session_named_by_name_and_by_id_is_compacted_once(world, monkeypatch):
+    monkeypatch.setenv("SALA_IDLE_COMPACT", f"{NAME} agent-demo")
+    world.idle_at(300_000)
+    world.tick()
+    assert world.pane.submitted == ["/compact"]
+    assert [r["event"] for r in world.log] == ["trigger"]
