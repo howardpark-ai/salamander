@@ -65,7 +65,9 @@ it started, or one that came and left the 30 while it was stopped or GitHub fail
 
 **Who is told**: the builder of the repo, from the repo table `sala job` reads ([units.md](units.md): `SALA_JOB_REPOS`, else
 `~/.config/salamander/unit-repos.tsv`, else the tracked `lib/unit-repos.tsv`, which lists no repo): the `builder` column of the row whose
-`github` column is that `owner/name` (the `*` row and an empty `github` name no repo). One line a repo, columns separated by tabs:
+`github` column is that `owner/name` (the `*` row and an empty `github` name no repo). Give the builder's session registry id there
+(`sala sessions resolve NAME` prints it): it is looked up at each delivery, so a renamed builder keeps its messages with no edit. A
+value that is no id is a tmux session name, which a rename stops reaching. One line a repo, columns separated by tabs:
 
 ```
 demo-web	~/demo-web	-	-	pr	projects/demo-web	demo-web-builder	-	example-org/demo-web

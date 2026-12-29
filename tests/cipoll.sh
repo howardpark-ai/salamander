@@ -566,6 +566,20 @@ builder_up; poll 3; nap 1; poll 3; nap 1
 printf 'not json' > "$FS"; poll 2
 [ -f "$FS.bad" ] && grep -q 'is not a failed-run record: moved to' "$T/poll.log" && ok "a record that is not one is moved aside and a new one started" || bad "bad record: $(cat "$T/poll.log")"
 rm -f "$T"/ci-failed.json*
+
+echo "== a builder given by its session registry id: a rename needs no edit of the table"
+bid=1f0c2a9e-5b7d-4c31-9a64-0d2e8f4b6c10; REG="$HOME/.local/state/salamander/sessions.json"; mkdir -p "${REG%/*}"
+registry() { printf '{"sessions":{"%s":{"id":"%s","name":"%s","state":"%s","aliases":[],"transcripts":[]}}}\n' "$bid" "$bid" "$1" "$2" > "$REG"; }   # <name> <state>
+builder_down; builder_up; : > "$T/inbox"; registry ex-builder live; tell_table "$bid"; fresh; printf 'o/r\n' > "$NOTIFY"; failruns 1 "271|completed|failure|600|900|tests|main"
+poll 3; nap 1
+[ "$(msgs)" = 1 ] && grep -q "failed run o/r 271: told $bid" "$T/poll.log" && ok "a table that gives the id: the session of that id is told" || bad "id: msgs=$(msgs) $(cat "$T/poll.log")"
+command tmux -L "$SOCK" -f /dev/null rename-session -t '=ex-builder' ex-renamed; registry ex-renamed live
+failruns 1 "272|completed|failure|30|60|tests|main"; poll 3; nap 1
+[ "$(msgs)" = 2 ] && ok "after the session is renamed, the same table row still reaches it" || bad "renamed: msgs=$(msgs) $(cat "$T/poll.log")"
+registry ex-renamed retired; failruns 1 "273|completed|failure|30|60|tests|main"; poll 3; nap 1
+[ "$(msgs)" = 2 ] && grep -q "failed run o/r 273: kept, $bid is not live" "$T/poll.log" && ok "an id with no live row: nothing sent, kept" || bad "retired: msgs=$(msgs) $(cat "$T/poll.log")"
+rm -f "$REG" "$T"/ci-failed.json*; tell_table ex-builder
+
 fresh; : > "$NOTIFY"; : > "$T/inbox"; failruns 1 "261|completed|failure|600|900|tests|main"
 env -u SALA_CIPOLL_NOTIFY_REPOS poll 3; nap 1
 [ "$(msgs)" = 0 ] && ok "(default off) with no opt-in file anywhere, the tracked lib/ci-notify-repos applies and names no repo: no notice" || bad "default: msgs=$(msgs) $(cat "$T/poll.log")"
