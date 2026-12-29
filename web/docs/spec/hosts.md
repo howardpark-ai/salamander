@@ -39,7 +39,7 @@ Two settings, both empty by default (nothing changes while they are empty, and b
 
 Without the header every response is as before. `tests/test_chat_at_root.py` and `tests/test_chat_at_root_ui.py` cover it.
 
-**The terminal page at `/shell`.** A front server that also routes `/shell?arg=<session>` to the app sends `X-Forwarded-Shell: 1` (exactly `1`) with the two headers above. It counts only when they do (a trusted prefix, the same key check, and `X-Forwarded-Chat-Root: 1`), and like them it chooses addresses only. With it:
+**The terminal page at `/shell`.** A front server that also routes `/shell?arg=<session>` to the app sends `X-Forwarded-Shell: 1` (exactly `1`) with the two headers above. It counts only when they do (a trusted prefix, the same key check, and `X-Forwarded-Chat-Root: 1`), and like `X-Forwarded-Chat-Root` it chooses addresses only. With it:
 
 - `/shell?arg=<session>` is a view in the app's frame: the same sidebar and top, and `terminal?arg=<session>&framed=1` in the main area. It is the owner's, like the terminal page;
 - `<prefix>/terminal` answers 301 to `/shell`, the query kept and `arg=` added when there is none. With `framed=1` it is the frame's page and is not redirected;

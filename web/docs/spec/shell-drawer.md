@@ -31,8 +31,8 @@ drawer as a **bottom sheet** (`@media (max-width: 760px)`): over the chat with a
 
 **Owner only, and how else it opens.** The button, the account menu's Shell row and the menu's Shell entry (in the Sessions group, with Advanced on) are
 shown to the owner alone; the server refuses everyone else whatever the page draws. A **Shell link** (the Shell's full-size address for
-`SALA_SHELL_SESSION`, on this origin or on the board's, `/sessions/terminal?arg=...`, and `/shell?arg=...` where the terminal page is there, see [*Hosts*](hosts.md)) tapped on a narrow screen or in the Android app opens the
-drawer in the page, in a chat reply, an item sheet or a board page, and Back closes it; on a wide browser it stays an ordinary link.
+`SALA_SHELL_SESSION`, on this origin or on the board's, `/sessions/terminal?arg=...`) tapped on a narrow screen or in the Android app opens the
+drawer in the page, in a chat reply, an item sheet or a board page, and Back closes it; on a wide browser it stays an ordinary link. Where the terminal page is at `/shell` ([*Hosts*](hosts.md)), `/shell?arg=...` is a Shell link too, but it opens the drawer only from a board page in the frame or from the board's other origin: a plain press on one on this origin in a chat reply or an item sheet opens the terminal page view, at any width.
 
 **The terminal.** The sheet embeds the same ttyd the Terminal view uses, as an iframe of `state.terminalUrl` plus
 `SALA_SHELL_SESSION` (`/tty/?arg=<SALA_SHELL_SESSION>`, with `allow="clipboard-read; clipboard-write"` and `hookTerminalClipboard`, like
