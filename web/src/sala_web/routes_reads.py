@@ -23,6 +23,7 @@ from . import harness as HX
 from . import jobruns as JR
 from . import lanedays as LD
 from . import machines as MCH
+from . import peers as PR
 from . import sessionref as SR
 from . import sessions as S
 from . import spawn as SP
@@ -299,6 +300,14 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) ->
         out = await run_in_threadpool(lambda: MCH.collect(settings, saved_order=_read_prefs(st.prefs_path)["machineOrder"]))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
+    def chat_in_vm(ref: str, agent_id: str | None) -> str | None:
+        """"name@host" when `ref`, or the session it resolved to, is the chat session and that lives in a VM."""
+        home = PR.chat_home(settings.sala_state_dir)
+        if home is None:
+            return None
+        there = f"{home.name}@{home.peer.label}"
+        return there if ref in home.refs or ref == there or agent_id in home.refs else None
+
     async def resolve_ref(request: Request) -> Response:
         # a session's id, id prefix, name or an old name: the session it is now (sessionref.py); the registry and the project record are read at each call
         ref = request.path_params["ref"]
@@ -306,6 +315,8 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) ->
         ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
         roles = await st.roles.listed(ended)   # as rows_doc reads them
         out = await run_in_threadpool(SR.answer, settings.sala_state_dir / "sessions.json", record, ref, roles)
+        if there := await run_in_threadpool(chat_in_vm, ref, out.get("agentId")):
+            out = {**out, "found": True, "state": "live", "name": there}
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_harness(request: Request) -> Response:

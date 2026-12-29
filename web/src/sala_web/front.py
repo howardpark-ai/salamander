@@ -1,6 +1,7 @@
 """The chats of other machines' sessions, served by this one. A request under /api/ that carries `?host=<name>` is about
 that host's session: it is answered here by forwarding it (vmhosts.py), and never reaches a handler of this machine.
-Without `host` nothing changes.
+Without `host` nothing changes, but for the chat view's own routes (peer_guard.CHAT_VIEW) while the chat session lives
+in a VM (SALA_CHAT_HOST): those are about that VM, with or without `host`.
 
 Forwarded: only the routes of peer_guard.CHAT, which the other machine enforces too; only for an admin signed in here
 (peers.may_see); a write only while SALA_PEER_SEND is on, sent once. What comes back is not trusted: the status, the
@@ -14,6 +15,7 @@ import logging
 import re
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import cast
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -31,7 +33,7 @@ from . import search as SRC
 from . import vmhosts as VM
 from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, UPLOAD_PART_MAX
 from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
-from .peer_guard import CHAT, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
+from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
 
 log = logging.getLogger("sala_web.front")
 
@@ -177,8 +179,9 @@ class RefusedWrites:
 
 
 class Front:
-    def __init__(self, app: ASGIApp, routes: list, owners, collector):
+    def __init__(self, app: ASGIApp, routes: list, owners, collector, state_dir: Path):
         self.app, self.routes, self.owners, self.collector = app, routes, owners, collector
+        self.state_dir = state_dir
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
@@ -187,6 +190,10 @@ class Front:
             return
         query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
         names = [v for k, v in query if k == "host"]
+        if (not names and kind == "http" and scope["path"].startswith("/api/chat") and not is_peer(scope)
+                and (scope["method"], self._route(scope)[0]) in CHAT_VIEW
+                and (home := await run_in_threadpool(PR.chat_home, self.state_dir))):
+            names = [home.peer.label]
         if not names or not VM.chat_names():     # switched off: as if this were not here
             await self.app(scope, receive, send)
             return
@@ -214,6 +221,11 @@ class Front:
             session = "-"   # no session is named, and nothing of the query goes into a log
             query = [(k, v) for k, v in query if k in SEARCH_PARAMS]
 
+        view = CHAT_VIEW.get((request.method, route))
+        if view is not None:     # no parameter selects a session, and only the chat session's VM is asked
+            session = "-"
+            query = [(k, v) for k, v in query if k in view]
+
         def note(status: object) -> None:  # never the words
             log.info("forward time=%s host=%s session=%r route=%s %s status=%s",
                      datetime.now().astimezone().isoformat(timespec="seconds"), peer.label if peer else "?",
@@ -227,6 +239,9 @@ class Front:
         if peer is None:
             return no(404, "unknown host")
         entry = CHAT.get((request.method, route))
+        if view is not None:
+            home = await run_in_threadpool(PR.chat_home, self.state_dir)
+            entry = entry if home is not None and home.peer == peer else None
         if entry is None:
             return no(403, "not available for a session on another machine")
         if is_peer(request.scope) or not await run_in_threadpool(PR.may_see, self.owners, request):
@@ -366,6 +381,11 @@ class Front:
                     del cleaned["name"]
                 doc = cleaned
                 self._dropped(peer, dropped)
+                if view is not None:
+                    if doc.get("configured") is False:
+                        why = "the other machine has no chat session set (SALA_CHAT_SESSION)"
+                        return _fail(409, why, "noChat")
+                    doc = await self._as_here(request, route, peer, doc)
             return JSONResponse(doc, status_code=answer.status, headers=_HEADERS)
         except (VM.Failed, ValueError, RecursionError):
             if entry.write:
@@ -374,6 +394,44 @@ class Front:
         finally:
             if not streaming:
                 answer.close()
+
+    async def _own(self, request: Request) -> dict:
+        """This machine's own answer to a GET of the chat view; {} when it gave none."""
+        got, status = bytearray(), 0
+
+        async def keep(message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            elif message["type"] == "http.response.body":
+                got.extend(message.get("body", b""))
+
+        await self.app(dict(request.scope), request.receive, keep)
+        doc = json.loads(got) if status == 200 else {}
+        return doc if isinstance(doc, dict) else {}
+
+    async def _as_here(self, request: Request, route: str, peer: VM.Peer, doc: dict) -> dict:
+        """The VM's chat answer as this page takes it: the session is "name@host", as the page knows a session of
+        another machine (static/address.js), and what is this machine's own stays its own."""
+        if route == "/api/chat/session":   # the chat session's row from there, and the other rows asked about from here
+            got = doc.get("sessions")
+            far = [r for r in got if isinstance(r, dict) and r.get("chat") is True and isinstance(r.get("name"), str)
+                   and "@" not in r["name"]] if isinstance(got, list) else []
+            rows = [{**r, "host": peer.label, "chatHere": True} for r in far[:1]]
+            if "also" in request.query_params:
+                rows += [r for r in (await self._own(request)).get("sessions", []) if not r.get("chat")]
+            return {"sessions": rows}
+        if route not in ("/api/chat", "/api/chat/thread"):
+            return doc
+        name = doc.get("session")
+        if not isinstance(name, str) or not name:
+            raise VM.Failed("shape", True)
+        doc = {**doc, "session": f"{name}@{peer.label}"}
+        if route == "/api/chat":   # the owner's moves and the label he chose are read here, wherever the chat runs
+            mine = await self._own(request)
+            doc.pop("notReached", None)
+            doc.update({k: mine[k] for k in ("name", "waiting", "group", "notReached") if k in mine})
+        return doc
 
     async def terminal(self, ws: WebSocket, names: list[str], query: list[tuple[str, str]]) -> None:
         """A session's terminal there (farterm.py), relayed: text frames of two shapes and nothing else."""
