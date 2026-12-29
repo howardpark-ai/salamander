@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 
 from starlette.datastructures import Headers
 from starlette.routing import Match
@@ -43,6 +44,13 @@ TYPED_MAX = 4000
 _COMMAND_MARKS = ("!", "/", "#", "&")
 # alone at the prompt, the program takes these as its exit command
 _EXIT_WORDS = ("exit", "quit", ":q", ":q!", ":wq", ":wq!")
+# the tags the program writes around its own words. A session takes them for the program's, and the transcript reader
+# hides some of them (transcript.py), so a peer's text holds none, open or closing, in any case
+_HARNESS_TAG = re.compile(
+    r"</?(?:system-reminder|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat)"
+    r"|bash-(?:input|stdout|stderr)|task-notification|cross-session-message|pasted_content|user-prompt-submit-hook)",
+    re.I,
+)
 
 # (method, the route's path as app.routes writes it). Each entry reads and writes nothing; the one write is SEND above,
 # behind its setting.
@@ -75,6 +83,16 @@ def typed_refused(text: str) -> str | None:
         return "the text is too long"
     if any(not (c.isprintable() or c in "\n\t ") for c in text):  # a control character can press a key in the terminal
         return "the text holds a control character"
+    if any(0xE0100 <= ord(c) <= 0xE01EF for c in text):  # variation selectors: not seen, and can carry words
+        return "the text holds an invisible character"
+    if _HARNESS_TAG.search(text):
+        return "the text holds a tag of the program's own"
+    if any(line.lstrip().startswith("<") for line in text.split("\n")):
+        return "a line may not start with <"
+    if text.lstrip().startswith("["):  # "[ready-tap]", "[open-reply <id>]": both pages show such a turn as "ready" only
+        return "the text may not start with ["
+    if text.strip().isdigit():  # a lone number can answer a prompt that appears as it is typed
+        return "a number alone is not sent"
     if any(line.lstrip().startswith(_COMMAND_MARKS) for line in text.split("\n")):
         return "a line may not start with ! / # or &"
     if text.strip().lower() in _EXIT_WORDS:
