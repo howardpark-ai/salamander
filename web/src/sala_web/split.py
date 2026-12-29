@@ -2,11 +2,18 @@
 
     python -m sala_web.split --name <name> --port <port> --bind <private address> --cert <pem> --tls-key <pem> --key-file <file> \\
         --socket <sala-web's socket> --session-address <private address:port> --session-name <name> --relay-address <private address> \\
-        [--session-ca <pem>]
+        [--session-ca <pem>] \\
+        [--peers-address <private address:port> --peers-name <name> --peers-key-file <file> [--peers-ca <pem>]]
 
 The site is a key door (docs/web-proxy.md): a call without the trusted-proxy key is a bare 401 before any route is chosen. A SCREEN route goes to the
 sala-web on this machine. Everything else, the terminal and any path or method nobody placed included, goes to the listener the session machine
-already has, which checks the key again. The key is the caller's own header, passed on; this configuration never adds it.
+already has, which checks the key again. The key is the caller's own header, passed on; this configuration never adds it
+there.
+
+With the --peers-* settings, the three routes of sides.PEERS, and nothing else, go to a second listener instead,
+once the caller's key has passed as for any call. That listener is handed its own key in place of the caller's, and
+X-Forwarded-User as X-Auth-Request-Email. It is handed no cookie and no other credential of the caller's
+(PEERS_DROPPED).
 
 The terminal is ttyd behind that listener, which asks it for the key alone. So a TERMINAL path is passed on only after this machine's sala-web
 answers OWNER_ASK with a 2xx; any other answer, or none, is what the caller gets.
@@ -34,6 +41,13 @@ READS = ("GET", "HEAD")
 TERMINAL = "/tty /tty/*"               # a Caddy `path` matcher, the one the session machine's proxy hands to ttyd
 OWNER_ASK = "/api/tty-auth"            # the owner's route a proxy asks before it hands the terminal over (access.py)
 DOT_STEP = r"(?:^|/)\.\.?(?:/|$)"      # a "." or ".." step in a path
+RELAY_USER = "X-Forwarded-User"        # the signed-in address as the relay sends it
+PEERS_USER = "X-Auth-Request-Email"    # where the second listener reads it
+# The caller's proofs of who it is here: the second listener needs none of them and could replay them
+PEERS_DROPPED = ("Cookie", "Authorization", "Proxy-Authorization", "X-Sala-Peer-Key")
+# One {key} of a route, as sent: "<peer>:<session id>", the ":" plain or %3A. No "." and no other escape, so no
+# dot step or encoded slash.
+PEER_KEY = "(?:[A-Za-z0-9_:-]|%3[Aa])+"
 # The screen routes that also take a POST. Every other screen route takes GET and HEAD; any other method goes to the sessions' listener.
 WRITES = ("/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link", "/oauth2/callback")
 SIGNIN = "/app-signin/"
@@ -70,6 +84,10 @@ class Door:
     session_name: str       # the certificate name of that listener
     relay_address: str      # where the relay calls from: its X-Forwarded-For is appended to, anyone else's is replaced
     session_ca: str = ""    # empty: the system's trust store
+    peers_address: str = ""   # the second listener, address:port; empty: the peer routes go where sides.py puts them
+    peers_name: str = ""      # its certificate name
+    peers_key_file: str = ""  # the key it checks, sent in place of the caller's
+    peers_ca: str = ""        # empty: the system's trust store
 
 
 def _name(value: str) -> str:
@@ -156,16 +174,18 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
         lines = [f"reverse_proxy {match} unix/{_file(door.socket)} {{", "\theader_up X-Sala-Door key", *extra, "}"]
         return "".join(f"\t\t{line}\n" for line in lines)
 
-    def there(match: str, indent: str) -> str:
-        trust = [f"\t\ttls_trust_pool file {_file(door.session_ca)}"] if door.session_ca else []
+    def there(match: str, indent: str, address: str = door.session_address, server: str = session_name,
+              ca: str = door.session_ca, *extra: str) -> str:
+        trust = [f"\t\ttls_trust_pool file {_file(ca)}"] if ca else []
         lines = [
-            f"reverse_proxy {match}https://{_upstream(door.session_address)} {{",
-            f"\theader_up Host {session_name}",
-            # the relay writes Origin in this machine's name; the sessions' listener knows its own
-            f"\theader_up Origin `^https://{re.escape(name)}$` https://{session_name}",
+            f"reverse_proxy {match}https://{_upstream(address)} {{",
+            f"\theader_up Host {server}",
+            # the relay writes Origin in this machine's name; the listener behind knows its own
+            f"\theader_up Origin `^https://{re.escape(name)}$` https://{server}",
             "\theader_up X-Sala-Door key",
+            *extra,
             "\ttransport http {",
-            f"\t\ttls_server_name {session_name}",
+            f"\t\ttls_server_name {server}",
             *trust,
             "\t}",
             "}",
@@ -177,6 +197,26 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
     asks = [f"forward_auth @terminal unix/{_file(door.socket)} {{", f"\turi {OWNER_ASK}", "\theader_up X-Sala-Door key",
             "\theader_up -Upgrade", "\theader_up -Connection", "}"]
     routes.append("".join(f"\t\t{line}\n" for line in asks))
+    peers = (door.peers_address, door.peers_name, door.peers_key_file)
+    if any(peers) or door.peers_ca:
+        if not all(peers):
+            raise ValueError("the second listener takes an address, a name and a key file together")
+        server, peers_key = _name(door.peers_name), "{file." + _file(door.peers_key_file) + "}"
+        for label, methods, paths in (("peers_far", " ".join(READS), [p for p in SD.PEERS if p != SD.PEER_SEND]),
+                                      ("peers_far_write", "POST", [SD.PEER_SEND])):
+            # matched on the address as sent, not the decoded path: another spelling of these routes is not one of them
+            written = "|".join(PEER_KEY.join(map(re.escape, p.split("{key}"))) for p in paths)
+            match = (f"\t\tmethod {methods}\n"
+                     f"\t\tvars_regexp {label} {{http.request.uri}} `^(?:{written})(?:\\?.*)?$`\n")
+            matchers.append(f"\t@{label} {{\n{match}\t}}\n")
+            matchers.append(f"\t@{label}_nokey {{\n{match}\t\tnot vars_regexp {label}_key {peers_key} .\n\t}}\n")
+            # a key file that is empty or gone sends nothing on
+            routes.append(f"\t\trespond @{label}_nokey 503\n")
+            # header_up sets, so a value the caller sent is replaced, by nothing when the relay named no user
+            routes.append(there(f"@{label} ", "\t\t", door.peers_address, server, door.peers_ca,
+                                f"\theader_up {KEY_HEADER} {peers_key}",
+                                *(f"\theader_up -{header}" for header in PEERS_DROPPED),
+                                f"\theader_up {PEERS_USER} {{http.request.header.{RELAY_USER}}}"))
     signout = SIGNOUT in screens
     if signout:
         matchers.append(matcher("signout", "GET", [SIGNOUT]))
@@ -234,7 +274,8 @@ def main(argv: list[str] | None = None) -> None:
     for flag in ("name", "bind", "cert", "tls-key", "key-file", "socket", "session-address", "session-name", "relay-address"):
         parser.add_argument(f"--{flag}", required=True)
     parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--session-ca", default="")
+    for flag in ("session-ca", "peers-address", "peers-name", "peers-key-file", "peers-ca"):
+        parser.add_argument(f"--{flag}", default="")
     args = parser.parse_args(argv)
     try:
         text = caddyfile(Door(**vars(args)), placed())

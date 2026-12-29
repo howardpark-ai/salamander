@@ -512,10 +512,12 @@ uv run --frozen python -m sala_web.split --name screens.example.test --port 8445
   --relay-address <private address the relay calls from> > Caddyfile
 ```
 
+A second listener can take the peer routes (*The peer routes on a second listener*, below).
+
 Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What it does:
 
 - **It is a key door.** A call without the key in `--key-file` is a bare 401 that reaches nothing. The listener behind `--session-address` is
-  a key door too and checks the same key again; this proxy passes the caller's header on and never adds the key itself.
+  a key door too and checks the same key again; this proxy passes the caller's header on and never adds that key itself.
 - **A screen route goes to `--socket`**, by GET and HEAD, plus the POSTs of the app sign-in. Everything else goes to the sessions' listener:
   their routes, `/tty/` with its websocket, and any path or method nobody placed. That listener sees its own name in `Host` and, for this
   machine's name, in `Origin`.
@@ -529,6 +531,20 @@ Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What
   (`web/docs/spec/hosts.md`); from any other address it is replaced.
 - **The key is in no Caddy log line.** Caddy's errors carry the request's headers, so the configuration deletes them from every log line.
 - Both addresses must be private ones: `--bind 0.0.0.0` and a public address are refused.
+
+### The peer routes on a second listener
+
+`--peers-address`, `--peers-name` and `--peers-key-file` (all three, with `--peers-ca` for a CA of its own) send `GET`/`HEAD /api/peers`,
+`GET`/`HEAD /api/peers/{key}/transcript` and `POST /api/peers/{key}/send`, and nothing else, to another listener, whether or not
+`SALA_PEERS_FILE` is set. Without them nothing changes. Only the address exactly as written counts: a dot step, a doubled or trailing slash
+or an escape other than `%3A` in the key is routed as any other call.
+
+- The caller's key is checked first, as for every call. The listener is then handed the key in `--peers-key-file` in the same header, never
+  the caller's. With that file empty or gone these routes answer 503.
+- `X-Forwarded-User`, as the relay sent it, arrives as `X-Auth-Request-Email`; the caller's own `X-Auth-Request-Email` is replaced.
+- It sees its own name in `Host` and, for this machine's name, in `Origin`. Its certificate name is checked against `--peers-name`.
+- It gets no `Cookie`, `Authorization`, `Proxy-Authorization` or `X-Sala-Peer-Key`, which this machine could be asked with. Every
+  other header passes. The relay has to set `X-Forwarded-User` itself and pass on no copy of the browser's.
 
 What the second machine needs of its own, and what is lost:
 
@@ -569,6 +585,7 @@ their settings from `/etc/sala-screen/env` (systemd's `NAME=value`, full paths, 
 | `SALA_SCREEN_NAME`, `SALA_SCREEN_CERT`, `SALA_SCREEN_TLS_KEY` | required: this machine's certificate name, and the certificate and its key |
 | `SALA_SCREEN_SESSION_ADDRESS`, `SALA_SCREEN_SESSION_NAME` | required: the sessions' listener, `address:port`, and its certificate name |
 | `SALA_SCREEN_PORT`, `SALA_SCREEN_BIND`, `SALA_SCREEN_RELAY_ADDRESS`, `SALA_SCREEN_SESSION_CA` | optional: `8445`, `127.0.0.1`, `127.0.0.1`, the system's trust store. The CA is a file in the settings folder (`install` copies it) or one on the second machine that only root can change and `sala-screen` can read |
+| `SALA_SCREEN_PEERS_ADDRESS`, `SALA_SCREEN_PEERS_NAME`, `SALA_SCREEN_PEERS_KEY_FILE`, `SALA_SCREEN_PEERS_CA` | optional: the second listener for the peer routes (above); the first three together. The CA as `SALA_SCREEN_SESSION_CA`. `install --allow` has to name its address |
 | `SALA_BOARD_URL`, `SALA_BOARD_ORIGINS` | optional: where a browser with no sign-in is sent, and the page's board links |
 | `SALA_OWNER_EMAILS`, `SALA_OWNER_IDENTITY_HEADER`, `SALA_REQUIRE_SIGNIN`, `SALA_TRUSTED_PROXY_KEY_HEADER`, `SALA_OWNER_NAME` | optional: as on the first machine |
 | `SALA_APP_SESSION_SECRET_FILE`, `SALA_APP_GOOGLE_CLIENT_ID_FILE`, `SALA_APP_GOOGLE_AZP_FILE` | optional: the Android app's sign-in, off without the first two (`web/readme/216-the-app-google-sign-in.md`) |

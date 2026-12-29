@@ -93,6 +93,9 @@ cmp -s "$HOME/keys/proxy" "$DIR/proxy-key" && cmp -s "$HOME/keys/session" "$DIR/
     && ok "the key files are byte for byte" || bad "files: $(ls -A "$DIR")"
 modes=$(stat -c %a "$ENVF" "$DIR/proxy-key" "$DIR/app-session-secret" "$DIR/app-google-client-id" | sort -u)
 [ "$modes" = 600 ] && [ "$(stat -c %a "$DIR")" = 700 ] && ok "mode 600 in a 700 folder" || bad "modes: $modes"
+SALA_SCREEN_PEERS_KEY_FILE="$HOME/keys/proxy" SALA_SCREEN_PEERS_ADDRESS=192.0.2.9:8443 run --from "$T/screen.env" --overwrite screenbox
+line "SALA_SCREEN_PEERS_KEY_FILE: copied" && has "SALA_SCREEN_PEERS_KEY_FILE=$DIR/peers-key" && has 'SALA_SCREEN_PEERS_ADDRESS=192.0.2.9:8443' \
+    && cmp -s "$HOME/keys/proxy" "$DIR/peers-key" && ok "the second listener's settings and key file go too" || bad "peers: $out"
 [[ $out == *"SALA_ACCOUNT_SOURCE is not copied"* && $out == *"tailscale cert"* ]] && ok "the account source and the certificate are explained" || bad "notes: $out"
 
 has 'SALA_CHAT_SESSION=zz-chat-session' && has 'SALA_HELP_SESSION=zz-help-session' && has 'SALA_BRAND_SUFFIX=zz-brand-suffix' \

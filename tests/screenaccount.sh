@@ -381,6 +381,14 @@ for path in "$T/no-ca.pem" relative/ca.pem "$SET/no-ca.pem" "$SET/proxy-key" "$S
 done
 ca_line "$SET/ca-link.pem"; ln -s "$SYSCA" "$SET/ca-link.pem"; run install --settings "$SET"
 refused_ca && ok "a CA in the settings folder that is a link: refused" || bad "ca link: rc=$rc $out"
+
+echo "== the second listener's key and CA"
+write_settings; echo stand-in-peers-key > "$SET/peers-key"; echo stand-in-ca > "$SET/ca.pem"; echo stand-in-vm-ca > "$SET/vm-ca.pem"
+printf '%s\n' "SALA_SCREEN_SESSION_CA=$SET/ca.pem" "SALA_SCREEN_PEERS_CA=$SET/vm-ca.pem" "SALA_SCREEN_PEERS_KEY_FILE=$SET/peers-key" >> "$SET/env"
+run install --settings "$SET"
+[ "$rc" = 0 ] && [ "$(cat "$ETC/peers-key")" = stand-in-peers-key ] && [ "$(cat "$ETC/vm-ca.pem")" = stand-in-vm-ca ] && [ "$(cat "$ETC/ca.pem")" = stand-in-ca ] \
+    && grep -qx "SALA_SCREEN_PEERS_KEY_FILE=/etc/sala-screen/peers-key" "$ETC/env" && grep -qx "SALA_SCREEN_PEERS_CA=/etc/sala-screen/vm-ca.pem" "$ETC/env" \
+    && [[ $out != *stand-in-* ]] && ok "both are taken over beside the sessions' CA" || bad "peers: rc=$rc $out"
 write_settings
 
 echo "== again: the settings stay, the list is replaced"

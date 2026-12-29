@@ -55,6 +55,9 @@ VALUES = {
     "SALA_SCREEN_BIND": OPTIONAL,
     "SALA_SCREEN_RELAY_ADDRESS": OPTIONAL,
     "SALA_SCREEN_SESSION_CA": OPTIONAL,
+    "SALA_SCREEN_PEERS_ADDRESS": OPTIONAL,
+    "SALA_SCREEN_PEERS_NAME": OPTIONAL,
+    "SALA_SCREEN_PEERS_CA": OPTIONAL,
     "SALA_CHAT_SESSION": OPTIONAL,
     "SALA_HELP_SESSION": OPTIONAL,
     "SALA_BRAND_SUFFIX": OPTIONAL,
@@ -68,6 +71,7 @@ FILES = {
     "SALA_APP_SESSION_SECRET_FILE": (OPTIONAL, "app-session-secret"),
     "SALA_APP_GOOGLE_CLIENT_ID_FILE": (OPTIONAL, "app-google-client-id"),
     "SALA_APP_GOOGLE_AZP_FILE": (OPTIONAL, "app-google-azp"),
+    "SALA_SCREEN_PEERS_KEY_FILE": (OPTIONAL, "peers-key"),
 }
 # paths on the second machine, where the certificate is put by hand: name -> (need, file name there when the setting is not given)
 THERE = {

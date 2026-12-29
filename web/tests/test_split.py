@@ -11,7 +11,9 @@ Held:
   - sign-out clears the browser's cookies when the sessions' side is down;
   - the screens' app answers the proxy only with the key file set, and the document names the settings that machine needs;
   - the key is in no log line when a side is down, and would be without the log filter;
-  - a method added to a screen route has to be placed.
+  - a method added to a screen route has to be placed;
+  - with a second listener set, only the peer routes, spelled as written, reach it, behind the caller's key, with its
+    own key, the relay's user and its own name in place of the caller's.
 
 Needs `caddy` (hosted-setup.sh installs it on a GitHub-hosted runner, where its absence fails); elsewhere the tests that run it are skipped."""
 
@@ -82,7 +84,7 @@ def scratch():
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def certificates(folder: Path) -> None:
+def certificates(folder: Path, names: tuple = (SCREENS, SESSIONS)) -> None:
     """A throwaway CA (ca.pem) and one certificate for each name (<name>.pem, <name>.key)."""
     now = dt.datetime.now(dt.UTC)
     ca_key = ec.generate_private_key(ec.SECP256R1())
@@ -100,7 +102,7 @@ def certificates(folder: Path) -> None:
         (x509.BasicConstraints(ca=True, path_length=None), True),
         (x509.KeyUsage(digital_signature=True, key_cert_sign=True, crl_sign=True, **usage), True),
         (x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), False)]))
-    for name in (SCREENS, SESSIONS):
+    for name in names:
         key = ec.generate_private_key(ec.SECP256R1())
         (folder / f"{name}.pem").write_bytes(issue(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]), key.public_key(), [
             (x509.SubjectAlternativeName([x509.DNSName(name)]), False),
@@ -594,6 +596,166 @@ def test_the_screen_proxy_s_start_script_runs_caddy_on_the_generator_s_configura
     assert made.read_text() == SP.caddyfile(SP.Door(
         name=SCREENS, port=8445, bind="127.0.0.1", cert="/srv/demo/c.pem", tls_key="/srv/demo/k.pem", key_file=str(tmp_path / "key"),
         socket=str(tmp_path / "run" / "sala-screen" / "web.sock"), session_address="192.0.2.2:8445", session_name=SESSIONS, relay_address="127.0.0.1"))
+    env |= {"SALA_SCREEN_PEERS_ADDRESS": "192.0.2.4:8443", "SALA_SCREEN_PEERS_NAME": "vm.example.test",
+            "SALA_SCREEN_PEERS_KEY_FILE": str(tmp_path / "key"), "SALA_SCREEN_PEERS_CA": "/srv/demo/vm-ca.pem"}
+    subprocess.run([str(web / "contrib" / "sala-screen-proxy")], env=env, capture_output=True, timeout=60, check=True)
+    text = made.read_text()
+    assert "reverse_proxy @peers_far https://192.0.2.4:8443" in text
+    assert "tls_trust_pool file /srv/demo/vm-ca.pem" in text
+
+
+# --- the second listener for the peer routes ------------------------------------------------------------
+
+FAR = "vm.example.test"
+# written out apart from split.py's own list
+CREDENTIALS = ("Cookie", "Authorization", "Proxy-Authorization", "X-Sala-Peer-Key")
+FAR_KEY = "fake-far-key-for-tests-0042"
+FAR_PEER = "box%3A01234567-89ab-cdef-0123-456789abcdef"   # as static/peers.js writes a peer's key
+PEER_CALLS = [(method, path) for method in ("GET", "HEAD")
+              for path in ("/api/peers", f"/api/peers/{FAR_PEER}/transcript")]
+PEER_CALLS += [("POST", f"/api/peers/{FAR_PEER}/send"),
+               ("GET", f"/api/peers/{FAR_PEER.replace('%3A', ':')}/transcript?before=7")]
+
+
+def with_far(door: SP.Door, folder: Path, port: int) -> SP.Door:
+    (folder / "far-key").write_text(FAR_KEY + "\n")
+    return dataclasses.replace(door, peers_address=f"127.0.0.1:{port}", peers_name=FAR,
+                               peers_key_file=str(folder / "far-key"), peers_ca=str(folder / "far" / "ca.pem"))
+
+
+@pytest.fixture(scope="module")
+def running_far(caddy):
+    """The split with the second listener set, under a CA of its own."""
+    seen: list = []
+    release = threading.Event()
+    with scratch() as folder:
+        certificates(folder)
+        (folder / "far").mkdir()
+        certificates(folder / "far", (FAR,))
+        servers = []
+        for where, name in ((folder, SESSIONS), (folder / "far", FAR)):
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(where / f"{name}.pem", where / f"{name}.key")
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Stand)
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            servers.append(server)
+        sessions, far = servers
+        door = with_far(door_in(folder, sessions.server_address[1]), folder, far.server_address[1])
+        screens = serving(UnixServer(door.socket, Stand), "screen", seen, release)
+        with serving(sessions, "session", seen, release), serving(far, "far", seen, release), screens:
+            with running(caddy, folder, SP.caddyfile(door, {**SD.placed(True), HELD: SD.SESSION}), door.port):
+                yield Split(Client(folder, door.port), seen, release, folder)
+
+
+@pytest.fixture
+def far(running_far):
+    running_far.seen.clear()
+    running_far.release.set()
+    return running_far
+
+
+def test_the_peer_routes_reach_the_second_listener_with_its_key_and_the_user(far):
+    sent = {"Origin": f"https://{SCREENS}", "X-Forwarded-User": "person@example.test",
+            "X-Auth-Request-Email": "forged@example.test", "X-Sala-Door": "app", "Cookie": "__Host-sala_app=fake",
+            "Authorization": "Bearer fake", "Proxy-Authorization": "Basic fake", "X-Sala-Peer-Key": "fake"}
+    for method, path in PEER_CALLS:
+        far.seen.clear()
+        status, _, _ = far.client.call(method, path, headers=sent)
+        [(side, asked, got, headers)] = far.seen
+        assert (status, side, asked, got) == (200, "far", method, path)
+        assert headers.get_all(KEY_HEADER) == [FAR_KEY]
+        assert not [name for name in CREDENTIALS if name in headers]
+        assert headers.get_all("X-Auth-Request-Email") == ["person@example.test"]
+        assert (headers["Host"], headers["Origin"], headers.get_all("X-Sala-Door")) == (FAR, f"https://{FAR}", ["key"])
+
+
+@pytest.mark.parametrize("extra", [
+    {}, {"Connection": "X-Auth-Request-Email, X-Stackshot-Proxy-Key"}, {"Connection": "X-Forwarded-User"}])
+def test_the_caller_cannot_name_the_user_or_the_second_key(far, extra):
+    forged = {"X-Auth-Request-Email": "forged@example.test", "x-auth-request-email": "also@example.test"}
+    far.client.call("GET", "/api/peers", headers={**forged, **extra})
+    [(side, _, _, headers)] = far.seen
+    assert side == "far"
+    assert not any(headers.get_all("X-Auth-Request-Email") or [])
+    assert headers.get_all(KEY_HEADER) == [FAR_KEY]
+    assert headers.get_all("Origin") is None
+
+
+@pytest.mark.parametrize("key", [None, "", "wrong-key", FAR_KEY])
+def test_the_second_listener_is_behind_the_caller_s_key(far, key):
+    for method, path in PEER_CALLS:
+        assert far.client.call(method, path, key=key)[0] == 401
+    assert far.seen == []
+
+
+def test_no_other_call_reaches_the_second_listener(far):
+    peers = {path.replace("{key}", FAR_PEER) for path in SD.PEERS}
+    paths = {re.sub(r"\{\w+(:\w+)?\}", "1", path) for path in set(SD.SIDES) - set(SD.PEERS)} | {"/tty/", "/brand-new"}
+    calls = [(method, path) for method in METHODS for path in paths]
+    calls += [(method, path) for method in METHODS for path in peers
+              if method not in (("POST",) if path.endswith("/send") else ("GET", "HEAD"))]
+    key = FAR_PEER
+    tricks = [
+        "/api/peers/", "/api/peers//", "//api/peers", "/api//peers", "/api/./peers", "/api/x/../peers",
+        "/static/../api/peers", "/api/peers/.", "/api/peers/..", "/api/peers/../sessions", "/api/%70eers",
+        "/api%2Fpeers",
+        "/API/peers", "/api/Peers", "/api/peers%2F", "/api/peers%3F", "/api/peers;x", "/api/peersx", "/api/peers-1",
+        "/api/peers.json", "/x/api/peers", f"/api/peers/{key}", f"/api/peers/{key}/transcript/",
+        f"/api/peers/{key}/transcriptx", f"/api/peers/{key}/sendx", f"/api/peers/{key}/send/x", "/api/peers/a/b/send",
+        "/api/peers/a%2Fb/send", "/api/peers/a%2fb/transcript", "/api/peers/%2E%2E/transcript",
+        "/api/peers/../transcript", "/api/peers/./send", "/api/peers//send", f"/api/peers/{key}/..%2F..%2Fsessions",
+        f"/api/peers/{key}%2Fsend", f"/api/peers/{key}/%73end", "/api/sessions?x=/api/peers"]
+    calls += [(method, path) for method in ("GET", "POST") for path in tricks]
+    reached = []
+    for method, path in calls:
+        far.seen.clear()
+        far.client.call(method, path)
+        reached += [(method, path) for side, _, _, _ in far.seen if side == "far"]
+    assert reached == []
+
+
+def test_an_empty_or_missing_second_key_file_sends_nothing(far):
+    keyfile = far.folder / "far-key"
+    try:
+        for spoil in (lambda: keyfile.write_text(""), keyfile.unlink):
+            spoil()
+            for method, path in PEER_CALLS:
+                assert far.client.call(method, path)[0] == 503
+        assert far.seen == []
+    finally:
+        keyfile.write_text(FAR_KEY + "\n")
+
+
+def test_without_the_second_listener_the_peer_routes_go_where_the_table_puts_them(split):
+    for method, path in (("GET", "/api/peers"), ("POST", f"/api/peers/{FAR_PEER}/send")):
+        assert sides_called(split, method, path) == ["session"]
+    for part in ("peers_far", "X-Auth-Request-Email", "X-Forwarded-User"):
+        assert part not in SP.caddyfile(a_door())
+
+
+@pytest.mark.parametrize("given", [
+    ("peers_address",), ("peers_name",), ("peers_key_file",), ("peers_ca",), ("peers_address", "peers_name")])
+def test_half_a_second_listener_is_refused(given):
+    values = {"peers_address": "192.0.2.4:8443", "peers_name": FAR, "peers_key_file": "/x/far-key",
+              "peers_ca": "/x/far-ca.pem"}
+    with pytest.raises(ValueError):
+        SP.caddyfile(dataclasses.replace(a_door(), **{name: values[name] for name in given}))
+
+
+@pytest.mark.parametrize("value", ["8.8.8.8:8443", "vm:8443"])
+def test_a_public_or_named_second_listener_is_refused(value):
+    with pytest.raises(ValueError):
+        SP.caddyfile(dataclasses.replace(a_door(), peers_address=value, peers_name=FAR, peers_key_file="/x/far-key"))
+
+
+def test_the_configuration_drops_the_caller_s_credentials_on_the_peer_routes_alone():
+    door = dataclasses.replace(a_door(), peers_address="192.0.2.4:8443", peers_name=FAR, peers_key_file="/x/far-key")
+    blocks = re.findall(r"reverse_proxy (.*?)\n(.*?)\n\t\t\}\n", SP.caddyfile(door, SD.placed(True)), re.DOTALL)
+    far = [body for head, body in blocks if head.startswith("@peers_far")]
+    assert len(far) == 2
+    for header in CREDENTIALS:
+        assert all(f"header_up -{header}\n" in body for body in far), header
+        assert sum(f"header_up -{header}\n" in body for _, body in blocks) == 2, header
 
 
 # --- the table and the generator -------------------------------------------------------------------------------------------------------------
@@ -636,3 +798,8 @@ def test_the_command_prints_the_same_configuration(capsys):
     SP.main(argv)
     assert capsys.readouterr().out == SP.caddyfile(door)
     assert "tls_trust_pool" not in SP.caddyfile(door)
+    far = dataclasses.replace(door, peers_address="192.0.2.4:8443", peers_name=FAR, peers_key_file="/x/far-key",
+                              peers_ca="/x/far-ca.pem")
+    given = dataclasses.asdict(far).items()
+    SP.main([word for name, value in given if value for word in (f"--{name.replace('_', '-')}", str(value))])
+    assert capsys.readouterr().out == SP.caddyfile(far)
