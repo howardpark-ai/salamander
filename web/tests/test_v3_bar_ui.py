@@ -52,12 +52,12 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m
     assert m["inBar"] == {"shell": True, "reload": True, "more": True, "menu": True, "strip": True}, m
     # the top is the phone's at every width: no Shell button and no Reload in the bar (rows of the account popup), no strip tabs (the drawer's Your move row and the band hold them)
-    assert not m["shellShown"], "the Shell button is a row of the account popup"
+    assert not m["shellShown"], "the Shell button is a row of the sidebar"
     assert m["bar"]["h"] == 0 and m["bar"]["l"] == m["dockedW"] and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m   # the bar has no height; on a desktop it starts where the docked sidebar ends
     assert (m["dockedW"] > 0) == (size == DESKTOP) and m["burgerShown"] == (size == PHONE), "docked on a desktop, the drawer button on a phone"
     assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move"] and len(m["tabs"]) == 1, m
     assert not m["reloadShown"] and all(t["w"] == 0 and t["h"] == 0 for t in m["tabs"]), m
-    assert browser.evaluate("!!document.getElementById('v3-nav-onit') && !!document.getElementById('v3-acc-reload') && !!document.getElementById('v3-acc-shell')"), "the rows that took their place"
+    assert browser.evaluate("!!document.getElementById('v3-nav-onit') && !!document.getElementById('v3-acc-reload') && !!document.getElementById('v3-go-shell')"), "the rows that took their place"
     assert m["scrollW"] <= m["innerW"], m
     # (3) the thread starts at the bar's bottom
     assert abs(m["pane"]["t"] - m["bar"]["b"]) <= 1 or size == DESKTOP, m   # a desktop's pane starts at the top; with Advanced on the floating button gets its own room

@@ -110,7 +110,148 @@ SALA_NEVER_START_FILE=$NEVER run restore scratch-plain --dry-run
 [ "$RC" = 0 ] && ok "an ordinary name is still restored" || bad "ordinary restore: rc=$RC — $OUT"
 
 echo "== a move's receiving side"
-SALA_OWNER_GATE=on never move-recv check scratch-owned < /dev/null; refused "move-recv check answers no" "no 'scratch-owned' is on this machine's never-start list"
+SALA_OWNER_GATE=on SALA_MOVE_TRANSPORT=/bin/true never move-recv check scratch-owned <<< "uuid=$(uuid 9)"; refused "move-recv check answers no" "no 'scratch-owned' is on this machine's never-start list"
+
+echo "== a never-start list written with commas, quotes, a BOM, CR endings or capitals still refuses"
+L="$HOME/form-names"
+form() {  # <label> <printf format of the file>
+    printf "$2" > "$L"; SALA_NEVER_START_FILE=$L run spawn scratch-listed --dry-run; refused "$1" "is on this machine's never-start list"
+}
+form "commas" 'scratch-a,scratch-listed,scratch-b\n'
+form "quotes" '"scratch-listed" '"'"'scratch-b'"'"'\n'
+form "a byte order mark" '\357\273\277scratch-listed\n'
+form "CR-only line endings" '# owned elsewhere\rscratch-a\rscratch-listed\r'
+form "capitals" 'Scratch-Listed\n'
+printf 'Scratch-Mine\n' > "$L"; SALA_ONLY_START_FILE=$L run spawn scratch-mine --dry-run; refused "only-these keeps capitals exact" "is not on this machine's only-these-names list"
+
+echo "== a line the reader cannot understand"
+printf 'scratch-listed\nscratch-a;scratch-b\n' > "$L"
+SALA_NEVER_START_FILE=$L run spawn scratch-free2 --dry-run
+[ "$RC" = 0 ] && has "$OUT" "not a list of names (line 2)" && ok "never-start: an ordinary start goes on and the line is reported" || bad "never bad line: rc=$RC — $OUT"
+SALA_NEVER_START_FILE=$L run spawn scratch-listed --dry-run; refused "never-start: the names it could read are still refused" "is on this machine's never-start list"
+SALA_NEVER_START_FILE=$L run watch --check
+has "$OUT" "not a list of names (line 2)" && ok "watch --check reports the line" || bad "watch bad line: rc=$RC — $OUT"
+printf 'scratch-mine\nscratch-a;scratch-b\n' > "$L"
+SALA_ONLY_START_FILE=$L run spawn scratch-mine --dry-run; refused "only-these: anything not understood starts nothing" "no name is started"
+printf 's\0c\0\n' > "$L"; SALA_ONLY_START_FILE=$L run spawn scratch-mine --dry-run; refused "only-these: a two-byte encoded file starts nothing" "no name is started"
+
+echo "== a relative list path is beside the config file, whatever the current directory"
+mkdir -p "$HOME/cfg" "$HOME/elsewhere"; : > "$HOME/cfg/config"; printf 'scratch-listed\n' > "$HOME/cfg/rel-names"; : > "$HOME/elsewhere/rel-names"
+cd "$HOME/elsewhere" || exit 1
+SALA_CONFIG="$HOME/cfg/config" SALA_NEVER_START_FILE=rel-names run spawn scratch-listed --dry-run; refused "the list beside the config file is the one read" "is on this machine's never-start list"
+cd "$HOME" || exit 1
+
+echo "== a list that changes while a spawn is under way"
+mkdir -p "$HOME/shim"; printf 'scratch-other\n' > "$L"
+cat > "$HOME/shim/python3" <<EOF
+#!/bin/bash
+case "\$*" in *sessions.py*" prepare "*) echo scratch-raced >> "$L" ;; esac
+exec $(command -v python3) "\$@"
+EOF
+chmod +x "$HOME/shim/python3"
+PATH="$HOME/shim:$PATH" SALA_NEVER_START_FILE=$L run spawn scratch-raced
+grep -qx scratch-raced "$L" && ok "(the list took the name after the first check)" || bad "the list was not changed: $OUT"
+refused "spawn asks again right before the pane" "is on this machine's never-start list"
+! exists scratch-raced && ok "...and no tmux session is made" || bad "a session was made"
+rm -f "$HOME/shim/python3"
+
+echo "== a list that changes while a rename waits for a busy pane"
+printf 'scratch-other\n' > "$L"; mk scratch-busy 7
+pid=$(claude_pid_under "$(tmux display -p -t scratch-busy '#{pane_pid}')"); REG="$SALA_REG_DIR/$pid.json"
+sed -i 's/"status":"idle"/"status":"busy"/' "$REG"
+cat > "$HOME/shim/sleep" <<EOF
+#!/bin/bash
+if [ "\$1" = 7 ]; then echo scratch-late >> "$L"; sed -i 's/"status":"busy"/"status":"idle"/' "$REG"; exec $(command -v sleep) 0.2; fi
+# the fake claude takes no /rename, so its row gets the name in the wait that follows the typing
+if [ "\$1" = 2 ] && grep -qx scratch-late "$L"; then sed -i 's/"name":"scratch-busy"/"name":"scratch-late"/' "$REG"; fi
+exec $(command -v sleep) "\$@"
+EOF
+chmod +x "$HOME/shim/sleep"
+PATH="$HOME/shim:$PATH" SALA_RENAME_RETRY_EVERY=7 SALA_NEVER_START_FILE=$L run rename scratch-busy scratch-late --retry-worker
+grep -qx scratch-late "$L" && ok "(the list took the name during the wait)" || bad "the worker did not wait: $OUT"
+exists scratch-busy && ! exists scratch-late && ok "the worker asks again: the session keeps its name" || bad "renamed: rc=$RC — $OUT"
+rm -f "$HOME/shim/sleep"
+
+echo "== a session renamed by hand into a listed name comes back under its own name"
+printf 'scratch-owned\n' > "$L"
+byhand() {  # <session> <uuid n> → a pane whose conversation's stored title is the listed name, as after a hand /rename
+    tmux new-session -d -s "$1" -c "$HOME/work" -e FAKE_SESSION_ID="$(uuid "$2")" -e FAKE_NAME="$1" -e FAKE_RESUME_TITLE=scratch-owned
+    ledger_write add "$1" "$(uuid "$2")" "$1" "$HOME/work" >/dev/null 2>&1
+}
+named_after() {  # <session> → the name its running claude registers
+    local p; p=$(claude_pid_under "$(tmux display -p -t "$1" '#{pane_pid}')"); [ -n "$p" ] && registry_field "$p" name
+}
+byhand scratch-hand 8
+tmux send-keys -t scratch-hand 'claude' Enter; fake_up scratch-hand >/dev/null || bad "scratch-hand did not come up"
+hpid=$(claude_pid_under "$(tmux display -p -t scratch-hand '#{pane_pid}')")   # the fake claude takes no /rename: the row a hand rename leaves is written
+sed -i 's/"name":"scratch-hand",/"name":"scratch-owned","nameSource":"user",/' "$SALA_REG_DIR/$hpid.json"
+[ "$(registry_field "$hpid" name)" = scratch-owned ] && [ "$(registry_field "$hpid" nameSource)" = user ] && ok "(it carries the listed name, set by hand)" || bad "the hand rename was not set up"
+SALA_NEVER_START_FILE=$L run revive --force --only scratch-hand
+[ "$(named_after scratch-hand)" = scratch-hand ] && ok "a running one is relaunched under the session's name" || bad "revive: claude is named '$(named_after scratch-hand)' — $OUT"
+byhand Scratch_Shell 9   # at a shell, and a name with a capital and '_'
+pane_wait_shell "$(tmux_win_t Scratch_Shell)" >/dev/null 2>&1
+SALA_NEVER_START_FILE=$L run revive --only Scratch_Shell
+[ "$(named_after Scratch_Shell)" = Scratch_Shell ] && ok "one at a shell is resumed under the session's name" || bad "shell: claude is named '$(named_after Scratch_Shell)' — $OUT"
+
+echo "== listing another machine's name by hand (contrib/member/never-start.sh)"
+mkdir -p "$HOME/list-cfg"; printf 'SALA_NEVER_START_FILE=never-start\n' > "$HOME/list-cfg/config"; : > "$HOME/list-cfg/unset"
+LIST="$HOME/list-cfg/never-start"
+listing() { OUT=$(SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" "$@" 2>&1); RC=$?; }
+starts() { SALA_NEVER_START_FILE=$LIST run spawn "$1" --dry-run; }
+listing add scratch-first   # no list file yet
+[ "$RC" = 0 ] && [ "$(cat "$LIST" 2>/dev/null)" = scratch-first ] && ok "the first add makes the list" || bad "first add, no list file: rc=$RC — $OUT"
+printf '# kept\nscratch-older' > "$LIST"
+listing add scratch-vm1
+[ "$RC" = 0 ] && grep -qxF scratch-vm1 "$LIST" && grep -qxF scratch-older "$LIST" && ok "add lists the name, one per line" || bad "add: rc=$RC — $OUT"
+starts scratch-vm1; refused "...and this machine no longer starts it" "never-start list"
+listing add scratch-vm1
+[ "$RC" = 0 ] && [ "$(grep -cxF scratch-vm1 "$LIST")" = 1 ] && ok "a second add writes nothing more" || bad "add twice: rc=$RC — $OUT"
+listing remove scratch-vm1
+[ "$RC" = 0 ] && [ "$(cat "$LIST")" = "$(printf '# kept\nscratch-older')" ] && ok "remove takes that line only" || bad "remove: rc=$RC — $OUT"
+starts scratch-vm1
+[ "$RC" = 0 ] && ok "...and the name starts here again" || bad "after remove: rc=$RC — $OUT"
+listing add Scratch-Free; refused "a name a session here holds (any capitals) is not listed" "is held on this machine"
+listing add scratch-plain; refused "a name the pane map still holds is not listed" "is held on this machine"
+! grep -qiE 'scratch-(free|plain)' "$LIST" && ok "...the list is unchanged" || bad "a held name was listed"
+for bad_name in 'a b' 'x;y' '' '../x'; do listing add "$bad_name"; [ "$RC" != 0 ] || bad "name '$bad_name' was taken"; done
+ok "only a session name is taken"
+printf 'scratch-vm2 scratch-vm3\n' > "$LIST"
+listing remove scratch-vm2; refused "a name on a shared line is left for a hand edit" "by hand"
+OUT=$(SALA_CONFIG="$HOME/list-cfg/unset" bash "$ROOT/contrib/member/never-start.sh" add scratch-vm1 2>&1); RC=$?
+refused "no list set: nothing to write to, said" "SALA_NEVER_START_FILE is not set"
+# the list is edited byte for byte: a damaged line elsewhere in it never costs another line
+printf 'kept-a\0x\nscratch-vm1\nkept-b\n' > "$LIST"; printf 'kept-a\0x\nkept-b\n' > "$HOME/list.want"
+listing remove scratch-vm1
+[ "$RC" = 0 ] && cmp -s "$LIST" "$HOME/list.want" && ok "remove keeps a line holding a NUL byte" || bad "NUL: rc=$RC — $OUT / $(od -c "$LIST")"
+printf 'kept-\377\nscratch-vm1\nkept-b\n' > "$LIST"; printf 'kept-\377\nkept-b\n' > "$HOME/list.want"
+LC_ALL=C.UTF-8 listing remove scratch-vm1
+[ "$RC" = 0 ] && cmp -s "$LIST" "$HOME/list.want" && ok "remove keeps a line that is not UTF-8" || bad "UTF-8: rc=$RC — $OUT / $(od -c "$LIST")"
+printf 'kept-b\n' > "$LIST"
+listing add -n
+[ "$RC" != 0 ] && [ "$(cat "$LIST")" = kept-b ] && ok "a name that reads as an option is refused, nothing written" || bad "add -n: rc=$RC — $OUT / $(od -c "$LIST")"
+# add and remove share one lock, and remove swaps a finished file in
+printf 'scratch-vm1\nkept-b\n' > "$LIST"; chmod 640 "$LIST"
+for verb in "remove scratch-vm1" "add scratch-vm9"; do
+    before=$(cat "$LIST"); exec 7>>"$LIST.lock"; flock 7
+    SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" $verb >/dev/null 2>&1 7>&- & bg=$!
+    sleep 2
+    [ "$(cat "$LIST")" = "$before" ] && kill -0 "$bg" 2>/dev/null && ok "$verb waits while the list's lock is held" || bad "$verb did not wait: $(cat "$LIST")"
+    exec 7>&-; wait "$bg" || bad "$verb after the lock: rc=$?"
+done
+[ "$(cat "$LIST")" = "$(printf 'kept-b\nscratch-vm9')" ] && ok "...and both edits are there afterwards" || bad "after the lock: $(cat "$LIST")"
+ino=$(ls -i "$LIST" | awk '{print $1}')
+listing remove scratch-vm9
+[ "$RC" = 0 ] && [ "$(ls -i "$LIST" | awk '{print $1}')" != "$ino" ] && [ "$(ls -l "$LIST" | cut -c1-10)" = -rw-r----- ] && ! compgen -G "$LIST.??????" >/dev/null \
+    && ok "remove renames a new file over the list, mode kept, no temp file left" || bad "rename: rc=$RC — $(ls -li "$HOME/list-cfg")"
+# add fails closed: what holds a name here must be readable, not assumed empty
+printf 'kept-b\n' > "$LIST"
+OUT=$(tmux() { echo "error connecting to /tmp/x (Permission denied)" >&2; return 1; }; export -f tmux; SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" add scratch-vm4 2>&1); RC=$?
+[ "$RC" != 0 ] && has "$OUT" "tmux cannot be read" && [ "$(cat "$LIST")" = kept-b ] && ok "tmux unreadable: nothing listed" || bad "tmux unreadable: rc=$RC — $OUT"
+printf 'other-row\tu\tother-row\t/tmp\n' > "$HOME/list.map"; chmod 000 "$HOME/list.map"
+SALA_SIDECAR="$HOME/list.map" listing add scratch-vm4
+[ "$RC" != 0 ] && has "$OUT" "pane map" && [ "$(cat "$LIST")" = kept-b ] && ok "pane map unreadable: nothing listed" || bad "pane map unreadable: rc=$RC — $OUT"
+OUT=$(tmux() { echo "no server running on /tmp/x" >&2; return 1; }; export -f tmux; SALA_CONFIG="$HOME/list-cfg/config" bash "$ROOT/contrib/member/never-start.sh" add scratch-vm4 2>&1); RC=$?
+[ "$RC" = 0 ] && grep -qxF scratch-vm4 "$LIST" && ok "no tmux server at all holds no name: listed" || bad "no server: rc=$RC — $OUT"
 
 [ "$fail" = 0 ] && echo "nameown: all ok" || echo "nameown: FAILURES"
 exit "$fail"

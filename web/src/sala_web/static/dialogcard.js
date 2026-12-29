@@ -22,17 +22,29 @@
     return { ok: r.ok && d.ok, status: r.status, d };
   }
 
+  // why an answer did not go, by the server's code (its English is not shown); an answer with no code, such as a proxy's, by the status
+  const CARD_WHY = {
+    notLive: "app.st.card.why.notLive", noPane: "app.st.card.why.noPane", paneMoved: "app.st.card.why.paneMoved",
+    noQuestion: "app.st.card.why.noQuestion", severalAnswers: "app.st.card.why.severalAnswers", notAnOption: "app.st.card.why.notAnOption",
+    focusStuck: "app.st.card.why.focusStuck", oneAnswer: "app.st.card.why.oneAnswer", picksNotOptions: "app.st.card.why.picksNotOptions",
+    questionGone: "app.st.card.why.questionGone", choicesNotSet: "app.st.card.why.choicesNotSet", rowUnreachable: "app.st.card.why.rowUnreachable",
+    tmux: "app.st.card.why.tmux",
+  };
+  const whyNot = (status, d) => (d && Object.hasOwn(CARD_WHY, d.code) ? tl(CARD_WHY[d.code], { n: d.option })
+    : !status ? tl("app.pend.noNet") : status === 404 ? tl("app.pend.notLive")
+    : status === 409 ? tl("app.st.cardNotTaken") : tl("app.why.http", { status }));
+
   async function answer(body) {
     if (cur.busy || !cur.card) return;
     cur.busy = true;
     cur.node.classList.add("q-busy");
     for (const b of cur.node.querySelectorAll("button, input")) b.disabled = true;
     let res;
-    try { res = await post({ expect: cur.card.text, ...body }); } catch { res = { ok: false, d: { error: "no answer from the server" } }; }
+    try { res = await post({ expect: cur.card.text, ...body }); } catch { res = { ok: false, status: 0 }; }
     cur.busy = false;
     if (res.ok) setStatus(() => tl("app.st.cardSent"), "ok");
     else if (res.d && res.d.changed) setStatus(() => tl("app.st.cardChanged"), "error");
-    else setStatus(() => tl("app.st.cardFail", { why: (res.d && res.d.error) || "" }), "error");
+    else setStatus(() => tl("app.st.cardFail", { why: whyNot(res.status, res.d) }), "error");
     cur.sig = "";   // drawn again from what the pane shows now
     poll();
     setTimeout(poll, 700);

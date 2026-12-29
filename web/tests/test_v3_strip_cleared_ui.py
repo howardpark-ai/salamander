@@ -81,26 +81,27 @@ def test_with_a_board_tab_there_is_no_your_move_row(served, browser, monkeypatch
     assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-tab-board'))") or browser.evaluate("!!document.getElementById('v3-tab-board')")
 
 
-def test_the_account_popup_has_a_reload_row_and_a_shell_row_that_opens_the_drawer(served, browser, monkeypatch):
+def test_shell_is_a_row_of_the_drawer_and_reload_a_row_of_the_account_popup(served, browser, monkeypatch):
     phone(browser, served, monkeypatch, board=True)
-    open_menu(browser)
-    assert browser.evaluate("document.getElementById('v3-acc-reload').textContent.trim()") == "Reload"
-    assert browser.evaluate("document.getElementById('v3-acc-shell').textContent.trim()") == "Shell"
-    click(browser, "#v3-acc-shell")
+    open_drawer(browser)
+    assert browser.evaluate("document.querySelector('#v3-go-shell .v3-lbl').textContent.trim()") == "Shell"
+    click(browser, "#v3-go-shell")
     assert wait_for(browser, "shell.open === true && document.body.classList.contains('shell-open')", 10.0)
     browser.evaluate("document.getElementById('shell-close').click(); ''")
     assert wait_for(browser, "shell.open === false", 10.0)
     open_menu(browser)
+    assert browser.evaluate("document.getElementById('v3-acc-reload').textContent.trim()") == "Reload"
     browser.evaluate("window.__stay = 1; ''")
     click(browser, "#v3-acc-reload")
     assert wait_for(browser, "window.__stay === undefined && document.readyState === 'complete'", 30.0), "the page was loaded again"
 
 
-def test_from_761_px_the_popup_has_both_rows_as_on_a_phone_and_the_bar_has_neither_button(served, browser, monkeypatch):
+def test_from_761_px_shell_and_reload_are_where_they_are_on_a_phone_and_the_bar_has_neither_button(served, browser, monkeypatch):
     phone(browser, served, monkeypatch, board=True, size=(1280, 800))
     assert browser.evaluate(f"!{SHOWN}(document.getElementById('shell-btn')) && !{SHOWN}(document.getElementById('menu-reload'))")
+    assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-go-shell'))")
     open_menu(browser)
-    assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-acc-shell')) && {SHOWN}(document.getElementById('v3-acc-reload'))")
+    assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-acc-reload'))")
 
 
 def test_the_tab_bar_is_48_px_at_its_tabs_and_the_composer_adds_no_second_inset(served, browser, monkeypatch):

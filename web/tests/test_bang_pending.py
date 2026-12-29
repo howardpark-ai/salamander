@@ -107,7 +107,7 @@ def test_a_failed_bang_send_offers_edit_but_no_retry(served, browser):
     browser.evaluate("window.__fail = true")
     send_text(browser, "! rm /tmp/x")
     got = browser.evaluate(BUBBLES)
-    assert len(got) == 1 and "failed" in got[0]["cls"] and got[0]["buttons"] == ["Edit"], got
+    assert len(got) == 1 and "failed" in got[0]["cls"] and got[0]["buttons"] == ["Edit", "Dismiss"], got
 
 
 def test_an_ordinary_message_waits_and_merges_and_a_slash_command_turns_queued(served, browser):
@@ -127,7 +127,7 @@ def test_an_ordinary_message_waits_and_merges_and_a_slash_command_turns_queued(s
     # a failed ordinary message keeps its Retry
     browser.evaluate("window.__fail = true")
     send_text(browser, "again")
-    assert browser.evaluate(BUBBLES)[0]["buttons"] == ["Retry", "Edit"]
+    assert browser.evaluate(BUBBLES)[0]["buttons"] == ["Retry", "Edit", "Dismiss"]
 
 
 def test_the_fallback_does_not_take_a_bang_bubble(served, browser):

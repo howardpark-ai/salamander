@@ -70,8 +70,10 @@ cat > "$D/ssh/fleet.conf" <<'EOF'
 # fleet ssh config
 Host example-alpha
   HostName alpha.example.invalid
-Host example-beta example-eta
+Host example-beta
   HostName beta.example.invalid
+Host example-eta
+  HostName eta.example.invalid
 Host *
   User nobody
 EOF
@@ -360,6 +362,68 @@ if [ -n "$REAL_SCRIPT" ] && [ -f "$REAL_SCRIPT" ]; then
 else
     echo "  skip real script: SALA_PARITY_MACHINE_HOLDS names none (set it to the owner's machine_holds.py); a machine without it skips this section"
 fi
+
+echo "== a renamed machine stays one entry (an ssh Host block or a tailnet node; no list of former names)"
+RD=$T/renamed; mkdir -p "$RD/claude/tailnet-route" "$RD/ssh"
+printf '%s\t%s\t%s\n' sample-new-os sample-new k  other-os sample-other -  > "$RD/fleet-names.tsv"
+printf 'host sample-old 192.0.2.50 2001:db8::50\n' > "$RD/claude/tailnet-route/candidates.conf"
+printf 'Host sample-new sample-was\n  HostName sample-new.example.invalid\nHost sample-p sample-q\n  User nobody\n' > "$RD/ssh/fleet.conf"
+RN() {   # RN <expr over `m` (the entries) and `also`> [tailnet status as JSON]
+    python3 -I -c 'import json, sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import machines
+also = {}
+m = machines.machine_list(sys.argv[2], status=json.loads(sys.argv[4]) if sys.argv[4] else None, also=also)
+print(json.dumps(eval(sys.argv[3]), sort_keys=True))' "$ROOT" "$RD/fleet-names.tsv" "$1" "${2:-}"
+}
+got=$(RN '[x["name"] for x in m]')
+[ "$got" = '["sample-new", "sample-other", "sample-old", "sample-p", "sample-q"]' ] && ok "the two names of one Host block with a HostName are one entry; a block that only shares settings leaves two; with no tailnet reading a stale address line stays its own" || bad "rename, no tailnet: $got"
+NODE='{"Peer": {"n": {"HostName": "sample-new-os", "DNSName": "sample-new.example.invalid.", "TailscaleIPs": ["192.0.2.50", "2001:db8::50"]}}}'
+got=$(RN '[[x["name"] for x in m], sorted(also["sample-new"])]' "$NODE")
+[ "$got" = '[["sample-new", "sample-other", "sample-p", "sample-q"], ["sample-new", "sample-new-os", "sample-old", "sample-was"]]' ] && ok "a line under the old name joins by the node's address, which the rename kept" || bad "rename by address: $got"
+printf 'host sample-old-os 192.0.2.99 2001:db8::99\n' > "$RD/claude/tailnet-route/candidates.conf"
+NODE='{"Peer": {"n": {"HostName": "sample-old-os", "DNSName": "sample-new.example.invalid."}}}'
+got=$(RN '[x["name"] for x in m]' "$NODE")
+[ "$got" = '["sample-new", "sample-other", "sample-p", "sample-q"]' ] && ok "renamed on the tailnet only: the node still answers to its old OS hostname, so both names are one entry" || bad "rename on the tailnet only: $got"
+NODE='{"Peer": {"n": {"HostName": "sample-new-os", "DNSName": "other-os.example.invalid."}}}'
+got=$(RN '[x["name"] for x in m][:2]' "$NODE")
+[ "$got" = '["sample-new", "sample-other"]' ] && ok "two rows of the names file stay two machines whatever one node answers to" || bad "two rows: $got"
+
+echo "== two names join only on evidence that they are one machine"
+got=$(printf '%s\t%s\t%s\n' box box k > "$RD/fleet-names.tsv"; : > "$RD/claude/tailnet-route/candidates.conf"; printf 'Host box-1\n' > "$RD/ssh/fleet.conf"
+      RN '[x["name"] for x in m]' '{"Peer": {"a": {"HostName": "box", "DNSName": "box.example.invalid."}, "b": {"HostName": "box", "DNSName": "box-1.example.invalid."}}}')
+[ "$got" = '["box", "box-1"]' ] && ok "two tailnet nodes that share an OS HostName are two machines" || bad "shared HostName: $got"
+printf '%s\t%s\t%s\t%s\t%s\n' a-os alpha k active -  b-os beta k active sala-fleet-host > "$RD/fleet-names.tsv"
+printf 'Host alpha\n  HostName alpha.example.invalid\nHost beta\n  HostName beta.example.invalid\n' > "$RD/ssh/fleet.conf"
+got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$ROOT/lib/machines.py" fleet-hosts)
+[ "$got" = beta ] && ok "a shared board letter leaves the tagged machine as the one reached" || bad "shared letter, fleet-hosts: $got"
+got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+import where
+print(where.resolve("beta", where.fleet()))' "$ROOT")
+[ "$got" = beta ] && ok "...and its name resolves to itself" || bad "shared letter, where: $got"
+printf '%s\t%s\t%s\n' old-os old k  new-os new k > "$RD/fleet-names.tsv"; : > "$RD/ssh/fleet.conf"
+got=$(RN '[[x["name"], x["retired"]] for x in m]')
+[ "$got" = '[["old", false], ["new", false]]' ] && ok "two live rows are two entries, so the list shows each row that removing one leaves live" || bad "two rows, one letter: $got"
+: > "$RD/fleet-names.tsv"
+printf 'Host vm1 vm2\n  HostName gate.example.invalid\nHost vm1\n  Port 2201\nHost vm2\n  Port=2202\n' > "$RD/ssh/fleet.conf"
+got=$(RN '[x["name"] for x in m]')
+[ "$got" = '["vm1", "vm2"]' ] && ok "one gateway HostName with a port per alias is two machines" || bad "gateway: $got"
+printf '# m = oldbox, retired\n' > "$RD/fleet-names.tsv"
+printf 'Host oldbox newbox\n  HostName box.example.invalid\n' > "$RD/ssh/fleet.conf"
+got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$ROOT/lib/machines.py" retired)
+[ "$got" = oldbox ] && ok "a retired name does not retire the other name of its Host block" || bad "retired: $(echo $got)"
+
+printf 'ProxyCommand ssh gate.example.invalid -W %%n:22\nHost vm1 vm2\n  HostName gate.example.invalid\n' > "$RD/ssh/fleet.conf"
+: > "$RD/fleet-names.tsv"
+got=$(RN '[x["name"] for x in m]')
+[ "$got" = '["vm1", "vm2"]' ] && ok "a %n setting above the first Host line counts too" || bad "%n above Host: $got"
+printf 'srv-os\tsrv\t-\n' > "$RD/fleet-names.tsv"; printf 'Host box\n  HostName 192.0.2.5\n' > "$RD/ssh/fleet.conf"
+got=$(RN '[x["name"] for x in m]' '{"Peer": {"a": {"HostName": "srv-os", "DNSName": "box.example.invalid."}}}')
+[ "$got" = '["srv", "box"]' ] && ok "a tailnet name does not take a machine whose ssh HostName leads elsewhere" || bad "off-tailnet namesake: $got"
+printf 'Host box\n  HostName box.example.invalid\n' > "$RD/ssh/fleet.conf"
+got=$(RN '[x["name"] for x in m]' '{"Peer": {"a": {"HostName": "srv-os", "DNSName": "box.example.invalid."}}}')
+[ "$got" = '["srv"]' ] && ok "...and one whose HostName is that node is taken" || bad "node by HostName: $got"
 
 [ "$fail" = 0 ] && echo "machines: pass" || echo "machines: FAIL"
 exit $fail

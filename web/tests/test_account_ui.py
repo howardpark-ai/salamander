@@ -83,7 +83,7 @@ def test_with_no_source_the_menu_has_no_account_section(served, browser, monkeyp
     time.sleep(0.4)
     m = browser.evaluate(SECTION)
     assert m["shown"] is False and "v3-sec-account" not in m["ids"], m["ids"]
-    # the popup: the Shell and Reload rows first (the bar has neither button, at any width), then Settings and the Advanced switch; the version line is in the foot, outside it
+    # the popup: the Reload row first (the bar has no such button, at any width), then Settings and the Advanced switch; the version line is in the foot, outside it
     assert m["ids"] == ["v3-sec-tools", "v3-sec-settings", "v3-sec-advanced"], m["ids"]
     assert "v3.menu.accountTip" not in m["tipBtns"]
 
@@ -118,8 +118,8 @@ def test_each_of_the_foot_and_popup_rows_has_a_20_px_icon_and_keeps_it_in_the_ot
     account_menu(browser, served, monkeypatch, size, {**signed("a@example.com"), "name": "Sam"})
     assert wait_for(browser, "!!document.getElementById('v3-go-machines')", 5.0)
     # the foot holds the account row only; the rest are in the popup, Sign out last (Schedules, Machines and Usage are rows of the Sessions group, with their own icons)
-    # (the popup has the Shell and Reload rows between the account's rows and Settings: the bar has neither button, at any width)
-    names = [None, "name", "switchAccount", "shell", "reload", "theme", "colors", "language", "notifications", "advanced", "signOut"]   # the dark scheme: the colour picker has its line
+    # (the popup has the Reload row between the account's rows and Settings: the bar has no such button, at any width)
+    names = [None, "name", "switchAccount", "reload", "theme", "colors", "language", "notifications", "advanced", "signOut"]   # the dark scheme: the colour picker has its line
     for lang in ("en", "ko"):
         browser.evaluate(f"SalaI18n.setLang({lang!r}); ''")
         assert wait_for(browser, f"document.documentElement.lang === {lang!r}", 5.0)

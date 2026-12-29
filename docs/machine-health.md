@@ -35,3 +35,6 @@ reached shows a gap. On a Windows machine reached through WSL the figures are th
 
 Files are kept in `SALA_MACHINE_HEALTH_DIR` (default `$XDG_STATE_HOME/machine-health`), 48 hours deep. The web app reads the same
 folder (`SALA_WEB_MACHINE_HEALTH_DIR` overrides).
+
+A renamed machine keeps its graph: each reading carries a digest of the install's `/etc/machine-id`, and a machine with no file under its
+new name takes over the file that carries the same digest under a name no longer listed.

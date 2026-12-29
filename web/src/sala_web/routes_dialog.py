@@ -65,7 +65,7 @@ def routes(st, settings, session, own_pane) -> list[Route]:
             return _err(415, "dialog takes application/json")
         s = session(request)
         if not s:
-            return _err(404, "no live session with that pid")
+            return _err(404, "no live session with that pid", code="notLive")
         try:
             body = await request.json()
         except ValueError:
@@ -82,23 +82,24 @@ def routes(st, settings, session, own_pane) -> list[Route]:
             return _err(400, "give a key or picks")
         pane = s.pane_id
         if not pane:
-            return _err(409, "session has no tmux pane on record")
+            return _err(409, "session has no tmux pane on record", code="noPane")
         async with st.send_locks.setdefault(pane, asyncio.Lock()):
             try:
                 if await own_pane(s) != pane:
-                    return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent")
+                    return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent", code="paneMoved")
                 got = T.card(await T.capture(settings, pane))
                 if got is None:
-                    return _err(409, "no question is open in the pane; nothing sent")
+                    return _err(409, "no question is open in the pane; nothing sent", code="noQuestion")
                 if got["text"] != expect:
                     return _err(409, "the question changed; nothing sent", changed=True)
                 numbers = [str(o["n"]) for o in got["options"]]
                 if key is not None:
                     if got["kind"] != "choice" and key.strip().lower() != "esc":
-                        return _err(409, "this question takes several answers; nothing sent")
+                        return _err(409, "this question takes several answers; nothing sent", code="severalAnswers")
                     answer = "Escape" if key.strip().lower() == "esc" else key.strip()
                     if answer != "Escape" and answer not in numbers:
-                        return _err(409, f"{key} is not one of the options ({', '.join(numbers)}); nothing sent")
+                        return _err(409, f"{key} is not one of the options ({', '.join(numbers)}); nothing sent",
+                                    code="notAnOption")
                     await T.send_key(settings, pane, answer)
                     if answer == "Escape" or not got.get("preview"):
                         return JSONResponse({"ok": True, "sent": [answer]})
@@ -110,13 +111,15 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                     if left is None or not left.get("preview") or left["text"] != got["text"]:
                         return JSONResponse({"ok": True, "sent": [answer]})
                     if left["focus"] != int(answer):
-                        return _err(409, f"the focus did not move to option {answer}; Enter not pressed", sent=[answer])
+                        return _err(409, f"the focus did not move to option {answer}; Enter not pressed",
+                                    code="focusStuck", option=answer, sent=[answer])
                     await T.send_key(settings, pane, "Enter")
                     return JSONResponse({"ok": True, "sent": [answer, "Enter"]})
                 if got["kind"] != "multi":
-                    return _err(409, "this question takes one answer; nothing sent")
+                    return _err(409, "this question takes one answer; nothing sent", code="oneAnswer")
                 if len(set(picks)) != len(picks) or any(str(n) not in numbers for n in picks):
-                    return _err(409, f"picks must be among the options ({', '.join(numbers)}); nothing sent")
+                    return _err(409, f"picks must be among the options ({', '.join(numbers)}); nothing sent",
+                                code="picksNotOptions")
                 sent: list[str] = []
                 for o in got["options"]:
                     if (o["n"] in picks) != o["checked"]:
@@ -128,20 +131,23 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                     await asyncio.sleep(T.SETTLE_S)
                     multi = T.multi_dialog(await T.capture(settings, pane))
                     if multi is None:
-                        return _err(409, f"the question went away while the choices were set; {button} was not pressed", sent=sent)
+                        return _err(409, f"the question went away while the choices were set; {button} was not pressed",
+                                    code="questionGone", sent=sent)
                     marks = {r["n"] for r in multi["rows"] if r["checked"]}
                     if marks != set(picks):
-                        return _err(409, f"the choices could not be set as asked; {button} was not pressed", sent=sent)
+                        return _err(409, f"the choices could not be set as asked; {button} was not pressed",
+                                    code="choicesNotSet", sent=sent)
                     if multi["focus"] == "submit":
                         break
                     await T.send_key(settings, pane, "Down")
                     sent.append("Down")
                 else:
-                    return _err(409, f"the {button} row could not be reached; {button} was not pressed", sent=sent)
+                    return _err(409, f"the {button} row could not be reached; {button} was not pressed",
+                                code="rowUnreachable", sent=sent)
                 await T.send_key(settings, pane, "Enter")
                 sent.append("Enter")
             except T.TmuxError as e:
-                return _err(502, f"tmux failed: {e}")
+                return _err(502, f"tmux failed: {e}", code="tmux")
         return JSONResponse({"ok": True, "sent": sent})
 
     return [

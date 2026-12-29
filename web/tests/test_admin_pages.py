@@ -126,8 +126,8 @@ def test_a_refusal_is_one_log_line_with_no_address(env, caplog):
     caplog.set_level(logging.DEBUG)
     who = let_in_without_admin(env)
     assert refused(get(env, "/api/usage", who))
-    got = [r.getMessage() for r in caplog.records if r.getMessage().startswith("access refused")]
-    assert got == ["access refused: '/api/usage', admin only"]
+    got = [r.getMessage() for r in caplog.records if r.getMessage().startswith("sign-in refused")]
+    assert [line.partition(" time=")[0] for line in got] == ["sign-in refused: reason=not_admin route=/api/usage"]
     assert not any(who in r.getMessage() for r in caplog.records if r.name.startswith("sala_web"))
 
 

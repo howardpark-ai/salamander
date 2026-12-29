@@ -15,7 +15,7 @@ request's identity passes: a yes with any other reason gets `403`, and the serve
 An account it answers no, a request it gives no answer for and a request with no identity are refused before this, as on every page ([the sign-in check](sign-in-check.md)). The role
 is not read from an address list. With no board server named there are no roles, and the owner's rule is all. An emergency session is an admin's. The
 Runners page is the board's own: the board refuses it and its data to anyone but its admin. The refusal of a yes that is not an admin's is one log line,
-`access refused: '<path>', admin only`.
+`sign-in refused: reason=not_admin route=/api/usage time=<when>` ([the log](sign-in-check.md)).
 
 **The Usage analysis is the one fleet piece the owner keeps with Advanced off.** The Overview's tab bar then holds the Usage analysis tab alone (Reload at its
 right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Machines tab

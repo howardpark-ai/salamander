@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -51,6 +52,7 @@ head -n 1 /proc/stat
 grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
 sed 's/^/psi-cpu /' /proc/pressure/cpu 2>/dev/null
 sed 's/^/psi-mem /' /proc/pressure/memory 2>/dev/null
+sed 's/^/mid /' /etc/machine-id 2>/dev/null
 exit 0
 """
 
@@ -81,6 +83,8 @@ def parse(text: str, now: float) -> dict | None:
                 raw["busy"] = raw["total"] - ticks[3] - ticks[4]
             elif w[0] in ("MemTotal:", "MemAvailable:"):
                 mem[w[0]] = int(w[1])
+            elif w[0] == "mid":        # the OS install's own id, which a rename keeps; only a digest of it is kept
+                raw["mid"] = hashlib.sha256(w[1].encode()).hexdigest()[:16]
             elif (w[0], w[1]) == ("psi-cpu", "some"):
                 raw["cpu_us"] = int(w[-1].removeprefix("total="))
             elif (w[0], w[1]) == ("psi-mem", "full"):
@@ -142,10 +146,20 @@ def doc_path(folder: Path, name: str) -> Path | None:
     return folder / f"{name.lower()}.json" if NAME_RE.fullmatch(name) else None
 
 
-def record(folder: Path, name: str, raw: dict) -> None:
+def adopt(folder: Path, path: Path, mid: str, listed: set[str]) -> None:
+    """A renamed machine keeps its history: with no file under its new name, take the one that holds the same machine id and whose name is no longer listed."""
+    for other in sorted(folder.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        if other.stem not in listed and (read_doc(other).get("last") or {}).get("mid") == mid:
+            os.replace(other, path)
+            return
+
+
+def record(folder: Path, name: str, raw: dict, listed: set[str] | None = None) -> None:
     path = doc_path(folder, name)
     if path is None:
         return
+    if listed is not None and raw.get("mid") and not path.exists():
+        adopt(folder, path, raw["mid"], listed)
     doc = read_doc(path)
     points = [p for p in doc.get("points", []) if p[0] > raw["t"] - KEEP_S]
     new = point(doc.get("last"), raw)
@@ -198,8 +212,10 @@ def targets(setting) -> list[tuple[str, str | None]]:
     names = setting("SALA_FLEET_NAMES") or None
     here = {n.lower() for n in m.self_names()}
     out = []
-    for e in m.shown(m.machine_list(names, setting("SALA_MACHINE_FOLLOW_MACHINES") or None), names):
-        if {e["name"].lower(), e["hostname"].lower()} & here:
+    also: dict = {}
+    entries = m.machine_list(names, setting("SALA_MACHINE_FOLLOW_MACHINES") or None, status=m.tailnet_status(), also=also)
+    for e in m.shown(entries, names):
+        if also[e["name"].casefold()] & here:
             out.append((e["name"], ""))
         else:
             out.append((e["name"], e["ssh"] or (e["name"] if m.FLEET_HOST_TAG in e["tags"] else None)))
@@ -254,7 +270,7 @@ def sample(dry: bool = False) -> int:
             if not raw:
                 return False
             try:
-                record(folder, name, raw)
+                record(folder, name, raw, {n.lower() for n, _ in listed})
             except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as e:  # a bad file or a failed write is this machine's alone
                 print(f"machine-health: {name}: not recorded ({type(e).__name__})", file=sys.stderr)
                 return False

@@ -150,6 +150,8 @@ nft delete table inet sala_screen
 check "fails" refused systemctl reload sala-screen-firewall.service
 check "  and stops the servers" stopped sala-screen-web.service sala-screen-proxy.service sala-screen-firewall.service
 cp /root/kept.nft /etc/sala-screen/firewall.nft
+# the starts, restarts and reloads above can reach systemd's start limit on a fast runner: they are not counted with the next one
+systemctl reset-failed sala-screen-firewall.service sala-screen-web.service sala-screen-proxy.service
 check "  which start again with the rules back" systemctl restart sala-screen-web.service sala-screen-proxy.service
 
 echo "what the operator may do"

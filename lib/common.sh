@@ -1480,28 +1480,47 @@ inbox_release_orphans() {
 : "${SALA_RENAME_SENDER:=sala-rename}"
 : "${SALA_RENAME_MARK:=$SALA_STATE_DIR/rename-listed.tsv}"   # epoch TAB OLD TAB NEW: the renames sala started on a page (kept 3 days)
 # THE NAMES THIS MACHINE STARTS (two machines that each run sala): SALA_NEVER_START_FILE lists names another machine owns; SALA_ONLY_START_FILE, when set, lists the
-# only names this machine starts. Each is a file, names separated by blanks or newlines, `#` to the end of a line a comment. Both unset: nothing is refused.
-# A never-start file that cannot be read refuses nothing and is reported (stderr, and one watchdog notice); an only-these file that cannot be read refuses every name.
-name_file_has() {  # <file> <name> → 0 listed · 1 not listed · 2 the file cannot be read
-    [ -f "$1" ] && [ -r "$1" ] || return 2
-    awk -v n="$2" '{ sub(/#.*/, ""); gsub(/\r/, ""); for (i = 1; i <= NF; i++) if ($i == n) found = 1 } END { exit found ? 0 : 1 }' "$1" 2>/dev/null
+# only names this machine starts. Each is a file of names separated by blanks, newlines (LF, CRLF or CR), commas or quotes, `#` to the end of a line a comment, a
+# byte order mark skipped; a relative path is beside the config file. The never-start list is matched whatever the capitals, the only-these list exactly. Both unset:
+# nothing is refused. A never-start file that cannot be read, or holds a word that cannot be a session name, is reported (stderr, and one watchdog notice) and refuses
+# only the names read from it; an only-these file in either state refuses every name.
+name_list_path_r() {  # <var> <setting> → the file it names: `~` is HOME, a relative path is beside the config file, never in the current directory
+    local _p=${2/#\~/$HOME}
+    case $_p in /*) ;; *) _p="$(dirname "$SALA_CONFIG")/$_p" ;; esac
+    printf -v "$1" '%s' "$_p"
+}
+name_list_scan() {  # <file> <name> <1: whatever the capitals> → NL_HIT=1 when the file lists the name; NL_WHY = why the file is not wholly read (empty: it is)
+    local out bad; NL_HIT=0 NL_WHY="cannot be read"
+    case $1 in /*) ;; *) return 0 ;; esac
+    [ -f "$1" ] && [ -r "$1" ] || return 0
+    out=$(set -o pipefail; LC_ALL=C tr '\000' '\001' < "$1" 2>/dev/null | LC_ALL=C awk -v n="$2" -v fold="$3" '
+        BEGIN { if (fold) n = tolower(n) }
+        { sub(/\r$/, ""); m = split($0, part, "\r"); if (!m) line++
+          for (j = 1; j <= m; j++) {
+              line++; s = part[j]; sub(/^\357\273\277/, "", s); sub(/#.*/, "", s); gsub(/[,"\047]/, " ", s)
+              k = split(s, word)
+              for (i = 1; i <= k; i++) {
+                  if (word[i] !~ /^[A-Za-z0-9_-]+$/) { if (!bad) bad = line }
+                  else if ((fold ? tolower(word[i]) : word[i]) == n) hit = 1 } } }
+        END { print hit + 0, bad + 0 }' 2>/dev/null) || return 0
+    read -r NL_HIT bad <<< "$out"; NL_WHY=""
+    [ "$bad" = 0 ] || NL_WHY="has a line that is not a list of names (line $bad)"
 }
 name_start_ok() {  # <session> → 0 this machine may start or take the name · 1 refused, NAME_WHY = which list and why
-    local f rc; NAME_WHY=""
+    local f; NAME_WHY=""
     [ "$1" != "${SALA_RC_SESSION:-}" ] || return 0   # the Remote Control server is each machine's own, not a session anyone owns
     if [ -n "${SALA_ONLY_START_FILE:-}" ]; then
-        f=${SALA_ONLY_START_FILE/#\~/$HOME}; rc=0; name_file_has "$f" "$1" || rc=$?
-        case "$rc" in
-            1) NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1 ;;
-            2) NAME_WHY="this machine's only-these-names list (SALA_ONLY_START_FILE, $f) cannot be read, so no name is started until it can"; return 1 ;;
-        esac
+        name_list_path_r f "$SALA_ONLY_START_FILE"; name_list_scan "$f" "$1" 0
+        [ -z "$NL_WHY" ] || { NAME_WHY="this machine's only-these-names list (SALA_ONLY_START_FILE, $f) $NL_WHY, so no name is started until it can be read"; return 1; }
+        [ "$NL_HIT" = 1 ] || { NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1; }
     fi
     [ -n "${SALA_NEVER_START_FILE:-}" ] || return 0
-    f=${SALA_NEVER_START_FILE/#\~/$HOME}; rc=0; name_file_has "$f" "$1" || rc=$?
-    case "$rc" in
-        0) NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1 ;;
-        2) [ -n "${_NAME_NEVER_SAID:-}" ] || { _NAME_NEVER_SAID=1; echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) cannot be read: no name on it is refused until it can" >&2; } ;;
-    esac
+    name_list_path_r f "$SALA_NEVER_START_FILE"; name_list_scan "$f" "$1" 1
+    [ "$NL_HIT" != 1 ] || { NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1; }
+    [ -n "$NL_WHY" ] && [ -z "${_NAME_NEVER_SAID:-}" ] || return 0
+    _NAME_NEVER_SAID=1
+    if [ "$NL_WHY" = "cannot be read" ]; then echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) cannot be read: no name on it is refused until it can" >&2
+    else echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) $NL_WHY: only the names read from it are refused until that line is fixed" >&2; fi
     return 0
 }
 owner_gate_on() { case "${SALA_OWNER_GATE:-off}" in ''|off|0|no|false) return 1 ;; esac; return 0; }
@@ -1524,6 +1543,94 @@ stackshot_client() {  # → the path of stackshot's client (SALA_STACKSHOT_CLIEN
     [ -n "$c" ] || stackshot_prog_r c "${SALA_STACKSHOT_DIR:-}" client
     [ -n "$c" ] && [ -f "$c" ] || return 1
     echo "$c"
+}
+# NO STACKSHOT KEY ON THIS MACHINE (lib/op.sh THE SHELL DOOR, lib/retire.sh, lib/spawn.sh): decided from what is on this machine alone, never from a call that failed or was slow.
+# → 0 only when no credential for this machine's own board is there: no client.token in the default secrets folder or in a folder a settings file names under [paths]
+# secrets (stackshot's client reads it there), no pane's agent key, no STACKSHOT_CLIENT_PASS* value, and no items command of the operator's. A server address alone
+# (client.url, [client] url) is no credential. Every settings file the client could read is looked at, the ones the environment names added to the usual ones and
+# never in their place, and both homes ($HOME and the account's own), so a changed environment hides no key. A settings file that cannot be read or parsed, one the
+# environment names that is not there, and a path that cannot be told absent (a link to nothing anywhere on it, no permission) count as keyed.
+stackshot_keyless() {
+    local h c; h=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6); c=$(stackshot_client 2>/dev/null) || c=""
+    python3 -I - "${SALA_STATE_DIR:-}" "${SALA_STACKSHOT_DIR:-}" "$c" "${SALA_RETIRE_ITEMS_CMD:-}" "$HOME" "$h" <<'PY'
+import os, stat, sys, tomllib
+state, checkout, client, items_cmd, *homes = sys.argv[1:]
+homes = [h for h in homes if h]
+def keyed():
+    sys.exit(1)
+def absent(path):
+    at = "/"
+    for part in filter(None, os.path.abspath(path).split("/")):
+        at = os.path.join(at, part)
+        try:
+            link = stat.S_ISLNK(os.lstat(at).st_mode)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        if link:
+            try: os.stat(at)
+            except OSError: return False
+    return False
+def expand(path):   # "~" is each home in turn: the client expands it with its own HOME
+    if path == "~" or path.startswith("~/"):
+        return [h + path[1:] for h in homes]
+    return [os.path.expanduser(path)]
+def table(path):
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode): keyed()
+        with open(path, "rb") as f: return tomllib.load(f)
+    except (OSError, ValueError):
+        keyed()
+def secrets_in(doc):
+    paths = doc.get("paths", {})
+    if not isinstance(paths, dict): keyed()
+    if "secrets" not in paths: return []
+    v = paths["secrets"]
+    if not isinstance(v, str) or not v.strip() or v.startswith("host:"): keyed()
+    folders = expand(v)
+    if not all(map(os.path.isabs, folders)): keyed()   # a relative folder is read from whatever folder the client runs in
+    return folders
+def configured(path):   # the folders this settings file and the base it includes name
+    doc = table(path)
+    found = secrets_in(doc)
+    if "include" in doc:
+        inc = doc["include"]
+        if not isinstance(inc, str) or not inc.strip(): keyed()
+        for q in expand(inc.strip()):
+            q = q if os.path.isabs(q) else os.path.join(os.path.dirname(os.path.abspath(path)), q)
+            base = table(q)
+            if "include" in base: keyed()
+            found += secrets_in(base)
+    return found
+roots = [checkout] if checkout else []
+if client:
+    up = os.path.dirname(os.path.abspath(client))
+    if client.endswith("/stackshot/fleet/client.py"): roots.append(os.path.dirname(os.path.dirname(up)))
+    elif client.endswith("/client.py"): roots.append(up)
+settings = [os.path.join(r, "stackshot.toml") for r in roots]
+secrets, keys = [], []
+if state: keys.append(os.path.join(state, "agent-keys"))
+for h in homes:
+    settings += [os.path.join(h, ".config/stackshot/stackshot.toml"), os.path.join(h, "stackshot/stackshot.toml")]
+    secrets.append(os.path.join(h, ".config/stackshot"))
+    keys.append(os.path.join(h, ".local/state/salamander/agent-keys"))
+for name in ("STACKSHOT_CONFIG", "BOARD_MCP_CONFIG"):
+    if os.environ.get(name):
+        for q in expand(os.environ[name]):
+            secrets += configured(q)
+for q in settings:
+    if not absent(q):
+        secrets += configured(q)
+if items_cmd or any(v.strip() and k.startswith("STACKSHOT_CLIENT_PASS") for k, v in os.environ.items()): keyed()
+if not all(absent(os.path.join(f, "client.token")) for f in secrets): keyed()
+for folder in keys:
+    if absent(folder): continue
+    try:
+        if any(n.endswith(".key") for n in os.listdir(folder)): keyed()
+    except OSError:
+        keyed()
+PY
 }
 # THE NEW SESSION FORM'S CALLS GO WITH A PASS WHEN SALA HAS ONE (docs/stackshot-contracts.md, "sala's own key"): `post project-agent`, `post project-agent-rename` and
 # `post project-agent-retire` are run as `python3 "$SALA_FORM_PY" run <client.py> post …` instead of `python3 <client.py> post …`. The wrapper (lib/stackshot_form.py) gets a pass
@@ -4503,16 +4610,17 @@ ledger_freeze_stale() {  # → 0 when the freeze file names an owner dead on thi
 }
 # move_pending_why <name> → 0 with the reason when a move of it (lib/move.sh) is unfinished on this machine, leaving or arriving: nothing ends or renames it until then
 move_pending_why() {
-    [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/$1/bundle" ] || return 1
+    [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/.arrivals/$1" ] || return 1
     echo "a move of it has not finished: salamander move --settle $1"
 }
 # move_in_unready <name> → 0 with the reason while a session moved here is staged and not yet configured (lib/move.sh): nothing starts it, or takes its name,
-# until then, so it cannot come up without its lane, model and registry row. `configured` names the transfer whose rows and settings are written.
+# until then, so it cannot come up without its lane, model and registry row. `.arrivals/NAME` is this machine's record of the transfer; `configured` names the
+# one whose rows and settings are written, and `.done/NAME` lists those that finished.
 move_in_unready() {
-    local d="$SALA_STATE_DIR/moves-in/$1" x
-    [ -e "$d/bundle" ] || return 1
-    x=$(python3 -I "$SALA_ROOT/lib/movebundle.py" get --bundle "$d/bundle" xfer 2>/dev/null) || x=""
-    [ -z "$x" ] || [ "$(cat "$d/configured" 2>/dev/null)" != "$x" ] || return 1
+    local d="$SALA_STATE_DIR/moves-in" x
+    [ -e "$d/.arrivals/$1" ] || return 1
+    x=$(_kv_first "$d/.arrivals/$1" xfer)
+    [ -z "$x" ] || { [ "$(cat "$d/$1/configured" 2>/dev/null)" != "$x" ] && ! grep -qsxF -- "$x" "$d/.done/$1"; } || return 1
     echo "a move of it to this machine is not finished: salamander move --settle $1"
 }
 ledger_frozen_die() { ledger_frozen || return 0; die "the pane map is $(ledger_freeze_line) — $1 would change it; try again once that run is done (a freeze whose owner is gone is cleared by sala watch within minutes)"; }   # <verb>
@@ -6038,7 +6146,8 @@ lane_fallback_auto() {
 # near its weekly limit, in three steps over an ordered list of lanes (SALA_BACK_LANE_ORDER, first = home):
 #   1. the home lane's "This week" limit reaches SALA_BACK_LANE_THRESHOLD percent       → the back agents move to the second lane;
 #   2. a pane running on the second lane is stopped on its cap (the limit watch's state) → they move to the third;
-#   3. the home lane's weekly limit resets (a fresh reading in a new window, under the threshold) → all of them move home.
+#   3. the home lane's weekly limit resets (a fresh reading in a new window, under the threshold; or, AN EARLY RESET that keeps the window: one
+#      SALA_BACK_LANE_DROP points or more under the window's highest reading, back_lane_usage) → all of them move home.
 # Jobs (`lane exec`, `sala job`), SALA_LANE_FALLBACK and the dormant record are not part of it; the FRONT agents are part of it only through the
 # second, higher threshold below (THE FRONT STEP) and the step home. OFF by default.
 # A PINNED session (THE PINNED SESSIONS above) is never moved by it: back_lane_movers puts it in BL_PINNED and every outcome line that moves
@@ -6067,7 +6176,7 @@ lane_fallback_auto() {
 # further from home than where the agents stand (back_lane_substitute); the rule's lane then becomes the fallback, and the outcome line and the
 # dry run name the lane actually used and why. With no such fallback nothing moves and one notice says why. The catch-up does the same.
 # A back agent SPAWNED lands on the rule's lane, the home lane while they stand at home (spawn.sh, back_lane_spawn_lane). A failed, missing, stale or
-# expired reading, or a dormant home lane, moves nobody. THE CATCH-UP (`back_lane_catchup`): a step fires once per window, so while the rule
+# expired reading, or a dormant home lane, moves nobody. THE CATCH-UP (`back_lane_catchup`): a step fires once per window (an early reset arms them all again), so while the rule
 # has the agents off home a pass that finds one still on the wrong side (it had no role, or no pane, when the step fired) moves it to the rule's
 # lane, once per step (state key `queued`: <lane>|<window>|<names>). It moves nobody while the home lane's CURRENT "This week" figure is under the
 # threshold (or unreadable), and skips a name whose lane was set after the step (moved_at) by anything but sala-watch's own operation (lanes.log).
@@ -6098,6 +6207,7 @@ lane_fallback_auto() {
 : "${SALA_BACK_LANE_THRESHOLD:=90}"
 : "${SALA_BACK_LANE_FRONT_THRESHOLD:=95}"
 : "${SALA_BACK_LANE_MAX_AGE:=1800}"
+: "${SALA_BACK_LANE_DROP:=20}"           # points under the window's highest reading that count as a reset; off or 0: only a new window does
 : "${SALA_BACK_LANE_STATE:=$SALA_STATE_DIR/back-lane.state}"
 : "${SALA_BACK_LANE_REFRESH_URL:=}"      # where the watch asks for a fresh reading: empty = sala-web's socket (SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock); a socket path, an http(s) base URL, or off
 : "${SALA_BACK_LANE_REFRESH_EVERY:=120}" # seconds between two asks
@@ -6291,11 +6401,54 @@ back_lane_movers() {
 }
 # back_lane_same_window <key> <recorded> → 0 when the two window keys name the same weekly window (the endpoint's reset time moves by fractions of a second)
 back_lane_same_window() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" -lt $(( $2 + 3600 )) ] && [ "$1" -gt $(( $2 - 3600 )) ]; }
+# back_lane_usage <dry 0|1> <percent> <window key>: what every usable home reading goes through. It keeps the window's highest percent (state `peak`,
+# <window>|<percent>; a step 1 that fired in this window says it reached the threshold, recorded or not). Usage only climbs inside a window, so a
+# reading SALA_BACK_LANE_DROP points or more under that high, and under the threshold, is a reset (an early one keeps its reset time): the steps are
+# armed again, and `drop` (<window>|<high>) remembers it until the step home is taken, or until usage is back at the threshold. BL_DROP_FROM = the
+# high while such a reset is pending, else empty. A dry run writes nothing. Only a reading back_lane_reading accepted comes here.
+BL_DROP_FROM=""
+back_lane_usage() {
+    local dry=$1 pct=$2 win=$3 n=$SALA_BACK_LANE_DROP p d pw hi="" i c
+    BL_DROP_FROM=""
+    p=$(back_lane_get peak); pw=${p%%|*}
+    if back_lane_same_window "$win" "$pw"; then hi=${p#*|}; else pw=$win; fi
+    if back_lane_same_window "$win" "$(back_lane_get f1)" && [ "${hi:-0}" -lt "$SALA_BACK_LANE_THRESHOLD" ]; then hi=$SALA_BACK_LANE_THRESHOLD; fi
+    d=$(back_lane_get drop)
+    if back_lane_same_window "$win" "${d%%|*}" && [ "$pct" -lt "$SALA_BACK_LANE_THRESHOLD" ]; then BL_DROP_FROM=${d#*|}; d=keep; fi
+    case "$n" in ''|*[!0-9]*) n=0;; esac
+    if [ "$n" -gt 0 ] && [ -n "$hi" ] && [ $((hi - pct)) -ge "$n" ] && [ "$pct" -lt "$SALA_BACK_LANE_THRESHOLD" ]; then
+        BL_DROP_FROM=$hi
+        [ "$dry" = 1 ] && return 0
+        c=$(back_lane_idx "$(back_lane_current)")
+        for i in "${!BL_ORDER[@]}"; do   # at home f0 stays: the front home catch-up reads it
+            { [ "$i" -gt 0 ] || [ "$c" -gt 0 ]; } && [ -n "$(back_lane_get "f$i")" ] && back_lane_put "f$i" ""
+        done
+        back_lane_put blocked ""
+        [ "$c" -gt 0 ] || for i in front_window fqueued fblocked; do [ -z "$(back_lane_get "$i")" ] || back_lane_put "$i" ""; done
+        back_lane_put drop "$win|$hi"; back_lane_put peak "$pw|$pct"
+        return 0
+    fi
+    [ "$dry" = 1 ] && return 0
+    [ "$d" = keep ] || [ -z "$d" ] || back_lane_put drop ""
+    for i in unread_since unread_told; do [ -z "$(back_lane_get "$i")" ] || back_lane_put "$i" ""; done
+    { [ -n "$hi" ] && [ "$hi" -ge "$pct" ]; } || hi=$pct
+    [ "$p" = "$pw|$hi" ] || back_lane_put peak "$pw|$hi"
+}
+# back_lane_unread <why>: off home with a home reading that cannot be used, a reset cannot be seen (sala-web never renews a sign-in: with no session on the
+# home lane it expires). Said once, after twice SALA_BACK_LANE_MAX_AGE of it; the next usable reading clears it.
+back_lane_unread() {
+    local now since; _now_r now; since=$(back_lane_get unread_since)
+    [ -n "$since" ] || { back_lane_put unread_since "$now"; return 0; }
+    [ $((now - since)) -ge $((SALA_BACK_LANE_MAX_AGE * 2)) ] && [ -z "$(back_lane_get unread_told)" ] || return 0
+    back_lane_put unread_told 1
+    echo "notice: the $(lane_shown "${BL_ORDER[0]}") lane's weekly usage has had no usable reading since $(back_lane_when "$since") ($1), so a reset cannot be seen and the agents stay off it; an expired sign-in renews when a session on that lane runs"
+}
 back_lane_commit() {  # <step> <target> <window key> <target's place> [<the names queued, space-separated>] — the rule's state after a step; a step home clears the way out
     back_lane_put lane "$2"; back_lane_put moved_at "$(printf '%(%s)T' -1)"; back_lane_put "f$4" "$3"; back_lane_put blocked ""
     [ -z "$(back_lane_get hqueued)" ] || back_lane_put hqueued ""   # the home catch-up's list is per stay at home: any step clears it (a step 3 writes its own right after)
     if [ "$1" = 3 ]; then
         back_lane_put window ""; back_lane_put queued ""
+        [ -z "$(back_lane_get drop)" ] || back_lane_put drop ""
         local k; for k in front_window fqueued fblocked; do [ -z "$(back_lane_get "$k")" ] || back_lane_put "$k" ""; done   # the front step's record goes with the way out (written only if it was)
     else
         [ "$1" != 1 ] || back_lane_put window "$3"
@@ -6375,7 +6528,7 @@ back_lane_tick_steps() {
     back_lane_order || { echo "idle: SALA_BACK_LANE_ORDER names fewer than two lanes ($SALA_BACK_LANE_ORDER)"; return 0; }
     case "$SALA_BACK_LANE_THRESHOLD" in ''|*[!0-9]*) echo "idle: SALA_BACK_LANE_THRESHOLD is not a whole number ($SALA_BACK_LANE_THRESHOLD)"; return 0;; esac
     _now_r now; home=${BL_ORDER[0]}; cur=$(back_lane_current); ci=$(back_lane_idx "$cur")
-    target=""; why=""; stp=""; key=""; rd=""; pct=""
+    target=""; why=""; stp=""; key=""; rd=""; pct=""; BL_DROP_FROM=""
     if ! lane_dormant "$home"; then   # a due reading is asked for first (the steps read the file)
         out=$(back_lane_refresh "$home" "$([ "$dry" = 1 ] && echo --dry-run)"); [ -z "$out" ] || echo "$out"
     fi
@@ -6384,9 +6537,13 @@ back_lane_tick_steps() {
         # STEP 3: the home lane's window rolled over: a fresh reading in a window later than the one it left, under the threshold
         if ! lane_dormant "$home" && rd=$(back_lane_reading "$home"); then
             IFS=$'\t' read -r st pct win rst <<< "$rd"
-            if [ "$win" -gt $(( w0 + 3600 )) ] && [ "$pct" -lt "$SALA_BACK_LANE_THRESHOLD" ]; then
+            back_lane_usage "$dry" "$pct" "$win"
+            if [ "$pct" -lt "$SALA_BACK_LANE_THRESHOLD" ] && { [ "$win" -gt $(( w0 + 3600 )) ] || [ -n "$BL_DROP_FROM" ]; }; then
                 target=$home; stp=3; key=$win; why="the $(lane_shown "$home") lane's weekly limit has reset (now $pct%, next reset $(back_lane_when "$rst"))"
+                [ -z "$BL_DROP_FROM" ] || why="the $(lane_shown "$home") lane's weekly usage fell from $BL_DROP_FROM% to $pct% within the same window, which counts as a reset (next reset $(back_lane_when "$rst"))"
             fi
+        elif ! lane_dormant "$home" && [ "$dry" = 0 ]; then
+            back_lane_unread "${rd#bad$'\t'}"
         fi
         # STEP 2: a pane running on the current lane is stopped on its cap, after the move onto it
         if [ -z "$target" ] && [ $((ci + 1)) -lt "${#BL_ORDER[@]}" ] && stp2=$(back_lane_stopped "$cur" "$moved_at"); then
@@ -6397,6 +6554,7 @@ back_lane_tick_steps() {
         if lane_dormant "$home"; then echo "idle: the $(lane_shown "$home") lane is dormant: nobody moves by the rule"; return 0; fi
         if ! rd=$(back_lane_reading "$home"); then echo "idle: no usable $(lane_shown "$home") reading: ${rd#bad$'\t'}"; return 0; fi
         IFS=$'\t' read -r st pct win rst <<< "$rd"
+        back_lane_usage "$dry" "$pct" "$win"
         if [ "$pct" -ge "$SALA_BACK_LANE_THRESHOLD" ]; then
             target=${BL_ORDER[1]}; stp=1; key=$win; why="the $(lane_shown "$home") lane's weekly limit is at $pct% (threshold $SALA_BACK_LANE_THRESHOLD%, it resets $(back_lane_when "$rst"))"
         fi
@@ -6404,7 +6562,7 @@ back_lane_tick_steps() {
     [ -n "$target" ] || { echo "idle: the back agents stay on the $(lane_shown "$cur") lane${pct:+ ($(lane_shown "$home") at $pct%)}"; [ "$ci" -gt 0 ] && back_lane_catchup "$cur" "$dry"; return 0; }
     # once per window: the step's own record (f<place of the target>) holds the window it fired for
     ti=$(back_lane_idx "$target"); f=$(back_lane_get "f$ti")
-    if back_lane_same_window "$key" "$f"; then echo "idle: step $stp already fired in this weekly window"; [ "$ci" -gt 0 ] && back_lane_catchup "$cur" "$dry"; return 0; fi
+    if { [ "$stp" != 3 ] || [ -z "$BL_DROP_FROM" ]; } && back_lane_same_window "$key" "$f"; then echo "idle: step $stp already fired in this weekly window"; [ "$ci" -gt 0 ] && back_lane_catchup "$cur" "$dry"; return 0; fi
     # the target must work: active and ready. A dormant one is never moved onto: its fallback takes the agents instead (back_lane_substitute);
     # with none that can, or a target that cannot launch, one notice per window and step, no move, the state unchanged
     picked=$target; pti=$ti
@@ -6589,6 +6747,7 @@ back_lane_front_fire() {
 back_lane_front_catchup() {
     local cur=$1 dry=$2 fw now q ql qw qn n out late=() tgt sub=""
     fw=$(back_lane_get front_window); [ -n "$fw" ] || return 0
+    [ -z "$(back_lane_get drop)" ] || return 0     # an early reset: they are on their way home
     _now_r now; [ "$now" -lt "$fw" ] || return 0   # the window it fired in is over
     tgt=$cur
     if lane_dormant "$cur"; then   # the rule's lane went dormant after the move: a straggler goes to its fallback, never onto it
@@ -6663,7 +6822,7 @@ back_lane_spawn_lane() {
 back_lane_front_spawn_lane() {
     back_lane_on || return 1; back_lane_order || return 1; back_lane_front_threshold || return 1
     local c fw now; c=$(back_lane_current); [ "$c" != "${BL_ORDER[0]}" ] || return 1
-    fw=$(back_lane_get front_window); [ -n "$fw" ] || return 1
+    fw=$(back_lane_get front_window); [ -n "$fw" ] && [ -z "$(back_lane_get drop)" ] || return 1
     _now_r now; [ "$now" -lt "$fw" ] || return 1
     lane_dormant "$c" && return 1; lane_check "$c" >/dev/null 2>&1 || return 1
     echo "$c"
@@ -7329,6 +7488,8 @@ resume_env_prefix() { printf 'CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=999999999 '; }
 resume_cmd() {
     local flags eff fam lane rec rmod reff cmp nm=""; flags=$(_resume_flags_for_uuid "$1")
     [ "${3:-}" = parked -o "${3:-}" = named ] && [[ ${2:-} =~ ^[a-z0-9][a-z0-9-]*$ ]] && nm=" --name $2"
+    # with a name list set every resume names the session: the transcript's stored title (a /rename typed by hand) may be a name this machine does not start
+    [ -n "${SALA_NEVER_START_FILE:-}${SALA_ONLY_START_FILE:-}" ] && [[ ${2:-} =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] && nm=" --name $2"
     eff=${flags%%$'\t'*}; fam=""; [[ $flags == *$'\t'* ]] && fam=${flags#*$'\t'}; fam=${fam%%$'\t'*}   # cut -f1, cut -f2 -s
     rec=$(model_row "${2:-}")
     if [ -n "$rec" ]; then

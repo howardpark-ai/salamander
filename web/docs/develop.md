@@ -73,7 +73,9 @@ size, the text colour, a 10px gap, no rule). A note followed by anything else (t
 with a note line, a run of page notes alone before a paragraph) stays body. A run of page notes alone at the
 end counts only when it has two or more notes, starts the reply, or follows a blank line, so a body paragraph that merely
 begins with `Page …` stays body. A reply without a footer renders as plain markdown; when the footer starts the reply
-there is no rule above it; the copy button copies the text as written, footer, tail and all. Text shown as written, the owner's own prompt bubble, a
+there is no rule above it; the copy button copies the text as written, footer, tail and all. In a reply, inline code that
+holds only an `http(s)` address is a link, and inline code alone on its line (in a paragraph or a list item) is drawn as a
+code block with its copy button (`mdCodeValues()` in `app.js`). Text shown as written, the owner's own prompt bubble, a
 message from another session (a notice fold) and a tool result, is not markdown-rendered, but its `[label](https://…)`
 links and bare `http(s)` URLs are made tappable (`linkTokens` in `shared.js`, text nodes and `<a>` elements, never
 innerHTML); they would show as plain text otherwise. A reply line the API sends as a `thinking` block

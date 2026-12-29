@@ -88,7 +88,7 @@
     return out;
   }
   const signature = (p) => {
-    if (p.status !== "waiting") return JSON.stringify([p.status, p.error || ""]);
+    if (p.status !== "waiting") return JSON.stringify([p.status, p.why || "", p.httpStatus || ""]);
     const v = view(p);
     return JSON.stringify([p.status, v.words, v.reason, v.buttons.map((b) => b[0])]);
   };
@@ -152,7 +152,7 @@
   }
   function apply(p, m) {
     Object.assign(p, { mid: m.id, state: m.state, reason: m.reason, updated: m.updated, sentAt: m.created });
-    if (m.state === "failed") { p.status = "failed"; p.error = m.error || tl("app.pend.unknown"); delete p.back; }
+    if (m.state === "failed") { p.status = "failed"; p.why = m.why || null; delete p.back; }
     else p.status = "waiting";
   }
   // the list says Claude has the message: its bubble waits a moment for the transcript's copy, which takes its place
@@ -257,7 +257,7 @@
         setStatus(() => (d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
         return;
       }
-      if (!r.ok || !d.ok || !d.message) throw new Error(d.error || tl("app.pend.noReason", { status: `${r.status} ${r.statusText}`.trim() }));
+      if (!r.ok || !d.ok || !d.message) throw refusal(r, d);
       if (p.merged) { done.add(d.message.id); return; }
       if (d.message.state === "delivered") delivered(p, d.message); else apply(p, d.message);
       if (!p.merged) redraw(p);
@@ -266,7 +266,7 @@
     } catch (e) {
       if (p.merged) return;
       // a request that never got an answer (fetch throws a TypeError) is told in words; the server may have it, so Retry keeps its cid
-      p.status = "failed"; p.error = e instanceof TypeError ? tl("app.pend.noNet") : e.message || tl("app.pend.unknown"); redraw(p);
+      failPend(p, e); redraw(p);
     } finally {
       state.sending = false; refreshSendButton();
     }
@@ -320,15 +320,15 @@
       delete p.mid; p.cid = newCid();
     }
     Object.assign(p, { status: "sending", sentAt: Date.now(), restored: false });
-    delete p.state; delete p.updated;
+    delete p.state; delete p.updated; delete p.why; delete p.httpStatus;
     redraw(p);
     placeBubble(p.node);   // it joins at the end of the line
     pinToBottom();
     post(p);
   }
-  // a failed bubble's Edit
-  async function edit(p) {
-    if (p.acting || p.merged) return;
+  // a failed bubble leaves the list: the server's entry is withdrawn first. True when it is gone.
+  async function takeOff(p) {
+    if (p.acting || p.merged) return false;
     let known = true;
     if (!p.mid) {   // the request got no answer: the server may hold it all the same
       p.acting = true;
@@ -338,11 +338,14 @@
       const m = list && list.find((x) => x.cid === p.cid && x.state !== "withdrawn");
       if (m) p.mid = m.id;
     }
-    if (p.mid && !(await withdraw(p, true))) return;
+    if (p.mid && !(await withdraw(p, true))) return false;
     dropPending(p, { keepImages: true });
     if (!known) done.delete(p.cid);   // not asked: should the server have it, its bubble comes back and can be cancelled
-    toComposer(p);
+    return true;
   }
+  // a failed bubble's Edit and Dismiss
+  const edit = async (p) => { if (await takeOff(p)) toComposer(p); };
+  const dismiss = async (p) => { await takeOff(p); };
 
-  window.SalaWaiting = { newCid, readyTapShort, TAP_MARK, isReadyTapText, isReadyTap, isCommand, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit };
+  window.SalaWaiting = { newCid, readyTapShort, TAP_MARK, isReadyTapText, isReadyTap, isCommand, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit, dismiss };
 })();

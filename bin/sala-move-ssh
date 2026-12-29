@@ -1,0 +1,28 @@
+#!/bin/bash -p
+# SALA_MOVE_TRANSPORT over ssh: `sala-move-ssh MACHINE VERB NAME [TRANSFER]` runs `salamander move-recv VERB NAME [TRANSFER]` on MACHINE,
+# with the caller's stdin and stdout. It is the ssh host `sala-move-MACHINE` in the file SALA_MOVE_SSH_CONFIG names
+# (default ~/.config/salamander/move-ssh), the only ssh configuration it reads (docs/move-transport.md). The far end is bin/sala-move-recv.
+# The exit status is ssh's: 255 when the machine was not reached or the connection was cut.
+export LC_ALL=C
+die() { echo "sala-move-ssh: $1" >&2; exit 2; }
+self=$(readlink -f -- "${BASH_SOURCE[0]}") || die "cannot find itself"
+# shellcheck source=../lib/move-args.sh
+. "${self%/bin/*}/lib/move-args.sh" || die "its argument check is missing"
+machine=${1-}
+[[ $machine =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "usage: sala-move-ssh MACHINE check|stage|finish|discard NAME [TRANSFER]"
+shift
+move_args_ok "$@" || die "not a move-recv command: $*"
+conf=${SALA_MOVE_SSH_CONFIG:-$HOME/.config/salamander/move-ssh}
+[ -r "$conf" ] || die "no ssh configuration at $conf"
+# These win over the file, for the machine and for a ProxyJump host on the way: neither gets an agent, forwarding or terminal from here; only the file's key is
+# offered, so no other key of this user gets round the forced command; no connection is shared with another ssh run. ssh reaches a jump host with a second ssh that
+# is handed this run's -F file and none of its -o options, and it takes the first value it reads of a setting: so they are the head of the file ssh is given.
+always=(BatchMode=yes StrictHostKeyChecking=yes IdentitiesOnly=yes IdentityAgent=none
+    ForwardAgent=no ForwardX11=no ClearAllForwardings=yes Tunnel=no GSSAPIDelegateCredentials=no
+    ControlPath=none PermitLocalCommand=no RemoteCommand=none
+    ConnectTimeout=20 ServerAliveInterval=15 ServerAliveCountMax=4)
+# made again by every run, whole or not at all, and left there: ssh, and the second ssh after it, read it once this script is gone
+used=${XDG_STATE_HOME:-$HOME/.local/state}/salamander/move-ssh.used
+umask 077
+mkdir -p "${used%/*}" && { echo "Host *"; printf '    %s\n' "${always[@]}"; cat -- "$conf"; } > "$used.$$" && mv -f -- "$used.$$" "$used" || { rm -f -- "$used.$$"; die "cannot write $used"; }
+exec ssh -F "$used" -T -a -x -- "sala-move-$machine" "$@"

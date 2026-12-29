@@ -43,6 +43,9 @@
 //                                       again after a /clear (a new session id) and on a reload; removed at exit
 //   <sessionId>.<reqid>.reply.json      one reply per request {reqid, ok, reason?, text?}; sala reads and removes it
 //   <sessionId>.reload.json             what the last requested /reload-plugins answered {begun, ok, text}
+//   <sessionId>.compacting.json         {at}: there while the main conversation is being compacted; removed when the
+//                                       compaction ends or fails, emptied ({}) when it is interrupted. sala-web reads
+//                                       it for its chat
 //   <sessionId>.reload.json.begun       {begun} while that command runs. A reload that loads a changed copy of this mod
 //                                       ends the old copy before it can write the answer; the new copy finds this file at
 //                                       its session.start and writes the answer, ok
@@ -320,6 +323,22 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     await $.state.set(TURNS, (await turns($)).filter(t => t.id !== e.turnId)).catch(() => undefined)
     return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // the conversation is being compacted: a marker for sala-web's chat, there while the engine's own call runs. A
+  // precompute runs aside and holds nothing up, and a subagent's own compaction is not the conversation's
+  on('session.compact', async ($, e, next) => {
+    if (e.trigger === 'precompute' || e.agentId !== undefined) return next(e)
+    const path = `${await runDir($)}/${await $.session.id()}.compacting.json`
+    await put($, path, { at: await $.clock.now() })
+    try {
+      return await next(e)
+    } finally {
+      // the empty write comes first: after an interrupt (next.signal aborted) the CLI refuses a removal and still
+      // takes a write
+      await $.fs.write(path, '{}\n').catch(() => undefined)
+      await $.fs.remove(path).catch(() => undefined)
+    }
   }).catch(($, e, next) => next(e))
 
   on('session.receive', async ($, e, next) => {

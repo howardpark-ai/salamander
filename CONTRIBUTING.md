@@ -66,7 +66,7 @@ without raising the minimum here, in the README and in that check. On macOS that
 The rule for what a suite keeps and drops, and why: [`docs/test-coverage.md`](docs/test-coverage.md).
 
 The wall time is the slowest suite's, so a suite that grows past the others is split in two files
-(`lanes` / `lanes-revive`, `ledger` / `ledger-recycle`). The recorded times in `tests/timings.json` add up to about 150
+(`lanes` / `lanes-revive`, `ledger` / `ledger-recycle`, `move` / `movesafe`). The recorded times in `tests/timings.json` add up to about 150
 minutes run one after another; side by side the whole set takes about as long as its slowest suites, some minutes.
 `bash tests/run.sh --list --describe` prints the suites with the first comment line of each. Run them from your
 worktree with `tests/run.sh`:

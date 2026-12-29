@@ -16,7 +16,8 @@ in sessions.log and exit 1, and the shell ignores it (the pane map is the author
   dual retire SESSION [NAME]                                                 … a retire (state=retired; the row stays)
   set SESSION key=value… [--mint UUID,NAME,CWD,PANE]                         copy fields into the live row (lane, model, effort, project, role, surface, side*, spawned_by, throwaway, no_role);
                                                                              a project, role or side value clears the throwaway tag
-  import FILE                                                                move: the row another machine carried, under its own id
+  import FILE NAME UUID CWD [--left A,B]                                     move: the row another machine carried, under its own id (A,B: earlier names of it here)
+  left NAME UUID TRANSFER                                                    move: the session went to another machine, so its rows here are its own when it comes back
   prepare NAME PANE CWD [--lane L] [--model M] [--effort E]                  spawn: the live row of NAME (made now, without a conversation, if
                                                                              there is none) → its id on stdout, exported to the new pane
   abandon ID                                                                 spawn failed: drop that row if it is live and never had a conversation
@@ -103,6 +104,7 @@ UNTAGGING = ("project", "role", "side")   # a non-empty value for one of these e
 SURFACES = ("sala", "slack")
 DEFAULT_SURFACE = "sala"
 SETTABLE = FIELDS + ("cwd", "pane", "surface")
+MOVED_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")   # a registry or conversation id another machine sent (cmd_import)
 # a lane that was renamed (Mon Oct 26th 2026: awsplatform -> aws-platform; Sun Nov 1st: max -> subscription-1, team -> subscription-2): a
 # registry row written before still says the old word; it is read as the lane's current code on the way in (mint, set, check) and on the
 # way out (the published file, the list), and written in the current code when a row is written. Only `relane` rewrites a stored row, and
@@ -1534,19 +1536,63 @@ def cmd_check(R, a):
     return 1 if problems else 0
 
 
+def convs(row):  # the conversations a row lists
+    return {t.get("id") for t in (row or {}).get("transcripts") or []}
+
+
 def cmd_import(R, a):
-    """`import FILE`: the row a move carried (lib/move.sh), under its own id. It replaces the row the pane map's add just made for that name."""
-    with open(a.args[0], encoding="utf-8") as f:
+    """`import FILE NAME UUID CWD [--left A,B]`: the row a move carried (lib/move.sh), under its own id, in place of the row the pane map's add just made for NAME.
+    The machine that sent it chose every value, so the row is built again from the fields a row has, and it takes nothing from another row here: not its id (a row
+    of that id must be this session's own: it left by a move, or this import wrote it), not a name, not a conversation."""
+    path, name, uuid_, cwd = a.args[:4]
+    with open(path, encoding="utf-8") as f:
         row = json.load(f)
-    if not isinstance(row, dict) or not row.get("id") or not row.get("name"):
-        raise RegistryError("%s holds no session row" % a.args[0])
-    check_surface(row.get("surface"), a.args[0])
-    for rid, r in list(R.rows.items()):
-        if rid != row["id"] and r.get("state") == "live" and r.get("name") == row["name"]:
-            del R.rows[rid]
-    R.rows[row["id"]] = dict(row, state="live", machine=R.machine)
+    rid = row.get("id") if isinstance(row, dict) else None
+    if not isinstance(rid, str) or not MOVED_ID.fullmatch(rid) or row.get("name") != name:
+        raise RegistryError("%s is not the row of %s" % (path, name))
+    mine, was = {name} | set((a.left or "").split(",")), R.rows.get(rid)
+    if was is not None and not (was.get("name") in mine and (was.get("state") == "live" or was.get("left"))):
+        raise RegistryError("%s is the id of another session here (%s)" % (rid, was.get("name")))
+    for i, r in list(R.rows.items()):
+        if i != rid and r.get("state") == "live" and r.get("name") == name:
+            if convs(r) - {uuid_}:
+                raise RegistryError("another session here is named %s (%s)" % (name, i))
+            del R.rows[i]
+    others = [r for i, r in R.rows.items() if i != rid]
+    taken = {name} | {x for r in others for x in [r["id"], r.get("name")] + list(r.get("aliases") or [])}
+    theirs = {i for r in others for i in convs(r)} - convs(was) - {uuid_}
+
+    def word(v):
+        return v if isinstance(v, str) and 0 < len(v) <= 500 and v.isprintable() else None
+
+    new = R.mint(name, name, "", cwd, "import", **{k: word(row.get(k)) for k in FIELDS})
+    del R.rows[new["id"]]
+    new.update(id=rid, created=word(row.get("created")) or new["created"])
+    if row.get("surface") == "slack" and new["role"] != "back":
+        new["surface"] = "slack"
+    for x in row.get("aliases") if isinstance(row.get("aliases"), list) else []:
+        if word(x) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", x) and x not in taken and x not in new["aliases"]:
+            new["aliases"].append(x)
+    for t in row.get("transcripts") if isinstance(row.get("transcripts"), list) else []:
+        t = {k: word(t.get(k)) for k in ("id", "machine", "at", "why")} if isinstance(t, dict) else {}
+        if t.get("id") and MOVED_ID.fullmatch(t["id"]) and t["id"] not in theirs:
+            new["transcripts"].append(t)
+    if uuid_ not in convs(new):
+        new["transcripts"].append({"id": uuid_, "machine": R.machine, "at": now(), "why": "import"})
+    R.rows[rid] = new
     R.dirty = True
-    R.note("import", row["name"], row["id"], "carried from another machine")
+    R.note("import", name, rid, "carried from another machine")
+
+
+def cmd_left(R, a):
+    """`left NAME UUID TRANSFER`: a move took the session to another machine. The mark is what lets it come back under its own id (cmd_import): a row without one is
+    another session's to whatever arrives."""
+    name, uuid_, xfer = a.args[:3]
+    for r in R.rows.values():
+        if r.get("name") == name and uuid_ in convs(r) and r.get("left") != xfer:
+            r["left"] = xfer
+            R.dirty = True
+            R.note("left", name, r["id"], "moved to another machine (%s)" % xfer)
 
 
 def main():
@@ -1557,7 +1603,7 @@ def main():
     p.add_argument("--keep", type=int, default=30)
     p.add_argument("--caller", default="")
     p.add_argument("--machine", default="")
-    p.add_argument("cmd", choices=["import", "dual", "set", "prepare", "abandon", "record", "tag", "list", "resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface", "migrate", "check", "relane", "aliases"])
+    p.add_argument("cmd", choices=["import", "left", "dual", "set", "prepare", "abandon", "record", "tag", "list", "resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface", "migrate", "check", "relane", "aliases"])
     p.add_argument("args", nargs="*")
     p.add_argument("--lane"); p.add_argument("--model"); p.add_argument("--effort")
     p.add_argument("--transcript"); p.add_argument("--why"); p.add_argument("--tmachine", default="")
@@ -1568,6 +1614,7 @@ def main():
     p.add_argument("--auto", action="store_true"); p.add_argument("--record", default=""); p.add_argument("--record-max-age", type=int, default=RECORD_MAX_AGE, dest="record_max_age")
     p.add_argument("--roles", default=""); p.add_argument("--roles-max-age", type=int, default=ROLES_MAX_AGE, dest="roles_max_age")
     p.add_argument("--older-than", default="3d", dest="older_than"); p.add_argument("--keep-alias", action="append", dest="keep_alias"); p.add_argument("--apply", action="store_true")
+    p.add_argument("--left", default="")
     p.add_argument("--map"); p.add_argument("--lanes", default=""); p.add_argument("--models", default=""); p.add_argument("--renames", default="")
     a = p.parse_args()
     R = Registry(a)
@@ -1590,6 +1637,8 @@ def main():
         R.load()
         if a.cmd == "import":
             cmd_import(R, a)
+        elif a.cmd == "left":
+            cmd_left(R, a)
         elif a.cmd == "dual":
             cmd_dual(R, a)
         elif a.cmd == "set":
@@ -1613,7 +1662,7 @@ def main():
             cmd_relane(R, a)
         elif a.cmd == "check":
             rc = cmd_check(R, a)
-        if a.cmd in ("import", "dual", "set", "prepare", "abandon", "record", "tag", "migrate", "check", "relane") and not getattr(a, "dry_run", False):
+        if a.cmd in ("import", "left", "dual", "set", "prepare", "abandon", "record", "tag", "migrate", "check", "relane") and not getattr(a, "dry_run", False):
             R.save()
             R.flush_log()
     except Exception as e:

@@ -31,7 +31,7 @@ chat. A reply that opens with `[sessions only]` is `to` "sessions" whatever star
 reply was blocked and the session is writing again; that line is voided (`void_last`). The writer takes `status="refused"` when the caller knows.
 
 SENDS (`write_send`, `sala chat send`): a line the chat session stored on purpose, `src` "send". It also holds `send` (answer, urgent or news), and when given `soon`,
-`reason`, `at_once` (it showed when it was stored, and nothing takes it off), `kept` (the open promise ids it answers) or `reply_to` (an id named with `--to` that has no open record). The same words sent twice in one turn with the same
+`reason`, `at_once` (it showed when it was stored, and nothing takes it off), `kept` (the open promise ids it answers) and `reply_to` (the ids named with `--to` that have no open record). The same words sent twice in one turn with the same
 `--to`, interim and soon, and no turn_end between them, are one line (a blocked Stop writes a turn_end too: the send repeated after it is a second line, which shows,
 while the other guess would lose a real send), except that an urgent send is only ever a repeat of an urgent one with the same reason. A sent line is never taken for the copy of
 transcript text: the screen, the panel and the notice read it from the store as sent.
@@ -88,6 +88,7 @@ from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
 from . import deliveryqueue as DQ
+from . import chatlinks as LK
 from . import promiselink as PL
 from . import promises as PM
 from . import slashesc
@@ -111,8 +112,13 @@ SEND_LEAD = re.compile(r"\A\s*\[for [^\]\n]{1,40}\][ \t]*:?(?:[ \t]*urgent[ \t]*
 JOIN_MS = 6 * 3600 * 1000      # a web message and the terminal's copy of it are the same one when they meet within this
 # A prompt a hook sees that nobody typed: the first line says what delivered it. Kept as a list of starts, checked on the unstamped text. The last four are the
 # harness's own: the timer prompt of an autonomous loop, a plugin's check note, and the summary a session starts with after its context was compacted.
+# HARNESS_NOTICES are Claude Code's notices about another session or agent. Its transcript marks them (isMeta,
+# promptSource "system"), the hook's payload does not, so their first words are all the store has.
+HARNESS_NOTICES = ("[Cross-session delivery notice]", "[Cross-session idle notice]",
+                   "<agent-message ", "<agent-notification", "<teammate-message")
 DELIVERED = ("<!-- sala -->", "<task-notification", "Another Claude session sent a message", "<cross-session-message", "[stackshot", "[sala ", "[anchor]",
-             "[scheduled-turn]", "<system-reminder>", "# Autonomous loop check", "[write-up check]", "The write-up-check plugin", "This session is being continued from a previous conversation")
+             "[scheduled-turn]", "<system-reminder>", "# Autonomous loop check", "[write-up check]", "The write-up-check plugin", "This session is being continued from a previous conversation",
+             *HARNESS_NOTICES)
 # A message another session or a script sent arrives in an envelope: a first line "from: <sender>" and then a line that opens with a bracket tag. A typed line that
 # only begins with "from:" has no such second line.
 ENVELOPE = re.compile(r"from: \S[^\n]{0,199}\n\s*\[")
@@ -1029,16 +1035,19 @@ def _sent_covers(sends: list[dict], text: str) -> bool:
 def write_send(root: Path, session: str, body: str, *, send: str, owner: str, interim: bool = False, soon: bool = False, reason: str = "",
                to_id: str = "", zone=None, ts_ms: int | None = None, transcript: Path | None = None, replaces: tuple = (), same_topic: tuple = (),
                other_topic: tuple = (), read_ms: int | None = None) -> tuple[str, bool]:
-    """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: a promise record id; an open one of this
-    session goes in `kept` (it closes when the chat draws the line), any other in `reply_to`. `interim` opens a promise record with the line. The same words already
-    sent in this turn with the same `to_id`, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
+    """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: promise record ids, comma-separated; each
+    open one of this session goes in `kept` (it closes when the chat draws the line), the others in `reply_to`, comma-separated. `interim` opens a promise record with the line. The same words already
+    sent in this turn with the same `to_id` ids, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
     way nothing is stored. `transcript`: the calling session's (`_at_once`).
     UNREAD ANSWERS. A sent answer, urgent or news message the owner has not read (it waits, or it was drawn after `read_ms`, the read marker) must be named by its
     number in `replaces`, `same_topic` or `other_topic`, else Unread. A replaced one that is unread is folded (deliveryqueue.fold) and the promises it kept go to
-    the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer slips in between."""
+    the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer
+    slips in between. A read number in `same_topic` or `other_topic` says nothing: it is dropped, never refused, and the
+    line counts those in `read_left_out`."""
     if interim and replaces:
         raise ValueError("an 'on it' replaces nothing: give --replaces to the answer itself")
-    if any(i != to_id for i in CT.kept_ids(body)):
+    to_ids = list(dict.fromkeys(i for i in to_id.split(",") if i))
+    if any(i not in to_ids for i in CT.kept_ids(body)):
         raise ValueError("name the promise with --to q:<id>, not with a kept marker")
     body = CT.split_label(CT.strip_markers(body))[1].strip()
     if send not in SEND_KINDS:
@@ -1059,13 +1068,16 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         raise ValueError("the message opens with the urgent line: send it with --kind urgent --reason")
     if len(body) > CT.TEXT_MAX:
         raise ValueError(f"the message is over {CT.TEXT_MAX} characters")
+    if address := LK.unlinked(body):
+        raise ValueError(f"{address} is in backticks, which the chat shows as neither a link nor a copy box: "
+                         "write it as [name](url), or put text to paste elsewhere in a fenced block")
     extra: dict = {"send": send, **({"soon": True} if soon else {}), **({"reason": reason} if reason else {})}
     kept: list[str] = []
-    if to_id:
-        if any(rec["id"] == to_id for _, rec in PM.open_of(root, session)):
-            kept.append(to_id)
-        else:
-            extra["reply_to"] = to_id
+    if to_ids:
+        owed = {rec["id"] for _, rec in PM.open_of(root, session)}
+        kept += [i for i in to_ids if i in owed]
+        if missing := [i for i in to_ids if i not in owed]:
+            extra["reply_to"] = ",".join(missing)
     had: list[str] = []
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     code = ("now" if send == "urgent" or soon else "send") + ("-interim" if interim else "")
@@ -1086,8 +1098,9 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
 
     def repeats(r: dict) -> bool:
-        own = next((k for k in r.get("kept") or [] if k not in ids_of(r, "inherited")), "")      # a promise taken over from a folded answer is no --to
-        if (r.get("reply_to") or own, r.get("label") == "pre-answer", bool(r.get("soon"))) != (to_id, interim, soon):
+        named = {k for k in r.get("kept") or [] if k not in ids_of(r, "inherited")}      # a promise taken over from a folded answer is no --to
+        named.update(filter(None, str(r.get("reply_to") or "").split(",")))
+        if (named, r.get("label") == "pre-answer", bool(r.get("soon"))) != (set(to_ids), interim, soon):
             return False
         if send == "urgent":
             return r.get("send") == "urgent" and _norm(r.get("body")) == _norm(body)
@@ -1122,13 +1135,17 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         def unseen(r: dict) -> bool:
             state = states.get(r["id"])
             return state == DQ.WAITING or state == DQ.SHOWN and read_ms is not None and r["ts"] > read_ms
+        named_beside = {*same_topic, *other_topic}
+        read = {n for n in named_beside if states.get(sends[n]["id"]) == DQ.SHOWN and not unseen(sends[n])}
         answers = [r for r in sends.values() if r.get("label") != "pre-answer"]      # an "on it" is no answer: nothing has to be said about it
         missing = [r for r in answers if unseen(r) and r["seq"] not in named]
         if missing:
             item = PL.item_in(body)
             related = [r for r in answers if item and states.get(r["id"]) == DQ.SHOWN and not unseen(r) and r["seq"] not in named and PL.item_in(r["body"]) == item]
-            raise Unread(missing, related[-3:][::-1], item, states, bool(named))
-        for key, numbers in (("replaces", replaces), ("same_topic", same_topic)):
+            raise Unread(missing, related[-3:][::-1], item, states, bool(named - read))
+        if read:
+            extra["read_left_out"] = len(read)
+        for key, numbers in (("replaces", replaces), ("same_topic", [n for n in same_topic if n not in read])):
             if numbers:
                 extra[key] = [sends[n]["id"] for n in dict.fromkeys(numbers)]
         folded = [sends[n] for n in dict.fromkeys(replaces) if unseen(sends[n])]

@@ -45,6 +45,21 @@
     "app.up.removeImage": "Remove image",
     "app.up.tooLarge": "too large ({size}; the limit is {max})",
     "app.up.unknownType": "unknown type",
+    "app.up.server.disk": "the server is out of disk space",
+    "app.up.server.badName": "the server could not use this file name",
+    "app.up.server.diskFloor": "the server does not have enough disk space (it must leave {limit} free)",
+    "app.up.server.diskStopped": "the server's disk is nearly full; stopped at {size}",
+    "app.up.server.empty": "the file arrived empty",
+    "app.up.server.fileLimit": "the file is over the server's limit of {limit}",
+    "app.up.server.imageLimit": "the image is over the server's limit of {limit}",
+    "app.up.server.imageType": "the server does not take this image type ({type})",
+    "app.up.server.noUpload": "the server no longer has this upload",
+    "app.up.server.outOfStep": "the upload got out of step with the server",
+    "app.up.server.overDeclared": "more arrived than the file's stated size",
+    "app.up.server.pieceLimit": "one piece of the file is over the server's limit of {limit}",
+    "app.up.server.size": "the file is over the server's size limit",
+    "app.up.server.type": "the server does not take this type",
+    "app.why.http": "the server answered {status}",
     "ui.cmp.attach": "Attach files",
     "ui.cmp.menu": "Attach menu",
     "ui.cmp.photos": "Photos and videos",
@@ -330,6 +345,32 @@
       return typeof v === "string" && v && v !== key ? v : fill(DEFAULT_WORDS[key] || key, vars);
     };
 
+    // the server's refusal of an upload, worded by its status (its own words are English)
+    const UPLOAD_WHY = { 413: "app.up.server.size", 415: "app.up.server.type", 507: "app.up.server.disk" };
+    const UPLOAD_CODE = {
+      imageTooBig: "app.up.server.imageLimit",
+      fileTooBig: "app.up.server.fileLimit",
+      diskFloor: "app.up.server.diskFloor",
+      diskStopped: "app.up.server.diskStopped",
+      pieceTooBig: "app.up.server.pieceLimit",
+      overDeclared: "app.up.server.overDeclared",
+      imageType: "app.up.server.imageType",
+      empty: "app.up.server.empty",
+      badName: "app.up.server.badName",
+      noUpload: "app.up.server.noUpload",
+      outOfStep: "app.up.server.outOfStep",
+    };
+    // the server's limit as it stands: humanSize rounds to the size of a chip, too coarse for a limit
+    const exact = (n) => {
+      if (!(n >= 0)) return "";
+      let v = n, unit = 0;
+      while (v >= 1024 && unit < 3) { v /= 1024; unit++; }
+      return +v.toPrecision(6) + " " + ["B", "KB", "MB", "GB"][unit];
+    };
+    // by the server's code; an answer with none (a proxy's) by its status
+    const serverWhy = (status, d) => tr(d && Object.hasOwn(UPLOAD_CODE, d.code) ? UPLOAD_CODE[d.code] : UPLOAD_WHY[status] || "app.why.http",
+      { status, limit: exact(d?.limit), size: exact(d?.size), type: d?.type });
+
     let uploads = [];   // {id, name, url, uploading}
     let uploadSeq = 0;
 
@@ -429,9 +470,10 @@
         const fit = await fitImage(send, limits);
         if (!fit) throw new Error(tr("app.up.imgTooBig", { size: humanSize(send.size), limit: humanSize(limits.perImageSource) }));
         send = fit;
-        const r = await doFetch(endpoint, { method: "POST", headers: { "Content-Type": send.type }, body: send });
-        const d = await r.json();
-        if (!r.ok || !d.ok) throw new Error(d.error || r.statusText);
+        const r = await doFetch(endpoint, { method: "POST", headers: { "Content-Type": send.type }, body: send })
+          .catch(() => { throw new Error(tr("app.up.lost")); });   // no answer: the browser's own words stay out of the line
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) throw new Error(serverWhy(r.status, d));
         u.name = d.name;
       } catch (e) {
         status(() => tr("app.up.imgFailed", { msg: e.message }), "error");
@@ -469,7 +511,7 @@
           if (xhr.status === 401 && cfg.onUnauthorized) cfg.onUnauthorized();
           let d = {};
           try { d = JSON.parse(xhr.responseText); } catch (e) { /* not JSON: a proxy's page */ }
-          resolve({ status: xhr.status, d, text: xhr.statusText });
+          resolve({ status: xhr.status, d });
         };
         xhr.onerror = () => reject(new Error(tr("app.up.lost")));
         xhr.onabort = () => resolve(null);
@@ -477,7 +519,7 @@
       });
     }
     const okAnswer = (r) => r.status >= 200 && r.status < 300 && r.d.ok;
-    const whyNot = (r) => r.d.error || r.text || "HTTP " + r.status;
+    const whyNot = (r) => serverWhy(r.status, r.d);
     async function sendWhole(u, file) {
       const r = await xhrSend(u, "POST", endpoint + "?name=" + encodeURIComponent(u.fileName), file, (n) => { u.loaded = n; paintFileChip(u); });
       if (!r) return null;

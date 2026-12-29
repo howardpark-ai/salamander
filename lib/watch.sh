@@ -12,6 +12,7 @@
 #   salamander watch --questions    only the parked-question sweep (question_sweep_tick, below)
 #   salamander watch --unit-gaps    only the unit-gap pass (unit_gaps_tick, below)
 #   salamander watch --job-retries  only the lost retries of failed scheduled jobs (job_retry_tick, below)
+#   salamander watch --moves        only the unfinished moves between machines (move_settle_tick, below)
 #   salamander watch --sets [--dry-run]   only the flag rule over the open recycle sets (sets_tick, below); --dry-run prints what it would settle and writes nothing
 #   salamander watch --continued    only the continued-in follow (cont_tick, lib/continuedin.sh): a pane that moved to a new transcript id keeps its row
 #   salamander watch --back-lanes [--dry-run]   only the back agents' lane rule (back_lane_run, below; SALA_BACK_LANE_RULE=on; common.sh "THE BACK AGENTS' LANE RULE"); --dry-run prints what it would queue (the lane it would really use: a dormant target is replaced by its fallback lane, with the reason), and queues and writes nothing
@@ -1291,6 +1292,50 @@ question_sweep_tick() {
         || wlog "questions: systemd-run refused to launch sala-auto-qsweep — tried again in ${SALA_QUESTION_SWEEP_EVERY}s"
     return 0
 }
+# AN UNFINISHED MOVE (lib/move.sh): a power loss or a cut connection leaves a move half way, on the machine it left, on the one it goes to, or on both. While
+# there is one here, `sala move --settle` runs as its own transient unit, sala-auto-movesettle: it finishes or undoes each by the owner record, skips one that a run
+# is at work on, and changes nothing where the record or the other machine does not answer, which the next tick tries again. It waits for the pane map and for the
+# panes: a freeze (a recycle, a reboot), a resurrect restore, and a tmux server that tmux.service is still to bring up. RuntimeMaxSec bounds a transfer that hangs.
+# A MOVE THAT SETTLE LEAVES AS IT IS (a staged copy whose move never committed, a record or machine that does not answer) is still tried, at longer gaps: three
+# runs at successive ticks, then 4, 8, 16 and from there 30 minutes apart. It is never given up, since a commit made elsewhere changes nothing here. An unfinished
+# move that is new, or whose journal or arrival record changed, starts the count again. $tries holds the count and what was unfinished; its mtime is the last run.
+# Only a tick that starts settle is counted: a move whose lock a run holds is left out, as settle skips it, and a refused launch writes nothing. A date in the
+# future starts the count over.
+move_settle_tick() {
+    local d f name any="" sig="" tries="$SALA_STATE_DIR/movesettle.tries" n="" was="" gap age
+    for d in "$SALA_STATE_DIR"/moves/*/ "$SALA_STATE_DIR"/moves-in/*/ "$SALA_STATE_DIR"/moves-in/.arrivals/*; do
+        [ -e "$d" ] || continue
+        any=1; name=${d%/}; name=${name##*/}
+        for f in "$SALA_STATE_DIR/moves/.$name.lock" "$SALA_STATE_DIR/moves-in/.$name.lock"; do
+            [ ! -e "$f" ] || flock -n "$f" true || continue 2
+        done
+        f=$d; [ ! -d "$d" ] || f=${d}journal
+        sig+="$d"$'\n'; [ ! -f "$f" ] || sig+="$(cat "$f" 2>/dev/null)"$'\n'
+    done
+    [ -n "$any" ] || { rm -f "$tries"; return 0; }
+    ! ledger_frozen && ! pgrep_mine 'tmux-resurrect/scripts/[r]estore.sh' >/dev/null || return 0
+    tmux_server_up || ! systemctl --user cat tmux.service >/dev/null 2>&1 || return 0
+    systemctl --user is-active --quiet sala-auto-movesettle 2>/dev/null && return 0   # the last one is still at work
+    [ -n "$sig" ] || { rm -f "$tries"; return 0; }   # a run is at work on each of them: what it leaves starts a new count
+    sig=$(cksum <<< "$sig"); sig=${sig// /-}
+    read -r n was 2>/dev/null < "$tries"
+    [ "$was" = "$sig" ] && [[ $n =~ ^[0-9]+$ ]] || n=0
+    if [ "$n" -ge 3 ]; then
+        age=$(( $(date +%s) - $(stat -c %Y "$tries") ))
+        [ "$age" -ge 0 ] || n=0
+    fi
+    if [ "$n" -ge 3 ]; then
+        gap=$((240 << (n < 6 ? n - 3 : 3))); [ "$gap" -le 1800 ] || gap=1800
+        [ "$age" -ge "$gap" ] || return 0
+    fi
+    if ! wd_launch --fixed movesettle "$SALA_LOG_DIR/salamander-move.log" move --settle -- -p RuntimeMaxSec=21600 "--setenv=PATH=$(dirname "$SALA_CLAUDE"):$PATH"; then
+        wlog "moves: systemd-run refused to launch sala-auto-movesettle — tried again at the next tick"
+        return 0
+    fi
+    echo "$((n + 1)) $sig" > "$tries"
+    [ "$n" -lt 2 ] || wlog "moves: still unfinished after $((n + 1)) settle runs with the one just started — later ones come at longer gaps, up to 30 minutes; what each said is in salamander-move.log"
+    return 0
+}
 # THE UNIT-GAP PASS (lib/unitjob.py, docs/units.md): a timer of ours (a unit file not shipped under /usr/ or /lib/) with no
 # Description=, no X-Model-Lane= or not in git gets one board item (client.py post job-gap open; stackshot moves it by the builder of the repo that owns its script), once per
 # timer and gap, and the item is closed (post job-gap clear) and the record goes when the gap does. One python process per run, reading the unit folders: no systemctl, no model. The same pass
@@ -1400,6 +1445,7 @@ agent_key_tick() {
 [ "$CONT_ONLY" = 1 ] && { cont_tick; exit 0; }   # `sala watch --continued`
 [ "$UNITGAPS_ONLY" = 1 ] && { unit_gaps_tick; exit 0; }   # `sala watch --unit-gaps`: the unit-gap pass alone
 [ "${1:-}" = --job-retries ] && { job_retry_tick; exit 0; }   # `sala watch --job-retries`: the lost retries of failed jobs alone
+[ "${1:-}" = --moves ] && { move_settle_tick; exit 0; }   # `sala watch --moves`: the unfinished moves alone
 [ "$LIMIT_ONLY" = 1 ] && { limit_tick; ld_post_tick; exit 0; }   # `sala watch --limit`: the usage-limit watch alone
 [ "$NET_ONLY" = 1 ] && { net_tick; exit 0; }   # `sala watch --net`: the network-stop wake alone
 [ "$SIGNIN_ONLY" = 1 ] && { signin_tick; ld_post_tick; exit 0; }   # `sala watch --signin`: the lane sign-in watch alone
@@ -1579,14 +1625,16 @@ if [ -n "${SALA_MASTER:-}" ]; then
 elif [ "$CHECK_ONLY" = 0 ] && [ -n "$(st_get master_retired_warned)" ]; then st_del master_retired_warned; fi
 # A NAME LIST THAT CANNOT BE READ (common.sh, THE NAMES THIS MACHINE STARTS): one notice each, re-armed once the file reads again
 for v in SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
-    f=${!v}; f=${f/#\~/$HOME}; k="unreadable_$v"
-    if [ -z "$f" ] || { [ -f "$f" ] && [ -r "$f" ]; }; then
+    f=${!v}; k="unreadable_$v"; why=""
+    [ -z "$f" ] || { name_list_path_r f "$f"; name_list_scan "$f" "" 0; why=$NL_WHY; }
+    if [ -z "$why" ]; then
         [ "$CHECK_ONLY" = 1 ] || [ -z "$(st_get "$k")" ] || st_del "$k"; continue
     fi
-    if [ "$v" = SALA_NEVER_START_FILE ]; then m="$v ($f) cannot be read: names on that list are NOT being refused"
-    else m="$v ($f) cannot be read: this machine starts no session until it can"; fi
+    if [ "$v" != SALA_NEVER_START_FILE ]; then m="$v ($f) $why: this machine starts no session until it can be read"
+    elif [ "$why" = "cannot be read" ]; then m="$v ($f) $why: names on that list are NOT being refused"
+    else m="$v ($f) $why: names that could not be read from it are NOT being refused"; fi
     if [ "$CHECK_ONLY" = 1 ]; then echo "⚠ $m"
-    elif [ "$(st_get "$k")" != "$f" ]; then st_set "$k" "$f"; wlog "$m"; notify "⚠️ *A session name list cannot be read*" "$m"; fi
+    elif [ "$(st_get "$k")" != "$f: $why" ]; then st_set "$k" "$f: $why"; wlog "$m"; notify "⚠️ *A session name list cannot be read*" "$m"; fi
 done
 finding() { echo "$*"; [ "$CHECK_ONLY" = 1 ] && exit 1; return 0; }
 # heal <kind> <message> <cmd…> — one action per run, cooldown per kind; the run ends after it
@@ -1643,6 +1691,7 @@ boot_report() {  # the report text, one line per fact; the post-boot report is i
     return 0
 }
 
+[ "$CHECK_ONLY" = 1 ] || move_settle_tick   # before the exits below: a move is settled with no tmux.service here and beside a long revive worker; a folder listing while none is unfinished
 # 1. tmux server
 if ! tmux_server_up; then
     finding "tmux server is down"

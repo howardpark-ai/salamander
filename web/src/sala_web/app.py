@@ -47,6 +47,7 @@ from . import handoff as HO
 from . import notify as NF
 from . import stripsource as SS
 from . import access as ACS
+from . import refusal_log
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
@@ -643,10 +644,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(404, "no transcript")
         named = await run_in_threadpool(TR.find_md_image, path, uuid, request.path_params["i"], request.path_params["n"])
         if not named:
-            return _err(404, "the reply does not name this image")
+            return _err(404, "the reply does not name this image", code="imgNotNamed")
         got = await run_in_threadpool(SI.check_image, named[0], named[1], settings.image_roots, settings.max_sent_image_bytes)
         if isinstance(got, str):
-            return _err(404, got)
+            return _err(404, got, code=SI.WHY_CODES.get(got))
         mt, data = got
         return Response(data, media_type=mt, headers={"Cache-Control": "private, max-age=300", **IMAGE_HEADERS})
 
@@ -808,6 +809,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not email and OW.proxy_key_matches(request.headers):
             email = await run_in_threadpool(owners.email_of, request)   # the board's relay: the owner's address with the proxy key, as in api_account
         if not email:
+            refusal_log.refused(refusal_log.NO_IDENTITY, "/api/account/name")
             return _err(403, "not signed in")
         async with st.prefs_lock:
             prefs = await run_in_threadpool(_read_prefs, st.prefs_path)
@@ -834,6 +836,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         """The owner's routes (owner.py): a request that is not the owner's gets 403 "owner only" and the handler does not run."""
         async def view(request: Request) -> Response:
             if not await run_in_threadpool(owners.is_owner, request):
+                refusal_log.refused(refusal_log.NOT_OWNER, refusal_log.route_of(request.scope["path"]))
                 return OW.refusal()
             return await handler(request)
         return view

@@ -79,7 +79,8 @@
 #     messaged (the older keeper message is gone: the spawn registers the name itself when it can). THE ONE COMMAND THAT NEEDS STACKSHOT:
 #     `spawn --project` answers only through stackshot's project record, and stays fail-closed without it (SALA_AGENT_CHECK=off is the
 #     only bypass, for every spawn). A plain spawn on a box with no stackshot at all (no record, no client: docs/running-without-stackshot.md)
-#     has nothing to ask and is not checked; a rename and a side session need none of it.
+#     has nothing to ask and is not checked; a rename and a side session need none of it. So is a plain spawn asking for no registration, when the
+#     record cannot answer on a box with no stackshot key (common.sh stackshot_keyless).
 #   · a back agent needs a mandate (it reads it at its first prompt and nobody briefs it); a front agent's is optional.
 #   · THE START DIRECTORY: the CLI loads the CLAUDE.md of the directory a session starts in, so a back agent started
 #     in $HOME read the FRONT rules and never a background brief kept elsewhere. SALA_BACK_CWD (default: unset) names the
@@ -784,7 +785,9 @@ else
                if [ -n "$REG_ROLE" ] && spawn_can_register; then   # the record cannot say which project owns the name, so the caller must
                    spawn_gate_refuse 6 "'$NAME' cannot be registered: stackshot's project record cannot answer ($rec), so sala cannot tell which project to list it on; spawn it with --project <page key> --role back --mandate <one line>, or retry when the record is fresh"
                fi
-               spawn_record_refuse "$rec" "whether '$NAME' is registered" ;;
+               # NO STACKSHOT KEY (common.sh stackshot_keyless): no board to ask, so a plain spawn that asks for no registration goes on
+               if [ -z "$REG_ROLE" ] && stackshot_keyless; then GATE_NOTE="not checked: this machine has no stackshot key"; spawn_log "gate: '$NAME' is $GATE_NOTE"
+               else spawn_record_refuse "$rec" "whether '$NAME' is registered"; fi ;;
         esac
     fi
 fi
@@ -909,6 +912,7 @@ spawn_owner_release() {  # a record this spawn made goes back when no tmux sessi
 trap 'spawn_registered_note; spawn_owner_release; [ -z "$SPAWN_UP" ] && [ -n "$SPAWN_SID" ] && sessions_abandon "$SPAWN_SID"' EXIT
 # the claim comes after the registration gate and the mandate, right before the pane, so only the pane's own failure has a record to give back
 if owner_gate_on; then why=$(owner_py claim "$NAME" 2>&1) || die "$why: no pane made"; [ "$why" != made ] || OWNER_MADE=1; fi
+name_start_ok "$NAME" || die "$NAME_WHY: no pane made"   # asked again: the registration above can take minutes, and a list may have changed
 if [ -n "$SPAWN_SID" ]; then
     tmux new-session -d -s "$NAME" -c "$CWD" -e "SALA_SESSION_ID=$SPAWN_SID" 2>/dev/null || tmux new-session -d -s "$NAME" -c "$CWD" || die "tmux new-session failed"
 else

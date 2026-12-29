@@ -266,11 +266,16 @@ mapuuid=$(sidecar_uuid_for_session "$name")   # the conversation the pane map ho
 # one session on another's) may be that other session's: its claude.ai session is not archived from here
 if [ -z "$uuid" ]; then uuid=$(sidecar_uuid_for_session "$name"); [ -n "$uuid" ] && shared=$(ledger_uuid_rows "$uuid" "$name"); fi
 [ -n "$bridge" ] && [ -n "$uuid" ] || { [ -n "$uuid" ] && [ -z "$shared" ] && bridge=$(bridge_for_uuid "$uuid"); }
+# the operation queue's shell door on a machine with no stackshot key (lib/op.sh, NO STACKSHOT KEY): a throwaway name has no board to ask, so the record is read from its file copy alone
+keyless=0
+if [ "${SALA_OP_DOOR:-}" = shell ] && throwaway_name_p "$name" && stackshot_keyless; then keyless=1; export SALA_RECORD_LIVE=off; fi
 retire_project_of "$name" "$uuid"; proj=$RETIRE_PROJ; psrc=$RETIRE_PROJ_SRC   # read now: the retire marks the registry row retired, and a retired row is not looked up live
 
 # OPEN BOARD ITEMS (common.sh, RETIRE ASKS FOR OPEN ITEMS FIRST): a session that moves one is not ended from under it
 if [ "$LEAVE" = 1 ]; then
     if [ "$DRY" = 1 ]; then dry "--leave-items: would not ask stackshot whether '$name' moves open board items"; else echo "⚠ retiring '$name' without asking whether it moves open board items (--leave-items)"; fi
+elif [ "$keyless" = 1 ]; then
+    echo "ℹ this machine has no stackshot key: not asked whether '$name' moves open board items"
 else
     retire_open_items "$name" "$uuid"; irc=$?
     case "$irc" in

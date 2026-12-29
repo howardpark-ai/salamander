@@ -278,9 +278,9 @@ def test_a_refused_wake_keeps_the_message_and_says_why_and_try_again_delivers_on
     enter(browser)
     assert wait_for(browser, "document.querySelector('#sleep-band').classList.contains('failed')", 15.0)
     b = band(browser)
-    assert "Could not wake demo-sleeper" in b["text"] and "words are not the owner's" in b["text"] and b["button"] == "Try again", b
+    assert "Could not wake demo-sleeper" in b["text"] and "the server refused" in b["text"] and "words are not the owner's" not in b["text"] and b["button"] == "Try again", b
     note = browser.evaluate("document.querySelector('#chat .msg.local.held .note.err').textContent")
-    assert "did not wake" in note and "words are not the owner's" in note and "message is kept" in note, note
+    assert "did not wake" in note and "words are not the owner's" not in note and "message is kept" in note, note
     assert "please wake up" in chat_text(browser)                                                                            # the message is still there
     assert browser.evaluate("JSON.parse(localStorage.getItem('salaweb.held'))['demo-sleeper'].msgs[0].text") == "! please wake up"
     assert sent(browser) == []

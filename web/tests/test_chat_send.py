@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sala_web import chatlinks as LK
 from sala_web import chatrendered as RN
 from sala_web import chatstore as CS
 from sala_web import chatthread as CTH
@@ -112,6 +113,7 @@ def test_help_and_a_wrong_call_teach_the_command(box):
     for args in (["--help"], ["-h"]):
         r = ok(send(box, "", *args, via_sala=True))
         assert "usage: sala chat send --kind answer|urgent|news" in r.stdout and "--interim" in r.stdout
+        assert "[name](url)" in r.stdout
     r = subprocess.run(["bash", str(ROOT / "bin" / "salamander"), "chat", "--help"], capture_output=True, text=True, env={**os.environ, **box[1]}, timeout=60)
     assert r.returncode == 0 and "sala chat send --kind" in r.stdout
     for args in ([], ["--kind", "gossip"], ["--kind"], ["--kind", "urgent"], ["--kind", "news", "--interim"], ["--kind", "answer", "--to", "r:x:1"], ["--kind", "answer", "words"]):
@@ -149,6 +151,90 @@ def test_a_refused_check_stores_nothing_and_a_passing_one_sees_the_message(box, 
 def test_a_refused_message_stores_nothing(box, args, body):
     r = send(box, body, *args)
     assert r.returncode in (1, 2) and not (box[0] / "chat-record").exists()
+
+
+U = "https://example.org/a/b?q=1"
+
+
+@pytest.mark.parametrize("body", [
+    f"Open `{U}` now.",
+    f"Open ``{U}`` now.",
+    f"Run `curl {U}` first.",
+    "Open `HTTP://example.org/x`.",
+    f"Open `{U}`, or [the other page](https://example.org/other).",
+    f"Open `{U}`. The shape is `[name]({U})`.",
+    f"Open `{U}`.\n\n```\n[name]({U})\n```",
+    f"![shot]({U}) is `{U}`",
+    f"```\ncode\n```\nThen `{U}`.",
+    f"- ```sh\n  make\n  ```\n\nThen `{U}`.",
+    f"1. ```\n   make\n   ```\n2. Open `{U}`.",
+    f"- ```\n  make\nThen `{U}`.",
+    f"> ```\n> make\nThen `{U}`.",
+    f"Words\n    ```\n\nThen `{U}`.",
+    f"Words.\n\n    ```\n\nThen `{U}`.",
+    f"A backslash \\\\`{U}` here.",
+    f"`{U}`\n\n[unused]: {U}",
+    f'`{U}` <img src="{U}">',
+    f"`{U}` <!-- {U} -->",
+], ids=["plain", "double-tick", "in-a-command", "upper-scheme", "other-address-linked", "link-in-code", "link-in-fence",
+        "image-only", "after-a-fence", "after-a-list-fence", "after-a-numbered-fence", "after-an-unclosed-list-fence",
+        "after-an-unclosed-quote-fence", "after-an-indented-tick-line", "after-indented-code", "after-two-backslashes",
+        "unused-reference", "image-tag-only", "comment-only"])
+def test_a_backticked_address_with_no_link_is_refused(box, body):
+    r = send(box, body, "--kind", "answer")
+    assert r.returncode == 1 and "nothing stored" in r.stderr and "[name](url)" in r.stderr, r.stderr
+    assert not (box[0] / "chat-record").exists()
+
+
+def test_a_backticked_address_in_the_urgent_reason_is_refused(box):
+    r = send(box, "Words.", "--kind", "urgent", "--reason", f"`{U}` is down")
+    assert r.returncode == 1 and "[name](url)" in r.stderr and not (box[0] / "chat-record").exists()
+
+
+@pytest.mark.parametrize("body", [
+    f"Open [the page]({U}).",
+    f"Open {U} now.",
+    f"Open `{U}`, that is [the page]({U}).",
+    f"Open [`{U}`]({U}).",
+    f"Open `{U}.` or [the page]({U}).",
+    f'Open `{U}`: [the page](<{U}> "title").',
+    "`https://example.org/A_(b)` is [this](https://example.org/A_(b)).",
+    f"Paste this:\n\n```\nsee `{U}`\ncurl {U}\n```",
+    f"Paste this:\n~~~~\n`{U}`\n~~~~",
+    f"Paste this:\n```sh\n`{U}`",
+    "Open `chrome://extensions` and `chrome://settings/?u=https://example.org`.",
+    "The `http` and `https://` schemes, and `example.org/a`.",
+    f"A stray ` mark, then {U} and nothing closes it.",
+    f"One ` mark.\n\n{U}\n\nAnother ` mark.",
+    f"`{U}` or {U} now.",
+    f"`{U}` or <{U}>.",
+    f"`{U}` or **{U}**",
+    f"`{U}` or [the page][p].\n\n[p]: {U}",
+    f"`{U}` or [the page].\n\n[the page]: <{U}>",
+    f'`{U}` or <a href="{U}">the page</a>.',
+    f"[![shot](https://example.org/i.png)]({U}) is `{U}`",
+    f"> ```\n> curl `{U}`\n> ```",
+    f"- Paste:\n\n  ```\n  `{U}`\n  ```",
+    f"Paste this:\n\n    curl `{U}`",
+    f"- Paste:\n\n      curl `{U}`",
+    "`https://example.org/a_(b_(c))` is [this](https://example.org/a_(b_(c))).",
+    f"`{U}` is [a [nested [label]]]({U}).",
+    f"`{U}` is [this]({U} (a title)).",
+    "Give `https://...` or `https://<host>/x`, or `https://\u2026`.",
+], ids=["link", "bare", "linked-too", "code-as-link-text", "sentence-dot", "angle-and-title", "parens", "fence",
+        "tilde-fence", "open-fence", "chrome", "no-address", "stray-tick", "ticks-in-two-paragraphs",
+        "bare-too", "angle-too", "bold-too", "reference", "shortcut-reference", "html-link",
+        "linked-image", "quoted-fence", "list-fence", "indented-code", "indented-code-in-list", "nested-parens",
+        "nested-label", "paren-title", "placeholder"])
+def test_a_message_that_can_be_clicked_or_pasted_is_stored(box, body):
+    ok(send(box, body, "--kind", "news"))
+    assert [r["body"] for r in sent(box)] == [body.strip()]
+
+
+def test_a_long_code_span_is_read_at_once():
+    began = time.monotonic()
+    assert LK.unlinked("`" + "a" * 19900 + "`") is None
+    assert time.monotonic() - began < 1
 
 
 def test_a_failed_write_exits_non_zero_and_stores_nothing(box):
@@ -631,3 +717,87 @@ def test_an_api_error_after_a_send_is_drawn_and_the_words_before_it_are_not(box,
     for read in (screen, thread_read):
         got = read(box, tmp_path, tr, rest=True)      # as the chat page asks (`replies=1`)
         assert "I run the tool now." not in got and any("overloaded" in t for t in got), read.__name__
+
+
+def interim(box, body, *to):
+    return CS.write_send(box[0], NAME, body, send="answer", interim=True, owner="Rowan", to_id=",".join(to))[0]
+
+
+def states(box):
+    return [r["state"] for r in PM.all_records(box[0])]
+
+
+@pytest.mark.parametrize("form", ["commas", "repeated"])
+def test_one_send_names_every_promise_it_answers_and_closes_them_all(box, form):
+    q1, q2 = interim(box, "Looking at the disk."), interim(box, "Looking at the cert.")
+    to = ["--to", f"q:{q1},q:{q2}"] if form == "commas" else ["--to", f"q:{q1}", "--to", f"q:{q2}"]
+    r = ok(send(box, "Both are fixed.", "--kind", "answer", *to))
+    assert "warning" not in r.stderr and sent(box)[-1]["kept"] == [q1, q2]
+    again = ok(send(box, "Both are fixed.", "--kind", "answer", *to))
+    assert "already sent" in again.stdout      # the same call is one line
+    draw(box, sent(box)[-1]["id"])
+    assert states(box) == ["closed", "closed"]
+
+
+def test_a_to_list_with_one_unknown_id_closes_the_others_and_names_the_unknown(box):
+    q1 = interim(box, "Looking at the disk.")
+    r = ok(send(box, "Fixed.", "--kind", "answer", "--to", f"q:{q1},q:r:demo-chat:999"))
+    assert "warning" in r.stderr and "q:r:demo-chat:999" in r.stderr and q1 not in r.stderr
+    assert sent(box)[-1]["kept"] == [q1] and sent(box)[-1]["reply_to"] == "r:demo-chat:999"
+    assert "already sent" in ok(send(box, "Fixed.", "--kind", "answer", "--to", f"q:{q1},q:r:demo-chat:999")).stdout
+
+
+@pytest.mark.parametrize("to", [["--to", "q:r:demo-chat:1,junk"], ["--to", "q:r:demo-chat:1,"]],
+                         ids=["no-q", "trailing-comma"])
+def test_a_to_list_with_a_part_that_is_no_promise_id_is_a_wrong_call(box, to):
+    r = send(box, "Words.", "--kind", "answer", *to)
+    assert r.returncode == 2 and sent(box) == []
+
+
+def chain(box):
+    """Three promises, each handing the debt on to the next, none of the later two drawn: (ids oldest first)."""
+    hook(box, "prompt", prompt="Why did the sync stop?")
+    a = interim(box, "Looking at the sync.")
+    hook(box, "stop", last_assistant_message="")
+    # the later two name no request of his
+    hook(box, "prompt", prompt="Another Claude session sent a message: the log is in")
+    b = interim(box, "The token had expired. The fix comes next.", a)
+    c = interim(box, "The fix is in. The rollout comes next.", b)
+    return a, b, c
+
+
+def test_a_chain_of_promises_is_one_row_and_its_last_answer_closes_all_of_it(box):
+    a, b, c = chain(box)
+    (row,) = PR.compute(PM.all_records(box[0]))
+    assert row["n"] == 3 and sorted(e["id"] for e in row["reqs"]) == sorted([a, b, c])
+    ok(send(box, "It is rolled out.", "--kind", "answer", "--to", f"q:{c}"))
+    answer = sent(box)[-1]["id"]
+    assert states(box) == ["open"] * 3
+    draw(box, answer)
+    assert [(r["state"], r["why"], r["closed_by"]) for r in PM.all_records(box[0])] == [("closed", "shown", answer)] * 3
+
+
+def test_settling_the_last_of_a_chain_settles_it_and_removing_any_removes_the_row(box):
+    a, b, c = chain(box)
+    ok(send(box, "It is rolled out.", "--kind", "answer"))
+    answer = sent(box)[-1]["id"]
+    RN.record(box[0], NAME, [{"id": answer, "kind": "assistant", "text": "shown"}])
+    assert PM.settle(box[0], c, answer, int(time.time() * 1000)) == ""
+    assert [r.get("why") for r in PM.all_records(box[0])] == ["settled"] * 3
+    a = interim(box, "Reading the log.")
+    interim(box, "Reading the older log.", a)
+    assert PM.remove(box[0], a, 1000) == ""
+    assert [r.get("why") for r in PM.all_records(box[0])][-2:] == ["purged_on_request"] * 2
+
+
+def test_naming_only_the_older_promise_leaves_the_newer_one_owed(box):
+    a, b, c = chain(box)
+    ok(send(box, "The token had expired.", "--kind", "answer", "--to", f"q:{a}"))
+    draw(box, sent(box)[-1]["id"])
+    assert states(box) == ["closed", "open", "open"]
+
+
+def test_two_promises_that_hand_nothing_on_stay_two_rows(box):
+    interim(box, "Looking at the disk.")
+    interim(box, "Looking at the cert.")
+    assert len(PR.compute(PM.all_records(box[0]))) == 2

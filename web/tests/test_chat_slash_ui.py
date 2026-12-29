@@ -36,6 +36,6 @@ def test_a_queued_slash_message_of_the_chat_session_can_be_edited_and_cancelled(
 def test_a_refused_slash_message_says_it_was_not_sent_and_offers_retry(served, browser, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     opened(browser, served)
-    show(browser, msg(1, "/demo words", "failed", error="Claude Code read it as a command and did not take it"))
+    show(browser, msg(1, "/demo words", "failed", error="x") | {"why": "unknownCommand"})
     got = bubbles(browser)
-    assert got[0]["buttons"] == ["Retry", "Edit"] and "did not take it" in got[0]["note"], got
+    assert got[0]["buttons"] == ["Retry", "Edit", "Dismiss"] and "does not know" in got[0]["note"], got

@@ -222,6 +222,10 @@ grep -qx "SALA_TRUSTED_PROXY_KEY_FILE=/etc/sala-screen/proxy-key" "$ETC/env" && 
     && [ ! -e "$ETC/screen.crt" ] && [ ! -e "$ETC/other-key" ] && [ -z "$(find "$ETC" -name '.new*')" ] \
     && ok "no certificate, certificate key, other file or half-made one is left there" || bad "copied: $(ls -lA "$ETC")"
 [[ $out != *stand-in-* ]] && ok "no value is printed" || bad "a value in the output"
+NAMES_LIST="$R/etc/sala-screen.names"
+[ "$(/usr/bin/stat -c %a "$NAMES_LIST")" = 644 ] && grep -qx SALA_SCREEN_NAME "$NAMES_LIST" && grep -qx SALA_TRUSTED_PROXY_KEY_FILE "$NAMES_LIST" \
+    && grep -qx 'SALA_SCREEN_CERT nofile' "$NAMES_LIST" && ! grep -qvxE 'SALA_[A-Z0-9_]+( nofile)?' "$NAMES_LIST" && [[ $out == *"$NAMES_LIST"* ]] \
+    && ok "the set names are listed for the operator, names alone" || bad "names: $(cat "$NAMES_LIST")"
 grep -q 'subject.user == "operator"' "$RULE" && grep -q '"start" && action.lookup("unit") == "sala-screen-update.service"' "$RULE" \
     && [ "$(grep -c 'polkit.Result.YES' "$RULE")" = 1 ] && ok "the operator may start the update unit, and that alone" || bad "rule: $(cat "$RULE")"
 server=$(sed -n '/^    chain server {$/,/^    }$/p' "$NFT"); limits=$(sed -n '/^    chain limits {$/,/^    }$/p' "$NFT")
@@ -477,9 +481,11 @@ touch "$FAKE/not-asked"; run install; rm "$FAKE/not-asked"
 [ "$rc" = 1 ] && [[ $out == *"could not be asked"* ]] && ! did "systemctl " && ok "an account that cannot be asked is not taken for shut out" || bad "not asked: rc=$rc $out"
 
 echo "== the certificate"
+echo 'SALA_SCREEN_CERT=/etc/sala-screen/screen.crt' > "$ETC/env"
 run cert screens.example.test
 [ "$rc" = 0 ] && [ -s "$ETC/screen.key" ] && [ -s "$ETC/screen.crt" ] && [ "$(/usr/bin/stat -c %a "$ETC/screen.key")" = 640 ] && [ -z "$(find "$ETC" -name '.new*')" ] \
     && did "systemctl restart sala-screen-proxy.service" && ok "fetched into the settings folder, then the proxy restarted" || bad "cert: rc=$rc $out"
+grep -qx SALA_SCREEN_CERT "$R/etc/sala-screen.names" && ok "and the list says the certificate is there" || bad "names after cert: $(cat "$R/etc/sala-screen.names")"
 
 echo "== the weekly renewal"
 SELF="$R/usr/local/sbin/sala-screen-account"
@@ -524,12 +530,14 @@ grep -qx 'ExecStart=/usr/bin/env SALA_SCREEN_BIND=127.0.0.1 /opt/sala-screen/che
     && ok "the proxy listens on loopback whatever the settings say" || bad "bind"
 
 echo "== remove"
+had=0; [ -e "$R/etc/sala-screen.names" ] && had=1
 run remove
 [ "$rc" = 0 ] && did "systemctl disable --now sala-screen-cert.timer" && [ ! -e "$SELF" ] && ok "the timer is turned off and the script's copy is gone" || bad "remove renewal: rc=$rc $out"
 [ "$rc" = 0 ] && did "setfacl -n -x u:sala-screen $OP" && did "setfacl -n -x u:sala-screen-build $OP" && did "userdel --remove sala-screen" && did "userdel --remove sala-screen-build" \
     && [ -z "$(find "$R/etc" "$R/opt" -type f 2>/dev/null)" ] && ok "accounts, home entries, checkout, settings, rules and units are gone" || bad "remove: rc=$rc $out $(find "$R" -type f)"
 [ "$(grep -n '^userdel' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^systemctl disable --now sala-screen-firewall' "$CALLS" | cut -d: -f1)" ] \
     && ok "the limits go after the accounts' processes" || bad "remove order: $(cat "$CALLS")"
+[ "$had" = 1 ] && [ ! -e "$R/etc/sala-screen.names" ] && ok "the list of setting names goes too" || bad "names list after remove: had=$had"
 run remove; [ "$rc" = 0 ] && ! did userdel && ok "remove twice" || bad "remove again: rc=$rc $out"
 for gone in account "home folder"; do
     fresh; run install

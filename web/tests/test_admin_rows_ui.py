@@ -83,6 +83,24 @@ def test_an_account_that_is_not_an_admin_has_no_row_for_the_three_pages(signed, 
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])
+def test_a_page_marked_as_not_the_owner_s_has_no_shell_row(signed, browser, size):
+    # no sign-in mode here serves the app to a non-owner (the list refuses the page),
+    # so the server's mark is put on before the page's scripts run
+    browser.send("Page.enable")
+    mark = ("new MutationObserver((m, o) => { if (document.documentElement) {"
+            " document.documentElement.dataset.owner = '0'; o.disconnect(); } })"
+            ".observe(document, { childList: true });")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": mark})
+    page = signed(MEMBER, size)
+    if size == PHONE:
+        open_drawer(page)
+    assert wait_for(page, "document.documentElement.hasAttribute('data-v3-advanced')")
+    assert page.evaluate("document.documentElement.dataset.owner") == "0"
+    assert page.evaluate("!document.getElementById('v3-go-shell')")
+    assert page.evaluate("!document.getElementById('v3-acc-shell')")
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])
 def test_an_admin_has_all_three(signed, size):
     page = signed(ADMIN, size)
     if size == PHONE:

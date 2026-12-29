@@ -168,13 +168,16 @@ def health(s: Settings, name: str, now: float) -> dict | None:
     return lib.view(lib.read_doc(path), now) if path else None
 
 
-def machine_list(s: Settings) -> list[dict]:
-    """The fleet's machines as sala's registry reads them (lib/machines.py `machine_list`) from the files this app is set to read; [] when the module is missing."""
+def machine_list(s: Settings, also: dict | None = None) -> list[dict]:
+    """The fleet's machines as sala's registry reads them (lib/machines.py `machine_list`) from the files this
+    app is set to read, with this box's tailnet reading so one machine under two names is one entry (`also`
+    is filled with each one's names); [] when the module is missing."""
     lib = _machines_lib()
     if lib is None:
         return []
     try:
-        return lib.machine_list(s.fleet_names_file, s.follow_machines_file)
+        status = lib.tailnet_status(TAILNET_TIMEOUT_S)
+        return lib.machine_list(s.fleet_names_file, s.follow_machines_file, status=status, also=also)
     except Exception:
         return []
 
@@ -202,11 +205,14 @@ def _fleet_state_names(s: Settings) -> dict[str, str]:
     return out
 
 
-def card_order(s: Settings) -> list[Entry]:
+def card_order(s: Settings, listed: list[dict] | None = None, also: dict | None = None) -> list[Entry]:
     """The cards in the list's order, retired machines left out. The fleet state's own `fleet` name of a letter beats the list's. After the list's machines
     come the fleet-state letters the list does not know."""
     state = _fleet_state_names(s)
-    listed = machine_list(s)
+    if listed is None:
+        also = {}
+        listed = machine_list(s, also)
+    also = also or {}
     shown = [m["name"] for m in _machines_lib().shown(listed, s.fleet_names_file)] if listed else []
     live: list[Entry] = []
     seen: set[str] = set()
@@ -214,15 +220,16 @@ def card_order(s: Settings) -> list[Entry]:
     gone: set[str] = set()   # retired machines' names in the list
     for m in listed:
         letter = m.get("letter") or ""
+        names = {m["name"].casefold()} | also.get(m["name"].casefold(), set())
         if m["name"] not in shown:   # a retired machine's letter is taken, so its old fleet state makes no card and names no other machine
-            gone.add(m["name"].casefold())
+            gone |= names
             if letter:
                 letters.add(letter)
             continue
         name = state.get(letter) or m["name"]
         if name.casefold() in seen:
             continue
-        seen.add(name.casefold())
+        seen |= names | {name.casefold()}
         if letter:
             letters.add(letter)
         live.append(Entry(name, letter))
@@ -236,7 +243,7 @@ def card_order(s: Settings) -> list[Entry]:
             live.append(Entry(name, letter))
             continue
         for i, e in enumerate(live):   # the list names this machine with no letter: it keeps its place and takes the letter the fleet state gives it
-            if e.letter == "" and e.name.casefold() == name.casefold():
+            if e.letter == "" and name.casefold() in {e.name.casefold()} | also.get(e.name.casefold(), set()):
                 live[i] = Entry(name, letter)
                 letters.add(letter)
                 break
@@ -245,6 +252,7 @@ def card_order(s: Settings) -> list[Entry]:
 
 # ---- online: the puller's check-in, else the list's reading ----------------------------------------------------------
 
+TAILNET_TIMEOUT_S = 3.0            # `tailscale status` for one request
 LIST_FRESH_S = 900.0               # the list's reading counts while its `checked` is no older than this (the heartbeat posts every 10 minutes)
 ONLINE_MINUTES = 10                # stackshot.toml [client] online_minutes, its default
 
@@ -428,22 +436,29 @@ def card_alerts(m: dict, server: str = "") -> list[dict]:
     return out
 
 
-def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: Path, heard: bool = True) -> dict:
+def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: Path, heard: bool = True,
+                also: set[str] | None = None) -> dict:
     """How the machine stays current: {kind: publisher | follows | self | unreported | unknown, source, at}; `source` ("" when unnamed) and `at`
     (epoch or None) speak for `follows`. `follow` is machines.toml as read (None: not readable). `heard`: stackshot's files hold a reading of the
-    machine's own (a puller check-in, its machine.json or a version row); a machine outside the follow list with none is `unreported`, not `self`."""
+    machine's own (a puller check-in, its machine.json or a version row); a machine outside the follow list with none is `unreported`, not `self`.
+    `also` are the machine's other names (lower case): the list and the records may still be under one."""
     run_on = _text(follow.get("run_on")) if follow else ""
-    machines = follow.get("machines") if follow and isinstance(follow.get("machines"), dict) else {}
-    entry = machines.get(name) if isinstance(machines.get(name), dict) else None
+    table = follow.get("machines") if follow else None
+    machines = table if isinstance(table, dict) else {}
+    names = {name.casefold()} | (also or set())
+    key = name if name in machines else next((k for k in machines if k.casefold() in names), name)
+    entry = machines.get(key) if isinstance(machines.get(key), dict) else None
     line = {"kind": "self", "source": "", "at": None}
-    if name == publisher_name or (run_on and name == run_on) or (entry and _text(entry.get("run_on")) == name):
+    runs_it = run_on and run_on.casefold() in names
+    if name == publisher_name or runs_it or (entry and _text(entry.get("run_on")).casefold() in names):
         return {**line, "kind": "publisher"}
     if follow is None:
         return {**line, "kind": "unknown"}
     if entry is None:
         return line if heard else {**line, "kind": "unreported"}
-    rec = _json(state_dir / f"{name}.json") if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) else None
-    at = _num(rec.get("at_epoch")) if isinstance(rec, dict) else None
+    recs = [_json(state_dir / f"{n}.json") for n in dict.fromkeys((name, key))
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", n)]
+    at = max((_num(r.get("at_epoch")) or 0 for r in recs if isinstance(r, dict)), default=0)
     return {"kind": "follows", "source": run_on or publisher_name, "at": at or None}
 
 
@@ -454,7 +469,8 @@ def _list_rows(rows: list[dict], listed: ListReading | None) -> list[dict]:
     return rows + [_row(k, v, "unknown", "") for k, v in listed.versions.items()]
 
 
-def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], publisher: str, publisher_name: str) -> dict:
+def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], publisher: str, publisher_name: str,
+                     listed_machines: list[dict], also: dict) -> dict:
     doc = _json(s.stackshot_state / "site" / "versions.json")
     if not isinstance(doc, dict):
         return {"ok": False, "ts": None, "cards": []}   # stackshot has not written the machines' versions
@@ -464,20 +480,24 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
     listed = list_readings(s, now)
     minutes = online_minutes(toml)
     lib = _machines_lib()
-    shown = lib.shown(machine_list(s), s.fleet_names_file) if lib else []
+    shown = lib.shown(listed_machines, s.fleet_names_file) if lib else []
     listed_names = {x["letter"]: x["name"] for x in shown if x.get("letter")}
     cards = []
     for e in order:
         m = _json(s.stackshot_state / "clients" / "fleet" / e.letter / "machine.json") if e.letter else None
         alerts = card_alerts(m, server) if isinstance(m, dict) else []
-        lr = listed.get(e.name.casefold())
+        filed = listed_names.get(e.letter, e.name)   # the collector files under the list's name
+        names = also.get(filed.casefold(), set()) | {filed.casefold(), e.name.casefold()}
+        # the newest reading under any of its names
+        lr = min((listed[n] for n in names if n in listed), key=lambda r: r.age or 0.0, default=None)
         puller = puller_online(e.letter, packages, m, now, minutes)
         own = list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else []
         heard = puller is not None or isinstance(m, dict) or bool(own)
-        filed = listed_names.get(e.letter, e.name)   # the collector files under the list's name
-        cards.append({"name": e.name, "online": resolve_online(Signals(puller, lr)), "alert": bool(alerts), "rows": _list_rows(own, lr),
-                      "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard),
-                      "health": health(s, filed, now)})
+        graph = next((g for g in (health(s, n, now) for n in dict.fromkeys((filed, *sorted(names)))) if g), None)
+        line = follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard, names)
+        cards.append({"name": e.name, "online": resolve_online(Signals(puller, lr)), "alert": bool(alerts),
+                      "rows": _list_rows(own, lr), "alerts": alerts, "follow": line,
+                      "health": graph})
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 
 
@@ -489,7 +509,9 @@ def collect(s: Settings, toml: dict | None = None, now: float | None = None) -> 
         toml = C._stackshot_toml()
     now = datetime.now(timezone.utc).timestamp() if now is None else now
     publisher = _text((toml.get("fleet") or {}).get("publisher_letter")) or "a"
-    order = card_order(s)
+    also: dict = {}
+    listed = machine_list(s, also)
+    order = card_order(s, listed, also)
     publisher_name = next((e.name for e in order if e.letter == publisher), "")
-    machines = machines_section(s, toml, now, order, publisher, publisher_name)
+    machines = machines_section(s, toml, now, order, publisher, publisher_name, listed, also)
     return {"generated": now, "tzLabel": TZ.label(), "updated": machines.get("ts"), "machines": machines}   # the footer's reading: the versions file's time
