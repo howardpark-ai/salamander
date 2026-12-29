@@ -179,9 +179,10 @@ class Fake:
 
             def do_POST(self):
                 outer.posted.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
-                self.send_response(200)
+                status, headers, body = outer.answers.get("POST " + self.path, (200, {}, b'{"ok": true}'))
+                self.send_response(status)
                 self.end_headers()
-                self.wfile.write(b'{"ok": true}')
+                self.wfile.write(body)
 
             def do_GET(self):
                 outer.seen.append(dict(self.headers))
@@ -688,3 +689,16 @@ def test_the_jump_host_s_line_opens_those_addresses_and_nothing_else():
 def test_a_forward_that_is_not_plain_is_refused(doc):
     with pytest.raises(SystemExit):
         forward_module().ssh_command(doc)
+
+
+def test_a_message_s_id_is_kept_and_a_repeat_the_other_side_refused_is_named(
+    tmp_path, monkeypatch, certificate, fake, here
+):
+    said = [{"role": "user", "uuid": u, "blocks": [{"kind": "text", "text": "hi"}]} for u in ("ab-12", "<b>", 5)]
+    assert [m["uuid"] for m in PR.clean_messages(said)] == ["ab-12", "", ""]
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row()))
+    fake.answers["POST /api/s/7/send"] = (409, {}, b'{"ok": false, "duplicate": true, "error": "x"}')
+    r = here.post(f"/api/peers/{KEY_}/send", json={"text": "hi"}, headers={"Origin": "https://testserver"})
+    assert (r.status_code, r.json()) == (409, {"ok": False, "why": "duplicate"})

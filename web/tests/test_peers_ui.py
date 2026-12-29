@@ -84,9 +84,106 @@ def test_a_row_opens_its_conversation_as_plain_text_and_types_into_it(page):
     browser.evaluate(
         "document.querySelector('#peer-text').value = 'hello from here'; document.querySelector('#peer-send').click()"
     )
-    until(browser, "document.querySelector('#peer-text').value === ''")
+    until(browser, f"{SENT}.includes('hello from hereSent.')")
     assert fake.posted == [("/api/s/7/send", {"text": "hello from here", "sessionId": SID})]
     # the address opens it again, with Advanced on or off, and leaving it puts this machine's composer back
     browser.open(url + "/s/peer:" + KEY_)
     browser.wait_ready()
     until(browser, "document.querySelector('#chat').textContent.includes('a question from there')")
+
+
+def talk(*messages, uuid_from=0, **extra):
+    return {
+        "session": {"sessionId": SID},
+        "before": 0,
+        "start": True,
+        "messages": [
+            {"role": role, "uuid": f"m-{uuid_from + i}", "blocks": [{"kind": "text", "text": text}]}
+            for i, (role, text) in enumerate(messages)
+        ],
+        **extra,
+    }
+
+
+def opened(browser, url, shows: str):
+    browser.open(url + "/s/peer:" + KEY_)
+    browser.wait_ready()
+    until(browser, f"document.querySelector('#chat').textContent.includes('{shows}')")
+    until(browser, "!!document.querySelector('#peer-text')")
+
+
+def press_enter(browser, text: str):
+    browser.evaluate(
+        f"(() => {{ const b = document.querySelector('#peer-text'); b.value = '{text}';"
+        " b.dispatchEvent(new Event('input'));"
+        " b.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})); })()"
+    )
+
+
+SENT = "[...document.querySelectorAll('#chat .msg.pending')].map((n) => n.textContent).join('|')"
+
+
+def test_a_sent_line_stands_at_once_and_gives_way_to_the_conversation_s_copy(page):
+    browser, url, fake = page
+    fake.doc("/api/s/7/transcript", talk(("user", "first"), ("assistant", "one")))
+    opened(browser, url, "one")
+    press_enter(browser, "and then")
+    until(browser, f"{SENT}.includes('and thenSent.')")
+    assert browser.evaluate("document.querySelector('#peer-text').value") == ""
+    assert [p[1]["text"] for p in fake.posted] == ["and then"]
+    answer = "**bold** `x<y` [there](http://127.0.0.1:9/) <b>raw</b>\n\n- item"
+    said = talk(("user", "first"), ("assistant", "one"), ("user", "and then"), ("assistant", answer))
+    fake.doc("/api/s/7/transcript", said)
+    until(browser, "!document.querySelector('#chat .msg.pending') && !!document.querySelector('#chat .md strong')")
+    md = "document.querySelector('#chat .md:has(strong)')"
+    assert browser.evaluate(f"{md}.querySelector('code').textContent") == "x<y"
+    assert browser.evaluate(f"{md}.querySelector('li').textContent") == "item"
+    assert browser.evaluate(f"{md}.textContent.includes('[there](http://127.0.0.1:9/) <b>raw</b>')")
+    assert browser.evaluate("!document.querySelector('#chat a, #chat b, #chat img')")
+
+
+def test_a_refused_line_says_why_and_is_sent_again_on_retry(page):
+    browser, url, fake = page
+    fake.doc("/api/s/7/transcript", talk(("assistant", "one")))
+    fake.answers["POST /api/s/7/send"] = (409, {}, b'{"ok": false, "why": "dialog"}')
+    opened(browser, url, "one")
+    press_enter(browser, "go on")
+    until(browser, f"{SENT}.includes('the session is asking a question')")
+    del fake.answers["POST /api/s/7/send"]
+    browser.evaluate("document.querySelector('#chat .peer-retry').click()")
+    until(browser, f"{SENT}.includes('go onSent.')")
+    assert len(fake.posted) == 2
+
+
+def test_a_draft_stays_and_a_machine_that_stops_answering_is_said_until_it_is_back(page):
+    browser, url, fake = page
+    good = talk(("assistant", "one"))
+    fake.doc("/api/s/7/transcript", good)
+    opened(browser, url, "one")
+    browser.evaluate(
+        "(() => { const b = document.querySelector('#peer-text'); b.value = 'half a thought';"
+        " b.dispatchEvent(new Event('input')); })()"
+    )
+    opened(browser, url, "one")
+    assert browser.evaluate("document.querySelector('#peer-text').value") == "half a thought"
+    fake.answers["/api/s/7/transcript"] = (500, {}, b"{}")
+    until(browser, "document.querySelector('#chat').textContent.includes('not answering')")
+    assert browser.evaluate("document.querySelector('#chat').textContent.includes('one')")
+    fake.doc("/api/s/7/transcript", talk(("assistant", "one"), ("assistant", "two")))
+    browser.evaluate("window.dispatchEvent(new Event('online'))")
+    until(browser, "document.querySelector('#chat').textContent.includes('two')")
+    assert browser.evaluate("!document.querySelector('#chat').textContent.includes('not answering')")
+
+
+def test_older_messages_stay_while_new_answers_keep_arriving(page):
+    browser, url, fake = page
+    newest = talk(("assistant", "recent"), uuid_from=10, before=5, start=False)
+    fake.doc("/api/s/7/transcript", newest)
+    opened(browser, url, "recent")
+    fake.doc("/api/s/7/transcript", talk(("assistant", "long ago")))
+    browser.evaluate("document.querySelector('.peer-older').click()")
+    until(browser, "document.querySelector('#chat').textContent.includes('long ago')")
+    fake.doc("/api/s/7/transcript", talk(("assistant", "recent"), ("assistant", "newer"), uuid_from=10))
+    until(browser, "document.querySelector('#chat').textContent.includes('newer')")
+    text = browser.evaluate("document.querySelector('#chat').textContent")
+    assert text.index("long ago") < text.index("recent") < text.index("newer")

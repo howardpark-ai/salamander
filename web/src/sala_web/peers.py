@@ -61,6 +61,7 @@ MAX_PID = 1 << 22
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _TIME = re.compile(r"[0-9TZ:.+ -]{0,40}")
+_ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 _WHY = re.compile(r"[A-Za-z]{1,20}")
 _STATUS = {"busy", "idle", "shell", "waiting", "sleeping"}
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -252,10 +253,15 @@ def clean_messages(msgs: list) -> list[dict]:
         if not (isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("blocks"), list)):
             continue
         blocks = [c for c in map(_block, m["blocks"][:MAX_BLOCKS]) if c]
-        ts = m.get("ts")
+        ts, uuid = m.get("ts"), m.get("uuid")
         if blocks:
             out.append(
-                {"role": m["role"], "ts": ts if isinstance(ts, str) and _TIME.fullmatch(ts) else "", "blocks": blocks}
+                {
+                    "role": m["role"],
+                    "uuid": uuid if isinstance(uuid, str) and _ID.fullmatch(uuid) else "",  # tells two messages apart
+                    "ts": ts if isinstance(ts, str) and _TIME.fullmatch(ts) else "",
+                    "blocks": blocks,
+                }
             )
     return out
 
@@ -385,7 +391,7 @@ class Collector:
         log.info("peer send peer=%s status=%d", peer.label, status)
         if status == 200 and doc.get("ok") is True:
             return 200, {"ok": True}
-        why = doc.get("why")
+        why = "duplicate" if doc.get("duplicate") is True else doc.get("why")
         return 502 if status >= 500 else 409, {
             "ok": False,
             "why": why if isinstance(why, str) and _WHY.fullmatch(why) else "refused",
