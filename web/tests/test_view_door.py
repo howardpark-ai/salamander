@@ -516,6 +516,42 @@ def test_a_file_the_board_names_by_its_own_address_reaches_the_board(env, board,
     assert board["stub"].seen[-1]["path"] == path and env["up"].seen == []
 
 
+BRIEFS = ["/items/a1/brief", "/demo-board/items/a1/brief?x=1"]
+
+
+@pytest.mark.parametrize("path", BRIEFS)
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_an_items_brief_is_read_at_the_boards_own_address(env, board, path, method):
+    assert ask(board["door"], method, path, headers={"Sec-Fetch-Dest": "empty"})[0] == 200
+    seen = board["stub"].seen[-1]
+    assert (seen["method"], seen["path"], seen["headers"]["sec-fetch-dest"]) == (method, path, "empty")
+    assert env["up"].seen == []
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+@pytest.mark.parametrize("path", BRIEFS)
+def test_an_items_brief_takes_no_write(env, board, path, method):
+    assert ask(board["door"], method, path, body=b"x=1" if method != "DELETE" else None)[0] == 403
+    assert board["stub"].seen == []
+
+
+BESIDE_BRIEF = ["/items/a1", "/items/a1/brief/", "/items/a1/briefs", "/items/brief", "/items/a1/answer",
+                "/items/a1/answer-frame",
+                "/items/a1/files/1", "/items/a%2fb/brief", "/other-board/items/a1/brief"]
+
+
+@pytest.mark.parametrize("path", BESIDE_BRIEF)
+def test_a_path_beside_an_items_brief_is_refused(env, board, path):
+    assert ask(board["door"], path=path)[0] == 403
+    assert all(s["path"] == "/other-board/" for s in board["stub"].seen) and env["up"].seen == []
+
+
+def test_a_board_under_a_path_answers_a_brief_there(env, board):
+    board["door"].board.prefix = "/demo-board"
+    assert ask(board["door"], path="/demo-board/items/a1/brief")[0] == 200
+    assert board["stub"].seen[-1]["path"] == "/demo-board/items/a1/brief"
+
+
 def test_a_board_under_a_path_answers_at_that_path_only(env, board):
     board["door"].board.prefix = "/demo-board"
     for path, upstream in (("/_board/closed?q=1", "/demo-board/closed?q=1"), ("/demo-board/canvas/7/raw", "/demo-board/canvas/7/raw"),
@@ -523,7 +559,9 @@ def test_a_board_under_a_path_answers_at_that_path_only(env, board):
         assert ask(board["door"], path=path)[0] == 200
         assert board["stub"].seen[-1]["path"] == upstream
     board["stub"].seen.clear()
-    for path in ("/canvas/7/raw", "/demo-board/closed", "/demo-board/items/a1", "/_board/other-board/closed"):
+    refused = ("/canvas/7/raw", "/demo-board/closed", "/demo-board/items/a1", "/items/a1/brief",
+               "/_board/other-board/closed")
+    for path in refused:
         assert ask(board["door"], path=path)[0] == 403
     assert board["stub"].seen == []
 
