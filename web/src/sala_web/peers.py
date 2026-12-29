@@ -399,18 +399,19 @@ def _refusal(e: Failed) -> Response:
     )
 
 
-def routes(collector: Collector, owners) -> list[Route]:
-    def may_see(request: Request) -> bool:
-        """An admin of a machine that says who that is. With no owner list and no board server deciding, everyone who
-        reaches it counts as the owner, which is that machine's own affair and reaches into no other's sessions."""
-        return (owners.gated() or OW.owners() is not None) and owners.is_admin(request)
+def may_see(owners, request: Request) -> bool:
+    """An admin of a machine that says who that is. With no owner list and no board server deciding, everyone who
+    reaches it counts as the owner, which is that machine's own affair and reaches into no other's sessions."""
+    return (owners.gated() or OW.owners() is not None) and owners.is_admin(request)
 
+
+def routes(collector: Collector, owners) -> list[Route]:
     def admin(handler):
         """access.ADMIN again, here: the gate in front passes everyone while no list is set, and a peer's own key must
         never reach another peer."""
 
         async def view(request: Request) -> Response:
-            if is_peer(request.scope) or not await run_in_threadpool(may_see, request):
+            if is_peer(request.scope) or not await run_in_threadpool(may_see, owners, request):
                 return _err(403, "owner only")
             return await handler(request)
 

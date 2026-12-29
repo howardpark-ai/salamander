@@ -39,11 +39,11 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
         peer = is_peer(request.scope)
         if peer:
             if not (isinstance(body, dict) and set(body) == {"text", "sessionId"} and isinstance(body["text"], str)):
-                return _err(400, "send takes text and sessionId", why="shape")
+                return _err(400, "send takes text and sessionId")
             if body["sessionId"] != s.session_id:
                 return _err(409, "that process is another session now; nothing sent", why="notLive")
             if refused := typed_refused(body["text"]):
-                return _err(400, refused, why="text")
+                return _err(400, refused)
             if s.status == "waiting":
                 return _err(409, "the session is waiting on an answer; nothing typed", why="dialog")
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")

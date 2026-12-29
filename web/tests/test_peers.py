@@ -246,6 +246,17 @@ def test_the_other_machine_s_rows_and_conversation(tmp_path, monkeypatch, certif
         )  # never mixed into this machine's own answers, which a member or the stream may read
 
 
+def test_the_page_asks_for_peers_only_where_there_are_some_to_see(tmp_path, monkeypatch, certificate, fake, here):
+    def says() -> bool:
+        return 'data-peers="1"' in here.get("/overview").text.split("<head", 1)[0]
+
+    assert not says()
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    assert says()
+    monkeypatch.delenv("SALA_OWNER_EMAILS")
+    assert not says()
+
+
 def test_unsetting_the_setting_switches_it_all_off_live(tmp_path, monkeypatch, certificate, vm, here):
     f = peers_file(tmp_path, monkeypatch, vm, certificate[0])
     assert here.get("/api/peers").json()["rows"]
@@ -560,7 +571,7 @@ def test_a_peer_s_send_takes_text_and_the_session_id_alone(tmp_path, monkeypatch
     r = TestClient(make_app(tmp_path / "vm", [(SID, "x")])).post(
         f"/api/s/{os.getpid()}/send", headers={"X-Sala-Peer-Key": PEER_KEY}, json=body
     )
-    assert r.status_code == 400 and r.json()["why"] == "shape"
+    assert r.status_code == 400 and r.json()["error"] == "send takes text and sessionId"
 
 
 def test_a_send_to_a_process_number_that_is_another_session_now_types_nothing(tmp_path, monkeypatch):

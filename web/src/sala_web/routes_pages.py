@@ -19,6 +19,7 @@ from starlette.routing import Match, Route
 from . import applinks as AL
 from . import first_rows
 from . import pagetitle as PT
+from . import peers as PR
 from . import sessionref as SR
 from . import sessions as S
 from . import wheresight as WS
@@ -103,6 +104,9 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
         admin = await run_in_threadpool(owners.is_admin, request)   # data-admin="0": no Machines, Usage or Runners entry (access.ADMIN is the refusal)
         attrs = AL.boards_attr(request.headers.get("user-agent", ""), settings.home_board, settings.stackshot_web) if owner else ""
+        # peers.js asks for other machines' rows only on a page that says there are some and this account may see them
+        if await run_in_threadpool(lambda: bool(PR.configured()) and PR.may_see(owners, request)):
+            attrs += ' data-peers="1"'
         pfx = chat_root_prefix(request)
         # the Overview and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
         view = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/")
