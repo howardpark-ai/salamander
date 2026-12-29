@@ -63,6 +63,7 @@ ALLOWED: dict[str, tuple[str, ...]] = {
     "/static/icons/icon-512.png": _READ,
     "/static/icons/icon-512-maskable.png": _READ,
     "/static/icons/apple-touch-icon.png": _READ,
+    "/static/icons/stackshot-apple-touch-icon.png": _READ,
     "/static/vendor/cm6-composer.min.js": _READ,
     "/api/account": ("GET",),
     "/app-signin/verify": ("GET",),
