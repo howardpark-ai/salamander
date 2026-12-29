@@ -3,5 +3,5 @@
 usage: salamander move NAME --to MACHINE [--dry-run] | --settle [NAME]
   carries an idle session to another machine: stops its claude here, takes its transcripts, chat record and settings along, makes that machine its owner and resumes it there
   to bring it back, run the same command on the machine that owns it then
-  --settle [NAME]: finish a move that had already changed owner, or undo one that had not (either machine)
+  --settle [NAME]: finish a move that had already changed owner, or undo one that had not (either machine); salamander watch runs it by itself
   needs SALA_OWNER_GATE=on on both machines and SALA_MOVE_TRANSPORT
