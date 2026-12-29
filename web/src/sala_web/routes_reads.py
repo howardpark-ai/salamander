@@ -72,7 +72,7 @@ async def rows_doc(st, settings, _live_and_sleeping) -> dict:
     return {"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]], "rolesError": st.roles.last_error}
 
 
-def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[str, Callable[[], Awaitable[object]]]:
+def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset, remote) -> dict[str, Callable[[], Awaitable[object]]]:
     """The Overview's answers, each what its GET sends: the routes below serve them, and the page's stream (routes_stream.py) reads them."""
     # the Overview's three stackshot reads, each a command that takes hundreds of milliseconds once its cache expires
     last_roles, last_roster, last_types = LastAnswer(st.roles.get), LastAnswer(st.roster.get), LastAnswer(st.pages.types)
@@ -123,6 +123,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         # the box's own reads (the session list, the wake plans) run beside stackshot's, not after them: on a cold server each takes a second or more
         r, roster, types, (listed, plans) = await asyncio.gather(last_roles.get(), last_roster.get(), last_types.get(), run_in_threadpool(_listed))
         rows = await run_in_threadpool(_overview_rows, listed, plans, r, roster, types)
+        rows += remote.rows(r, types)   # a second machine's, from the last answer: never waited on
         doc = {"sessions": rows, "rolesError": st.roles.last_error, "rosterError": st.roster.last_error}
         if not newest or began >= newest[0][0]:
             newest[:] = [(began, doc)]

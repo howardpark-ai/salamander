@@ -3557,6 +3557,7 @@ function retitle() {
   else if (on("board-open")) boardTitle();
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
+  else if (remoteKey(state.selected)) paintRemoteHead(state.selected);
   else {
     const shown = state.selected && shownName(state.selected);
     if (state.selected) setTitle(notLiveTitle(state.selected, refAsked.get(state.selected)));   // with none open the tab keeps its title: this runs at a load too
@@ -3683,6 +3684,9 @@ function selectSession(name, { force = false } = {}) {
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   liveSoon();   // once the stream below is open, or is not
   $("#sleep-band").hidden = true;
+  const far = remoteKey(name);
+  document.body.classList.toggle("remote-view", far);
+  $("#remote-band").hidden = !far;
   if (!document.hidden) markRead(name, { force: true });  // opening a session reads its latest reply
   if (switching) restoreDraft(name);
   if (!early) { state.modelInfo = null; updateModelLine(); }   // a thread drawn ahead keeps the model line it came with
@@ -3695,6 +3699,7 @@ function selectSession(name, { force = false } = {}) {
   renderSidebar();
   chatSync();   // the strip, for the chat session
   const chat = $("#chat");
+  if (far) { if (state.tab !== "chat") setTab("chat"); showRemote(name); return; }
   if (!s) {
     state.current = null;
     const shown = name && shownName(name);
@@ -3798,6 +3803,45 @@ async function showSleeping(s) {
   else showTail(now, d, false);
   SalaWaiting.refresh(name);   // what waits on the server for it
 }
+/* ---------- a session on a second machine (remote.py): read-only ----------
+   Its row in the Agents list opens "#s=<machine>:<session id>": the key is in no session list, so nothing that acts on a session finds it. The
+   conversation is read once as it is opened (no stream); the composer and the Terminal tab are off (style.css, body.remote-view). */
+const remoteKey = (name) => /^[A-Za-z0-9._-]{1,63}:[0-9a-fA-F-]{8,64}$/.test(name || "");
+const remoteNames = new Map();   // key -> the session's name, once its conversation has answered
+const remoteLabel = (key) => key.slice(0, key.indexOf(":"));
+const paintRemoteHead = (key) => {
+  const name = remoteNames.get(key) || remoteLabel(key);
+  $("#title .name").textContent = name;
+  setTitle(name);
+  layoutHeader();
+};
+const showRemote = async (key) => {
+  const machine = remoteLabel(key);
+  state.current = null;
+  $("#title .dot").className = "dot";
+  $("#title .dot").title = "";
+  clearHeaderBadges();
+  titleBar.status.replaceChildren(el("span", { class: "pill", text: machine }));
+  $("#remote-band").replaceChildren(el("span", { text: tl("app.remote.on", { machine }), "data-i18n": "app.remote.on", "data-i18n-vars": JSON.stringify({ machine }) }),
+    expEl("app.remote.tip"));
+  paintRemoteHead(key);
+  $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.remote.loading"), "data-i18n": "app.remote.loading" }));
+  olderReset(null);
+  updateJump();
+  let d = null;
+  try {
+    const r = await fetch(`api/remote/${encodeURIComponent(key)}/transcript`, { cache: "no-store" });
+    if (r.ok) d = await r.json();
+  } catch { /* the note below */ }
+  if (state.selected !== key) return;   // another session was opened meanwhile
+  if (!d || !Array.isArray(d.messages)) {
+    $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.remote.failed"), "data-i18n": "app.remote.failed" }));
+    return;
+  }
+  remoteNames.set(key, d.session.name);
+  paintRemoteHead(key);
+  showTail({ name: key, remote: machine }, d, false);
+};
 // the owner asks for the wake: `how` is "send" for a message that waits for it, else the Wake button. op: the operation a page that was
 // reloaded had already queued, which is followed and not asked again
 async function wakeSleeper(name, { how = "button", op = "" } = {}) {
@@ -4095,7 +4139,7 @@ function showTail(s, d, resumed, t0 = performance.now(), bytes = 0) {
   for (const p of state.pending) if (p.session === s.name) chat.append(p.node);  // not in the transcript yet
   if (!from && !chat.children.length) chat.append(el("div", { class: "empty", ...(d.note ? { text: d.note } : tx("app.noMessages")) }));
   // the line at the top that loads older messages as it comes into view (a sleeper is read by its conversation id, a live session numbered)
-  const olderPages = () => olderReset(d.messages.length ? (isSleeping(s) ? s.sessionId || s.name : s.pid) : null, d);
+  const olderPages = () => olderReset(d.messages.length ? (s.remote ? s.name : isSleeping(s) ? s.sessionId || s.name : s.pid) : null, d);
   if (from) { olderReset(null); drawOlder(chat, olderMark, d.messages.slice(0, from), olderPages); }   // no older page until the tail's own are in
   else olderPages();
   updateInflight();
@@ -4400,7 +4444,7 @@ async function loadOlder() {
   olderLine();
   let d = null;
   try {
-    const r = await fetch(`${typeof pid === "string" ? `api/sleeping/${encodeURIComponent(pid)}` : `api/s/${pid}`}/transcript?before=${older.before}${plainFlag() ? "&" + plainFlag() : ""}`);
+    const r = await fetch(`${typeof pid === "string" ? `api/${remoteKey(pid) ? "remote" : "sleeping"}/${encodeURIComponent(pid)}` : `api/s/${pid}`}/transcript?before=${older.before}${plainFlag() ? "&" + plainFlag() : ""}`);
     if (r.ok) d = await r.json();
   } catch { /* shown below */ }
   if (gen !== older.gen) return;  // a reset (or another session) replaced the chat meanwhile

@@ -494,6 +494,7 @@ class Settings:
     terminal_url: str = field(default_factory=lambda: os.environ.get(
         "SALA_WEB_TERMINAL_URL", path_prefix() + "/tty/?arg="))   # an explicit value is kept; the default follows the request's prefix (app.py /api/config)  # ttyd behind the same host and Access app (under the path prefix, when one is set)
     path_prefix: str = field(default_factory=path_prefix)   # SALA_WEB_PATH_PREFIX, read once: "" or "/sessions"
+    ssh_cmd: list[str] = field(default_factory=lambda: ["ssh"])   # reads a second machine (remote.py); tests stub it
     max_upload_bytes: int = 20 * 1024 * 1024   # an image
     # any other file: streamed to disk, refused past this size or when it would leave under min_free_bytes free
     max_file_upload_bytes: int = 500 * 1024 * 1024

@@ -188,7 +188,8 @@ const roleWord = (role) => (Object.hasOwn(ROLE_WORDS, role) ? tl(ROLE_WORDS[role
 function sessionRow(r) {
   const tr = document.createElement("tr");
   const link = document.createElement("a");
-  link.href = viewHref("#s=" + encodeURIComponent(r.name), "s/" + encodeURIComponent(r.name));  // opens it in this page (app.js's link handler), which leaves the overview
+  const at = r.key || r.name;   // a second machine's row is opened by its key: its name may be a local session's too
+  link.href = viewHref("#s=" + encodeURIComponent(at), "s/" + encodeURIComponent(at));  // opens it in this page (app.js's link handler), which leaves the overview
   link.textContent = r.name;
   link.title = r.name + "\n" + (r.projectTitle ? projectLabel(r) : tl("ov.row.unregistered"));   // the tooltip: the whole name, then the project (no column of its own)
   const st = span("sp-status " + ({ busy: "working", waiting: "waiting" }[STATUS_DOT[r.status]] || ""), "");
@@ -207,6 +208,7 @@ function sessionRow(r) {
     td(r.lane ? span("sp-pill lane-" + laneNorm(r.lane), cellText.lane(r), cellText.lane(r)) : span("sp-muted", tl("ov.common.unknown"))),
     td(cellText.board(r) ? span("sp-board", cellText.board(r), cellText.board(r)) : span("sp-muted", tl("ov.common.none"))),
   );
+  if (r.remote) tr.firstElementChild.append(" ", span("sp-pill sp-remote", r.remote));
   return tr;
 }
 // A row of the Agents table is a link wherever it is pressed, so a middle-click and "open in new tab" work anywhere on it. The name's link is stretched over

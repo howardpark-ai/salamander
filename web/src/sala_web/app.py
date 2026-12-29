@@ -42,6 +42,7 @@ from . import chatpage as CP
 from . import compress
 from . import minify as MF
 from . import promisewatch as PW
+from . import remote as RM
 from . import handoff as HO
 from . import notify as NF
 from . import stripsource as SS
@@ -872,7 +873,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if gone := notifier.store.remove_device("app", who):
             log.info("push: app subscription dropped on sign-out: count=%d", gone)
 
-    reads = routes_reads.docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset)   # the Overview's answers: its routes and the page's stream
+    remote = RM.Remote(settings)   # a second machine's sessions, read-only (remote.py; off unless SALA_REMOTE_*)
+    reads = routes_reads.docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset, remote)   # the Overview's answers: its routes and the page's stream
 
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
@@ -897,6 +899,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
         *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads),   # the read-only JSON APIs (routes_reads.py)
+        *RM.routes(remote),   # one remote session's conversation (remote.py)
         *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),

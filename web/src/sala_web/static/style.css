@@ -284,6 +284,11 @@ body.reordering .sess:not(.dragging) { pointer-events: none; }
 .sleeping-note .wake-line.failed { color: var(--waiting); }
 .sleeping-note .wake-btn { margin-top: 4px; }
 /* the band above the composer of a sleeping session: it sleeps and a message wakes it; the wake's own words replace that while it runs or failed */
+/* a session on a second machine: read-only. The band stands where the composer's controls were; no Terminal tab */
+body.remote-view #composer > :not(#jump):not(#remote-band), body.remote-view .tabs { display: none !important; }
+.remote-band { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); text-align: center; }
+.remote-band[hidden] { display: none; }
+.remote-band .exp-pop { top: auto; bottom: 100%; left: auto; right: 0; margin: 0 0 4px; }
 #sleep-band { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--hover); color: var(--text); font-size: 13px; }
 #sleep-band[hidden] { display: none; }

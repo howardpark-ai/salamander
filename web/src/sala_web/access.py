@@ -53,7 +53,7 @@ LEVELS: dict[str, str] = {
         "/api/search", "/api/lanes/{lane}",
         "/api/board-items", "/api/v3/item/{key}/answer", "/api/v3/item/{key:path}", "/api/v3/canvas/{n}", "/api/colors/combos",
         "/api/colors/combos/delete",
-        "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/s/{pid:int}/stream", "/api/stream",
+        "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/remote/{key}/transcript", "/api/s/{pid:int}/stream", "/api/stream",
         "/api/s/{pid:int}/send", "/api/s/{pid:int}/stop", "/api/s/{pid:int}/send-now", "/api/s/{pid:int}/dialog",
         "/api/s/{pid:int}/logincard", "/api/s/{pid:int}/logincard/open", "/api/s/{pid:int}/logincard/code", "/api/s/{pid:int}/logincard/rearm",
         "/api/s/{pid:int}/usagecard",

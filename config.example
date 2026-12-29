@@ -698,3 +698,9 @@
                                  #   token for a front door) can be added later; the key's own header wins over a line of the same name. Empty: none
 #SALA_AGENT_KEY_TIMEOUT=90       # seconds one ssh call to the board host may take
 #SALA_AGENT_KEY_RETRY=600        # seconds sala watch waits before it tries a failed step again for a renamed session or a left-over key (docs/agent-keys.md, Rename)
+
+# A second machine's sessions on the web screen, read-only (web/README.md). Off unless host, user and key are all set.
+#SALA_REMOTE_HOST=               # its ssh host; its host key must already be in known_hosts
+#SALA_REMOTE_USER=               # the user there whose sessions are shown
+#SALA_REMOTE_KEY=                # the private key, made for this alone; web/contrib/remote-read-install.py restricts its public half there
+#SALA_REMOTE_LABEL=              # the machine's name on the page (default: the host)
