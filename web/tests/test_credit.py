@@ -462,11 +462,12 @@ def lane_creds(d, sub="max", tier="tier_a_20x"):
 def page_app(tmp_path, monkeypatch):
     """start(saved=..., fresh=...) → the app on a loopback port, as after a restart: `saved` (an /api/credit answer
     and quota answers that old) on disk or none, upstream held at a gate until the test opens it."""
-    claude, team = tmp_path / "claude", tmp_path / "claude-team"
+    claude, team, third = tmp_path / "claude", tmp_path / "claude-team", tmp_path / "claude-third"
     (claude / "sessions").mkdir(parents=True)
     lane_creds(claude)
     lane_creds(team, sub="team", tier="tier_b")
-    monkeypatch.setattr(S, "LANE_DIRS", {"subscription-2": team})
+    lane_creds(third)
+    monkeypatch.setattr(S, "LANE_DIRS", {"subscription-2": team, "subscription-3": third})
     monkeypatch.setattr(S, "live_tmux_names", lambda: {})
     key = tmp_path / "admin-key"
     key.write_text(KEY)
@@ -487,7 +488,7 @@ def page_app(tmp_path, monkeypatch):
     def start(saved_credit=None, saved_age_h=1.0):
         if saved_credit is not None:
             SWR.write_atomic(state / "api-spend.json", saved_credit)
-            for lane, plan in (("subscription-1", "Max (20x)"), ("subscription-2", "Team")):
+            for lane, plan in (("subscription-1", "Max (20x)"), ("subscription-2", "Team"), ("subscription-3", "Max (20x)")):
                 SWR.write_atomic(state / f"quota-{lane}.json", {
                     "lane": lane, "plan": plan, "fetchedAt": int((time.time() - saved_age_h * 3600) * 1000),
                     "limits": [{"label": "Current session", "percent": 5, "severity": "normal", "resetsAt": "2026-10-14T10:10:00Z"},
@@ -623,9 +624,9 @@ def test_cold_restart_draws_every_card_at_once_without_a_shift(page_app, browser
     open_overview(browser, url)
     assert wait_for(browser, "!!document.querySelector('#q-cards .c-card:not(.q-pending) .c-today')", timeout=5)
     m = card(browser)
-    assert m["today"] == "$1.11" and "as of " in m["text"] and m["cards"] == 5, m  # old: "as of" its time
+    assert m["today"] == "$1.11" and "as of " in m["text"] and m["cards"] == 6, m  # old: "as of" its time
     stale = "[...document.querySelectorAll('#q-cards .q-card:not(.c-card) .c-updated')].filter((f) => f.textContent.startsWith('as of '))"
-    assert browser.evaluate(f"{stale}.length") == 2   # the two lane cards end with "as of 1 hour ago"
+    assert browser.evaluate(f"{stale}.length") == 3   # the three lane cards end with "as of 1 hour ago"
     before = browser.evaluate("JSON.stringify(document.getElementById('q-cards').getBoundingClientRect())")
     browser.evaluate("window.__releaseRows(); ''")
     assert wait_for(browser, "(document.getElementById('v3-fleet') || {textContent: ''}).textContent.trim() !== ''")
@@ -635,11 +636,11 @@ def test_cold_restart_draws_every_card_at_once_without_a_shift(page_app, browser
     after = browser.evaluate("JSON.stringify(document.getElementById('q-cards').getBoundingClientRect())")
     assert json.loads(before) == json.loads(after), (before, after)
     grid = browser.evaluate("window.__grid")
-    # every state of the grid had all five cards (the quota, credit and two spend cards), from the first paint on, at one height
-    assert grid and all(g["n"] == 5 and g["credit"] == 1 for g in grid), grid
+    # every state of the grid had all six cards (three quota, the credit and two spend cards), from the first paint on, at one height
+    assert grid and all(g["n"] == 6 and g["credit"] == 1 for g in grid), grid
     assert len({g["h"] for g in grid if g["h"]}) == 1, grid   # a phone's folded grid is 0 high until the strip is tapped
     # never a mix of answered cards and cards still to come
-    assert all(g["pending"] in (0, 3) for g in grid), grid
+    assert all(g["pending"] in (0, 4) for g in grid), grid
     # the answers on disk: figures only, no key or token
     for f in page_app["state"].glob("*.json"):
         text = f.read_text()
@@ -649,7 +650,7 @@ def test_cold_restart_draws_every_card_at_once_without_a_shift(page_app, browser
 def test_first_start_with_no_saved_answer_fills_the_placeholders(page_app, browser):
     url = page_app["start"]()
     open_overview(browser, url)
-    assert wait_for(browser, "document.querySelectorAll('#q-cards .q-pending').length === 5", timeout=5)
+    assert wait_for(browser, "document.querySelectorAll('#q-cards .q-pending').length === 6", timeout=5)
     m = card(browser)
     assert m["pending"] and "Not yet available" in m["text"] and m["today"] == "—", m
     before = browser.evaluate("document.getElementById('q-cards').getBoundingClientRect().height")
@@ -659,7 +660,7 @@ def test_first_start_with_no_saved_answer_fills_the_placeholders(page_app, brows
     after = browser.evaluate("document.getElementById('q-cards').getBoundingClientRect().height")
     assert before == after
     grid = browser.evaluate("window.__grid")
-    assert all(g["n"] == 5 for g in grid) and len({g["h"] for g in grid if g["h"]}) == 1, grid   # folded (0 high) until the tap
+    assert all(g["n"] == 6 for g in grid) and len({g["h"] for g in grid if g["h"]}) == 1, grid   # folded (0 high) until the tap
 
 
 # the page polls api/credit every 15 minutes (and on each open), never faster: a simulated clock over the intervals
