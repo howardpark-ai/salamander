@@ -10,6 +10,7 @@ is unchanged (app.py splats this list where the Route line was).
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 
 from starlette.requests import Request
@@ -20,6 +21,17 @@ from . import tmuxio as T
 from .appconst import DUP_WINDOW
 from .apphelpers import _cross_origin, _err, logged
 from .peer_guard import is_peer, typed_refused
+
+log = logging.getLogger("sala_web.routes_send")
+
+
+def _peer_stopped(s, session_id: str) -> Response | None:
+    """Why a peer's words may not go to what now runs at that pid, or None."""
+    if not s or s.session_id != session_id:
+        return _err(409, "that process is another session now; nothing sent", why="notLive")
+    if s.status == "waiting":
+        return _err(409, "the session is waiting on an answer; nothing typed", why="dialog")
+    return None
 
 
 def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> list[Route]:
@@ -40,12 +52,10 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
         if peer:
             if not (isinstance(body, dict) and set(body) == {"text", "sessionId"} and isinstance(body["text"], str)):
                 return _err(400, "send takes text and sessionId")
-            if body["sessionId"] != s.session_id:
-                return _err(409, "that process is another session now; nothing sent", why="notLive")
             if refused := typed_refused(body["text"]):
                 return _err(400, refused)
-            if s.status == "waiting":
-                return _err(409, "the session is waiting on an answer; nothing typed", why="dialog")
+            if stopped := _peer_stopped(s, body["sessionId"]):
+                return stopped
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
         names = body.get("uploads") or []
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
@@ -65,6 +75,10 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
             return _err(409, "session has no tmux pane on record", why="noPane")
         lock = st.send_locks.setdefault(pane, asyncio.Lock())
         async with lock:
+            if peer:      # read again: a send queued here may have waited through a /clear or a new dialog
+                s = session(request)
+                if stopped := _peer_stopped(s, body["sessionId"]):
+                    return stopped
             # the same message to the same pane within DUP_WINDOW seconds is a double submit: refuse the copy. A
             # dialog answer is a copy only while the same dialog is still open or the input box is back ("1" twice
             # to two dialogs in a row is two answers), so that check waits for the capture in _send_locked.
@@ -78,6 +92,9 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
                                                   body.get("retry") is True, replace,
                                                   **({"plain_only": True} if peer else {}))
                 if resp.status_code == 200:
+                    if peer:      # who, where and how long, never the words
+                        log.info("peer send accepted: by the peer key, pid %d, session %s, %d characters",
+                                 s.pid, s.session_id, len(text))
                     st.last_sent[pane] = (sig, time.monotonic(), answered)
                     if answered is None:      # typed, not a dialog's key
                         now = int(time.time() * 1000)
