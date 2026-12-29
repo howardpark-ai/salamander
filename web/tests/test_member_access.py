@@ -15,7 +15,9 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -35,6 +37,18 @@ PATHS = ("/", "/chat", "/api/sessions", "/api/chat/thread", "/api/tty-auth")
 
 
 PEER = "fake-peer-key-for-tests"
+
+
+class _Beside(BaseHTTPRequestHandler):
+    """Stands for a program a route file sends to; 299 so that its answer cannot be taken for sala-web's."""
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.send_response(299)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
 def _certificate(cert: Path, key: Path) -> None:
@@ -171,11 +185,21 @@ def test_the_https_listener(member):
         return http.client.HTTPSConnection("127.0.0.1", port, context=tls, timeout=30)
 
     procs, log = [], top / "proxy.log"
+    beside = _port()
+    routes = top / "home/.config/sala-member/routes"
+    routes.mkdir(exist_ok=True)
+    (routes / "release-app.caddy").write_text(f"reverse_proxy /release-app/* 127.0.0.1:{beside}\n")
+    stand_in = HTTPServer(("127.0.0.1", beside), _Beside)
+    threading.Thread(target=stand_in.serve_forever, daemon=True).start()
     try:
         with log.open("w") as out:
             procs.append(subprocess.Popen([ttyd, "--interface", str(top / "run/sala-web-ttyd/ttyd.sock"), "--base-path", "/tty", "true"], env=env, stdout=out, stderr=out))
             procs.append(subprocess.Popen([caddy, "run", "--config", str(top / "home/.config/sala-member/Caddyfile"), "--adapter", "caddyfile"], env=env, stdout=out, stderr=out))
         _wait(lambda: _status(https(), "/tty/", GOOD) == 200, procs[-1], log)
+        # a route file of sala-member/routes (release-app's) is behind the same sign-in
+        for why, headers in REFUSED.items():
+            assert _status(https(), "/release-app/", headers) == 403, why
+        assert _status(https(), "/release-app/", GOOD) == 299
         upgrade = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
         for path in ("/", "/api/sessions", "/api/account", "/static/app.js", "/tty/", "/tty/ws"):
             for why, headers in REFUSED.items():
@@ -202,6 +226,8 @@ def test_the_https_listener(member):
             time.sleep(0.1)
         assert "ttyd.sock" in log.read_text() and KEY not in log.read_text()
     finally:
+        stand_in.shutdown()
+        stand_in.server_close()
         for p in procs:
             p.terminate()
             p.wait(20)
