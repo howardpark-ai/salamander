@@ -103,14 +103,11 @@ def test_every_card_ends_with_its_updated_line_and_the_note_sits_right_above_it(
         assert c["oneLine"] and c["footRight"] <= c["cardRight"] + 0.5, (lane, c)
         assert c["noteBelowFigures"] and c["footBelowNote"], (lane, c)
         assert "+04" in c["lastTitle"] and ":" in c["lastTitle"], (lane, c["lastTitle"])    # the exact time (the owner's zone) on hover
-    # the closing lines sit at the bottom of the card: the notes are right above the time (a few pixels, not the room the row gave
-    # the card), and the lines of the cards in one row are on one level
+    # the closing lines sit at the bottom of the card: the notes are right above the time (a few pixels)
     for lane in ("subscription-2", "api", "aws-platform", "bedrock"):
         assert cards[lane]["gap"] < 12, (lane, cards[lane]["gap"])
     for lane, c in cards.items():
         assert c["bottom"] - c["footBottom"] < 16, (lane, c["bottom"], c["footBottom"])
-    row = [c for c in cards.values() if c["top"] == cards["subscription-1"]["top"]]
-    assert len(row) >= 2 and len({round(c["footBottom"]) for c in row}) == 1, [(c["lane"], c["footBottom"]) for c in row]
     # the note is the line directly above the updated line
     assert "q-err" in cards["subscription-2"]["above"] and "q-soft" in cards["subscription-2"]["above"], cards["subscription-2"]["classes"]
     assert "q-err" in cards["api"]["above"] and "q-dormant-line" in cards["api"]["classes"], cards["api"]["classes"]

@@ -1760,7 +1760,7 @@ op_main() {
     # a rename of the asker's own pane (this very pane's session, or the --from it was queued as): the queued run has no pane of its own
     # to be refused, so it types /rename itself once the asker's turn is over; the note says so, as the dry run below shows the runner's path
     OP_RENAME_SELF=0; OP_ASKER_SLEEPS=0
-    if [ "$verb" = rename ] && { [ "${OP_RUN[1]}" = "$from" ] || { [ -n "${TMUX_PANE:-}" ] && [ "${OP_RUN[1]}" = "$(op_hearer)" ]; }; }; then
+    if [ "$verb" = rename ] && [ "${OP_RUN[1]}" != "${OP_RUN[2]}" ] && { [ "${OP_RUN[1]}" = "$from" ] || { [ -n "${TMUX_PANE:-}" ] && [ "${OP_RUN[1]}" = "$(op_hearer)" ]; }; }; then
         OP_RENAME_SELF=1
         OP_PLAN_NOTE="'${OP_RUN[1]}' is the pane asking. The queued operation runs outside every pane, so it types /rename ${OP_RUN[2]} into it itself once the pane is idle (right after this turn ends), trying again every minute for up to 2 hours, and posts the result. Nothing is left for ${SALA_OWNER_NAME} to type."
     fi
@@ -2293,7 +2293,7 @@ op_verify() {  # <id> → 0 when the operation's effect can be seen (or cannot b
                 elif is_sleeping "${a[1]:-}" && [ -n "$(ledger_row "${a[1]:-}")" ]; then   # a sleeper whose tmux session is gone is renamed in its records alone (lib/rename.sh): no session is made, so the pane map carries the new name, still marked, and none carries the old
                     [ -z "$(ledger_row "${a[0]:-}")" ] || { OP_VERIFY_WHY="the pane map still holds a row for '${a[0]:-}'"; return 1; }
                 else OP_VERIFY_WHY="no tmux session '${a[1]:-}'"; return 1; fi
-                tmux has-session -t "=${a[0]:-}" 2>/dev/null && { OP_VERIFY_WHY="'${a[0]}' is still a tmux session"; return 1; } ;;
+                [ "${a[0]:-}" != "${a[1]:-}" ] && tmux has-session -t "=${a[0]:-}" 2>/dev/null && { OP_VERIFY_WHY="'${a[0]}' is still a tmux session"; return 1; } ;;
         lane) local _vl; _lane_norm_r _vl "${a[1]:-}"; [ "${a[0]:-}" = default ] && [ "$(lane_default)" != "$_vl" ] && { OP_VERIFY_WHY="the default lane is $(lane_default), not $_vl"; return 1; } ;;
         model) local _vm _vs _vi _vx
                if [ "${a[0]:-}" = --clear ]; then for _vs in "${a[@]:1}"; do [ -z "$(model_row "$_vs")" ] || { OP_VERIFY_WHY="a model record for '$_vs' is still there"; return 1; }; done

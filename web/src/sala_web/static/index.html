@@ -210,12 +210,6 @@
 /* the disabled pair of these two solid buttons (Create session, Start quick session) from the dark theme's shipped pair or the color tool (style.css: --dis-bg, --dis-fg, --dis-op); in the light theme, where none is set, the shipped fade (style.css .ns-submit:disabled) stands */
 #ns-submit:disabled, #sd-submit:disabled { background: var(--dis-bg, var(--accent-solid, var(--accent))); color: var(--dis-fg, var(--accent-on-solid, var(--accent-text))); }
 
-/* lane cards keep three to a row in the one column, from 980 px: three cards need the pane to hold three of the widest head ("Not configured" chip and "Details ›") with their
-   padding, and the two gaps; below that the cards are two to a row (sessions.css, 312 px at least), as at 900 px, where three cards cut the head's right end */
-@media (min-width: 980px) { #overview-pane .q-cards { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
-  /* a card is narrower in three columns than in two: the head (grip, label, sdk label, chip, Details) keeps one line with 4 px gaps */
-  #overview-pane .q-head, #overview-pane .q-head-end { gap: 4px; } }
-
 /* tags: tinted, no outline, 4 px corners, never a button */
 #shell-top .pill, #overview-pane .sp-pill { border: 0 !important; border-radius: 4px; height: 20px; line-height: 20px; padding: 0 8px; font-size: 12px; font-weight: 500; }
 
@@ -228,7 +222,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --accent: #f0a06a; --link: #f0a06a; --acc: #f0a06a; --accent-text: #1f1f21; } }
 :root[data-theme="dark"] { --accent: #f0a06a; --link: #f0a06a; --acc: #f0a06a; --accent-text: #1f1f21; }
 
-/* lane card rows fit a third of the column: the label and the percent on one line, the bar under them (as on a phone), so the widest reset text is never cut */
+/* lane card rows: the label and the percent on one line, the bar under them at the card's width (as on a phone) */
 #overview-pane .q-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pct" "bar bar"; column-gap: 12px; }
 #overview-pane .q-pct { min-width: 0; }
 
@@ -772,6 +766,8 @@
       <div id="chat-wait-band" class="wait-band" hidden></div>
       <!-- a sleeping session's chat: it sleeps, and a message wakes it (app.js, "a sleeping session"); drawn by the script, hidden otherwise -->
       <div id="sleep-band" class="sleep-band" role="status" hidden></div>
+      <!-- the open session is another machine's: in the composer's place (peers.js) -->
+      <div id="peer-band" class="peer-band" hidden></div>
       <div id="chips"></div>
       <div id="send-status" role="status"></div>
       <!-- a phone has no Tab key: Indent and Outdent, shown by app.js only on a touch screen while the caret is on a numbered item -->
@@ -844,7 +840,7 @@
 <script src="static/applinks.js?v={{v}}"></script>
 <script src="static/chatlayer.js?v={{v}}"></script><script src="static/chatanswer.js?v={{v}}"></script>
 <script src="static/dialogcard.js?v={{v}}"></script><script src="static/logincard.js?v={{v}}"></script><script src="static/usagecard.js?v={{v}}"></script>
-<script src="static/waiting.js?v={{v}}"></script>
+<script src="static/waiting.js?v={{v}}"></script><script src="static/peers.js?v={{v}}"></script>
 <script src="static/userlists.js?v={{v}}"></script>
 <script src="static/chatquote.js?v={{v}}"></script>
 <script src="static/chatrendered.js?v={{v}}"></script>

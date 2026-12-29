@@ -99,7 +99,7 @@ function graph(h, kind) {
   return t.content.firstChild;
 }
 function metric(h, kind) {
-  const m = h[kind], [at, pct, overThen] = m.use;
+  const m = h[kind], [at, pct] = m.use;
   const state = m.overS ? "over" : !m.wait ? "unknown" : pct >= HIGH_USE ? "busy" : "ok";
   const verdict = state === "over" ? tl("mc.hl.over", { for: durText(m.overS) }) : state === "unknown" ? tl("mc.hl.noWait")
     : state === "busy" ? tl("mc.hl.busy") : tl("mc.hl.ok");
@@ -108,8 +108,9 @@ function metric(h, kind) {
     el("div", { class: "mc-mh" }, el("span", { class: "mc-pk", text: kind === "cpu" ? tl("mc.hl.cpu") : tl("mc.hl.mem") }),
       el("span", { class: "mc-vd mc-vd-" + state, text: verdict })),
     graph(h, kind),
-    el("div", { class: "mc-peak", text: tl(overThen ? "mc.hl.peakOver" : m.wait ? "mc.hl.peakFine" : "mc.hl.peak", { pct: Math.round(pct), time: when(at) }) }),
-    m.wait ? el("div", { class: "mc-peak", text: tl("mc.hl.peakWait", { pct: Math.round(m.wait[1]), time: when(m.wait[0]) }) }) : null);
+    el("div", { class: "mc-peak", text: tl("mc.hl.peak", { pct: Math.round(pct), time: when(at) }) }),
+    m.wait ? el("div", { class: "mc-peak", text: tl("mc.hl.peakWait", { pct: Math.round(m.wait[1]), time: when(m.wait[0]) }) }) : null,
+    el("div", { class: "mc-ax" }, el("span", { text: tl("mc.hl.from") }), el("span", { text: tl("mc.hl.now") })));
 }
 function healthBlock(h) {
   if (!h) return el("div", { class: "mc-hl mc-hl-none", text: tl("mc.hl.none") });
@@ -119,12 +120,12 @@ function healthBlock(h) {
       expEl("mc.hl.tipUse", "mc.hl.tipWait", "mc.hl.tipRule", "mc.hl.tipGap", ...(h.side === "wsl" ? ["mc.hl.tipWsl"] : []))),
     el("div", { class: "mc-key" }, el("span", { class: "mc-k-use", text: tl("mc.hl.keyUse") }), el("span", { class: "mc-k-wait", text: tl("mc.hl.keyWait") }),
       el("span", { class: "mc-k-over", text: tl("mc.hl.keyOver") })),
-    metric(h, "cpu"), metric(h, "mem"),
-    el("div", { class: "mc-ax" }, el("span", { text: tl("mc.hl.from") }), el("span", { text: tl("mc.hl.now") })));
+    el("div", { class: "mc-ms" }, metric(h, "cpu"), metric(h, "mem")));
 }
 function machineCard(c) {
   const follow = followWords(c.follow);
-  const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : ""), "data-machine": c.name },
+  const short = !c.rows.length && !c.alerts.length && !c.health;   // nothing recorded: the card is one short row
+  const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : "") + (short ? " mc-short" : ""), "data-machine": c.name },
     el("div", { class: "mc-head" }, el("b", { class: "mc-name", text: c.name }), statusLine(c)),
     ...(c.rows.length ? c.rows.map(versionRow) : [el("div", { class: "mc-nr", text: tl("mc.row.none") })]),
     ...c.alerts.map(failLine),

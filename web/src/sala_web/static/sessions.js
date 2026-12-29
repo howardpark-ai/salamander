@@ -13,7 +13,7 @@ const QUOTA_STALE_MS = 600000;    // an answer older than this shows "as of": it
 const CREDIT_STALE_MS = 1200000;
 const FOLLOW_MS = 1500;           // while the server refreshes in the background, ask again this soon,
 const FOLLOW_MAX = 40;            // for about a minute at most
-const PLACEHOLDER_LANES = ["subscription-1", "subscription-2"];  // the lanes with a quota (app.py), drawn before the first answer
+const PLACEHOLDER_LANES = ["subscription-1", "subscription-2", "subscription-3"];  // the lanes with a quota (app.py), drawn before the first answer
 const SPEND_LANES = ["aws-platform", "bedrock"];  // the lanes whose month-to-date spend api/spend counts (spend.py), in their cards' order
 const SPEND_TOP = 5;                             // sessions listed on an Overview card; the lane's details page lists all
 const SPEND_BRIEF_LANES = ["aws-platform", "bedrock"];       // lanes whose Overview card leaves out By model, Sessions and the "no sessions" line; the details page keeps both
@@ -123,7 +123,7 @@ function compare(va, vb) {
 }
 
 function sorted() {
-  const rows = sp.rows.map((r, i) => ({ r, i }));  // i: the server's order, the tie-break for every column
+  const rows = allRows().map((r, i) => ({ r, i }));  // i: the server's order, the tie-break for every column
   if (!sp.key) return rows.map((x) => x.r);
   const val = sortVal[sp.key] || cellText[sp.key];
   rows.sort((a, b) => {
@@ -185,10 +185,13 @@ const ROLE_WORDS = { front: "app.list.roleFront", back: "app.list.roleBack" };
 const roleWord = (role) => (Object.hasOwn(ROLE_WORDS, role) ? tl(ROLE_WORDS[role]) : role);
 
 // one session's row, the same in the overview's table and in a lane's details page
+// this machine's rows, then other machines' (peers.js; none unless the server names peers)
+const allRows = () => sp.rows.concat(window.SalaPeers ? SalaPeers.rows() : []);
 function sessionRow(r) {
   const tr = document.createElement("tr");
   const link = document.createElement("a");
-  link.href = viewHref("#s=" + encodeURIComponent(r.name), "s/" + encodeURIComponent(r.name));  // opens it in this page (app.js's link handler), which leaves the overview
+  const at = r.key || r.name;   // another machine's row is opened by its key: its name may be a session's here too
+  link.href = viewHref("#s=" + encodeURIComponent(at), "s/" + encodeURIComponent(at));  // opens it in this page (app.js's link handler), which leaves the overview
   link.textContent = r.name;
   link.title = r.name + "\n" + (r.projectTitle ? projectLabel(r) : tl("ov.row.unregistered"));   // the tooltip: the whole name, then the project (no column of its own)
   const st = span("sp-status " + ({ busy: "working", waiting: "waiting" }[STATUS_DOT[r.status]] || ""), "");
@@ -207,6 +210,7 @@ function sessionRow(r) {
     td(r.lane ? span("sp-pill lane-" + laneNorm(r.lane), cellText.lane(r), cellText.lane(r)) : span("sp-muted", tl("ov.common.unknown"))),
     td(cellText.board(r) ? span("sp-board", cellText.board(r), cellText.board(r)) : span("sp-muted", tl("ov.common.none"))),
   );
+  if (r.machine) tr.firstElementChild.append(" ", span("sp-pill sp-peer", r.machine));
   return tr;
 }
 // A row of the Agents table is a link wherever it is pressed, so a middle-click and "open in new tab" work anywhere on it. The name's link is stretched over
@@ -327,8 +331,8 @@ for (const b of document.querySelectorAll("#ag-bar [data-by]")) {
 function render() {
   const table = document.getElementById("sp-table");   // none with Advanced off: the Agents table is not in the page (v3-advanced.js)
   if (table) renderTable(table);
-  const working = sp.rows.filter((r) => r.status === "working").length;
-  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working }) + asOfPart();
+  const all = allRows(), working = all.filter((r) => r.status === "working").length;
+  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: all.length, working }) + asOfPart();
   paintCounts();
 }
 // what a count of the rows says when they are not from a fresh read
@@ -342,7 +346,7 @@ function asOfText(ms) {
 // still show on them: they are then drawn from the session list app.js reads anyway (the same sessions, with its own status word)
 const agentsShown = () => !["machines", "usage"].includes(document.getElementById("overview-pane").dataset.tab);
 function paintCounts() {
-  const rows = agentsShown() ? sp.rows : liveSessions().map((s) => ({ status: s.status === "waiting" ? "needs input" : s.status }));
+  const rows = agentsShown() ? allRows() : liveSessions().map((s) => ({ status: s.status === "waiting" ? "needs input" : s.status }));
   const n = document.getElementById("ov-n-agents");
   if (n) n.textContent = String(rows.length);   // the Agents tab's count
   if (window.SalaV3Advanced) SalaV3Advanced.fleet(rows);   // the one line of the fleet

@@ -35,7 +35,7 @@ def test_the_dormant_record_keyed_by_the_old_word_is_the_new_lane_s(tmp_path):
     assert set(d) == {NEW, "subscription-2"} and d[NEW] == {"reason": "no workspace", "since": "2026-01-05T03:00:00Z"}, d
     p.write_text(f"{NEW}\tdormant\twhy\t2026-01-05T03:00:00Z\t\thand\n")
     assert set(LS.dormant(p)) == {NEW}
-    assert LS.ALIASES == {"sdk": "api", OLD: NEW, "max": "subscription-1", "team": "subscription-2"}
+    assert LS.ALIASES == {"sdk": "api", OLD: NEW, "max": "subscription-1", "team": "subscription-2", "ultra-2": "subscription-3"}
 
 
 def test_the_lane_table_answers_for_the_old_word_too():

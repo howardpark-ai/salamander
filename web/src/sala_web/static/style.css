@@ -38,6 +38,7 @@
   /* one colour per account lane (metered is --call); team's teal stays clear of --idle's green. Unchanged by the palette move */
   --lane-subscription-1: #2563eb;
   --lane-subscription-2: #0f766e;
+  --lane-subscription-3: #4d7c0f;
   --lane-sdk: #7c3aed;
   --lane-bedrock: #be185d;
   --lane-aws-platform: #a16207;
@@ -82,6 +83,7 @@
     --warn: #e3b341;
     --lane-subscription-1: #60a5fa;
     --lane-subscription-2: #2dd4bf;
+    --lane-subscription-3: #a3e635;
     --lane-sdk: #a78bfa;
     --lane-bedrock: #f472b6;
     --lane-aws-platform: #facc15;
@@ -98,7 +100,7 @@
   --strip-tint: var(--bg); --strip-pct: 55%; --strip-hover-pct: 35%; --strip-pull: 0%;
   --selected: #2c2c2e; --busy: #e3b341; --idle: #6fcf97; --other: #6b6a66; --waiting: #ff7b7b; --waiting-text: #1f1f21;
   --error: #ff7b7b; --error-bg: #3d1c1c; --call: #f0a06a; --warn: #e3b341;
-  --lane-subscription-1: #60a5fa; --lane-subscription-2: #2dd4bf; --lane-sdk: #a78bfa;
+  --lane-subscription-1: #60a5fa; --lane-subscription-2: #2dd4bf; --lane-subscription-3: #a3e635; --lane-sdk: #a78bfa;
   --lane-bedrock: #f472b6; --lane-aws-platform: #facc15; --state-active: #8fe0b0;
   --role-front-text: #f0a06a; --role-back: #bc8cff; --role-back-text: #c9aef5;
   color-scheme: dark;
@@ -284,6 +286,14 @@ body.reordering .sess:not(.dragging) { pointer-events: none; }
 .sleeping-note .wake-line.failed { color: var(--waiting); }
 .sleeping-note .wake-btn { margin-top: 4px; }
 /* the band above the composer of a sleeping session: it sleeps and a message wakes it; the wake's own words replace that while it runs or failed */
+/* another machine's session (peers.js): the band stands where the composer's controls were; no Terminal tab */
+body.peer-view #composer > :not(#jump):not(#peer-band), body.peer-view .tabs { display: none !important; }
+.peer-band { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); }
+.peer-band[hidden] { display: none; }
+.peer-band textarea { flex: 1 1 240px; min-width: 0; font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+.peer-text, .peer-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.peer-fold summary { cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
+.peer-cut { color: var(--muted); font-size: 12px; }
 #sleep-band { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--hover); color: var(--text); font-size: 13px; }
 #sleep-band[hidden] { display: none; }
@@ -357,11 +367,12 @@ body.top-menu-open .top-tools { display: flex; }
 #shell-top .pill.busy { color: var(--busy); border-color: color-mix(in srgb, var(--busy) 60%, transparent); background: color-mix(in srgb, var(--busy) 12%, transparent); }
 #shell-top .pill.waiting { color: var(--waiting); border-color: color-mix(in srgb, var(--waiting) 60%, transparent); background: color-mix(in srgb, var(--waiting) 12%, transparent); }
 /* each lane in its own colour (--lane, set below); metered keeps its orange (--call, a step off the accent's in the light theme, the same value in the dark): billed per use, so it stands out. "other" stays plain */
-#shell-top .pill:is(.lane-api, .lane-sdk, .lane-subscription-1, .lane-subscription-2, .lane-max, .lane-team, .lane-bedrock, .lane-aws-platform, .lane-awsplatform) { color: var(--lane); border-color: color-mix(in srgb, var(--lane) 60%, transparent); background: color-mix(in srgb, var(--lane) 12%, transparent); }
+#shell-top .pill:is(.lane-api, .lane-sdk, .lane-subscription-1, .lane-subscription-2, .lane-subscription-3, .lane-max, .lane-team, .lane-bedrock, .lane-aws-platform, .lane-awsplatform) { color: var(--lane); border-color: color-mix(in srgb, var(--lane) 60%, transparent); background: color-mix(in srgb, var(--lane) 12%, transparent); }
 .lane-api { --lane: var(--call); }
 .lane-sdk { --lane: var(--lane-sdk); }
 .lane-subscription-1, .lane-max { --lane: var(--lane-subscription-1); }   /* .lane-max: the old code of the lane (renamed to subscription-1), kept for a cached page or an answer that carries it */
 .lane-subscription-2, .lane-team { --lane: var(--lane-subscription-2); }   /* .lane-team: the old code of subscription-2 */
+.lane-subscription-3 { --lane: var(--lane-subscription-3); }
 .lane-bedrock { --lane: var(--lane-bedrock); }
 .lane-aws-platform, .lane-awsplatform { --lane: var(--lane-aws-platform); }   /* the old name of the lane still draws, for a cached page or an answer that carries it */
 /* front and background in their own colours, so which one a session is reads at a glance: front --call's orange,

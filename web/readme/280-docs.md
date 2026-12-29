@@ -43,6 +43,7 @@ Behavior rules, one page a screen or subject, each with its status and the tests
 - [Pull to refresh](docs/spec/pull-to-refresh.md)
 - [The screen's height](docs/spec/screen-height.md)
 - [Hosts](docs/spec/hosts.md)
+- [Other machines' sessions](docs/spec/peers.md)
 - [Data sources](docs/spec/data-sources.md)
 
 Running, deploying, the API and development:

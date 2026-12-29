@@ -57,7 +57,9 @@
 /* a tag or a pill is cut with its own ellipsis when its cell is narrower than its words (its title says it whole) */
 #overview-pane :is(#sp-table, #ld-table) :is(.sp-tag, .sp-pill) { display: inline-block; box-sizing: border-box; max-width: 100%; min-width: 0; vertical-align: middle;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
-#overview-pane :is(#sp-table, #ld-table) .sp-model { display: flex; max-width: 100%; min-width: 0; overflow: hidden; }
+#overview-pane :is(#sp-table, #ld-table) .sp-model { display: flex; flex-wrap: wrap; row-gap: 4px; max-width: 100%; min-width: 0; overflow: hidden; }
+/* the model's name is never squeezed by the words beside it ("default", "version unknown"): they go under it */
+#overview-pane :is(#sp-table, #ld-table) .sp-model .sp-tag { flex: none; }
 /* the Surface column: "slack" in the accent colour, "sala" in the text's; the dash of a row with no surface is muted */
 #overview-pane .ag-slack { color: var(--accent); }
 /* an icon before the word (sessions.js surfaceCell): the icon is 16px and never squeezed by a long word, the word keeps the ellipsis */
@@ -95,7 +97,7 @@
 #overview-pane .sp-pill { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 12px;
   font-weight: 500; border: 1px solid color-mix(in srgb, var(--text) 30%, transparent); background: var(--hover); color: var(--text); }
 /* each lane in its own colour, as #title .pill (--lane comes from style.css); "other" stays plain */
-#overview-pane .sp-pill:is(.lane-api, .lane-sdk, .lane-subscription-1, .lane-subscription-2, .lane-max, .lane-team, .lane-bedrock, .lane-aws-platform, .lane-awsplatform) { color: var(--lane);
+#overview-pane .sp-pill:is(.lane-api, .lane-sdk, .lane-subscription-1, .lane-subscription-2, .lane-subscription-3, .lane-max, .lane-team, .lane-bedrock, .lane-aws-platform, .lane-awsplatform) { color: var(--lane);
   border-color: color-mix(in srgb, var(--lane) 60%, transparent); background: color-mix(in srgb, var(--lane) 12%, transparent); }
 #overview-pane .sp-empty { color: var(--faint); text-align: center; padding: 24px 12px; }
 /* the Model and Effort columns. A model is a tinted label in its family's colour, the same for every version
@@ -136,10 +138,8 @@
 
 /* account usage above the table: one card per lane with a quota, as claude.ai's Usage screen */
 #overview-pane section.q { margin-bottom: 16px; }   /* the quota section only: the "?" glyph is a .q too */
-/* a card is never narrower than 312px (three to a row on a desktop, two on a tablet, one on a phone; it was 400px, two
-   to a row): the widest head (the API card's two pills, the chip and "Details ›") and a quota row (label, bar, percent) still fit in
-   one line each at that width */
-#overview-pane .q-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 312px), 1fr)); gap: 12px; }
+/* one card to a row at every width: side by side, the cards were too narrow to read */
+#overview-pane .q-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 #overview-pane .q-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 8px 16px 12px; }
 /* the head is one line at any width (a card whose head broke onto two lines looked bad): the pills, the chip and "Details ›" keep their size and
    the one text that can give way, the plan name, is cut with an ellipsis when the card is too narrow */

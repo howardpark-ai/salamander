@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass
 
 from . import sides as SD
+from .config import sala_setting
 
 KEY_HEADER = "X-Stackshot-Proxy-Key"   # owner.KEY_HEADER_DEFAULT, the header the relay sends
 MOUNTS = ("/static",)                  # the routes that hold everything below them
@@ -121,10 +122,15 @@ def _any(paths: list[str]) -> str:
     return f"`{_expression(paths)}`"
 
 
+def placed() -> dict[str, str]:
+    """The route table as this machine's settings place it (sides.placed)."""
+    return SD.placed(bool(sala_setting("SALA_PEERS_FILE").strip()))
+
+
 def screen_serves(method: str, path: str, sides: dict[str, str] = SD.SIDES) -> bool:
     """True when this call is the screens'. As the configuration below routes it: a screen route by a method it takes there, with no
     "." or ".." step in the path and no sessions' route matching it too."""
-    screens = [p for p, side in sides.items() if side == SD.SCREEN and (method in READS or (method == "POST" and p in WRITES))]
+    screens = [p for p, side in sides.items() if side == SD.SCREEN and (method in READS or (method == "POST" and (p in WRITES or p == SD.PEER_SEND)))]
     sessions = [p for p, side in sides.items() if side == SD.SESSION]
     if not screens or re.search(DOT_STEP, path) or (sessions and re.fullmatch(_expression(sessions), path)):
         return False
@@ -182,6 +188,7 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
         # the sign-in routes keep X-Forwarded-For: their per-client limits count by it
         ("signin", " ".join(READS), [p for p in screens if p.startswith(SIGNIN)], ()),   # sign-out's GET is taken above
         ("signin_write", "POST", [p for p in screens if p in WRITES], ()),
+        ("peers_write", "POST", [p for p in screens if p == SD.PEER_SEND], ()),
         # a page load notes the caller's box for `sala where` from X-Forwarded-For, which here is the relay's address: not passed on
         ("pages", " ".join(READS), [p for p in screens if not p.startswith(SIGNIN)], ("\theader_up -X-Forwarded-For",)),
     ):
@@ -230,7 +237,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--session-ca", default="")
     args = parser.parse_args(argv)
     try:
-        text = caddyfile(Door(**vars(args)))
+        text = caddyfile(Door(**vars(args)), placed())
     except ValueError as err:
         parser.error(str(err))
     print(text, end="")

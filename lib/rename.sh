@@ -123,7 +123,15 @@ why=$(move_pending_why "$OLD") && die "'$OLD': not renamed — $why"
 why=$(move_in_unready "$NEW") && die "'$OLD': not renamed to '$NEW' — $why"
 [ "$DRY" = 1 ] || ledger_frozen_die rename   # a recycle or reboot holds the pane map: nothing typed, nothing renamed
 case "$NEW" in *[!A-Za-z0-9_-]*) die "invalid name '$NEW' (letters, digits, '-' and '_' only)";; esac
-[ "$OLD" != "$NEW" ] || die "'$OLD' already has that name"
+# THE SAME NAME: nothing to rename in sala's records; the running claude is told its name again, for one whose record was put right
+# from outside while the process still announces the old one. Through the mod only: nothing is typed.
+if [ "$OLD" = "$NEW" ]; then
+    pane=$(tmux list-panes -t "$(tmux_win_t "$OLD")" -F '#{pane_id}' 2>/dev/null | head -1)
+    [ -n "$pane" ] && cpid=$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}')") || die "'$OLD' has no running claude: there is no process to tell its name"
+    if [ "$DRY" = 1 ]; then echo "[dry-run] '$OLD' keeps its name: /rename $OLD would be run by the in-session mod, so the running claude announces it (nothing typed)"; exit 0; fi
+    pane_name_reassert "$pane" "$cpid" "$OLD" || die "'$OLD': the name was not re-asserted ($MOD_WHY); nothing typed"
+    echo "✅ '$OLD' told its running claude the name again (through the in-session mod, nothing typed)"; exit 0
+fi
 [ "$NEW" = "$SALA_RC_SESSION" ] && die "'$NEW' is the Remote Control server's name"
 is_shell_session "$NEW" && die "'$NEW' is the web UI's shell session (SALA_SHELL_SESSION) — a Claude session cannot take its name; pick another name"
 [ "$OLD" = "$SALA_RC_SESSION" ] && die "'$OLD' is the Remote Control server — its name is SALA_RC_SESSION in the config"

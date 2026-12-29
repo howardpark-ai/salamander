@@ -66,7 +66,13 @@ _key_warned: set[tuple[str, int]] = set()
 
 def _proxy_key() -> bytes | None:
     """The trusted-proxy secret: None when the setting is off, b"" when the file is empty or unreadable (no request passes). Re-read on an mtime change."""
-    path = sala_setting(KEY_FILE_ENV).strip()
+    return file_key(KEY_FILE_ENV, "no request passes the trusted-proxy key check")
+
+
+def file_key(env: str, refused: str) -> bytes | None:
+    """The secret in the file the setting `env` names: None when the setting is off, b"" when the file is empty or
+    unreadable. Re-read on an mtime change."""
+    path = sala_setting(env).strip()
     if not path:
         return None
     try:
@@ -86,7 +92,7 @@ def _proxy_key() -> bytes | None:
     _key_cache[path] = (mtime, secret)
     if not secret and (path, mtime) not in _key_warned:
         _key_warned.add((path, mtime))
-        log.warning("%s is empty or unreadable: no request passes the trusted-proxy key check", KEY_FILE_ENV)
+        log.warning("%s is empty or unreadable: %s", env, refused)
     return secret
 
 

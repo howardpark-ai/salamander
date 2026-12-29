@@ -29,6 +29,7 @@ import urllib.request
 
 from starlette.concurrency import run_in_threadpool
 
+from . import accesstoken as AT
 from . import account as ACC
 from . import emergency
 from . import owner as OW
@@ -48,6 +49,7 @@ WATCH_S = 2                          # how often the open session is looked at, 
 def _once(url: str, timeout: float) -> int | None:
     """The status of one request, or None when no response came."""
     req = urllib.request.Request(url, data=b"{}", method="POST", headers={"Content-Type": "application/json", "User-Agent": "sala-web"})
+    AT.add(req, url)
     try:
         with urllib.request.build_opener(SIC._NoRedirect).open(req, timeout=timeout) as r:
             return r.status

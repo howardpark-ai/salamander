@@ -9,7 +9,7 @@ lc_on() { case "$SALA_LOGIN_CARD" in 1|on|yes|true) return 0;; esac; return 1; }
 # lc_lane_ok <session> → 0 when the session's lane is a subscription lane (a claude.ai login), the only lane whose method screen sala answers
 lc_lane_ok() {
     local l b; _lane_for_session_r l "$1"; _lane_field_r b "$l" billing 2>/dev/null
-    [ "$b" = subscription ] || case "$l" in subscription-1|subscription-2) return 0;; *) return 1;; esac
+    [ "$b" = subscription ] || case "$l" in subscription-1|subscription-2|subscription-3) return 0;; *) return 1;; esac
 }
 # lc_step <session> <key prefix> <pane> → 0 when the pane is in the sign-in flow (the stuck-question path leaves it alone), 1 when it is not
 lc_step() {

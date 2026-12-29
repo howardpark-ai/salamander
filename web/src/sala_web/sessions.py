@@ -50,6 +50,7 @@ class Session:
     own_project: str | None = None  # the project the registry row names, when the row is marked no_role or carries a role (the fallback when stackshot's roles map misses the session), else None
     row_role: str | None = None  # the role the registry row carries, with a project or without (the fallback when the roles map misses the session; None for a no_role row), else None
     sleeping: str | None = None  # the ISO-Z time a sleeping session went to sleep (sala's marker); None for every live one. A sleeper has no process: pid 0, status "sleeping"
+    raw_status: str = ""  # the registry's own word, before turnstate.shown_status: "busy" also while a typed /compact or background work runs
 
     @property
     def tmux_session(self) -> str:
@@ -104,7 +105,8 @@ class Session:
 # is the api lane, a CLAUDE_CONFIG_DIR names a second login (subscription-2), none of these is the subscription-1 login in ~/.claude
 # (the two had other names once: lanestate.RENAMED reads the old words, nothing here writes them). The two
 # AWS flags are the whole test, as in sala (no key sits in those lanes' environment). The directories are sala's defaults.
-LANE_DIRS = {"subscription-2": Path.home() / ".claude-team"}   # the second login's default config directory
+# the second and third logins' default config directories
+LANE_DIRS = {"subscription-2": Path.home() / ".claude-team", "subscription-3": Path.home() / ".claude-ultra-2"}
 # the lanes a new session can be spawned on (the New session form's list): the subscription-1 login, the second logins,
 # the API key, the two AWS lanes (sala refuses one that cannot launch yet, and says why). Not sdk: its pane program only
 # resumes a conversation (lib/spawn.sh refuses it; a session is spawned on another lane and moved with `sala lane sdk NAME`)
@@ -257,6 +259,7 @@ def read_live_sessions(settings: Settings) -> list[Session]:
             name=d.get("name") or f"pid-{pid}",
             cwd=d.get("cwd", ""),
             status=status,
+            raw_status=status,
             tmux=_with_live_name(d.get("tmux", ""), names),
             updated_at=updated,
             lane=proc_lane(pid),
@@ -412,12 +415,38 @@ def _catalog_at(m: mmap.mmap, pos: int) -> dict:
     return {"aliases": aliases, "latest": latest} if aliases or latest else {}
 
 
+# CLI 2.1.356 and later no longer hold that table as readable bytes; the CLI keeps the catalog it was served in its
+# cache instead (<config dir>/cache/model-catalog/<account>-cc.json, provider_alias_targets: {alias: {"default": id}}).
+# A model list, no sign-in in it.
+CATALOG_CACHE_DIR = Path.home() / ".claude" / "cache" / "model-catalog"
+
+
+def served_catalog(folder: Path) -> dict:
+    """parse_catalog's shape from the most recently fetched catalog in the CLI's cache; {} when there is none."""
+    best: tuple[float, dict] = (-1, {})
+    for f in folder.glob("*-cc.json"):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            targets = d["catalog"]["config"]["provider_alias_targets"]
+            aliases = {k: v["default"] for k, v in targets.items()
+                       if isinstance(v, dict) and isinstance(v.get("default"), str)}
+            at = d.get("fetchedAt") or 0
+            if aliases and at > best[0]:
+                best = (at, {"aliases": aliases, "latest": {}})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return best[1]
+
+
 class CatalogCache:
     """parse_catalog of the binary a process runs (/proc/<pid>/exe, so a pane still on an older or since-deleted version
     gets that version's catalog), scanned once per binary for the server's lifetime: keyed by the file's device, inode,
-    size and mtime. Each entry also names the binary ("binary": its file name, the CLI version)."""
+    size and mtime. Each entry also names the binary ("binary": its file name, the CLI version). A binary with no
+    readable table is answered from the CLI's cached catalog (served_catalog), read each time since the CLI
+    refreshes it."""
 
-    def __init__(self) -> None:
+    def __init__(self, served: Path = CATALOG_CACHE_DIR) -> None:
+        self._served = served
         self._by_file: dict[tuple, dict] = {}
         self._lock = threading.Lock()   # overview polls run in a threadpool: one scan per binary, not one per poll
 
@@ -438,7 +467,10 @@ class CatalogCache:
                 if got:
                     got["binary"] = Path(name.removesuffix(" (deleted)")).name
                 self._by_file[key] = got
-            return self._by_file[key]
+            if self._by_file[key]:
+                return self._by_file[key]
+            got = served_catalog(self._served)
+        return {**got, "binary": Path(name.removesuffix(" (deleted)")).name} if got else {}
 
 
 # THE SLEEPERS' WAKE PLAN. A sleeping session has no process to read a launch line, an environment or a binary from, so its Agents row says what a wake

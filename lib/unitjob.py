@@ -49,7 +49,7 @@ CLASSES = ("user", "operations", "server")   # the classes of a job's record (st
 TRIGGERS = ("repeating", "on-demand", "one-off")   # how it starts, the record's words; on-demand: a condition starts it
 SIGN_IN_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,47}")   # a sign-in's name, as the record takes it
 UNPLACED = "unplaced"
-LANES = ("subscription-1", "bedrock", "aws-platform", "api", "subscription-2", "sdk", "none")
+LANES = ("subscription-1", "bedrock", "aws-platform", "api", "subscription-2", "subscription-3", "sdk", "none")
 # `add --lane L` runs the script as `salamander lane exec L -- …`; none (no model call) and api and sdk (a key read in a shell: lane exec has no environment to hand a job) stay bare
 WRAPPED_LANES = tuple(l for l in LANES if l not in ("none", "api", "sdk"))
 LANE_EXEC = "%%h/.local/bin/salamander lane exec %s -- "

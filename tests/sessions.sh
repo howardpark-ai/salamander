@@ -349,6 +349,18 @@ ledger_write add hookpane "$H1" hookpane "$HOME/wh" >/dev/null 2>&1
 HOUT=$(printf '{"session_id":"%s","source":"clear"}' "$H2" | env -u SALA_SESSION_ID TMUX_PANE="$HP" "$SALA" hook session-start 2>&1); HRC=$?
 [ "$HRC" = 0 ] && [ -z "$HOUT" ] && [ "$(ntr hookpane)" = "2 $H2:clear" ] && ok "no SALA_SESSION_ID: the row named like the pane's tmux session takes it" || bad "fallback: rc=$HRC '$HOUT' :: $(ntr hookpane)"
 
+# a relaunch that forks the conversation (`--resume --fork-session`), and /branch, start with source fork in the row's pane: recorded as a resume.
+# /fork's background copy fires source fork too, with the pane's SALA_SESSION_ID but no TMUX_PANE: the pane's conversation stays.
+F1=22222222-0000-4000-8000-0000000000f1; F2=22222222-0000-4000-8000-0000000000f2; F3=22222222-0000-4000-8000-0000000000f3
+ledger_write add hookfork "$F1" hookfork "$HOME/wh" >/dev/null 2>&1
+FID=$(q hookfork id | tr -d '"')
+tmux new-session -d -s hookfork 2>/dev/null
+FP=$(tmux list-panes -t =hookfork: -F '#{pane_id}' 2>/dev/null | head -1)
+HOUT=$(printf '{"session_id":"%s","source":"fork"}' "$F2" | TMUX_PANE="$FP" SALA_SESSION_ID="$FID" "$SALA" hook session-start 2>&1); HRC=$?
+[ "$HRC" = 0 ] && [ -z "$HOUT" ] && [ "$(ntr hookfork)" = "2 $F2:resume" ] && ok "source fork in the row's pane → why resume" || bad "fork: rc=$HRC out='$HOUT' :: $(ntr hookfork)"
+HOUT=$(printf '{"session_id":"%s","source":"fork"}' "$F3" | env -u TMUX_PANE SALA_SESSION_ID="$FID" "$SALA" hook session-start 2>&1); HRC=$?
+[ "$HRC" = 0 ] && [ -z "$HOUT" ] && [ "$(ntr hookfork)" = "2 $F2:resume" ] && ok "a background copy (source fork, no TMUX_PANE) leaves the row on its conversation" || bad "background fork: rc=$HRC out='$HOUT' :: $(ntr hookfork)"
+
 # a `claude -p` the pane's own claude starts keeps its TMUX_PANE and entrypoint: two shells with registry rows, one under the other, stand in
 CID=22222222-0000-4000-8000-0000000000bb; cp "$REG" "$HOME/reg.before"
 nest='echo "{\"pid\":$$}" > "$HOME/.claude/sessions/$$.json"; trap "rm -f \"$HOME/.claude/sessions/$$.json\"" EXIT'

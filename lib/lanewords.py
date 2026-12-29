@@ -14,7 +14,7 @@ import json
 import os
 
 # the old words of renamed lanes, read as the lane's current code (the table common.sh keeps as SALA_LANE_RENAMED)
-ALIASES = {"awsplatform": "aws-platform", "max": "subscription-1", "team": "subscription-2"}
+ALIASES = {"awsplatform": "aws-platform", "max": "subscription-1", "team": "subscription-2", "ultra-2": "subscription-3"}
 
 
 def norm_lane(v):
@@ -27,7 +27,7 @@ def _state_dir():
 
 
 # The names a lane shows when sala's file is missing or unreadable: the two renamed lanes' defaults, any other lane as its own code.
-DEFAULT_NAMES = {"subscription-1": "Ultra", "subscription-2": "Team"}
+DEFAULT_NAMES = {"subscription-1": "Ultra", "subscription-2": "Team", "subscription-3": "Ultra 2"}
 _cache = {}   # per process: the parsed table, keyed on the file's mtime (and size), so a rewrite is seen and an unchanged file is read once
 
 

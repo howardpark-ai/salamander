@@ -78,6 +78,12 @@ a GitHub token in the units' own environment is refused too.
 To move the home, run the install again on the old home without `--home-jobs` (it stops the jobs there), then on the new one with it.
 A run that is refused says why and stops nothing: see the old home's run end with `done` before you install on the new one.
 
+## A key that only reads
+
+`--peer-key-file /path/peer.key` adds a second key for another machine of the same person: the session list and chats, nothing else
+(`docs/web-proxy.md`, *The peer key*). Make it different from the proxy key. Without the option there is no such key. Emptying the file
+switches it off with no restart; to remove it, run the install again without the option.
+
 ## A VM for builder sessions
 
 A node without `--home-jobs` can run background sessions that are started fresh there. Nothing is carried over from another machine,

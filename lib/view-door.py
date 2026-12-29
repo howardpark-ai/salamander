@@ -89,11 +89,13 @@ BOARD_PAGES = tuple(re.compile(p) for p in (
     r"/(?:runners|closed|projects|canvas|audits|search|open)/?",
     r"/canvas/\d{1,9}/?",
 ))
-# What those pages load by the board's own address, which the board writes without BOARD_MOUNT: also answered at that address on the door.
+# What those pages load by the board's own address, which the board writes without BOARD_MOUNT: also answered at that address on the door. An item's brief is
+# the one page among them: the home's item panel reads it there (the board's route writes nothing).
 BOARD_FILES = tuple(re.compile(p) for p in (
     r"/canvas/\d{1,9}/raw",                                     # the canvas itself, in the canvas page's frame
     r"/static/[0-9a-f]{12}\.(?:js|css)",                        # a whole page's scripts and styles, named by their hash
     r"/fonts/[A-Za-z0-9_.-]+",
+    r"/items/" + NAME + r"/brief",                              # the item panel's read
 ))
 # A board at its host's root may write "/<name>" in front of its addresses. Only its own name is taken there, as the board itself says it (BoardRoute.owns);
 # these first parts are the board server's routes, never a board's name, and are not even asked about.
@@ -153,7 +155,7 @@ redirect that would leave the door is refused.
                 and HEAD of these, and no other, to the board at SALA_BOARD_URL with the board's read-only render cookie:
                   under /_board: / (the home), fragment-routes.json, items/<id>, items/<id>/brief, projects/<page>, infra/<page>, runners, closed,
                   projects, canvas, audits, search, open and canvas/<n>;
-                  under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css and fonts/<file>.
+                  under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css, fonts/<file> and items/<id>/brief.
                 A board at its host's root also answers these behind "/<name>", its own name only: the door asks the board for /<name>/ once, and takes the
                 name only when that page is the board's home at that address. Otherwise the address is refused.
                 X-Sala-Shell goes on when the render sends it as 1 (the page's fragment), else not (the whole page). A redirect to a listed path of the same board

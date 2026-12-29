@@ -72,7 +72,7 @@ out=$(SALA_LANE_AWSPLATFORM_STATUS=broken lane_fields_problems $NEW); grep -q "(
 [ "$(lane_field $NEW status)" = active ] && ok "the derived status is active when lane_check passes (case arm aws-platform:status)" || bad "derived status: $(lane_field $NEW status) / $(lane_check $NEW)"
 lane_check $NEW >/dev/null 2>&1 && lane_check $OLD >/dev/null 2>&1 && ok "lane_check passes for both spellings (the arm is aws-platform)" || bad "lane_check: $(lane_check $NEW)"
 out=$(SALA_LANE_AWSPLATFORM_WORKSPACE_ID= lane_check $OLD 2>&1); grep -q '^aws-platform lane: no workspace id yet' <<< "$out" && ok "its refusals say aws-platform" || bad "refusal text: $out"
-out=$(lane_check bogus 2>&1); grep -q '(one of: subscription-1 api subscription-2 sdk bedrock aws-platform)' <<< "$out" && ok "an unknown word lists the lanes, aws-platform among them" || bad "unknown: $out"
+out=$(lane_check bogus 2>&1); grep -q '(one of: subscription-1 api subscription-2 subscription-3 sdk bedrock aws-platform)' <<< "$out" && ok "an unknown word lists the lanes, aws-platform among them" || bad "unknown: $out"
 [ "$(lane_env_names $NEW)" = "$(lane_env_names $OLD)" ] && [ -n "$(lane_env_names $NEW)" ] && grep -q CLAUDE_CODE_USE_ANTHROPIC_AWS <<< "$(lane_env_names $NEW)" && ok "lane_env_names: the same for both spellings, with CLAUDE_CODE_USE_ANTHROPIC_AWS" || bad "env names"
 [ "$(lane_unset_names $NEW)" = "$(lane_unset_names $OLD)" ] && [ "$(lane_unset_names $NEW)" = "CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY" ] && ok "lane_unset_names: the three variables, by either spelling" || bad "unset names: $(lane_unset_names $NEW)"
 pre_new=$(lane_env_prefix $NEW); pre_old=$(lane_env_prefix $OLD)
@@ -86,7 +86,7 @@ out=$("$SALA" lane --json 2>&1); python3 -I - "$out" <<'PY' && ok "lane --json: 
 import json, sys
 d = json.loads(sys.argv[1])
 ids = [r["id"] for r in d["lanes"]]
-assert ids == ["subscription-1", "subscription-2", "api", "bedrock", "aws-platform"], ids
+assert ids == ["subscription-1", "subscription-2", "subscription-3", "api", "bedrock", "aws-platform"], ids
 assert "awsplatform" not in sys.argv[1]
 PY
 out=$("$SALA" lane --list 2>&1); grep -q '^aws-platform  *Claude Platform on AWS' <<< "$out" && ! grep -q awsplatform <<< "$out" && ok "lane --list: the row starts aws-platform" || bad "lane --list: $out"
@@ -138,13 +138,13 @@ out=$("$SALA" lane $OLD a 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'lane is dormant' <<< "$out" && ok "a switch onto the dormant lane by the old word is refused as dormant" || bad "switch refusal ($rc): $out"
 "$SALA" lane active $OLD >/dev/null 2>&1; ! lane_dormant $NEW && ok "lane active awsplatform clears it" || bad "lane active"
 out=$("$SALA" lane aws_platform a 2>&1); rc=$?
-[ "$rc" = 1 ] && grep -q "unknown lane 'aws_platform' (one of: subscription-1 api subscription-2 sdk bedrock aws-platform)" <<< "$out" && ok "aws_platform: unknown lane, the list names aws-platform" || bad "unknown ($rc): $out"
+[ "$rc" = 1 ] && grep -q "unknown lane 'aws_platform' (one of: subscription-1 api subscription-2 subscription-3 sdk bedrock aws-platform)" <<< "$out" && ok "aws_platform: unknown lane, the list names aws-platform" || bad "unknown ($rc): $out"
 out=$("$SALA" lane $OLD 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'which sessions?' <<< "$out" && grep -q 'salamander lane aws-platform <session>' <<< "$out" && ok "a switch with no session: the usage line says aws-platform" || bad "usage ($rc): $out"
 out=$("$SALA" op --plan lane default $OLD 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'aws-platform' <<< "$out" && ! grep -qE 'default awsplatform' <<< "$out" && ok "sala op --plan lane default awsplatform: planned as aws-platform" || bad "op plan ($rc): $out"
 out=$("$SALA" op --plan lane default $NEW 2>&1); [ $? = 0 ] && ok "and by the new name" || bad "op plan new: $out"
-out=$("$SALA" op --plan lane default aws_platform 2>&1); rc=$?; [ "$rc" != 0 ] && grep -q "is not a lane (one of: subscription-1 api subscription-2 sdk bedrock aws-platform)" <<< "$out" && ok "op: an unknown word lists aws-platform" || bad "op unknown ($rc): $out"
+out=$("$SALA" op --plan lane default aws_platform 2>&1); rc=$?; [ "$rc" != 0 ] && grep -q "is not a lane (one of: subscription-1 api subscription-2 subscription-3 sdk bedrock aws-platform)" <<< "$out" && ok "op: an unknown word lists aws-platform" || bad "op unknown ($rc): $out"
 out=$("$SALA" spawn sala-test-x --lane $OLD --dry-run 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'lane' <<< "$out" && ! grep -q "is not a lane" <<< "$out" && ok "spawn --lane awsplatform --dry-run: accepted" || bad "spawn dry-run ($rc): $out"
 

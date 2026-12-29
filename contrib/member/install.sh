@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # contrib/member/install.sh — unattended install of sala for one person inside their own VM (contrib/member/README.md).
 # Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE --board NAME [--front NAME] [--back NAME]
+#                   [--peer-key-file FILE]
 #                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs] [--agent NAME]... [--github-app-slug SLUG --github-app-dir DIR]
 #                   [--daily-model-usd USD|off --model-day-start HH:MM+HH:MM]] [--check]
 # --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
+# --peer-key-file: a second key that only reads the session list and chats (docs/web-proxy.md, The peer key). Without it there is none.
+#   An empty or missing file is accepted here and refuses every peer request, so emptying it keeps it off across updates.
 # It asks nothing, needs no `gh` and no private file (--home-jobs needs both), and may be run again (same arguments: same result).
 # It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
 # merges sala's hooks into ~/.claude/settings.json, builds the web app, and enables the web units, the HTTPS listener and the update timer.
@@ -20,15 +23,15 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 die() { echo "member install: $1" >&2; exit 2; }
 
-EMAIL=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0; AGENTS=(); SLUG=""; SLUGGED=0; STACKSHOT=""; APPDIR=""; USD=""; DAYSTART=""; CAPPED=0
+EMAIL=""; PEER=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0; AGENTS=(); SLUG=""; SLUGGED=0; STACKSHOT=""; APPDIR=""; USD=""; DAYSTART=""; CAPPED=0
 ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    --email|--proxy-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url|--github-app-slug|--github-app-dir|--daily-model-usd|--model-day-start)
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --email|--proxy-key-file|--peer-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url|--github-app-slug|--github-app-dir|--daily-model-usd|--model-day-start)
       [ $# -ge 2 ] || die "$1 takes a value"
       case "$1" in
-        --email) EMAIL=$2 ;; --proxy-key-file) KEY=$2 ;; --tls-cert) CERT=$2 ;; --tls-key) TLSKEY=$2 ;; --board) BOARD=$2 ;;
+        --email) EMAIL=$2 ;; --proxy-key-file) KEY=$2 ;; --peer-key-file) PEER=$2 ;; --tls-cert) CERT=$2 ;; --tls-key) TLSKEY=$2 ;; --board) BOARD=$2 ;;
         --front) FRONT=$2 ;; --back) BACK=$2 ;; --listen) LISTEN=$2 ;; --port) PORT=$2 ;; --origin) ORIGIN=$2 ;; --mcp-url) MCP=$2 ;; --github-app-slug) SLUG=$2; SLUGGED=1 ;; --github-app-dir) APPDIR=$2; SLUGGED=1 ;; --daily-model-usd) USD=$2; CAPPED=1 ;; --model-day-start) DAYSTART=$2; CAPPED=1 ;;
       esac
       shift 2 ;;
@@ -53,6 +56,11 @@ for pair in "--proxy-key-file:$KEY" "--tls-key:$TLSKEY"; do
   f=${pair#*:}
   [ -O "$f" ] || (( (8#$(stat -Lc %a "$f") & 7) == 0 )) || die "${pair%%:*}: $f belongs to another user and everyone can use it: its owner has to close it to others (mode 640)"
 done
+if [ -n "$PEER" ]; then
+  shape --peer-key-file "$PEER" '^/[A-Za-z0-9._/-]+$' "an absolute path of letters, digits and . _ / -"
+  [ "$PEER" != "$KEY" ] || die "--peer-key-file and --proxy-key-file are the same file: the peer key would open everything"
+  [ ! -e "$PEER" ] || [ -O "$PEER" ] || (( (8#$(stat -Lc %a "$PEER") & 7) == 0 )) || die "--peer-key-file: $PEER belongs to another user and everyone can use it: its owner has to close it to others (mode 640)"
+fi
 shape "the home directory" "$HOME" '^/[A-Za-z0-9._/-]+$' "letters, digits and . _ / -"
 shape "the checkout path" "$ROOT" '^/[A-Za-z0-9._/-]+$' "letters, digits and . _ / -"
 [ -z "$BOARD" ] || shape --board "$BOARD" '^[a-z0-9][a-z0-9-]{0,38}$' "lowercase letters, digits and dashes, 39 at most"
@@ -171,7 +179,7 @@ if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
 fi
 
 # a file another user owns (the VM's maker placed it, readable by this user's group) cannot be re-moded from here
-for f in "$KEY" "$TLSKEY"; do [ ! -O "$f" ] || chmod 600 "$f"; done
+for f in "$KEY" "$TLSKEY" ${PEER:+"$PEER"}; do [ ! -O "$f" ] || chmod 600 "$f"; done
 "$ROOT/install.sh" --web >/dev/null
 
 # The member block: replaced whole on a second run; lines outside it stay.
@@ -189,6 +197,7 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   echo "SALA_OWNER_EMAILS=$EMAIL"
   echo "SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email"
   echo "SALA_TRUSTED_PROXY_KEY_FILE=$KEY"
+  [ -z "$PEER" ] || echo "SALA_PEER_KEY_FILE=$PEER"
   [ "$NODE" = 1 ] || echo "SALA_BACK_CWD=$HOME/cos/back"
   [ "$NODE" = 0 ] || echo "SALA_SPAWN_CWD=$HOME/sala-work"
   [ "$NODE" = 1 ] || echo "SALA_MEMBER_AGENTS=\"$FRONT $BACK\""   # `spawn` takes these two from the board's own record
@@ -227,6 +236,7 @@ STOP=()
 if [ "$USD" = off ]; then STOP=(off); elif [ "$CAPPED" = 1 ]; then STOP=("$USD" "$DAYSTART" "$HERE/spend-stop.py"); fi
 python3 -I "$HERE/settings.py" "$HOME/.claude/settings.json" ${STOP[@]+"${STOP[@]}"}
 render "$HERE/Caddyfile" "$CONF/sala-member/Caddyfile"
+[ -n "$PEER" ] || sed -i '/# >>> peer >>>/,/# <<< peer <<</d' "$CONF/sala-member/Caddyfile"
 render "$HERE/systemd/sala-member-proxy.service" "$UNITS/sala-member-proxy.service"
 ENABLE=(sala-web.socket sala-web.service sala-web-ttyd.service sala-member-proxy.service sala-watch.timer)
 if [ "$NODE" = 1 ]; then

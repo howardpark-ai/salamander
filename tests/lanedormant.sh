@@ -96,7 +96,7 @@ s0=$(f subscription-2 4); lane_dormant_set subscription-2 "another reason" hand;
 lane_dormant sdk && bad "sdk reads dormant while api is not" || ok "sdk is api's alias: not dormant while api is not"
 lane_dormant_set sdk "credit used up" signal; rc=$?
 [ "$rc" = 0 ] && lane_dormant api && lane_dormant sdk && [ "$(awk -F'\t' '$1=="api" || $1=="sdk"' "$REC" | cut -f1 | paste -sd,)" = api ] && ok "a signal on sdk is the api lane's row (one record for the shared key)" || bad "alias: $(<"$REC")"
-[ "$(lane_choices)" = "subscription-1 bedrock aws-platform" ] && ok "the picker hides subscription-2, api and sdk while dormant: $(lane_choices)" || bad "lane_choices: $(lane_choices)"
+[ "$(lane_choices)" = "subscription-1 subscription-3 bedrock aws-platform" ] && ok "the picker hides subscription-2, api and sdk while dormant: $(lane_choices)" || bad "lane_choices: $(lane_choices)"
 lane_dormant_set nosuchlane x hand && bad "an unknown lane was recorded" || ok "a word that is no lane is refused"
 lane_dormant_set bedrock "not set up" hand && lane_dormant bedrock && ok "a lane id from the table needs nothing more (bedrock)" || bad "bedrock"
 lane_dormant_clear bedrock "test"; lane_dormant bedrock && bad "bedrock still dormant" || ok "cleared: active again (the row says active, not gone)"
@@ -132,7 +132,7 @@ has "$tbl" "dormant: API: dormant, credit used up since" && has "$tbl" "back onl
 has "$tbl" "subscription-2 ready (dormant)" || has "$tbl" "subscription-2 not ready (dormant)" && ok "the lanes line marks it (dormant)" || bad "lanes line: $tbl"
 grep -E '^sala-test-s1 ' <<< "$tbl" | grep -q "the Team lane is dormant (no seat since the plan change since" && ok "a session on it carries a note: it stays where it is, moving it is your call" || bad "session note: $tbl"
 has "$(<"$SALA_LANES")" "sala-test-s1	subscription-2" && ok "the table touched no lane row" || bad "lanes.tsv changed"
-usage=$("$SALA" lane --help 2>&1); has "$usage" "lanes: subscription-1 bedrock aws-platform; dormant: api subscription-2 sdk" && ok "the usage line lists the lanes a pick may take and names the dormant ones" || bad "usage: $(grep -m1 'lanes:' <<< "$usage")"
+usage=$("$SALA" lane --help 2>&1); has "$usage" "lanes: subscription-1 subscription-3 bedrock aws-platform; dormant: api subscription-2 sdk" && ok "the usage line lists the lanes a pick may take and names the dormant ones" || bad "usage: $(grep -m1 'lanes:' <<< "$usage")"
 reset_all; printf 'sala-test-s1\tsubscription-2\n' > "$SALA_LANES"
 
 echo "== refusals: nothing is moved onto a dormant lane"
@@ -149,8 +149,8 @@ out=$("$SALA" lane subscription-2 sala-test-s1 --rescue 2>&1); rc=$?; [ "$rc" !=
 [ "$(md5sum < "$SALA_LANES")" = "$sumL" ] && ok "no lane row was written by any refusal" || bad "lanes.tsv changed"
 out=$("$SALA" lane subscription-1 sala-test-nosuch 2>&1); rc=$?; has "$out" "dormant" && bad "a lane that is not dormant was refused as dormant" || ok "a lane that is not dormant is not refused for it (subscription-1 reaches its own checks: $(head -c 60 <<< "$out"))"
 out=$("$SALA" spawn sala-test-x --lane subscription-2 --dry-run 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$out" "is dormant" && has "$out" "pick one of: subscription-1 api sdk bedrock aws-platform" && ok "spawn --lane subscription-2: refused, and the list it offers leaves subscription-2 out" || bad "spawn lane ($rc): $out"
-out=$("$SALA" spawn sala-test-x --lane nosuch --dry-run 2>&1); has "$out" "(one of: subscription-1 api sdk bedrock aws-platform)" && ok "spawn --lane <typo>: the list it prints has no dormant lane" || bad "spawn typo: $out"
+[ "$rc" != 0 ] && has "$out" "is dormant" && has "$out" "pick one of: subscription-1 api subscription-3 sdk bedrock aws-platform" && ok "spawn --lane subscription-2: refused, and the list it offers leaves subscription-2 out" || bad "spawn lane ($rc): $out"
+out=$("$SALA" spawn sala-test-x --lane nosuch --dry-run 2>&1); has "$out" "(one of: subscription-1 api subscription-3 sdk bedrock aws-platform)" && ok "spawn --lane <typo>: the list it prints has no dormant lane" || bad "spawn typo: $out"
 "$SALA" lane dormant subscription-1 >/dev/null 2>&1; printf 'subscription-1\n' > "$SALA_LANE_DEFAULT_FILE"
 out=$("$SALA" spawn sala-test-x --dry-run 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$out" "the default lane is where a new session goes" && ok "spawn with a dormant default lane: refused, says to pick one or move the default" || bad "spawn default ($rc): $out"

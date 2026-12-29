@@ -842,13 +842,13 @@ ld_fallback() {  # <lane> — the lane went dormant just now: queue its sessions
 ld_signal() {  # <lane> <reason> <since epoch> <what was seen> [until epoch] -> the lane dormant (until that time, when one is given), logged once
     lane_dormant_set "$1" "$2" signal "$3" "${5:-0}"
     case $? in 0) wlog "lanes: the $1 lane is dormant — $2 ($4)"
-        case "$1" in subscription-1|subscription-2) sw_set "$1.revived" "";; esac   # a new episode: its first daily look is a day after it began
+        case "$1" in subscription-1|subscription-2|subscription-3) sw_set "$1.revived" "";; esac   # a new episode: its first daily look is a day after it began
         ld_fallback "$1";;
     esac
     return 0
 }
 ld_login_wrong() {  # <lane> <since epoch> <seen>: the sign-in verdict for a login lane is wrong
-    case "$(lane_norm "$1")" in subscription-2) ld_signal subscription-2 "no seat" "$2" "sign-in check: $3";; subscription-1) ld_signal subscription-1 "login no longer reports Max" "$2" "sign-in check: $3";; esac   # "Max": Anthropic's plan name, what the login reports
+    case "$(lane_norm "$1")" in subscription-2) ld_signal subscription-2 "no seat" "$2" "sign-in check: $3";; subscription-1) ld_signal subscription-1 "login no longer reports Max" "$2" "sign-in check: $3";; subscription-3) ld_signal subscription-3 "login no longer reports Max" "$2" "sign-in check: $3";; esac   # "Max": Anthropic's plan name, what the login reports
 }
 # a login lane set dormant by a signal is looked at again every SALA_LANE_REVIVE_EVERY with the verdict the sign-in check just
 # gave (right -> active). The look is stamped in the sign-in state (<lane>.revived); the first one is a day after the lane went dormant.
@@ -1132,7 +1132,7 @@ sw_judge() {
     prev=$(sw_get "$lane.seen")
     [ "$prev" = "$v: $seen" ] || { sw_set "$lane.seen" "$v: $seen"; sw_set "$lane.since" "$now"; wlog "signin: $lane lane: $v — $seen (expected $exp)"; }
     since=$(sw_get "$lane.since"); alerted=$(sw_get "$lane.alerted")
-    case "$lane" in subscription-1|subscription-2)   # the dormant record: a wrong verdict sets it, a right one is the daily look's answer
+    case "$lane" in subscription-1|subscription-2|subscription-3)   # the dormant record: a wrong verdict sets it, a right one is the daily look's answer
         if [ "$v" = wrong ]; then ld_login_wrong "$lane" "${since:-$now}" "$seen"; ld_login_looked "$lane"; else ld_login_right "$lane"; fi ;;
     esac
     if [ "$v" = wrong ]; then
@@ -1152,7 +1152,7 @@ sw_locked() {
     now=$(date +%s); SW_BROKE=(); SW_FIXED=()
     if [ $(( now - $(sw_get login.checked | grep . || echo 0) )) -ge "$SALA_SIGNIN_EVERY" ]; then
         sw_set login.checked "$now"
-        for lane in subscription-1 subscription-2; do
+        for lane in subscription-1 subscription-2 subscription-3; do
             d=$(lane_dir "$lane")
             if [ -n "$d" ]; then
                 [ -d "$d" ] || continue   # not configured

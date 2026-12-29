@@ -35,6 +35,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import accesstoken as AT
 from . import board as B
 from . import formpass as FP
 from . import scopes as SC
@@ -218,6 +219,7 @@ def _send(url: str, method: str, bearer: str, data: bytes | None, timeout: float
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    AT.add(req)
 
     def dec(raw: bytes) -> object:
         try:

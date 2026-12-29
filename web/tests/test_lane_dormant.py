@@ -163,17 +163,18 @@ def test_fetch_usage_maps_403_to_refused_and_keeps_401_as_expired(monkeypatch):
 # ── the New session form ─────────────────────────────────────────────────────
 def test_the_form_leaves_a_dormant_lane_out_and_refuses_it(env):
     c, sala_ = env["client"], env["sala"]
-    assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-2", "api", "bedrock", "aws-platform"]
+    assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-2", "subscription-3", "api", "bedrock", "aws-platform"]
     record(env["settings"].sala_state_dir / "lane-state.tsv", ("subscription-2", "dormant", "no seat", SINCE, "", "signal"),
            ("sdk", "dormant", "credit used up", SINCE, "", "signal"))
-    assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "bedrock", "aws-platform"]     # team, and api by its sdk word
+    assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-3", "bedrock", "aws-platform"]     # team, and api by its sdk word
     r = c.post("/api/spawn", json={**GOOD, "lane": "subscription-2"})
-    assert r.status_code == 400 and "lane must be one of subscription-1, bedrock, aws-platform" in r.json()["error"]
+    assert r.status_code == 400
+    assert "lane must be one of subscription-1, subscription-3, bedrock, aws-platform" in r.json()["error"]
     assert sala_.spawns() == []                                        # nothing reached sala
     record(env["settings"].sala_state_dir / "lane-state.tsv", ("subscription-2", "active", "", SINCE, "", ""))
-    assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-2", "api", "bedrock", "aws-platform"]
+    assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-2", "subscription-3", "api", "bedrock", "aws-platform"]
     record(env["settings"].sala_state_dir / "lane-state.tsv", ("aws-platform", "dormant", "no workspace", SINCE, "", "hand"))
-    assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-2", "api", "bedrock"]           # a lane id from the table needs nothing more
+    assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-2", "subscription-3", "api", "bedrock"]           # a lane id from the table needs nothing more
 
 
 def test_the_overview_keeps_the_head_of_a_dormant_team_lane_with_one_line_under_it(world, page, browser):
