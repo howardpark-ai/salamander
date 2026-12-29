@@ -831,9 +831,10 @@ if [ "$SELF_WORKER" = 1 ]; then
     [ "$rc" = 0 ] || wabort "resume did not start within ${SALA_RESUME_WAIT}s — the pane is at a shell; resume it with: claude --resume $uuid"
     inbox_release "$uuid" "$hname" wait
     hold_cap_drop "$uuid"
+    pane_name_restore "$SELF_PANE" "$RESUMED_PID" "$label"
     CWD_SAID=""; [ -z "$bdir" ] || back_cwd_row "$label" "$uuid" "$bdir"
     [ -n "$DSET" ] && { set_resolve "$DSET" ok "$label" "$label relaunched on $(proc_version "$RESUMED_PID"), $(set_after "$DSET")"; set_report "$DSET"; }
-    echo "[$(date -Is)] self-worker: pane $SELF_PANE relaunched on conversation $uuid → $CURRENT_VER$(lane_note "$label") · $LANE_LINE${CWD_SAID:+ · $CWD_SAID}"; exit 0
+    echo "[$(date -Is)] self-worker: pane $SELF_PANE relaunched on conversation $uuid → $CURRENT_VER$(lane_note "$label") · $LANE_LINE${CWD_SAID:+ · $CWD_SAID}$NAME_NOTE"; exit 0
 fi
 
 # ── THE SWEEP, in three phases (a 35-pane recycle took 8 min at 12–17 s a pane, nearly
@@ -1210,7 +1211,8 @@ verify_pane() {
         inbox_release "$uuid" "$hname" wait
         newver=$(proc_version "$RESUMED_PID"); refusal_clear "$uuid"; hold_cap_drop "$uuid"   # a relaunch ends the refusal memory and the cap's clock (common.sh)
         local pw; pw=$(pause_words "$uuid" live)   # THE PAUSE (common.sh): a pane THIS relaunch paused says so in its row; the note it was left is handed over now, not at watch's next tick
-        UPDATED+=("$label: $ver → $newver$(lane_note "${label%:*}")$cwdnote${pw:+ · $pw}")   # the lane named when it is not subscription-1 (common.sh, lanes)
+        pane_name_restore "$pane" "$RESUMED_PID" "${label%:*}"
+        UPDATED+=("$label: $ver → $newver$(lane_note "${label%:*}")$cwdnote${pw:+ · $pw}$NAME_NOTE")   # the lane named when it is not subscription-1 (common.sh, lanes)
         pause_clock_clear "$uuid"
         # a relaunch that did not pause the pane forgets the .resumed marker an earlier relaunch left (it would read as this one's pause for 30 min)
         if [ -n "$pw" ]; then pause_resumed "$uuid"; "$SALA_BIN" note --deliver >/dev/null 2>&1 || true; else rm -f "$SALA_PAUSE_DIR/$uuid.resumed" 2>/dev/null; fi

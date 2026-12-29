@@ -471,6 +471,8 @@ enq --plan rename sala-test-r sala-test-r2 --from sala-test-r; [ "$RC" = 0 ] && 
     && ok "the same from a shell with --from naming the pane: the same note" || bad "own-pane rename plan by --from: rc=$RC — $OUT"
 TMUX_PANE=$(pane h) enq --plan rename sala-test-r sala-test-r3 --from sala-test-h; [ "$RC" = 0 ] && has "$OUT" "type /rename sala-test-r3 (pane now:" && ! has "$OUT" "is the pane asking" \
     && ok "another session's rename: the runner's line and no note about the asker" || bad "other-pane rename plan: rc=$RC — $OUT"
+enq --plan rename sala-test-r sala-test-r --from sala-test-r; [ "$RC" = 0 ] && has "$OUT" "/rename sala-test-r would be run by the in-session mod" && ! has "$OUT" "is the pane asking" && [ "$(queued)" = 0 ] \
+    && ok "--plan rename to the same name: the re-assert is planned, no note about typing" || bad "same-name plan: rc=$RC — $OUT"
 TMUX_PANE=$(pane r) enq rename sala-test-r sala-test-r2 --from sala-test-r --words "rename r to r2"; RQ="$ID"; RQO="$OUT"
 [ "$RC" = 0 ] && [ -n "$RQ" ] && has "$RQO" "this pane ('sala-test-r') will have /rename sala-test-r2 typed into it once it is idle, right after this turn ends" && ! has "$RQO" "yourself" \
     && ok "queued: the closing line tells the asker nothing is left to type" || bad "own-pane rename queued: rc=$RC — $RQO"

@@ -7843,6 +7843,28 @@ pane_rename() {
     mod_log "rename $(_mod_who "$1") via keys ($MOD_WHY)"
     tui_send "$1" "/rename $3"
 }
+# pane_name_reassert <pane> <claude-pid> <name> → 0 when the running claude took <name> again, through the mod only, never typed. A
+# registry row that already reads <name> says nothing of what the process itself announces to its peers; only /rename run inside it
+# changes that. A claude just relaunched is stamped by its mod a moment after it registers: "no mod to ask" is asked again for 10 s.
+pane_name_reassert() {
+    local i rc
+    for ((i=0; i<10; i++)); do
+        mod_request "$2" rename "$3"; rc=$?
+        [ "$rc" = 3 ] || break
+        sleep 1
+    done
+    [ "$rc" = 0 ] && { mod_log "rename $(_mod_who "$1") via mod (ok)"; return 0; }
+    mod_log "rename $(_mod_who "$1") not done ($MOD_WHY; never typed)"; return 1
+}
+# pane_name_restore <pane> <claude-pid> <session> → after a relaunch. A lane move to another account copies the conversation, and the
+# copy starts as "Branched session (Branch N)": such a claude takes its session's name again. NAME_NOTE: the words for the pane's row.
+pane_name_restore() {
+    local have=""; NAME_NOTE=""
+    registry_field_r have "$2" name
+    case "$have" in "Branched session"*) ;; *) return 0;; esac
+    if pane_name_reassert "$1" "$2" "$3"; then NAME_NOTE=" · name restored"
+    else NAME_NOTE=" · ⚠ still named '$have' ($MOD_WHY): sala op rename $3 $3"; fi
+}
 # boot_id → an id that changes on every boot (Linux: the kernel's boot_id; macOS: kern.boottime seconds)
 boot_id() { [ -n "${SALA_BOOT_ID:-}" ] && { echo "$SALA_BOOT_ID"; return; }; local _b=""; { read -r _b < /proc/sys/kernel/random/boot_id; } 2>/dev/null && [ -n "$_b" ] && { echo "$_b"; return; }; sysctl -n kern.boottime 2>/dev/null | sed -E 's/.*sec = ([0-9]+).*/\1/'; }
 # shutting_down → 0 between `sala reboot`'s marker and the reboot itself (the marker names this boot): no snapshot or map save then
