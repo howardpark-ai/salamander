@@ -4,6 +4,7 @@ SALA_TEST_CADDY) the same is asked through the HTTPS listener the install wrote,
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import fcntl
 import http.client
@@ -31,6 +32,9 @@ REFUSED = {
     "another address": {"X-Stackshot-Proxy-Key": KEY, "X-Auth-Request-Email": "other@example.test"},
 }
 PATHS = ("/", "/chat", "/api/sessions", "/api/chat/thread", "/api/tty-auth")
+
+
+PEER = "fake-peer-key-for-tests"
 
 
 def _certificate(cert: Path, key: Path) -> None:
@@ -85,8 +89,8 @@ def _wait(ready, proc: subprocess.Popen, log: Path) -> None:
     pytest.fail("did not come up:\n" + log.read_text()[-3000:])
 
 
-@pytest.fixture(scope="module")
-def member():
+@contextlib.contextmanager
+def installed_home(peer: bool = False):
     """An installed temporary home with its sala-web running; yields (dir, environment, port of the HTTPS listener)."""
     top = Path(tempfile.mkdtemp(prefix="member-", dir="/tmp"))   # short: unix socket paths have a length limit
     lock = os.open(top, os.O_RDONLY)
@@ -105,12 +109,16 @@ def member():
         )
         (top / "proxy.key").write_text(KEY + "\n")
         _certificate(top / "tls.crt", top / "tls.key")
+        more = []
+        if peer:
+            (top / "peer.key").write_text(PEER + "\n")
+            more = ["--peer-key-file", str(top / "peer.key")]
         port = _port()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SALA_", "XDG_", "TMUX"))}
         env.update(HOME=str(home), XDG_RUNTIME_DIR=str(run))
         installed = subprocess.run(
             [str(ROOT / "contrib/member/install.sh"), "--board", "acme", "--email", EMAIL, "--proxy-key-file", str(top / "proxy.key"), "--tls-cert", str(top / "tls.crt"),
-             "--tls-key", str(top / "tls.key"), "--listen", "127.0.0.1", "--port", str(port)],
+             "--tls-key", str(top / "tls.key"), "--listen", "127.0.0.1", "--port", str(port), *more],
             env=dict(env, PATH="%s:%s" % (stubs, env["PATH"]), SALA_JOB_SYSTEMCTL=str(stubs / "systemctl")),
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         assert installed.returncode == 0, installed.stdout + installed.stderr
@@ -132,6 +140,12 @@ def member():
             subprocess.run(["tmux", "-L", tmux_name, "kill-server"], capture_output=True)
         os.close(lock)
         shutil.rmtree(top, ignore_errors=True)
+
+
+@pytest.fixture(scope="module")
+def member():
+    with installed_home() as made:
+        yield made
 
 
 @pytest.mark.parametrize("path", PATHS)
@@ -191,3 +205,56 @@ def test_the_https_listener(member):
         for p in procs:
             p.terminate()
             p.wait(20)
+
+
+def _proxy_file(top: Path) -> str:
+    return (top / "home/.config/sala-member/Caddyfile").read_text()
+
+
+def test_without_a_peer_key_file_the_proxy_has_no_peer_line(member):
+    assert "@peer" not in _proxy_file(member[0])
+    settings = (member[0] / "home/.config/salamander/config").read_text().splitlines()
+    assert not [line for line in settings if line.startswith("SALA_PEER_KEY_FILE=")]
+
+
+def test_the_peer_key_reads_the_list_and_nothing_else():
+    """--peer-key-file: the proxy passes a peer request to sala-web without asking first, never to the terminal."""
+    with installed_home(peer=True) as (top, env, port):
+        head, sock = {"X-Sala-Peer-Key": PEER}, str(top / "run" / "sala-web" / "sala-web.sock")
+        assert "@peer header X-Sala-Peer-Key *" in _proxy_file(top)
+        assert "SALA_PEER_KEY_FILE=%s" % (top / "peer.key") in (top / "home/.config/salamander/config").read_text()
+        assert _status(_Unix(sock), "/api/sessions", head) == 200
+        assert _status(_Unix(sock), "/api/tty-auth", head) == 403
+        caddy = os.environ.get("SALA_TEST_CADDY") or shutil.which("caddy")
+        if not caddy:
+            pytest.skip("caddy is needed for the listener's half")
+        tls = ssl.create_default_context(cafile=str(top / "tls.crt"))
+        tls.check_hostname = False
+
+        def https():
+            return http.client.HTTPSConnection("127.0.0.1", port, context=tls, timeout=30)
+
+        # a terminal server that would answer 200: a peer request must never reach it
+        (top / "run" / "sala-web-ttyd").mkdir(mode=0o700, exist_ok=True)
+        env = dict(env, XDG_CONFIG_HOME=str(top / "caddy-config"), XDG_DATA_HOME=str(top / "caddy-data"))
+        log = top / "proxy.log"
+        with log.open("w") as out:
+            config = str(top / "home/.config/sala-member/Caddyfile")
+            proxy = subprocess.Popen([caddy, "run", "--config", config, "--adapter", "caddyfile"],
+                                     env=env, stdout=out, stderr=out)
+        try:
+            _wait(lambda: _status(https(), "/api/sessions", head) == 200, proxy, log)
+            for path in ("/", "/tty/", "/tty/ws", "/api/account", "/static/app.js"):
+                assert _status(https(), path, head) == 403, path
+                assert _status(https(), path, {**GOOD, **head}) == 403, path
+            assert _status(https(), "/api/sessions", {"X-Sala-Peer-Key": "wrong"}) == 401
+            # named in Connection, the header is dropped on the way up: unless the proxy sets it again, the request
+            # walks past forward_auth
+            hop = {"X-Sala-Peer-Key": "wrong", "Connection": "X-Sala-Peer-Key"}
+            for path in ("/api/account", "/static/app.js", "/sw.js", "/manifest.webmanifest", "/api/sessions", "/tty/"):
+                assert _status(https(), path, hop) == 401, path
+            (top / "peer.key").write_text("")
+            assert _status(https(), "/api/sessions", head) == 401
+        finally:
+            proxy.terminate()
+            proxy.wait(20)

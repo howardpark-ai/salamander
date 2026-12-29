@@ -44,6 +44,7 @@ from .account import BROWSER_ROWS
 from .config import board_url, path_prefix, sala_setting
 from .door import is_app_door, is_key_door
 from .owner import proxy_key_matches
+from .peer_guard import is_peer
 from .prefix_header import chat_root_prefix
 from .routes_pages import root_address
 
@@ -137,7 +138,7 @@ class SigninGuard:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
         gated = kind in ("http", "websocket") and self.owners is not None and self.owners.gated()
-        if kind not in ("http", "websocket") or not (gated or stands(Headers(scope=scope))):
+        if kind not in ("http", "websocket") or is_peer(scope) or not (gated or stands(Headers(scope=scope))):
             await self.app(scope, receive, send)
             return
         if kind == "http" and (is_allowed(scope["method"], scope["path"]) or is_allowed_at_door(scope["method"], scope["path"], Headers(scope=scope))

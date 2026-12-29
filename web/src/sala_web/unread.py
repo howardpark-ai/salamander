@@ -42,6 +42,7 @@ agent the endpoint answers `moved: false` and writes nothing, so the page's post
 from __future__ import annotations
 
 import contextlib
+import copy
 import fcntl
 import json
 import logging
@@ -278,14 +279,15 @@ class ReadState:
         e["store"] = True
         return True
 
-    def annotate(self, scopes: list[dict], now_ms: int | None = None) -> None:
+    def annotate(self, scopes: list[dict], now_ms: int | None = None, save: bool = True) -> None:
         """Set `unread_count` (an int) and `unread` (a bool, count > 0) on every session dict of group_sessions()'s result,
-        making the entry of a front agent seen for the first time (read: nothing is unread on first sight)."""
+        making the entry of a front agent seen for the first time (read: nothing is unread on first sight). `save=False`
+        (a peer's read): nothing is kept, in memory or in the file."""
         now = int(time.time() * 1000) if now_ms is None else now_ms
         chat = self._chat()      # read once: only the chat session has store work, the others none
         store_on: bool | None = None
         with self._lock:
-            rows = self._load()
+            rows = self._load() if save else copy.deepcopy(self._load())
             dirty = False
             for sc in scopes:
                 for g in sc["groups"]:
@@ -321,7 +323,7 @@ class ReadState:
                             n = self.replies.count_since(path, e["read"], strict) if path else 0
                         s["unread_count"] = n
                         s["unread"] = n > 0
-            if dirty:
+            if dirty and save:
                 self._save(rows, now)
 
     def unseen_ids(self, name: str, agent_id: str | None = None) -> list[str] | None:

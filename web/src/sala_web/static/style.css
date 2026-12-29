@@ -286,6 +286,14 @@ body.reordering .sess:not(.dragging) { pointer-events: none; }
 .sleeping-note .wake-line.failed { color: var(--waiting); }
 .sleeping-note .wake-btn { margin-top: 4px; }
 /* the band above the composer of a sleeping session: it sleeps and a message wakes it; the wake's own words replace that while it runs or failed */
+/* another machine's session (peers.js): the band stands where the composer's controls were; no Terminal tab */
+body.peer-view #composer > :not(#jump):not(#peer-band), body.peer-view .tabs { display: none !important; }
+.peer-band { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); }
+.peer-band[hidden] { display: none; }
+.peer-band textarea { flex: 1 1 240px; min-width: 0; font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+.peer-text, .peer-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.peer-fold summary { cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
+.peer-cut { color: var(--muted); font-size: 12px; }
 #sleep-band { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--hover); color: var(--text); font-size: 13px; }
 #sleep-band[hidden] { display: none; }

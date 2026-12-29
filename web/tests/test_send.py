@@ -467,3 +467,43 @@ def test_a_send_that_fails_inside_is_logged_as_a_500_with_its_exception(tmux_env
     url = f"/api/s/{tmux_env['pid']}/send"
     assert client.post(url, json={"text": "TYPED-TEXT-9137"}).status_code == 500
     assert _refusals(caplog) == [f"send refused: {url} 500 RuntimeError: it broke over two lines"]
+
+
+# --- another machine's typing (peer_guard.SEND): words into an empty prompt, never a dialog's key or a shell ----------
+
+def _peer_send(env, pid, monkeypatch, tmp_path, text):
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    (tmp_path / "peer-key").write_text("fake-peer-key-for-tests")
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer-key"))
+    body = {"text": text, "sessionId": "aaaaaaaa-0000-0000-0000-000000000000"}
+    client = TestClient(create_app(env["settings"]))
+    return client.post(f"/api/s/{pid}/send", headers={"X-Sala-Peer-Key": "fake-peer-key-for-tests"}, json=body)
+
+
+def test_a_peer_s_words_are_typed_into_an_empty_prompt(tmux_env, monkeypatch, tmp_path):
+    register(tmux_env, tmux_env["pid"], tmux_env["pane"])
+    r = _peer_send(tmux_env, tmux_env["pid"], monkeypatch, tmp_path, "hello from there")
+    assert r.status_code == 200, r.text
+    want = "\x1b[200~hello from there\x1b[201~\n"
+    for _ in range(30):
+        if tmux_env["out"].exists() and tmux_env["out"].read_text() == want:
+            break
+        time.sleep(0.1)
+    assert tmux_env["out"].read_text() == want
+
+
+def test_a_peer_types_nothing_into_a_shell_mode_box(tmux_env, monkeypatch, tmp_path):
+    pid = _respawn(tmux_env, FAKE_SHELL, "fake-shell.sh")
+    r = _peer_send(tmux_env, pid, monkeypatch, tmp_path, "rm -rf x")
+    assert (r.status_code, r.json()["why"]) == (409, "inputBox"), r.text
+    time.sleep(0.5)
+    assert not tmux_env["out"].exists() or tmux_env["out"].read_text() == ""
+
+
+def test_a_peer_types_nothing_where_no_empty_prompt_is_shown(tmux_env, monkeypatch, tmp_path):
+    dialog = "#!/bin/sh\nprintf 'Do you want to proceed?\\n\\n 1. Yes\\n 2. No\\n'\nstty -echo\nexec cat > \"$1\"\n"
+    pid = _respawn(tmux_env, dialog, "fake-dialog.sh")
+    r = _peer_send(tmux_env, pid, monkeypatch, tmp_path, "1")
+    assert (r.status_code, r.json()["why"]) == (409, "inputBox"), r.text
+    time.sleep(0.5)
+    assert not tmux_env["out"].exists() or tmux_env["out"].read_text() == ""

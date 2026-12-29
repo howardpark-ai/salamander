@@ -1,0 +1,13 @@
+# The ssh forward to other machines' listeners (web/docs/spec/peers.md, contrib/peer-forward.py). Installed by hand, on the machine that
+# collects, only where its peers are behind a jump host:
+#   ln -s ~/salamander/web/contrib/sala-peer-forward.service ~/.config/systemd/user/ && systemctl --user enable --now sala-peer-forward
+[Unit]
+Description=ssh forward to sala's peers
+
+[Service]
+ExecStart=/usr/bin/env python3 %h/salamander/web/contrib/peer-forward.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -698,3 +698,8 @@
                                  #   token for a front door) can be added later; the key's own header wins over a line of the same name. Empty: none
 #SALA_AGENT_KEY_TIMEOUT=90       # seconds one ssh call to the board host may take
 #SALA_AGENT_KEY_RETRY=600        # seconds sala watch waits before it tries a failed step again for a renamed session or a left-over key (docs/agent-keys.md, Rename)
+
+# Other machines' sessions on the web screen (web/docs/spec/peers.md, docs/web-proxy.md, The peer key). All off while empty.
+#SALA_PEERS_FILE=                # on the collecting machine: a JSON file naming the other machines, their key and certificate files
+#SALA_PEER_KEY_FILE=             # on a machine that is read: the file with the second key, which opens the reads and nothing else
+#SALA_PEER_SEND=                 # on: plain text may be typed into another machine's session; set on both machines
