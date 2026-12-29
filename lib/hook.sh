@@ -25,7 +25,7 @@
 #   salamander hook ask         PreToolUse hook (matcher "AskUserQuestion", for background `claude -p` runs with SALA_DEFER_QUESTIONS=1):
 #                               defer the call, park the question, answer it on resume (lib/question.sh, lib/question.py)
 #   salamander hook session-start   SessionStart hook (matcher "*", docs/session-registry.md): record a fresh start of
-#                               this pane's session in the registry: source clear → why clear, resume → resume, startup → start,
+#                               this pane's session in the registry: source clear → why clear, resume or fork → resume, startup → start,
 #                               compact → nothing recorded. The row is SALA_SESSION_ID (spawn puts it in the pane's shell, so every claude started
 #                               there inherits it) — but only for the claude IN that row's own pane (the fleet's tmux server, TMUX_PANE the
 #                               row's first pane: a throwaway on a private server, in another session, pane or window, or outside tmux
@@ -401,7 +401,7 @@ case "${1:-}" in
         exit 0 ;;
     session-start)
         # SessionStart (phase 2): the explicit signal that a pane's session began a conversation. The hook input carries
-        # session_id (the conversation, a claude session id), source (startup | resume | clear | compact) and cwd. It must never fail
+        # session_id (the conversation, a claude session id), source (startup | resume | clear | compact | fork) and cwd. It must never fail
         # a start, and a SessionStart hook's stdout is added to the model's context, so all output goes to /dev/null except the context
         # lines named in the usage text above, and the exit status is 0 on every path. Nothing runs for compact (the conversation is the same) but a waiting lane note, nor for a headless `claude -p`
         # (CLAUDE_CODE_ENTRYPOINT=sdk-cli: a run a session starts inherits SALA_SESSION_ID, and is not the session). The same goes for
@@ -420,7 +420,7 @@ if isinstance(s, str) and isinstance(src, str) and re.fullmatch(r"[0-9A-Za-z_-]{
 PY
         _out=$(printf '%s' "$_in" | python3 -I -S -c "$_py" 2>/dev/null) || exit 0
         IFS=$'\t' read -r _sid _src <<< "$_out"
-        case "${_src:-}" in clear) _why=clear ;; resume) _why=resume ;; startup) _why=start ;; compact) _why="" ;; *) exit 0 ;; esac
+        case "${_src:-}" in clear) _why=clear ;; resume|fork) _why=resume ;; startup) _why=start ;; compact) _why="" ;; *) exit 0 ;; esac
         [ -n "${_sid:-}" ] || exit 0
         if [ -z "$_why" ]; then                   # compact: the same conversation, nothing to record; a lane note no turn has had yet is said again
             [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/salamander/lane-ran/$_sid.next" ] || exit 0
