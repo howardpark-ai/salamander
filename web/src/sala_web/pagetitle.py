@@ -43,6 +43,17 @@ STACKSHOT_ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' 
                   "%3Crect width='64' height='64' rx='14' fill='%231f1f21'/%3E"
                   "%3Cpath d='M15 34l12 12 22-26' fill='none' stroke='%23f0a06a' stroke-width='8' "
                   "stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+# the installed app on stackshot's address: these keys replace the manifest file's, its identity keys (id, start_url,
+# scope) never. The icons are the tab icon (full-bleed for "maskable": the launcher cuts its own shape) and the home
+# screen's
+_APP_SVG = STACKSHOT_ICON.replace("viewBox", "width='512' height='512' viewBox")
+STACKSHOT_APP = {"name": "stackshot", "short_name": "stackshot", "icons": [
+    {"src": _APP_SVG, "sizes": "any", "type": "image/svg+xml"},
+    {"src": "static/icons/stackshot-apple-touch-icon.png", "sizes": "180x180", "type": "image/png"},
+    {"src": _APP_SVG.replace(" rx='14'", ""), "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"}]}
+# static/sw.js's name and icon of a notification; an image there cannot be SVG
+_WORKER_APP = 'const APP = { name: "sala", icon: "static/icons/icon-192.png" };'
+_STACKSHOT_WORKER_APP = 'const APP = { name: "stackshot", icon: "static/icons/stackshot-apple-touch-icon.png" };'
 _ICON_LINK = re.compile(r'<link rel="icon" href="data:image/svg\+xml,[^"]*">')
 _TOUCH_ICON = re.compile(r"static/icons/(apple-touch-icon\.png)")
 # where static/'s pages say sala at the top
@@ -79,6 +90,11 @@ def as_site(page_html: str) -> str:
     for old, new in _NAMES:
         page_html = page_html.replace(old, new)
     return page_html
+
+
+def worker_as_site(script: str) -> str:
+    """static/sw.js as served on stackshot's address: its notifications carry stackshot's name and icon."""
+    return script.replace(_WORKER_APP, _STACKSHOT_WORKER_APP)
 
 
 @lru_cache(maxsize=8)

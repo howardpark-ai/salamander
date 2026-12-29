@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import dataclasses
 import html
+import json
 import re
+import shutil
+import subprocess
 
 import pytest
 from starlette.routing import Route
@@ -172,3 +175,67 @@ def test_a_prefix_set_beside_a_board_is_stackshots_address_and_a_prefix_alone_is
     assert wrong("stackshot", client.get("/overview").text) == ""
     monkeypatch.delenv("SALA_BOARD_URL")
     assert wrong("sala", client.get("/overview").text) == ""
+
+
+def manifest(client, headers) -> dict:
+    r = client.get("/manifest.webmanifest", headers=headers)
+    assert r.headers["content-type"].startswith("application/manifest+json")
+    assert r.headers["cache-control"] == "no-cache"
+    return r.json()
+
+
+def test_salas_own_address_serves_the_manifest_and_the_worker_as_written(client):
+    for path, name in (("/manifest.webmanifest", "manifest.webmanifest"), ("/sw.js", "sw.js")):
+        assert client.get(path).content == (A.STATIC / name).read_bytes(), path
+
+
+# what an installed app is known by (its id, else its start_url) and what its window holds: as they were before the name
+IDENTITY = {"stackshot": {"id": "/sessions/", "start_url": "/chat", "scope": "/"},
+            "stackshot-under": {"start_url": "./", "scope": "./"}}
+
+
+@pytest.mark.parametrize("address", list(IDENTITY))
+def test_the_app_installed_from_stackshots_address_is_named_stackshot_and_keeps_its_identity(client, address):
+    m = manifest(client, ADDRESSES[address])
+    assert (m["name"], m["short_name"]) == ("stackshot", "stackshot")
+    assert {k: m[k] for k in ("id", "start_url", "scope") if k in m} == IDENTITY[address]
+    for icon in m["icons"]:
+        src = icon["src"]
+        if src.startswith("data:"):
+            assert "%23f0a06a" in src and "M15 34l12 12 22-26" in src, src   # stackshot's check, not sala's glyph
+        else:
+            assert src == "static/icons/stackshot-apple-touch-icon.png"
+            assert client.get("/" + src, headers=ADDRESSES[address]).headers["content-type"] == "image/png"
+    assert {i.get("purpose", "any") for i in m["icons"]} == {"any", "maskable"}
+
+
+# the served worker with no browser: what it shows for each push
+WORKER = r"""
+const handlers = {}, shown = [];
+globalThis.self = {
+  addEventListener: (name, f) => { handlers[name] = f; }, skipWaiting: () => {}, clients: { claim: async () => {} },
+  registration: { showNotification: async (title, o) => shown.push([title, o.icon]), getNotifications: async () => [] },
+};
+eval(require("fs").readFileSync(0, "utf8"));
+(async () => {
+  for (const m of [{}, { title: "sala", body: "New reply" }, { title: "demo-other", body: "done" }]) {
+    let p;
+    handlers.push({ data: { json: () => m }, waitUntil: (x) => { p = x; } });
+    await p;
+  }
+  console.log(JSON.stringify(shown));
+})();
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+@pytest.mark.parametrize("address,app,icon", [
+    ("sala", "sala", "static/icons/icon-192.png"),
+    ("stackshot", "stackshot", "static/icons/stackshot-apple-touch-icon.png"),
+    ("stackshot-under", "stackshot", "static/icons/stackshot-apple-touch-icon.png")])
+def test_a_notification_names_and_draws_the_app_of_the_address(client, address, app, icon):
+    r = client.get("/sw.js", headers=ADDRESSES[address])
+    assert r.headers["content-type"].startswith("text/javascript") and r.headers["cache-control"] == "no-cache"
+    out = subprocess.run(["node", "-e", WORKER], input=r.text, capture_output=True, text=True, timeout=30,
+                         check=True).stdout
+    assert json.loads(out) == [[app, icon], [app, icon], ["demo-other", icon]]
