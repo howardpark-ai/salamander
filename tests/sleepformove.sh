@@ -4,8 +4,8 @@
 # claude and a fake VM (a TLS server of this suite's own on 127.0.0.1):
 #  - refused, with nothing queued and nothing changed: no words (or a reason in their place), a taken name, an unknown VM, a VM that does not answer, a busy
 #    session, more than one name; SALA_MOVE from the caller's environment lets no front agent through; a sleep without --for-move still refuses it;
-#  - with the words one operation is queued, its runner puts the front agent to sleep, and a waiting stackshot line does not wake it while the move mark is fresh;
-#    an ordinary sleeper with a line, and this one once the mark is an hour old, are woken as before; `wake` takes the mark off.
+#  - with the words one operation is queued, its runner puts the front agent to sleep, and a waiting stackshot line never wakes it;
+#    an ordinary sleeper with a line is woken as before; `wake` takes the mark off.
 # Usage: bash tests/sleepformove.sh   (exit 0 = pass)
 unset SALA_MASTER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_SLEEP_DIR SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_SESSION_ID SALA_STACKSHOT_INBOX \
       SALA_STACKSHOT_DIR SALA_STACKSHOT_CLIENT SALA_OP_ID SALA_OP_FROM SALA_CHAT_SESSION SALA_MOVE SALA_PEERS_FILE
@@ -119,9 +119,9 @@ printf '{"to":"sala-test-front","text":"hello"}\n' > "$SALA_STACKSHOT_INBOX/msg/
 printf '{"to":"sala-test-back","text":"hello"}\n' > "$SALA_STACKSHOT_INBOX/msg/m2.json"
 run watch --wake --dry-run
 ! has "$OUT" sala-test-front && has "$OUT" sala-test-back && ok "the sleeper on its way is not woken; an ordinary sleeper is" || bad "wake dry: $OUT"
-touch -d '2 hours ago' "$SALA_SLEEP_DIR.moving/$UF"
+touch -d '2 days ago' "$SALA_SLEEP_DIR.moving/$UF"
 run watch --wake --dry-run
-has "$OUT" sala-test-front && ok "an hour on, a move given up: woken like any sleeper" || bad "expired: $OUT"
+! has "$OUT" sala-test-front && ok "two days on: still not woken for a line" || bad "old mark: $OUT"
 run wake sala-test-front
 [ "$RC" = 0 ] && [ ! -e "$SALA_SLEEP_DIR.moving/$UF" ] && [ ! -e "$SALA_SLEEP_DIR/$UF" ] && ok "wake takes the move mark off" || bad "wake: rc=$RC $OUT"
 
