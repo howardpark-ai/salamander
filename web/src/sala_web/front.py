@@ -158,7 +158,8 @@ class RefusedWrites:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
         query = dict(parse_qsl(scope.get("query_string", b"").decode("latin-1")))
-        theirs = scope["type"] == "http" and scope["method"] != "GET" and path.startswith("/api/") and "host" in query and bool(VM.chat_names())
+        theirs = (scope["type"] == "http" and scope["method"] != "GET" and path.startswith("/api/") and "host" in query
+                  and bool(VM.chat_names()))
         if not theirs:
             await self.app(scope, receive, send)
             return

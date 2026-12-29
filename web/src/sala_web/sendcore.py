@@ -93,7 +93,8 @@ def send_core(st, settings):
         if not S.is_same_or_descendant(s.pid, ppid):
             return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent", why="noPane"), None
         captured = await T.capture(settings, pane)
-        at_prompt = T.input_box(captured)[0] in (("empty", "text") if chat_on() else ("empty",))   # off: the box is never read back
+        # off: the box is never read back
+        at_prompt = T.input_box(captured)[0] in (("empty", "text") if chat_on() else ("empty",))
         if plain_only and (T.overlay(captured) or T.shell_mode(captured) or not at_prompt):
             return _err(409, "the session is not at an empty prompt; nothing typed", why="inputBox"), None
         # the pane's mod, when it answers, says what the prompt box holds and whether a dialog holds the keys: the box is then

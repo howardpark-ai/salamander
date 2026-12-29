@@ -238,7 +238,8 @@ class Collector:
                 raise Failed("off" if status == 401 else "refused")
             foreign = self.foreign(peer) if peer.label in VM.chat_names() else set()
             rows = clean_rows(doc)
-            kept = [r for r in clean_rows(own_rows(doc, peer.label) if foreign or peer.label in VM.chat_names() else doc) if r["sessionId"] not in foreign]
+            ours = own_rows(doc, peer.label) if foreign or peer.label in VM.chat_names() else doc
+            kept = [r for r in clean_rows(ours) if r["sessionId"] not in foreign]
             if len(kept) < len(rows):
                 log.warning("peer list peer=%s dropped %d rows with another machine's id",
                             peer.label, len(rows) - len(kept))
@@ -299,7 +300,8 @@ class Collector:
         return {
             "on": bool(peers),
             "send": bool(peers) and send_on(),
-            "peers": [{"name": p.label, "error": self._failed.get(p), **({"chat": True} if p.label in VM.chat_names() else {})}
+            "peers": [{"name": p.label, "error": self._failed.get(p),
+                       **({"chat": True} if p.label in VM.chat_names() else {})}
                       for p in peers],
             "rows": rows,
         }
