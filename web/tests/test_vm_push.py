@@ -1,0 +1,320 @@
+"""Phone notifications for sessions on another machine (vmpush.py): the far machine's read, this side's asks and rings.
+The far machine is either a fake
+server on loopback or a real sala-web app behind the peer key; the push service is test_push's. All values are made
+up."""
+
+import asyncio
+import json
+import os
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+import uvicorn
+from starlette.testclient import TestClient
+
+from sala_web import notify as NF
+from sala_web import tmuxio as T
+from sala_web import vmpush as VP
+from sala_web.app import create_app
+
+from test_push import NAME, PushService, Rig
+
+KEY = "made-up-vm-key"
+HEAD = {"X-Sala-Peer-Key": KEY}
+
+
+@pytest.fixture
+def service():
+    s = PushService()
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def here(tmp_path, monkeypatch, service):
+    """The page's machine: it has a subscription and no reply of its own."""
+    rig = Rig(tmp_path / "here", monkeypatch, service)
+    rig.subscribe()
+    return rig
+
+
+def far_event(rig, key="r-1", **more) -> dict:
+    return {
+        "id": key,
+        "agent": "ag1",
+        "chat": False,
+        "kind": "reply",
+        "message": key,
+        "who": "quay",
+        "line": "The build is done.",
+        "ts": int(rig.clock * 1000),
+        **more,
+    }
+
+
+def tick(rig, vms, later: float = 1.0) -> list[dict]:
+    rig.clock += later
+    before = len(rig.service.got)
+    rig.notifier.tick([], ("",), vms)
+    return [rig.browser.read(body) for _, _, body in rig.service.got[before:]]
+
+
+class FakeVM:
+    def __init__(self, events=(), delay: float = 0.0):
+        fake = self
+        self.events, self.delay, self.asked, self.release = list(events), delay, [], threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                fake.asked.append((self.path, self.headers.get("X-Sala-Peer-Key")))
+                if fake.delay:
+                    fake.release.wait(fake.delay)
+                body = json.dumps({"events": fake.events}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def configure(rig, tmp_path, monkeypatch, **urls):
+    (tmp_path / "vm.key").write_text(KEY + "\n")
+    doc = {
+        "vms": [{"name": n.replace("_", "-"), "url": u, "key_file": str(tmp_path / "vm.key")} for n, u in urls.items()]
+    }
+    (tmp_path / "vms.json").write_text(json.dumps(doc))
+    monkeypatch.setenv(VP.FILE_ENV, str(tmp_path / "vms.json"))
+
+
+# ── this side ────────────────────────────────────────────────────────────────
+def test_a_reply_there_rings_once_and_its_tap_opens_that_session(here):
+    assert tick(here, {"vm-a": []}) == []
+    event = far_event(here)
+    (got,) = tick(here, {"vm-a": [event]})
+    assert (got["title"], got["body"], got["tag"]) == ("quay", "The build is done.", "sala-chat:vm-a:ag1")
+    assert got["url"] == "s/ag1?host=vm-a&notice=r-1#m=r-1"
+    assert tick(here, {"vm-a": [event]}) == []
+    assert tick(here, {"vm-a": []}) == []  # an outage
+    assert tick(here, {"vm-a": [event]}) == []  # and the same answer after it
+    here.notifier = NF.Notifier(here.settings, here.store, here.presence, now=lambda: here.clock, grace=0)  # a restart
+    assert tick(here, {"vm-a": [event]}) == []
+
+
+def test_the_chat_session_there_opens_as_its_chat(here):
+    tick(here, {"vm-a": []})
+    (got,) = tick(here, {"vm-a": [far_event(here, chat=True)]})
+    assert got["url"] == "chat?host=vm-a&notice=r-1#m=r-1"
+
+
+def test_two_machines_with_the_same_ids_both_ring(here):
+    tick(here, {"vm-a": [], "vm-b": []})
+    event = far_event(here)
+    got = tick(here, {"vm-a": [event], "vm-b": [event]})
+    assert sorted(m["tag"] for m in got) == ["sala-chat:vm-a:ag1", "sala-chat:vm-b:ag1"]
+
+
+def test_what_a_machine_holds_when_it_is_first_configured_is_no_news(here):
+    old = far_event(here)
+    assert tick(here, {"vm-a": [old]}, later=60) == []
+
+
+def test_a_reply_made_while_the_machine_could_not_be_reached_rings_when_it_answers(here):
+    tick(here, {"vm-a": []})
+    here.clock += 30
+    event = far_event(here)
+    assert tick(here, {"vm-a": []}, later=3600) == []
+    assert len(tick(here, {"vm-a": [event]})) == 1
+
+
+@pytest.mark.parametrize("setting, kind", [({"scheduled": "off"}, "scheduled"), ({"replies": "off"}, "reply")])
+def test_this_side_s_settings_decide_what_rings(here, setting, kind):
+    tick(here, {"vm-a": []})
+    here.set(**setting)
+    assert tick(here, {"vm-a": [far_event(here, kind=kind)]}) == []
+
+
+def test_their_words_are_cut_and_hold_no_address_or_tag():
+    ok = {
+        "id": "r-1",
+        "agent": "ag1",
+        "kind": "reply",
+        "ts": 5,
+        "line": "see https://evil.example/x <img src=x> now\u202e\n" + "y" * 500,
+        "who": "w" * 500,
+        "url": "https://evil.example",
+        "message": "../../x",
+    }
+    (got,) = VP.clean({"events": [ok]})
+    assert got["line"].startswith("see now y") and len(got["line"]) <= NF.LINE_MAX and "\u202e" not in got["line"]
+    assert len(got["who"]) <= VP.WHO_MAX and got["message"] is None and "url" not in got
+    bad = [
+        {**ok, "id": "a/b"},
+        {**ok, "agent": "a?host=x"},
+        {**ok, "kind": "yourmove"},
+        {**ok, "ts": "5"},
+        {**ok, "line": "https://only.example"},
+        7,
+    ]
+    assert VP.clean({"events": bad}) == []
+    assert len(VP.clean({"events": [{**ok, "id": f"r-{n}"} for n in range(1000)]})) == VP.MAX_EVENTS
+    with pytest.raises(ValueError):
+        VP.clean({"events": "x"})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://192.0.2.5:8000",
+        "http://example.com:80",
+        "https://127.0.0.1:1",
+        "http://127.0.0.1",
+        "http://127.0.0.1:1/x",
+        "http://u@127.0.0.1:1",
+    ],
+)
+def test_the_key_goes_to_a_loopback_port_alone(tmp_path, monkeypatch, here, url):
+    configure(here, tmp_path, monkeypatch, vm_a=url)
+    assert VP.configured() == []
+
+
+def test_with_no_machine_configured_nothing_is_asked_or_kept(here, monkeypatch):
+    monkeypatch.delenv(VP.FILE_ENV, raising=False)
+
+    async def run():
+        return VP.Watch().poll("chat")
+
+    assert asyncio.run(run()) == {}
+    tick(here, {})
+    assert "vms" not in json.loads(here.notifier.path.read_text())
+
+
+def test_a_slow_machine_and_a_dead_one_hold_nothing_back(tmp_path, monkeypatch, here):
+    good, slow = FakeVM([far_event(here)]), FakeVM(delay=30)
+    try:
+        configure(here, tmp_path, monkeypatch, vm_slow=slow.url, vm_dead="http://127.0.0.1:1", vm_good=good.url)
+
+        async def run():
+            watch = VP.Watch()
+            began = time.monotonic()
+            watch.poll("chat")
+            assert time.monotonic() - began < 0.5  # a poll starts the asks and waits for none
+            got = {}
+            while not got.get("vm-good"):
+                assert time.monotonic() - began < 4
+                await asyncio.sleep(0.05)
+                got = watch.poll("mine")
+            assert got["vm-slow"] == [] and got["vm-dead"] == []
+            assert len(slow.asked) == 1  # no second ask while one is out
+            watch.stop()
+            slow.release.set()
+            return got
+
+        got = asyncio.run(run())
+        assert [e["id"] for e in got["vm-good"]] == ["r-1"]
+        assert good.asked[0] == ("/api/push/events?replies=chat", KEY)
+    finally:
+        good.close()
+        slow.close()
+
+
+# ── the far side, a real app behind the peer key ─────────────────────────────
+@pytest.fixture
+def far(tmp_path, monkeypatch, service):
+    rig = Rig(tmp_path / "far", monkeypatch, service)
+    rig.clock = time.time()
+    (tmp_path / "peer-key").write_text(KEY + "\n")
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer-key"))
+    rig.app = create_app(rig.settings)
+    rig.app.state.shutting_down.set()
+    rig.client = TestClient(rig.app)
+    return rig
+
+
+def test_words_sent_from_the_page_are_typed_as_the_owner_s_own(far, monkeypatch):
+    """A turn there is the owner's when the line holds what was typed and no mark of sala's: a peer's send pastes the
+    words as they are."""
+    pasted = []
+
+    async def pane_pid(*a):
+        return os.getpid()
+
+    async def capture(*a):
+        return ""
+
+    async def paste(settings, pane, text):
+        pasted.append(text)
+        raise T.TmuxError("stop here")
+
+    for name, fake in (("pane_pid", pane_pid), ("capture", capture), ("paste", paste)):
+        monkeypatch.setattr(T, name, fake)
+    monkeypatch.setattr(T, "input_box", lambda captured: ("empty", ""))
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    far.client.post(
+        f"/api/s/{os.getpid()}/send",
+        headers=HEAD,
+        json={"text": "is it done?", "sessionId": "11111111-2222-3333-4444-555555555555"},
+    )
+    assert pasted == ["is it done?"]
+
+
+def test_the_far_read_answers_a_reply_to_the_owner_and_nothing_of_another_turn(far):
+    far.delivered("please look")
+    far.reply("I looked at it.")
+    assert far.client.get("/api/push/events", headers=HEAD).json() == {"events": []}
+    far.clock = time.time()
+    far.typed("is it done?")
+    message = far.reply("[answer] It is done.\n\nMore text that no notification shows.")
+    far.hooks_passed()
+    first = far.client.get("/api/push/events", headers=HEAD).json()["events"]
+    (event,) = first
+    assert set(event) == {"id", "kind", "agent", "chat", "message", "who", "line", "ts"}
+    assert (event["id"], event["agent"], event["kind"], event["line"]) == (message, NAME, "reply", "It is done.")
+    assert far.client.get("/api/push/events", headers=HEAD).json()["events"] == first  # asked again, it still says it
+    assert far.client.get("/api/push/events", headers={"X-Sala-Peer-Key": "wrong"}).status_code == 401
+    assert far.client.get("/api/push/events?replies=every", headers=HEAD).status_code == 400
+    assert not (far.settings.state_dir / NF.STATE_FILE).exists()
+
+
+@contextmanager
+def served(app):
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", lifespan="off"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        until = time.monotonic() + 10
+        while not server.started:
+            assert time.monotonic() < until
+            time.sleep(0.02)
+        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+def test_a_reply_on_a_real_far_app_is_fetched_and_rings_here(tmp_path, far, here):
+    here.clock = time.time()
+    tick(here, {"vm-a": []})
+    far.clock = here.clock + 2
+    far.typed("is it done?")
+    far.reply("[answer] It is done.")
+    far.hooks_passed()
+    (tmp_path / "vm.key").write_text(KEY)
+    with served(far.app) as url:
+        events = VP.fetch(VP.VM("vm-a", "127.0.0.1", int(url.rsplit(":", 1)[1]), str(tmp_path / "vm.key")), "chat")
+    (got,) = tick(here, {"vm-a": events}, later=5)
+    assert (got["title"], got["body"]) == (NAME, "It is done.")
+    assert got["url"].startswith(f"s/{NAME}?host=vm-a&notice=")

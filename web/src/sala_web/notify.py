@@ -306,7 +306,7 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
             out["id"] = e["id"]      # the message the tap opens the chat at (also in the url's fragment)
             # a query no other page has: a link that differs from the open page by its fragment alone loads nothing, and the Android app waits for a load
             path, _, fragment = e["url"].partition("#")
-            out["url"] = f"{path}?notice={quote(e['id'], safe='')}#{fragment}"
+            out["url"] = f"{path}{'&' if '?' in path else '?'}notice={quote(e['id'], safe='')}#{fragment}"
         if e.get("board") and e.get("item"):
             shell = shell_address(e["board"], e["item"]) if framed else ""
             if shell:
@@ -349,9 +349,11 @@ class Notifier:
         self.path.unlink(missing_ok=True)
 
     # ---- one tick ----
-    def tick(self, items: list[dict] | None, boards: list[str] | tuple[str, ...] = ("",)) -> None:
+    def tick(self, items: list[dict] | None, boards: list[str] | tuple[str, ...] = ("",),
+             vms: dict[str, list[dict]] | None = None) -> None:
         """`items`: the Your move list as YourMoveCache.watched gives it (None when it cannot be read now). `boards`: the boards that list
-        holds, as YourMoveCache.boards_read names them."""
+        holds, as YourMoveCache.boards_read names them. `vms`:
+        the other machines configured and what each last answered (vmpush.Watch.poll)."""
         if not self.store.subscriptions():
             self._forget()
             return
@@ -362,6 +364,7 @@ class Notifier:
         withdrawn = self._take_back(state, items, boards)      # before the events: an item that comes back is new to them
         prefs = read_prefs()
         events = self._item_events(state, items, boards, prefs) + self._reply_events(state, prefs)
+        events += self._vm_events(state, vms or {}, prefs)
         quiet_now = in_quiet(prefs.quiet, self.now())
         if quiet_now:
             for e in events:
@@ -595,6 +598,32 @@ class Notifier:
                 self._seen[s.session_id] = stamp
         return list({e["tag"]: e for e in out}.values())     # a conversation has one notification: its newest
 
+    def _vm_events(self, state: dict, vms: dict[str, list[dict]], prefs: Prefs) -> list[dict]:
+        """The events of the replies on other machines that have not rung. A reply is done under "vm:<name>:<id>", saved
+        with the others, so neither a restart here or there nor an outage rings it twice. What a machine holds when it
+        is first configured is not news; a name is never forgotten, so a file that cannot be read for a while loses
+        nothing."""
+        if not vms:
+            return []
+        first = state.setdefault("vms", {})
+        out = []
+        for name, events in vms.items():
+            floor = max(state["since"], first.setdefault(name, self.now()), self.now() - MAX_AGE_S)
+            for e in events:
+                key, at = f"vm:{name}:{e['id']}", e["ts"] / 1000
+                if at < floor or key in state["done"]:
+                    continue
+                state["done"][key] = at
+                if not (prefs.scheduled if e["kind"] == "scheduled" else prefs.replies != "off"):
+                    continue
+                url = f"{'chat' if e['chat'] else 's/' + quote(e['agent'], safe='')}?host={name}"
+                event = {"kind": e["kind"], "key": key, "tag": f"sala-chat:{name}:{e['agent']}", "url": url,
+                         "who": e["who"] or name, "line": e["line"]}
+                if e["message"]:
+                    event.update(id=e["message"], url=f"{url}#m={quote(e['message'], safe='')}")
+                out.append(event)
+        return out
+
     def _by_store(self, s, prefs: Prefs) -> bool:
         """Whether the chat session's replies come from the chat store (the cards, files and error lines of its turns still come from the transcript)."""
         if prefs.replies != "chat" or not SR.is_ref(s, chat_session()) or not CU.from_store(self.settings.sala_state_dir):
@@ -823,18 +852,21 @@ class Notifier:
         return event
 
 
-async def notify_loop(st, notifier: Notifier) -> None:
+async def notify_loop(st, notifier: Notifier, watch=None) -> None:
     """Started by app.py's lifespan; ended by `st.shutting_down` and `st.push_stop`."""
     while not st.shutting_down.is_set():
         try:
             # the list's cache starts its own refresh on the running loop, so it is read here and not in the thread
-            items, boards = None, []
+            items, boards, vms = None, [], None
             if notifier.store.subscriptions():
                 items, boards = st.your_move_cache.watched(), st.your_move_cache.boards_read()
-            await run_in_threadpool(notifier.tick, items, boards)
+                vms = watch.poll(read_prefs().replies) if watch else None     # never waits for a machine
+            await run_in_threadpool(notifier.tick, items, boards, vms)
         except Exception as e:
             log.warning("push: %s", type(e).__name__)
         try:
             await asyncio.wait_for(st.push_stop.wait(), TICK_S)
         except asyncio.TimeoutError:
             pass
+    if watch:
+        watch.stop()

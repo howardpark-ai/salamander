@@ -1,5 +1,5 @@
-"""The peer key (docs/web-proxy.md, *The peer key*): another machine of the same person reads this one's session list
-and chats, and nothing else.
+"""The peer key (docs/web-proxy.md, *The peer key*): another machine of the same person reads this one's session list,
+chats and the replies that ring, and nothing else.
 
 A request that carries the header `X-Sala-Peer-Key` is a peer request, whatever else it carries, and is judged here
 alone:
@@ -60,6 +60,7 @@ ALLOWED = frozenset(
         ("GET", "/api/s/{pid:int}/transcript"),  # a live session's conversation
         ("GET", "/api/sleeping/{name}/transcript"),  # a sleeping session's
         ("GET", "/api/chat/thread"),  # the chat session's thread
+        ("GET", "/api/push/events"),  # the replies that ring, for the other machine's notifier (vmpush.py)
     }
 )
 

@@ -73,6 +73,7 @@
 | `GET /api/push/key` | `{"publicKey"}`: the server's VAPID public key, made on the first ask |
 | `POST /api/push/subscribe` | `{"subscription", "lang", "app"}`: saves this browser's push subscription, or with `"app": true` the Android app's (https endpoints only) → `{ok, saved}`; `saved` is false for a phone browser while the app has notifications (*Notifications*, *One ring a phone*) |
 | `POST /api/push/unsubscribe` | `{"endpoint"}`: removes it |
+| `GET /api/push/events?replies=chat\|mine\|all\|off` | `{"events"}`: the replies here that ring, the newest of each conversation, for another machine's notifier (*Notifications*, *Sessions on another machine*); the owner, or the peer key |
 | `GET /api/push/gone` | `{"gone": [tag]}`: the tags of the notifications withdrawn lately |
 | `POST /api/push/presence` | `{"page", "visible"}`: a page says it is visible; nothing is pushed while one is, and a deploy waits to restart the app. A page whose stream is up sends it when the stream asks, and the open stream stands for the deploy |
 | `PUT /api/prefs` | merge the given keys into them, as `application/json`; returns the result |

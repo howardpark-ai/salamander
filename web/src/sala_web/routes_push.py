@@ -11,6 +11,10 @@ the owner's.
                                 socket, which deploy.sh reads before it restarts the app (no route gives it out)
   GET  /api/push/gone           {"gone": [str]}: the tags of the notices withdrawn lately (pushwithdraw.py)
 
+  GET  /api/push/events         {"events": [...]}: the replies here that ring, for another machine's notifier (vmpush.py); also the
+                                peer key's
+                                (peer_guard.py), which every other route of this file refuses
+
 A subscribe with "withdraw": true beside "app" is an app that takes withdrawals.
 
 A saved subscription also holds the identity of the request that saved it (owner.Owner.email_of, never a field of the body), when the request has one. Only while the
@@ -25,17 +29,20 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import vmpush as VP
 from . import webpush as WP
 from .owner import proxy_key_matches
 from .apphelpers import _err, log
 from .config import board_origins
 from .notify import mark_viewed
+from .peer_guard import is_peer
 
 NO_STORE = {"Cache-Control": "no-store"}
 
 
 def routes(notifier, owned, read_json_post, owners=None) -> list[Route]:
     store, presence = notifier.store, notifier.presence
+    reader = VP.Reader(notifier.settings, notifier.now)
 
     async def body_of(request: Request) -> dict | Response:
         body = await read_json_post(request)
@@ -104,7 +111,19 @@ def routes(notifier, owned, read_json_post, owners=None) -> list[Route]:
     async def gone(request: Request) -> Response:
         return JSONResponse({"gone": await run_in_threadpool(notifier.gone)}, headers=NO_STORE)
 
+    async def events(request: Request) -> Response:
+        mode = request.query_params.get("replies", "chat")
+        if mode not in VP.MODES:
+            return _err(400, "replies is chat, mine, all or off")
+        return JSONResponse({"events": await run_in_threadpool(reader.events, mode)}, headers=NO_STORE)
+
+    owners_events = owned(events)
+
+    async def peer_or_owner(request: Request) -> Response:
+        return await (events if is_peer(request.scope) else owners_events)(request)
+
     return [
+        Route(VP.ROUTE, peer_or_owner),
         Route("/api/push", owned(state)),
         Route("/api/push/gone", owned(gone)),
         Route("/api/push/key", owned(key)),
