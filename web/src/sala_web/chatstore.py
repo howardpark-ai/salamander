@@ -1034,7 +1034,7 @@ def _sent_covers(sends: list[dict], text: str) -> bool:
 
 def write_send(root: Path, session: str, body: str, *, send: str, owner: str, interim: bool = False, soon: bool = False, reason: str = "",
                to_id: str = "", zone=None, ts_ms: int | None = None, transcript: Path | None = None, replaces: tuple = (), same_topic: tuple = (),
-               other_topic: tuple = (), read_ms: int | None = None) -> tuple[str, bool]:
+               other_topic: tuple = (), read_ms: int | None = None, tapped: int | None = None) -> tuple[str, bool]:
     """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: promise record ids, comma-separated; each
     open one of this session goes in `kept` (it closes when the chat draws the line), the others in `reply_to`, comma-separated. `interim` opens a promise record with the line. The same words already
     sent in this turn with the same `to_id` ids, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
@@ -1043,7 +1043,12 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     number in `replaces`, `same_topic` or `other_topic`, else Unread. A replaced one that is unread is folded (deliveryqueue.fold) and the promises it kept go to
     the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer
     slips in between. A read number in `same_topic` or `other_topic` says nothing: it is dropped, never refused, and the
-    line counts those in `read_left_out`."""
+    line counts those in `read_left_out`.
+    TAPPED. `tapped`: the number of a stored draft the owner tapped (`writing`); this message is its fresh writing. It
+    shows at once, keeps the open promises the
+    drafts of that tap kept, and those drafts are then superseded and folded: never drawn, listed or counted."""
+    if interim and tapped is not None:
+        raise ValueError("an 'on it' is no fresh writing: give --tapped to the answer itself")
     if interim and replaces:
         raise ValueError("an 'on it' replaces nothing: give --replaces to the answer itself")
     to_ids = list(dict.fromkeys(i for i in to_id.split(",") if i))
@@ -1097,6 +1102,9 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         except Exception as e:      # as above
             log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
 
+    pending = writing(root, session, transcript, ts_ms / 1000)      # read before the lock, as `marks`
+    tap: list = []      # the tap `tapped` names, found under the lock
+
     def repeats(r: dict) -> bool:
         named = {k for k in r.get("kept") or [] if k not in ids_of(r, "inherited")}      # a promise taken over from a folded answer is no --to
         named.update(filter(None, str(r.get("reply_to") or "").split(",")))
@@ -1119,7 +1127,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         owed = _scheduled_line(raw) if scheduled else _owed(raw, returned)
         if owed and summary:
             extra["summary_of"] = owed
-        if scheduled or owed or _at_once(root, session, raw, code, ts_ms, marks):
+        if tapped is not None or scheduled or owed or _at_once(root, session, raw, code, ts_ms, marks):
             extra["at_once"] = True
         return None
 
@@ -1137,8 +1145,22 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             return state == DQ.WAITING or state == DQ.SHOWN and read_ms is not None and r["ts"] > read_ms
         named_beside = {*same_topic, *other_topic}
         read = {n for n in named_beside if states.get(sends[n]["id"]) == DQ.SHOWN and not unseen(sends[n])}
+        group: list[dict] = []
+        if tapped is not None:
+            draft = next((r for r in rows if r.get("seq") == tapped and r.get("kind", "text") == "text"), None)
+            tap[:] = [t for t in SUP.taps(root) if draft and draft["id"] in t[1]][-1:]
+            if draft is None or not tap:
+                raise NoSuchSend(f"no draft the owner tapped has the number {tapped}")
+            if draft["id"] in SUP.uuids(root):
+                raise ValueError(f"draft {tapped} was written afresh already: nothing more is owed for it")
+            group = [r for r in rows if r["id"] in tap[0][1]]
+        drafts = {r["id"] for r in group}
+        for n in replaces:
+            if sends[n]["id"] in pending | drafts:
+                raise ValueError(f"number {n} is a draft the owner tapped, which is never shown: send its fresh writing with --tapped {n}, "
+                                 "not --replaces")
         answers = [r for r in sends.values() if r.get("label") != "pre-answer"]      # an "on it" is no answer: nothing has to be said about it
-        missing = [r for r in answers if unseen(r) and r["seq"] not in named]
+        missing = [r for r in answers if unseen(r) and r["seq"] not in named and r["id"] not in pending | drafts]
         if missing:
             item = PL.item_in(body)
             related = [r for r in answers if item and states.get(r["id"]) == DQ.SHOWN and not unseen(r) and r["seq"] not in named and PL.item_in(r["body"]) == item]
@@ -1148,10 +1170,16 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         for key, numbers in (("replaces", replaces), ("same_topic", [n for n in same_topic if n not in read])):
             if numbers:
                 extra[key] = [sends[n]["id"] for n in dict.fromkeys(numbers)]
+        # the fresh writing stands in its drafts' place: a "Changed" line that led to one of them leads on to it
+        if rewritten := [r["id"] for r in group if r.get("src") == "send"]:
+            extra["replaces"] = list(dict.fromkeys([*extra.get("replaces", ()), *rewritten]))
         folded = [sends[n] for n in dict.fromkeys(replaces) if unseen(sends[n])]
+        folded += [r for r in group if r.get("src") == "send"]
+        if folded:
+            extra["folds"] = [r["id"] for r in folded]
+        folded += [r for r in group if r.get("src") != "send"]
         if not folded:
             return
-        extra["folds"] = [r["id"] for r in folded]
         open_ids = {rec["id"] for _, rec in PM.open_of(root, session)}
         taken = list(dict.fromkeys(k for r in folded for k in r.get("kept") or [] if k in open_ids and k not in kept))
         if taken:      # the row of a promise a folded answer kept closes when the chat shows the answer in its place
@@ -1160,9 +1188,60 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
 
     def opened(line: dict, stem: str) -> None:
         PM.open_for(root, session, line, stem)
+
+    # under the line's own lock: a write that fails undoes the send, so the row stays
+    def superseded(line: dict, stem: str) -> None:
+        SUP.add(root, tap[0][2], ts_ms / 1000)
     rid = append(root, session, frm=session, to="user", body=body, label="pre-answer" if interim else "answer" if send == "answer" else None, src="send",
-                 ts_ms=ts_ms, zone=zone, kept=kept, extra=extra, once=once, within=opened if interim else None, strict=True)
+                 ts_ms=ts_ms, zone=zone, kept=kept, extra=extra, once=once,
+                  within=opened if interim else superseded if tapped is not None else None, strict=True)
     return rid, not had
+
+
+TAP_UNREAD_S = 900      # a tapped prompt the session has not read for this long counts as lost: the row is ready again
+TAP_MAX_S = 3600        # and no tap holds its row longer than this
+
+
+def writing(root: Path, session: str, transcript: Path | None, now: float) -> frozenset:
+    """The store ids of the drafts a tap is having written afresh at `now` (epoch seconds): tapped, not superseded,
+    and the turn that read the prompt has not ended.
+    A turn that ends with no fresh message stored (it failed, or its send was refused) puts the row back to ready, and
+    the draft stands as before."""
+    done = SUP.uuids(root)
+    latest = {d: (t, tag) for t, drafts, _, tag in SUP.taps(root) for d in drafts}
+    live = {d: got for d, got in latest.items() if d not in done and now - got[0] < TAP_MAX_S}
+    if not live:
+        return frozenset()
+    stored = _raw(root, session, stem=write_stem(root, session))
+    ends = [r["ts"] for r in stored if r.get("kind") == "turn_end" and type(r.get("ts")) is int]
+    out, seen = set(), {}
+    for draft, (t, tag) in live.items():
+        if (t, tag) not in seen:
+            read = _read_at(transcript, tag, t * 1000)
+            seen[t, tag] = not any(e >= read for e in ends) if read else now - t < TAP_UNREAD_S
+        if seen[t, tag]:
+            out.add(draft)
+    return frozenset(out)
+
+
+def _read_at(transcript: Path | None, tag: str, since_ms: int) -> int:
+    """When (epoch ms) the session read the prompt that opens with `tag`, at or after `since_ms`; 0 while it has not,
+    or when the transcript cannot be read."""
+    if transcript is None or not tag:
+        return 0
+    try:
+        size = transcript.stat().st_size
+        for window in (MARKS_FIRST, MARKS_MAX):
+            got = [u["ts"] for d in CT._read_window(transcript, size, window)
+                   if (u := CT.classify_user(d)) and u["ts"] and u["ts"] >= since_ms
+                and u["text"].lstrip().startswith(tag)]
+            if got:
+                return min(got)
+            if window >= size:
+                break
+    except OSError:
+        pass
+    return 0
 
 
 def _in_scheduled_turn(raw: list[dict]) -> bool:

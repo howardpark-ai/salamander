@@ -248,7 +248,7 @@ def open_(live, uuid="rA2", **kw):
     return call(live["url"] + "/api/chat/open", {"uuid": uuid}, **kw)
 
 
-def test_the_route_releases_a_held_promise_with_the_answer_that_keeps_it(live, monkeypatch):
+def test_the_route_has_a_held_promises_drafts_written_afresh_together(live, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_FROM", raising=False)      # the tests' default is the old path (conftest): the held sends are read from the store
     live["put"](two_rows_held(), notes=False)
     state, now = live["state"], int(time.time() * 1000)
@@ -256,7 +256,11 @@ def test_the_route_releases_a_held_promise_with_the_answer_that_keeps_it(live, m
     q = ST.write_send(state, NAME, "Looking.", send="answer", interim=True, owner="Rowan", ts_ms=now - 2 * MIN)[0]
     a = ST.write_send(state, NAME, "Found it.", send="answer", to_id=q, owner="Rowan", ts_ms=now - MIN)[0]
     code, doc = open_(live, a)
-    assert code == 200 and doc["released"] == [q, a] and doc["at"] == a      # the page goes to where the tapped answer stands
+    assert code == 200 and doc["ok"] is True and doc["again"] is False
+    [m] = outbox(live)
+    # both drafts go to the session
+    assert "Looking." in m["text"] and "Found it." in m["text"] and "--tapped" in m["text"]
+    assert CS.uuids(state) == frozenset()      # nothing is superseded until the fresh message is stored
 
 
 def test_the_route_opens_the_head_reply_once_and_types_one_prompt(live):

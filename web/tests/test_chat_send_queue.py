@@ -206,7 +206,7 @@ def settle(box, tmp_path, transcript, *drawn):
     """The page reports `drawn`, and the server takes its round."""
     RN.record(box[0], NAME, [{"id": i, "kind": "assistant", "text": "shown"} for i in drawn])
     PWA.reconcile(box[0], NAME, LIVE, projects(tmp_path, transcript), "Rowan", {}, at(29))
-    PWA.release_held(box[0], NAME, LIVE, projects(tmp_path, transcript), "Rowan", {}, at(29))
+    PWA.drop_held(box[0], NAME, LIVE, projects(tmp_path, transcript), "Rowan", {}, at(29))
 
 
 HIS = [human("Why did the sync stop?", 1)]
@@ -246,18 +246,22 @@ def test_an_interim_already_drawn_and_a_held_answer_are_one_row(box, tmp_path, n
     assert screen(box, tmp_path, HIS) == ["Why did the sync stop?", "Looking at the sync.", "Unrelated."]
 
 
-def test_a_tap_on_the_answer_releases_the_held_interim_with_it_and_no_row_comes_back(box, tmp_path, no_age_roll):
+def test_a_tap_on_the_answer_takes_the_held_interim_with_it_and_neither_is_drawn(box, tmp_path, no_age_roll):
     q = promised(box)
     a = reply(box, q)
-    ids = PWA.release_ids(box[0], NAME, held_rows(box, tmp_path, HIS), a)
-    assert ids == [q, a]
-    SUP.add(box[0], ids, at(28) / 1000, key="released")
-    assert screen(box, tmp_path, HIS)[-2:] == ["Looking at the sync.", "The token had expired."]
-    settle(box, tmp_path, HIS, a)
+    drafts, ids = PWA.draft_ids(box[0], NAME, held_rows(box, tmp_path, HIS), a)
+    assert drafts == [q, a] and set(drafts) <= set(ids)
+    SUP.add_tap(box[0], drafts, ids, "[open-reply x]", at(28) / 1000)
+    number = next(r["seq"] for r in CS.lines(box[0], NAME) if r["id"] == a)
+    fresh = reply(box, "", "It is renewed now.", 28, tapped=number)
+    shown = screen(box, tmp_path, HIS)
+    assert shown[-1] == "It is renewed now."
+    assert "Looking at the sync." not in shown and "The token had expired." not in shown
+    settle(box, tmp_path, HIS, fresh)
     assert panel(box, tmp_path, HIS) == []
 
 
-def test_an_answer_shown_before_the_held_interim_takes_the_row_and_the_interim_is_still_drawn(box, tmp_path, no_age_roll):
+def test_an_answer_shown_before_the_held_interim_takes_the_row_and_it_is_never_drawn(box, tmp_path, no_age_roll):
     q = promised(box)
     a = reply(box, q, soon=True)      # shown at once, past the one that waits
     (row,) = panel(box, tmp_path, HIS)
@@ -265,7 +269,9 @@ def test_an_answer_shown_before_the_held_interim_takes_the_row_and_the_interim_i
     assert "Looking at the sync." not in screen(box, tmp_path, HIS)
     settle(box, tmp_path, HIS, a)
     assert panel(box, tmp_path, HIS) == []
-    assert "Looking at the sync." in screen(box, tmp_path, HIS)
+    assert "Looking at the sync." not in screen(box, tmp_path, HIS)
+    (dropped,) = [r["id"] for r in CS.lines(box[0], NAME) if r.get("label") == "pre-answer"]
+    assert dropped not in CU.store_unseen(box[0], NAME, 0, owner="Rowan")      # never drawn, so never unread
 
 
 def test_an_interim_his_next_message_withdrew_is_not_brought_back(box, tmp_path, no_age_roll):
