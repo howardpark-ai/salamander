@@ -251,7 +251,7 @@ sala.example.com {
 		}
 
 		# public: exactly these paths, compared as sent (a `path` matcher would also pass other spellings of them)
-		@public expression `{path} in ['/manifest.webmanifest', '/static/icons/apple-touch-icon.png', '/static/icons/icon-192.png', '/static/icons/icon-512.png', '/static/icons/icon-512-maskable.png']`
+		@public expression `{path} in ['/manifest.webmanifest', '/static/icons/apple-touch-icon.png', '/static/icons/stackshot-apple-touch-icon.png', '/static/icons/icon-192.png', '/static/icons/icon-512.png', '/static/icons/icon-512-maskable.png']`
 		handle @public {
 			reverse_proxy unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock
 		}
@@ -391,7 +391,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 **View door samples.** Some cards and pages are drawn from a read the door refuses, so under it they were blank, hidden or missing. The door now answers those `GET`s and `HEAD`s itself with invented data that says SAMPLE on screen (`lib/view_door_samples.py`; `docs/subcommands/696-view-door.md` lists what is sampled). The samples are in the door only: sala-web does not load the file, so no sign-in can be sent one, and the refused request is never forwarded. A refused page (`/machines`, `/harness`, `/new`, `/side`, `/search`, `/find`, `/lane/<id>`, `/jobs/<name>`) is the HTML of `/overview` served at that address. Under samples every session view shows the choice, login and usage-limit cards, whatever the session's state, so `--no-samples` is the switch for a look at the page as this machine's data draws it. No real terminal is drawn: every terminal frame is pointed at `/tty/`, which the door answers itself with a stand-in page of invented text (that page only, no socket or token), and `/sample-shell` is the shell at `/overview` with the Shell drawer and its Paste box open; the one POST the drawer makes is answered inside the page and never sent. A write is refused as before, and the `/terminal` page and an operation's log are not sampled. No mode reaches a real terminal: `/api/config` and the event streams name the door's own `tty/?arg=` as the terminal address, and a redirect that would leave the door is refused.
 
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
-the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
+the five icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`, `stackshot-apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
 `POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it); `GET`/`POST` of `/oauth2/callback`, where Google sends the browser back when the button's page asked it who is there (it sets a cookie only for the owner). `GET /app-signin/signout?to=sign-out` or `?to=switch` (a browser's Sign out and Switch account) is answered with no identity too, so it always reaches the proxy's sign-out.
 
