@@ -55,9 +55,11 @@ def signed(board, served, browser, monkeypatch, server, key):  # noqa: F811
         save_advanced(served, advanced)
         browser.send("Network.enable")
         browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: who}})
-        if path.endswith("/terminal"):   # the terminal page loads none of the app's scripts open_at waits for
+        if path.endswith("/terminal"):   # an old address: it moves to /shell, which open_at's own navigation would not follow
             browser.width, browser.height = size
             browser.send("Page.enable")
+            browser.send("Emulation.setDeviceMetricsOverride",
+                         {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
             browser.send("Page.navigate", {"url": served["url"] + path})
             assert wait_for(browser, f"document.readyState === 'complete' && {ready}", 30.0), "the terminal page did not load"
             return browser
@@ -130,10 +132,19 @@ def test_an_admin_s_overview_keeps_both_tabs(signed):
 
 
 @pytest.mark.parametrize("who,shown", [(MEMBER, False), (ADMIN, True)], ids=["member", "admin"])
-def test_the_terminal_page_s_rail(signed, who, shown):
-    page = signed(who, path="/sessions/terminal", ready="!!document.getElementById('term-go-jobs')")
-    assert page.evaluate(f"['term-go-machines', 'term-go-usage'].map((i) => {SHOWN}(document.getElementById(i)))") == [shown, shown]
-    assert page.evaluate(f"{SHOWN}(document.getElementById('term-go-jobs'))") is True
+def test_the_old_terminal_address_keeps_each_account_s_rows(signed, who, shown):
+    inner = "document.querySelector('#termpage-pane iframe')?.contentDocument"
+    ready = ("location.pathname === '/shell' && !!document.getElementById('v3-go-shell')"
+             f" && !!{inner}?.getElementById('term-go-jobs')")
+    page = signed(who, path="/sessions/terminal", ready=ready)
+    want = ["v3-go-overview", "v3-go-jobs", *(ADMINS if shown else []), "v3-go-shell"]
+    assert wait_for(page, f"JSON.stringify({ROWS}) === JSON.stringify({want})"), page.evaluate(ROWS)
+    # the terminal page's own rail is hidden inside the frame; without the frame's mark (the page as a front with no
+    # /shell serves it) it keeps the account's links
+    rail = f"['term-go-jobs', 'term-go-machines', 'term-go-usage'].map((i) => {SHOWN}({inner}.getElementById(i)))"
+    assert page.evaluate(rail) == [False, False, False]
+    page.evaluate(f"{inner}.documentElement.removeAttribute('data-framed'); ''")
+    assert page.evaluate(rail) == [True, shown, shown]
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])

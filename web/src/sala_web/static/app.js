@@ -1223,7 +1223,7 @@ function takeSessions(data) {
 }
 /* Which of the two a view reads. A view that draws sessions reads the whole list (api/sessions). The chat view, and the pages that draw none, read only the rows of
    the chat session and of the sessions a held message or a wake waits on (api/chat/session): the chat never asks for the list. */
-const listWanted = (h = here()) => !(h === "#chat" || jobsHash(h) || harnessHash(h) || boardShown(h));   // the Machines and Usage tabs count the listed agents (sessions.js paintCounts)
+const listWanted = (h = here()) => !(h === "#chat" || jobsHash(h) || harnessHash(h) || boardShown(h) || termHash(h));   // the Machines and Usage tabs count the listed agents (sessions.js paintCounts)
 const refreshSessions = () => (listWanted() ? loadSessions() : loadSessionRows());
 // the whole list the stream brought: a view that draws sessions takes it all, one that reads only rows takes the rows it would have asked for
 function takeList(data) {
@@ -1285,7 +1285,10 @@ function sessionsRead(rows, asked) {
   // keep the selection in step with the registry (a relaunched session gets a new pid)
   if (state.selected && (!asked || state.chatOpen || asked.has(state.selected))) {
     const s = state.byName.get(state.selected);
-    if (isSleeping(s)) { if (state.sleepView !== s.name) selectSession(state.selected, { force: true }); else paintSleeping(s); }   // a sleeper has no pid: it is shown once, not reopened on every poll
+    if (isSleeping(s)) {   // a sleeper has no pid: it is shown once, not reopened on every poll
+      if (state.sleepView !== s.name || opensAs(s)) selectSession(state.selected, { force: true });
+      else paintSleeping(s);
+    }
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
     else if (s) { renameAsked.delete(s.name); updateHeader(s); }
     else if (state.current && state.current.name === state.selected) followRename(state.selected);   // it was open and the list lost it: renamed, or gone
@@ -1454,14 +1457,20 @@ function sessRow(s) {
   return el("a", {
     class: "sess" + (s.name === state.selected ? " selected" : ""),
     href: viewHref("#s=" + encodeURIComponent(s.name), "s/" + encodeURIComponent(s.name)),
-    title: `${SalaHost.bare(s.name)}${s.host ? " · " + s.host : ""} · ${s.status}${isSleeping(s) && sleptAt(s.sleeping) ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}${s.role ? " · " + s.role : ""}${s.parkedJob ? " · " + tl("app.sess.bgJob", { job: s.parkedJob }) : ""}`,
+    title: `${SalaHost.bare(s.name)}${s.host ? " · " + SalaHost.tag(s.host) : ""} · `
+      + `${s.movedTo ? tl("ov.row.inOwnVm") : s.status}`
+      + `${isSleeping(s) && !s.movedTo && sleptAt(s.sleeping)
+        ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}`
+      + `${s.role ? " · " + s.role : ""}`
+      + `${s.parkedJob ? " · " + tl("app.sess.bgJob", { job: s.parkedJob }) : ""}`,
     "data-key": s.name, "data-okey": sessKey(s), draggable: "false",
     onclick: (e) => { if (!(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) setDrawer(false); },  // hidden now; its history entry goes with the navigation (go)
     // a press that moves reorders it within its project; one that does not is the link's click
     onpointerdown: (e) => dragStart(e, e.currentTarget),
   }, el("span", { class: "dot " + dotClass(s.status) }), el("span", { class: "label", text: SalaHost.bare(s.name) }),
-     s.host ? el("span", { class: "hosttag", text: s.host }) : null,
-     isSleeping(s) ? el("span", { class: "slp", text: tl("app.sleeping.tag") }) : null,
+     s.host ? el("span", { class: "hosttag", text: SalaHost.tag(s.host) }) : null,
+     isSleeping(s)
+       ? el("span", { class: "slp", text: s.movedTo ? tl("ov.row.inOwnVm") : tl("app.sleeping.tag") }) : null,
      s.role && s.role !== "front" ? el("span", { class: "role", text: s.role }) : null,
      rowMenuBtn(s), (() => { const n = unreadOf(s); return n ? unreadChip(n, unreadLabel(n, s.name)) : null; })());  // the ⋯ sits left of the count: the count stays at the row's far right, hovered or not
 }
@@ -1715,12 +1724,20 @@ function mergeOrder(visibleNew, full, saved, maxStale = Infinity) {
   return out.slice(0, 500);
 }
 
-// the tab title is the app's ("sala"): re-assert it if anything (e.g. the framed
+// the tab title is the app's: re-assert it if anything (e.g. the framed
 // terminal) changes it
-// every view's title is its own name, then the app's (app.tab.title); the served page carries its own already (pagetitle.py says the same words), so until a
-// view names itself the tab keeps it
+// every view's title is made here: its own name, then the app's (app.tab.title), or on stackshot's address (the <html>'s data-title-end) its name, its board's
+// for a board page, then that ending; the served page carries its own already (pagetitle.py says the same words), so until a view names itself the tab
+// keeps it
+const TITLE_END = document.documentElement.dataset.titleEnd || "", HOME_BOARD = document.documentElement.dataset.homeBoard || "";
 let wantTitle = document.title, titled = false;
-function setTitle(page) { titled = true; wantTitle = page ? tl("app.tab.title", { page }) : "sala"; document.title = wantTitle; }   // "": a name not known yet
+function setTitle(page, board = "") {   // page "": a name not known yet
+  titled = true;
+  if (!TITLE_END) wantTitle = page ? tl("app.tab.title", { page }) : "sala";
+  else if (!page) wantTitle = "stackshot";
+  else wantTitle = page.endsWith(TITLE_END) ? page : [page, board].filter(Boolean).join(" - ") + TITLE_END;   // a framed page of stackshot's has said it all
+  document.title = wantTitle;
+}
 new MutationObserver(() => { if (document.title !== wantTitle) document.title = wantTitle; })
   .observe(document.querySelector("title"), { childList: true, characterData: true, subtree: true });
 
@@ -1809,7 +1826,7 @@ function updateHeader(s) {
   // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: its name, no tooltip. Written once: the real name
   // is never on the page ahead of the label
   const shown = shownName(s.name, s);
-  if (s.host) $("#title .name").replaceChildren(shown, el("span", { class: "hosttag", text: s.host }));
+  if (s.host) $("#title .name").replaceChildren(shown, el("span", { class: "hosttag", text: SalaHost.tag(s.host) }));
   else if (shown === s.name) $("#title .name").textContent = s.name;
   else $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
   // the bar keeps the dynamic badge only (working / needs input); the menu's Session section has the static facts: its
@@ -3019,6 +3036,7 @@ function hashName(h = here()) {
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
 const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
+const termHash = (h = here()) => h.startsWith("#shell=");           // the terminal page at /shell?arg= (showTermPage)
 // the Jobs page, a page of its own (jobs.js), and a job's own page /jobs/<name> (#job=<name>: its run history, the same pane)
 function jobHashName(h = here()) {
   const m = /^#job=([^&]+)(?:&on=[^&]+)?$/.exec(h);
@@ -3073,6 +3091,7 @@ function route() {
   if (newPageHash()) { showNewPage(); sdMode(); }
   else if (searchHash()) showSearchPage();
   else if (harnessHash()) showHarnessPage();
+  else if (termHash()) showTermPage();
   else if (jobsHash()) showJobsPage();
   else if (boardShown()) showBoardPage();
   else if (overviewFamily()) {
@@ -3257,6 +3276,7 @@ function syncLayers(st, back, late) {
 // the view of the page shown now (what route() last drew)
 const shownHash = () => (document.body.classList.contains("new-open") ? (sideHash() ? here() : "#new") : document.body.classList.contains("search-open") ? searchAt
   : document.body.classList.contains("harness-open") ? "#harness"
+  : document.body.classList.contains("termpage-open") ? "#shell=" + termAt
   : document.body.classList.contains("jobs-open") ? (jobHashName() !== null ? here() : "#jobs")
   : document.body.classList.contains("board-open") ? boardAt
   : document.body.classList.contains("overview-open")
@@ -3441,6 +3461,7 @@ function showOverview() {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setTermPage(false);
   setJobsPage(false);
   markBoardView(false);
   setOverview(true);
@@ -3460,6 +3481,7 @@ function showNewPage() {
   setOverview(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setTermPage(false);
   setJobsPage(false);
   markBoardView(false);
   setNewPage(true);
@@ -3481,6 +3503,7 @@ function showSearchPage() {
     setOverview(false);
     setNewPage(false);
     setHarnessPage(false);
+    setTermPage(false);
     setJobsPage(false);
     markBoardView(false);
     setSearchPage(true);
@@ -3524,6 +3547,7 @@ function showJobsPage() {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setTermPage(false);
   markBoardView(false);
   setJobsPage(true);
   renderSidebar();
@@ -3540,15 +3564,19 @@ function setJobsPage(on) {
 }
 // what a board page is called by its address alone, until the page itself is in: the words the server puts in the served title (pagetitle.py `_board`)
 const BOARD_WORDS = { closed: "v3.board.done", open: "v3.board.open", projects: "app.tab.projects", canvas: "v3.board.canvas", runners: "app.tab.runners", audits: "app.tab.audits", search: "app.tab.search" };
-function boardPageName(view) {
+const boardPath = (view) => {   // [the board's name in the view's path, or ""; what follows it]
   const path = view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")).split(/[?#]/)[0];
-  const segs = path.split("/").filter(Boolean), text = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
+  const segs = path.split("/").filter(Boolean);
   const page = (s) => Object.hasOwn(BOARD_WORDS, s) || ["items", "canvas", "infra", "index.html"].includes(s);
-  const board = segs.length && !page(segs[0]) && /^[A-Za-z][\w-]*$/.test(segs[0]) ? segs.shift() : "", home = tl("v3.menu.board");
-  if (!segs.length || segs[0] === "index.html") return board || home;
+  return [segs.length && !page(segs[0]) && /^[A-Za-z][\w-]*$/.test(segs[0]) ? segs.shift() : "", segs];
+};
+function boardPageName(view) {
+  const [board, segs] = boardPath(view), text = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
+  const home = tl("v3.menu.board");
+  if (!segs.length || segs[0] === "index.html") return TITLE_END ? home : board || home;
   const [head, key = ""] = segs;
   if (head === "items") {
-    if (/^[1-9][0-9]*$/.test(key)) return board + "#" + key;
+    if (/^[1-9][0-9]*$/.test(key)) return (board || (TITLE_END ? HOME_BOARD : "")) + "#" + key;
     const temporary = /^(board-tmp-[a-z0-9-]*[a-z0-9])-([1-9][0-9]*)$/.exec(key);
     return temporary ? temporary[1] + "#" + temporary[2] : /^[a-z][0-9]+$/.test(key) ? key : home;
   }
@@ -3569,6 +3597,7 @@ function showBoardPage() {
     setNewPage(false);
     setSearchPage(false);
     setHarnessPage(false);
+    setTermPage(false);
     setJobsPage(false);
     markBoardView(true);
     $("#title .name").textContent = boardName(here());
@@ -3594,7 +3623,12 @@ function boardTitle() {
     else try { const f = $("#board-frame"); if (SalaAddress.board.view(f.contentWindow.location) === boardAt) t = f.contentDocument.title; } catch { /* a page of another origin in the frame */ }
     t = t || boardPageName(boardAt);   // any page but the home, while still on its way, is called by its address
   }
-  setTitle(t || name);
+  const board = boardPath(boardAt)[0] || HOME_BOARD;
+  if (TITLE_END && board) {   // the ending names the board: not twice
+    if (t === board) t = name;
+    else if (t.endsWith(" \u00b7 " + board)) t = t.slice(0, -board.length - 3);
+  }
+  setTitle(t || name, board);
 }
 // the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
 if (window.SalaBoardFragment) SalaBoardFragment.init({
@@ -3633,6 +3667,41 @@ function markBoardView(on) {
   if (!on && window.SalaBoardFragment && SalaBoardFragment.hide()) boardAt = "";   // the fragment was shown and is gone: the next visit draws it again
   if (on) setTopMenu(false);
 }
+/* The terminal page (/shell?arg=<session>): the full-size terminal (terminal.html) in a frame filling the main area, so the menu and the top are the shell's own.
+   Only where the front server routes /shell here (data-shell); everywhere else terminal.html is a page of its own. */
+let termAt = "";   // the query the frame shows, as the address writes it
+const showTermPage = () => {
+  const query = here().slice("#shell=".length).split("#")[0];
+  if (!document.body.classList.contains("termpage-open")) {
+    perfMark("shell");
+    leaveSession();
+    setOverview(false);
+    setNewPage(false);
+    setSearchPage(false);
+    setHarnessPage(false);
+    setJobsPage(false);
+    markBoardView(false);
+    setTermPage(true);
+    renderSidebar();
+    clearHeaderBadges();
+    layoutHeader();
+    updateJump();
+  }
+  const name = termName(query);
+  setTitle(name);
+  $("#title .name").textContent = name;
+  if (query === termAt) return;
+  termAt = query;
+  $("#termpage-pane").replaceChildren(el("iframe", { src: "terminal?" + query + (query ? "&" : "") + "framed=1", title: name, allow: "clipboard-read; clipboard-write" }));
+};
+const termName = (query) => new URLSearchParams(query).get("arg") || tl("ui.hdr.terminal");
+const setTermPage = (on) => {
+  if (document.body.classList.contains("termpage-open") === on) return;
+  if (on) { setTopMenu(false); setShell(false, false); }   // the drawer would be a second terminal under this one
+  document.body.classList.toggle("termpage-open", on);
+  const row = $("#v3-go-shell");
+  if (on) row?.setAttribute("aria-current", "page"); else { row?.removeAttribute("aria-current"); termAt = ""; $("#termpage-pane").replaceChildren(); }
+};
 function setHarnessPage(on) {
   if (document.body.classList.contains("harness-open") === on) return;
   document.body.classList.toggle("harness-open", on);
@@ -3666,6 +3735,7 @@ function retitle() {
   else if (on("new-open")) sdMode();
   else if (on("jobs-open")) { setTitle(jobsTitle()); $("#title .name").textContent = tl("jobs.title"); }
   else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
+  else if (on("termpage-open")) { setTitle(termName(termAt)); $("#title .name").textContent = termName(termAt); }
   else if (on("board-open")) boardTitle();
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
@@ -3775,10 +3845,13 @@ function selectSession(name, { force = false } = {}) {
   // the chat's thread drawn ahead of the session list (chatlayer.js) is this one's: until the list has answered, opening it changes nothing
   const early = !!window.SalaThreadLayer && SalaThreadLayer.holds(name);
   if (early && !state.listRead) return;
+  const there = opensAs(state.byName.get(name));
+  if (there) { navWrite(nav.cur, "#s=" + encodeURIComponent(there), false); name = there; }
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setTermPage(false);
   setJobsPage(false);
   markBoardView(false);
   const wasChat = state.chatOpen, now = state.byName.get(name);
@@ -3842,6 +3915,14 @@ function selectSession(name, { force = false } = {}) {
   openStream(s);
 }
 
+// a sleeper moved into a VM (the list's `opensIn`): the name its row on that machine goes by, "" until the list has it
+const opensAs = (s) => {
+  if (!s || !s.opensIn) return "";
+  const there = [...state.byName.values()].filter((x) => x.host === s.opensIn);
+  const row = there.find((x) => SalaHost.bare(x.sessionId) === s.sessionId)
+    || there.find((x) => SalaHost.bare(x.name) === s.name);
+  return row ? row.name : "";
+};
 /* ---------- a sleeping session ----------
    sala can end the claude of an idle session on purpose and keep its pane and its place in every list (`sala sleep`); the server lists it with
    `sleeping` (the time it went to sleep) and pid 0, and it shows as "sleeping" in the sidebar and the Overview, never as a dead or crashed
@@ -6080,7 +6161,7 @@ const shellOwner = () => document.documentElement.dataset.owner !== "0";
 const shellTitle = () => (state.host ? tl("app.shell.titleOn", { host: state.host }) : tl("common.shell"));
 function paintShellNames() {
   if (!shellDrawer.isConnected) return;   // with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
-  $("#shell-full").href = "terminal?arg=" + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
+  $("#shell-full").href = (document.documentElement.dataset.shell ? "/shell?arg=" : "terminal?arg=") + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
   $("#shell-chip").textContent = (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
   paintShellTip();
 }
@@ -6090,6 +6171,13 @@ function paintShellTip() { shellBtn.title = state.host ? tl("app.shell.titleOn",
 
 function setShell(open, remember = true) {
   if (open && (!shellDrawer.isConnected || !shellOwner() || SalaHost.now)) return;   // the Shell is the owner's (the server refuses any other account too)
+  if (open && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
+    if (!remember) return;
+    const view = "#shell=arg=" + encodeURIComponent(state.shellSession);
+    if (state.shellSession && termName(termAt) !== state.shellSession) go(view);
+    else $("#termpage-pane iframe")?.contentWindow.focus();
+    return;
+  }
   shell.open = open;
   shellDrawer.hidden = !open;
   document.body.classList.toggle("shell-open", open);
@@ -6182,7 +6270,7 @@ function isShellLink(a) {
   try { u = new URL(a.href); } catch { return false; }
   const board = (($("#v3-board") || {}).dataset?.origins || "").split(" ");
   if (u.origin !== location.origin && !board.includes(u.origin.toLowerCase())) return false;
-  return [new URL("terminal", document.baseURI).pathname, "/sessions/terminal"].includes(u.pathname) && u.searchParams.get("arg") === state.shellSession;
+  return [new URL("terminal", document.baseURI).pathname, "/sessions/terminal", ...(document.documentElement.dataset.shell ? ["/shell"] : [])].includes(u.pathname) && u.searchParams.get("arg") === state.shellSession;
 }
 function shellLinkClick(e) {
   if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -6204,7 +6292,7 @@ function shellRestore() {
 // the title bar's name: "salamander", then " : <suffix>" when the config (SALA_BRAND_SUFFIX, via api/config) has one; textContent only
 function paintBrand(suffix) {
   const el = document.querySelector(".brand");
-  if (el) el.textContent = suffix ? "salamander : " + suffix : "salamander";
+  if (el) el.textContent = TITLE_END ? "stackshot" : suffix ? "salamander : " + suffix : "salamander";
 }
 
 // the language control at the foot of the session list: the choice is kept on the server with the other settings, and the page is
@@ -6259,11 +6347,11 @@ paintShellTip();
   applyShowTools();
   loadChatMarks();   // the sidebar's chat entry: its name and marks, whichever view opens first
   // a page that reads nothing of the session list is drawn now, not after it; one Advanced keeps back is left for below, where its redirect knows the chat
-  const listless = (jobsHash() || harnessHash() || machinesHash() || usageHash() || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
+  const listless = (jobsHash() || harnessHash() || termHash() || machinesHash() || usageHash() || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
   const drawnAt = listless ? here() : null;
   if (listless) route();
   // the view the page opens on decides what is read: the address's, or for a launch with none the one it is rewritten to below (one Advanced keeps back is the chat's)
-  const bare = hashName() === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !jobsHash() && !boardShown();
+  const bare = hashName() === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !termHash() && !jobsHash() && !boardShown();
   // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents tab), else the default. A wide browser: the default
   const saved = bare && phoneOrApp() ? rememberedView() : "", last = saved === "#list" ? "#sessions" : saved;
   const opening = !bare ? here() : last === "#sessions" || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());

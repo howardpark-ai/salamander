@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import sessions as S
 
@@ -63,6 +64,11 @@ def is_ref(s, ref: str) -> bool:
     """Whether the session `s` (an object with `name` and `agent_id`) is the one `ref` names: by its id first (`names_id`), else by its name. An empty `ref` names none.
     The test for a setting that holds a session's id or its name (SALA_CHAT_SESSION)."""
     return bool(ref) and (names_id(getattr(s, "agent_id", None) or "", ref) or bool(s.name) and s.name == ref)
+
+
+def name_in(name: str, refs) -> bool:
+    """Whether one of `refs` is the session name `name` (is_ref on the name alone: no id or id prefix matches)."""
+    return any(is_ref(SimpleNamespace(name=name), ref) for ref in refs)
 
 
 def lead_of(record: Path, key) -> str | None:

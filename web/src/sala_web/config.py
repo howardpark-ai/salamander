@@ -67,6 +67,14 @@ def path_prefix() -> str:
     return "/" + v if v and PREFIX_RE.fullmatch(v) else ""
 
 
+def on_stackshot() -> bool:
+    """Whether the request is served as part of stackshot's address, which chooses the page's title ending and tab icon
+    (pagetitle.py) and nothing else:
+    a trusted proxy sent the prefix with it, or the settings put sala under a path prefix beside a board
+    (web/docs/spec/hosts.md)."""
+    return _request_prefix.get() is not None or bool(path_prefix() and board_url())
+
+
 def prefix_or(default: str) -> str:
     """The request's prefix when a trusted proxy sent one, else `default` (a value read once at startup, such as Settings.path_prefix)."""
     per_request = _request_prefix.get()

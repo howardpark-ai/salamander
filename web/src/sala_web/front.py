@@ -310,8 +310,14 @@ class Front:
             query = [("pid", session), ("watch", "dialog")]
         path = quote(request.scope["path"], safe="/-._~")
         target = path + (f"?{urlencode(query)}" if query else "")
+        # A host that runs other code is still read (its version said back to it, its guard's owner checks unchanged);
+        # a write says this side's version and is not sent to a host known to differ.
+        if entry.write and self.collector.other_version(peer):
+            return _fail(502, VERSION_ERROR, "version")
+        version = VM.VERSION if entry.write else await self.collector.read_version(peer)
         try:
             answer = await VM.request(peer, request.method, target, user=user, body=body, content_type=content_type,
+                                      version=version,
                                       seconds=SEARCH_SECONDS if route == SEARCH_ROUTE else
                                       (FILE_SECONDS if entry.kind == "file" or route.startswith("/api/upload")
                                                else 20.0))
@@ -323,7 +329,7 @@ class Front:
         note(answer.status)
         streaming = False
         try:
-            if answer.headers.get(VM.VERSION_HEADER) != VM.VERSION:
+            if answer.headers.get(VM.VERSION_HEADER) != version:
                 return _fail(502, VERSION_ERROR, "version")
             kind = (answer.headers.get("content-type") or "").split(";")[0].strip().lower()
             if answer.headers.get("content-encoding", "identity") != "identity" or answer.status not in STATUSES:
@@ -417,7 +423,9 @@ class Front:
             got = doc.get("sessions")
             far = [r for r in got if isinstance(r, dict) and r.get("chat") is True and isinstance(r.get("name"), str)
                    and "@" not in r["name"]] if isinstance(got, list) else []
-            rows = [{**r, "host": peer.label, "chatHere": True} for r in far[:1]]
+            ours = ("opensIn", "movedTo")   # where a row opens is this machine's to say
+            rows = [{**{k: v for k, v in r.items() if k not in ours},
+                     "host": peer.label, "tag": peer.tag or peer.label, "chatHere": True} for r in far[:1]]
             if "also" in request.query_params:
                 rows += [r for r in (await self._own(request)).get("sessions", []) if not r.get("chat")]
             return {"sessions": rows}
