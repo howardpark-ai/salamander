@@ -79,7 +79,8 @@
 #     messaged (the older keeper message is gone: the spawn registers the name itself when it can). THE ONE COMMAND THAT NEEDS STACKSHOT:
 #     `spawn --project` answers only through stackshot's project record, and stays fail-closed without it (SALA_AGENT_CHECK=off is the
 #     only bypass, for every spawn). A plain spawn on a box with no stackshot at all (no record, no client: docs/running-without-stackshot.md)
-#     has nothing to ask and is not checked; a rename and a side session need none of it.
+#     has nothing to ask and is not checked; a rename and a side session need none of it. So is a plain spawn asking for no registration, when the
+#     record cannot answer on a box with no stackshot key (common.sh stackshot_keyless).
 #   · a back agent needs a mandate (it reads it at its first prompt and nobody briefs it); a front agent's is optional.
 #   · THE START DIRECTORY: the CLI loads the CLAUDE.md of the directory a session starts in, so a back agent started
 #     in $HOME read the FRONT rules and never a background brief kept elsewhere. SALA_BACK_CWD (default: unset) names the
@@ -784,7 +785,9 @@ else
                if [ -n "$REG_ROLE" ] && spawn_can_register; then   # the record cannot say which project owns the name, so the caller must
                    spawn_gate_refuse 6 "'$NAME' cannot be registered: stackshot's project record cannot answer ($rec), so sala cannot tell which project to list it on; spawn it with --project <page key> --role back --mandate <one line>, or retry when the record is fresh"
                fi
-               spawn_record_refuse "$rec" "whether '$NAME' is registered" ;;
+               # NO STACKSHOT KEY (common.sh stackshot_keyless): no board to ask, so a plain spawn that asks for no registration goes on
+               if [ -z "$REG_ROLE" ] && stackshot_keyless; then GATE_NOTE="not checked: this machine has no stackshot key"; spawn_log "gate: '$NAME' is $GATE_NOTE"
+               else spawn_record_refuse "$rec" "whether '$NAME' is registered"; fi ;;
         esac
     fi
 fi

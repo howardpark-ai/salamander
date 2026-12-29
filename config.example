@@ -74,7 +74,8 @@
 #SALA_AGENT_CHECK=on              # the spawn gate's check, from stackshot's project record alone (asked of stackshot first through its client; only when stackshot cannot be reached, the file copy SALA_PROJECT_RECORD, default ~/.local/state/stackshot/projects.json, at most
                                  #   SALA_PROJECT_RECORD_MAX_AGE seconds old, 600, its age said): a listed name starts; an unlisted one with --role and --mandate is registered with stackshot first; a record
                                  #   that cannot answer (missing, stale, unreadable) refuses the spawn (exit 6, no pane) for any name the closed exception list does not cover. off: not checked
-                                 #   (the suites, a box with no stackshot). `spawn --project` is the one command that needs stackshot, by design; SALA_AGENT_CHECK=off is the only bypass
+                                 #   (the suites, a box with no stackshot). A plain spawn on a box with no stackshot key needs no off: it goes on when the record cannot answer.
+                                 #   `spawn --project` is the one command that needs stackshot, by design; SALA_AGENT_CHECK=off is the only bypass
 #SALA_SNAPSHOT_CMD=              # `snapshot` runs this instead of save.sh directly, e.g. systemctl --user start --no-block tmux-resurrect-save.service
 #SALA_SNAPSHOT_DELAY=4            # seconds `snapshot` waits to coalesce a burst of events into one save
 #SALA_PSET_TARGET=                # optional: a session name (the front agent) that hears a provision set's items, with

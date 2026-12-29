@@ -1544,7 +1544,7 @@ stackshot_client() {  # → the path of stackshot's client (SALA_STACKSHOT_CLIEN
     [ -n "$c" ] && [ -f "$c" ] || return 1
     echo "$c"
 }
-# NO STACKSHOT KEY ON THIS MACHINE (lib/op.sh THE SHELL DOOR, lib/retire.sh): decided from what is on this machine alone, never from a call that failed or was slow.
+# NO STACKSHOT KEY ON THIS MACHINE (lib/op.sh THE SHELL DOOR, lib/retire.sh, lib/spawn.sh): decided from what is on this machine alone, never from a call that failed or was slow.
 # → 0 only when no credential for this machine's own board is there: no client.token in the default secrets folder or in a folder a settings file names under [paths]
 # secrets (stackshot's client reads it there), no pane's agent key, no STACKSHOT_CLIENT_PASS* value, and no items command of the operator's. A server address alone
 # (client.url, [client] url) is no credential. Every settings file the client could read is looked at, the ones the environment names added to the usual ones and
