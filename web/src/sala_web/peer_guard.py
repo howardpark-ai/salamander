@@ -44,8 +44,8 @@ TYPED_MAX = 4000
 _COMMAND_MARKS = ("!", "/", "#", "&")
 # alone at the prompt, the program takes these as its exit command
 _EXIT_WORDS = ("exit", "quit", ":q", ":q!", ":wq", ":wq!")
-# the tags the program writes around its own words. A session takes them for the program's and the transcript reader hides
-# some of them (transcript.py), so a peer's text holds none, open or closing, in any case
+# the tags the program writes around its own words. A session takes them for the program's, and the transcript reader
+# hides some of them (transcript.py), so a peer's text holds none, open or closing, in any case
 _HARNESS_TAG = re.compile(
     r"</?(?:system-reminder|command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat)"
     r"|bash-(?:input|stdout|stderr)|task-notification|cross-session-message|pasted_content|user-prompt-submit-hook)",
