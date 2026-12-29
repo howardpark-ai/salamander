@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -21,7 +22,10 @@ from starlette.routing import Route
 
 from .appconst import (IMAGE_HEADERS, IMAGE_TYPES, UPLOAD_RE, UPLOAD_CHUNK, UPLOAD_DIR_RE, UPLOAD_DISK_CHECK_EVERY, UPLOAD_META, UPLOAD_PART_MAX, UPLOAD_PARTIAL,
                        VIDEO_TYPES)
-from .apphelpers import _cross_origin, _err, logged, safe_upload_name, valid_file_ref
+from .apphelpers import _cross_origin, _err, image_type_of, logged, safe_upload_name, valid_file_ref
+from .peer_guard import is_peer
+
+log = logging.getLogger("sala_web.routes_upload")
 
 
 def routes(settings, owned) -> list[Route]:
@@ -36,6 +40,10 @@ def routes(settings, owned) -> list[Route]:
             return _err(403, "cross-origin request refused")
         ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
         ext = IMAGE_TYPES.get(ctype)
+        # another machine's picture (peer_guard.UPLOAD): an image and no other file, nothing of the name its own
+        peer = is_peer(request.scope)
+        if peer and (request.url.query or not ext):
+            return _err(415, "another machine sends png, jpeg, gif or webp images only", code="imageType", type=ctype)
         if not ext:
             if "name" not in request.query_params:  # the page names every file it sends; a bare POST of a type is not one
                 return _err(415, f"unsupported image type {ctype or '(none)'} (a file is sent with ?name=<its name>)",
@@ -50,10 +58,18 @@ def routes(settings, owned) -> list[Route]:
                             code="imageTooBig", limit=settings.max_upload_bytes)
         if not body:
             return _err(400, "that image came through empty", code="empty")
+        if peer and image_type_of(bytes(body[:16])) != ctype:
+            return _err(415, f"the bytes are not a {ctype} image", code="imageType", type=ctype)
         settings.uploads_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if peer and _free_bytes() - len(body) < settings.min_free_bytes:
+            return _err(507, "not enough disk space on the server for this image", code="diskFloor",
+                        limit=settings.min_free_bytes)
         name = f"{secrets.token_hex(16)}.{ext}"
         dest = settings.uploads_dir / name
         await run_in_threadpool(dest.write_bytes, bytes(body))
+        if peer:
+            log.info("peer upload accepted: by the peer key, %s, %d bytes", ctype, len(body))
+            return JSONResponse({"ok": True, "name": name})   # no path of this machine goes back
         return JSONResponse({"ok": True, "name": name, "path": str(dest)})
 
     def _free_bytes() -> int:
@@ -337,8 +353,17 @@ def routes(settings, owned) -> list[Route]:
         mt = {ext: ctype for ctype, ext in IMAGE_TYPES.items()}[name.rsplit(".", 1)[1]]
         return FileResponse(path, media_type=mt, headers={"Cache-Control": "private, max-age=300", **IMAGE_HEADERS})
 
+    def owned_or_peer(handler):
+        """The owner's route, and the peer key's where the peer guard let it through (it marks the request)."""
+        guarded = owned(handler)
+
+        async def view(request: Request) -> Response:
+            return await (handler if is_peer(request.scope) else guarded)(request)
+
+        return view
+
     return [
-        Route("/api/upload", owned(logged("upload", upload)), methods=["POST"]),
+        Route("/api/upload", owned_or_peer(logged("upload", upload)), methods=["POST"]),
         # every upload route is the owner's (owned(), as the call-record and push routes are), not only the read-back; the chunked paths come before the read-back, whose pattern they also fit
         Route("/api/upload/chunked", owned(logged("upload", chunk_start)), methods=["POST"]),
         Route("/api/upload/chunked/{folder}", owned(logged("upload", chunk_status)), methods=["GET"]),

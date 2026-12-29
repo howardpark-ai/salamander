@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,7 +35,8 @@ PEER_KEY = "fake-peer-key-for-tests"
 SID = "11111111-2222-3333-4444-555555555555"
 CWD = "/srv/demo/work"
 KEY_ = f"vm-a:{SID}"
-ROUTES = [("GET", "/api/peers"), ("GET", f"/api/peers/{KEY_}/transcript"), ("POST", f"/api/peers/{KEY_}/send")]
+ROUTES = [("GET", "/api/peers"), ("GET", f"/api/peers/{KEY_}/transcript"), ("POST", f"/api/peers/{KEY_}/send"),
+          ("POST", f"/api/peers/{KEY_}/upload")]
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +61,7 @@ def clean(monkeypatch, tmp_path):
     OW._key_warned.clear()
 
 
-def make_app(top: Path, sessions: list[tuple[str, str]]):
+def make_app(top: Path, sessions: list[tuple[str, str]], **settings):
     claude = top / "claude"
     (claude / "sessions").mkdir(parents=True)
     pid = os.getpid()
@@ -98,6 +100,7 @@ def make_app(top: Path, sessions: list[tuple[str, str]]):
             sala_state_dir=top / "sala",
             tmux_socket_name="salaweb-pytest-unused",
             roles_cmd=["false"],
+            **settings,
         )
     )
 
@@ -178,10 +181,13 @@ class Fake:
                 pass
 
             def do_POST(self):
-                outer.posted.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
-                self.send_response(200)
+                raw = self.rfile.read(int(self.headers["Content-Length"]))
+                as_json = self.headers["Content-Type"] == "application/json"
+                outer.posted.append((self.path, json.loads(raw) if as_json else raw))
+                status, headers, body = outer.answers.get(self.path, (200, {}, b'{"ok": true}'))
+                self.send_response(status)
                 self.end_headers()
-                self.wfile.write(b'{"ok": true}')
+                self.wfile.write(body)
 
             def do_GET(self):
                 outer.seen.append(dict(self.headers))
@@ -441,14 +447,14 @@ def gated(tmp_path, monkeypatch, gate, certificate, fake):
 
 def test_with_the_board_gate_on_no_sign_in_is_refused_on_every_peer_route(gated, fake):
     client, _ = gated
-    assert statuses(client, {}) == [401, 401, 401]
+    assert statuses(client, {}) == [401] * len(ROUTES)
     assert fake.seen == []
 
 
 def test_with_the_board_gate_on_a_member_who_is_not_an_admin_is_refused_on_every_peer_route(gated, fake):
     client, board = gated
     board.reasons[OTHER] = "not_admin"
-    assert statuses(client, {HEADER: OTHER}) == [403, 403, 403]
+    assert statuses(client, {HEADER: OTHER}) == [403] * len(ROUTES)
     assert fake.seen == []
     for path in ("/api/sessions", "/api/overview"):
         r = client.get(path, headers={HEADER: OTHER})
@@ -458,7 +464,7 @@ def test_with_the_board_gate_on_a_member_who_is_not_an_admin_is_refused_on_every
 def test_with_the_board_gate_on_someone_the_board_refuses_is_refused(gated, fake):
     client, board = gated
     board.answers[OTHER] = "no"
-    assert statuses(client, {HEADER: OTHER}) == [403, 403, 403]
+    assert statuses(client, {HEADER: OTHER}) == [403] * len(ROUTES)
     assert fake.seen == []
 
 
@@ -475,7 +481,7 @@ def test_with_no_owner_list_and_no_gate_the_peer_routes_are_refused(tmp_path, mo
     monkeypatch.delenv("SALA_OWNER_EMAILS")
     turn_off(monkeypatch)
     for headers in ({}, {HEADER: ADDRESS}):
-        assert statuses(here, headers) == [403, 403, 403]
+        assert statuses(here, headers) == [403] * len(ROUTES)
     assert fake.seen == []
 
 
@@ -502,7 +508,7 @@ def test_with_an_owner_list_only_the_owner_reaches_the_peer_routes(
     monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     del here.headers[HEADER]
-    assert statuses(here, headers) == [403, 403, 403]
+    assert statuses(here, headers) == [403] * len(ROUTES)
     assert fake.seen == []
 
 
@@ -510,7 +516,7 @@ def test_a_peer_key_reaches_no_peer_route(tmp_path, monkeypatch, certificate, fa
     peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer.key"))
-    assert statuses(here, {"X-Sala-Peer-Key": PEER_KEY}) == [403, 403, 403]
+    assert statuses(here, {"X-Sala-Peer-Key": PEER_KEY}) == [403] * len(ROUTES)
     assert fake.seen == []
 
 
@@ -586,10 +592,10 @@ def test_words_that_only_look_close_to_refused_ones_pass(text):
 
 @pytest.mark.parametrize(
     "extra",
-    [{"uploads": ["a.png"]}, {"replace": "x"}, {"force": True}, {"retry": True}, {}],
-    ids=["uploads", "replace", "force", "retry", "no-session-id"],
+    [{"replace": "x"}, {"force": True}, {"retry": True}, {}],
+    ids=["replace", "force", "retry", "no-session-id"],
 )
-def test_a_peer_s_send_takes_text_and_the_session_id_alone(tmp_path, monkeypatch, extra):
+def test_a_peer_s_send_takes_no_field_of_the_page_s_own(tmp_path, monkeypatch, extra):
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     (tmp_path / "k").write_text(PEER_KEY)
     monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "k"))
@@ -597,7 +603,7 @@ def test_a_peer_s_send_takes_text_and_the_session_id_alone(tmp_path, monkeypatch
     r = TestClient(make_app(tmp_path / "vm", [(SID, "x")])).post(
         f"/api/s/{os.getpid()}/send", headers={"X-Sala-Peer-Key": PEER_KEY}, json=body
     )
-    assert r.status_code == 400 and r.json()["error"] == "send takes text and sessionId"
+    assert r.status_code == 400 and r.json()["error"] == "send takes text, sessionId and uploads"
 
 
 def test_a_send_to_a_process_number_that_is_another_session_now_types_nothing(tmp_path, monkeypatch):
@@ -688,3 +694,127 @@ def test_the_jump_host_s_line_opens_those_addresses_and_nothing_else():
 def test_a_forward_that_is_not_plain_is_refused(doc):
     with pytest.raises(SystemExit):
         forward_module().ssh_command(doc)
+
+
+# --- pictures ---------------------------------------------------------------------------------------------------------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"invented pixels"
+PICTURES = {"image/png": PNG, "image/jpeg": b"\xff\xd8\xff\xe0 invented", "image/gif": b"GIF89a invented",
+            "image/webp": b"RIFF\x10\x00\x00\x00WEBPVP8 invented"}
+UPLOAD = f"/api/peers/{KEY_}/upload"
+
+
+@pytest.fixture
+def typing(monkeypatch):
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+
+
+def _uploads(top: Path) -> list[Path]:
+    d = top / "state" / "uploads"
+    return sorted(d.iterdir()) if d.exists() else []
+
+
+@pytest.mark.parametrize("ctype", PICTURES)
+def test_a_picture_is_stored_on_the_other_machine_under_a_name_it_chose(
+    tmp_path, monkeypatch, certificate, vm, here, typing, ctype
+):
+    peers_file(tmp_path, monkeypatch, vm, certificate[0])
+    r = here.post(UPLOAD, content=PICTURES[ctype], headers={"Content-Type": ctype})
+    assert r.status_code == 200, r.text
+    assert set(r.json()) == {"ok", "name"}
+    [stored] = _uploads(tmp_path / "vm")
+    assert stored.name == r.json()["name"] and re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|gif|webp)", stored.name)
+    assert stored.read_bytes() == PICTURES[ctype] and _uploads(tmp_path / "here") == []
+
+
+@pytest.mark.parametrize(
+    "ctype, data, query, status",
+    [
+        ("text/plain", b"hello", "", 415),
+        ("image/svg+xml", b"<svg/>", "", 415),
+        ("image/png", b"#!/bin/sh\n", "", 415),
+        ("image/png", PICTURES["image/jpeg"], "", 415),
+        ("image/png", PNG, "?name=../../x.png", 415),
+        ("image/png", b"", "", 400),
+        ("image/png", PNG + b"x" * 100, "", 413),
+    ],
+    ids=["text", "svg", "script-called-png", "jpeg-called-png", "named", "empty", "too-big"],
+)
+@pytest.mark.parametrize("end", ["collecting", "receiving"])
+def test_what_is_not_a_small_picture_is_stored_nowhere(
+    tmp_path, monkeypatch, certificate, typing, end, ctype, data, query, status
+):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    (tmp_path / "vm-peer.key").write_text(PEER_KEY + "\n")
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "vm-peer.key"))
+    peers_file(tmp_path, monkeypatch, "https://127.0.0.1:1", certificate[0])
+    app = make_app(tmp_path / "vm", [], max_upload_bytes=len(PNG) + 8)
+    app.state.shutting_down.set()
+    path, who = (UPLOAD, {HEADER: ADDRESS}) if end == "collecting" else ("/api/upload", {"X-Sala-Peer-Key": PEER_KEY})
+    with TestClient(app, base_url="https://testserver") as client:
+        r = client.post(path + query, content=data, headers={**who, "Content-Type": ctype})
+    assert r.status_code == status, r.text
+    assert _uploads(tmp_path / "vm") == []
+
+
+def test_the_peer_key_uploads_one_picture_and_reaches_nothing_else_of_uploads(tmp_path, monkeypatch):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    (tmp_path / "vm-peer.key").write_text(PEER_KEY + "\n")
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "vm-peer.key"))
+    app = make_app(tmp_path / "vm", [])
+    app.state.shutting_down.set()
+    key, png = {"X-Sala-Peer-Key": PEER_KEY}, {"Content-Type": "image/png"}
+    with TestClient(app, base_url="https://testserver") as client:
+
+        def post(headers):
+            return client.post("/api/upload", content=PNG, headers={**headers, **png}).status_code
+
+        assert post(key) == 403   # typing is off
+        monkeypatch.setenv("SALA_PEER_SEND", "on")
+        assert post({"X-Sala-Peer-Key": "wrong"}) == 401
+        assert post({}) == 403   # neither the key nor the owner
+        assert post({**key, "Origin": "https://example.test"}) == 403
+        assert _uploads(tmp_path / "vm") == []
+        assert post(key) == 200
+        name = _uploads(tmp_path / "vm")[0].name
+        for method, path in (("POST", "/api/upload/chunked?size=3&name=a.png"), ("GET", f"/api/upload-image/{name}"),
+                             ("GET", "/api/upload/" + "a" * 32 + "/a.png")):
+            assert client.request(method, path, headers=key).status_code == 403, path
+
+
+def test_a_picture_is_refused_while_typing_is_off_here(tmp_path, monkeypatch, certificate, fake, here):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row()))
+    assert here.post(UPLOAD, content=PNG, headers={"Content-Type": "image/png"}).status_code == 403
+    assert fake.posted == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [b'{"ok": true, "name": "../x.png"}', b'{"ok": true, "name": "/etc/passwd"}', b'{"ok": true}'],
+    ids=["path", "absolute", "none"],
+)
+def test_a_name_the_other_machine_makes_up_is_not_taken(tmp_path, monkeypatch, certificate, fake, here, typing, answer):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row()))
+    fake.answers["/api/upload"] = (200, {}, answer)
+    r = here.post(UPLOAD, content=PNG, headers={"Content-Type": "image/png"})
+    assert (r.status_code, r.json()) == (409, {"ok": False, "why": "refused"})
+    assert fake.posted == [("/api/upload", PNG)]
+
+
+def test_picture_names_go_with_the_words_and_only_image_names(tmp_path, monkeypatch, certificate, fake, here, typing):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row()))
+    here.get("/api/peers")
+    send = f"/api/peers/{KEY_}/send"
+    name = "a" * 32 + ".png"
+    for bad in (["../x.png"], ["a" * 32 + "/x.txt"], [name + "\n"], [name] * 9, name, [1]):
+        assert here.post(send, json={"text": "see", "uploads": bad}).status_code == 400, bad
+    assert here.post(send, json={"text": "!ls", "uploads": [name]}).status_code == 400
+    assert here.post(send, json={"text": "  ", "uploads": []}).status_code == 400
+    assert fake.posted == []
+    assert here.post(send, json={"text": "  ", "uploads": [name]}).status_code == 200
+    assert fake.posted == [("/api/s/7/send", {"text": "", "sessionId": SID, "uploads": [name]})]

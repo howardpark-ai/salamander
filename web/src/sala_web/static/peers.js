@@ -41,7 +41,7 @@ const SalaPeers = (() => {
     layoutHeader();
   }
 
-  // the band in the composer's place: which machine, and, where typing is on, a box for plain text
+  // the band in the composer's place: which machine, and, where typing is on, a box for text and the composer's own attach part for pictures
   function paintBand() {
     const band = $("#peer-band");
     const machine = view.key.split(":")[1];
@@ -54,21 +54,38 @@ const SalaPeers = (() => {
     if (!typing) return band.replaceChildren(line);
     const box = el("textarea", { id: "peer-text", rows: "2", maxlength: "4000", "aria-label": tl("app.peer.box") });
     const said = el("span", { class: "peer-said", role: "status" });
+    let att = null, sending = false;
+    const ready = () => { send.disabled = sending || !!att?.isUploading(); };
     const send = el("button", { type: "button", id: "peer-send", text: tl("app.peer.send"), onclick: async () => {
-      const key = view.key, text = box.value;
-      if (!text.trim()) return;
-      send.disabled = true;
+      const key = view.key, text = box.value, uploads = att.getUploads().filter((u) => u.name).map((u) => u.name);
+      if (att.isUploading() || (!text.trim() && !uploads.length)) return;
+      sending = true;
+      ready();
       said.textContent = "";
       let ok = false;
       try {
-        ok = (await fetch(path(key) + "/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) })).ok;
+        ok = (await fetch(path(key) + "/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(uploads.length ? { text, uploads } : { text }) })).ok;
       } catch { /* said below */ }
-      send.disabled = false;
-      if (ok) box.value = "";
+      sending = false;
+      if (ok) { box.value = ""; att.clear(); }
+      ready();
       said.textContent = tl(ok ? "app.peer.sent" : "app.peer.notSent");
       if (ok && view && view.key === key) read();
     } });
-    band.replaceChildren(line, box, send, said);
+    const row = el("div", { class: "peer-row" }, box);
+    band.replaceChildren(line, row, said);
+    att = SalaAttach.create(row, {
+      endpoint: path(view.key) + "/upload",
+      fetch: apiFetch,
+      imagesOnly: true,
+      t: tl,
+      onChange: ready,
+      onStatus: (msg) => { said.textContent = typeof msg === "function" ? msg() : msg; },
+      onUnauthorized: () => window.SalaSignin?.check(),
+      dropTarget: row,
+      renderSend: (slot) => slot.append(send),
+    });
+    att.bindPaste(box);
   }
 
   function blockNode(b) {

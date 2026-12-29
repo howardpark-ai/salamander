@@ -291,6 +291,9 @@ body.peer-view #composer > :not(#jump):not(#peer-band), body.peer-view .tabs { d
 .peer-band { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); }
 .peer-band[hidden] { display: none; }
 .peer-band textarea { flex: 1 1 240px; min-width: 0; font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+.peer-row { position: relative; display: flex; align-items: center; gap: 8px; flex: 1 1 240px; min-width: 0; }   /* the attach menu (attach.css) is placed over it */
+.peer-band .attach-chips { flex-basis: 100%; margin: 0; }
+.peer-band .attach-chips:empty { display: none; }
 .peer-text, .peer-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .peer-fold summary { cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
 .peer-cut { color: var(--muted); font-size: 12px; }

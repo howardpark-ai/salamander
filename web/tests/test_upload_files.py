@@ -352,7 +352,7 @@ def test_no_other_route_serves_an_upload_back(tmp_path):
     c, _ = make(tmp_path)
     ref = stored(c, "page.html", b"<script>alert(1)</script>")
     routes = sorted(getattr(r, "path", "") for r in c.app.routes if "upload" in getattr(r, "path", "") and "/chunked" not in r.path)   # the chunked flow answers a byte count, never the file (test_upload_chunked.py)
-    assert routes == ["/api/upload", "/api/upload-image/{name}", "/api/upload/{folder}/{name}"]   # the image one answers only a flat stored image name, as its picture
+    assert routes == ["/api/peers/{key}/upload", "/api/upload", "/api/upload-image/{name}", "/api/upload/{folder}/{name}"]   # the image one answers only a flat stored image name, as its picture; the peers one only takes a POST
     for url in (f"/uploads/{ref}", f"/api/uploads/{ref}", f"/static/uploads/{ref}"):
         assert b"alert(1)" not in c.get(url).content, url
 

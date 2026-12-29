@@ -90,3 +90,30 @@ def test_a_row_opens_its_conversation_as_plain_text_and_types_into_it(page):
     browser.open(url + "/s/peer:" + KEY_)
     browser.wait_ready()
     until(browser, "document.querySelector('#chat').textContent.includes('a question from there')")
+
+
+def test_a_picture_is_attached_and_sent_from_the_box(page, tmp_path):
+    browser, url, fake = page
+    name = "a" * 32 + ".png"
+    fake.answers["/api/upload"] = (200, {}, json.dumps({"ok": True, "name": name}).encode())
+    browser.open(url + "/s/peer:" + KEY_)
+    browser.wait_ready()
+    until(browser, "!!document.querySelector('.peer-row .attach-btn')")
+    pick = (
+        "(async () => {{ const c = document.createElement('canvas'); c.width = c.height = 8;"
+        " const blob = await new Promise((r) => c.toBlob(r, {type!r}));"
+        " const d = new DataTransfer(); d.items.add(new File([blob], {file!r}, {{type: {type!r}}}));"
+        " const i = document.querySelector('.peer-row input[type=file]'); i.files = d.files;"
+        " i.dispatchEvent(new Event('change')); }})()"
+    )
+    browser.evaluate(pick.format(type="text/plain", file="notes.txt"))
+    until(browser, "document.querySelector('.peer-said').textContent.includes('Not attached')")
+    assert fake.posted == []
+    browser.evaluate(pick.format(type="image/png", file="shot.png"))
+    sendable = "!document.querySelector('#peer-send').disabled"
+    until(browser, "!!document.querySelector('.peer-band .chip:not(.uploading) img') && " + sendable)
+    browser.evaluate("document.querySelector('#peer-send').click()")
+    until(browser, "!document.querySelector('.peer-band .chip')")
+    assert [p for p, _ in fake.posted] == ["/api/upload", "/api/s/7/send"]
+    assert fake.posted[0][1].startswith(b"\x89PNG")
+    assert fake.posted[1][1] == {"text": "", "sessionId": SID, "uploads": [name]}

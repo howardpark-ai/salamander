@@ -20,7 +20,7 @@ from starlette.routing import Route
 from . import tmuxio as T
 from .appconst import DUP_WINDOW
 from .apphelpers import _cross_origin, _err, logged
-from .peer_guard import is_peer, typed_refused
+from .peer_guard import is_peer, pictures_refused, typed_refused
 
 log = logging.getLogger("sala_web.routes_send")
 
@@ -47,12 +47,18 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
             body = await request.json()
         except ValueError:
             return _err(400, "body must be JSON")
-        # another machine's typing (peer_guard.SEND): words to this very session, at its empty prompt, and no more
+        # another machine's typing (peer_guard.SEND): words and pictures to this very session, at its empty prompt
         peer = is_peer(request.scope)
         if peer:
-            if not (isinstance(body, dict) and set(body) == {"text", "sessionId"} and isinstance(body["text"], str)):
-                return _err(400, "send takes text and sessionId")
-            if refused := typed_refused(body["text"]):
+            if not (isinstance(body, dict) and {"text", "sessionId"} <= set(body) <= {"text", "sessionId", "uploads"}
+                    and isinstance(body["text"], str)):
+                return _err(400, "send takes text, sessionId and uploads")
+            pictures = body.get("uploads", [])
+            if refused := pictures_refused(pictures):
+                return _err(400, refused)
+            if pictures and not body["text"].strip():
+                body["text"] = ""      # pictures alone: nothing else is typed
+            elif refused := typed_refused(body["text"]):
                 return _err(400, refused)
             if stopped := _peer_stopped(s, body["sessionId"]):
                 return stopped
@@ -93,8 +99,8 @@ def routes(st, session, upload_path, duplicate, send_locked, line_patience) -> l
                                                   **({"plain_only": True} if peer else {}))
                 if resp.status_code == 200:
                     if peer:      # who, where and how long, never the words
-                        log.info("peer send accepted: by the peer key, pid %d, session %s, %d characters",
-                                 s.pid, s.session_id, len(text))
+                        log.info("peer send accepted: by the peer key, pid %d, session %s, %d characters%s",
+                                 s.pid, s.session_id, len(text), f", {len(names)} pictures" if names else "")
                     st.last_sent[pane] = (sig, time.monotonic(), answered)
                     if answered is None:      # typed, not a dialog's key
                         now = int(time.time() * 1000)
