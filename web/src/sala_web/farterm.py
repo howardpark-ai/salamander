@@ -75,6 +75,16 @@ async def _pane_of(settings, pid: int, session_id: str) -> str | None:
     return s.pane_id if S.is_same_or_descendant(s.pid, top) and not _serves(name.strip()) else None
 
 
+async def stop(tasks: list[asyncio.Task]) -> None:
+    """Cancels a socket's tasks and waits for them. Not gather: cancelled while it waits, gather raises a CancelledError
+    without the caller's cancel message, so the anyio scope that cancelled us does not know its own and lets it out."""
+    for t in tasks:
+        if t.done() and not t.cancelled():
+            t.exception()      # read, so asyncio does not log it as never retrieved
+        t.cancel()
+    await asyncio.wait(tasks)
+
+
 def routes(settings) -> list[WebSocketRoute]:
     async def terminal(ws: WebSocket) -> None:
         if not is_peer(ws.scope):
@@ -138,9 +148,7 @@ def routes(settings) -> list[WebSocketRoute]:
                     log.warning("peer terminal ended: pid %d: %s", pid, type(e).__name__)
         finally:
             log.info("peer terminal closed: time=%s pid=%d session=%s", now(), pid, s.session_id)
-            for t in tasks:
-                t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await stop(tasks)
             try:
                 await ws.close()
             except (RuntimeError, WebSocketDisconnect):

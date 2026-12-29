@@ -440,10 +440,8 @@ class Front:
         finally:
             log.info("forward time=%s host=%s session=%s pid=%s route=WS %s status=closed",
                 FT.now(), peer.label, session, pid, route)
-            for t in tasks:
-                t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            far.close()
+            far.close()      # first: a cancelled wait below must not leave it open
+            await FT.stop(tasks)
             try:
                 await ws.close()
             except (RuntimeError, WebSocketDisconnect):

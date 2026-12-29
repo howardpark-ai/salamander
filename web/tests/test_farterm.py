@@ -11,11 +11,13 @@ import subprocess
 import time
 from pathlib import Path
 
+import anyio
 import pytest
 import wsproto
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from sala_web import farterm as FT
 from sala_web import sessions as S
 from sala_web import vmhosts as VM
 from sala_web.app import create_app
@@ -243,3 +245,15 @@ def test_a_host_that_pings_without_reading_is_dropped_not_buffered_for():
 
     asyncio.run(run())
     assert Writer.transport.held < 2 * VM.Socket.UNSENT_MAX
+
+
+def test_a_scope_that_cancels_a_closing_socket_still_knows_its_own_cancel():
+    async def run() -> bool:
+        with anyio.CancelScope() as scope:
+            task = asyncio.create_task(asyncio.sleep(60))
+            await asyncio.sleep(0)      # it is waiting, as a socket's tasks are
+            asyncio.get_running_loop().call_soon(scope.cancel)      # lands while stop() waits for it
+            await FT.stop([task])
+        return scope.cancelled_caught
+
+    assert asyncio.run(run()) is True
