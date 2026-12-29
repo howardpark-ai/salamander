@@ -920,6 +920,7 @@ window.SALA_I18N_EN = {
   "time.min": "{n} min ago",
   "time.now": "just now",
   "ui.banner.updated": "sala was updated.",
+  "ui.banner.stale": "This page is still the old version after a reload.",
   "ui.chat.jump": "Jump to the latest message",
   "ui.cmp.attach": "Attach files",
   "ui.cmp.drop": "Drop files to attach",

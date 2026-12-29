@@ -21,6 +21,8 @@ SIDES: dict[str, str] = {
         "/jobs", "/search", "/find", "/list", "/schedules", "/sessions", "/chat", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}",
         "/mockup", "/mockup/{n:path}",
         "/manifest.webmanifest", "/sw.js", "/static",
+        # The versions an open page compares with what it loaded: only the server that drew it can say.
+        "/api/page-version",
         # App sign-in. /app-signin/link redeems a code `sala sign-in-link` writes on its own machine, so the link must be made where this side runs.
         "/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout",
         "/app-signin/link", "/oauth2/callback",
