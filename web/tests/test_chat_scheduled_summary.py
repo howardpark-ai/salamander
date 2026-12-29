@@ -7,6 +7,9 @@ Code writes (invented words)."""
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import time
 from datetime import UTC, datetime
 
@@ -17,6 +20,7 @@ from sala_web import chatunread as CU
 from test_chat_send import (  # noqa: F401
     NAME,
     OTHER,
+    ROOT,
     SID,
     _rm_tmp,
     answered_then,
@@ -223,3 +227,116 @@ def test_the_summary_is_a_scheduled_reply_for_the_count_and_the_push(s):
     assert [r["scheduled"] for r in CU.store_replies(s.box[0], NAME) if r["sent"]][-1] is True
     asked = next(r["id"] for r in CS.lines(s.box[0], NAME) if "[scheduled-turn]" in r.get("body", ""))
     assert sent(s.box)[-1]["summary_of"] == asked
+
+
+# ---- the owed scheduled message: sent late with --briefing, and never set aside after a refusal ------------------------------------
+
+BRIEF = ("--kind", "news", "--briefing")
+SEND = "sala chat send --kind news --briefing <<'EOF'\nThree things today.\nEOF"
+
+
+def refused(s, command: str = SEND, call: str = "toolu_01Send") -> None:
+    """A send that a PreToolUse hook refused: the transcript holds the call and its error result, the store nothing."""
+    s.write("assistant", message={"role": "assistant", "model": "claude-opus-5-5", "stop_reason": "tool_use",
+                                  "content": [{"type": "tool_use", "id": call, "name": "Bash", "input": {"command": command}}]})
+    done = {"type": "tool_result", "tool_use_id": call, "is_error": True, "content": "chat send refused: a claim with no source"}
+    s.write("user", message={"role": "user", "content": [done]})
+
+
+def stop(s, via_sala: bool = False, **payload) -> str:
+    """One Stop with the transcript named; what the hook printed."""
+    cmd = ["bash", str(ROOT / "bin" / "salamander"), "hook", "stop"] if via_sala else [sys.executable, "-I", "-S", str(ROOT / "lib" / "chatstore.py"), "stop"]
+    data = {"session_id": SID, "transcript_path": str(s.path), "last_assistant_message": "No response requested.", "background_tasks": [], **payload}
+    r = subprocess.run(cmd, input=json.dumps(data), capture_output=True, text=True, env={**os.environ, **s.box[1]}, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def last(s) -> str:
+    """The number of the newest sent message, which the next send has to name."""
+    return str(sent(s.box)[-1]["seq"])
+
+
+def blocked(out: str) -> bool:
+    return bool(out) and json.loads(out)["decision"] == "block"
+
+
+def test_the_owed_message_shows_at_once_after_he_typed_during_the_scheduled_turn(s):
+    s.scheduled()
+    s.typed("Is the backup done?")
+    assert s.news("Yes.", "--kind", "answer") == "shown"
+    s.end()
+    s.peer()
+    assert s.news("Three things today.", *BRIEF) == "shown"
+
+
+def test_the_right_is_used_once(s):
+    s.scheduled()
+    s.end()
+    s.peer()
+    assert s.news("Three things today.", *BRIEF) == "shown"
+    s.end()
+    s.peer()
+    assert s.news("One more thing.", *BRIEF, "--other-topic", last(s)) == "waiting"
+
+
+def test_ordinary_news_does_not_use_the_owed_right(s):
+    s.scheduled()
+    s.typed("Is the backup done?")
+    s.news("Yes.", "--kind", "answer")      # he is answered: what follows would wait
+    s.end()
+    s.peer()
+    assert s.news("The report came in.") == "waiting"
+    assert s.news("Three things today.", *BRIEF, "--other-topic", last(s)) == "shown"
+
+
+def test_with_no_message_owed_the_flag_gives_nothing(s):
+    s.peer()
+    assert s.news("Three things today.", *BRIEF) == "waiting"
+
+
+def test_the_same_words_sent_first_without_the_flag_still_get_the_right(s):
+    s.scheduled()
+    s.typed("Is the backup done?")
+    s.news("Yes.", "--kind", "answer")      # he is answered: what follows would wait
+    s.end()
+    s.peer()
+    assert s.news("Three things today.") == "waiting"
+    assert s.news("Three things today.", *BRIEF, "--other-topic", last(s)) == "shown"
+
+
+@pytest.mark.parametrize("args", [("--kind", "answer"), ("--kind", "urgent", "--reason", "writes fail now"), ("--kind", "answer", "--interim")])
+def test_the_flag_goes_with_news_only(s, args):
+    r = send(s.box, "Three things today.", *args, "--briefing")
+    assert r.returncode == 2 and "--briefing goes with --kind news" in r.stderr
+
+
+@pytest.mark.parametrize("via_sala", [False, True])
+def test_a_refused_scheduled_send_blocks_the_stop(s, via_sala):
+    s.scheduled()
+    refused(s)
+    out = stop(s, via_sala=via_sala)
+    assert blocked(out) and "--briefing" in json.loads(out)["reason"]
+    assert stop(s, via_sala=via_sala, stop_hook_active=True) == ""      # once a turn
+
+
+def test_it_blocks_again_on_a_later_turn_until_the_message_goes_out(s):
+    s.scheduled()
+    refused(s)
+    assert blocked(stop(s))
+    s.peer()
+    assert blocked(stop(s))
+    s.peer()
+    s.news("Three things today.", *BRIEF)
+    assert stop(s) == ""
+
+
+def test_a_scheduled_turn_with_nothing_to_say_is_not_blocked(s):
+    s.scheduled()
+    assert stop(s) == ""
+
+
+def test_a_refused_ordinary_send_is_not_blocked(s):
+    s.scheduled()
+    refused(s, "sala chat send --kind answer <<'EOF'\nYes, see --briefing.\nEOF")
+    assert stop(s) == ""

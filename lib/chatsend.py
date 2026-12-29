@@ -16,7 +16,7 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 CHECK_TIMEOUT = 60
 
-USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--interim] [--soon] [--reason TEXT]
+USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--interim] [--soon] [--reason TEXT] [--briefing]
                       [--replaces N,..] [--same-topic N,..] [--other-topic N,..] <<'MSG'
        the message, in the words the owner reads
        MSG
@@ -35,6 +35,8 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--i
                     board item is followed there and keeps no chat row open
   --soon            he has to decide within the hour
   --reason TEXT     why it is urgent (one line, 3 characters or more)
+  --briefing        this is the scheduled message still owed, sent late (refused before, or on another turn): it shows at once, once (--kind news only). With none
+                    owed it is stored as ordinary news
 
   While an answer, urgent or news message is unread, a send that leaves it unnamed is refused, stores nothing and lists it with its number N. In --same-topic and
   --other-topic name only the unread numbers that refusal lists; no list is carried between sends (a read one named there is dropped). Each listed one goes in one of:
@@ -105,12 +107,12 @@ def listed(e, zone, now_ms: int) -> str:
 
 
 def parse(argv: list[str]) -> dict:
-    opts = {"kind": "", "to": None, "interim": False, "soon": False, "reason": "", "replaces": [], "same_topic": [], "other_topic": []}
+    opts = {"kind": "", "to": None, "interim": False, "soon": False, "briefing": False, "reason": "", "replaces": [], "same_topic": [], "other_topic": []}
     args = list(argv)
     while args:
         a = args.pop(0)
         name, eq, value = a.partition("=")
-        if a in ("--interim", "--soon"):
+        if a in ("--interim", "--soon", "--briefing"):
             opts[a[2:]] = True
         elif name in ("--kind", "--to", "--reason"):
             if not eq:
@@ -134,6 +136,8 @@ def parse(argv: list[str]) -> dict:
             raise Wrong(f"unknown argument '{a}' (the message goes on stdin)")
     if opts["kind"] not in ("answer", "urgent", "news"):
         raise Wrong("--kind answer|urgent|news is required")
+    if opts["briefing"] and opts["kind"] != "news":
+        raise Wrong("--briefing goes with --kind news only")
     if opts["interim"] and opts["kind"] != "answer":
         raise Wrong("--interim goes with --kind answer only")
     if opts["kind"] == "urgent" and len("".join(opts["reason"].split())) < 3:
@@ -199,7 +203,7 @@ def send(opts: dict) -> str:
     ids = [t[2:] for t in to if t]
     command = CFG.sala_setting("SALA_CHAT_SEND_CHECK").strip()
     if command and body.strip():
-        check(command, {"session": name, "body": body, **opts, "to": ",".join(to)})
+        check(command, {"session": name, "body": body, **{k: v for k, v in opts.items() if k != "briefing"}, "to": ",".join(to)})
     try:
         zone = tz.zone()
     except Exception:      # noqa: BLE001 - as the hooks: no zone is the process's own
@@ -207,7 +211,7 @@ def send(opts: dict) -> str:
     try:
         rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
                                    reason=opts["reason"], to_id=",".join(ids), zone=zone, transcript=transcript(), replaces=opts["replaces"],
-                                   same_topic=opts["same_topic"], other_topic=opts["other_topic"], read_ms=RM.marker(CFG.web_state_dir(), state, name))
+                                   same_topic=opts["same_topic"], other_topic=opts["other_topic"], read_ms=RM.marker(CFG.web_state_dir(), state, name), briefing=opts["briefing"])
     except CS.Unread as e:
         raise Listed(listed(e, zone, int(time.time() * 1000))) from e
     except CS.NoSuchSend as e:
@@ -219,6 +223,8 @@ def send(opts: dict) -> str:
         kept = next((r.get("kept") or [] for r in CS.lines(state, name) if r["id"] == rid), [])
         for i in [i for i in ids if i not in kept] if ids else [""]:
             print(f"sala chat send: warning: --to '{'q:' + i if i else ''}' names no open promise of this session; the message is stored and closes no row for it", file=sys.stderr)
+    if opts["briefing"] and not next((r.get("summary_of") for r in CS.lines(state, name) if r["id"] == rid), None):
+        print("sala chat send: no scheduled message is owed: stored as ordinary news", file=sys.stderr)
     promise = f"\npromise open: answer it with --to q:{rid}" if opts["interim"] and any(r["id"] == rid for _, r in PM.open_of(state, name)) else ""
     if not wrote:
         return f"already sent this turn as {rid}; stored once{promise}"
