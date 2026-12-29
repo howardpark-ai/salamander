@@ -655,7 +655,32 @@ def test_a_path_a_browser_reads_as_another_host_is_not_local():
     js = f"{line};console.log(JSON.stringify({paths}.map(isLocalSrc)))"
     out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True, timeout=30).stdout
     assert json.loads(out) == [True, False, False, False]
-    assert "SalaHost.hostOf(name) ? { ok: false }" in app
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_a_wake_on_another_machine_reads_no_operation_here_and_ends_as_failed():
+    app = (Path(VM.__file__).parent / "static" / "app.js").read_text()
+    start = app.index("async function wakeSleeper(")
+    wake = app[start:app.index("\n}\n", start) + 3]
+    js = wake + """
+const waking = new Map(), state = { byName: new Map() }, asked = [];
+const WAKE_POLL_MS = 0, WAKE_GIVE_UP_MS = -1;
+const redrawHeld = () => {}, paintSleeping = () => {}, persistHeld = () => {}, isSleeping = () => false;
+const sleep = async () => {}, refreshSessions = async () => {}, nsOpPhase = () => "", wakeWhy = () => "", tl = (k) => k;
+const SalaHost = { hostOf: (n) => n.split("@")[1] || "", on: (url) => url };
+const fetch = async (url) => { asked.push(url); return { ok: false }; };
+(async () => {
+  const got = [];
+  for (const name of ["z@vm-a", "z"]) {
+    asked.length = 0;
+    await wakeSleeper(name, { op: "op1" });
+    got.push([waking.get(name).state, asked.length]);
+  }
+  console.log(JSON.stringify(got));
+})();
+"""
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True, timeout=30).stdout
+    assert json.loads(out) == [["failed", 0], ["late", 1]]
 
 
 def test_a_sleeping_session_s_id_of_this_machine_is_not_another_s_to_claim(hostile, here, monkeypatch, caplog):
