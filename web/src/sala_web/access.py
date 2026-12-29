@@ -51,7 +51,7 @@ LEVELS: dict[str, str] = {
         "/chat", "/sessions", "/mockup", "/mockup/{n:path}", "/op", "/op/{id:path}",
         "/api/tty-auth",
         "/api/chat", "/api/chat/open", "/api/chat/ready", "/api/chat/rendered", "/api/chat/replies", "/api/chat/session", "/api/chat/thread",
-        "/api/config", "/api/avatar/{name}", "/api/account/name",
+        "/api/config", "/api/page-version", "/api/avatar/{name}", "/api/account/name",
         "/api/sessions", "/api/resolve/{ref:path}", "/api/overview", "/api/lane-names", "/api/schedules", "/api/schedules/{job}/runs", "/api/harness",
         "/api/jobs", "/api/jobs/{job}/runs", "/api/jobs/{job}/switch", "/api/jobs/{job}/run",
         "/api/search",

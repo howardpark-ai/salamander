@@ -2,7 +2,7 @@
 swapped in place, with no strip and no reload.
 
 The app serves a copy of static/ (`static_copy`), so a test can change the files the way a release does and then run the page's own
-version check (the one that runs every 60 s): the page asks api/config and compares the answer with what it loaded.
+version check (the one that runs every 60 s): the page asks api/page-version and compares the answer with what it loaded.
 
 - a "restart": every file touched (a new modification time, the same bytes) and the check run: no strip, nothing reloaded (a marker
   on the window survives), and the versions the page holds are the ones it had;
@@ -10,7 +10,9 @@ version check (the one that runs every 60 s): the page asks api/config and compa
   reload by itself) and its Reload button is the same one as before;
 - a style-only change: a rule added to style.css: the page swaps the sheet link in place, the new rule is in force within moments,
   there is still one link per sheet, no strip, the marker and the composer's text are as they were;
-- the title suffix, the zone and the Shell names changed on the server are on the page after the same check, with no reload.
+- the title suffix, the zone and the Shell names changed on the server are on the page after the same check, with no reload;
+- another version from api/config or a stream (the sessions' machine) shows no strip; after a reload that still does not have the
+  drawing server's version the strip says so, with no button, and nothing reloads by itself.
 
 Runs in a headless Chromium when one is installed, else skipped (conftest.py: `served`, `browser`).
 """
@@ -154,8 +156,8 @@ def test_a_stream_config_answer_whose_check_fails_is_asked_about_again(static_co
     style.write_text(style.read_text() + "\n:root { --page-version-probe: 12px; }\n")
     newer = browser.evaluate("fetch('api/config', { cache: 'no-store' }).then((r) => r.json()).then((c) => { window.__doc = c; return c.styles; })")
     assert newer != browser.evaluate("LOADED_STYLES")
-    # the next read of api/config fails, once; then the stream brings the config with the newer style version
-    browser.evaluate("window.__failed = 0; const real = window.fetch; window.fetch = (url, o) => (url === 'api/config' && !window.__failed++ "
+    # the next read of the versions fails, once; then the stream brings the config with the newer style version
+    browser.evaluate("window.__failed = 0; const real = window.fetch; window.fetch = (url, o) => (url === 'api/page-version' && !window.__failed++ "
                      "? Promise.reject(new TypeError('no answer')) : real(url, o)); "
                      "window.__streams.find((s) => s.url.includes('api/stream') && s.readyState === 1)"
                      ".dispatchEvent(new MessageEvent('changed', { data: JSON.stringify({ topic: 'config', doc: window.__doc }) })); ''")

@@ -53,8 +53,10 @@ What open browser windows see:
   draws in a moment. A browser's first visit is drawn in the machine's own face from start to end, since a web font that came in under a drawn page would move
   it: after the page's `load` the font files that draw its text are fetched into the browser's cache and nothing on screen changes. Later visits
   (`localStorage` `sala.font`) link the font's stylesheet at once, and the early rows wait up to 300 ms for it.
-- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (while its
-  stream is up: when the stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
+- **The page** compares both with the ones it loaded, as the server that draws the page tells them (`GET /api/page-version`;
+  `api/config` and the streams may be another machine's, *web-proxy.md*, so theirs only make the page ask), at the start of every stream, every 60 s while it is visible (while its
+  stream is up: when the stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". After
+  a reload that still does not have that version, the strip says "This page is still the old version after a reload.", has no button, and nothing reloads by itself for it. A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old
   one and removes the old one when the copy has loaded (`swapStyles` in `app.js`), so the new styles are in force with
   no reload, and the scroll position, the composer's text and the open views stay as they were; a copy that fails to load

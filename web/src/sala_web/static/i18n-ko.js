@@ -902,6 +902,7 @@ window.SALA_I18N_KO = {
   "time.min": "{n}\ubd84 \uc804",
   "time.now": "\ubc29\uae08",
   "ui.banner.updated": "sala\uac00 \uc5c5\ub370\uc774\ud2b8\ub418\uc5c8\uc2b5\ub2c8\ub2e4.",
+  "ui.banner.stale": "\uc0c8\ub85c\uace0\uce68\ud574\ub3c4 \uc774 \ud654\uba74\uc740 \uc544\uc9c1 \uc774\uc804 \ubc84\uc804\uc785\ub2c8\ub2e4.",
   "ui.chat.jump": "\ucd5c\uc2e0 \uba54\uc2dc\uc9c0\ub85c \uc774\ub3d9",
   "ui.cmp.attach": "\ud30c\uc77c \ucca8\ubd80",
   "ui.cmp.drop": "\ud30c\uc77c\uc744 \ub193\uc73c\uba74 \ucca8\ubd80\ub429\ub2c8\ub2e4",
