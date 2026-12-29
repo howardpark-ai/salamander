@@ -23,6 +23,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, quote
 
 from starlette.applications import Starlette
@@ -907,12 +908,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         live = S.read_live_sessions(settings)
         return {x for s in [*live, *S.read_sleeping_sessions(settings, live)] for x in (s.session_id, s.agent_id) if x}
 
+    def chat_named(name: str, refs: frozenset[str]) -> bool:
+        # sessionref's test for a setting that holds an id or a name, given the name alone: ids match whole (`in refs`), never by prefix
+        return any(SR.is_ref(SimpleNamespace(name=name, agent_id=None), ref) for ref in refs)
+
     def moved_ids(label: str) -> set[str]:   # the chat session's ids, which its VM may claim: never one awake here
         home = PR.chat_home(settings.sala_state_dir)
         if home is None or home.peer.label != label:
             return set()
         live = S.read_live_sessions(settings)
-        asleep = {x for s in S.read_sleeping_sessions(settings, live) if s.name in home.refs or s.agent_id in home.refs
+        asleep = {x for s in S.read_sleeping_sessions(settings, live) if chat_named(s.name, home.refs) or s.agent_id in home.refs
                   for x in (s.session_id, s.agent_id)}
         awake = {x for s in live for x in (s.session_id, s.agent_id) if x}
         return (set(home.refs) | {x for x in asleep if x}) - awake
@@ -927,7 +932,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         rows = collector.session_rows()
         if home := PR.chat_home(settings.sala_state_dir):
             for r in rows:   # the chat session, in the VM: the page's own chat (static/address.js)
-                if r["host"] == home.peer.label and (r["name"] in home.refs or r["sessionId"] in home.refs):
+                if r["host"] == home.peer.label and (chat_named(r["name"], home.refs) or r["sessionId"] in home.refs):
                     r["chat"] = r["chatHere"] = True
         return rows, collector.errors()
 
