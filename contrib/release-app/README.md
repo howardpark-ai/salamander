@@ -7,8 +7,8 @@ installed on this repository and nowhere else. Everything is installed switched 
 
 1. `contrib/release-app/install.sh --repo OWNER/NAME --picker /full/path/to/the/picker --unit NAME`
 2. `mkdir -m 700 ~/.config/release-app`, then
-   `python3 contrib/release-app/register.py --org OWNER --name APP-NAME --public-url https://HOST/release-app --out ~/.config/release-app`
-3. The owner opens `https://HOST/release-app/`, presses **Create GitHub App**, then chooses **Only select
+   `python3 contrib/release-app/register.py --org OWNER --name APP-NAME --public-url https://HOST/release-app --out ~/.config/release-app --notice 'what the App will be able to do'`
+3. The owner opens `https://HOST/release-app/`, reads the notice, presses **Continue to GitHub** and **Create GitHub App**, then chooses **Only select
    repositories**, picks this repository and presses **Install**.
 4. `python3 contrib/release-app/installation.py check --repo OWNER/NAME`
 
@@ -39,7 +39,9 @@ Each of these is needed and none is done by `install.sh`.
 - The picker's own needs: the release engine checkout (`~/stackshot`), a board sign-in for the autonomy check, and the
   public scan with its private list.
 - The daily release needs its deny list (`lib/release-daily.sh`).
-- The repository's rulesets that limit pushes and tags to a bot name the new App.
+- The App is added to the bypass list of the rulesets `bot-only-pushes` and `bot-only-tags` and of no other: every
+  other rule stays on for it. An account with admin access to the repository does this through the API.
+- Later, once one release from the node has worked, the bot that releases today is taken off those two lists.
 - The same jobs are stopped on the machine that runs them now. That machine's checkout then needs another way to follow
   main, because a release deploys only where it runs.
 - A second machine drawing the screens (`SALA_SCREEN_SSH`) is updated over ssh by a deploy. This node has no login

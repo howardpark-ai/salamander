@@ -3,11 +3,13 @@
 
 Run it where the key is to live, as the account that will release:
 
-    python3 register.py --org ORG --name NAME --public-url https://host/release-app --out DIR
+    python3 register.py --org ORG --name NAME --public-url https://host/release-app --out DIR --notice TEXT
+
+TEXT is what the person reads above the first button: what the App will be able to do, in their own language.
 
 DIR must exist, be owned by this account and be closed to others (mode 700). The script serves three pages on
 127.0.0.1; the web server in front forwards --public-url to them behind its sign-in. The person opens
---public-url/, presses "Create GitHub App" on GitHub, and GitHub sends the browser back with a one-time code,
+--public-url/, reads TEXT, presses "Continue to GitHub" and then "Create GitHub App" on GitHub, and GitHub sends the browser back with a one-time code,
 which is exchanged here for the key. The key is written to DIR/private-key.pem (mode 600). It is never
 printed, logged or sent to the browser; the client secret and webhook secret are dropped.
 """
@@ -95,10 +97,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.endswith("/"):
             action = f"{args.web}/organizations/{urllib.parse.quote(args.org)}/settings/apps/new?state={server.state}"
             value = html.escape(json.dumps(manifest(args.name, args.public_url)), quote=True)
-            return self.reply(200, f"<form method=post action='{html.escape(action, quote=True)}'>"
+            return self.reply(200, f"<p>{html.escape(args.notice)}</p><form method=post action='{html.escape(action, quote=True)}'>"
                                    f"<input type=hidden name=manifest value=\"{value}\">"
-                                   "<button style='font-size:1.4em;padding:.6em'>Continue to GitHub</button></form>"
-                                   "<script>document.forms[0].submit()</script>")
+                                   "<button style='font-size:1.4em;padding:.6em'>Continue to GitHub</button></form>")
         return self.reply(404, "Not found.")
 
     def finish_setup(self, code):
@@ -132,6 +133,7 @@ def main(argv=None):
     p.add_argument("--name", required=True)
     p.add_argument("--public-url", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--notice", required=True, help="shown above the first button")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--wait", type=int, default=3600, help="seconds before giving up")
     p.add_argument("--web", default="https://github.com", help="for tests")

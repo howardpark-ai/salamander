@@ -65,10 +65,12 @@ class Register(unittest.TestCase):
         output = io.StringIO()
         with tempfile.TemporaryDirectory() as out, serving(github) as api, \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            args = SimpleNamespace(org="acme", name="rel", public_url="https://x.test/setup", out=out,
+            args = SimpleNamespace(org="acme", name="rel", public_url="https://x.test/setup", out=out, notice="It can <push>.",
                                    web="https://github.test", api=api)
             with serving(register.Setup(("127.0.0.1", 0), args)) as base:
                 page = get(base + "/setup/")[1]
+                self.assertLess(page.index("<p>It can &lt;push&gt;.</p>"), page.index("<button"))
+                self.assertNotIn("submit()", page)  # the person reads it: nothing moves on by itself
                 real = re.search(r"new\?state=([\w-]+)", page).group(1)
                 status, answer = get(f"{base}/setup/done?code=abc&state={state or real}")
             files = {n: (stat.S_IMODE(os.stat(os.path.join(out, n)).st_mode), open(os.path.join(out, n)).read())

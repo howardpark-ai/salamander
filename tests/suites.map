@@ -42,6 +42,8 @@ full .claude/skills/verify-sala/*.sh
 none ruff.toml docs/principles.md docs/test-coverage.md LICENSE .gitignore */.gitignore launchd/*
 # The member install's page: prose for the person installing, no suite opens it.
 none contrib/member/README.md
+# how the releaser is set up, read by people; no suite opens it
+none contrib/release-app/README.md
 # the move transport's own page: prose, read by no suite
 none docs/move-transport.md
 # The verify-sala skill's pages: prose that an agent reads and no suite parses.
@@ -165,6 +167,7 @@ suite regenpr .github/scripts/after-release.sh .github/scripts/bot-pr.sh .github
 suite registration-e2e lib/barepane.sh lib/continuedin.sh lib/lanewords.py lib/op.sh lib/plugin-reload.sh lib/revive.sh lib/roster.py lib/sessions.py lib/settings-apply.sh lib/spawn.sh lib/stackshot_form.py lib/stackshot_key.py lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/wrapup.sh tests/registration-e2e-setup.py
 suite release .github/scripts/after-release.sh .github/scripts/fastlane.py .github/single-writer-files .github/workflows/tests.yml deploy.sh lib/screen.sh lib/webunits.sh release.sh release.toml tests/release-engine.ref
 suite release-daily .github/scripts/clean_text.py lib/release-daily.sh
+suite releaseapp contrib/release-app/install.sh contrib/release-app/installation.py contrib/release-app/register.py contrib/release-app/test_installation.py contrib/release-app/test_register.py contrib/release-app/units/queue-refill.path contrib/release-app/units/queue-refill.service contrib/release-app/units/queue.service contrib/release-app/units/queue.timer contrib/release-app/units/release-daily.service contrib/release-app/units/release-daily.timer
 suite rename lib/adopt.sh lib/heartbeat.sh lib/rename.sh lib/roster.py lib/sessions.py lib/snapshot.sh lib/stackshot_form.py lib/stackshot_record.py
 suite renamemove
 suite renamesleeper lib/heartbeat.sh lib/lane.sh lib/lanewords.py lib/model.sh lib/op.sh lib/rename.sh lib/sessions.py lib/snapshot.sh
