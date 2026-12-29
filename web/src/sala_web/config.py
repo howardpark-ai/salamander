@@ -67,8 +67,10 @@ def path_prefix() -> str:
 
 
 def on_stackshot() -> bool:
-    """Whether the request is served as part of stackshot's address, which chooses the page's title ending and tab icon (pagetitle.py) and nothing else:
-    a trusted proxy sent the prefix with it, or the settings put sala under a path prefix beside a board (web/docs/spec/hosts.md)."""
+    """Whether the request is served as part of stackshot's address, which chooses the page's title ending and tab icon
+    (pagetitle.py) and nothing else:
+    a trusted proxy sent the prefix with it, or the settings put sala under a path prefix beside a board
+    (web/docs/spec/hosts.md)."""
     return _request_prefix.get() is not None or bool(path_prefix() and board_url())
 
 

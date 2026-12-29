@@ -368,10 +368,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
     def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "", title: PT.Name = "", late: bool = False, admin: bool = True, title_board: str = "") -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
-        brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
+        brand = "stackshot" if on_stackshot() else htmllib.escape("salamander : " + suffix if suffix else "salamander")
         page, styles = page_versions()
         lang = _read_prefs(st.prefs_path)["lang"]
-        html = (PV.stamp(STATIC, PT.icons((STATIC / name).read_text())).replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
+        html = (PV.stamp(STATIC, PT.as_site((STATIC / name).read_text())).replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", lang)   # the saved language is in the served page: no flash of the other
                 .replace("{{base}}", base).replace("{{pages}}", " data-pages" if pages else "").replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"') + ("" if admin else ' data-admin="0"')

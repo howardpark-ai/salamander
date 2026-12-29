@@ -96,7 +96,9 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
         if word not in REFUSALS:              # not the owner, or sent by another site: told nothing
             return PlainTextResponse(appsignin.FAILED, status_code=403, headers=HEADERS)
         status, text = REFUSALS[word]
-        return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{PT.head("Sign in")}'
+        return HTMLResponse(
+            f'<!doctype html><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">{PT.head("Sign in")}'
                             f'<p>{text}</p><p><a href="{path_prefix()}{emergency.ROUTE}">Open the button again</a></p>', status_code=status, headers=HEADERS)
 
     async def view(request: Request) -> Response:
@@ -106,7 +108,8 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
                      if button and request.method == "GET" and not ticket else None)
             to = json.dumps(start[0] if start else "").replace("<", "\\u003c")
             headers = {**HEADERS, "Set-Cookie": start[1]} if start else HEADERS
-            return HTMLResponse(PAGE.replace("{head}", PT.head("Sign in")).replace("{press}", ticket).replace("{signin}", to), headers=headers)
+            return HTMLResponse(PAGE.replace("{head}", PT.head("Sign in")).replace("{press}",
+                ticket).replace("{signin}", to), headers=headers)
         if request.method != "POST":
             return PlainTextResponse("method not allowed", status_code=405, headers={**HEADERS, "Allow": "GET, POST"})
         form = await appsignin.form_of(request)
@@ -135,12 +138,14 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
             return PlainTextResponse("not found", status_code=404, headers=HEADERS)
         again = path_prefix() + emergency.ROUTE
         if request.method != "POST":
-            return HTMLResponse(CALLBACK.replace("{head}", PT.head("Sign in")).replace("{button}", again), headers=HEADERS)
+            return HTMLResponse(CALLBACK.replace("{head}", PT.head("Sign in")).replace("{button}", again),
+                headers=HEADERS)
 
         def refused(why: str, status: int = 403) -> Response:
             log.warning("emergency sign-in with Google: refused: %s", why)
             return HTMLResponse(f'<!doctype html><meta charset="utf-8">'
-                                f'<meta name="viewport" content="width=device-width, initial-scale=1">{PT.head("Sign in")}'
+                                f'<meta name="viewport" content="width=device-width, initial-scale=1">{PT.head(
+                                    "Sign in")}'
                                 f'<p>{appsignin.FAILED}</p><p><a href="{again}">Open the button again</a></p>',
                                 status_code=status, headers=HEADERS)
 

@@ -111,8 +111,10 @@ def test_every_view_keeps_its_served_title_and_a_move_back_and_forward_say_the_s
         moves(page, view, t(name, "quay" if view == "#board=" else ""), t("Zed"))
 
 
-# (address, the name the address alone gives, the name once the board page's own title is in: its own " \u00b7 quay" is not said twice)
-BOARD = [(ITEM, "quay#5", "quay#5 \u00b7 Ship the ferry"), (CANVAS, "Canvas 3", "Harbor plan"), (CLOSED, "Closed", "Closed"),
+# (address, the name the address alone gives, the name once the board page's own title is in: its own " \u00b7 quay" is
+# not said twice)
+BOARD = [(ITEM, "quay#5", "quay#5 \u00b7 Ship the ferry"), (CANVAS, "Canvas 3", "Harbor plan"), (CLOSED, "Closed",
+    "Closed"),
          (PROJECT, "harbor", "harbor"), ("/quay/", "Board", "Board")]
 
 
@@ -137,8 +139,10 @@ def test_the_page_names_a_board_address_as_the_server_does(page):
     for address, name in PAGES.items():
         if address.startswith("/board?") and address != "/board?board=x":
             view = "#board=" + address.partition("?")[2]
-            # on stackshot's address an id with no board takes the home board's name, and a board's home is the menu's word, its name being in the ending
-            name = {"/board?/items/5": "quay#5", "/board?/quay/": "Board", "/board?/quay/index.html": "Board"}.get(address, name)
+            # on stackshot's address an id with no board takes the home board's name, and a board's home is the menu's
+            # word, its name being in the ending
+            name = {"/board?/items/5": "quay#5", "/board?/quay/": "Board",
+                "/board?/quay/index.html": "Board"}.get(address, name)
             assert page.evaluate(f"boardPageName({json.dumps(view)})") == name, address
     temporary = "/quay/items/board-tmp-box-3"   # a temporary id: both rewrite its last dash, so neither shows the address's own form
     name = PT.page("/board", temporary, owner=True, advanced=True, registry=Path("/nonexistent"), lanes=[])
@@ -184,7 +188,9 @@ def test_on_sala_s_own_address_the_titles_and_icon_stay_sala_s_also_after_a_move
     browser.open(f"{served['url']}/chat")
     browser.wait_ready(CHAT_VIEW)
     settle(browser, "Zed \u00b7 sala", "/chat")
-    for view, want in (("#jobs", "Scheduled jobs \u00b7 sala"), ("#harness", "Harness \u00b7 sala"), ("#sessions", "Overview \u00b7 sala")):
+    for view, want in (("#jobs", "Scheduled jobs \u00b7 sala"), ("#harness", "Harness \u00b7 sala"), ("#sessions",
+        "Overview \u00b7 sala")):
         browser.evaluate(f"go({json.dumps(view)}); ''")
         settle(browser, want, view)
-    assert not browser.evaluate("document.documentElement.dataset.titleEnd || document.querySelector('link[rel=icon]').href.includes('0%200%2064')")
+    assert not browser.evaluate(
+        "document.documentElement.dataset.titleEnd || document.querySelector('link[rel=icon]').href.includes('0%200%2064')")

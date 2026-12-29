@@ -80,7 +80,8 @@ def page(boarded, served, browser, monkeypatch):
 
 
 def tab(name: str) -> str:
-    """The tab's title of a board page that calls itself `name` (app.js setTitle). The front serves the app under stackshot's prefix, so it is stackshot's form:
+    """The tab's title of a board page that calls itself `name` (app.js setTitle). The front serves the app under
+    stackshot's prefix, so it is stackshot's form:
     the board's own " \u00b7 quay" is not said twice, and a board's home is the menu's word."""
     if name == "Board":   # the root board's home: no board in its address, and no home board is set here
         return "Board - stackshot"
