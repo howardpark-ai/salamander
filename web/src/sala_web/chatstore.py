@@ -1242,9 +1242,14 @@ def briefing_left(root: Path, session: str, transcript: Path) -> str | None:
     return None
 
 
-# the send where a command starts, so a search for its words that finds nothing is no refused send
-_BRIEFING_SEND = re.compile(r"(?:^|[;&|(])[ \t]*(?:\w+=\S*[ \t]+)*(?:\S*/)?"
-                            r"(?:sala|salamander) chat send\b[^\n<]*--briefing\b", re.M)
+# the send where a command starts, plain or behind an ordinary wrapper, so a search for its words that finds nothing is no
+# refused send
+_WRAPPER = (r"(?:(?:then|do|else|!|nohup|\w+=\S*"
+            r"|env(?:[ \t]+(?:-u[ \t]*\S+|\w+=\S*))*"
+            r"|timeout(?:[ \t]+(?:-[ks][ \t]*\S+|--[\w-]+(?:=\S+)?|-v))*[ \t]+\d+(?:\.\d+)?[smhd]?"
+            r")[ \t]+)*")
+_BRIEFING_SEND = re.compile(r"(?:^|[;&|(])[ \t]*" + _WRAPPER +
+                            r"(?:\S*/)?(?:sala|salamander) chat send\b[^\n<]*--briefing\b", re.M)
 BRIEFING_LEFT = ("The scheduled message is still owed to the owner: a send of it was refused and none has gone "
                  "out since. Fix what the refusal names and send it with `sala chat send --kind news --briefing`. "
                  "A lookup still running does not drop it: send it when the lookup returns.")

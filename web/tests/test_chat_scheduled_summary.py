@@ -349,7 +349,9 @@ def test_a_new_refusal_on_a_later_turn_blocks_again(s):
     assert blocked(stop(s))
 
 
-SEARCHES = ['grep -rn "sala chat send --kind news --briefing" docs/', "rg 'salamander chat send --briefing' lib"]
+SEARCHES = ['grep -rn "sala chat send --kind news --briefing" docs/', "rg 'salamander chat send --briefing' lib",
+            'echo "timeout 60 sala chat send --kind news --briefing"',
+            "echo then sala chat send --kind news --briefing"]
 
 
 @pytest.mark.parametrize("command", SEARCHES)
@@ -359,7 +361,10 @@ def test_a_failed_search_for_the_command_is_not_a_refusal(s, command):
     assert stop(s) == ""
 
 
-LATER = [f"cd /tmp && {SEND}", "printf x | SALA_X=1 bin/salamander chat send --kind news --briefing"]
+LATER = [f"cd /tmp && {SEND}", "printf x | SALA_X=1 bin/salamander chat send --kind news --briefing",
+         f"timeout 60 {SEND}", f"timeout -k 5 --signal=INT 2m {SEND}", f"env -u SALA_X {SEND}", f"env SALA_X=1 {SEND}",
+         f"SALA_X=1 {SEND}", f"nohup {SEND}", f"if true; then {SEND}\nfi", f"for i in 1; do {SEND}\ndone",
+         f"if false; then :; else {SEND}\nfi", f"! {SEND}"]
 
 
 @pytest.mark.parametrize("command", LATER)
