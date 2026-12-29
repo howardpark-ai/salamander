@@ -23,6 +23,7 @@ import logging
 import re
 
 from typing import NamedTuple
+from urllib.parse import parse_qsl
 
 from starlette.datastructures import Headers
 from starlette.routing import Match
@@ -112,6 +113,19 @@ CHAT: dict[tuple[str, str], Route] = {
     ("POST", "/api/s/{pid:int}/stop"): Route("json", True),  # stop the session's running ! command
     ("POST", "/api/s/{pid:int}/send-now"): Route("json", True),  # interrupt the turn so a queued message goes in
 }
+# The chat view's own routes, about the session SALA_CHAT_SESSION names on the machine asked and no other, with the only
+# query parameters each takes from another machine (none may select a session). front.py forwards them to
+# SALA_CHAT_HOST alone.
+CHAT_VIEW: dict[tuple[str, str], tuple[str, ...]] = {
+    ("GET", "/api/chat"): (),
+    ("GET", "/api/chat/session"): (),
+    ("GET", "/api/chat/thread"): ("n", "before", "around", "after", "entry", "replies"),
+    ("GET", "/api/chat/replies"): ("ids",),
+    ("GET", "/api/chat/ready"): ("uuid",),
+    ("POST", "/api/chat/rendered"): (),
+    ("POST", "/api/chat/open"): (),
+}
+CHAT.update({asked: Route("json", asked[0] == "POST") for asked in CHAT_VIEW})
 OWNERS_ENV = "SALA_PEER_OWNER_EMAILS"  # who the asking machine's signed-in account must be; else SALA_OWNER_EMAILS
 
 log = logging.getLogger("sala_web.peer_guard")
@@ -218,12 +232,18 @@ class PeerGuard:
             if route.matches(scope)[0] is Match.FULL:
                 asked = (scope.get("method", "WS"), getattr(route, "path", ""))
                 entry = CHAT.get(asked) if on else None
+                if version is None and asked == ("GET", "/api/chat/thread"):
+                    entry = None      # a reader with the key alone (the chat's thread): as with SALA_PEER_CHAT off
                 if entry is None:
                     if asked not in ALLOWED and not (asked == SEND and send_on()):
                         return 403
                     return 409 if version not in (None, VM.VERSION) else None
                 if (entry.write and not send_on()) or not peer_owner(headers) or not from_this_machine(scope, headers):
                     return 403
+                if asked in CHAT_VIEW:
+                    query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
+                    if any(k not in CHAT_VIEW[asked] for k, _ in query):
+                        return 403
                 return 409 if version != VM.VERSION else None
         return 403
 
