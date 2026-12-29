@@ -9,6 +9,7 @@ unreachable server answered with a plain error string that carries no secret, a 
 answer, and the concurrency cap. The client API is a fake here; the real token file is never read (conftest points the
 defaults at missing files). The page's markers and sheet are test_board_items_ui.py's."""
 
+import asyncio
 import json
 import os
 import threading
@@ -292,14 +293,14 @@ def test_first_start_answers_at_once_then_fills_for_every_live_session(env):
     assert oct(saved.stat().st_mode & 0o777) == oct(0o600)
 
 
-def test_one_round_of_reads_per_minute_however_many_pages_ask(env, monkeypatch):
+def test_one_round_of_reads_per_period_however_many_pages_ask(env, monkeypatch):
     app, fake, *_ = env
     with TestClient(app) as c:
         board(c)
         n = len(fake.calls)
         assert n == 3
         now = time.monotonic()
-        for sec in range(0, 60, 5):   # many viewers over the minute: no further read
+        for sec in range(0, 300, 15):   # many viewers over five minutes: no further read
             monkeypatch.setattr(SWR.time, "monotonic", lambda s=sec: now + s)
             for _ in range(3):
                 board(c)
@@ -308,7 +309,6 @@ def test_one_round_of_reads_per_minute_however_many_pages_ask(env, monkeypatch):
         for _ in range(5):
             board(c)
     assert len(fake.calls) == 2 * n
-    assert B.TTL == 60.0 and B.ERROR_RETRY < B.TTL
 
 
 def test_a_restart_serves_the_saved_answer_and_refreshes_once_in_the_background(env):
@@ -377,15 +377,15 @@ def test_a_refused_token_an_unreachable_board_and_an_unexpected_error_carry_no_s
         got = board(c)
         assert got["error"] == B.REFUSED and got["sessions"] == first["sessions"] and got["fetchedAt"] == first["fetchedAt"]
         fake.fail = {k: RuntimeError("stackshot unreachable (Connection refused)") for k in ANSWERS}
-        monkeypatch.setattr(SWR.time, "monotonic", lambda: now + B.TTL + 1 + B.ERROR_RETRY + 1)
+        monkeypatch.setattr(SWR.time, "monotonic", lambda: now + 2 * (B.TTL + 1))
         got = board(c)
         assert got["error"] == "stackshot unreachable (Connection refused)" and got["sessions"] == first["sessions"]
         fake.fail = {k: KeyError(TOKEN) for k in ANSWERS}
-        monkeypatch.setattr(SWR.time, "monotonic", lambda: now + B.TTL + 1 + 2 * (B.ERROR_RETRY + 1))
+        monkeypatch.setattr(SWR.time, "monotonic", lambda: now + 3 * (B.TTL + 1))
         got = board(c)
         assert got["error"] == "board could not be read (KeyError)"
         fake.fail = {}
-        monkeypatch.setattr(SWR.time, "monotonic", lambda: now + B.TTL + 1 + 3 * (B.ERROR_RETRY + 1))
+        monkeypatch.setattr(SWR.time, "monotonic", lambda: now + 4 * (B.TTL + 1))
         got = board(c)
     assert "error" not in got and got["sessions"]["demo"]["waiting"] == 1
 
@@ -430,6 +430,53 @@ def test_at_most_four_reads_in_flight(tmp_path):
     got = __import__("asyncio").run(run())
     assert sorted(fake.calls) == sorted(names) and fake.max_inflight <= B.CONCURRENCY == 4 and fake.max_inflight >= 2
     assert set(got["sessions"]) == set(names)
+
+
+def _cache(tmp_path, **kw):
+    (tmp_path / "client.token").write_text(TOKEN)
+    (tmp_path / "client.url").write_text(URL)
+    return B.BoardCache(tmp_path / "client.token", tmp_path / "client.url", WEB, None, **kw)
+
+
+async def _landed(cache, names, *langs):
+    for _ in range(500):
+        got = [await cache.get(names, lang) for lang in langs]
+        if not any(g.get("refreshing") for g in got):
+            return got
+        await asyncio.sleep(0.02)
+    raise AssertionError("never landed")
+
+
+def test_an_unanswered_read_keeps_its_slot_until_the_server_can_no_longer_be_working(tmp_path, monkeypatch):
+    sent, waits = [], []
+
+    def urlopen(req, timeout):
+        sent.append(time.monotonic())
+        waits.append(timeout)
+        raise TimeoutError()
+
+    monkeypatch.setattr(B.urllib.request, "urlopen", urlopen)
+    assert B.ASK_TIMEOUT > 170   # the longest the board server has been seen to take
+    monkeypatch.setattr(B, "ASK_TIMEOUT", 0.3)
+    got, = asyncio.run(_landed(_cache(tmp_path), [f"s{i}" for i in range(8)], "en"))
+    assert got["error"] == "stackshot unreachable (TimeoutError)" and waits == [0.3] * 8
+    assert sent[3] - sent[0] < 0.3 <= sent[4] - sent[0] + 0.01   # four go out, the fifth only once a slot's time is over
+
+
+def test_english_and_korean_are_never_read_at_once(tmp_path):
+    fake = FakeBoard(delay=0.05)
+    cache = _cache(tmp_path, fetch=lambda url, token, key, locale="en": fake(url, token, key))
+    asyncio.run(_landed(cache, [f"s{i}" for i in range(8)], "en", "ko"))
+    assert len(fake.calls) == 16 and fake.max_inflight <= B.CONCURRENCY
+
+
+def test_the_period_is_a_setting_with_five_minutes_as_the_default(env, monkeypatch):
+    app, *_ = env
+    monkeypatch.delenv("SALA_WEB_BOARD_ITEMS_PERIOD", raising=False)
+    assert create_app(app.state.settings).state.board.period == 300
+    for value, want in (("900", 900), ("5", 300), ("soon", 300)):
+        monkeypatch.setenv("SALA_WEB_BOARD_ITEMS_PERIOD", value)
+        assert create_app(app.state.settings).state.board.period == want, value
 
 
 def test_read_url_takes_the_environment_over_the_file_and_refuses_a_non_url(tmp_path, monkeypatch):

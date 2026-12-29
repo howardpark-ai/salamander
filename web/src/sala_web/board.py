@@ -3,9 +3,10 @@ New session page's board item picker; the title bar's item count button, the ite
 that used to show them were removed).
 
 One read, GET <server>/client/items?key=<session name> with this machine's token as a bearer, scans the whole board
-store on the server, so the answers are cached here (swr.py): one refresh per TTL for every live session, at most
-CONCURRENCY reads at a time, served at once from the last good answer and kept under the state dir as text only (ids,
-subjects, needs, urls; never the token). A page view never causes a request of its own.
+store on the server and takes one session only, so the answers are cached here (swr.py): one round of reads per period for
+every live session, at most CONCURRENCY reads unanswered at a time, served at once from the last good answer and kept
+under the state dir as text only (ids, subjects, needs, urls; never the token). A page view never causes a request of its
+own.
 
 "Waiting on the owner" is an item whose needs lists "decision" and which is not held: stackshot parks a held item (on
 hold, or after another item) out of his queue ("an item waiting on him is never held", its server.py). "external" in
@@ -26,9 +27,11 @@ put in an error string, a response or the state file. HTTP errors carry only the
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,9 +42,9 @@ from typing import Callable
 from . import accesstoken as AT
 from . import swr as SWR
 
-TTL = 60.0           # one round of reads per minute, however many pages poll
-ERROR_RETRY = 30.0   # after a failure, try again before the page's next poll (every 60 s)
-CONCURRENCY = 4      # reads in flight at once against the board server
+TTL = 300.0          # seconds from the end of one round of reads to the next, after a failure too (SALA_WEB_BOARD_ITEMS_PERIOD)
+ASK_TIMEOUT = 240.0  # longer than the board server has been seen to take for one read (170 s): an ask stays open while it works
+CONCURRENCY = 4      # reads unanswered at once against the board server
 REFUSED = "stackshot refused this machine's token (HTTP 401)"
 SUBJECT_MAX = 300
 WHO_MAX = 200
@@ -61,6 +64,10 @@ class NoToken(ConfigError):
 
 class Unauthorized(Exception):
     pass
+
+
+class StillWorking(RuntimeError):
+    """A read given up without the server's answer (a timeout, a gateway's 504 or 524): the server is likely still at it."""
 
 
 def read_token(path: Path) -> str:
@@ -189,15 +196,20 @@ def fetch_items(url: str, token: str, key: str, locale: str = "en") -> dict:
                                  headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
     AT.add(req)
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             raise Unauthorized() from None
+        if e.code in (504, 524):
+            raise StillWorking(f"stackshot answered HTTP {e.code}") from None
         raise RuntimeError(f"stackshot answered HTTP {e.code}") from None
     except urllib.error.URLError as e:  # the reason names the network fault (refused, reset, a timeout); no token or URL in it
-        raise RuntimeError(f"stackshot unreachable ({str(e.reason)[:80]})") from None
-    except (TimeoutError, OSError) as e:
+        kind = StillWorking if isinstance(e.reason, TimeoutError) else RuntimeError
+        raise kind(f"stackshot unreachable ({str(e.reason)[:80]})") from None
+    except TimeoutError:
+        raise StillWorking("stackshot unreachable (TimeoutError)") from None
+    except OSError as e:
         raise RuntimeError(f"stackshot unreachable ({type(e).__name__})") from None
     except ValueError:
         raise RuntimeError("stackshot sent an unreadable answer") from None
@@ -324,12 +336,35 @@ class _Read:
         return NO_ANSWER if errs and len(errs) == len(self.sessions) else None
 
 
+async def _in_daemon_thread(fn, *args):
+    """asyncio.to_thread for a call that may block for ASK_TIMEOUT: a daemon thread, so a restart does not wait for it."""
+    loop = asyncio.get_running_loop()
+    done = loop.create_future()
+
+    def settle(value, error):
+        if not done.done():
+            done.set_exception(error) if error is not None else done.set_result(value)
+
+    def run():
+        try:
+            out = (fn(*args), None)
+        except BaseException as e:
+            out = (None, e)
+        with contextlib.suppress(RuntimeError):   # the loop has closed: nobody waits any more
+            loop.call_soon_threadsafe(settle, *out)
+
+    threading.Thread(target=run, daemon=True, name="board-read").start()
+    return await done
+
+
 class BoardCache:
     """Every live session's items, served at once from the last good answer (kept in memory and in a file under the
-    state dir, so a restart has it too) and refreshed in the background once it is TTL old: however many pages poll,
-    the board is asked one round per TTL, CONCURRENCY sessions at a time. A session whose read fails keeps its last
-    answer while the others are refreshed; a round in which nothing could be read keeps everything, adds an error and
-    is retried ERROR_RETRY later. The file holds the items as text (ids, subjects, needs, urls), never the token.
+    state dir, so a restart has it too) and refreshed in the background once it is `period` old: however many pages poll,
+    the board is asked one round per period, CONCURRENCY sessions at a time, and one round runs at a time, whatever the
+    language. A read the server has not answered (StillWorking) keeps its slot until ASK_TIMEOUT after it was sent. A
+    session whose read fails keeps its last answer while the others are refreshed; a round in which nothing could be read
+    keeps everything, adds an error and is retried a period later. The file holds the items as text (ids, subjects, needs,
+    urls), never the token.
 
     More than one board (`sources`: this machine's own and every one of the boards file, `sources()` above) are each asked, one after
     the other failing alone: every item carries its `board` and an id that names it (`name#7`), and the answer says per board
@@ -337,19 +372,22 @@ class BoardCache:
     A board not reached keeps its last answer's items; its status is the word. No round of several boards is a failure: the statuses are the answer."""
 
     def __init__(self, token_path: Path, url_path: Path, web_base: str, state_path: Path | None = None,
-                 fetch=fetch_items, concurrency: int = CONCURRENCY, sources: Callable[[], list[Source]] | None = None):
+                 fetch=fetch_items, concurrency: int = CONCURRENCY, sources: Callable[[], list[Source]] | None = None,
+                 period: float = TTL):
         self.token_path = token_path
         self.url_path = url_path
         self.web_base = web_base
         self.fetch = fetch
         self.concurrency = max(1, concurrency)
+        self.period = period
+        self._round = asyncio.Lock()        # English and Korean are kept apart but never read at once
         self._sources = sources or (lambda: [Source("", web_base, lambda: (read_token(token_path), read_url(url_path)))])
         self._state_path = state_path
         self._swr = self._new_swr("en")     # the English answer; the Korean one is made at the first Korean read (`_for`)
         self._swr_ko: SWR.Revalidating | None = None
 
     def _new_swr(self, lang: str) -> SWR.Revalidating:
-        return SWR.Revalidating(lang_path(self._state_path, lang), TTL, ERROR_RETRY, {"sessions": {}},
+        return SWR.Revalidating(lang_path(self._state_path, lang), self.period, self.period, {"sessions": {}},
                                 valid=lambda d: isinstance(d.get("sessions"), dict))
 
     def _for(self, lang: object) -> SWR.Revalidating:
@@ -374,8 +412,12 @@ class BoardCache:
 
         async def one(name: str) -> tuple[str, list[dict] | None, BaseException | None]:
             async with sem:
+                sent = asyncio.get_running_loop().time()
                 try:
-                    return name, parse_items(await asyncio.to_thread(read_in, self.fetch, lang, url, token, name), src.web, src.name, multi), None
+                    return name, parse_items(await _in_daemon_thread(read_in, self.fetch, lang, url, token, name), src.web, src.name, multi), None
+                except StillWorking as e:
+                    await asyncio.sleep(max(0.0, sent + ASK_TIMEOUT - asyncio.get_running_loop().time()))
+                    return name, None, e
                 except (Unauthorized, RuntimeError) as e:
                     return name, None, e
                 except Exception as e:  # never str(e): an unexpected error could carry anything
@@ -389,9 +431,10 @@ class BoardCache:
         return REFUSED if isinstance(e, Unauthorized) else (str(e) or "board could not be read")
 
     async def _refresh(self, names: list[str], lang: str = "en", swr: SWR.Revalidating | None = None) -> dict:
-        srcs = self._sources()
-        multi = len(srcs) > 1
-        reads = await asyncio.gather(*(self._read(src, names, multi, lang) for src in srcs))
+        async with self._round:
+            srcs = self._sources()
+            multi = len(srcs) > 1
+            reads = await asyncio.gather(*(self._read(src, names, multi, lang) for src in srcs))
         prev = (swr or self._swr).state.get("sessions") or {}
         if not multi:
             r = reads[0]
