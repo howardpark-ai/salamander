@@ -4,11 +4,16 @@ and chats, and nothing else.
 A request that carries the header `X-Sala-Peer-Key` is a peer request, whatever else it carries, and is judged here
 alone:
 
-  - SALA_PEER_KEY_FILE names a file with the secret, re-read when its mtime changes. Unset, empty, unreadable, a wrong
+  - SALA_PEER_KEY_FILE and SALA_PEER_KEY_FILE_2 each name a file with a secret, re-read when its mtime changes; either
+    secret is served. Unset, empty, unreadable, a wrong
     or repeated header, or the same
-    secret as SALA_TRUSTED_PROXY_KEY_FILE: a bare 401. So emptying the file switches it off with no restart.
+    secret as SALA_TRUSTED_PROXY_KEY_FILE: a bare 401. So emptying a file switches that key off with no restart.
+  - While SALA_PEER_LOCAL_ONLY is on, a request that does not come from this machine (from_this_machine) gets 403.
   - With the right key, only the (method, route) pairs of ALLOWED are served, and SEND while SALA_PEER_SEND is on.
     Everything else gets a bare 403 (a websocket is closed).
+
+Each served request is logged (method, path, source address, the key's setting name); the session list at most once per
+source and key in LIST_LOG_EVERY_S.
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
 this one let it through: the key is
@@ -22,6 +27,7 @@ import ipaddress
 import logging
 import re
 
+from time import monotonic
 from typing import NamedTuple
 from urllib.parse import parse_qsl
 
@@ -36,7 +42,8 @@ from .apphelpers import valid_file_ref
 from .config import sala_setting
 
 HEADER = "x-sala-peer-key"
-KEY_FILE_ENV = "SALA_PEER_KEY_FILE"
+# two, so a second machine's key is added while the first keeps its own
+KEY_FILE_ENVS = ("SALA_PEER_KEY_FILE", "SALA_PEER_KEY_FILE_2")
 SCOPE_MARK = "sala.peer"
 WS_POLICY_CLOSE = 1008
 SEND_ENV = "SALA_PEER_SEND"  # typing into a session, for both ends; off unless set
@@ -45,6 +52,8 @@ SEND = (
     "/api/s/{pid:int}/send",
 )  # the one write, allowed only while SEND_ENV is on (routes_send.py holds a peer to plain text)
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
+LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
+LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
 TYPED_MAX = 4000
 ATTACHED_MAX = 8  # pictures and files together in one message from another machine
 # a line that opens with one of these is a command of the program and not words to the session: a shell command, a
@@ -145,6 +154,10 @@ def chat_on() -> bool:
     return sala_setting(CHAT_ENV).strip().lower() in ("1", "true", "on", "yes")
 
 
+def local_only() -> bool:
+    return sala_setting(LOCAL_ENV).strip().lower() in ("1", "true", "on", "yes")
+
+
 def typed_refused(text: str) -> str | None:
     """Why `text` may not be typed into a session from another machine, or None."""
     if not text.strip():
@@ -180,12 +193,17 @@ def attached_refused(names: object) -> str | None:
     return None
 
 
-def key_matches(headers: Headers) -> bool:
-    secret = OW.file_key(KEY_FILE_ENV, "the peer key is refused")
+def key_matches(headers: Headers) -> str | None:
+    """The setting whose file holds the key that was sent, or None. Every file is compared, in constant time."""
     sent = headers.getlist(HEADER)
-    if not secret or len(sent) != 1 or secret == OW._proxy_key():
-        return False
-    return hmac.compare_digest(sent[0].strip().encode("latin-1", "replace"), secret)
+    if len(sent) != 1:
+        return None
+    given, proxy, used = sent[0].strip().encode("latin-1", "replace"), OW._proxy_key(), None
+    for env in KEY_FILE_ENVS:
+        secret = OW.file_key(env, "that peer key is refused")
+        if secret and secret != proxy and hmac.compare_digest(given, secret):
+            used = used or env
+    return used
 
 
 def peer_owner(headers: Headers) -> bool:
@@ -197,6 +215,8 @@ def peer_owner(headers: Headers) -> bool:
 
 
 def _loopback(host: str) -> bool:
+    if "%" in host:  # ip_address takes any text after it as an IPv6 zone
+        return False
     try:
         return ipaddress.ip_address(host.strip().strip("[]")).is_loopback
     except ValueError:
@@ -218,14 +238,40 @@ def from_this_machine(scope: Scope, headers: Headers) -> bool:
     return len(sent) == 1 and _loopback(sent[0]) if sent else _loopback(near)
 
 
+def _source(scope: Scope, headers: Headers) -> str:
+    """Who reached this machine, for the log: what the listener in front says, else the connection. Only an address is
+    copied."""
+    sent = headers.getlist(VM.FROM_HEADER)
+    near = scope.get("client")
+    if not sent and near:
+        sent = [near[0]]
+    try:
+        return str(ipaddress.ip_address(sent[0])) if len(sent) == 1 and "%" not in sent[0] else "unknown"
+    except ValueError:
+        return "unknown"
+
+
 class PeerGuard:
     def __init__(self, app: ASGIApp, routes: list):
         self.app = app
         self.routes = routes
+        self.listed: dict[tuple[str, str], float] = {}  # (source, key) -> when its session list read was last logged
+
+    def log_accepted(self, scope: Scope, headers: Headers, key: str) -> None:
+        method, path, source = str(scope.get("method", "WS")), str(scope.get("path", "")), _source(scope, headers)
+        if (method, path) == ("GET", "/api/sessions"):
+            now = monotonic()
+            self.listed = {k: t for k, t in self.listed.items() if now - t < LIST_LOG_EVERY_S}
+            if (source, key) in self.listed:
+                return
+            self.listed[source, key] = now
+        log.info("peer accepted %r %r from %s with %s", method[:20], path[:200], source, key)
 
     def refused(self, scope: Scope, headers: Headers) -> int | None:
         """The status a peer's request is refused with, or None. The router's own choice of route, so what is checked
         here is what would run."""
+        if local_only() and not from_this_machine(scope, headers):
+            return 403
         on = chat_on()      # off: the reach is ALLOWED, and SEND while SEND_ENV is on, with no other check
         version = headers.get(VM.VERSION_HEADER) if on else None
         for route in self.routes:
@@ -259,11 +305,13 @@ class PeerGuard:
             return
         status: int | None = 401
         extra: list[tuple[bytes, bytes]] = []
-        if key_matches(headers):
+        used = key_matches(headers)
+        if used:
             extra = [(VM.VERSION_HEADER.encode(), VM.VERSION.encode())] if chat_on() else []
             status = self.refused(scope, headers)
             if status is None:
                 scope[SCOPE_MARK] = True
+                self.log_accepted(scope, headers, used)
 
                 async def versioned(message) -> None:
                     if message["type"] in ("http.response.start", "websocket.accept"):
