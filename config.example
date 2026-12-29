@@ -108,6 +108,11 @@
 #SALA_LANE_API_MCP_CONFIG=~/.config/claude-lanes/api-mcp.json   # api: `--mcp-config` this file when it exists (the stand-ins for the claude.ai
                                  #   connectors, which a key has no login for: the portal, GitHub); empty = never
 #SALA_LANE_TEAM_DIR=~/.claude-team                           # subscription-2: CLAUDE_CONFIG_DIR of the second claude.ai login (a seat-based login; the variable keeps its name), signed in there once by hand
+#SALA_LANE_SUBSCRIPTION3_DIR=~/.claude-ultra-2               # subscription-3: its CLAUDE_CONFIG_DIR
+#SALA_LANE_SUBSCRIPTION3_TOKEN_FILE=                         # subscription-3: a file holding a token the lane
+                                 #   signs in from, in place of its directory's login; empty = that login.
+                                 #   subscription-2: SALA_LANE_SUBSCRIPTION2_TOKEN_FILE
+                                 #   (docs/lanes.md "A token file")
 #API_CREDIT_RETRY_S=21600                                    # (environment, not this file) how long after the API key's credit refused a call (the shared record
                                  #   ${XDG_STATE_HOME:-~/.local/state}/api-credit/state.json, docs/lanes.md "The sdk lane") the key is not tried again; the briefings and the sdk lane share it
                                  #   sdk (an alias of api with client claude-agent-sdk, and the next two settings are that client's): the api lane's key through the Agent SDK, which the API credit pays for while
