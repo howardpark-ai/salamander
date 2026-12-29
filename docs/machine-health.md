@@ -17,6 +17,10 @@ task was stalled on memory at once 10% of the time or more (PSI memory `full`). 
 `Host` alias of the fleet's ssh file). Nothing is installed on them and no page view runs ssh. Where the ssh login is a Windows one,
 the reading is taken inside a WSL distribution that is already running (`wsl.exe`). A stopped WSL is not started: that machine shows a gap.
 
+Each login is a logon on the other machine. One reading uses one ssh connection for all its commands, and a Windows login that gives no
+reading (WSL stopped) is left alone for 30 minutes, so its graph can start up to 30 minutes after WSL does. Neither rule knows when a
+machine booted or whether anyone has signed in: the first reading after a restart can still come before sign-in.
+
 Register it once, on the box that runs sala, after the change is deployed. salamander takes unit files by branch and pull request,
 so `--checkout` is a fresh worktree of the deployed main:
 
