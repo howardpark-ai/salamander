@@ -75,7 +75,7 @@ from . import tz as TZ
 TIMEOUT = 10.0
 TTL = 30.0           # seconds: a reading older than this is read again in the background by the next request (the page follows it up)
 ERROR_RETRY = 30.0   # a failed read is tried again this long after
-LANES = ("subscription-1", "bedrock", "aws-platform", "api", "subscription-2", "sdk", "none")   # the values of X-Model-Lane; a unit on disk may still say max or team, which model_lane reads as the new codes (lanestate.RENAMED)
+LANES = ("subscription-1", "bedrock", "aws-platform", "api", "subscription-2", "subscription-3", "sdk", "none")   # the values of X-Model-Lane; a unit on disk may still say max or team, which model_lane reads as the new codes (lanestate.RENAMED)
 LANE_KEY = "X-Model-Lane"
 PROJECT_KEY = "X-Project"   # the job's project: scope/project, as an agent's name tooltip on the Agents table shows it
 NOTE_KEY = "X-Model-Note"   # optional, beside the lane

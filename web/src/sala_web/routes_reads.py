@@ -103,7 +103,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
             if plan and plan["model"]:
                 row.pop("tmuxSession", None)
                 row.update(S.running_model({"model": plan["model"], **({"effort": plan["effort"]} if plan["effort"] else {})}, None, {}, None,
-                                           plan["env"], wake_cat, None if row["lane"] == "subscription-2" else default))
+                                           plan["env"], wake_cat, None if row["lane"] in S.LANE_DIRS else default))
                 row.pop("startedAt")
                 continue
             # a pane with its own CLAUDE_CONFIG_DIR may follow another settings file: no default for it

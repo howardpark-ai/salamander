@@ -40,6 +40,7 @@ from sala_web.app import STATIC, create_app
 from sala_web.config import Settings
 
 OLD1, OLD2, NEW1, NEW2 = "max", "team", "subscription-1", "subscription-2"
+NEW3, WORD3 = "subscription-3", "ultra-2"   # the third subscription lane and its word
 NAMES = {"lanes": [
     {"code": NEW1, "display": "Ultra", "aliases": [OLD1]},
     {"code": NEW2, "display": "Team", "aliases": [OLD2]},
@@ -55,9 +56,9 @@ def static(name: str) -> str:
 
 # ── the words ────────────────────────────────────────────────────────────────
 def test_the_old_words_read_as_the_new_codes_and_nothing_else_moves():
-    assert LS.RENAMED == {"awsplatform": "aws-platform", OLD1: NEW1, OLD2: NEW2}
+    assert LS.RENAMED == {"awsplatform": "aws-platform", OLD1: NEW1, OLD2: NEW2, WORD3: NEW3}
     assert LS.ALIASES == {"sdk": "api", **LS.RENAMED}
-    for old, new in ((OLD1, NEW1), (OLD2, NEW2), ("awsplatform", "aws-platform"), (NEW1, NEW1), ("api", "api"), ("bedrock", "bedrock")):
+    for old, new in ((OLD1, NEW1), (OLD2, NEW2), (WORD3, NEW3), ("awsplatform", "aws-platform"), (NEW1, NEW1), ("api", "api"), ("bedrock", "bedrock")):
         assert LS.norm(old) == new and LS.renamed(old) == new, old
     assert LS.norm("sdk") == "api" and LS.renamed("sdk") == "sdk"      # sdk stays its own word where the two lanes are told apart
     assert LS.norm(None) is None and LS.renamed(5) == 5
@@ -106,8 +107,8 @@ def test_a_spawn_payload_with_an_old_word_is_the_new_lane_and_the_error_lists_th
 
 
 def test_the_spawn_lanes_are_the_new_codes():
-    assert S.SPAWN_LANES[:2] == (NEW1, NEW2) and set(S.SPAWN_LANES) == {NEW1, NEW2, "api", "bedrock", "aws-platform"}
-    assert set(S.LANE_DIRS) == {NEW2}
+    assert S.SPAWN_LANES[:3] == (NEW1, NEW2, NEW3) and set(S.SPAWN_LANES) == {NEW1, NEW2, NEW3, "api", "bedrock", "aws-platform"}
+    assert set(S.LANE_DIRS) == {NEW2, NEW3}
 
 
 def test_sala_s_default_and_its_lane_table_answer_to_both_words():
@@ -196,7 +197,7 @@ def test_parse_keeps_good_rows_and_the_label_answers_for_aliases():
 
 def test_without_any_names_the_table_is_the_codes_themselves():
     rows = LNM.codes_only()
-    assert {r["code"] for r in rows} == {NEW1, NEW2, "aws-platform", "api", "bedrock"}
+    assert {r["code"] for r in rows} == {NEW1, NEW2, NEW3, "aws-platform", "api", "bedrock"}
     assert all(r["display"] == r["code"] for r in rows)
     assert LNM.label(rows, OLD1) == NEW1
 
@@ -367,7 +368,7 @@ def test_the_pages_read_a_lane_s_name_through_laneLabel():
     assert "loadLaneNames" in app and "api/lane-names" in shared
     for text in (app, sessions):
         assert "LANE_LABEL[" not in text, "a label read straight from the override table would skip sala's names"
-    assert 'PLACEHOLDER_LANES=["subscription-1","subscription-2"]' in sessions.replace(" ", "")
+    assert 'PLACEHOLDER_LANES=["subscription-1","subscription-2","subscription-3"]' in sessions.replace(" ", "")
 
 
 def test_the_js_files_parse():

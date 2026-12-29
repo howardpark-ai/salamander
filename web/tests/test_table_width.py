@@ -162,3 +162,25 @@ def test_at_a_phones_width_a_table_is_folded_without_being_laid_out_unfolded_fir
     open_at(browser, served, SHORT, "#sessions", 390, AGENTS_READY % len(SHORT))
     browser.evaluate(UNFOLDS)
     assert browser.evaluate("(document.fonts.dispatchEvent(new Event('loadingdone')), new Promise((res) => setTimeout(() => res([window.__unfolds, document.querySelector('#sp-table').parentElement.classList.contains('fold')]), 50)))") == [0, True]
+
+
+# running panes on a bare alias no catalog could resolve: each model cell holds the name and "version unknown"
+UNKNOWN = [row("example-alias-agent", model="opus", project="a-project-with-a-rather-long-title-for-the-width-test"),
+           row("example-width-check-archive-agent-with-a-long-name-2", model="sonnet", lane=LONG_LANE)]
+
+# every model name on the Agents table: how much of it the label shows, and whether the words beside it are there
+NAMES_SHOWN = r"""[...document.querySelectorAll('#sp-table .sp-model')].map((m) => {
+  const tag = m.querySelector('.sp-tag');
+  return { name: tag.textContent, need: tag.scrollWidth, have: tag.clientWidth, unknown: !!m.querySelector('.sp-vu') };
+})"""
+
+
+def test_a_model_name_is_never_cut_beside_its_version_unknown_label(served, advanced, browser):
+    open_at(browser, served, UNKNOWN, "#sessions", 1920, AGENTS_READY % len(UNKNOWN))
+    cut = []
+    for width in WIDTHS:
+        resize(browser, width)
+        cells = browser.evaluate(NAMES_SHOWN)
+        assert len(cells) == len(UNKNOWN) and all(c["unknown"] for c in cells), (width, cells)
+        cut += [(width, c["name"], c["need"], c["have"]) for c in cells if c["need"] > c["have"]]
+    assert not cut, f"(window width, name, width needed, width shown): {cut}"

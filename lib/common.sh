@@ -149,7 +149,7 @@ unset _sala_drain_words
 cs_print_config() {
     for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SPAWN_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_OWNER_NAME SALA_OWNER_LANG SALA_LOG_DIR \
              SALA_RESURRECT_DIR SALA_RESURRECT_SAVE SALA_CLAUDE SALA_SPAWN_PREFIX SALA_SNAPSHOT_CMD SALA_SNAPSHOT_DELAY SALA_FLEET_HOSTS SALA_POST_UPDATE_CMD SALA_POST_RECYCLE_CMD SALA_WATCH_COOLDOWN SALA_WATCH_NOTIFY_CMD SALA_RETRY_EVERY SALA_RETRY_WINDOW SALA_READY_TTL SALA_READY_WAIT SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN SALA_DRAIN_DENY_TEXT SALA_HOLD_MAX SALA_BOOT_GRACE SALA_BOOT_DEADLINE SALA_HEARTBEAT_REPO SALA_HEARTBEAT_DIR SALA_FLEET_NAMES SALA_REG_DIR SALA_PROJECTS SALA_STATE_DIR SALA_SIDECAR SALA_LEDGER_LOG SALA_SESSIONS SALA_SESSIONS_FILE SALA_MOD_DIR SALA_MOD_WAIT \
-             SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
+             SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SUBSCRIPTION3_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
              SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
@@ -5452,6 +5452,7 @@ fi
 : "${SALA_LANE_AWSPLATFORM_SONNET_MODEL:=claude-sonnet-5-5}"
 : "${SALA_LANE_AWSPLATFORM_HAIKU_MODEL:=claude-haiku-5-5}"
 : "${SALA_LANE_TEAM_DIR:=$HOME/.claude-team}"                               # subscription-2 (team): its CLAUDE_CONFIG_DIR
+: "${SALA_LANE_SUBSCRIPTION3_DIR:=$HOME/.claude-ultra-2}"                 # subscription-3 (Ultra 2): its CLAUDE_CONFIG_DIR
 : "${SALA_LANE_SDK_PIN:=claude-agent-sdk==0.2.165}"                         # sdk: the SDK `uv run --with` fetches (the version smoke-tested)
 : "${SALA_LANE_SDK_CMD:=}"      # sdk: the driver's interpreter, in place of `uv run --quiet --no-project --with <pin> python -I` (tests: a stub SDK)
 : "${SALA_LANE_SDK_NOW:=}"      # sdk: the clock the credit record is read against (epoch seconds; tests), else now
@@ -5464,14 +5465,17 @@ fi
 : "${SALA_LANE_MAX_ORG:=}"                 # subscription-1: its orgName; empty = any (a personal login's organization is named after its email)
 : "${SALA_LANE_TEAM_SUBSCRIPTION:=team}"   # subscription-2: the login in SALA_LANE_TEAM_DIR is the team seat …
 : "${SALA_LANE_TEAM_ORG:=}"                # … of this organization (its orgName); empty = any (the sign-in watch then checks the subscription only)
+: "${SALA_LANE_SUBSCRIPTION3_SUBSCRIPTION:=max}"   # subscription-3: a second Max subscription, in SALA_LANE_SUBSCRIPTION3_DIR
+: "${SALA_LANE_SUBSCRIPTION3_ORG:=}"              # its orgName; empty = any
 lane_expect() {  # <lane> → "<subscriptionType>|<orgName or empty>" the lane's login must report (subscription-1, subscription-2: Anthropic's own plan names are the config's values); nothing for a key lane
     local _n; _lane_norm_r _n "${1:-}"
     case "$_n" in
         subscription-1) echo "$SALA_LANE_MAX_SUBSCRIPTION|$SALA_LANE_MAX_ORG" ;;
         subscription-2) echo "$SALA_LANE_TEAM_SUBSCRIPTION|$SALA_LANE_TEAM_ORG" ;;
+        subscription-3) echo "$SALA_LANE_SUBSCRIPTION3_SUBSCRIPTION|$SALA_LANE_SUBSCRIPTION3_ORG" ;;
     esac
 }
-SALA_LANES_KNOWN="subscription-1 api subscription-2 sdk bedrock aws-platform"
+SALA_LANES_KNOWN="subscription-1 api subscription-2 subscription-3 sdk bedrock aws-platform"
 # THE RENAMED LANE (`awsplatform` became `aws-platform`). `awsplatform` was the lane's
 # earlier name and stays a WORD for it: lane_norm turns it into the current name, and everything that reads a lane
 # name from outside this code does it first — a typed argument (`sala lane awsplatform X`, `spawn --lane`, `op lane`), a row of
@@ -5489,8 +5493,8 @@ SALA_LANES_KNOWN="subscription-1 api subscription-2 sdk bedrock aws-platform"
 # and `sala lane --migrate` still moves only awsplatform). Not renamed: the config variables (SALA_LANE_MAX_*, SALA_LANE_TEAM_*; the field
 # overrides also take SALA_LANE_SUBSCRIPTION1_* and SALA_LANE_SUBSCRIPTION2_*), and Anthropic's own plan names (a login's subscriptionType
 # `max` / `team`, the plans max_5x, max_20x, team_standard, team_premium). The one table of old words and their lanes:
-SALA_LANE_RENAMED="awsplatform=aws-platform max=subscription-1 team=subscription-2"
-_lane_norm_r() { case "${2:-}" in awsplatform) printf -v "$1" %s aws-platform;; max) printf -v "$1" %s subscription-1;; team) printf -v "$1" %s subscription-2;; *) printf -v "$1" %s "${2:-}";; esac; }   # <var> <word> → the lane's current name in <var> (awsplatform → aws-platform, max → subscription-1, team → subscription-2); any other word as it came. No fork: the lane tables are read thousands of times in a run
+SALA_LANE_RENAMED="awsplatform=aws-platform max=subscription-1 team=subscription-2 ultra-2=subscription-3"
+_lane_norm_r() { case "${2:-}" in awsplatform) printf -v "$1" %s aws-platform;; max) printf -v "$1" %s subscription-1;; team) printf -v "$1" %s subscription-2;; ultra-2) printf -v "$1" %s subscription-3;; *) printf -v "$1" %s "${2:-}";; esac; }   # <var> <word> → the lane's current name in <var> (awsplatform → aws-platform, max → subscription-1, team → subscription-2); any other word as it came. No fork: the lane tables are read thousands of times in a run
 lane_norm() { local _n; _lane_norm_r _n "${1:-}"; printf '%s\n' "$_n"; }   # <word> → the same on stdout
 _lane_varid_r() { local _v=${2:-}; _v=${_v//-/}; printf -v "$1" %s "${_v^^}"; }   # <var> <lane> → the lane's part of a SALA_LANE_<ID>_<FIELD> variable name (aws-platform → AWSPLATFORM, subscription-1 → SUBSCRIPTION1: a hyphen cannot be in a variable name)
 _lane_varid_old_r() { case "${2:-}" in subscription-1) printf -v "$1" %s MAX;; subscription-2) printf -v "$1" %s TEAM;; *) printf -v "$1" %s "";; esac; }   # <var> <lane> → the part the config used before the rename (MAX, TEAM: SALA_LANE_MAX_ACCOUNT keeps working); empty for a lane that was never renamed
@@ -5519,7 +5523,7 @@ lane_known() { local w; _lane_norm_r w "${1:-}"; case " $SALA_LANES_KNOWN " in *
 # SALA_LANE_BEDROCK_STATUS still wins), and its region is the AWS region the pane launches with (SALA_LANE_BEDROCK_REGION, no default: unset = not set up). aws-platform
 # is the same: status derived from lane_check, region the launch's AWS_REGION (SALA_LANE_AWSPLATFORM_REGION), and its project
 # field is the workspace id.
-SALA_LANES_DEFINED="subscription-1 subscription-2 api bedrock aws-platform"
+SALA_LANES_DEFINED="subscription-1 subscription-2 subscription-3 api bedrock aws-platform"
 SALA_LANE_FIELDS="id label provider client org project billing payment plan account credential region status"
 lane_canonical() { case "${1:-}" in sdk) echo api;; *) lane_norm "${1:-}";; esac; }   # <word> → the lane it is a word for (sdk → api; awsplatform → aws-platform)
 _lane_tilde_r() { case "$1" in "$HOME"/*) printf -v "$2" '~/%s' "${1#"$HOME"/}";; *) printf -v "$2" %s "$1";; esac; }   # <path> <var>
@@ -5529,23 +5533,24 @@ _lane_field_default_r() {  # <lane> <field> → _LFV, the table's value (empty f
     _LFV=""; _lane_norm_r _ln "$1"
     case "$_ln:$2" in
         *:id) _LFV=$_ln ;;
-        subscription-1:label) _LFV=Ultra ;; subscription-2:label) _LFV=Team ;; api:label) _LFV=API ;; bedrock:label) _LFV=Bedrock ;; aws-platform:label) _LFV="Claude Platform on AWS" ;;
+        subscription-1:label) _LFV=Ultra ;; subscription-2:label) _LFV=Team ;; subscription-3:label) _LFV="Ultra 2" ;; api:label) _LFV=API ;; bedrock:label) _LFV=Bedrock ;; aws-platform:label) _LFV="Claude Platform on AWS" ;;
         bedrock:provider) _LFV=amazon-bedrock ;; *:provider) _LFV=anthropic ;;
         *:client) _LFV=claude-code ;;
         subscription-1:org) t1=${SALA_LANE_SUBSCRIPTION1_ACCOUNT:-${SALA_LANE_MAX_ACCOUNT:-}}; if [ -n "$t1" ]; then _LFV="$t1's Organization"; else _LFV=unconfirmed; fi ;;   # a personal login's organization is named after its email
+        subscription-3:org) if [ -n "${SALA_LANE_SUBSCRIPTION3_ACCOUNT:-}" ]; then _LFV="$SALA_LANE_SUBSCRIPTION3_ACCOUNT's Organization"; else _LFV=unconfirmed; fi ;;
         subscription-2:org|api:org) _LFV=unconfirmed ;;   # SALA_LANE_<ID>_ORG names it
         bedrock:org) _LFV="AWS account" ;;
         aws-platform:org) _LFV="AWS-linked Anthropic organization" ;;   # AWS Marketplace provisions an organization of its own (not the Console one api uses)
         aws-platform:project) _LFV=$SALA_LANE_AWSPLATFORM_WORKSPACE_ID ;;   # the workspace id (not a secret)
-        subscription-1:billing|subscription-2:billing) _LFV=subscription ;; api:billing|bedrock:billing|aws-platform:billing) _LFV=usage ;;
+        subscription-1:billing|subscription-2:billing|subscription-3:billing) _LFV=subscription ;; api:billing|bedrock:billing|aws-platform:billing) _LFV=usage ;;
         api:payment) _LFV=prepaid ;; bedrock:payment|aws-platform:payment) _LFV=postpaid ;;
         *:plan) ;;   # NO default: a plan is the account's own, so the config sets it (SALA_LANE_<ID>_PLAN); empty = not stated
         *:account) _LFV=unconfirmed ;;   # SALA_LANE_<ID>_ACCOUNT names it
-        subscription-1:credential|subscription-2:credential) _LFV=login ;;
+        subscription-1:credential|subscription-2:credential|subscription-3:credential) _LFV=login ;;
         api:credential) _lane_tilde_r "$SALA_LANE_API_KEY_FILE" t1; _lane_tilde_r "$SALA_LANE_API_WORKSPACE_FILE" t2; _LFV="key file $t1 + workspace id file $t2" ;;
         bedrock:credential|aws-platform:credential) _LFV="AWS profile" ;;   # the wording only: the profile's name and the credentials file's path stay out of the fields
         bedrock:region|aws-platform:region) ;;   # NO default: a region names a place, so the config sets it (SALA_LANE_BEDROCK_REGION, SALA_LANE_AWSPLATFORM_REGION); empty = the lane is not set up
-        subscription-1:status) _LFV=active ;; subscription-2:status|api:status) _LFV=inactive ;; bedrock:status|aws-platform:status) if lane_check "$_ln" >/dev/null 2>&1; then _LFV=active; else _LFV="not set up"; fi ;;   # api: no credit; bedrock: derived
+        subscription-1:status|subscription-3:status) _LFV=active ;; subscription-2:status|api:status) _LFV=inactive ;; bedrock:status|aws-platform:status) if lane_check "$_ln" >/dev/null 2>&1; then _LFV=active; else _LFV="not set up"; fi ;;   # api: no credit; bedrock: derived
     esac
     return 0
 }
@@ -5639,7 +5644,7 @@ _lane_row_r() { _lane_row_raw_r "$1" "${2:-}"; _lane_norm_r "$1" "${!1}"; return
 lane_row() { local _l; _lane_row_r _l "${1:-}"; [ -n "$_l" ] && printf '%s\n' "$_l"; return 0; }   # <session> → its own lane, or nothing
 _lane_for_session_r() { local _fl; _lane_row_r _fl "${2:-}"; lane_known "$_fl" || _lane_pin_lane_r _fl "${2:-}"; if lane_known "$_fl"; then _lane_effective_r "$1" "$_fl"; else _lane_default_r "$1"; fi; }   # <var> <session>: its row, else its pin's lane (THE PINNED SESSIONS), else the default
 lane_for_session() { local l; _lane_for_session_r l "${1:-}"; printf '%s\n' "$l"; }   # <session> → the lane it launches on (its row, else its pin's lane, else the default; no session → the default; an sdk row after the window → its fallback)
-lane_dir() { local _n; _lane_norm_r _n "${1:-}"; case "$_n" in subscription-2) echo "$SALA_LANE_TEAM_DIR";; esac; }   # <lane> → its config directory (subscription-2's: SALA_LANE_TEAM_DIR keeps its name)
+lane_dir() { local _n; _lane_norm_r _n "${1:-}"; case "$_n" in subscription-2) echo "$SALA_LANE_TEAM_DIR";; subscription-3) echo "$SALA_LANE_SUBSCRIPTION3_DIR";; esac; }   # <lane> → its config directory (subscription-2's: SALA_LANE_TEAM_DIR keeps its name)
 lane_rc() { local _n; _lane_norm_r _n "${1:-subscription-1}"; case "$_n" in api|sdk|bedrock|aws-platform) return 1;; esac; return 0; }   # <lane> → 0 when a claude on it can have a Remote Control bridge (a claude.ai login behind it)
 lane_plain_path() { case "$1" in ''|*[!A-Za-z0-9/._~+-]*) return 1;; esac; return 0; }   # typed into a shell unquoted: mod_env_prefix's test
 lane_plain_word() { case "$1" in ''|*[!A-Za-z0-9._:+-]*) return 1;; esac; return 0; }   # a value typed unquoted after VAR= (a profile name, a region, a model id)
@@ -5672,8 +5677,8 @@ lane_check() {
                  [ -r "$SALA_LANE_API_MCP_CONFIG" ] && lane_plain_path "$SALA_LANE_API_MCP_CONFIG" || { echo "api lane: the --mcp-config file $SALA_LANE_API_MCP_CONFIG is unreadable or its path needs quoting (SALA_LANE_API_MCP_CONFIG)"; return 1; }
              fi
              return 0 ;;
-        subscription-2)
-             d=$(lane_dir "$_ln"); v=SALA_LANE_TEAM_DIR   # the config's name for the directory, as before the rename
+        subscription-2|subscription-3)
+             d=$(lane_dir "$_ln"); v=SALA_LANE_TEAM_DIR; [ "$_ln" = subscription-2 ] || v=SALA_LANE_SUBSCRIPTION3_DIR   # the config's name for the directory, as before the rename
              [ -n "$d" ] && [ -d "$d" ] || { echo "$(lane_shown "$_ln") lane: not configured — no config directory at ${d:-?} ($v; make one with: CLAUDE_CONFIG_DIR=${d:-<dir>} claude, and log in there once)"; return 1; }
              [ -s "$d/.credentials.json" ] || { echo "$(lane_shown "$_ln") lane: $d is not signed in (no .credentials.json there) — log in once with: CLAUDE_CONFIG_DIR=$d claude"; return 1; }
              lane_plain_path "$d" || { echo "$_ln lane: the config directory's path needs shell quoting, which a typed launch line cannot carry: $d"; return 1; }
@@ -5735,7 +5740,7 @@ lane_env_names() {
     case "$_ln" in
         api) printf 'ANTHROPIC_API_KEY'; [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf ' ANTHROPIC_CUSTOM_HEADERS'; echo ' ENABLE_PROMPT_CACHING_1H' ;;   # the last: a long-lived pane's line only, never a job (lane_env_prefix)
         sdk) printf 'ANTHROPIC_API_KEY'; [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf ' ANTHROPIC_CUSTOM_HEADERS'; echo ;;   # handed to the CLI by the driver, nothing on the typed line (no cache switch: the driver's own call)
-        subscription-2) echo CLAUDE_CONFIG_DIR ;;
+        subscription-2|subscription-3) echo CLAUDE_CONFIG_DIR ;;
         bedrock) echo AWS_PROFILE CLAUDE_CODE_USE_BEDROCK AWS_REGION ANTHROPIC_BEDROCK_REGION_PREFIX ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ENABLE_PROMPT_CACHING_1H_BEDROCK ;;   # no secret among them: the AWS keys are the profile's, read by the CLI; the last is for a long-lived pane only, never a job (lane_env_prefix)
         aws-platform) echo AWS_PROFILE CLAUDE_CODE_USE_ANTHROPIC_AWS ANTHROPIC_AWS_WORKSPACE_ID AWS_REGION ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ENABLE_PROMPT_CACHING_1H ;;   # no secret among them: the AWS keys are the profile's, read by the CLI; the last is for a long-lived pane only, never a job (lane_env_prefix)
     esac
@@ -5749,7 +5754,7 @@ SALA_SUBSCRIPTION_UNSET="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_
 lane_unset_names() {
     local _n; _lane_norm_r _n "${1:-}"
     case "$_n" in
-        subscription-1|subscription-2) echo "$SALA_SUBSCRIPTION_UNSET" ;;
+        subscription-1|subscription-2|subscription-3) echo "$SALA_SUBSCRIPTION_UNSET" ;;
         aws-platform) echo CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY ;;
     esac
 }
@@ -5791,7 +5796,7 @@ if bad and seen:
     print("Claude Code applies these over what a lane puts on the launch line (the bedrock and aws-platform lines also give their model pins by --settings, which wins). Remove a key unless every lane is meant to have it; a running session keeps the value until it is relaunched.")
 elif not bad:
     print("no lane variable in the user settings env block (%d file(s) read)" % len(seen))
-sys.exit(bad)' "$(lane_job_unset)" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$HOME/.claude/settings.json" "$SALA_LANE_TEAM_DIR/settings.json"
+sys.exit(bad)' "$(lane_job_unset)" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$HOME/.claude/settings.json" "$SALA_LANE_TEAM_DIR/settings.json" "$SALA_LANE_SUBSCRIPTION3_DIR/settings.json"
 }
 lane_unset_args() { local n o="" names; names=$(lane_unset_names "${1:-}"); for n in $names; do o="$o -u $n"; done; echo "${o# }"; }   # → "-u A -u B"
 # lane_env_prefix <lane> [job] → "VAR=… " for a claude launch line typed into a pane's shell (spawn, resume_cmd); `env -u …` alone for subscription-1.
@@ -5811,6 +5816,7 @@ lane_env_prefix() {
               [ "${2:-}" = job ] || printf 'ENABLE_PROMPT_CACHING_1H=1 ' ;;
         subscription-1) printf 'env %s ' "$(lane_unset_args subscription-1)" ;;
         subscription-2) printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-2)" "$SALA_LANE_TEAM_DIR" ;;   # lane_dir subscription-2, without the subshell
+        subscription-3) printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-3)" "$SALA_LANE_SUBSCRIPTION3_DIR" ;;
         bedrock) local _reg; _lane_field_r _reg bedrock region; printf 'AWS_PROFILE=%s CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=%s ANTHROPIC_BEDROCK_REGION_PREFIX=%s ANTHROPIC_DEFAULT_OPUS_MODEL=%s ANTHROPIC_DEFAULT_SONNET_MODEL=%s ANTHROPIC_DEFAULT_HAIKU_MODEL=%s ' \
                  "$SALA_LANE_BEDROCK_PROFILE" "$_reg" "$SALA_LANE_BEDROCK_PREFIX" "$SALA_LANE_BEDROCK_OPUS_MODEL" "$SALA_LANE_BEDROCK_SONNET_MODEL" "$SALA_LANE_BEDROCK_HAIKU_MODEL"
                  [ "${2:-}" = job ] || printf 'ENABLE_PROMPT_CACHING_1H_BEDROCK=1 ' ;;   # names and ids: lane_check refused any that needs quoting
@@ -5968,8 +5974,8 @@ _proc_lane_r() {  # <var> <claude-pid> → the lane in <var>, no subshell (watch
     [ "$key" = 1 ] && { printf -v "$1" %s api; return 0; }
     d=${dir%%$'\n'*}
     [ -n "$d" ] || { printf -v "$1" %s subscription-1; return 0; }
-    for t in subscription-2; do
-        td=$SALA_LANE_TEAM_DIR   # lane_dir subscription-2, without the subshell
+    for t in subscription-2 subscription-3; do
+        td=$SALA_LANE_TEAM_DIR; [ "$t" = subscription-2 ] || td=$SALA_LANE_SUBSCRIPTION3_DIR   # lane_dir, without the subshell
         [ "$d" = "$td" ] && { printf -v "$1" %s "$t"; return 0; }
         [ "$(readlink -f "$d" 2>/dev/null)" = "$(readlink -f "$td" 2>/dev/null)" ] && [ -n "$(readlink -f "$d" 2>/dev/null)" ] && { printf -v "$1" %s "$t"; return 0; }
     done
@@ -6060,7 +6066,7 @@ lane_pin_rename() { [ -r "$SALA_LANE_PINS" ] || return 0; _lane_pin_locked _lane
 # The record of where a session came from is lane-home.tsv (STATE, beside lanes.tsv): "<session>\t<home lane>\t<when, ISO>\t<model it
 # had, or ->". `salamander lane` shows it as the HOME column while the session sits elsewhere. NOTHING moves a session back when its
 # lane is active again ("stay"): `salamander lane <home> <session>` does, and the switch clears the row. Moving back restores no model.
-: "${SALA_LANE_FALLBACK:=subscription-1=bedrock subscription-2=bedrock aws-platform=bedrock api=bedrock sdk=bedrock bedrock=subscription-1}"
+: "${SALA_LANE_FALLBACK:=subscription-1=bedrock subscription-2=bedrock subscription-3=subscription-1 aws-platform=bedrock api=bedrock sdk=bedrock bedrock=subscription-1}"
 : "${SALA_LANE_FALLBACK_AUTO:=on}"
 : "${SALA_FABLE_LANES:=subscription-1}"
 : "${SALA_FALLBACK_FABLE_MODEL:=opus}"
@@ -6923,7 +6929,7 @@ lane_day() {  # <iso> → "Wed Jan 7th", the day in SALA_TZ (this machine's loca
     local e w; e=$(lane_iso_epoch "$1"); _when_r w "$e" day; printf '%s\n' "$w"
 }
 lane_label() { local v; v=$(lane_field "${1:-}" label 2>/dev/null); echo "${v:-${1:-}}"; }   # <lane|alias> → its display name: "Ultra", "Team" (the lane's label field: SALA_LANE_<ID>_LABEL, defaults in the table above; the ONE place a display name is written)
-lane_shown() { local _n; _lane_norm_r _n "${1:-}"; case "$_n" in subscription-1|subscription-2) lane_label "$_n";; *) printf '%s\n' "${1:-}";; esac; }   # <lane|alias|word> → how a post or a summary names the lane: the display name for a subscription lane (Ultra, Team), any other word as it came
+lane_shown() { local _n; _lane_norm_r _n "${1:-}"; case "$_n" in subscription-1|subscription-2|subscription-3) lane_label "$_n";; *) printf '%s\n' "${1:-}";; esac; }   # <lane|alias|word> → how a post or a summary names the lane: the display name for a subscription lane (Ultra, Team), any other word as it came
 # THE LANE NAMES (stackshot reads them; docs/stackshot-contracts.md "Lane names"): `salamander lane names [--json] [--write]`, and the
 # file $SALA_STATE_DIR/lane-names.json that sala-watch's tick (and --write) keeps current. One entry per known lane: its code, its display
 # name (lane_label) and its aliases (the old words SALA_LANE_RENAMED maps onto it; none → empty).
@@ -7040,7 +7046,7 @@ lane_dormant_claim_post() { local l; l=$(lane_state_id "${1:-}") || return 1; _l
 # "API credit ran out", "API workspace spending limit" (the stop headline's list, and the watch's frames)
 lw_limit() {
     local who what m
-    case "$2" in rate|credit|workspace|monthly) who=API;; *) case "$(lane_norm "$1")" in subscription-1|subscription-2) who=$(lane_label "$1");; ''|-|api|sdk|login) who="";; *) who=$(lane_norm "$1");; esac;; esac
+    case "$2" in rate|credit|workspace|monthly) who=API;; *) case "$(lane_norm "$1")" in subscription-1|subscription-2|subscription-3) who=$(lane_label "$1");; ''|-|api|sdk|login) who="";; *) who=$(lane_norm "$1");; esac;; esac
     case "$2" in
         rate) what="rate limit";; credit) what="credit ran out";; workspace) what="workspace spending limit";; monthly) what="monthly usage cap";;
         seven_day) what="weekly limit";; five_hour) what="5-hour limit";;
@@ -7365,7 +7371,7 @@ model_config_dir() {  # <claude-pid> <session> → the config directory that cla
     if [ -r "$e" ]; then local w; _nul_read "$e"; for w in ${_NUL[@]+"${_NUL[@]}"}; do [[ $w == CLAUDE_CONFIG_DIR=* ]] && { d=${w#CLAUDE_CONFIG_DIR=}; break; }; done; fi
     if [ -z "$d" ]; then
         if [ -r "$e" ]; then d="$HOME/.claude"
-        else case "$(lane_for_session "${2:-}")" in subscription-2) d=$(lane_dir subscription-2);; *) d="$HOME/.claude";; esac; fi
+        else case "$(lane_for_session "${2:-}")" in subscription-2) d=$(lane_dir subscription-2);; subscription-3) d=$(lane_dir subscription-3);; *) d="$HOME/.claude";; esac; fi
     fi
     printf '%s\n' "$d"
 }
@@ -8715,6 +8721,42 @@ startup_question_answer() {
     [ "$cleared" = 0 ] || said="answered $what in pane $pane"
     _iso_now_r t; mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$t] $log: $said" >> "$SALA_LOG_DIR/salamander-revive.log"
 }
+# THE ACCOUNT MOVE DIALOG ("This session belongs to another account", then "Copy this session to <account>?"): a conversation resumed
+# on a lane signed in to another account waits there with "Exit Claude Code" selected. Answered only with SALA_OWNER_MOVE_ANSWER=on (off
+# by default), only for a session recorded on subscription-3, and only for that lane's own account. "Copy" continues under a NEW
+# conversation id; the pane map follows it from the registry.
+: "${SALA_OWNER_MOVE_ANSWER:=off}"
+# owner_move_key <pane> → the one key the screen asks for now (Enter, Down or Up), else nothing (1). Never Enter on Exit, Change login or Go Back.
+owner_move_key() {
+    local sess acct="" scr cur last
+    [ "$SALA_OWNER_MOVE_ANSWER" = on ] || return 1
+    sess=$(tmux display -p -t "$1" '#{session_name}' 2>/dev/null); [ -n "$sess" ] || return 1
+    [ "$(lane_for_session "$sess")" = subscription-3 ] || return 1
+    _lane_field_r acct subscription-3 account; case "$acct" in *@*) ;; *) return 1;; esac
+    scr=$(tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 12)
+    cur=$(grep -E '^ *❯ ' <<< "$scr" | tail -n 1); cur=${cur#*❯ }; cur=${cur%"${cur##*[![:space:]]}"}
+    last=${scr##*$'\n'}
+    if grep -qF 'This session belongs to another account' <<< "$scr" && grep -qE "Logged in as +${acct//./\\.} *$" <<< "$scr" && [[ $last == *"enter to confirm"*"esc to exit"* ]]; then
+        case "$cur" in "Copy to $acct and continue") echo Enter;; "Exit Claude Code"|"Change login") echo Down;; *) return 1;; esac
+    elif grep -qF "Copy this session to $acct?" <<< "$scr" && [[ $last == *"enter to confirm"*"esc to cancel"* ]]; then
+        case "$cur" in Continue) echo Enter;; "Go Back") echo Up;; *) return 1;; esac
+    else return 1; fi
+}
+# owner_move_answer <pane> → 0 when keys went in and neither screen is left; a fresh look before every key, at most 8
+owner_move_answer() {
+    local pane="$1" key i j sent=0 t before
+    for i in 1 2 3 4 5 6 7 8; do
+        [ "$(tmux display -p -t "$pane" '#{pane_in_mode}' 2>/dev/null)" != 1 ] || { tmux send-keys -t "$pane" -X cancel 2>/dev/null; sleep 0.3; }
+        key=$(owner_move_key "$pane") || break
+        before=$(tmux capture-pane -p -t "$pane" 2>/dev/null)
+        tmux send-keys -t "$pane" "$key"; sent=$((sent + 1))
+        # no second key until the screen has moved: a slow repaint would otherwise take two, and the next Enter could land on Exit
+        for j in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 0.5; [ "$(tmux capture-pane -p -t "$pane" 2>/dev/null)" = "$before" ] || break; done
+        sleep 0.7
+    done
+    [ "$sent" -gt 0 ] && ! owner_move_key "$pane" >/dev/null || return 1
+    _iso_now_r t; mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$t] account move dialog: answered in pane $pane ($sent keys)" >> "$SALA_LOG_DIR/salamander-revive.log"
+}
 # resume_dialog_answer <pane> <claude pid> <fresh: 1 when it registered during this wait> — watches for the resume dialog, which the CLI
 # draws just after it registers, and the renderer question (above) that may follow it, for SALA_RESUME_DIALOG_WAIT seconds; a claude
 # that had registered before the wait began (a sweep verifies its panes one after another) only until it is that old. Each question is
@@ -8725,6 +8767,7 @@ resume_dialog_answer() {
     end=$((SECONDS + left))
     while :; do
         kind=""
+        if owner_move_key "$pane" >/dev/null; then owner_move_answer "$pane" || return 0; end=$((SECONDS + 3)); continue; fi
         if [ "$seen_resume" = 0 ] && resume_dialog_up "$pane"; then kind=resume
         elif [ "$seen_renderer" = 0 ] && renderer_question_key "$pane" >/dev/null; then kind=renderer; fi
         if [ -z "$kind" ]; then
