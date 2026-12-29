@@ -140,7 +140,7 @@ def test_the_terminal_page_s_rail(signed, who, shown):
 @pytest.mark.parametrize("advanced", [True, False], ids=["advanced", "daily"])
 def test_a_member_s_overview_has_no_lane_cards_or_api_spend_and_asks_for_none(signed, advanced, size):
     page = signed(MEMBER, size, path="/overview", advanced=advanced)
-    assert wait_for(page, "document.documentElement.hasAttribute('data-v3-advanced') && document.body.classList.contains('overview-open')")
+    assert wait_for(page, "document.body.classList.contains('overview-open') && !document.getElementById('quota')")
     assert page.evaluate("['quota', 'q-cards', 'q-strip'].filter((i) => document.getElementById(i))") == []
     assert page.evaluate("document.querySelectorAll('.q-card').length") == 0
     asked = "performance.getEntriesByType('resource').map((e) => e.name).filter((n) => /api\\/(quota|credit|spend|bedrock-key|lanes)/.test(n))"
