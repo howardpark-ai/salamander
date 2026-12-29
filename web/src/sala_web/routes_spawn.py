@@ -186,7 +186,8 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         sleeper = SR.pick(sleepers, name)
         if sleeper and (vm := MV.vm_of(settings.sleep_dir, sleeper.session_id)):
             return JSONResponse(
-                {"ok": False, "code": "refused", "error": f"'{name}' was put to sleep to move to {vm}: it is not woken here"},
+                {"ok": False, "code": "refused",
+                 "error": f"'{name}' was put to sleep to move to {vm}: it is not woken here"},
                 status_code=409, headers={"Cache-Control": "no-store"})
         how = body.get("how") if isinstance(body.get("how"), str) else None   # why: "send" (a message wakes it) or "button"; none: opened
         argv = SP.wake_argv(SP.resolve_cmd(settings.sala_cmd), name, SP.wake_words(name, how=how))
