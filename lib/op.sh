@@ -2323,7 +2323,7 @@ op_helper() {  # <id> <failure> → prints the verdict; 0 = done (checked), 1 = 
     local pins; pins=$(lane_pin_json "$SALA_JOB_LANE")
     op_say "$id" "one claude -p on the $(lane_shown "$SALA_JOB_LANE") lane for the stuck operation (at most $SALA_OP_STUCK_TURNS turns, $(op_dur "$SALA_OP_STUCK_TIME"); its output: $hl)"
     ( cd "$SALA_OP_HELPER_CWD" 2>/dev/null || cd "$HOME"
-      exec timeout --kill-after=30 "$SALA_OP_STUCK_TIME" env -u ANTHROPIC_API_KEY -u ANTHROPIC_CUSTOM_HEADERS -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CONFIG_DIR ${JOB_ENV[@]+"${JOB_ENV[@]}"} \
+      exec timeout --kill-after=30 "$SALA_OP_STUCK_TIME" env -u ANTHROPIC_API_KEY -u ANTHROPIC_CUSTOM_HEADERS -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CONFIG_DIR ${JOB_ENV[@]+"${JOB_ENV[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 ENABLE_TOOL_SEARCH=false \
         "$cmd" -p "$(op_brief "$id" "$why")" ${pins:+--settings "$pins"} --max-turns "$SALA_OP_STUCK_TURNS" --allowedTools "$SALA_OP_HELPER_TOOLS" --output-format text ) > "$hl" 2>&1 </dev/null 9>&-; rc=$?
     line=$(grep -E '^SALA-OP: (done|stuck)' "$hl" 2>/dev/null | tail -1 | tr -d '\r')
     case "$line" in
