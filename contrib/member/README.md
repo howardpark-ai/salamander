@@ -142,12 +142,12 @@ Then run the install. The recipe's guest already holds the three files it asks f
 - **The way back** is to push, `salamander retire NAME` in the VM, `contrib/member/never-start.sh remove NAME` on the first machine,
   and start a new session there. `way-back-test.sh` tries the retire and the start with a throwaway session.
 
-## A daily spend stop (`--node`)
+## A daily spend stop
 
-The stop is a guard against a session that runs away with the VM's model key. It is off until the install is given both flags, and
-neither has a default:
+The stop is a guard against a session that runs away with the VM's model key. Either kind of install, with `--node` or without,
+takes the two flags. It is off until the install is given both, and neither has a default:
 
-    ~/salamander/contrib/member/install.sh --node ... --daily-model-usd 40 --model-day-start 00:00+09:00
+    ~/salamander/contrib/member/install.sh ... --daily-model-usd 40 --model-day-start 00:00+09:00
 
 `--daily-model-usd` is the limit in US dollars a day, counted at list price. `--model-day-start` is when the day begins, a time
 of day and its offset from UTC. The install adds hooks to `~/.claude/settings.json`; sessions started after it have them.
@@ -169,3 +169,8 @@ It is not a wall, and the AWS account's own budget is still the bill's last word
   dearest one.
 - A reply already under way is finished, so the day can end somewhat past the limit.
 
+## Paid through Amazon Bedrock
+
+On an install without `--node` the key goes in `~/.aws/credentials`, as under "Model access" above. Outside the member block of
+`~/.config/salamander/config` set `SALA_LANE_BEDROCK_PROFILE` and `SALA_LANE_BEDROCK_REGION`, then run `salamander lane default bedrock`
+before the agents start, and give the install the two flags of "A daily spend stop".
