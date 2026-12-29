@@ -467,9 +467,33 @@ With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`
 `GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
 `web/src/sala_web/peer_guard.py`. A peer's read of the session list leaves the unread marks as they were.
 
-The header alone makes a request a peer request, so it is refused (401) with the setting unset, with an empty, unreadable or wrong key, and
-when the two key files hold the same secret. The file is read again when its modification time changes: emptying it switches the peer off.
+The header alone makes a request a peer request, so it is refused (401) with no peer key set, with a wrong key, with one whose file is empty
+or unreadable, and with one that equals the relay's key. A key file is read again when its modification time changes: emptying it switches
+that key off.
 On the key door a request needs the relay's key first, so a peer is not served there.
+
+### Two keys
+
+`SALA_PEER_KEY_FILE_2` names a second key file, and either key is served with the same reach. Use it to add the key of a new collecting
+machine while the old one keeps its own: add the line to sala's config by hand, outside the member install block, with the file at mode 600
+(`contrib/member/install.sh` neither writes nor checks it). The proxy route for peers is the one `--peer-key-file` writes, so keep that option.
+To finish the change, empty the old key's file, or put the new key in `SALA_PEER_KEY_FILE` and unset the second setting.
+
+### Only from this machine
+
+`SALA_PEER_LOCAL_ONLY=on` (off by default) refuses (403) every request with a right key that does not come from this machine: the connection,
+or the address the listener in front reports in `X-Sala-Peer-From`, has to be loopback. Turn it on where the collecting machine's ssh forward
+ends on this machine and connects to the listener at `127.0.0.1`. A forward that ends on another host, or that connects to this machine's
+network address, is refused too. It says where a request came from, not who sent it: any local user who holds a key passes. A listener in front
+has to set `X-Sala-Peer-From` over whatever was sent, as the member install's does. A terminal or stream that is already open stays open:
+restart sala-web after turning it on.
+
+### The log
+
+Each accepted peer request is one line in sala-web's journal: method, path without the query, source address (`unknown` when there is none) and
+the setting that names the key used, never a header, a key or a body. The session list is asked about every 10 seconds, so it is logged at most
+once per source and key in 5 minutes; every other accepted request is logged each time. "Accepted" is the key check's verdict: the route can
+still answer with an error. A websocket is logged when it opens.
 
 A front proxy that asks sala-web before it passes a request on (`forward_auth`) must pass a request with `X-Sala-Peer-Key` to sala-web
 alone, without asking first and never to the terminal; asked first, sala-web refuses it. `contrib/member/install.sh --peer-key-file` does this.
