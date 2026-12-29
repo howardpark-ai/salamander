@@ -35,6 +35,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from .peer_guard import is_peer
+from . import peers as PR
 from . import access as ACS
 from . import chatrendered as RN
 from . import chatsuperseded as CSUP
@@ -69,6 +70,7 @@ PING_S = 15.0         # the page reopens a stream it has heard nothing from for 
 PRESENCE_S = 10.0     # how often an open stream says its page can be asked whether it is visible
 GUARD_S = 2.0         # the guards of the watched topics are asked again this often
 TICK = 0.75
+AWAY_CHAT_S = 10.0    # a chat that lives in a VM (SALA_CHAT_HOST): how often the page is told to read it again
 THREAD_N = 40         # messages the pushed thread holds: what the page's own live read asks for (chatlayer.js LIVE_N)
 ZIP_MIN = 4096        # a doc shorter than this goes as it is
 RENDER_HEADER = "x-sala-view-door"     # set by lib/view-door.py: a headless render, which is no page anyone looks at
@@ -227,6 +229,10 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         of_chat = s0 is not None and bool(chat_session()) and SR.is_ref(s0, chat_session())   # this stream's open session is the chat session
         if not of_chat:
             watch = [t for t in watch if t != "thread"]
+
+        def chat_away() -> bool:
+            """The chat session lives in a VM: this stream brings nothing of this machine's own chat."""
+            return not is_peer(request.scope) and PR.chat_home(state) is not None
         host = request.headers.get("host", "")
         render = RENDER_HEADER in request.headers
         zipped = q.get("z") == "1"
@@ -248,9 +254,11 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             if allowed is None:
                 return
             owner, topics = allowed
+            away = await run_in_threadpool(chat_away)
             shell, styles = page_versions()
             # `carries`: the topics whose answer this stream brings this reader; the page reads nothing else's for them
-            yield sse("version", {"version": shell, "styles": styles, "carries": [] if render else [t for t in topics if t != "push"]})
+            unsaid = {"push", "chat", "rows", "thread"} if away else {"push"}    # topics whose answer the page reads itself
+            yield sse("version", {"version": shell, "styles": styles, "carries": [] if render else [t for t in topics if t not in unsaid]})
             feed = None
             if s0 is not None:
                 feed = SessionFeed(st, settings, own_pane, s0, request)
@@ -274,6 +282,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                     if allowed is None:
                         return
                     owner, topics = allowed
+                    away = await run_in_threadpool(chat_away)     # the setting can change under an open stream
                 if owner and page:
                     if now - heard_at >= PRESENCE_S:
                         heard_at = now
@@ -308,6 +317,10 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                             s = await session_named(name)
                             box_key = OB.key_of(s) if s else name
                         fp = str(st.outbox.version(box_key))
+                    elif away and topic == "thread":
+                        continue
+                    elif away and topic == "chat":     # no doc and nothing here to watch: the page asks, and that is forwarded
+                        fp = str(int(now // AWAY_CHAT_S))
                     else:
                         if topic == "thread":
                             key, t = f"thread:{path_prefix()}:{host}", thread_topic(host)     # the reply's link cards are read against the host
@@ -338,7 +351,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         doc = (routes_reads.with_remote(doc, rows, errors) if topic == "rows"
                                else routes_reads.with_remote_overview(doc, rows))
                     word = {"topic": topic}
-                    if doc is not None and not render:
+                    if doc is not None and not render and not (away and topic == "rows"):   # its chat row is read from the VM
                         allowed = await run_in_threadpool(guards)     # asked again: nothing leaves a sign-in that has ended
                         if allowed is None:
                             return

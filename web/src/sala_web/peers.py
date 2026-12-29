@@ -28,14 +28,19 @@ import ssl
 import threading
 import time
 
+from pathlib import Path
+from typing import NamedTuple
+
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import sessionref as SR
 from . import sessions as S
 from . import transcript as TR
 from .apphelpers import _cross_origin, _err
+from .config import chat_session
 from . import owner as OW
 from .peer_guard import is_peer, send_on, typed_refused
 from . import vmhosts as VM
@@ -221,9 +226,28 @@ def own_rows(doc: dict, label: str) -> dict:
                        for g in groups if isinstance(g, dict) and isinstance(g.get("sessions"), list)]}
 
 
+class ChatHome(NamedTuple):
+    peer: Peer  # the VM the chat session lives in
+    name: str  # the session's name, as this machine's registry has it
+    refs: frozenset[str]  # every name and id it has had here
+
+
+def chat_home(state_dir: Path) -> ChatHome | None:
+    """Where the chat session is when it is not here: SALA_CHAT_SESSION is set and SALA_CHAT_HOST names a linked VM."""
+    ref, peer = chat_session(), VM.chat_home()
+    if not ref or peer is None:
+        return None
+    row = SR.find(S.load_registry_rows(state_dir / "sessions.json"), ref) or {}
+    name = str(row.get("name") or ref)
+    talks = [t.get("id") for t in row.get("transcripts") or [] if isinstance(t, dict)]
+    refs = (ref, name, row.get("id"), *(row.get("aliases") or []), *talks)
+    return ChatHome(peer, name, frozenset(x for x in refs if isinstance(x, str) and x))
+
+
 class Collector:
-    def __init__(self, own=lambda: set()):
+    def __init__(self, own=lambda: set(), moved=lambda label: set()):
         self._own = own  # the ids of this machine's sessions
+        self._moved = moved  # of those, the ids of a session that now lives in the host `label`
         self._kept: dict[Peer, tuple[float, list[dict]]] = {}  # the last good list and when
         self._tried: dict[Peer, float] = {}
         self._failed: dict[Peer, str] = {}
@@ -333,8 +357,9 @@ class Collector:
         return look()
 
     def foreign(self, peer: Peer) -> set[str]:
-        """The session ids that are not `peer`'s to claim: this machine's, and another peer's."""
-        return set(self._own()) | {r["sessionId"] for p, (_, rows) in self._kept.items() if p != peer for r in rows}
+        """The session ids that are not `peer`'s to claim: this machine's (but for a session that lives there), and
+        another peer's."""
+        return (set(self._own()) - self._moved(peer.label)) | {r["sessionId"] for p, (_, rows) in self._kept.items() if p != peer for r in rows}
 
     async def sleeps_at(self, peer: Peer, name: str) -> bool:
         """The kept list has a sleeping session of this name there, so its chat can be opened here."""

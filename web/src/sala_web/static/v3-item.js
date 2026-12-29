@@ -217,7 +217,7 @@
   }
   function paintFacts(item) {
     const d = typeof chatView !== "undefined" && chatView.data ? chatView.data : {};
-    const who = moverWord(item.mover, d.session, d.name);
+    const who = moverWord(item.mover, d.session && window.SalaHost ? SalaHost.bare(d.session) : d.session, d.name);
     const at = updatedMs(item.updated);
     whoNode.textContent = who;
     sinceNode.textContent = at && typeof relTime === "function" ? relTime(at, Date.now()) : "";
