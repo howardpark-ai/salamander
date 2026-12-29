@@ -982,6 +982,15 @@ class Unread(ValueError):
         self.unread, self.related, self.item, self.states, self.again = unread, related, item, states, again
 
 
+class Unnamed(ValueError):
+    """An answer refused, nothing stored, because it names none of the open promises.
+    `owed`: (record, whether a stored send that is not yet drawn keeps it)."""
+
+    def __init__(self, owed: list[tuple[dict, bool]]):
+        super().__init__(f"the answer names none of the {len(owed)} open promises")
+        self.owed = owed
+
+
 class NoSuchSend(ValueError):
     """A send names a number that is no sent message of this session."""
 
@@ -1034,7 +1043,7 @@ def _sent_covers(sends: list[dict], text: str) -> bool:
 
 def write_send(root: Path, session: str, body: str, *, send: str, owner: str, interim: bool = False, soon: bool = False, reason: str = "",
                to_id: str = "", zone=None, ts_ms: int | None = None, transcript: Path | None = None, replaces: tuple = (), same_topic: tuple = (),
-               other_topic: tuple = (), read_ms: int | None = None) -> tuple[str, bool]:
+               other_topic: tuple = (), read_ms: int | None = None, no_promise: bool = False) -> tuple[str, bool]:
     """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: promise record ids, comma-separated; each
     open one of this session goes in `kept` (it closes when the chat draws the line), the others in `reply_to`, comma-separated. `interim` opens a promise record with the line. The same words already
     sent in this turn with the same `to_id` ids, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
@@ -1043,7 +1052,10 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     number in `replaces`, `same_topic` or `other_topic`, else Unread. A replaced one that is unread is folded (deliveryqueue.fold) and the promises it kept go to
     the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer
     slips in between. A read number in `same_topic` or `other_topic` says nothing: it is dropped, never refused, and the
-    line counts those in `read_left_out`."""
+    line counts those in `read_left_out`.
+    OPEN PROMISES. While a promise of this session is open, an answer (not interim, not of a scheduled
+    turn or its summary) must keep one, named in `to_id` or taken over from a folded answer, or say
+    `no_promise`; else Unnamed. Nothing is ever closed by a guess."""
     if interim and replaces:
         raise ValueError("an 'on it' replaces nothing: give --replaces to the answer itself")
     to_ids = list(dict.fromkeys(i for i in to_id.split(",") if i))
@@ -1119,9 +1131,20 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         owed = _scheduled_line(raw) if scheduled else _owed(raw, returned)
         if owed and summary:
             extra["summary_of"] = owed
+        if send == "answer" and not (interim or no_promise or kept or scheduled or owed):
+            name_promise(raw)
         if scheduled or owed or _at_once(root, session, raw, code, ts_ms, marks):
             extra["at_once"] = True
         return None
+
+    def name_promise(raw: list[dict]) -> None:
+        records = [rec for _, rec in PM.open_of(root, session)]
+        if not records:
+            return
+        continued = {i for rec in records for i in rec.get("after") or []}      # naming a chain's newest closes the rest
+        answered = PM.answered(_fold(raw), records)
+        newest = sorted((r for r in records if r["id"] not in continued), key=lambda r: r.get("opened_at") or 0)
+        raise Unnamed([(rec, rec["id"] in answered) for rec in newest])
 
     def declare(raw: list[dict]) -> None:
         """Refuse a send that leaves an unread answer unnamed, else put what it declares on the line."""
