@@ -131,11 +131,15 @@ def _held(base: dict, rows: list[dict], state_dir: Path, name: str | None, now: 
     """The replies the chat holds back, oldest first: a tap on the row of one is the only way to it. Three kinds, one shape:
       a digest     the reply to a message of his that he wrote past (a row of the projection, `rows`, that is answer-ready): a tap asks for it to be written fresh, and only
                    the oldest one can be opened (deliveryqueue.head)
-      a peer's     the replies of a turn another session started (panelstore.peer_held), less the ones a row of the projection stands for: a tap releases them all
-      a send's     a message `sala chat send` stored that waits behind an answer (deliveryqueue.send_states): a tap releases that one
+      a peer's     the replies of a turn another session started (panelstore.peer_held), less the ones a row of the
+                   projection stands for: a tap has them all written afresh
+      a send's     a message `sala chat send` stored that waits behind an answer (deliveryqueue.send_states): a tap
+                   has that one written afresh
     Each: {"answer": the id a tap names, "ids": every id its replies go by (the store line's, the transcript copy's), "mid": the uuid of his message ("" for a peer's), "text": his
     words (""), "head": the first words of the reply, "sent": epoch seconds, "pressable": whether a tap opens it now, "past": whether he has written since (a peer's: he
-    went on without it), "release": the store ids a tap releases (a peer's and a send's)}. `base`: the facts as the transcript gave them, which the store's work was paired with."""
+    went on without it), "release": the store ids of the drafts a tap on it names (a peer's and a send's),
+    "writing": True while a tap is being answered}. `base`: the facts as the transcript gave them, which the store's
+    work was paired with."""
     from . import chatcausal as CC     # here, not at the top: chatcausal builds on this module
     ready = [r for r in rows if r["state"] == SP.ANSWER_READY and r.get("answer")]
     first = DQ.head(CC.held(path, owner, state_dir, now)) if ready else frozenset()
@@ -165,6 +169,13 @@ def _held(base: dict, rows: list[dict], state_dir: Path, name: str | None, now: 
             out += _waiting_sends(state_dir, name, cache, path)
         except Exception as ex:      # noqa: BLE001 - the other rows are right without it
             log.warning("strip-source: waiting sends not listed: %s", type(ex).__name__)
+    # a draft written afresh is never drawn again, so it has no row
+    gone = CS.uuids(state_dir)
+    out = [h for h in out if not (h.get("release") and set(h["release"]) <= gone)]
+    if name:
+        # the drafts a tap is having written afresh: their rows say so
+        writing = chatstore.writing(state_dir, name, path, now)
+        out = [{**h, "writing": True} if writing & set(h.get("release") or []) else h for h in out]
     return sorted(out, key=lambda h: h["sent"])
 
 
