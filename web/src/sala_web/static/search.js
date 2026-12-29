@@ -336,7 +336,7 @@ function hitRow(h) {
   const meta = el("div", { class: "se-meta" },
     el("span", { class: "se-t", title: h.at || null, text: h.when || "" }),
     el("span", { class: "se-name", text: h.name }),
-    h.host ? el("span", { class: "hosttag", text: h.host }) : null,
+    h.host ? el("span", { class: "hosttag", text: SalaHost.tag(h.host) }) : null,
     el("span", { class: "se-role " + h.role, text: ROLE_WORD[h.role] ? tl(ROLE_WORD[h.role]) : h.role }),
     h.sub ? el("span", { class: "se-sub", text: tl("srch.hit.sub") }) : null,
     live ? null : el("span", { class: "se-gone", text: tl("srch.hit.gone") }),

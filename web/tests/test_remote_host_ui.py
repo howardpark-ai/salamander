@@ -4,6 +4,8 @@ stub of fetch and EventSource in the page; all values are invented."""
 
 from __future__ import annotations
 
+import pytest
+
 from conftest import advanced_on
 from helpers_board_items_ui import wait_for
 
@@ -93,4 +95,68 @@ def test_the_agents_table_opens_the_remote_row_on_its_own_machine(served, browse
     assert wait_for(browser, f"!!{link}")
     assert browser.evaluate(f"{link}.textContent") == served["name"]
     browser.evaluate(f"{link}.click()")
+    assert wait_for(browser, "document.querySelector('#chat').textContent.includes('words from the other machine')")
+
+
+NOTES = """
+(() => {
+  const real = window.fetch;
+  window.fetch = async (url, opts) => {
+    const r = await real(url, opts);
+    if (!String(url).startsWith("api/overview")) return r;
+    const d = { ...await r.json(), hostErrors: { "box-b": "older", "box-c": "unreachable" } };
+    return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json" } });
+  };
+  window.EventSource = class { addEventListener() {} close() {} };
+})();
+"""
+
+
+def test_the_agents_table_names_a_machine_that_is_behind_or_cannot_be_read(served, browser):
+    advanced_on(served)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NOTES})
+    browser.width = 1280
+    browser.open(f"{served['url']}/overview")
+    browser.wait_ready()
+    assert wait_for(browser, "document.querySelectorAll('#sp-hosts details').length === 2")
+    assert browser.evaluate("[...document.querySelectorAll('#sp-hosts summary')].map((s) => s.textContent)") == [
+        "box-b: other version", "box-c: can't be read"]
+    tip = "document.querySelector('#sp-hosts details span')"
+    assert browser.evaluate(f"{tip}.checkVisibility()") is False
+    browser.evaluate("document.querySelector('#sp-hosts summary').click()")
+    assert browser.evaluate(f"{tip}.checkVisibility()") is True
+
+
+MOVED = """
+(() => {
+  const real = window.fetch;
+  window.fetch = async (url, opts) => {
+    const r = await real(url, opts);
+    if (url === "api/resolve/AGENT") {   // the server's answer for a sleeper's permanent id
+      return new Response(JSON.stringify({ found: true, state: "live", name: "gone" }));
+    }
+    if (url !== "api/sessions") return r;
+    const d = await r.json();
+    const rows = d.scopes[0].groups[0].sessions;
+    const gone = { ...rows[0], name: "gone", pid: 0, sessionId: "moved-1", agentId: "AGENT", status: "sleeping",
+      sleeping: "2026-11-26T01:00:00Z", opensIn: "HOST" };
+    rows.push(gone, { ...rows[0], name: "THERE", sessionId: "moved-1", agentId: null, host: "HOST" });
+    return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json" } });
+  };
+})();
+""".replace("HOST", HOST).replace("AGENT", "0f0f0f0f-1111-2222-3333-444444444444")
+
+
+@pytest.mark.parametrize("ref,there", [("gone", "gone"), ("0f0f0f0f-1111-2222-3333-444444444444", "gone"),
+                                       ("gone", "gone-there")], ids=["name", "id", "other-name-there"])
+def test_the_old_address_of_a_moved_session_opens_it_where_it_lives(served, browser, ref, there):
+    advanced_on(served)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": MOVED.replace("THERE", there)})
+    browser.width = 1280
+    browser.open(f"{served['url']}/s/{ref}")
+    browser.wait_ready()
+    assert wait_for(browser, f"state.selected === '{there}@{HOST}'"), browser.evaluate("state.selected")
     assert wait_for(browser, "document.querySelector('#chat').textContent.includes('words from the other machine')")

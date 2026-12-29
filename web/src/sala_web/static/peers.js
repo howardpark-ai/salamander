@@ -10,6 +10,9 @@ const SalaPeers = (() => {
 
   const isKey = (name) => KEY.test(name || "");
   const rows = () => listing.rows;
+  // the machines with no chats here that cannot be read (the others come with the list's hostErrors)
+  const errors = () => Object.fromEntries(
+    (listing.peers || []).filter((p) => p.error && !p.chat).map((p) => [p.name, p.error]));
   const rowOf = (key) => listing.rows.find((r) => r.key === key);
   const path = (key) => "api/peers/" + encodeURIComponent(key.slice("peer:".length));
 
@@ -22,7 +25,7 @@ const SalaPeers = (() => {
         if (r.status === 403 || r.status === 404) return;   // not an account that may see them: asked once
         if (r.ok) {
           const got = await r.json();
-          const changed = JSON.stringify(got.rows) !== JSON.stringify(listing.rows);
+          const changed = JSON.stringify([got.rows, got.peers]) !== JSON.stringify([listing.rows, listing.peers]);
           listing = got;
           if (changed) overview.redraw();
           if (view) paintBand();
@@ -158,6 +161,6 @@ const SalaPeers = (() => {
 
   // once app.js is in (a redraw calls into it), and only where the server says there is something to ask for
   addEventListener("DOMContentLoaded", () => { if (document.documentElement.dataset.peers) list(); });
-  return { isKey, rows, show, leave, paintHead };
+  return { isKey, rows, errors, show, leave, paintHead };
 })();
 window.SalaPeers = SalaPeers;

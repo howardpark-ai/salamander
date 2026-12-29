@@ -32,7 +32,8 @@ const sp = { laneDrag: false, laneRedraw: false, rows: [], key: null, dir: 1, ti
   laneIds: [],   // the lane cards' order as drawn (drawCards): the order of the Agents list's lane groups
   loaded: false, loadedAt: 0, note: null, qerr: null,    // loaded: sp.rows is an answer; note: the sessions line's key and vars; qerr: the cards' load error, so a language change draws them again
   quota: null, credit: null, spend: null, bedrock: null,  // the last answers of api/quota (its lanes), api/credit and api/spend, the details page draws its card from them; bedrock: api/bedrock-key's
-  kept: false, keptAt: 0, asOf: 0,   // the rows are the server's kept answer, read at keptAt; asOf: the time they say (takeOverview, load)
+  // the rows are the server's kept answer, read at keptAt; asOf: the time they say (takeOverview, load)
+  kept: false, keptAt: 0, asOf: 0, hosts: {},
   lane: null };                            // the lane whose details page is open: {id, record, state, error, loaded}
 // the project with its scope, as the sidebar groups them: "example/wiki"
 const projectLabel = (r) => (r.projectTitle ? r.scope + "/" + r.projectTitle : "");
@@ -197,9 +198,12 @@ function sessionRow(r) {
   link.textContent = r.name;
   link.title = r.name + "\n" + (r.projectTitle ? projectLabel(r) : tl("ov.row.unregistered"));   // the tooltip: the whole name, then the project (no column of its own)
   const st = span("sp-status " + ({ busy: "working", waiting: "waiting" }[STATUS_DOT[r.status]] || ""), "");
-  st.append(span("dot " + (STATUS_DOT[r.status] || ""), ""), span("sp-stext", statusText(r.status)));
+  const said = r.movedTo ? tl("ov.row.inOwnVm") : statusText(r.status);
+  st.append(span("dot " + (STATUS_DOT[r.status] || ""), ""), span("sp-stext", said));
   // a sleeping session (its claude ended on purpose, its pane stays) says only "sleeping" here: the time it went to sleep is on its own page (the band above its conversation), so the row stays as narrow as any other
-  if (r.sleeping !== undefined) st.title = tl("ov.row.sleepingTip");
+  if (r.sleeping !== undefined) {
+    st.title = r.movedTo ? tl("ov.row.inOwnVmTip", { vm: r.movedTo }) : tl("ov.row.sleepingTip");
+  }
   // a conversation moved into a background job: one row, the job's status above, and where it runs
   if (r.parkedJob) st.append(span("sp-muted", tl("ov.row.inJob", { job: r.parkedJob }), tl("ov.row.jobTitle")));
   tr.append(
@@ -212,11 +216,11 @@ function sessionRow(r) {
     td(r.lane ? span("sp-pill lane-" + laneNorm(r.lane), cellText.lane(r), cellText.lane(r)) : span("sp-muted", tl("ov.common.unknown"))),
     td(cellText.board(r) ? span("sp-board", cellText.board(r), cellText.board(r)) : span("sp-muted", tl("ov.common.none"))),
   );
-  if (r.machine) tr.firstElementChild.append(" ", span("sp-pill sp-peer", r.machine));
+  if (r.machine) tr.firstElementChild.append(" ", span("hosttag", r.tag || r.machine));
   if (r.host) {   // the name without the machine the page's id carries, and the machine beside it
     link.textContent = SalaHost.bare(r.name);
     link.title = link.title.replace(r.name, SalaHost.bare(r.name));
-    tr.firstElementChild.append(" ", span("hosttag", r.host));
+    tr.firstElementChild.append(" ", span("hosttag", SalaHost.tag(r.host)));
   }
   return tr;
 }
@@ -336,6 +340,7 @@ for (const b of document.querySelectorAll("#ag-bar [data-by]")) {
 }
 
 function render() {
+  renderHosts();
   const table = document.getElementById("sp-table");   // none with Advanced off: the Agents table is not in the page (v3-advanced.js)
   if (table) renderTable(table);
   const all = allRows(), working = all.filter((r) => r.status === "working").length;
@@ -386,6 +391,21 @@ function renderTable(table) {
 }
 
 // the line above the table: what the last load said, kept as a key with its values so a language change words it again
+// a machine whose rows may be missing or old, or that takes no writes: named, never left out in silence
+function renderHosts() {
+  const box = document.getElementById("sp-hosts");
+  if (!box) return;
+  const all = Object.entries({ ...(window.SalaPeers ? SalaPeers.errors() : {}), ...sp.hosts });
+  const drawn = JSON.stringify([SalaI18n.lang, all]);
+  if (box.dataset.drawn === drawn) return;   // an open detail stays open over a poll
+  box.dataset.drawn = drawn;
+  box.replaceChildren(...all.map(([machine, why]) => {
+    const older = why === "older";
+    return el("details", {},
+      el("summary", { text: tl(older ? "ov.host.other" : "ov.host.unread", { machine }) }),
+      el("span", { text: older ? tl("ov.host.otherTip") : tl("ov.host.unreadTip", { why }) }));
+  }));
+}
 function renderNote() {
   const note = document.getElementById("sp-note");
   if (!note) return;   // none with Advanced off: the line sits in the Agents panel, which is not in the page (v3-advanced.js)
@@ -413,6 +433,7 @@ function holdRows(data) {
   sp.asOf = data.stale ? data.asOf : 0;
   sp.rows = (data.sessions || []).map(SalaHost.row);
   sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
+  sp.hosts = data.hostErrors || {};
 }
 // first-rows.js: the rows of the server's kept answer, drawn before app.js is in, in the saved grouping and folds. False, and nothing drawn, when they cannot
 // be drawn as app.js will draw them: grouped by project, whose groups are app.js's. The list is not "loaded" yet: start() reads it as it always does.

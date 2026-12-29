@@ -47,11 +47,11 @@ LEVELS: dict[str, str] = {
                     "/lane/{id}", "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/{lane}"), ADMIN),
     **dict.fromkeys((
         "/", "/agents", "/overview", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
-        "/jobs", "/search", "/find", "/list", "/schedules", "/s/{name:path}", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}", "/terminal",
+        "/jobs", "/search", "/find", "/list", "/schedules", "/s/{name:path}", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}", "/terminal", "/shell",
         "/chat", "/sessions", "/mockup", "/mockup/{n:path}", "/op", "/op/{id:path}",
         "/api/tty-auth",
         "/api/chat", "/api/chat/open", "/api/chat/ready", "/api/chat/rendered", "/api/chat/replies", "/api/chat/session", "/api/chat/thread",
-        "/api/config", "/api/avatar/{name}", "/api/account/name",
+        "/api/config", "/api/page-version", "/api/avatar/{name}", "/api/account/name",
         "/api/sessions", "/api/resolve/{ref:path}", "/api/overview", "/api/lane-names", "/api/schedules", "/api/schedules/{job}/runs", "/api/harness",
         "/api/jobs", "/api/jobs/{job}/runs", "/api/jobs/{job}/switch", "/api/jobs/{job}/run",
         "/api/search",

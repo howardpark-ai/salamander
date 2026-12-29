@@ -666,6 +666,64 @@ quoted resume 'esc to resume' "$(printf '%s\n' '  Resume this conversation?' '' 
 quoted picker 'Esc to cancel' "$(printf '%s\n' '  Select model' '' '  ❯ 1. Default' '    2. Opus' '' '  Enter to confirm · Esc to cancel')"
 quoted newer 'esc to cancel' "$(model_q Opus 5.5 5.6 "$OP-5-6" 1)"
 
+echo "== the board message (a machine with no Slack): fixed words only, once per question, a clear refusal retried up to a cap, sent outside the stuck lock"
+MC="$HOME/mc"; mkdir -p "$MC"; echo up > "$MC/mode"
+cat > "$MC/client.py" <<'PY'
+import os, sys, time
+d = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1:2] != ["message"]: sys.exit(0)
+body = sys.stdin.read()
+if "sala-test-msg" not in body: sys.exit(0)   # other panes of this suite still show questions
+mode = open(os.path.join(d, "mode")).read().strip()
+open(os.path.join(d, "attempts"), "a").write(sys.argv[2] + "\n")
+if mode == "refuse": print("[403] not a member of this board"); sys.exit(1)
+if mode == "hang":   # ends when the mode changes, when the suite's HOME goes, or after 60 s
+    for _ in range(600):
+        time.sleep(0.1)
+        try:
+            if open(os.path.join(d, "mode")).read().strip() != "hang": break
+        except OSError: sys.exit(1)
+open(os.path.join(d, "calls"), "a").write(" ".join(sys.argv[1:]) + "\n")
+open(os.path.join(d, "body"), "w").write(body)
+PY
+# the watch hands the send to its own transient unit: this stand-in runs the unit's command, in the background while $MC/bg exists
+printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ] && [ "$1" != bash ]; do shift; done\nif [ -e "%s/bg" ]; then "$@" </dev/null >/dev/null 2>&1 & else "$@"; fi\n' "$MC" > "$HOME/.local/bin/systemd-run"; chmod +x "$HOME/.local/bin/systemd-run"
+lines() { if [ -e "$MC/$1" ]; then grep -c . "$MC/$1"; else echo 0; fi; }
+PW="MadeUpPw-7731"
+bash_q "mysql -u root -p$PW shop; curl -u admin:$PW x" "Wait for an answer" > "$HOME/q-msg.txt"
+mk msg "$(uuid 8)" "$HOME/q-msg.txt"; fake_up sala-test-msg || bad "no msg pane"
+waitfor 'screen msg | grep -q "mysql"' 20 || bad "the message pane shows no dialog: $(screen msg)"
+tell() { SALA_NOTIFY_CMD='' SALA_STACKSHOT_CLIENT="$MC/client.py" SALA_ALERT_MESSAGE_TO="sala-test-msg back-a back-b" SALA_ALERT_MESSAGE_AFTER="$1" SALA_ALERT_MESSAGE_TRIES=2 SALA_ALERT_SEND_TIMEOUT="${TO:-20}" sw; }
+ask() {  # <command word> — another question up in the msg pane
+    bash_q "./$1.sh" "Another one" > "$HOME/q-msg.txt"; tmux send-keys -t sala-test-msg Escape
+    waitfor "screen msg | grep -q '$1'" 20 || bad "the $1 dialog did not show: $(screen msg)"
+}
+tell 1000
+[ "$(lines attempts)" = 0 ] && ok "not before it has waited" || bad "told early: $(slurp "$MC/attempts")"
+tell 0
+[ "$(lines calls)" = 1 ] && [ "$(cat "$MC/calls")" = "message back-a - --sender sala-watch" ] && ok "sent, never to the stuck session" || bad "calls: $(slurp "$MC/calls"); log: $(tail -3 "$WLOG")"
+tell 0
+[ "$(lines attempts)" = 1 ] && ok "once per question" || bad "attempts: $(slurp "$MC/attempts")"
+[ "$(slurp "$MC/body")" = "[sala watch] sala-test-msg has waited 0 min at a question in its terminal"$'\n'"https://sala.example.test/s/sala-test-msg" ] \
+    && ok "the fixed words, the session, the minutes and the link" || bad "body: $(slurp "$MC/body")"
+! grep -qF "$PW" "$MC/body" && ok "a made-up password in the dialog is not sent" || bad "the password was sent"
+screen msg | grep -q "Do you want to proceed" && ok "the dialog is still there: no key pressed" || bad "the dialog is gone: $(screen msg)"
+echo refuse > "$MC/mode"; ask stp-refused; : > "$MC/attempts"
+tell 0; tell 0; tell 0; tell 0
+[ "$(xargs < "$MC/attempts")" = "back-a back-b back-a back-b" ] && grep -q 'not a member of this board' "$WLOG" && grep -q 'the message about sala-test-msg was refused 2 times: given up' "$WLOG" \
+    && ok "a clear refusal: the next name, retried up to the cap, the reason logged" || bad "attempts: $(xargs < "$MC/attempts"); log: $(grep message "$WLOG" | tail -4)"
+echo hang > "$MC/mode"; ask stp-cutoff; : > "$MC/attempts"
+TO=2 tell 0; TO=2 tell 0
+[ "$(xargs < "$MC/attempts")" = "back-a" ] && ok "a send cut off counts as possibly delivered: no resend, no next name" || bad "attempts: $(xargs < "$MC/attempts")"
+ask stp-hanging; : > "$MC/attempts"; : > "$MC/bg"
+TO=60 tell 0
+waitfor '[ "$(lines attempts)" = 1 ]' 20 || bad "the send did not start: $(tail -3 "$WLOG")"
+flock -n "$STATE.lock" true && ok "a hanging send holds no stuck lock" || bad "the lock is held"
+ask stp-posted; n=$(posts)
+SALA_STACKSHOT_CLIENT="$MC/client.py" SALA_ALERT_MESSAGE_TO=back-a SALA_ALERT_MESSAGE_AFTER=1000 sw
+[ "$(posts)" = $((n + 1)) ] && ok "and the post goes out meanwhile" || bad "$(posts) posts, wanted $((n + 1))"
+mv "$MC/bg" "$MC/fg"; echo up > "$MC/mode"
+
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$TOKEN" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HEX" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HOOK" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" \
     && ok "no token, key, hex run or webhook value in any post, log, state or attempted post" || bad "a secret-looking value leaked"

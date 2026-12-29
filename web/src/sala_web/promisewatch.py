@@ -48,6 +48,7 @@ DEFAULT_ALERT_MIN = 60.0
 RETRY_MS = 10 * 60 * 1000          # an alert not known to have arrived is tried again this much later
 GIVE_UP_MS = 24 * 3600 * 1000      # and given up this long after it first fell due
 DROP_WINDOW_MS = 24 * 3600 * 1000      # a record closed longer ago than this has no held reply the chat still lists
+SEND_TIMEOUT_S = 600      # above the script's own limits (a board send: 180 s): a kill here would send it again
 ALERT_SH = Path(__file__).resolve().parents[3] / "lib" / "promise-alert.sh"
 
 
@@ -167,7 +168,8 @@ def alert_text(records: list[tuple[dict, str]], session: str, minutes: float) ->
 
 def send_alert(session: str, text: str) -> int:
     """lib/promise-alert.sh: 0 delivered to a lead; any other exit means it did not arrive."""
-    return subprocess.run(["bash", str(ALERT_SH), session], input=text, capture_output=True, text=True, timeout=60).returncode
+    cmd = ["bash", str(ALERT_SH), session]
+    return subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=SEND_TIMEOUT_S).returncode
 
 
 def _mark(root: Path, path: Path, **alert) -> bool:

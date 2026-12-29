@@ -251,7 +251,7 @@ sala.example.com {
 		}
 
 		# public: exactly these paths, compared as sent (a `path` matcher would also pass other spellings of them)
-		@public expression `{path} in ['/manifest.webmanifest', '/static/icons/apple-touch-icon.png', '/static/icons/icon-192.png', '/static/icons/icon-512.png', '/static/icons/icon-512-maskable.png']`
+		@public expression `{path} in ['/manifest.webmanifest', '/static/icons/apple-touch-icon.png', '/static/icons/stackshot-apple-touch-icon.png', '/static/icons/icon-192.png', '/static/icons/icon-512.png', '/static/icons/icon-512-maskable.png']`
 		handle @public {
 			reverse_proxy unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock
 		}
@@ -391,7 +391,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 **View door samples.** Some cards and pages are drawn from a read the door refuses, so under it they were blank, hidden or missing. The door now answers those `GET`s and `HEAD`s itself with invented data that says SAMPLE on screen (`lib/view_door_samples.py`; `docs/subcommands/696-view-door.md` lists what is sampled). The samples are in the door only: sala-web does not load the file, so no sign-in can be sent one, and the refused request is never forwarded. A refused page (`/machines`, `/harness`, `/new`, `/side`, `/search`, `/find`, `/lane/<id>`, `/jobs/<name>`) is the HTML of `/overview` served at that address. Under samples every session view shows the choice, login and usage-limit cards, whatever the session's state, so `--no-samples` is the switch for a look at the page as this machine's data draws it. No real terminal is drawn: every terminal frame is pointed at `/tty/`, which the door answers itself with a stand-in page of invented text (that page only, no socket or token), and `/sample-shell` is the shell at `/overview` with the Shell drawer and its Paste box open; the one POST the drawer makes is answered inside the page and never sent. A write is refused as before, and the `/terminal` page and an operation's log are not sampled. No mode reaches a real terminal: `/api/config` and the event streams name the door's own `tty/?arg=` as the terminal address, and a redirect that would leave the door is refused.
 
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
-the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
+the five icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`, `stackshot-apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
 `POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine, or, by its button, the owner while the board server does not answer (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it); `GET`/`POST` of `/oauth2/callback`, where Google sends the browser back when the button's page asked it who is there (it sets a cookie only for the owner). `GET /app-signin/signout?to=sign-out` or `?to=switch` (a browser's Sign out and Switch account) is answered with no identity too, so it always reaches the proxy's sign-out.
 
@@ -736,3 +736,24 @@ or path needs that variable set to match (`web/README.md`, *Settings*).
   `sala-web-ttyd-attach` too, if the unit gets the same `Environment=` line.
 - ttyd serves one shell per open tab, as your user, with your whole home reachable. Treat the login as the key to the machine.
 - The web UI reads sala's files under your home and `~/.claude`; it needs no other access, and runs as your user, not as root.
+
+## A machine's tag, and what its rows say
+
+The page tags another machine's sessions with the `name` of its entry in `SALA_PEERS_FILE`. An optional `"label"` in
+that entry (lowercase letters, digits, dashes) is shown instead; `name` stays the machine's address in links and
+settings. A row shows the role, model, effort, lane and board that machine reports; both machines need the version
+that sends them.
+
+## A session moved into a VM
+
+A moved session leaves a sleeping copy on the front machine. For that copy to give way to the VM's row, do both on the
+front machine: list the name with `contrib/member/never-start.sh add NAME`, and release it to that one VM by adding
+`"released": ["NAME"]` to the VM's own entry in `SALA_PEERS_FILE`. The file is read at each request. A name that two
+VMs list is released to neither, and a session awake on the front machine is never replaced. A sleeping copy also
+gives way to an awake session of the same name there, when its conversation is new since the move. Without a release,
+a copy whose move mark (below) names a linked VM still gives way to that VM's row of the same conversation, and its
+old address opens that row. To make the front copy count again, run `contrib/member/never-start.sh remove NAME`.
+
+A sleeping copy whose move mark (`<sleeping dir>.moving/<conversation id>`, the VM's name; `sleep --for-move` writes
+it) names a VM that `SALA_PEERS_FILE` does not list reads "in its own VM" instead of "sleeping", from that record
+alone.

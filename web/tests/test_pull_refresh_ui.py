@@ -67,10 +67,12 @@ WALK = {
     "#side=": ["api/spawn/options", "api/sessions"],
 }
 BOARD_VIEWS = ["#board=/items/a1", "#board=/closed"]
-# the panes that do not pull: the chat loads older messages on a drag down, the terminal keeps the drag for its scrollback
-EXEMPT = {"chat-pane", "terminal-pane"}
-# addresses with no pane of their own to walk: the chat and a session (chat-pane), older spellings, and search's name at the root
-OTHER_ADDRESSES = {"chat", "s", "list", "schedules", "find", "v3"}
+# the panes that do not pull: the chat loads older messages on a drag down; the terminal pane and the terminal page (/shell, termpage-pane) each hold a live
+# terminal in a frame of its own, which keeps the drag for its scrollback
+EXEMPT = {"chat-pane", "terminal-pane", "termpage-pane"}
+# addresses with no pane of their own to walk: the chat and a session (chat-pane), the terminal page (termpage-pane, exempt above), older spellings, and
+# search's name at the root
+OTHER_ADDRESSES = {"chat", "s", "shell", "list", "schedules", "find", "v3"}
 ADDRESS_JS = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static" / "address.js"
 FIRST_PANE = "(() => { const p = [...document.querySelectorAll('#main > .pane')].find((e) => e.offsetParent && e.getBoundingClientRect().height > 100); return p && p.id; })()"
 # a point near the top of `el` that is in it and is not a field (a drag that starts on a field is the field's)

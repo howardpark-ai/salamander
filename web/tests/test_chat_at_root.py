@@ -20,6 +20,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import pagetitle as PT
 from sala_web import wheresight as WS
 from sala_web.config import Settings
 
@@ -96,7 +97,9 @@ def test_without_the_header_the_pages_are_where_they_were(client):
     for path, to in (("/list", "agents"), ("/schedules", "jobs"), ("/sessions", "./agents"), ("/v3", "./"), ("/v3/search?q=a", "../search?q=a")):
         r = ask(client, path, PROXIED)
         assert (r.status_code, r.headers["location"]) == (302, to), path
-    assert ask(client, "/manifest.webmanifest", PROXIED).content == (A.STATIC / "manifest.webmanifest").read_bytes()
+    # the file, under stackshot's name and icons (test_stackshot_titles.py)
+    was = json.loads((A.STATIC / "manifest.webmanifest").read_text())
+    assert ask(client, "/manifest.webmanifest", PROXIED).json() == {**was, **PT.STACKSHOT_APP}
 
 
 @pytest.mark.parametrize("sent", [{"X-Forwarded-Chat-Root": "1"}, {"X-Forwarded-Chat-Root": "1", "X-Forwarded-Prefix": "/sessions"},
@@ -192,7 +195,7 @@ def test_the_manifest_takes_the_whole_address_and_keeps_the_app_s_identity(clien
     r = ask(client, "/manifest.webmanifest", ROOT)
     assert r.headers["content-type"].startswith("application/manifest+json") and r.headers["cache-control"] == "no-cache"
     # the installed app's identity is its old start_url, the prefix
-    assert r.json() == {**was, "id": "/sessions/", "start_url": "/chat", "scope": "/"}
+    assert r.json() == {**was, **PT.STACKSHOT_APP, "id": "/sessions/", "start_url": "/chat", "scope": "/"}
 
 
 @pytest.mark.parametrize("signed", [{}, {"X-Forwarded-User": "user@example.test"}], ids=["another", "owner"])

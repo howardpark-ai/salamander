@@ -12,6 +12,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/sala-promise-alert.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null
 trap 'exec 8<&-; rm -rf "$T"' EXIT
 export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state SALA_STATE_DIR=$T/state/salamander
+export SALA_LOG_DIR=$T/log
 export SALA_RECORD_LIVE=off SALA_PROJECT_RECORD=$T/projects.json SALA_ROSTER_FILE=$T/roster.json
 unset SALA_STACKSHOT_DIR TMUX
 export TMUX_TMPDIR=$T; export SALA_TMUX_SOCKET=$T/tmux-$EUID/sala-promise-alert   # no server is started: a pane lookup finds nothing, never the box's own
@@ -41,4 +42,40 @@ out=$(echo "a promise is overdue" | $A demo-alone 2>/dev/null); rc=$?
 check "nobody to tell" "$rc:$out" "5:"
 out=$(echo "a promise is overdue" | $A demo-worker 2>/dev/null); rc=$?
 check "a lead with no live pane" "$rc:$out" "5:"
+
+# a board message where no local lead can be reached (a VM): the fake client records `message <to> - --sender <label>` and its stdin
+cat > "$T/client.py" <<'PY'
+import os, sys, time
+d = os.path.dirname(os.path.abspath(__file__))
+mode = open(os.path.join(d, "mode")).read().strip()
+open(os.path.join(d, "attempts"), "a").write(sys.argv[2] + "\n")
+if mode == "refuse": print("[403] not a member of this board"); sys.exit(1)
+if mode == "unsure": print("[0] TimeoutError: timed out"); sys.exit(1)
+if mode == "down": print("[0] URLError: <urlopen error [Errno 111] Connection refused>"); sys.exit(1)
+if mode == "hang": time.sleep(5)
+open(os.path.join(d, "calls"), "a").write(" ".join(sys.argv[1:]) + "\n")
+open(os.path.join(d, "body"), "w").write(sys.stdin.read())
+PY
+export SALA_STACKSHOT_CLIENT=$T/client.py SALA_ALERT_MESSAGE_TO="demo-alone demo-back" SALA_SESSION_URL='https://sala.example.test/s/{name}'
+send() { echo "$1" > "$T/mode"; : > "$T/attempts"; out=$(echo "${2:-a promise is overdue}" | $A demo-alone 2>/dev/null); rc=$?; }
+long="[sala promise] session demo-alone: $(printf 'x%.0s' {1..300})"
+send up "$long. The next sentence is for a local lead only."
+check "no local lead: a board message to the configured session, never to the session itself" "$rc:$out" "0:demo-back"
+check "the message call" "$(cat "$T/calls")" "message demo-back - --sender sala-watch"
+check "the first sentence, cut to 200 characters, then the session's link" "$(cat "$T/body")" "${long:0:200}"$'\n'"https://sala.example.test/s/demo-alone"
+send up "[sala promise] session demo-alone: after 0.5 min none: r:a.b:1. Get each answer into the chat."
+check "a short first sentence goes whole, the instructions after it left out" "$(head -1 "$T/body")" "[sala promise] session demo-alone: after 0.5 min none: r:a.b:1"
+export SALA_ALERT_MESSAGE_TO="demo-back,demo-two"
+send refuse
+check "a clear refusal: the next name is tried, and exit 5 so it is tried again" "$rc:$(xargs < "$T/attempts")" "5:demo-back demo-two"
+check "the refusal's reason is in the watch log" "$(grep -c 'was refused.*not a member of this board' "$SALA_LOG_DIR/salamander-watch.log")" "2"
+send down
+check "an unreachable server is a clear refusal: nothing left this machine" "$rc" "5"
+send unsure
+check "no answer after the send: possibly delivered, no resend, no next name" "$rc:$(xargs < "$T/attempts")" "0:demo-back"
+export SALA_ALERT_SEND_TIMEOUT=1; send hang; unset SALA_ALERT_SEND_TIMEOUT
+check "a send cut off by the timeout: possibly delivered too" "$rc:$(xargs < "$T/attempts")" "0:demo-back"
+: > "$T/glob-bait"; export SALA_ALERT_MESSAGE_TO='*'; echo up > "$T/mode"; : > "$T/attempts"
+( cd "$T" && echo x | $A demo-alone >/dev/null 2>&1 )
+check "a name is never expanded against the folder's files" "$(cat "$T/attempts")" "*"
 exit "$fail"

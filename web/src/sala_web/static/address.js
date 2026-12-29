@@ -49,6 +49,7 @@ const SalaHost = (() => {
   const BIG = 2 ** 32, hosts = [""];
   const KEY = /^(.+)@([^@]+)$/;
   const own = new Set();   // this machine's names that hold an "@": they name no host
+  const tags = new Map();  // a host's name -> what the page shows for it, where its row says (`tag`)
   const split = (v) => (own.has(v) ? null : KEY.exec(String(v || "")));
   const bare = (v) => { const m = split(v); return m ? m[1] : v; };
   const hostOf = (v) => { const m = split(v); return m ? m[2] : ""; };
@@ -61,6 +62,9 @@ const SalaHost = (() => {
   }
   function row(s) {
     if (s && !s.host) for (const v of [s.name, ...(s.aliases || [])]) if (String(v).includes("@")) own.add(v);
+    if (s && typeof s.host === "string" && s.host) {
+      tags.set(s.host, typeof s.tag === "string" && s.tag ? s.tag : s.host);
+    }
     if (!s || typeof s.host !== "string" || !s.host || s.qualified) return s;
     const join = (v) => (v ? `${v}@${s.host}` : v);
     s.qualified = true;
@@ -92,7 +96,8 @@ const SalaHost = (() => {
     }
     return host ? on(seg.join("/") + query, host) : url;
   }
-  const api = { bare, hostOf, on, row, path, now: "", here: (url) => on(url, api.now) };
+  const tag = (host) => tags.get(host) || host;
+  const api = { bare, hostOf, on, row, path, tag, now: "", here: (url) => on(url, api.now) };
   if (window.fetch) {
     const real = window.fetch;
     window.fetch = (input, init) => real.call(window, typeof input === "string" ? path(input) : input, init);
@@ -110,9 +115,10 @@ window.SalaHost = SalaHost;
   const UI = html && html.dataset ? html.dataset.ui : "";
   const V3 = UI === "v3";
   const PLAIN = new Map([["#sessions", "agents"], ["#overview", "overview"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
+  const SHELL_PAGE = ROOT_PAGES && !!(html && html.dataset) && html.dataset.shell !== undefined;   // the terminal page is a view at /shell?arg=
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
-  const hasPayload = (view) => /^#(search|side=|board=)/.test(view);   // a view whose address has a query of its own
+  const hasPayload = (view) => /^#(search|side=|board=|shell=)/.test(view);   // a view whose address has a query of its own
 
   // a view form -> its page's address: the path under the root, or with data-pages the address at the root (a board page's: its own path); null for what names no view
   function path(view) {
@@ -133,6 +139,7 @@ window.SalaHost = SalaHost;
     if (view === "#search" || view.startsWith("#search?")) return "search" + own(view.slice("#search".length));
     if (view.startsWith("#side=")) { const q = own(view.slice("#side=".length)); return q ? "side?" + q : "side"; }
     if (view.startsWith("#board=")) { if (!V3) return null; const q = own(view.slice("#board=".length)); return q ? "board?" + q : "board"; }
+    if (view.startsWith("#shell=")) return SHELL_PAGE ? "shell?" + view.slice("#shell=".length) : null;
     const lane = /^#lane=([^&]+)$/.exec(view);
     if (lane) return "lane/" + encodeURIComponent(decode(lane[1]));
     const job = /^#job=([^&]+)(?:&on=([^&]+))?$/.exec(view);   // &on=<machine>: the job of that machine (one name can be on both)
@@ -163,6 +170,8 @@ window.SalaHost = SalaHost;
     if (rest === "side") return "#side=" + at.search.slice(1) + at.hash;
     // board?<payload>; a plain query (board?x=1) is the board's home with that query, so it gets the payload's "?". Only name=value does: anything else stays no path of the board
     if (rest === "board") { const q = at.search.slice(1); return V3 ? "#board=" + (/^[\w.%-]+=/.test(q) ? "?" + q : q) + at.hash : null; }
+    // without ?arg= the address is the front server's own page, a person's machine: no view of this one
+    if (rest === "shell") return SHELL_PAGE && new URLSearchParams(at.search).has("arg") ? "#shell=" + at.search.slice(1) + at.hash : null;
     let m = /^s\/(.+)$/.exec(rest);
     if (m) return "#s=" + encodeURIComponent(decode(m[1]));
     m = /^lane\/([^/]+)$/.exec(rest);
@@ -173,7 +182,7 @@ window.SalaHost = SalaHost;
 
   // with data-pages: the path of one of this page's own addresses at the root, less its "/"; null for any other (the bare root and the board's pages)
   const AT_ROOT = /^(chat|agents|overview|machines|usage|new|harness|side|find|board|jobs|(s|lane|jobs)\/.+)$/;
-  const atRoot = (at) => (ROOT_PAGES && AT_ROOT.test(at.pathname.slice(1)) ? at.pathname.slice(1) : null);
+  const atRoot = (at) => (ROOT_PAGES && (AT_ROOT.test(at.pathname.slice(1)) || (at.pathname === "/shell" && ofPath("shell", at) !== null)) ? at.pathname.slice(1) : null);
   // the path of an address as ofPath reads it: under the app's root, or one of the pages at the root
   const restOf = (at) => { const top = root().pathname; return at.pathname.startsWith(top) ? at.pathname.slice(top.length) : atRoot(at); };
 
