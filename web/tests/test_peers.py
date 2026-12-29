@@ -698,6 +698,19 @@ def test_a_forward_that_is_not_plain_is_refused(doc):
         forward_module().ssh_command(doc)
 
 
+def test_a_message_s_id_is_kept_and_a_repeat_the_other_side_refused_is_named(
+    tmp_path, monkeypatch, certificate, fake, here
+):
+    said = [{"role": "user", "uuid": u, "blocks": [{"kind": "text", "text": "hi"}]} for u in ("ab-12", "<b>", 5)]
+    assert [m["uuid"] for m in PR.clean_messages(said)] == ["ab-12", "", ""]
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row()))
+    fake.answers["/api/s/7/send"] = (409, {}, b'{"ok": false, "duplicate": true, "error": "x"}')
+    r = here.post(f"/api/peers/{KEY_}/send", json={"text": "hi"}, headers={"Origin": "https://testserver"})
+    assert (r.status_code, r.json()) == (409, {"ok": False, "why": "duplicate"})
+
+
 # --- pictures ---------------------------------------------------------------------------------------------------------
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"invented pixels"
@@ -937,3 +950,10 @@ def test_a_file_reference_the_other_machine_makes_up_is_not_taken(
     r = here.post(UPLOAD + "?name=a.txt", content=b"words", headers=octets)
     assert (r.status_code, r.json()) == (409, {"ok": False, "why": "refused"})
     assert fake.posted == [("/api/upload?name=a.txt", b"words")]
+
+
+def test_a_prompt_of_pictures_alone_is_not_left_out(tmp_path):
+    picture = {"kind": "image", "url": "api/upload-image/x.png"}
+    [got] = PR.clean_messages([{"role": "user", "blocks": [picture]}])
+    assert got["blocks"] == [{"kind": "text", "text": "[Image]", "truncated": False}]
+    assert PR.clean_messages([{"role": "assistant", "blocks": [picture]}]) == []
