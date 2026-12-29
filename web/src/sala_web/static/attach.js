@@ -17,7 +17,6 @@
        takesDrops,      // () -> false while the composer is off screen: nothing is attached, and the browser still does not open the file (default: always true)
        chipsEl,         // the element the chips are drawn in (default: a new one put before hostEl)
        renderSend,      // (slotEl) the page puts its own send button in the slot, which is the last child of hostEl
-       imagesOnly,      // true: png, jpeg, gif and webp alone are attached; any other file is refused with a notice
      });
      handle: getUploads(), clear(), add(files), isUploading(), bindPaste(editableEl), and for a page with its own editor:
              handlePaste(e), handleBeforeInput(e), pasteFromClipboard(), seenInEarlierLink(link, file, at), addImage(file), restore(entries),
@@ -388,7 +387,6 @@
     const attachBtn = hostEl.querySelector("#attach"), attachMenu = hostEl.querySelector("#attach-menu");
     const fileInput = hostEl.querySelector("#file-input"), photoInput = hostEl.querySelector("#photo-input");
     const [photosItem, filesItem, pasteItem] = attachMenu.querySelectorAll('[role="menuitem"]');
-    if (cfg.imagesOnly) fileInput.accept = photoInput.accept = Object.keys(IMAGE_EXT).join(",");
     if (later) for (const n of [attachBtn, attachMenu, photosItem, filesItem, pasteItem, fileInput, photoInput]) n.removeAttribute("id");
     const chipsEl = cfg.chipsEl || (() => { const n = h("div", later ? {} : { id: "chips" }); hostEl.before(n); return n; })();
     chipsEl.classList.add("attach-chips");
@@ -577,9 +575,7 @@
         try { type = await sniffImageType(file); } catch (e) { /* unreadable: it goes up as it is, and the upload says why it failed */ }
         if (type) file = new File([file], file.name || `pasted-${Date.now()}.${IMAGE_EXT[type]}`, { type });
       }
-      if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) return addImage(file);
-      if (cfg.imagesOnly) { status(() => tr("app.up.notAttached", { what: file.type || tr("app.up.unknownType") }), "error"); return; }
-      return addFile(file);
+      return /^image\/(png|jpeg|gif|webp)$/.test(file.type) ? addImage(file) : addFile(file);
     }
 
     // ---- one gesture, one chip ----

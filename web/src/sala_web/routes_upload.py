@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from .appconst import (IMAGE_HEADERS, IMAGE_TYPES, UPLOAD_RE, UPLOAD_CHUNK, UPLOAD_DIR_RE, UPLOAD_DISK_CHECK_EVERY, UPLOAD_META, UPLOAD_PART_MAX, UPLOAD_PARTIAL,
+from .appconst import (IMAGE_HEADERS, IMAGE_TYPES, PEER_FILE_MAX, UPLOAD_RE, UPLOAD_CHUNK, UPLOAD_DIR_RE, UPLOAD_DISK_CHECK_EVERY, UPLOAD_META, UPLOAD_PART_MAX, UPLOAD_PARTIAL,
                        VIDEO_TYPES)
 from .apphelpers import _cross_origin, _err, image_type_of, logged, safe_upload_name, valid_file_ref
 from .peer_guard import is_peer
@@ -40,15 +40,19 @@ def routes(settings, owned) -> list[Route]:
             return _err(403, "cross-origin request refused")
         ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
         ext = IMAGE_TYPES.get(ctype)
-        # another machine's picture (peer_guard.UPLOAD): an image and no other file, nothing of the name its own
+        # another machine's upload (peer_guard.UPLOAD): an image with no query, or a file as octet-stream with its name alone
         peer = is_peer(request.scope)
-        if peer and (request.url.query or not ext):
-            return _err(415, "another machine sends png, jpeg, gif or webp images only", code="imageType", type=ctype)
+        query = [k for k, _ in request.query_params.multi_items()]
+        if peer and query != ([] if ext else ["name"]):
+            return _err(415, "another machine sends an image with no query, or a file with ?name= alone",
+                        code="imageType", type=ctype)
+        if peer and not ext and ctype != "application/octet-stream":
+            return _err(415, "another machine sends a file as application/octet-stream", code="imageType", type=ctype)
         if not ext:
             if "name" not in request.query_params:  # the page names every file it sends; a bare POST of a type is not one
                 return _err(415, f"unsupported image type {ctype or '(none)'} (a file is sent with ?name=<its name>)",
                             code="imageType", type=ctype)
-            return await upload_file(request, request.query_params.get("name") or "")
+            return await upload_file(request, request.query_params.get("name") or "", peer)
         body = bytearray()
         async for chunk in request.stream():
             body += chunk
@@ -75,10 +79,10 @@ def routes(settings, owned) -> list[Route]:
     def _free_bytes() -> int:
         return shutil.disk_usage(settings.uploads_dir).free
 
-    def _new_folder(raw_name: str, declared: int) -> tuple[Path, Path, str] | Response:
+    def _new_folder(raw_name: str, declared: int, limit: int) -> tuple[Path, Path, str] | Response:
         """The rules every stored file starts under, for the single POST and the chunked one: over the limit (413), too little disk
         left (507), a name made safe and kept inside its own random folder (400), the folder made. Returns (folder, dest, safe name)."""
-        limit, floor = settings.max_file_upload_bytes, settings.min_free_bytes
+        floor = settings.min_free_bytes
         if declared > limit:
             return _err(413, f"file too large (limit {limit / 1048576:g} MB)", code="fileTooBig", limit=limit)
         root = settings.uploads_dir
@@ -96,18 +100,18 @@ def routes(settings, owned) -> list[Route]:
         folder.mkdir(mode=0o700)
         return folder, dest, safe
 
-    async def upload_file(request: Request, raw_name: str) -> Response:
+    async def upload_file(request: Request, raw_name: str, peer: bool) -> Response:
         """Any file, streamed to uploads/<random folder>/<safe name> in pieces, never held whole in memory. Refused as soon
         as the running size passes the limit or the disk would be left under the free-space floor; the folder of a
         refused or broken upload is removed. The file is written under a temporary name and renamed when complete, so a
         reference that exists is a whole file."""
-        limit = settings.max_file_upload_bytes
+        limit = min(settings.max_file_upload_bytes, PEER_FILE_MAX) if peer else settings.max_file_upload_bytes
         mb = f"{limit / 1048576:g} MB"
         try:
             declared = int(request.headers.get("content-length") or 0)
         except ValueError:
             declared = 0
-        made = _new_folder(raw_name, declared)
+        made = _new_folder(raw_name, declared, limit)
         if isinstance(made, Response):
             return made
         folder, dest, safe = made
@@ -136,11 +140,16 @@ def routes(settings, owned) -> list[Route]:
                     await run_in_threadpool(f.write, bytes(buf))
             if not size:
                 return _err(400, "empty file", code="empty")
+            if peer and _free_bytes() < floor:   # a body with no declared length passed the check at the start
+                return _err(507, "not enough disk space on the server for this file", code="diskFloor", limit=floor)
             os.replace(part, dest)
             ok = True
         finally:
             if not ok:  # refused, empty, a dropped connection or a write error: no partial file stays
                 await run_in_threadpool(shutil.rmtree, folder, True)
+        if peer:
+            log.info("peer upload accepted: by the peer key, a file, %d bytes", size)
+            return JSONResponse({"ok": True, "name": f"{folder.name}/{safe}"})   # no path of this machine goes back
         return JSONResponse({"ok": True, "name": f"{folder.name}/{safe}", "path": str(dest), "file": True,
                              "fileName": safe, "size": size})
 
@@ -184,7 +193,7 @@ def routes(settings, owned) -> list[Route]:
             return _err(400, "size must be the file's size in bytes")
         if size <= 0:
             return _err(400, "empty file", code="empty")
-        made = _new_folder(request.query_params.get("name") or "", size)
+        made = _new_folder(request.query_params.get("name") or "", size, settings.max_file_upload_bytes)
         if isinstance(made, Response):
             return made
         folder, _dest, safe = made

@@ -21,6 +21,8 @@ UPLOAD_PARTIAL_MAX_AGE_S = 86400
 UPLOAD_CHUNK = 1024 * 1024    # written to disk in pieces of this size
 UPLOAD_DISK_CHECK_EVERY = 64 * 1024 * 1024
 UPLOAD_PART_MAX = 64 * 1024 * 1024   # one piece of a chunked upload at most: well under the 100 MB a proxy in front may allow a body
+# a file from or to another machine's session goes in one request, so under the 100 MB a proxy may allow a body
+PEER_FILE_MAX = 64 * 1024 * 1024
 UPLOAD_META = ".meta"   # a chunked upload's folder keeps its declared size and safe name here until the file is whole
 TAIL_N = 200
 SEARCH_DEFAULT_HOURS = 24

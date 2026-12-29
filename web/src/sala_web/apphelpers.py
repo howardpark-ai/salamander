@@ -116,7 +116,8 @@ def safe_upload_name(raw: str) -> str:
         ext = "." + ext
     while stem and (len(stem) + len(ext) > UPLOAD_NAME_MAX_CHARS or len((stem + ext).encode()) > UPLOAD_NAME_MAX_BYTES):
         stem = stem[:-1]
-    return (stem + ext).lstrip(".") or "file"
+    # a stem cut just after a dot would leave ".." before the extension, which valid_file_ref() refuses
+    return re.sub(r"\.{2,}", ".", stem + ext).lstrip(".") or "file"
 
 
 def image_type_of(data: bytes) -> str | None:
@@ -135,7 +136,7 @@ def image_type_of(data: bytes) -> str | None:
 def valid_file_ref(ref: str) -> bool:
     """"<32 hex>/<name>" with a name that safe_upload_name() could have made: nothing else is a stored file."""
     folder, sep, name = ref.partition("/")
-    return bool(sep and UPLOAD_DIR_RE.match(folder) and name and safe_upload_name(name) == name
+    return bool(sep and UPLOAD_DIR_RE.fullmatch(folder) and name and safe_upload_name(name) == name
                 and ".." not in name and "/" not in name)
 
 

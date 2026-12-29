@@ -92,10 +92,12 @@ def test_a_row_opens_its_conversation_as_plain_text_and_types_into_it(page):
     until(browser, "document.querySelector('#chat').textContent.includes('a question from there')")
 
 
-def test_a_picture_is_attached_and_sent_from_the_box(page, tmp_path):
+def test_a_file_and_a_picture_are_attached_and_sent_from_the_box(page, tmp_path):
     browser, url, fake = page
     name = "a" * 32 + ".png"
+    ref = "b" * 32 + "/notes.txt"
     fake.answers["/api/upload"] = (200, {}, json.dumps({"ok": True, "name": name}).encode())
+    fake.answers["/api/upload?name=notes.txt"] = (200, {}, json.dumps({"ok": True, "name": ref}).encode())
     browser.open(url + "/s/peer:" + KEY_)
     browser.wait_ready()
     until(browser, "!!document.querySelector('.peer-row .attach-btn')")
@@ -107,13 +109,12 @@ def test_a_picture_is_attached_and_sent_from_the_box(page, tmp_path):
         " i.dispatchEvent(new Event('change')); }})()"
     )
     browser.evaluate(pick.format(type="text/plain", file="notes.txt"))
-    until(browser, "document.querySelector('.peer-said').textContent.includes('Not attached')")
-    assert fake.posted == []
+    until(browser, "!!document.querySelector('.peer-band .chip.file:not(.uploading):not(.failed)')")
     browser.evaluate(pick.format(type="image/png", file="shot.png"))
     sendable = "!document.querySelector('#peer-send').disabled"
     until(browser, "!!document.querySelector('.peer-band .chip:not(.uploading) img') && " + sendable)
     browser.evaluate("document.querySelector('#peer-send').click()")
     until(browser, "!document.querySelector('.peer-band .chip')")
-    assert [p for p, _ in fake.posted] == ["/api/upload", "/api/s/7/send"]
-    assert fake.posted[0][1].startswith(b"\x89PNG")
-    assert fake.posted[1][1] == {"text": "", "sessionId": SID, "uploads": [name]}
+    assert [p for p, _ in fake.posted] == ["/api/upload?name=notes.txt", "/api/upload", "/api/s/7/send"]
+    assert fake.posted[1][1].startswith(b"\x89PNG")
+    assert fake.posted[2][1] == {"text": "", "sessionId": SID, "uploads": [ref, name]}

@@ -462,8 +462,10 @@ A second machine of the same person can read this one's session list and chats w
 `SALA_PEER_KEY_FILE` names a file with the secret; the caller sends it in `X-Sala-Peer-Key`, and needs no owner address.
 
 With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain text (`web/docs/spec/peers.md`, *Typing*) and `POST /api/upload` for
-pictures to go with it: png, jpeg, gif or webp alone, judged by the bytes, within the image upload's size limit, stored under a name this machine
-chooses in its uploads folder; off by default.
+pictures and files to go with it, at most 8 a message; off by default. A png, jpeg, gif or webp is judged by its bytes, has the image upload's size
+limit and a random name. Any other file is 64 MB at most, in one request (the chunked routes stay closed to the key), and is stored not
+executable in a random folder of the uploads folder under its own name made safe. The disk floor applies, no path goes back, and the key reads no
+upload.
 
 With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
 `GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in

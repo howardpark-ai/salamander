@@ -20,11 +20,13 @@ from starlette.testclient import TestClient
 from sala_web import owner as OW
 from sala_web import peers as PR
 from sala_web import peer_guard as PG
+from sala_web import routes_upload as RU
 from sala_web import sessions as S
 from sala_web import sides as SD
 from sala_web import split as SP
 from sala_web import transcript as TR
 from sala_web.app import create_app
+from sala_web.apphelpers import valid_file_ref
 from sala_web.config import Settings
 from test_member_access import _certificate
 from test_signin_check import key  # noqa: F401  (a fixture)
@@ -811,10 +813,127 @@ def test_picture_names_go_with_the_words_and_only_image_names(tmp_path, monkeypa
     here.get("/api/peers")
     send = f"/api/peers/{KEY_}/send"
     name = "a" * 32 + ".png"
-    for bad in (["../x.png"], ["a" * 32 + "/x.txt"], [name + "\n"], [name] * 9, name, [1]):
+    for bad in (["../x.png"], ["a" * 32 + "/../x.txt"], [name + "\n"], [name] * 9, name, [1]):
         assert here.post(send, json={"text": "see", "uploads": bad}).status_code == 400, bad
     assert here.post(send, json={"text": "!ls", "uploads": [name]}).status_code == 400
     assert here.post(send, json={"text": "  ", "uploads": []}).status_code == 400
     assert fake.posted == []
     assert here.post(send, json={"text": "  ", "uploads": [name]}).status_code == 200
     assert fake.posted == [("/api/s/7/send", {"text": "", "sessionId": SID, "uploads": [name]})]
+
+
+# --- files ------------------------------------------------------------------------------------------------------------
+
+NAMES = ["../../etc/passwd", "..\\..\\x.sh", "/abs/olute.txt", ".bashrc", "..", "", ".partial",
+         ".meta", "a\x00b\nc.txt",
+         "x" * 500 + ".tar.gz", "\ud55c\uae00 \ubcf4\uace0\uc11c.pdf", "\u6f22" * 300 + ".txt", "a" * 115 + ".bbbb.txt",
+         "run me; $(id).sh"]
+
+
+def _stored_file(top: Path, ref: str) -> Path:
+    """The file a reference names, after the checks that it cannot be anywhere else or be run."""
+    root = top / "state" / "uploads"
+    assert valid_file_ref(ref), ref
+    path = root / ref
+    assert path.resolve().parent.parent == root.resolve() and path.is_file() and not path.is_symlink()
+    assert not path.name.startswith(".") and len(path.name.encode()) <= 240
+    assert path.stat().st_mode & 0o111 == 0
+    return path
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_file_is_stored_on_the_other_machine_in_its_uploads_folder_whatever_its_name(
+    tmp_path, monkeypatch, certificate, vm, here, typing, name
+):
+    peers_file(tmp_path, monkeypatch, vm, certificate[0])
+    octets = {"Content-Type": "application/octet-stream"}
+    r = here.post(UPLOAD, params={"name": name}, content=b"#!/bin/sh\n", headers=octets)
+    assert r.status_code == 200, r.text
+    assert set(r.json()) == {"ok", "name"}
+    assert _stored_file(tmp_path / "vm", r.json()["name"]).read_bytes() == b"#!/bin/sh\n"
+    assert _uploads(tmp_path / "here") == []
+
+
+@pytest.fixture
+def peer_of_vm(tmp_path, monkeypatch, typing):
+    """(client, headers) that call the other machine with its peer key directly."""
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    (tmp_path / "vm-peer.key").write_text(PEER_KEY + "\n")
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "vm-peer.key"))
+    app = make_app(tmp_path / "vm", [])
+    app.state.shutting_down.set()
+    with TestClient(app, base_url="https://testserver") as client:
+        yield client, {"X-Sala-Peer-Key": PEER_KEY, "Content-Type": "application/octet-stream"}
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_the_receiving_machine_makes_the_name_safe_itself(tmp_path, peer_of_vm, name):
+    client, key = peer_of_vm
+    r = client.post("/api/upload", params={"name": name}, content=b"x", headers=key)
+    assert r.status_code == 200, r.text
+    assert set(r.json()) == {"ok", "name"}
+    _stored_file(tmp_path / "vm", r.json()["name"])
+
+
+def test_the_peer_key_reads_no_file_back_and_reaches_no_chunked_upload(tmp_path, peer_of_vm):
+    client, key = peer_of_vm
+    ref = client.post("/api/upload", params={"name": "a.txt"}, content=b"x", headers=key).json()["name"]
+    pieces = f"/api/upload/chunked/{ref[:32]}"
+    for method, path in (("GET", f"/api/upload/{ref}"), ("POST", "/api/upload/chunked?size=1&name=a"),
+                         ("PUT", pieces + "?offset=0"), ("DELETE", pieces)):
+        assert client.request(method, path, headers=key).status_code == 403, path
+    for query, ctype in (("name=a&x=1", "application/octet-stream"), ("name=a&name=b", "application/octet-stream"),
+                         ("name=a.txt", "text/plain"), ("", "application/octet-stream")):
+        r = client.post("/api/upload?" + query, content=b"x", headers={**key, "Content-Type": ctype})
+        assert r.status_code == 415, (query, ctype)
+    assert len(_uploads(tmp_path / "vm")) == 1
+
+
+@pytest.mark.parametrize("data, status", [(b"x" * 9, 413), (b"", 400)], ids=["too-big", "empty"])
+@pytest.mark.parametrize("end", ["collecting", "receiving", "receiving-no-length"])
+def test_a_file_over_the_limit_or_empty_is_stored_nowhere(
+    tmp_path, monkeypatch, certificate, typing, end, data, status
+):
+    monkeypatch.setattr(PR, "PEER_FILE_MAX", 8)
+    monkeypatch.setattr(RU, "PEER_FILE_MAX", 8)
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    (tmp_path / "vm-peer.key").write_text(PEER_KEY + "\n")
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "vm-peer.key"))
+    peers_file(tmp_path, monkeypatch, "https://127.0.0.1:1", certificate[0])
+    app = make_app(tmp_path / "vm", [])
+    app.state.shutting_down.set()
+    path, who = (UPLOAD, {HEADER: ADDRESS}) if end == "collecting" else ("/api/upload", {"X-Sala-Peer-Key": PEER_KEY})
+    body = iter([data]) if end == "receiving-no-length" else data
+    with TestClient(app, base_url="https://testserver") as client:
+        sent = {**who, "Content-Type": "application/octet-stream"}
+        r = client.post(path + "?name=a.bin", content=body, headers=sent)
+    assert r.status_code == status, r.text
+    assert _uploads(tmp_path / "vm") == []
+
+
+def test_file_names_go_with_the_words_within_the_one_count(tmp_path, monkeypatch, certificate, fake, here, typing):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row()))
+    here.get("/api/peers")
+    send = f"/api/peers/{KEY_}/send"
+    ref, picture = "a" * 32 + "/notes.txt", "a" * 32 + ".png"
+    for bad in (["a" * 32 + "/.partial"], ["a" * 32 + "/../x"], ["a" * 32 + "\n/x.txt"], [ref] * 5 + [picture] * 4):
+        assert here.post(send, json={"text": "see", "uploads": bad}).status_code == 400, bad
+    assert fake.posted == []
+    assert here.post(send, json={"text": "", "uploads": [ref, picture]}).status_code == 200
+    assert fake.posted == [("/api/s/7/send", {"text": "", "sessionId": SID, "uploads": [ref, picture]})]
+
+
+@pytest.mark.parametrize("answer", ["../x", "a" * 32 + ".png", "a" * 32 + "/.x", "/etc/passwd"])
+def test_a_file_reference_the_other_machine_makes_up_is_not_taken(
+    tmp_path, monkeypatch, certificate, fake, here, typing, answer
+):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row()))
+    fake.answers["/api/upload?name=a.txt"] = (200, {}, json.dumps({"ok": True, "name": answer}).encode())
+    octets = {"Content-Type": "application/octet-stream"}
+    r = here.post(UPLOAD + "?name=a.txt", content=b"words", headers=octets)
+    assert (r.status_code, r.json()) == (409, {"ok": False, "why": "refused"})
+    assert fake.posted == [("/api/upload?name=a.txt", b"words")]

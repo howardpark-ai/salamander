@@ -558,7 +558,7 @@ def test_a_peer_s_picture_is_pasted_with_its_words(tmux_env, monkeypatch, tmp_pa
         return client.post(f"/api/s/{tmux_env['pid']}/send", headers=key,
                            json={"sessionId": "aaaaaaaa-0000-0000-0000-000000000000", **body})
 
-    for bad in (["../../etc/passwd"], ["a" * 32 + "/notes.txt"], "x"):
+    for bad in (["../../etc/passwd"], ["a" * 32 + "/../notes.txt"], "x"):
         assert send({"text": "see", "uploads": bad}).status_code == 400, bad
     assert send({"text": "see", "uploads": ["b" * 32 + ".png"]}).json()["why"] == "fileMissing"
     assert not tmux_env["out"].exists() or tmux_env["out"].read_text() == ""
@@ -566,5 +566,24 @@ def test_a_peer_s_picture_is_pasted_with_its_words(tmux_env, monkeypatch, tmp_pa
     assert r.status_code == 200, r.text
     path = tmux_env["settings"].uploads_dir / up.json()["name"]
     want = f"\x1b[200~{path}\x1b[201~\x1b[200~ what is this\x1b[201~\n"
+    _received(tmux_env, want)
+    assert tmux_env["out"].read_text() == want
+
+
+def test_a_peer_s_file_is_pasted_as_its_path(tmux_env, monkeypatch, tmp_path):
+    register(tmux_env, tmux_env["pid"], tmux_env["pane"])
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    (tmp_path / "peer-key").write_text("fake-peer-key-for-tests")
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer-key"))
+    client = TestClient(create_app(tmux_env["settings"]))
+    key = {"X-Sala-Peer-Key": "fake-peer-key-for-tests"}
+    up = client.post("/api/upload?name=notes.txt", content=b"words",
+                     headers={**key, "Content-Type": "application/octet-stream"})
+    assert up.status_code == 200, up.text
+    said = {"sessionId": "aaaaaaaa-0000-0000-0000-000000000000", "text": "", "uploads": [up.json()["name"]]}
+    r = client.post(f"/api/s/{tmux_env['pid']}/send", headers=key, json=said)
+    assert r.status_code == 200, r.text
+    path = tmux_env["settings"].uploads_dir / up.json()["name"]
+    want = f"\x1b[200~{path}\x1b[201~\n"
     _received(tmux_env, want)
     assert tmux_env["out"].read_text() == want

@@ -41,7 +41,7 @@ const SalaPeers = (() => {
     layoutHeader();
   }
 
-  // the band in the composer's place: which machine, and, where typing is on, a box for text and the composer's own attach part for pictures
+  // the band in the composer's place: which machine, and, where typing is on, a box for text and the composer's own attach part for pictures and files
   function paintBand() {
     const band = $("#peer-band");
     const machine = view.key.split(":")[1];
@@ -77,7 +77,8 @@ const SalaPeers = (() => {
     att = SalaAttach.create(row, {
       endpoint: path(view.key) + "/upload",
       fetch: apiFetch,
-      imagesOnly: true,
+      // appconst.PEER_FILE_MAX and peer_guard.ATTACHED_MAX; no pieces: the other machine takes a file in one request
+      limits: { perFile: 64 * 1024 * 1024, chunkOver: 64 * 1024 * 1024, maxFiles: 8 },
       t: tl,
       onChange: ready,
       onStatus: (msg) => { said.textContent = typeof msg === "function" ? msg() : msg; },

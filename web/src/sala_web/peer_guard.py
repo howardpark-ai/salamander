@@ -27,6 +27,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import owner as OW
 from .appconst import UPLOAD_RE
+from .apphelpers import valid_file_ref
 from .config import sala_setting
 
 HEADER = "x-sala-peer-key"
@@ -37,11 +38,11 @@ SEND_ENV = "SALA_PEER_SEND"  # typing into a session, for both ends; off unless 
 SEND = (
     "POST",
     "/api/s/{pid:int}/send",
-)  # typing, allowed only while SEND_ENV is on (routes_send.py: plain text, pictures)
-UPLOAD = ("POST", "/api/upload")  # a picture to go with it, same setting (routes_upload.py: images only)
+)  # typing, allowed only while SEND_ENV is on (routes_send.py: plain text, attachments)
+UPLOAD = ("POST", "/api/upload")  # a picture or file to go with it, same setting (routes_upload.py)
 WRITES = frozenset({SEND, UPLOAD})
 TYPED_MAX = 4000
-PICTURES_MAX = 8  # pictures in one message from another machine
+ATTACHED_MAX = 8  # pictures and files together in one message from another machine
 # a line that opens with one of these is a command of the program and not words to the session: a shell command, a
 # settings command, a memory
 # write, a task sent elsewhere
@@ -104,12 +105,13 @@ def typed_refused(text: str) -> str | None:
     return None
 
 
-def pictures_refused(names: object) -> str | None:
-    """Why `names` may not go with another machine's message, or None: only names the image upload makes."""
-    if not isinstance(names, list) or not all(isinstance(n, str) and UPLOAD_RE.fullmatch(n) for n in names):
+def attached_refused(names: object) -> str | None:
+    """Why `names` may not go with another machine's message, or None: only names the upload route makes."""
+    if not isinstance(names, list) or not all(
+            isinstance(n, str) and (UPLOAD_RE.fullmatch(n) or valid_file_ref(n)) for n in names):
         return "bad upload names"
-    if len(names) > PICTURES_MAX:
-        return f"at most {PICTURES_MAX} pictures in one message"
+    if len(names) > ATTACHED_MAX:
+        return f"at most {ATTACHED_MAX} attachments in one message"
     return None
 
 
