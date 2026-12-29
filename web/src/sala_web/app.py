@@ -422,18 +422,22 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # is the whole site. The page links it with crossorigin="use-credentials" (the login in front of the site: without the
         # cookie the fetch gets the login redirect and the browser sees no manifest). Re-checked on every load, like
         # the static files, so a change shows at the next reload.
+        if not on_stackshot():
+            return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json",
+                                headers={"Cache-Control": "no-cache"})
+        made = json.loads((STATIC / "manifest.webmanifest").read_text())
+        made.update(PT.STACKSHOT_APP)
         pfx = chat_root_prefix(request)
         if pfx:
             # the pages are at the root of the address: the app is the whole address and opens on the chat. "id" keeps the identity an installed app has (its old start_url)
-            made = json.loads((STATIC / "manifest.webmanifest").read_text())
             made.update(id=pfx + "/", start_url=routes_pages.root_address(""), scope="/")
-            return JSONResponse(made, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
-        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json",
-                            headers={"Cache-Control": "no-cache"})
+        return JSONResponse(made, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
 
     async def service_worker(request: Request) -> Response:
         # At the root, not under /static/: a service worker controls only what is under the path it is served
         # from. No-cache: the browser re-reads it on every check, so a changed worker takes over at the next load.
+        if on_stackshot():
+            return Response(PT.worker_as_site((STATIC / "sw.js").read_text()), media_type="text/javascript", headers={"Cache-Control": "no-cache"})
         return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
     async def mockup_page(request: Request) -> Response:
