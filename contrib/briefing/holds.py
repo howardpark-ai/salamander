@@ -23,6 +23,7 @@ one line per hold (at most 8) and, past 8, `… and N more new holds`; board.md'
 Both are accepted. Everything else in the text is ignored, and what is kept is cleaned (control characters, angle
 brackets, length) because it is data the model reads: it can never close the data block or look like an instruction.
 """
+import importlib.util
 import os
 import re
 import signal
@@ -91,6 +92,15 @@ def server_url():
     return u.rstrip("/")   # '' when none is set: the block is off
 
 
+def access_headers(req):
+    """sala-web's accesstoken.py, loaded by path (this runs under python3 -I): the Cloudflare Access service token, if one is set."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "web", "src", "sala_web", "accesstoken.py")
+    spec = importlib.util.spec_from_file_location("accesstoken", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.add(req, server_url())
+
+
 def fetch(timeout):
     """GET /client/brief with the machine token → the body. Raises RuntimeError with a one-line, token-free reason."""
     try:
@@ -100,6 +110,7 @@ def fetch(timeout):
     if not tok:
         raise RuntimeError("the stackshot token file is empty")
     req = urllib.request.Request(server_url() + "/client/brief", headers={"Authorization": "Bearer " + tok, "User-Agent": "sala-briefing"})
+    access_headers(req)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read(1_000_000).decode("utf-8", "replace")

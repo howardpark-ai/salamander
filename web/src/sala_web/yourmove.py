@@ -49,6 +49,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import accesstoken as AT
 from . import board as B
 from . import itemref as IR
 from . import swr as SWR
@@ -67,6 +68,7 @@ def fetch_your_move(url: str, token: str, locale: str = "en") -> object:
     """GET /client/your-move (blocking; run it in a thread); `locale` "ko" asks for the stored Korean text. Raises board.Unauthorized on 401, RuntimeError otherwise, with a message
     that carries neither the token nor the URL."""
     req = urllib.request.Request(f"{url}/client/your-move{'?' + urllib.parse.urlencode(B.locale_query(locale)) if locale == 'ko' else ''}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
+    AT.add(req)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return json.loads(r.read())
