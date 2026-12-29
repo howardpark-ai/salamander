@@ -148,17 +148,21 @@ log = logging.getLogger("sala_web")
 
 def refusal_reason(resp: Response) -> str:
     """The reason a refused response gives, for the log: its JSON `error` on one line, cut at 300 characters. Only that field:
-    the rest of a body (the text a pane's input box held, which is what the owner typed) never reaches the log."""
+    the rest of a body (the text a pane's input box held, which is what the owner typed) never reaches the log. A tmux
+    error's own words, which the answer carries after "tmux failed:", are cut: a line holds no exception's text."""
     try:
         err = json.loads(bytes(resp.body)).get("error")
     except (ValueError, AttributeError, TypeError):
         err = None
-    return " ".join(str(err).split())[:300] if err else "no reason in the response"
+    if not err:
+        return "no reason in the response"
+    said, failed, _ = str(err).partition("tmux failed:")
+    return " ".join((said + failed.rstrip(":")).split())[:300]
 
 
 def logged(what: str, handler):
     """Wraps an endpoint so that every refusal (status 400 and up) and every unhandled error is logged with the request path,
-    the status and the reason, and never the request body (the typed text, the file's bytes): uvicorn's access line says
+    the status and the reason, and never the request body (the typed text, the file's bytes): the request's line says
     "409 Conflict" and nothing more, which left a refused send without a reason anywhere but the page that showed it.
     A client that drops the connection while sending is no error of the server's: one line, no traceback."""
     async def run(request: Request) -> Response:
@@ -168,7 +172,7 @@ def logged(what: str, handler):
             log.warning("%s: %s the client went away before the request was complete", what, request.url.path)
             return Response(status_code=400)   # nobody is left to read it
         except Exception as e:
-            log.warning("%s refused: %s 500 %s: %s", what, request.url.path, type(e).__name__, " ".join(str(e).split())[:300])
+            log.warning("%s refused: %s 500 %s", what, request.url.path, type(e).__name__)   # its words may quote the query
             raise
         if resp.status_code >= 400:
             log.warning("%s refused: %s %d %s", what, request.url.path, resp.status_code, refusal_reason(resp))

@@ -607,6 +607,23 @@ def test_refused_writes_are_logged_and_name_the_session(hostile, here, monkeypat
     assert "words" not in caplog.text
 
 
+def test_a_forward_line_writes_no_text_or_secret_sent_as_a_session_or_a_host(hostile, here, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, "sala_web.front")
+    secret, text = "sk_live_MadeUp4f9A1c7eSecret00000000", "please send the quarterly figures tonight"
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    del here.headers[HEADER]
+    for who in (OTHER, ADDRESS):   # refused by a gate in front (RefusedWrites), then forwarded (Front)
+        for value in (secret, text):
+            for host in ("vm-a", value):
+                sent = {"host": host, "session": value, "name": "f.bin"}
+                here.post("/api/upload", params=sent, headers={HEADER: who}, content=b"x")
+    lines = [m for m in caplog.messages if m.startswith("forward ")]
+    for shape in ("host=vm-a session='?'", "host='vm-a' session='?'"):   # Front's form, and RefusedWrites'
+        assert [x for x in lines if shape in x], shape
+    for word in (secret, "MadeUp", text, "quarterly"):
+        assert word not in caplog.text
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_a_rename_another_machine_answers_stays_on_that_machine():
     static = Path(VM.__file__).parent / "static"
@@ -822,13 +839,6 @@ def test_what_another_machine_s_search_answers_is_built_anew(hostile, here):
     hostile.drop = True
     assert here.get(Q).status_code == 502
     assert here.get("/api/search?q=secretword").status_code == 200   # this machine's own search stands
-
-
-def test_the_access_line_never_holds_a_search_s_words(here):
-    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
-                               ("x", "GET", "/api/search?q=secretword", "1.1", 200), None)
-    assert logging.getLogger("uvicorn.access").filter(record)
-    assert "secretword" not in record.getMessage() and "/api/search" in record.getMessage()
 
 
 def test_an_oversized_upload_piece_is_refused_and_logged_without_its_bytes(hostile, here, monkeypatch, caplog):

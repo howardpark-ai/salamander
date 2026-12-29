@@ -456,7 +456,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                         try:
                             ok, why = await T.clear_box(settings, pane)
                         except T.TmuxError as ex:
-                            ok, why = False, str(ex)[:200]
+                            ok, why = False, type(ex).__name__
                         if not ok:
                             log.warning("outbox: %s: the input box was not cleared after a take-back (%s); the sender clears it before it sends", name, why)
                 if left:

@@ -498,6 +498,24 @@ still answer with an error. A websocket is logged when it opens.
 A front proxy that asks sala-web before it passes a request on (`forward_auth`) must pass a request with `X-Sala-Peer-Key` to sala-web
 alone, without asking first and never to the terminal; asked first, sala-web refuses it. `contrib/member/install.sh --peer-key-file` does this.
 
+## The request log
+
+Every request to sala-web, from a browser or another machine, on a unix socket or a port, is one line in its journal: source address (empty
+on a unix socket), method, path, status, size of the body as sent and time taken.
+
+    INFO:     sala-web:  - "GET /api/s/4242/transcript?before=81920&all HTTP/1.1" 200 5120B 12ms
+
+Of the query only the parameter names are written, never a value: it carries what a person typed and may carry a secret. The exceptions are
+the cursors and counts named in `KEPT` (`web/src/sala_web/request_log.py`), and only when the value is digits. A part with no value
+(`?words`) and a name that is not short and plain show as `?`; after 20 parameters the rest show as `...`. The line is written when the
+answer ends, so an open stream's appears when it closes, and it stands in place of uvicorn's access line. A websocket's line is uvicorn's
+own, written when it is accepted or refused, with the query cut the same way and no size or time. The lines for a request forwarded to
+another machine are the record of what was sent where, and keep two more values: the session, written only as a name (lowercase letters,
+digits and dashes, at most 32), a session id or a pid, and the host, written only as a configured machine's name. Anything else shows as `?`.
+
+An error's own words can quote what was sent, so no line holds them: a refused or failed request names the fault's type, and the traceback
+of an unhandled error shows where each fault was raised and its type.
+
 ## Under a path prefix
 
 The app can be one path of a site, for example `https://sala.example.com/sessions/`, behind a reverse proxy that **strips the prefix** before it reaches
