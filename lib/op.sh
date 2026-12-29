@@ -2,6 +2,7 @@
 # when one of them is stuck. No session drives the verbs itself: the guards (common.sh, fleet_guard) send a
 # Claude session here, and `watch` revives any mapped pane whose claude died (lib/barepane.sh).
 #
+unset SALA_MOVE   # a move's own stop (lib/move.sh): never taken from the caller's environment
 # THE USAGE: `op --help --full` (op_usage) prints from its first `salamander op` line through the `watch --ops` line, so keep it contiguous; `op --help` (op_usage_short)
 # keeps the lines of the two queue forms, --plan, --list, --status and --cancel, the verbs' names and a pointer to --full.
 #   salamander op <verb> [args…] --from NAME --words "<the owner's words>" queue one operation (the verbs below)
@@ -10,6 +11,7 @@
 #   salamander op revive --only NAME… --item NAME#N (or board#N) --from YOU           NO words: a reason on the record instead (--why "<one line>" for --item; --force allowed): one or more live Claude sessions, never YOU, never a sweep, --rescue or --lane-default
 #   salamander op restore --only NAME… --item NAME#N (or board#N) --from YOU          NO words: a reason on the record (as for revive): one or more pane-map sessions whose tmux session is gone, never YOU, never --missing or --force
 #   salamander op sleep --only NAME… --item NAME#N (or board#N) --from YOU            NO words: a reason on the record (as for revive): put idle sessions to sleep, their claude ended, their pane and row kept (never a front agent or YOU)
+#   salamander op sleep --only NAME --for-move VM --from YOU --words "<the owner's words>"   ONE session asleep for a move into VM, a front agent too; VM is one of SALA_PEERS_FILE's with no session of that name; every other check kept
 #   salamander op sleep --project KEY --from YOU --words "<the owner's words>"   a whole project asleep NOW, front agents with it, with no quiet rule; YOU may be one of its sessions (it sleeps once its turn has ended)
 #   salamander op spawn --auto --item BOARD#N --project KEY --lead NAME --from stackshot-auto   NO words: THE AUTO SPAWN DOOR (below): the stackshot server's scoped engineer for a stalled item; off unless SALA_OP_AUTOSPAWN=on, ssh from SALA_OP_AUTOSPAWN_FROM only
 #   salamander op wake --only NAME… --item NAME#N (or board#N) --from YOU             NO words: a reason on the record (as for revive): resume sleeping sessions by their conversation id
@@ -28,6 +30,7 @@
 #   revive --only NAME --cwd DIR [--force]   that one session relaunched in DIR and DIR written into its pane-map row (lib/revive.sh --cwd); DIR is absolute, existing and readable, checked when queued and again by the runner; the owner's words only
 #   restore --only NAME…                  recreate a session whose tmux session is gone from its pane-map row (lib/restore.sh: its tmux session in the row's directory, a back agent's in SALA_BACK_CWD when that names one, then revive --only resumes its conversation); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
 #   sleep --only NAME…                    end the claude of an idle session that has nothing in flight, keeping its tmux session and pane-map row (lib/sleep.sh; never a front agent); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
+#   sleep --only NAME --for-move VM       that one session asleep for a move into VM (a front agent too): the owner's words only; refused for an unknown or unanswering VM or a taken name; no line waiting for it wakes it here for an hour
 #   sleep --project KEY                   every session of one project, front agents too, asleep together NOW: the owner's words only (no reason door), no quiet rule and no settle time, every other check kept (lib/sleep.sh, THE ASKED SLEEP)
 #   wake --only NAME…                     resume a sleeping session by its conversation id (lib/wake.sh: the marker off, then revive --only); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
 #   wake --only NAME --cwd DIR            one sleeper resumed in DIR, which is written into its pane-map row (lib/wake.sh --cwd); the owner's words only, as for revive --cwd
@@ -335,7 +338,7 @@ op_verb_flags_r() {
         update)         _op_flags "--fleet"  "--check" ;;
         revive)         _op_flags "--only= --force --cwd="  "--dry-run --lane-default --rescue --save-map --map-history --self" ;;
         restore)        _op_flags "--only="  "--missing --dry-run" ;;
-        sleep)          _op_flags "--only= --project="  "--dry-run --list --json --candidates --pin= --why= --unpin= --pins" ;;
+        sleep)          _op_flags "--only= --project= --for-move="  "--dry-run --list --json --candidates --pin= --why= --unpin= --pins" ;;
         wake)           _op_flags "--only= --cwd="  "--dry-run" ;;
         retire)         _op_flags "--id= --keep-web --busy --skip-writeup --self --leave-items"  "--dry-run" ;;
         retire-machine) _op_flags "--also="  "--dry-run" ;;
@@ -1146,6 +1149,7 @@ op_shapes() {
   restore --only NAME [--only NAME]…        recreate a session whose tmux session is gone from its pane-map row (its tmux session in the row's directory, a back agent's in SALA_BACK_CWD when that names one, then its conversation resumed by revive: lane, model and effort kept; docs/subcommands.md `restore`). Needs the owner's words, EXCEPT the reason path above:
                                             every NAME is a pane-map row with no tmux session whose conversation is live nowhere else; never a sweep (no --missing), --force or any other flag. The plan is `restore --dry-run`: it refuses (nothing queued) a name with no row, a live tmux session (use revive) or a conversation live elsewhere
   sleep --only NAME [--only NAME]…          end the claude of an idle session with nothing in flight and keep its tmux session and pane-map row (a sleeping marker records it; docs/subcommands.md `sleep`); never a front agent. Needs the owner's words, EXCEPT the reason path above:
+  sleep --only NAME --for-move VM           one session asleep for a move into VM, a front agent too: the owner's words only; VM is named in SALA_PEERS_FILE and has no session of that name; every other check kept
                                             every NAME is a live Claude session of the registry; never a flag or a sweep. The plan is `sleep --dry-run`: it refuses (nothing queued) a session that is busy, not idle long enough or a front agent
   sleep --project KEY                       every session of one project, front agents with them, asleep together NOW, with no quiet rule (the 2 days) and no settle time: the owner's words (--words "…"), never --item or --why. The project must not be pinned, its activity must be readable,
                                             and every session must be idle with nothing in flight, nothing waiting in its inbox (the plan, `sleep --project KEY --asked --dry-run`, shows the first refusal). YOU may be one of its sessions (or, with `--only YOU --words`, the one session):
@@ -1282,13 +1286,15 @@ op_shape() {
     sleep|wake)
         # idle sessions put to sleep and woken (lib/sleep.sh, lib/wake.sh; common.sh THE SLEEPING SESSIONS): `--only NAME` only, one or more, no flag. The plan is the verb's --dry-run.
         # A sleep is PARALLEL (it only ends the claude of a named, live pane, like retire) when every name is a live tmux session; a wake runs the revive that resumes the pane, which takes the recycle lock itself
-        local proj=""
+        local proj="" formove=""
         while [ $# -gt 0 ]; do case "$1" in
             --only) op_session_ok "${2:-}" || return 1
                     case " ${only[*]-} " in *" $2 "*) op_bad "$verb names '$2' twice"; return 1;; esac
                     only+=("$2"); shift ;;
             --cwd) [ "$verb" = wake ] || { op_bad "sleep takes --only NAME only, or --project KEY, not '$1'"; return 1; }
                     [ $# -ge 2 ] || { op_bad "--cwd needs a folder"; return 1; }; cwd=$2; ncwd=$((ncwd + 1)); shift ;;
+            --for-move) [ "$verb" = sleep ] && [ -z "$formove" ] && [[ ${2:-} =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { op_bad "sleep takes --for-move VM once, with a VM name"; return 1; }
+                    formove=$2; shift ;;
             --project) [ "$verb" = sleep ] || { op_bad "$verb takes --only NAME only (and --cwd DIR with one name), not '$1'"; return 1; }
                     [ -z "$proj" ] || { op_bad "sleep names its project once"; return 1; }
                     declare -F sleep_project_id_r >/dev/null || . "$SALA_ROOT/lib/wrapup.sh"
@@ -1296,6 +1302,7 @@ op_shape() {
                     shift ;;
             *) op_bad "$verb takes --only NAME only$([ "$verb" = sleep ] && echo ", or --project KEY" || echo " (and --cwd DIR with one name)"), not '$1'"; return 1 ;;
         esac; shift; done
+        [ -z "$formove" ] || { [ -z "$proj" ] && [ ${#only[@]} -eq 1 ]; } || { op_bad "sleep --for-move goes with exactly one --only NAME"; return 1; }
         if [ -n "$proj" ]; then   # THE ASKED SLEEP (the header): a whole project on the owner's words; the sessions are known only when it runs, so it names none and runs alone
             [ ${#only[@]} -eq 0 ] || { op_bad "sleep --project and --only each stand alone: a project, or named sessions"; return 1; }
             OP_RUN=(sleep --project "$proj" --asked); OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_TARGETS=""
@@ -1306,10 +1313,12 @@ op_shape() {
         [ "$ncwd" = 0 ] || op_cwd_ok "$ncwd" "${#only[@]}" "$cwd" || return 1
         [ ${#only[@]} -ge 1 ] || { op_bad "$verb needs at least one --only NAME$([ "$verb" = sleep ] && echo " (or --project KEY)")"; return 1; }
         OP_RUN=("$verb" "${only[@]}"); [ "$ncwd" = 0 ] || OP_RUN=(wake --only "${only[0]}" --cwd "$cwd")
+        [ -z "$formove" ] || OP_RUN=(sleep "${only[0]}" --for-move "$formove")
         OP_PLAN=("${OP_RUN[@]}" --dry-run)
         if [ "$verb" = sleep ]; then
             OP_PAR=par; for s in "${only[@]}"; do tmux has-session -t "=$s" 2>/dev/null || OP_PAR=solo; done
             OP_PLAN_NOTE="would end the claude of each named session that is idle with nothing in flight (never a front agent), keeping its tmux session and pane-map row, and mark it sleeping; the plan below is sleep --dry-run"
+            [ -z "$formove" ] || OP_PLAN_NOTE="would put ${only[0]} to sleep for a move into the VM $formove, a front agent too, every other check kept; the plan below is sleep --for-move --dry-run"
         else
             OP_LOCK=own; OP_SET=1
             OP_PLAN_NOTE="would take each sleeping session's marker off and resume its conversation by its id in its pane (revive --only: lane, model and effort rows, inbox hold and duplicate-conversation guard are revive's own); the plan below is wake --dry-run"
