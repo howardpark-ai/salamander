@@ -41,6 +41,8 @@ TYPED_MAX = 4000
 # settings command, a memory
 # write, a task sent elsewhere
 _COMMAND_MARKS = ("!", "/", "#", "&")
+# alone at the prompt, the program takes these as its exit command
+_EXIT_WORDS = ("exit", "quit", ":q", ":q!", ":wq", ":wq!")
 
 # (method, the route's path as app.routes writes it). Each entry reads and writes nothing; the one write is SEND above,
 # behind its setting.
@@ -75,6 +77,8 @@ def typed_refused(text: str) -> str | None:
         return "the text holds a control character"
     if any(line.lstrip().startswith(_COMMAND_MARKS) for line in text.split("\n")):
         return "a line may not start with ! / # or &"
+    if text.strip().lower() in _EXIT_WORDS:
+        return "that word ends the session"
     return None
 
 

@@ -11,7 +11,8 @@ import urllib.request
 import pytest
 
 from helpers_serve import serve_app
-from test_peers import KEY_, SID, a_row, certificate, clean, fake, make_app, peers_file, rows_doc  # noqa: F401
+from test_peers import ADDRESS, KEY_, SID, a_row, certificate, clean, fake, make_app, peers_file, rows_doc  # noqa: F401
+from test_signin_gate import HEADER
 
 HOSTILE = '<img src=x onerror="window.pwned=1"> ![p](http://127.0.0.1:9/p.png) [link](javascript:window.pwned=1)'
 
@@ -19,6 +20,8 @@ HOSTILE = '<img src=x onerror="window.pwned=1"> ![p](http://127.0.0.1:9/p.png) [
 @pytest.fixture
 def page(tmp_path, monkeypatch, certificate, fake, browser):
     monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
     fake.doc("/api/sessions", rows_doc(a_row(name="far-away")))
     fake.doc(
@@ -41,10 +44,12 @@ def page(tmp_path, monkeypatch, certificate, fake, browser):
             url + "/api/prefs",
             data=json.dumps({"v3Advanced": True}).encode(),
             method="PUT",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", HEADER: ADDRESS},
         ),
         timeout=10,
     ).read()
+    browser.send("Network.enable")
+    browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: ADDRESS}})
     try:
         yield browser, url, fake
     finally:

@@ -21,10 +21,22 @@ the certificate is exactly that one, and the key is sent only after that. Eight 
 
 Where the listeners are reachable only through a jump host, add to each peer `"forward": "<its address>:8443"`, give it a url of
 `https://127.0.0.1:<local port>`, and add `"forward": {"jump": "user@host", "key": "/path/forward.key"}` beside `peers`.
-`contrib/peer-forward.py` runs the one ssh connection (`contrib/sala-peer-forward.service`; neither is installed by any script), and
-`peer-forward.py --authorized-key <public key file>` prints the line for the jump host: `permitopen` for those addresses alone, no command, no
-listener. OpenSSH's `permitopen` does not cover unix sockets, so give that key an account of its own on the jump host, or set
-`AllowStreamLocalForwarding no` for the account there.
+`contrib/peer-forward.py` runs the one ssh connection (`contrib/sala-peer-forward.service`; neither is installed by any script).
+
+### The jump host
+
+The forwarding key gets an account of its own, never a person's: no option on a key line stops it from listening on a unix socket there (`-R`), the
+account's sshd settings do. Put the same `peers.json` through `contrib/peer-forward.py` and, as root on the jump host:
+
+    useradd --system --no-create-home --shell /usr/sbin/nologin sala-peer && usermod -p '*' sala-peer
+    peer-forward.py peers.json --sshd-config sala-peer      # into /etc/ssh/sshd_config.d/sala-peer-forward.conf
+    peer-forward.py peers.json --authorized-key key.pub     # into /etc/ssh/sala-peer-forward.keys, mode 644
+    sshd -t && systemctl reload ssh
+
+Read the block before installing it: it allows a forward to the peers' listeners and refuses a shell, a command, sftp, any other address, unix
+sockets and every listener on the jump host. Check what sshd will apply with `sshd -T -C user=sala-peer,host=x,addr=192.0.2.1`. Where the jump
+host's `sshd_config` has `AllowUsers` or `AllowGroups`, the account has to be in it. The forward's `"jump"` is then `sala-peer@<jump host>`.
+`tests/test_peer_forward_sshd.py` tries each of these against an sshd of its own.
 
 Moving the collecting to another machine is these settings there, with direct urls and no forward. On a machine that only draws the screens
 (`SALA_WEB_ROLE=screen`) the setting also places the routes there: make its proxy configuration again (`python -m sala_web.split`).
@@ -32,7 +44,7 @@ Moving the collecting to another machine is these settings there, with direct ur
 ## Who sees them
 
 The three routes (`/api/peers`, `/api/peers/<peer>:<session id>/transcript` and `.../send`) are admin routes: the owner, and where a board server is
-named only its admin. Everyone else is refused and sees no row. A peer key never reaches them.
+named only its admin. Everyone else is refused and sees no row. With neither an owner list nor a board server deciding, all three are\nrefused to everyone. A peer key never reaches them.
 
 ## What is taken from another machine
 
@@ -43,8 +55,8 @@ Pictures, files, links, cards and every other field are dropped. The page draws 
 ## Typing
 
 Off unless `SALA_PEER_SEND=on` is set on both machines; either one alone refuses. A peer's text goes only to a live session, only at an empty
-prompt: never as the answer to a permission or question dialog, never into shell mode, no line that starts with `!`, `/`, `#` or `&`, no control
-characters, no files. Words typed to a session are instructions it may act on with everything that session may do.
+prompt: never as the answer to a permission or question dialog, never into shell mode, no line that starts with `!`, `/`, `#` or `&`, no lone `exit`,
+`quit`, `:q` or `:wq` (with or without `!`), no control characters, no files. Words typed to a session are instructions it may act on with everything that session may do.
 
 ## Not there
 

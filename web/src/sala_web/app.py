@@ -900,7 +900,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/sessions", sessions_page),
         *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads),   # the read-only JSON APIs (routes_reads.py)
         # other machines' sessions (peers.py; off unless SALA_PEERS_FILE)
-        *PR.routes(PR.Collector(st, settings), owners),
+        *PR.routes(PR.Collector(), owners),
         *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),

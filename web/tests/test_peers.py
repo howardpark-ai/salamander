@@ -151,10 +151,13 @@ def vm(tmp_path, monkeypatch, certificate):
 
 
 @pytest.fixture
-def here(tmp_path):
+def here(tmp_path, monkeypatch):
+    """This machine with an owner list, signed in as the owner."""
+    monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     app = make_app(tmp_path / "here", [])
     app.state.shutting_down.set()
-    with TestClient(app, base_url="https://testserver", follow_redirects=False) as client:
+    with TestClient(app, base_url="https://testserver", follow_redirects=False, headers={HEADER: ADDRESS}) as client:
         yield client
 
 
@@ -454,6 +457,29 @@ def test_with_the_board_gate_on_the_admin_is_served(gated):
     assert client.get(f"/api/peers/{KEY_}/transcript", headers={HEADER: ADDRESS}).status_code == 200
 
 
+def test_with_no_owner_list_and_no_gate_the_peer_routes_are_refused(tmp_path, monkeypatch, certificate, fake, here):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.delenv("SALA_OWNER_EMAILS")
+    turn_off(monkeypatch)
+    for headers in ({}, {HEADER: ADDRESS}):
+        assert statuses(here, headers) == [403, 403, 403]
+    assert fake.seen == []
+
+
+def test_a_session_there_takes_no_role_or_project_of_an_agent_here(tmp_path, monkeypatch, certificate, fake, here):
+    listed = {"far": {"role": "builder", "project": "projects/mine"}}
+
+    async def roles(self, *a, **k):
+        return listed
+
+    monkeypatch.setattr(S.RolesCache, "listed", roles)
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row()))
+    [row] = here.get("/api/peers").json()["rows"]
+    assert (row["name"], row["role"], row["project"], row["projectTitle"]) == ("far", None, None, None)
+
+
 @pytest.mark.parametrize("headers", [{}, {HEADER: OTHER}], ids=["no-identity", "another-account"])
 def test_with_an_owner_list_only_the_owner_reaches_the_peer_routes(
     tmp_path, monkeypatch, certificate, fake, here, headers
@@ -463,6 +489,7 @@ def test_with_an_owner_list_only_the_owner_reaches_the_peer_routes(
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    del here.headers[HEADER]
     assert statuses(here, headers) == [403, 403, 403]
     assert fake.seen == []
 
@@ -493,6 +520,12 @@ def test_typing_is_refused_while_off_on_both_ends(tmp_path, monkeypatch, certifi
     [
         "",
         "  ",
+        "exit",
+        " Quit ",
+        ":q",
+        ":q!",
+        ":WQ",
+        ":wq!\n",
         "!rm -rf x",
         " /permissions",
         "fine\n!ls",
@@ -612,6 +645,7 @@ def test_the_jump_host_s_line_opens_those_addresses_and_nothing_else():
         {**DOC, "forward": {"jump": "-oProxyCommand=x", "key": "/k"}},
         {**DOC, "peers": [{"url": "https://vm.example.test:8443", "forward": "192.0.2.1:8443"}]},
         {**DOC, "peers": [{"url": "https://127.0.0.1:1", "forward": "a b:1"}]},
+        {**DOC, "peers": [{"url": "https://127.0.0.1:1", "forward": "192.0.2.1:8443\nPermitOpen any"}]},
     ],
 )
 def test_a_forward_that_is_not_plain_is_refused(doc):

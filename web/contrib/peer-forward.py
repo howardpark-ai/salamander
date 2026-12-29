@@ -11,6 +11,7 @@ has one, there is nothing to do (a machine that reaches its peers directly).
 
   peer-forward.py [peers.json]                        run the forward in the foreground (sala-peer-forward.service)
   peer-forward.py [peers.json] --authorized-key PUB   print the jump host's authorized_keys line for the public key in PUB, and change nothing
+  peer-forward.py [peers.json] --sshd-config ACCOUNT  print the jump host's sshd_config block for the forward's own account, and change nothing
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from urllib.parse import urlsplit
 
 _TARGET = re.compile(r"(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9.-]*):([0-9]{1,5})")
 _JUMP = re.compile(r"[A-Za-z_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*")
+_ACCOUNT = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+KEYS_FILE = "/etc/ssh/sala-peer-forward.keys"  # root's file, so the account cannot change what its key may do
 
 
 def settings_file(args: list[str]) -> Path:
@@ -95,8 +98,42 @@ def authorized_line(doc: dict, public_key: str) -> str:
     return f'restrict,port-forwarding,{opens},permitlisten="127.0.0.1:1",command="/bin/false" {parts[0]} {parts[1]} sala-peer-forward'
 
 
+def sshd_config(doc: dict, account: str) -> str:
+    """The jump host's block for an account that holds the forwarding key and nothing else. No authorized_keys option stops a listener
+    on a unix socket there, so that is closed here, with every session and every other forward."""
+    if not _ACCOUNT.fullmatch(account) or account == "root":
+        raise SystemExit("peer-forward: --sshd-config takes the name of the forward's own account, never root")
+    targets = sorted({target for _, target in forwards(doc)})
+    if not targets:
+        raise SystemExit('peer-forward: no peer has "forward"')
+    lines = [
+        f"AuthorizedKeysFile {KEYS_FILE}",
+        "AuthenticationMethods publickey",
+        "PasswordAuthentication no",
+        "KbdInteractiveAuthentication no",
+        "AllowTcpForwarding local",
+        f"PermitOpen {' '.join(targets)}",
+        "PermitListen none",
+        "AllowStreamLocalForwarding no",
+        "AllowAgentForwarding no",
+        "X11Forwarding no",
+        "PermitTunnel no",
+        "GatewayPorts no",
+        "PermitTTY no",
+        "PermitUserRC no",
+        "MaxSessions 0",  # no shell, command or subsystem; forwarding still works
+        "ForceCommand /bin/false",
+    ]
+    return "\n".join([f"Match User {account}", *(f"    {line}" for line in lines), "Match all", ""])
+
+
 def main(argv: list[str]) -> None:
-    public = None
+    public = account = None
+    if "--sshd-config" in argv:
+        i = argv.index("--sshd-config")
+        if i + 1 >= len(argv):
+            raise SystemExit("peer-forward: --sshd-config takes the account's name")
+        account, argv = argv[i + 1], argv[:i] + argv[i + 2 :]
     if "--authorized-key" in argv:
         i = argv.index("--authorized-key")
         if i + 1 >= len(argv):
@@ -105,6 +142,9 @@ def main(argv: list[str]) -> None:
     doc = json.loads(settings_file(argv).read_text())
     if public is not None:
         print(authorized_line(doc, Path(public).read_text()))
+        return
+    if account is not None:
+        print(sshd_config(doc, account), end="")
         return
     command = ssh_command(doc)
     os.execvp(command[0], command)

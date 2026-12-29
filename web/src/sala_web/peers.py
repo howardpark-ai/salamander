@@ -37,10 +37,10 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import sessions as S
-from . import spawn as SP
 from . import transcript as TR
 from .apphelpers import _cross_origin, _err
 from .config import sala_setting
+from . import owner as OW
 from .peer_guard import is_peer, send_on, typed_refused
 
 log = logging.getLogger("sala_web.peers")
@@ -78,7 +78,7 @@ _BLOCKS: dict[str, dict[str, int]] = {
 
 
 class Peer(NamedTuple):
-    name: str
+    label: str  # the peers file's "name"
     host: str
     port: int
     key_file: str
@@ -122,7 +122,7 @@ def configured() -> list[Peer]:
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         log.warning("%s cannot be read as a list of peers", FILE_ENV)
         return []
-    return list({p.name: p for p in found}.values())
+    return list({p.label: p for p in found}.values())
 
 
 def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: bytes | None = None) -> tuple[int, dict]:
@@ -261,8 +261,7 @@ def clean_messages(msgs: list) -> list[dict]:
 
 
 class Collector:
-    def __init__(self, st, settings):
-        self.st, self.settings = st, settings
+    def __init__(self):
         self._kept: dict[Peer, tuple[float, list[dict]]] = {}  # the last good list and when
         self._tried: dict[Peer, float] = {}
         self._failed: dict[Peer, str] = {}
@@ -282,7 +281,7 @@ class Collector:
             self._failed[peer] = word
             if word == "off":  # the other side switched this key off: nothing of it stays up
                 self._kept.pop(peer, None)
-            log.info("peer list peer=%s outcome=%s ms=%d", peer.name, word, (time.monotonic() - began) * 1000)
+            log.info("peer list peer=%s outcome=%s ms=%d", peer.label, word, (time.monotonic() - began) * 1000)
 
     def _refresh(self, peer: Peer) -> asyncio.Task | None:
         """The read of the list that is out, started when the last one is old; None when nothing is due."""
@@ -306,9 +305,6 @@ class Collector:
         first = [t for p in peers if (t := self._refresh(p)) and p not in self._kept and p not in self._failed]
         if first:  # only a peer never read yet is waited for, and not for long
             await asyncio.wait(first, timeout=2.0)
-        ended = await run_in_threadpool(SP.ops_ended, self.settings.sala_state_dir)
-        roles = await self.st.roles.listed(ended)
-        types = await self.st.pages.listed_types(ended)
         rows = []
         for peer in peers:
             far = {r["sessionId"]: r for r in self._rows_of(peer)}
@@ -325,23 +321,24 @@ class Collector:
                 )
                 for r in far.values()
             ]
-            for row in S.overview_rows(sessions, roles, {}, types):
+            # no roles map and no pages: both go by name, and a session there may bear the name of an agent here
+            for row in S.overview_rows(sessions, {}):
                 for k in ("cwd", "tmuxSession", "startedAt"):
                     row.pop(k)
                 row.update(S.running_model({}, None, {}, None))
-                row.update(machine=peer.name, key=f"peer:{peer.name}:{row['sessionId']}")
+                row.update(machine=peer.label, key=f"peer:{peer.label}:{row['sessionId']}")
                 rows.append(row)
         return {
             "on": bool(peers),
             "send": bool(peers) and send_on(),
-            "peers": [{"name": p.name, "error": self._failed.get(p)} for p in peers],
+            "peers": [{"name": p.label, "error": self._failed.get(p)} for p in peers],
             "rows": rows,
         }
 
     async def find(self, key: str) -> tuple[Peer, dict]:
         """The peer and its checked row for "<peer>:<session id>"; Failed when there is none."""
         name, _, sid = key.partition(":")
-        peer = next((p for p in configured() if p.name == name), None)
+        peer = next((p for p in configured() if p.label == name), None)
         if peer is None or not TR.UUID_RE.fullmatch(sid):
             raise Failed("unknown")
         row = next((r for r in self._rows_of(peer) if r["sessionId"] == sid), None)
@@ -371,7 +368,7 @@ class Collector:
             raise Failed("unreachable")
         cursor = _int(doc.get("before"), 0, 1 << 53)
         return {
-            "session": {"name": row["name"], "machine": peer.name, "sleeping": row["sleeping"] is not None},
+            "session": {"name": row["name"], "machine": peer.label, "sleeping": row["sleeping"] is not None},
             "messages": clean_messages(msgs),
             "before": cursor,
             "start": doc.get("start") is not False or cursor is None,
@@ -385,7 +382,7 @@ class Collector:
         status, doc = await run_in_threadpool(
             ask, peer, "POST", f"/api/s/{row['pid']}/send", READ_SECONDS, LIST_BYTES, body
         )
-        log.info("peer send peer=%s status=%d", peer.name, status)
+        log.info("peer send peer=%s status=%d", peer.label, status)
         if status == 200 and doc.get("ok") is True:
             return 200, {"ok": True}
         why = doc.get("why")
@@ -403,12 +400,17 @@ def _refusal(e: Failed) -> Response:
 
 
 def routes(collector: Collector, owners) -> list[Route]:
+    def may_see(request: Request) -> bool:
+        """An admin of a machine that says who that is. With no owner list and no board server deciding, everyone who
+        reaches it counts as the owner, which is that machine's own affair and reaches into no other's sessions."""
+        return (owners.gated() or OW.owners() is not None) and owners.is_admin(request)
+
     def admin(handler):
         """access.ADMIN again, here: the gate in front passes everyone while no list is set, and a peer's own key must
         never reach another peer."""
 
         async def view(request: Request) -> Response:
-            if is_peer(request.scope) or not await run_in_threadpool(owners.is_admin, request):
+            if is_peer(request.scope) or not await run_in_threadpool(may_see, request):
                 return _err(403, "owner only")
             return await handler(request)
 

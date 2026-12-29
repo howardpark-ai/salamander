@@ -248,6 +248,11 @@ def test_the_peer_key_reads_the_list_and_nothing_else():
                 assert _status(https(), path, head) == 403, path
                 assert _status(https(), path, {**GOOD, **head}) == 403, path
             assert _status(https(), "/api/sessions", {"X-Sala-Peer-Key": "wrong"}) == 401
+            # named in Connection, the header is dropped on the way up: unless the proxy sets it again, the request
+            # walks past forward_auth
+            hop = {"X-Sala-Peer-Key": "wrong", "Connection": "X-Sala-Peer-Key"}
+            for path in ("/api/account", "/static/app.js", "/sw.js", "/manifest.webmanifest", "/api/sessions", "/tty/"):
+                assert _status(https(), path, hop) == 401, path
             (top / "peer.key").write_text("")
             assert _status(https(), "/api/sessions", head) == 401
         finally:
