@@ -124,6 +124,8 @@ async function run(f) {
 /* other machines' chats, each asked through this server (?host=) and drawn as it answers; one that is slow or down is named
    under the summary and holds nothing back */
 async function runFar(f, ctl, seq) {
+  se.farLeft = 0;
+  if (!document.querySelector('meta[name="sala-forward"]')) return;   // forwarding off: nothing to ask
   se.farLeft = 1;
   let hosts = [];
   try {

@@ -770,7 +770,9 @@ def test_an_oversized_upload_piece_is_refused_and_logged_without_its_bytes(hosti
 def test_off_is_as_before_and_one_named_host_is_the_only_one_forwarded(two, here, monkeypatch):
     monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "")
     assert here.get("/api/sessions?host=vm-a").json() == here.get("/api/sessions").json()
-    assert "connect-src" not in here.get("/").headers.get("content-security-policy", "")
+    page = here.get("/")   # its headers and policy are those of a server that never forwarded
+    assert page.headers["content-security-policy"] == "frame-ancestors 'self'"
+    assert page.headers["cache-control"] == "no-cache" and 'name="sala-forward"' not in page.text
     monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
     at = f"/api/s/{os.getpid()}/transcript?host="
     assert texts(here.get(at + "vm-a")) == ["words on a"]

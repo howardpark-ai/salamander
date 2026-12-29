@@ -405,6 +405,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = html.replace("{{title}}", htmllib.escape(PT.tab(STATIC, lang, title)))   # last: a name may come from the address, and no placeholder in it is filled
         if "<!--chatface-->" in html:
             html = html.replace("<!--chatface-->", _chat_face())
+        if name == "index.html" and VM.chat_names():   # search.js asks other machines only on a page that says so
+            html = html.replace("<head>", '<head>\n<meta name="sala-forward" content="on">', 1)
         headers = {"Cache-Control": "no-cache"}
         if name == "index.html":   # the chat page's cards are pressed: no other site may show this page in a frame of its own
             headers["Content-Security-Policy"] = "frame-ancestors 'self'" + (f"; {PAGE_CSP}" if VM.chat_names() else "")

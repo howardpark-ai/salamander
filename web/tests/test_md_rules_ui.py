@@ -666,7 +666,8 @@ def test_another_machine_s_words_load_nothing_but_this_app_s_picture_route(serve
     assert got["loads"] == [got["route"] + "?host=vm-a"], got
 
 
-def test_the_chat_page_makes_no_outside_request_whatever_a_reply_spells(served, browser):
+def test_the_chat_page_makes_no_outside_request_whatever_a_reply_spells(served, browser, monkeypatch):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")   # the policy is sent only where other machines' words are shown
     hits = []
 
     class Outside(BaseHTTPRequestHandler):

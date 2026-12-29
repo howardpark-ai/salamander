@@ -157,8 +157,9 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
                 if resp.status_code == 200:
                     if peer:      # who, where and how long, never the words
                         action = "replace" if replace is not None else "retry" if body.get("retry") else "send"
-                        log.info("peer send accepted: by the peer key, %s, pid %d, session %s, %d characters",
-                                 action, s.pid, s.session_id, len(text))
+                        what = f"{action}, " if chat_on() else ""   # switched off, the line is as it was
+                        log.info("peer send accepted: by the peer key, %spid %d, session %s, %d characters",
+                                 what, s.pid, s.session_id, len(text))
                     st.last_sent[pane] = (sig, time.monotonic(), answered)
                     if answered is None:      # typed, not a dialog's key
                         now = int(time.time() * 1000)

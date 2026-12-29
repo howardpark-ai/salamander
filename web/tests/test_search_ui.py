@@ -435,7 +435,8 @@ FAR = """(() => {
 })();"""
 
 
-def test_another_machine_s_results_join_this_one_s_and_a_silent_machine_holds_nothing_back(served, browser):
+def test_another_machine_s_results_join_this_one_s_and_a_silent_machine_holds_nothing_back(served, browser, monkeypatch):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a,vm-b")
     open_page(served, browser)
     browser.evaluate(FAR)
     box_search(browser, "zebra")
