@@ -340,7 +340,7 @@ down_f; gone_f; wakef --only sala-test-f --cwd "$NEW2" --dry-run
 wakef --only sala-test-f --cwd "$NEW2"
 woken && [ "$(fpane)" = "$NEW2" ] && [ "$(fcwd)" = "$NEW2" ] && rowis "$NEW2" && ok "tmux session gone: created in the folder, resumed, the row carries it" || bad "wake --cwd gone: rc=$RC pane='$(fpane)' row='$(row sala-test-f)' — $OUT"
 down_f; recreate_f "$HOME" -e FAKE_RESUME_FAIL=1; wakef --only sala-test-f --cwd "$NEW"
-[ "$RC" = 1 ] && has "$OUT" "pane-map folder is unchanged" && has "$OUT" "salamander revive --only sala-test-f --cwd" && rowis "$NEW2" && ok "a resume that fails writes nothing and says how to finish the move" || bad "wake --cwd failed resume: rc=$RC row='$(row sala-test-f)' — $OUT"
+[ "$RC" = 1 ] && has "$OUT" "pane-map folder is unchanged" && has "$OUT" "salamander wake --only sala-test-f --cwd" && is_sleeping sala-test-f && rowis "$NEW2" && ok "a resume that fails writes nothing and says how to finish the move" || bad "wake --cwd failed resume: rc=$RC row='$(row sala-test-f)' — $OUT"
 
 recreate_f "$HOME"; sleeping_mark "$UF" sala-test-f; f0=$(n_starts 17)
 refused() {  # <what the refusal says> <wake or revive arguments…> → refused, f still asleep, nothing started or written
@@ -430,7 +430,7 @@ echo "== a back agent, of a project or of none, starts in SALA_BACK_CWD on a wak
 BK="$HOME/back role"; FR="$HOME/front role"; mkdir -p "$BK" "$FR"; export SALA_BACK_CWD='~/back role'
 tagf() { "$SALA" sessions tag sala-test-f "$@" >/dev/null 2>&1 || bad "sessions tag $*"; }
 sleeper() { recreate_f "$FR"; sleeping_mark "$UF" sala-test-f; }                       # f asleep, its pane a bare shell in the front folder
-kept() { woken && [ "$(fcwd)" = "$FR" ] && rowis "$NEW2"; }                           # → woken where the pane stood, the row as it was
+kept() { woken && [ "$(fcwd)" = "$NEW2" ] && rowis "$NEW2"; }                         # → woken in the row's own folder, not where the pane stood, the row as it was
 moved() { waitfor 'hasclaude f && [ "$(fcwd)" = "$BK" ]' 40; [ "$(fcwd)" = "$BK" ] && rowis "$BK"; }   # → the claude runs in the back folder, the row carries it
 away() { run revive --force --only sala-test-f --cwd "$NEW"; waitfor 'hasclaude f' 40; [ "$(fcwd)" = "$NEW" ] && rowis "$NEW" || bad "setup, f moved away: rc=$RC cwd='$(fcwd)' row='$(row sala-test-f)' — $OUT"; }
 keeps() { sleeper; wakef sala-test-f; kept && ok "$1: woken in its own folder" || bad "$1: rc=$RC cwd='$(fcwd)' row='$(row sala-test-f)' — $OUT"; }
@@ -524,6 +524,30 @@ $T has-session -t "=sala-test-w" 2>/dev/null && ! $T has-session -t "=sala-test-
 sed -i 's/"name":"sala-test-w"/"name":"sala-test-w-hand"/' "$(regfile w)"   # a /rename typed in the pane: the row's name changes, nameSource stays "user"
 run rename --sync
 $T has-session -t "=sala-test-w-hand" 2>/dev/null && ! $T has-session -t "=sala-test-w" 2>/dev/null && [ -n "$(row sala-test-w-hand)" ] && [ -z "$(row sala-test-w)" ] && ok "a hand rename after the wake is followed: tmux session and pane-map row renamed" || bad "rename --sync did not follow the hand rename: rc=$RC — $OUT; $($T list-sessions -F '#{session_name}' | tr '\n' ' ')"
+
+echo "== a pane whose shell stands in a folder a sync replaced: wake and revive go to the row's folder by path (lib/revive.sh)"
+mkdir -p "$HOME/synced"; mk r 32 -c "$HOME/synced"; fake_up sala-test-r || exit 1
+"$SALA" adopt sala-test-r >/dev/null 2>&1 || bad "adopt sala-test-r failed"; UR=$(uuid 32)
+rcwd() { readlink "/proc/$(cpid r)/cwd" 2>/dev/null; }   # the folder the claude of r runs in
+end_r() { local c; c=$(cpid r 2>/dev/null); [ -z "$c" ] || { $T send-keys -t sala-test-r '/exit' Enter; waitfor "! kill -0 $c 2>/dev/null" 20; }; }
+replace_synced() { rmdir "$HOME/synced" && mkdir "$HOME/synced"; }   # the same path, another directory: the pane's shell stays in the removed one
+end_r; sleeping_mark "$UR" sala-test-r; replace_synced; r0=$(n_starts 32)
+run wake sala-test-r
+[ "$RC" = 0 ] && hasclaude r && [ "$(n_starts 32)" = "$((r0 + 1))" ] && [ "$(rcwd)" = "$HOME/synced" ] && ok "wake: resumed in the row's folder, reached by its path" || bad "wake, replaced folder: rc=$RC cwd='$(rcwd)' — $OUT"
+end_r; replace_synced; r0=$(n_starts 32)
+run revive --only sala-test-r
+hasclaude r && [ "$(n_starts 32)" = "$((r0 + 1))" ] && [ "$(rcwd)" = "$HOME/synced" ] && ok "revive: the same" || bad "revive, replaced folder: rc=$RC cwd='$(rcwd)' — $OUT"
+
+echo "== a wake counts only once Claude runs in the pane: one that comes up and ends is a failed wake, still asleep (lib/wake.sh)"
+end_r; $T kill-session -t "=sala-test-r"
+$T new-session -d -s sala-test-r -x 200 -y 50 -c "$HOME/synced" -e FAKE_SESSION_ID="$UR" -e FAKE_NAME=sala-test-r -e FAKE_LOG="$FAKE_LOG" -e FAKE_STARTED_AT="$START" -e FAKE_RESUME_DIE_AFTER=2500
+waitfor 'pane_shell_ready sala-test-r' 40
+sleeping_mark "$UR" sala-test-r; mark0=$(<"$SALA_SLEEP_DIR/$UR"); w0=$(grep -c $'\twake\tsala-test-r\t' "$SL")
+OUT=$(SALA_WAKE_CONFIRM=4 "$SALA" wake sala-test-r 2>&1); RC=$?
+[ "$RC" = 1 ] && ! has "$OUT" "✅" && has "$OUT" "not woken" && has "$OUT" "fake claude: the session ended at once" && ok "the wake fails, with the pane's last line as its reason" || bad "wake, claude ended: rc=$RC — $OUT"
+[ "$(cat "$SALA_SLEEP_DIR/$UR" 2>/dev/null)" = "$mark0" ] && ! sleeping_woke_age_r _a "$UR" && ok "its marker is back as it was, so the watch tries it again" || bad "marker after a failed wake: '$(cat "$SALA_SLEEP_DIR/$UR" 2>/dev/null)'"
+[ "$(grep -c $'\twake\tsala-test-r\t' "$SL")" = "$w0" ] && ok "sleep.log has no wake line for it" || bad "sleep.log: $(tail -2 "$SL")"
+sleeping_clear "$UR"
 
 echo "== the teaching text names the verbs"
 run op --help --full

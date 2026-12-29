@@ -301,7 +301,7 @@ nf=$(logn follow sala-test-f)
 rmdir "$HOME/saved"; recreate_f "$HOME"; revf --only sala-test-f
 back && [ "$(fcwd)" = "$HOME" ] && rowis "$HOME/saved" && ok "(A) saved folder gone, the pane recreated in \$HOME: a plain revive leaves the row" || bad "(A): rc=$rc row=$(row sala-test-f) $out"
 mkdir -p "$HOME/saved"; recreate_f "$HOME/wt"; revf --only sala-test-f
-back && [ "$(fcwd)" = "$HOME/wt" ] && rowis "$HOME/saved" && ok "(B) the pane recreated in a worktree: a plain revive leaves the row" || bad "(B): rc=$rc row=$(row sala-test-f) $out"
+back && [ "$(fcwd)" = "$HOME/saved" ] && rowis "$HOME/saved" && ok "(B) the pane recreated in a worktree: a plain revive starts in the row's folder and leaves the row" || bad "(B): rc=$rc row=$(row sala-test-f) $out"
 kill_wait sala-test-f; rmdir "$HOME/wt"; "$SALA" restore sala-test-f >/dev/null 2>&1; waitfor '[ -n "$(pane_claude sala-test-f)" ]' 40
 [ "$(fpane)" = "$HOME/saved" ] && rowis "$HOME/saved" && ok "(B) the worktree removed later: restore starts in the saved folder" || bad "(B) restore: pane=$(fpane) row=$(row sala-test-f)"
 c=$(pane_claude sala-test-f); tmux send-keys -t sala-test-f '/exit' Enter; waitfor "! kill -0 $c 2>/dev/null" 20

@@ -14,8 +14,9 @@
 # A conversation is never resumed twice: a sleeper whose conversation is live in another pane is left asleep and the refusal says where it runs; one
 # whose own pane already runs its claude (started by hand) just loses its marker. A name that is not asleep gets one line and nothing is done (exit 0).
 # The wake also writes the wake stamp (common.sh, THE WAKE STAMP): the idle sleep tick never puts the session back to sleep inside SALA_SLEEP_AFTER.
-# The marker comes off before the resume: a resume that fails leaves an ordinary bare pane, which the next revive or the watch's heal brings back
-# (retrying it is the system's own job, never a second ask) and the line says so.
+# The marker comes off before the resume, and the resume is typed into the folder the row records (common.sh, THE FOLDER OF A RELAUNCH). A wake counts
+# only once a claude runs in the pane, still there SALA_WAKE_CONFIRM (5) seconds after revive reports it: otherwise it is a failed wake, the marker goes
+# back as it was (so the watch's wake_tick tries it again after SALA_WAKE_RETRY), and the line gives the pane's last lines as the reason.
 # Fleet operation: queued like the others, `sala op wake --only NAME… (--item NAME#N (or board#N) | --why "<reason>") --from YOU` (lib/op.sh; --cwd only with
 # --words, never with a reason); the queue's runner, a sala-op-<id> unit, passes ops_guard. Run raw from a Claude session it is refused and points there.
 # A back agent wakes in SALA_BACK_CWD without a flag (common.sh, THE FOLDER OF A BACK AGENT); --cwd wins.
@@ -48,9 +49,22 @@ fi
 ops_guard wake "${NAMES[0]}" $DRYFLAG
 dry() { echo "[dry-run] $*"; }
 
+# claude_runs <name> → 0 when a claude runs in a pane of the session; claude_stays: still does after SALA_WAKE_CONFIRM seconds
+claude_runs() { local p; for p in $(tmux list-panes -s -t "=$1" -F '#{pane_pid}' 2>/dev/null); do [ -n "$(claude_pid_under "$p" 2>/dev/null)" ] && return 0; done; return 1; }
+claude_stays() { sleep "${SALA_WAKE_CONFIRM:-5}"; claude_runs "$1"; }
+# not_woken <name> <uuid> <marker line> <why> [what to do next] → the marker back, the wake stamp gone, one line with the pane's last lines
+not_woken() {
+    local n="$1" uuid="$2" last="" pane
+    pane=$(tmux list-panes -t "$(tmux_win_t "$n")" -F '#{pane_id}' 2>/dev/null | head -1)
+    [ -z "$pane" ] || pane_last_line_r last "$pane" 2
+    mkdir -p "$SALA_SLEEP_DIR" && printf '%s\n' "$3" > "$SALA_SLEEP_DIR/$uuid"
+    rm -f "$SALA_SLEEP_DIR.woke/$uuid"
+    echo "✗ $n: not woken, still asleep — ${last:+its pane ends: \"$last\"; }$4${5:+; $5}"
+}
+
 # wake_one <name> → 0 awake (or could be) · 3 not asleep: nothing done · 1 refused or failed; its lines on stdout
 wake_one() {
-    local n="$1" uuid live lpid lsess when t nm e row out why sess_re rc move="" plan="" cwdarg=() bdir="" where="at its row's directory"
+    local n="$1" uuid live lpid lsess when t nm e row out why sess_re rc marker move="" plan="" cwdarg=() bdir="" where="at its row's directory"
     if [ -n "$CWD" ]; then cwdarg=(--cwd "$CWD"); move="salamander revive --force --only $n --cwd $(cwd_quote "$CWD")"; fi
     if ! is_sleeping "$n"; then
         if [ -n "$CWD" ]; then
@@ -99,26 +113,40 @@ wake_one() {
         fi
         tmux_server_up || { echo "✗ $n: no tmux server running — start it first (systemctl --user start tmux.service); left asleep"; return 1; }
     fi
-    sleeping_clear "$uuid"; sleeping_woke_mark "$uuid"; sleep_log wake "$n"   # the stamp keeps the idle sleep tick off it for SALA_SLEEP_AFTER (common.sh, THE WAKE STAMP)
+    marker=$(cat "$SALA_SLEEP_DIR/$uuid" 2>/dev/null)
+    sleeping_clear "$uuid"; sleeping_woke_mark "$uuid"   # the stamp keeps the idle sleep tick off it for SALA_SLEEP_AFTER (common.sh, THE WAKE STAMP)
     if [ -z "$CWD" ] && ! tmux has-session -t "=$n" 2>/dev/null; then   # with --cwd, revive creates it in that folder
         out=$(restore_session "$n"); rc=$?
         printf '%s\n' "$out" | sed '$d'
-        if [ "$rc" = 0 ]; then echo "✅ $n: awake$when — $(printf '%s\n' "$out" | tail -1)"; return 0; fi
-        echo "✗ $n: marker off, not resumed — $(printf '%s\n' "$out" | tail -1); the pane is an ordinary bare pane now, which revive or the watch's heal brings back"; return 1
+        why=$(printf '%s\n' "$out" | tail -1)
+        if [ "$rc" = 0 ]; then
+            if claude_stays "$n"; then sleep_log wake "$n"; echo "✅ $n: awake$when — $why"; return 0; fi
+            why="its claude came up and ended"
+        fi
+        if claude_runs "$n"; then sleep_log wake "$n"; echo "✗ $n: marker off, a claude runs in its pane — $why"; return 1; fi
+        not_woken "$n" "$uuid" "$marker" "$why"
+        return 1
     fi
     out=$(env -u SALA_RECYCLE -u SALA_SKIP_PANE "$SALA_BIN" revive --only "$n" ${cwdarg[@]+"${cwdarg[@]}"} 2>&1); rc=$?
     re_escape_r sess_re "$n"; printf '%s\n' "$out" | grep -E "^ *$sess_re:[0-9]+: |^✗|^⚠" | sed 's/^ */      /'
     if printf '%s\n' "$out" | grep -qE "^ *$sess_re:[0-9]+: resumed $uuid"; then
-        if [ -n "$CWD" ] && [ "$rc" != 0 ]; then echo "✗ $n: awake$when — resumed conversation $uuid, but the pane-map folder was not written (the lines above say why)"; return 1; fi
-        why=${CWD:-$bdir}
-        echo "✅ $n: awake$when — resumed conversation $uuid${why:+ in $why}"; return 0
+        if claude_stays "$n"; then
+            sleep_log wake "$n"
+            if [ -n "$CWD" ] && [ "$rc" != 0 ]; then echo "✗ $n: awake$when — resumed conversation $uuid, but the pane-map folder was not written (the lines above say why)"; return 1; fi
+            why=${CWD:-$bdir}
+            echo "✅ $n: awake$when — resumed conversation $uuid${why:+ in $why}"; return 0
+        fi
+        why="its claude came up and ended"
+    else
+        why=$(printf '%s\n' "$out" | grep -E "^ *$sess_re:[0-9]+: " | tail -1 | sed -E "s/^ *$sess_re:[0-9]+: //"); [ -n "$why" ] || why=$(printf '%s\n' "$out" | grep . | tail -1)
+        # not resumed by this run, yet a claude is there (another run's, or a person's): it is not asleep
+        if claude_runs "$n"; then sleep_log wake "$n"; echo "✗ $n: marker off, a claude runs in its pane — ${why:-no verdict from revive}"; return 1; fi
     fi
-    why=$(printf '%s\n' "$out" | grep -E "^ *$sess_re:[0-9]+: " | tail -1 | sed -E "s/^ *$sess_re:[0-9]+: //"); [ -n "$why" ] || why=$(printf '%s\n' "$out" | grep . | tail -1)
-    if [ -n "$CWD" ]; then   # revive or the watch's heal would bring it back with no folder: only the same flag moves it
-        echo "✗ $n: marker off, not resumed — ${why:-no verdict from revive}; the pane-map folder is unchanged: once that is fixed, salamander revive --only $n --cwd $(cwd_quote "$CWD")"
+    if [ -n "$CWD" ]; then   # the watch's wake knows nothing of the caller's folder: only the same flag moves it
+        not_woken "$n" "$uuid" "$marker" "${why:-no verdict from revive}" "the pane-map folder is unchanged: once that is fixed, salamander wake --only $n --cwd $(cwd_quote "$CWD")"
         return 1
     fi
-    echo "✗ $n: marker off, not resumed — ${why:-no verdict from revive}; the pane is an ordinary bare pane now, which revive or the watch's heal brings back"
+    not_woken "$n" "$uuid" "$marker" "${why:-no verdict from revive}"
     return 1
 }
 woke=0; none=0; bad=0

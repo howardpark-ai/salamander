@@ -202,7 +202,7 @@
 #SALA_INBOX_MODE=auto            # where sala holds a session's stackshot inbox and asks whether a line waits for it: auto (the default) = what the stackshot client's own setting says,
                                  #   `[client] push_mode` of its config ($ANCHOR_PUSH_MODE overrides it): local = files (the hold files of this box, the stackshot server's own), server = stackshot's client
                                  #   API (`post inbox-hold`, `post inbox-release`, `get inbox-holds`, `get inbox-waiting`), auto = server when the client's URL (STACKSHOT_URL, else the client's own,
-                                 #   else [client] url) names another machine, files otherwise or with no URL. files or server here overrides it for sala alone (docs/subcommands.md, "Inbox holds across machines")
+                                 #   else [client] url) names another machine, files otherwise or with no URL (a push_mode nobody wrote counts as auto). files or server here overrides it for sala alone (docs/subcommands.md, "Inbox holds across machines")
 #SALA_INBOX_HOLD_MINUTES=10      # server mode: how long a hold made through the server lasts after its last touch before the server takes it out itself (1 to 1440; the server refuses 0, so a 0 is sent as 1440)
 #SALA_INBOX_TIMEOUT=5            # server mode: seconds each call to the server may take; a server that does not answer in time is "no answer", never "nothing waits" and never "held"
 #SALA_INBOX_BOARDS=            # server and files mode: the other boards of this machine to ask too (comma list; `none` = no other board); unset = the stackshot client's own list of boards
@@ -331,6 +331,7 @@
 #SALA_SLEEP_RETRY=1800           # seconds before a project whose sleep was refused or failed is asked again
 #SALA_WAKE_PER_RUN=5             # sleepers woken per watch run for a waiting message line
 #SALA_WAKE_RETRY=600             # seconds before a wake that failed is tried again
+#SALA_WAKE_CONFIRM=5             # seconds a woken claude must still run in its pane for the wake to count; else it failed and the session stays asleep
 #SALA_AGENT_SLEEP=off            # watch (lib/wrapup.sh agent_sleep_tick): OFF by default; on|1|yes|true turns it on. When on, a BACKGROUND agent of a project (role back; never a front agent, the Remote Control
                                  #   session, a side session or a session of a pinned project) that has rested SALA_AGENT_SLEEP_AFTER seconds falls asleep BY ITSELF, one agent at a time: its claude ends (its RAM and CPU are
                                  #   freed), its tmux session and pane-map row stay, the conversation is kept on disk. The same watch pass that wakes every sleeper (wake_tick, always on) wakes it into the SAME conversation
