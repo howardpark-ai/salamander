@@ -4,12 +4,13 @@
    What is kept (localStorage "salaweb.lastShown"): the HTML of the last messages of a chat or session thread, and of the Overview's sessions view, at most
    VIEWS_MAX of them, each no longer than MAX_CHARS and no older than MAX_AGE_MS. Only for an account the server names on the page (<html data-viewer>, a
    hash of its address and role: routes_pages.py): a page that names none, or another one, removes it, and so does a press on Sign out or Switch account,
-   and a read the server refuses (401 or 403, or a failed answer for the chat's thread). An entry past its age is deleted when a page sees it.
+   a 401, a 403 to a read of the sessions or the account, or a failed answer for the chat's thread. A page whose answers name another account
+   (the x-sala-who header against <html data-who>) keeps and restores nothing more. An entry past its age is deleted when a page sees it.
 
    The composer's drafts are kept here too (SalaDrafts, below; app.js saves and restores through it): the text under salaweb.sessionDraft.<name>, and in
    salaweb.draftOf the session's id, the account and the time. A draft or a view is given back only to the session with that id (sala's permanent one,
    else the conversation's), never to another that has the name now. Drafts older than MAX_AGE_MS, of another account or with no id are removed at load;
-   all of them go on Sign out, Switch account and a 401 or 403. The app before this one kept its drafts under salaweb.draft.<name>, with no id: those are
+   all of them go on Sign out, Switch account, a 401 and such a 403. The app before this one kept its drafts under salaweb.draft.<name>, with no id: those are
    left as stored (that app finds them again) and given to no session, and only that clearing removes them. salaweb.draftsCleared holds when, so that no open page (this one or
    another tab) writes back a text it has not changed since; after a Sign out none writes at all.
 
@@ -22,7 +23,8 @@
   const KEY = "salaweb.lastShown";
   const VIEWS_MAX = 3, MAX_CHARS = 200000, MAX_MESSAGES = 30, MAX_AGE_MS = 7 * 24 * 3600 * 1000, GIVE_UP_MS = 30000, SAVE_AFTER_MS = 3000, MARK_AFTER_MS = 1500;
   const $ = (s) => document.querySelector(s);
-  const viewer = document.documentElement.dataset.viewer || "";
+  const viewer = document.documentElement.dataset.viewer || "", who = document.documentElement.dataset.who || "";
+  let otherAccount = false;   // an answer named another account than the page's: the cookie changed under this tab
   let stopped = !viewer;   // nothing is kept or drawn for a page that names no account
 
   const stored = () => { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; } };
@@ -52,6 +54,7 @@
   window.SalaDrafts = {
     // the text kept for the session called `name` that has one of `ids`: "" for none, null when what is kept is another session's
     read(name, ids) {
+      if (otherAccount) return "";
       const key = DRAFT + name, r = records()[key];
       try {
         if (usable(r)) return ids.includes(r.id) ? localStorage.getItem(key) || "" : null;
@@ -61,7 +64,7 @@
     },
     // `at`: when the text was last changed
     write(name, id, text, at = Date.now()) {
-      if (signedOut || !id || at <= clearedAt()) return;   // no id: whose text it is cannot be said, so nothing stored changes
+      if (signedOut || otherAccount || !id || at <= clearedAt()) return;   // no id: whose text it is cannot be said, so nothing stored changes
       const key = DRAFT + name, r = records()[key];
       if (text.trim()) put(key, text, { id, viewer, at: Date.now() });
       else if (!r || r.id === id) put(key);
@@ -85,18 +88,20 @@
 
   // signed out or refused: the copy goes, and this page draws and keeps no view after it
   const refuse = () => { stopped = true; drop(); forget(); };
-  // routes a signed-in account may be refused by role alone (access.py ADMIN): that is no refusal of the account
-  const ADMIN = /\/api\/(machines|usage|peers)(\/|$)/;
-  const answered = (url, r) => {
+  // The app's own session and account reads: a 403 there refuses the account. A 403 elsewhere (a role's page, the board server's, a refused write)
+  // says nothing of it, and neither does one about another machine's session (?host=, e.g. typing into it is off).
+  const OWN = /\/api\/(account|chat|config|prefs|sessions|overview|resolve|s|sleeping|search)(\/|$)/;
+  const answered = (url, r, method = "GET") => {
     if (!r) return;
     const { pathname: path, searchParams } = new URL(url, document.baseURI);
     if (!path.includes("/api/")) return;
-    // a 403 about another machine's session (?host=, e.g. typing into it is off) says nothing of this account
-    if ((r.status === 401 || (r.status === 403 && !searchParams.has("host"))) && !ADMIN.test(path)) { window.SalaDrafts.clear(); refuse(); }
+    const named = r.headers.get("x-sala-who");
+    if (named && who && named !== who) { otherAccount = true; stopped = true; drop(); return; }
+    if (r.status === 401 || (r.status === 403 && method.toUpperCase() === "GET" && OWN.test(path) && !searchParams.has("host"))) { window.SalaDrafts.clear(); refuse(); }
     else if (!r.ok && path.endsWith("/api/chat/thread")) refuse();
   };
   const real = window.fetch.bind(window);
-  window.fetch = (input, init) => real(input, init).then((r) => { answered(r.url || String(input), r); return r; });
+  window.fetch = (input, init) => real(input, init).then((r) => { answered(r.url || String(input), r, init?.method || /** @type {Request} */ (input).method); return r; });
 
   // signing out or switching: removed at once, and nothing is kept again by this page (or by another tab, told by the storage event)
   addEventListener("click", (e) => {
@@ -104,7 +109,7 @@
   }, true);
   addEventListener("storage", (e) => {
     if (e.key === KEY && e.newValue === null) { stopped = true; drop(); }
-    if (e.key === CLEARED && e.newValue?.endsWith(" out")) signedOut = true;
+    if (e.key === CLEARED && e.newValue?.endsWith(" out")) { signedOut = stopped = true; drop(); }   // KEY may have been absent already
   });
 
   const kindOf = (view) => (view === "#chat" || /^#s=/.test(view) ? "thread" : view === "#sessions" ? "list" : null);
@@ -165,14 +170,15 @@
     // the room under the thread (the composer, its model line): the copy keeps the same, so the fresh thread lands where the copy stood
     const pane = $("#chat-pane"), main = $("#main");
     const below = kind === "thread" && pane.getBoundingClientRect().height ? Math.round(main.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom) : 0;
-    views[view] = { html, session, id, below, at: Date.now(), lang: document.documentElement.lang, cls: ["chat-session", "chat-layer"].filter((c) => document.body.classList.contains(c)) };
+    const label = typeof SalaI18n !== "undefined" ? SalaI18n.t("app.composer.label") : "";   // for the stand-in box, drawn before the catalogs are in
+    views[view] = { html, session, id, below, label, at: Date.now(), lang: document.documentElement.lang, cls: ["chat-session", "chat-layer"].filter((c) => document.body.classList.contains(c)) };
     const newest = Object.entries(views).sort((a, b) => b[1].at - a[1].at).slice(0, VIEWS_MAX);
     try { localStorage.setItem(KEY, JSON.stringify({ viewer, views: Object.fromEntries(newest) })); } catch { forget(); }   // full: the older copy must not outlive what was seen since
   }
 
   /* ---- the text box, until the composer is mounted ---- */
   let box = null;
-  function standIn(session, id) {
+  function standIn(session, id, label) {
     const slot = $("#composer-editor");
     if (!slot || slot.firstChild || !session || !id) return;
     const draft = window.SalaDrafts.read(session, [id]);
@@ -182,7 +188,7 @@
     box.dataset.session = session;
     box.dataset.id = id;
     box.rows = 1;
-    box.setAttribute("aria-label", "Message");
+    if (label) box.setAttribute("aria-label", label);
     box.style.cssText = "box-sizing:border-box;width:100%;min-height:var(--ctl);resize:none;border:0;outline:none;background:transparent;color:var(--text);font:inherit;font-size:16px;padding:6px 8px";
     box.value = draft;
     box.addEventListener("input", (e) => window.SalaDrafts.write(session, id, /** @type {HTMLTextAreaElement} */ (e.target).value));
@@ -249,7 +255,7 @@
     main.append(copy);
     cover = copy;
     shown = kept;
-    if (thread) standIn(kept.session, kept.id);
+    if (thread) standIn(kept.session, kept.id, kept.label);
 
     const place = () => {
       const top = pane.getBoundingClientRect().height ? pane : $("#chat-pane"), m = main.getBoundingClientRect(), r = top.getBoundingClientRect();

@@ -48,12 +48,43 @@ def late_scripts(html: str, late: bool, lang: str) -> str:
     return _LATE.sub(tag, html)
 
 
+def who_mark(email: str) -> str:
+    """A hash of the signed-in address alone, on the page and on every api/ answer, so a tab can tell the sign-in
+    changed under it."""
+    return hashlib.sha256(f"sala-who|{email.lower()}".encode()).hexdigest()[:24]
+
+
+class NameWho:
+    """ASGI middleware: an api/ answer to a request that names an account carries x-sala-who (static/lastview.js)."""
+
+    def __init__(self, app, email_of):
+        self.app = app
+        self.email_of = email_of
+
+    async def __call__(self, scope, receive, send):
+        email = None
+        if scope["type"] == "http" and "/api/" in scope["path"]:
+            email = await run_in_threadpool(self.email_of, HTTPConnection(scope))
+        if not email:
+            await self.app(scope, receive, send)
+            return
+
+        async def named(message):
+            if message["type"] == "http.response.start":
+                mark = (b"x-sala-who", who_mark(email).encode())
+                message = {**message, "headers": [*message.get("headers", []), mark]}
+            await send(message)
+
+        await self.app(scope, receive, named)
+
+
 def viewer_attr(email: str | None, owner: bool, admin: bool) -> str:
     """The mark of whose page this is, for what the browser keeps of it (static/lastview.js): a hash of the signed-in
     address and what it may see. None where the request names no account, and then the page keeps nothing."""
     if not email:
         return ""
-    return f' data-viewer="{hashlib.sha256(f"sala-view|{email.lower()}|{owner:d}{admin:d}".encode()).hexdigest()[:24]}"'
+    seen = hashlib.sha256(f"sala-view|{email.lower()}|{owner:d}{admin:d}".encode()).hexdigest()[:24]
+    return f' data-viewer="{seen}" data-who="{who_mark(email)}"'
 
 
 def root_address(rest: str) -> str | None:

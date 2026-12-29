@@ -16,6 +16,7 @@ from helpers_v3_bar_ui import put_advanced
 from sala_web import owner as OW
 from sala_web import timingdebug as TD
 from sala_web.app import STATIC
+from test_first_load_ui import put_lang
 from test_overview_columns import STUB as AGENTS
 
 COPY = "#main > .lastview"
@@ -351,6 +352,80 @@ def test_a_copy_older_than_a_week_is_deleted_when_seen(who, served, browser):
     load_held(browser, served, "s/" + NAME, API)
     try:
         assert "#s=old" not in stored(browser)["views"]
+    finally:
+        browser.send("Fetch.disable")
+
+
+def answer_held(browser, address, status):
+    """The last held request whose address has `address` is answered `status`."""
+    browser.send("Browser.getVersion")   # reads what the browser has sent so far, events included
+    paused = [e["params"] for e in browser.events if e.get("method") == "Fetch.requestPaused"]
+    paused = [p for p in paused if address in p["request"]["url"]]
+    browser.send("Fetch.fulfillRequest", {"requestId": paused[-1]["requestId"], "responseCode": status, "body": ""})
+
+
+def probed(browser, path, status, method="GET"):
+    """The page asks `path`, and is answered `status`."""
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": "*probe*"}]})
+    try:
+        ask = f"fetch('{path}?probe', {{ method: '{method}' }}).then(() => window.__probe = 1)"
+        browser.evaluate(f"window.__probe = 0; {ask}; ''")
+        deadline = time.time() + 10
+        while not any(e.get("method") == "Fetch.requestPaused" for e in browser.events) and time.time() < deadline:
+            browser.send("Browser.getVersion")
+        answer_held(browser, "probe", status)
+        until(browser, "window.__probe === 1", 10)
+        browser.events.clear()
+    finally:
+        browser.send("Fetch.disable")
+
+
+@pytest.mark.parametrize("path, method", [
+    ("api/quota", "GET"), ("api/credit", "GET"), ("api/spend", "GET"), ("api/bedrock-key", "GET"),
+    ("api/lanes/a", "GET"),
+    ("api/colors/combos", "GET"), ("api/s/1/send", "POST")])
+def test_a_403_that_is_not_of_the_account_deletes_nothing(who, served, browser, path, method):
+    open_session(browser, served)
+    type_in(browser, "on screen")
+    browser.evaluate("dispatchEvent(new Event('pagehide')); ''")
+    browser.events.clear()
+    probed(browser, path, 403, method)
+    assert browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{NAME}')") == "on screen"
+    assert stored(browser) is not None
+
+
+def test_a_tab_whose_sign_in_changed_keeps_nothing_of_the_other_account(who, served, browser):
+    open_session(browser, served)
+    away(browser, served)
+    browser.evaluate(f"localStorage.removeItem('{KEY}'); ''")
+    open_session(browser, served)
+    who["email"] = "sam@example.test"
+    browser.evaluate("fetch('api/config').then(() => window.__asked = 1); ''")
+    until(browser, "window.__asked === 1")
+    browser.evaluate(f"localStorage.removeItem('{KEY}'); dispatchEvent(new Event('pagehide')); ''")
+    assert stored(browser) is None, "the thread is not kept under the first account"
+    browser.evaluate("window.SalaDrafts.write('other', 'id-other', 'words'); ''")
+    assert browser.evaluate("localStorage.getItem('salaweb.sessionDraft.other')") is None
+
+
+def test_sign_out_in_another_tab_reaches_one_with_nothing_kept(who, served, browser):
+    open_session(browser, served)
+    # another tab's press on Sign out, with salaweb.lastShown already absent here: only the clearing's time changes
+    told = "new StorageEvent('storage', { key: 'salaweb.draftsCleared', newValue: Date.now() + ' out' })"
+    browser.evaluate(f"localStorage.removeItem('{KEY}'); dispatchEvent({told}); ''")
+    browser.evaluate("dispatchEvent(new Event('pagehide')); ''")
+    assert stored(browser) is None
+
+
+def test_the_stand_in_box_is_named_from_the_catalog(who, served, browser):
+    path = "s/" + NAME
+    put_lang(served, "ko")
+    seen(served, browser, path)
+    label = browser.evaluate("SalaI18n.t('app.composer.label')")
+    load_held(browser, served, path, API, APP_JS)
+    try:
+        named = browser.evaluate("document.querySelector('#lastview-input').getAttribute('aria-label')")
+        assert named == label != "Message the session"
     finally:
         browser.send("Fetch.disable")
 
