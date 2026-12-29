@@ -295,7 +295,9 @@ def test_tui_send_waits_for_the_compaction_to_finish_typing(tmp_path):
     assert typed.exists()
 
 
-@pytest.mark.parametrize("before,after,kept", [("hel", "", "hel"), ("", "lo there", "lo there"), ("hel", "lo", "hello")])
+@pytest.mark.parametrize(
+    "before,after,kept", [("hel", "", "hel"), ("", "lo there", "lo there"), ("hel", "lo", "hello")]
+)
 def test_text_typed_beside_the_command_is_kept_and_the_command_is_taken_out(world, monkeypatch, before, after, kept):
     paste = world.pane.paste
 
