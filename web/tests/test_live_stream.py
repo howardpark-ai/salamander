@@ -27,6 +27,7 @@ import pytest
 from conftest import SID, transcript_line
 from sala_web import chatpage as CP
 from sala_web import chatrendered as RN
+from sala_web import chatstore as CS
 from sala_web import emergency as EM
 from sala_web import livehub as LH
 from sala_web import notify as NF
@@ -385,6 +386,16 @@ def test_the_open_chat_is_carried_as_the_thread_reads_it(live):
         reply["message"]["stop_reason"] = "end_turn"   # what makes it the turn's final reply
         f.write(json.dumps(reply) + "\n")
     assert stream.wait(lambda s: "thread" in s.topics(at) and "A second demo reply." in json.dumps(got(s, "thread")), timeout=20), stream.events[at:]
+
+
+def test_a_message_the_chat_session_sends_reaches_the_open_thread_with_no_line_in_the_transcript(live, monkeypatch):
+    monkeypatch.setitem(globals(), "FAST", 1.0)   # real time: the thread is otherwise read again only every 30 s
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)   # the thread as it is served: from the chat store
+    stream = live.open(watch="rows,thread")
+    opened(stream, "rows,thread")
+    at = stream.mark()
+    CS.write_send(live.settings.sala_state_dir, "me", "A demo note that was just sent.", send="news", owner="Rowan", soon=True)
+    assert stream.wait(lambda s: "thread" in s.topics(at) and "just sent" in json.dumps(got(s, "thread")), timeout=8), stream.events[at:]
 
 
 def test_the_chats_strip_is_sent_when_the_open_transcript_grows_without_the_thread_watched(live, monkeypatch):
