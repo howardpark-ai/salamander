@@ -6,6 +6,7 @@ recovered reply and a turn no message of the owner's started. Temporary state fo
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ import pytest
 
 from sala_web import chatcausal as CC
 from sala_web import chatpage as CP
+from sala_web import chatopen as CO
 from sala_web import chatstore as CS
 from sala_web import chatrendered as RN
 from sala_web import chatsuperseded as SUP
@@ -259,6 +261,70 @@ def test_a_tap_on_the_answer_takes_the_held_interim_with_it_and_neither_is_drawn
     assert "Looking at the sync." not in shown and "The token had expired." not in shown
     settle(box, tmp_path, HIS, fresh)
     assert panel(box, tmp_path, HIS) == []
+
+
+# ── each tap reaches the draft it was made on ──
+def two_drafts(box):
+    """Two answers that wait, neither with a promise: (id, number) of each."""
+    CS.write_input(box[0], NAME, "Why did the sync stop?", "hook-prompt", ts_ms=at(1))
+    CS.write_send(box[0], NAME, "Shown at once.", send="news", owner="Rowan", ts_ms=at(2))
+    a = CS.write_send(box[0], NAME, "The token had expired.", send="answer", owner="Rowan", ts_ms=at(3))[0]
+    number = {r["id"]: r["seq"] for r in CS.lines(box[0], NAME)}
+    b = CS.write_send(box[0], NAME, "The disk is fine.", send="answer", owner="Rowan", other_topic=(number[a],),
+                      ts_ms=at(4))[0]
+    number = {r["id"]: r["seq"] for r in CS.lines(box[0], NAME)}
+    return (a, number[a]), (b, number[b])
+
+
+def tap(box, draft, second=0):
+    SUP.add_tap(box[0], [draft], [draft], CO.tag(draft), at(28) / 1000 + second)
+
+
+def test_the_turn_that_answers_one_tapped_draft_leaves_the_other_being_written(box, tmp_path):
+    (a, _), (b, _) = two_drafts(box)
+    assert a in CO.tag(a) and CO.tag(a) != CO.tag(b)
+    tap(box, a)
+    tap(box, b, 1)
+    transcript = tmp_path / "read.jsonl"
+    transcript.write_text(json.dumps(human(CO.tag(a) + " Time now.", 29)) + "\n")      # only the first prompt is read
+    CS.write_turn_end(box[0], NAME, ts_ms=at(30))
+    assert CS.writing(box[0], NAME, transcript, at(31) / 1000) == {b}
+
+
+INTERRUPTED = {"type": "user", "uuid": "stop-1", "timestamp": human("x", 30)["timestamp"],
+               "message": {"role": "user", "content": "[Request interrupted by user]"}}
+
+
+@pytest.mark.parametrize("after,being_written", [
+    (INTERRUPTED, False), (human("And the disk?", 30), False), (queued("And the disk?", 30), True)],
+    ids=["interrupted", "newer-turn", "taken-up-by-the-turn"])
+def test_a_tapped_turn_with_no_stop_holds_the_row_only_while_it_runs(box, tmp_path, after, being_written):
+    (a, _), _ = two_drafts(box)
+    tap(box, a)
+    transcript = tmp_path / "read.jsonl"
+    lines = [human(CO.tag(a) + " Time now.", 29), after]
+    transcript.write_text("".join(json.dumps(d) + "\n" for d in lines))
+    assert CS.writing(box[0], NAME, transcript, at(31) / 1000) == ({a} if being_written else set())
+
+
+def test_a_tapped_send_of_words_already_sent_this_turn_is_still_the_fresh_writing(box, tmp_path, no_age_roll):
+    (a, na), (b, nb) = two_drafts(box)
+    tap(box, a)
+    plain = CS.write_send(box[0], NAME, "Nothing has changed.", send="answer", owner="Rowan", other_topic=(na, nb),
+                          ts_ms=at(29))[0]
+    fresh, wrote = CS.write_send(box[0], NAME, "Nothing has changed.", send="answer", owner="Rowan", tapped=na,
+                                 other_topic=(nb,), ts_ms=at(29))
+    assert wrote and fresh != plain and a in SUP.uuids(box[0])
+    assert screen(box, tmp_path, HIS).count("Nothing has changed.") == 1
+    # the same call again writes nothing more
+    assert CS.write_send(box[0], NAME, "Nothing has changed.", send="answer", owner="Rowan", tapped=na,
+                         other_topic=(nb,), ts_ms=at(29)) == (fresh, False)
+    # the second draft, answered in the same words: its own fresh writing, not "already sent"
+    tap(box, b, 1)
+    other, wrote = CS.write_send(box[0], NAME, "Nothing has changed.", send="answer", owner="Rowan", tapped=nb,
+                                 other_topic=(next(r["seq"] for r in CS.lines(box[0], NAME) if r["id"] == fresh),),
+                                 ts_ms=at(29))
+    assert wrote and other != fresh and b in SUP.uuids(box[0])
 
 
 def test_an_answer_shown_before_the_held_interim_takes_the_row_and_it_is_never_drawn(box, tmp_path, no_age_roll):

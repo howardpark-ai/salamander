@@ -104,7 +104,7 @@ def test_the_originals_are_drawn_as_text_and_the_click_turn_is_a_short_tap():
     assert "innerHTML" not in orig and "insertAdjacentHTML" not in orig and "text: it.text" in orig
     waiting = (STATIC / "waiting.js").read_text()
     line = next(l for l in waiting.splitlines() if l.lstrip().startswith("const isReadyTapText"))
-    assert r"\[ready-tap\]" in line and r"\[open-reply [A-Za-z0-9._:-]{1,16}\]" in line, "the click turn is a tap's bubble too (chatturns.is_click)"
+    assert r"\[ready-tap\]" in line and r"\[open-reply [A-Za-z0-9._:-]{1,128}\]" in line, "the click turn is a tap's bubble too (chatturns.is_click)"
 
 
 def test_the_new_words_are_in_both_languages_and_korean_stays_escapes():

@@ -36,6 +36,7 @@ from starlette.routing import Route
 
 from . import access as ACS
 from . import chatrendered as RN
+from . import chatsuperseded as CSUP
 from . import livehub as LH
 from . import lanes as LN
 from . import modbox as MB
@@ -172,7 +173,9 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         **{name: card(name) for name in CARD_TOPICS},
         "gone": LH.Topic(gone_doc, every=SLOW_S, stamp=lambda: LH.file_stamp(notifier.path), owner=True, push=True),
         "chat": LH.Topic(chat_read, every=25.0, look=1.0, gap=1.0, push=True,
-                         stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)), LH.file_stamp(state / RN.LOG_NAME))),
+                         # the supersede log: a tap on one device turns the row to "Writing..." on the others
+                         stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)),
+                                        LH.file_stamp(state / RN.LOG_NAME, state / CSUP.FILE))),
         "board": LH.Topic(board_doc, every=lambda d: 2.0 if d is not None and (d.get("refreshing") or d.get("pending")) else 60.0, push=True),
         "config": LH.Topic(config_doc, every=60.0, stamp=lambda: LH.file_stamp(config_path()), push=True),
         "push": LH.Topic(push_doc, every=60.0, stamp=lambda: LH.file_stamp(notifier.store.subs_path), owner=True),

@@ -6,7 +6,7 @@ reply answered, quoted. The record's text is untrusted data for a model prompt, 
     (a line `[scheduled-turn]`, a `<!-- sala -->` mark) can not mistake an item for a machine line;
   - `<!--` and `-->` are broken (`<! --`, `-- >`), so an item can not carry an addressed marker or a sala mark;
   - an item is cut to chatrecord.PENDING_TEXT_MAX characters, there are at most MAX_ITEMS of them, and a source or sender is one short line.
-The first line is `[open-reply <first 8 characters of the reply's uuid>]`: chatturns.is_click knows it (the turn releases no held reply and is no message of the owner's),
+The first line is `[open-reply <first 8 characters of the reply's uuid, or the whole id of a store line>]`: chatturns.is_click knows it (the turn releases no held reply and is no message of the owner's),
 and the typed-prompt hook does not treat the tag as a machine line, so it still adds its own hand-over beside it. The prompt holds no Hangul.
 """
 
@@ -26,9 +26,12 @@ _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
 
 
 def tag(uuid: str) -> str:
-    """The first line of the prompt for the reply `uuid`: `[open-reply <first 8 characters>]` (characters outside A-Za-z0-9._:- are left out)."""
-    short = re.sub(r"[^A-Za-z0-9._:-]", "", uuid)[:8] or "reply"
-    return TAG.format(short=short)
+    """The first line of the prompt for the reply `uuid`: `[open-reply <first 8 characters>]` (characters outside
+    A-Za-z0-9._:- are left out). A store id (`r:<session>:<n>`) starts alike for every line of a session, so it goes
+    whole: a tap's prompt is told from another's by this tag (chatstore.writing)."""
+    short = re.sub(r"[^A-Za-z0-9._:-]", "", uuid)
+    short = short[-128:] if uuid.startswith("r:") else short[:8]
+    return TAG.format(short=short or "reply")
 
 
 def defang(text: str) -> str:

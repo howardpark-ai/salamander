@@ -38,7 +38,7 @@ none itself):
                                   types ONE prompt carrying the drafts, their written times and the open promises, asking for `sala chat send --tapped N` -> {ok, again: false, opened,
                                   message: {state, id}}; being written: {ok, again: true}; no session: {uuid, items: [], session: false, draft: true}, nothing sent.
                                   Otherwise a click on the head row (chatopen.py): {"uuid"} of the held reply; only the head of the held queue (409 names the oldest, 404 not held).
-                                  With a live chat session it types ONE prompt through the outbox (cid "open-<uuid>": a double click is one turn): `[open-reply <8 of the uuid>]`,
+                                  With a live chat session it types ONE prompt through the outbox (cid "open-<uuid>": a double click is one turn): `[open-reply <8 of the uuid, or a store id whole>]`,
                                   the time now, one sentence of instruction and the original messages the reply answered (read as /api/chat/ready does), quoted, cut to 800
                                   characters, at most 25, markers neutralized, and asks the session to end with the addressed marker naming those ids. The held reply is superseded
                                   (<sala state>/chat-superseded.log): it leaves the queue, its row closes and it is never drawn. The turn it types releases no held reply and is not the

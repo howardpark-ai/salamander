@@ -201,7 +201,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                     # the cid: one turn for two presses at once, a new one for a retry
                     taps = sum(1 for t in CS.taps(state_dir) if drafts[-1] in t[1])
                     text = CO.build_drafts(uuid, lines, promises, int(now * 1000), TZ.zone())
-                    return {"cid": f"open-{uuid}-{taps}", "text": text, "drafts": drafts, "ids": ids}
+                    return {"cid": f"open-{uuid}-{taps}", "text": text, "drafts": drafts, "ids": ids, "at": now}
             first = frozenset()
             if sess is not None:      # a session that is not listed at all has no transcript to read the queue from: the original is still given back
                 queue = CC.held(path, owner, state_dir)
@@ -232,7 +232,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         try:
-            await run_in_threadpool(lambda: CS.add_tap(state_dir, got["drafts"], got["ids"], CO.tag(uuid)) if "drafts" in got
+            await run_in_threadpool(lambda: CS.add_tap(state_dir, got["drafts"], got["ids"], CO.tag(uuid), now=got["at"]) if "drafts" in got
                                     else CS.add(state_dir, got["first"]))
         except OSError:
             return _err(500, "the click could not be written")
