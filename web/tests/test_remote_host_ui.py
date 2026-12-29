@@ -89,7 +89,7 @@ def test_the_agents_table_opens_the_remote_row_on_its_own_machine(served, browse
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
     browser.width = 1280
-    browser.open(f"{served['url']}/overview")
+    browser.open(f"{served['url']}/agents")
     browser.wait_ready()
     link = "[...document.querySelectorAll('#sp-table tr')].find((r) => r.querySelector('.hosttag'))?.querySelector('a')"
     assert wait_for(browser, f"!!{link}")
@@ -117,7 +117,7 @@ def test_the_agents_table_names_a_machine_that_is_behind_or_cannot_be_read(serve
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NOTES})
     browser.width = 1280
-    browser.open(f"{served['url']}/overview")
+    browser.open(f"{served['url']}/agents")
     browser.wait_ready()
     assert wait_for(browser, "document.querySelectorAll('#sp-hosts details').length === 2")
     assert browser.evaluate("[...document.querySelectorAll('#sp-hosts summary')].map((s) => s.textContent)") == [
