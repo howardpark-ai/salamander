@@ -110,11 +110,11 @@ qs_claude() {  # <cwd> <label> <prompt|-> [claude arg…] → QS_OUT (claude's s
     # stdout is the result JSON and nothing else; stderr (a hook or node warning) is kept apart so it cannot make the JSON unreadable.
     # The run's PATH gets claude's own folder in front, so what the run starts (the hook, its tools) finds the tools beside it.
     if [ "$prompt" = "-" ]; then
-        QS_OUT=$(cd "$cwd" 2>/dev/null && PATH="$bdir:$PATH" SALA_DEFER_QUESTIONS=1 SALA_QUESTION_LABEL="$label" env ${je[@]+"${je[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 "$bin" -p "${QS_FLAGS[@]}" "$@" </dev/null 2>"$errf"); rc=$?
+        QS_OUT=$(cd "$cwd" 2>/dev/null && PATH="$bdir:$PATH" SALA_DEFER_QUESTIONS=1 SALA_QUESTION_LABEL="$label" env ${je[@]+"${je[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 ENABLE_TOOL_SEARCH=false "$bin" -p "${QS_FLAGS[@]}" "$@" </dev/null 2>"$errf"); rc=$?
     elif [ -n "$prompt" ]; then
-        QS_OUT=$(cd "$cwd" 2>/dev/null && printf '%s' "$prompt" | PATH="$bdir:$PATH" SALA_DEFER_QUESTIONS=1 SALA_QUESTION_LABEL="$label" env ${je[@]+"${je[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 "$bin" -p "${QS_FLAGS[@]}" "$@" 2>"$errf"); rc=$?
+        QS_OUT=$(cd "$cwd" 2>/dev/null && printf '%s' "$prompt" | PATH="$bdir:$PATH" SALA_DEFER_QUESTIONS=1 SALA_QUESTION_LABEL="$label" env ${je[@]+"${je[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 ENABLE_TOOL_SEARCH=false "$bin" -p "${QS_FLAGS[@]}" "$@" 2>"$errf"); rc=$?
     else
-        QS_OUT=$(cd "$cwd" 2>/dev/null && PATH="$bdir:$PATH" SALA_DEFER_QUESTIONS=1 SALA_QUESTION_LABEL="$label" env ${je[@]+"${je[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 "$bin" -p "${QS_FLAGS[@]}" "$@" 2>"$errf"); rc=$?
+        QS_OUT=$(cd "$cwd" 2>/dev/null && PATH="$bdir:$PATH" SALA_DEFER_QUESTIONS=1 SALA_QUESTION_LABEL="$label" env ${je[@]+"${je[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 ENABLE_TOOL_SEARCH=false "$bin" -p "${QS_FLAGS[@]}" "$@" 2>"$errf"); rc=$?
     fi
     [ "$errf" = /dev/null ] || { QS_ERR=$(tail -c 1500 "$errf" 2>/dev/null | scrub_text); rm -f "$errf"; }
     return "$rc"

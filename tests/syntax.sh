@@ -89,11 +89,13 @@ done < <(git ls-files 'web/src/sala_web/*.py' | xargs grep -cHE -- "$NK_RE" 2>/d
 [ "$nk" = 0 ] && echo "  ok   no new lookup of a session by its name in web/src/sala_web/ ($(printf '%s\n' "$NK_BASE" | awk '{s += $1} END {print s}') known, in the NK_BASE table)"
 # Model calls and @paths: `claude -p` opens an @path written anywhere in the prompt and sends that file, even with --tools "". A
 # prompt can carry outside text (mail, Slack, a board line), so every model call sets CLAUDE_CODE_DISABLE_ATTACHMENTS=1 in its own
-# command (continuation lines joined), and a Python file that starts claude names the variable. A call is a claude variable or
+# command (continuation lines joined), and a Python file that starts claude names the variable. The variable also drops the
+# list of deferred tool names, so a call with tools (no --tools "") sets ENABLE_TOOL_SEARCH=false too. A call is a claude variable or
 # word followed by a flag. contrib/sdk-pane/driver.py is a session in a pane, as a tmux pane is, not a one-shot call.
 if python3 - <<'PY'
 import re, subprocess, sys
 VAR = "CLAUDE_CODE_DISABLE_ATTACHMENTS"
+LOAD = "ENABLE_TOOL_SEARCH"
 CALL = re.compile(r'"\$(CLAUDE_BIN|bin|cmd)"\s+-(?!-version)|\bclaude(\s+--[a-z-]+)*\s+(-p|--print)\s+\\?["\']')
 PYCALL = re.compile(r'ClaudeAgentOptions\(|["\'](-p|--print)["\'].*claude|claude.*["\'](-p|--print)["\']', re.I)
 PANE = {"contrib/sdk-pane/driver.py"}
@@ -108,10 +110,12 @@ def shell_calls(text):
         cmd, joined = joined + line, ""
         first, start = start, 0
         if not cmd.lstrip().startswith("#") and CALL.search(cmd):
-            yield first, VAR + "=1" in cmd
+            yield first, VAR + "=1" in cmd and (LOAD + "=false" in cmd or '--tools ""' in cmd)
 
 assert [ok for _, ok in shell_calls('x "$CLAUDE_BIN" \\\n -p "$q"\nssh h "claude -p \\"$q\\""')] == [False, False], "the check misses a call"
-assert [ok for _, ok in shell_calls('env ' + VAR + '=1 \\\n "$bin" -p "$q"')] == [True], "the check refuses a set call"
+assert [ok for _, ok in shell_calls('env ' + VAR + '=1 ' + LOAD + '=false \\\n "$bin" -p "$q"')] == [True], "the check refuses a set call"
+assert [ok for _, ok in shell_calls('env ' + VAR + '=1 "$bin" -p "$q"')] == [False], "the check passes a call with tools and no " + LOAD
+assert [ok for _, ok in shell_calls('env ' + VAR + '=1 "$bin" -p --tools "" "$q"')] == [True], "the check refuses a call with no tools"
 bad, n = [], 0
 for f in subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n"):
     if not f or f.startswith(("tests/", "web/tests/", ".github/", ".claude/")) or f.endswith(".md"):
@@ -123,7 +127,7 @@ for f in subprocess.run(["git", "ls-files"], capture_output=True, text=True, che
     if f.endswith(".py"):
         if f not in PANE and any(PYCALL.search(l) for l in text.split("\n") if not l.lstrip().startswith("#")):
             n += 1
-            if VAR not in text:
+            if VAR not in text or LOAD not in text:
                 bad.append(f)
         continue
     for line, ok in shell_calls(text):
@@ -131,11 +135,11 @@ for f in subprocess.run(["git", "ls-files"], capture_output=True, text=True, che
         if not ok:
             bad.append("%s:%d" % (f, line))
 for where in bad:
-    print("  FAIL %s: a model call without %s=1 (an @path in its prompt would send that file)" % (where, VAR))
+    print("  FAIL %s: a model call without %s=1 (an @path in its prompt would send that file), or with tools and without %s=false" % (where, VAR, LOAD))
 if n < 7:
     print("  FAIL the model-call check found only %d calls: its pattern no longer matches them" % n)
 sys.exit(1 if bad or n < 7 else 0)
 PY
-then echo "  ok   every model call sets CLAUDE_CODE_DISABLE_ATTACHMENTS=1"; else fail=1; fi
+then echo "  ok   every model call sets CLAUDE_CODE_DISABLE_ATTACHMENTS=1, and ENABLE_TOOL_SEARCH=false where it has tools"; else fail=1; fi
 echo "syntax: $n shell file(s) checked, $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

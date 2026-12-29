@@ -658,12 +658,13 @@ run_sdk() {
 # The claude it runs never sees ANTHROPIC_API_KEY or ANTHROPIC_CUSTOM_HEADERS: with the
 # key, claude bills the key and loads no claude.ai connector, so this path always runs on a login, never the key.
 # The prompt can carry outside text, and claude opens an @path anywhere in a prompt and sends the file:
-# CLAUDE_CODE_DISABLE_ATTACHMENTS=1 keeps it plain text. Every sala model call sets it (tests/syntax.sh).
+# CLAUDE_CODE_DISABLE_ATTACHMENTS=1 keeps it plain text. It also drops the list of deferred tool names, so a call with tools sets
+# ENABLE_TOOL_SEARCH=false and has them all loaded. tests/syntax.sh checks every sala model call for both.
 run_cli() {
   local log=$1 prompt=$2
   local cfg=()
   [ -n "$BRIEFING_CLAUDE_CONFIG_DIR" ] && cfg=("CLAUDE_CONFIG_DIR=$BRIEFING_CLAUDE_CONFIG_DIR")
-  timeout 600 env -u ANTHROPIC_API_KEY -u ANTHROPIC_CUSTOM_HEADERS ${cfg[@]+"${cfg[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 \
+  timeout 600 env -u ANTHROPIC_API_KEY -u ANTHROPIC_CUSTOM_HEADERS ${cfg[@]+"${cfg[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 ENABLE_TOOL_SEARCH=false \
       "$CLAUDE_BIN" --model "$MODEL" --verbose --output-format stream-json --settings "$(guard_settings)" \
       --allowedTools "$GMAIL_TOOLS,$PORTAL_TOOLS" -p "$prompt" > "$log" 2>"$log.err"
 }
