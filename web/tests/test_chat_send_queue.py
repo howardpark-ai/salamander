@@ -307,7 +307,7 @@ def test_a_send_after_a_message_delivered_mid_turn_is_counted(box, no_age_roll):
     hook(box, "prompt", prompt="What now?")
     ok(send(box, "Looking.", "--kind", "answer", "--interim"))
     hook(box, "prompt", prompt=PEER)
-    ok(send(box, "Restart it.", "--kind", "answer"))
+    ok(send(box, "Restart it.", "--kind", "answer", "--no-promise"))
     assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 2
 
 
@@ -409,7 +409,7 @@ def test_a_shown_send_stays_when_the_turns_reply_is_refused(box):
     ok(send(box, "News first.", "--kind", "news"))
     ok(send(box, "I am looking.", "--kind", "answer", "--interim", "--soon"))
     hook(box, "stop", last_assistant_message="[pre-answer] I am looking.")
-    ok(send(box, "The cause is the disk.", "--kind", "answer"))
+    ok(send(box, "The cause is the disk.", "--kind", "answer", "--no-promise"))
     assert queue(box)["The cause is the disk."] == DQ.SHOWN
     hook(box, "stop", last_assistant_message="", stop_hook_active=True)
     assert queue(box)["The cause is the disk."] == DQ.SHOWN

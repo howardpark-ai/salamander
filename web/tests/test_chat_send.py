@@ -779,7 +779,7 @@ def test_a_chain_of_promises_is_one_row_and_its_last_answer_closes_all_of_it(box
 
 def test_settling_the_last_of_a_chain_settles_it_and_removing_any_removes_the_row(box):
     a, b, c = chain(box)
-    ok(send(box, "It is rolled out.", "--kind", "answer"))
+    ok(send(box, "It is rolled out.", "--kind", "answer", "--no-promise"))      # no mark: what settle is for
     answer = sent(box)[-1]["id"]
     RN.record(box[0], NAME, [{"id": answer, "kind": "assistant", "text": "shown"}])
     assert PM.settle(box[0], c, answer, int(time.time() * 1000)) == ""
@@ -801,3 +801,82 @@ def test_two_promises_that_hand_nothing_on_stay_two_rows(box):
     interim(box, "Looking at the disk.")
     interim(box, "Looking at the cert.")
     assert len(PR.compute(PM.all_records(box[0]))) == 2
+
+
+def on_it(box, words):
+    ok(send(box, words, "--kind", "answer", "--interim"))
+    return f"q:{sent(box)[-1]['id']}"
+
+
+def naming_unread(box):
+    """The flag that names every answer he has not read, so only the promises are left to ask about."""
+    numbers = ",".join(str(r["seq"]) for r in sent(box) if r.get("label") != "pre-answer")
+    return ["--other-topic", numbers] if numbers else []
+
+
+def open_ids(box):
+    return [f"q:{r['id']}" for _, r in PM.open_of(box[0], NAME)]
+
+
+def test_an_answer_naming_no_promise_is_refused_while_one_is_open(box):
+    q = on_it(box, "Looking at the disk.")
+    for args in ([], ["--to", "q:r:demo-chat:999"], ["--soon"]):
+        r = send(box, "The disk is full.", "--kind", "answer", *args)
+        assert r.returncode == 1 and "NOT sent" in r.stderr and "nothing is stored" in r.stderr, r.stderr
+        assert f"{q}  Looking at the disk." in r.stderr and "--no-promise" in r.stderr
+    assert [r["body"] for r in sent(box)] == ["Looking at the disk."] and open_ids(box) == [q]
+    ok(send(box, "The disk is full.", "--kind", "answer", "--to", q))
+    assert sent(box)[-1]["kept"] == [q[2:]]
+
+
+def test_the_refusal_lists_every_open_promise_and_naming_one_passes(box):
+    a, b = on_it(box, "Looking at the disk."), on_it(box, "Checking the cert.")
+    r = send(box, "Both are fine.", "--kind", "answer")
+    assert r.returncode == 1 and "2 are open" in r.stderr, r.stderr
+    assert f"{a}  Looking at the disk." in r.stderr and f"{b}  Checking the cert." in r.stderr
+    ok(send(box, "The cert is fine.", "--kind", "answer", "--to", b))
+    r = send(box, "Something else.", "--kind", "answer", *naming_unread(box))
+    assert r.returncode == 1, r.stderr
+    assert f"{b}  Checking the cert.  (an answer to it is stored, not yet shown)" in r.stderr
+    ok(send(box, "Something else.", "--kind", "answer", "--no-promise", *naming_unread(box)))
+    assert "kept" not in sent(box)[-1] and open_ids(box) == [a, b]
+
+
+def test_an_answer_needs_no_name_when_no_promise_is_open(box):
+    ok(send(box, "The disk is full.", "--kind", "answer"))
+    assert [r["body"] for r in sent(box)] == ["The disk is full."]
+
+
+@pytest.mark.parametrize("args", [["--kind", "answer", "--interim"], ["--kind", "news"],
+                                  ["--kind", "urgent", "--reason", "writes fail"]],
+                         ids=["interim", "news", "urgent"])
+def test_a_send_that_is_no_answer_is_not_asked_about_promises(box, args):
+    on_it(box, "Looking at the disk.")
+    ok(send(box, "Another matter.", *args))
+    assert len(sent(box)) == 2
+
+
+def test_a_scheduled_turns_answer_is_not_asked_about_promises(box):
+    on_it(box, "Looking at the disk.")
+    hook(box, "stop", last_assistant_message="Done.")
+    hook(box, "prompt", prompt=scheduled("morning"))
+    ok(send(box, "All quiet.", "--kind", "answer"))
+
+
+def test_replacing_the_unread_answer_of_a_promise_keeps_it(box):
+    ok(send(box, "An earlier answer.", "--kind", "answer"))
+    q = on_it(box, "Looking at the disk.")
+    ok(send(box, "The disk is full.", "--kind", "answer", "--to", q, *naming_unread(box)))      # waits
+    waiting = sent(box)[-1]["seq"]
+    others = [n for n in naming_unread(box)[1].split(",") if int(n) != waiting]
+    declared = ["--replaces", str(waiting), "--other-topic", ",".join(others)]
+    ok(send(box, "The disk was full, now freed.", "--kind", "answer", *declared))
+    assert sent(box)[-1]["kept"] == [q[2:]]
+
+
+def test_no_promise_goes_with_a_plain_answer_only(box):
+    for args in (["--kind", "news"], ["--kind", "answer", "--interim"],
+                 ["--kind", "answer", "--to", "q:r:demo-chat:1"]):
+        r = send(box, "Words.", *args, "--no-promise")
+        assert r.returncode == 2 and "usage: sala chat send" in r.stderr, args
+    assert lines(box) == []
