@@ -1,7 +1,8 @@
-"""A Claude Code binary with no readable alias table (CLI 2.1.356 and later) is answered from the CLI's cached model catalog.
+"""A Claude Code binary with no readable alias table (CLI 2.1.356 and later) is answered
+from the CLI's cached model catalog.
 
-What a wrong answer costs: a pane started on a bare alias such as "opus" reads "version unknown", or shows the version an older catalog
-named. Every file is made in tmp_path, which pytest removes."""
+What a wrong answer costs: a pane started on a bare alias such as "opus" reads "version unknown",
+or shows the version an older catalog named. Every file is made in tmp_path, which pytest removes."""
 
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ from sala_web import sessions as S
 
 def cached(folder, name: str, at: int, opus: str) -> None:
     targets = {"opus": {"default": opus}, "broken": {}, "odd": "x"}
-    (folder / name).write_text(json.dumps({"fetchedAt": at, "catalog": {"config": {"provider_alias_targets": targets}}}))
+    served = {"fetchedAt": at, "catalog": {"config": {"provider_alias_targets": targets}}}
+    (folder / name).write_text(json.dumps(served))
 
 
 def test_a_binary_with_no_table_is_answered_by_the_most_recently_fetched_catalog(tmp_path):
