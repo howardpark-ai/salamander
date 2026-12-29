@@ -173,4 +173,4 @@ It is not a wall, and the AWS account's own budget is still the bill's last word
 
 On an install without `--node` the key goes in `~/.aws/credentials`, as under "Model access" above. Outside the member block of
 `~/.config/salamander/config` set `SALA_LANE_BEDROCK_PROFILE` and `SALA_LANE_BEDROCK_REGION`, then run `salamander lane default bedrock`
-before the agents start, and give the install the two flags of "A daily spend stop". stackshot's `vm/start.py` does this for a member's VM.
+before the agents start, and give the install the two flags of "A daily spend stop".
