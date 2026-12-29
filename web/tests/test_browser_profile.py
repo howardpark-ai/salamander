@@ -97,7 +97,8 @@ time.sleep(600)
 @pytest.mark.parametrize("how", ["held", "stopped"])
 def test_a_killed_run_takes_its_browser_with_it(box, how):
     binary, _, _ = box
-    run = subprocess.Popen([sys.executable, "-c", UNTOLD, binary, how], cwd=Path(__file__).parent, stdout=subprocess.PIPE, text=True)
+    run = subprocess.Popen([sys.executable, "-c", UNTOLD, binary, how], cwd=Path(__file__).parent,
+                           stdout=subprocess.PIPE, text=True)
     pids = []
     try:
         pids = [int(n) for n in run.stdout.readline().split()]
