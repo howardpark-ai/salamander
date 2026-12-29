@@ -301,7 +301,7 @@ def test_the_spend_cards_keep_every_label_on_one_line_at_any_width(world, page, 
 WIDEST_SINCE = "2030-04-30T15:00:00Z"
 
 
-@pytest.mark.parametrize("width", [320, 1100])   # the narrowest phone, and the narrowest three-column grid (the rail docks open at 1100)
+@pytest.mark.parametrize("width", [320, 1100])   # the narrowest phone, and the width where the rail docks open
 def test_the_spend_cards_estimate_line_is_never_cut_in_a_wider_font(world, page, browser, width):
     """The page's font comes from a CDN: until it arrives the line is set in whatever the machine has, which may be far wider.
     Monospace stands for that here, so the check does not depend on this machine's fonts or on the CDN. A phone has no hover to

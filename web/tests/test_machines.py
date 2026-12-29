@@ -508,7 +508,7 @@ def test_every_machines_css_rule_is_scoped_to_its_panel_and_the_page_never_names
             else:
                 cur += ch
         return out + [cur.strip()]
-    selectors = [s for chunk in re.findall(r"(?:^|[{}])\s*([^{}@][^{}]*)\{", body) for s in top_level_commas(chunk) if not s.startswith("@container")]   # the container block's own rules are checked as the others
+    selectors = [s for chunk in re.findall(r"(?:^|[{}])\s*([^{}@][^{}]*)\{", body) for s in top_level_commas(chunk)]
     assert len(selectors) > 20 and all(s.startswith("#ov-machines") for s in selectors), [s for s in selectors if not s.startswith("#ov-machines")]
-    assert "@container mcpanel (max-width: 640px)" in css
+    assert "grid-template-columns: minmax(0, 1fr)" in css   # one card to a row at every width
     assert "overflow-x" not in css and "min-width: 0" in css

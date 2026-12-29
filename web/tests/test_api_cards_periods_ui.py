@@ -2,7 +2,7 @@
 and the bedrock card (sessions.js periodFigs, weeksLine), and the line that says which week it is ("Weeks start Wed 9:00 AM").
 
 What a wrong answer costs: a card that shows a period that was not measured as $0.00 (it shows a dash), a label or amount that wraps or is cut on a
-phone, a card grid that is no longer three to a row on a desktop, or a week the card does not name. The cards are the page's own, drawn from stubbed
+phone, cards that share a row, or a week the card does not name. The cards are the page's own, drawn from stubbed
 answers of api/credit and api/spend (the server's side is test_credit.py and test_lanedays.py); the geometry is test_lane_cards_nowrap.py's. A headless
 Chromium when one is installed (conftest.py: `browser`), else skipped.
 """
@@ -80,9 +80,8 @@ def test_each_api_card_shows_the_four_periods_a_dash_where_none_was_measured_and
     assert got["aws-platform"]["kids"][:2] == ["q-head", "c-figs"], got["aws-platform"]["kids"]
     # nothing wraps or is cut, the page does not scroll sideways
     report(browser.evaluate(f"({MEASURE_P})('#q-cards > .c-card')"), width)
-    if width >= 1024:   # three cards to a row on a desktop
-        tops = browser.evaluate("[...document.querySelectorAll('#q-cards > .q-card')].map((c) => Math.round(c.getBoundingClientRect().top))")
-        assert tops.count(tops[0]) >= 3, tops
+    tops = browser.evaluate("[...document.querySelectorAll('#q-cards > .q-card')].map((c) => Math.round(c.getBoundingClientRect().top))")
+    assert len(set(tops)) == len(tops), tops   # one card to a row
 
 
 @pytest.mark.parametrize("width", WIDTHS)
