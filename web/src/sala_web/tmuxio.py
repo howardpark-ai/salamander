@@ -800,9 +800,9 @@ CLEAR_PLAN = (("C-u",), ("End", "C-u"), ("Delete",))
 
 
 async def send_edit_key(settings: Settings, pane: str, key: str) -> None:
-    """One editing key into the pane's input box, from EDIT_KEYS only (Ctrl+U, End, Delete, Left, Backspace). The page's Replace and
-    the outbox's clearing send them to clear the box, idle compaction to take its own `/compact` out. Nothing else is ever sent
-    this way."""
+    """One editing key into the pane's input box, from EDIT_KEYS only (Ctrl+U, End, Delete, Left, Backspace).
+    The page's Replace and the outbox's clearing send them to clear the box, idle compaction to take its own
+    `/compact` out. Nothing else is ever sent this way."""
     _check_pane(pane)
     if key not in EDIT_KEYS:
         raise TmuxError(f"refusing to send key {key!r}")

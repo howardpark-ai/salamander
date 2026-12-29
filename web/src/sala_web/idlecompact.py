@@ -216,8 +216,8 @@ async def _box(settings, pane: str) -> tuple[str, str, bool]:
 
 
 async def _type_command(settings, pane: str) -> bool:
-    """`/compact` and Enter, into a box the caller has just seen empty. Enter is pressed only while the box holds exactly
-    the command. False when the command did not go in: the caller then takes it out of the box."""
+    """`/compact` and Enter, into a box the caller has just seen empty. Enter is pressed only while the box
+    holds exactly the command. False when the command did not go in: the caller then takes it out of the box."""
     await T.paste(settings, pane, COMMAND)
     for _ in range(DRAW_LOOKS):
         await asyncio.sleep(PASTE_DRAW_WAIT)
@@ -238,9 +238,10 @@ async def _type_command(settings, pane: str) -> bool:
 async def _take_out(settings, pane: str, just_typed: bool) -> bool:
     """Remove a `/compact` of the loop's own from the box and leave every other character. True when it did.
 
-    Words typed beside it are kept: the cursor is taken to sit at the end, where typing leaves it, and the first Backspace
-    is checked before the other seven, so a cursor elsewhere costs one character at most. Later than the attempt itself,
-    `/compact` followed by a space is someone's own command with its instructions, and is left."""
+    Words typed beside it are kept: the cursor is taken to sit at the end, where typing leaves it, and the
+    first Backspace is checked before the other seven, so a cursor elsewhere costs one character at most.
+    Later than the attempt itself, `/compact` followed by a space is someone's own command with its
+    instructions, and is left."""
     captured = await T.capture(settings, pane)
     state, text = T.input_box(captured)
     if state != "text" or COMMAND not in text or "\n" in text or any(T.box_hidden(captured)) or T.shell_mode(captured):
