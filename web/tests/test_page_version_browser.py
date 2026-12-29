@@ -175,3 +175,53 @@ def test_the_suffix_the_zone_and_the_shell_names_follow_the_server_without_a_rel
                            "shell: state.shellSession, chip: document.getElementById('shell-chip').textContent, marker: window.__marker === 1 }))")
     assert got["brand"] == "salamander : second fleet" and got["zone"] == "Europe/Berlin", got
     assert got["shell"] == "other-shell" and got["chip"].endswith("other-shell") and got["marker"] is True, got
+
+
+# the page's reads answer with another version: the sessions' machine's (api/config) and, where `both`, the drawing server's too
+def other_version(*paths: str) -> str:
+    return ("const real = window.fetch; window.fetch = async (url, o) => { const r = await real(url, o); "
+            f"if (!{list(paths)!r}.includes(url)) return r; "
+            "return new Response(JSON.stringify({ ...await r.json(), version: 'ffffffffffff' }), { headers: { 'Content-Type': 'application/json' } }); };")
+
+
+def test_another_version_from_the_sessions_machine_shows_no_strip(static_copy, served, browser):
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": other_version("api/config")})
+    open_chat(served, browser)
+    got = browser.evaluate(CHECK)
+    assert got["strip"] is False and got["marker"] is True, got
+    # the sessions' machine says it on the stream too: the page asks the server that drew it, which holds what is loaded
+    browser.evaluate("state.es.dispatchEvent(new MessageEvent('version', { data: JSON.stringify({ version: 'ffffffffffff', styles: LOADED_STYLES }) })); ''")
+    time.sleep(1)
+    assert browser.evaluate(STRIP) is False
+    assert browser.evaluate("upd.available") is False
+
+
+def test_a_reload_that_still_mismatches_stops_asking_and_says_so(static_copy, served, browser):
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": other_version("api/config", "api/page-version")})
+    open_chat(served, browser)
+    browser.evaluate("document.querySelector('#input').focus(); ''")
+    browser.send("Input.insertText", {"text": "typed, not sent"})   # a composer with text never reloads by itself
+    assert browser.evaluate(CHECK)["strip"] is True
+    assert browser.evaluate("document.getElementById('reload-btn').hidden") is False
+    browser.evaluate_navigating("document.getElementById('reload-btn').click()")
+    assert wait_for_new_document(browser)
+    assert browser.evaluate(CHECK)["strip"] is True
+    assert browser.evaluate("document.querySelector('#update-banner span').textContent") == "This page is still the old version after a reload."
+    assert browser.evaluate("document.getElementById('reload-btn').offsetHeight") == 0
+    # nothing reloads by itself either, however safe it would be
+    browser.evaluate("window.__marker = 1; sessionStorage.removeItem('salaweb.autoReloadAt'); safeToAutoReload = () => true; maybeAutoReload(); ''")
+    time.sleep(1)
+    assert browser.evaluate("window.__marker") == 1
+
+
+def wait_for_new_document(browser, seconds: float = 30) -> bool:
+    """True once the reloaded page is ready: the marker of the old document is gone."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if browser.evaluate(f"window.__marker === undefined && ({CHAT_READY})"):
+                return True
+        except Exception:   # the old document went away under the call
+            pass
+        time.sleep(0.2)
+    return False
