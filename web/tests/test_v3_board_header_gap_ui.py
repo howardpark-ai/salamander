@@ -109,3 +109,22 @@ def test_with_the_call_button_the_board_starts_under_it_on_a_wide_screen(served,
     board_at(browser, served, monkeypatch, WIDE[0], True)
     browser.evaluate("document.getElementById('v3-bar').classList.add('v3-has-call')")
     assert browser.evaluate("document.getElementById('board-fragment').getBoundingClientRect().top") == 52
+
+
+# an account page (CI runners, Audits) as a fragment: its header holds only an updated time, so the shell draws no header, and the heading follows
+ACCOUNT = HOME.replace("</style>", ".xp-head.xp-h1{margin:0 0 16px}.xp-head.xp-h1>h1{margin:0}</style>").replace('<header class="top"><div class="hbar"><h1 class="site">stand-in board</h1></div><button type="button" class="pbtn">p</button></header>',
+                       '<header class="top bare"><div class="hbar"><p class="rline"><span id="rendered">now</span></p></div></header>'
+                       '<div class="xp-head xp-h1"><h1>CI runners</h1></div>')
+# the heading's distance under the top of the board's part of the window, and the room over the Overview's first line
+GAP = ("[document.querySelector('#board-fragment h1').getBoundingClientRect().top - document.getElementById('board-fragment').getBoundingClientRect().top,"
+       " parseFloat(getComputedStyle(document.querySelector('#overview-pane .sp')).paddingTop)]")
+
+
+@pytest.mark.parametrize("dark", [True, False], ids=["dark", "light"])
+@pytest.mark.parametrize("size", [(1280, 800), PHONE], ids=["1280", "390"])
+def test_an_account_page_starts_with_the_overviews_room_over_it(served, browser, monkeypatch, size, dark):
+    browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark" if dark else "light"}]})
+    board_at(browser, served, monkeypatch, size, False, home=ACCOUNT)
+    assert wait_for(browser, "!!document.querySelector('#board-fragment h1')", 20.0)
+    gap, overview = browser.evaluate(GAP)
+    assert overview == 16 and gap == pytest.approx(overview, abs=0.5), (gap, overview)
