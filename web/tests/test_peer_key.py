@@ -291,5 +291,6 @@ def test_send_on_without_chat_is_as_before(env, monkeypatch):
     r = env["client"].get(f"/api/s/{env['pid']}/transcript", headers={**HEAD, VM.VERSION_HEADER: "another"})
     assert r.status_code == 200 and VM.VERSION_HEADER not in r.headers
     assert env["client"].get(f"/api/s/{env['pid']}/stream", headers=CHAT_HEAD).status_code == 403
-    r = env["client"].post(f"/api/s/{env['pid']}/send", headers=HEAD, json={"text": "a", "sessionId": SID, "uploads": []})
+    r = env["client"].post(f"/api/s/{env['pid']}/send", headers=HEAD,
+                           json={"text": "a", "sessionId": SID, "uploads": []})
     assert r.json()["error"] == "send takes text and sessionId"
