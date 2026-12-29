@@ -302,6 +302,7 @@
     const others = inPane(p) && !p.images.length ? mine(p.session).filter((x) => x !== p && x.status === "waiting" && inPane(x) && !x.back) : [];
     for (const x of others) x.back = "again";
     repaint(p.session);
+    if (edit) stampSid(p);   // before the wait: the owner may be elsewhere by the answer
     const out = await cancel(p);
     p.acting = false;
     delete p.back;
@@ -362,7 +363,7 @@
     return true;
   }
   // a failed bubble's Edit and Dismiss
-  const edit = async (p) => { if (await takeOff(p)) toComposer(p); };
+  const edit = async (p) => { stampSid(p); if (await takeOff(p)) toComposer(p); };
   const dismiss = async (p) => { await takeOff(p); };
 
   window.SalaWaiting = { newCid, readyTapShort, TAP_MARK, isReadyTapText, isReadyTap, isCommand, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit, dismiss };

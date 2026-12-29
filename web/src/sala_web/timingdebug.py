@@ -17,11 +17,26 @@ understood.
 from __future__ import annotations
 
 import json
+import os
+import time
 from datetime import datetime
 
 from . import tz
 
 LOG_NAME = "timing-debug.log"
+_STARTED = time.monotonic()   # imported as the server starts
+
+
+def with_server(events: list) -> list:
+    """Each page load's record ("open") with what the server knew as it arrived, so a slow open can be set against a
+    restart or a busy machine: `up` the seconds since this server started, `load1` the machine's one-minute load average
+    (absent where the system gives none)."""
+    server: dict = {"up": round(time.monotonic() - _STARTED)}
+    try:
+        server["load1"] = round(os.getloadavg()[0], 2)
+    except OSError:
+        pass
+    return [{**e, "server": server} if isinstance(e, dict) and e.get("name") == "open" else e for e in events]
 
 
 def header() -> str:

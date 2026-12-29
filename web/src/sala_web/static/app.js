@@ -48,7 +48,7 @@ let openedView = "";
   if (document.documentElement.dataset.owner === "0") return;
   try { if (localStorage.getItem("sala.debug.timing") === "1") return; } catch { /* no storage: recorded */ }   // the recorder above has it all
   const STEPS = ["app.js start", "init", "sessions:request", "sessions:response", "sessions:rendered", "sessions:painted", "stream:open",
-    "stream:opened", "stream:reset", "history:rendered", "history:painted", "overview:rows", "overview:painted", "jobs:rows", "jobs:painted"];
+    "stream:opened", "stream:reset", "lastview:painted", "lastview:replaced", "history:rendered", "history:painted", "overview:rows", "overview:painted", "jobs:rows", "jobs:painted"];
   const load = Math.random().toString(36).slice(2, 8);
   const controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   const ms = (x) => Math.round(x || 0);
@@ -1272,6 +1272,14 @@ function sessionsRead(rows, asked) {
   if (!asked) state.byName = new Map();
   else for (const [name, s] of state.byName) if (s.chat === true || asked.has(name)) state.byName.delete(name);
   for (const s of rows) state.byName.set(s.name, s);
+  const was = composerOwner?.name, mine = composerOwner && rows.find((s) => sameSession(composerOwner, s));
+  if (mine) bindComposer(mine.name, mine);   // renamed: the draft goes with it
+  const at = composerOwner && rows.find((s) => s.name === state.selected);
+  if (at) {   // the open name is another session's now: the box lets go of the old one's text and files
+    if (mine && at.name === was && mine.name !== was) dropFiles();
+    bindComposer(at.name, at);
+  }
+  window.SalaLastView?.check(rows);
   state.listRead = true;
   renderSidebar();
   chatSync();   // the open session may have gained or lost the chat flag
@@ -3788,7 +3796,7 @@ function selectSession(name, { force = false } = {}) {
   const switching = name !== state.selected;
   if (switching) {
     if (!early) chatScroll.pinned = true;   // opening a session lands at the bottom; a thread already on screen keeps the reader's place
-    leaveComposer();  // the old one's draft is kept
+    if (!sameSession(composerOwner, now)) leaveComposer();  // the old one's draft is kept; a renamed session keeps its box
     if (state.selected && !document.hidden && !SalaPeers.isKey(state.selected)) markRead(state.selected, { force: true });  // a reply that came in while it was open is read too
   }
   state.selected = name;
@@ -3804,9 +3812,9 @@ function selectSession(name, { force = false } = {}) {
   document.body.classList.toggle("peer-view", far);
   $("#peer-band").hidden = !far;
   if (!document.hidden && !far) markRead(name, { force: true });  // opening a session reads its latest reply
-  if (switching) restoreDraft(name);
   if (!early) { state.modelInfo = null; updateModelLine(); }   // a thread drawn ahead keeps the model line it came with
   const s = state.byName.get(name);
+  bindComposer(name, s);
   perfMark("select", { session: name || "", live: !!s, force });
   if (state.es) { state.es.close(); state.es = null; }
   clearTimeout(reopen.timer); reopen.timer = null;
@@ -5335,21 +5343,23 @@ function replacePending(p) {
   pinToBottom();
   deliver(p, false, seen);
 }
+// a waiting message taken back is the session's it was shown under
+const stampSid = (p) => { if (!p.sid && composerOwner?.name === p.session) p.sid = composerOwner.id; };
 function editPending(p) {
+  stampSid(p);
   if (p.ob) { SalaWaiting.edit(p); return; }
   dropPending(p, { keepImages: true });
   toComposer(p);
 }
 // a message taken out of the chat goes back into the composer; of a session that is not the one shown, into its saved draft
 function toComposer(p) {
-  if (state.selected !== p.session) {
-    try {
-      const had = localStorage.getItem(draftKey(p.session)) || "";
-      localStorage.setItem(draftKey(p.session), (p.text + (had ? "\n" + had : "")).slice(0, DRAFT_MAX));
-    } catch { /* storage unavailable */ }
+  const here = state.selected === p.session && !(p.sid && composerOwner?.id && composerOwner.id !== p.sid);
+  if (!here) {
+    const had = window.SalaDrafts.read(p.session, [p.sid]);
+    if (had !== null) window.SalaDrafts.write(p.session, p.sid, (p.text + (had ? "\n" + had : "")).slice(0, DRAFT_MAX));
   }
   const cur = getText();
-  if (state.selected === p.session) setText(p.text + (cur ? "\n" + cur : ""));
+  if (here) setText(p.text + (cur ? "\n" + cur : ""));
   attach.restore(p.images.map((im) => (im.file ? { kind: "file", name: im.name, fileName: im.file.name, size: im.file.size }
                                               : { name: im.name, url: im.url })));
   focusEnd();
@@ -5447,6 +5457,7 @@ for (const ev of ["pointerdown", "mousedown"]) {
 // numbered item. They run the Tab and Shift+Tab command (cm6Composer.indentItem), and a press never takes the focus.
 const listKeys = $("#list-keys"), coarse = window.matchMedia("(pointer: coarse)");
 let composer = null, input = null, unmounted = "";   // the editor (mountComposer, below); until it is in, the text is here
+let editedAt = 0;   // when the composer's text last changed (SalaDrafts writes back nothing older than a clearing)
 function syncListKeys() { listKeys.hidden = !(coarse.matches && composer?.hasFocus && cm6Composer.onNumberedLine(composer.state)); }
 coarse.addEventListener("change", syncListKeys);
 for (const b of listKeys.querySelectorAll("button")) {
@@ -5467,12 +5478,21 @@ function mountComposer() {
     // bundle's commands leave the key to the browser then.
     touch: () => touchMode.matches,
     onSend: () => send(),
-    onChange: () => { refreshSendButton(); saveDraftSoon(); },   // a change by typing, a paste or a key; setText makes none (callers refresh)
+    onChange: () => { editedAt = Date.now(); refreshSendButton(); saveDraftSoon(); },   // a change by typing, a paste or a key; setText makes none (callers refresh)
     extensions: [composerImageHandlers(),
       cm6Composer.EditorView.updateListener.of((u) => { if (u.docChanged || u.selectionSet || u.focusChanged) syncListKeys(); })],
   });
   input = composer.contentDOM;   // the editable, #input
+  const since = editedAt;   // mounting is no change of the text
   if (unmounted) setText(unmounted);
+  const typed = window.SalaLastView?.hand();   // typed into the stand-in box before this (lastview.js)
+  // typed for another session than the one open by now: it stays that one's draft (the stand-in box saved it)
+  if (typed && (!composerOwner || (composerOwner.name === typed.session && (!composerOwner.id || composerOwner.id === typed.id)))) {
+    composerOwner = { name: typed.session, id: typed.id };
+    if (typed.text) { setText(typed.text); refreshSendButton(); }
+  }
+  if (since) editedAt = since;
+  if (typed && typed.focused) focusEnd();
 }
 // The composer's own words (the box's name and its placeholder) are the page's language NOW. cm6Composer.resetDoc rebuilds the editor's state from the
 // extensions it was created with, which hold the words of the moment of creation, so every setText (a send, a session switch, a draft put back) would
@@ -5491,7 +5511,7 @@ SalaI18n.onChange(() => {   // the words around the draft change; the draft itse
 });
 const getText = () => (composer ? composer.state.doc.toString() : unmounted);
 // the text replaced as a textarea's value= does: no change event, no undo step (the history starts over), the caret at the end
-function setText(v) { if (!composer) { unmounted = v; return; } cm6Composer.resetDoc(composer, v); paintComposerWords(); syncListKeys(); }
+function setText(v) { editedAt = Date.now(); if (!composer) { unmounted = v; return; } cm6Composer.resetDoc(composer, v); paintComposerWords(); syncListKeys(); }
 function selectionOf() { if (!composer) return { start: 0, end: 0, backward: false }; const r = composer.state.selection.main; return { start: r.from, end: r.to, backward: r.head < r.anchor }; }
 function selectOffsets(start, end, backward = false) {
   if (!composer) return;
@@ -5529,7 +5549,7 @@ function send() {
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
   const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isCommand(s.name, s, text) || SalaWaiting.active(s.name));
   const hold = !ob && (!!asleep || behind);
-  const p = { id: ++pendingSeq, session: s.name, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
+  const p = { id: ++pendingSeq, session: s.name, sid: idsOf(s)[0], text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
               status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}) };
   state.pending.push(p);
   setText("");
@@ -5726,39 +5746,67 @@ const checkSoon = () => { if (Date.now() - upd.lastCheck > 5000) checkVersion();
 // The owner returns to it (the composer itself is emptied when he leaves, so it is never sent to another session). Kept in
 // localStorage, so it also survives the installed app being closed; text only (attached images are not kept). Saved
 // 400 ms after the last keystroke, on leaving the session, and when the page goes (pagehide, hidden); removed once the
-// text is sent or emptied.
+// text is sent or emptied. A session is told by its id, not its name, which a later session may take: the storage and
+// its limits (a week, one account) are lastview.js's SalaDrafts.
 const DRAFT_MAX = 20000, DRAFT_MS = 400;
-const draftKey = (name) => "salaweb.draft." + name;
 let draftTimer = null;
-function saveDraft(name = state.selected) {
+let composerOwner = null;   // whose text the composer holds: {name, id, pid}; id is null until the session's row is read
+let filesOf = null;         // the last session the composer was for: the attached files are its
+let signInText = null;      // the composer's text kept over a sign-in, until its session is the composer's
+const idsOf = (s) => [s?.agentId, s?.sessionId].filter(Boolean);
+// whether `s` is the session `o` was: by its id; one with no permanent id gets a new conversation on /clear and keeps its process
+const sameSession = (o, s) => !!o?.id && !!s && (idsOf(s).includes(o.id) || (!s.agentId && !!o.pid && s.pid === o.pid && s.name === o.name));
+function saveDraft() {
   clearTimeout(draftTimer); draftTimer = null;
-  if (!name) return;
-  try {
-    const t = getText();
-    if (t.trim()) localStorage.setItem(draftKey(name), t.slice(0, DRAFT_MAX));
-    else localStorage.removeItem(draftKey(name));
-  } catch { /* storage unavailable */ }
+  if (composerOwner) window.SalaDrafts.write(composerOwner.name, composerOwner.id, getText().slice(0, DRAFT_MAX), editedAt);
 }
 function saveDraftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, DRAFT_MS); }
 function clearDraft(name) {
   clearTimeout(draftTimer); draftTimer = null;
-  try { localStorage.removeItem(draftKey(name)); sessionStorage.removeItem(draftKey(name)); } catch { /* storage unavailable */ }
+  window.SalaDrafts.remove(name);
 }
-function restoreDraft(name) {
-  if (!name) return;
-  try {
-    let t = localStorage.getItem(draftKey(name));
-    if (t == null) {   // a draft the first build kept for this tab: carried over once
-      t = sessionStorage.getItem(draftKey(name));
-      if (t != null) { sessionStorage.removeItem(draftKey(name)); if (t.trim()) localStorage.setItem(draftKey(name), t.slice(0, DRAFT_MAX)); }
-    }
-    if (t && !getText()) { setText(t); refreshSendButton(); }
-  } catch { /* storage unavailable */ }
+// the composer is for the session called `name`, whose row is `s` (none yet: undefined). The same session under a new name or conversation keeps
+// the box, and its draft goes with it. Another session's text is saved as that one's and leaves the box; so do the files when the name is another's
+function bindComposer(name, s) {
+  const ids = idsOf(s);
+  if (sameSession(composerOwner, s)) {
+    const was = composerOwner;
+    composerOwner = filesOf = { name, id: ids[0], pid: s.pid };
+    if (was.name === name && was.id === ids[0]) return;
+    if (was.name !== name) window.SalaDrafts.write(was.name, was.id, "", editedAt);
+    saveDraft();
+    return;
+  }
+  if (composerOwner && (composerOwner.name !== name || (composerOwner.id && ids.length))) {
+    saveDraft();
+    setText(""); refreshSendButton();
+    composerOwner = null;
+  }
+  if (composerOwner?.id) return;
+  composerOwner = { name, id: ids[0] || null, pid: s?.pid };
+  if (!ids.length) return;
+  if (filesOf?.name === name && !sameSession(filesOf, s)) dropFiles();
+  filesOf = composerOwner;
+  if (getText()) saveDraft();
+  else {
+    const t = window.SalaDrafts.read(name, ids);
+    if (t) { setText(t); refreshSendButton(); }
+  }
+  putSignInText();
 }
+const dropFiles = () => { attach.clear(); refreshSendButton(); };
+const putSignInText = () => {
+  const kept = signInText;
+  if (!kept || composerOwner?.name !== kept.session || composerOwner.id !== kept.id) return;
+  signInText = null;
+  if (kept.viewer !== (document.documentElement.dataset.viewer || "") || (getText() && getText() !== kept.text.slice(0, DRAFT_MAX))) return;
+  setText(kept.text); refreshSendButton(); saveDraft();
+};
 // leaving the session the composer belongs to (another session, the Overview): its text is kept and the box emptied
 function leaveComposer() {
   if (!state.selected) return;
   saveDraft();
+  composerOwner = null;
   if (getText()) { setText(""); refreshSendButton(); }
 }
 
@@ -5770,7 +5818,10 @@ function keptForSignIn() {
     session: p.session, text: p.text, at: p.sentAt, ...(p.status === "failed" ? { why: p.why, httpStatus: p.httpStatus } : { why: "noNet" }), ...(p.ob ? { cid: p.cid } : {}),
     images: p.images.map((im) => ({ name: im.name, file: im.file || { name: im.name, size: 0 } })) }));
   const files = attach.getUploads().filter((u) => u.name).map((u) => ({ name: u.name, fileName: u.fileName || u.name, size: u.size }));
-  const text = getText(), long = state.selected && text.length > DRAFT_MAX ? { session: state.selected, text } : null;
+  // the composer's text, where its saved draft does not hold it: longer than a draft, or the refusal that started the sign-in cleared the drafts
+  const text = getText(), D = window.SalaDrafts, o = composerOwner;
+  const long = o?.id && text && !D.signedOut() && (text.length > DRAFT_MAX || D.cleared(editedAt))
+    ? { session: o.name, id: o.id, viewer: document.documentElement.dataset.viewer || "", text } : null;
   return unsent.length || files.length || long ? { unsent, files, long } : null;
 }
 function restoreFromSignIn(kept) {
@@ -5782,8 +5833,7 @@ function restoreFromSignIn(kept) {
     if (p.session === state.selected) $("#chat").append(p.node);
   }
   attach.restore(kept.files.map((f) => ({ kind: "file", name: f.name, fileName: f.fileName, size: f.size })));
-  const long = kept.long;
-  if (long && long.session === state.selected && getText() === long.text.slice(0, DRAFT_MAX)) { setText(long.text); refreshSendButton(); }
+  if (kept.long) { signInText = kept.long; putSignInText(); }
 }
 
 // "Reconnecting…" in the header while the stream or the API is unreachable; shown only if it lasts past 800 ms,

@@ -217,7 +217,7 @@ def test_a_draft_survives_a_reload(served, browser):
     typed(browser, " 초안 draft ")
     enter(browser, shift=True)
     typed(browser, "line 2")
-    key_js = "localStorage.getItem('salaweb.draft.' + %s)" % json.dumps(NAME)
+    key_js = "localStorage.getItem('salaweb.sessionDraft.' + %s)" % json.dumps(NAME)
     browser.evaluate("new Promise((r) => setTimeout(r, 600))")  # saved 400 ms after the last keystroke, and kept in this browser
     assert browser.evaluate(key_js) == " 초안 draft \nline 2"
     # a real reload of the same page

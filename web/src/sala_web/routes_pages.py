@@ -8,6 +8,7 @@ after the app is built). The route order in create_app is unchanged: app.py spla
 
 from __future__ import annotations
 
+import hashlib
 import re
 from urllib.parse import quote
 
@@ -45,6 +46,14 @@ def late_scripts(html: str, late: bool, lang: str) -> str:
             return f'<script type="text/late" data-src="{m[1]}"></script>'
         return f'<script src="{m[1]}"></script>'
     return _LATE.sub(tag, html)
+
+
+def viewer_attr(email: str | None, owner: bool, admin: bool) -> str:
+    """The mark of whose page this is, for what the browser keeps of it (static/lastview.js): a hash of the signed-in
+    address and what it may see. None where the request names no account, and then the page keeps nothing."""
+    if not email:
+        return ""
+    return f' data-viewer="{hashlib.sha256(f"sala-view|{email.lower()}|{owner:d}{admin:d}".encode()).hexdigest()[:24]}"'
 
 
 def root_address(rest: str) -> str | None:
@@ -107,6 +116,7 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         # peers.js asks for other machines' rows only on a page that says there are some and this account may see them
         if await run_in_threadpool(lambda: bool(PR.configured()) and PR.may_see(owners, request)):
             attrs += ' data-peers="1"'
+        attrs += viewer_attr(await run_in_threadpool(owners.email_of, request), owner, admin)
         pfx = chat_root_prefix(request)
         # the Overview and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
         view = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/")
