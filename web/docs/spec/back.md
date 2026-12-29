@@ -1,13 +1,14 @@
 ## Back
 
 Status: moved from the README as it was; not re-checked against the code.
-Tests: `test_back_button.py`, `test_back_rule_ui.py`
+Tests: `test_back_button.py`, `test_back_rule_ui.py`, `test_app_back_ui.py`
 
 What the browser's Back, and Android's, does. One rule, on every screen and width: **Back closes the open panel, menu or
 dialog first; else it goes to the page shown before; it leaves sala only from the first screen** (the one the app or the
 tab opened on). A resize or a rotation changes the next action, not the entries already made (`app.js`, "selection,
-address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
+address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`). The Android app differs after the first clause (*In the Android app*, below).
 
+- **In the Android app** (`salaapp/` in the user agent) Back follows Android's navigation, not the pages seen. What is on top closes first. Then a detail (a session, a lane, a job, a board item, canvas or project) goes up to the list it was picked from, else the list it belongs to, a detail opened by a link or a notification too. A tab or another list page goes to the chat (the Overview when no chat session is set), however many tabs were visited (a tab replaces the last one in history). The New session, Search and Harness pages lie over whatever opened them, so Back returns there. The chat leaves the app, with no prompt. The page does this by what it writes in history; each entry's record lists the views under it (`app.js`, "the app's Back stack"; `tests/test_app_back_ui.py`). A board page in the frame adds no entry there: its link, GET form, anchor or location change is the shell's own move, or replaces the frame's page. A state such a page pushes itself (`pushState`) stays its own step, which Back takes first. A POST, or a link pressed before the page is watched, does leave an entry: Back onto it goes up, as from the view. A frame the page cannot reach (another origin, or sandboxed, as a canvas is) keeps its own entries: Back steps through them before it goes up, while a tab or a button of the page still goes where it says, stepping to the page's own entry by its key. Two limits are the app's to close, not the page's: the entries of a document it loaded earlier stay under a later load, and entries written before the person touches the page may be skipped by the WebView's Back.
 - **A page is an entry**, on a phone and in the installed app too: a tab, a session, the Overview, a board page, a link in
   a reply, a search result. A redirect, a filter and the launch rewrite the entry in place. Nothing intercepts the Back
   that leaves: no entry pushed on launch, and no `beforeunload` except while the address is a board page's own path, where it only
@@ -35,7 +36,7 @@ address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
 - **Back and Forward return to the place on a page drawn without a frame**, kept per history entry; a new move to it
   starts at the top.
 - **The frame of the other board pages adds no entry of its own**: the shell's moves of it replace the frame's page, so
-  one Back is one page. A link followed inside the frame is still the frame's own entry.
+  one Back is one page. A link followed inside the frame is still the frame's own entry, except in the Android app (above).
 - **A GET form on a board page drawn without a frame stays in the shell** (`static/board-fragment.js`): sent, it is the
   shell's own move to the address the form names, so the shell is not reloaded. A POST form and a form aimed at another
   window are the browser's.
