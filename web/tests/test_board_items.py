@@ -460,7 +460,7 @@ def test_an_unanswered_read_keeps_its_slot_until_the_server_can_no_longer_be_wor
     monkeypatch.setattr(B, "ASK_TIMEOUT", 0.3)
     got, = asyncio.run(_landed(_cache(tmp_path), [f"s{i}" for i in range(8)], "en"))
     assert got["error"] == "stackshot unreachable (TimeoutError)" and waits == [0.3] * 8
-    assert sent[3] - sent[0] < 0.3 <= sent[4] - sent[0] + 0.01   # four go out, the fifth only once a slot's time is over
+    assert sent[3] - sent[0] < 0.3 <= sent[4] - sent[0] + 0.01   # four go out, the fifth when a slot's time is over
 
 
 def test_english_and_korean_are_never_read_at_once(tmp_path):

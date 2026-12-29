@@ -3,10 +3,10 @@ New session page's board item picker; the title bar's item count button, the ite
 that used to show them were removed).
 
 One read, GET <server>/client/items?key=<session name> with this machine's token as a bearer, scans the whole board
-store on the server and takes one session only, so the answers are cached here (swr.py): one round of reads per period for
-every live session, at most CONCURRENCY reads unanswered at a time, served at once from the last good answer and kept
-under the state dir as text only (ids, subjects, needs, urls; never the token). A page view never causes a request of its
-own.
+store on the server and takes one session only, so the answers are cached here (swr.py): one round of reads per period
+for every live session, at most CONCURRENCY reads unanswered at a time, served at once from the last good answer and
+kept under the state dir as text only (ids, subjects, needs, urls; never the token). A page view never causes a request of
+its own.
 
 "Waiting on the owner" is an item whose needs lists "decision" and which is not held: stackshot parks a held item (on
 hold, or after another item) out of his queue ("an item waiting on him is never held", its server.py). "external" in
@@ -42,8 +42,8 @@ from typing import Callable
 from . import accesstoken as AT
 from . import swr as SWR
 
-TTL = 300.0          # seconds from the end of one round of reads to the next, after a failure too (SALA_WEB_BOARD_ITEMS_PERIOD)
-ASK_TIMEOUT = 240.0  # longer than the board server has been seen to take for one read (170 s): an ask stays open while it works
+TTL = 300.0          # seconds from the end of a round of reads to the next, failed or not (SALA_WEB_BOARD_ITEMS_PERIOD)
+ASK_TIMEOUT = 240.0  # longer than the server has taken for one read (170 s): an ask stays open while it works
 CONCURRENCY = 4      # reads unanswered at once against the board server
 REFUSED = "stackshot refused this machine's token (HTTP 401)"
 SUBJECT_MAX = 300
@@ -67,7 +67,7 @@ class Unauthorized(Exception):
 
 
 class StillWorking(RuntimeError):
-    """A read given up without the server's answer (a timeout, a gateway's 504 or 524): the server is likely still at it."""
+    """A read given up unanswered (a timeout, a gateway's 504 or 524): the server is likely still at it."""
 
 
 def read_token(path: Path) -> str:
@@ -337,7 +337,7 @@ class _Read:
 
 
 async def _in_daemon_thread(fn, *args):
-    """asyncio.to_thread for a call that may block for ASK_TIMEOUT: a daemon thread, so a restart does not wait for it."""
+    """asyncio.to_thread for a call that may block for ASK_TIMEOUT: a daemon thread, so a restart does not wait."""
     loop = asyncio.get_running_loop()
     done = loop.create_future()
 
@@ -359,12 +359,12 @@ async def _in_daemon_thread(fn, *args):
 
 class BoardCache:
     """Every live session's items, served at once from the last good answer (kept in memory and in a file under the
-    state dir, so a restart has it too) and refreshed in the background once it is `period` old: however many pages poll,
-    the board is asked one round per period, CONCURRENCY sessions at a time, and one round runs at a time, whatever the
-    language. A read the server has not answered (StillWorking) keeps its slot until ASK_TIMEOUT after it was sent. A
-    session whose read fails keeps its last answer while the others are refreshed; a round in which nothing could be read
-    keeps everything, adds an error and is retried a period later. The file holds the items as text (ids, subjects, needs,
-    urls), never the token.
+    state dir, so a restart has it too) and refreshed in the background once it is `period` old: however many
+    pages poll, the board is asked one round per period, CONCURRENCY sessions at a time, and one round runs at
+    a time, whatever the language. A read the server has not answered (StillWorking) keeps its slot until
+    ASK_TIMEOUT after it was sent. A session whose read fails keeps its last answer while the others are
+    refreshed; a round in which nothing could be read keeps everything, adds an error and is retried a period
+    later. The file holds the items as text (ids, subjects, needs, urls), never the token.
 
     More than one board (`sources`: this machine's own and every one of the boards file, `sources()` above) are each asked, one after
     the other failing alone: every item carries its `board` and an id that names it (`name#7`), and the answer says per board
@@ -414,7 +414,8 @@ class BoardCache:
             async with sem:
                 sent = asyncio.get_running_loop().time()
                 try:
-                    return name, parse_items(await _in_daemon_thread(read_in, self.fetch, lang, url, token, name), src.web, src.name, multi), None
+                    body = await _in_daemon_thread(read_in, self.fetch, lang, url, token, name)
+                    return name, parse_items(body, src.web, src.name, multi), None
                 except StillWorking as e:
                     await asyncio.sleep(max(0.0, sent + ASK_TIMEOUT - asyncio.get_running_loop().time()))
                     return name, None, e
