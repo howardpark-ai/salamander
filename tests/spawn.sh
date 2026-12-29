@@ -915,26 +915,27 @@ run gamma-rec-rcv2 --project projects/foo --role front --mandate "rcv2 work" --l
 
 # THE AGENT KEY comes after the roster: the gate's own checks have just read a roster without the new name, and stackshot's next one can trail the registration too
 printf '#!/bin/sh\necho ssk_FAKEFAKEFAKE\n' > "$HOME/.local/bin/ssh"; chmod +x "$HOME/.local/bin/ssh"
-creset; fakeenv "$(uuid 46)" gamma-rec-keyed; echo gamma-rec-keyed > "$HOME/roster-lag"; KF="$HOME/.local/state/salamander/agent-keys/gamma-rec-keyed"
+rid_of() { python3 -I -c 'import json,sys; print(next((i for i,r in json.load(open(sys.argv[1]))["sessions"].items() if r.get("name")==sys.argv[2]), "none"))' "$HOME/.local/state/salamander/sessions.json" "$1"; }   # <name> → its registry id
+creset; fakeenv "$(uuid 46)" gamma-rec-keyed; echo gamma-rec-keyed > "$HOME/roster-lag"; KN=gamma-rec-keyed
 SALA_AGENT_KEY_MCP_URL=https://stackshot.example.test/mcp SALA_AGENT_KEY_PANES=gamma-rec-keyed SALA_AGENT_KEY_BOARD_HOST=board-host.example.test SALA_AGENT_KEY_ISSUE_CMD='issue {agent} {board}' \
     run gamma-rec-keyed --role keyed --mandate "keyed work" --lane subscription-1
-[ "$RC" = 0 ] && [ -s "$KF.key" ] && [ ! -e "$HOME/roster-lag" ] && ok "agent key: a name just registered is waited for on the roster, and the pane's key is there before it launches" || bad "agent key after roster: rc=$RC $(grep gamma-rec-keyed "$HOME/.local/state/salamander/lanes.log") — $OUT"
+KF="$HOME/.local/state/salamander/agent-keys/$(rid_of "$KN")"; [ "$RC" = 0 ] && [ -s "$KF.key" ] && [ ! -e "$HOME/roster-lag" ] && ok "agent key: a name just registered is waited for on the roster, and the pane's key is there before it launches" || bad "agent key after roster: rc=$RC $(grep gamma-rec-keyed "$HOME/.local/state/salamander/lanes.log") — $OUT"
 LAUNCH=$(tmux capture-pane -J -p -S - -t =gamma-rec-keyed:0 2>&1)
 has "$LAUNCH" "--mcp-config $KF.mcp.json" && ok "agent key: claude is launched with the pane's config file" || bad "agent key launch line: $LAUNCH"
 tmux kill-session -t =gamma-rec-keyed 2>/dev/null
 # two publish timers can put the name on the roster about two minutes late. The wait's own sleep only moves the shell's clock here, so 3 s polls cost no wall time
 sleep() { if [ "${FUNCNAME[1]:-}" = spawn_await_roster ]; then SECONDS=$((SECONDS + $1)); else command sleep "$@"; fi; }
 export -f sleep
-creset; fakeenv "$(uuid 47)" gamma-rec-late; echo "gamma-rec-late 40" > "$HOME/roster-lag"; KF="$HOME/.local/state/salamander/agent-keys/gamma-rec-late"
+creset; fakeenv "$(uuid 47)" gamma-rec-late; echo "gamma-rec-late 40" > "$HOME/roster-lag"; KN=gamma-rec-late
 SALA_AGENT_KEY_MCP_URL=https://stackshot.example.test/mcp SALA_AGENT_KEY_PANES=gamma-rec-late SALA_AGENT_KEY_BOARD_HOST=board-host.example.test SALA_AGENT_KEY_ISSUE_CMD='issue {agent} {board}' \
     run gamma-rec-late --role late --mandate "late work" --lane subscription-1
 LAUNCH=$(tmux capture-pane -J -p -S - -t =gamma-rec-late:0 2>&1)
-[ "$RC" = 0 ] && [ -s "$KF.key" ] && [ ! -e "$HOME/roster-lag" ] && has "$LAUNCH" "--mcp-config $KF.mcp.json" && ok "agent key: a name the roster places after more than 90 s of polls still gets its key and launch line" || bad "agent key placed late: rc=$RC $(grep gamma-rec-late "$HOME/.local/state/salamander/lanes.log") — $LAUNCH"
+KF="$HOME/.local/state/salamander/agent-keys/$(rid_of "$KN")"; [ "$RC" = 0 ] && [ -s "$KF.key" ] && [ ! -e "$HOME/roster-lag" ] && has "$LAUNCH" "--mcp-config $KF.mcp.json" && ok "agent key: a name the roster places after more than 90 s of polls still gets its key and launch line" || bad "agent key placed late: rc=$RC $(grep gamma-rec-late "$HOME/.local/state/salamander/lanes.log") — $LAUNCH"
 tmux kill-session -t =gamma-rec-late 2>/dev/null
-creset; fakeenv "$(uuid 48)" gamma-rec-never; echo "gamma-rec-never 1000" > "$HOME/roster-lag"; KF="$HOME/.local/state/salamander/agent-keys/gamma-rec-never"
+creset; fakeenv "$(uuid 48)" gamma-rec-never; echo "gamma-rec-never 1000" > "$HOME/roster-lag"; KN=gamma-rec-never
 SALA_AGENT_KEY_MCP_URL=https://stackshot.example.test/mcp SALA_AGENT_KEY_PANES=gamma-rec-never SALA_AGENT_KEY_BOARD_HOST=board-host.example.test SALA_AGENT_KEY_ISSUE_CMD='issue {agent} {board}' \
     run gamma-rec-never --role never --mandate "never work" --lane subscription-1
-[ "$RC" = 0 ] && [ ! -e "$KF.key" ] && tmux has-session -t =gamma-rec-never 2>/dev/null && grep gamma-rec-never "$HOME/.local/state/salamander/lanes.log" | grep -q "the pane launches without its key: .*the roster does not place gamma-rec-never" \
+KF="$HOME/.local/state/salamander/agent-keys/$(rid_of "$KN")"; [ "$RC" = 0 ] && [ "${KF##*/}" != none ] && [ ! -e "$KF.key" ] && tmux has-session -t =gamma-rec-never 2>/dev/null && grep gamma-rec-never "$HOME/.local/state/salamander/lanes.log" | grep -q "the pane launches without its key: .*the roster does not place gamma-rec-never" \
     && ok "agent key: a name the roster never places ends the wait, and the pane launches without its key, logged" || bad "agent key never placed: rc=$RC $(grep gamma-rec-never "$HOME/.local/state/salamander/lanes.log") — $OUT"
 tmux kill-session -t =gamma-rec-never 2>/dev/null; unset -f sleep; rm -f "$HOME/roster-lag" "$HOME/.local/bin/ssh"
 # A SUB-PAGE (or a page with a hub: line) is no hub page: stackshot keeps the agents map on the hub page and answers a 400 for any other. The spawn lists the agent on the hub page, before any pane

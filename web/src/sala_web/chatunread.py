@@ -121,7 +121,7 @@ def _read(root: Path, session: str) -> dict | None:
         raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str) and (r.get("kind") not in ("void", "claim") or isinstance(r.get("ref"), str))]
         memo = {} if kept is None else kept["memo"]
         rows = CS._fold(raw)
-        replies = _replies(raw, session, memo, rows)
+        replies = _replies(raw, memo, rows)
     except Exception as e:
         _remember_bad(key, sig, e)
         raise StoreUnreadable(type(e).__name__) from e
@@ -153,8 +153,8 @@ def _input(r: dict) -> tuple[str, bool, bool]:
     return "human", False, False
 
 
-def _replies(raw: list[dict], session: str, memo: dict | None = None, rows: list[dict] | None = None) -> list[dict]:
-    """The replies of `session` that the chat draws, oldest first: a store line from the session (to the owner or to sessions only: the turn decides what it is,
+def _replies(raw: list[dict], memo: dict | None = None, rows: list[dict] | None = None) -> list[dict]:
+    """The replies the chat draws of one session's lines `raw`, oldest first: a store line from the session (to the owner or to sessions only: the turn decides what it is,
     as in the transcript), status ok (a voided line is refused), not `covered` by a send of its turn and not `unsent` (the chat session's own, send-only), that the screen does not hide as a void reply (chatview.void_ids, chatkeep.is_void). Each is
     {"id", "ts", "body", "by", "scheduled", "sent"}: `sent` is a line `sala chat send` wrote (it has `send` too, its kind, and is never a void reply), `by` is who started the turn it answers ("human" or "other"), `scheduled` whether that was a scheduled turn, or the line is a scheduled turn's summary sent on a later one (`summary_of`). The turns
     are told as chatturns._turns_of tells them: an input line of the owner opens a turn (or takes an open one), a delivered line opens one only when none is open,
@@ -182,7 +182,7 @@ def _replies(raw: list[dict], session: str, memo: dict | None = None, rows: list
                 live = True                                 # a hook's follow-up: the same turn goes on
             else:
                 by, scheduled, live, replied, have = "other", sched, True, False, True
-        elif r["from"] == session:
+        elif CS.own_line(r):
             live, replied = False, True                     # a reply of the session closes its turn
             ts = r.get("ts")
             if r["status"] != "ok" or r["id"] in hidden or r.get("covered") or r.get("unsent") or type(ts) is not int or ts > horizon:

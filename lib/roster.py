@@ -93,12 +93,26 @@ class Seat:
         return self.prefix or stem_of(self.namer())
 
 
+def _chat_now(value):
+    """SALA_CHAT_SESSION as a name: it may hold a registry id (lib/sessions.py setting_row). The value itself when it is none, or the registry cannot be read."""
+    if not re.fullmatch(r"[0-9a-f-]{8,}", value):
+        return value
+    import sessions
+    state = os.environ.get("SALA_STATE_DIR") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "salamander")
+    try:
+        with open(os.environ.get("SALA_SESSIONS_FILE") or os.path.join(state, "sessions.json"), encoding="utf-8") as f:
+            row = sessions.setting_row(json.load(f)["sessions"], value)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return value
+    return (row or {}).get("name") or value
+
+
 class Seats:
     """The lookups of one command: each board's roster is read once. READER names the caller in the fallback's log line."""
 
     def __init__(self, reader, chat=None):
         self.reader = reader
-        self.chat = os.environ.get("SALA_CHAT_SESSION", "") if chat is None else chat
+        self.chat = _chat_now(os.environ.get("SALA_CHAT_SESSION", "")) if chat is None else chat
         self._boards = {}
         self._roles = None
 

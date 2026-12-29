@@ -116,8 +116,8 @@ run rename sala-test-alpha "bad name"
 echo "== the run: the records follow the name, nothing is woken, no tmux session is made"
 SALA_CONFIG="$CFGM" run rename sala-test-alpha sala-test-alpha-main
 [ "$RC" = 0 ] && has "$OUT" "✅ 'sala-test-alpha' is now 'sala-test-alpha-main'" && ! has "$OUT" "⚠" && ok "rename of the sleeper: done, no warning" || bad "rename alpha: rc=$RC — $OUT"
-has "$OUT" "moved the setting(s) SALA_PSET_TARGET" && [ "$(slurp "$CFGM")" = "$(printf 'SALA_PSET_TARGET=sala-test-alpha-main\nSALA_HELP_SESSION="sala-test-alpha-x"\n')" ] \
-    && [ "$(cut -f3 "$SALA_SLEEP_LOG" | paste -sd,)" = "sala-test-alpha-main,sala-test-alpha-x" ] && ok "the sleeper's setting and sleep.log row follow the name; the prefix-sharing name is untouched" || bad "moves: $OUT / $(slurp "$CFGM") / $(slurp "$SALA_SLEEP_LOG")"
+has "$OUT" "moved the setting(s) SALA_PSET_TARGET" && sid=$(sessions_py live-id sala-test-alpha-main) && [ -n "$sid" ] && [ "$(slurp "$CFGM")" = "$(printf 'SALA_PSET_TARGET=%s\nSALA_HELP_SESSION="sala-test-alpha-x"\n' "$sid")" ] \
+    && [ "$(cut -f3 "$SALA_SLEEP_LOG" | paste -sd,)" = "sala-test-alpha-main,sala-test-alpha-x" ] && ok "the sleeper's setting becomes its id and its sleep.log row follows the name; the prefix-sharing name is untouched" || bad "moves: $OUT / $(slurp "$CFGM") / $(slurp "$SALA_SLEEP_LOG")"
 [ "$(tmuxnames)" = "$TM0" ] && ! hastmux sala-test-alpha && ! hastmux sala-test-alpha-main && ok "no tmux session was made under either name (the sessions are as before)" || bad "tmux sessions: $(tmuxnames) vs $TM0"
 [ -z "$(row sala-test-alpha)" ] && [ "$(sidecar_uuid_for_session sala-test-alpha-main)" = "$UA" ] && [ "$(row sala-test-alpha-main | cut -f2,4)" = "$(printf '%s\t%s' "$UA" "$HOME/work")" ] && ok "the map row moved to the new name with the same conversation id and directory" || bad "rows: $(cat "$MAP")"
 [ -z "$(sidecar_uuid_for_session sala-test-alpha)" ] && ! is_sleeping sala-test-alpha && ok "the old name no longer resolves (no id, not asleep)" || bad "old name still resolves: $(sidecar_uuid_for_session sala-test-alpha)"

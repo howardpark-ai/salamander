@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import json
 import os
 import re
@@ -176,11 +177,40 @@ def log_dir() -> Path:
     return Path.home() / (sala_setting("SALA_LOG_DIR") or ".claude")
 
 
+def _session_named(setting: str) -> str:
+    """A setting that names one session holds its registry id or its name: an id gives the name its session has now,
+    anything else is the value itself, "" when it is no session reference at all. The rule is lib/sessions.py
+    setting_row's. Read on each call: a rename changes the answer."""
+    v = sala_setting(setting).strip()
+    if not SESSION_NAME_RE.fullmatch(v):
+        return ""
+    if not re.fullmatch(r"[0-9a-f-]{8,}", v):
+        return v
+    state = Path(os.environ.get("SALA_WEB_SALA_STATE") or _state_home() / "salamander")
+    path = Path(os.environ.get("SALA_SESSIONS_FILE") or state / "sessions.json")
+    try:
+        st = path.stat()
+    except OSError:
+        return v
+    return _name_of_id(path, (st.st_mtime_ns, st.st_size, st.st_ino), v)
+
+
+# asked once per session on a listing: the registry is parsed again only once it is rewritten
+@functools.lru_cache(maxsize=16)
+def _name_of_id(path: Path, stamp: tuple[int, int, int], v: str) -> str:
+    from . import sessionref, sessions      # here, not at the top: both import this module
+    live = [r for r in sessions.load_registry_rows(path) if r.get("state") == "live"]
+    if any(r.get("name") == v for r in live):
+        return v
+    found = [r for r in live if sessionref.names_id(r["id"], v)]
+    return found[0].get("name") or v if len(found) == 1 else v
+
+
 def help_session() -> str:
-    """The session the overview's Get Help chip opens: sala's setting SALA_HELP_SESSION, one session name (letters, digits, dot,
-    underscore, dash; at most 64); the capture (chatcapture.chat_transcript) also takes the session's registry id or a unique prefix of it. "" (the default, and any other value) = the page shows no Get Help chip. Read on each call."""
-    v = sala_setting("SALA_HELP_SESSION").strip()
-    return v if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", v) else ""
+    """The session the overview's Get Help chip opens: sala's setting SALA_HELP_SESSION, a session's registry id or
+    name (`_session_named`), as the name it has now. "" (the default, and any other value) = the page shows no
+    Get Help chip."""
+    return _session_named("SALA_HELP_SESSION")
 
 
 def said_vouch() -> bool:
@@ -193,10 +223,10 @@ SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 def chat_session() -> str:
-    """The one session that is the owner's chat: sala's setting SALA_CHAT_SESSION, one session name (letters, digits, dot, underscore,
-    dash; at most 64). "" (the default, and any other value) = nothing is configured: no entry, no strip, and /chat opens the main page. Read on each call."""
-    v = sala_setting("SALA_CHAT_SESSION").strip()
-    return v if SESSION_NAME_RE.fullmatch(v) else ""
+    """The one session that is the owner's chat: sala's setting SALA_CHAT_SESSION, a session's registry id or name
+    (`_session_named`), as the name it has now. "" (the default, and any other value) = nothing is configured: no entry,
+    no strip, and /chat opens the main page."""
+    return _session_named("SALA_CHAT_SESSION")
 
 
 # the longest name the page's profile sheet takes (routes_profile.py): what the phone header's pill shows whole beside the avatar

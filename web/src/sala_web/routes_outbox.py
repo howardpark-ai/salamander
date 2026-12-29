@@ -54,15 +54,15 @@ def _renamed(body: dict, asked: str, s: S.Session | None) -> dict:
 async def list_doc(st, session_named, asked: str) -> dict:
     """GET /api/outbox/{name}'s answer; the page's stream carries the same (routes_stream.py)."""
     s = await session_named(asked)
-    name = OB.key_of(s) if s else asked     # the list is kept under the session's id (outbox.key_of)
-    return _renamed({"ok": True, "messages": OB.public(st.outbox.entries(name)), "version": st.outbox.version(name)}, asked, s)
+    key = OB.key_of(s) if s else asked     # the list is kept under the session's id (outbox.key_of)
+    return _renamed({"ok": True, "messages": OB.public(st.outbox.entries(key)), "version": st.outbox.version(key)}, asked, s)
 
 
 def routes(st, settings, upload_path, session_named, message_view, enqueue, readiness, release, track, box_kept, box_emptied, own_pane,
            answer_dialog, log_cleared, take_back_wait, take_back_line_wait, take_back_line_poll, line_patience) -> list[Route]:
     def _outbox_name(request: Request) -> str | None:
-        name = request.path_params.get("name", "")
-        return name if isinstance(name, str) and 0 < len(name) <= 200 else None
+        ref = request.path_params.get("name", "")
+        return ref if isinstance(ref, str) and 0 < len(ref) <= 200 else None
 
     def _text_and_uploads(body: object, peer: bool) -> tuple[str, list[str], list[Path]] | Response:
         if not isinstance(body, dict):
@@ -108,22 +108,22 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         return CK.client_from_user_agent(request.headers.get("user-agent"), request.headers.get("x-sala-build"))
 
     async def outbox_get(request: Request) -> Response:
-        name = _outbox_name(request)
-        if not name:
+        asked = _outbox_name(request)
+        if not asked:
             return _err(404, "no such session")
-        return JSONResponse(await list_doc(st, session_named, name), headers={"Cache-Control": "no-store"})
+        return JSONResponse(await list_doc(st, session_named, asked), headers={"Cache-Control": "no-store"})
 
     cid_turns: dict[tuple[str, str], list] = {}     # (session, cid) -> [lock, holders]: posts that carry one cid take turns, so the second finds the first one's entry
 
     @contextlib.asynccontextmanager
-    async def _one_at_a_time(name: str, cid: str | None):
+    async def _one_at_a_time(key: str, cid: str | None):
         """A page that posts twice at once with one cid (a retry racing its first try) is one message: the second waits for the first to be stored and held,
         then finds its entry (outbox.add) and skips the store. Lock order: this turn, then the store's file lock inside CST.write_input; outbox.add holds only
         its own short lock. A post without a cid takes no turn."""
         if not cid:
             yield
             return
-        slot = cid_turns.setdefault((name, cid), [asyncio.Lock(), 0])
+        slot = cid_turns.setdefault((key, cid), [asyncio.Lock(), 0])
         slot[1] += 1
         try:
             async with slot[0]:
@@ -131,7 +131,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         finally:
             slot[1] -= 1
             if slot[1] == 0:
-                cid_turns.pop((name, cid), None)
+                cid_turns.pop((key, cid), None)
 
     async def outbox_post(request: Request) -> Response:
         """A message from a page. 200 {ok, message, messages}: `message.state` says where it is (held with its reason, queued, delivered or failed);
@@ -142,11 +142,11 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(403, "cross-origin request refused")
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
             return _err(415, "this takes application/json")
-        name = _outbox_name(request)
-        s = await session_named(name) if name else None
+        asked = _outbox_name(request)
+        s = await session_named(asked) if asked else None
         if not s:
             return _err(404, "no session with that name", why="notLive")
-        asked, name = name, OB.key_of(s)     # the list is kept under the session's id; the chat store (chatstore.py) still by the session's name
+        key = OB.key_of(s)     # the list and the chat store (chatstore.write_stem) are kept under the session's id
         try:
             body = await request.json()
         except ValueError:
@@ -169,13 +169,13 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             # It goes in BEFORE enqueue: the session's prompt hook may fire while enqueue types the text in, and it claims a web line it finds instead of storing a second one
             # A page that asks again with the same cid gets the entry it already has (outbox.add), so it is not stored a second time
             # st.outbox.posting: until the entry holds the line's id, the thread does not draw that line (outbox.not_read)
-            async with _one_at_a_time(name, cid):
-                with st.outbox.posting(name) as noted:
-                    retry = bool(cid) and any(e.get("cid") == cid for e in st.outbox.entries(name))
+            async with _one_at_a_time(key, cid):
+                with st.outbox.posting(key) as noted:
+                    retry = bool(cid) and any(e.get("cid") == cid for e in st.outbox.entries(key))
                     stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, s.name, text, "web", TZ.zone(), None,
                                                                             [(str(p), p.parent == settings.uploads_dir) for p in paths], noted=noted) if CST.enabled() and not retry else None
                     try:
-                        view = await enqueue(name, s, CK.stamp(text, client, int(stored.rsplit(":", 1)[1]) if stored else None), names, cid, stored,
+                        view = await enqueue(key, s, CK.stamp(text, client, int(stored.rsplit(":", 1)[1]) if stored else None), names, cid, stored,
                                              plain=is_peer(request.scope))
                     except Exception:
                         if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
@@ -183,7 +183,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                         raise
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}", why="tmux")
-        return JSONResponse(_renamed({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, asked, s), headers={"Cache-Control": "no-store"})
+        return JSONResponse(_renamed({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(key))}, asked, s), headers={"Cache-Control": "no-store"})
 
     async def _void_line(session: str, line: str) -> None:
         await run_in_threadpool(CST.safely, CST.append, settings.sala_state_dir, session, frm="user", to=session, kind="void", ref=line, src="web", zone=TZ.zone())
@@ -193,19 +193,19 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if pane and (prev := st.last_sent.get(pane)) and prev[0] == sig:
             del st.last_sent[pane]
 
-    def _too_late(name: str, e: dict) -> Response:
+    def _too_late(key: str, e: dict) -> Response:
         said = {OB.DELIVERED: "the session already has that message",
                 OB.QUEUED: "the session has already taken that message from its queue"}.get(
                     e["state"], "that message is already in the session's input, and sala can not take it back from there")
         return JSONResponse({"ok": False, "tooLate": True, "state": e["state"], "error": f"too late: {said}; nothing was changed",
-                             "message": message_view(name, e["id"])}, status_code=409)
+                             "message": message_view(key, e["id"])}, status_code=409)
 
-    def _busy(name: str, mid: str, why: str, changed: bool = False) -> Response:
+    def _busy(key: str, mid: str, why: str, changed: bool = False) -> Response:
         """A queued message that can not be taken back now: 409 busy, with why. nothing was changed unless `changed` says the Up went in."""
-        e = st.outbox.get(name, mid)
+        e = st.outbox.get(key, mid)
         tail = "the message is kept as failed; check the terminal" if changed else "nothing was changed"
         return JSONResponse({"ok": False, "busy": True, "state": e["state"] if e else None, "error": f"busy: {why}; {tail}",
-                             "message": message_view(name, mid)}, status_code=409)
+                             "message": message_view(key, mid)}, status_code=409)
 
     def _pane_busy_why(reason: str) -> str:
         return {"dialog": "a dialog is open in the pane", "draft": "the pane's input line holds text",
@@ -234,11 +234,11 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
     def _same_run(s: S.Session, e: dict) -> bool:
         return e.get("pid") in (None, s.pid) and e.get("sessionId") in ("", None, s.session_id)
 
-    def _typed_lately(name: str, s: S.Session) -> list[dict]:
+    def _typed_lately(key: str, s: S.Session) -> list[dict]:
         """What sala typed into this session's pane in the last LINE_PATIENCE s: outbox messages (a delivered one too, so that its line
         is not taken for a later one with the same words) and what api/s/<pid>/send typed."""
         since = int(time.time() * 1000) - int(line_patience() * 1000)
-        typed = [e for e in st.outbox.entries(name) if e["state"] in (OB.QUEUED, OB.DELIVERED) and _same_run(s, e)]
+        typed = [e for e in st.outbox.entries(key) if e["state"] in (OB.QUEUED, OB.DELIVERED) and _same_run(s, e)]
         typed += [{**d, "id": f"direct-{i}", "state": None} for i, d in enumerate(st.typed_direct.get(s.pane_id, []))
                   if d["sessionId"] == s.session_id]
         return [e for e in typed if (e.get("sentAt") or 0) > since]
@@ -259,7 +259,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         return [e for e in left if e["id"] not in shown
                 and not any(t >= e["sentAt"] - OB.SLACK_MS and c == OB.norm_text(e["text"]).lstrip("! ") for t, c in commands)]
 
-    async def _not_in_queue(name: str, s: S.Session, pane: str, e: dict) -> Response | None:
+    async def _not_in_queue(key: str, s: S.Session, pane: str, e: dict) -> Response | None:
         """A queued message that no transcript line ever showed, long after it was typed (the pane's queue does not hold it, and it was not
         read): the Enter did not submit it, so it is at most plain text in the input line, never something an Up could take back. Waiting
         for the CLI would wait forever, so the message is let go: marked withdrawn and None returned (an Edit types it again), after the
@@ -267,18 +267,18 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         line the keys cannot clear, is busy with nothing withdrawn. Called with the pane's locks held; presses no Up."""
         captured = await T.capture(settings, pane)
         if T.overlay(captured):
-            return _busy(name, e["id"], _pane_busy_why("dialog"))
+            return _busy(key, e["id"], _pane_busy_why("dialog"))
         state, box = T.input_box(captured)
         if state == "text" and T.retry_matches(box, e["text"], *T.box_hidden(captured)):
             log_cleared(s, T.shown_text(box))
             ok, why = await T.clear_box(settings, pane)
             if not ok:
-                return _busy(name, e["id"], f"the message is in the pane's input line and it could not be cleared ({why})")
-        st.outbox.update(name, e["id"], state=OB.WITHDRAWN, reason=None, detail="")      # as a take-back leaves it: the caller's withdraw finds it done
-        log.info("outbox: %s: a queued message no transcript line shows is let go (it is not in the pane's queue)", name)
+                return _busy(key, e["id"], f"the message is in the pane's input line and it could not be cleared ({why})")
+        st.outbox.update(key, e["id"], state=OB.WITHDRAWN, reason=None, detail="")      # as a take-back leaves it: the caller's withdraw finds it done
+        log.info("outbox: %s: a queued message no transcript line shows is let go (it is not in the pane's queue)", key)
         return None
 
-    async def _take_back(name: str, s: S.Session, mid: str) -> Response | None:
+    async def _take_back(key: str, s: S.Session, mid: str) -> Response | None:
         """Take a queued message back out of the pane's queue, so that its owner can cancel or edit it. The CLI can not drop one queued
         message: one Up pulls its whole queue into the input box. So, with the pane's locks held from the first look to the last resend (no
         other send of sala-web's can come between): every message sala typed lately must show in the transcript (the CLI may hold one whose
@@ -299,57 +299,57 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         kept and never sent again by sala."""
         pane = s.pane_id
         if not pane or s.sleeping or not s.pid:
-            return _busy(name, mid, _pane_busy_why("pane"))
-        async with st.pump_locks.setdefault(name, asyncio.Lock()), st.send_locks.setdefault(pane, asyncio.Lock()):
+            return _busy(key, mid, _pane_busy_why("pane"))
+        async with st.pump_locks.setdefault(key, asyncio.Lock()), st.send_locks.setdefault(pane, asyncio.Lock()):
             deadline = time.monotonic() + take_back_line_wait()
             while True:
-                await track(name, s)    # a message the transcript already shows is the session's
-                e = st.outbox.get(name, mid)
+                await track(key, s)    # a message the transcript already shows is the session's
+                e = st.outbox.get(key, mid)
                 if e is None:
                     return _err(404, "no such message")
                 if e["state"] in (OB.HELD, OB.FAILED, OB.WITHDRAWN):
                     return None      # not in the pane (any more): the caller withdraws it
                 if e["state"] != OB.QUEUED:
-                    return _too_late(name, e)
-                queued = sorted((x for x in st.outbox.entries(name) if x["state"] == OB.QUEUED and _same_run(s, x)), key=lambda x: x.get("sentAt") or 0)
+                    return _too_late(key, e)
+                queued = sorted((x for x in st.outbox.entries(key) if x["state"] == OB.QUEUED and _same_run(s, x)), key=lambda x: x.get("sentAt") or 0)
                 if mid not in {x["id"] for x in queued}:
-                    return _busy(name, mid, "the message went to an earlier run of this session")
+                    return _busy(key, mid, "the message went to an earlier run of this session")
                 path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
                 if path is None:
-                    return _busy(name, mid, "the session's transcript can not be read to find its queue")
+                    return _busy(key, mid, "the session's transcript can not be read to find its queue")
                 uploaded = "a queued message has an upload, which can not be taken back"    # its queue line holds a file path too
-                if not await _unshown(path, s, _typed_lately(name, s)):
+                if not await _unshown(path, s, _typed_lately(key, s)):
                     break
                 if time.monotonic() >= deadline:      # an Up now could pull a message nothing here knows to be in the queue
-                    return _busy(name, mid, "a message just typed into the pane is not in the transcript yet; try again in a few seconds")
+                    return _busy(key, mid, "a message just typed into the pane is not in the transcript yet; try again in a few seconds")
                 await asyncio.sleep(take_back_line_poll())
             # the queue this process holds: every line since it started (else since the oldest queued message), and where the file ends now
             since = (s.started_at or min(x.get("sentAt") or 0 for x in queued)) - OB.SLACK_MS
             mark, ops = await run_in_threadpool(OB.snapshot_ops, path, since, OB.TAKE_BACK_MAX_BYTES)
             wanted, foreign = OB.match_queue(OB.queue_items(ops), queued)
             if e["uploads"] and (mid in {i for i, _t in wanted} or OB.upload_in_queue(OB.queue_items(ops), e)):      # waiting in the CLI's queue: its file's path can not be put back, no Up is pressed
-                return _busy(name, mid, "the message has an upload, which can not be pulled back out of the queue while Claude has not read it "
+                return _busy(key, mid, "the message has an upload, which can not be pulled back out of the queue while Claude has not read it "
                              "(no key was pressed and nothing was sent again); wait until Claude has read it")
             if mid not in {i for i, _t in wanted}:
                 seen = [o for o in ops if o["text"] == OB.norm_text(e["text"]) and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]
                 if any(o["op"] == "enqueue" for o in seen):
-                    return _too_late(name, e)
+                    return _too_late(key, e)
                 joined = [o for o in ops if o["op"] == "enqueue" and OB.norm_text(e["text"]) in o["text"]
                           and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]      # queued together with another: its line holds this text
                 if joined:
-                    return _busy(name, mid, "the pane's queue does not show the message")
-                return await _not_in_queue(name, s, pane, e)
+                    return _busy(key, mid, "the pane's queue does not show the message")
+                return await _not_in_queue(key, s, pane, e)
             if foreign:
-                return _busy(name, mid, uploaded if any(x["uploads"] for x in queued)
+                return _busy(key, mid, uploaded if any(x["uploads"] for x in queued)
                              else "the pane's queue holds something sala can not take back and send again")
             pulled = [i for i, _t in wanted]
             if any(x["uploads"] for x in queued if x["id"] in pulled):
-                return _busy(name, mid, uploaded)
+                return _busy(key, mid, uploaded)
             reason, detail = await readiness(s, pane)
             if reason is None:
-                box_emptied(name, pane)
-            elif reason == "draft" and box_kept(name, pane):
-                return _busy(name, mid, "the pane's input line holds text an earlier take-back left there; check the terminal")
+                box_emptied(key, pane)
+            elif reason == "draft" and box_kept(key, pane):
+                return _busy(key, mid, "the pane's input line holds text an earlier take-back left there; check the terminal")
             if reason == "draft":      # text in the input line is not the owner's: kept in the log and cleared, as before a send
                 log_cleared(s, detail)
                 try:
@@ -358,11 +358,11 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     pass
                 reason, detail = await readiness(s, pane)
             if reason is not None:
-                return _busy(name, mid, _pane_busy_why(reason))
+                return _busy(key, mid, _pane_busy_why(reason))
 
             def settle(ids, state: str, **fields) -> None:
                 for i in ids:
-                    st.outbox.update(name, i, state=state, **fields)
+                    st.outbox.update(key, i, state=state, **fields)
 
             unsent = {"reason": None, "detail": "", "pasted": False, "sentAt": None, "pid": None, "procStart": None}
             try:
@@ -371,30 +371,30 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     # the last look, with nothing between it and the key: an Up into a box with text would not bring the queue back whole
                     if T.input_box(await T.capture(settings, pane))[0] != "empty":
                         settle(pulled, OB.QUEUED)
-                        return _busy(name, mid, "the pane's input line was not empty just before the take-back")
+                        return _busy(key, mid, "the pane's input line was not empty just before the take-back")
                     await T.send_take_back_key(settings, pane, "Up")
                 except T.TmuxError as ex:
                     settle(pulled, OB.QUEUED)
-                    return _busy(name, mid, f"the key could not be sent ({str(ex)[:120]})")
+                    return _busy(key, mid, f"the key could not be sent ({str(ex)[:120]})")
                 popped, taken, left, extra, ops, captured = await _watch_take_back(path, pane, mark, wanted)
                 state, box = T.input_box(captured)
                 if not popped and not taken and not extra and state != "text":
                     settle(pulled, OB.QUEUED)
                     if state != "empty":      # a box that can not be seen may hold them: the sender does not clear what it finds there
-                        st.outbox.update(name, mid, keptBox=pane)
-                    return _busy(name, mid, "the Up took nothing back")
+                        st.outbox.update(key, mid, keptBox=pane)
+                    return _busy(key, mid, "the Up took nothing back")
                 settle(taken, OB.QUEUED)       # the session's now: the transcript check marks them delivered
                 if mid in popped:
                     settle([mid], OB.WITHDRAWN, reason=None, detail="")
                 extras: list[str] = []
                 for text in extra:      # queued but not in the look's queue: it came back too, so it is typed again
-                    known = next((x["id"] for x in st.outbox.entries(name) if x["state"] == OB.QUEUED and x["id"] not in pulled + extras
+                    known = next((x["id"] for x in st.outbox.entries(key) if x["state"] == OB.QUEUED and x["id"] not in pulled + extras
                                   and OB.norm_text(x["text"]) == OB.norm_text(text)), None)
                     # a listed message whose enqueue line was written late is held in its own place; another joins at the end, as it was typed
-                    extras.append(known or st.outbox.add(name, text, [])[0]["id"])
+                    extras.append(known or st.outbox.add(key, text, [])[0]["id"])
                 # sala's other messages that no line speaks of: the Up may have pulled them too
                 others = [x for x in await _unshown(path, s, queued) if x["id"] not in pulled + extras
-                          and st.outbox.get(name, x["id"])["state"] == OB.QUEUED]
+                          and st.outbox.get(key, x["id"])["state"] == OB.QUEUED]
                 back = [i for i in popped if i != mid] + extras      # list order is the order they were typed
                 shown = T.shown_text(box) if state == "text" else ""
                 above, below = T.box_hidden(captured) if state == "text" else (False, False)
@@ -406,9 +406,9 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                 if state == "text" and (folded or above) and not below:
                     named = dict(wanted)
                     order = OB.pop_order(ops, [(i, named[i]) for i in popped] + [(i, OB.norm_text(t)) for i, t in zip(extras, extra)])
-                    matched = order is not None and OB.box_matches(shown, [st.outbox.get(name, i)["text"] for i in order], above)
+                    matched = order is not None and OB.box_matches(shown, [st.outbox.get(key, i)["text"] for i in order], above)
                     if matched and above:      # rows out of view: only when no message typed lately may be among them unnamed
-                        unshown = await _unshown(path, s, _typed_lately(name, s))
+                        unshown = await _unshown(path, s, _typed_lately(key, s))
                         matched = not left and not others and not [x for x in unshown if x["id"] not in extras]
                 whole = state == "empty" or matched or (seen_all and not folded)
                 if not whole:
@@ -416,17 +416,17 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                         log_cleared(s, shown, "leaving")
                     lost = back + left + [x["id"] for x in others]
                     if not lost and mid not in popped and shown:      # nothing of sala's to hang it on: what can be seen is kept
-                        lost = [st.outbox.add(name, shown, [])[0]["id"]]
+                        lost = [st.outbox.add(key, shown, [])[0]["id"]]
                     settle(lost, OB.FAILED, why="takeBackUnread", error=TAKE_BACK_UNREAD, keptBox=pane, **unsent)
-                    st.outbox.update(name, mid, keptBox=pane)      # on disk, so that no sender clears this line, even after a restart
+                    st.outbox.update(key, mid, keptBox=pane)      # on disk, so that no sender clears this line, even after a restart
                     if mid in popped:      # the answer says withdrawn, and the message is in that line too: told on the page, with its text
-                        x, _new = st.outbox.add(name, st.outbox.get(name, mid)["text"], [])
-                        st.outbox.update(name, x["id"], state=OB.FAILED, why="takeBackStillThere",
+                        x, _new = st.outbox.add(key, st.outbox.get(key, mid)["text"], [])
+                        st.outbox.update(key, x["id"], state=OB.FAILED, why="takeBackStillThere",
                                          error=TAKE_BACK_STILL_THERE, keptBox=pane)
                     log.warning("outbox: %s: the input box could not be read whole after a take-back; left as it is, %d messages failed, text kept",
-                                name, len(lost))
+                                key, len(lost))
                 else:
-                    cands = ([st.outbox.get(name, i)["text"] for i in popped] + extra + [st.outbox.get(name, i)["text"] for i in left]
+                    cands = ([st.outbox.get(key, i)["text"] for i in popped] + extra + [st.outbox.get(key, i)["text"] for i in left]
                              + [x["text"] for x in others])
                     # a box that matched leaves nothing over, and nothing else of sala's can be in it
                     found, rest = ([False] * len(cands), []) if matched else OB.box_parts(shown, cands)
@@ -436,7 +436,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     keep = bool(left)      # whether the box's text goes into the cleared-text log before it is cleared
                     # nothing was queued any more: the Up recalls an old prompt, which is no lost text when the session has it
                     if rest and not (popped or extra or left or any(found)):
-                        had = {OB.norm_text(st.outbox.get(name, i)["text"]) for i in taken}
+                        had = {OB.norm_text(st.outbox.get(key, i)["text"]) for i in taken}
                         rest = [x for x in rest if OB.norm_text(x) not in had]
                         if rest:
                             keep = True
@@ -446,11 +446,11 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     if shown and (keep or rest or above):      # rows out of view were never read: what could be seen is logged
                         log_cleared(s, shown)
                     for text in rest:
-                        x, _new = st.outbox.add(name, text, [])
-                        st.outbox.update(name, x["id"], state=OB.FAILED, why="takeBackStray", error=TAKE_BACK_STRAY)
+                        x, _new = st.outbox.add(key, text, [])
+                        st.outbox.update(key, x["id"], state=OB.FAILED, why="takeBackStray", error=TAKE_BACK_STRAY)
                     if rest:
                         log.warning("outbox: %s: %d pieces of text in the input box after a take-back are no message taken back; kept as failed",
-                                    name, len(rest))
+                                    key, len(rest))
                     # all the box holds is accounted for: typed again below, kept as failed, or the session's already
                     if state == "text":
                         try:
@@ -458,22 +458,22 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                         except T.TmuxError as ex:
                             ok, why = False, str(ex)[:200]
                         if not ok:
-                            log.warning("outbox: %s: the input box was not cleared after a take-back (%s); the sender clears it before it sends", name, why)
+                            log.warning("outbox: %s: the input box was not cleared after a take-back (%s); the sender clears it before it sends", key, why)
                 if left:
-                    log.warning("outbox: %s: a take-back could not be confirmed for %d messages; failed, text kept", name, len(left))
-                await release(name, s, locked=True)
+                    log.warning("outbox: %s: a take-back could not be confirmed for %d messages; failed, text kept", key, len(left))
+                await release(key, s, locked=True)
             finally:
                 for i in pulled:      # nothing stays `typing`: that would stop the session's sender
-                    x = st.outbox.get(name, i)
+                    x = st.outbox.get(key, i)
                     if x is not None and x["state"] == OB.TYPING:
-                        st.outbox.update(name, i, state=OB.FAILED, why="unsure", **unsent,
+                        st.outbox.update(key, i, state=OB.FAILED, why="unsure", **unsent,
                                          error="the take-back stopped half way; the message may or may not have been sent")
                 st.outbox_kick.set()
             if mid in popped:
                 return None
             if mid in taken:
-                return _too_late(name, st.outbox.get(name, mid))
-            return _busy(name, mid, "the result could not be confirmed", changed=True)
+                return _too_late(key, st.outbox.get(key, mid))
+            return _busy(key, mid, "the result could not be confirmed", changed=True)
 
     async def outbox_cancel(request: Request) -> Response:
         """Cancel a held, failed or queued message: it is withdrawn and will not be sent. 200 {ok, message, messages} with the text and uploads,
@@ -482,38 +482,38 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         already taken or is typing; 404 for an id the list does not hold."""
         if _cross_origin(request):
             return _err(403, "cross-origin request refused")
-        name = _outbox_name(request)
-        if not name:
+        asked = _outbox_name(request)
+        if not asked:
             return _err(404, "no such message")
-        asked, named = name, await session_named(name)
-        name = OB.key_of(named) if named else name
+        named = await session_named(asked)
+        key = OB.key_of(named) if named else asked
         mid = request.path_params["mid"]
-        e = st.outbox.get(name, mid)
+        e = st.outbox.get(key, mid)
         if e is None:
             return _err(404, "no such message")
         pane = None
         sig = (e["text"].strip(), tuple(e["uploads"]))
         if e["state"] in (OB.QUEUED, OB.TYPING):
-            s = await session_named(name)
+            s = await session_named(key)
             if s is None:
-                return _busy(name, mid, "the session is not running")
+                return _busy(key, mid, "the session is not running")
             pane = s.pane_id
             try:
-                refusal = await _take_back(name, s, mid)
+                refusal = await _take_back(key, s, mid)
             except T.TmuxError as ex:
                 return _err(502, f"tmux failed: {ex}")
             if refusal is not None:
                 return refusal
         try:
-            e = st.outbox.withdraw(name, mid)
+            e = st.outbox.withdraw(key, mid)
         except OB.NotFound:
             return _err(404, "no such message")
         except OB.TooLate as late:
-            return _too_late(name, late.entry)
+            return _too_late(key, late.entry)
         if e.get("line"):     # Claude never read it: its chat-store line is voided, so the thread does not draw it as sent
-            await _void_line(named.name if named else e["line"][len("r:"):].rsplit(":", 1)[0], e["line"])
+            await _void_line(named.name if named else key, e["line"])
         _forget_sent(pane, sig)
-        return JSONResponse(_renamed({"ok": True, "message": message_view(name, e["id"]), "messages": OB.public(st.outbox.entries(name))}, asked, named),
+        return JSONResponse(_renamed({"ok": True, "message": message_view(key, e["id"]), "messages": OB.public(st.outbox.entries(key))}, asked, named),
                             headers={"Cache-Control": "no-store"})
 
     async def outbox_edit(request: Request) -> Response:
@@ -524,11 +524,11 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(403, "cross-origin request refused")
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
             return _err(415, "this takes application/json")
-        name = _outbox_name(request)
-        s = await session_named(name) if name else None
+        asked = _outbox_name(request)
+        s = await session_named(asked) if asked else None
         if not s:
             return _err(404, "no session with that name", why="notLive")
-        asked, name = name, OB.key_of(s)     # the list is kept under the session's id; the chat store (chatstore.py) still by the session's name
+        key = OB.key_of(s)     # the list and the chat store (chatstore.write_stem) are kept under the session's id
         try:
             body = await request.json()
         except ValueError:
@@ -539,28 +539,28 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         text, names, _paths = got
         if why := MV.why(settings.sala_state_dir, s.name):     # before the old one is withdrawn
             return _err(409, why, why="moving")
-        old = st.outbox.get(name, request.path_params["mid"])
+        old = st.outbox.get(key, request.path_params["mid"])
         if old is None:
             return _err(404, "no such message")
         if old["state"] in (OB.QUEUED, OB.TYPING):
             try:
-                refusal = await _take_back(name, s, old["id"])
+                refusal = await _take_back(key, s, old["id"])
             except T.TmuxError as ex:
                 return _err(502, f"tmux failed: {ex}")
             if refusal is not None:
                 return refusal
         try:
-            st.outbox.withdraw(name, old["id"])
+            st.outbox.withdraw(key, old["id"])
         except OB.TooLate as late:
-            return _too_late(name, late.entry)
+            return _too_late(key, late.entry)
         if old.get("line"):     # as a cancel: the old words were never read, so their line is voided
             await _void_line(s.name, old["line"])
         try:
-            view = await enqueue(name, s, CK.stamp(text, _client(request)), names, None,
+            view = await enqueue(key, s, CK.stamp(text, _client(request)), names, None,
                                  plain=is_peer(request.scope))
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}", why="tmux")
-        return JSONResponse(_renamed({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, asked, s),
+        return JSONResponse(_renamed({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(key))}, asked, s),
                             headers={"Cache-Control": "no-store"})
 
     return [

@@ -56,8 +56,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             await run_in_threadpool(st.outbox.adopt_for, hit, rows)
         return hit
 
-    def _view(name: str, mid: str) -> dict | None:
-        return next((m for m in OB.public(st.outbox.entries(name)) if m["id"] == mid), None)
+    def _view(key: str, mid: str) -> dict | None:
+        return next((m for m in OB.public(st.outbox.entries(key)) if m["id"] == mid), None)
 
     async def _readiness(s: S.Session, pane: str) -> tuple[str | None, str]:
         """Whether a message can be typed into the pane now, without typing: (None, "") when it can, else (reason, detail) with a reason of
@@ -110,52 +110,52 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             return "hold", "tmux", "", err
         return "fail", body.get("why"), "", err or f"HTTP {resp.status_code}"
 
-    def _hold(name: str, mid: str, reason: str, detail: str = "") -> None:
+    def _hold(key: str, mid: str, reason: str, detail: str = "") -> None:
         """The message waits for `reason`. A reason that means the session or its pane is not there is given up on after OUTBOX_GIVE_UP s: the
         message is failed with its text kept (Edit takes it back), never dropped."""
-        e = st.outbox.get(name, mid)
+        e = st.outbox.get(key, mid)
         if e is None or e["state"] != OB.HELD:
             return
         now = int(time.time() * 1000)
         lost = (e.get("lostAt") or now) if reason in ("gone", "pane", "tmux") else None
         if lost is not None and now - lost > give_up_s() * 1000:
-            st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", why="lost",
+            st.outbox.update(key, mid, state=OB.FAILED, reason=None, detail="", why="lost",
                           error="the session did not come back, or its pane was not found, for a long while; the message was not sent")
             return
-        st.outbox.update(name, mid, reason=reason, detail=detail, lostAt=lost)
+        st.outbox.update(key, mid, reason=reason, detail=detail, lostAt=lost)
 
-    def _tried(name: str, mid: str, own: bool = False) -> bool:
+    def _tried(key: str, mid: str, own: bool = False) -> bool:
         """One more failed try of a held message. `own`: the pane was ready at the look and this message's send still
         could not go. After OB.STUCK_TRIES such failures in a row (`fails`; any other wait starts it again) it is marked
         `passed`, on disk and in the page's list, before any later message is sent. True when marked."""
-        e = st.outbox.get(name, mid)
+        e = st.outbox.get(key, mid)
         if e is None or e["state"] != OB.HELD:
             return False
         tries = min((e.get("tries") or 0) + 1, OB.STUCK_TRIES)
         fails = min((e.get("fails") or 0) + 1, OB.STUCK_TRIES) if own else 0
         passed = bool(e.get("passed")) or fails >= OB.STUCK_TRIES
-        st.outbox.update(name, mid, tries=tries, fails=fails, passed=passed)
+        st.outbox.update(key, mid, tries=tries, fails=fails, passed=passed)
         return passed
 
-    def _wait(name: str, mid: str, reason: str) -> None:
+    def _wait(key: str, mid: str, reason: str) -> None:
         """A message that waits for the session or its pane: nothing behind it can go either."""
-        _hold(name, mid, reason)
-        _tried(name, mid)
+        _hold(key, mid, reason)
+        _tried(key, mid)
 
-    def _box_kept(name: str, pane: str) -> list[str]:
+    def _box_kept(key: str, pane: str) -> list[str]:
         """The entries that say a take-back left this pane's input line as it was (`keptBox`, on disk with them): while any does, the
         line's text is not cleared by the sender."""
-        return [x["id"] for x in st.outbox.entries(name) if x.get("keptBox") == pane]
+        return [x["id"] for x in st.outbox.entries(key) if x.get("keptBox") == pane]
 
-    def _box_emptied(name: str, pane: str) -> None:
-        for i in _box_kept(name, pane):
-            st.outbox.update(name, i, keptBox=None)
+    def _box_emptied(key: str, pane: str) -> None:
+        for i in _box_kept(key, pane):
+            st.outbox.update(key, i, keptBox=None)
 
-    async def _to_vm(name: str, mid: str, vm: str, conversation: str) -> bool:
+    async def _to_vm(key: str, mid: str, vm: str, conversation: str) -> bool:
         """A message for a session slept for a move goes to the same conversation in the VM, once it runs there: the
         peer send (peers.py, SALA_PEER_SEND), text only. False: it stays held here. A send with no clear answer is failed,
         never sent twice."""
-        e = st.outbox.get(name, mid)
+        e = st.outbox.get(key, mid)
         if e is None or e["uploads"] or not send_on() or typed_refused(e["text"]):
             return False
         rows = (await peers.listing())["rows"]
@@ -167,41 +167,41 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         except PR.Failed:
             status = 502
         if status == 200:
-            st.outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="")
+            st.outbox.update(key, mid, state=OB.DELIVERED, reason=None, detail="")
             return True
         if status >= 500:
-            st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", why="unsure",
+            st.outbox.update(key, mid, state=OB.FAILED, reason=None, detail="", why="unsure",
                              error=f"the send to {vm} got no clear answer: look there before sending it again")
             return True
         return False                                          # the VM's session cannot take it yet
 
-    async def _release(name: str, s: S.Session | None, locked: bool = False) -> None:
+    async def _release(key: str, s: S.Session | None, locked: bool = False) -> None:
         """Send the held messages of one session, oldest first, for as long as the pane can take the next. The first one
         it can not send stops the others behind it, unless it is marked `passed` (_tried): those then go, and it stays
         held. A message that fails does not stop them either (its text is kept and the owner is told). `locked`: the
         caller (a take-back) already holds the pane's send lock."""
         over: set[str] = set()      # marked `passed` and tried in this pass
         while True:
-            e = st.outbox.head(name, over)
+            e = st.outbox.head(key, over)
             if e is None:
                 return
             mid = e["id"]
             if s is None:
-                _wait(name, mid, "gone")
+                _wait(key, mid, "gone")
                 return
             if s.sleeping or not s.pid:
-                if s.sleeping and (vm := MV.vm_of(settings.sleep_dir, s.session_id)) and await _to_vm(name, mid, vm, s.session_id):
+                if s.sleeping and (vm := MV.vm_of(settings.sleep_dir, s.session_id)) and await _to_vm(key, mid, vm, s.session_id):
                     continue
-                _wait(name, mid, "asleep")
+                _wait(key, mid, "asleep")
                 return
             pane = s.pane_id
             if not pane:
-                _wait(name, mid, "pane")
+                _wait(key, mid, "pane")
                 return
             reason, detail = await _readiness(s, pane)
             if reason is None:
-                _box_emptied(name, pane)
-            cur = st.outbox.get(name, mid)
+                _box_emptied(key, pane)
+            cur = st.outbox.get(key, mid)
             if cur is None or cur["state"] != OB.HELD:
                 continue                      # cancelled or edited while the pane was looked at
             if cur["pasted"]:
@@ -210,73 +210,73 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 if reason == "draft" and T.retry_matches(detail, cur["text"]):
                     reason = None
                 elif reason in (None, "draft"):
-                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False, why="unsure",
+                    st.outbox.update(key, mid, state=OB.FAILED, reason=None, detail="", pasted=False, why="unsure",
                                   error="the message left the pane's input box and "
                                         "sala can not tell whether it was sent")
                     continue
-            elif reason == "draft" and not _box_kept(name, pane):
+            elif reason == "draft" and not _box_kept(key, pane):
                 reason = None     # text in the input line is not the owner's: it is cleared below, never waited for
             if reason:
-                _hold(name, mid, reason, detail)
-                _tried(name, mid)
+                _hold(key, mid, reason, detail)
+                _tried(key, mid)
                 return
             paths = [upload_path(n) for n in cur["uploads"]]
             if any(p is None or not p.is_file() for p in paths):
-                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", why="fileMissing",
+                st.outbox.update(key, mid, state=OB.FAILED, reason=None, detail="", why="fileMissing",
                                  error="an uploaded file is missing")
                 continue
             retry = bool(cur["pasted"])
             stuck = (cur.get("tries") or 0) >= OB.STUCK_TRIES      # its reason stays up during a retry
-            st.outbox.update(name, mid, state=OB.TYPING, reason=cur["reason"] if stuck else None, detail="",
+            st.outbox.update(key, mid, state=OB.TYPING, reason=cur["reason"] if stuck else None, detail="",
                              attempts=cur["attempts"] + 1)
             try:
                 async with contextlib.nullcontext() if locked else st.send_locks.setdefault(pane, asyncio.Lock()):
                     resp, _answered = await _send_locked(s, pane, cur["text"], paths, None, retry, None, clear_stray=True,
                                                       plain_only=bool(cur.get("plain")))
             except T.TmuxError as ex:
-                st.outbox.update(name, mid, state=OB.HELD, reason="tmux", detail="", error=str(ex)[:200])
-                _tried(name, mid)
+                st.outbox.update(key, mid, state=OB.HELD, reason="tmux", detail="", error=str(ex)[:200])
+                _tried(key, mid)
                 return
             kind, why, box, err = _outcome(resp)
             if kind == "ok":
-                st.outbox.update(name, mid, state=OB.QUEUED, reason=None, detail="", error="", sentAt=int(time.time() * 1000), pasted=False,
+                st.outbox.update(key, mid, state=OB.QUEUED, reason=None, detail="", error="", sentAt=int(time.time() * 1000), pasted=False,
                               pid=s.pid, procStart=S.proc_start(s.pid), sessionId=s.session_id,
                               tries=0, fails=0, passed=False)
                 st.last_sent[pane] = ((cur["text"].strip(), tuple(cur["uploads"])), time.monotonic(), None)
                 await asyncio.sleep(gap_s())
             elif kind == "key":
-                st.outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="", sentAt=int(time.time() * 1000))
+                st.outbox.update(key, mid, state=OB.DELIVERED, reason=None, detail="", sentAt=int(time.time() * 1000))
             elif kind == "refused":
                 n = cur.get("refused", 0) + 1
                 if n < REFUSED_TRIES:     # typed again at a later tick; text left in the box is cleared first, as any is
-                    st.outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="",
+                    st.outbox.update(key, mid, state=OB.HELD, reason=None, detail="", error="",
                                      pasted=False, refused=n)
                 else:
-                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="",
+                    st.outbox.update(key, mid, state=OB.FAILED, reason=None, detail="",
                                      pasted=False, refused=n, why="notTaken",
                                      error="the pane's input box did not take the message; not sent")
                 return
             elif kind == "pasted":
-                st.outbox.update(name, mid, state=OB.HELD, reason="draft", detail="", pasted=True, error=err)
-                if not _tried(name, mid, own=True):
+                st.outbox.update(key, mid, state=OB.HELD, reason="draft", detail="", pasted=True, error=err)
+                if not _tried(key, mid, own=True):
                     return
                 over.add(mid)
             elif kind == "hold":
-                st.outbox.update(name, mid, state=OB.HELD, error="")
-                _hold(name, mid, why or "noInput", box)
-                if not _tried(name, mid, own=why in ("noInput", "draft")):
+                st.outbox.update(key, mid, state=OB.HELD, error="")
+                _hold(key, mid, why or "noInput", box)
+                if not _tried(key, mid, own=why in ("noInput", "draft")):
                     return
                 over.add(mid)
             else:
-                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error=err, why=why)
+                st.outbox.update(key, mid, state=OB.FAILED, reason=None, detail="", error=err, why=why)
 
-    async def _track(name: str, s: S.Session | None) -> None:
+    async def _track(key: str, s: S.Session | None) -> None:
         """Messages sent and not yet shown by the transcript: a user line (or a queued_command attachment) that has them makes them delivered. A
         message the session's process never read (the process ended, and the transcript has the CLI's enqueue line for it and no line that took
         it) is lost with that process: it is held again and sent again. No other evidence moves it; with none it stays
         queued. A failed one of unknown outcome (why "unsure") is delivered by the same user line, else stays failed."""
-        queued = sorted((e for e in st.outbox.entries(name) if e["state"] == OB.QUEUED), key=lambda e: e.get("sentAt") or 0)
-        unsure = OB.unsettled(st.outbox.entries(name), int(time.time() * 1000))
+        queued = sorted((e for e in st.outbox.entries(key) if e["state"] == OB.QUEUED), key=lambda e: e.get("sentAt") or 0)
+        unsure = OB.unsettled(st.outbox.entries(key), int(time.time() * 1000))
         looked = queued + unsure
         if not looked or s is None:
             return
@@ -288,14 +288,14 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         except OSError:
             return
         dead = [e["id"] for e in queued if e.get("pid") and not S.pid_alive(e["pid"], e.get("procStart"))]
-        key = ((fstat.st_size, fstat.st_mtime_ns), tuple(e["id"] for e in looked), tuple(dead))
-        if st.track_seen.get(name) == key:
+        sig = ((fstat.st_size, fstat.st_mtime_ns), tuple(e["id"] for e in looked), tuple(dead))
+        if st.track_seen.get(key) == sig:
             return
-        st.track_seen[name] = key
+        st.track_seen[key] = sig
         msgs, cur, _end = await run_in_threadpool(TR.read_tail_page, path, s.session_id, OB.PAGE_N)
         # a message typed before the page's first line (a long turn since) is looked for further back: once per entry, so that one never
         # delivered does not read the transcript again at each pump
-        done = st.track_deep.setdefault(name, set())
+        done = st.track_deep.setdefault(key, set())
         done &= {e["id"] for e in looked}
         deep = [e["sentAt"] for e in looked if e.get("sentAt") and e["id"] not in done]
         if deep and OB.needs_back(msgs, cur, min(deep) - OB.SLACK_MS):
@@ -308,34 +308,34 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         now_run = sorted((e for e in looked if e not in old), key=lambda e: e.get("sentAt") or 0)
         took = set(OB.delivered_ids(now_run, rows)) | set(OB.delivered_ids(old, rows))
         for mid in took:
-            st.outbox.update(name, mid, state=OB.DELIVERED, error="", why=None)
+            st.outbox.update(key, mid, state=OB.DELIVERED, error="", why=None)
         waiting = [e for e in queued if e["id"] not in took and e["id"] not in dead and e.get("sentAt")]
         # a chat message the CLI took for an unknown command never gets a user line: failed, so it can be sent again
         slashed = [e for e in waiting if slashesc.is_slash(e["text"])]
         if slashed and SR.is_ref(s, chat_session()):
             refusals = await run_in_threadpool(OB.read_refusals, path, min(e["sentAt"] for e in slashed) - OB.SLACK_MS)
-            refused = set(OB.refused_ids(slashed, refusals, st.refused_seen.setdefault(name, set())))
+            refused = set(OB.refused_ids(slashed, refusals, st.refused_seen.setdefault(key, set())))
             for mid in refused:
-                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None,
+                st.outbox.update(key, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None,
                                  procStart=None, why="unknownCommand",
                                  error="Claude Code read it as a command it does not know and did not take it")
             waiting = [e for e in waiting if e["id"] not in refused]
         if waiting:     # one that was pulled back into the input line (an Up nothing here accounted for) is in no queue: told, with its text
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in waiting))
             for mid in OB.popped_ids(waiting, ops):
-                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None,
+                st.outbox.update(key, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None,
                                  why="pulledBack", error=pulled_back())
         gone = [e for e in queued if e["id"] in dead and e["id"] not in took]
         if gone:
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in gone if e.get("sentAt")) - OB.SLACK_MS)
             for mid in OB.lost_ids(gone, ops):
-                st.outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="", sentAt=None, pid=None, procStart=None, resent=True, pasted=False)
+                st.outbox.update(key, mid, state=OB.HELD, reason=None, detail="", error="", sentAt=None, pid=None, procStart=None, resent=True, pasted=False)
                 log.info("outbox: a message was lost with the session's process; held to be sent again")
 
-    async def _pump_name(name: str, s: S.Session | None) -> None:
-        async with st.pump_locks.setdefault(name, asyncio.Lock()):
-            await _track(name, s)
-            await _release(name, s)
+    async def _pump_name(key: str, s: S.Session | None) -> None:
+        async with st.pump_locks.setdefault(key, asyncio.Lock()):
+            await _track(key, s)
+            await _release(key, s)
 
     async def _pump_all() -> None:
         if not st.outbox.names_with_work() and not st.outbox.names_unsettled():
@@ -344,11 +344,11 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         await run_in_threadpool(lambda: [st.outbox.adopt_for(x, rows) for x in rows])   # a list kept under a name before lists were kept by id moves under the id (a session with no id keeps its name)
         names = list(dict.fromkeys([*st.outbox.names_with_work(), *st.outbox.names_unsettled()]))
         by_key = {OB.key_of(x): x for x in rows}
-        for name in names:
+        for key in names:
             try:
-                await _pump_name(name, by_key.get(name))
+                await _pump_name(key, by_key.get(key))
             except Exception as e:   # one session's trouble never stops the others' messages
-                log.warning("outbox: %s: %s: %s", name, type(e).__name__, " ".join(str(e).split())[:200])
+                log.warning("outbox: %s: %s: %s", key, type(e).__name__, " ".join(str(e).split())[:200])
 
     async def outbox_loop() -> None:
         while not st.shutting_down.is_set():

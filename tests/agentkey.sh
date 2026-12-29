@@ -2,6 +2,7 @@
 # A pane's own stackshot agent key (lib/agent_key.py, lib/agent-key.sh, common.sh "agent keys", docs/agent-keys.md).
 # Everything runs with a fake `ssh` first on PATH (it logs its arguments and prints a FAKE key; the real issue and revoke are never run) in a temporary
 # HOME with a temporary config. The fake key is looked for in every output, log and argument the suite kept: it is only ever in the key file and in `header`'s output.
+#   by id         the files are named by the session's registry id; files named by a session name are moved there (0600); an unreadable registry refuses
 #   the files     key folder 0700, key file 0600, config file with no secret; `ensure` says ok, then already there and does not call issue a second time
 #   header        {"Authorization": "Bearer <key>"} by default, the name and the format from config, extra literal lines beside it; no key = exit 1 and a short text
 #   revoke        the ssh call, the files gone; a missing key is fine; a failed revoke keeps the file
@@ -52,6 +53,14 @@ SALA_AGENT_KEY_REVOKE_CMD='cd /srv/example && EXAMPLE_CONFIG={board_config} run 
 SALA_AGENT_KEY_BOARD_CONFIGS='alpha=/etc/example/alpha.toml beta=/etc/example/beta.toml'
 EOF
 }
+row() {  # <id> <name> <state> <created day> [alias] → one registry row
+    printf '"%s":{"id":"%s","name":"%s","state":"%s","created":"2026-01-0%sT00:00:00Z","aliases":[%s],"transcripts":[]}' "$1" "$1" "$2" "$3" "$4" "${5:+\"$5\"}"
+}
+registry() { local IFS=,; printf '{"schema":1,"sessions":{%s}}\n' "$*" > "$SALA_STATE_DIR/sessions.json"; }
+ONE=$(uuid 1); TWO=$(uuid 2); OTHER=$(uuid 3)
+mkdir -p "$SALA_STATE_DIR"
+registry "$(row "$ONE" agent-one live 1)" "$(row "$TWO" agent-two live 1)" "$(row "$OTHER" agent-other live 1)" "$(row "$(uuid 4)" no-such-agent live 1)"
+kept() { local f; for f in "$KD"/*; do if [[ -e $f && $f != *.lock ]]; then echo "${f##*/}"; fi; done; }   # the key folder's files, locks aside
 mode() { stat -c %a "$1" 2>/dev/null; }
 leak() { grep -rqF "$FAKEKEY" "$@" 2>/dev/null; }   # the fake key is in a file
 fail=0
@@ -74,24 +83,24 @@ echo "== ensure: the key goes straight into a 0600 file"
 out=$("$SALA" agent-key ensure agent-one 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$out" = ok ] && ok "ensure prints ok" || bad "ensure: rc=$rc '$out'"
 [ "$(mode "$KD")" = 700 ] && ok "folder 0700" || bad "folder mode $(mode "$KD")"
-[ "$(mode "$KD/agent-one.key")" = 600 ] && ok "key file 0600" || bad "key mode $(mode "$KD/agent-one.key")"
-[ "$(mode "$KD/agent-one.mcp.json")" = 600 ] && ok "config file 0600" || bad "config mode"
-[ "$(tr -d '\n' < "$KD/agent-one.key")" = "$FAKEKEY" ] && ok "the file holds the key" || bad "key file content"
+[ "$(mode "$KD/$ONE.key")" = 600 ] && ok "key file 0600" || bad "key mode $(mode "$KD/$ONE.key")"
+[ "$(mode "$KD/$ONE.mcp.json")" = 600 ] && ok "config file 0600" || bad "config mode"
+[ "$(tr -d '\n' < "$KD/$ONE.key")" = "$FAKEKEY" ] && ok "the file holds the key" || bad "key file content"
 ! grep -qF "$FAKEKEY" <<< "$out" && ok "the key is not in ensure's output" || bad "key in ensure output"
-! leak "$KD/agent-one.mcp.json" "$SSHLOG" && ok "the key is in neither the config file nor the ssh arguments" || bad "key leaked into config or ssh log"
-grep -q -e '-o BatchMode=yes.* board-host.example.test export STACKSHOT_KEY_MARK=ordinary; cd /srv/example && EXAMPLE_CONFIG=/etc/example/alpha.toml run tools/agent_keys.py issue agent-one --board alpha' "$SSHLOG" && ok "ssh got the template with agent, board and the board's config path" || bad "ssh log: $(cat "$SSHLOG")"
-python3 - "$KD/agent-one.mcp.json" "$SALA" <<'PY' && ok "the config file has the url and the headersHelper command" || bad "config file shape"
+! leak "$KD/$ONE.mcp.json" "$SSHLOG" && ok "the key is in neither the config file nor the ssh arguments" || bad "key leaked into config or ssh log"
+grep -q -e "-o BatchMode=yes.* board-host.example.test export STACKSHOT_KEY_MARK=ordinary; export STACKSHOT_KEY_SESSION=$ONE; cd /srv/example && EXAMPLE_CONFIG=/etc/example/alpha.toml run tools/agent_keys.py issue agent-one --board alpha" "$SSHLOG" && ok "ssh got the template with agent, board and the board's config path" || bad "ssh log: $(cat "$SSHLOG")"
+python3 - "$KD/$ONE.mcp.json" "$SALA" "$ONE" <<'PY' && ok "the config file has the url and the headersHelper command" || bad "config file shape"
 import json, sys
 d = json.load(open(sys.argv[1]))
 s = d["mcpServers"]["stackshot"]
 assert list(d) == ["mcpServers"] and set(s) == {"type", "url", "headersHelper"}, s
 assert s["type"] == "http" and s["url"] == "https://stackshot.example.test/mcp"
-assert s["headersHelper"] == sys.argv[2] + " agent-key header agent-one", s["headersHelper"]
+assert s["headersHelper"] == sys.argv[2] + " agent-key header " + sys.argv[3], s["headersHelper"]
 PY
 out=$("$SALA" agent-key ensure agent-one 2>&1)
 [ "$out" = "already there" ] && [ "$(grep -c ' issue ' "$SSHLOG")" = 1 ] && ok "a second ensure: already there, issue not called again" || bad "second ensure: '$out' issues=$(grep -c ' issue ' "$SSHLOG")"
 ! grep -qF "$FAKEKEY" <<< "$out" && ok "nor in the second ensure" || bad "key in second ensure"
-[ "$("$SALA" agent-key path agent-one)" = "$KD/agent-one.mcp.json" ] && ok "path" || bad "path: $("$SALA" agent-key path agent-one)"
+[ "$("$SALA" agent-key path agent-one)" = "$KD/$ONE.mcp.json" ] && ok "path" || bad "path: $("$SALA" agent-key path agent-one)"
 writecfg '*'; : > "$SSHLOG"
 ( for i in 1 2 3 4; do "$SALA" agent-key ensure agent-two >/dev/null 2>&1 & done; wait )
 [ "$(grep -c ' issue ' "$SSHLOG")" = 1 ] && ok "four ensures at once issue one key" || bad "concurrent issues: $(grep -c ' issue ' "$SSHLOG")"
@@ -102,7 +111,7 @@ ls "$KD" | grep -q tmp && bad "a temporary file is left in $KD" || ok "no tempor
 echo "== ensure that fails: nothing is kept, no key text in the message"
 FAKE_SSH_FAIL=1 "$SALA" agent-key ensure agent-other >"$HOME/o.txt" 2>&1; rc=$?
 [ "$rc" = 1 ] && grep -q 'issue failed (exit 255): Permission denied' "$HOME/o.txt" && ok "a failed ssh: exit 1 and a short text" || bad "failed ensure: rc=$rc $(cat "$HOME/o.txt")"
-[ ! -e "$KD/agent-other.key" ] && ! ls "$KD" | grep -v '\.lock$' | grep -q agent-other && ok "no key file, no leftover" || bad "files after a failed issue: $(ls "$KD")"
+[ ! -e "$KD/$OTHER.key" ] && [[ $(kept) != *"$OTHER"* ]] && ok "no key file, no leftover" || bad "files after a failed issue: $(ls "$KD")"
 "$SALA" agent-key ensure no-such-agent >"$HOME/o.txt" 2>&1; rc=$?
 [ "$rc" = 1 ] && grep -q 'roster does not place' "$HOME/o.txt" && ok "an agent the roster has no board for: refused" || bad "no board: rc=$rc $(cat "$HOME/o.txt")"
 "$SALA" agent-key ensure agent-other >/dev/null 2>&1
@@ -124,13 +133,13 @@ out=$("$SALA" agent-key header agent-nokey 2>&1); rc=$?
 echo "== revoke"
 : > "$SSHLOG"
 FAKE_SSH_FAIL=1 "$SALA" agent-key revoke agent-two >"$HOME/o.txt" 2>&1; rc=$?
-[ "$rc" = 1 ] && [ -e "$KD/agent-two.key" ] && grep -q 'the key file stays' "$HOME/o.txt" && ok "a failed revoke: exit 1, the file stays (a repeat is possible)" || bad "failed revoke: rc=$rc"
+[ "$rc" = 1 ] && [ -e "$KD/$TWO.key" ] && grep -q 'the key file stays' "$HOME/o.txt" && ok "a failed revoke: exit 1, the file stays (a repeat is possible)" || bad "failed revoke: rc=$rc"
 out=$("$SALA" agent-key revoke agent-two 2>&1); rc=$?
-[ "$rc" = 0 ] && [ ! -e "$KD/agent-two.key" ] && [ ! -e "$KD/agent-two.mcp.json" ] && ok "revoke: the key and config files are gone" || bad "revoke: rc=$rc $out $(ls "$KD")"
+[ "$rc" = 0 ] && [ ! -e "$KD/$TWO.key" ] && [ ! -e "$KD/$TWO.mcp.json" ] && ok "revoke: the key and config files are gone" || bad "revoke: rc=$rc $out $(ls "$KD")"
 grep -q 'revoke agent-two' "$SSHLOG" && ok "the ssh call was the revoke command" || bad "ssh log: $(cat "$SSHLOG")"
 : > "$SSHLOG"; out=$("$SALA" agent-key revoke agent-two 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -s "$SSHLOG" ] && ok "a missing key is fine: exit 0, no ssh call" || bad "second revoke: rc=$rc"
-rm -f "$KD/agent-other.key" "$KD/agent-other.mcp.json" "$KD/agent-other.board"
+rm -f "$KD/$OTHER.key" "$KD/$OTHER.mcp.json" "$KD/$OTHER.board" "$KD/$OTHER.agent"
 
 echo "== revoke of a retired agent the roster no longer lists: the board noted at issue time answers"
 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
@@ -147,7 +156,7 @@ UX=$(uuid 9); mkdir -p "$HOME/.config/claude-lanes"; echo '{"mcpServers":{}}' > 
 writecfg 'agent-one'; . "$SALA_CONFIG"
 [ "$(lane_args subscription-1 agent-one)" = "" ] && ok "feature on, no files yet: lane_args adds nothing (the line is built after ensure)" || bad "lane_args before ensure: $(lane_args subscription-1 agent-one)"
 agent_key_prepare agent-one
-F="$KD/agent-one.mcp.json"
+F="$KD/$ONE.mcp.json"
 [ -r "$F" ] && [ "$(grep -c ' issue ' "$SSHLOG")" = 1 ] && ok "agent_key_prepare ran ensure once" || bad "prepare did not make the files"
 agent_key_prepare agent-one; [ "$(grep -c ' issue ' "$SSHLOG")" = 1 ] && ok "prepare with the files there asks nothing" || bad "prepare asked again"
 for lane in subscription-1 subscription-2 team api bedrock aws-platform; do
@@ -174,61 +183,145 @@ unset FAKE_SSH_FAIL
 echo "== retire: the drop revokes, a failure does not stop it"
 agent_key_prepare agent-one; : > "$SSHLOG"
 agent_key_drop agent-one; rc=$?
-[ "$rc" = 0 ] && grep -q 'revoke agent-one' "$SSHLOG" && [ ! -e "$KD/agent-one.key" ] && ok "agent_key_drop: the revoke ran and the files are gone" || bad "drop: rc=$rc $(ls "$KD" 2>&1)"
+[ "$rc" = 0 ] && grep -q 'revoke agent-one' "$SSHLOG" && [ ! -e "$KD/$ONE.key" ] && ok "agent_key_drop: the revoke ran and the files are gone" || bad "drop: rc=$rc $(ls "$KD" 2>&1)"
 agent_key_prepare agent-one; : > "$SALA_LANE_LOG"; : > "$SSHLOG"
 FAKE_SSH_FAIL=1 agent_key_drop agent-one; rc=$?
-[ "$rc" = 0 ] && [ -e "$KD/agent-one.key" ] && grep -q 'agent-key	agent-one	revoke failed' "$SALA_LANE_LOG" && ok "a failed revoke: rc 0, one log line, the file stays" || bad "failed drop: rc=$rc"
+[ "$rc" = 0 ] && [ -e "$KD/$ONE.key" ] && grep -q 'agent-key	agent-one	revoke failed' "$SALA_LANE_LOG" && ok "a failed revoke: rc 0, one log line, the file stays" || bad "failed drop: rc=$rc"
 : > "$SSHLOG"; agent_key_drop never-had-a-key; [ ! -s "$SSHLOG" ] && ok "a session with no key: no call" || bad "drop with no key called ssh"
-grep -q '^agent_key_drop "\$name"' "$LIB_RETIRE" && ok "lib/retire.sh calls agent_key_drop after the pane is closed" || bad "retire.sh does not call agent_key_drop"
+grep -q '^agent_key_drop "\$akid" "\$name"' "$LIB_RETIRE" && ok "lib/retire.sh calls agent_key_drop after the pane is closed" || bad "retire.sh does not call agent_key_drop"
 grep -q 'agent_key_prepare "\$NAME"' "$LIB_SPAWN" && grep -q 'lane_args "\$LANE" "\$NAME"' "$LIB_SPAWN" && ok "lib/spawn.sh prepares the key and passes the session to lane_args" || bad "spawn.sh wiring"
 leak "$HOME/.claude" "$SALA_LANE_LOG" && bad "the key is in a log" || ok "the key is in no log"
 
 echo "== a reused name: a key issued to an earlier session is replaced, never handed on"
 rm -rf "${KD:?}"; : > "$SSHLOG"; writecfg 'agent-one'; . "$SALA_CONFIG"
-A=row-a; B=row-b; C=row-c
-row() {  # <id> <name> <state> <created day> [alias] → one registry row
-    printf '"%s":{"id":"%s","name":"%s","state":"%s","created":"2026-01-0%sT00:00:00Z","aliases":[%s],"transcripts":[]}' "$1" "$1" "$2" "$3" "$4" "${5:+\"$5\"}"
-}
-registry() { local IFS=,; printf '{"schema":1,"sessions":{%s}}\n' "$*" > "$SALA_STATE_DIR/sessions.json"; }
+A=$(uuid 10); B=$(uuid 11); C=$(uuid 12); D=$(uuid 13)
 verbs() { grep -oE ' (issue|revoke) ' "$SSHLOG" | tr -d ' ' | tr '\n' ' '; }
-keyis() { [ "$(cat "$KD/agent-one.key" 2>/dev/null)" = "ssk_FAKEFAKEFAKE$1" ]; }
-hdr() { SALA_SESSION_ID="$1" "$SALA" agent-key header agent-one >/dev/null 2>&1; }   # the key goes to /dev/null
+keyis() { [ "$(cat "$KD/$1.key" 2>/dev/null)" = "ssk_FAKEFAKEFAKE$2" ]; }   # <id> <suffix>
+hdr() { SALA_SESSION_ID="$1" "$SALA" agent-key header "$2" 2>/dev/null; }   # <caller's id> <what the config names>
 
 registry "$(row $A agent-one live 1)"
 FAKE_SUFFIX=A "$SALA" agent-key ensure agent-one >/dev/null 2>&1
-: > "$SSHLOG"; out=$("$SALA" agent-key ensure agent-one 2>&1)
-[ "$out" = "already there" ] && [ -z "$(verbs)" ] && keyis A && ok "the same session again (a relaunch or a resume): its key stays, no call" || bad "same session: '$out' $(verbs)"
+: > "$SSHLOG"; out=$("$SALA" agent-key ensure "$A" 2>&1)
+[ "$out" = "already there" ] && [ -z "$(verbs)" ] && keyis $A A && ok "the same session again, named by id: its key stays, no call" || bad "same session: '$out' $(verbs)"
 
 registry "$(row $A agent-one retired 1)" "$(row $B agent-one live 2)"
 : > "$SSHLOG"; export FAKE_SUFFIX=B; agent_key_prepare agent-one; unset FAKE_SUFFIX
-[ "$(verbs)" = "revoke issue " ] && keyis B && ok "a new session under the name: the launch revokes the old key, then issues" || bad "new holder: '$(verbs)'"
+[ "$(verbs)" = "issue " ] && keyis $B B && [ ! -e "$KD/$A.key" ] && ok "a new session under the name: the launch issues its own, which replaces the old, then drops the old files" || bad "new holder: '$(verbs)' $(ls "$KD")"
 : > "$SSHLOG"; agent_key_prepare agent-one; [ -z "$(verbs)" ] && ok "and keeps the new one from then on" || bad "after replace: $(verbs)"
 
 registry "$(row $B agent-one retired 2)" "$(row $C agent-one live 3)"
+echo "agent-one beta" > "$KD/$B.agent"   # the old one is on another board, where the issue replaces nothing
 : > "$SSHLOG"; FAKE_REVOKE_FAIL=1 FAKE_SUFFIX=C "$SALA" agent-key ensure agent-one >/dev/null 2>&1; rc=$?
-[ "$rc" = 0 ] && keyis C && ok "a failed revoke does not stop the new key" || bad "revoke fails: rc=$rc '$(verbs)'"
+[ "$rc" = 0 ] && [ "$(verbs)" = "issue revoke " ] && keyis $C C && ok "a key on another board is revoked after the issue, and a failed revoke does not stop the new key" || bad "revoke fails: rc=$rc '$(verbs)'"
 
-registry "$(row $C agent-one retired 3)" "$(row $A agent-one live 4)"
+registry "$(row $C agent-one retired 3)" "$(row $D agent-one live 4)"
 export FAKE_SSH_FAIL=1; : > "$SALA_LANE_LOG"
 r=$(resume_cmd "$UX" agent-one); rc=$?; unset FAKE_SSH_FAIL
-[ "$rc" = 0 ] && [ "$(grep -c -- '--mcp-config' <<< "$r")" = 0 ] && [ ! -e "$KD/agent-one.key" ] && ok "the server unreachable: the session starts without a key, the old one is gone" || bad "unreachable: rc=$rc $(ls "$KD")"
-: > "$SSHLOG"; FAKE_SUFFIX=A2 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
-keyis A2 && ok "the next launch gets its own key" || bad "after unreachable: $(verbs)"
+[ "$rc" = 0 ] && [ "$(grep -c -- '--mcp-config' <<< "$r")" = 0 ] && [ -e "$KD/$C.key" ] && [ ! -e "$KD/$D.key" ] && ok "the server unreachable: the session starts without a key, the old files stay until an issue succeeds" || bad "unreachable: rc=$rc $(ls "$KD")"
 
-rm -f "${KD:?}/agent-one.owner"
-: > "$SSHLOG"; FAKE_SUFFIX=A3 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
-[ "$(verbs)" = "revoke issue " ] && keyis A3 && ok "a key with no recorded session is replaced" || bad "no owner: '$(verbs)'"
-
-echo "== rename: the renamed session never reads the key of the next holder of its old name"
-registry "$(row $A agent-two live 4 agent-one)"
-hdr $A && ok "renamed, the old name still free: its running pane still gets its own key" || bad "renamed session refused"
-registry "$(row $A agent-two live 4 agent-one)" "$(row $B agent-one live 5)" "$(row $C agent-other live 3)"
+echo "== rename: the key follows the session, and a config that still names the session reaches only that session"
+rm -rf "${KD:?}"; registry "$(row $A agent-one live 1)"
+FAKE_SUFFIX=A "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+registry "$(row $A agent-two live 1 agent-one)"
+: > "$SSHLOG"
+[[ $(hdr $A agent-one) == *FAKEFAKEFAKEA\"* ]] && [[ $(hdr "" "$A") == *FAKEFAKEFAKEA\"* ]] && ok "renamed: its pane still gets its key, by the old name or by id" || bad "renamed session refused"
+registry "$(row $A agent-two live 1 agent-one)" "$(row $B agent-one live 5)" "$(row $C agent-other live 3)"
 FAKE_SUFFIX=B2 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
-keyis B2 && ok "the new holder of the old name gets its own key" || bad "rename replace"
-hdr $A; rc=$?; [ "$rc" = 1 ] && ok "header refuses the renamed session" || bad "header gave the renamed session the new key: rc=$rc"
-hdr $B && hdr "" && hdr $C && ok "header answers the holder, a pane with no id and an id that never had the name" || bad "header refused the holder"
+keyis $B B2 && ok "the new holder of the old name gets its own key" || bad "rename replace"
+[ ! -e "$KD/$A.key" ] && [ -z "$(hdr $A agent-one)" ] && ok "the renamed session never gets the holder's key" || bad "header gave the renamed session a key"
+[[ $(hdr $B agent-one) == *B2* ]] && [ -z "$(hdr "" agent-one)" ] && ok "a name two sessions can claim: only the caller whose own row says which gets a key" || bad "ambiguous name"
 "$SALA" agent-key revoke agent-one >/dev/null 2>&1
-[ -z "$(ls "$KD" | grep -v '\.lock$')" ] && ok "revoke removes every file of the key" || bad "left: $(ls "$KD")"
+[ -z "$(kept)" ] && ok "revoke removes every file of the key" || bad "left: $(ls "$KD")"
+
+echo "== files named by a session name are moved to its id, mode 0600, and nobody else's key is taken"
+old_files() {  # <name> <owner id or ""> <suffix> → files as the layout before wrote them
+    mkdir -p "$KD"; chmod 700 "$KD"
+    (umask 077; printf 'ssk_FAKEFAKEFAKE%s\n' "$3" > "$KD/$1.key"; printf '{}\n' > "$KD/$1.mcp.json"; printf 'alpha\n' > "$KD/$1.board"; [ -z "$2" ] || printf '%s\n' "$2" > "$KD/$1.owner")
+}
+rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row $A agent-one live 1)"
+old_files agent-one $A M; ino=$(stat -c %i "$KD/agent-one.key")
+[ "$("$SALA" agent-key list)" = agent-one ] && ok "list says the session's name" || bad "list after move: $("$SALA" agent-key list)"
+keyis $A M && [ "$(stat -c %i "$KD/$A.key")" = "$ino" ] && [ "$(mode "$KD/$A.key")" = 600 ] && ok "the key file was renamed to the id, not copied, still 0600" || bad "move: $(ls -li "$KD")"
+[ ! -e "$KD/agent-one.key" ] && [ ! -e "$KD/agent-one.mcp.json" ] && [ ! -e "$KD/agent-one.owner" ] && [ ! -e "$KD/agent-one.board" ] && grep -q "header $A\"" "$KD/$A.mcp.json" && ok "nothing is left under the name, the config names the id" || bad "leftovers: $(ls "$KD")"
+[[ $(hdr $A agent-one) == *FAKEFAKEFAKEM\"* ]] && ok "a claude started with the old config still gets it" || bad "old config"
+[ "$("$SALA" agent-key ensure agent-one 2>&1)" = "already there" ] && [ -z "$(verbs)" ] && ok "no issue, no revoke" || bad "after move: $(verbs)"
+rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row $A agent-two live 1 agent-one)" "$(row $B agent-one live 2)"
+old_files agent-one $A M; "$SALA" agent-key list >/dev/null
+keyis $A M && [ ! -e "$KD/$B.key" ] && ok "the owner noted decides, not the holder of the name" || bad "owner: $(ls "$KD")"
+rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row $B agent-one live 2)"
+old_files agent-one "" M
+FAKE_SUFFIX=N "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+[ "$(verbs)" = "issue " ] && keyis $B N && [ ! -e "$KD/agent-one.key" ] && ok "a key with no recorded session is replaced, never taken over" || bad "no owner: '$(verbs)' $(ls "$KD")"
+SALA_AGENT_KEY_PLACED=on; rm -rf "${KD:?}"; old_files agent-one "" P
+echo SALA_AGENT_KEY_PLACED=on >> "$SALA_CONFIG"
+[ "$("$SALA" agent-key ensure agent-one 2>&1)" = "already there" ] && keyis $B P && ok "a placed key goes to the live session of its name" || bad "placed claim: $(ls "$KD")"
+registry "$(row $B agent-one retired 2)" "$(row $C agent-one live 3)"
+"$SALA" agent-key ensure agent-one >/dev/null 2>&1; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$KD/$C.key" ] && ok "a later session of the name does not pick up a placed key already taken" || bad "placed reuse: rc=$rc $(ls "$KD")"
+unset SALA_AGENT_KEY_PLACED; writecfg 'agent-one'; . "$SALA_CONFIG"
+
+echo "== a key placed at the id's own file is that session's"
+rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row $B agent-one live 2)"; mkdir -m 700 "$KD"; printf 'ssk_FAKEFAKEFAKEP\n' > "$KD/$B.key"; chmod 600 "$KD/$B.key"
+SALA_AGENT_KEY_PLACED=on; echo SALA_AGENT_KEY_PLACED=on >> "$SALA_CONFIG"
+out=$("$SALA" agent-key ensure agent-one 2>&1)
+[ "$out" = "already there" ] && keyis $B P && [ -e "$KD/$B.mcp.json" ] && [[ $(hdr "" agent-one) == *FAKEFAKEFAKEP* ]] && [ ! -s "$SSHLOG" ] && ok "accepted, nothing issued" || bad "placed by id: $out $(ls "$KD")"
+unset SALA_AGENT_KEY_PLACED; writecfg 'agent-one'; . "$SALA_CONFIG"
+
+echo "== a registry that cannot be read refuses (off: all but revoke)"
+rm -rf "${KD:?}"; : > "$SSHLOG"; old_files agent-one $A M
+for broken in missing garbage off; do
+    rm -f "$SALA_STATE_DIR/sessions.json"; sw="write"
+    case $broken in garbage) echo '{' > "$SALA_STATE_DIR/sessions.json" ;; off) registry "$(row $A agent-one live 1)"; sw=off ;; esac
+    out="$(SALA_SESSIONS=$sw "$SALA" agent-key header agent-one 2>/dev/null)"; r1=$?
+    SALA_SESSIONS=$sw "$SALA" agent-key ensure agent-one >/dev/null 2>&1; r2=$?
+    if [ $broken = off ]; then
+        [ -z "$out" ] && [ "$r1$r2" = 11 ] && [ -e "$KD/agent-one.key" ] && [ ! -s "$SSHLOG" ] && ok "registry off: header and ensure refuse, nothing moves" || bad "registry off: $r1$r2 $(ls "$KD")"
+        SALA_SESSIONS=off "$SALA" agent-key revoke agent-one >/dev/null 2>&1; r3=$?
+        [ "$r3" = 0 ] && [ ! -e "$KD/agent-one.key" ] && grep -q 'revoke agent-one' "$SSHLOG" && ok "registry off: revoke still removes the key" || bad "off revoke: $r3 $(ls "$KD")"
+        continue
+    fi
+    SALA_SESSIONS=$sw "$SALA" agent-key revoke agent-one >/dev/null 2>&1; r3=$?
+    [ -z "$out" ] && [ "$r1$r2$r3" = 111 ] && [ -e "$KD/agent-one.key" ] && [ ! -s "$SSHLOG" ] && ok "registry $broken: header, ensure and revoke refuse, nothing moves" || bad "registry $broken: $r1$r2$r3 $(ls "$KD")"
+done
+
+echo "== an adopted session: its claude name differs from its tmux name, which sala calls it by"
+adopted() { printf '{"schema":1,"sessions":{"%s":{"id":"%s","name":"claude label","pane":"agent-one","state":"live","created":"2026","aliases":[],"transcripts":[]}}}\n' "$A" "$A" > "$SALA_STATE_DIR/sessions.json"; }
+rm -rf "${KD:?}"; : > "$SSHLOG"; adopted
+"$SALA" agent-key ensure agent-one >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ -e "$KD/$A.key" ] && grep -q 'issue agent-one ' "$SSHLOG" && ok "ensure by the tmux name issues under it" || bad "adopted ensure: rc=$rc $(cat "$SSHLOG")"
+[[ $(hdr "" agent-one) == *FAKEFAKEFAKE* ]] && ok "and header gives it" || bad "adopted header"
+[ -z "$("$SALA" agent-key orphans 2>&1)" ] && ok "and it is no orphan" || bad "adopted orphan: $("$SALA" agent-key orphans 2>&1)"
+[ "$(agent_key_id agent-one)" = "$A" ] && ok "sala's launch and retire find its id" || bad "adopted id: '$(agent_key_id agent-one)'"
+: > "$SSHLOG"; agent_key_drop "$(agent_key_id agent-one || echo agent-one)" agent-one
+[ ! -e "$KD/$A.key" ] && grep -q 'revoke agent-one' "$SSHLOG" && ok "retire revokes it" || bad "adopted retire: $(ls "$KD") $(cat "$SSHLOG")"
+
+echo "== a placed key whose noted owner is retired goes to the live session of the name"
+rm -rf "${KD:?}"; registry "$(row $A agent-one retired 1)" "$(row $B agent-one live 2)"; old_files agent-one $A P
+SALA_AGENT_KEY_PLACED=on; echo SALA_AGENT_KEY_PLACED=on >> "$SALA_CONFIG"
+"$SALA" agent-key ensure agent-one >/dev/null 2>&1
+keyis $B P && [ ! -e "$KD/$A.key" ] && ok "the live session has it" || bad "stale owner: $(ls "$KD")"
+unset SALA_AGENT_KEY_PLACED; writecfg 'agent-one'; . "$SALA_CONFIG"
+
+echo "== a claude from before with no SALA_SESSION_ID, on a name a renamed session once had: its tmux session says which row it is"
+rm -rf "${KD:?}"; registry "$(row $B agent-one live 2)"; FAKE_SUFFIX=B "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+registry "$(row $A agent-two live 1 agent-one)" "$(row $B agent-one live 2)"
+mkdir -p "$HOME/faketmux"; printf '#!/bin/sh\necho agent-one\n' > "$HOME/faketmux/tmux"; chmod +x "$HOME/faketmux/tmux"
+out=$(env -u SALA_SESSION_ID TMUX=/nowhere,1,0 TMUX_PANE=%1 PATH="$HOME/faketmux:$PATH" bash -c 'unset -f tmux; exec "$0" agent-key header agent-one' "$SALA" 2>&1)
+[[ $out == *FAKEFAKEFAKEB* ]] && ok "it gets its own key" || bad "no SALA_SESSION_ID: $out"
+
+echo "== an issue cut off before .agent is written: neither orphans nor revoke of the earlier name deletes the new key"
+rm -rf "${KD:?}"; registry "$(row $A agent-one live 1)"; "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+registry "$(row $A agent-two live 1 agent-one)"; writecfg '*'; . "$SALA_CONFIG"
+( set -a; . "$SALA_CONFIG"; FAKE_SUFFIX=NEW exec python3 -c 'import os, sys
+sys.path.insert(0, sys.argv[1]); import agent_key
+agent_key.write_agent = lambda *a, **k: os._exit(9)
+agent_key.main(["ensure", "agent-two"])' "$ROOT/lib" ) >/dev/null 2>&1; rc=$?
+[ "$rc" = 9 ] && keyis $A NEW && ok "cut off with the new key in place" || bad "cut: rc=$rc"
+: > "$SSHLOG"; for n in $("$SALA" agent-key orphans 2>/dev/null); do "$SALA" agent-key revoke "$n" >/dev/null 2>&1; done
+keyis $A NEW && ! grep -q 'revoke agent-two' "$SSHLOG" && ok "the new key stays" || bad "cut then orphans: $(ls "$KD") $(cat "$SSHLOG")"
+"$SALA" agent-key ensure agent-two >/dev/null 2>&1
+[ "$("$SALA" agent-key ensure agent-two 2>&1)" = "already there" ] && [ ! -e "$KD/$A.pending" ] && ok "the next ensure finishes it" || bad "after cut: $(ls "$KD")"
+writecfg 'agent-one'; . "$SALA_CONFIG"
 
 echo "== the issue command names the session, so the board host need not wait for the published registry"
 U=00000000-0000-4000-8000-00000000000a
@@ -237,7 +330,7 @@ rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row $U agent-one live 6)"
 grep -q "board-host.example.test export STACKSHOT_KEY_MARK=ordinary; export STACKSHOT_KEY_SESSION=$U; cd /srv/example .* issue agent-one " "$SSHLOG" && ok "issue carries the session id" || bad "no session id: $(cat "$SSHLOG")"
 rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row 'x; false' agent-one live 6)"
 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
-grep -q 'board-host.example.test export STACKSHOT_KEY_MARK=ordinary; cd /srv/example .* issue agent-one ' "$SSHLOG" && ok "an id that is no session id is not put in the command" || bad "bad id: $(cat "$SSHLOG")"
+[ ! -s "$SSHLOG" ] && [ -z "$(kept)" ] && ok "an id that is no session id names no file and reaches no command" || bad "bad id: $(cat "$SSHLOG") $(ls "$KD")"
 
 echo "== the issue command marks which kind of key it asks for, inside the command the board host runs"
 # the far side: a fake ssh that runs the remote command in an empty environment, as ssh forwards none of this machine's variables
@@ -246,7 +339,7 @@ printf '#!/bin/sh\nfor a; do c=$a; done\nexec env -i PATH="%s/far:/usr/bin:/bin"
 printf '#!/bin/sh\nprintf %%s "${STACKSHOT_KEY_MARK-unset}" > %s/far/mark\necho ssk_FAKEFAKEFAKE\n' "$HOME" > "$HOME/far/far-issue"
 chmod +x "$HOME/far/ssh" "$HOME/far/far-issue"
 echo "SALA_AGENT_KEY_ISSUE_CMD='far-issue {agent}'" >> "$SALA_CONFIG"
-for id in $U 'x; false'; do
+for id in $U; do
     rm -rf "${KD:?}" "$HOME/far/mark"; registry "$(row "$id" agent-one live 6)"
     env -u STACKSHOT_KEY_MARK PATH="$HOME/far:$PATH" "$SALA" agent-key ensure agent-one >/dev/null 2>&1
     got=$(cat "$HOME/far/mark" 2>/dev/null)

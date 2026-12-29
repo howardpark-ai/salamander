@@ -436,3 +436,10 @@ def test_a_session_named_by_name_and_by_id_is_compacted_once(world, monkeypatch)
     world.tick()
     assert world.pane.submitted == ["/compact"]
     assert [r["event"] for r in world.log] == ["trigger"]
+
+
+def test_the_setting_may_name_the_session_by_its_id(world, monkeypatch):
+    world.idle_at(300_000)
+    monkeypatch.setenv("SALA_IDLE_COMPACT", "agent-demo")
+    world.tick()
+    assert world.pane.submitted == ["/compact"]

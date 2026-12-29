@@ -270,7 +270,7 @@ sys.exit(0 if sys.argv[2] in d else 1)' "$SALA_LIMIT_STATE" "$c" 2>/dev/null
 # or a session whose role is front (a registry row with role front, or no role and a front entry of the project record or the roles file: back_lane_names front).
 # A name alone says nothing: one ending in -main with no role is not a front agent.
 sleep_is_front() {
-    [ -n "${SALA_CHAT_SESSION:-}" ] && [ "${1:-}" = "$SALA_CHAT_SESSION" ] && return 0
+    [ -n "${SALA_CHAT_SESSION:-}" ] && [ "${1:-}" = "$(setting_name "$SALA_CHAT_SESSION")" ] && return 0
     back_lane_names front 2>/dev/null | grep -qxF -- "$1"
 }
 # inbox_line_waiting <session> <conversation uuid> → 0 when a message line of stackshot's inbox (hub/ and msg/ under SALA_STACKSHOT_INBOX) is routed to the session or its

@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """`sala agent-key`: a pane's own stackshot agent key, for a direct MCP connection (docs/agent-keys.md). Standard library only.
 
-  ensure <session>   make the pane's key when there is none, or the one there was issued to an earlier session of the name (asks the board host over ssh, the
-                     answer goes straight into a 0600 file) and write the pane's MCP config file; prints `ok` or `already there`, never the key
+  ensure <session>   make the session's key when it has none, or the one it has was issued under an earlier name of it (asks the board host over ssh, the
+                     answer goes straight into a 0600 file) and write its MCP config file; prints `ok` or `already there`, never the key
   header <session>   one JSON object of request headers for Claude Code's `headersHelper`; non-zero and a short text when there is no key
   revoke <session>   revoke the key on the board host, then delete the key file and the config file; a missing key is fine
   list               the sessions that have a key file (names only)
-  orphans            of those, the names a session of this machine was renamed away from and no session row or published fleet row carries
-  path <session>     the pane's MCP config file
+  orphans            the agent names a key was issued under that its session was renamed away from and no session row or published fleet row carries
+  path <session>     the session's MCP config file
 
 The key is never printed, logged, put in an environment variable, a command line or a settings file: it lives in the key file, and `header` hands it to
-Claude Code on standard output. Configuration is read by the caller (bin/salamander sources the config file) from SALA_AGENT_KEY_* variables."""
+Claude Code on standard output.
+
+<session> is a registry id or the name of a live session (lib/sessions.py). The files are named by the id (<id>.key, .mcp.json, .board, .agent), so a
+rename moves nothing and a new session of an old name never finds another's key. `.agent` holds the name (and board) the board host issued the key under,
+since it issues and revokes by name; each further line is an earlier one still to be revoked. Files named by a session name (the layout before) are moved
+to their session's id by any verb. A registry that cannot be read refuses every verb that touches a key (with SALA_SESSIONS=off, `revoke` alone still runs). Configuration is read by the caller (bin/salamander sources the config file) from SALA_AGENT_KEY_* variables."""
 import calendar
 import fcntl
 import fnmatch
@@ -63,19 +68,45 @@ def check_name(s):
     return s
 
 
-def key_file(s):
-    return os.path.join(keys_dir(), check_name(s) + ".key")
+def key_file(stem):
+    return os.path.join(keys_dir(), check_name(stem) + ".key")
 
 
-def mcp_file(s):
-    return os.path.join(keys_dir(), check_name(s) + ".mcp.json")
+def mcp_file(stem):
+    return os.path.join(keys_dir(), check_name(stem) + ".mcp.json")
+
+
+def board_file(stem):
+    return os.path.join(keys_dir(), check_name(stem) + ".board")
+
+
+def agent_file(stem):
+    return os.path.join(keys_dir(), check_name(stem) + ".agent")
+
+
+def pending_file(stem):
+    """The name an issue is under way for, from before the key file is put in place until `.agent` says so."""
+    return os.path.join(keys_dir(), check_name(stem) + ".pending")
 
 
 def enabled(s):
-    """The feature is on for a session only when the address is set and the session matches the pane list (names or globs, `*` = every pane)."""
+    """The feature is on for a session only when the address is set and the session matches the pane list (names, session ids or globs, `*` = every pane)."""
     if not env("MCP_URL").strip():
         return False
-    return any(fnmatch.fnmatchcase(s, p) for p in re.split(r"[\s,]+", env("PANES").strip()) if p)
+    panes = [p for p in re.split(r"[\s,]+", env("PANES").strip()) if p]
+    return any(fnmatch.fnmatchcase(s, p) for p in panes) or named_by_id(s, panes)
+
+
+def named_by_id(s, entries):
+    """Whether one of `entries` is the registry id of session `s` (lib/sessions.py setting_row)."""
+    import sessions
+    try:
+        with open(os.environ.get("SALA_SESSIONS_FILE") or os.path.join(state_dir(), "sessions.json"), encoding="utf-8") as f:
+            rows = json.load(f)["sessions"]
+        found = [sessions.setting_row(rows, e) for e in entries]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return any(r is not None and s in (r.get("name"), r.get("pane")) for r in found)
 
 
 def placed():
@@ -132,50 +163,104 @@ def board_configs():
     return out
 
 
-def board_file(s):
-    return os.path.join(keys_dir(), check_name(s) + ".board")
-
-
-def owner_file(s):
-    return os.path.join(keys_dir(), check_name(s) + ".owner")
-
-
-def read_owner(s):
-    """The registry id of the session the key was issued to; "" when none was noted."""
+def first_line(path):
     try:
-        with open(owner_file(s), encoding="utf-8") as f:
-            return f.read(80).strip()
+        with open(path, encoding="utf-8") as f:
+            return f.readline(160).strip()
     except OSError:
         return ""
 
 
-def session_rows():
-    """The session registry's rows by id (lib/sessions.py), read only; {} when it cannot be read."""
+def session_rows(off_ok=False):
+    """The session registry's rows by id (lib/sessions.py), read only. Refused when it cannot be read: a key is a grant, and without the rows nothing
+    says whose it is."""
     path = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(state_dir(), "sessions.json")
+    if os.environ.get("SALA_SESSIONS") == "off" and not off_ok:
+        raise Refused("the session registry is off (SALA_SESSIONS=off), so no key can be told to be a session's")
     try:
         with open(path, encoding="utf-8") as f:
             rows = json.load(f)["sessions"]
         return {i: r for i, r in rows.items() if isinstance(r, dict)}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Refused("the session registry cannot be read, so no key can be told to be a session's") from e
 
 
-def holder(s):
-    """The registry id of the live session called S now (the newest, as sessions.py picks it); "" when the registry tells none."""
-    live = [(str(r.get("created") or ""), i) for i, r in session_rows().items() if r.get("state") == "live" and r.get("name") == s]
-    return max(live)[1] if live else ""
+def holder(rows, name):
+    """The id of the live session called NAME now, as sessions.py picks it: by its name, else by its tmux session (an adopted one's differ), the
+    newest of several; "" when there is none."""
+    for key in ("name", "pane"):
+        live = [(str(r.get("created") or ""), i) for i, r in rows.items() if r.get("state") == "live" and r.get(key) == name]
+        if live:
+            return max(live)[1]
+    return ""
 
 
-def agent_board(s, remembered=False):
-    """The agent's board: the one noted when its key was made (revoke, after the roster has dropped a retired agent), else the roster's."""
-    if remembered:
+def goes_by(row, name):
+    """NAME is the registry row's name or its tmux session now."""
+    return name in (row.get("name"), row.get("pane"))
+
+
+def live_session(rows, ref):
+    """(id, name) of the live session REF addresses, by id or by name; the name is REF when that is its tmux session, which sala calls it by."""
+    sid = ref if (rows.get(ref) or {}).get("state") == "live" else holder(rows, ref)
+    if not sid or not rows[sid].get("name"):
+        raise Refused("the session registry has no live session %s, so there is no key for it" % ref)
+    return sid, check_name(ref if rows[sid].get("pane") == ref else rows[sid]["name"])
+
+
+def had_name(rows, name):
+    """The ids of the live sessions that were renamed away from NAME."""
+    return [i for i, r in rows.items() if r.get("state") == "live" and not goes_by(r, name) and name in (r.get("aliases") or [])]
+
+
+def is_id(stem, rows):
+    return bool(SESSION_ID_RE.fullmatch(stem)) or stem in rows
+
+
+def read_agent(stem):
+    """[(name, board), …] the key of STEM was issued under: the current one first, then those still to be revoked."""
+    try:
+        with open(agent_file(stem), encoding="utf-8") as f:
+            lines = [line.split() for line in f.read(4096).splitlines()]
+    except OSError:
+        return []
+    return [(w[0], w[1] if len(w) > 1 else "") for w in lines if w and NAME_RE.match(w[0])]
+
+
+def write_agent(stem, words, at=None):
+    """AT keeps the time of the latest issue, which tells a claude started before it (lib/watch.sh) from one started after."""
+    if at is None:
         try:
-            with open(board_file(s), encoding="utf-8") as f:
-                b = f.read(80).strip()
-            if WORD_RE.match(b):
-                return b
+            at = os.path.getmtime(agent_file(stem))
         except OSError:
             pass
+    write_private(agent_file(stem), "".join("%s %s\n" % w if w[1] else w[0] + "\n" for w in words).encode("utf-8"))
+    if at is not None:
+        os.utime(agent_file(stem), (at, at))
+
+
+def stems():
+    try:
+        return sorted(f[:-4] for f in os.listdir(keys_dir()) if f.endswith(".key") and NAME_RE.match(f[:-4]))
+    except OSError:
+        return []
+
+
+def records():
+    """Every key file here: {stem: [(name, board), …]}. A file still named by a session name is under that name."""
+    out = {}
+    for stem in stems():
+        words, issued = read_agent(stem), first_line(pending_file(stem))
+        if NAME_RE.match(issued):   # an issue that was cut off before `.agent` was written: the key may be one under this name
+            words = [(issued, first_line(board_file(stem)))] + [w for w in words if w[0] != issued]
+        out[stem] = words or [(stem, first_line(board_file(stem)))]
+    return out
+
+
+def agent_board(s, noted=""):
+    """The agent's board: the one noted when its key was made (revoke, after the roster has dropped a retired agent), else the roster's."""
+    if WORD_RE.match(noted):
+        return noted
     import roster
     board, why = roster.Seats("agent-key").agent_board(s)
     if not board:
@@ -185,7 +270,7 @@ def agent_board(s, remembered=False):
     return board
 
 
-def remote_cmd(verb, s):
+def remote_cmd(verb, s, noted=""):
     """The command the board host runs: the configured template with {agent}, {board} and {board_config} filled in with checked words."""
     tpl = env(verb.upper() + "_CMD").strip()
     host = env("BOARD_HOST").strip()
@@ -193,7 +278,7 @@ def remote_cmd(verb, s):
         raise Refused("agent_key.board_host and agent_key.%s_cmd are not set" % verb)
     if not HOST_RE.match(host):
         raise Refused("agent_key.board_host is not a plain host name")
-    board = agent_board(s, remembered=(verb == "revoke"))
+    board = agent_board(s, noted)
     cfg = board_configs().get(board, "")
     if "{board_config}" in tpl and not cfg:
         raise Refused("agent_key.board_configs has no entry for the board of %s" % s)
@@ -220,9 +305,9 @@ def note(proc_err, secret=b""):
     return line.decode("utf-8", "replace").replace("\r", "")
 
 
-def drop_files(s):
+def drop_files(stem):
     """The key first: with it gone no launch line carries the config file."""
-    for f in (key_file(s), mcp_file(s), board_file(s), owner_file(s)):
+    for f in (key_file(stem), mcp_file(stem), board_file(stem), agent_file(stem), pending_file(stem), os.path.join(keys_dir(), stem + ".owner")):
         try:
             os.unlink(f)
         except OSError:
@@ -237,21 +322,15 @@ def run_revoke(host, cmd):
         return -1, type(e).__name__.encode()
 
 
-def renamed_away(s):
-    """Positive evidence that the key held here for S belongs to a session of this machine that goes by another name now: the registry row of the key's
-    owner, or, for a key with no owner noted, a rename of S in this machine's rename log made after the key was issued. No evidence: False."""
-    owner = read_owner(s)
-    if owner:
-        name = (session_rows().get(owner) or {}).get("name")
-        return bool(name) and name != s
+def renamed_in_log(name, since):
+    """This machine's rename log has a rename of NAME at or after SINCE."""
     log = os.path.join(os.environ.get("SALA_LOG_DIR") or state_dir(), "salamander-renames.jsonl")
     try:
-        issued = int(os.path.getmtime(key_file(s)))
         with open(log, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 try:
                     r = json.loads(line)
-                    if r["from"] == s and r["to"] != s and calendar.timegm(time.strptime(r["at"], "%Y-%m-%dT%H:%M:%SZ")) >= issued:
+                    if r["from"] == name and r["to"] != name and calendar.timegm(time.strptime(r["at"], "%Y-%m-%dT%H:%M:%SZ")) >= since:
                         return True
                 except (ValueError, KeyError, TypeError):
                     pass
@@ -260,60 +339,132 @@ def renamed_away(s):
     return False
 
 
-def in_use(s):
-    """A claude of this user runs with S's config file. An answer that cannot be had counts as in use."""
+def renamed_away(rows, stem, name):
+    """Positive evidence that the session holding the key STEM no longer goes by NAME: its registry row, or, for a file still named by the session name,
+    a rename in this machine's rename log made after the key was issued. No evidence: False."""
+    if is_id(stem, rows):
+        row = rows.get(stem) or {}
+        return bool(row.get("name")) and not goes_by(row, name)
     try:
-        p = subprocess.run(["ps", "-ww", "-u", str(os.getuid()), "-o", "args="], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+        return renamed_in_log(name, int(os.path.getmtime(key_file(stem))))
+    except OSError:
+        return False
+
+
+def in_use(stem, name, before=None):
+    """A claude of this user runs with the config file of STEM, or of NAME (started when the files were named so); with BEFORE, one started before that
+    time. An answer that cannot be had counts as in use."""
+    try:
+        p = subprocess.run(["ps", "-ww", "-u", str(os.getuid()), "-o", "etimes=,args="], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
     except (subprocess.TimeoutExpired, OSError):
         return True
-    needle = " --mcp-config %s " % mcp_file(s)
-    return p.returncode != 0 or any(needle in line + " " for line in p.stdout.decode("utf-8", "replace").splitlines())
+    needles = [" --mcp-config %s " % mcp_file(x) for x in (stem, name)]
+    now = time.time()
+    for line in p.stdout.decode("utf-8", "replace").splitlines():
+        age, _, args = line.strip().partition(" ")
+        if any(n in " " + args + " " for n in needles) and (before is None or not age.isdigit() or int(now - int(age)) < int(before)):
+            return True
+    return p.returncode != 0
 
 
-def keep_renamed(s):
-    """The name is free again but the session renamed away from it still runs on this key: the server replaces and revokes by name, so neither is asked."""
-    if renamed_away(s) and in_use(s):
-        raise Held("a renamed session still runs on the key of %s, so it is left alone" % s)
-
-
-def drop_stale(s):
-    """A key of an earlier session of the name. The files go before the board host is asked, so a slow or unreachable one never leaves the key in use; a
-    revoke that fails is left to the issue that follows, which replaces the earlier key."""
+def issued_at(stem):
     try:
-        revoke = remote_cmd("revoke", s)[:2]
-    except Refused:
-        revoke = None
-    drop_files(s)
-    if revoke:
-        run_revoke(*revoke)
+        return os.path.getmtime(agent_file(stem))
+    except OSError:
+        return None
 
 
-def cmd_ensure(s):
-    check_name(s)
-    if not enabled(s):
-        raise Refused("agent keys are off for %s (agent_key.mcp_url, agent_key.panes)" % s)
+def runs_on(stem, words, name):
+    """A claude still runs on the key STEM has under NAME: any claude for its current one, one started before the latest issue for an earlier one."""
+    return in_use(stem, name, None if words[0][0] == name else issued_at(stem))
+
+
+def keep_renamed(rows, recs, name):
+    """The name is free again but a session renamed away from it still runs on its key: the server replaces and revokes by name, so neither is asked."""
+    for stem, words in recs.items():
+        if any(w == name for w, _ in words) and renamed_away(rows, stem, name) and runs_on(stem, words, name):
+            raise Held("a renamed session still runs on the key of %s, so it is left alone" % name)
+
+
+def claim(rows, name, owner):
+    """The id of the session the files named NAME belong to; "" when nothing says. The owner noted beside them decides; a key somebody placed here
+    (agent_key.placed) has none and goes to the session that runs on it, else to the live session of the name."""
+    if owner and is_id(owner, rows) and (not placed() or (rows.get(owner) or {}).get("state") == "live"):   # a placed key is never left with a gone session
+        return owner
+    if not placed():
+        return ""
+    renamed, live = had_name(rows, name), holder(rows, name)
+    if renamed and (in_use(name, name) or (not live and renamed_in_log(name, 0))):
+        return renamed[0] if len(renamed) == 1 else ""
+    return live
+
+
+def migrate(rows):
+    """Moves the files named by a session name to the session's id. The key file is renamed, never copied; its mode is made 0600. Oldest first, so of two
+    names one session had the newest key stays and the earlier name is left to be revoked. A rerun finishes a move that was cut off."""
+    old = [s for s in stems() if not is_id(s, rows)]
+    if not old:
+        return
+    lock = os.open(os.path.join(keys_dir(), ".migrate.lock"), os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        dated = []
+        for name in old:
+            try:
+                dated.append((os.path.getmtime(key_file(name)), name))
+            except OSError:
+                pass   # moved by the call that held the lock
+        for at, name in sorted(dated):
+            sid = claim(rows, name, first_line(os.path.join(keys_dir(), name + ".owner")))
+            if not sid:
+                continue
+            board = first_line(board_file(name))
+            earlier = [w for w in read_agent(sid) if w[0] != name] if os.path.lexists(key_file(sid)) else []
+            os.chmod(key_file(name), 0o600)
+            write_agent(sid, [(name, board)] + earlier, at)
+            if board:
+                write_private(board_file(sid), (board + "\n").encode("utf-8"))
+            write_private(mcp_file(sid), (json.dumps(mcp_config(sid), indent=2) + "\n").encode("utf-8"))
+            os.rename(key_file(name), key_file(sid))
+            drop_files(name)
+    finally:
+        os.close(lock)
+
+
+def ready():
+    """The registry rows, the files moved to their ids."""
+    rows = session_rows()
+    migrate(rows)
+    return rows
+
+
+def cmd_ensure(ref):
+    check_name(ref)
+    off = "agent keys are off for %s (agent_key.mcp_url, agent_key.panes)"
+    if not env("MCP_URL").strip():
+        raise Refused(off % ref)
+    rows = ready()
+    sid, name = live_session(rows, ref)
+    if not enabled(name):
+        raise Refused(off % name)
     kd = keys_dir()
     private_dir(kd)
-    kf = key_file(s)
-    lock = os.open(os.path.join(kd, s + ".lock"), os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    kf = key_file(sid)
+    lock = os.open(os.path.join(kd, sid + ".lock"), os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)   # one issue at a time: issue replaces an earlier key, so a second one would break the first
-        have = os.path.lexists(kf)
-        now = holder(s)
+        words = records().get(sid, []) if os.path.lexists(kf) else []
+        cut = os.path.lexists(pending_file(sid))   # the last issue was cut off: which name the key is under is not known
+        have = not cut and bool(words) and words[0][0] in (name, rows[sid].get("pane"))
+        if placed():   # nothing is issued here, so the key at the id's file is this session's, whatever name it was issued under
+            have = os.path.isfile(kf) and os.path.getsize(kf) > 0
         if placed() and not have:
-            raise Refused("no key is placed for %s" % s)
-        if placed():   # never issued anew, so the holder is noted: a renamed session still running on the key is not joined, and later gets none
-            keep_renamed(s)
-            if now:
-                write_private(owner_file(s), (now + "\n").encode("utf-8"))
-        if have and now and read_owner(s) != now and not placed():
-            keep_renamed(s)
-            drop_stale(s)
-            have = False
+            raise Refused("no key is placed for %s (place it at %s)" % (name, kf))
         if not have:
-            host, cmd, board = remote_cmd("issue", s)
-            if SESSION_ID_RE.fullmatch(now):   # the published registry the board host reads can trail this one; an older stackshot ignores the variable
-                cmd = "export STACKSHOT_KEY_SESSION=%s; %s" % (now, cmd)
+            host, cmd, board = remote_cmd("issue", name)
+            recs = {s: w for s, w in records().items() if s != sid}
+            keep_renamed(rows, recs, name)
+            cmd = "export STACKSHOT_KEY_SESSION=%s; %s" % (sid, cmd) if SESSION_ID_RE.fullmatch(sid) else cmd   # the published registry the board host reads can trail this one; an older stackshot ignores the variable
             cmd = "export STACKSHOT_KEY_MARK=ordinary; %s" % cmd   # the kind of key asked for; set in the remote command: ssh forwards no local variable
             tmp = "%s.tmp%d" % (kf, os.getpid())
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -332,40 +483,83 @@ def cmd_ensure(s):
                     why = note(err, text) if rc != 0 else "the answer is not a single key"
                     raise Refused("issue failed (exit %s)%s" % (rc, ": " + why if why else ""))
                 os.chmod(tmp, 0o600)
-                write_private(board_file(s), (board + "\n").encode("utf-8"))
-                write_private(owner_file(s), (now + "\n").encode("utf-8"))
+                write_private(board_file(sid), (board + "\n").encode("utf-8"))
+                write_private(pending_file(sid), (name + "\n").encode("utf-8"))
                 os.rename(tmp, kf)
+                write_agent(sid, [(name, board)] + [w for w in words if w[0] not in (name, sid)], time.time())
+                os.unlink(pending_file(sid))
+                # keys of earlier sessions of the name go only now: the issue replaced theirs, and a failed one leaves them as they were
+                stale = [(s, w) for s, w in recs.items() if w[0][0] == name]
+                for other, w in stale:
+                    drop_files(other)
+                    if w[0][1] and w[0][1] != board:   # on another board the issue replaced nothing
+                        try:
+                            run_revoke(*remote_cmd("revoke", name, w[0][1])[:2])
+                        except Refused:
+                            pass
+                for other, w in recs.items():
+                    if w[0][0] != name and any(x == name for x, _ in w):
+                        write_agent(other, [x for x in w if x[0] != name])
             finally:
                 try:
                     os.unlink(tmp)
                 except OSError:
                     pass
-        write_private(mcp_file(s), (json.dumps(mcp_config(s), indent=2) + "\n").encode("utf-8"))
+        write_private(mcp_file(sid), (json.dumps(mcp_config(sid), indent=2) + "\n").encode("utf-8"))
     finally:
         os.close(lock)
     print("already there" if have else "ok")
 
 
-def read_key(s):
+def read_key(stem, ref):
     try:
-        with open(key_file(s), "rb") as f:
+        with open(key_file(stem), "rb") as f:
             k = f.read(KEY_MAX + 1).strip()
     except OSError:
         k = b""
     if not k or len(k) > KEY_MAX:
-        raise Refused("no agent key for %s (sala agent-key ensure %s)" % (s, s))
+        raise Refused("no agent key for %s (sala agent-key ensure %s)" % (ref, ref))
     return k.decode("utf-8", "replace")
 
 
-def cmd_header(s):
-    k = read_key(s)
-    # a session renamed away from S keeps asking for S: once another session's key is there, it gets none. SALA_SESSION_ID is the pane's row (spawn); an id
-    # that never had the name proves nothing (a tmux server can hand its own to a pane), so only a row that did is refused.
-    mine, owner = os.environ.get("SALA_SESSION_ID", ""), read_owner(s)
-    if owner and mine != owner:
-        row = session_rows().get(mine) or {}
-        if s == row.get("name") or s in (row.get("aliases") or []):
-            raise Refused("the key for %s belongs to a later session of the name" % s)
+def own_tmux_session():
+    """The name of the tmux session the caller runs in; "" outside tmux or when tmux cannot say."""
+    pane = os.environ.get("TMUX_PANE", "")
+    if not os.environ.get("TMUX") or not pane:
+        return ""
+    try:
+        p = subprocess.run(["tmux", "display-message", "-p", "-t", pane, "#{session_name}"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    return p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else ""
+
+
+def header_stem(rows, ref):
+    """Whose key `header <ref>` gives. A config file written now names the id. One read by a claude from before names the session, so the caller's own
+    row (SALA_SESSION_ID, set by spawn) decides when it had that name, and a name two sessions can claim gets nothing."""
+    if ref in rows:
+        return ref
+    mine = os.environ.get("SALA_SESSION_ID", "")
+    if mine not in rows:   # a pane revived or moved without the variable: the tmux session it sits in says which row it is
+        mine = holder(rows, own_tmux_session())
+    row = rows.get(mine) or {}
+    own = bool(row) and (goes_by(row, ref) or ref in (row.get("aliases") or []))
+    # a file nothing says the owner of is still under the name; never for a session other than the one that had the name before
+    if os.path.lexists(key_file(ref)) and not (own and os.path.lexists(key_file(mine))) and not (own and had_name(rows, ref) not in ([], [mine])):
+        return ref
+    if own:
+        return mine
+    live, renamed = holder(rows, ref), had_name(rows, ref)
+    if live and not renamed:
+        return live
+    if not live and len(renamed) <= 1:
+        return renamed[0] if renamed else ref
+    raise Refused("no one session is meant by %s, so no key is given" % ref)
+
+
+def cmd_header(ref):
+    check_name(ref)
+    k = read_key(header_stem(ready(), ref), ref)
     name = env("HEADER_NAME", "Authorization").strip() or "Authorization"
     fmt = env("HEADER_FORMAT", "Bearer {key}") or "Bearer {key}"
     if not HEADER_NAME_RE.match(name):
@@ -379,35 +573,69 @@ def cmd_header(s):
     sys.stdout.write(json.dumps(out) + "\n")
 
 
-def cmd_revoke(s):
-    check_name(s)
-    if placed():   # the name's next session needs the same key, and only its issuer can revoke it
+def revoke_target(rows, recs, ref):
+    """(stem, the one earlier name to revoke or None for the whole key) for `revoke <ref>`: an id's key, the live holder's of a name, else the key
+    issued under the name. (None, None) when there is none."""
+    if ref in recs and is_id(ref, rows):
+        return ref, None
+    live = holder(rows, ref)
+    if live in recs:
+        return live, None
+    for stem, words in sorted(recs.items(), key=lambda kv: -(issued_at(kv[0]) or 0)):
+        if words[0][0] == ref:
+            return stem, None
+    for stem, words in recs.items():
+        if any(w == ref for w, _ in words):
+            return stem, ref
+    return None, None
+
+
+def cmd_revoke(ref):
+    check_name(ref)
+    if placed():   # the key is its issuer's to revoke
         print("placed key, kept")
         return
-    kf = key_file(s)
-    if not os.path.lexists(kf):
-        drop_files(s)
+    if not os.path.isdir(keys_dir()):
         print("no key")
         return
-    keep_renamed(s)
-    host, cmd, _board = remote_cmd("revoke", s)
-    rc, err = run_revoke(host, cmd)
-    if rc != 0:
-        why = note(err)
-        raise Refused("revoke failed (exit %s), the key file stays%s" % (rc, ": " + why if why else ""))
-    drop_files(s)
+    if os.environ.get("SALA_SESSIONS") == "off":   # a revoke only takes away, so it goes on: the rows are read, when they can be, to find the key
+        try:
+            rows = session_rows(off_ok=True)
+        except Refused:
+            rows = {}
+    else:
+        rows = ready()
+    recs = records()
+    stem, only = revoke_target(rows, recs, ref)
+    if stem is None:
+        for gone in {ref, holder(rows, ref) or ref}:
+            drop_files(gone)
+        print("no key")
+        return
+    words = recs[stem]
+    for name, board in [w for w in words if only in (None, w[0])]:
+        if any(s != stem and w[0][0] == name for s, w in recs.items()):
+            continue   # a later issue under the name replaced this one on the server: asking would revoke theirs
+        keep_renamed(rows, recs, name)
+        if rows.get(stem, {}).get("name") and not goes_by(rows[stem], name) and name in carried_names():
+            continue   # an earlier name of this session that another session goes by now: the server's key under it is theirs
+        host, cmd, _board = remote_cmd("revoke", name, board)
+        rc, err = run_revoke(host, cmd)
+        if rc != 0:
+            why = note(err)
+            raise Refused("revoke failed (exit %s), the key file stays%s" % (rc, ": " + why if why else ""))
+    if only:
+        write_agent(stem, [w for w in words if w[0] != only])
+    else:
+        drop_files(stem)
     print("revoked")
 
 
-def key_names():
-    try:
-        return sorted(f[:-4] for f in os.listdir(keys_dir()) if f.endswith(".key") and NAME_RE.match(f[:-4]))
-    except OSError:
-        return []
-
-
 def cmd_list():
-    for n in key_names():
+    if not stems():
+        return
+    rows = ready()
+    for n in sorted((rows.get(s) or {}).get("name") or s for s in stems()):
         print(n)
 
 
@@ -426,7 +654,7 @@ def carried_names():
             with open(f, encoding="utf-8") as fh:
                 d = json.load(fh)
             rows = d.get("sessions", d)
-            names |= {r.get("name") for r in rows.values() if isinstance(r, dict) and r.get("state") != "retired"}
+            names |= {r.get(k) for r in rows.values() if isinstance(r, dict) and r.get("state") != "retired" for k in ("name", "pane")}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError, TypeError) as e:
@@ -435,12 +663,15 @@ def carried_names():
 
 
 def cmd_orphans():
-    if placed():   # nothing here is ever revoked
+    if placed() or not stems():   # nothing placed is ever revoked
         return
     held = carried_names()
-    for n in key_names():
-        if n not in held and renamed_away(n):
-            print(n)
+    rows = ready()
+    out = set()
+    for stem, words in records().items():
+        out |= {w for w, _ in words if w not in held and renamed_away(rows, stem, w) and not runs_on(stem, words, w)}
+    for n in sorted(out):
+        print(n)
 
 
 def usage():
@@ -458,7 +689,7 @@ def main(argv):
             cmd_list() if verb == "list" else cmd_orphans()
         elif verb in ("ensure", "header", "revoke", "path", "enabled") and len(rest) == 1:
             if verb == "path":
-                print(mcp_file(rest[0]))
+                print(mcp_file(live_session(ready(), check_name(rest[0]))[0]))
             elif verb == "enabled":   # exit 0 when the feature is on for the session (used by the launch lines' tests)
                 return 0 if enabled(check_name(rest[0])) else 1
             else:

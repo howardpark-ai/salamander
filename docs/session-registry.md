@@ -100,6 +100,16 @@ own registry. The others' sessions are read from `<SALA_HEARTBEAT_STATE_DIR>/<le
   its names are not checked. Two spawns of one name before either list is written are not caught.
 - `resolve`, and every verb that acts on a session, see this machine alone.
 
+## A setting that names a session
+
+`SALA_CHAT_SESSION`, `SALA_HELP_SESSION`, `SALA_PSET_TARGET`, `SALA_NO_RELAUNCH`, `SALA_AGENT_KEY_PANES`, `SALA_IDLE_COMPACT` and
+`SALA_MEMBER_AGENTS` take a session's registry id (the whole id, or a unique prefix of 8 or more characters) or its name. An id follows the session
+through a rename, a relaunch and a new conversation. A name is matched as written, so it means whoever holds that name now; an alias matches nothing,
+and neither does the id of a retired session (`setting_row` in `lib/sessions.py` is the rule). So an id entry does not guard a new
+session that takes a retired session's name. With an id in a setting and a registry that cannot be read, a setting that grants something
+grants nothing by that id, and `SALA_NO_RELAUNCH` leaves every session alone and says so. `sala rename` turns an entry that is the old name into
+the session's id (`rename_config_move`), or into the new name when the session has no row. A process that has a setting in its environment keeps it.
+
 ## Side sessions: four display fields and `sala sessions transcript`
 
 A session made by `spawn --side` (docs/side-sessions.md) gets `side` (`"1"`), `side_origin` (the agent it was forked from, or empty),
@@ -488,6 +498,13 @@ Ambiguity applies to every kind, not only `role:`. The case that matters: a reti
 live row. Plain `resolve <name>` is ambiguous then; **`--live` drops the retired rows first** and is the only thing that narrows it. Several
 live rows still match → still ambiguous. Without `--live`, retired rows resolve and are marked retired. A `role:` ref looks at live rows
 only (a role is filled by a running session); `--live` changes nothing for it.
+
+### What goes by the id
+
+A queued operation records the id of each live session it names (`sid=<name> <id>` in its marker) and acts only while the name is still that
+session; renamed, retired or reused since, or with an unreadable registry, it ends stuck with nothing done, and the stuck handler's `claude -p`
+is not called for it. With an unreadable registry nothing that names a session is queued, a spawn aside. A lane pin carries the id too
+(docs/lanes.md, *Pinned sessions*).
 
 ### Not changed
 

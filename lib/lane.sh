@@ -140,7 +140,8 @@ case "${1:-}" in
          echo "pinned: $1 to the $(lane_pin_of "$1") lane — skipped by every bulk lane move (lane <lane> --all, lane default, lane fallback, the back agents' rule); only a move that names it moves it. Undo: salamander lane unpin $1"
          exit 0 ;;
     unpin) shift; [ $# -eq 1 ] || die "usage: salamander lane unpin <session>"
-           if ! lane_is_pinned "$1"; then echo "$1 is not pinned — nothing written"; exit 0; fi
+           # the row, in force or not: one an earlier holder of the name left is listed, so unpin takes it
+           _lane_pin_row_r pr "$1"; if [ -z "$pr" ]; then echo "$1 is not pinned — nothing written"; exit 0; fi
            lane_pin_clear "$1" || die "could not write the pin list ($SALA_LANE_PINS)"
            echo "unpinned: $1 — bulk lane moves take it again"; exit 0 ;;
 esac

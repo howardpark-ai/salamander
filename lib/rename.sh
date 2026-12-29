@@ -301,7 +301,7 @@ if [ "$DRY" = 1 ]; then
         echo "  the side record of '$OLD' ends (moved to $SALA_SIDE_DIR/retired/, its registry row's side fields cleared$sdtag): '$NEW' is an ordinary session from then on, so the write-up (sala side done, the summary to $(side_val "$OLD" summary_to)) is no longer owed"
     fi
     mvs=$(rename_config_move "$OLD" "$NEW" count 2>/dev/null | tr '\n' ' '); mvh=$(rename_history_move "$OLD" "$NEW" count 2>/dev/null | tr '\n' ' ')
-    if [ -n "$mvs$mvh" ]; then echo "  it also moves ${mvs:+the settings ${mvs% }}${mvs:+${mvh:+ and }}${mvh:+the history rows ${mvh% }} (rows and values keyed exactly '$OLD' become '$NEW')"; fi
+    if [ -n "$mvs$mvh" ]; then echo "  it also moves ${mvs:+the settings ${mvs% }}${mvs:+${mvh:+ and }}${mvh:+the history rows ${mvh% }} (rows keyed exactly '$OLD' become '$NEW'; a setting entry '$OLD' becomes the session's id)"; fi
     if [ "$NOTMUX" = 1 ]; then echo "  pane map, lane and model rows, open notes; then a heartbeat"; else echo "  tmux session, pane map, open notes; then a heartbeat"; fi
     exit 0
 fi
@@ -406,8 +406,8 @@ if [ "$SLEEPR" = 1 ]; then rcwd=$(ledger_row "$OLD" | cut -f4); else rcwd=$(regi
 [ -n "$rcwd" ] && [ "$rcwd" != null ] || { [ "$NOTMUX" = 1 ] || rcwd=$(tmux display -p -t "$pane" '#{pane_current_path}'); }
 ledger_write rename "$OLD" "$NEW" "$uuid" "$rcwd" || echo "⚠ the pane map did not take the rename (see above)"
 [ "$SLEEPR" = 0 ] || sleeping_rename "$uuid" "$NEW"   # the marker is keyed by the conversation, so it stands; only its name text follows (common.sh)
-mvs=$(rename_config_move "$OLD" "$NEW" apply) || echo "⚠ the config did not take the rename: set the settings that named '$OLD' to '$NEW' by hand"
-[ -z "$mvs" ] || echo "  moved the setting(s) $(echo $mvs) from '$OLD' to '$NEW'"   # before the table renames, whose own log rows are written as NEW
+mvs=$(rename_config_move "$OLD" "$NEW" apply) || echo "⚠ the config did not take the rename: set the settings that named '$OLD' to the session's id by hand (sala sessions)"
+[ -z "$mvs" ] || echo "  moved the setting(s) $(echo $mvs) from '$OLD' to the session's id"   # before the table renames, whose own log rows are written as NEW
 mvh=$(rename_history_move "$OLD" "$NEW" apply) || echo "⚠ the lane, model and sleep history did not all take the rename: its rows stay under '$OLD'"
 [ -z "$mvh" ] || echo "  moved the history rows of '$OLD' to '$NEW' ($(echo $mvh))"
 lane_rename "$OLD" "$NEW" || echo "⚠ the lane table did not take the rename: '$NEW' launches on the default lane until \`sala lane <lane> $NEW\` (common.sh, lanes)"   # its lane row follows

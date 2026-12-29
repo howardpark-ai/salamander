@@ -1390,7 +1390,7 @@ def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, m
     read, sent_back = marks
     rows = _fold(raw)
     queue = [(r["id"], r["ts"] if type(r.get("ts")) is int else 0, chat_code(r)) for r in rows if r.get("kind") == "text"]
-    last = _last_reply(rows, session)
+    last = _last_reply(rows)
     if last is not None and chat_code(last) == "reply" and sent_back >= last["ts"]:
         queue = [q for q in queue if q[0] != last["id"]]
     if read:      # from then on the chat is open, as after an interim line
@@ -1530,14 +1530,20 @@ def write_turn_end(root: Path, session: str, bg: int = 0, zone=None, ts_ms: int 
                   extra={"continued": True} if continued else None)
 
 
-def _last_reply(rows: list[dict], session: str) -> dict | None:
-    """The last reply a Stop of `session` stored, voided or not, of `rows` (`lines`' rows)."""
-    return next((r for r in reversed(rows) if r["from"] == session and r["kind"] == "text" and r["to"] != session and r.get("src") == "hook-stop"), None)
+def own_line(r: dict) -> bool:
+    """Whether a line of one session's file is that session's own: every other line is from "user" or "other". `from` is not compared with the session's name,
+    because it holds the name the session had when the line was written."""
+    return r.get("from") not in (None, "", "user", "other")
+
+
+def _last_reply(rows: list[dict]) -> dict | None:
+    """The last reply a Stop stored, voided or not, of one session's `rows` (`lines`' rows)."""
+    return next((r for r in reversed(rows) if own_line(r) and r["kind"] == "text" and r.get("src") == "hook-stop"), None)
 
 
 def void_last(root: Path, session: str, zone=None) -> str | None:
     """A Stop that arrives with stop_hook_active true: the session's last stored reply was blocked. Appends a void line for it when it is still `ok`."""
-    last = _last_reply(lines(root, session), session)
+    last = _last_reply(lines(root, session))
     if last is None or last["status"] != "ok" or last.get("unsent"):      # an unsent reply was never in the chat: nothing to take back
         return None
     ref = last["id"]
@@ -1613,24 +1619,12 @@ def _stored_tail(fd: int) -> list[dict]:
     return out
 
 
-def _own_names(root: Path, session: str) -> frozenset[str]:
-    """The names a line of this session's file may carry in `from`: its name and the old names only it ever had (the lines a move brought under its id keep them)."""
-    row = _writer_row(root, session)
-    if row is None or not row.get("id"):
-        return frozenset([session])
-    names = {session}
-    for st in _sources(root, row):
-        names |= {a for a in (row.get("aliases") or []) if isinstance(a, str) and _safe_stem(a) == st}
-    return frozenset(names)
-
-
-def _holds(rows: list[dict], session, body: str, ts_ms: int) -> bool:
-    """True when one of `rows` is a reply of `session` (a name, or a set of the names it had) with these words (any status: a refused reply counts as stored) written not before the transcript's `ts_ms`.
-    A sent line (`src` "send") is not a stored copy of any reply."""
+def _holds(rows: list[dict], body: str, ts_ms: int) -> bool:
+    """True when one of `rows` (of one session's file) is a reply of the session with these words (any status: a refused reply counts as stored) written not before the
+    transcript's `ts_ms`. A sent line (`src` "send") is not a stored copy of any reply."""
     want = _norm(CT.strip_markers(body))
-    names = {session} if isinstance(session, str) else session
     for d in rows:
-        if d.get("from") in names and d.get("kind", "text") == "text" and d.get("src") != "send" and isinstance(d.get("body"), str) and _norm(CT.strip_markers(d["body"])) == want \
+        if own_line(d) and d.get("kind", "text") == "text" and d.get("src") != "send" and isinstance(d.get("body"), str) and _norm(CT.strip_markers(d["body"])) == want \
                 and isinstance(d.get("ts"), int) and d["ts"] >= ts_ms - LATE_MS:
             return True
     return False
@@ -1640,11 +1634,11 @@ def has_reply(root: Path, session: str, text: str, ts_ms: int) -> bool:
     """Whether the store's end already holds the reply `text` that the transcript timed at `ts_ms` (read without the lock; `append_recovered` asks again under it)."""
     _, _, body = _as_stored(text)
     try:
-        fd = os.open(_dir(root) / f"{write_stem(root, session)}.jsonl", os.O_RDONLY)      # the writer's file (under the id once adopted); `_holds` still asks for from == session, the name
+        fd = os.open(_dir(root) / f"{write_stem(root, session)}.jsonl", os.O_RDONLY)      # the writer's file (under the id once adopted)
     except FileNotFoundError:
         return False
     try:
-        return _holds(_stored_tail(fd), _own_names(root, session), body, ts_ms)
+        return _holds(_stored_tail(fd), body, ts_ms)
     finally:
         os.close(fd)
 
@@ -1668,7 +1662,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
         fd = os.open(d / f"{stem}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             tail = _stored_tail(fd)
-            if _holds(tail, _own_names(root, session), body, ts_ms):
+            if _holds(tail, body, ts_ms):
                 return None
             covered = not unsent and _sent_covers(_turn_sends([r for r in tail if (r.get("ts") or 0) <= ts_ms], ends=True), body)      # a newer turn's send covers no older reply
             if covered or unsent:

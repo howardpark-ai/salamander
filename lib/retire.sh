@@ -390,6 +390,7 @@ else
 fi
 
 tmux kill-session -t "=$name" && echo "'$name': tmux session killed"
+akid=$(agent_key_id "$name") || akid=$name   # its key files go by its registry id, asked while the row is live
 # the one path that drops a row (the map is a ledger — common.sh): a missing tmux session alone never does
 if [ -n "$(ledger_row "$name")" ]; then
     if ledger_write retire "$name"; then echo "'$name': pane map row removed (revive will not resume it again)"
@@ -397,7 +398,7 @@ if [ -n "$(ledger_row "$name")" ]; then
 fi
 [ -z "$mapuuid" ] || sleeping_clear "$mapuuid"   # its sleeping marker with it (common.sh, THE SLEEPING SESSIONS): a later session must not read as asleep
 lane_drop "$name" || true   # its lane row with it (common.sh, lanes): a later session of the same name starts on the default
-agent_key_drop "$name"      # its agent key revoked and its files deleted (common.sh, agent keys); a failure is one line in the lanes log, never a stop
+agent_key_drop "$akid" "$name"   # its agent key revoked and its files deleted (common.sh, agent keys); a failure is one line in the lanes log, never a stop
 model_drop "$name" || true  # its model row too (common.sh, models): a later session of the same name takes its transcript's
 "$SALA_BIN" snapshot --now && echo "'$name': resurrect snapshot taken (a reboot will not restore the pane)"
 if [ "$KEEP_WEB" = 0 ] && [ -n "$shared" ]; then

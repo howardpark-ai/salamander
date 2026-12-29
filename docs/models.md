@@ -101,7 +101,7 @@ changed value at its next relaunch. `rename` and `retire` do not move the row. T
 
 **Compacting while idle** (Mon Dec 28th 2026; the owner found the automatic compaction, minutes long and in the middle of
 work, too disruptive). The web server (`web/src/sala_web/idlecompact.py`) runs Claude Code's own `/compact` ahead of time in
-each session named by `SALA_IDLE_COMPACT` in sala's config (none by default). Claude Code has an idle compaction of its own
+each session named by `SALA_IDLE_COMPACT` in sala's config, by name or registry id (none by default). Claude Code has an idle compaction of its own
 (`idleCompaction`, about 54 minutes after the last request: its size can be set, `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, its
 time cannot); this one covers the shorter pauses, can stay on beside it, and leaves it minutes 52 to 65 of a pause. Every 30 s, per named session, `/compact` is typed into the pane when all of these hold:
 
