@@ -79,7 +79,8 @@ async def turn(a, prompt):
     if a.mcp_config:   # none (release-watch's relay): no MCP server at all
         servers = json.load(open(a.mcp_config, encoding="utf-8"))["mcpServers"]
         mcp = {name: servers[name] for name in a.mcp_server}   # KeyError: a named server missing from the file
-    env = {"ANTHROPIC_API_KEY": read1(a.key_file)}
+    env = {"ANTHROPIC_API_KEY": read1(a.key_file), "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
+           "ENABLE_TOOL_SEARCH": "false"}   # an @path in the prompt stays text; with no deferred-name list, every tool is loaded
     if a.workspace_file:
         env["ANTHROPIC_CUSTOM_HEADERS"] = "anthropic-workspace-id: " + read1(a.workspace_file)
     opts = ClaudeAgentOptions(
