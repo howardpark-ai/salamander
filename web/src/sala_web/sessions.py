@@ -50,6 +50,7 @@ class Session:
     own_project: str | None = None  # the project the registry row names, when the row is marked no_role or carries a role (the fallback when stackshot's roles map misses the session), else None
     row_role: str | None = None  # the role the registry row carries, with a project or without (the fallback when the roles map misses the session; None for a no_role row), else None
     sleeping: str | None = None  # the ISO-Z time a sleeping session went to sleep (sala's marker); None for every live one. A sleeper has no process: pid 0, status "sleeping"
+    raw_status: str = ""  # the registry's own word, before turnstate.shown_status: "busy" also while a typed /compact or background work runs
 
     @property
     def tmux_session(self) -> str:
@@ -258,6 +259,7 @@ def read_live_sessions(settings: Settings) -> list[Session]:
             name=d.get("name") or f"pid-{pid}",
             cwd=d.get("cwd", ""),
             status=status,
+            raw_status=status,
             tmux=_with_live_name(d.get("tmux", ""), names),
             updated_at=updated,
             lane=proc_lane(pid),
