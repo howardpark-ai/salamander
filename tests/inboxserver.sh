@@ -76,7 +76,7 @@ done
 for u in https://stackshot.remote.example.test http://203.0.113.9:8080 "http://other-$(hostname):1" stackshot.remote.example.test; do
     r=$(SALA_INBOX_MODE=auto STACKSHOT_URL=$u helper mode); [ "$r" = server ] && ok "auto: $u names another machine: server" || bad "auto $u: $r"
 done
-r=$(SALA_INBOX_MODE=auto helper mode); [ "$r" = files ] && ok "auto with no URL known anywhere: files (the one-box setup)" || bad "auto no URL: $r"
+r=$(SALA_INBOX_MODE=auto helper mode | head -n1); [ "$r" = files ] && ok "auto with no URL known anywhere: files (the one-box setup)" || bad "auto no URL: $r"
 r=$(SALA_INBOX_MODE=nonsense STACKSHOT_URL=$REMOTE helper mode 2>"$T/err"); [ "$r" = server ] && grep -q 'taken as auto' "$T/err" && ok "a setting that is none of the three is read as auto, and says so" || bad "nonsense: $r $(cat "$T/err")"
 printf '[client]\nurl = "%s"\n' "$REMOTE" > "$T/cfg.toml"
 r=$(SALA_INBOX_MODE=auto STACKSHOT_CONFIG=$T/cfg.toml helper mode); [ "$r" = server ] && ok "auto with no client to ask reads [client] url of the config file" || bad "config: $r"
@@ -84,7 +84,7 @@ printf '[client]\nurl = "http://localhost:9"\n' > "$T/cfg.toml"
 r=$(SALA_INBOX_MODE=auto STACKSHOT_CONFIG=$T/cfg.toml helper mode); [ "$r" = files ] && ok "a loopback URL in the config file is files" || bad "config loopback: $r"
 # the client's own resolution: a stand-in stackshot checkout whose client.py answers server_url()
 SS="$T/ss"; mkdir -p "$SS/stackshot/core" "$SS/stackshot/fleet"; : > "$SS/stackshot/__init__.py"; : > "$SS/stackshot/core/__init__.py"; : > "$SS/stackshot/fleet/__init__.py"
-printf 'import os\ndef get(*keys, default=None):\n    return os.environ["FAKE_SS_PUSH_MODE"]   # unset: the stand-in has no [client] push_mode to read (the client'"'"'s own default is local)\n' > "$SS/stackshot/core/config.py"
+printf 'import os\ndef get(*keys, default=None):\n    return os.environ.get("FAKE_SS_PUSH_MODE", default)   # unset: no [client] push_mode in the config, so the caller'"'"'s default\n' > "$SS/stackshot/core/config.py"
 printf 'import os\ndef server_url():\n    return os.environ.get("FAKE_SS_URL", "")\n' > "$SS/stackshot/fleet/client.py"
 r=$(SALA_INBOX_CLIENT="$SS/stackshot/fleet/client.py" FAKE_SS_URL=$REMOTE SALA_INBOX_MODE=auto helper mode); [ "$r" = server ] && ok "auto asks the client's own server_url(): another machine is server" || bad "client url: $r"
 r=$(SALA_INBOX_CLIENT="$SS/stackshot/fleet/client.py" FAKE_SS_URL=http://localhost:5 SALA_INBOX_MODE=auto helper mode); [ "$r" = files ] && ok "the client's own loopback URL is files" || bad "client loopback: $r"
@@ -94,18 +94,24 @@ echo "-- the client's own [client] push_mode decides, so a box has one setting: 
 C="$SS/stackshot/fleet/client.py"; export SALA_INBOX_MODE=auto   # (tests/lib.sh pins files for the other suites)
 for pm in local server auto; do
     for u in $REMOTE http://localhost:5; do
-        r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=$pm FAKE_SS_URL=$u helper mode)
+        r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=$pm FAKE_SS_URL=$u helper mode | head -n1)
         case "$pm/$u" in local/*) w=files ;; server/*) w=server ;; "auto/$REMOTE") w=server ;; *) w=files ;; esac
         [ "$r" = "$w" ] && ok "push_mode=$pm, client URL $u: $w" || bad "push_mode=$pm url=$u: $r (wanted $w)"
     done
 done
 r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=server FAKE_SS_URL=http://localhost:5 SALA_INBOX_MODE=files helper mode); [ "$r" = files ] && ok "SALA_INBOX_MODE=files overrides push_mode=server" || bad "override files: $r"
 r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=local FAKE_SS_URL=$REMOTE SALA_INBOX_MODE=server helper mode); [ "$r" = server ] && ok "SALA_INBOX_MODE=server overrides push_mode=local" || bad "override server: $r"
-r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=server FAKE_SS_URL=$REMOTE ANCHOR_PUSH_MODE=local helper mode); [ "$r" = files ] && ok "\$ANCHOR_PUSH_MODE wins over the config's push_mode (as it does for push.py)" || bad "anchor env: $r"
+r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=server FAKE_SS_URL=$REMOTE ANCHOR_PUSH_MODE=local helper mode | head -n1); [ "$r" = files ] && ok "\$ANCHOR_PUSH_MODE wins over the config's push_mode (as it does for push.py)" || bad "anchor env: $r"
 r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=bogus FAKE_SS_URL=$REMOTE helper mode 2>"$T/err"); [ "$r" = server ] && grep -q 'push_mode' "$T/err" && ok "a push_mode that is none of the three is read as auto, and says so" || bad "bogus push_mode: $r $(cat "$T/err")"
 r=$(SALA_INBOX_CLIENT=$C FAKE_SS_URL=$REMOTE helper mode); [ "$r" = server ] && ok "a client that cannot say its push_mode: the URL rule alone" || bad "no push_mode: $r"
+printf 'import os, pathlib\nPATH = EXAMPLE = pathlib.Path("stackshot.example.toml")\ndef get(*keys, default=None):\n    return "local"\n' > "$T/shipped.py"
+cp "$SS/stackshot/core/config.py" "$T/config.kept"; cp "$T/shipped.py" "$SS/stackshot/core/config.py"
+r=$(SALA_INBOX_CLIENT=$C FAKE_SS_URL=$REMOTE helper mode); [ "$r" = server ] && ok "a box with no config file of its own (the client reads the shipped example): its push_mode is nobody's choice, the URL rule decides" || bad "shipped example: $r"
+cp "$T/config.kept" "$SS/stackshot/core/config.py"
+r=$(SALA_INBOX_CLIENT=$C FAKE_SS_PUSH_MODE=local FAKE_SS_URL=$REMOTE helper mode); [ "$(head -n1 <<< "$r")" = files ] && grep -q 'SALA_INBOX_MODE=server' <<< "$r" && ok "push_mode=local with a client URL on another machine: files, and it says why and what to set" || bad "local+remote says: $r"
+r=$(SALA_INBOX_CLIENT=$C FAKE_SS_URL= helper mode); [ "$(head -n1 <<< "$r")" = files ] && grep -q 'cannot tell' <<< "$r" && ok "no server address at all: files, and it says it cannot tell" || bad "no url: $r"
 printf '[client]\nurl = "%s"\npush_mode = "local"\n' "$REMOTE" > "$T/cfg.toml"
-r=$(STACKSHOT_CONFIG=$T/cfg.toml helper mode); [ "$r" = files ] && ok "no client to ask: push_mode of the config file (local is files, whatever the URL)" || bad "toml local: $r"
+r=$(STACKSHOT_CONFIG=$T/cfg.toml helper mode | head -n1); [ "$r" = files ] && ok "no client to ask: push_mode of the config file (local is files, whatever the URL)" || bad "toml local: $r"
 printf '[client]\nurl = "http://localhost:9"\npush_mode = "server"\n' > "$T/cfg.toml"
 r=$(STACKSHOT_CONFIG=$T/cfg.toml helper mode); [ "$r" = server ] && ok "no client to ask: push_mode = server in the config file is server" || bad "toml server: $r"
 export SALA_INBOX_MODE=auto SALA_STACKSHOT_CLIENT="$C" FAKE_SS_URL=$REMOTE FAKE_SS_PUSH_MODE=local; inbox_mode_r m1; export FAKE_SS_PUSH_MODE=server; _INBOX_MODE_KEY=; inbox_mode_r m2   # (the config's own change is not in the cache key: a process reads it once)

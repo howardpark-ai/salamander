@@ -197,6 +197,7 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
   echo "SALA_OWNER_EMAILS=$EMAIL"
   echo "SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email"
   echo "SALA_TRUSTED_PROXY_KEY_FILE=$KEY"
+  echo "SALA_INBOX_MODE=server"   # stackshot's server is another machine: this VM's inbox folders are nobody's
   [ -z "$PEER" ] || echo "SALA_PEER_KEY_FILE=$PEER"
   [ "$NODE" = 1 ] || echo "SALA_BACK_CWD=$HOME/cos/back"
   [ "$NODE" = 0 ] || echo "SALA_SPAWN_CWD=$HOME/sala-work"

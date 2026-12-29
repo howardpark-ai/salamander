@@ -75,7 +75,7 @@ run "$ROOT/contrib/member/install.sh" "${ARGS[@]}" >"$T/out2" 2>&1; rc=$?
 is "a second run ends 0 and changes neither the config nor settings.json" '[ $rc = 0 ] && cmp -s "$T/cfg1" "$CFG" && cmp -s "$T/settings1" "$H/.claude/settings.json"'
 is "one member block" '[ "$(grep -c "^# >>> member install >>>" "$CFG")" = 1 ]'
 for line in SALA_CHAT_SESSION=acme-cos SALA_OWNER_EMAILS=person@example.test SALA_OWNER_IDENTITY_HEADER=X-Auth-Request-Email \
-  "SALA_TRUSTED_PROXY_KEY_FILE=$T/secret/proxy.key" "SALA_BACK_CWD=$H/cos/back" 'SALA_MEMBER_AGENTS="acme-cos acme-cos-back"' SALA_AGENT_KEY_PLACED=on; do
+  "SALA_TRUSTED_PROXY_KEY_FILE=$T/secret/proxy.key" "SALA_BACK_CWD=$H/cos/back" 'SALA_MEMBER_AGENTS="acme-cos acme-cos-back"' SALA_AGENT_KEY_PLACED=on SALA_INBOX_MODE=server; do
   is "config: $line" 'grep -qxF "$line" "$CFG"'
 done
 is "settings.json: what was there is kept, sala's hooks are added once" 'python3 -I -c "

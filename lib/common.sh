@@ -452,7 +452,8 @@ SALA_INBOX_LEDGER="$SALA_LOG_DIR/salamander-inbox-holds.tsv"
 # `post inbox-release`, `get inbox-holds`, `get inbox-waiting`), for a box that is not the server's, where those folders are nobody's. `auto` leaves it to the stackshot client's own
 # setting, so there is one setting for a box and not two: `[client] push_mode` of its config ($ANCHOR_PUSH_MODE overrides it): local = files, server = server, auto = server when the
 # client's URL ($STACKSHOT_URL, else <secrets>/client.url, else [client] url) names another machine (a host that is not loopback and not this box's own name), else files (also when
-# no URL is known, or the client's settings cannot be read). `files` and `server` here are an override of that. Resolved once per process. A hold made through the server lasts
+# no URL is known, or the client's settings cannot be read). A push_mode nobody wrote (unset, or only the shipped example's line on a box with no config file, a VM) counts as auto.
+# When auto takes files against a URL that names another machine, or with no URL to judge by, it says why on stderr. `files` and `server` here are an override of that. Resolved once per process. A hold made through the server lasts
 # SALA_INBOX_HOLD_MINUTES (10; the server takes at most 1440 and refuses 0, so sala sends 1440 for a 0) from its last touch, then the server takes it out itself; the ledger and
 # inbox_release_stale work as in files mode.
 # THE FAIL-SAFE: a server that cannot be reached within SALA_INBOX_TIMEOUT (5) s, or that answers an error, is NO ANSWER: never "nothing waits", never "held". inbox_hold then
@@ -480,7 +481,8 @@ inbox_mode_r() {  # <var> → files | server (SALA_INBOX_MODE; auto asks lib/inb
     case $_m in files|server) printf -v "$1" '%s' "$_m"; return 0 ;; esac
     _k="$_m|${STACKSHOT_URL:-}|${ANCHOR_PUSH_MODE:-}|${STACKSHOT_CONFIG:-}|${SALA_STACKSHOT_CLIENT:-}|${SALA_STACKSHOT_DIR-}|${HOME:-}"
     if [ "$_k" != "$_INBOX_MODE_KEY" ]; then
-        _inbox_call mode; _INBOX_MODE_VAL=files; [ "$INBOX_OUT" = server ] && _INBOX_MODE_VAL=server; _INBOX_MODE_KEY=$_k
+        _inbox_call mode; _INBOX_MODE_VAL=files; [ "${INBOX_OUT%%$'\n'*}" = server ] && _INBOX_MODE_VAL=server; _INBOX_MODE_KEY=$_k
+        [[ $INBOX_OUT != *$'\n'* ]] || echo "salamander: ${INBOX_OUT#*$'\n'}" >&2
     fi
     printf -v "$1" '%s' "$_INBOX_MODE_VAL"
 }
@@ -4664,10 +4666,11 @@ _ledger_unfreeze_locked() {  # <why> — under the lock
     return 0
 }
 # THE FOLDER OF A RELAUNCH (`revive --only NAME --cwd DIR`, `wake --only NAME --cwd DIR`; lib/revive.sh, lib/wake.sh). A session moved into
-# another folder must be restored there. The folder is the caller's word, or the one a back agent's role gives (below), and nothing else: sala
-# never reads it from a pane or a process (a pane tmux-resurrect recreated may stand anywhere: in $HOME because its saved folder is gone, or in a
-# worktree that is removed later). The relaunch is typed as `cd DIR && <the resume line>`, and once the claude is up the session's row is
-# written with the conversation it resumed and DIR (ledger_cwd). With neither, no relaunch writes a folder.
+# another folder must be restored there. The folder sala WRITES is the caller's word, or the one a back agent's role gives (below), and nothing
+# else: sala never reads it from a pane or a process (a pane tmux-resurrect recreated may stand anywhere: in $HOME because its saved folder is
+# gone, or in a worktree that is removed later). The relaunch is typed as `cd DIR && <the resume line>`, and once the claude is up the session's
+# row is written with the conversation it resumed and DIR (ledger_cwd). With neither, the relaunch is typed with the row's own recorded folder
+# (row_cwd_r), by its path, and writes no folder.
 # THE FOLDER OF A BACK AGENT. A session reads the instructions of the folder it runs in, so a front agent tagged back (`sessions tag <name>
 # --role back`) must start in the background brief's folder to work by its rules. Every start of an existing conversation (revive and all that
 # goes through it: wake, recycle, lane and model moves, the boot hook, the retry worker, the self-worker; a recreated session: restore_check;
@@ -4720,6 +4723,17 @@ back_cwd_r() {
     relaunch_dir_ok "$_bd" && _bd=$(cd "$_bd" 2>/dev/null && pwd -P) && relaunch_dir_ok "$_bd" || return 1
     sessions_py back-agent "$2" >/dev/null 2>&1 || return 1
     printf -v "$1" '%s' "$_bd"
+}
+# row_cwd_r <var> <session> <conversation uuid> → the folder the session's row records for this conversation, when it is a directory a relaunch can be put in; 1 (var
+# empty) otherwise. A relaunch is typed as `cd <it> && …`: the pane's shell may stand in a directory that was removed and made again at the same path (a sync), where
+# a claude ends at once, or somewhere else altogether.
+row_cwd_r() {
+    local _r _u="" _d=""
+    printf -v "$1" %s ""
+    _r=$(ledger_row "$2"); [ -n "$_r" ] || return 1
+    IFS=$'\t' read -r _ _u _ _d <<< "$_r"
+    [ "$_u" = "$3" ] && relaunch_dir_ok "$_d" || return 1
+    printf -v "$1" %s "$_d"
 }
 # back_cwd_row <session> <uuid> <dir> → once a back agent's claude is up in <dir>, the row takes it, when the row holds this conversation and
 # another folder. CWD_SAID is the line to show, empty when there was nothing to write. A write that fails fails no relaunch: the next one asks
