@@ -1,6 +1,7 @@
-"""The full-size terminal's own address, /shell (prefix_header.shell_address): behind a front server that routes it the page is there and
-/terminal, its address of before, answers 301 to it with the query; behind one that does not (no `X-Forwarded-Shell`) nothing moves; and
-/shell lets in and refuses exactly whom /terminal did. All values are invented."""
+"""The full-size terminal's own address, /shell (prefix_header.shell_routed): behind a front server that routes it the
+page is there and /terminal, its address of before, answers 301 to it with the query; behind one that does not (no
+`X-Forwarded-Shell`) nothing moves; and /shell lets in and refuses exactly whom /terminal did.
+All values are invented."""
 
 from __future__ import annotations
 
@@ -24,7 +25,8 @@ def test_the_page_is_at_shell_with_the_apps_root_as_its_base(env, client):
 
 def test_the_address_of_before_redirects_with_its_query(env, client):
     r = ask(client, "/terminal" + QUERY, SHELL)
-    assert r.status_code == 301 and r.headers["location"] == "/shell" + QUERY and r.headers["cache-control"] == "no-store"
+    assert r.status_code == 301 and r.headers["location"] == "/shell" + QUERY
+    assert r.headers["cache-control"] == "no-store"
     assert ask(client, "/?arg=demo", SHELL).headers["location"] == "/shell?arg=demo"
 
 

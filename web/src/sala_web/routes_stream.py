@@ -56,6 +56,7 @@ from . import usagecard as UC
 from .appconst import SSE_RETRY_MS
 from .apphelpers import _err, ui_lang
 from .config import card_on, chat_session, config_path, path_prefix
+from .prefix_header import shell_page
 from .door import is_key_door
 from .notify import mark_viewed
 from .owner import proxy_key_matches
@@ -300,7 +301,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         elif topic == "lane":
                             key, t = f"lane:{path_prefix()}:{lane}", lane_topic(lane)
                         else:
-                            key, t = f"{topic}:{path_prefix()}", shared[topic]   # an answer can hold the door's prefix
+                            key, t = f"{topic}:{path_prefix()}:{shell_page()}", shared[topic]   # holds door paths
                         # an answer this stream carries for the first time is read after it opened: the page's own request may be newer than one held
                         fp, gap = hub.look(key, t, since=hub_opened if t.push and not render and topic not in sent else None), t.gap
                     if fp is None or sent.get(topic) == fp:

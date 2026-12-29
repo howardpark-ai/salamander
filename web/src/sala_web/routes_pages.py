@@ -97,7 +97,8 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
         if "arg" in request.query_params:
             to = "/shell" if shell_routed(request) else prefix_or(settings.path_prefix) + "/terminal"
-            return RedirectResponse(to + "?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
+            query = request.scope["query_string"].decode("latin-1")   # as sent: request.url would cut a "?" or "#" of a name
+            return RedirectResponse(to + "?" + query, status_code=302)
         WS.note(request, settings)   # `sala where`: the box this visit came from (wheresight.py); background, throttled, never fails the page
         # every view's address serves this page. s/<name> and lane/<id> are a folder below the app's root, so the page's <base> climbs back up;
         # counted on the path as sent, where a %2F inside a name is no step
@@ -206,15 +207,20 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         WS.note(request, settings)
         name = request.query_params.get("arg") or ("ui.hdr.terminal", {})   # the owner's route: the session it names is his to see
         admin = await run_in_threadpool(owners.is_admin, request)   # its fixed rail has the Machines and Usage links
-        pfx = chat_root_prefix(request)   # at /shell the page is outside the app's root, so <base> names that root, as for the chat
-        return _page("terminal.html", base=pfx + "/" if pfx else "./", pages=bool(pfx), title=name, admin=admin)   # the terminal stays under the app's root; its links to the pages move
+        # at /shell the page is outside the app's root, so <base> names that root, as for the chat
+        pfx = chat_root_prefix(request)
+        # the terminal stays under the app's root; its links to the pages move
+        base = pfx + "/" if pfx else "./"
+        return _page("terminal.html", base=base, pages=bool(pfx), title=name, admin=admin)
 
     async def old_terminal_page(request: Request) -> Response:
-        # /terminal?arg=<session> is the address of before: where the front server routes /shell it answers 301 there, the query as sent. With no
-        # ?arg= (a bare /shell is the front server's own page for a person's shell), and everywhere else, it is still the page
+        # /terminal?arg=<session> is the address of before: where the front server routes /shell it answers 301 there,
+        # the query as sent. With no ?arg= (a bare /shell is the front server's own page for a person's shell), and
+        # everywhere else, it is still the page
         if "arg" not in request.query_params or not shell_routed(request):
             return await terminal_page(request)
-        return RedirectResponse("/shell?" + request.scope["query_string"].decode("latin-1"), status_code=301, headers={"Cache-Control": "no-store"})
+        query = request.scope["query_string"].decode("latin-1")
+        return RedirectResponse("/shell?" + query, status_code=301, headers={"Cache-Control": "no-store"})
 
     return [
         Route("/", root_page),

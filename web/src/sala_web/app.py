@@ -92,7 +92,7 @@ from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
 from .peer_guard import PeerGuard
 from . import peers as PR
-from .prefix_header import PrefixHeader, chat_root_prefix, shell_routed
+from .prefix_header import PrefixHeader, chat_root_prefix, shell_page
 from .screenrole import ScreenOnly
 from . import lanenames as LNM
 from . import lanes as LN
@@ -473,13 +473,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
         return {"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
                 "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
+                "shellPage": shell_page(),   # what the links to the full-size terminal are written with (prefix_header)
                 "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
                 "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
                 **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})}
 
     async def config(request: Request) -> Response:
-        # shellPage: what the page writes its links to the full-size terminal with (prefix_header.shell_routed)
-        return JSONResponse({**await config_doc(), "shellPage": "/shell" if shell_routed(request) else "terminal"}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(await config_doc(), headers={"Cache-Control": "no-store"})
 
     async def avatar(request: Request) -> Response:
         got = (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).get(request.path_params["name"])   # only a file the folders list: the name is never a path

@@ -12,6 +12,8 @@ the next request, a concurrent one included, never sees it.
 
 from __future__ import annotations
 
+import contextvars
+
 from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -42,9 +44,17 @@ def chat_root_prefix(conn: HTTPConnection) -> str | None:
 
 
 def shell_routed(conn: HTTPConnection) -> bool:
-    """True when the full-size terminal page's address is /shell: the trusted front server serves the pages at the root and says it routes /shell
-    there (`X-Forwarded-Shell: 1`). Else it stays "terminal" under the app's root."""
+    """True when the full-size terminal page's address is /shell: the trusted front server serves the pages at the root
+    and says it routes /shell there (`X-Forwarded-Shell: 1`). Else it stays "terminal" under the app's root."""
     return conn.headers.get(SHELL_HEADER) == "1" and chat_root_prefix(conn) is not None
+
+
+_shell_page: contextvars.ContextVar[str] = contextvars.ContextVar("sala_shell_page", default="terminal")
+
+
+def shell_page() -> str:
+    """The page's address for the request being answered (and the tasks it starts), as its links write it."""
+    return _shell_page.get()
 
 
 class PrefixHeader:
@@ -55,5 +65,10 @@ class PrefixHeader:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        with request_prefix(trusted_prefix(HTTPConnection(scope))):
-            await self.app(scope, receive, send)
+        conn = HTTPConnection(scope)
+        token = _shell_page.set("/shell" if shell_routed(conn) else "terminal")
+        try:
+            with request_prefix(trusted_prefix(conn)):
+                await self.app(scope, receive, send)
+        finally:
+            _shell_page.reset(token)
