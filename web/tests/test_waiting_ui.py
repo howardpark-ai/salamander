@@ -336,3 +336,18 @@ def test_a_sleepers_message_is_held_by_the_server_and_a_reload_follows_the_same_
     press(browser, "wake and answer me", "Cancel")
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg.local').length === 0", 10.0), bubbles(browser)
     assert [m["state"] for m in server_list(browser, SLEEPER)] == ["withdrawn"] and sent(browser) == []
+
+
+def test_after_four_failed_tries_the_bubble_says_why_and_a_tap_explains(served, browser):
+    opened(browser, served)
+    stuck = {**msg(1, "with a picture", "held", "noInput"), "tries": 4, "passed": True}
+    show(browser, {**msg(2, "still trying", "held", "noInput"), "tries": 3}, stuck)
+    got = {b["text"]: b for b in bubbles(browser)}
+    assert got["still trying"]["line"] == "Waiting", got
+    why = "Not sent yet \u00b7 The terminal's input box could not be found. Later messages go ahead of it."
+    assert got["with a picture"]["line"] == why, got
+    assert got["with a picture"]["buttons"] == ["Edit", "Cancel"], got
+    pop = "document.querySelector('.stuck-help + .send-now-pop')"
+    assert browser.evaluate(f"{pop}.hidden")
+    browser.evaluate("document.querySelector('.stuck-help').click(); ''")
+    assert not browser.evaluate(f"{pop}.hidden") and "Edit" in browser.evaluate(f"{pop}.textContent")

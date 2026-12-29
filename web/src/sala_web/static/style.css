@@ -857,6 +857,7 @@ details.notice:where(:not([data-ss-fragment] *)) { background: transparent; }
 .msg.local .waiting-line { position: relative; }
 .waiting-line .send-now-help { display: none; min-width: 32px; }
 @media (pointer: coarse) and (hover: none) { .waiting-line .send-now-help { display: block; } }
+.waiting-line .stuck-help { display: block; min-width: 32px; }
 .send-now-pop { position: absolute; z-index: 1; right: 0; bottom: 100%; box-sizing: border-box; width: max-content; max-width: min(280px, 80vw); margin-bottom: 4px; padding: 8px 12px; line-height: 1.5; text-align: left;
   color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; }
 .send-now-pop[hidden] { display: none; }
