@@ -12,12 +12,12 @@ import re
 
 import pytest
 
-from conftest import NAME
+from conftest import CHAT_READY, NAME
 from helpers_board_items_ui import wait_for
 from helpers_i18n_browser import choose
 from helpers_question_card_ui import choice, serve_card
 from helpers_sleeper_transcript import open_sleeper, readable  # noqa: F401
-from helpers_sleeping_sessions import slept, wake  # noqa: F401
+from helpers_sleeping_sessions import NAME as SLEEPER, slept, wake  # noqa: F401
 from helpers_waiting_ui import msg, opened, show
 from test_i18n import KO
 from test_image_shrink import start
@@ -313,6 +313,73 @@ def test_a_held_message_in_flight_at_a_reload_is_never_said_to_be_unsent(served,
         "state.pending.map((p) => [p.text, p.node.querySelector('.note.err').textContent])")
     assert dict(notes) == {"! in flight": ko("app.pend.why.bang"), "in flight": ko("app.pend.unsure"),
                            "! waiting": ko("app.pend.why.bang.notLive"), "waiting": ko("app.pend.why.notLive")}, notes
+
+
+# ── a held message across a real reload: what the new page sends ────────────────────────────────────────────
+# the page's POSTs to the send route are recorded and answered here: a status and a JSON body, or never (status 0)
+SENDS = """(() => { window.__posts = []; const real = window.fetch;
+  window.fetch = (u, o) => !String(u).endsWith("/send") || (o || {}).method !== "POST" ? real(u, o)
+    : (__posts.push(JSON.parse(o.body).text), CODE === 0 ? new Promise(() => {})
+      : Promise.resolve(new Response(BODY, { status: CODE, headers: { "Content-Type": "application/json" } })));
+  return true; })()"""
+FAILED = "state.pending.length > 0 && state.pending.every((p) => p.status === 'failed')"
+NOTES = "state.pending.map((p) => p.node.querySelector('.note.err').textContent)"
+
+
+def sends(status: int, body: dict | None = None) -> str:
+    return SENDS.replace("CODE", str(status)).replace("BODY", json.dumps(json.dumps(body or {})))
+
+
+def release_then_reload(served, browser, texts: list[str], first: str, after: str) -> None:
+    """Hold `texts` for the live session, let the first one go out (answered by `first`), and reload.
+    The new page's sends are answered by `after`."""
+    opened(browser, served, stub=False)
+    assert browser.evaluate(first)
+    browser.evaluate(f"""{{ for (const text of {json.dumps(texts)}) {{
+        const p = {{ id: ++pendingSeq, session: {json.dumps(NAME)}, text, status: 'held', hold: true,
+                     sentAt: Date.now(), images: [] }};
+        state.pending.push(p); redrawPending(p); }}
+      persistHeld(); releaseHeld({json.dumps(NAME)}); }} ''""")
+    assert wait_for(browser, "__posts.length === 1", 20.0)
+    browser.evaluate("new Promise((r) => setTimeout(r, 500))")     # an answer, when there is one, has been taken
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": after})
+    browser.reload(CHAT_READY)
+
+
+def test_a_shell_command_in_flight_at_a_reload_is_not_sent_again(served, browser):
+    release_then_reload(served, browser, ["! touch made", "! ls", "then this"], sends(0), sends(200, {"ok": True}))
+    assert wait_for(browser, f"__posts.length > 0 || ({FAILED})", 30.0)
+    assert browser.evaluate("__posts") == []
+    keys = ["app.pend.why.bang", "app.pend.why.bang.behind", "app.pend.why.other"]
+    assert browser.evaluate(NOTES) == browser.evaluate(f"{json.dumps(keys)}.map((k) => tl(k))")
+
+
+def test_a_shell_command_out_at_a_reload_is_unconfirmed_while_its_session_sleeps(readable, wake, browser):
+    open_sleeper(browser, readable)
+    kept = [{"text": "! touch made", "at": 0, "images": [], "tried": True}, {"text": "! ls", "at": 0, "images": []}]
+    stored = json.dumps({SLEEPER: {"op": "", "msgs": kept}})
+    browser.evaluate(f"localStorage.setItem('salaweb.held', {json.dumps(stored)}); ''")
+    browser.reload()
+    assert wait_for(browser, FAILED, 30.0), browser.evaluate("state.pending.map((p) => [p.text, p.status])")
+    keys = ["app.pend.why.bang", "app.pend.why.bang.behind"]
+    assert wait_for(browser, "state.pending.every((p) => p.node.isConnected)", 20.0)
+    assert browser.evaluate(NOTES) == browser.evaluate(f"{json.dumps(keys)}.map((k) => tl(k))")
+
+
+def test_a_command_still_waiting_for_the_input_box_at_a_reload_is_sent(served, browser):
+    not_ready = sends(409, {"ok": False, "noInputBox": True, "why": "noInput"})
+    release_then_reload(served, browser, ["! once"], not_ready, sends(200, {"ok": True}))
+    assert wait_for(browser, "__posts.length > 0", 30.0), browser.evaluate("state.pending.map((p) => p.status)")
+    assert browser.evaluate("__posts") == ["! once"]
+
+
+def test_a_resend_refused_for_a_full_box_does_not_say_nothing_was_sent(served, browser):
+    full = sends(409, {"ok": False, "error": ENGLISH, "boxText": "left over"})
+    release_then_reload(served, browser, ["in flight"], sends(0), full)
+    assert wait_for(browser, FAILED, 30.0)
+    assert browser.evaluate(NOTES) == [browser.evaluate("tl('app.pend.unsureBox')")]
+    assert browser.evaluate("document.querySelector('#chat .msg.local .box-text').textContent") == "left over"
+    assert browser.evaluate("!!document.querySelector('#chat .msg.local .replace-btn')")
 
 
 # ── a chat image that does not load ─────────────────────────────────────────────────────────────────────────

@@ -215,6 +215,7 @@ window.SALA_I18N_EN = {
   "app.pend.retry": "Retry",
   "app.pend.sending": "Sending…",
   "app.pend.unsure": "Could not confirm this was sent. No answer? Press Retry. Answered? Press Dismiss.",
+  "app.pend.unsureBox": "Could not confirm this was sent. No answer? Press Replace. Answered? Press Dismiss. The input box holds:",
   "app.pend.why.bang": "Could not confirm the command ran. Check the Terminal tab, then press Edit to run it again.",
   "app.pend.why.bang.behind": "Not run: a message before it did not go through. Press Edit to run it again.",
   "app.pend.why.bang.dialog": "Not run: the session is asking a question. Answer it, then press Edit to run it again.",
