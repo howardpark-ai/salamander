@@ -1833,7 +1833,7 @@ function updateInflight() {
 
 /* ---------- board items ----------
    Each live session's open stackshot items, from api/board-items: the server reads stackshot's client API at most one
-   round a minute for the live sessions and answers at once from its cache, so a poll here costs it nothing. The page
+   round a period (5 minutes unless set) for the live sessions and answers at once from its cache, so a poll here costs it nothing. The page
    draws nothing of them in a session or on the Overview (the title bar's item count button, the items sheet and the
    Agents table's red count were removed Thu Nov 5th 2026); they are kept for one reader, the New session page's board
    item picker (sdItemRows, "new session" below), which lists the open items of the live sessions from `board.sessions`.
