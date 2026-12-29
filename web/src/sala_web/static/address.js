@@ -73,7 +73,7 @@ const SalaHost = (() => {
       if (k < 0) k = hosts.push(s.host) - 1;
       s.pid = k * BIG + s.pid;
     }
-    s.chat = false;   // this page's chat session is one of its own machine
+    s.chat = s.chatHere === true;   // this page's chat session is one of its own machine, or the one the server says lives there (chatHere)
     return s;
   }
   // a request's address: an id that carries a host goes out bare, with the host beside it
