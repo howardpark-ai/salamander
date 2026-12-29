@@ -35,6 +35,8 @@ https://:@PORT@ {
 			header_up -Upgrade
 			header_up -Connection
 		}
+		# routes added beside sala's own, each a file of this folder (none by default); the owner's sign-in above covers them
+		import @CONF@/sala-member/routes/*.caddy
 		@tty path /tty /tty/*
 		reverse_proxy @tty unix/{$XDG_RUNTIME_DIR}/sala-web-ttyd/ttyd.sock
 		reverse_proxy unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock

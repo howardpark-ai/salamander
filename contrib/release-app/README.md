@@ -1,0 +1,49 @@
+# The releaser on a node
+
+Releases this repository from a machine installed by `contrib/member/install.sh --node`, with a GitHub App that is
+installed on this repository and nowhere else. Everything is installed switched off.
+
+## Set up, once
+
+1. `contrib/release-app/install.sh --repo OWNER/NAME --picker /full/path/to/the/picker --unit NAME`
+2. `mkdir -m 700 ~/.config/release-app`, then
+   `python3 contrib/release-app/register.py --org OWNER --name APP-NAME --public-url https://HOST/release-app --out ~/.config/release-app`
+3. The owner opens `https://HOST/release-app/`, presses **Create GitHub App**, then chooses **Only select
+   repositories**, picks this repository and presses **Install**.
+4. `python3 contrib/release-app/installation.py check --repo OWNER/NAME`
+
+`install.sh` adds the route `/release-app/*` to the node's HTTPS listener, behind its owner sign-in. A browser reaches
+it only through whatever front proxies to that listener, so that front must forward `/release-app/` too.
+
+## The gate
+
+The App's key never leaves `~/.config/release-app`. `gh`, git and both release jobs get a token only from
+`installation.py`, which refuses unless the App has one installation, on the owner's account, on this repository
+alone, with the permissions registered. A token is kept for 5 minutes at most.
+
+## What runs here
+
+| Job | Unit | Signs in to GitHub with |
+| --- | --- | --- |
+| Queue ready pull requests, merge and deploy them | `NAME.timer`, `NAME-refill.path` | the App |
+| Tag the deployed commit and publish the release | `release-daily.timer` | the App |
+
+stackshot's releases do not move here: they keep running where its existing bot token already is, and a stackshot
+database change stays its owner's to release. No key of stackshot's comes to this node.
+
+## Before switching on
+
+Each of these is needed and none is done by `install.sh`.
+
+- The picker takes `--only OWNER/NAME`. Without it both units fail on their arguments, so nothing is released.
+- The picker's own needs: the release engine checkout (`~/stackshot`), a board sign-in for the autonomy check, and the
+  public scan with its private list.
+- The daily release needs its deny list (`lib/release-daily.sh`).
+- The repository's rulesets that limit pushes and tags to a bot name the new App.
+- The same jobs are stopped on the machine that runs them now. That machine's checkout then needs another way to follow
+  main, because a release deploys only where it runs.
+- A second machine drawing the screens (`SALA_SCREEN_SSH`) is updated over ssh by a deploy. This node has no login
+  there unless one is given.
+
+Then set `NAME_LIVE=yes` (upper case) in `NAME.service` and enable the two timers and the path unit. A later
+run of `install.sh` writes the units switched off again.
