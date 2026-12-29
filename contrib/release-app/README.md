@@ -31,6 +31,20 @@ alone, with the permissions registered. A token is kept for 5 minutes at most.
 stackshot's releases do not move here: they keep running where its existing bot token already is, and a stackshot
 database change stays its owner's to release. No key of stackshot's comes to this node.
 
+## Add the App to the two rulesets
+
+Not run yet. After the owner has created and installed the App, a session does this through the API, signed in with admin
+access to the repository (on the node, `gh` is the App itself, which has none).
+
+1. Read both rulesets, `bot-only-pushes` and `bot-only-tags`: `gh api repos/OWNER/NAME/rulesets` gives their ids,
+   `gh api repos/OWNER/NAME/rulesets/ID` each one. Keep both answers.
+2. For each, `gh api -X PUT repos/OWNER/NAME/rulesets/ID --input FILE`, where FILE holds only `bypass_actors`: every
+   entry just read, unchanged, plus `{"actor_id": APP_ID, "actor_type": "Integration", "bypass_mode": "always"}`.
+   `APP_ID` is the `id` in the node's `app.json`.
+3. Read both again. The one new entry is the only difference; nothing else changes, in these rulesets or any other.
+
+If the API refuses, stop and report its text.
+
 ## Before switching on
 
 Each of these is needed and none is done by `install.sh`.
@@ -39,9 +53,7 @@ Each of these is needed and none is done by `install.sh`.
 - The picker's own needs: the release engine checkout (`~/stackshot`), a board sign-in for the autonomy check, and the
   public scan with its private list.
 - The daily release needs its deny list (`lib/release-daily.sh`).
-- The App is added to the bypass list of the rulesets `bot-only-pushes` and `bot-only-tags` and of no other: every
-  other rule stays on for it. An account with admin access to the repository does this through the API.
-- Later, once one release from the node has worked, the bot that releases today is taken off those two lists.
+- The App is added to the two rulesets, as below.
 - The same jobs are stopped on the machine that runs them now. That machine's checkout then needs another way to follow
   main, because a release deploys only where it runs.
 - A second machine drawing the screens (`SALA_SCREEN_SSH`) is updated over ssh by a deploy. This node has no login
