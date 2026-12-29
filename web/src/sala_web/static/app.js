@@ -3006,7 +3006,8 @@ nsEl.form.addEventListener("submit", nsSubmit);
    idx growing with every push so a popstate knows whether it travelled back or forward; layers the open layers, bottom
    first ("drawer"); under the view of the entry below, where go() pushed this one. An entry of an earlier build may also list an items sheet ({sheet: name}), a layer that is gone: navRecord drops what is not defined. An entry of the first build (depth, base, overlays) reads as no layers. The
    Chat/Terminal toggle touches no history.
-   Tests: tests/test_back_button.py, tests/test_back_rule_ui.py. */
+   In the Android app (IN_APP) Back follows Android's navigation instead of the pages seen ("the app's Back stack", below).
+   Tests: tests/test_back_button.py, tests/test_back_rule_ui.py, tests/test_app_back_ui.py. */
 // the shown view, as its "#..." form ("" for none)
 function here() { return SalaAddress.here(); }
 function hashName(h = here()) {
@@ -3088,7 +3089,7 @@ function route() {
 const phoneOrApp = () => narrow() || window.matchMedia("(display-mode: standalone)").matches;
 
 const NAV_STUCK_MS = 1000;
-const nav = { cur: null, pending: null, busy: null, idx: 0, reload: 0, laneIdx: -1, leaving: false, left: 0 };  // cur: this entry's record; busy: the timer while a history.go is in flight; reload: layers the entry had when the page loaded; laneIdx: the idx of the entry a lane's page was pushed on from the Overview
+const nav = { cur: null, restack: null, owed: false, pending: null, busy: null, idx: 0, reload: 0, laneIdx: -1, leaving: false, left: 0 };  // cur: this entry's record; busy: the timer while a history.go is in flight; reload: layers the entry had when the page loaded; laneIdx: the idx of the entry a lane's page was pushed on from the Overview
 const layers = {};  // kind -> { isOpen(rec?), show(rec), hide(), close() } ; close is the user's (hides and pops the entry)
 const layerKind = (r) => (typeof r === "string" ? r : r && typeof r === "object" ? Object.keys(r)[0] : "");
 function defineLayer(kind, impl) { layers[kind] = impl; }
@@ -3096,7 +3097,8 @@ const layerOpen = (r) => { const l = layers[layerKind(r)]; return !!l && l.isOpe
 const navRecord = (s) => {
   const r = s && s.sala;
   if (!r || typeof r !== "object" || typeof r.idx !== "number") return null;
-  return { layers: Array.isArray(r.layers) ? r.layers.filter((x) => layers[layerKind(x)]) : [], idx: r.idx, ...(typeof r.under === "string" ? { under: r.under } : {}) };
+  return { layers: Array.isArray(r.layers) ? r.layers.filter((x) => layers[layerKind(x)]) : [], idx: r.idx, ...(typeof r.under === "string" ? { under: r.under } : {}),
+    ...(Array.isArray(r.stack) ? { stack: r.stack } : {}) };
 };
 function navWrite(st, hash, push) {
   if (hash === nav.entry) { nav.entry = null; if (!push) { st = { ...st, idx: ++nav.idx }; push = true; } }   // a board page opened from a link is an entry in either mode, so Back returns to where the link was
@@ -3108,7 +3110,10 @@ function navWrite(st, hash, push) {
 function navBack(n) {
   clearTimeout(nav.busy);
   nav.busy = setTimeout(navStuck, NAV_STUCK_MS);
-  history.go(-n);
+  // In the app the step is to the page's own entry, by its key: history.go counts a frame's entries too, and would move only the frame
+  const entries = IN_APP && window.navigation, to = entries && entries.entries()[entries.currentEntry.index - n];
+  if (to) entries.traverseTo(to.key).finished.catch(() => {});   // one that fails brings no popstate: navStuck
+  else history.go(-n);
 }
 function hideLayers() { for (const l of Object.values(layers)) if (l.isOpen()) l.hide(); }
 // no popstate came: the entries under this one are not there (a history the browser cut, a record out of step with
@@ -3118,7 +3123,7 @@ function navStuck() {
   hideLayers();
   navWrite({ layers: [], idx: (navRecord(history.state) || nav.cur).idx }, here(), false);
   const h = nav.pending;
-  nav.pending = null;
+  nav.pending = nav.restack = null;
   if (h !== null) go(h); else route();
 }
 // an in-page navigation to a view (#s=<name>, #sessions): an entry, by the rules above
@@ -3129,6 +3134,7 @@ function go(hash) {
     if (!nav.busy) navBack(down);
     return;
   }
+  if (IN_APP && hash !== here()) { appGo(hash); return; }
   if (hash === here()) { route(); return; }  // where we are already
   const fromOverview = Object.values(TAB_HASH).includes(shownHash());
   navWrite({ layers: [], idx: ++nav.idx, under: shownHash() }, hash, true);
@@ -3136,6 +3142,86 @@ function go(hash) {
   nav.laneIdx = fromOverview && laneHashId(hash) !== null ? nav.idx : -1;
   route();
 }
+/* ---------- the app's Back stack ----------
+   In the Android app the entries under a view are its parents, not the pages seen: the chat at the bottom; over it one tab (or another list page), which
+   the next tab replaces; over that a detail (a session, a lane, a job, a board item, canvas or project), opened on the list it was picked from, else on the
+   list it belongs to. So Back goes up, then to the chat, then leaves the app. The New session, Search and Harness pages lie over whatever opened them.
+   Each entry's record holds the views under it (`stack`). A browser keeps its own history: none of this runs there. */
+const IN_APP = /\bsalaapp\//.test(navigator.userAgent);
+const samePlace = (a, b) => SalaAddress.path(a) === SalaAddress.path(b);
+const PANE_VIEWS = ["#overview", "#sessions", "#machines", "#usage"];   // the views that list sessions and lanes
+const passingView = (v) => newPageHash(v) || searchHash(v) || harnessHash(v);
+// the list a detail belongs to; null for a view that is no detail
+const parentOf = (v) => {
+  if (v.startsWith("#s=")) return hashName(v) === chatSessionName() ? null : "#sessions";
+  if (laneHashId(v) !== null) return "#sessions";
+  if (jobHashName(v) !== null) return "#jobs";
+  if (!v.startsWith("#board=")) return null;
+  const u = new URL(v.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")).replace(/^(?!\/)/, "/"), "http://board");
+  const page = /^((?:\/(?!(?:items|canvas|projects|infra)\/)[A-Za-z][\w-]*)?)\/(items|canvas|projects|infra)\/./.exec(u.pathname);
+  if (page) return "#board=" + page[1] + (page[2] === "items" ? (page[1] ? "/" : "") : page[2] === "canvas" ? "/canvas" : "/projects");
+  return u.searchParams.has("item") ? "#board=" + (u.pathname === "/" ? "" : u.pathname) : null;   // an item named on the board's home
+};
+// may the detail with this parent lie on `list`, the list it was picked from
+const listFor = (list, parent) => searchHash(list) || (parent === "#sessions" ? PANE_VIEWS.includes(list)
+  : parent === "#jobs" ? list === "#jobs" : list.startsWith("#board=") && parentOf(list) === null);
+// the views from the bottom to `v`, gone to from the top of `from` (empty: the app opened the page on `v`)
+const appStack = (from, v) => {
+  const home = SalaAddress.fallback(!!chatSessionName());
+  const isHome = (x) => x === "" || samePlace(x, home) || (x.startsWith("#s=") && hashName(x) === chatSessionName());
+  if (isHome(v)) return [v];
+  const parent = parentOf(v);
+  let to;
+  if (passingView(v)) to = [...(from.length && searchHash(v) && searchHash(from[from.length - 1]) ? from.slice(0, -1) : from), v];
+  else if (parent) {
+    const i = from.findLastIndex((x) => listFor(x, parent));
+    to = i >= 0 ? [...from.slice(0, i + 1), v] : [home, parent, v];
+  } else to = [home, v];
+  if (!isHome(to[0])) to.unshift(home);
+  return to.filter((x, i) => !i || !samePlace(x, to[i - 1]));
+};
+const appGo = (v) => {
+  const from = [...(nav.cur.stack || []), shownHash() || here()], to = appStack(from, v);
+  let keep = 0;   // the entry to rewrite: the first that differs, else the last both have
+  while (keep < Math.min(from.length, to.length) - 1 && samePlace(from[keep], to[keep])) keep++;
+  if (from.length - 1 > keep) { nav.restack = to; navBack(from.length - 1 - keep); return; }   // down to it first; popstate writes the rest
+  appWrite(to);
+};
+// make the entry we are on, and those over it, hold the views of `to` from this depth up
+const appWrite = (to) => {
+  const at = (nav.cur.stack || []).length;
+  nav.entry = null;   // every entry here is written as told
+  for (let i = at; i < to.length; i++) {
+    if (i === at && samePlace(here(), to[i])) continue;
+    navWrite({ layers: [], idx: ++nav.idx, stack: to.slice(0, i), ...(i ? { under: to[i - 1] } : {}) }, to[i], i > at);
+  }
+  nav.laneIdx = laneHashId(to[to.length - 1]) !== null && PANE_VIEWS.includes(to[to.length - 2]) ? nav.idx : -1;
+  route();
+};
+// the app opened the page on a view (a launch, a tapped notification or link): its parents are put under it. Owed from a while after the load, when the app
+// has noted the entry its page arrived on (it then takes Back from the entries over that one for the page's own), and paid on the first entry with no layer
+// over it. An entry that has its stack owes nothing, so a reload that came first still gets them
+const appArrive = () => {
+  if (!nav.owed || nav.busy || nav.cur.layers.length) return;
+  nav.owed = false;
+  if (!nav.cur.stack) appWrite(appStack([], here()));
+};
+// Android's Back walks a frame's entries as well as the page's, so in the app a page in the board's frame adds none: its link, GET form, anchor or
+// location change is made the shell's own move (which pushes by the rules above), or replaces the frame's page. A state the page pushes itself stays its own step
+// What no one can hold (a POST, a link pressed before the frame's page was watched) still leaves an entry: a page the frame comes Back onto is Back from this view
+const appHoldFrame = (w) => {
+  if (!IN_APP || !w.navigation) return;
+  const returned = w.performance.getEntriesByType("navigation")[0]?.type === "back_forward";
+  if (returned && !nav.busy && !nav.cur.layers.length && nav.cur.stack?.length && document.body.classList.contains("board-open")) navBack(1);
+  w.navigation.addEventListener("navigate", (e) => {
+    if (e.navigationType !== "push" || !e.cancelable || e.downloadRequest !== null || e.formData) return;
+    const to = new URL(e.destination.url);
+    if ((e.destination.sameDocument && !e.hashChange) || !/^https?:$/.test(to.protocol)) return;
+    e.preventDefault();
+    const view = e.hashChange ? null : SalaAddress.own(to) ?? SalaAddress.board.page(to);
+    if (view === null || view === here()) w.location.replace(to.href); else go(view);
+  });
+};
 function pushLayer(r) {
   if (nav.busy) return;  // a pop in flight: this entry is about to go; nothing to put on it
   navWrite({ ...nav.cur, layers: [...nav.cur.layers, r], idx: ++nav.idx }, here(), true);
@@ -3190,7 +3276,7 @@ window.addEventListener("popstate", (e) => {
       return;
     }
     nav.pending = null;
-    st = { layers: [], idx: ++nav.idx };
+    st = { layers: [], idx: ++nav.idx, ...(IN_APP ? { stack: [...(was.stack || []), shownHash()] } : {}) };
     navWrite(st, here(), false);
   } else nav.cur = st;
   // a Back that took only a popup's entry, the popup gone already (its part of the page was redrawn under it), showed
@@ -3198,10 +3284,17 @@ window.addEventListener("popstate", (e) => {
   const top = layerKind(was.layers[was.layers.length - 1]);
   const spent = !own && st.idx === was.idx - 1 && Object.hasOwn(POPUPS, top) && !layers[top].isOpen();
   if (syncLayers(st, st.idx < was.idx, own && nav.pending === null)) return;
-  if (nav.pending !== null) { const h = nav.pending; nav.pending = null; go(h); return; }
+  if (nav.restack) {
+    const to = nav.restack;
+    nav.restack = null;
+    appWrite(to);
+    if (nav.pending === null) return;
+  }
+  if (nav.pending !== null) { const h = nav.pending; nav.pending = null; go(h); appArrive(); return; }
   if (spent) { navBack(1); return; }
   if (here() !== shownHash()) route();  // a layer's entry has the page's own address: nothing to redraw
   syncPopups();
+  appArrive();
 });
 window.addEventListener("popstate", () => SalaAddress.watch());
 // a plain click on a link to one of the page's views is sala's (go); a modified click, another target or
@@ -3310,7 +3403,7 @@ document.addEventListener("click", (e) => {
 (function navInit() {
   const st = navRecord(history.state);
   nav.reload = st ? st.layers.length : 0;
-  nav.cur = { layers: [], idx: st ? st.idx : 0 };
+  nav.cur = { layers: [], idx: st ? st.idx : 0, ...(st && st.stack ? { stack: st.stack } : {}) };
   nav.idx = nav.cur.idx;
   // the address of a session (/s/<ref>, or a link of before, /#s=<name>) is left as written here: what it is written as depends on Advanced and on the session's id,
   // which are not read yet (written now, a name would become the root); init rewrites a hash once they are (below, after the first read). Only the entry's record is made.
@@ -3532,7 +3625,7 @@ function boardSync() {
 $("#board-frame").addEventListener("load", (e) => {
   boardSync();
   try { e.target.contentDocument.addEventListener("click", shellLinkClick); } catch { /* not ours to watch */ }
-  try { const w = e.target.contentWindow; w.addEventListener("hashchange", boardSync); w.addEventListener("popstate", boardSync); } catch { /* not ours to watch */ }
+  try { const w = e.target.contentWindow; w.addEventListener("hashchange", boardSync); w.addEventListener("popstate", boardSync); appHoldFrame(w); } catch { /* not ours to watch */ }
 });
 function markBoardView(on) {
   if (document.body.classList.contains("board-open") === on) return;
@@ -6192,6 +6285,10 @@ paintShellTip();
   if (here() !== drawnAt) route();  // the overview or the session (not drawn above, or the reader has moved since); the session's draft goes back into the composer (selectSession)
   window.SalaSignin?.keeps({ save: keptForSignIn, restore: restoreFromSignIn });
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves
+  if (IN_APP) {   // the parents of the view the page opened on: appArrive
+    const owe = () => setTimeout(() => { nav.owed = true; appArrive(); }, 300);
+    if (document.readyState === "complete") owe(); else window.addEventListener("load", owe, { once: true });
+  }
   refreshSendButton();
   shellRestore();
   // a hidden page asks nothing; it refreshes when it is shown again (below). The stream stands for the sessions, version and marks timers (resting)
