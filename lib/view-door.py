@@ -3,7 +3,7 @@
 
 A browser cannot add a header to each request, and sala-web has no sign-in of its own (docs/web-proxy.md, *Require a sign-in*): it reads an identity from a
 trusted-proxy header. So a render cannot open the page by itself. This runs a small HTTP forwarder on 127.0.0.1, ONLY while the wrapped command runs, and
-adds the identity headers `sala web-identity` prints (lib/web-identity.py) on the way to sala-web's unix socket. Nothing is always on, no credential is new,
+adds the identity headers `sala web-identity --headers` prints (lib/web-identity.py) on the way to sala-web's unix socket. Nothing is always on, no credential is new,
 no cookie is made, and the render's own credentials are never forwarded.
 
 Every request is judged by default deny (docs/subcommands/696-view-door.md has the reasons per route):
@@ -122,7 +122,7 @@ port) that lives only while <command> runs: it is started first, its address is 
 another name) for <command>, and it is stopped when <command> ends, on an error or a signal too. The exit code is <command>'s (128+n for a signal n).
 No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview, /usage, /schedules, /jobs or /s/<name>.
 
-The door adds the identity headers `sala web-identity` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
+The door adds the identity headers `sala web-identity --headers` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
   - a request whose Host is not 127.0.0.1, localhost or [::1] with the door's port, or that carries Forwarded, X-Forwarded-*, Cf-Connecting-Ip, Cf-Ray
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
@@ -577,7 +577,7 @@ class Handler(BaseHTTPRequestHandler):
         lang = self.server.lang
         if lang and "accept-language" not in out:
             out["accept-language"] = LANGS[lang]
-        for name, value in WI.headers():   # read at each request, as sala web-identity reads at each call
+        for name, value in WI.headers():   # read at each request, as sala web-identity --headers reads at each call
             out[name] = value
         out[RENDER_HEADER] = "1"
         return out
