@@ -208,7 +208,7 @@ def test_upgrade_and_a_body_are_refused(env):
 @pytest.mark.parametrize("path", [
     "/terminal", "/tty/", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f", "/api/push", "/api/push/key",
     "/api/spawn", "/api/spawn/options", "/api/file-image/aaaa1111/bbbb2222/1/1", "/api/md-image/aaaa1111/bbbb2222/1/1", "/api/image", "/api/image/aaaa1111/bbbb2222/1",
-    "/api/image/aaaa1111/bbbb2222/1/x", "/api/image/aaaa1111/bbbb2222/1/1/extra", "/api/image/../config/aaaa1111/1/1", "/api/image/zz/bbbb2222/1/1", "/api/bedrock-key", "/api/s/1/dialog", "/api/s/abc/transcript", "/api/s/1/send", "/api/machines", "/api/schedules/nightly/runs", "/api/usage/replies", "/api/usage/other", "/api/jobs/x/switch", "/api/lanes/ultra", "/jobs/nightly", "/usage/x", "/schedules/x",
+    "/api/image/aaaa1111/bbbb2222/1/x", "/api/image/aaaa1111/bbbb2222/1/1/extra", "/api/image/../config/aaaa1111/1/1", "/api/image/zz/bbbb2222/1/1", "/api/bedrock-key", "/api/s/abc/transcript", "/api/s/1/send", "/api/machines", "/api/schedules/nightly/runs", "/api/usage/replies", "/api/usage/other", "/api/jobs/x/switch", "/api/lanes/ultra", "/jobs/nightly", "/usage/x", "/schedules/x",
     "/api/outbox/x", "/machines", "/new", "/s/a/b", "/api/config/x", "/static/../app.py", "/static/%2e%2e/app.py", "/static/a/../../x",
     "/api//config", "/api/config%00", "/static/a\\b", "/sw.js"])
 def test_a_path_off_the_list_is_refused(env, path):
@@ -256,6 +256,55 @@ def test_the_listed_paths_are_forwarded(env, path):
     door = env["make"]()
     assert ask(door, path=path)[0] == 200
     assert len(env["up"].seen) == 1
+
+
+# ── a session's question card: read only ─────────────────────────────────────
+CARD = b'{"card": {"kind": "choice", "text": "card-words-5555", "title": "card-words-5555", "options": []}}'
+
+
+@pytest.mark.parametrize("samples", [False, True])
+@pytest.mark.parametrize("query", ["", "?host=demo-box"])
+def test_the_question_card_is_read_from_sala_web_and_logged_without_its_words(env, samples, query):
+    env["up"].answers["/api/s/42/dialog" + query] = (CARD, "application/json")
+    door = env["make"](samples=samples)
+    status, _, body = ask_logged(env, door, path="/api/s/42/dialog" + query,
+                                 headers={"Cookie": COOKIE, "Authorization": BEARER})
+    assert status == 200 and body == CARD
+    (seen,) = env["up"].seen
+    assert (seen["method"], seen["path"]) == ("GET", "/api/s/42/dialog" + query)
+    assert seen["headers"][IDENT.lower()] == OWNER
+    assert "cookie" not in seen["headers"] and "authorization" not in seen["headers"]
+    row = log_lines(env)[-1]
+    got = (row["decision"], row["path"], row["upstream_status"], row["bytes"])
+    assert got == ("allow", "/api/s/42/dialog", 200, len(CARD))
+    assert row["query_keys"] == sorted(k.split("=")[0] for k in query[1:].split("&") if k)
+    text = json.dumps(log_lines(env))
+    assert "card-words" not in text and "demo-box" not in text
+
+
+@pytest.mark.parametrize("samples", [False, True])
+@pytest.mark.parametrize("method", ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+def test_the_question_card_takes_no_other_method(env, samples, method):
+    door = env["make"](samples=samples)
+    for query in ("", "?host=demo-box"):
+        assert ask(door, method, "/api/s/42/dialog" + query)[0] == 403
+    assert env["up"].seen == []
+
+
+@pytest.mark.parametrize("samples", [False, True])
+@pytest.mark.parametrize("path", [
+    "/api/s/42/dialog/", "/api/s/42/dialog/x", "/api/s/42/dialogs", "/api/s/42/dialo", "/api/s/42/Dialog",
+    "/api/s/42/%64ialog", "/api/s/42%2fdialog", "/api/s/42/dialog%00", "/api/s/42/dialog;x", "/api/s//dialog",
+    "/api/s/abc/dialog", "/api/s/-1/dialog", "/api/s/1234567890/dialog", "/api/s/demo/42/dialog",
+    "/api/s/42/transcript/../dialog", "/api/s/42/%2e%2e/42/dialog", "/x/api/s/42/dialog", "/api/s/42/send/dialog",
+    "/api/s/42/dialog?key=1", "/api/s/42/dialog?host=demo-box&pid=1", "/api/s/42/dialog?names=demo",
+    "/api/s/42/dialog?=1",
+    # no `name`: for a pid with no live session, sala-web would read any tmux session of that name
+    "/api/s/42/dialog?name=demo-agent", "/api/s/42/dialog?name=demo-agent&host=demo-box",
+    "/api/s/42/dialog?host=demo-box&name=", "/api/s/42/dialog?n%61me=demo-agent"])
+def test_a_near_miss_of_the_question_card_never_reaches_sala_web(env, samples, path):
+    assert ask(env["make"](samples=samples), path=path)[0] == 403
+    assert env["up"].seen == []
 
 
 @pytest.mark.parametrize("header", ["Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "Cf-Connecting-Ip", "Cf-Ray"])
@@ -688,7 +737,7 @@ def test_the_shell_header_goes_on_only_as_the_value_the_shell_sends(env, board, 
 
 # ── samples ──────────────────────────────────────────────────────────────────
 SAMPLED = [
-    "/api/bedrock-key", "/api/s/1/dialog", "/api/s/1/logincard", "/api/s/1/usagecard", "/api/outbox/demo", "/api/lanes/ultra", "/api/machines", "/api/harness",
+    "/api/bedrock-key", "/api/s/1/logincard", "/api/s/1/usagecard", "/api/outbox/demo", "/api/lanes/ultra", "/api/machines", "/api/harness",
     "/api/usage/replies", "/api/schedules/nightly/runs", "/api/jobs/nightly/runs", "/api/search", "/api/profile", "/api/colors/combos", "/api/spawn/options",
     "/api/spawn/projects", "/api/spawn/suggest", "/api/spawn/item",
 ]

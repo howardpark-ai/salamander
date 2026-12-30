@@ -117,12 +117,6 @@ def _bedrock(now: int) -> dict:
             "weekStart": now - 3 * day, "lastWeekStart": now - 10 * day, "monthStart": now - 20 * day, "lastMonthStart": now - 50 * day, "weekStartKnown": True}
 
 
-def _dialog() -> dict:
-    options = [{"n": n, "label": f"SAMPLE option {n}", "description": "SAMPLE: an invented choice", "checked": False} for n in (1, 2, 3)]
-    return {"card": {"kind": "choice", "text": "SAMPLE question", "title": "SAMPLE question: which invented option?", "options": options, "focus": 1,
-                     "preview": False}}
-
-
 def _outbox(now: int) -> dict:
     return {"ok": True, "version": 1, "messages": [{
         "id": "sample-message", "cid": "sample-message", "text": "SAMPLE: a waiting message nobody sent", "uploads": [], "state": "held", "reason": "",
@@ -200,7 +194,6 @@ COMBOS = {"combos": [{"id": "sample-one", "name": "SAMPLE combo one", "values": 
 # path -> fn(match, query, now) -> the document
 DATA = tuple((re.compile(p), fn) for p, fn in (
     (r"/api/bedrock-key", lambda m, q, now: _bedrock(now)),
-    (r"/api/s/\d{1,9}/dialog", lambda m, q, now: _dialog()),
     (r"/api/s/\d{1,9}/logincard", lambda m, q, now: {"card": {"state": "open"}}),
     (r"/api/s/\d{1,9}/usagecard", lambda m, q, now: {"card": {"state": "limit", "limit": "week", "resetsAt": now + 86400, "passed": False}}),
     (r"/api/outbox/" + SEG, lambda m, q, now: _outbox(now)),
