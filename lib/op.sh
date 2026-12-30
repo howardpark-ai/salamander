@@ -269,6 +269,14 @@ unset SALA_MOVE   # a move's own stop (lib/move.sh): never taken from the caller
 # unit (op_unit_caller, common.sh) — a guard against accidents, as now; the Bash guard hook
 # still denies the raw commands.
 #
+# THE LINKED VMS (docs/recycle.md): with SALA_OP_VM_RUN set, the runner of a recycle asks every VM of SALA_PEERS_FILE side by side, as it starts the local one, to queue
+# the same recycle (`<SALA_OP_VM_RUN> <vm> env SALA_OP_NO_VMS=1 sala op recycle … --from NAME --stdin`, the words on stdin, never in argv; each call SALA_OP_VM_TIMEOUT s).
+# Each outcome is a `vm=` line on the marker and part of the result: queued · refused · unclear (a `queued op` line with a failing exit) · unreachable (exit 255, or no
+# answer in time) · `no outcome recorded` when the operation ended first. SALA_OP_NO_VMS in the VM's call puts novms=1 on its marker, so a VM never fans out again. Unset: nothing of this runs.
+# THE CALL IS MADE ONCE, BY THE RUNNER ALONE: from the unit sala-op-<id> of that id, for a marker that is running, claimed on the marker (vmasked=) before the first VM
+# is asked; a later `op --run` of the id, or one from anywhere else, asks nobody. WHAT A VM WRITES IS NOT TRUSTED: the last 16 KB are kept; of them a fixed outcome, the
+# exit code and at most 80 letters, digits, commas, underscores and hyphens of its reason, marked as the VM's own and put after the owner's words.
+#
 # THE RESULT: a verb that exits non-zero is stuck. A relaunch verb's end is the lock freed (the sweep and, from a pane, the
 # self-worker done); its set (common.sh, "recycle sets") then says: closed with nothing given up → done; closed with a pane
 # given up → stuck; panes still outstanding (a retry worker, the deferred list) → `waiting`, and a detached waiter judges
@@ -307,6 +315,8 @@ unset SALA_MOVE   # a move's own stop (lib/move.sh): never taken from the caller
 : "${SALA_OP_REBOOT:=on}"                                  # `op reboot` and `op poweroff` are queued (the owner's words required); off: both refused (kill switch)
 : "${SALA_OP_LOCK_WAIT:=600}"                              # seconds the runner waits for a relaunch that holds the recycle lock
 : "${SALA_OP_SWEEP_WAIT:=1800}"                            # seconds the runner gives a relaunch's sweep (the lock to free)
+: "${SALA_OP_VM_RUN:=}"                                     # the command `<cmd> <vm> <argv…>` that runs argv as the sala account in a linked VM (THE LINKED VMS, the header); empty: a recycle reaches this machine only
+: "${SALA_OP_VM_TIMEOUT:=60}"                              # seconds each VM is given to queue its recycle
 : "${SALA_OP_RENAME_WAIT:=8100}"   # seconds the waiter gives a rename's background worker (its 2 h of tries, a quarter hour over)
 : "${SALA_OP_SETTLE_WAIT:=$((SALA_RETRY_WINDOW + 900))}"   # seconds the waiter gives a set with panes outstanding
 : "${SALA_OP_KICK_END:=5}"                                 # seconds after an operation ends before the next queued one is looked for (op_kick_end); the timer's 2 min is the backstop
@@ -1132,10 +1142,94 @@ op_words_of() {  # <id> → the owner's words quoted, else the note a no-words r
     if [ -n "$w" ]; then printf '"%s"\n' "$w"; else op_val "$1" nowords; fi
 }
 
+# ── the linked VMs (THE LINKED VMS, the header) ─────────────────────────────
+op_vms_on() { [ -n "$SALA_OP_VM_RUN" ] && [ -z "${SALA_OP_NO_VMS:-}" ]; }
+op_vm_names() { [ -n "${SALA_PEERS_FILE:-}" ] || return 0; python3 -I "$SALA_ROOT/lib/peernames.py" "$SALA_PEERS_FILE" --names; }   # one per line; 1: the list cannot be read
+op_vm_plan() {
+    local n
+    if ! n=$(op_vm_names); then echo "linked VMs: the list (SALA_PEERS_FILE) cannot be read, so no VM would get the recycle"
+    elif [ -z "$n" ]; then echo "linked VMs: none listed (SALA_PEERS_FILE)"
+    else echo "linked VMs: ${n//$'\n'/, } (the same recycle would be queued on each, through SALA_OP_VM_RUN)"; fi
+}
+op_vm_runner() { local _cg=""; { IFS= read -r -d '' _cg < "${SALA_CGROUP_FILE:-/proc/self/cgroup}"; } 2>/dev/null || :; [[ $_cg == *"/sala-op-$1.service"* ]]; }   # <id> → 0 in the queue's unit of that very operation
+op_vm_timeout() { [[ $SALA_OP_VM_TIMEOUT =~ ^[1-9][0-9]{0,4}$ ]] && echo "$SALA_OP_VM_TIMEOUT" || echo 60; }   # (timeout takes 0 as no limit)
+# the answer's last 16 KB, rewritten on the file as it arrives: a reader that is stopped loses nothing
+OP_VM_KEEP='import os
+kept = b""
+while more := os.read(0, 65536):
+    kept = (kept + more)[-16384:]
+    os.ftruncate(1, 0)
+    os.pwrite(1, kept, 0)'
+op_vm_text() {  # <a line a VM wrote> → what of it may be shown: letters, digits, comma, underscore, hyphen and single spaces, 80 at most
+    local t=$1
+    command -v scrub_text >/dev/null 2>&1 && t=$(printf '%s' "$t" | scrub_text)
+    t=$(printf '%s' "$t" | LC_ALL=C tr -c 'A-Za-z0-9,_-' ' ' | tr -s ' ')
+    t=${t# }; t=${t:0:80}; printf '%s' "${t% }"
+}
+op_vm_ask() {  # <vm> <from> <words> <answer file> [recycle's flags…] → one line: what came of asking that VM
+    local vm=$1 from=$2 words=$3 f=$4 rc q why t; shift 4
+    [[ $vm =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "refused: not a VM name, so nothing was sent"; return 0; }
+    t=$(op_vm_timeout)
+    # the second timeout ends the reader when a process the command leaves behind still holds the pipe
+    printf '%s' "$words" | timeout --kill-after=5 "$t" "$SALA_OP_VM_RUN" "$vm" env SALA_OP_NO_VMS=1 sala op recycle "$@" --from "$from" --stdin 2>&1 \
+        | timeout --kill-after=5 $((t + 10)) python3 -I -c "$OP_VM_KEEP" > "$f"; rc=${PIPESTATUS[1]}
+    q=$(grep -a -m1 -o '^queued op [0-9-]\{1,40\}:' "$f"); q=${q#queued op }; q=${q%:}
+    if [ -n "$q" ]; then
+        if [ "$rc" = 0 ]; then echo "queued (op $q there)"; else echo "unclear (exit $rc): it may be queued (op $q there): check sala op --list there"; fi
+        return 0
+    fi
+    case $rc in
+        124|137) echo "unreachable (no answer within $t s; it may still have been queued: sala op --list there)"; return 0 ;;
+        255) echo "unreachable (exit 255)"; return 0 ;;
+    esac
+    why=$(grep -a -m1 '✗' "$f" | head -c 1000); [ -n "$why" ] || why=$(grep -a -v '^[[:space:]]*$' "$f" | tail -n 1 | head -c 1000)
+    why=$(op_vm_text "$why"); [ -z "$why" ] || why="; the VM's own text, unverified: $why"
+    echo "refused (exit $rc)$why"
+}
+op_vm_start() {  # <id> — every VM asked in the background; op_vm_collect writes their answers on the marker
+    local id=$1 names vm f from words flags=() m
+    OP_VM_NAMES=(); OP_VM_PIDS=()
+    names=$(op_vm_names) || { op_add "$id" vm "not asked: the list (SALA_PEERS_FILE) cannot be read"; return 0; }
+    [ -n "$names" ] || { op_add "$id" vm "none listed (SALA_PEERS_FILE)"; return 0; }
+    # vmflags, vmfrom, vmwords: what op_absorb found the VMs are owed (the recycle requests alone, never a folded update or another machine's request)
+    m=$(op_file "$id")
+    if grep -q '^vmwords=' "$m"; then words=$(op_val "$id" vmwords); from=$(op_val "$id" vmfrom); else words=$(op_val "$id" words); from=$(op_val "$id" from); fi
+    if grep -q '^vmflags=' "$m"; then read -r -a flags <<< "$(op_val "$id" vmflags)"; else mapfile -t flags < <(op_vals "$id" arg); fi
+    [ "$from" != "$_SALA_HN shell" ] || from="host-shell"
+    while IFS= read -r vm; do
+        [ -n "$words" ] || { op_add "$id" vm "$vm: not asked: the operation carries no owner's words"; continue; }
+        [[ $from =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || { op_add "$id" vm "$vm: not asked: --from is not a session name"; continue; }
+        f="$SALA_OP_DIR/$id.vm${#OP_VM_NAMES[@]}"
+        ( op_vm_ask "$vm" "$from" "$words" "$f" ${flags[@]+"${flags[@]}"} > "$f.line" ) </dev/null 9>&- &
+        OP_VM_NAMES+=("$vm"); OP_VM_PIDS+=($!)
+    done <<< "$names"
+}
+op_vm_collect() {  # <id> — waits for op_vm_start's calls (each is bounded), one vm= line per VM in the list's order
+    local i f
+    for ((i = 0; i < ${#OP_VM_NAMES[@]}; i++)); do
+        wait "${OP_VM_PIDS[i]}"; f="$SALA_OP_DIR/$1.vm$i"
+        op_add "$1" vm "${OP_VM_NAMES[i]}: $(cat "$f.line" 2>/dev/null)"
+        rm -f "$f" "$f.line"
+    done
+    OP_VM_NAMES=(); OP_VM_PIDS=()
+}
+op_vm_lines() {  # <id> → the marker's vm= lines; a recycle that ended before it had any says so for every VM, so none is left out unsaid
+    local l n vm
+    l=$(op_vals "$1" vm)
+    if [ -z "$l" ] && [ "$(op_val "$1" verb)" = recycle ] && [ "$(op_val "$1" novms)" != 1 ] && op_vms_on; then
+        if n=$(op_vm_names); then
+            while IFS= read -r vm; do [ -z "$vm" ] || l+="${l:+$'\n'}$vm: no outcome recorded (the operation ended before it had the VM's answer)"; done <<< "$n"
+        else l="not asked: the list (SALA_PEERS_FILE) cannot be read"; fi
+    fi
+    [ -z "$l" ] || printf '%s\n' "$l"
+}
+
 # ── the verb table ───────────────────────────────────────────────────────────
 op_shapes() {
     local _t; IFS= read -r -d '' _t <<'EOF' || :   # (a read, not a cat process)
   recycle [--update] [--force]              "recycle claude" = recycle --update --force
+                                            with SALA_OP_VM_RUN set (a command `<cmd> <vm> <argv…>`), the same recycle is also queued on every linked VM (SALA_PEERS_FILE) and each VM's
+                                            outcome is in the result; --plan lists them (docs/recycle.md)
   update [HOST…|--fleet]                    this box (= recycle --update --force), named fleet hosts, or the fleet then this box
   reason path                               revive, restore, sleep --only and wake take a reason on the record in place of the owner's words:
                                             `VERB --only NAME [--only NAME]… --item NAME#N (or board#N) --from YOU` (or --why "<one line, three words or more>" in place of --item): no --words, accepted only when
@@ -1775,6 +1869,7 @@ op_main() {
     fi
     echo "plan: salamander ${OP_RUN[*]}"
     [ -n "$OP_PLAN_NOTE" ] && echo "   $OP_PLAN_NOTE"
+    [ "$verb" = recycle ] && op_vms_on && echo "   $(op_vm_plan)"
     if [ ${#OP_PLAN[@]} -gt 0 ]; then
         # SALA_OP_PLAN=1 marks the dry run as the queue's plan (model.sh reads it for the asker's own session); every other
         # dry run ignores it
@@ -1809,6 +1904,7 @@ op_main() {
       for c in ${args[@]+"${args[@]}"}; do printf 'arg=%s\n' "$c"; done
       [ "$auto" = 1 ] && printf 'auto=1\n'; [ "$viashell" = 1 ] && printf 'shell=1\n'; [ -n "$OP_AUTO_NAME" ] && { printf 'autospawn=%s\n' "$OP_AUTO_NAME"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$OP_AUTO_RETIRE" ] && { printf 'autoretire=%s\n' "$OP_AUTO_RETIRE"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$nowords" ] && printf 'nowords=%s\n' "$nowords"; [ -n "$ownrow" ] && while IFS= read -r _r; do printf 'ownrow=%s\n' "$_r"; done <<< "$ownrow"   # one per row id (a no-words revive of several sessions: in the order of its --only)
       [ -n "$item" ] && printf 'item=%s\n' "$item"; [ -n "$why" ] && printf 'reason=%s\n' "$why"   # (reason=, not why=: the runner's own why= is the stuck handler's)
+      [ "$verb" = recycle ] && [ -n "${SALA_OP_NO_VMS:-}" ] && printf 'novms=1\n'   # another machine's fan-out: it goes no further
       printf 'state=queued\n'; } > "$f.tmp" && mv -f "$f.tmp" "$f" || die "could not write $f"
     op_log "op $id queued by $from: $(op_line "$id")${words:+ — \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+ — $nowords}$([ "$_ad" != 0 ] && printf ' (peer %s)' "$OP_AUTO_PEER")"
     OP_QUEUED=1
@@ -1841,11 +1937,14 @@ op_launch() {  # <id> [--stuck] — the operation as its own transient unit sala
 op_absorb() {  # <id of the recycle about to start> — every queued recycle, and every queued update of this box alone, folds into it
     local id="$1" f o v a flags=() more=() me av anyother x_; me=$_SALA_HN
     mapfile -t flags < <(op_vals "$id" arg)
+    local vmflags="" vmsrc=""   # the VMs are owed this machine's recycle requests: the first of them (vmsrc) and their flags
+    [ "$(op_val "$id" novms)" = 1 ] || { vmsrc=$id; vmflags="${flags[*]-}"; }
     for f in $(op_files); do
         o=${f##*/}; o=${o%.op}; [ "$o" != "$id" ] && [ "$(op_val "$o" state)" = queued ] || continue
         v=$(op_val "$o" verb)
         case "$v" in
-            recycle) for a in $(op_vals "$o" arg); do case " ${flags[*]-} " in *" $a "*) ;; *) flags+=("$a");; esac; done ;;
+            recycle) [ "$(op_val "$o" novms)" = 1 ] || { vmsrc=${vmsrc:-$o}; vmflags+=" $(op_vals "$o" arg | paste -sd' ' -)"; }
+                     for a in $(op_vals "$o" arg); do case " ${flags[*]-} " in *" $a "*) ;; *) flags+=("$a");; esac; done ;;
             update) av=$(op_vals "$o" arg); anyother=0   # (a grep -qvx: some value is not this box)
                     if [ -n "$av" ]; then while IFS= read -r x_; do [ "$x_" = "$me" ] || { anyother=1; break; }; done <<< "$av"; fi
                     [ "$anyother" = 0 ] || continue   # --fleet or a remote host: an operation of its own
@@ -1856,6 +1955,13 @@ op_absorb() {  # <id of the recycle about to start> — every queued recycle, an
     done
     [ ${#more[@]} -gt 0 ] || return 0
     _op_file_r f "$id"; { _kv_without "$f" arg; for a in --update --force; do case " ${flags[*]-} " in *" $a "*) echo "arg=$a";; esac; done; } > "$f.t.$$" && mv -f "$f.t.$$" "$f"
+    if op_vms_on && [ -n "$vmsrc" ]; then
+        local v_=""; for a in --update --force; do case " $vmflags " in *" $a "*) v_+="${v_:+ }$a";; esac; done
+        op_add "$id" vmflags "$v_"
+        if [ "$vmsrc" != "$id" ]; then   # the one that runs came from another machine: the call goes out as this machine's request
+            op_put "$id" novms 0; op_add "$id" vmfrom "$(op_val "$vmsrc" from)"; op_add "$id" vmwords "$(op_val "$vmsrc" words)"
+        fi
+    fi
     for o in "${more[@]}"; do
         op_add "$id" absorbed "op $o ($(op_line "$o")) from $(op_val "$o" from)"
         op_put "$o" state absorbed; op_put "$o" into "$id"; op_put "$o" ended "$(date +%s)"; op_put "$o" result "folded into op $id ($(op_line "$id"))"
@@ -2065,6 +2171,7 @@ op_run() {  # <id> — the unit's main process
     local id="$1" verb rc t0 set c w lk rw snap door=""   # door: "shell" when the marker came in by the shell door
     [ -n "$id" ] && [ -f "$(op_file "$id")" ] || die "no operation '$id'"
     verb=$(op_val "$id" verb); mapfile -t OP_ARGS < <(op_vals "$id" arg); w=$(op_val "$id" words)
+    local vmrun=0; [ ! -f "$SALA_OP_DIR/$id.op" ] || [ "$(op_val "$id" state)" != running ] || ! op_vm_runner "$id" || vmrun=1   # THE LINKED VMS: asked by the runner alone
     op_put "$id" pid "$$"
     op_say "$id" "$(op_line "$id") — asked by $(op_val "$id" from) (queued at $(local_human "$(op_val "$id" time)"))${w:+: \"$w\"}$(op_val "$id" nowords | sed 's/^./: &/') (unit sala-op-$id)"
     if [ -z "$(op_one_line "$w")" ] && op_has_cwd "$verb" ${OP_ARGS[@]+"${OP_ARGS[@]}"}; then   # asked again here: a marker, not only the call that wrote it, must carry the words
@@ -2123,10 +2230,13 @@ op_run() {  # <id> — the unit's main process
     fi
     t0=$(date +%s); snap=$(op_pids_of "$OP_TARGETS")   # who runs in each named pane before the verb: a relaunch is a different claude process after it
     op_say "$id" "running: salamander ${OP_RUN[*]}"
+    local vms=0; [ "$vmrun" = 0 ] || [ "$verb" != recycle ] || [ "$(op_val "$id" novms)" = 1 ] || ! op_vms_on || grep -q '^vmasked=' "$(op_file "$id")" || vms=1
+    [ "$vms" = 0 ] || { op_add "$id" vmasked "$(date +%s)"; op_vm_start "$id"; }   # before the verb and in the background: a VM neither stops nor delays the local recycle
     export SALA_OP_DOOR="$door" SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"
+    [ "$vms" = 0 ] || op_vm_collect "$id"
     if [ "$rc" = 0 ] && op_is_reboot_family "$verb" && [ -n "$(reboot_queued_unit)" ]; then op_queued_wait "$id" "$verb"; return 0; fi
     if [ "$rc" != 0 ] && op_retry_verb "$verb"; then   # THE RETRY: a failure a later run can pass queues the operation again (an auto spawn keeps its place); any other is the one notice, with no claude -p (a second model try is no retry of a failure that stays)
         rw="$(op_run_words) exited $rc: $(op_out_tail "$id" 4)"
@@ -2687,13 +2797,14 @@ op_dormant_why() {  # <id> → for a lane fallback, the one plain line that says
     if [ -z "$r" ]; then l=${a[1]:-}; [ -n "$l" ] && r=$(lane_state_field "$l" 3 2>/dev/null); r=$(op_plain "$r"); r=${r%.}; [ -z "$r" ] || r="reason: $r"; fi
     printf '%s\n' "$r"
 }
+OP_VM=()   # the linked VMs' lines for the post (op_finish fills it; a direct op_post has none)
 op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among them> <sessions, one per line> — the one post; OP_PF holds the failed or skipped sessions' lines (the cap counts only these), OP_PL the lines about no session
     local id="$1" st="$2" tot="$3" nf="$4" ss="$5" verb foot text step="" why x i=0 cap=5 logp rsn url cz
     verb=$(op_val "$id" verb); logp=$(op_oplog "$id"); logp=${logp/#"$HOME"/\~}; url=$(op_web_link "$id")
     op_headline "$id" "$st" "$tot" "$nf" "$ss"
     foot="asked by $(op_val "$id" from) · $([ -n "$url" ] && echo "<$url|log>" || echo "log $logp")"
     rsn=$(op_dormant_why "$id")
-    if [ "$st" = done ] && [ ${#OP_PF[@]} = 0 ] && [ ${#OP_PL[@]} = 0 ] && [ -z "$rsn" ]; then sala_post "$OPE *$OPH* · $foot"; return 0; fi
+    if [ "$st" = done ] && [ ${#OP_PF[@]} = 0 ] && [ ${#OP_PL[@]} = 0 ] && [ -z "$rsn" ] && [ ${#OP_VM[@]} = 0 ]; then sala_post "$OPE *$OPH* · $foot"; return 0; fi
     [ "$st" = stuck ] && [ "$verb" = provision ] && step=$(op_step_of "$id")
     text="$OPE *$OPH*${step:+ (step $step)}"
     [ -z "$rsn" ] || text+=$'\n'"• $rsn"   # a lane fallback: why the lane is dormant and when it returns, one line under the headline
@@ -2719,6 +2830,7 @@ op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among the
         x=$(op_plain "${x/FAILED:/failed:}"); text+=$'\n'"• $(op_clip "$x" 160)"
     done
     [ ${#OP_PF[@]} -gt "$cap" ] && text+=$'\n'"and $(( ${#OP_PF[@]} - cap )) more"
+    for x in ${OP_VM[@]+"${OP_VM[@]}"}; do foot+=$'\n'"• $(op_clip "$x" 240)"; done   # every one of them: no cap
     sala_post "$text"$'\n'"$foot"
 }
 op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing session's line, the archive
@@ -2726,6 +2838,13 @@ op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing 
     [ -f "$(op_file "$id")" ] || return 0
     line=$(op_line "$id"); from=$(op_val "$id" from); words=$(op_val "$id" words); nowords=$(op_val "$id" nowords); when=$(local_human "$(op_val "$id" time)")
     res=$(op_one_line "$res")
+    OP_VM=()   # the linked VMs' lines for the post: those that did not queue the recycle
+    local vml vmall="" own=$res   # own: this machine's result, without a VM's text
+    while IFS= read -r vml; do
+        [ -n "$vml" ] || continue; vmall+="${vmall:+; }$vml"
+        case "$vml" in *": queued (op "*|"none listed"*) ;; *) OP_VM+=("$vml") ;; esac
+    done < <(op_vm_lines "$id")
+    [ -z "$vmall" ] || res="$res; linked VMs: $vmall"
     op_put "$id" state "$st"; op_put "$id" result "$res"; op_put "$id" ended "$(date +%s)"
     [ "$st" != stuck ] || op_auto_release "$id"   # every stuck end (op_stuck's shape, conflict, reboot and lock cases too) gives an auto spawn's place back
     op_say "$id" "$st — $res"; op_log "op $id $st: $line — $res"
@@ -2784,14 +2903,14 @@ op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing 
     [ "$ptot" -ge "$pnf" ] || ptot=$pnf
     if [ "$st" = stuck ] && [ -n "$(op_val "$id" autoretire)" ]; then op_auto_stuck "$id" "$res"
     else op_post "$id" "$st" "$ptot" "$pnf" "$ss"; fi   # the one post (THE OP POST, above)
-    op_event "$id" "$st" "$n" "$nf" "$line" "$res"   # stackshot hears the end too (THE OP-END EVENT, above); never changes the outcome
+    op_event "$id" "$st" "$n" "$nf" "$line" "$own"   # stackshot hears the end too (THE OP-END EVENT, above); never changes the outcome
     if [ -n "$nowords" ]; then asked="Queued by $from at $when with no words ($nowords): $(case "$verb" in revive) echo "the session revived the sessions named, for the reason in the note";; restore) echo "the session restored the sessions named, for the reason in the note";; sleep) echo "the session put the sessions named to sleep, for the reason in the note";; wake) echo "the session woke the sessions named, for the reason in the note";; *) if [ "$(op_val "$id" shell)" = 1 ]; then echo "a builder machine's shell ended a throwaway (the rule is in the note)"; else echo "the session ended a throwaway (the rule is in the note)"; fi;; esac)."
     else asked="Words from ${SALA_OWNER_NAME} (quoted by $from; queued at $when): \"$words\"."; fi
     if [ "$st" = stuck ] && [ -n "$(op_val "$id" autoretire)" ]; then op_log "no reply sent: $id is a stuck auto retire (no session asked for it); no Slack post was made"; op_archive "$id"; op_kick_end; return 0; fi
     if [ "$from" = sala-watch ]; then op_log "no reply sent: $id was queued by the watch itself (no session waits on it); the Slack post stands"; op_archive "$id"; op_kick_end; return 0; fi
     # an asker that slept (a sleep asked in the owner's words, THE ASKED SLEEP): the line would be handed to a session that is not there, or reach its front agent as a message about a sleep, and a message line wakes a sleeper
     if [ "$verb" = sleep ] && is_sleeping "$from"; then op_log "no reply sent: $from went to sleep with op $id; the Slack post stands"; op_archive "$id"; op_kick_end; return 0; fi
-    op_tell "$from" "[sala op $id] salamander $line — $st${cnt:+ ($cnt)}: $res.${dl:+$dl$nl}$asked (Automatic salamander message from the operation queue; the result is also posted: $(sala_post_destination); nothing to reply to.)"
+    op_tell "$from" "[sala op $id] salamander $line — $st${cnt:+ ($cnt)}: $own.${dl:+$dl$nl}$asked${vmall:+ Linked VMs: $vmall.} (Automatic salamander message from the operation queue; the result is also posted: $(sala_post_destination); nothing to reply to.)"
     op_archive "$id"
     op_kick_end   # the marker is archived: the next queued operation need not wait for the timer's tick
 }
