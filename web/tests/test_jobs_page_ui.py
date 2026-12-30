@@ -538,19 +538,11 @@ def test_a_job_with_two_copies_switches_this_machines_copy_and_shows_the_other_o
     else:   # the phone's line keeps each copy's controls under it, and names the machines when it is tapped
         sw = "document.querySelector('#jb-sections [data-copy=\"box-a/pair-job\"] .jb-sw')"
         machines = "document.querySelector('#jb-sections .jb-pname .jb-mach').textContent"
-    checked = "(() => { const e = " + sw + "; return !!e && !e.disabled && e.getAttribute('aria-checked') === '%s'; })()"
     assert wait_for(browser, "!!" + row, 20.0), browser.evaluate("document.body.textContent")
     if size != DESKTOP:
         _tap(browser, "box-a/pair-job")
     assert browser.evaluate(result) == "failed on box-b"
     assert browser.evaluate(machines) == "box-a, box-b"
-    browser.evaluate(sw + ".click(); ''")
-    assert wait_for(browser, checked % "false", 15.0), browser.evaluate("document.getElementById('jb-sections').textContent")
-    assert wait_for(browser, machines + " === 'box-a: Off, box-b: On'", 15.0), browser.evaluate(machines)
-    assert browser.evaluate(result) == "failed on box-b"
-    browser.evaluate(sw + ".click(); ''")
-    assert wait_for(browser, checked % "true", 15.0), browser.evaluate("document.getElementById('jb-sections').textContent")
-    assert browser.evaluate("window.__sw") == ["off", "on"]
     if size == DESKTOP:
         _open(browser, "box-a/pair-job")
         blocks = "[...document.querySelectorAll('#jb-sections .jb-xr .jb-runs')].map((e) => e.innerText)"
@@ -558,6 +550,11 @@ def test_a_job_with_two_copies_switches_this_machines_copy_and_shows_the_other_o
         first, second = browser.evaluate(blocks)
         assert "box-a" in first and "run of the first" in first and "box-b" in second and "run of the second" in second and "failed" in second, (first, second)
     assert browser.evaluate(NO_SIDEWAYS)
+    browser.evaluate(sw + ".click(); ''")
+    # this machine's copy is now a leftover of a job that runs on box-b: the row is box-b's alone
+    assert wait_for(browser, "!!" + row_at(size, "box-b/pair-job"), 15.0), browser.evaluate("document.getElementById('jb-sections').textContent")
+    assert not browser.evaluate("!!" + row)
+    assert browser.evaluate("window.__sw") == ["off"]
 
 
 NEXT_RUN = "[...document.querySelectorAll('%s .jb-kv > div')].filter((d) => d.querySelector('dt').textContent === tl('jobs.f.next')).map((d) => d.querySelector('dd').textContent).join()"
@@ -579,7 +576,7 @@ def test_a_job_off_on_this_machine_still_shows_the_next_run_of_the_copy_that_run
     gaps_at(browser, served, monkeypatch, size, fake=_two_copies("off"), path="/jobs/pair-job", up="document.body.classList.contains('jobs-open') && !!document.querySelector('#jb-job .jb-mach')")
     assert browser.evaluate(NEXT_RUN % "#jb-job") == "today 05:00"
     gaps_at(browser, served, monkeypatch, size, fake=_two_copies("off"), up=f"document.body.classList.contains('jobs-open') && !!document.querySelector('{rows_of(size)}')")
-    box, _href = _details(browser, size, "box-a/pair-job")
+    box, _href = _details(browser, size, "box-b/pair-job")
     assert browser.evaluate(NEXT_RUN % box) == "today 05:00"
 
 

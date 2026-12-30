@@ -308,6 +308,8 @@ class Collector:
         self._awake = awake  # the ids of the sessions awake here
         self._moved = moved  # of those, the ids the host `label` may claim: a session released or living there
         self._kept: dict[Peer, tuple[float, list[dict]]] = {}  # the last good list and when
+        self._jobs: dict[Peer, list] = {}  # the job list that came with it, unchecked: jobsources.vm_listing builds the rows
+        self._jobs_later: set[Peer] = set()  # hosts that have not read their jobs yet
         self._tried: dict[Peer, float] = {}
         self._failed: dict[Peer, str] = {}
         self._other: dict[Peer, str] = {}  # the version of a host that runs other code than this one
@@ -332,6 +334,14 @@ class Collector:
                 log.warning("peer list peer=%s dropped %d rows with another machine's id",
                             peer.label, len(rows) - len(kept))
             self._kept[peer] = (time.monotonic(), kept)
+            self._jobs_later.discard(peer)
+            jobs = doc.get("jobs")
+            if isinstance(jobs, list):
+                self._jobs[peer] = jobs[:MAX_ROWS]
+            elif "jobs" in doc and jobs is None:   # its first reading is under way: what it sent before stays
+                self._jobs_later.add(peer)
+            else:   # a release that sends none
+                self._jobs.pop(peer, None)
             if seen:
                 self._other[peer] = seen[0]
             else:
@@ -342,6 +352,7 @@ class Collector:
             self._failed[peer] = word
             if word == "off":  # the other side switched this key off: nothing of it stays up
                 self._kept.pop(peer, None)
+                self._jobs.pop(peer, None)
             log.info("peer list peer=%s outcome=%s ms=%d", peer.label, word, (time.monotonic() - began) * 1000)
 
     def _refresh(self, peer: Peer) -> asyncio.Task | None:
@@ -400,6 +411,23 @@ class Collector:
         first = [t for p in peers if (t := self._refresh(p)) and p not in self._kept and p not in self._failed]
         if first:
             await asyncio.wait(first, timeout=2.0)
+
+    async def job_lists(self) -> list[tuple[Peer, str, list | None]]:
+        """(host, state, its job list as sent) of every linked machine, from the same read as its sessions. `state`: ok, pending (not read
+        yet), unreachable, unreadable (it answers and no list can be had). A list from before a failed read stays."""
+        peers = configured()
+        await self._first_reads(peers)
+        out = []
+        for p in peers:
+            jobs, word = self._jobs.get(p), self._failed.get(p)
+            if word:
+                state = "unreachable" if word == "unreachable" else "unreadable"
+            elif jobs is not None:
+                state = "ok"
+            else:
+                state = "pending" if p in self._jobs_later or p not in self._kept else "unreadable"
+            out.append((p, state, jobs))
+        return out
 
     async def address_rows(self) -> list[tuple[str, dict]]:
         """(host, row) of every linked machine's kept list: what an address can be resolved to."""

@@ -12,7 +12,9 @@ import pytest
 
 from conftest import advanced_on
 from helpers_outbox_send import NAME, env  # noqa: F401  (the fixture)
+from helpers_schedules import FAKE
 from helpers_serve import serve_app
+from sala_web import jobs as JB
 from sala_web import peers as PR
 from sala_web import sessions as S
 from sala_web import vmhosts as VM
@@ -157,3 +159,38 @@ def test_a_moved_session_with_a_new_conversation_there_stands_once(front):
     assert front.marker.exists()                  # the copy is kept, only not listed
     front.never.write_text("")                    # the release withdrawn: the copy counts again
     assert (None, True) in rows("/api/sessions", "groups")
+
+
+def static_jobs(app, *names) -> None:
+    """The app's Schedules reading is these user timers and is never read again: no real systemctl."""
+    cache = app.state.schedules
+    cache._swr.state = {**FAKE, "cron": [], "groups": [], "fetchedAt": 1,
+                        "timers": [{**FAKE["timers"][0], "name": f"{n}.timer", "service": f"{n}.service"} for n in names]}
+    cache._swr._next = float("inf")
+
+
+@pytest.mark.parametrize("sends", [True, False], ids=["sends-a-list", "a-release-that-sends-none"])
+def test_the_vm_s_jobs_come_with_its_session_list(machines, monkeypatch, sends):
+    from starlette.testclient import TestClient
+
+    here, there = machines
+    static_jobs(here)
+    static_jobs(there, "vm-job")
+    if not sends:
+        def broken(*a, **kw):
+            raise RuntimeError("no list")
+
+        monkeypatch.setattr(JB, "peer_listing", broken)
+    with TestClient(here, base_url="https://testserver", headers={HEADER: ADDRESS}) as client:
+        end = time.monotonic() + 20
+        while True:
+            doc = client.get("/api/jobs").json()
+            [entry] = [m for m in doc["machines"] if m["machine"] == TAG]
+            if entry["state"] != "pending":
+                break
+            assert time.monotonic() < end
+            time.sleep(0.2)
+        rows = [(r["name"], r["machine"], r["switchable"], r["readonly"]) for r in doc["jobs"]]
+        assert (entry["state"], rows) == (("ok", [("vm-job", TAG, False, True)]) if sends else ("unreadable", []))
+        assert [s["name"] for s in ask_the_vm()] == ["ada"], "the session list is there either way"
+        here.state.shutting_down.set()

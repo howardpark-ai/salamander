@@ -1,4 +1,5 @@
-"""Jobs the Jobs page lists that neither machine's own reading holds: Windows scheduled tasks and the jobs of a second user.
+"""Jobs the Jobs page lists that neither machine's own reading holds: Windows scheduled tasks and the jobs of a second user. Also what is
+taken of a linked VM's job list (`vm_listing`; peers.py reads it).
 
 Both are off unless set (the way SALA_JOBS_PEER is), both are read here, and nothing is stored: the last good answer lives in memory.
 
@@ -30,6 +31,7 @@ from typing import Callable
 from . import jobs as JB
 from . import schedules as SCH
 from . import tz as TZ
+from . import vmhosts as VM
 from .config import sala_setting
 
 TTL = 60.0              # seconds an answer is served before it is read again
@@ -38,6 +40,9 @@ STATUS_MAX_AGE = 900.0  # seconds: a status file written longer ago than this is
 CLOCK_SKEW = 300.0      # how far in the future `written` may be
 READ_TIMEOUT = 20       # seconds the peer itself gives the read, so a stuck one ends there
 _LIMIT = 1e11           # a number past this is no time, span or exit code (as an epoch: the year 5138)
+VM_ROW_MAX = 8000       # characters of one job of a VM's list, as JSON
+_VM_FIELDS = ("name", "state", "held", "use", "use_ko", "lane", "owner", "schedule", "plain_parts", "next", "last")
+_RESULTS = ("ok", "failed", "skipped", "unknown", "running", "stopped", "retry")   # the results the page has words for
 
 # ---- Windows scheduled tasks ------------------------------------------------------------------------------------------
 
@@ -389,6 +394,50 @@ def read_command(path: str) -> str:
     return f"timeout {READ_TIMEOUT} sh -c {shlex.quote(f'test -f {q} && head -c {JB.MAX_BYTES + 1} -- {q}')}"
 
 
+# ---- a linked VM's job list -------------------------------------------------------------------------------------------
+
+def _vm_row(j: object, machine: str, aliases: list[str], stale: bool, now: float) -> dict | None:
+    """One job of a VM's list as a row under `machine`, the name this side has for that VM: nothing it says about which machine, a switch or
+    a second user is taken. None for what is no job."""
+    if not (isinstance(j, dict) and isinstance(j.get("name"), str) and JB.NAME_RE.fullmatch(j["name"]) and j.get("state") in ("on", "off")):
+        return None
+    try:
+        if len(json.dumps(j)) > VM_ROW_MAX:
+            return None
+        row = _status_row({k: j[k] for k in _VM_FIELDS if k in j})
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if row is None:
+        return None
+    if row["last"] and row["last"]["result"] not in _RESULTS:
+        row["last"] = None
+    row.update(machine=machine, aliases=aliases, vm=True, noruns=True, stale=stale)
+    return JB.reword(row, now)
+
+
+def vm_listing(lists: list[tuple[VM.Peer, str, list | None]], taken: set[str], now: float | None = None) -> tuple[list[dict], list[dict], list[dict], bool]:
+    """(a machine entry a VM, their rows, the VMs with no list, whether one is still awaited) from peers.Collector.job_lists. `taken`: the
+    short names of the machines read another way (this one, the ssh peer); a VM of such a name is not read twice. A VM is named by the
+    peers file, by its label when no other machine or VM has it."""
+    now = time.time() if now is None else now
+    words = [w.lower() for peer, _state, _jobs in lists for w in {peer.label, peer.tag} if w]
+    machines, rows, unread, awaited = [], [], [], False
+    for peer, state, jobs in lists:
+        aliases = sorted({w.lower() for w in (peer.label, peer.tag) if w})
+        if taken & set(aliases):
+            continue
+        tag = peer.tag.lower()
+        name = peer.tag if tag and tag not in taken and (tag == peer.label or words.count(tag) == 1) else peer.label
+        stale = state in ("unreachable", "unreadable")
+        got = [r for j in (jobs or [])[:JB.LIST_MAX] if (r := _vm_row(j, name, aliases, stale, now))]
+        rows += got
+        awaited = awaited or state == "pending"
+        if jobs is None:
+            unread.append({"machine": name, "aliases": aliases})
+        machines.append({"machine": name, "state": state, **({"kept": True} if stale and jobs is not None else {})})
+    return machines, rows, unread, awaited
+
+
 # ---- reading behind the page ------------------------------------------------------------------------------------------
 
 def _thread(f: Callable[[], None]) -> None:
@@ -440,8 +489,10 @@ class Sources:
             return "unreadable", None
 
     def _configured(self) -> list[tuple[tuple, Callable[[], tuple[str, object]]]]:
+        # the other machine and the linked VMs run sala and are read their own way: never asked as Windows, though the setting names them
+        ours = {w.rsplit("@", 1)[-1].lower() for w in (JB.peer_host(), *(n for p in VM.hosts() for n in (p.label, p.tag))) if w}
         got = [(("windows", h), lambda h=h: self._ask(windows_argv(h), parse_windows))
-               for h in sala_setting("SALA_JOBS_WINDOWS_HOSTS").split() if JB.HOST_RE.match(h)]
+               for h in sala_setting("SALA_JOBS_WINDOWS_HOSTS").split() if JB.HOST_RE.match(h) and h.rsplit("@", 1)[-1].lower() not in ours]
         path, peer = sala_setting("SALA_JOBS_STATUS_FILE").strip(), JB.peer_host()
         if path.startswith("/") and JB.HOST_RE.match(peer):
             got.append((("status", peer, path), lambda: self._ask(_ssh(peer, read_command(path)), parse_status)))

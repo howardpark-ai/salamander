@@ -1094,11 +1094,12 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
         # held back: the timer is switched on but systemd did try its start condition (a ConditionPathExists=, say) and it was not met, so the timer is not
         # active and has no next run. A timer never tried also reads ConditionResult=no, but with no ConditionTimestamp, so the timestamp is the proof.
         held = bool(tprops.get("ConditionResult") == "no" and epoch_of_show(tprops.get("ConditionTimestamp", "")) and tprops.get("ActiveState") != "active")
+        stopped = tprops.get("ActiveState") in ("inactive", "failed") and not held   # switched off, whoever did it and however
         runs = redact(" ".join(argv)) if argv else ""
         sched = timer_schedule(tcat, tprops)
         plain, plain_parts = read_schedule(sched)
         rows.append({
-            "scope": scope, "walled": walled, "name": t["unit"], "service": sname, "held": held, "description": (desc := svc.get("Description") or tprops.get("Description", "")),
+            "scope": scope, "walled": walled, "name": t["unit"], "service": sname, "held": held, "stopped": stopped, "description": (desc := svc.get("Description") or tprops.get("Description", "")),
             "summary": summary_of(desc, t["unit"]), "summary_ko": korean.get(t["unit"].removesuffix(".timer")), "project": project,
             "runs": {"command": os.path.basename(argv[0]) if argv else "", "script": tilde(script) if script else "",
                      "line": tilde(runs) if runs else ""},

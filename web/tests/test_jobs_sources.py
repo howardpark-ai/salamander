@@ -22,6 +22,7 @@ from starlette.responses import JSONResponse
 
 from sala_web import jobs as JB
 from sala_web import jobsources as JS
+from sala_web import vmhosts as VM
 from helpers_schedules import FAKE
 from test_i18n import EN, KO
 
@@ -420,15 +421,43 @@ def test_a_second_user_s_job_of_the_same_name_is_a_row_of_its_own():
     assert (theirs["machines"], theirs["last"]["result"], theirs["readonly"]) == ([f"{PEER} (second)"], "failed", True)
 
 
-def test_copies_on_two_machines_stay_one_row_that_names_the_failed_and_the_unreached_one():
-    [r] = arranged(row(MINE), row(WIN, last="failed", readonly=True, stale=True, switchable=False))
-    assert [(c["machine"], c["last"]["result"], c["stale"], c["readonly"]) for c in r["copies"]] == [(MINE, "ok", False, False), (WIN, "failed", True, True)]
-    assert r["stale"] is True and r["readonly"] is False and r["switchable"] is True
+def test_copies_on_two_machines_stay_one_row_that_names_the_failed_one():
+    [r] = arranged(row(MINE), row(WIN, last="failed", readonly=True, switchable=False))
+    assert [(c["machine"], c["last"]["result"], c["readonly"]) for c in r["copies"]] == [(MINE, "ok", False), (WIN, "failed", True)]
+    assert r["stale"] is False and r["readonly"] is False and r["switchable"] is True
 
 
-def test_the_copy_that_was_reached_gives_the_result_and_next_run():
-    [r] = arranged(row(PEER, stale=True, last="ok", switchable=False), row(WIN, last=None, switchable=False, readonly=True))
-    assert r["last"] is None and r["stale"] is True
+def test_an_old_row_of_a_machine_that_was_not_reached_goes_once_the_job_runs_elsewhere():
+    [r] = arranged(row(PEER, stale=True, switchable=False), row(WIN, last=None, switchable=False, readonly=True))
+    assert (r["machines"], r["last"], r["stale"]) == ([WIN], None, False)
+    [kept] = arranged(row(PEER, stale=True, switchable=False), row(WIN, state="off", switchable=False, readonly=True))
+    assert (kept["machines"], kept["stale"]) == ([PEER], True), "a switched-off copy is no sign that it runs elsewhere"
+
+
+def test_the_other_machine_and_the_linked_vms_are_never_asked_as_windows(tmp_path, monkeypatch):
+    (tmp_path / "peers.json").write_text(json.dumps({"peers": [{"name": "vm-a", "url": "https://127.0.0.1:1", "key_file": "k", "cert_file": "c"}]}))
+    monkeypatch.setenv("SALA_PEERS_FILE", str(tmp_path / "peers.json"))
+    monkeypatch.setenv("SALA_JOBS_PEER", PEER)
+    monkeypatch.setenv("SALA_JOBS_STATUS_FILE", "")
+    monkeypatch.setenv("SALA_JOBS_WINDOWS_HOSTS", f"{PEER} someone@vm-a {WIN}")
+    assert [key for key, _fetch in JS.Sources()._configured()] == [("windows", WIN)]
+
+
+def test_a_vm_s_list_is_rebuilt_field_by_field_under_the_name_the_peers_file_gives_it():
+    peer = VM.Peer("vm-a", "127.0.0.1", 1, "k", "c", "team-vm")
+    job = {"name": "job-a", "state": "on", "use": "u", "machine": MINE, "switchable": True, "user": "x", "stale": False, "vm": False,
+           "last": {"result": "nonsense", "summary": "", "when": "w"}}
+    bad = [{"name": "Job A", "state": "on"}, {"name": "job-b\n", "state": "on"}, {"name": "job-c", "state": "maybe"}, "job-d",
+           {"name": "job-e", "state": "on", "use": "x" * JS.VM_ROW_MAX}]
+    machines, got, unread, awaited = JS.vm_listing([(peer, "ok", [job, *bad])], {MINE})
+    assert machines == [{"machine": "team-vm", "state": "ok"}] and unread == [] and awaited is False
+    [r] = got
+    assert (r["machine"], r["switchable"], r["readonly"], r["user"], r["vm"], r["last"]) == ("team-vm", False, True, "", True, None)
+    assert JS.vm_listing([(peer, "unreachable", [job])], set())[0] == [{"machine": "team-vm", "state": "unreachable", "kept": True}]
+    assert JS.vm_listing([(peer, "unreadable", None)], set())[2] == [{"machine": "team-vm", "aliases": ["team-vm", "vm-a"]}]
+    assert JS.vm_listing([(peer, "ok", [job])], {"vm-a"}) == ([], [], [], False), "a machine read another way is not read twice"
+    masked = VM.Peer("vm-a", "127.0.0.1", 1, "k", "c", MINE)
+    assert JS.vm_listing([(masked, "ok", [job])], {MINE})[0] == [], "a tag cannot pass a VM off as this machine"
 
 
 @pytest.mark.parametrize("key", ["jobs.res.running", "jobs.res.stopped", "jobs.res.stale", "jobs.sw.viewOnly", "jobs.runs.viewOnly", "jobs.mach.kept", "jobs.mach.stale", "sch.p.atBoot", "sch.p.atLogon",

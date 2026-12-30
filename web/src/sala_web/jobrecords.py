@@ -110,19 +110,49 @@ def _last_run(name: str, reading: dict, state_dir: Path) -> dict | None:
     return {"result": run.get("result") or "unknown", "summary": run.get("summary") or "", "when": (run.get("start") or {}).get("when")}
 
 
+def stand_ins(out: dict, records: list[dict]) -> dict:
+    """jobs.board's answer with a view-only copy for each recurring job the records enable on a linked VM whose list was not read (`unread`,
+    taken off the answer), unless another machine's list already runs it. A list that was read is the word on its machine."""
+    unread = out.get("unread") or []
+    out = {k: v for k, v in out.items() if k != "unread"}
+    by: dict[str, list[dict]] = {}
+    for r in records:
+        by.setdefault(r["name"], []).append(r)
+    running = {j["name"] for j in out["jobs"] if j["state"] == "on" and not j.get("held") and not j.get("vm") and not j.get("user") and j.get("kind") != "cron"}
+    _, rules = SCH.job_groups()
+    more = []
+    for vm in unread:
+        for name, theirs in by.items():
+            own = next((r for r in theirs if JB.short(r["machine"]) in vm["aliases"] and r["state"] == "enabled"), None)
+            if own is None or name in running or not JB.NAME_RE.match(name) or tab_of(theirs) != "recurring":
+                continue
+            row = {"name": name, "use": own["description"], "use_ko": SCH.ko_descriptions().get(name, ""), "machine": vm["machine"], "state": "on",
+                   "switchable": False, "held": False, "stale": False, "readonly": True, "noruns": True, "vm": True, "aliases": vm["aliases"],
+                   "lane": None, "owner": None, "group": SCH.group_of(name, rules), "schedule": own["schedule"], "plain_parts": None,
+                   "next": None, "last": None, "kind": "timer", "flags": [], "flow": None, "lane_note": None}
+            safety = SCH.safety_of(name, SCH.job_safety())
+            more.append({**row, "safety": safety} if safety else row)
+    return {**out, "jobs": [*out["jobs"], *more]}
+
+
 def _record_row(name: str, records: list[dict], table: dict[str, str], reading: dict, state_dir: Path) -> dict:
     """A view-only row of a job that has a record and no timer on the page: a finished job, or one a condition starts. Its runs are read
     when it ran on this machine."""
     here = JB.machine_name()
-    mine = next((r for r in records if r["machine"].lower() == here.lower()), None)
-    own = mine or records[0]
-    last = _last_run(name, reading, state_dir) if mine else None
-    state = "on" if own["state"] == "enabled" else "off"
-    copies = [{"machine": here if r is mine else r["machine"], "state": "on" if r["state"] == "enabled" else "off", "held": False, "next": None,
-               "last": last if r is mine else None, "stale": False, "readonly": r is not mine, "switchable": False, "noruns": False} for r in records]
+    mine = next((r for r in records if JB.short(r["machine"]) == JB.short(here)), None)
+    copies = JB.holders([{"machine": here if r is mine else r["machine"], "state": "on" if r["state"] == "enabled" else "off", "held": False,
+                          "next": None, "last": None, "stale": False, "readonly": r is not mine, "switchable": False, "noruns": False,
+                          "record": r} for r in records])   # the same rule as the jobs a list holds (jobs.py)
+    held_here = next((c for c in copies if c["record"] is mine), None)
+    rep = held_here or copies[0]
+    own = rep["record"]
+    last = _last_run(name, reading, state_dir) if held_here else None
+    if held_here:
+        held_here["last"] = last
+    copies = [{k: v for k, v in c.items() if k != "record"} for c in copies]
     _, rules = SCH.job_groups()
-    row = {"name": name, "use": own["description"], "use_ko": SCH.ko_descriptions().get(name, ""), "machine": here if mine else own["machine"],
-           "state": state, "switchable": False, "held": False, "stale": False, "readonly": True, "lane": None, "owner": None,
+    row = {"name": name, "use": own["description"], "use_ko": SCH.ko_descriptions().get(name, ""), "machine": rep["machine"],
+           "state": rep["state"], "switchable": False, "held": False, "stale": False, "readonly": True, "lane": None, "owner": None,
            "group": SCH.group_of(name, rules), "schedule": own["schedule"], "plain_parts": None, "next": None, "last": last, "kind": "timer",
            "flags": [], "flow": None, "lane_note": None, "board": table.get(name, ""), "machines": [c["machine"] for c in copies],
            "copies": copies}
@@ -141,13 +171,15 @@ def place(out: dict, got: tuple[str, list[dict], bool], table: dict[str, str], a
     rows, listed = [], set()
     for row in out["jobs"]:
         theirs = [r for r in by.get(row["name"], []) if not row.get("user") or r["account"] == row["user"]]
-        holding = {c["machine"].lower() for c in row.get("copies") or []}
-        theirs = [r for r in theirs if r["machine"].lower() in holding] or theirs
+        holding = {JB.short(m) for c in row.get("copies") or [] for m in (c["machine"], *c.get("aliases", ()))}
+        theirs = [r for r in theirs if JB.short(r["machine"]) in holding] or theirs
         if theirs and row.get("kind") != "cron":
             listed.add(row["name"])
         else:
             theirs = []
-        rows.append({**row, "view": view_of(theirs), "tab": tab_of(theirs)})
+        row = {k: v for k, v in row.items() if k != "aliases"}
+        copies = [{k: v for k, v in c.items() if k != "aliases"} for c in row.get("copies") or []]
+        rows.append({**row, **({"copies": copies} if copies else {}), "view": view_of(theirs), "tab": tab_of(theirs)})
     for name, theirs in by.items():
         if allowed is not None and table.get(name, "") not in allowed:
             continue

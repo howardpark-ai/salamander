@@ -22,7 +22,7 @@ from .apphelpers import _err
 HEAD = {"Cache-Control": "no-store"}
 
 
-def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
+def routes(st, settings, owned, owners, read_json_post, collector=None) -> list[Route]:
     peers = JB.PeerCache()
     peer_runs = JB.PeerRuns()
     sources = JS.Sources()
@@ -33,14 +33,18 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         # over ssh, read only, kept 30 s; ?fresh=1 asks both again. Windows tasks and a second user's jobs (jobsources.py) are read behind the answer
         fresh = request.query_params.get("fresh") == "1"
         reading = st.schedules.get(fresh=fresh)
-        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh, sources)
+        # each linked VM's jobs came with its session list (peers.py): the same read, key and guard
+        lists = await collector.job_lists() if collector else []
+        theirs = await run_in_threadpool(peers.get, fresh) if lists else {}
+        taken = {JB.short(m) for m in (JB.machine_name(), theirs.get("machine"), peers.host().rsplit("@", 1)[-1]) if m} if lists else set()
+        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh and not lists, sources, JS.vm_listing(lists, taken))
         # one row a job name, each with its board; the page shows the boards of the signed-in user (jobs.py `boards_of`), whatever machine runs a job
         table = SCH.job_boards()
         who = await run_in_threadpool(owners.email_of, request) or ""
         allowed = JB.boards_of(who, table)
-        rows = JB.arrange(out, table, allowed)
-        # the view and tab of each row come from the job records on the board server, read behind the answer (jobrecords.py)
+        # the job records on the board server, read behind the answer (jobrecords.py): where a VM's job belongs, and each row's view and tab
         got = records.get(fresh)
+        rows = JB.arrange(await run_in_threadpool(JR.stand_ins, out, got[1]), table, allowed, got[1])
         return JSONResponse(await run_in_threadpool(JR.place, rows, got, table, allowed, reading, settings.sala_state_dir), headers=HEAD)
 
     async def get_runs(request: Request) -> Response:

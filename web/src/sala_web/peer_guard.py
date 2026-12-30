@@ -74,7 +74,7 @@ _HARNESS_TAG = re.compile(
 # behind its setting.
 ALLOWED = frozenset(
     {
-        ("GET", "/api/sessions"),  # the session list, each row with its state
+        ("GET", "/api/sessions"),  # the session list, each row with its state, and this machine's job list (jobs.py peer_listing)
         ("GET", "/api/s/{pid:int}/transcript"),  # a live session's conversation
         ("GET", "/api/sleeping/{name}/transcript"),  # a sleeping session's
         ("GET", "/api/chat/thread"),  # the chat session's thread

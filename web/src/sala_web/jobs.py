@@ -1,4 +1,4 @@
-"""The recurring jobs of both machines, with each copy's on/off switch and run-now (GET /api/jobs, POST /api/jobs/<job>/switch and /run).
+"""The recurring jobs of the machines this page reads, with each copy's on/off switch and run-now (GET /api/jobs, POST /api/jobs/<job>/switch and /run).
 
 One row a job: name, group (its section's title from the job-groups.tsv of the machine that shows the page, looked up by name for the rows of both machines, None for none; the answer's `groups` lists the titles in order), held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
 The rows come from what the schedules reading holds (schedules.py: systemd, never a write) with two additions read from the state folder:
@@ -12,16 +12,19 @@ a short connect timeout. The read is `python3 -m sala_web.jobs`, which prints th
 job list and the log line is that machine's. An answer that does not come is a state ("unreachable": ssh did not connect or took too long;
 "unreadable": it connected and the command failed or printed something else; "off": no other machine is set), never an error for the page.
 
+Each linked VM (SALA_PEERS_FILE) sends its job list with its session list, read as peers.py reads that (`peer_listing` is what it sends,
+jobsources.py `vm_listing` what is taken of it). Those rows are read only.
+
 Jobs that neither reading holds (Windows scheduled tasks, a second user's status file) come from jobsources.py. That user writes its
 file with `python3 -m sala_web.jobs --status PATH`: this machine's rows of its own units and crontab, secrets starred, readable by the file's group.
 That user's jobs are switched and run through their own command (job_door.py, `peer_act` with `user`), when SALA_JOBS_STATUS_USER names them.
 
 The switch and run-now are lib/unitjob.py's `on` / `off` / `run` verbs, run as `sala job VERB NAME --by WHO`: the same code as the command line.
 
-The page's scope is the signed-in user's boards, not a machine: `arrange` turns board()'s rows of both machines into one row a job name, (a second user's job of a name is a row of its own), each row
-with its `board` (from job-boards.tsv, by name, on this machine) and `machines` (every machine that runs it). A job both machines hold is one row
-whose result and next run are those of the copy that runs (on and not held), this machine's first, and whose
-`copies` carry each copy's state, last result and whether it has a switch (the page shows a failure of any of them). `boards_of` says which boards a user may see.
+The page's scope is the signed-in user's boards, not a machine: `arrange` turns board()'s rows of all machines into one row a job name, (a second user's job of a name is a row of its own), each row
+with its `board` (from job-boards.tsv, by name, on this machine) and `machines`. Which machines a row belongs to is `holders`, the one rule for it:
+a copy it does not pick is a leftover and is not shown. `copies` carry each picked copy's state, last result and whether it has a switch (the page
+shows a failure of any of them). `boards_of` says which boards a user may see.
 A job's runs on the other machine are read the same way as its rows: `python3 -m sala_web.jobs --runs NAME`, read only, kept a short while.
 """
 
@@ -61,6 +64,8 @@ ACTIONS = ("on", "off", "run")
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 DOOR = "/usr/local/libexec/sala-job-door"       # job_door.py, installed: the one command a second user's jobs are changed by
 DOOR_SEND = f'{JOB_DOOR.PYTHON} -I "$HOME/salamander/web/src/sala_web/job_door.py" send'   # its socket's client, on the other machine
+LIST_MAX = 200                  # the most jobs one machine's list sends another, or has taken from it
+LIST_TEXT = {"use": 500, "use_ko": 500, "schedule": 300, "lane": 40, "owner": 120}   # what goes with a VM's session list, and how much of each
 ACK = "sala-job-action"         # the key only an answer to --act carries: a version without it prints its job list, which is no success
 ZONE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*$")   # an IANA zone name: safe to put on a command line
 
@@ -107,7 +112,9 @@ def job_rows(reading: dict, state_dir: Path, machine: str, epochs: bool = False)
         if not name:
             continue
         walled = bool(t.get("walled"))   # a system unit under its own user: its switch is written to its record, and only root can start it by hand
-        is_off = name in wall_off if walled else t.get("scope") == "user" and name in off
+        marked = name in wall_off if walled else t.get("scope") == "user" and name in off
+        stopped = bool(t.get("stopped"))   # the timer is not running and no start condition is why: stopped, disabled or masked by hand
+        is_off = marked or stopped
         nxt = None if is_off else t.get("next")
         last = last_result(t)
         if last and epochs:
@@ -115,7 +122,8 @@ def job_rows(reading: dict, state_dir: Path, machine: str, epochs: bool = False)
             last = {**last, "epoch": ran} if ran else last
         rows.append({
             "name": name, "use": t.get("summary") or "", "use_ko": t.get("summary_ko") or "", "machine": machine, "state": "off" if is_off else "on",
-            "switchable": walled or t.get("scope") == "user", "walled": walled, "held": bool(t.get("held")) and not (walled and is_off), "lane": t.get("lane"), "owner": t.get("project"),
+            "switchable": (walled or t.get("scope") == "user") and (marked or not stopped),   # `sala job on` starts only what `off` stopped
+            "walled": walled, "held": bool(t.get("held")) and not (walled and is_off), "lane": t.get("lane"), "owner": t.get("project"),
             "group": t.get("group"), "schedule": t.get("plain") or "", "plain_parts": t.get("plain_parts"), "next": nxt, "last": last,
             "kind": "timer", "flags": t.get("flags") or [], "flow": t.get("flow"), "lane_note": t.get("lane_note"),
         })
@@ -160,6 +168,25 @@ def cron_rows(lines: list[dict], machine: str, taken: set[str]) -> list[dict]:
             "kind": "cron", "flags": c.get("flags") or [], "flow": None, "lane_note": None,
         })
     return rows
+
+
+def peer_listing(reading: dict, state_dir: Path) -> list[dict] | None:
+    """This machine's timers as they go with its session list to a machine that holds its peer key: no crontab line (it is a command), no
+    unit's flags or links, secrets starred, text cut. None while there is no reading yet."""
+    if reading.get("pending"):
+        return None
+    out = []
+    for r in job_rows(reading, state_dir, machine_name(), epochs=True):
+        if r["kind"] != "timer" or len(out) >= LIST_MAX:
+            continue
+        nxt, last = r["next"], r["last"]
+        out.append(_starred({
+            "name": r["name"], "state": r["state"], "held": r["held"], "plain_parts": r["plain_parts"],
+            **{k: (r[k] or "")[:n] for k, n in LIST_TEXT.items()},
+            "next": {"epoch": nxt["epoch"]} if nxt and nxt.get("epoch") is not None else None,
+            "last": {"result": last["result"], "summary": (last.get("summary") or "")[:300], "when": last.get("when"), "epoch": last.get("epoch")} if last else None,
+        }))
+    return out
 
 
 def remote_cmd() -> str:
@@ -248,7 +275,7 @@ def peer_answer(host: str, run: Runner | None = None) -> dict:
     except (ValueError, KeyError, TypeError, AssertionError):
         return {"machine": host, "state": "unreadable", "jobs": [], "reason": f"the command there answered no job list (exit {rc})"}
     name = str(got.get("machine") or host)
-    rows = [{**j, "machine": name, "switchable": j.get("switchable") is True and j.get("kind") != "cron" and bool(NAME_RE.match(str(j.get("name"))))} for j in jobs]
+    rows = [{**{k: v for k, v in j.items() if k not in ("vm", "aliases")}, "machine": name, "switchable": j.get("switchable") is True and j.get("kind") != "cron" and bool(NAME_RE.match(str(j.get("name"))))} for j in jobs]
     seen = {"machine": name, "state": "ok", "jobs": rows,
             "groups": clean_groups(got.get("groups"))}   # an older machine sends none; board() groups its jobs by this machine's table
     if isinstance(got.get("system_read"), bool):
@@ -300,8 +327,9 @@ class PeerCache:
         return got
 
 
-def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False, sources=None) -> dict:
-    """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?, "refreshing"?}.
+def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False, sources=None, vms=None) -> dict:
+    """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of all machines], "pending"?, "refreshing"?}.
+    `vms`: jobsources.vm_listing's answer for the linked VMs; `unread` then names those whose list was not read (jobrecords.py `stand_ins`).
     `pending`: this machine has no reading yet. `refreshing`: the rows are the old reading and a new one is being read (the Reload button, or a reading
     gone stale); in both the page asks again shortly. `error` (+ `generated`, the kept reading's time): the last reading failed; with `pending` no
     earlier rows exist, without it the rows are the earlier reading."""
@@ -312,9 +340,11 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False,
     theirs = peers.get(fresh)
     machines = [{k: v for k, v in m.items() if k not in ("jobs", "groups")} for m in (mine, theirs)]
     more_machines, more, reading_more = sources.get(fresh) if sources else ([], [], False)   # jobsources.Sources: answers at once
+    vm_machines, vm_rows, unread, reading_vms = vms or ([], [], [], False)
+    more = [*more, *vm_rows]
     korean = SCH.ko_descriptions() if more else {}
     more = [{**j, "use_ko": j.get("use_ko") or korean.get(j["name"], "")} for j in more]
-    machines += more_machines
+    machines += [*more_machines, *vm_machines]
     groups: list[dict] = []   # this machine's headings first, then the other's new ones: a title is one section on both
     for g in [*(mine.get("groups") or []), *(theirs.get("groups") or [])]:
         if all(g["title"] != x["title"] for x in groups):
@@ -329,7 +359,9 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False,
     out = {"machines": machines, "jobs": jobs, "groups": groups}
     if mine["state"] == "pending":
         out["pending"] = True
-    if reading.get("refreshing") or reading_more:
+    if unread:
+        out["unread"] = unread
+    if reading.get("refreshing") or reading_more or reading_vms:
         out["refreshing"] = True
     if reading.get("error"):
         # the last reading failed (schedules.py: it keeps the last rows and says so; swr.py words the text, never an exception's own). The page
@@ -346,39 +378,52 @@ def boards_of(email: str, table: dict[str, str]) -> set[str]:
     return {*table.values(), ""}
 
 
-def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -> dict:
-    """board()'s answer with one row a job name and each row's board. A job on both machines is one row: the copy that runs (on and not held,
-    this machine's first) gives the result and next run; `machines` lists every machine that runs it (every machine that holds it when none runs
-    it) and `copies` each copy's own state, next run, last result and switch. The row's `machine`, `state` and `switchable` are this machine's
-    copy's whenever there is one, running or not; `held` says no copy runs although one is on. `allowed` (a set of
-    boards, "" for none) drops the rows of other boards; None keeps all. A crontab line's name is made from its program's file name, so
-    two machines' lines are one row only when the command and the schedule are the same too. Another user's job of the same name is another
-    job: it is a row of its own. A copy that was not reached (`stale`) gives the result only when no copy was; the row says `stale` when
-    any copy is, and `readonly` when no copy of it has a switch anywhere. A viewer who does not see every board gets only the machines of the
-    rows they see (`seen_machines`)."""
+def short(machine: str) -> str:
+    """A host name as the job records hold it: its first part, lower case (lib/unitjob.py `this_host`)."""
+    return machine.split(".", 1)[0].lower()
+
+
+def holders(copies: list[dict]) -> list[dict]:
+    """The one rule for the machines a job's row belongs to, of the copies of one job: those that run it (on, not held). With none that runs,
+    a linked VM's (jobs belong to a board and run in its VM), else those switched on, else all. Of these, those that were reached, if any."""
+    on = [c for c in copies if c["state"] == "on"]
+    pool = [c for c in on if not c.get("held")] or [c for c in copies if c.get("vm")] or on or copies
+    return [c for c in pool if not c.get("stale")] or pool
+
+
+def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None, records: list[dict] | None = None) -> dict:
+    """board()'s answer with one row a job name and each row's board. `holders` picks the copies a row has: `machines` lists their machines,
+    `copies` each one's own state, next run, last result and switch, and the row's own are those of this machine's copy when it is picked,
+    else of the first. A crontab line's name is made from its program's file name, so two machines' lines are one row only when the command
+    and the schedule are the same too. Another user's job of the same name is another job: it is a row of its own. A linked VM's word alone
+    takes over nothing: its copy joins the name's row only when `records` (the job records) place that job on that VM, and is otherwise a row
+    of its own. `allowed` (a set of boards, "" for none) drops the rows of other boards; None keeps all. The row says `readonly` when no copy
+    of it has a switch anywhere. A viewer who does not see every board gets only the machines of the rows they see (`seen_machines`)."""
     here = machine_name()
+    placed = {(r["name"], short(r["machine"])) for r in records or []}
     by: dict[tuple, list[dict]] = {}
     for r in out["jobs"]:
         cron = r.get("kind") == "cron"
         user = r.get("user") or ""
-        by.setdefault((r["name"], user, r.get("use"), r.get("schedule")) if cron else (r["name"], user), []).append(r)
+        key = (r["name"], user, r.get("use"), r.get("schedule")) if cron else (r["name"], user)
+        if r.get("vm") and not any((r["name"], a) in placed for a in r.get("aliases") or []):
+            key = (r["name"], user, "vm", r["machine"])
+        by.setdefault(key, []).append(r)
     rows = []
-    for (name, *_), copies in by.items():
-        local = next((c for c in copies if c["machine"] == here), None)
-        on = [c for c in copies if c["state"] == "on"]
-        running = [c for c in on if not c.get("held")]
-        pool = running or on or copies
-        pool = [c for c in pool if not c.get("stale")] or pool
-        rep = local if local in pool else pool[0]
-        own = local or rep
+    for (name, *_), every_copy in by.items():
+        copies = holders(every_copy)
+        rep = next((c for c in copies if c["machine"] == here), copies[0])
         board_name = table.get(name, "")
         if allowed is not None and board_name not in allowed:
             continue
-        rows.append({**rep, "board": board_name, "machines": [c["machine"] for c in (running or pool)],
-                     "machine": own["machine"], "state": own["state"], "switchable": bool(own.get("switchable")), "walled": bool(own.get("walled")), "held": bool(on) and not running,
+        on = any(c["state"] == "on" for c in copies)
+        running = any(c["state"] == "on" and not c.get("held") for c in copies)
+        rows.append({**{k: v for k, v in rep.items() if k != "vm"}, "board": board_name, "machines": [c["machine"] for c in copies],
+                     "switchable": bool(rep.get("switchable")), "walled": bool(rep.get("walled")), "held": on and not running,
                      "stale": any(c.get("stale") for c in copies), "readonly": all(c.get("readonly") for c in copies),
                      "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held")), "next": c.get("next"), "last": c.get("last"),
-                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable")), "walled": bool(c.get("walled")), "noruns": bool(c.get("noruns"))} for c in copies]})
+                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable")), "walled": bool(c.get("walled")), "noruns": bool(c.get("noruns")),
+                                 **({"aliases": c["aliases"]} if c.get("aliases") else {})} for c in copies]})
     every = allowed is None or allowed >= {*table.values(), ""}
     return {**out, "jobs": rows, "machines": out["machines"] if every else seen_machines(out["machines"], rows)}
 
