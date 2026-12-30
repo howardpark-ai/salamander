@@ -33,6 +33,7 @@ from . import transcript as TR
 from . import usage as USG
 from . import usage_digest as USGD
 from . import vmhosts as VM
+from .apphelpers import _read_prefs
 from .config import sala_setting
 from . import movedaway as MA
 from . import moving as MV
@@ -406,7 +407,7 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
     async def get_machines(request: Request) -> Response:
         # the Machines tab (machines.py): stackshot's last reading of the machines' versions, a few small files read at each request
         # (in a thread), never cached, never a call to GitHub or to a machine; a missing file is "no reading yet"
-        out = await run_in_threadpool(lambda: MCH.collect(settings))
+        out = await run_in_threadpool(lambda: MCH.collect(settings, saved_order=_read_prefs(st.prefs_path)["machineOrder"]))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     def chat_in_vm(ref: str, agent_id: str | None) -> str | None:

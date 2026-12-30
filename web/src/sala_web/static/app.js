@@ -109,7 +109,7 @@ const state = {
   es: null,             // EventSource
   defaultScope: "",     // the scope a new project starts in (api/config)
   scopes: [],           // this box's scopes (api/config) and other, each with its project groups; Unregistered last
-  prefs: { scopeOrder: [], groupOrder: [], sessionOrder: [], collapsed: [], laneOrder: [], agentsGroup: "", agentsFolded: [], showAll: false, showSleeping: false, unreadOnly: false, showTools: false, shellHeight: 300, lang: SalaI18n.lang },  // server-side (api/prefs): follows the owner
+  prefs: { scopeOrder: [], groupOrder: [], sessionOrder: [], collapsed: [], laneOrder: [], machineOrder: [], agentsGroup: "", agentsFolded: [], showAll: false, showSleeping: false, unreadOnly: false, showTools: false, shellHeight: 300, lang: SalaI18n.lang },  // server-side (api/prefs): follows the owner
   prefsNote: "",
   tab: "chat",
   terminalUrl: ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)),   // "/tty/?arg=" at the root, under a path prefix the prefix first (the page's <base>); api/config's terminalUrl replaces it
@@ -530,7 +530,7 @@ async function writeList(key, compute, n) {
   if (n === listSaves[key] && !same(next, state.prefs[key])) {
     state.prefs[key] = next;
     if (key === "agentsFolded") overview.redraw();   // the Agents list's folded groups
-    else if (key !== "laneOrder") renderSidebar();
+    else if (key !== "laneOrder" && key !== "machineOrder") renderSidebar();
   }
   if (same(next, cur)) return true;   // the server has it already
   await savePrefs({ [key]: next });

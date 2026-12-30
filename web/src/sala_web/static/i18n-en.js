@@ -576,6 +576,8 @@ window.SALA_I18N_EN = {
   "mc.follow.unreported": "update method not reported",
   "mc.hl.title": "Last 24 hours",
   "mc.hl.wsl": "WSL side",
+  "mc.move.label": "Move the {name} card: drag, or press the up and down arrow keys",
+  "mc.move.tip": "Drag to reorder (long press on a phone)",
   "mc.hl.none": "No CPU or memory history yet",
   "mc.hl.cpu": "CPU",
   "mc.hl.min": "{m} min",
