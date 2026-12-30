@@ -374,15 +374,21 @@ sq_send() {  # <headline> [bullet…] → the notify command's exit code (sala_p
 # `sala watch --tell` sends it outside that lock, in its own unit, so a send that hangs holds up neither the lock nor a post. A clear refusal is tried
 # again that much later, SALA_ALERT_MESSAGE_TRIES times in all. .told is the hash of the question claimed or told, .telltries "<hash>:<refusals>",
 # .tellnext the time of the next try.
+# Unattended sessions only: none for a front agent (lib/wrapup.sh sleep_is_front, the one test) or a pane a
+# person is at (pane_watched). Nothing is written down then, so a later tick sends it once nobody is there.
+# A session neither test can place is sent.
 : "${SALA_ALERT_MESSAGE_AFTER:=300}"; : "${SALA_ALERT_MESSAGE_TRIES:=12}"
 SQ_TELL_DIR="$SALA_STATE_DIR/tell.d"
-sq_tell() {  # <session> <key prefix> <claude pid> <hash> <since>
-    local now t url
+sq_tell() {  # <session> <key prefix> <claude pid> <hash> <since> <pane id>
+    local now t url tsess
     [ -n "$SALA_ALERT_MESSAGE_TO" ] && on_fleet_server || return 0
     sq_get_r t "$2.told"; [ "$t" != "$4" ] || return 0
     _now_r now
     [ $(( now - $5 )) -ge "$SALA_ALERT_MESSAGE_AFTER" ] || return 0
     sq_get_r t "$2.tellnext"; [ "${t:-0}" -le "$now" ] || return 0
+    ! sleep_is_front "$1" || return 0
+    tsess=$(tmux display -p -t "$6" '#{session_name}' 2>/dev/null)
+    ! pane_watched "$tsess" || return 0
     [ "$SQ_DRY" != 1 ] || { echo "$1: would send a board message about this question"; return 0; }
     url=$(session_url "$1" "$(registry_field "$3" bridgeSessionId 2>/dev/null | grep -v '^null$')")
     mkdir -p "$SQ_TELL_DIR" && printf '%s\n' "$4" "$1" "$2" "[sala watch] $1 has waited $(( (now - $5) / 60 )) min at a question in its terminal" ${url:+"$url"} > "$SQ_TELL_DIR/$2"

@@ -94,6 +94,9 @@ instead (`client.py message`, this machine's own credential; a name that is the 
   next line. No text from the pane goes into it: the masking cannot be trusted to clean a command for a reader elsewhere.
   Once per question, after `SALA_ALERT_MESSAGE_AFTER` seconds (300), whatever became of the post. No key is pressed.
   `SALA_STUCK_POST=off` turns the whole stuck watch off, this message included.
+- **Unattended only:** no message about a front agent (`SALA_CHAT_SESSION`, or role front) or a pane with an attached
+  client active within `SALA_PAUSE_QUIET` seconds; it goes once nobody is there. An unplaced session is sent. The post
+  and the promise alert are not filtered.
 - **Sending:** the tick only writes the message down; `sala watch --tell` sends it in its own unit, outside the stuck lock,
   so a send that hangs holds up neither the next tick nor a post.
 - **A promise:** only when no local lead was reached: the alert's first sentence (session, minutes, record ids; never a

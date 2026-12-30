@@ -700,6 +700,9 @@ ask() {  # <command word> — another question up in the msg pane
 }
 tell 1000
 [ "$(lines attempts)" = 0 ] && ok "not before it has waited" || bad "told early: $(slurp "$MC/attempts")"
+SALA_CHAT_SESSION=sala-test-msg tell 0
+[ "$(lines attempts)" = 0 ] && ok "no message about a front agent's question" \
+    || bad "told for a front agent: $(slurp "$MC/attempts")"
 tell 0
 [ "$(lines calls)" = 1 ] && [ "$(cat "$MC/calls")" = "message back-a - --sender sala-watch" ] && ok "sent, never to the stuck session" || bad "calls: $(slurp "$MC/calls"); log: $(tail -3 "$WLOG")"
 tell 0

@@ -1272,7 +1272,7 @@ sq_locked() {
             else sq_set "$k.hash" "$hash"; sq_set "$k.since" "$now"; sq_set "$k.posted" ""; sq_set "$k.tries" 0; since=$now; posted=""; tries=0
                  wlog "stuck: $sess shows a terminal question${prev:+ (another one)}: $sum"; fi
         else sq_get_r since "$k.since"; sq_get_r posted "$k.posted"; sq_get_r tries "$k.tries"; fi
-        sq_tell "$sess" "$k" "$pid" "$hash" "${since:-$now}"
+        sq_tell "$sess" "$k" "$pid" "$hash" "${since:-$now}" "$pane"
         [ -z "$posted" ] || { [ "$SQ_DRY" = 1 ] || sq_item_step "$sess" "$k" "$pane" "$hash" "$sum"; continue; }   # posted already: the window's one item (lib/stuck.sh sq_item_step)
         [ "${tries:-0}" -le "$SALA_STUCK_RETRIES" ] || continue   # given up for this episode
         [ $(( now - ${since:-$now} )) -ge "$SALA_STUCK_CONFIRM" ] || { [ "$SQ_DRY" = 1 ] && echo "$sess: shows a question for $(( now - ${since:-$now} )) s, posted once it has been there for $SALA_STUCK_CONFIRM s: $sum"; continue; }
