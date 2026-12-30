@@ -15,6 +15,13 @@ if [ "$(git -C "$ROOT" rev-parse HEAD)" != "$(git -C "$ROOT" rev-parse '@{u}')" 
     bash -c "$new" "$ROOT/contrib/member/install.sh" "${args[@]}" --check
   fi
 fi
+# An install restarts sala-web: wait for quiet first, before the checkout moves (lib/webunits.sh, the quiet wait).
+if [ "$(git -C "$ROOT" rev-parse '@{u}')" != "$(cat "$DIR/installed" 2>/dev/null)" ] && git -C "$ROOT" merge-base --is-ancestor HEAD '@{u}'; then
+  . "$ROOT/lib/webunits.sh"
+  mapfile -t incoming < <(git -C "$ROOT" rev-list 'HEAD..@{u}')
+  web_quiet_wait "$(web_quiet_dir)/restart-now" ${incoming[@]+"${incoming[@]}"}
+  export SALA_QUIET_WAITED=1
+fi
 git -C "$ROOT" merge --ff-only --quiet '@{u}'
 [ "$(git -C "$ROOT" rev-parse HEAD)" != "$(cat "$DIR/installed" 2>/dev/null)" ] || exit 0
 mapfile -t args <"$DIR/install-args"

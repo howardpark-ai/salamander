@@ -43,6 +43,10 @@ When the record cannot be read, the spawn is refused. A `--node` install has no 
 checkout and runs the install again. It first asks the new commit's `install.sh --check` (the refusals only, nothing changed), and a
 refused update fails the unit and leaves the checkout where it was.
 
+An install that runs again restarts sala-web, so it first waits for quiet (*The quiet wait* in
+[`docs/deploy.md`](../../docs/deploy.md)): `update.sh` before it moves the checkout, `install.sh` run by hand before it changes
+anything. `touch ~/.local/state/salamander/quiet/restart-now` ends the wait.
+
 ## Two machines, one person (`--node`)
 
 One person's sala can run on two VMs. Install each with `--node`, and exactly one of them also with `--home-jobs`:

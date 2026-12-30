@@ -1,6 +1,7 @@
 # lib/webunits.sh — the web UI's systemd user units: installed from web/contrib/, and migrated from the name they had
-# before (Nov 2026: the units, the command, the socket and the state directory are named sala-web). Sourced by install.sh
-# and deploy.sh, never by bin/salamander. Needs bash; sets no option of its caller's.
+# before (Nov 2026: the units, the command, the socket and the state directory are named sala-web). Sourced by install.sh,
+# deploy.sh and contrib/member/{install,update}.sh, never by bin/salamander. Needs bash; sets no option of its caller's.
+# Run as a command, it answers for the quiet wait (below): bash lib/webunits.sh check [<commit>] | urgent <commit>
 #
 #   web_units_dir                     where the user units live: $XDG_CONFIG_HOME/systemd/user (default ~/.config/...)
 #   web_setting NAME                  NAME from the environment, else its line in sala's config file, ~ and $HOME expanded
@@ -45,6 +46,114 @@
 # units are found, or are aliases of the new ones: web_legacy_alias_name) and that path does not exist. web_migrate does it, and
 # so do install.sh --web and deploy.sh's web step on every run (a venv rebuilt by uv sync loses the link).
 # Dropping the compatibility later: delete the drop-in, the alias symlinks and the link (web/docs/renamed-units.md).
+#
+# THE QUIET WAIT: a release waits for quiet before it restarts sala-web. It waits only while sala-web.service is active AND one of:
+# someone typed less than 300 s ago (the mtime of <quiet>/typed), an answer is being produced, seen less than 60 s ago (the
+# mtime of <quiet>/answering), or a tmux client was used less than 300 s ago (client_activity). A record that is not there never
+# holds. <quiet> is $SALA_STATE_DIR/quiet, else ~/.local/state/salamander/quiet. It never waits past 7200 s
+# (SALA_DEPLOY_QUIET_CAP_S) counted from the first wait (<quiet>/since, so releases that follow one another share the count),
+# and a commit named in <quiet>/urgent goes at once.
+#   web_quiet_dir                     <quiet>
+#   web_quiet_check [COMMIT...]       0 = go, 75 = wait (also: bash lib/webunits.sh check [COMMIT])
+#   web_quiet_urgent COMMIT           names COMMIT (7 to 40 hex) urgent (also: bash lib/webunits.sh urgent COMMIT)
+#   web_quiet_holds [COMMIT...]       check, within this process's own bound: true while it should go on waiting
+#   web_quiet_wait HURRY [COMMIT...]  waits while it holds; the file HURRY ends the wait (and is used up)
+#   web_quiet_done                    sala-web was restarted: the next wait counts from its own start
+
+web_quiet_dir() { printf '%s\n' "${SALA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/salamander}/quiet"; }
+
+_web_quiet_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+
+_web_quiet_cap() {
+    local c="${SALA_DEPLOY_QUIET_CAP_S:-7200}"
+    [[ "$c" =~ ^[0-9]{1,6}$ ]] || c=7200
+    printf '%s' "$((10#$c))"
+}
+
+# who is in the way, on stdout; status 1 when no one is. Someone there, and only then: is sala-web active
+_web_quiet_busy() {
+    local d now at act why="" t=()
+    d=$(web_quiet_dir); now=$(date +%s)
+    ! command -v timeout >/dev/null 2>&1 || t=(timeout 5)   # a tmux server that does not answer must not hold a release
+    if at=$(_web_quiet_mtime "$d/typed") && [ $((now - at)) -lt 300 ]; then why="someone typed in the last 5 minutes"
+    elif at=$(_web_quiet_mtime "$d/answering") && [ $((now - at)) -lt 60 ]; then why="an answer is being produced"
+    else
+        act=$(${t[@]+"${t[@]}"} tmux list-clients -F '#{client_activity}' 2>/dev/null | sort -n | tail -1) || act=""
+        if [[ "$act" =~ ^[0-9]+$ ]] && [ $((now - act)) -lt 300 ]; then why="a tmux client was used in the last 5 minutes"; fi
+    fi
+    [ -n "$why" ] && systemctl --user is-active --quiet sala-web.service 2>/dev/null || return 1
+    echo "$why"
+}
+
+_web_quiet_is_urgent() {
+    local f c u
+    f="$(web_quiet_dir)/urgent"
+    [ $# -gt 0 ] && [ -r "$f" ] || return 1
+    while IFS= read -r u; do
+        [[ "$u" =~ ^[0-9a-f]{7,40}$ ]] || continue
+        for c in "$@"; do
+            if [ ${#c} -ge 7 ] && { [[ "$c" == "$u"* ]] || [[ "$u" == "$c"* ]]; }; then return 0; fi
+        done
+    done < "$f"
+    return 1
+}
+
+web_quiet_urgent() {
+    local d
+    [[ "${1:-}" =~ ^[0-9a-f]{7,40}$ ]] || { echo "quiet: '${1:-}' is not a commit (7 to 40 hex digits)" >&2; return 2; }
+    d=$(web_quiet_dir)
+    { mkdir -p "$d" && printf '%s\n' "$1" >> "$d/urgent"; } || { echo "quiet: cannot write $d/urgent" >&2; return 1; }
+}
+
+web_quiet_check() {
+    local d cap now first="" at=""
+    d=$(web_quiet_dir)
+    ! _web_quiet_is_urgent "$@" || return 0
+    _web_quiet_busy >/dev/null || { rm -f "$d/since" 2>/dev/null; return 0; }
+    cap=$(_web_quiet_cap); now=$(date +%s)
+    # <quiet>/since holds when the wait began; each look rewrites it, so one that nothing looked at for a whole cap is an
+    # abandoned wait and counting starts again
+    if ! { first=$(cat "$d/since" 2>/dev/null) && at=$(_web_quiet_mtime "$d/since") && [[ "$first" =~ ^[0-9]+$ ]] \
+        && [ "$first" -le "$now" ] && [ $((now - at)) -le "$cap" ]; }; then first=$now; fi
+    # no record, no count: a wait that cannot be bounded is no wait
+    { mkdir -p "$d" && printf '%s\n' "$first" > "$d/.since.$$" && mv -f "$d/.since.$$" "$d/since"; } 2>/dev/null \
+        || { rm -f "$d/.since.$$" 2>/dev/null; return 0; }
+    [ $((now - first)) -lt "$cap" ] || return 0
+    return 75
+}
+
+# _WEB_QUIET_ROLLED is <quiet>/rolled-back as the caller first read it: deploy.sh --rollback rewrites that file
+_web_quiet_rolled_back() { [ "$(cat "$(web_quiet_dir)/rolled-back" 2>/dev/null)" != "${_WEB_QUIET_ROLLED:-}" ]; }
+
+web_quiet_holds() {
+    local rc=0
+    [ -z "${_WEB_QUIET_SKIP:-}" ] || return 1
+    [ -z "${_WEB_QUIET_UNTIL:-}" ] || [ "$SECONDS" -lt "$_WEB_QUIET_UNTIL" ] || return 1
+    ! _web_quiet_rolled_back || return 1
+    web_quiet_check "$@" || rc=$?
+    [ "$rc" = 75 ] || return 1
+    _WEB_QUIET_UNTIL="${_WEB_QUIET_UNTIL:-$((SECONDS + $(_web_quiet_cap)))}"   # this process's own bound, whatever happens to the record
+}
+
+web_quiet_wait() {
+    local hurry="$1" why start=$SECONDS said=0
+    shift
+    while :; do
+        if [ -e "$hurry" ]; then rm -f "$hurry"; _WEB_QUIET_SKIP=1; echo "web: $hurry: restarting without waiting for quiet"; return 0; fi
+        web_quiet_holds "$@" || break
+        if [ $said = 0 ]; then
+            said=1
+            why=$(_web_quiet_busy) || why="sala is in use"
+            echo "web: $why: waiting for quiet before sala-web is restarted, at most $(_web_quiet_cap) s (to skip: touch $hurry)"
+        fi
+        sleep 1
+    done
+    [ $said = 1 ] && ! _web_quiet_rolled_back || return 0
+    if ! _web_quiet_is_urgent "$@" && why=$(_web_quiet_busy); then echo "web: after $((SECONDS - start)) s $why: restarting sala-web anyway"
+    else echo "web: waited $((SECONDS - start)) s for quiet"; fi
+}
+
+web_quiet_done() { rm -f "$(web_quiet_dir)/since" 2>/dev/null || true; }
 
 web_units_dir() { printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; }
 
@@ -278,3 +387,11 @@ web_migrate() {
     # each service that was running and is running again: the line the release report reads (deploy.sh prints the same)
     [ ${#start[@]} = 0 ] || printf '%s\n' "${start[@]}" | sed -n 's/.*\.service$/  restarted &/p' | sort -u
 }
+
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+    case "${1:-}:$#" in
+        check:1|check:2) shift; web_quiet_check "$@" ;;
+        urgent:2) web_quiet_urgent "$2" ;;
+        *) echo "usage: webunits.sh check [<commit>] | urgent <commit>" >&2; exit 2 ;;
+    esac
+fi
