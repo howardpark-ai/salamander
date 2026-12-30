@@ -51,7 +51,7 @@ INPUT_MAX = 1 << 20            # one input of the page, whole: a paste
 PART_MAX = 8192                # the bytes of one frame of it
 MESSAGE_MAX = 4 * PART_MAX     # one frame, before it is read as JSON
 SEND_BYTES = 1000              # one send-keys -H: a tmux command holds 16 KB
-OUTPUT_MAX = 32768
+OUTPUT_MAX = 32768             # also what one frame of it holds: fartty.py takes no large one
 TERM = "xterm-256color"        # what ttyd says it is
 STATE = "|".join("#{%s}" % name for name in (
     "client_pid", "session_id", "pane_id", "pane_mode", "pane_left", "pane_top", "pane_width", "pane_height",
@@ -338,9 +338,9 @@ async def _look(ws: WebSocket, client: Attached) -> str:
         if not client.on_its_pane(state):
             return "moved"
         seen = True
-        if held:
-            await ws.send_text(json.dumps({"data": base64.b64encode(bytes(held)).decode()}))
-            held.clear()
+        for at in range(0, len(held), OUTPUT_MAX):
+            await ws.send_text(json.dumps({"data": base64.b64encode(bytes(held[at:at + OUTPUT_MAX])).decode()}))
+        held.clear()
 
 
 async def _watch(ws: WebSocket, settings, pid: int, session_id: str, pane: str) -> str:

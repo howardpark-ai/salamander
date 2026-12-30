@@ -312,6 +312,31 @@ def test_a_large_paste_arrives_whole_and_in_order(front, vm, tmp_path):
     assert got.read_bytes() == want
 
 
+def test_a_long_draw_goes_in_frames_the_asking_machine_takes():
+    drawn, sent = bytes(range(256)) * 2000, []
+
+    class Page:
+        async def send_text(self, text: str) -> None:
+            sent.append(text)
+
+    class Client:
+        def __init__(self):
+            self.reads = [drawn, None]
+
+        async def read(self, seconds: float) -> bytes | None:
+            return self.reads.pop(0)
+
+        async def state(self) -> str:
+            return "there"
+
+        def on_its_pane(self, state: str) -> bool:
+            return True
+
+    assert asyncio.run(FT._look(Page(), Client())) == "gone"
+    assert FTT.TTY_BYTES <= 1 << 18 and max(map(len, sent)) <= FTT.TTY_BYTES
+    assert b"".join(base64.b64decode(json.loads(x)["data"]) for x in sent) == drawn
+
+
 def test_a_paste_past_the_limit_closes_with_a_line(front, vm):
     port, _app = front
     _url, pid, sock = vm

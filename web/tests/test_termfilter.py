@@ -70,8 +70,15 @@ def test_drawing_passes_as_it_was(size):
 def test_only_known_modes_and_bounded_counts_pass():
     screen = TF.Screen()
     assert screen.feed(b"\x1b[?1006;1005;2031h") == b"\x1b[?1006h"
-    assert screen.feed(b"x\x1b[999999999b") == b"x\x1b[9999b"
+    assert screen.feed(b"x\x1b[999999999b") == b"x\x1b[500b"
     assert screen.feed(b"\x1b[" + b"1;" * 200 + b"mok") == b"ok"
+
+
+def test_repeated_characters_are_bounded_in_one_frame():
+    screen = TF.Screen()
+    got = screen.feed(b"x" + b"\x1b[9999b" * 1000)
+    assert got == b"x" + b"\x1b[500b" * 200
+    assert screen.feed(b"\x1b[3b\x1b[b\x1b[1;2b") == b"\x1b[3b\x1b[1b"
 
 
 @pytest.mark.parametrize("address,kept", [("https://example.test/a", True), ("http://192.0.2.7/", True),
@@ -116,10 +123,11 @@ def test_a_drag_and_a_double_click_are_copies_and_a_click_is_not():
 def test_a_copy_key_counts_only_in_copy_mode_the_user_opened():
     for typed in (b"\r", b"y", b"words", b"\x1b[200~y\r\x1b[201~"):
         assert not TF.Gestures(b"\x01").saw(typed), typed
-    for opened in ((b"\x01", b"["), (b"\x1b[<64;3;4M",)):
-        gestures = TF.Gestures(b"\x01")
-        assert not any(gestures.saw(x) for x in (*opened, b"k", b" ", b"j"))
-        assert gestures.saw(b"\r") and not gestures.saw(b"\r")
+    gestures = TF.Gestures(b"\x01")
+    assert not any(gestures.saw(x) for x in (b"\x01", b"[", b"k", b" ", b"j"))
+    assert gestures.saw(b"\r") and not gestures.saw(b"\r")
+    wheeled = TF.Gestures(b"\x01")         # the pane's program may have taken the wheel: no copy mode is known
+    assert not any(wheeled.saw(x) for x in (b"\x1b[<64;3;4M", b"\r", b"y"))
     other = TF.Gestures(b"\x01")           # another control key is not this machine's prefix
     assert not any(other.saw(x) for x in (b"\x02", b"[", b"y"))
     left = TF.Gestures(b"\x01")            # typed something no copy mode takes: it is not in copy mode

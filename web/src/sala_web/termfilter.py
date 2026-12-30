@@ -17,7 +17,9 @@ from . import termkeys as TK
 COPY_S = 5.0            # how long after a copy gesture one clipboard write passes
 CLIP_MAX = 100_000      # bytes of it
 CSI_MAX = 64
-NUMBER_MAX = 9999       # a repeat count past this only stalls the page
+NUMBER_MAX = 9999       # a count past this only stalls the page
+REPEAT_MAX = TK.COLS[1]                     # one "repeat the last character": a line
+REPEATS_MAX = TK.COLS[1] * TK.ROWS[1]       # all of them in one frame: a screen
 MODES = frozenset("1 5 6 7 12 25 47 1000 1002 1003 1004 1006 1047 1048 1049 2004 2026".split())
 _OSC_MAX = CLIP_MAX * 4 // 3 + 64
 _PLAIN = re.compile(r"[^\x00-\x1f\x7f-\x9f]+")
@@ -47,7 +49,7 @@ def _sequence(body: str, final: str) -> str:
         return f"\x1b[{params}m"
     if ":" in params:
         return ""
-    if final in "ABCDEFGHIJKLMPSXZ@`abdefgr" or (final == "T" and ";" not in params) or (
+    if final in "ABCDEFGHIJKLMPSXZ@`adefgr" or (final == "T" and ";" not in params) or (
             final in "hl" and params == "4") or (final in "su" and not params):
         return f"\x1b[{params}{final}"
     return ""       # window operations (t), reports (n, c) and the rest
@@ -60,12 +62,14 @@ class Screen:
         self.clock, self.copy_until = clock, 0.0
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.state, self.held, self.long = "ground", [], False
+        self.repeats = REPEATS_MAX
 
     def copy_asked(self) -> None:
         self.copy_until = self.clock() + COPY_S
 
     def feed(self, data: bytes) -> bytes:
         text, out, i = self.decoder.decode(data), [], 0
+        self.repeats = REPEATS_MAX
         while i < len(text):
             if self.state == "ground" and (m := _PLAIN.match(text, i)):
                 out.append(m[0])
@@ -118,7 +122,8 @@ class Screen:
                     self.held.append(c)
                 return ""
             if "@" <= c <= "~":
-                done = "" if self.long else _sequence("".join(self.held), c)
+                body = "".join(self.held)
+                done = "" if self.long else self._repeat(body) if c == "b" else _sequence(body, c)
                 self._to("ground")
                 return done
             return "" if c < " " else self._to("ground")
@@ -132,6 +137,14 @@ class Screen:
                 if not self.long:
                     self.held.append(c)
         return ""       # inside DCS, APC, PM or SOS
+
+    def _repeat(self, count: str) -> str:
+        """CSI b, the one short sequence that makes the page draw any number of characters."""
+        if not re.fullmatch(r"[0-9]*", count):
+            return ""
+        n = min(int(count[:6] or 1) or 1, REPEAT_MAX, self.repeats)
+        self.repeats -= n
+        return f"\x1b[{n}b" if n else ""
 
     def _escape(self, c: str) -> str:
         if c in "[]":
@@ -184,8 +197,8 @@ _COPIES = (b"\r", b"y", b"\x1bw", b"\x17")
 
 class Gestures:
     """Whether the user's input holds a copy: a drag or a double click of the left button, or a copy key after they
-    opened copy mode (the wheel, or the tmux prefix and then "["). Judged from what the user sends, never from what the
-    other machine says."""
+    opened copy mode with the tmux prefix and then "[". Judged from what the user sends, never from what the other
+    machine says. So the wheel opens nothing: the pane's program may take it, and then no copy mode opened."""
 
     def __init__(self, prefix: bytes | None, clock=time.monotonic):
         self.prefix, self.clock = prefix, clock
@@ -205,7 +218,7 @@ class Gestures:
 
     def _mouse(self, mouse: TK.Mouse) -> bool:
         button, now = mouse.button & ~(4 | 8 | 16), self.clock()
-        if button == 64:
+        if button == 64 and now <= self.copying:      # scrolling in a copy mode already open keeps it
             self.copying = now + COPYING_S
         elif button == 0 and mouse.down:
             double = (mouse.x, mouse.y) == self.press and now - self.pressed_at <= DOUBLE_S

@@ -46,7 +46,7 @@ from .peer_guard import WS_POLICY_CLOSE, is_peer, send_on
 log = logging.getLogger("sala_web.fartty")
 
 BASE = "/api/vmtty/{host}/{pid:int}/{sid}"
-TTY_BYTES = 1 << 20            # one frame of the other machine
+TTY_BYTES = 1 << 18            # one frame of the other machine
 PAGE_MAX = 4 << 20
 HELLO_S = 10.0
 GUARD_S = 5.0
