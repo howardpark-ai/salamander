@@ -52,6 +52,7 @@ from . import refusal_log
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
+from . import server_status
 from . import routes_appupdate
 from . import routes_callrecord
 from . import routes_apperror
@@ -1089,9 +1090,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
     role_gate = [Middleware(ScreenOnly)] if screen else []   # before any sign-in or handler (screenrole.py)
+    # its own key, no sign-in (server_status.py)
+    status_read = [Middleware(server_status.ServerStatus)] if server_status.enabled() else []
     # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after
     # it (access.py)
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), *status_read, Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version

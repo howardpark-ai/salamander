@@ -23,6 +23,8 @@ none itself):
                                   plain session view (every turn, no strip)
   GET  /v3, /v3/<path>,           the addresses of before (the page served under /v3, and an earlier page under /old): a relative 302 to the same path
        /old, /old/<path>          without the prefix, the query kept
+  GET  /api/server-status         what the web server's update last did, for a watch on another machine: only with SALA_STATUS_KEY_FILE set, gated by that
+                                  key alone in X-Sala-Status-Key (docs/web-server.md)
   GET  /terminal                  the full-size terminal: ttyd's page in a frame filling the window, ?arg=<tmux session> (static/terminal.html)
   GET  /api/chat                  the data of the session's entry and strip, and of nothing else:
                                   {configured, session, name, present: live|sleeping|absent, busy, keptToday, keptTodayFloor, keptLines (how many
