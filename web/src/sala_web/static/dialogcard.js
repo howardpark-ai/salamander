@@ -164,9 +164,13 @@
   // A busy session is asked too (slowly): a permission dialog of a subagent, or a hard-coded check such as "This shell -c script runs rm and could
   // not be checked", can open while the registry still says busy. The server draws a card only for a screen that shows a numbered dialog with no
   // prompt box under it, so a busy session mid-turn answers no card.
-  const modeOf = (s) => (!s ? "" : s.status === "waiting" ? "waiting" : (s.status === "idle" || s.status === "busy" || s.status === "unknown" || !s.status) && s.pid > 0 ? "idle" : "");
-  // an open stream says when the pane's card differs (app.js): the timer reads only without one
-  const every = (mode) => setInterval(() => { if (!document.hidden && !window.SalaLive?.serving()) poll(); }, mode === "waiting" ? POLL_MS : IDLE_POLL_MS);
+  // `ended` (app.js): its stream said "gone", or the list lost its row; a list read that has it again brings a new row
+  const modeOf = (s) => (!s || s.ended ? "" : s.status === "waiting" ? "waiting" : (s.status === "idle" || s.status === "busy" || s.status === "unknown" || !s.status) && s.pid > 0 ? "idle" : "");
+  // a stream that carries "dialog" says when the pane's card differs (app.js): the timer reads only without one, as for
+  // another machine's session, whose stream does not. A session the page has left without a sync (the overview) is not
+  // asked about
+  const unsaid = () => !document.hidden && state.current?.pid === cur.pid && !window.SalaLive?.carries?.("dialog");
+  const every = (mode) => setInterval(() => { if (unsaid()) poll(); }, mode === "waiting" ? POLL_MS : IDLE_POLL_MS);
   function sync(s) {
     const mode = modeOf(s);
     if (!mode) { if (cur.pid != null) stop(); return; }

@@ -1294,7 +1294,13 @@ function sessionsRead(rows, asked) {
     }
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
     else if (s) { renameAsked.delete(s.name); updateHeader(s); }
-    else if (state.current && state.current.name === state.selected) followRename(state.selected);   // it was open and the list lost it: renamed, or gone
+    else if (state.current && state.current.name === state.selected) {   // open, and the list lost it: renamed, or gone
+      state.current.ended = true; window.SalaQuestionCard?.sync(state.current);
+      followRename(state.selected);
+    }
+    else if (listedByRef(state.byName.values(), state.selected, SalaHost.hostOf(state.selected))) {
+      selectSession(state.selected, { force: true });   // opened by its id before that machine's list was in
+    }
   }
 }
 // The open session vanished from the list. In the chat view api/chat names the chat session's new name (chatMarks rebinds); a plain session is asked once, as a stale address is (askRef),
@@ -3833,7 +3839,11 @@ function refPage(d) {
   return el("div", { class: "empty ref-page" }, ...lines);
 }
 
-function selectSession(name, { force = false } = {}) {
+function selectSession(ref, { force = false } = {}) {
+  // api/resolve is this machine's: the id or old name of another machine's session is looked up in the list
+  const there = state.byName.get(ref) ? null : listedByRef(state.byName.values(), ref, SalaHost.hostOf(ref));
+  const name = there ? there.name : ref;
+  if (there) navWrite(nav.cur, "#s=" + encodeURIComponent(name), false);
   // the chat's thread drawn ahead of the session list (chatlayer.js) is this one's: until the list has answered, opening it changes nothing
   const early = !!window.SalaThreadLayer && SalaThreadLayer.holds(name);
   if (early && !state.listRead) return;
@@ -3872,6 +3882,8 @@ function selectSession(name, { force = false } = {}) {
   if (!early) { state.modelInfo = null; updateModelLine(); }   // a thread drawn ahead keeps the model line it came with
   const s = state.byName.get(name);
   perfMark("select", { session: name || "", live: !!s, force });
+  // a view with no live session of its own: the card of the one before goes, and nothing keeps it as the open one
+  if (far || !s || isAway(s) || isSleeping(s)) { state.current = null; window.SalaQuestionCard?.sync(null); }
   if (state.es) { state.es.close(); state.es = null; }
   clearTimeout(reopen.timer); reopen.timer = null;
   setConn("sse", false);
@@ -4263,6 +4275,9 @@ function openStream(s, { resume = false } = {}) {
     es.close();
     if (state.es === es) { state.es = null; setConn("sse", false); liveSoon(); }
     setStatus(() => tl("app.st.ended"), "error");
+    if (state.current && state.current.pid === s.pid) {
+      state.current.ended = true; window.SalaQuestionCard?.sync(state.current);
+    }
     refreshSessions();
   });
 }
