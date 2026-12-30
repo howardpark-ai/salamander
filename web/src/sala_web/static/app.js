@@ -5380,10 +5380,11 @@ const PEND_WHY = {
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
   movedAway: "app.pend.why.movedAway",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
+  window: "app.pend.why.window", windowStays: "app.pend.why.windowStays",
   noInput: "app.pend.why.noInput", unknown: "app.pend.why.unknown", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
 };
 const BANG_WHY = {
-  notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog",
+  notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog", window: "app.pend.why.bang.window",
   noInput: "app.pend.why.bang.noInput", inputBox: "app.pend.why.bang.inputBox", notTaken: "app.pend.why.bang.notTaken",
   fileMissing: "app.pend.why.bang.fileMissing", behind: "app.pend.why.bang.behind",
 };

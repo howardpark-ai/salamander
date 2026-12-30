@@ -40,7 +40,7 @@
   const STUCK_TRIES = 4;   // outbox.py STUCK_TRIES: a held message that failed this often says why it is not sent
   // the one line that says why, by the server's reason (outbox.py REASONS; "ahead" is no failed try)
   const STUCK_WHY = { asleep: "app.wait.why.asleep", gone: "app.wait.why.gone", pane: "app.wait.why.pane", tmux: "app.wait.why.tmux",
-    noInput: "app.wait.why.noInput", dialog: "app.wait.why.dialog", draft: "app.wait.why.draft" };
+    noInput: "app.wait.why.noInput", dialog: "app.wait.why.dialog", window: "app.wait.why.window", draft: "app.wait.why.draft" };
   const inPane = (p) => p.state === "queued" || p.state === "typing";
   const newCid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   // an older page sent a tap on a ready row as a turn that starts with this tag; a transcript may still hold one, and it is drawn as a short bubble
@@ -71,17 +71,21 @@
     return !!s && s.status === "waiting";
   }
   // a dialog or a menu is open in the pane (Claude's, or one the owner opened): the server takes nothing out of the pane then
-  const dialogOpen = (name) => asking(name) || mine(name).some((p) => p.status === "waiting" && p.state === "held" && p.reason === "dialog");
+  const dialogOpen = (name) => asking(name) || mine(name).some((p) => p.status === "waiting" && p.state === "held" && (p.reason === "dialog" || p.reason === "window"));
+  // the held message that says a window with no numbered options is open, whose title is its `detail`
+  const inWindow = (name) => mine(name).find((p) => p.status === "waiting" && p.state === "held" && p.reason === "window");
 
   // what is under a waiting bubble: the words, the reason, and the buttons as [words, what it does]
   function view(p) {
     const out = { words: tl(p.back === "back" ? "app.wait.back" : p.back === "again" ? "app.wait.again" : "app.wait.state"), reason: "", buttons: [] };
     if (p.back || p.taken) return out;   // being asked about; or the server said Claude has read it, and its line is on the way
-    if (asking(p.session)) out.reason = tl("app.wait.dialog");
+    const shut = inWindow(p.session);
+    if (shut) out.reason = tl("app.wait.window", { title: shut.detail });
+    else if (asking(p.session)) out.reason = tl("app.wait.dialog");
     if (!p.ob || !p.mid || !p.state || p.state === "delivered") return out;   // the server has not answered yet, or Claude has read it
     if (p.state === "held" && p.tries >= STUCK_TRIES && Object.hasOwn(STUCK_WHY, p.reason)) {
       out.words = tl("app.wait.notSent");
-      out.reason = tl(STUCK_WHY[p.reason]) + (p.passed ? " " + tl("app.wait.passed") : "");
+      out.reason = tl(STUCK_WHY[p.reason], { title: p.detail }) + (p.passed ? " " + tl("app.wait.passed") : "");
       out.stuck = true;
     }
     // a message in the pane (the terminal's queue) is sent now, unless a dialog is open (the line above says why); the server refuses
@@ -166,7 +170,7 @@
     return p;
   }
   function apply(p, m) {
-    Object.assign(p, { mid: m.id, state: m.state, reason: m.reason, tries: m.tries || 0, passed: !!m.passed, updated: m.updated, sentAt: m.created });
+    Object.assign(p, { mid: m.id, state: m.state, reason: m.reason, detail: m.detail, tries: m.tries || 0, passed: !!m.passed, updated: m.updated, sentAt: m.created });
     if (m.state === "failed") { p.status = "failed"; p.why = m.why || null; delete p.back; }
     else p.status = "waiting";
   }

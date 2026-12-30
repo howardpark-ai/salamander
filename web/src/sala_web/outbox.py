@@ -66,6 +66,7 @@ REASONS = ("asleep",           # the session sleeps: its pane has no Claude (the
            "tmux",             # tmux did not answer
            "noInput",          # the pane shows no input box (a menu, a screen being drawn, a woken session still loading)
            "dialog",           # a permission or question dialog is open: only its option number or esc passes
+           "window",           # a window with no numbers is open (`detail`: its title): only esc passes, and closes it
            "draft",            # the terminal's input line holds text that sala could not clear (`detail` is that text)
            "ahead")            # an earlier message waits first
 RETAIN_S = 6 * 3600            # a delivered, withdrawn or failed entry stays this long (the page shows the last states, then it is gone)

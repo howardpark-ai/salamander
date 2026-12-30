@@ -83,8 +83,9 @@ async def type_answer(settings, pane: str, got: dict, words: str, picks: set[int
 
 def routes(st, settings, session, own_pane) -> list[Route]:
     async def get_dialog(request: Request) -> Response:
-        """The question or dialog the session's pane shows, as a card the page draws with buttons: {"card": null} or {"card": {kind, text,
-        title, options: [{n, label, description, checked}]}} (T.card). Read from the screen at each request; nothing is sent to the pane."""
+        """The question, dialog or window the session's pane shows, as a card the page draws with buttons: {"card":
+        null} or {"card": {kind, text, title, options: [{n, label, description, checked}]}} (T.card; a "window" has no
+        options and a "body"). Read from the screen at each request; nothing is sent to the pane."""
         s = session(request)
         if not s:
             # no registry row (a window shown before the CLI wrote it): `?name=` finds the pane by the session's tmux name. Read-only, so the pane
@@ -122,6 +123,8 @@ def routes(st, settings, session, own_pane) -> list[Route]:
         was made on: when the pane shows another by now, 409 and nothing is sent.
         Text never travels with "key" or "picks": a machine of a release that does not know `text` then finds neither
         and refuses, rather than submit the marks without the words.
+        A window with no numbered options takes "esc" alone: one Escape, then the screen is read until it is gone,
+        else 409 windowStays.
         A choice is one keypress. A multi-select question gets the digit of each option whose mark differs from the one asked for, then the screen is
         read to see the marks are exactly the picks (else nothing more is sent), Down is pressed until the focus is on the row under the options, Submit or Next (read from the screen
         each time, at most one press per row and a few more), and Enter. The review Claude Code then draws is a numbered dialog, the next card."""
@@ -169,6 +172,13 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                     return _err(409, "no question is open in the pane; nothing sent", code="noQuestion")
                 if got["text"] != expect:
                     return _err(409, "the question changed; nothing sent", changed=True)
+                if got["kind"] == "window":
+                    if key is None or key.strip().lower() != "esc":
+                        return _err(409, "this window can only be closed; nothing sent", code="windowOnlyClose")
+                    if not await T.close_window(settings, pane, got["text"]):
+                        why = "Esc was pressed and the window is still open"
+                        return _err(409, why, code="windowStays", sent=["Escape"])
+                    return JSONResponse({"ok": True, "sent": ["Escape"]})
                 numbers = [str(o["n"]) for o in got["options"]]
                 if words is not None:
                     if not got.get("free"):

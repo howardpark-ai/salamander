@@ -86,7 +86,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         return text, names, paths
 
     async def _dialog_pass(s: S.Session, text: str, paths: list[Path]) -> Response | None:
-        """A lone option number or esc, while the pane shows a dialog that has it: one key, at once, whatever is held ahead of it."""
+        """A lone option number or esc, while the pane shows a dialog that has it (or esc, a window that it closes):
+        one key, at once, whatever is held ahead of it."""
         answer = text.strip()
         if paths or not s.pid or not s.pane_id or not ((len(answer) == 1 and answer.isdigit()) or answer.lower() == "esc"):
             return None
@@ -97,7 +98,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     return None
                 captured = await T.capture(settings, pane)
                 options, _t = T.dialog(captured)
-                if not options or not (answer in options or answer.lower() == "esc"):
+                closes = answer.lower() == "esc" and T.window_card(captured) is not None
+                if not closes and (not options or not (answer in options or answer.lower() == "esc")):
                     return None
                 resp, _ = await answer_dialog(pane, captured, text, paths, None)
                 return resp

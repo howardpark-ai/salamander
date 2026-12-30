@@ -229,7 +229,7 @@ def send_core(st, settings):
         own text does not) and the screen shows no numbered dialog, whose Enter would answer it. Every other case, the mod
         missing, old, silent or saying something else included, is None: the caller then refuses as it always did. The text
         is never logged."""
-        if T.dialog(captured)[0]:
+        if T.dialog(captured)[0] or T.window_card(captured):
             return None
         got = await MB.draft(settings, pid)
         if got is None:
@@ -243,7 +243,11 @@ def send_core(st, settings):
     async def _answer_dialog(pane: str, captured: str, text: str, paths: list[Path],
                              answered_before: str | None) -> tuple[Response, str | None]:
         """No input box: if a numbered dialog is open, a lone option number picks it (one keypress, which Claude
-        Code's selection dialogs act on at once, no Enter) and "esc" cancels it. Anything else is refused."""
+        Code's selection dialogs act on at once, no Enter) and "esc" cancels it. In a window with no numbered options
+        (T.window_card) "esc" closes it. Anything else is refused."""
+        window = T.window_card(captured)
+        if window:
+            return await _close_window(pane, window, text, paths, answered_before)
         options, dialog_text = T.dialog(captured)
         if not options:
             # nothing was typed. noInputBox lets the page tell a pane that is not ready yet (a session just woken, still loading its conversation)
@@ -262,6 +266,19 @@ def send_core(st, settings):
         key = "Escape" if answer.lower() == "esc" else answer
         await T.send_key(settings, pane, key)
         return JSONResponse({"ok": True, "dialogAnswer": key, "imagesPasted": 0, "imagesAttached": 0}), dialog_text
+
+    async def _close_window(pane: str, window: dict, text: str, paths: list[Path],
+                            answered_before: str | None) -> tuple[Response, str | None]:
+        if answered_before == window["text"]:
+            return _duplicate(), None
+        if paths or text.strip().lower() != "esc":
+            error = f"a window is open in the pane ({window['title']}); close it first (esc); nothing sent"
+            return _err(409, error, why="window", window=window["title"]), None
+        if not await T.close_window(settings, pane, window["text"]):
+            error = f"Esc was pressed and the window ({window['title']}) is still open"
+            return _err(409, error, why="windowStays", code="windowStays"), None
+        done = {"ok": True, "dialogAnswer": "Escape", "imagesPasted": 0, "imagesAttached": 0}
+        return JSONResponse(done), window["text"]
 
     async def _enter_and_watch(pane: str, sent: str) -> Response | None:
         """One Enter for a message the screen shows in the box (the paste path), then the screen is read again: a box that no longer holds
