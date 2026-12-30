@@ -5468,25 +5468,21 @@ function setTab(tab) {
   updateJump();
   if (tab === "terminal") loadTerminal();
 }
-// a session of another machine: this machine's own terminal view (remote-terminal.html), which shows that session's pane alone. Its pid goes bare,
-// with the host beside it (SalaHost keeps them apart in the page's own ids)
-const loadRemoteTerminal = (s, host) => {
-  const pid = s.pid % 2 ** 32, at = `${s.host}/${pid}/${s.sessionId}`;
-  if (state.termLoadedFor === at && host.querySelector("iframe")) return;
-  state.termLoadedFor = at;
-  if (!(pid > 0) || isSleeping(s)) { host.replaceChildren(el("div", { class: "empty", ...tx("term.remote.asleep") })); return; }
-  const src = `static/remote-terminal.html?${new URLSearchParams({ host: s.host, pid: String(pid), sid: SalaHost.bare(s.sessionId || ""), lang: document.documentElement.lang })}`;
-  host.replaceChildren(el("iframe", { src, title: tl("term.frameTitleFor", { name: SalaHost.bare(s.name) }) }));
-};
-
+// A session of another machine has the same terminal: ttyd's page, which this server serves and speaks ttyd's protocol to, with that machine's
+// tmux client behind it (fartty.py). Its pid goes bare, with the host beside it (SalaHost keeps them apart in the page's own ids)
 function loadTerminal() {
   const s = state.current;
   const host = $("#terminal-pane");
   if (!s) { host.replaceChildren(el("div", { class: "empty", ...tx("app.pickFirst") })); return; }
-  if (s.host) return loadRemoteTerminal(s, host);
-  if (state.termLoadedFor === s.tmuxSession && host.querySelector("iframe")) return;
-  state.termLoadedFor = s.tmuxSession;
-  const frame = el("iframe", { src: state.terminalUrl + encodeURIComponent(s.tmuxSession), title: tl("term.frameTitleFor", { name: s.name }), allow: "clipboard-read; clipboard-write" });
+  const pid = s.host ? s.pid % 2 ** 32 : 0;
+  const at = s.host ? `${s.host}/${pid}/${SalaHost.bare(s.sessionId || "")}` : s.tmuxSession;
+  if (state.termLoadedFor === at && host.querySelector("iframe")) return;
+  state.termLoadedFor = at;
+  if (s.host && (!(pid > 0) || isSleeping(s))) { host.replaceChildren(el("div", { class: "empty", ...tx("term.remote.asleep") })); return; }
+  const src = s.host ? `api/vmtty/${encodeURIComponent(s.host)}/${pid}/${encodeURIComponent(SalaHost.bare(s.sessionId || ""))}/`
+    : state.terminalUrl + encodeURIComponent(s.tmuxSession);
+  const name = s.host ? SalaHost.bare(s.name) : s.name;
+  const frame = el("iframe", { src, title: tl("term.frameTitleFor", { name }), allow: "clipboard-read; clipboard-write" });
   host.replaceChildren(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);   // D2Coding 14px, as in the Shell; the key log is the Shell's alone

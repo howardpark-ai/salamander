@@ -97,6 +97,7 @@ from . import moving as MV
 from . import peers as PR
 from . import vmhosts as VM
 from . import farterm as FT
+from . import fartty as FTT
 from .front import Front, RefusedWrites
 from .peer_guard import is_peer
 from .prefix_header import PrefixHeader, chat_root_prefix
@@ -982,6 +983,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # other machines' sessions (peers.py; off unless SALA_PEERS_FILE)
         *PR.routes(collector, owners),
         *FT.routes(settings),   # a session's terminal for another machine's page (farterm.py)
+        *FTT.routes(settings, owners),   # another machine's terminal on this page, as ttyd serves one (fartty.py)
         *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
@@ -1171,7 +1173,8 @@ def main() -> None:
             app.state.shutting_down.set()  # SSE generators return on their next tick (under a second)
             super().handle_exit(sig, frame)
 
-    common = dict(log_level="info", ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
+    # a websocket message holds one paste into another machine's terminal whole, as ttyd's page sends it (fartty.py)
+    common = dict(log_level="info", ws_max_size=FT.INPUT_MAX + 1, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
     fd = _systemd_listen_fd()  # set only when systemd started this process; a manual run uses the socket path
     if fd is not None:
         # Socket activation (contrib/sala-web.socket): systemd owns the socket, so it outlives a restart and requests

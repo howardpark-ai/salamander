@@ -9,14 +9,12 @@ content type and every response header are chosen here, and no HTML or script is
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import cast
 from urllib.parse import parse_qsl, quote, urlencode
 
 from starlette.concurrency import run_in_threadpool
@@ -24,9 +22,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Match
 from starlette.types import ASGIApp, Receive, Scope, Send
-from starlette.websockets import WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocket
 
-from . import farterm as FT
 from . import peers as PR
 from . import schedules as SCH
 from . import search as SRC
@@ -40,10 +37,6 @@ log = logging.getLogger("sala_web.front")
 ANSWER_BYTES = 8 << 20
 BODY_BYTES = 256 << 10
 FILE_SECONDS = 120.0
-TTY_BYTES = 1 << 20
-SCREEN_EVERY_S = 0.1
-_SID = re.compile(r"[A-Za-z0-9-]{1,64}")
-GUARD_S = 5.0
 STATUSES = {200, 400, 403, 404, 409, 413, 415, 429, 500, 502, 503}
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": PAGE_CSP}
 _WHY = re.compile(r"[A-Za-z]{1,20}")
@@ -197,8 +190,9 @@ class Front:
         if not names or not VM.chat_names():     # switched off: as if this were not here
             await self.app(scope, receive, send)
             return
-        if kind == "websocket":
-            await self.terminal(WebSocket(scope, receive, send), names, [(k, v) for k, v in query if k != "host"])
+        if kind == "websocket":      # none is relayed: another machine's terminal has its own address (fartty.py)
+            log.info("forward route=WS refused=not available")
+            await WebSocket(scope, receive, send).close(WS_POLICY_CLOSE)
             return
         scope["sala.front"] = True   # from here on forward() does the logging
         request = Request(scope, receive)
@@ -441,79 +435,6 @@ class Front:
             doc.pop("notReached", None)
             doc.update({k: mine[k] for k in ("name", "waiting", "group", "notReached") if k in mine})
         return doc
-
-    async def terminal(self, ws: WebSocket, names: list[str], query: list[tuple[str, str]]) -> None:
-        """A session's terminal there (farterm.py), relayed: text frames of two shapes and nothing else."""
-        peer = VM.chat_host(names[0]) if len(names) == 1 else None
-        route, params = self._route(ws.scope)
-
-        async def refuse(why: str) -> None:
-            log.info("forward host=%s route=WS %s refused=%s", peer.label if peer else "-", route or "-", why)
-            await ws.close(WS_POLICY_CLOSE, why)
-
-        sid = query[0][1] if len(query) == 1 and query[0][0] == "sid" else ""
-        if peer is None or ("WS", route) not in CHAT or not _SID.fullmatch(sid):
-            return await refuse("not available")
-        asking = cast(Request, ws)      # the sign-in rules read headers and cookies alone
-        if is_peer(ws.scope) or not await run_in_threadpool(PR.may_see, self.owners, asking):
-            return await refuse("owner only")
-        user = await run_in_threadpool(self.owners.email_of, asking)
-        # a browser always names where a websocket comes from, and nothing else stops another site's page opening one
-        if not user or not ws.headers.get("origin") or _cross_origin(asking):
-            return await refuse("cross-origin request refused")
-        if not peer.loopback:
-            return await refuse("notLoopback")
-        try:
-            far = await VM.websocket(peer, quote(ws.scope["path"], safe="/-._~") + f"?sid={sid}", user=user)
-        except VM.Failed as e:
-            return await refuse(VERSION_ERROR if str(e) == "version" else "the other machine does not answer")
-        session, pid = sid, params.get("pid")
-        await ws.accept()
-        log.info("forward time=%s host=%s session=%s pid=%s route=WS %s status=open",
-            FT.now(), peer.label, session, pid, route)
-
-        async def down() -> None:
-            while (text := await far.receive(TTY_BYTES)) is not None:
-                doc = json.loads(text)
-                screen = doc.get("screen") if isinstance(doc, dict) else None
-                if not isinstance(screen, str) or len(screen) > FT.SCREEN_MAX:
-                    return
-                await ws.send_text(json.dumps({"screen": screen, "input": doc.get("input") is True}))
-                await asyncio.sleep(SCREEN_EVERY_S)      # unread frames wait at the other machine
-
-        async def up() -> None:
-            messages, octets = FT.rates()
-            while True:
-                text = await ws.receive_text()
-                if len(text) > FT.MESSAGE_MAX:
-                    return
-                doc = json.loads(text)
-                keys = doc.get("keys") if isinstance(doc, dict) else None
-                if not isinstance(keys, str) or not 0 < len(keys) <= FT.KEYS_MAX:
-                    return
-                if not (messages.take() and octets.take(len(keys.encode("utf-8", "replace")))):
-                    return
-                if send_on():
-                    await far.send(json.dumps({"keys": keys}))
-
-        async def guard() -> None:
-            while True:
-                await asyncio.sleep(GUARD_S)
-                if not await run_in_threadpool(PR.may_see, self.owners, asking):
-                    return
-
-        tasks = [asyncio.create_task(t()) for t in (down, up, guard)]
-        try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            log.info("forward time=%s host=%s session=%s pid=%s route=WS %s status=closed",
-                FT.now(), peer.label, session, pid, route)
-            far.close()      # first: a cancelled wait below must not leave it open
-            await FT.stop(tasks)
-            try:
-                await ws.close()
-            except (RuntimeError, WebSocketDisconnect):
-                pass
 
     async def _send_body(self, peer: VM.Peer, pid: int, raw: bytes) -> bytes | None:
         """The page's send, as the other machine takes it: the words and the session they were written for."""

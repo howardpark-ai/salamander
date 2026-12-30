@@ -57,6 +57,9 @@ SIDES: dict[str, str] = {
         "/api/s/{pid:int}/send", "/api/s/{pid:int}/stop", "/api/s/{pid:int}/send-now", "/api/s/{pid:int}/dialog",
         "/api/s/{pid:int}/logincard", "/api/s/{pid:int}/logincard/open", "/api/s/{pid:int}/logincard/code", "/api/s/{pid:int}/logincard/rearm",
         "/api/s/{pid:int}/usagecard", "/api/s/{pid:int}/tty",
+        # Another machine's terminal: ttyd's page read from this machine's ttyd, and the relay to that machine.
+        "/api/vmtty/{host}/{pid:int}/{sid}/", "/api/vmtty/{host}/{pid:int}/{sid}/token",
+        "/api/vmtty/{host}/{pid:int}/{sid}/ws",
         "/api/outbox/{name}", "/api/outbox/{name}/{mid}/cancel", "/api/outbox/{name}/{mid}/edit",
         "/api/image/{sid}/{uuid}/{i:int}/{j}", "/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", "/api/md-image/{sid}/{uuid}/{i:int}/{n:int}",
         "/api/upload", "/api/upload/chunked", "/api/upload/chunked/{folder}", "/api/upload/{folder}/{name}", "/api/upload-image/{name}",

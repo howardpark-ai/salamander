@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import json
 import os
 import shutil
 import socket
@@ -140,18 +139,16 @@ class Socket:
             self.conn.receive_data(data)
             yield from self.conn.events()
 
-    def until(self, word: str) -> None:
-        text = ""
+    def until(self, word: bytes) -> None:
+        got = b""
         for event in self.events():
-            if isinstance(event, WE.TextMessage):
-                text += event.data
-                if event.message_finished:
-                    if word in json.loads(text).get("screen", ""):
-                        return
-                    text = ""
+            if isinstance(event, WE.BytesMessage):
+                got += bytes(event.data)
+                if word in got:
+                    return
 
-    def send(self, text: str) -> None:
-        self.sock.sendall(self.conn.send(WE.TextMessage(data=text)))
+    def send(self, data: bytes) -> None:
+        self.sock.sendall(self.conn.send(WE.BytesMessage(data=data)))
 
 
 def test_the_owner_reads_sends_uploads_and_types_through_caddy(front):
@@ -168,11 +165,16 @@ def test_the_owner_reads_sends_uploads_and_types_through_caddy(front):
         r = c.post("/api/upload?host=vm-a&name=a.txt", content=b"hello", headers={"Content-Type": "text/plain"})
         assert r.status_code == 200, r.text
         assert c.get(f"/api/upload/{r.json()['name']}?host=vm-a").content == b"hello"
-    ws = Socket(address, f"/api/s/{pid}/tty?host=vm-a&sid={SID}", ADDRESS)
+    ws = Socket(address, f"/api/vmtty/vm-a/{pid}/{SID}/ws", ADDRESS)
     with ws.sock:
         assert ws.status == 101
-        ws.send('{"keys": "typed-here"}')
-        ws.until("typed-here")
+        ws.send(b'{"AuthToken": "", "columns": 80, "rows": 24}')
+        ws.until(b"\x1b[")      # the client there has drawn
+        ws.send(b"0typed-here")
+        for _ in range(100):
+            if "typed-here" in tmux(sock, "capture-pane", "-p", "-t", "=ada:"):
+                break
+            time.sleep(0.05)
     assert "typed-here" in tmux(sock, "capture-pane", "-p", "-t", "=ada:")
     assert not ttyd.got
 
@@ -186,7 +188,7 @@ def test_nobody_else_reaches_anything_through_caddy(front, who):
             assert r.status_code == 403, route
         for path in ("/tty/", "/tty/?host=vm-a", "/api/config"):
             assert c.get(path).status_code == 403, path
-    ws = Socket(address, f"/api/s/{pid}/tty?host=vm-a&sid={SID}", who)
+    ws = Socket(address, f"/api/vmtty/vm-a/{pid}/{SID}/ws", who)
     ws.sock.close()
     assert ws.status == 403
     assert "hello" not in tmux(sock, "capture-pane", "-p", "-t", "=ada:")

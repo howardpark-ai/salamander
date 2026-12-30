@@ -1,8 +1,16 @@
-"""The terminal of one session, for a page on another machine (front.py relays it): GET /api/s/{pid}/tty, a websocket.
+"""The terminal of one session, for a page on another machine (fartty.py there): GET /api/s/{pid}/tty, a websocket.
 
-It is not a tmux client and not ttyd: it shows the text of the session's own pane and types into that pane, so no tmux
-key, window, other session or Shell can be reached through it. What goes out is plain text ({"screen": "..."}), with no
-escape sequence of the pane's; what comes in is {"keys": "..."}, typed only while SALA_PEER_SEND is on.
+A pty here runs `tmux attach-session` for that session, so the page draws what a terminal on this machine would. The
+client is never typed into: keys go to the session's own pane with send-keys (in copy mode, to the copy commands of
+termkeys.COPY), and of the tmux keys only prefix [ (copy mode) and prefix prefix are answered. The prefix is the asking
+machine's tmux's, so the keys do here what they do there. The client gets the mouse alone, as termkeys.MouseGate lets it
+through. The socket closes when the session ends, when its active pane changes, or
+when the client shows any other session; while such a client is attached, detach-on-destroy is on for the session so
+that tmux never moves it to one, and the value before is put back after the last one.
+
+Frames are JSON text. From the other machine: {"size": [columns, rows], "prefix": "C-a"} first, {"size"} on each change,
+and {"keys": base64, "more": bool} while SALA_PEER_SEND is on ("more": the input goes on in the next frame). To it:
+{"data": base64} of what the client drew, which that machine filters, and {"end": word} before closing.
 
 Only a peer's request is served (peer_guard.py checked its key, the owner and the version): this machine's own pages use
 ttyd as before."""
@@ -10,27 +18,45 @@ ttyd as before."""
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
+import fcntl
 import json
 import logging
+import os
+import signal
+import struct
+import termios
 import time
 from datetime import datetime
+from typing import NamedTuple
 
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import sessions as S
+from . import termkeys as TK
 from . import tmuxio as T
-from .config import sala_setting
+from .config import SHELL_SESSION, sala_setting
 from .peer_guard import WS_POLICY_CLOSE, is_peer, key_matches, peer_owner, send_on
 
 log = logging.getLogger("sala_web.farterm")
 
 LOOK_S = 0.3
 GUARD_S = 5.0
-KEYS_MAX = 4096
-SCREEN_MAX = 200_000
-MESSAGE_MAX = 8 * KEYS_MAX     # one frame from the page, before it is read as JSON
+SIZE_S = 10.0                  # for the first frame, the page's size
+ATTACH_S = 5.0                 # for the client to show in list-clients
+INPUT_MAX = 1 << 20            # one input of the page, whole: a paste
+PART_MAX = 8192                # the bytes of one frame of it
+MESSAGE_MAX = 4 * PART_MAX     # one frame, before it is read as JSON
+SEND_BYTES = 1000              # one send-keys -H: a tmux command holds 16 KB
+OUTPUT_MAX = 32768
+TERM = "xterm-256color"        # what ttyd says it is
+STATE = "|".join("#{%s}" % name for name in (
+    "client_pid", "session_id", "pane_id", "pane_mode", "pane_left", "pane_top", "pane_width", "pane_height",
+    "window_offset_x", "window_offset_y", "status", "status-position", "client_width", "client_height",
+    "window_width", "window_height"))
 
 
 class Rate:
@@ -49,8 +75,8 @@ class Rate:
 
 
 def rates() -> tuple[Rate, Rate]:
-    """Messages and bytes of typing one socket may send."""
-    return Rate(40, 120), Rate(2048, 16384)
+    """Frames and bytes of typing one socket may send: above what the asking machine paces itself to (fartty.py)."""
+    return Rate(200, 600), Rate(256 * 1024, 2 * INPUT_MAX)
 
 
 def now() -> str:
@@ -58,8 +84,8 @@ def now() -> str:
 
 
 def _serves(name: str) -> bool:
-    """A tmux session that runs sala itself, which no page gets a terminal into."""
-    return name in ("sala-server", sala_setting("SALA_RC_SESSION").strip() or "claude-rc")
+    """A tmux session that runs sala itself, or the Shell drawer's, which no page of another machine gets."""
+    return name in ("sala-server", SHELL_SESSION, sala_setting("SALA_RC_SESSION").strip() or "claude-rc")
 
 
 async def _pane_of(settings, pid: int, session_id: str) -> str | None:
@@ -85,6 +111,298 @@ async def stop(tasks: list[asyncio.Task]) -> None:
     await asyncio.wait(tasks)
 
 
+class State(NamedTuple):
+    """What the attached client shows now."""
+    session: str
+    pane: str
+    mode: str
+    box: TK.Box
+    fits: bool          # the window has the client's size
+
+
+def read_state(line: str) -> State:
+    """One STATE line of list-clients."""
+    f = line.split("|")
+    session, pane, mode = f[1], f[2], f[3]
+    left, top, width, height, off_x, off_y = (int(v or 0) for v in f[4:10])
+    lines = 0 if f[10] == "off" else int(f[10]) if f[10].isdigit() else 1
+    columns, rows, window_width, window_height = (int(v or 0) for v in f[12:16])
+    box = TK.Box(left - off_x, top - off_y + (lines if f[11] == "top" else 0), width, height)
+    return State(session, pane, mode, box, (columns, rows - lines) == (window_width, window_height))
+
+
+# (tmux socket, session) -> [clients of it here, its own detach-on-destroy before the first; "" when it had none]
+_KEPT: dict[tuple[str, str], list] = {}
+
+
+class Attached:
+    """A tmux client of one session on a pty of its own: what it draws is read, and only mouse reports are written."""
+
+    def __init__(self, settings, session: str, pane: str, prefix: bytes | None):
+        self.settings, self.session, self.pane, self.prefix = settings, session, pane, prefix
+        self.master = -1
+        self.proc: asyncio.subprocess.Process | None = None
+        self.kept: tuple[str, str] | None = None
+        self.gate, self.prefixed, self.resized = TK.MouseGate(), False, 0.0
+
+    async def open(self, columns: int, rows: int) -> None:
+        await self._keep()
+        self.master, slave = os.openpty()
+        try:
+            self.size(columns, rows)
+            socket = self.settings.tmux_socket_name
+            env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")} | {"TERM": TERM}
+            self.proc = await asyncio.create_subprocess_exec(
+                "tmux", *(["-L", socket] if socket else []), "-u", "-T", "RGB", "attach-session", "-E",
+                "-t", self.session, stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
+        finally:
+            os.close(slave)
+        os.set_blocking(self.master, False)
+
+    async def _keep(self) -> None:
+        """The client is to leave when its session ends: a user's tmux.conf may have tmux move it to another session."""
+        key = (self.settings.tmux_socket_name or "", self.session)
+        if (kept := _KEPT.get(key)) is None:
+            before = await T.run_tmux(self.settings, "show-options", "-t", self.session, "-v", "detach-on-destroy")
+            kept = _KEPT.setdefault(key, [0, before.strip()])      # the first to have read it, before any of us set it
+        kept[0] += 1
+        self.kept = key
+        await T.run_tmux(self.settings, "set-option", "-t", self.session, "detach-on-destroy", "on")
+
+    async def _give_back(self) -> None:
+        """detach-on-destroy as it was, once no client of the session is left here."""
+        key, self.kept = self.kept, None
+        if key is None:
+            return
+        kept = _KEPT[key]
+        kept[0] -= 1
+        if kept[0]:
+            return
+        del _KEPT[key]
+        value = [kept[1]] if kept[1] else []
+        with contextlib.suppress(T.TmuxError, TimeoutError, OSError):      # the session may have ended
+            await T.run_tmux(self.settings, "set-option", *([] if value else ["-u"]), "-t", self.session,
+                             "detach-on-destroy", *value)
+
+    def size(self, columns: int, rows: int) -> None:
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+        self.signal_size()
+
+    def signal_size(self) -> None:
+        """The pty is not the client's controlling terminal, so the change is told to it here. It also makes this
+        client the latest one, which tmux's window-size "latest" sizes the window by."""
+        if self.proc is not None and self.proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                self.proc.send_signal(signal.SIGWINCH)
+
+    async def read(self, seconds: float) -> bytes | None:
+        """What the client has drawn, b"" when nothing came in `seconds`, None once it has gone."""
+        loop = asyncio.get_running_loop()
+        ready = loop.create_future()
+        loop.add_reader(self.master, lambda: ready.done() or ready.set_result(None))
+        try:
+            await asyncio.wait_for(ready, seconds)
+        except TimeoutError:
+            return b""
+        finally:
+            loop.remove_reader(self.master)
+        await asyncio.sleep(0.01)      # a redraw arrives whole
+        got = bytearray()
+        while len(got) < OUTPUT_MAX:
+            try:
+                piece = os.read(self.master, 8192)
+            except BlockingIOError:
+                break
+            except OSError:
+                piece = b""
+            if not piece:
+                return bytes(got) or None
+            got += piece
+        return bytes(got)
+
+    async def state(self) -> State | None:
+        """None while, or once, tmux lists no such client."""
+        if self.proc is None:
+            return None
+        try:
+            listed = await T.run_tmux(self.settings, "list-clients", "-F", STATE)
+        except T.TmuxError:      # the last session ended, and the server with it
+            return None
+        mine = str(self.proc.pid)
+        return next((read_state(x) for x in listed.splitlines() if x.split("|", 1)[0] == mine), None)
+
+    def on_its_pane(self, state: State) -> bool:
+        """Its own session and pane, in no mode but copy mode (tmux's choosers list other sessions)."""
+        return state.session == self.session and state.pane == self.pane and state.mode in ("", "copy-mode")
+
+    async def _run(self, *args: str) -> None:
+        with contextlib.suppress(T.TmuxError):      # copy mode that just ended takes no copy command
+            await T.run_tmux(self.settings, *args)
+
+    async def _copy(self, key: TK.Key) -> bool:
+        """One key in copy mode: its command of termkeys.COPY, or nothing. False once it has left copy mode."""
+        if not (command := TK.COPY.get(key.name or key.raw)):
+            return True
+        await self._run("send-keys", "-t", self.pane, "-X", command)
+        return not command.endswith("cancel")
+
+    async def type(self, data: bytes) -> bool:
+        """One whole input of the page's terminal; False when the client no longer shows the session's pane."""
+        state = await self.state()
+        if state is None or not self.on_its_pane(state):
+            return False
+        if not state.fits and time.monotonic() - self.resized > 1:     # someone else typed last: be the latest again
+            self.resized = time.monotonic()
+            self.signal_size()
+        pane, copying, raw = self.pane, state.mode == "copy-mode", bytearray()
+
+        async def flush() -> None:
+            for at in range(0, len(raw), SEND_BYTES):      # -H: bytes for the pane itself, past every tmux binding
+                await T.run_tmux(self.settings, "send-keys", "-t", pane, "-H",
+                                 *(f"{b:02x}" for b in raw[at:at + SEND_BYTES]))
+            raw.clear()
+
+        for token in TK.tokens(data):
+            if isinstance(token, TK.Mouse):
+                await flush()
+                if report := self.gate.report(token, state.box):
+                    with contextlib.suppress(BlockingIOError):
+                        os.write(self.master, report)
+                    if token.button & 32 == 0:
+                        await asyncio.sleep(0.03)    # tmux acts on it before a later key is judged
+                        state = await self.state()
+                        if state is None or not self.on_its_pane(state):
+                            return False
+                        copying = state.mode == "copy-mode"
+            elif isinstance(token, TK.Paste):
+                self.prefixed = False
+                if not copying and token.text:
+                    await flush()      # bracketed only where the pane's program asked for that
+                    await T.paste(self.settings, pane, token.text.decode("utf-8", "replace"))
+            elif self.prefixed:
+                self.prefixed = False
+                if token.raw == b"[" and not copying:
+                    await flush()
+                    await self._run("copy-mode", "-t", pane)
+                    copying = True
+                elif token.raw == self.prefix:      # prefix twice: the prefix key itself, as send-prefix does
+                    if copying:
+                        copying = await self._copy(token)
+                    else:
+                        raw += token.raw
+            elif token.raw == self.prefix:
+                self.prefixed = True
+            elif copying:
+                copying = await self._copy(token)
+            elif token.name:
+                await flush()
+                await T.run_tmux(self.settings, "send-keys", "-t", pane, "--", token.name)
+            else:
+                raw += token.raw
+        await flush()
+        return True
+
+    async def close(self) -> None:
+        if self.master >= 0:
+            os.close(self.master)
+            self.master = -1
+        try:
+            if self.proc is None or self.proc.returncode is not None:
+                return
+            with contextlib.suppress(ProcessLookupError):
+                self.proc.terminate()      # this client, started here
+            try:
+                await asyncio.wait_for(self.proc.wait(), 2)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    self.proc.kill()
+                await self.proc.wait()
+        finally:
+            await self._give_back()      # only now: the client has left
+
+
+async def _look(ws: WebSocket, client: Attached) -> str:
+    """Sends what the client draws, each piece only after tmux says the client still shows this pane."""
+    held, seen, clock = bytearray(), False, asyncio.get_running_loop()
+    began = clock.time()
+    while True:
+        got = await client.read(LOOK_S)
+        if got is None:
+            return "gone"
+        held += got
+        state = await client.state()
+        if state is None:
+            if seen or clock.time() - began > ATTACH_S or len(held) > 4 * OUTPUT_MAX:
+                return "gone"
+            continue
+        if not client.on_its_pane(state):
+            return "moved"
+        seen = True
+        if held:
+            await ws.send_text(json.dumps({"data": base64.b64encode(bytes(held)).decode()}))
+            held.clear()
+
+
+async def _watch(ws: WebSocket, settings, pid: int, session_id: str, pane: str) -> str:
+    clock = asyncio.get_running_loop()
+    guard_at = clock.time()
+    while True:
+        await asyncio.sleep(LOOK_S)
+        if await _pane_of(settings, pid, session_id) != pane:
+            return "gone"
+        if clock.time() - guard_at >= GUARD_S:      # the key or the owner list can change under an open one
+            guard_at = clock.time()
+            if not (key_matches(ws.headers) and peer_owner(ws.headers)):
+                return "off"
+
+
+async def _type(ws: WebSocket, settings, client: Attached, pid: int, session_id: str) -> str:
+    frames, octets = rates()
+    held = bytearray()
+    while True:
+        text = await ws.receive_text()
+        if len(text) > MESSAGE_MAX:
+            return "big"
+        try:
+            doc = json.loads(text)
+            if "size" in doc:
+                size = TK.size_of(doc["size"])
+                if size is None:
+                    return "bad"
+                if not frames.take():
+                    return "rate"
+                client.size(*size)
+                continue
+            part = base64.b64decode(doc["keys"], validate=True)
+            more = doc.get("more") is True
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            return "bad"
+        if not part or len(part) > PART_MAX:
+            return "bad"
+        if not (frames.take() and octets.take(len(part))):
+            log.warning("peer terminal: pid %d: typing too fast", pid)
+            return "rate"
+        held += part
+        if len(held) > INPUT_MAX:
+            return "big"
+        if more:
+            continue
+        data, held = bytes(held), bytearray()
+        if not send_on():
+            continue
+        if await _pane_of(settings, pid, session_id) != client.pane:
+            return "gone"
+        if not await client.type(data):
+            return "moved"
+
+
+async def _target(settings, pane: str) -> str | None:
+    """The tmux id of the session whose active pane is `pane`; None when another pane is in front."""
+    session = (await T.run_tmux(settings, "display-message", "-p", "-t", pane, "#{session_id}")).strip()
+    active = (await T.run_tmux(settings, "display-message", "-p", "-t", f"{session}:", "#{pane_id}")).strip()
+    return session if active == pane else None
+
+
 def routes(settings) -> list[WebSocketRoute]:
     async def terminal(ws: WebSocket) -> None:
         if not is_peer(ws.scope):
@@ -92,64 +410,51 @@ def routes(settings) -> list[WebSocketRoute]:
             return
         pid = ws.path_params["pid"]
         s = await run_in_threadpool(S.find_session, settings, pid)
-        if s is None or ws.query_params.get("sid") != s.session_id or await _pane_of(settings, pid,
-            s.session_id) is None:
+        pane = None
+        if s is not None and ws.query_params.get("sid") == s.session_id:
+            pane = await _pane_of(settings, pid, s.session_id)
+        if s is None or pane is None:
             await ws.close(WS_POLICY_CLOSE)
             return
         await ws.accept()
         log.info("peer terminal opened: time=%s pid=%d session=%s", now(), pid, s.session_id)
-
-        async def look() -> None:
-            last, guard_at = None, 0.0
-            clock = asyncio.get_running_loop()
-            while True:
-                pane = await _pane_of(settings, pid, s.session_id)
-                if pane is None:
-                    return
-                if clock.time() - guard_at >= GUARD_S:      # the key or the owner list can change under an open one
-                    guard_at = clock.time()
-                    if not (key_matches(ws.headers) and peer_owner(ws.headers)):
-                        return
-                screen = await T.run_tmux(settings, "capture-pane", "-p", "-t", pane)     # no -e: text alone
-                doc = {"screen": screen[-SCREEN_MAX:], "input": send_on()}
-                if doc != last:
-                    await ws.send_text(json.dumps(doc))
-                    last = doc
-                await asyncio.sleep(LOOK_S)
-
-        async def type_() -> None:
-            messages, octets = rates()
-            while True:
-                text = await ws.receive_text()
-                if len(text) > MESSAGE_MAX:
-                    return
-                try:
-                    keys = json.loads(text).get("keys")
-                except (ValueError, AttributeError, KeyError, RecursionError):
-                    return
-                if not isinstance(keys, str) or not 0 < len(keys) <= KEYS_MAX:
-                    return
-                if not (messages.take() and octets.take(len(keys.encode("utf-8", "replace")))):
-                    log.warning("peer terminal: pid %d: typing too fast", pid)
-                    return
-                if not send_on():
-                    continue
-                pane = await _pane_of(settings, pid, s.session_id)
-                if pane is None:
-                    return
-                data = keys.encode("utf-8", "replace")      # -H: bytes for the pane itself, past every tmux binding
-                await T.run_tmux(settings, "send-keys", "-t", pane, "-H", *(f"{b:02x}" for b in data))
-
-        tasks = [asyncio.create_task(look()), asyncio.create_task(type_())]
+        client, tasks, end = None, [], ""
         try:
-            done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for t in done:
-                if (e := t.exception()) and not isinstance(e, WebSocketDisconnect):
-                    log.warning("peer terminal ended: pid %d: %s", pid, type(e).__name__)
+            first = await asyncio.wait_for(ws.receive_text(), SIZE_S)
+            hello = json.loads(first) if len(first) <= MESSAGE_MAX else {}
+            size = TK.size_of(hello.get("size"))
+            session = await _target(settings, pane)
+            if size is None:
+                end = "bad"
+            elif session is None:
+                end = "moved"
+            else:
+                client = Attached(settings, session, pane, TK.prefix_byte(hello.get("prefix")))
+                await client.open(*size)
+                tasks = [asyncio.create_task(_look(ws, client)),
+                         asyncio.create_task(_watch(ws, settings, pid, s.session_id, pane)),
+                         asyncio.create_task(_type(ws, settings, client, pid, s.session_id))]
+                done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for t in done:
+                    if (e := t.exception()) is None:
+                        end = t.result()
+                    elif not isinstance(e, WebSocketDisconnect):
+                        log.warning("peer terminal ended: pid %d: %s", pid, type(e).__name__)
+        except (T.TmuxError, TimeoutError, OSError, ValueError, AttributeError, RecursionError) as e:
+            log.warning("peer terminal not opened: pid %d: %s", pid, type(e).__name__)
+        except WebSocketDisconnect:
+            pass
         finally:
             log.info("peer terminal closed: time=%s pid=%d session=%s", now(), pid, s.session_id)
-            await stop(tasks)
             try:
+                if tasks:
+                    await stop(tasks)
+            finally:
+                if client is not None:      # after the tasks, which read its pty; also when the wait above is cancelled
+                    await client.close()
+            try:
+                if end:
+                    await ws.send_text(json.dumps({"end": end}))
                 await ws.close()
             except (RuntimeError, WebSocketDisconnect):
                 pass
