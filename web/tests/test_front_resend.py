@@ -3,6 +3,7 @@ message once, whatever was lost on the way. All values are invented."""
 
 from __future__ import annotations
 
+import json
 import os
 import time
 
@@ -78,6 +79,16 @@ def test_a_retry_after_a_lost_answer_types_nothing(far, monkeypatch):
     assert (r.status_code, r.json()["why"]) == (502, "unknown")
     again = send(here, retry=True)
     assert (again.status_code, again.json()["duplicate"]) == (409, True)
+    assert pane.submitted == ["once"]
+
+
+def test_a_second_try_is_answered_from_its_record_though_a_dialog_opened_since(far, tmp_path):
+    here, pane, _, _ = far
+    assert send(here).status_code == 200
+    record = tmp_path / "vm" / "claude" / "sessions" / f"{os.getpid()}.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), "status": "waiting"}))  # its words opened it
+    again = send(here)
+    assert (again.status_code, again.json().get("duplicate")) == (409, True)   # not "nothing typed"
     assert pane.submitted == ["once"]
 
 

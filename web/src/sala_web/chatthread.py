@@ -108,8 +108,8 @@ def _note(sel: "Selector", held: list[dict], what: str) -> None:
             _logged.add((uuid, what))
             size = sum(len(b.get("text") or "") for b in m.get("blocks", []) if b.get("kind") == "text")
             log.info("chat thread %s: reply %s (%d chars) %s; written %s", str(sel.sid)[:8], uuid, size, what, m.get("ts"))
-    except Exception:      # a log line is never worth a failed read
-        log.debug("chat thread: a log line could not be made", exc_info=True)
+    except Exception as e:      # a log line is never worth a failed read
+        log.debug("chat thread: a log line could not be made: %s", type(e).__name__)
 
 
 def _now() -> float:

@@ -89,12 +89,15 @@ def test_the_forwarded_chat_page_reports_a_new_reply_and_the_vm_closes_the_recor
         browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: ADDRESS}})
         browser.open(f"{url}/chat")
         assert wait_for(browser, "!!document.body && document.body.classList.contains('chat-session')"
-                                 " && document.querySelector('#chat').textContent.includes('an answer written')", 30.0)
+                                 " && document.querySelector('#chat').textContent.includes('an answer written')",
+                        30.0), "the forwarded page never draws the VM's chat"
         record, reply = owed(there)   # the reply arrives while the page is open
-        assert wait_for(browser, f"!!document.querySelector('#chat > .msg[data-uuid=\"{reply}\"]')", 30.0)
+        drawn = f"!!document.querySelector('#chat > .msg[data-uuid=\"{reply}\"]')"
+        assert wait_for(browser, drawn, 30.0), "the open page never draws the new reply"
         end = time.monotonic() + 30
         while state_of(there, record)["state"] == PM.OPEN and time.monotonic() < end:
             time.sleep(0.2)
         closed = state_of(there, record)
-    assert (closed.get("why"), closed.get("closed_by")) == (PM.SHOWN, reply), (closed, logged(there))
+        sent = browser.evaluate("({ ...window.SalaChatRendered.last, pending: window.SalaChatRendered.pending() })")
+    assert (closed.get("why"), closed.get("closed_by")) == (PM.SHOWN, reply), (closed, logged(there), sent)
     assert reply in [row[2] for row in logged(there)] and logged(here) == []

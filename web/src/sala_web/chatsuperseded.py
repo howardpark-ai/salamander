@@ -113,6 +113,25 @@ def released_at(state_dir) -> dict:
     return dict(_entry(state_dir, f, (st.st_size, st.st_mtime_ns, st.st_ino))[3])
 
 
+def last_tap(state_dir) -> float:
+    """Epoch seconds of his newest tap on a ready row, of either kind; 0 for none, or when the log cannot be read.
+    A line the server wrote on its own (`auto`) is no tap."""
+    newest = 0.0
+    try:
+        with open(Path(state_dir) / FILE, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if (isinstance(d, dict) and not d.get("auto") and isinstance(d.get("t"), (int, float))
+                        and not isinstance(d["t"], bool)):
+                    newest = max(newest, d["t"])
+    except OSError:
+        return 0.0
+    return newest
+
+
 def taps(state_dir) -> tuple:
     """The taps on waiting answers, oldest first: (epoch seconds, the drafts' store ids, every id they go by, the
     prompt's first word)."""
@@ -137,10 +156,11 @@ def _trimmed(old: bytes, more: int, released: bool) -> bytes:
     return b"".join(rows)
 
 
-def add(state_dir, replies, now: float | None = None, key: str = "uuids") -> None:
-    """Appends one line: the replies of one held group, superseded together (`key` "released": released together, see `released`). Raises OSError when the file
-    cannot be written (the route answers 500)."""
-    _append(state_dir, {"t": int(time.time() if now is None else now), key: sorted(replies)})
+def add(state_dir, replies, now: float | None = None, key: str = "uuids", auto: bool = False) -> None:
+    """Appends one line: the replies of one held group, superseded together (`key` "released": released together,
+    see `released`). `auto`: no tap of his asked for it. Raises OSError when the file cannot be written (the route answers 500)."""
+    mark = {"auto": True} if auto else {}
+    _append(state_dir, {"t": int(time.time() if now is None else now), key: sorted(replies), **mark})
 
 
 def add_tap(state_dir, drafts, ids, tag: str, now: float | None = None) -> None:

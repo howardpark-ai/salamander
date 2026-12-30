@@ -42,6 +42,28 @@ the first 512 bytes of the hook input with the shell's own `read` and compares `
 deliver`), once. A notice is text any process of this user can write into every session's context, so it carries its sender and
 `--from` is required; `tests/notice.sh` covers it.
 
+**VMs with their own sala.** A notice lives on the machine it was added on. `SALA_NOTICE_VMS="[board:]machine …"` names the VMs that
+should hear it too: each entry is a machine's fleet name, with the board whose server it reports to (left out: this machine's own
+board). After `add` posts the notice here, `lib/noticerelay.py` reads that board's live sessions (`client.py get state-files`) and sends
+each one on those machines the line as a message (`client.py message … --fyi`, sender `sala-notice`, with this machine's token):
+`[sala notice <id> from <sender>, until <time>] <text>`. It takes the path every message to another machine takes, so the VM needs no
+setting, key or open port: its puller already asks the server for what waits.
+
+Only a call from a Claude session whose tmux session name is in `SALA_NOTICE_VMS_FROM` is sent on (empty or unset:
+none is); `--from` does not count. Any other call, job alerts included, stays on this machine and says so. Both
+settings are read from the config file alone (who that does and does not stop: `docs/stackshot-contracts.md`,
+interface 49).
+
+What differs from a local notice:
+
+- it starts a turn in an idle session, instead of waiting for the next tool call or prompt;
+- it goes to the sessions live at that moment only. A sleeping one is not woken and does not get it later, and a session started after it never does;
+- `--until` is only said in the line, and `drop` does not take a sent line back;
+- the server's own rules apply (a message to a front agent that is not for the owner is refused).
+
+A VM or session it could not reach is named on stderr and `add` exits 3: the notice is posted here, so adding it again would show it
+twice. Nothing is retried. Notices that sala posts itself (`sala where`) stay on their machine.
+
 ## Held notices: a line with nothing to answer starts no turn
 A message pushed into a session's inbox starts a model turn, which ends in a filler reply when there was nothing to do.
 A sender whose line needs no reply marks it (in `lib/op.sh`: `op_tell --no-reply <session> <text>`): for a session that

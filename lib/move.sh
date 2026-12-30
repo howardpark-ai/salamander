@@ -296,7 +296,7 @@ mv_forward() {  # <name>: the record names the destination. Finish there, then d
     fi
     if [ -n "$(ledger_row "$name")" ]; then ledger_write retire "$name" || die "'$name': moved, but its pane-map row here stays: salamander move --settle $name"; fi
     mv_marked_other "$MVJ_UUID" "$name" || sleeping_clear "$MVJ_UUID"   # another name's mark: renamed there and moved back before this settle
-    lane_drop "$name" || true; model_drop "$name" || true
+    lane_drop "$name" || true; model_drop "$name" || true; alert_job_drop "$name" || true
     # its registry row stays here, retired; the mark is what lets the session come back under it (movebundle.py, class Here)
     ! sessions_on || ( flock -w 30 6 || exit 1; sessions_py left "$name" "$MVJ_UUID" "$MVJ_XFER" ) 6>>"$SALA_SIDECAR.lock" || die "'$name': moved, but its registry row here could not be marked: salamander move --settle $name"
     if [ -d "$MV_OUT/$name/aside" ]; then   # the only copy left here: the folder is not removed until it is kept

@@ -12,7 +12,9 @@ queued by Claude Code and answered next.
 
 The words are typed here, not through the chat's send path, which escapes a leading "/" so that nothing the owner writes
 runs as a command. While it types, it holds the pane's composer lock, which the shell's `tui_send` takes too, so the two
-never type into one box at once. Enter is pressed only when the box holds exactly `/compact`.
+never type into one box at once. Enter is pressed only when the box holds exactly `/compact`, and a `/compact` that did
+not go in is taken out of the box again, at once or, if the pane draws it late, at a later look. When the box does not
+read as expected after the first key of that, it is logged `not_cleared` and left to its owner.
 
 Each trigger and what came of it is a line of `idle-compact.jsonl` in sala's state folder: times, session names and ids,
 token counts and record ids, never a word of a conversation. The file is also the loop's memory across restarts."""
@@ -215,14 +217,13 @@ async def _box(settings, pane: str) -> tuple[str, str, bool]:
 
 
 async def _type_command(settings, pane: str) -> bool:
-    """`/compact` and Enter, into a box the caller has just seen empty. Enter is pressed, and the box is cleared (one
-    Ctrl+U), only while it holds exactly the command: anything typed beside it is left as it is. False when the command
-    did not go in; one the pane draws later than the wait is left, and `tui_send` clears it as sala's own."""
+    """`/compact` and Enter, into a box the caller has just seen empty. Enter is pressed only while the box
+    holds exactly the command. False when the command did not go in: the caller then takes it out of the box."""
     await T.paste(settings, pane, COMMAND)
     for _ in range(DRAW_LOOKS):
         await asyncio.sleep(PASTE_DRAW_WAIT)
-        state, _text, only = await _box(settings, pane)
-        if state != "empty":
+        _state, text, only = await _box(settings, pane)
+        if COMMAND in text:      # words typed meanwhile may be drawn before it
             break
     if not only:
         return False
@@ -232,8 +233,41 @@ async def _type_command(settings, pane: str) -> bool:
         state, text, only = await _box(settings, pane)
         if not only:      # gone: it went in. Still there with text beside it: it did not
             return not (state == "text" and COMMAND in text)
-    await T.send_edit_key(settings, pane, "C-u")
     return False
+
+
+async def _take_out(settings, pane: str, just_typed: bool) -> bool | None:
+    """Remove a `/compact` of the loop's own from the box and leave every other character. True when it did, None when
+    there is nothing to take out, False when the check failed or could not be trusted: the caller never tries that box
+    again.
+
+    Words typed beside it are kept: the cursor is taken to sit at the end, where typing leaves it, and the
+    first Backspace is checked before the other seven, so a cursor elsewhere costs one character at most.
+    Later than the attempt itself, `/compact` followed by a space is someone's own command with its
+    instructions, and is left."""
+    captured = await T.capture(settings, pane)
+    state, text = T.input_box(captured)
+    if state != "text" or COMMAND not in text or "\n" in text or any(T.box_hidden(captured)) or T.shell_mode(captured):
+        return None
+    drawn = text + " " * T.box_trailing_spaces(captured)     # the cursor moves over these too
+    if not just_typed and drawn.startswith(COMMAND + " "):
+        return None
+    if text == COMMAND:
+        await T.send_edit_key(settings, pane, "C-u")
+        return True
+    head, tail = drawn.split(COMMAND, 1)
+    if tail.startswith("t"):     # one space uncounted and this "t" goes instead, which the check cannot tell apart
+        return False
+    for _ in tail:
+        await T.send_edit_key(settings, pane, "Left")
+    await T.send_edit_key(settings, pane, "BSpace")
+    await asyncio.sleep(PASTE_DRAW_WAIT)
+    removed = (await _box(settings, pane))[1] == (head + COMMAND[:-1] + tail).strip()
+    if removed:
+        for _ in COMMAND[:-1]:
+            await T.send_edit_key(settings, pane, "BSpace")
+    await T.send_edit_key(settings, pane, "End")
+    return removed
 
 
 async def _quiet(settings, s, now_ms: int, done_record: str) -> Context | None:
@@ -265,9 +299,18 @@ async def _one(st, settings, s, rows, readiness, name: str, now_ms: int) -> None
         elif now_ms - last["ts"] >= SETTLE_MS:
             _record(logfile, now_ms, name, "no_compaction", **kept)
         return
+    pane = s.pane_id
+    # a paste drawn after the attempt gave up, or mixed with words that could not be told apart then: looked for a while
+    if last.get("event") == "not_typed" and pane and now_ms - last["ts"] < SETTLE_MS:
+        async with st.send_locks.setdefault(pane, asyncio.Lock()):
+            with _composer(root, pane) as mine:
+                out = await _take_out(settings, pane, just_typed=False) if mine else None
+                if out is not None:
+                    _record(logfile, now_ms, name, "cleared" if out else "not_cleared", agent=s.agent_id,
+                            record=last["record"], sid=last["sid"])
+                    return
     if await _quiet(settings, s, now_ms, last.get("record", "")) is None:
         return
-    pane = s.pane_id
     async with st.send_locks.setdefault(pane, asyncio.Lock()):
         with _composer(root, pane) as mine:      # busy: the next tick looks again
             if not mine:
@@ -286,6 +329,9 @@ async def _one(st, settings, s, rows, readiness, name: str, now_ms: int) -> None
             _record(logfile, now_ms, name, "trigger", **entry)      # before the keys: a restart never types it twice
             if not await _type_command(settings, pane):
                 _record(logfile, now_ms, name, "not_typed", **entry)
+                out = await _take_out(settings, pane, just_typed=True)
+                if out is not None:
+                    _record(logfile, now_ms, name, "cleared" if out else "not_cleared", **entry)
 
 
 async def tick(st, settings, rows, readiness, now_ms: int) -> None:

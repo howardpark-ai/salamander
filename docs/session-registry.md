@@ -74,9 +74,11 @@ quotes, `#` starts a comment, a byte order mark is skipped; a relative path is b
 - `SALA_ONLY_START_FILE`: when set, the only names this machine may start or take; every other name is refused, generated throwaway and auto engineer names too.
 
 Both unset (the default) changes nothing. Refused: `spawn` (its `--dry-run`, the queued `sala op spawn` and the auto spawn door with it), `rename` into the name
-(`--sync`, which follows a `/rename` typed by hand, too), `adopt`, `revive`, `restore` (the boot's too), `wake`, `recycle` (the session is skipped and keeps
-running), the watch's heals and a move's receiving side. The refusal names the list. A running session with a refused name is not stopped, and it can still be put
-to sleep or moved away. The `SALA_RC_SESSION` pane is under neither list. Not covered: a `claude` started or renamed by hand outside sala.
+(`--sync`, which follows a `/rename` typed by hand, too), `adopt`, `revive --only` with that one name, `restore` (the boot's too), `wake`, the watch's heals and a
+move's receiving side. The refusal names the list. A sweep (`recycle`, `revive`, a `revive --only` of several names, and the compare of the pane map at the end of
+a recycle or reboot) instead leaves such a session out: it is not a target, not counted and in no post, its pane-map row stays, and the sweep's plan says in one
+line how many panes were left out. A list that cannot be read in the only-these case is not this: its refusals stay failures. A running session with a refused name
+is not stopped, and it can still be put to sleep or moved away. The `SALA_RC_SESSION` pane is under neither list. Not covered: a `claude` started or renamed by hand outside sala.
 
 `contrib/member/never-start.sh add|remove NAME` writes the never-start list by hand, for a name another machine starts. `add` refuses a name a session, a pane-map
 row or a live registry row here holds, so a listing never stops a session this machine already runs or can restore. It lists nothing when tmux, the pane map or the registry cannot be read. `add` and

@@ -87,10 +87,13 @@ class Route(NamedTuple):
     kind: str  # what the answer is: "json", "sse", "image" (checked by its bytes), "file"
     # (a download) or "tty" (a websocket of text frames, farterm.py)
     write: bool  # changes something: only while SEND_ENV is on, sent once
+    # the lowest exchange number the OTHER side must speak for this call. A change that adds a protection the older side
+    # would ignore raises vmhosts.EXCHANGE and writes the new number here, and both ends refuse the call below it
+    since: int = 0
 
 
 # The chat of a session on another machine: the one list both ends enforce (front.py forwards these alone; the guard
-# below takes them from a peer only with an owner's address and the same version).
+# below takes them from a peer only with an owner's address and an exchange number it serves).
 CHAT: dict[tuple[str, str], Route] = {
     ("GET", "/api/s/{pid:int}/transcript"): Route("json", False),  # read a live session's conversation
     ("GET", "/api/sleeping/{name}/transcript"): Route("json", False),  # read a sleeping session's conversation
@@ -283,14 +286,14 @@ class PeerGuard:
                 if entry is None:
                     if asked not in ALLOWED and not (asked == SEND and send_on()):
                         return 403
-                    return 409 if version not in (None, VM.VERSION) else None
+                    return None if version is None or VM.serves(version) else 409
                 if (entry.write and not send_on()) or not peer_owner(headers) or not from_this_machine(scope, headers):
                     return 403
                 if asked in CHAT_VIEW:
                     query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
                     if any(k not in CHAT_VIEW[asked] for k, _ in query):
                         return 403
-                return 409 if version != VM.VERSION else None
+                return None if VM.serves(version, entry.since) else 409
         return 403
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -307,7 +310,11 @@ class PeerGuard:
         extra: list[tuple[bytes, bytes]] = []
         used = key_matches(headers)
         if used:
-            extra = [(VM.VERSION_HEADER.encode(), VM.VERSION.encode())] if chat_on() else []
+            # answered in the asker's number when it is served, since the asker checks for its own word back; else in
+            # this side's, which is how the asker learns what to say
+            said = headers.get(VM.VERSION_HEADER)
+            word = said if said is not None and VM.serves(said) else VM.VERSION
+            extra = [(VM.VERSION_HEADER.encode(), word.encode())] if chat_on() else []
             status = self.refused(scope, headers)
             if status is None:
                 scope[SCOPE_MARK] = True

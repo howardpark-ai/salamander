@@ -215,7 +215,7 @@
   }
   async function read(name) {
     try {
-      const r = await fetch(url(name), { cache: "no-store" });
+      const r = await fetch(url(name), { cache: "no-store", poll: true });
       const d = r.ok ? await r.json() : null;
       learn(name, d);
       if (d && d.renamedTo) followRename(name, d.renamedTo);

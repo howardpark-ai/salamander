@@ -15,6 +15,7 @@ from conftest import NAME, transcript_file
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import open_at
+from sala_web import chatactive as CA
 from sala_web import chatstore as CS
 from test_chatturns import human
 
@@ -64,6 +65,7 @@ def on_screen(words: str) -> str:
 
 @pytest.mark.parametrize("size", SIZES)
 def test_a_replaced_answer_is_a_line_that_leads_on_and_each_topic_has_one_row(served, browser, monkeypatch, chat, size):
+    monkeypatch.setattr(CA, "shows", lambda seen: False)      # as when he is not in the chat: with its page open a further answer would show at once (chatactive.py)
     a = chat.send(A)
     b = chat.send(B)
     chat.send(C, replaces=(a,), other_topic=(b,), read_ms=0)

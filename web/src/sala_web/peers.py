@@ -42,7 +42,7 @@ from . import transcript as TR
 from .apphelpers import _cross_origin, _err
 from .config import chat_session
 from . import owner as OW
-from .peer_guard import is_peer, send_on, typed_refused
+from .peer_guard import CHAT, SEND, is_peer, send_on, typed_refused
 from . import vmhosts as VM
 from .vmhosts import Failed, Peer
 from .vmhosts import hosts as configured
@@ -84,11 +84,12 @@ _BLOCKS: dict[str, dict[str, int]] = {
 
 
 def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: bytes | None = None,
-        user: str | None = None, seen: list[str] | None = None) -> tuple[int, dict]:
+        user: str | None = None, seen: list[str] | None = None, version: str | None = None) -> tuple[int, dict]:
     """One request to `peer`: (status, the JSON object it answered). Blocking. Failed for anything else.
 
-    With `seen` (the read of the session list, which no version guards) this side says no version, and a host that runs
-    other code is read too: its version is added to `seen`."""
+    With `seen` (the read of the session list, which no version guards) this side says no version, and a host that says
+    another one is read too: its word is added to `seen`. Else `version` is said (VM.speak), and wanted back."""
+    version = version or VM.VERSION
     key, pin = VM.credentials(peer)
     chat = peer.label in VM.chat_names()
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -112,7 +113,7 @@ def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: by
             body,
             {
                 "X-Sala-Peer-Key": key,
-                **({VM.VERSION_HEADER: VM.VERSION} if chat and seen is None else {}),
+                **({VM.VERSION_HEADER: version} if chat and seen is None else {}),
                 **({VM.USER_HEADER: user} if chat and user else {}),
                 "Accept-Encoding": "identity",
                 "Connection": "close",
@@ -122,7 +123,7 @@ def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: by
         r = conn.getresponse()
         if r.getheader("content-encoding") not in (None, "identity"):
             raise Failed("encoding")
-        if chat and r.status != 401 and (theirs := r.getheader(VM.VERSION_HEADER)) != VM.VERSION:
+        if chat and r.status != 401 and (theirs := r.getheader(VM.VERSION_HEADER)) != version:
             if seen is None or not theirs or not VM.VERSION_WORD.fullmatch(theirs):
                 raise Failed("version")
             seen.append(theirs)
@@ -261,18 +262,35 @@ class ChatHome(NamedTuple):
     peer: Peer  # the VM the chat session lives in
     name: str  # the session's name, as this machine's registry has it
     refs: frozenset[str]  # every name and id it has had here
+    id: str | None = None  # its registry id
+
+    def holds(self, s: S.Session) -> bool:
+        """`s` is the chat session: by its id, its conversation or the name it has now. A former name alone is not
+        enough, since another session may bear it."""
+        if s.agent_id:
+            return s.agent_id == self.id or s.agent_id in self.refs
+        return s.session_id in self.refs or SR.name_in(s.name, [self.name])
 
 
-def chat_home(state_dir: Path) -> ChatHome | None:
+def chat_home(state_dir: Path, keep: bool = False) -> ChatHome | None:
     """Where the chat session is when it is not here: SALA_CHAT_SESSION is set and SALA_CHAT_HOST names a linked VM."""
-    ref, peer = chat_session(), VM.chat_home()
+    ref, peer = chat_session(), VM.chat_home(keep)
     if not ref or peer is None:
         return None
     row = SR.find(S.load_registry_rows(state_dir / "sessions.json"), ref) or {}
     name = str(row.get("name") or ref)
     talks = [t.get("id") for t in row.get("transcripts") or [] if isinstance(t, dict)]
     refs = (ref, name, row.get("id"), *(row.get("aliases") or []), *talks)
-    return ChatHome(peer, name, frozenset(x for x in refs if isinstance(x, str) and x))
+    own = row.get("id")
+    return ChatHome(peer, name, frozenset(x for x in refs if isinstance(x, str) and x),
+                    own if isinstance(own, str) else None)
+
+
+class Local(NamedTuple):
+    own: set[str] = set()  # this machine's session ids
+    gone: dict = {}  # movedaway.gone
+    awake: set[str] = set()  # the ids of the sessions awake here
+    claims: dict[str, set[str]] = {}  # chat host -> the ids of this machine's it may claim
 
 
 def _tag(peer: Peer) -> dict:
@@ -304,7 +322,9 @@ class Collector:
                                                   None, None, seen)
             if status != 200:
                 raise Failed("off" if status == 401 else "refused")
-            foreign = self.foreign(peer) if peer.label in VM.chat_names() else set()
+            foreign = set()
+            if peer.label in VM.chat_names():   # this machine's ids are read in a thread, the kept lists on the loop
+                foreign = self.foreign(peer, await run_in_threadpool(self._unclaimable, peer.label))
             rows = clean_rows(doc)
             ours = own_rows(doc, peer.label) if foreign or peer.label in VM.chat_names() else doc
             kept = [r for r in clean_rows(ours) if r["sessionId"] not in foreign]
@@ -335,7 +355,8 @@ class Collector:
         task = self._tasks[peer] = asyncio.create_task(self._load(peer))
         return task
 
-    def _rows_of(self, peer: Peer, own: set[str] | None = None, keep: float = LIST_KEEP) -> list[dict]:
+    def _rows_of(self, peer: Peer, own: set[str] | None = None, keep: float = LIST_KEEP,
+                 claims: dict[str, set[str]] | None = None) -> list[dict]:
         """The kept list, less a chat host's row that has an id of this machine's now and is not its to claim. Asked
         at each use (`own`: this machine's ids, when the caller has just read them): a list read while a session was not
         here never stands in for it once it is."""
@@ -344,22 +365,30 @@ class Collector:
             return []
         if peer.label in VM.chat_names():
             mine = {r["sessionId"] for r in rows} & (self._own() if own is None else own)
-            if mine and (mine := mine - self._moved(peer.label)):
+            if mine and (mine := mine - (self._moved(peer.label) if claims is None else claims.get(peer.label, set()))):
                 rows = [r for r in rows if r["sessionId"] not in mine]
         return rows
 
-    def _shown(self, peer: Peer, own: set[str] | None = None, gone: dict | None = None) -> list[dict]:
+    def local(self) -> Local:
+        """What the rows are checked against, read from this machine's files. Blocking: a caller on the event loop reads
+        it in a thread."""
+        if not configured():
+            return Local()
+        return Local(self._own(), self._gone(), self._awake(),
+                     {p.label: self._moved(p.label) for p in VM.chat_hosts()})
+
+    def _shown(self, peer: Peer, local: Local) -> list[dict]:
         """The rows to list for `peer`. A list that is old stays. While the host does not answer each row of it says
         `unreachable`, and so does the one made for a session gone there that the list does not have."""
-        rows = self._rows_of(peer, own, keep=float("inf"))
-        gone = self._gone() if gone is None else gone
+        own, gone, awake, claims = local
+        rows = self._rows_of(peer, own, keep=float("inf"), claims=claims)
         if peer.label not in VM.chat_names():   # one row a conversation: one awake here, or gone to another VM, is not
-            awake = self._awake()               # listed from this one
-            rows = [r for r in rows if r["sessionId"] not in awake
+            rows = [r for r in rows if r["sessionId"] not in awake      # listed from this one
                     and gone.get(r["sessionId"], (peer.label,))[0] == peer.label]
-        ids, names = {r["sessionId"] for r in rows} | self._awake(), {r["name"].lower() for r in rows}
-        if peer in self._failed:
-            rows = [{**r, "status": "unreachable", "unreachable": True} for r in rows]
+        if peer not in self._failed:
+            return rows
+        ids, names = {r["sessionId"] for r in rows} | awake, {r["name"].lower() for r in rows}
+        rows = [{**r, "status": "unreachable", "unreachable": True} for r in rows]
         unknown = dict.fromkeys(("lane", "sleeping", "role", "model", "effort", "modelSource", "effortSource", "board"))
         return rows + [{**unknown, "sessionId": sid, "name": s.name, "pid": 0, "status": "unreachable",
                         "unreachable": True}
@@ -376,8 +405,8 @@ class Collector:
         """(host, row) of every linked machine's kept list: what an address can be resolved to."""
         peers = configured()
         await self._first_reads(peers)
-        own = self._own()
-        return [(p.label, r) for p in peers for r in self._rows_of(p, own)]
+        local = await run_in_threadpool(self.local)
+        return [(p.label, r) for p in peers for r in self._rows_of(p, local.own, claims=local.claims)]
 
     async def listing(self) -> dict:
         peers = configured()
@@ -385,9 +414,9 @@ class Collector:
             del self._kept[gone]
         await self._first_reads(peers)
         rows = []
-        moved = self._gone() if peers else {}
+        local = await run_in_threadpool(self.local)
         for peer in [p for p in peers if p.label not in VM.chat_names()]:   # those are in the session list itself
-            far = {r["sessionId"]: r for r in self._shown(peer, gone=moved)}
+            far = {r["sessionId"]: r for r in self._shown(peer, local)}
             sessions = [
                 S.Session(
                     pid=0,
@@ -444,11 +473,15 @@ class Collector:
             await asyncio.wait([task], timeout=5.0)
         return look()
 
-    def foreign(self, peer: Peer) -> set[str]:
+    def _unclaimable(self, label: str) -> set[str]:
+        """This machine's session ids but those released to the host `label` or living there. Blocking."""
+        return set(self._own()) - self._moved(label)
+
+    def foreign(self, peer: Peer, mine: set[str] | None = None) -> set[str]:
         """The session ids that are not `peer`'s to claim: this machine's (but for a session released to it or living
         there), and another peer's."""
         others = {r["sessionId"] for p, (_, rows) in self._kept.items() if p != peer for r in rows}
-        return (set(self._own()) - self._moved(peer.label)) | others
+        return (self._unclaimable(peer.label) if mine is None else mine) | others
 
     async def sleeps_at(self, peer: Peer, name: str) -> bool:
         """The kept list has a sleeping session of this name there, so its chat can be opened here."""
@@ -459,14 +492,12 @@ class Collector:
             await asyncio.wait([task], timeout=5.0)
         return look()
 
-    def _far(self) -> list[tuple[Peer, dict]]:
+    def _far(self, local: Local) -> list[tuple[Peer, dict]]:
         """Every host's kept rows, checked. Never waits: a list that is old or missing is read behind this answer."""
         peers, out = VM.chat_hosts(), []
-        own = self._own() if peers else set()  # one read for every host
-        gone = self._gone() if peers else {}
         for peer in peers:
             self._refresh(peer)
-            out += [(peer, r) for r in self._shown(peer, own, gone)]
+            out += [(peer, r) for r in self._shown(peer, local)]
         return out
 
     @staticmethod
@@ -474,44 +505,77 @@ class Collector:
         return S.Session(pid=r["pid"], session_id=r["sessionId"], name=r["name"], cwd="", status=r["status"],
                          tmux="", lane=r["lane"], sleeping=r["sleeping"])
 
-    def session_rows(self) -> list[dict]:
+    def session_rows(self, local: Local) -> list[dict]:
         """Every host's kept sessions in the shape of this machine's own rows, each with `host`."""
         return [{**self._session(r).to_json(), "role": r["role"], "host": peer.label, **_tag(peer), **_reach(r)}
-                for peer, r in self._far()]
+                for peer, r in self._far(local)]
 
-    def overview_rows(self) -> list[dict]:
+    def overview_rows(self, local: Local) -> list[dict]:
         """The kept sessions in the shape of the Agents table's rows (GET /api/overview), each with `host`."""
         return [{**got, **_facts(r), "host": peer.label, **_tag(peer), **_reach(r)}
-                for peer, r in self._far() for got in S.overview_rows([self._session(r)], {})]
+                for peer, r in self._far(local) for got in S.overview_rows([self._session(r)], {})]
 
     def errors(self) -> dict[str, str]:
         """A word for each chat host that cannot be read ("files": the peers file has no usable entry of that name), or
-        "older" for one that is listed but runs other code, so takes no writes."""
+        "older" for one that is listed but too far apart in exchange number (VM.speak), so takes no writes."""
         peers = {p.label: p for p in VM.chat_hosts()}
         out = {name: "files" for name in sorted(VM.chat_names() - set(peers))}
         for name, p in peers.items():
-            if word := self._failed.get(p) or ("older" if p in self._other else None):
+            if word := self._failed.get(p) or ("older" if VM.speak(self._other.get(p)) is None else None):
                 out[name] = word
         return out
 
     def other_version(self, peer: Peer) -> str | None:
-        """The version `peer` answered the last list read with, when it is not this one's."""
+        """The word `peer` last answered with, when it is not this one's."""
         return self._other.get(peer)
 
+    def heard(self, peer: Peer, word: str | None) -> None:
+        """The word a forwarded answer carried: a host that restarted is spoken to as what runs there now, without
+        waiting for its next list read."""
+        if word == VM.VERSION:
+            self._other.pop(peer, None)
+        elif word and VM.VERSION_WORD.fullmatch(word):
+            self._other[peer] = word
+
+    def recheck(self, peer: Peer) -> None:
+        """Read `peer`'s list again behind this answer, when the last read is old."""
+        self._refresh(peer)
+
+    def listed(self, peer: Peer) -> bool:
+        """A list of `peer`'s has been read: an absent session is absent there, not merely unread."""
+        return peer in self._kept
+
     async def read_version(self, peer: Peer) -> str:
-        """The version to say on a read forwarded to `peer`, its list read first if it never was."""
+        """The word to say to `peer` (VM.speak; a host too far apart gets its own back, for a read), its list read first
+        if it never was."""
         task = self._refresh(peer)
         if task and peer not in self._kept and peer not in self._failed:
             await asyncio.wait([task], timeout=5.0)
-        return self._other.get(peer, VM.VERSION)
+        theirs = self._other.get(peer)
+        return VM.speak(theirs) or theirs or VM.VERSION
+
+    def may_ask(self, peer: Peer, asked: tuple[str, str]) -> bool:
+        """The one check before a call on `peer` (`asked`: a key of CHAT): nothing that writes or types to a host too
+        far off, and no call that needs a newer format than it has (Route.since). A host that is not a chat host is told
+        no number and checks none, so it gets no call that needs one."""
+        entry, theirs = CHAT[asked], self._other.get(peer)
+        if (entry.write or entry.kind == "tty") and VM.speak(theirs) is None:
+            return False
+        if not entry.since:
+            return True
+        return peer.label in VM.chat_names() and (VM.number(theirs or VM.VERSION) or 0) >= entry.since
 
     async def transcript(self, key: str, before: int | None, user: str | None) -> dict:
         peer, row = await self.find(key)
-        at = f"/api/sleeping/{row['sessionId']}" if row["sleeping"] is not None else f"/api/s/{row['pid']}"
-        query = f"?n={MAX_MESSAGES}" + (f"&before={before}" if before is not None else "")
+        asleep = row["sleeping"] is not None
+        route = "/api/sleeping/{name}/transcript" if asleep else "/api/s/{pid:int}/transcript"
+        if not self.may_ask(peer, ("GET", route)):
+            raise Failed("version")
+        at = f"/api/sleeping/{row['sessionId']}" if asleep else f"/api/s/{row['pid']}"
+        query =f"?n={MAX_MESSAGES}" + (f"&before={before}" if before is not None else "")
         async with self._reads:
             status, doc = await run_in_threadpool(ask, peer, "GET", f"{at}/transcript{query}", READ_SECONDS, READ_BYTES,
-                                                  None, user)
+                                                  None, user, version=VM.speak(self.other_version(peer)))
         session, msgs = doc.get("session"), doc.get("messages")
         # the id too: a process number can have passed to another session since the list was read
         if (
@@ -533,9 +597,12 @@ class Collector:
         peer, row = await self.find(key)
         if row["sleeping"] is not None:
             return 409, {"ok": False, "why": "notLive"}
+        if not self.may_ask(peer, SEND):
+            return 409, {"ok": False, "why": "version"}   # under 500: nothing was sent, so a held message stays held
         body = json.dumps({"text": text, "sessionId": row["sessionId"]}).encode()
         status, doc = await run_in_threadpool(
-            ask, peer, "POST", f"/api/s/{row['pid']}/send", READ_SECONDS, LIST_BYTES, body, user
+            ask, peer, "POST", f"/api/s/{row['pid']}/send", READ_SECONDS, LIST_BYTES, body, user,
+            version=VM.speak(self.other_version(peer)),
         )
         log.info("peer send peer=%s status=%d", peer.label, status)
         if status == 200 and doc.get("ok") is True:

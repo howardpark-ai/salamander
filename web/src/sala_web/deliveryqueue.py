@@ -27,7 +27,7 @@ same time as the owner's message is not before it (a tie goes to the reply).
 
 THE SENDS (`send_states`): a message the chat session stored with `sala chat send` is queued here over the stored lines, not over the transcript. It is shown at
 once when the last chat line is the owner's or an interim one, or there is none, and an urgent or `--soon` one always; after an answer (or news) it waits on its
-"answer ready" row. One that showed when it was stored stays shown (`at_once`: it queues as an urgent one does); every send of a scheduled turn is stored so. A tap releases a waiting one; the owner's next message withdraws what still waits (its promise record is not touched). A reply the Stop stored
+"answer ready" row, unless he is in the chat as it is stored (chatactive.py). One that showed when it was stored stays shown (`at_once`: it queues as an urgent one does); every send of a scheduled turn is stored so. A tap releases a waiting one; the owner's next message withdraws what still waits (its promise record is not touched). A reply the Stop stored
 before any send, or beside one, is a chat line for this rule and is itself decided by `decide`.
 
 REPLACED AND SAME TOPIC (`fold`, `successors`, `topics`): a send may declare which earlier sends it replaces and which it stands beside on the same topic
