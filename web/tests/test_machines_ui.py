@@ -259,12 +259,43 @@ def test_a_korean_page_has_no_english_of_the_apps_own_in_a_card(served, browser,
         open_tab(served, browser, DESKTOP)
         browser.evaluate("SalaI18n.setLang('ko'); ''")
         wait(browser, 'document.documentElement.lang === "ko" && !!document.querySelector("#mc-grid .mc-fl")', "the page in Korean")
-        text = browser.evaluate("""[...document.querySelectorAll("#mc-grid .mc-vs, #mc-grid .mc-nr, #mc-grid .mc-fl, #mc-grid .mc-failw, #mc-grid .mc-fail, #mc-grid [title], #mc-grid .mc-st")]
-          .map((n) => n.textContent + " | " + (n.getAttribute("title") || "")).join(" || ")""")
+        text = browser.evaluate("""[...document.querySelectorAll("#mc-grid .mc-vs, #mc-grid .mc-nr, #mc-grid .mc-fl, #mc-grid .mc-failw, #mc-grid .mc-fail, #mc-grid [title], #mc-grid .mc-unknown")]
+          .map((n) => n.textContent + " | " + (n.getAttribute("title") || "") + " | " + (n.getAttribute("aria-label") || "")).join(" || ")""")
     for reason in ("the step failed", "network down"):   # the machine's own words for why a step failed, not the app's
         text = text.replace(reason, "")
     english = ("latest", "offline", "online", "updates itself", "the machine the others follow", "follows", "not reported", "last ", "setup", "update", "failed", "step", " ago", "no record")
     assert [w for w in english if w in text] == [], text
+
+
+# every card's dot and name: the dot is the element just before the name, its text is the state, and on screen it is left of the name on the same line
+DOTS = """[...document.querySelectorAll("#ov-machines .mc-card")].map((c) => {
+  const n = c.querySelector(".mc-name"), d = n.previousElementSibling, a = d.getBoundingClientRect(), b = n.getBoundingClientRect(), head = c.querySelector(".mc-head");
+  return { name: n.textContent, at: c.parentElement.id, dots: c.querySelectorAll(".mc-dot").length, dot: d.classList.contains("mc-dot"), role: d.getAttribute("role"),
+    word: d.getAttribute("aria-label"), head: head.getAttribute("aria-label") || "", gap: b.left - a.right,
+    level: a.top >= b.top && a.bottom <= b.bottom };
+})"""
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_the_dot_stands_directly_before_the_name_on_every_card_and_says_the_state(served, browser, monkeypatch, size):
+    from sala_web import machines as M
+    with fleet(served, monkeypatch):
+        gone = {"HostName": "gamma-box", "DNSName": "gamma-box.example.invalid.", "OS": "linux", "Online": False, "LastSeen": "2020-01-01T00:00:00Z"}
+        new = {"HostName": "new-box", "DNSName": "new-box.example.invalid.", "OS": "linux", "Online": True}
+        monkeypatch.setattr(M._machines_lib(), "tailnet_status", lambda *a, **k: {"Peer": {"1": gone, "2": new}})
+        open_tab(served, browser, size)
+        cards = browser.evaluate(DOTS)
+        browser.evaluate("SalaI18n.setLang('ko'); ''")
+        wait(browser, 'document.documentElement.lang === "ko"', "the page in Korean")
+        korean = browser.evaluate(DOTS)
+    assert {c["at"] for c in cards} == {"mc-grid", "mc-new", "mc-old-grid"}, cards   # the machine cards, a new device and a folded one
+    for c in cards:
+        assert c["dots"] == 1 and c["dot"] and c["role"] == "img" and c["word"] in ("online", "offline", "unknown"), c
+        if c["at"] != "mc-old-grid":   # a closed fold draws nothing to measure
+            assert 0 <= c["gap"] <= 10 and c["level"], c
+        if c["head"]:
+            assert f"({c['word']})" in c["head"], c
+    assert all(c["word"] not in ("online", "offline", "unknown") and c["word"] for c in korean), korean
 
 
 # ── the owner's order of the cards ──────────

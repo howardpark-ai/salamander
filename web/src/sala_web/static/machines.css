@@ -37,10 +37,11 @@
 #ov-machines .mc-card.mc-short { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 #ov-machines .mc-short :is(.mc-fl, .mc-hl) { margin: 0; padding: 0; border: 0; }
 
-/* a card's status: a dot for online (green) and offline (faint), "unknown" in words */
-#ov-machines .mc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
-#ov-machines .mc-st { font-size: 12px; color: var(--faint); white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
-#ov-machines .mc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; }
+/* a card's status: a dot directly before the name, green for online and faint for offline or unknown ("unknown" is in words too) */
+#ov-machines .mc-head { display: flex; align-items: baseline; min-width: 0; }
+#ov-machines .mc-who { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+#ov-machines .mc-unknown { font-size: 12px; color: var(--faint); white-space: nowrap; }
+#ov-machines .mc-dot { width: 8px; height: 8px; flex: none; align-self: center; border-radius: 50%; background: var(--faint); }
 #ov-machines .mc-dot-online { background: var(--state-active); }
 
 /* the title row drags its card (machines.js): no text selection or callout under a long press */

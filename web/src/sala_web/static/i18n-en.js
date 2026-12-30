@@ -581,7 +581,7 @@ window.SALA_I18N_EN = {
   "mc.new.shared": "shared from outside this tailnet",
   "mc.hl.title": "Last 24 hours",
   "mc.hl.wsl": "WSL side",
-  "mc.move.label": "Move the {name} card: drag, or press the up and down arrow keys",
+  "mc.move.label": "Move the {name} card ({status}): drag, or press the up and down arrow keys",
   "mc.move.tip": "Drag to reorder (long press on a phone)",
   "mc.hl.none": "No CPU or memory history yet",
   "mc.hl.cpu": "CPU",

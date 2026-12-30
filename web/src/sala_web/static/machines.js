@@ -51,13 +51,19 @@ function failLine(a) {
   return el("div", { class: "mc-fail", title: tip },
     el("span", { class: "mc-failw", text: tl("mc.failed", { kind }) }), " ", el("span", { text: detail }));
 }
-/* a card's status: online / offline / unknown by the dot; only "unknown" is said in words */
-function statusLine(c) {
+/* online / offline / unknown, and the words for it */
+function statusOf(c) {
   const k = c.online === true ? "online" : c.online === false ? "offline" : "unknown";
-  const word = k === "online" ? tl("mc.status.online") : k === "offline" ? tl("mc.status.offline") : tl("mc.status.unknown");
-  return el("span", { class: "mc-st mc-st-" + k, title: word },
-    el("span", { class: "mc-dot mc-dot-" + k, "aria-hidden": "true" }),
-    k === "unknown" ? el("span", { text: word }) : null);
+  return { k, word: k === "online" ? tl("mc.status.online") : k === "offline" ? tl("mc.status.offline") : tl("mc.status.unknown") };
+}
+/* a machine's name with its state, the one such mark on every card: the dot stands directly before the name, and its word is the dot's
+   text for a screen reader. Only "unknown" is also said in words on screen, after the name (its dot is grey like offline's) */
+function namedStatus(c) {
+  const { k, word } = statusOf(c);
+  return el("span", { class: "mc-who" },
+    el("span", { class: "mc-dot mc-dot-" + k, role: "img", "aria-label": word, title: word }),
+    el("b", { class: "mc-name", text: c.name }),
+    k === "unknown" ? el("span", { class: "mc-unknown", "aria-hidden": "true", text: word }) : null);
 }
 /* the card's last line, how the machine stays current: { text, tip } */
 function followWords(f) {
@@ -199,10 +205,10 @@ function headKey(e, card) {
 }
 /* `fixed`: a folded card and a new device keep their place, so their head takes no drag */
 function headRow(c, card, fixed) {
-  if (fixed) return el("div", { class: "mc-head mc-fixed" }, el("b", { class: "mc-name", text: c.name }), statusLine(c));
+  if (fixed) return el("div", { class: "mc-head mc-fixed" }, namedStatus(c));
   const head = el("div", { class: "mc-head", tabindex: "0", role: "button", title: tl("mc.move.tip"),
-    "aria-label": tl("mc.move.label", { name: c.name }), "aria-keyshortcuts": "ArrowUp ArrowDown" },
-    el("b", { class: "mc-name", text: c.name }), statusLine(c));
+    "aria-label": tl("mc.move.label", { name: c.name, status: statusOf(c).word }), "aria-keyshortcuts": "ArrowUp ArrowDown" },   // the label stands for the head's content, so it says the status too
+    namedStatus(c));
   head.addEventListener("pointerdown", (e) => headDown(e, card));
   head.addEventListener("keydown", (e) => headKey(e, card));
   // once the card is held the finger drags it: the page neither scrolls nor pulls to refresh, and no menu opens
