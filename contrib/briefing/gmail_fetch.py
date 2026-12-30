@@ -26,8 +26,9 @@ Calendar tool, no other account.
     error line (every message is scrubbed of it). This code NEVER refreshes or re-authorizes: the refresh token rotates on
     every use (a second client using it would break Claude Code's login), so only Claude Code may. The access token lives
     15 minutes. When the stored one has less than 90 s left, WARM_CMD (default `claude mcp get mcp-portal`, a
-    health check of that server with no model call) is run so Claude Code itself renews it, and the file is read again;
-    if it is still stale the run ends with exit 3.
+    health check of that server with no model call) is run so Claude Code itself renews it, with CLAUDE_CONFIG_DIR naming
+    the folder of the file read (unset for ~/.claude), and the file is read again; if it is still stale the run ends with
+    exit 3.
   - A proxy edge in front of the portal may refuse the default Python user agent (error 1010), so the requests carry their own.
   - Pagination: the portal masks the search's next-page token, so one search of --page-size messages is all there is; a
     mailbox with more unread than that is reported as `more` (the shell prints "N+").
@@ -160,9 +161,23 @@ class Portal:
         self.url = ""
 
     # credentials (read only; never written)
-    def load(self):
+    @staticmethod
+    def login_file():
         cfg = os.environ.get("BRIEFING_CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-        path = os.environ.get("BRIEFING_LEAN_CREDENTIALS") or os.path.join(cfg, ".credentials.json")
+        return os.environ.get("BRIEFING_LEAN_CREDENTIALS") or os.path.join(cfg, ".credentials.json")
+
+    def renew_env(self):
+        """The environment under which Claude Code renews login_file(), whatever lane the caller runs on. For ~/.claude
+        CLAUDE_CONFIG_DIR must be unset, not set to it: set, Claude Code looks for its .claude.json (the server list)
+        inside the folder instead of in HOME."""
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        folder = os.path.dirname(os.path.abspath(self.login_file()))
+        if folder != os.path.join(os.path.expanduser("~"), ".claude"):
+            env["CLAUDE_CONFIG_DIR"] = folder
+        return env
+
+    def load(self):
+        path = self.login_file()
         for attempt in (0, 1):   # Claude Code may be rewriting the file at this instant
             try:
                 with open(path, encoding="utf-8") as f:
@@ -190,7 +205,7 @@ class Portal:
         warm = os.environ.get("BRIEFING_LEAN_WARM_CMD") or "claude mcp get mcp-portal"
         try:   # Claude Code renews its own login; this code never does
             subprocess.run(shlex.split(warm), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=min(90, max(5, self.deadline - time.time())), check=False)
+                           env=self.renew_env(), timeout=min(90, max(5, self.deadline - time.time())), check=False)
         except (OSError, subprocess.SubprocessError):
             pass
         left = self.load()
