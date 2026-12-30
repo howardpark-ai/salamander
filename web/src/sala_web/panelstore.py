@@ -113,13 +113,15 @@ class _Lines:
     Iterating or indexing gives a row for each line looked at; the panel's own match reads the columns."""
     __slots__ = ("ids", "ts", "words", "role", "shown", "peer", "sent", "code", "ask", "void", "folds", "merged", "own")
 
-    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=(), code=(), ask=(), void=(), folds=(), merged=(), own=()) -> None:
+    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=(), code=(), ask=(), void=(),
+                 folds=(), merged=(), own=()) -> None:
         """`peer`: per line, the body of a reply a hold may keep out of the chat (chatview.peer_candidate), else "" (all "" when not given). `sent`: per line,
         whether `sala chat send` wrote it (all False when not given). `code`: per line, what it is to the send queue (chatstore.chat_code; all "" when not given).
         `ask`: per line, what it is to a waiting row (_ask; all "" when not given).
         `void`: per line, whether it is a reply with nothing to read (chatview._nothing_to_read; all False when not given).
         `folds`, `merged`: per line, the ids of the drafts it took in (chatstore.taken_in; all () when not given).
-        `own`: per line that opens with what it corrects, the words without that line (chatstore.own_body), else "" (all "" when not given)."""
+        `own`: per line that opens with what it corrects, the words without that line (chatstore.own_body), else ""
+        (all "" when not given)."""
         self.ids, self.ts, self.words, self.role, self.shown = tuple(ids), tuple(ts), tuple(words), tuple(role), tuple(shown)
         self.peer = tuple(peer) if peer else ("",) * len(self.ids)
         self.sent = tuple(sent) if sent else (False,) * len(self.ids)
@@ -136,16 +138,20 @@ class _Lines:
         from . import chatturns as CT
         from . import chatview as CV
         mark = CT._mark_re("")
-        own = [ln.own if isinstance(ln, _Row) else CV._line_words(ln.role, CS.own_body(ln.r), mark) if ln.r.get("correction") else "" for ln in lines]
+        own = [ln.own if isinstance(ln, _Row)
+               else CV._line_words(ln.role, CS.own_body(ln.r), mark) if ln.r.get("correction") else "" for ln in lines]
         return cls([ln.r["id"] for ln in lines], [ln.ts for ln in lines], [ln.words for ln in lines], [ln.role for ln in lines], [ln.shown for ln in lines],
                    [_candidate(ln.r, ln.peer, ln.shown) for ln in lines], [ln.sent for ln in lines], [CS.chat_code(ln.r) for ln in lines], [_ask(ln.r) for ln in lines],
-                   [CV._nothing_to_read(ln.role, ln.r["body"]) for ln in lines], [CS.ids_of(ln.r, "folds") for ln in lines],
+                   [CV._nothing_to_read(ln.role, ln.r["body"]) for ln in lines],
+                   [CS.ids_of(ln.r, "folds") for ln in lines],
                    [CS.ids_of(ln.r, "merged") for ln in lines], own)
 
     def __add__(self, lines) -> "_Lines":
         more = lines if isinstance(lines, _Lines) else _Lines.of(lines)
-        return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role, self.shown + more.shown, self.peer + more.peer,
-                      self.sent + more.sent, self.code + more.code, self.ask + more.ask, self.void + more.void, self.folds + more.folds,
+        return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role,
+                      self.shown + more.shown, self.peer + more.peer,
+                      self.sent + more.sent, self.code + more.code, self.ask + more.ask, self.void + more.void,
+                      self.folds + more.folds,
                       self.merged + more.merged, self.own + more.own)
 
     def __len__(self) -> int:

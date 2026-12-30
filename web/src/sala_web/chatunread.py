@@ -195,7 +195,9 @@ def _replies(raw: list[dict], session: str, memo: dict | None = None, rows: list
             if void is None:
                 void = memo[r["id"]] = by != "human" and CK.is_void(body, by)       # a stub of a turn the owner typed is kept, as chatview.void_ids keeps it
             if not void:
-                out.append({"id": r["id"], "ts": ts, "body": body, "by": by, "scheduled": scheduled or sent and bool(r.get("summary_of")), "sent": sent, **({"send": r.get("send")} if sent else {}),
+                out.append({"id": r["id"], "ts": ts, "body": body, "by": by,
+                            "scheduled": scheduled or sent and bool(r.get("summary_of")), "sent": sent,
+                            **({"send": r.get("send")} if sent else {}),
                             **({"correction": r["correction"]} if r.get("correction") else {})})
     return out
 

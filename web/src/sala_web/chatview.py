@@ -12,7 +12,8 @@ THE MESSAGES, in time order.
      A message the chat session sent (`sala chat send`) is drawn whatever started its turn, when the queue shows it (deliveryqueue.send_states): one that waits on
      its "answer ready" row is not drawn (a tap has it written afresh), and one the owner's next message withdrew is
      not drawn at all. One a tap of an earlier version released is drawn where it was sent.
-     A message once drawn is never altered: a correction is a new message (chatstore.write_send). A draft a later send took in is not drawn.
+     A message once drawn is never altered: a correction is a new message (chatstore.write_send). A draft a later send
+     took in is not drawn.
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
      and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
      too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
@@ -511,8 +512,8 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
 
 
 def _draws(lid: str, states: dict, merged: dict) -> bool:
-    """Whether the queue leaves the store line `lid` on the screen: a shown send and every line that is no send, and a draft of an earlier version's data
-    (chatstore.merged_sends "draw")."""
+    """Whether the queue leaves the store line `lid` on the screen: a shown send and every line that is no send, and a
+    draft of an earlier version's data (chatstore.merged_sends "draw")."""
     if states.get(lid, DQ.SHOWN) == DQ.SHOWN:
         return True
     return bool(merged.get(lid, {}).get("draw"))

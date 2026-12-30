@@ -1,7 +1,7 @@
 """Waiting answers as the chat page shows them, at phone and desktop width, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
 
-A replaced answer stays as it was sent; the correction is a new message whose first line says what it corrects, and the panel
-has one row per topic. The store, the server and the page are the real ones; all words are invented."""
+A replaced answer stays as it was sent; the correction is a new message whose first line says what it corrects, and the
+panel has one row per topic. The store, the server and the page are the real ones; all words are invented."""
 
 from __future__ import annotations
 
@@ -74,9 +74,11 @@ def test_a_shown_answer_stays_and_its_correction_is_a_new_message(served, browse
     chat.send(C, replaces=(a,), other_topic=(b,), read_ms=0)
     assert wait_for(browser, f"{ROWS}.length === 2", 15.0)
     assert browser.evaluate("document.querySelector('#chat > .msg.assistant').outerHTML") == first
-    browser.evaluate(f"{ROWS}.find((r) => r.innerText.includes('Correction')).click(); ''")      # it waits: written afresh
+    # it waits: written afresh
+    browser.evaluate(f"{ROWS}.find((r) => r.innerText.includes('Correction')).click(); ''")
     number = next(r["seq"] for r in CS.lines(served["settings"].sala_state_dir, NAME) if r.get("body", "").endswith(C))
-    assert wait_for(browser, f"[...{ROWS}].some((r) => r.innerText.includes('Writing...'))", 20.0), browser.evaluate(DRAWN)
+    assert wait_for(browser, f"[...{ROWS}].some((r) => r.innerText.includes('Writing...'))",
+                    20.0), browser.evaluate(DRAWN)
     chat.send(C_AFRESH, tapped=number, other_topic=(b,), transcript=transcript_file(served))
     assert wait_for(browser, on_screen(C_AFRESH), 20.0), browser.evaluate(DRAWN)
     drawn = browser.evaluate(DRAWN)

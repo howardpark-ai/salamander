@@ -1274,7 +1274,8 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         beside = [n for n in same_topic if n not in read and n not in copies]
         # the fresh writing stands in its drafts' place
         rewritten = [r for r in group if r.get("src") == "send"]
-        ties = (("replaces", [r["id"] for r in (*drafted, *rewritten)]), ("same_topic", [sends[n]["id"] for n in beside]))
+        ties = (("replaces", [r["id"] for r in (*drafted, *rewritten)]),
+                ("same_topic", [sends[n]["id"] for n in beside]))
         for key, ids in ties:
             if ids:
                 extra[key] = list(dict.fromkeys(ids))

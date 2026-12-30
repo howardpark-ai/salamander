@@ -163,7 +163,8 @@ def test_replacing_a_shown_message_sends_a_new_one_that_says_what_it_corrects(bo
     ok(r)
     new = sent(box)[1]
     line_, rest = new["body"].split("\n\n", 1)
-    assert re.fullmatch("Correction to the answer of \\d\\d/\\d\\d \\d\\d:\\d\\d \u201cFirst answer\\.\u201d:", line_), line_
+    assert re.fullmatch("Correction to the answer of \\d\\d/\\d\\d \\d\\d:\\d\\d \u201cFirst answer\\.\u201d:",
+                        line_), line_
     assert rest == "Second answer." and new["corrects"] == [first["id"]]
     assert "merged" not in new and "replaces" not in new
     assert sent(box)[0] == first and states(box)[first["id"]] == DQ.SHOWN
@@ -216,7 +217,8 @@ def test_a_draft_that_corrected_a_shown_message_hands_that_on(box, no_age_roll):
     assert line(box, c)["merged"] == [b] and line(box, c)["corrects"] == [a]
     said_ = line(box, c)["body"]
     assert said_.count("Correction to") == 1 and "Answer A." in said_ and "Answer B." not in said_
-    again = CS.write_send(box[0], NAME, "Answer C.", send="answer", owner="Rowan", ts_ms=at(5), replaces=(no(box, b),), read_ms=at(30))
+    again = CS.write_send(box[0], NAME, "Answer C.", send="answer", owner="Rowan", ts_ms=at(5),
+                          replaces=(no(box, b),), read_ms=at(30))
     assert again == (c, False)
 
 
@@ -276,7 +278,8 @@ def test_what_an_earlier_version_marked_shows_its_own_words_again(box, tmp_path,
     assert words(page(box, tmp_path))[1:] == ["[for Rowan] urgent: writes fail\nUrgent A."]
     SUP.add(box[0], [c], at(5), key="released")
     doc = page(box, tmp_path)
-    assert words(doc)[1:] == ["[for Rowan] urgent: writes fail\nUrgent A.", "Answer B.", "Answer C."] and "changed" not in doc
+    assert words(doc)[1:] == ["[for Rowan] urgent: writes fail\nUrgent A.", "Answer B.", "Answer C."]
+    assert "changed" not in doc
 
 
 def test_the_new_answer_takes_over_the_promise_a_folded_one_kept(box, no_age_roll):

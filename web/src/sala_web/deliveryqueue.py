@@ -30,8 +30,9 @@ once when the last chat line is the owner's or an interim one, or there is none,
 "answer ready" row, unless he is in the chat as it is stored (chatactive.py). One that showed when it was stored stays shown (`at_once`: it queues as an urgent one does); every send of a scheduled turn is stored so. A tap releases a waiting one; the owner's next message withdraws what still waits (its promise record is not touched). A reply the Stop stored
 before any send, or beside one, is a chat line for this rule and is itself decided by `decide`.
 
-REPLACED AND SAME TOPIC (`fold`, `successors`, `topics`): a send may declare which earlier drafts it takes in and which sends it stands beside on the same
-topic (chatstore.write_send). A draft taken in is FOLDED: never counted, rung, listed, released or drawn. A send the chat has shown is never folded. A
+REPLACED AND SAME TOPIC (`fold`, `successors`, `topics`): a send may declare which earlier drafts it takes in and which
+sends it stands beside on the same topic (chatstore.write_send). A draft taken in is FOLDED: never counted, rung,
+listed, released or drawn. A send the chat has shown is never folded. A
 declaration counts only while the declaring line is not withdrawn: a new answer nobody can see replaces nothing.
 
 This module is pure: it reads no file, no clock and no global, and imports nothing of the app.
@@ -145,8 +146,9 @@ def send_states(lines, released) -> dict[str, str]:
 
 
 def fold(state: dict, declared, of: tuple = (SHOWN, WAITING)) -> dict[str, str]:
-    """`state` (send_states) with the drafts a later send took in as FOLDED. `declared`: (id of a send, the ids it took in) in store order; an id whose state
-    is not in `of` keeps it. A withdrawn send stays withdrawn, and a withdrawn send's own declaration is not counted."""
+    """`state` (send_states) with the drafts a later send took in as FOLDED. `declared`: (id of a send, the ids it took
+    in) in store order; an id whose state is not in `of` keeps it. A withdrawn send stays withdrawn, and a withdrawn
+    send's own declaration is not counted."""
     out = dict(state)
     for lid, ids in declared:
         if state.get(lid) != WITHDRAWN:
