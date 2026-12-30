@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 3 minutes: @UNIT@.service
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=3min
+
+[Install]
+WantedBy=timers.target

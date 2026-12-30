@@ -34,6 +34,8 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
+from .peer_guard import is_peer
+from . import peers as PR
 from . import access as ACS
 from . import chatrendered as RN
 from . import chatsuperseded as CSUP
@@ -68,6 +70,7 @@ PING_S = 15.0         # the page reopens a stream it has heard nothing from for 
 PRESENCE_S = 10.0     # how often an open stream says its page can be asked whether it is visible
 GUARD_S = 2.0         # the guards of the watched topics are asked again this often
 TICK = 0.75
+AWAY_CHAT_S = 10.0    # a chat that lives in a VM (SALA_CHAT_HOST): how often the page is told to read it again
 THREAD_N = 40         # messages the pushed thread holds: what the page's own live read asks for (chatlayer.js LIVE_N)
 ZIP_MIN = 4096        # a doc shorter than this goes as it is
 RENDER_HEADER = "x-sala-view-door"     # set by lib/view-door.py: a headless render, which is no page anyone looks at
@@ -78,7 +81,8 @@ SLOW_S = 60.0   # how old the answer of a topic with no file to watch may get be
 SESSION_TOPICS = ("dialog", "logincard", "usagecard", "thread")     # they need a pid
 CARD_TOPICS = ("quota", "credit", "spend", "bedrock")
 TOPICS = ("rows", "chat", "board", "config", "push", "gone", "outbox", "overview", "lane") + CARD_TOPICS + SESSION_TOPICS
-OWNER_TOPICS = ("push", "gone", "lane", "logincard", "usagecard")
+OWNER_TOPICS = ("push", "gone", "logincard", "usagecard")
+ADMIN_TOPICS = CARD_TOPICS + ("lane",)     # the lane cards, API spend and a lane's page: access.ADMIN's answers
 CARD_SWITCH = {"logincard": "SALA_LOGIN_CARD", "usagecard": "SALA_USAGE_CARD"}
 
 
@@ -98,6 +102,8 @@ def _refreshing(doc: object) -> bool:
 
 def admitted(owners, request: Request) -> bool:
     """Whether an open stream may go on, this one or the per-session one (routes_transcript.py): what was asked at the open, asked again. Blocking."""
+    if is_peer(request.scope):                # the guard checked the key, the owner and the route at the open
+        return True
     if owners.gated():                        # the board server's answer can change under an open stream (signin_gate.py)
         if not owners.holds(request):
             return False
@@ -113,7 +119,7 @@ def admitted(owners, request: Request) -> bool:
 
 
 def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_sleeping, chat_doc, config_doc, session_named,
-           reads, lane_doc) -> list[Route]:
+           reads, lane_doc, remote_rows) -> list[Route]:
     hub = LH.Hub()
     state = settings.sala_state_dir
     presence = notifier.presence
@@ -208,6 +214,10 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                 return _err(404, "no live session with that pid")
         watch = [t for t in TOPICS if t in set(q.get("watch", "").split(","))]
         watch = [t for t in watch if (pid is not None or t not in SESSION_TOPICS) and (pid is None or t != "outbox")]
+        if is_peer(request.scope):   # another machine's page: this session's question and nothing of the rest
+            if pid is None:
+                return _err(404, "no live session with that pid")
+            watch = [t for t in watch if t == "dialog"]
         page = q.get("page", "")
         page = page if 0 < len(page) <= PAGE_ID_MAX and RENDER_HEADER not in request.headers else ""
         name = q.get("name", "")
@@ -219,16 +229,24 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         of_chat = s0 is not None and bool(chat_session()) and SR.is_ref(s0, chat_session())   # this stream's open session is the chat session
         if not of_chat:
             watch = [t for t in watch if t != "thread"]
+
+        def chat_away() -> bool:
+            """The chat session lives in a VM: this stream brings nothing of this machine's own chat."""
+            return not is_peer(request.scope) and PR.chat_home(state) is not None
         host = request.headers.get("host", "")
         render = RENDER_HEADER in request.headers
         zipped = q.get("z") == "1"
 
         def guards() -> tuple[bool, list[str]] | None:
             """(the owner's request, the watched topics it may hear now), None when it is signed in no more."""
+            if is_peer(request.scope):   # the guard checked the key, the owner and the route
+                return False, watch
             if not admitted(owners, request):
                 return None
             owner = owners.is_owner(request)
-            return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]
+            admin = any(t in ADMIN_TOPICS for t in watch) and owners.is_admin(request)
+            return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (admin or t not in ADMIN_TOPICS)
+                           and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]
 
         async def gen():
             yield f"retry: {SSE_RETRY_MS}\n\n"
@@ -236,9 +254,12 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             if allowed is None:
                 return
             owner, topics = allowed
+            away = await run_in_threadpool(chat_away)
             shell, styles = page_versions()
             # `carries`: the topics whose answer this stream brings this reader; the page reads nothing else's for them
-            yield sse("version", {"version": shell, "styles": styles, "carries": [] if render else [t for t in topics if t != "push"]})
+            unsaid = {"push", "chat", "rows", "thread"} if away else {"push"}   # the page reads these itself
+            carries = [] if render else [t for t in topics if t not in unsaid]
+            yield sse("version", {"version": shell, "styles": styles, "carries": carries})
             feed = None
             if s0 is not None:
                 feed = SessionFeed(st, settings, own_pane, s0, request)
@@ -253,6 +274,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             ping_at = opened
             looks = 0
             box_key = name
+            far: dict[str, tuple[float, list, dict]] = {}   # topic -> when other machines' rows were last taken, and they
             while not st.shutting_down.is_set() and not await request.is_disconnected():
                 now = time.monotonic()
                 if now - guard_at >= GUARD_S:
@@ -261,6 +283,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                     if allowed is None:
                         return
                     owner, topics = allowed
+                    away = await run_in_threadpool(chat_away)     # the setting can change under an open stream
                 if owner and page:
                     if now - heard_at >= PRESENCE_S:
                         heard_at = now
@@ -295,6 +318,11 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                             s = await session_named(name)
                             box_key = OB.key_of(s) if s else name
                         fp = str(st.outbox.version(box_key))
+                    elif away and topic == "thread":
+                        continue
+                    # no doc and nothing here to watch: the page asks, and that is forwarded
+                    elif away and topic == "chat":
+                        fp = str(int(now // AWAY_CHAT_S))
                     else:
                         if topic == "thread":
                             key, t = f"thread:{path_prefix()}:{host}", thread_topic(host)     # the reply's link cards are read against the host
@@ -306,6 +334,13 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                             key, t = f"{topic}:{path_prefix()}", shared[topic]   # an answer can hold the door's prefix
                         # an answer this stream carries for the first time is read after it opened: the page's own request may be newer than one held
                         fp, gap = hub.look(key, t, since=hub_opened if t.push and not render and topic not in sent else None), t.gap
+                    rows, errors = [], {}
+                    if topic in ("rows", "overview") and fp is not None:   # an admin's list holds other machines' rows
+                        if now - far.get(topic, (float("-inf"), [], {}))[0] >= 5.0:
+                            far[topic] = (now, *await remote_rows(request, topic))
+                        _at, rows, errors = far[topic]
+                        if rows or errors:
+                            fp = f"{fp}:{LH.fingerprint([rows, errors])}"
                     if fp is None or sent.get(topic) == fp:
                         continue
                     if topic in sent and now - told.get(topic, float("-inf")) < gap:
@@ -314,8 +349,12 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         doc = hub.doc(key)
                     elif topic == "outbox" and not render:
                         doc = await routes_outbox.list_doc(st, session_named, name)
+                    if isinstance(doc, dict) and (rows or errors):
+                        doc = (routes_reads.with_remote(doc, rows, errors) if topic == "rows"
+                               else routes_reads.with_remote_overview(doc, rows, errors))
                     word = {"topic": topic}
-                    if doc is not None and not render:
+                    # its chat row is read from the VM
+                    if doc is not None and not render and not (away and topic == "rows"):
                         allowed = await run_in_threadpool(guards)     # asked again: nothing leaves a sign-in that has ended
                         if allowed is None:
                             return

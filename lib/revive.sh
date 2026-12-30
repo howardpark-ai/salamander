@@ -1308,7 +1308,8 @@ if [ $((nclaude + nshell)) -gt 0 ]; then
         esac
         [ "$sent" -gt 0 ] && sleep "$SALA_RESUME_GAP"
         rdir=$RELAUNCH_CWD; [ -n "$rdir" ] || back_cwd_r rdir "$sess" || true   # --cwd, else a back agent's folder
-        [ -z "$rdir" ] || rcmd="cd $(cwd_quote "$rdir") && $rcmd"   # sala puts the relaunch there; a cd that fails starts nothing
+        cdir=$rdir; [ -n "$cdir" ] || row_cwd_r cdir "$sess" "$uuid" || true   # else the row's own folder, typed and never written back
+        [ -z "$cdir" ] || rcmd="cd $(cwd_quote "$cdir") && $rcmd"   # sala puts the relaunch there; a cd that fails starts nothing
         if ! why=$(resume_send "$pane" "$uuid" "$rcmd"); then
             [ "$kind" = claude ] && inbox_release "$uuid" "$hname"
             SKIPPED+=("$label: $why"); continue

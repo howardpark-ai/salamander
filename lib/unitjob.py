@@ -4,9 +4,10 @@
 Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py <verb> …` by lib/job.sh and lib/watch.sh.
 
   add NAME --repo R --script PATH --schedule S [--schedule S …] --description TEXT --lane LANE --project PROJECT
-           [--runs-with servers|sessions|home] [--note TEXT] [--args TEXT] [--scope user|system] [--checkout DIR]
+           [--runs-with servers|sessions|home] [--note TEXT] [--args TEXT] [--scope user|system] [--checkout DIR] [--off]
+  add NAME --repo R --existing [--off] [--checkout DIR]   installs the NAME.service and NAME.timer the repo already holds, writing no unit file
            writes NAME.service and NAME.timer into the repo's unit folder (the repo table, ~/.config/salamander/unit-repos.tsv), links them into the user unit folder,
-           daemon-reload, enable --now; the system scope only prints the root command. Prints what to commit; commits nothing.
+           daemon-reload, enable --now (--off: enable, and leave the timer off as `off` does); the system scope only prints the root command. Prints what to commit; commits nothing.
            Then writes the job's record on the board server (client.py post job put; --class, --job-board and --runs-as go there): see write_record.
   on NAME [--by WHO] | off NAME [--by WHO]   switch a job on or off: off stops its timer and keeps it stopped across a reboot (a marker file under the state folder's job-off/
                                  and a drop-in beside the timer; never `systemctl disable`, which would delete the link of a linked unit), on starts it again;
@@ -75,7 +76,10 @@ USAGE = {
     "add": "usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description \"…\" --lane LANE\n"
            "                    --project PROJECT [--runs-with PLACEMENT] [--note \"…\"] [--args \"…\"] [--scope user|system] [--checkout DIR]\n"
            "                    [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]\n"
-           "                    [--sign-in NAME …] [--trigger repeating|on-demand|one-off]\n"
+           "                    [--sign-in NAME …] [--trigger repeating|on-demand|one-off] [--off]\n"
+           "       sala job add NAME --repo REPO --existing [--off] [--checkout DIR] [--class …] [--job-board BOARD] [--runs-as AGENT] [--sign-in NAME …]\n"
+           "  --existing  install the NAME.service and NAME.timer REPO already holds (its links in the user unit folder may exist); they are not rewritten\n"
+           "  --off       link and enable the timer but leave it off, as `sala job off` does (user scope); `sala job on NAME` starts it\n"
            "  REPO      %s\n  SCHEDULE  an OnCalendar expression (\"*-*-* 03:00:00 UTC\", \"daily\") or OnXxx=value (\"OnBootSec=5min\", \"OnUnitActiveSec=1h\")\n"
            "  LANE      " + " | ".join(LANES) + "   (the model lane the script runs on; none = no model call; any lane but none, api and sdk runs it as `salamander lane exec LANE -- SCRIPT`, and the run clears the credentials and lane variables the unit set)\n"
            "  PROJECT   scope/project, as an agent's name tooltip on the Agents table shows it (for example team/demo, team/web-app)\n"
@@ -1083,7 +1087,7 @@ def cmd_archive(args):
 # ---- add / remove / relink --------------------------------------------------------------------------------------------------------
 
 def parse_flags(args, spec, verb):
-    """spec: {flag: (key, repeatable)}; returns (positional, {key: value or [values]})."""
+    """spec: {flag: (key, repeatable)}, repeatable None = a flag with no value (True when given); returns (positional, {key: value or [values]})."""
     pos, opts, i = [], {}, 0
     while i < len(args):
         a = args[i]
@@ -1091,12 +1095,18 @@ def parse_flags(args, spec, verb):
             flag, eq, val = a.partition("=")
             if flag not in spec:
                 die("unknown option %s" % flag, verb)
+            key, rep = spec[flag]
+            if rep is None:
+                if eq:
+                    die("%s takes no value" % flag, verb)
+                opts[key] = True
+                i += 1
+                continue
             if not eq:
                 i += 1
                 if i >= len(args):
                     die("%s needs a value" % flag, verb)
                 val = args[i]
-            key, rep = spec[flag]
             if rep:
                 opts.setdefault(key, []).append(val)
             else:
@@ -1192,10 +1202,105 @@ def ctl(*args):
     return run(systemctl_argv("--user", *args), 30)
 
 
+def record_flags(o):
+    """The record's flags that only `add`'s command line knows."""
+    out = []
+    for flag, key in (("--class", "class"), ("--job-board", "job_board"), ("--runs-as", "runs_as")):
+        if o.get(key):
+            out += [flag, o[key]]
+    for s in o.get("sign_in", []):
+        out += ["--sign-in", s]
+    return out
+
+
+def clear_done(name):
+    try:
+        os.unlink(done_marker(name))   # a name used again is a new job
+    except FileNotFoundError:
+        pass
+
+
+def install_user(name, paths, off, call):
+    """Link the unit files into the user unit folder (a link that is there stays), daemon-reload, enable --now, then write the record.
+    `off`: enable without starting, and keep the timer off the way `sala job off` does (marker, drop-in, stop). -> 0, or 1 with the failed step said."""
+    os.makedirs(user_dir(), exist_ok=True)
+    links = []
+    for p in paths:
+        link = os.path.join(user_dir(), os.path.basename(p))
+        if not os.path.lexists(link):
+            os.symlink(p, link)
+        links.append(link)
+    say("linked %s" % ", ".join(tilde(l) for l in links))
+    timer = name + ".timer"
+    steps = (("daemon-reload",), ("enable", "--now", timer))
+    log = None
+    if off:
+        who = switch_who(None)
+        if not is_off(name):
+            log = (who, name, "on", "off")
+            log_switch(*log, "started")
+            write_marker(name, who)
+        write_dropin(name)
+        steps = (("daemon-reload",), ("enable", timer), ("stop", timer))
+    for step in steps:
+        r = ctl(*step)
+        if r.returncode != 0:
+            if log:
+                log_failed(*log)
+            print("sala job add: `systemctl --user %s` failed (exit %s): %s" % (" ".join(step), r.returncode, one_line(r.stderr)[:300]), file=sys.stderr)
+            say("the files and links stay; fix the cause and run the failed step, or undo with `sala job remove %s`" % name)
+            write_record(call)
+            return 1
+    if log:
+        log_switch(*log, "done")
+    say("enabled %s and left it off (user scope): `sala job on %s` starts it" % (timer, name) if off else "enabled and started %s (user scope)" % timer)
+    write_record(call)
+    return 0
+
+
+def add_existing(name, repo, rec, o):
+    """Install the unit files the repo already holds. Nothing in the repo is written, so a flow-pr repo needs no worktree."""
+    for key in ("script", "schedule", "description", "lane", "project", "runs_with", "note", "args", "trigger"):
+        if key in o:
+            die("--existing takes the job from its unit files: leave --%s out" % key.replace("_", "-"), "add")
+    folder = folder_of(rec, name, "user")
+    if not folder:
+        die("repo %s has no unit folder: %s" % (repo, rec["note"] or "none in the repo table (%s)" % tilde(repos_path())), "add", 1)
+    ck = checkout_for(dict(rec, flow="main"), repo, o, "add")
+    paths = [os.path.join(ck, folder, name + e) for e in (".service", ".timer")]
+    for p in paths:
+        if not os.path.isfile(p):
+            die("--existing: %s is not there (leave the flag out to write the job's unit files)" % tilde(p), "add", 1)
+        n = os.path.basename(p)
+        link = os.path.join(user_dir(), n)
+        for other in [link, os.path.join(system_dir(), n)] + [os.path.join(d, n) for d in PACKAGED_DIRS["user"] + PACKAGED_DIRS["system"]]:
+            if os.path.lexists(other) and not (other == link and os.path.islink(link) and os.path.realpath(link) == os.path.realpath(p)):
+                die("the name %r is taken: %s exists and is not a link to %s" % (name, tilde(other), tilde(p)), "add", 1)
+    call = ["post", "job", "put", name, "--machine", this_host()]
+    if o.get("class"):   # a job with no record yet: the whole of it, from the unit files. Without, only this machine is added to the record it has
+        service, timer = (read_text(p) for p in paths)
+        unit = unit_sections(service)
+        script = find_script(service, load_repos())
+        call += ["--trigger", "one-off" if last_value(unit, "Unit", "X-Job-Trigger") == "one-off" else "repeating"]
+        for flag, value in (("--description", last_value(unit, "Unit", "Description")), ("--lane", last_value(unit, "Unit", "X-Model-Lane")),
+                            ("--project", last_value(unit, "Unit", "X-Project")), ("--repo", rec["checkout"] or ck), ("--script", script), ("--scope", "user")):
+            if value:
+                call += [flag, value]
+        for line in schedule_of(timer):
+            call += ["--schedule", line]
+    call += record_flags(o) + ["--archived", "no"]
+    off = o.get("off") or is_off(name)
+    clear_done(name)
+    note_tpl = jobalert.template_note(user_dir())
+    if note_tpl:
+        say(note_tpl)
+    return install_user(name, paths, off, call)
+
+
 def cmd_add(args):
     spec = {"--repo": ("repo", 0), "--script": ("script", 0), "--schedule": ("schedule", 1), "--description": ("description", 0), "--lane": ("lane", 0),
             "--project": ("project", 0), "--runs-with": ("runs_with", 0), "--note": ("note", 0), "--args": ("args", 0), "--scope": ("scope", 0), "--checkout": ("checkout", 0),
-            "--class": ("class", 0), "--job-board": ("job_board", 0), "--runs-as": ("runs_as", 0), "--sign-in": ("sign_in", 1), "--trigger": ("trigger", 0)}
+            "--class": ("class", 0), "--job-board": ("job_board", 0), "--runs-as": ("runs_as", 0), "--sign-in": ("sign_in", 1), "--trigger": ("trigger", 0), "--existing": ("existing", None), "--off": ("off", None)}
     pos, o = parse_flags(args, spec, "add")
     if len(pos) != 1:
         die("give the job a name (one word, lowercase)", "add")
@@ -1206,13 +1311,34 @@ def cmd_add(args):
         die("--scope is user or system", "add")
     if not NAME_RE.match(name):
         die("name %r: lowercase letters, digits, - _ . only, starting with a letter or digit, at most 60 characters" % name, "add")
-    for flag, key in (("--repo", "repo"), ("--script", "script"), ("--schedule", "schedule"), ("--description", "description"), ("--lane", "lane"), ("--project", "project")):
+    existing, off = o.get("existing"), o.get("off")
+    if (existing or off) and scope != "user":
+        die("--existing and --off are for user-scope jobs: sala never uses root", "add")
+    for key in ("repo",) if existing else ("repo", "script", "schedule", "description", "lane", "project"):
         if not o.get(key):
-            die("%s is required" % flag, "add")
+            die("--%s is required" % key, "add")
     repo = o["repo"]
     if repo not in repos or repo == "*":
         die("unknown repo %r (known: %s)" % (repo, repos_phrase()), "add")
     rec = repos[repo]
+    if "class" in o and o["class"] not in CLASSES:
+        die("--class %r is none of: %s" % (o["class"], ", ".join(CLASSES)), "add")
+    trigger = o.get("trigger", "repeating")
+    if trigger not in TRIGGERS:
+        die("--trigger %r is none of: %s" % (trigger, ", ".join(TRIGGERS)), "add")
+    sign_ins = o.get("sign_in", [])
+    if not all(SIGN_IN_RE.fullmatch(s) for s in sign_ins):   # the refused text is not repeated: it may be a secret pasted by mistake
+        die("--sign-in takes the NAME of a sign-in, never its value: lower-case letters, digits, . _ -, at most 48", "add")
+    if records_on():   # before any file is written: the server would refuse the record, and the job would run with none
+        cls = o.get("class")
+        if not cls and not existing:
+            die("--class is required (%s): every job has a record on the board server" % " | ".join(CLASSES), "add")
+        if cls not in (None, "server") and not o.get("job_board"):
+            die("a job of class %s needs --job-board" % cls, "add")
+        if cls == "user" and not o.get("runs_as"):
+            die("a job of class user needs --runs-as, an agent of its board", "add")
+    if existing:
+        return add_existing(name, repo, rec, o)
     desc = o["description"].strip()
     if not desc or "\n" in desc or "\r" in desc or len(desc) > 200:
         die("--description is one line of 1 to 200 characters (it is the job's line on the Jobs page)", "add")
@@ -1224,22 +1350,6 @@ def cmd_add(args):
     runs_with = o["runs_with"].strip().lower() if "runs_with" in o else None
     if runs_with is not None and runs_with not in RUNS_WITH:
         die("--runs-with %r is none of: %s" % (o["runs_with"], ", ".join(RUNS_WITH)), "add")
-    if "class" in o and o["class"] not in CLASSES:
-        die("--class %r is none of: %s" % (o["class"], ", ".join(CLASSES)), "add")
-    trigger = o.get("trigger", "repeating")
-    if trigger not in TRIGGERS:
-        die("--trigger %r is none of: %s" % (trigger, ", ".join(TRIGGERS)), "add")
-    sign_ins = o.get("sign_in", [])
-    if not all(SIGN_IN_RE.fullmatch(s) for s in sign_ins):   # the refused text is not repeated: it may be a secret pasted by mistake
-        die("--sign-in takes the NAME of a sign-in, never its value: lower-case letters, digits, . _ -, at most 48", "add")
-    if records_on():   # before any file is written: the server would refuse the record, and the job would run with none
-        cls = o.get("class")
-        if not cls:
-            die("--class is required (%s): every job has a record on the board server" % " | ".join(CLASSES), "add")
-        if cls != "server" and not o.get("job_board"):
-            die("a job of class %s needs --job-board" % cls, "add")
-        if cls == "user" and not o.get("runs_as"):
-            die("a job of class user needs --runs-as, an agent of its board", "add")
     note = o.get("note", "").strip()
     if "--note" in args and (not note or "\n" in note or len(note) > 300):
         die("--note is one line of at most 300 characters (leave the flag out for none)", "add")
@@ -1272,17 +1382,15 @@ def cmd_add(args):
     taken = [p for n in names for p in [os.path.join(target, n), os.path.join(user_dir(), n), os.path.join(system_dir(), n)] +
              [os.path.join(d, n) for d in PACKAGED_DIRS["user"] + PACKAGED_DIRS["system"]] if os.path.lexists(p)]
     if taken:
-        die("the name %r is taken: %s exists" % (name, tilde(taken[0])), "add", 1)
+        hint = " (the repo already holds the job's unit files: `--existing` installs them)" if all(os.path.isfile(os.path.join(target, n)) for n in names) else ""
+        die("the name %r is taken: %s exists%s" % (name, tilde(taken[0]), hint), "add", 1)
     service = ["[Unit]", "Description=" + desc, "X-Model-Lane=" + o["lane"], "X-Project=" + o["project"]] + (["X-Runs-With=" + runs_with] if runs_with else []) + (["X-Model-Note=" + note] if note else []) + (["X-Job-Trigger=one-off"] if trigger == "one-off" else []) + \
               ["", "[Service]", "Type=oneshot", "ExecStart=" + ex, ""]
     timer = ["[Unit]", "Description=%s (timer)" % desc, "", "[Timer]"] + sched + \
             (["Persistent=true"] if any(s.startswith("OnCalendar=") for s in sched) else []) + ["Unit=%s.service" % name, "", "[Install]", "WantedBy=timers.target", ""]
     service = jobalert.with_alert_lines(service)   # OnFailure= and ExecStopPost=: a failed run reaches stackshot, the next success closes it (docs/units.md)
     os.makedirs(target, exist_ok=True)
-    try:
-        os.unlink(done_marker(name))   # a name used again is a new job
-    except FileNotFoundError:
-        pass
+    clear_done(name)
     written = []
     for n, lines in zip(names, (service, timer), strict=False):
         p = os.path.join(target, n)
@@ -1301,12 +1409,7 @@ def cmd_add(args):
     for line in sched:
         call += ["--schedule", line]
     call += ["--repo", rec["checkout"] or ck, "--script", script] + (["--args", args_text] if args_text else []) + ["--scope", scope]
-    for flag, key in (("--class", "class"), ("--job-board", "job_board"), ("--runs-as", "runs_as")):
-        if o.get(key):
-            call += [flag, o[key]]
-    for s in sign_ins:
-        call += ["--sign-in", s]
-    call += ["--archived", "no"]   # a name whose record was archived is a live job again
+    call += record_flags(o) + ["--archived", "no"]   # a name whose record was archived is a live job again
     if scope == "system":
         say("no run record: " + SYSTEM_RECORD_WHY)
         if trigger == "one-off":
@@ -1318,25 +1421,9 @@ def cmd_add(args):
             say("its record on the board server is not written either. Once it is installed, write it with:")
             say("  " + record_command(call))
     else:
-        os.makedirs(user_dir(), exist_ok=True)
-        links = []
-        for p in written:
-            link = os.path.join(user_dir(), os.path.basename(p))
-            os.symlink(p, link)
-            links.append(link)
-        say("linked %s" % ", ".join(tilde(l) for l in links))
-        for step in (("daemon-reload",), ("enable", "--now", name + ".timer")):
-            r = ctl(*step)
-            if r.returncode != 0:
-                print("sala job add: `systemctl --user %s` failed (exit %s): %s" % (" ".join(step), r.returncode, one_line(r.stderr)[:300]), file=sys.stderr)
-                say("the files and links stay; fix the cause and run the failed step, or undo with `sala job remove %s`" % name)
-                write_record(call)
-                git_steps(ck, rec, repo, written, "%s: %s (sala job add)" % (name, desc), name)
-                return 1
-        say("enabled and started %s.timer (user scope)" % name)
-        write_record(call)
+        rc = install_user(name, written, off, call)
     git_steps(ck, rec, repo, written, "%s: %s (sala job add)" % (name, desc), name)
-    return 0
+    return 0 if scope == "system" else rc
 
 
 def drop_job_rows(name):

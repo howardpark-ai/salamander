@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """web-identity.py: the request headers a LOCAL caller of sala-web's unix socket sends so it is answered as the owner (docs/web-proxy.md, *Local callers*).
 
-`sala web-identity` prints them one per line, `Name: value`, for curl's `-H @file` (feed it a process substitution, never argv) or any client that reads lines.
+`sala web-identity --headers` prints them one per line, `Name: value`, for curl's `-H @file` (feed it a process substitution, never argv) or any client that reads lines.
 With SALA_REQUIRE_SIGNIN and SALA_SIGNIN_CHECK_DECIDES off and neither SALA_SIGNIN_CHECK_URL nor SALA_OWNER_EMAILS set it prints nothing: neither the
 sign-in guard nor the owner gate asks who it is. Nothing is printed either when
 there is no identity door to use here: SALA_OWNER_IDENTITY_HEADER is unset, or SALA_TRUSTED_PROXY_KEY_FILE is set and the file is empty or unreadable
-(the identity header would be ignored without the key, so sending it only adds noise). Always exits 0; a caller treats an empty output as "no headers".
+(the identity header would be ignored without the key, so sending it only adds noise). With `--headers` it always exits 0; a caller treats an empty output as "no headers". The values are secrets, so nothing but that
+one flag prints them: `-h`/`--help` prints the usage, and no argument or any other one prints it on stderr and exits 2.
 
 The identity is the one the guard already accepts (web/src/sala_web/owner.py): the header SALA_OWNER_IDENTITY_HEADER names, carrying the address
 SALA_LOCAL_CALLER_EMAIL names, else the first address of SALA_OWNER_EMAILS, and, when SALA_TRUSTED_PROXY_KEY_FILE is set, the key header
@@ -21,6 +22,9 @@ import os
 import re
 import sys
 
+USAGE = """usage: sala web-identity --headers
+  print the request headers a local caller of sala-web's socket sends to be answered as the owner.
+  The values are secrets: give them straight to the client, as in curl -H @<(sala web-identity --headers)"""
 ON_VALUES = ("1", "true", "on", "yes")
 HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,63}$")
 EMAIL_RE = re.compile(r"[^\s\x00-\x1f\x7f@<>\"']{1,64}@[A-Za-z0-9.-]{1,190}")
@@ -96,7 +100,13 @@ def headers() -> list[tuple[str, str]]:
     return out
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
+    if "-h" in argv or "--help" in argv:
+        print(USAGE)
+        return 0
+    if argv != ["--headers"]:
+        print(USAGE, file=sys.stderr)
+        return 2
     try:
         text = "".join(f"{n}: {v}\n" for n, v in headers())
         if not text and board_named() and not named_address():
@@ -109,4 +119,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -7,7 +7,7 @@ port) that lives only while <command> runs: it is started first, its address is 
 another name) for <command>, and it is stopped when <command> ends, on an error or a signal too. The exit code is <command>'s (128+n for a signal n).
 No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview, /usage, /schedules, /jobs or /s/<name>.
 
-The door adds the identity headers `sala web-identity` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
+The door adds the identity headers `sala web-identity --headers` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
   - a request whose Host is not 127.0.0.1, localhost or [::1] with the door's port, or that carries Forwarded, X-Forwarded-*, Cf-Connecting-Ip, Cf-Ray
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
@@ -38,7 +38,7 @@ redirect that would leave the door is refused.
                 and HEAD of these, and no other, to the board at SALA_BOARD_URL with the board's read-only render cookie:
                   under /_board: / (the home), fragment-routes.json, items/<id>, items/<id>/brief, projects/<page>, infra/<page>, runners, closed,
                   projects, canvas, audits, search, open and canvas/<n>;
-                  under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css and fonts/<file>.
+                  under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css, fonts/<file> and items/<id>/brief.
                 A board at its host's root also answers these behind "/<name>", its own name only: the door asks the board for /<name>/ once, and takes the
                 name only when that page is the board's home at that address. Otherwise the address is refused.
                 X-Sala-Shell goes on when the render sends it as 1 (the page's fragment), else not (the whole page). A redirect to a listed path of the same board

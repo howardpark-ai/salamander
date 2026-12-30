@@ -16,8 +16,8 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 CHECK_TIMEOUT = 60
 
-USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-promise] [--interim] [--soon]
-                      [--reason TEXT] [--replaces N,..] [--same-topic N,..] [--other-topic N,..] [--tapped N] <<'MSG'
+usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-promise] [--interim] [--soon] [--reason TEXT]
+                      [--briefing] [--replaces N,..] [--same-topic N,..] [--other-topic N,..] [--tapped N] <<'MSG'
        the message, in the words the owner reads
        MSG
 
@@ -37,6 +37,8 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-
                     board item is followed there and keeps no chat row open
   --soon            he has to decide within the hour
   --reason TEXT     why it is urgent (one line, 3 characters or more)
+  --briefing        this is the scheduled message still owed, sent late (refused before, or on another turn): it shows at once, once (--kind news only). With none
+                    owed it is stored as ordinary news
   --tapped N        this is the fresh writing of the draft N he tapped (the prompt the tap typed names N): it shows at once, keeps the draft's promise, and
                     the draft is never shown. Not with --interim
 
@@ -121,12 +123,13 @@ def unnamed(e) -> str:
 
 
 def parse(argv: list[str]) -> dict:
-    opts = {"kind": "", "to": None, "interim": False, "no_promise": False, "soon": False, "reason": "", "replaces": [], "same_topic": [], "other_topic": [], "tapped": None}
+    opts = {"kind": "", "to": None, "interim": False, "no_promise": False, "soon": False, "briefing": False, "reason": "", "replaces": [],
+            "same_topic": [], "other_topic": [], "tapped": None}
     args = list(argv)
     while args:
         a = args.pop(0)
         name, eq, value = a.partition("=")
-        if a in ("--interim", "--soon", "--no-promise"):
+        if a in ("--interim", "--soon", "--briefing", "--no-promise"):
             opts[a[2:].replace("-", "_")] = True
         elif name in ("--kind", "--to", "--reason"):
             if not eq:
@@ -158,6 +161,8 @@ def parse(argv: list[str]) -> dict:
             raise Wrong(f"unknown argument '{a}' (the message goes on stdin)")
     if opts["kind"] not in ("answer", "urgent", "news"):
         raise Wrong("--kind answer|urgent|news is required")
+    if opts["briefing"] and opts["kind"] != "news":
+        raise Wrong("--briefing goes with --kind news only")
     if opts["interim"] and opts["kind"] != "answer":
         raise Wrong("--interim goes with --kind answer only")
     if opts["no_promise"] and (opts["kind"] != "answer" or opts["interim"] or opts["to"] is not None):
@@ -227,7 +232,7 @@ def send(opts: dict) -> str:
     ids = [t[2:] for t in to if t]
     command = CFG.sala_setting("SALA_CHAT_SEND_CHECK").strip()
     if command and body.strip():
-        check(command, {"session": name, "body": body, **{k: v for k, v in opts.items() if k != "no_promise"}, "to": ",".join(to)})
+        check(command, {"session": name, "body": body, **{k: v for k, v in opts.items() if k not in ("briefing", "no_promise")}, "to": ",".join(to)})
     try:
         zone = tz.zone()
     except Exception:      # noqa: BLE001 - as the hooks: no zone is the process's own
@@ -236,7 +241,7 @@ def send(opts: dict) -> str:
         rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
                                    reason=opts["reason"], to_id=",".join(ids), zone=zone, transcript=transcript(), replaces=opts["replaces"],
                                    same_topic=opts["same_topic"], other_topic=opts["other_topic"], read_ms=RM.marker(CFG.web_state_dir(), state, name),
-                                   tapped=opts["tapped"], no_promise=opts["no_promise"])
+                                   tapped=opts["tapped"], briefing=opts["briefing"], no_promise=opts["no_promise"])
     except CS.Unread as e:
         raise Listed(listed(e, zone, int(time.time() * 1000))) from e
     except CS.Unnamed as e:
@@ -250,6 +255,8 @@ def send(opts: dict) -> str:
         kept = next((r.get("kept") or [] for r in CS.lines(state, name) if r["id"] == rid), [])
         for i in [i for i in ids if i not in kept] if ids else [""]:
             print(f"sala chat send: warning: --to '{'q:' + i if i else ''}' names no open promise of this session; the message is stored and closes no row for it", file=sys.stderr)
+    if opts["briefing"] and not next((r.get("summary_of") for r in CS.lines(state, name) if r["id"] == rid), None):
+        print("sala chat send: no scheduled message is owed: stored as ordinary news", file=sys.stderr)
     promise = f"\npromise open: answer it with --to q:{rid}" if opts["interim"] and any(r["id"] == rid for _, r in PM.open_of(state, name)) else ""
     if not wrote:
         return f"already sent this turn as {rid}; stored once{promise}"
@@ -275,7 +282,8 @@ def main(argv: list[str]) -> int:
         print(f"sala chat send: refused, nothing stored: {e}", file=sys.stderr)
         return 1
     except Exception as e:      # noqa: BLE001 - whatever failed, the caller is told nothing was stored
-        print(f"sala chat send: failed, nothing stored: {type(e).__name__}", file=sys.stderr)
+        missing = f": {e.name}" if isinstance(e, ModuleNotFoundError) and e.name else ""
+        print(f"sala chat send: failed, nothing stored: {type(e).__name__}{missing}", file=sys.stderr)
         return 1
     return 0
 

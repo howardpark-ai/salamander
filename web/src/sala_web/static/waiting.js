@@ -21,6 +21,7 @@
   // The session's address for the server: its permanent id (the list's `agentId`, or the `id` an answer gave), so a rename never breaks an open chat;
   // its name while no id is known (the server takes either, and an old name too).
   const ids = new Map();   // session name -> the id the server's answers gave
+  const at = (host, v) => `${host}|${v}`;   // two machines may give a message the same id
   const refOf = (name) => {
     const s = state.byName.get(name) || (state.current && state.current.name === name ? state.current : null);
     const id = s && s.agentId;
@@ -28,12 +29,18 @@
     return ids.get(name) || name;
   };
   const url = (name, rest = "") => `api/outbox/${encodeURIComponent(refOf(name))}${rest}`;
-  const learn = (name, d) => { if (d && typeof d.id === "string" && d.id) ids.set(d.renamedTo || name, d.id); };
+  // what another machine answers for its session `old` is a name or id of that machine, never of this one
+  const sameHost = (old, neu) => { const h = SalaHost.hostOf(old); return h && typeof neu === "string" && neu ? `${SalaHost.bare(neu)}@${h}` : neu; };
+  const learn = (name, d) => { if (d && typeof d.id === "string" && d.id) ids.set(sameHost(name, d.renamedTo) || name, sameHost(name, d.id)); };
   const mine = (name) => state.pending.filter((p) => p.ob && p.session === name);
   const isSlash = (text) => /^\s*\//.test(String(text || ""));
   // whether `text` sent to session `name` runs as a command there: the chat session takes it as words (the server types it so)
   // `s`: the session's row when the caller has one
   const isCommand = (name, s, text) => isSlash(text) && !(s ? s.chat === true : name === chatSessionName());
+  const STUCK_TRIES = 4;   // outbox.py STUCK_TRIES: a held message that failed this often says why it is not sent
+  // the one line that says why, by the server's reason (outbox.py REASONS; "ahead" is no failed try)
+  const STUCK_WHY = { asleep: "app.wait.why.asleep", gone: "app.wait.why.gone", pane: "app.wait.why.pane", tmux: "app.wait.why.tmux",
+    noInput: "app.wait.why.noInput", dialog: "app.wait.why.dialog", draft: "app.wait.why.draft" };
   const inPane = (p) => p.state === "queued" || p.state === "typing";
   const newCid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
   // an older page sent a tap on a ready row as a turn that starts with this tag; a transcript may still hold one, and it is drawn as a short bubble
@@ -72,6 +79,11 @@
     if (p.back || p.taken) return out;   // being asked about; or the server said Claude has read it, and its line is on the way
     if (asking(p.session)) out.reason = tl("app.wait.dialog");
     if (!p.ob || !p.mid || !p.state || p.state === "delivered") return out;   // the server has not answered yet, or Claude has read it
+    if (p.state === "held" && p.tries >= STUCK_TRIES && Object.hasOwn(STUCK_WHY, p.reason)) {
+      out.words = tl("app.wait.notSent");
+      out.reason = tl(STUCK_WHY[p.reason]) + (p.passed ? " " + tl("app.wait.passed") : "");
+      out.stuck = true;
+    }
     // a message in the pane (the terminal's queue) is sent now, unless a dialog is open (the line above says why); the server refuses
     // what it can not send safely and says why, so an upload or a slash command in the way does not hide it
     if (inPane(p) && !dialogOpen(p.session) && !isReadyTap(p)) out.buttons.push([tl("app.sendnow.button"), (ev) => sendNow(p.session, ev.currentTarget), "send-now"]);
@@ -90,7 +102,7 @@
   const signature = (p) => {
     if (p.status !== "waiting") return JSON.stringify([p.status, p.why || "", p.httpStatus || ""]);
     const v = view(p);
-    return JSON.stringify([p.status, v.words, v.reason, v.buttons.map((b) => b[0])]);
+    return JSON.stringify([p.status, v.words, v.reason, !!v.stuck, v.buttons.map((b) => b[0])]);
   };
 
   // the line under a waiting bubble (app.js pendingNode)
@@ -99,6 +111,7 @@
     p.sig = signature(p);
     const st = el("span", { class: "st" });
     st.append(svgNode(ICON), el("span", {}, el("b", { text: v.words }), v.reason ? " · " + v.reason : ""));
+    if (v.stuck) st.append(...helpFor("stuck-help", "app.wait.notSentTip", "app.wait.notSentHelp"));
     const button = ([text, onclick, cls]) => {
       const now = cls === "send-now";
       const b = el("button", { type: "button", class: cls, text, onclick, ...(now ? tx("app.sendnow.tip", null, "title") : {}) });
@@ -108,11 +121,13 @@
   }
   // What Send now does, as a tooltip: on the button itself where a pointer hovers, and where nothing does (a phone: a tap on the
   // button sends) behind a (?) beside it, whose tap shows the same words over the line. A tap anywhere else, or Escape, shuts it.
-  function withHelp(b) {
-    const pop = el("span", { class: "send-now-pop", role: "note", hidden: true, ...tx("app.sendnow.tip") });
-    const help = el("button", { type: "button", class: "send-now-help", text: "?", "aria-expanded": "false", ...tx("app.sendnow.help", null, "aria-label") });
+  const withHelp = (b) => [b, ...helpFor("", "app.sendnow.tip", "app.sendnow.help")];
+  // a (?) named `label` whose tap shows the words of `tip`
+  function helpFor(cls, tip, label) {
+    const pop = el("span", { class: "send-now-pop", role: "note", hidden: true, ...tx(tip) });
+    const help = el("button", { type: "button", class: ("send-now-help " + cls).trim(), text: "?", "aria-expanded": "false", ...tx(label, null, "aria-label") });
     help.addEventListener("click", () => { const open = pop.hidden; shutHelp(); pop.hidden = !open; help.setAttribute("aria-expanded", String(open)); });
-    return [b, help, pop];
+    return [help, pop];
   }
   function shutHelp() {
     for (const h of document.querySelectorAll('.send-now-help[aria-expanded="true"]')) { h.setAttribute("aria-expanded", "false"); h.nextElementSibling.hidden = true; }
@@ -142,7 +157,7 @@
   function fromServer(name, m) {
     const p = { id: ++pendingSeq, session: name, ob: true, restored: true, mid: m.id, cid: m.cid, text: m.text, status: "waiting", state: m.state, sentAt: m.created,
                 // an image the composer stored (a flat random name) is drawn as its picture, read back from the server, as the sender's own page draws it; any other file is a chip
-                images: (m.uploads || []).map((n) => STORED_IMAGE.test(n) ? { name: n, url: "api/upload-image/" + n, file: null }
+                images: (m.uploads || []).map((n) => STORED_IMAGE.test(n) ? { name: n, url: SalaHost.on("api/upload-image/" + n, SalaHost.hostOf(name)), file: null }
                                                                          : { name: n, url: null, file: { name: String(n).split("/").pop(), size: 0 } }) };
     state.pending.push(p);
     apply(p, m);
@@ -151,7 +166,7 @@
     return p;
   }
   function apply(p, m) {
-    Object.assign(p, { mid: m.id, state: m.state, reason: m.reason, updated: m.updated, sentAt: m.created });
+    Object.assign(p, { mid: m.id, state: m.state, reason: m.reason, tries: m.tries || 0, passed: !!m.passed, updated: m.updated, sentAt: m.created });
     if (m.state === "failed") { p.status = "failed"; p.why = m.why || null; delete p.back; }
     else p.status = "waiting";
   }
@@ -170,8 +185,9 @@
     for (const m of list) {
       const p = mine(name).find((x) => x.mid === m.id || (!x.mid && m.cid && x.cid === m.cid));
       if (p) gone.delete(p);
-      if (done.has(m.id)) continue;
-      if (m.cid && done.has(m.cid)) { done.add(m.id); continue; }
+      const h = SalaHost.hostOf(name);
+      if (done.has(at(h, m.id))) continue;
+      if (m.cid && done.has(at(h, m.cid))) { done.add(at(h, m.id)); continue; }
       if (p && (p.acting || m.updated < p.updated)) continue;   // being asked about, or an older answer than the one held
       if (m.state === "withdrawn") { if (p) dropPending(p); }
       else if (m.state === "delivered") { if (p) delivered(p, m); }
@@ -186,6 +202,7 @@
   // an answer that says `renamedTo`: the session was renamed since this page took its name. Held bubbles and the open chat take the new name, and
   // the address is rewritten in place (no reload, no new history entry).
   function followRename(old, neu) {
+    neu = sameHost(old, neu);
     if (typeof neu !== "string" || !neu || neu === old) return;
     if (ids.has(old)) { ids.set(neu, ids.get(old)); ids.delete(old); }
     for (const p of state.pending) if (p.session === old) p.session = neu;
@@ -230,14 +247,15 @@
 
   // dropPending: whatever took the bubble (the transcript, a cancel, an edit), no later list brings it back
   function forget(p) {
-    if (p.mid) done.add(p.mid);
-    if (p.cid) done.add(p.cid);
+    if (p.mid) done.add(at(SalaHost.hostOf(p.session), p.mid));
+    if (p.cid) done.add(at(SalaHost.hostOf(p.session), p.cid));
   }
   // whether the transcript message `uuid` is offered to the bubbles for the first time
   function firstSeen(uuid) {
     if (!uuid) return true;
-    if (lines.has(uuid)) return false;
-    lines.add(uuid);
+    const line = at(SalaHost.now, uuid);
+    if (lines.has(line)) return false;
+    lines.add(line);
     return true;
   }
 
@@ -258,7 +276,7 @@
         return;
       }
       if (!r.ok || !d.ok || !d.message) throw refusal(r, d);
-      if (p.merged) { done.add(d.message.id); return; }
+      if (p.merged) { done.add(at(SalaHost.hostOf(p.session), d.message.id)); return; }
       if (d.message.state === "delivered") delivered(p, d.message); else apply(p, d.message);
       if (!p.merged) redraw(p);
       sync(p.session, d.messages);
@@ -307,7 +325,7 @@
     p.acting = true;
     const out = await cancel(p);
     p.acting = false;
-    if ((out.status === 200 && out.d.ok) || out.status === 404) { done.add(p.mid); return true; }
+    if ((out.status === 200 && out.d.ok) || out.status === 404) { done.add(at(SalaHost.hostOf(p.session), p.mid)); return true; }
     setStatus(() => tl(tooLate(out, edit)), "error");
     await refresh(p.session);
     return false;
@@ -340,7 +358,7 @@
     }
     if (p.mid && !(await withdraw(p, true))) return false;
     dropPending(p, { keepImages: true });
-    if (!known) done.delete(p.cid);   // not asked: should the server have it, its bubble comes back and can be cancelled
+    if (!known) done.delete(at(SalaHost.hostOf(p.session), p.cid));   // not asked: should the server have it, its bubble comes back and can be cancelled
     return true;
   }
   // a failed bubble's Edit and Dismiss

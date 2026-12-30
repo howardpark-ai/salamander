@@ -26,6 +26,7 @@
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_TZ CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN
 unset SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_TEAM_DIR SALA_CLAUDE SALA_SIGNIN_ALERT
+unset SALA_LANE_SUBSCRIPTION2_TOKEN_FILE SALA_LANE_SUBSCRIPTION3_TOKEN_FILE SALA_LANE_SUBSCRIPTION3_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
@@ -239,6 +240,63 @@ echo 403 > "$MODELS_CODE"; sw; p=$(lastpost)
 rm -f "$MODELS_CODE"; out=$("$SALA" watch --signin 2>&1)
 [ "$(posts)" = $((p0 + 5)) ] && has "$(lastpost)" "The api lane's key works again" && ok "listing right again: lifted once" || bad "$(posts) posts: $(lastpost)"
 ! grep -qF -- "$DUMMY" <<< "$out" && ! grep -qF -- "$DUMMY" "$API_LOG" "$MODELS_LOG" && ok "the key's value is in neither the watch's output nor the stub's logs" || bad "the key's value in the output or a stub log"
+
+echo "== a lane that names a token file"
+U2="$HOME/.claude-ultra-2"; TF="$U2/token"; TOK="dummy-token-NOT-REAL-$$"
+mkdir -p "$U2"; (umask 077; printf '%s\n' "$TOK" > "$TF")
+one=$(lane_env_prefix subscription-1); three=$(lane_env_prefix subscription-3)
+[[ $one$three != *OAUTH* ]] && [ "$(lane_env_names subscription-3)" = CLAUDE_CONFIG_DIR ] &&
+    ! lane_check subscription-3 >/dev/null &&
+    ok "no token file named: no line names a token, the directory's login is asked for" ||
+    bad "none named: $one / $three"
+export SALA_LANE_SUBSCRIPTION3_TOKEN_FILE="$TF"
+typed() {  # <lane>: what a claude on the lane's typed line finds in its environment (compared, not printed)
+    CLAUDE_CODE_OAUTH_TOKEN=held-by-the-shell TOK="$TOK" bash -c "$(lane_env_prefix "$1") bash -c '
+        case \${CLAUDE_CODE_OAUTH_TOKEN-} in \"\$TOK\") echo file;; \"\") echo none;; *) echo other;; esac'" 2>/dev/null
+}
+lane_check subscription-3 >/dev/null && [ "$(typed subscription-3)" = file ] &&
+    [[ $(lane_env_prefix subscription-3) != *"$TOK"* ]] &&
+    ok "the lane is ready with no login in its directory, and its line reads the file" ||
+    bad "token lane: $(typed subscription-3)"
+[ "$(typed subscription-1)" = none ] && [ "$(typed subscription-2)" = none ] \
+    && ok "another lane's line drops a token the shell holds" ||
+    bad "others: $(typed subscription-1) $(typed subscription-2)"
+job_env_args subscription-1 && [[ " ${JOB_ENV[*]} " == *" -u CLAUDE_CODE_OAUTH_TOKEN "* ]] \
+    && ok "a job on another lane starts without it" || bad "job env: ${JOB_ENV[*]}"
+! job_env_args subscription-3 && [[ $JOB_ENV_WHY == *"token file"* ]] \
+    && ok "a job on the token lane, with no login of its own there, is refused" ||
+    bad "job on the token lane: $JOB_ENV_WHY"
+jobrun() {  # lane exec on the token lane: whether its command holds the file's token (compared, not printed)
+    CLAUDE_CODE_OAUTH_TOKEN=held-by-the-shell TOK="$TOK" "$SALA" lane exec subscription-3 -- bash -c '
+        case ${CLAUDE_CODE_OAUTH_TOKEN-} in "$TOK") echo file;; "") echo none;; *) echo other;; esac' 2>&1
+}
+got=$(jobrun); [ "$got" = file ] && ok "lane exec hands its command the token from the file" || bad "lane exec: $got"
+! lane_job_env subscription-3 >/dev/null && ok "lane env still hands no token and refuses" || bad "lane env passed"
+p0=$(posts); n=$(calls "cfg=$U2"); sw
+[ "$(posts)" = "$p0" ] && [ "$(calls "cfg=$U2")" = "$n" ] &&
+    [[ $(stv subscription-3.seen) == "ok: a token file"* ]] \
+    && ok "the watch: right by its token file, the CLI not asked, nothing posted" ||
+    bad "watch: $(stv subscription-3.seen)"
+printf '{"fake":true}\n' > "$U2/.credentials.json"; mv "$TF" "$TF.away"
+why=$(lane_check subscription-3); rc=$?
+[ "$rc" = 1 ] && [[ $why == *"$TF"*SALA_LANE_SUBSCRIPTION3_TOKEN_FILE* ]] &&
+    [ "$(typed subscription-3)" = none ] &&
+    ok "file missing: not ready and says which, the directory's login does not stand in" ||
+    bad "missing: $why"
+sw; p=$(lastpost)
+[ "$(posts)" = $((p0 + 1)) ] && has "$p" "lane's token file cannot be read" &&
+    ok "the watch posts it once" || bad "missing: $p"
+: > "$TF"; ! lane_check subscription-3 >/dev/null && ok "an empty file: not ready" || bad "an empty file passed"
+got=$(jobrun); rc=$?; [ "$rc" = 1 ] && [[ $got == *"$TF"* ]] && ok "lane exec on an empty file: an error naming it" || bad "empty: $rc $got"
+printf '\n' > "$TF"; got=$(jobrun); rc=$?
+[ "$rc" = 1 ] && [[ $got == *"$TF"* ]] && ok "lane exec on a file holding only a newline: the same" || bad "newline: $rc $got"
+printf '%s\n' "$TOK" > "$TF"; chmod 000 "$TF"; got=$(jobrun); rc=$?; chmod 600 "$TF"
+[ "$rc" = 1 ] && [[ $got == *"$TF"* && $got != *"$TOK"* ]] && ok "lane exec on an unreadable file: names it, not its content" || bad "unreadable: $rc"
+mv -f "$TF.away" "$TF"; sw
+[ "$(posts)" = $((p0 + 2)) ] && ok "the file back: lifted once" || bad "back: $(lastpost)"
+! grep -qF -- "$TOK" "$POSTS" "$WLOG" "$CALLS" "$STATE" &&
+    ok "the token is in no post, log, call or state" || bad "the token's value leaked"
+unset SALA_LANE_SUBSCRIPTION3_TOKEN_FILE
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$CALLS" "$STATE" && ok "the key's value is in no post, log, call or state" || bad "the key's value leaked"

@@ -899,8 +899,8 @@ def test_every_change_and_every_refusal_is_a_line_with_no_address(app, c, env, j
 def test_a_local_caller_is_told_who_to_say_it_is(tmp_path):
     script = Path(__file__).resolve().parents[2] / "lib" / "web-identity.py"
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SALA_CONFIG": str(tmp_path / "no-config"), "SALA_OWNER_IDENTITY_HEADER": HEADER, DECIDES: "1"}
-    out = subprocess.run([sys.executable, "-I", str(script)], env=env, capture_output=True, text=True, timeout=30, check=True).stdout
+    out = subprocess.run([sys.executable, "-I", str(script), "--headers"], env=env, capture_output=True, text=True, timeout=30, check=True).stdout
     assert out.startswith(f"{HEADER}: ")
-    out = subprocess.run([sys.executable, "-I", str(script)], env={**env, "SALA_LOCAL_CALLER_EMAIL": OTHER}, capture_output=True, text=True, timeout=30,
+    out = subprocess.run([sys.executable, "-I", str(script), "--headers"], env={**env, "SALA_LOCAL_CALLER_EMAIL": OTHER}, capture_output=True, text=True, timeout=30,
                          check=True).stdout
     assert out == f"{HEADER}: {OTHER}\n"

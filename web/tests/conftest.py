@@ -38,6 +38,9 @@ os.environ["SALA_STACKSHOT_PASS"] = "off"   # the form calls take no pass in the
 os.environ.pop("SALA_SHELL_SESSION", None)
 os.environ["SALA_WEB_SAID_VOUCH"] = "off"   # the app's said-vouch task posts nothing in the tests (vouch.py); test_vouch.py runs the class against a stand-in
 os.environ["SALA_WEB_PROJECTS_CMD"] = "false"   # the New session form's project record is not asked of a real stackshot: it "does not answer" and the pages checkout is scanned; test_pages_record.py gives its own stub
+# No test server or `sala` run asks a real board for its roster: each has a fresh state folder, so nothing is kept.
+os.environ["SALA_WEB_ROSTER_CMD"] = "false"
+os.environ["SALA_RECORD_LIVE"] = "off"
 os.environ["SALA_TZ"] = "Asia/Dubai"
 # The scopes are a setting (scopes.py): stackshot's own file under XDG_CONFIG_HOME first, then SALA_SCOPES. Not this box's stackshot
 # file, so an empty config home that is removed when the run ends; the scope names the older tests were written against ("example
@@ -468,7 +471,12 @@ class CDP:
         # A small python puts the pipe ends on 3 and 4 and execs chromium: pass_fds alone leaves them at whatever
         # numbers the parent had free (under pytest, 8 and 11), a sh redirection cannot name a two-digit fd (dash:
         # "Bad fd number"), and os.dup makes non-inheritable fds (PEP 446), so 3 and 4 are made inheritable by hand.
-        wrap = ("import os, sys; a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2])); os.dup2(a, 3); os.dup2(b, 4); "
+        # Chromium exits when the pipe closes, which a forked child of the run can prevent and a hung browser never
+        # sees: on Linux the kernel also kills it when this process dies (PR_SET_PDEATHSIG; it follows the launching
+        # thread, so launch from one that lasts).
+        wrap = ("import ctypes, os, signal, sys; "
+                "sys.platform == 'linux' and ctypes.CDLL(None).prctl(1, signal.SIGKILL); "
+                "a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2])); os.dup2(a, 3); os.dup2(b, 4); "
                 "os.set_inheritable(3, True); os.set_inheritable(4, True); os.execv(sys.argv[3], sys.argv[3:])")
         self.w, self.r = os.fdopen(w_in, "wb", 0), os.fdopen(r_out, "rb", 0)
         try:

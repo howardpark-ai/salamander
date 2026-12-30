@@ -20,6 +20,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import movedaway as MA
+from . import moving as MV
+from . import sessionref as SR
 from . import itemref as IR
 from . import lanes as LN
 from . import projpick as PP
@@ -180,6 +183,18 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         sleepers = await run_in_threadpool(lambda: S.read_sleeping_sessions(settings, S.read_live_sessions(settings)))
         if name not in {s.name for s in sleepers}:
             return JSONResponse({"ok": True, "code": "awake", "name": name}, headers={"Cache-Control": "no-store"})
+        # opening it, a message and the Wake button alike: a session slept for a move is woken here by `sala wake` alone
+        sleeper = SR.pick(sleepers, name)
+        if sleeper and (vm := MV.vm_of(settings.sleep_dir, sleeper.session_id)):
+            return JSONResponse(
+                {"ok": False, "code": "refused", "why": "movedAway", "machine": vm,
+                 "error": f"'{name}' was put to sleep to move to {vm}: it is not woken here"},
+                status_code=409, headers={"Cache-Control": "no-store"})
+        if sleeper and (there := await run_in_threadpool(MA.runs_in, settings, sleeper)):
+            return JSONResponse(
+                {"ok": False, "code": "refused", "why": "movedAway", "machine": there,
+                 "error": MA.said(sleeper, there)},
+                status_code=409, headers={"Cache-Control": "no-store"})
         how = body.get("how") if isinstance(body.get("how"), str) else None   # why: "send" (a message wakes it) or "button"; none: opened
         argv = SP.wake_argv(SP.resolve_cmd(settings.sala_cmd), name, SP.wake_words(name, how=how))
         try:

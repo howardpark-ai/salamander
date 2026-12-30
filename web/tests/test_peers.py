@@ -23,6 +23,7 @@ from sala_web import sessions as S
 from sala_web import sides as SD
 from sala_web import split as SP
 from sala_web import transcript as TR
+from sala_web import vmhosts as VM
 from sala_web.app import create_app
 from sala_web.config import Settings
 from test_member_access import _certificate
@@ -32,6 +33,8 @@ from test_signin_gate import HEADER, env as gate, quiet, server, turn_off  # noq
 ADDRESS, OTHER = "user@example.test", "second@example.test"
 PEER_KEY = "fake-peer-key-for-tests"
 SID = "11111111-2222-3333-4444-555555555555"
+KEYED = {"X-Sala-Peer-Key": PEER_KEY, "X-Sala-Peer-User": ADDRESS, "X-Sala-Version": VM.VERSION,
+         "X-Sala-Peer-From": "127.0.0.1"}
 CWD = "/srv/demo/work"
 KEY_ = f"vm-a:{SID}"
 ROUTES = [("GET", "/api/peers"), ("GET", f"/api/peers/{KEY_}/transcript"), ("POST", f"/api/peers/{KEY_}/send")]
@@ -47,11 +50,13 @@ def clean(monkeypatch, tmp_path):
         "SALA_PEER_KEY_FILE",
         "SALA_PEERS_FILE",
         "SALA_PEER_SEND",
+        "SALA_PEER_CHAT",
         "SALA_SIGNIN_CHECK_URL",
         "SALA_SIGNIN_CHECK_DECIDES",
         "SALA_CHAT_SESSION",
     ):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SALA_PEER_OWNER_EMAILS", ADDRESS)
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
     monkeypatch.setattr(S, "live_tmux_names", lambda: {})  # never the default tmux server
@@ -180,6 +185,7 @@ class Fake:
             def do_POST(self):
                 outer.posted.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
                 self.send_response(200)
+                self.send_header(VM.VERSION_HEADER, VM.VERSION)
                 self.end_headers()
                 self.wfile.write(b'{"ok": true}')
 
@@ -187,6 +193,7 @@ class Fake:
                 outer.seen.append(dict(self.headers))
                 status, headers, body = outer.answers.get(self.path.split("?")[0], (404, {}, b"{}"))
                 self.send_response(status)
+                self.send_header(VM.VERSION_HEADER, VM.VERSION)
                 for k, v in headers.items():
                     self.send_header(k, v)
                 self.end_headers()
@@ -242,9 +249,14 @@ def test_the_other_machine_s_rows_and_conversation(tmp_path, monkeypatch, certif
     assert doc["messages"][0]["blocks"] == [{"kind": "text", "text": "words on the other machine", "truncated": False}]
     assert doc["session"] == {"name": "ada", "machine": "vm-a", "sleeping": False}
     for path in ("/api/sessions", "/api/overview"):
-        assert (
-            "vm-a" not in here.get(path).text
-        )  # never mixed into this machine's own answers, which a member or the stream may read
+        assert "vm-a" not in here.get(path).text      # not named for chats: as before
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    assert here.get("/api/peers").json()["rows"] == []
+    assert [r["host"] for r in here.get("/api/overview").json()["sessions"] if r.get("host")] == ["vm-a"]
+    assert "vm-a" not in here.get("/api/overview", headers={HEADER: OTHER}).text
+    mixed = [s for g in here.get("/api/sessions").json()["groups"] for s in g["sessions"]]
+    assert [(s["host"], s["name"]) for s in mixed] == [("vm-a", "ada")]
+    assert "vm-a" not in here.get("/api/sessions", headers={HEADER: OTHER}).text  # an admin's list alone
 
 
 def test_the_page_asks_for_peers_only_where_there_are_some_to_see(tmp_path, monkeypatch, certificate, fake, here):
@@ -518,11 +530,12 @@ def test_a_peer_key_reaches_no_peer_route(tmp_path, monkeypatch, certificate, fa
 
 
 def test_typing_is_refused_while_off_on_both_ends(tmp_path, monkeypatch, certificate, vm, here):
+    monkeypatch.setenv("SALA_PEER_CHAT", "on")
     peers_file(tmp_path, monkeypatch, vm, certificate[0])
     here.get("/api/peers")
     assert here.post(f"/api/peers/{KEY_}/send", json={"text": "hello"}).status_code == 403
     r = TestClient(make_app(tmp_path / "vm2", [(SID, "x")])).post(
-        f"/api/s/{os.getpid()}/send", headers={"X-Sala-Peer-Key": PEER_KEY}, json={"text": "hello", "sessionId": SID}
+        f"/api/s/{os.getpid()}/send", headers=KEYED, json={"text": "hello", "sessionId": SID}
     )
     assert (r.status_code, r.content) == (403, b"")
 
@@ -564,12 +577,13 @@ def test_typing_is_refused_while_off_on_both_ends(tmp_path, monkeypatch, certifi
     ],
 )
 def test_words_that_are_not_plain_text_are_refused_on_both_ends(tmp_path, monkeypatch, certificate, vm, here, text):
+    monkeypatch.setenv("SALA_PEER_CHAT", "on")
     peers_file(tmp_path, monkeypatch, vm, certificate[0])
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     here.get("/api/peers")
     assert here.post(f"/api/peers/{KEY_}/send", json={"text": text}).status_code == 400
     r = TestClient(make_app(tmp_path / "vm2", [(SID, "x")])).post(
-        f"/api/s/{os.getpid()}/send", headers={"X-Sala-Peer-Key": PEER_KEY}, json={"text": text, "sessionId": SID}
+        f"/api/s/{os.getpid()}/send", headers=KEYED, json={"text": text, "sessionId": SID}
     )
     assert r.status_code == 400, r.text
 
@@ -586,27 +600,31 @@ def test_words_that_only_look_close_to_refused_ones_pass(text):
 
 @pytest.mark.parametrize(
     "extra",
-    [{"uploads": ["a.png"]}, {"replace": "x"}, {"force": True}, {"retry": True}, {}],
-    ids=["uploads", "replace", "force", "retry", "no-session-id"],
+    [{"path": "/tmp/a.png"}, {"replace": "x"}, {"force": True}, {"retry": True}, {}],
+    ids=["path", "replace", "force", "retry", "no-session-id"],
 )
 def test_a_peer_s_send_takes_text_and_the_session_id_alone(tmp_path, monkeypatch, extra):
+    monkeypatch.setenv("SALA_PEER_CHAT", "on")
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     (tmp_path / "k").write_text(PEER_KEY)
     monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "k"))
     body = {"text": "hello", "sessionId": SID, **extra} if extra else {"text": "hello"}
     r = TestClient(make_app(tmp_path / "vm", [(SID, "x")])).post(
-        f"/api/s/{os.getpid()}/send", headers={"X-Sala-Peer-Key": PEER_KEY}, json=body
+        f"/api/s/{os.getpid()}/send", headers=KEYED, json=body
     )
-    assert r.status_code == 400 and r.json()["error"] == "send takes text and sessionId"
+    again = "replace" in extra or "retry" in extra      # a second try is taken with the send's id alone
+    said = "retry and replace take the send's id" if again else "send takes text, sessionId and uploads"
+    assert r.status_code == 400 and r.json()["error"] == said
 
 
 def test_a_send_to_a_process_number_that_is_another_session_now_types_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("SALA_PEER_CHAT", "on")
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     (tmp_path / "k").write_text(PEER_KEY)
     monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "k"))
     r = TestClient(make_app(tmp_path / "vm", [(SID, "x")])).post(
         f"/api/s/{os.getpid()}/send",
-        headers={"X-Sala-Peer-Key": PEER_KEY},
+        headers=KEYED,
         json={"text": "hello", "sessionId": "99999999-0000-0000-0000-000000000000"},
     )
     assert (r.status_code, r.json()["why"]) == (409, "notLive")

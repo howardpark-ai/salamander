@@ -192,6 +192,8 @@ The **bedrock lane card** reads the lane's pinned base ids (`SALA_LANE_BEDROCK_O
 entry of `GET /api/spend` as `aws`. When the read fails, or no credential is set, the card says so in plain words and keeps the transcripts' figures it always showed, labelled as counted from this
 machine's transcripts; it never shows a zero for a failed read. The aws-platform card is not on Bedrock and is untouched.
 
+`SALA_BEDROCK_SM_CARD=dormant` keeps the card as a dormant lane's: its name and the chip `dormant`, ranked with the dormant cards and counted in the phone strip's `N dormant`, with no
+figures and no line under the head (a setting has no reason or day), and nothing is asked of AWS for it (`GET /api/bedrock-key` answers `{on, label, state: "dormant"}`). The Bedrock lane card's own counts do not depend on the setting.
 The key card is off by default: with `SALA_BEDROCK_SM_CARD` off the Overview has no such card and `GET /api/bedrock-key` answers `{"on": false}` and asks
 AWS nothing. On, it is one more card at the end of the grid, built from the spend card's parts: a pill (the name, `SALA_BEDROCK_SM_LABEL`, default "Bedrock key"), a **temporary**
 tag with a (?) box, the chip (active, *not connected*, *can't read*), **Today against the line** (today's tokens on a bar that runs a little

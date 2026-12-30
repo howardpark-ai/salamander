@@ -321,10 +321,10 @@ def test_the_page_asks_for_every_turn_wherever_it_reads_the_chat_session_s_threa
 
 # ── the default view of a bare launch ────────────────────────────────────────
 @needs_node
-@pytest.mark.parametrize("ui, chat, want", [("v3", True, "#chat"), ("v3", False, "#sessions"), ("v3", None, "#sessions"), ("", True, "#sessions"), ("", False, "#sessions")])
+@pytest.mark.parametrize("ui, chat, want", [("v3", True, "#chat"), ("v3", False, "#overview"), ("v3", None, "#overview"), ("", True, "#overview"), ("", False, "#overview")])
 def test_the_default_view_of_a_launch_is_the_chat_view_with_a_chat_session_and_the_overview_otherwise(ui, chat, want):
     got = run_node(ui, f"""const page = load("https://sala.example.test/");
-      console.log(JSON.stringify([page.A.fallback({json.dumps(chat)}), page.A.here(), page.A.url("#sessions"), page.replaced.length]));""")
+      console.log(JSON.stringify([page.A.fallback({json.dumps(chat)}), page.A.here(), page.A.url("#overview"), page.replaced.length]));""")
     assert got[0] == want and got[1] == "" and got[3] == 0, got
     assert got[2].endswith("/overview"), "an explicit overview is still its own address"
 
@@ -342,6 +342,6 @@ def test_the_root_is_served_as_the_one_page_with_no_redirect(client, monkeypatch
 
 def test_the_page_takes_its_default_from_the_one_function_and_a_saved_view_wins():
     app = APP_JS.read_text(encoding="utf-8")
-    assert app.count("SalaAddress.fallback(") == 2 and '"#sessions", false' not in app
-    assert 'last === "#sessions" ? last : SalaAddress.fallback(' in app, "a saved view wins over the default"
+    assert app.count("SalaAddress.fallback(") == 3 and '"#overview", false' not in app   # third: the app Back stack
+    assert 'PAGE_HASHES.includes(last) ? last : SalaAddress.fallback(' in app, "a saved view wins over the default"
     assert "SalaAddress.fallback(true)" in BOOT_JS.read_text(encoding="utf-8"), "the first paint holds for the same default"

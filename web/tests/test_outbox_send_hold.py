@@ -8,6 +8,7 @@ import stat
 import time
 import pytest
 from sala_web import outbox as OB
+from sala_web import tmuxio as T
 from helpers_outbox_send import NAME, cleared, env, until
 
 
@@ -179,3 +180,22 @@ def test_edit_withdraws_the_old_message_and_the_new_one_joins_at_the_end(env):
     typed = env.client.post(f"/api/outbox/{NAME}/{r.json()['message']['id']}/edit", json={"text": "too late now"})
     assert typed.status_code == 409 and typed.json()["busy"] is True and typed.json()["state"] == "queued"
     assert env.pane.submitted == ["B", "A edited"] and env.pane.ups == 0 and "too late now" not in [m["text"] for m in env.msgs()]
+
+
+def test_a_picture_under_a_long_session_title_is_held_while_no_box_shows_and_then_goes_in(env):
+    """The box's top rule carries a long title with spaces: it read as no box, so a file send was held for good."""
+    env.pane.title = "Invented title: tidy the orchard ledger and recount every basket before the autumn fair opens"
+    env.settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    name = "0123456789abcdef0123456789abcdef.png"
+    (env.settings.uploads_dir / name).write_bytes(b"png")
+    typed = T.paste
+
+    async def paste(settings, pane_id, text):   # the pane turns a pasted picture path into a chip
+        await typed(settings, pane_id, text.replace(str(env.settings.uploads_dir / name), "[Image #1]"))
+
+    env.monkeypatch.setattr(T, "paste", paste)
+    env.pane.mode = "blank"
+    m = env.post("see this", uploads=[name]).json()["message"]
+    assert (m["state"], m["reason"]) == ("held", "noInput")
+    env.pane.mode = "idle"
+    assert until(lambda: env.pane.submitted == ["[Image #1] see this"]), env.states()

@@ -1,0 +1,403 @@
+"""The other machines (VM hosts) this one reaches, and how a request to one is made. Importable by itself: anything that
+talks to a host (the forwarded chat, notifications) takes the list and the request from here.
+
+SALA_PEERS_FILE names a JSON file, read at each call:
+
+    {"peers": [{"name": "vm-a", "url": "https://127.0.0.1:18443", "key_file": "/path/vm-a.key",
+                "cert_file": "/path/vm-a.crt"}]}
+
+    hosts()                  every host of the file
+    host(name)               one of them, or None
+    await request(h, "GET", "/api/sessions", user=None, body=None, content_type=None, seconds=20)
+                             an Answer: .status, .headers, `async for piece in .body()`, .close()
+
+The certificate is pinned (the one in cert_file and no other), compared before the key is sent. A request is sent once
+and never again: Failed.sent says whether any of it may have reached the host."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import ipaddress
+import json
+import logging
+import ssl
+import time
+from pathlib import Path
+from collections.abc import AsyncIterator
+from typing import NamedTuple
+from urllib.parse import urlsplit
+import re
+
+import h11
+import wsproto
+from wsproto import events as WE
+
+from .config import config_path, sala_setting
+
+log = logging.getLogger("sala_web.vmhosts")
+
+FILE_ENV = "SALA_PEERS_FILE"
+CHAT_ENV = "SALA_VM_CHAT_HOSTS"
+NEVER_ENV = "SALA_NEVER_START_FILE"
+HOME_ENV = "SALA_CHAT_HOST"
+MAX_HOSTS = 8
+KEY_HEADER = "x-sala-peer-key"
+USER_HEADER = "x-sala-peer-user"  # who is signed in at the machine that asks
+VERSION_HEADER = "x-sala-version"
+FROM_HEADER = "x-sala-peer-from"  # set by the listener in front of the asked machine: the address that reached it
+_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+VERSION_WORD = re.compile(r"[A-Za-z0-9._-]{1,64}")  # another machine's version, fit to say back to it
+
+
+def _code_version() -> str:
+    """One hash of this package's own code and page files: two machines run the same version when they match."""
+    top = Path(__file__).parent
+    h = hashlib.sha256()
+    for p in sorted(top.rglob("*")):
+        if p.suffix in (".py", ".js", ".css", ".html") and p.is_file():
+            h.update(p.relative_to(top).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()[:16]
+
+
+VERSION = _code_version()
+
+
+class Peer(NamedTuple):
+    label: str  # the peers file's "name"
+    host: str
+    port: int
+    key_file: str
+    cert_file: str
+    tag: str = ""  # the peers file's "label": what the page shows for this machine. The name stays its address
+
+    @property
+    def loopback(self) -> bool:
+        if self.host == "localhost":
+            return True
+        try:
+            return ipaddress.ip_address(self.host).is_loopback
+        except ValueError:
+            return False
+
+
+class Failed(Exception):
+    """A request that gave nothing usable; the argument is a fixed word, never the other side's text."""
+
+    def __init__(self, word: str, sent: bool = False):
+        super().__init__(word)
+        self.sent = sent
+
+
+def _peer(x: object) -> Peer | None:
+    if not isinstance(x, dict):
+        return None
+    name, url, key, cert = (x.get(k) for k in ("name", "url", "key_file", "cert_file"))
+    if not (
+        isinstance(name, str)
+        and _NAME.fullmatch(name)
+        and isinstance(url, str)
+        and isinstance(key, str)
+        and isinstance(cert, str)
+    ):
+        return None
+    try:
+        at = urlsplit(url)
+        port = at.port
+    except ValueError:
+        return None
+    if at.scheme != "https" or not at.hostname or port is None or at.path not in ("", "/") or at.query or at.username:
+        return None
+    tag = x.get("label")
+    return Peer(name, at.hostname, port, key, cert, tag if isinstance(tag, str) and _NAME.fullmatch(tag) else "")
+
+
+def hosts() -> list[Peer]:
+    """The hosts of SALA_PEERS_FILE, read now; [] when it is unset, unreadable or not of the shape above."""
+    path = sala_setting(FILE_ENV).strip()
+    if not path:
+        return []
+    try:
+        got = json.loads(Path(path).expanduser().read_text())["peers"]
+        found = [p for p in map(_peer, got[:MAX_HOSTS]) if p]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        log.warning("%s cannot be read as a list of peers", FILE_ENV)
+        return []
+    return list({p.label: p for p in found}.values())
+
+
+def _never_start() -> set[str]:
+    """The names of SALA_NEVER_START_FILE, lower case, read as lib/common.sh name_list_scan reads them; none when it is
+    unset or cannot be read."""
+    path = sala_setting(NEVER_ENV).strip()
+    if not path:
+        return set()
+    at = Path(config_path()).parent / Path(path).expanduser()   # an absolute path stays as it is
+    try:
+        text = at.read_bytes().decode("latin-1") if at.is_file() else ""
+    except OSError:
+        return set()
+    words = (w for line in re.split(r"[\r\n]", text)
+             for w in re.split(r"""[ \t,"']+""", line.removeprefix("\xef\xbb\xbf").split("#")[0]))
+    return {w.lower() for w in words if re.fullmatch(r"[A-Za-z0-9_-]+", w)}
+
+
+def released() -> dict[str, set[str]]:
+    """Host name -> the session names (lower case) whose sleeping copy on this machine gives way to that host's session:
+    in the host's own "released" list in SALA_PEERS_FILE and on the never-start list. A name two hosts list is released
+    to neither. Nothing when either file cannot be read. Nothing a host sends counts here."""
+    try:
+        got = json.loads(Path(sala_setting(FILE_ENV).strip()).expanduser().read_text())["peers"]
+        entries = {p.label: x for x in got[:MAX_HOSTS] if (p := _peer(x))}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return {}
+    lists = {}
+    for label, x in entries.items():
+        names = x.get("released")
+        if isinstance(names, list) and all(isinstance(n, str) for n in names):
+            lists[label] = {n.lower() for n in names}
+    never = _never_start()
+    return {label: {n for n in names & never if sum(n in other for other in lists.values()) == 1}
+            for label, names in lists.items()}
+
+
+def host(name: str) -> Peer | None:
+    return next((p for p in hosts() if p.label == name), None)
+
+
+def chat_names() -> set[str]:
+    """The hosts whose chats this machine serves as its own (SALA_VM_CHAT_HOSTS, comma list). Empty: none."""
+    return {x.strip() for x in sala_setting(CHAT_ENV).split(",") if x.strip()}
+
+
+def chat_hosts() -> list[Peer]:
+    names = chat_names()
+    return [p for p in hosts() if p.label in names] if names else []
+
+
+def chat_host(name: str) -> Peer | None:
+    return next((p for p in chat_hosts() if p.label == name), None)
+
+
+def chat_home() -> Peer | None:
+    """The VM the owner's chat session lives in (SALA_CHAT_HOST), while it is one of chat_hosts(). None: it is here."""
+    name = sala_setting(HOME_ENV).strip()
+    return chat_host(name) if name else None
+
+
+def credentials(peer: Peer) -> tuple[str, bytes]:
+    """(the key, the pinned certificate in DER); Failed("files") or Failed("off")."""
+    try:
+        key = Path(peer.key_file).expanduser().read_text().strip()
+        pin = ssl.PEM_cert_to_DER_cert(Path(peer.cert_file).expanduser().read_text().strip())
+    except (OSError, ValueError):
+        raise Failed("files") from None
+    if not key:
+        raise Failed("off")
+    return key, pin
+
+
+class Answer:
+    """One answer: the status and headers are read, the body is read as it is asked for."""
+
+    def __init__(self, reader, writer, conn, status: int, headers: dict[str, str], seconds: float):
+        self._reader, self._writer, self._conn, self._seconds = reader, writer, conn, seconds
+        self.status, self.headers = status, headers
+
+    async def body(self, total: float | None = None, cap: int | None = None) -> AsyncIterator[bytes]:
+        """The body in pieces; a wait longer than `seconds` between two ends it as Failed, and so do more than `total`
+        seconds or `cap` bytes in all."""
+        end, size = None if total is None else time.monotonic() + total, 0
+        while True:
+            wait = self._seconds if end is None else min(self._seconds, end - time.monotonic())
+            if wait <= 0:
+                raise Failed("unreachable", True)
+            event = await _event(self._reader, self._conn, wait)
+            if isinstance(event, h11.Data):
+                size += len(event.data)
+                if cap is not None and size > cap:
+                    raise Failed("size", True)
+                yield bytes(event.data)
+            elif isinstance(event, h11.EndOfMessage):
+                return
+            else:
+                raise Failed("unreachable", True)
+
+    async def read(self, limit: int) -> bytes:
+        """The whole body, at most `limit` bytes, within `seconds` in all."""
+
+        async def all_of_it() -> bytes:
+            raw = bytearray()
+            async for piece in self.body():
+                raw += piece
+                if len(raw) > limit:
+                    raise Failed("size", True)
+            return bytes(raw)
+
+        try:
+            return await asyncio.wait_for(all_of_it(), self._seconds)
+        except TimeoutError:
+            raise Failed("unreachable", True) from None
+
+    def close(self) -> None:
+        self._writer.transport.abort()
+
+
+async def _event(reader, conn, seconds: float):
+    try:
+        while (event := conn.next_event()) is h11.NEED_DATA:
+            conn.receive_data(await asyncio.wait_for(reader.read(65536), seconds))
+        return event
+    except (OSError, TimeoutError, h11.ProtocolError):
+        raise Failed("unreachable", True) from None
+
+
+async def request(
+    peer: Peer,
+    method: str,
+    target: str,
+    *,
+    user: str | None = None,
+    body: bytes | None = None,
+    content_type: str | None = None,
+    version: str = VERSION,  # said as this side's: the host's own for a read of a host that runs other code
+    seconds: float = 20.0,
+    connect_seconds: float = 5.0,
+) -> Answer:
+    """One request to `peer`, sent once. The headers are these and no other: nothing of a browser's goes along."""
+    key, pin = credentials(peer)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # the pin below is the check: the one certificate, before a byte of the request
+    writer = None
+    sent = False
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(peer.host, peer.port, ssl=ctx), connect_seconds
+        )
+        if writer.get_extra_info("ssl_object").getpeercert(binary_form=True) != pin:
+            raise Failed("certificate")
+        headers = [
+            ("Host", f"{peer.host}:{peer.port}"),
+            (KEY_HEADER, key),
+            (VERSION_HEADER, version),
+            ("Accept-Encoding", "identity"),
+            ("Connection", "close"),
+        ]
+        if user:
+            headers.append((USER_HEADER, user))
+        if content_type:
+            headers.append(("Content-Type", content_type))
+        if body is not None:
+            headers.append(("Content-Length", str(len(body))))
+        conn = h11.Connection(h11.CLIENT, max_incomplete_event_size=65536)
+        data = conn.send(h11.Request(method=method, target=target, headers=headers))
+        if body:
+            data += conn.send(h11.Data(data=body))
+        data += conn.send(h11.EndOfMessage())
+        sent = True
+        writer.write(data)
+        await asyncio.wait_for(writer.drain(), seconds)
+
+        async def head():   # one deadline for all of it, however slowly it comes
+            while not isinstance(event := await _event(reader, conn, seconds), h11.Response):
+                if not isinstance(event, h11.InformationalResponse):
+                    raise Failed("unreachable", True)
+            return event
+
+        event = await asyncio.wait_for(head(), seconds)
+        got = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in event.headers}
+        answer = Answer(reader, writer, conn, event.status_code, got, seconds)
+        writer = None
+        return answer
+    except (OSError, TimeoutError, ValueError, h11.ProtocolError):
+        raise Failed("unreachable", sent) from None
+    finally:
+        if writer is not None:
+            writer.transport.abort()
+
+
+class Socket:
+    """An open websocket to a host: text frames alone."""
+
+    UNSENT_MAX = 1 << 16     # a host that pings or is typed to and does not read is dropped, not buffered for
+
+    def _write(self, data: bytes) -> None:
+        if self._writer.transport.get_write_buffer_size() > self.UNSENT_MAX:
+            raise Failed("size", True)
+        self._writer.write(data)
+
+    def __init__(self, reader, writer, conn):
+        self._reader, self._writer, self._conn, self._part = reader, writer, conn, ""
+        self._events: list = []
+
+    async def _next(self):
+        while not self._events:
+            data = await self._reader.read(65536)
+            self._conn.receive_data(data or None)
+            self._events = list(self._conn.events())
+            if not data and not self._events:
+                raise Failed("unreachable", True)
+        return self._events.pop(0)
+
+    async def receive(self, limit: int) -> str | None:
+        """The next text message, None when the host closed; Failed for anything else."""
+        try:
+            while True:
+                event = await self._next()
+                if isinstance(event, WE.TextMessage):
+                    self._part += event.data
+                    if len(self._part) > limit:
+                        raise Failed("size", True)
+                    if event.message_finished:
+                        got, self._part = self._part, ""
+                        return got
+                elif isinstance(event, WE.Ping):
+                    self._write(self._conn.send(event.response()))
+                elif isinstance(event, WE.CloseConnection):
+                    return None
+                elif not isinstance(event, WE.Pong):
+                    raise Failed("shape", True)
+        except (OSError, wsproto.utilities.ProtocolError):
+            raise Failed("unreachable", True) from None
+
+    async def send(self, text: str) -> None:
+        try:
+            self._write(self._conn.send(WE.TextMessage(data=text)))
+            await self._writer.drain()
+        except (OSError, wsproto.utilities.ProtocolError):
+            raise Failed("unreachable", True) from None
+
+    def close(self) -> None:
+        self._writer.transport.abort()
+
+
+async def websocket(peer: Peer, target: str, *, user: str, seconds: float = 10.0) -> Socket:
+    """A websocket to `peer`, pinned as a request is. Failed("version") for other code, "refused" when it says no."""
+    key, pin = credentials(peer)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(peer.host, peer.port, ssl=ctx), seconds)
+        if writer.get_extra_info("ssl_object").getpeercert(binary_form=True) != pin:
+            raise Failed("certificate")
+        conn = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
+        headers = [(KEY_HEADER.encode(), key.encode()), (VERSION_HEADER.encode(), VERSION.encode()),
+                   (USER_HEADER.encode(), user.encode())]
+        writer.write(conn.send(WE.Request(host=f"{peer.host}:{peer.port}", target=target, extra_headers=headers)))
+        sock = Socket(reader, writer, conn)
+        event = await asyncio.wait_for(sock._next(), seconds)
+        if not isinstance(event, WE.AcceptConnection):
+            raise Failed("refused", True)
+        got = {bytes(k).decode("latin-1").lower(): bytes(v).decode("latin-1") for k, v in event.extra_headers}
+        if got.get(VERSION_HEADER) != VERSION:
+            raise Failed("version", True)
+        writer = None
+        return sock
+    except (OSError, TimeoutError, ValueError, wsproto.utilities.ProtocolError):
+        raise Failed("unreachable") from None
+    finally:
+        if writer is not None:
+            writer.transport.abort()

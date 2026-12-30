@@ -1044,11 +1044,14 @@ def _sent_covers(sends: list[dict], text: str) -> bool:
 def write_send(root: Path, session: str, body: str, *, send: str, owner: str, interim: bool = False, soon: bool = False, reason: str = "",
                to_id: str = "", zone=None, ts_ms: int | None = None, transcript: Path | None = None, replaces: tuple = (), same_topic: tuple = (),
                other_topic: tuple = (), read_ms: int | None = None, tapped: int | None = None,
-               no_promise: bool = False) -> tuple[str, bool]:
+               briefing: bool = False, no_promise: bool = False) -> tuple[str, bool]:
     """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: promise record ids, comma-separated; each
     open one of this session goes in `kept` (it closes when the chat draws the line), the others in `reply_to`, comma-separated. `interim` opens a promise record with the line. The same words already
     sent in this turn with the same `to_id` ids, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
     way nothing is stored. `transcript`: the calling session's (`_at_once`).
+    `briefing`: this is the scheduled message still owed (`_briefing_owed`), sent late: it shows at once and is named
+    on the line (`summary_of`), whatever turn it goes out on. With none owed the line is an ordinary one. A copy of the
+    same words still waiting is replaced by this line, so the owner gets them once.
     UNREAD ANSWERS. A sent answer, urgent or news message the owner has not read (it waits, or it was drawn after `read_ms`, the read marker) must be named by its
     number in `replaces`, `same_topic` or `other_topic`, else Unread. A replaced one that is unread is folded (deliveryqueue.fold) and the promises it kept go to
     the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer
@@ -1133,15 +1136,17 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
 
     def once(stem: str) -> str | None:
         raw = _raw(root, session, stem=stem)
-        had.extend(r["id"] for r in _turn_sends(raw, ends=True) if repeats(r))
+        late = _briefing_owed(raw, ts_ms) if briefing else None
+        turn = _turn_sends(raw, ends=True)
+        had.extend(r["id"] for r in turn if repeats(r) and not (late and not r.get("summary_of")))
         if interim and not had:      # sent again after a blocked Stop: the promise it opened is still open, and a second line would open a second one
             open_ids = {rec["id"] for _, rec in PM.open_of(root, session)}
             had.extend(r["id"] for r in _turn_sends(raw, ends=False) if r["id"] in open_ids and repeats(r))
         if had:
             return had[0]
-        declare(raw)
+        declare(raw, late)
         scheduled = _in_scheduled_turn(raw)
-        owed = _scheduled_line(raw) if scheduled else _owed(raw, returned)
+        owed = late or (_scheduled_line(raw) if scheduled else _owed(raw, returned))
         if owed and summary:
             extra["summary_of"] = owed
         if send == "answer" and not (interim or no_promise or kept or scheduled or owed):
@@ -1159,7 +1164,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         newest = sorted((r for r in records if r["id"] not in continued), key=lambda r: r.get("opened_at") or 0)
         raise Unnamed([(rec, rec["id"] in answered) for rec in newest])
 
-    def declare(raw: list[dict]) -> None:
+    def declare(raw: list[dict], late: str | None) -> None:
         """Refuse a send that leaves an unread answer unnamed, else put what it declares on the line."""
         rows = _fold(raw)
         sends = {r["seq"]: r for r in rows if r.get("src") == "send" and r.get("kind", "text") == "text" and r["status"] == "ok" and type(r.get("seq")) is int}
@@ -1167,7 +1172,6 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         if gone := named - sends.keys():
             raise NoSuchSend(f"no sent message of this session has the number {', '.join(map(str, sorted(gone)))}")
         states = send_states(rows, SUP.released_at(root))
-
         def unseen(r: dict) -> bool:
             state = states.get(r["id"])
             return state == DQ.WAITING or state == DQ.SHOWN and read_ms is not None and r["ts"] > read_ms
@@ -1195,6 +1199,12 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             named.update(r["seq"] for r in twins)
             extra["tapped"] = tapped
         drafts = {r["id"] for r in group}
+        # the owed scheduled message takes over its own waiting copy; a delivered one is left as it is, as is a tapped draft
+        copies = [n for n, r in sends.items()
+                  if late and r["id"] not in pending | drafts
+                  and states.get(r["id"]) == DQ.WAITING and _words_of(r.get("body")) == words]
+        replaced = list(dict.fromkeys([*replaces, *copies]))
+        named.update(copies)
         for n in replaces:
             if sends[n]["id"] in pending | drafts:
                 raise ValueError(f"number {n} is a draft the owner tapped, which is never shown: send its fresh writing with --tapped {n}, "
@@ -1207,8 +1217,9 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             raise Unread(missing, related[-3:][::-1], item, states, bool(named - read))
         if read:
             extra["read_left_out"] = len(read)
-        over = [*replaces, *(r["seq"] for r in twins if r not in group)]
-        for key, numbers in (("replaces", over), ("same_topic", [n for n in same_topic if n not in read])):
+        over = [*replaced, *(r["seq"] for r in twins if r not in group)]
+        beside = [n for n in same_topic if n not in read and n not in copies]
+        for key, numbers in (("replaces", over), ("same_topic", beside)):
             if numbers:
                 extra[key] = [sends[n]["id"] for n in dict.fromkeys(numbers)]
         # the fresh writing stands in its drafts' place: a "Changed" line that led to one of them leads on to it
@@ -1297,8 +1308,7 @@ def _ends_turn(d: dict) -> bool:
     """Whether the transcript line `d`, after a prompt, says that prompt's turn is over: an interrupt of it, or a user
     line that somebody sent and that starts a turn. A message taken up by a running turn is an attachment, and a hook's
     follow-up belongs to its turn: neither does."""
-    from . import chatthread as CTH      # not at the top: only a tap needs it
-    if CTH._from_cli(d) == "interrupt":
+    if CT._from_cli(d) == "interrupt":
         return True
     if d.get("type") != "user" or not d.get("origin"):
         return False
@@ -1325,6 +1335,64 @@ def _scheduled_line(raw: list[dict]) -> str | None:
     return next((r["id"] for r in reversed(taken_up(raw))
                  if r.get("from") == "other" and CT.is_scheduled(str(r.get("body") or ""))), None)
 
+
+def _latest_scheduled(raw: list[dict]) -> dict | None:
+    return next((r for r in reversed(taken_up(raw))
+                 if r.get("from") == "other" and CT.is_scheduled(str(r.get("body") or ""))), None)
+
+
+BRIEFING_MAX_MS = 6 * 3600 * 1000
+
+
+def _briefing_owed(raw: list[dict], now_ms: int) -> str | None:
+    """The id of the latest scheduled message while it is at most BRIEFING_MAX_MS old and no send names it
+    (`summary_of`), however many turns and typed lines came since; else None."""
+    line = _latest_scheduled(raw)
+    if line is None or now_ms - line["ts"] > BRIEFING_MAX_MS:
+        return None
+    if any(r.get("src") == "send" and r.get("status") == "ok" and r.get("summary_of") == line["id"] for r in raw):
+        return None
+    return line["id"]
+
+
+def briefing_left(root: Path, session: str, transcript: Path) -> str | None:
+    """Why a Stop is sent back: the owed scheduled message was to go out (`--briefing`), that send was refused (by a
+    hook or by `sala chat send`) and none went out since; else None. The refusal is read from the transcript: a hook
+    that denies the call leaves nothing in the store. Only this turn's refusal counts, so one refusal is sent back
+    once."""
+    raw = _raw(root, session, stem=write_stem(root, session))
+    owed = _briefing_owed(raw, int(time.time() * 1000))
+    if owed is None:
+        return None
+    ends = [r["ts"] for r in raw if r.get("kind") == "turn_end" and not r.get("continued")]  # the last is this Stop's
+    since = max([next(r["ts"] for r in raw if r.get("id") == owed), *ends[-2:-1]])
+    calls: set[str] = set()
+    for d in CT._read_window(transcript, transcript.stat().st_size, MARKS_MAX):
+        content = (d.get("message") or {}).get("content")
+        if d.get("isSidechain") or not isinstance(content, list) or (CT._ms(d.get("timestamp")) or 0) < since:
+            continue
+        for b in content:
+            if not isinstance(b, dict):
+                continue
+            command = str((b.get("input") or {}).get("command") or "")
+            if b.get("type") == "tool_use" and b.get("name") == "Bash" and _BRIEFING_SEND.search(command):
+                calls.add(str(b.get("id")))
+            elif b.get("type") == "tool_result" and b.get("is_error") is True and b.get("tool_use_id") in calls:
+                return BRIEFING_LEFT
+    return None
+
+
+# the send where a command starts, plain or behind an ordinary wrapper,
+# so a search for its words that finds nothing is no refused send
+_WRAPPER = (r"(?:(?:then|do|else|!|nohup|\w+=\S*"
+            r"|env(?:[ \t]+(?:-u[ \t]*\S+|\w+=\S*))*"
+            r"|timeout(?:[ \t]+(?:-[ks][ \t]*\S+|--[\w-]+(?:=\S+)?|-v))*[ \t]+\d+(?:\.\d+)?[smhd]?"
+            r")[ \t]+)*")
+_BRIEFING_SEND = re.compile(r"(?:^|[;&|(])[ \t]*" + _WRAPPER +
+                            r"(?:\S*/)?(?:sala|salamander) chat send\b[^\n<]*--briefing\b", re.M)
+BRIEFING_LEFT = ("The scheduled message is still owed to the owner: a send of it was refused and none has gone "
+                 "out since. Fix what the refusal names and send it with `sala chat send --kind news --briefing`. "
+                 "A lookup still running does not drop it: send it when the lookup returns.")
 
 def _owed(raw: list[dict], returned: list[str]) -> str | None:
     """The first of the scheduled turns `returned` that has had no summary: no send stored in `raw` names it (`summary_of`).
