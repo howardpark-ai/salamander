@@ -5414,6 +5414,7 @@ const BANG_WHY = {
   notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog",
   noInput: "app.pend.why.bang.noInput", inputBox: "app.pend.why.bang.inputBox", notTaken: "app.pend.why.bang.notTaken",
   fileMissing: "app.pend.why.bang.fileMissing", behind: "app.pend.why.bang.behind",
+  tooLong: "app.pend.why.bang.tooLong",
 };
 // a 4xx is the server turning the request down before it ran anything; a tmux failure, a 5xx or no answer leaves it open
 const bangKey = (p) => (Object.hasOwn(BANG_WHY, p.why) ? BANG_WHY[p.why]

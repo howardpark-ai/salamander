@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from helpers_board_items_ui import wait_for
 from test_composer_editable import enter, open_composer, typed
 
 # JS: the answer of the send endpoint, by mode; every other request goes through
@@ -53,7 +54,8 @@ def test_another_machine_s_length_refusal_is_worded_and_edit_gives_the_words_bac
     assert browser.evaluate(NOTE) == "Not sent: the message is too long for that machine. Press Edit and shorten it."
     browser.evaluate("[...document.querySelectorAll('#chat .note-actions button')]"
                      ".find((b) => b.textContent === 'Edit').click()")
-    assert browser.evaluate("getText()") == "hello"
+    # Edit first asks the server whether it holds the message, so the words come back a moment after the click
+    assert wait_for(browser, 'getText() === "hello"', 10.0), browser.evaluate("getText()")
 
 
 def test_a_message_too_long_for_a_vm_session_stays_in_the_box(served, browser):
