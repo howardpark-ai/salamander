@@ -159,6 +159,16 @@ want="⚠️ *Recycle $(set_label "${SD%%-*}") · 0/8 relaunched · 8 deferred*
     • h7: its 2 background tasks ran for 3 h; sala relaunches it once they finish
     • h8: its 1 background task ran for 5 min; sala relaunches it once they finish"
 [ "$(posts_plain)" = "$want" ] && [ "$(set_count "$SD" skip)" = 8 ] && ok "a deferred post groups 6 busy panes into a line; the set still records all 8 bullets" || bad "deferred post: $(show)"
+# only busy panes left: the recycle finishes by itself, so neither post carries the warning mark
+busy1="b1: busy for 3 min; sala relaunches it once it is free"
+busy2="b2: busy (sala pauses it at 1 min held); sala relaunches it once it is free"
+first_post 0 out=b1 "skip=$busy1" out=b2 "skip=$busy2"
+[[ $(posts_plain) == "⏳ *Recycle "*"relaunched*"* ]] && ok "first post, only busy panes: ⏳" ||
+    bad "busy first post: $(show)"
+SB="$((FB-302))-703"; set_create "$SB" Recycle recycle 2 0 2.1.317 1 out=b1 out=b2
+: > "$POSTS"; set_deferred "$SB" "$busy1" "$busy2"
+[[ $(posts_plain) == "⏳ *Recycle "*"2 deferred*"* ]] && ok "deferred post, only busy panes: ⏳" ||
+    bad "busy deferred post: $(show)"
 : > "$POSTS"
 
 echo "== a recycle: two panes left behind, both back in one retry pass, then \"set closed\""

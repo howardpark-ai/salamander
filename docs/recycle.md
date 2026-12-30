@@ -42,6 +42,7 @@ recycles was counted back in only one and the other set stayed open. Now:
   be read keeps the flag open and never crashes. The rule runs on every pane relaunch (`set_resolve` → `set_sync`) and on the `watch`
   tick (`sets_tick`), over every open Recycle and Revive set; Provision sets are untouched. Posts keep their shapes: 🔄 progress
   (only for the job's newest flag), ✅ the flag cleared, ⚠️ closed at n/N (a partial clear).
+  A post about panes left behind carries ⏳, not ⚠️, when every one it names is only busy and none was given up.
   A post names each pane held back on a line of its own, except that panes held for the same reason are one line with a count once more than
   5 share it (`all N sessions were relaunched 4-16 min ago on <version>: each rests 30 min, then sala relaunches it`); 5 or fewer keep their names.
 - **The job is the newest flag's run**: `sets/current.recycle` names it, one retry worker serves it, the deferred list keeps one

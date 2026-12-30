@@ -793,7 +793,16 @@ _set_deferred() {
     for b in "$@"; do _set_add "$id" skip "$b"; done   # kept as the pane's bullet: the 🔄 follow-ups name it with the same words
     [ "$(set_val "$id" reported)" != 1 ] && return 0
     local gb=(); mapfile -t gb < <(post_group_bullets "$@")   # the post groups panes held for one reason; the record above keeps each
-    sala_post "⚠️ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
+    local hd; hd="$(_set_mark "$id" "$@") *$(set_val "$id" kind) $(set_val "$id" label)"
+    sala_post "$hd · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
+}
+# _set_mark <id> <bullet>… → the mark of a post about panes left behind: ⏳ when every bullet is a busy pane and nothing
+# was given up (the recycle finishes by itself), else ⚠️
+_set_mark() {
+    local id="$1" b re='^[^ ]+: busy( [^;]*)?; sala relaunches it once it is free$'; shift
+    [ $# -gt 0 ] && [ "$(set_count "$id" gave)" = 0 ] || { echo "⚠️"; return 0; }
+    for b in "$@"; do [[ $b =~ $re ]] || { echo "⚠️"; return 0; }; done
+    echo "⏳"
 }
 # set_paused <id> <line> — a pane whose turn the relaunch paused (THE PAUSE, below): `paused=<session>: paused at 13:12 …`, which `sala op`'s result
 # (lib/op.sh op_finish) and the set's closure say in words; no set, no line
@@ -801,7 +810,8 @@ set_paused() { _set_locked _set_paused "$@"; }
 _set_paused() { set_has "$1" || return 0; _set_add "$1" paused "$2"; return 0; }
 # set_report <id> — the set's first post (the recycle's own: at the end of its sweep, or — the invoking pane the only one
 # outstanding — by the self-worker once that pane is settled), once: nothing left behind →
-# "✅ *Recycle done*" as before; panes left behind → "⚠️ *Recycle <label> · n/N relaunched*": how many came back and on
+# "✅ *Recycle done*" as before; panes left behind → "⚠️ *Recycle <label> · n/N relaunched*" (⏳: _set_mark),
+# how many came back and on
 # which version, one bullet per pane left behind (one outstanding with no bullet of its own — the invoking pane, which the
 # self-worker relaunches next — says "not relaunched yet"; a pane settled before the post drops out), then the retry and
 # deferred notes; nothing left to wait for → that same post headed "closed at n/N", which closes the set.
@@ -836,7 +846,9 @@ _set_report() {
         return 0
     fi
     mapfile -t nt < <(set_vals "$id" note)
-    sala_post "⚠️ *$hd · $n/$N relaunched*" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")" ${bg[@]+"${bg[@]}"} ${nt[@]+"${nt[@]}"}
+    hd="$(_set_mark "$id" ${bl[@]+"${bl[@]}"}) *$hd · $n/$N relaunched*"
+    sala_post "$hd" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")" \
+        ${bg[@]+"${bg[@]}"} ${nt[@]+"${nt[@]}"}
 }
 # ── the flag rule: set_sync ────────────────────────────────────────
 # _set_pane_read <session> → one line: `live <startedAt ms> <version>` (the pane's claude, with the start of that PROCESS from the
