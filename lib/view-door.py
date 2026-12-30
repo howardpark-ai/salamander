@@ -68,6 +68,7 @@ ALLOW_EXACT = frozenset((
     "/api/config", "/api/account", "/api/prefs", "/api/overview", "/api/sessions", "/api/lane-names", "/api/board-items",
     "/api/chat", "/api/chat/session", "/api/chat/thread", "/api/chat/replies", "/api/chat/ready", "/api/quota", "/api/credit", "/api/spend",
     "/api/usage", "/api/usage/digest", "/api/schedules", "/api/jobs", "/api/stream",   # the page's event stream
+    "/api/page-version",   # the hashes of static/'s files, for the "update available" notice
 ))
 ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/s/" + NAME,                          # a session's page
