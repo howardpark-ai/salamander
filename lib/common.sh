@@ -1231,10 +1231,13 @@ _inbox_push() {
     sock=$(session_socket "$mpid"); [ -n "$sock" ] || return 4
     session_push "$sock" "$2" >/dev/null 2>&1 || return 4
 }
-# alert_message <session the alert is about> <text> → sends <text> as a stackshot board message to a session of SALA_ALERT_MESSAGE_TO other than that
+# alert_message <session the alert is about> <text> [question|promise] → sends <text> as a stackshot board message to a
+# session of SALA_ALERT_MESSAGE_TO other than that
 # one, and prints its name. 0 = delivered, or possibly delivered (no answer after the send: it is not sent again, to anyone). 1 = none took it: each
 # clear refusal tries the next name. For a machine whose alerts reach nobody otherwise (a VM with no Slack key and no local lead). It uses this
 # machine's own board credential and types nothing into a pane. Every refusal and unanswered send is in the watch log with the client's reason.
+# Where EVERY name was refused because a VM's board token may send no message, and a kind is given, it is filed as a job
+# alert instead (alert_job).
 : "${SALA_ALERT_MESSAGE_TO:=}"
 : "${SALA_ALERT_SEND_TIMEOUT:=180}"   # above `client.py message`'s own 130 s wait for delivery: a shorter cut would leave a delivered message looking unsent
 _alert_log() { mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$(date -Is)] $*" >> "$SALA_LOG_DIR/salamander-watch.log"; }
@@ -1246,8 +1249,86 @@ _alert_refused() {  # <exit code> <the client's status line> → 0 when the mess
     esac
     return 0   # no status line: the client stopped before it sent
 }
+# THE JOB ALERT. `client.py job-failed <unit> <host> <time> <project>` files a board item for the project; `job-ok`
+# closes it. No text goes into it: the unit says the kind and the session. The server keeps ONE open item per kind,
+# session and host (the epoch is no part of it), and a later alert joins it with nobody told again, so every end of a
+# question or a promise sends its job-ok. $SALA_STATE_DIR/alert-jobs/<kind>.<session> holds the unit while the thing
+# is open; alert_job_over renames it to *.<epoch>.over (no call, so it is safe under a lock) and alert_job_flush
+# sends the job-ok, with the time of the end: the server holds a job-ok older than the item's latest alert.
+_alert_iso_r() { TZ=UTC0 printf -v "$1" '%(%Y-%m-%dT%H:%M:%SZ)T' "$2"; }   # <var> <epoch>
+_alert_job_call() {  # <job-failed|job-ok> <args…> → the client's exit code, ALERT_OUT = what it said
+    local c; c=$(stackshot_client) || { ALERT_OUT="no stackshot client on this machine"; return 1; }
+    ALERT_OUT=$(timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" "$@" </dev/null 2>&1)
+}
+alert_job() {  # <question|promise> <session> → 0 filed (ALERT_UNIT), 1 not (logged)
+    local key f unit="" now at host project rc
+    _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
+    { IFS= read -r unit < "$f"; } 2>/dev/null || :
+    _now_r now; [ -n "$unit" ] || unit="sala-$1.${key:0:60}.$now"
+    ALERT_UNIT=$unit
+    # written before the call: one that is cut off may have arrived, and must still be closed
+    mkdir -p "${f%/*}" && printf '%s\n' "$unit" > "$f" ||
+        { _alert_log "job alert about $2 not filed: ${f%/*} cannot be written"; return 1; }
+    retire_project_of "$2"; project=$RETIRE_PROJ
+    local word='[A-Za-z0-9][A-Za-z0-9._-]{0,59}'   # the server's own shape of a project
+    [[ $project =~ ^$word(/$word){0,2}$ ]] || project=${SALA_JOB_ALERT_FALLBACK:--}
+    _hostname_r host
+    _alert_iso_r at "$now"
+    _alert_job_call job-failed "$unit" "$host" "$at" "$project"; rc=$?
+    [ "$rc" = 0 ] ||
+        { _alert_log "job alert about $2 not filed (exit $rc): $(_lastline "${ALERT_OUT:0:300}")"; return 1; }
+    _alert_log "job alert about $2 filed as $unit (project $project): $(_lastline "${ALERT_OUT:0:200}")"
+}
+alert_job_over() {  # <question|promise> <session> — what the alert was about has ended; nothing when none was filed
+    local key f now; _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
+    [ -e "$f" ] || return 0; _now_r now; mv -f "$f" "$f.$now.over"
+}
+# A job-ok is not sent while its item still stands for something: a newer alert of the session holds it (the .over
+# file goes), or the session waits at a newer question, not told yet (the alert is open again, and that question's
+# end closes it).
+_alert_job_held() {  # <.over file> <unit> → 0 held
+    local m kind u other
+    m=${1%.over}; m=${m%.*}; kind=${m##*/}; kind=${kind%%.*}
+    for u in "${m%/*}/$kind".*; do
+        [[ $u != *.over ]] && { IFS= read -r other < "$u"; } 2>/dev/null && [ "${other%.*}" = "${2%.*}" ] || continue
+        rm -f "$1"; return 0
+    done
+    [ "$kind" = question ] && _alert_waits "${m##*/question.}" && mv -f "$1" "$m"
+}
+_alert_waits() {  # <session key, 60 characters at most> → 0 when the stuck watch has a question of it up
+    awk -F= -v p="s.$1" 'index($1, p) == 1 && $1 ~ /\.hash$/ && $2 != "" && (length(p) == 62 || $1 == p ".hash") {f = 1}
+        END {exit !f}' "$SALA_STATE_DIR/stuck.state" 2>/dev/null
+}
+alert_job_drop() {  # <session> — retired or gone from this machine: nothing here will see its question or promise end
+    alert_job_over question "$1"; alert_job_over promise "$1"
+}
+alert_job_flush() {  # [<question|promise> <session>] → job-ok for what is over (all, or that one's); 1: not all sent
+    local f unit at host now iso rc=0 key="" glob="*"
+    if [ $# = 2 ]; then _key_r key "$2"; glob="$1.${key:0:60}.*"; fi
+    for f in "$SALA_STATE_DIR"/alert-jobs/$glob.over; do
+        [ -e "$f" ] || continue
+        { IFS= read -r unit < "$f"; } 2>/dev/null || continue
+        ! _alert_job_held "$f" "$unit" || continue
+        at=${f%.over}; at=${at##*.}; _now_r now; _hostname_r host; _alert_iso_r iso "$at"
+        if _alert_job_call job-ok "$unit" "$host" "$iso"; then rm -f "$f"; _alert_log "job alert $unit closed"
+        elif [ $(( now - at )) -gt 86400 ]; then
+            rm -f "$f"
+            _alert_log "job alert $unit not closed in a day: close its item by hand: $(_lastline "${ALERT_OUT:0:300}")"
+        else rc=1; _alert_log "job alert $unit not closed, tried again: $(_lastline "${ALERT_OUT:0:300}")"; fi
+    done
+    return $rc
+}
+alert_job_rename() {  # <old> <new> — an open alert follows its session (its unit keeps the old name)
+    local k d="$SALA_STATE_DIR/alert-jobs" old new f from; _key_r old "$1"; _key_r new "$2"
+    for k in question promise; do
+        from="$d/$k.${old:0:60}"
+        for f in "$from" "$from".*.over; do
+            [ ! -e "$f" ] || mv -f "$f" "$d/$k.${new:0:60}${f#"$from"}"
+        done
+    done
+}
 alert_message() {
-    local to c out rc why; local -a names=()
+    local to c out rc why tried=0 vm=0; local -a names=()
     [ -n "$SALA_ALERT_MESSAGE_TO" ] || return 1
     c=$(stackshot_client) || { _alert_log "message about $1 not sent: no stackshot client on this machine"; return 1; }
     IFS=$' \t\n,' read -r -d '' -a names <<<"$SALA_ALERT_MESSAGE_TO"   # read, not an unquoted expansion: no filename expansion
@@ -1256,11 +1337,14 @@ alert_message() {
         out=$(printf '%s\n' "$2" | timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" message "$to" - --sender sala-watch 2>&1); rc=$?
         [ "$rc" != 0 ] || { printf '%s\n' "$to"; return 0; }
         why=$(grep -m1 '^\[[0-9]' <<<"$out" || tail -n 1 <<<"$out"); why=${why:0:200}
+        tried=$((tried + 1)); case "$why" in "[403]"*"not open to a VM's board token"*) vm=$((vm + 1)) ;; esac
         if _alert_refused "$rc" "$why"; then _alert_log "message to $to about $1 was refused (exit $rc): $why"; continue; fi
         _alert_log "message to $to about $1 got no answer (exit $rc): possibly delivered, not sent again: $why"
         printf '%s\n' "$to"; return 0
     done
-    return 1
+    [ -n "${3:-}" ] && [ "$tried" -gt 0 ] && [ "$vm" = "$tried" ] || return 1
+    alert_job "$3" "$1" || return 1
+    printf 'job alert %s\n' "$ALERT_UNIT"
 }
 # pset_tell <id> — tell SALA_PSET_TARGET (a session name, unset = none: a front agent) about the set's session/owner items
 # not told yet, `[for <owner>]` on the first line of the text. A target that is not live changes
@@ -7345,7 +7429,7 @@ watch_state_rename() {  # <old> <new>
 }
 # stuck.state: every field of s.<k> (hash, since, posted, tries, row, pane, sess, …)
 stuck_state_rename() {  # <old> <new>
-    local f="$SALA_STATE_DIR/stuck.state"; [ -r "$f" ] || return 0
+    local f="$SALA_STATE_DIR/stuck.state"; alert_job_rename "$1" "$2"; [ -r "$f" ] || return 0
     _rename_locked "$f.lock" _kv_rekey "$f" "$1" "$2" s
 }
 # salamander-deferred.tsv rows start with the tmux session name; NEW's own row, if any, gives way to OLD's
