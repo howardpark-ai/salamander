@@ -155,13 +155,17 @@ def test_a_retired_letters_old_fleet_state_never_hides_a_live_machine_of_the_sam
     assert "spare-box" in names and "ghost-box" not in names
 
 
-def test_the_puller_decides_online_when_it_and_the_list_disagree():
+def test_a_fresh_list_reading_of_online_beats_a_puller_that_says_offline():
     with world() as w:
         list_file(w, "a", [listed("alpha-box", w.now, online=False), listed("delta-box", w.now, online=True), listed("beta-box", w.now, online=None)])
         d = collect(w)
-    assert online(d, "alpha-box") is True      # machine_state says live; the list says offline
-    assert online(d, "delta-box") is False     # machine_state says offline since 2h; the list says online
+        list_file(w, "a", [listed("delta-box", w.now, age=901, online=True)])
+        stale = collect(w)
+    assert online(d, "alpha-box") is True      # machine_state says live; the list's offline does not overrule it
+    assert online(d, "delta-box") is True      # machine_state says offline since 2h; the list sees it now
+    assert rows(d, "delta-box") == [("claude code", "2.1.5", "latest", "2.1.5")]   # and its row no longer says offline
     assert online(d, "beta-box") is True       # the list has no reading, the puller does
+    assert online(stale, "delta-box") is False
 
 
 def test_the_list_answers_online_only_for_a_machine_with_no_puller_and_only_while_it_is_fresh():
@@ -214,7 +218,7 @@ def test_the_lists_reading_is_online_at_exactly_900_s_and_unknown_at_901_s():
 
 def test_resolve_online_is_the_one_rule_for_the_three_readings():
     fresh, stale = M.ListReading(True, {}, 5.0), M.ListReading(True, {}, 901.0)
-    assert M.resolve_online(M.Signals(False, fresh)) is False and M.resolve_online(M.Signals(True, M.ListReading(False, {}, 5.0))) is True
+    assert M.resolve_online(M.Signals(False, fresh)) is True and M.resolve_online(M.Signals(False, None, True)) is True and M.resolve_online(M.Signals(True, M.ListReading(False, {}, 5.0))) is True
     assert M.resolve_online(M.Signals(None, fresh)) is True and M.resolve_online(M.Signals(None, M.ListReading(None, {}, 5.0))) is None
     assert M.resolve_online(M.Signals(None, stale)) is None and M.resolve_online(M.Signals(None, M.ListReading(True, {}, None))) is None
     assert M.resolve_online(M.Signals(None, None)) is None and M.resolve_online(M.Signals(None)) is None
@@ -510,3 +514,90 @@ def test_every_machines_css_rule_is_scoped_to_its_panel_and_the_page_never_names
     assert len(selectors) > 20 and all(s.startswith("#ov-machines") for s in selectors), [s for s in selectors if not s.startswith("#ov-machines")]
     assert "grid-template-columns: minmax(0, 1fr)" in css   # one card to a row at every width
     assert "overflow-x" not in css and "min-width: 0" in css
+
+
+# ── one card per OS install, and the owner's order ──────────
+
+def sampled(w, name: str, mid: str, ago: float = 60, boot: str = "boot-1", points: list | None = None) -> None:
+    """The machine's health file under `name`, as lib/machinehealth.py writes it, last read `ago` seconds before the world's now."""
+    folder = w.root / "health"
+    folder.mkdir(exist_ok=True)
+    last = {"t": int(w.now - ago), "boot": boot, "mid": mid, "total": 1, "busy": 1, "mem": 1.0}
+    (folder / f"{name}.json").write_text(json.dumps({"schema": 1, "side": "linux", "last": last, "points": points or []}))
+
+
+def names(d: dict) -> list[str]:
+    return [c["name"] for c in d["machines"]["cards"]]
+
+
+def point(at: float, cpu: float) -> list:
+    return [int(at), cpu, 0.0, 1.0, 0.0, 300]
+
+
+def test_two_names_with_one_install_id_are_one_card_under_the_present_name_with_both_histories():
+    with world() as w:
+        old, new = point(w.now - 7200, 5.0), point(w.now - 300, 9.0)
+        sampled(w, "zeta-host", "one", ago=7000, points=[old])   # an old name the follow list still holds
+        sampled(w, "eps-host", "one", points=[new])
+        d = collect(w)
+        kept = (w.root / "health" / "zeta-host.json").is_file()
+    assert names(d) == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host"]
+    assert card(d, "eps-host")["health"]["points"] == [old, new] and card(d, "eps-host")["online"] is True
+    assert kept                                                  # its recorded data stays in the file
+
+
+def test_a_card_named_by_the_name_with_the_older_file_still_draws_the_newer_files_points():
+    with world() as w:
+        old, new = point(w.now - 7200, 5.0), point(w.now - 300, 9.0)
+        sampled(w, "eps-host", "one", ago=7000, points=[old])   # the card's name, not read since the rename
+        sampled(w, "zeta-host", "one", points=[new])
+        d = collect(w)
+    assert card(d, "eps-host")["health"]["points"] == [old, new]
+
+
+def test_two_installs_stay_two_cards_and_so_does_a_copied_install_answering_from_two_boots():
+    with world() as w:
+        sampled(w, "eps-host", "one")
+        sampled(w, "zeta-host", "two")
+        different = collect(w)
+        sampled(w, "zeta-host", "one", boot="boot-2")
+        copied = collect(w)
+    assert "zeta-host" in names(different) and "zeta-host" in names(copied)
+
+
+def test_a_reused_letter_leaves_the_old_name_off_the_page():
+    with world() as w:
+        folder = w.state / "clients" / "fleet" / "c"
+        folder.mkdir()
+        (folder / "machine.json").write_text(json.dumps(machine_json("c", "former-box")))
+        sampled(w, "gamma-box", "new-install")
+        sampled(w, "former-box", "old-install", ago=90000)
+        d = collect(w)
+    assert "former-box" not in names(d) and "gamma-box" in names(d) and len(names(d)) == 6
+
+
+def test_a_machine_read_just_now_is_online_whatever_its_puller_says():
+    with world() as w:
+        sampled(w, "delta-box", "d", ago=60)
+        now = collect(w)
+        sampled(w, "delta-box", "d", ago=3600)
+        earlier = collect(w)
+    assert online(now, "delta-box") is True and online(earlier, "delta-box") is False
+
+
+def test_the_saved_order_rules_a_rename_keeps_its_place_and_a_new_machine_goes_to_the_bottom():
+    with world() as w:
+        sampled(w, "zeta-host", "one", ago=7000)
+        sampled(w, "eps-host", "one")
+        saved = ["zeta-host", "delta-box", "alpha-box"]        # saved while the fifth machine went by its old name
+        d = M.collect(settings(w), toml=TOML, now=w.now, saved_order=saved)
+    assert names(d) == ["eps-host", "delta-box", "alpha-box", "beta-box", "gamma-box"]
+
+
+def test_api_machines_answers_in_the_order_saved_with_put_api_prefs():
+    with world() as w:
+        s = settings(w, state_dir=w.root / "app", claude_dir=w.root / "claude")
+        with TestClient(create_app(s), base_url="http://localhost") as c:
+            assert c.put("/api/prefs", json={"machineOrder": ["delta-box", "alpha-box"]}).status_code == 200
+            got = [x["name"] for x in c.get("/api/machines").json()["machines"]["cards"]]
+    assert got[:3] == ["delta-box", "alpha-box", "beta-box"]
