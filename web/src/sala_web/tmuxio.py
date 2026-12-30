@@ -700,7 +700,8 @@ def focused_option(captured: str) -> int | None:
 # "ctrl+s to change scope · Esc to cancel", the detailed transcript (Ctrl+O) "Showing detailed transcript · ctrl+o to toggle ...".
 # The prompt box's own footer never says either, so the last two non-blank lines (a footer wrapped on a narrow pane runs onto two)
 # are the only place looked in: a line quoted higher up the conversation is not an overlay.
-OVERLAY_FOOTER_RE = re.compile(r"Esc\s+to\s+cancel\s*$|Showing\s+detailed\s+transcript\b")
+# Claude Code 2.1.358 writes these footers in lower case ("tab to amend · esc to cancel"; lib/common.sh reads both)
+OVERLAY_FOOTER_RE = re.compile(r"[Ee]sc\s+to\s+cancel\s*$|Showing\s+detailed\s+transcript\b")
 
 
 def overlay(captured: str) -> bool:
@@ -710,6 +711,10 @@ def overlay(captured: str) -> bool:
     or the transcript view (OVERLAY_FOOTER_RE). False for everything else, a screen where no prompt box can be found
     included: the pane's mod says what the box holds, the screen only refuses."""
     raw = captured.split("\n")
+    # a named session (claude -n, /rename) closes a permission dialog with a rule holding its name (2.1.358): a rule
+    # that ends the screen has no prompt box under it, so it is not one of the box's
+    while raw and (not plain(raw[-1]).strip() or _is_rule(raw[-1]) or TITLED_RULE_RE.fullmatch(plain(raw[-1]).strip())):
+        raw.pop()
     lines = [plain(ln).replace("\u00a0", " ").strip() for ln in raw]
     tail = [ln for ln in lines if ln][-2:]
     if OVERLAY_FOOTER_RE.search(" ".join(tail)):

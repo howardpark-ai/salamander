@@ -370,6 +370,11 @@ class Front:
                     steer.update({k: doc[k] for k in flags if type(doc.get(k)) is bool})
                     if isinstance(box := doc.get("boxText"), str) and len(box) <= BOX_MAX:
                         steer["boxText"] = box
+                if route == "/api/s/{pid:int}/dialog":     # the card says the question changed, or which option it stuck at
+                    if doc.get("changed") is True:
+                        steer["changed"] = True
+                    if isinstance(option := doc.get("option"), str) and option.isdigit() and len(option) == 1:
+                        steer["option"] = option
                 doc = {
                     **steer,
                     "ok": False,
