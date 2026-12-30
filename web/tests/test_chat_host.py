@@ -187,6 +187,28 @@ def test_a_sign_line_typed_at_chat_arrives_in_the_vm_as_words(apps, page, way, t
         assert [x["body"] for x in CS.lines(root, NAME) if x["from"] == "user"] == [text.strip()]
 
 
+@pytest.mark.parametrize("text", TEXTS)
+@pytest.mark.parametrize("way", ["send", "outbox"])
+def test_the_chat_s_machine_takes_an_unmarked_sign_line_and_types_it_as_words(tmp_path, monkeypatch, way, text):
+    """The asker marked nothing: the machine the chat is on decides by itself what is its chat."""
+    monkeypatch.setenv("SALA_PEER_CHAT", "on")
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    (tmp_path / "k").write_text(KEYED["X-Sala-Peer-Key"])
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "k"))
+    pane = fake_pane(monkeypatch)
+    vm = TestClient(make_app(tmp_path / "vm", [(SID, "x")]), headers=KEYED)
+    if way == "send":
+        r = vm.post(f"/api/s/{PID}/send", json={"text": text, "sessionId": SID})
+    else:
+        r = vm.post(f"/api/outbox/{NAME}", json={"text": text})
+    assert r.status_code == 200, r.text
+    until(lambda: pane.submitted)
+    assert pane.submitted == [marked(text)]
+    if way == "outbox":
+        assert r.json()["message"]["text"] in (text, text.strip())
+
+
 def test_another_member_s_chat_never_reaches_the_vm(apps, page, caplog):
     pane = apps[3]
     caplog.set_level(logging.INFO, "sala_web.front")
