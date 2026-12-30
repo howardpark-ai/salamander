@@ -20,7 +20,9 @@ is no message, `lines` drops it, and `turn_mark` reads it for the wheel (turnsta
 
 LINES A TEST SENT. Such a line holds `test`: true, written with it (the send route's `test`) or given later by a control
 line {"kind": "test", "ref": id} (`mark_test`, `sala chat mark-test`), which `lines` folds in and drops. The record is
-kept; the line is not drawn, counted, waited on or taken for the owner's words. A reply or a send of a turn whose every
+kept; the line is not drawn, counted, waited on or taken for the owner's words. A control line with `off`: true takes the
+mark off again (`unmark_test`, `sala chat unmark-test`); of the two the later one wins, over the line's own `test` too.
+Each control line holds `by`, who wrote it. A reply or a send of a turn whose every
 input is marked is written marked too (`_test_turn`); an urgent send never is. It is never guessed from the words.
 
 WHO WRITES. The Stop hook (`write_reply`): the session's final reply. THE CHAT SESSION (SALA_CHAT_SESSION) delivers by `sala chat send` alone: its final reply is stored
@@ -874,18 +876,48 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
         os.close(lock)
 
 
-def mark_test(root: Path, session: str, ids: list[str], zone=None) -> tuple[list[str], int]:
-    """Mark the stored lines `ids` of `session` as a test's (LINES A TEST SENT) and close the open promise of each:
-    (the ids marked now, how many were already). Raises ValueError, with nothing written, when an id is no line of the
-    session."""
+def _named(root: Path, session: str, ids: list[str]) -> dict[str, dict]:
+    """The folded text lines `ids` of `session`. Raises ValueError when an id is no line of the session."""
     have = {r["id"]: r for r in lines(root, session, archive=True) if r.get("kind") == "text"}
     if gone := [i for i in ids if i not in have]:
         raise ValueError(f"no line of this session has the id {', '.join(gone)}")
-    new = [i for i in dict.fromkeys(ids) if not have[i].get("test")]
+    return {i: have[i] for i in ids}
+
+
+def mark_test(root: Path, session: str, ids: list[str], zone=None, by: str = "") -> tuple[list[str], int]:
+    """Mark the stored lines `ids` of `session` as a test's (LINES A TEST SENT) and close the open promise of each:
+    (the ids marked now, how many were already). Raises ValueError, with nothing written, when an id is no line of the
+    session."""
+    have = _named(root, session, ids)
+    new = [i for i, r in have.items() if not r.get("test")]
     for ref in new:
         append(root, session, frm=session, to="user", kind="test", ref=ref, src="mark", zone=zone, strict=True,
-               within=lambda line, stem, ref=ref: PM.void_for(root, session, ref))
-    return new, len(set(ids)) - len(new)
+               extra={"by": by}, within=lambda line, stem, ref=ref: PM.void_for(root, session, ref, PM.TEST))
+    return new, len(have) - len(new)
+
+
+def unmark_test(root: Path, session: str, ids: list[str], zone=None,
+                by: str = "") -> tuple[list[str], int, list[str]]:
+    """Take the test mark off the lines `ids` of `session`: (the ids unmarked now, how many were not marked, the ids
+    whose promise is open again). A promise is opened again where the mark voided it, and opened for a `[pre-answer]`
+    that was written marked and so never had one; a closed one and a refused reply's stay as they are. Raises
+    ValueError as `mark_test`."""
+    have = _named(root, session, ids)
+    new = [i for i, r in have.items() if r.get("test")]
+    again: list[str] = []
+
+    def restore(line: dict, stem: str, old: dict) -> None:
+        if old["status"] != "ok":
+            return
+        opens = old.get("label") == "pre-answer" and old["to"] == "user"
+        opens = opens and (old["src"] == "send" or _has_screen(root, session, stem))
+        if PM.restore_for(root, session, {**old, "test": False}, stem, opens):
+            again.append(old["id"])
+
+    for ref in new:
+        append(root, session, frm=session, to="user", kind="test", ref=ref, src="mark", zone=zone, strict=True,
+               extra={"by": by, "off": True}, within=lambda line, stem, old=have[ref]: restore(line, stem, old))
+    return new, len(have) - len(new), again
 
 
 def find_test(root: Path, session: str, start: str) -> list[tuple[str, str]]:
@@ -1064,8 +1096,14 @@ def _turn_from(raw: list[dict], blocked: bool = False) -> int:
 
 
 def marked_ids(raw: list[dict]) -> set[str]:
-    """The ids of the raw lines `raw` marked as a test's (LINES A TEST SENT)."""
-    return {r["ref"] if r.get("kind") == "test" else r["id"] for r in raw if r.get("kind") == "test" or r.get("test")}
+    """The ids of the raw lines `raw` that are marked as a test's now (LINES A TEST SENT)."""
+    out: set[str] = set()
+    for r in raw:
+        if r.get("kind") == "test":
+            (out.discard if r.get("off") else out.add)(r["ref"])
+        elif r.get("test"):
+            out.add(r["id"])
+    return out
 
 
 def input_ids(raw: list[dict]) -> list[str]:
@@ -1745,7 +1783,8 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
             tail = _stored_tail(fd)
             if _holds(tail, _own_names(root, session), body, ts_ms):
                 return None
-            before = [r for r in tail if (r.get("ts") or 0) <= ts_ms]      # a newer turn's send covers no older reply
+            # a newer turn's send covers no older reply; a mark or unmark counts whenever it was written
+            before = [r for r in tail if (r.get("ts") or 0) <= ts_ms or r.get("kind") == "test"]
             covered = not unsent and _sent_covers(_turn_sends(before, ends=True), body)
             if covered or unsent:
                 to = "sessions"
@@ -1927,7 +1966,7 @@ def _fold(raw: list[dict], unsent: bool | None = None) -> list[dict]:
     """`lines`' control-line folding on the rows `_raw` read: a void line refuses the line it names, a claim line is dropped, the defaults are set."""
     raw = as_read(raw, enabled() if unsent is None else unsent)
     voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
-    tests = {d.get("ref") for d in raw if d.get("kind") == "test"}
+    tests = marked_ids(raw)
     out = []
     for d in raw:
         if d.get("kind") in ("void", "claim", "turn_end", "test"):
@@ -1942,6 +1981,8 @@ def _fold(raw: list[dict], unsent: bool | None = None) -> list[dict]:
             d["status"] = "refused"
         if d["id"] in tests:
             d["test"] = True
+        else:
+            d.pop("test", None)
         if d["from"] == "user" and d["src"] == "hook-prompt" and d.get("kind") == "text" and isinstance(d["body"], str) and looks_delivered(d["body"]):
             d["from"] = "other"      # stored as the owner's before the rules knew it; the file is append-only, so only what is read changes
         out.append(d)

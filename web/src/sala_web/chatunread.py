@@ -120,7 +120,8 @@ def _read(root: Path, session: str) -> dict | None:
         whole = data[:data.rfind(b"\n") + 1]          # a half line at the end is read when it is finished
         raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str) and (r.get("kind") not in ("void", "claim", "test")
                                                               or isinstance(r.get("ref"), str))]
-        memo = {} if kept is None else kept["memo"]
+        # a mark or unmark can change who started a later turn, which the memo's void tests depend on
+        memo = {} if kept is None or any(r.get("kind") == "test" for r in raw[len(kept["raw"]):]) else kept["memo"]
         rows = CS._fold(raw)
         replies = _replies(raw, session, memo, rows)
     except Exception as e:

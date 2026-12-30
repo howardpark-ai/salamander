@@ -183,7 +183,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     from . import chatstore as CS
     from . import chatview as CV
     voided = {d.get("ref") for d in rows if d.get("kind") == "void"}
-    tests = {d.get("ref") for d in rows if d.get("kind") == "test"}
+    tests = CS.marked_ids(rows)
     delivered, is_void, words_of, code_of = CS.looks_delivered, CK.is_void, CV._line_words, CS.chat_code
     ids: list[str] = []
     ts: list[int] = []
@@ -209,9 +209,11 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
             d.setdefault("to", "")
         if d["id"] in voided:
             d["status"] = "refused"
-        if d["id"] in tests:
+        test = d["id"] in tests
+        if test:
             d["test"] = True
-        test = d.get("test")
+        else:
+            d.pop("test", None)
         frm, body = d["from"], d["body"]
         if frm == "user" and d["src"] == "hook-prompt" and kind == "text" and isinstance(body, str) and delivered(body):
             d["from"] = frm = "other"
