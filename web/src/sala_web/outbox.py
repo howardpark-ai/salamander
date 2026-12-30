@@ -54,6 +54,7 @@ from . import chatturns as CT
 from . import clientkind as CK
 from . import slashesc
 from . import transcript as TR
+from .appconst import TEXT_MAX
 
 HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED = "held", "typing", "queued", "delivered", "withdrawn", "failed"
 STATES = (HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED)
@@ -72,7 +73,7 @@ RETAIN_S = 6 * 3600            # a delivered, withdrawn or failed entry stays th
 SETTLE_WATCH_S = 3600      # how long after its failure a message of unknown outcome is looked for in the transcript
 STUCK_TRIES = 4             # failed tries before the page says why a message is held (static/waiting.js, same number)
 MAX_ENTRIES = 200
-MAX_TEXT = 200_000
+MAX_TEXT = TEXT_MAX
 MAX_UNREAD = 1000              # chat-store lines of dropped entries that were never delivered, kept per session (not_read)
 SLACK_MS = 3000                # a transcript line may be stamped this much before the entry's own clock
 
