@@ -991,7 +991,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                               config_doc=config_doc, session_named=_session_named,
                               reads=reads, lane_doc=lane_doc),   # the page's one stream (routes_stream.py)
         # the page's send to a session (routes_send.py)
-        *routes_send.routes(st, settings.state_dir, _session, upload_path, _duplicate, _send_locked,
+        *routes_send.routes(st, settings.state_dir, settings.sala_state_dir, settings.uploads_dir, _session,
+                            upload_path, _duplicate, _send_locked,
                             lambda: LINE_PATIENCE),
         *routes_stop.routes(st, settings, _session, _own_pane, _bang_screen, _readiness, lambda: STOP_WAIT, lambda: SEND_NOW_WINDOW),   # stop a ! command, send the waiting messages now (routes_stop.py)
         *routes_dialog.routes(st, settings, _session, _own_pane),   # the question or dialog card and its answer (routes_dialog.py)

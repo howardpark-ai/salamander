@@ -101,6 +101,8 @@ def all_records(root: Path) -> list[dict]:
 
 def open_for(root: Path, session: str, line: dict, stem: str):
     """Write the open record of the reply `line` (the dict `append` has just stored). Opening the same id twice is one record, left as it stands: a closed one is not opened again. A clause that cannot be made is "" and the record is written all the same: the promise is the reply, not its summary."""
+    if line.get("test"):      # a test's reply leaves no answer waiting
+        return
     try:
         text = clause_of(line.get("body") or "")
     except Exception:      # noqa: BLE001 - the summary is a nicety; the record is not held back by it
@@ -158,7 +160,9 @@ def _asked(root: Path, session: str, line: dict, stem: str) -> dict | None:
         before.append(r)
     if CS.origin_of(before) != "human" or (sent and CS.turn_ended(before)):
         return None
-    found = [r for r in CS.taken_up(before) if r.get("from") == "user" and isinstance(r.get("body"), str)]
+    tests = CS.marked_ids(CS._raw(root, session, stem=stem))
+    found = [r for r in CS.taken_up(before)
+             if r.get("from") == "user" and isinstance(r.get("body"), str) and r["id"] not in tests]
     return {"id": found[-1]["id"], "ts": found[-1].get("ts"), "title": SP.title_of(found[-1]["body"]), "item": PL.item_in(found[-1]["body"])} if found else None
 
 

@@ -75,7 +75,9 @@ EXCHANGED = {
             "POST /api/chat/rendered",
             "POST /api/chat/open",
         },
-        "send keys": {"text", "sessionId", "uploads", "retry", "replace", "sendId"},
+        # "test" came without a new number: only a test sends it, and a side without it refuses the whole send
+        # before a key is typed (routes_send.py, _PEER_KEYS), so nothing goes in unmarked
+        "send keys": {"text", "sessionId", "uploads", "retry", "replace", "sendId", "test"},
     },
 }
 

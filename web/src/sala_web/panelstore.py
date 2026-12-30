@@ -159,7 +159,7 @@ class _Lines:
 def _ask(r: dict) -> str:
     """What the stored line `r` (folded) is to a waiting row (stripproject): "waits" for the chat session's final reply that the chat never showed (`unsent`, and
     neither refused nor marked for the sessions only): it answers nothing; "answers" for a sent answer or urgent message that is not interim; else ""."""
-    if r.get("status") != "ok":
+    if r.get("status") != "ok" or r.get("test"):
         return ""
     if r.get("unsent"):
         return "" if r.get("aside") else "waits"
@@ -183,6 +183,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     from . import chatstore as CS
     from . import chatview as CV
     voided = {d.get("ref") for d in rows if d.get("kind") == "void"}
+    tests = {d.get("ref") for d in rows if d.get("kind") == "test"}
     delivered, is_void, words_of, code_of = CS.looks_delivered, CK.is_void, CV._line_words, CS.chat_code
     ids: list[str] = []
     ts: list[int] = []
@@ -198,7 +199,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     hidden: set[str] = set()      # void_ids: the replies of a turn the owner did not start that have nothing to read
     for d in rows:
         kind = d.get("kind")      # the fold: control lines out, the defaults set, a voided line refused, a delivered message another's
-        if kind == "void" or kind == "claim" or kind == "turn_end":
+        if kind == "void" or kind == "claim" or kind == "turn_end" or kind == "test":
             continue
         if not ("status" in d and "src" in d and "body" in d and "from" in d and "to" in d):
             d.setdefault("status", "ok")
@@ -208,19 +209,22 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
             d.setdefault("to", "")
         if d["id"] in voided:
             d["status"] = "refused"
+        if d["id"] in tests:
+            d["test"] = True
+        test = d.get("test")
         frm, body = d["from"], d["body"]
         if frm == "user" and d["src"] == "hook-prompt" and kind == "text" and isinstance(body, str) and delivered(body):
             d["from"] = frm = "other"
         if kind != "text":      # the screen's reading: text lines alone, and another's message is no line of the thread but says who starts the next turn
             continue
         if frm == "other":
-            by = "other"
+            by = by if test else "other"
             continue
         if frm == "user":
-            by = "human"
-            who, drawn, nothing = "user", d["status"] == "ok", False
+            by = by if test else "human"
+            who, drawn, nothing = "user", d["status"] == "ok" and not test, False
         else:
-            who, drawn = "assistant", d["status"] == "ok" and d["to"] == "user"
+            who, drawn = "assistant", d["status"] == "ok" and not test and d["to"] == "user"
             nothing = isinstance(body, str) and is_void(body, "other")
             if drawn and d["src"] != "send" and by != "human" and nothing:
                 hidden.add(d["id"])
@@ -294,7 +298,7 @@ def _read_lines(root: Path, session: str, tail: dict | None) -> tuple[_Lines, di
     if not data:
         return tail["lines"], tail
     rows = _rows_of(data)
-    if not data.endswith(b"\n") or any(r.get("kind") == "void" for r in rows):
+    if not data.endswith(b"\n") or any(r.get("kind") in ("void", "test") for r in rows):
         return _whole(root, session, path)
     more, by = _cols(CS.as_read(rows, CS.unsent_stands(root, session)), CT._mark_re(""), tail["by"])
     out = tail["lines"] + more

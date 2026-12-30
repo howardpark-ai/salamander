@@ -21,7 +21,9 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from . import chatstore as CS
 from . import tmuxio as T
+from . import tz as TZ
 from .appconst import BOX_MAX, DUP_WINDOW
 from .apphelpers import _cross_origin, _err, logged
 from .peer_guard import attached_refused, chat_on, is_peer, typed_refused
@@ -31,7 +33,7 @@ log = logging.getLogger("sala_web.routes_send")
 PEER_SENDS = "peer-sends.json"      # another machine's send ids: "typing" (it may be in the pane) or "sent"
 PEER_SENDS_MAX = 1000
 _SEND_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
-_PEER_KEYS = {"text", "sessionId", "uploads", "retry", "replace", "sendId"}
+_PEER_KEYS = {"text", "sessionId", "uploads", "retry", "replace", "sendId", "test"}
 
 
 def _peer_again_refused(body: dict) -> str | None:
@@ -75,8 +77,12 @@ def _peer_stopped(s, session_id: str) -> Response | None:
     return None
 
 
-def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_patience) -> list[Route]:
+def routes(st, state_dir, chat_root, uploads_dir, session, upload_path, duplicate, send_locked,
+           line_patience) -> list[Route]:
     sends = state_dir / PEER_SENDS
+
+    def void(name: str, line: str) -> None:
+        CS.safely(CS.append, chat_root, name, frm="user", to=name, kind="void", ref=line, src="web", zone=TZ.zone())
 
     async def send(request: Request) -> Response:
         if _cross_origin(request):
@@ -117,6 +123,9 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
         names = body.get("uploads") or []
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             return _err(400, "bad upload names")
+        test = body.get("test", False)      # a test's line: stored marked before it is typed (chatstore.py)
+        if not isinstance(test, bool):
+            return _err(400, "test is true, false or absent")
         replace = body.get("replace")
         if replace is not None and not isinstance(replace, str):
             return _err(400, "replace must be the text the page saw in the input box")
@@ -149,12 +158,21 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
             repeat = bool(prev and prev[0] == sig and time.monotonic() - prev[1] < DUP_WINDOW and not body.get("force"))
             if repeat and prev[2] is None:
                 return duplicate()
+            marked = None
+            if test:
+                files = [(str(p), p.parent == uploads_dir) for p in paths]
+                marked = CS.enabled() and CS.safely(CS.write_input, chat_root, s.name, text, "web", TZ.zone(), None,
+                                                    files, test=True)
+                if not marked:      # never typed unmarked
+                    return _err(503, "the chat store could not mark the test line; nothing sent", why="unmarked")
             try:
                 if send_id:
                     _mark_send(sends, send_id, "typing")   # before any key: a failure from here on is unknown
                 resp, answered = await send_locked(s, pane, text, paths, prev[2] if repeat else None,
                                                   body.get("retry") is True, replace,
                                                   **({"plain_only": True} if peer else {}))
+                if marked and resp.status_code != 200:      # it did not go in: its line reads as refused
+                    void(s.name, marked)
                 if send_id:
                     _mark_send(sends, send_id, "sent" if resp.status_code == 200 else None)
                 if resp.status_code == 200:
@@ -170,6 +188,8 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
                         st.typed_direct[pane].append({"text": text, "uploads": names, "sentAt": now, "sessionId": s.session_id})
                 return resp
             except T.TmuxError as e:
+                if marked:
+                    void(s.name, marked)
                 return _err(502, f"tmux failed: {e}", why="tmux")
 
     return [
