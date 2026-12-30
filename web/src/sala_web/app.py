@@ -92,6 +92,7 @@ from .old_address import OldAddress
 from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
 from .peer_guard import PeerGuard
+from . import movedaway as MA
 from . import moving as MV
 from . import peers as PR
 from . import vmhosts as VM
@@ -416,9 +417,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return HTMLResponse(html, headers=headers)
 
     async def sessions_page(request: Request) -> Response:
-        # the overview is a view of the main page now; links and bookmarks to /sessions land on it. Relative, so
+        # the list is the Agents page; links and bookmarks to /sessions land on it. Relative, so
         # it resolves against whatever host and path prefix the browser used
-        return routes_pages.moved(request, "overview") or RedirectResponse("./overview", status_code=302)
+        return routes_pages.moved(request, "agents") or RedirectResponse("./agents", status_code=302)
 
     async def manifest(request: Request) -> Response:
         # The web app manifest, at the root: its start_url and scope ("./") resolve against its own URL, so the app
@@ -930,7 +931,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
         awake = {x for s in live for x in (s.session_id, s.agent_id) if x}
         return (set(chat) | asleep) - awake
 
-    collector = PR.Collector(own_ids, moved_ids)
+    def awake_ids() -> set[str]:
+        return {x for s in S.read_live_sessions(settings) for x in (s.session_id, s.agent_id) if x}
+
+    collector = PR.Collector(own_ids, moved_ids, lambda: MA.gone(settings), awake_ids)
+
+    async def address_rows(request: Request) -> list[tuple[str, dict]] | None:
+        if is_peer(request.scope) or not await run_in_threadpool(PR.may_see, owners, request):
+            return None
+        return await collector.address_rows()
 
     async def remote_rows(request: Request, topic: str = "rows") -> tuple[list[dict], dict[str, str]]:
         if is_peer(request.scope) or not await run_in_threadpool(PR.may_see, owners, request):
@@ -969,7 +978,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/tty-auth", owned(tty_auth)),   # what the proxy asks before it hands /tty/ to ttyd (docs/web-proxy.md)
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
-        *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads, remote_rows),   # the read-only JSON APIs (routes_reads.py)
+        *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads, remote_rows, address_rows),   # the read-only JSON APIs (routes_reads.py)
         # other machines' sessions (peers.py; off unless SALA_PEERS_FILE)
         *PR.routes(collector, owners),
         *FT.routes(settings),   # a session's terminal for another machine's page (farterm.py)

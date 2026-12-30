@@ -303,6 +303,7 @@ def says(words: str) -> str:
 SCREENS = [
     ("root", "/", "idle", ""),
     ("lane", "/lane/subscription-2", "idle", ""),
+    ("agents", "/agents", "idle", ""),
     ("machines", "/machines", "idle", ""),
     ("usage", "/usage", "idle", ""),
     ("jobs", "/jobs", "idle", ""),
@@ -633,22 +634,21 @@ def test_the_account_is_read_when_its_menu_opens(served, same_origin_board, brow
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
-def test_the_agents_count_and_fleet_line_stay_current_on_the_machines_tab(served, same_origin_board, browser):
+def test_the_fleet_line_stays_current_on_the_usage_page(served, same_origin_board, browser):
     registry = served["settings"].claude_dir / "sessions"
-    page = Page(browser, served, "/machines")
-    page.until("document.getElementById('ov-n-agents').textContent === '1'", tick=True)
+    page = Page(browser, served, "/usage")
+    page.until("document.getElementById('v3-fleet').textContent.includes('No session')", tick=True)
     other = subprocess.Popen(["sleep", "600"])
     try:
         first = json.loads((registry / f"{os.getpid()}.json").read_text())
         (registry / f"{other.pid}.json").write_text(json.dumps(
             {**first, "pid": other.pid, "sessionId": "other", "name": "other-fake", "status": "waiting", "procStart": S.proc_start(other.pid)}))
-        page.until("document.getElementById('ov-n-agents').textContent === '2'", tick=True)
+        page.until("document.getElementById('v3-fleet').textContent.includes('1 session')", tick=True)
         sent = page.taken()
         assert not sent["/api/overview"] and not sent["/api/sessions"], sent
-        assert "1" in browser.evaluate("document.getElementById('v3-fleet').textContent")
-        browser.evaluate("document.getElementById('ov-tab-sessions').click()")
+        browser.evaluate("go('#sessions'); ''")
         time.sleep(1.0)
-        assert 1 <= page.taken()["/api/overview"] <= 2, "back on the Agents tab its list is read at once, and once more at the stream's word"
+        assert 1 <= page.taken()["/api/overview"] <= 2, "on the Agents page its list is read at once, and once more at the stream's word"
         page.until("document.getElementById('sp-table').textContent.includes('other-fake')")
     finally:
         other.kill()
@@ -688,8 +688,8 @@ def shows(element: str, words: str) -> str:
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
-def test_the_overview_shows_a_new_session_with_no_timer(served, same_origin_board, streams, fast_stream, other_session, browser):
-    page = Page(browser, served, "/")
+def test_the_agents_page_shows_a_new_session_with_no_timer(served, same_origin_board, streams, fast_stream, other_session, browser):
+    page = Page(browser, served, "/agents")
     streams.count(1)
     time.sleep(1.0)   # the open's own words are in
     page.settle()     # the load's own follow-up asks are done
@@ -728,7 +728,7 @@ def test_a_lane_page_follows_its_record_and_leaves_the_topic_with_the_page(serve
     browser.evaluate("window.dispatchEvent(new Event('online'))")
     page.until("window.__told > 0", timeout=5.0)   # the new stream says the record again, and brings it
     assert not page.idle(10)["/api/lanes/{lane}"]
-    browser.evaluate("document.getElementById('ov-tab-sessions').click()")
+    browser.evaluate("go('#sessions'); ''")
     time.sleep(1.0)
     page.taken()
     assert not page.idle(120)["/api/lanes/{lane}"]

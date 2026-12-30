@@ -49,11 +49,14 @@ const SalaPeers = (() => {
     const band = $("#peer-band");
     const machine = view.key.split(":")[1];
     const r = rowOf(view.key);
-    const typing = listing.send && !!r && r.sleeping === undefined;
-    if (band.dataset.key === view.key && band.dataset.typing === String(typing)) return;   // what is typed stays
+    const down = !!r && r.unreachable === true;
+    const typing = listing.send && !!r && !down && r.sleeping === undefined;
+    const how = down ? "down" : String(typing);
+    if (band.dataset.key === view.key && band.dataset.typing === how) return;   // what is typed stays
     band.dataset.key = view.key;
-    band.dataset.typing = String(typing);
-    const line = el("span", { text: tl(typing ? "app.peer.onTyping" : "app.peer.on", { machine }) });
+    band.dataset.typing = how;
+    const line = el("span", { text: down ? tl("app.unreachable.tag")
+      : tl(typing ? "app.peer.onTyping" : "app.peer.on", { machine }) });
     if (!typing) return band.replaceChildren(line);
     const box = el("textarea", { id: "peer-text", rows: "2", maxlength: "4000", "aria-label": tl("app.peer.box") });
     const said = el("span", { class: "peer-said", role: "status" });
@@ -118,7 +121,9 @@ const SalaPeers = (() => {
         if (!same) draw();
         paintHead(v.key);
       } else if (!d && !v.messages) {
-        $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.peer.failed") }));
+        const r = rowOf(v.key);
+        $("#chat").replaceChildren(el("div", { class: "empty", text: r && r.unreachable
+          ? tl("app.unreachable.note", { name: r.name, machine: r.tag || r.machine }) : tl("app.peer.failed") }));
       }
     }
     v.timer = setTimeout(read, EVERY);

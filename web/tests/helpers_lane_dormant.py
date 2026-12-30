@@ -112,7 +112,7 @@ def adv(url):
 
 def open_overview(browser, url, width=390):
     browser.width, browser.height = width, 844
-    browser.open(f"{url}/#sessions")
+    browser.open(f"{url}/#overview")
     if width <= 760:   # a phone folds the lane cards into one chip strip: a tap opens them
         assert wait_for(browser, "document.readyState !== 'loading' && !!document.getElementById('q-strip') && getComputedStyle(document.getElementById('q-strip')).display !== 'none'")
         browser.evaluate("if (!document.getElementById('quota').classList.contains('q-open')) document.getElementById('q-strip').click(); ''")

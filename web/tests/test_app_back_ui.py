@@ -23,6 +23,7 @@ READY = ("typeof nav !== 'undefined' && !!nav.cur && !nav.busy && state.listRead
 CHAT = ("!['board-open', 'overview-open', 'jobs-open'].some((c) => document.body.classList.contains(c))"
         " && location.pathname.endsWith('/chat')")
 OVERVIEW = "document.body.classList.contains('overview-open') && location.pathname.endsWith('/overview')"
+AGENTS = "document.body.classList.contains('overview-open') && location.pathname.endsWith('/agents')"
 JOBS = "document.body.classList.contains('jobs-open') && location.pathname.endsWith('/jobs')"
 SESSION = f"state.selected === '{PEER}' && !document.body.classList.contains('overview-open')"
 CANVAS = "document.body.classList.contains('board-open') && location.href.includes('canvas/7')"
@@ -151,13 +152,15 @@ def test_the_chat_tab_goes_down_to_the_chat_and_back_leaves_from_it(app):
 # 2. a detail goes up to its list, the list where it was left
 def test_back_from_a_session_returns_to_the_list_at_the_same_place(app):
     tap(app.b, "#v3-tab-overview")
-    app.until(OVERVIEW + f" && !!document.querySelector(\"{session_link()}\")", 1)
+    app.until(OVERVIEW, 1)
+    app.b.evaluate("go('#sessions'); ''")   # the Agents page holds the session list; it takes the tab's place
+    app.until(AGENTS + f" && !!document.querySelector(\"{session_link()}\")", 1)
     box = scroller("#main")
     top = app.b.evaluate(f"(() => {{ const e = {box}; e.scrollTop = 60; return e.scrollTop; }})()")
     assert top > 0
     press(app.b, session_link())
     app.until(SESSION, 2)
-    app.back_to(OVERVIEW, 1)
+    app.back_to(AGENTS, 1)
     assert app.b.evaluate(f"{box}.scrollTop") == top
     app.back_to(CHAT, 0)
     app.back_leaves()
@@ -194,7 +197,7 @@ def test_a_board_link_in_the_chat_puts_the_board_under_the_item(app):
 
 # 2, opened by a notification or a link: the parents are there although the page was never on them
 DEEP = {
-    "a session": (f"/s/{PEER}", SESSION, OVERVIEW),
+    "a session": (f"/s/{PEER}", SESSION, AGENTS),
     "a board item": ("/board?/items/a1", board("/items/a1"), board("/")),
     "a canvas": ("/board?/canvas/7", CANVAS, board("/canvas")),
     "a job": ("/jobs/nightly", JOB, JOBS),
@@ -222,7 +225,7 @@ def test_a_reload_keeps_the_stack(app):
     app.until(SESSION, 2)
     app.b.reload(f"{READY} && ({SESSION})")
     app.until(SESSION, 2)
-    app.back_to(OVERVIEW, 1)
+    app.back_to(AGENTS, 1)
     app.back_to(CHAT, 0)
 
 
@@ -331,7 +334,7 @@ def test_a_drawer_opened_before_the_parents_are_there_only_delays_them(app):
     settle(app.b)
     time.sleep(2.5)
     app.back_to(SESSION + " && !document.body.classList.contains('side-open')", 2)
-    app.back_to(OVERVIEW, 1)
+    app.back_to(AGENTS, 1)
     app.back_to(CHAT, 0)
     app.back_leaves()
 
@@ -342,7 +345,7 @@ def test_a_reload_before_the_parents_are_there_still_gets_them(app):
     assert app.b.evaluate("!nav.cur.stack"), "the parents were there before the reload"
     app.b.reload(f"{READY} && ({SESSION})")
     app.until(SESSION, 2)
-    app.back_to(OVERVIEW, 1)
+    app.back_to(AGENTS, 1)
     app.back_to(CHAT, 0)
     app.back_leaves()
 
