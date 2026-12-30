@@ -167,11 +167,13 @@ if [ "$HOMEJOBS" = 1 ]; then
 fi
 [ "$CHECK" = 0 ] || exit 0
 
-# A run again restarts sala-web below: wait for quiet first (lib/webunits.sh). A first install has no sala-web active, so
-# nothing waits; update.sh has waited already.
-. "$ROOT/lib/webunits.sh"
-# shellcheck disable=SC2046  # no commit, or one
-[ "${SALA_QUIET_WAITED:-}" = 1 ] || web_quiet_wait "$(web_quiet_dir)/restart-now" $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
+# A run again (this one has run before: its arguments are kept) restarts sala-web below: wait for quiet first (lib/webunits.sh).
+# update.sh has waited already.
+if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/sala-member/install-args" ] && [ "${SALA_QUIET_WAITED:-}" != 1 ]; then
+  . "$ROOT/lib/webunits.sh"
+  # shellcheck disable=SC2046  # no commit, or one
+  web_quiet_wait "$(web_quiet_dir)/restart-now" $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
+fi
 
 # The home is the other machine: stop here what an earlier run started, before anything below can fail and leave both running the jobs.
 if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
@@ -282,7 +284,6 @@ printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs 
 "$SYSTEMCTL" --user enable --now "${ENABLE[@]}"
 [ "$NODE" = 0 ] || "$SYSTEMCTL" --user enable sala-restore.service
 "$SYSTEMCTL" --user restart sala-web.service sala-member-proxy.service
-web_quiet_done
 # A proxy that cannot start restarts every 5 s, which `systemctl --user --failed` never lists: watch it for longer than one restart.
 proxy() { "$SYSTEMCTL" --user show -p "$1" --value sala-member-proxy.service; }
 restarts=$(proxy NRestarts)

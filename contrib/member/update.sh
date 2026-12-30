@@ -23,6 +23,7 @@ if [ "$(git -C "$ROOT" rev-parse '@{u}')" != "$(cat "$DIR/installed" 2>/dev/null
   export SALA_QUIET_WAITED=1
 fi
 git -C "$ROOT" merge --ff-only --quiet '@{u}'
+[ -z "${SALA_QUIET_WAITED:-}" ] || web_quiet_deployed ${incoming[@]+"${incoming[@]}"}
 [ "$(git -C "$ROOT" rev-parse HEAD)" != "$(cat "$DIR/installed" 2>/dev/null)" ] || exit 0
 mapfile -t args <"$DIR/install-args"
 exec "$ROOT/contrib/member/install.sh" "${args[@]}"

@@ -18,8 +18,8 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 export HOME=$(mktemp -d); mkdir -p "$HOME/bin"; export PATH="$HOME/bin:$PATH"
-export XDG_RUNTIME_DIR="$HOME/run"
-unset TMUX SALA_STATE_DIR SALA_DEPLOY_QUIET_CAP_S SALA_DEPLOY_LOCK_HELD SALA_CONFIG SALA_LOG_DIR SALA_DEPLOY_LOCK_WAIT SALA_DEPLOY_CHECKOUT SALA_SCREEN_SSH XDG_CONFIG_HOME XDG_STATE_HOME
+export XDG_RUNTIME_DIR="$HOME/run" SALA_WEB_RUN_USER="$HOME/run-user"   # never this machine's own records
+unset TMUX SALA_STATE_DIR SALA_DEPLOY_QUIET_CAP_S SALA_DEPLOY_LOCK_HELD SALA_WEB_SOCKET SALA_CONFIG SALA_LOG_DIR SALA_DEPLOY_LOCK_WAIT SALA_DEPLOY_CHECKOUT SALA_SCREEN_SSH XDG_CONFIG_HOME XDG_STATE_HOME
 trap 'rm -rf "$HOME"' EXIT
 export FAKE_LOG="$HOME/calls"
 cat > "$HOME/bin/uv" <<'FAKE'
@@ -349,34 +349,43 @@ DEPLOY_TO=$SIDE deploy
 deploy; [ "$rc" = 0 ] && landed && ok "no DEPLOY_TO: the tip, as before" || bad "pin none: rc=$rc $out"
 
 echo "== the quiet wait: a restart waits while sala is in use"
-Q="$HOME/.local/state/salamander/quiet"; mkdir -p "$Q"
+Q="$HOME/.local/state/salamander/quiet"; R="$XDG_RUNTIME_DIR/sala-web"; mkdir -p "$Q" "$R"   # R: where the web app keeps its records
 web_change() { commit "$1" "web/src/$1.py"; : > "$FAKE_LOG"; }
 ago() { touch -d "@$(( $(date +%s) - $2 ))" "$1"; }   # <file> <seconds ago>
-idle() { rm -f "$Q/typed" "$Q/answering" "$Q/since" "$Q/urgent" "$HOME/tmux-activity"; }
+idle() { rm -f "$R/typed" "$R/answering" "$Q/since" "$Q/urgent" "$HOME/tmux-activity"; }
 timed() { local t0=$SECONDS; deploy "$@"; took=$((SECONDS - t0)); }
 waited() { [ "$rc" = 0 ] && landed && [ "$took" -ge 1 ] && [ "$took" -lt 20 ] && [[ $out == *"$1: waiting for quiet"*"for quiet"*"sala-web.service restarted"* ]]; }
 went() { [ "$rc" = 0 ] && landed && [[ $out != *"waiting for quiet"* ]]; }
 
-idle; web_change typed; ago "$Q/typed" 297; timed
+idle; web_change typed; ago "$R/typed" 297; timed
 waited "someone typed in the last 5 minutes" && ok "typed under 300 s ago: waits, then restarts" || bad "typed: rc=$rc took=$took $out"
-idle; web_change answering; ago "$Q/answering" 57; timed
+idle; web_change answering; ago "$R/answering" 57; timed
 waited "an answer is being produced" && ok "an answer seen under 60 s ago: waits" || bad "answering: rc=$rc took=$took $out"
 idle; web_change tmuxuse; echo "$(( $(date +%s) - 297 ))" > "$HOME/tmux-activity"; timed
 waited "a tmux client was used in the last 5 minutes" && ok "a tmux client used under 300 s ago: waits" || bad "tmux: rc=$rc took=$took $out"
 idle; web_change norecord; deploy
 went && ok "no record: no wait" || bad "no record: rc=$rc $out"
-idle; web_change old; ago "$Q/typed" 400; ago "$Q/answering" 90; echo "$(( $(date +%s) - 400 ))" > "$HOME/tmux-activity"; deploy
+idle; web_change old; ago "$R/typed" 400; ago "$R/answering" 90; echo "$(( $(date +%s) - 400 ))" > "$HOME/tmux-activity"; deploy
 went && ok "old records: no wait" || bad "old: rc=$rc $out"
 
 idle; export SALA_DEPLOY_QUIET_CAP_S=2
-web_change cap; touch "$Q/typed"; timed
-[ "$rc" = 0 ] && landed && [[ $out == *"at most 2 s"*"restarting sala-web anyway"* ]] && [ "$took" -lt 20 ] && [ "$(calls | grep -c restart)" = 1 ] && [ ! -e "$Q/since" ] \
-    && ok "the cap: restarted anyway, says so, and the next wait counts anew" || bad "cap: rc=$rc took=$took $out"
+web_change cap; touch "$R/typed"; timed
+[ "$rc" = 0 ] && landed && [[ $out == *"at most 2 s"*"restarting sala-web anyway"* ]] && [ "$took" -lt 20 ] && [ "$(calls | grep -c restart)" = 1 ] \
+    && ok "the cap: restarted anyway, and says so" || bad "cap: rc=$rc took=$took $out"
 unset SALA_DEPLOY_QUIET_CAP_S
-idle; web_change carried; touch "$Q/typed"; echo "$(( $(date +%s) - 7300 ))" > "$Q/since"; deploy
+idle; web_change carried; touch "$R/typed"; echo "$(( $(date +%s) - 7300 ))" > "$Q/since"; deploy
 went && ok "7200 s counted from an earlier release's first wait: goes at once" || bad "carried: rc=$rc $out"
+idle; web_change lapsed; ago "$R/typed" 297; echo "$(( $(date +%s) - 7300 ))" > "$Q/since"; ago "$Q/since" 1900; timed
+waited "someone typed in the last 5 minutes" && ok "no look for 1800 s: the count starts again" || bad "lapsed: rc=$rc took=$took $out"
 
-idle; web_change urgent1; touch "$Q/typed"
+idle; web_change unset-run; mkdir -p "$SALA_WEB_RUN_USER/sala-web"; ago "$SALA_WEB_RUN_USER/sala-web/typed" 297
+t0=$SECONDS; out=$(env -u XDG_RUNTIME_DIR SALA_DEPLOY_CHECKOUT="$PROD" bash "$ROOT/deploy.sh" 2>&1); rc=$?; took=$((SECONDS - t0))
+waited "someone typed in the last 5 minutes" && ok "a deploy with no XDG_RUNTIME_DIR reads the user's runtime folder" || bad "no runtime dir: rc=$rc took=$took $out"
+rm -f "$SALA_WEB_RUN_USER/sala-web/typed"
+idle; web_change pinned; mkdir -p "$HOME/sock"; ago "$HOME/sock/typed" 297; export SALA_WEB_SOCKET="$HOME/sock/web.sock"; timed; unset SALA_WEB_SOCKET
+waited "someone typed in the last 5 minutes" && ok "SALA_WEB_SOCKET set: the records beside that socket" || bad "pinned socket: rc=$rc took=$took $out"
+
+idle; web_change urgent1; touch "$R/typed"
 bash "$ROOT/lib/webunits.sh" check "$(git -C "$WORK" rev-parse HEAD)"; c1=$?
 bash "$ROOT/lib/webunits.sh" urgent "$(git -C "$WORK" rev-parse --short=12 HEAD)"; c2=$?
 bash "$ROOT/lib/webunits.sh" check "$(git -C "$WORK" rev-parse HEAD)"; c3=$?
@@ -384,25 +393,31 @@ bash "$ROOT/lib/webunits.sh" urgent nothex 2>/dev/null; c4=$?
 [ "$c1 $c2 $c3 $c4" = "75 0 0 2" ] && ok "check is 75 while in use, 0 once the commit is named urgent; a bad name is refused" || bad "commands: $c1 $c2 $c3 $c4"
 commit after-urgent web/src/after.py; deploy
 went && ok "a deploy that brings a commit named urgent goes at once" || bad "urgent: rc=$rc $out"
-idle; : > "$Q/since"; bash "$ROOT/lib/webunits.sh" check; c1=$?
-[ "$c1" = 0 ] && [ ! -e "$Q/since" ] && ok "check with no one there: 0, and the count is dropped" || bad "idle check: $c1"
+! grep -q . "$Q/urgent" && ok "a deployed commit's urgent name is dropped" || bad "urgent left: $(cat "$Q/urgent")"
+idle; bash "$ROOT/lib/webunits.sh" check; c1=$?
+[ "$c1" = 0 ] && ok "check with no one there: 0" || bad "idle check: $c1"
+idle; web_change ahead; touch "$R/typed"
+git -C "$WORK" checkout -q -b later; commit queued lib/queued.sh >/dev/null 2>&1; LATER=$(git -C "$WORK" rev-parse HEAD); git -C "$WORK" checkout -q main
+(sleep 2; bash "$ROOT/lib/webunits.sh" urgent "$LATER") & timed; wait
+[ "$rc" = 0 ] && landed && [[ $out == *"waiting for quiet"*"sala-web.service restarted"* ]] && [ "$took" -lt 20 ] \
+    && ok "a commit named urgent that is not in this deploy ends its wait: it is queued behind" || bad "urgent behind: rc=$rc took=$took $out"
 
-idle; web_change now; touch "$Q/typed"; deploy --now
+idle; web_change now; touch "$R/typed"; deploy --now
 went && ok "--now: no wait" || bad "--now: rc=$rc $out"
-web_change hurry; touch "$Q/typed" "$HOME/.claude/restart-now"; deploy
+web_change hurry; touch "$R/typed" "$HOME/.claude/restart-now"; deploy
 [ "$rc" = 0 ] && landed && [[ $out == *"restarting without waiting"* ]] && [ ! -e "$HOME/.claude/restart-now" ] && ok "the restart-now file: no wait, used up" || bad "hurry file: rc=$rc $out"
-idle; web_change midway; touch "$Q/typed"
+idle; web_change midway; touch "$R/typed"
 (sleep 3; flock -n "$HOME/.claude/deploy.lock" true && : > "$HOME/lock-free"; touch "$HOME/.claude/restart-now") & deploy; wait
 [ "$rc" = 0 ] && landed && [[ $out == *"waiting for quiet"*"restarting without waiting"* ]] && ok "the restart-now file ends a wait already running" || bad "hurry midway: rc=$rc $out"
 [ -e "$HOME/lock-free" ] && ok "the deploy lock is free while it waits" || bad "the lock was held during the wait"
 idle; web_change recheck
-( exec 8>"$HOME/.claude/deploy.lock"; flock 8; sleep 2; ago "$Q/typed" 295; ) &
+( exec 8>"$HOME/.claude/deploy.lock"; flock 8; sleep 2; ago "$R/typed" 295; ) &
 sleep 1; SALA_DEPLOY_LOCK_WAIT=20 timed; wait
 [ "$rc" = 0 ] && landed && [[ $out == *"waiting for quiet"* ]] && ok "in use by the time it had the lock: it looks again and waits" || bad "recheck: rc=$rc took=$took $out"
 
-idle; commit webunits lib/webunits.sh; touch "$Q/typed" "$HOME/.claude/restart-now"; deploy
+idle; commit webunits lib/webunits.sh; touch "$R/typed" "$HOME/.claude/restart-now"; deploy
 [ "$rc" = 0 ] && landed && [[ $out == *"restarting without waiting"* ]] && ok "a change to lib/webunits.sh is one that waits" || bad "webunits: rc=$rc $out"
-idle; commit libonly lib/common.sh; touch "$Q/typed"; deploy
+idle; commit libonly lib/common.sh; touch "$R/typed"; deploy
 went && ok "no restart to come: no wait" || bad "lib only: rc=$rc $out"
 commit docsonly web/docs/note.md; deploy
 went && ok "only documents under web/: no wait" || bad "inert: rc=$rc $out"
@@ -410,16 +425,30 @@ went && ok "only documents under web/: no wait" || bad "inert: rc=$rc $out"
 [ "$rc" = 0 ] && [[ $out != *"waiting for quiet"* ]] && ok "--web never waits" || bad "--web: rc=$rc $out"
 
 idle; web_change before-rollback; deploy; back=$(git -C "$PROD" rev-parse HEAD~1); here=$(git -C "$PROD" rev-parse HEAD)
-web_change held; touch "$Q/typed"; rm -f "$HOME/elock"
+web_change held; touch "$R/typed"; rm -f "$HOME/elock"
 ( exec 8>"$HOME/elock"; flock 8
   SALA_RELEASE_LOCK="$HOME/elock" SALA_DEPLOY_LOCK_HELD=1 SALA_DEPLOY_CHECKOUT="$PROD" timeout 60 bash "$ROOT/deploy.sh" > "$HOME/held.out" 2>&1; echo $? > "$HOME/held.rc" ) &
 for _ in $(seq 100); do grep -q "waiting for quiet" "$HOME/held.out" 2>/dev/null && break; sleep 0.1; done
 out=$(DEPLOY_TO="$back" SALA_RELEASE_LOCK="$HOME/elock" SALA_DEPLOY_CHECKOUT="$PROD" timeout 20 bash "$ROOT/deploy.sh" --rollback 2>&1); rc=$?; wait
-[ "$rc" = 0 ] && [[ $out == *"rolling back beside it"*"rolled back to $back"* ]] && ok "a rollback by hand goes on while a release waits, its engine holding the release lock" || bad "rollback beside a wait: rc=$rc $out"
+[ "$rc" = 0 ] && [[ $out == *"going on beside it"*"rolled back to $back"* ]] && ok "a rollback by hand goes on while a release waits, its engine holding the release lock" || bad "rollback beside a wait: rc=$rc $out"
 [ "$(cat "$HOME/held.rc")" = 1 ] && grep -q "a rollback ran while this deploy waited" "$HOME/held.out" && [ "$(git -C "$PROD" rev-parse HEAD)" = "$back" ] \
     && ok "the waiting deploy then refuses and deploys nothing" || bad "held deploy: rc=$(cat "$HOME/held.rc") $(cat "$HOME/held.out")"
 
-idle; deploy; web_change down; touch "$Q/typed"
+idle; deploy; web_change paused; touch "$R/typed"; rm -rf "$HOME/releases"; mkdir -p "$HOME/releases"; before=$(git -C "$PROD" rev-parse HEAD)
+(sleep 2; echo "PR #1 failed" > "$HOME/releases/queue.paused") &
+t0=$SECONDS; out=$(SALA_RELEASE_LOCK="$HOME/releases/deploy.lock" SALA_DEPLOY_LOCK_HELD=1 SALA_DEPLOY_CHECKOUT="$PROD" timeout 60 bash "$ROOT/deploy.sh" 2>&1); rc=$?; wait
+[ "$rc" = 1 ] && [[ $out == *"the release queue was paused"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$before" ] && [ $((SECONDS - t0)) -lt 20 ] \
+    && ok "the engine pauses its queue (its rollback is coming): the waiting release refuses and lets go" || bad "paused: rc=$rc $out"
+idle; web_change beside; touch "$R/typed"; rm -f "$HOME/elock" "$HOME/held.out"
+( exec 8>"$HOME/elock"; flock 8
+  SALA_RELEASE_LOCK="$HOME/elock" SALA_DEPLOY_LOCK_HELD=1 SALA_DEPLOY_CHECKOUT="$PROD" timeout 60 bash "$ROOT/deploy.sh" > "$HOME/held.out" 2>&1; echo $? > "$HOME/held.rc" ) &
+for _ in $(seq 100); do grep -q "waiting for quiet" "$HOME/held.out" 2>/dev/null && break; sleep 0.1; done
+SALA_RELEASE_LOCK="$HOME/elock" deploy --now; now_rc=$rc; now_out=$out; touch "$HOME/.claude/restart-now"; wait
+[ "$now_rc" = 0 ] && [[ $now_out == *"going on beside it"* ]] && [ "$(cat "$HOME/held.rc")" = 0 ] && landed \
+    && ok "--now by hand goes on beside a waiting release" || bad "--now beside: rc=$now_rc $now_out / $(cat "$HOME/held.out")"
+rm -f "$HOME/.claude/restart-now"
+
+idle; deploy; web_change down; touch "$R/typed"
 printf '#!/bin/bash\necho "systemctl $*" >> "$FAKE_LOG"\n[[ "$*" != *is-active* ]]\n' > "$HOME/bin/systemctl"; deploy
 went && ok "sala-web not running: no wait" || bad "down: rc=$rc $out"
 

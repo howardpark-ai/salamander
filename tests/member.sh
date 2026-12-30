@@ -63,7 +63,7 @@ printf 'proxy-key-for-tests\n' >"$T/secret/proxy.key"; printf 'CERT\n' >"$T/secr
 mkdir -p "$H/.claude"
 printf '{"model": "keep-me", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}\n' >"$H/.claude/settings.json"
 
-run() { env -i HOME="$H" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$@" </dev/null; }
+run() { env -i HOME="$H" XDG_RUNTIME_DIR="$T/run" SALA_WEB_RUN_USER="$T/run" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$@" </dev/null; }
 BASE=(--email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" --mcp-url https://board.example.test/mcp)
 ARGS=("${BASE[@]}" --board acme)
 
@@ -433,7 +433,7 @@ printf '#!/bin/sh\nmkdir -p "$HOME/.config/salamander" && touch "$HOME/.config/s
 "$GIT" init -q -b main "$UP"; commit one; "$GIT" clone -q "$UP" "$CO"
 echo two >"$UP/two"; commit two
 printf '%s\n' --email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert /etc/hosts --tls-key /etc/hosts --board acme >"$UH/.config/sala-member/install-args"
-update() { env -i HOME="$UH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$CO/contrib/member/update.sh" </dev/null >"$T/update" 2>&1; }
+update() { env -i HOME="$UH" XDG_RUNTIME_DIR="$T/run" SALA_WEB_RUN_USER="$T/run" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$CO/contrib/member/update.sh" </dev/null >"$T/update" 2>&1; }
 at() { "$GIT" -C "$1" rev-parse HEAD; }
 was=$(at "$CO"); rm "$T/closed"; update; rc=$?
 is "an update whose install would refuse fails and leaves the checkout where it was" '[ $rc != 0 ] && [ "$(at "$CO")" = "$was" ] && grep -q "belongs to another user" "$T/update"'
@@ -441,17 +441,17 @@ touch "$T/closed"; update; rc=$?
 is "once it would not, the update moves the checkout and installs" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && [ "$(cat "$UH/.config/sala-member/installed")" = "$(at "$UP")" ]'
 [ $rc = 0 ] || sed 's/^/    /' "$T/update"
 # the quiet wait: an update that installs, and an install run again, wait while someone is there (lib/webunits.sh)
-QD="$UH/.local/state/salamander/quiet"; mkdir -p "$QD"; touch "$QD/typed"
-busy() { env -i HOME="$UH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" SALA_DEPLOY_QUIET_CAP_S=2 LANG=C.UTF-8 "$@" </dev/null >"$T/update" 2>&1; }
+QD="$UH/.local/state/salamander/quiet"; mkdir -p "$QD" "$T/run/sala-web"; touch "$T/run/sala-web/typed"
+busy() { env -i HOME="$UH" XDG_RUNTIME_DIR="$T/run" SALA_WEB_RUN_USER="$T/run" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" SALA_DEPLOY_QUIET_CAP_S=2 LANG=C.UTF-8 "$@" </dev/null >"$T/update" 2>&1; }
 echo three >"$UP/three"; commit three; busy "$CO/contrib/member/update.sh"; rc=$?
 is "an update waits for quiet, once, then installs" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && [ "$(grep -c "waiting for quiet" "$T/update")" = 1 ] && grep -q "restarting sala-web anyway" "$T/update"'
 busy "$CO/contrib/member/update.sh"; rc=$?
 is "an update with nothing to install does not wait" '[ $rc = 0 ] && ! grep -q "waiting for quiet" "$T/update"'
-echo four >"$UP/four"; commit four; printf '%s\n' "$(at "$UP")" >"$QD/urgent"; busy "$CO/contrib/member/update.sh"; rc=$?
+echo four >"$UP/four"; commit four; printf '%s %s\n' "$(at "$UP")" "$(date +%s)" >"$QD/urgent"; busy "$CO/contrib/member/update.sh"; rc=$?
 is "an update that brings an urgent commit goes at once" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && ! grep -q "waiting for quiet" "$T/update"'
-rm "$QD/urgent"; mapfile -t again <"$UH/.config/sala-member/install-args"; busy "$CO/contrib/member/install.sh" "${again[@]}"; rc=$?
+rm "$QD/urgent" "$QD/since"; mapfile -t again <"$UH/.config/sala-member/install-args"; busy "$CO/contrib/member/install.sh" "${again[@]}"; rc=$?
 is "an install run again waits for quiet" '[ $rc = 0 ] && grep -q "waiting for quiet" "$T/update"'
-rm -r "$QD"
+rm -r "$QD" "$T/run/sala-web"
 printf '#!/usr/bin/env bash\necho "older install $*" >>"%s/calls"\n' "$T" >"$UP/contrib/member/install.sh"; commit back; : >"$T/calls"; update; rc=$?
 is "an install with no --check is moved to and run, once" '[ $rc = 0 ] && [ "$(at "$CO")" = "$(at "$UP")" ] && [ "$(grep -c "^older install " "$T/calls")" = 1 ] && ! grep -q -- --check "$T/calls"'
 

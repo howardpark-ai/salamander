@@ -33,8 +33,8 @@
 # for a change under web/ (not tests or documents) or to lib/webunits.sh; under the locks it looks again, and lets them go to
 # wait more. --now skips it, and so does the file <state>/restart-now (used up by the deploy that sees it, also one already
 # waiting): the way to hurry a release. --web and --rollback never wait. A release's engine holds its own lock while this
-# waits (release.toml [wait] lock_s covers it): a --rollback by hand goes on beside such a wait, and the waiting deploy then
-# refuses.
+# waits (release.toml [wait] lock_s covers it): a --rollback or --now by hand goes on beside such a wait. After a --rollback, or
+# once the engine pauses its release queue (before a rollback of its own waits for that lock), the waiting deploy refuses.
 #
 # THE SCREEN SERVER (lib/screen.sh; docs/web-proxy.md): off unless SALA_SCREEN_SSH names a second machine that draws the screens. Then
 # a deploy, a run with nothing to deploy and a rollback have the screen server there take main and restart, when one is set up and enabled
@@ -100,7 +100,6 @@ deploy_web() {
     web_legacy_cmd_link "$CO" || return 1   # the old command's link, while the old name's units still exist as aliases
     web_state_merge || { echo "web: the old state directory could not be merged into the new one; sala-web not restarted" >&2; return 1; }
     systemctl --user restart sala-web.service || { echo "web: the restart of sala-web.service failed" >&2; return 1; }
-    web_quiet_done
     echo "web: venv synced (uv sync --frozen in web/), sala-web.service restarted"
     echo "  restarted sala-web.service"   # the release report's `restarted:` list is read from lines of exactly this shape
 }
@@ -162,8 +161,8 @@ take_locks() {
         # [deploy] env); taking it then would wait for the engine itself. Taken after $STATE's lock by hand, the engine takes only this one.
         if [ "${SALA_DEPLOY_LOCK_HELD:-}" = 1 ]; then
             exec {ELFD}>/dev/null
-        elif [ "$MODE" = rollback ] && release_waiting; then
-            echo "a release is waiting for quiet: rolling back beside it; that release then deploys nothing"
+        elif { [ "$MODE" = rollback ] || [ "$NOW" = 1 ]; } && release_waiting; then
+            echo "a release is waiting for quiet: going on beside it"
             exec {ELFD}>/dev/null
         else
             ELOCK="${SALA_RELEASE_LOCK:-$HOME/.local/state/salamander/releases/deploy.lock}"; mkdir -p "$(dirname "$ELOCK")"
@@ -175,12 +174,22 @@ take_locks() {
     fi
 }
 
+# the urgent names whose commit is in HEAD already are done with: left, they would end every wait until they lapse
+prune_urgent() {
+    local u at c
+    [ -r "$QUIET/urgent" ] || return 0
+    while read -r u at; do
+        c="$(g rev-parse --verify --quiet "$u^{commit}" 2>/dev/null)" && g merge-base --is-ancestor "$c" HEAD && web_quiet_deployed "$c" || true
+    done < <(cat "$QUIET/urgent")
+}
+
 # The commits of a deploy that will restart sala-web, one a line; status 1 when this one will not (or would be refused). It
 # changes nothing but origin/main (the fetch).
 restart_commits() {
     local new f web=0
     [ "$(g symbolic-ref --quiet --short HEAD 2>/dev/null)" = main ] && [ -z "$(g --no-optional-locks status --porcelain --untracked-files=no)" ] || return 1
     g fetch --quiet origin main 2>/dev/null || return 1
+    prune_urgent
     new="${DEPLOY_TO:-$(g rev-parse origin/main 2>/dev/null)}"
     [[ "$new" =~ ^[0-9a-f]{40}$ ]] && g merge-base --is-ancestor "$new" origin/main 2>/dev/null && g merge-base --is-ancestor HEAD "$new" 2>/dev/null || return 1
     g cat-file -e "$new:web/pyproject.toml" 2>/dev/null || return 1
@@ -192,6 +201,10 @@ restart_commits() {
 
 if [ "$MODE" = deploy ] && [ "$NOW" = 0 ]; then
     _WEB_QUIET_ROLLED="$(cat "$QUIET/rolled-back" 2>/dev/null || true)"
+    if [ "${SALA_DEPLOY_LOCK_HELD:-}" = 1 ]; then   # the engine's queue pause lies beside its lock
+        pause="${SALA_RELEASE_LOCK:-$HOME/.local/state/salamander/releases/deploy.lock}"; pause="${pause%/*}/queue.paused"
+        [ -f "$pause" ] || _WEB_QUIET_PAUSE="$pause"
+    fi
     while :; do
         if commits="$(restart_commits)"; then
             mark_waiting
@@ -205,6 +218,7 @@ if [ "$MODE" = deploy ] && [ "$NOW" = 0 ]; then
     done
     [ -z "${WFD:-}" ] || exec {WFD}>&-
     ! _web_quiet_rolled_back || refuse "a rollback ran while this deploy waited for quiet; nothing was deployed (deploy again to go forward)"
+    [ -z "${_WEB_QUIET_UNTIL:-}" ] || ! _web_quiet_paused || refuse "the release queue was paused while this deploy waited for quiet (a rollback may be waiting for the lock); nothing was deployed"
 elif [ "$MODE" = deploy ] || [ "$MODE" = rollback ] || [ "$MODE" = screen ]; then
     take_locks
 fi
@@ -382,5 +396,6 @@ if [ $install = 1 ]; then "$CO/install.sh" {DLFD}>&- {ELFD}>&- 2>&1 | sed 's/^/ 
 if [ $web = 1 ]; then deploy_web {DLFD}>&- {ELFD}>&- || failed_after_ff "the web step failed"; fi
 # every step passed: this commit is the last good one
 record_good "$(g rev-parse HEAD)"
+prune_urgent
 screen_update "$(g rev-parse HEAD)" {DLFD}>&- {ELFD}>&-
 echo "$summary${SCREEN_NOTE:+; $SCREEN_NOTE}"
