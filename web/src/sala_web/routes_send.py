@@ -108,7 +108,10 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
                 body["text"] = ""      # attachments alone: nothing else is typed
             elif refused := typed_refused(body["text"]):
                 return _err(400, refused)
-            if stopped := _peer_stopped(s, body["sessionId"]):
+            # a send id already seen is answered from its record below, whatever the session does now: the first try's
+            # own words may be what opened the dialog, and "nothing typed" would be false
+            seen = "sendId" in body and body["sendId"] in _sends(sends)
+            if not seen and (stopped := _peer_stopped(s, body["sessionId"])):
                 return stopped
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
         names = body.get("uploads") or []
@@ -129,15 +132,15 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
             return _err(409, "session has no tmux pane on record", why="noPane")
         lock = st.send_locks.setdefault(pane, asyncio.Lock())
         async with lock:
-            if peer:      # read again: a send queued here may have waited through a /clear or a new dialog
-                s = session(request)
-                if stopped := _peer_stopped(s, body["sessionId"]):
-                    return stopped
             send_id = body.get("sendId") if peer else None
             if send_id and (known := _sends(sends).get(send_id)):
                 if known == "sent":
                     return duplicate()
                 return _err(409, "it may already have been typed there; look before sending it again", why="unknown")
+            if peer:      # read again: a send queued here may have waited through a /clear or a new dialog
+                s = session(request)
+                if stopped := _peer_stopped(s, body["sessionId"]):
+                    return stopped
             # the same message to the same pane within DUP_WINDOW seconds is a double submit: refuse the copy. A
             # dialog answer is a copy only while the same dialog is still open or the input box is back ("1" twice
             # to two dialogs in a row is two answers), so that check waits for the capture in _send_locked.
