@@ -490,7 +490,7 @@ def test_a_draft_with_its_indents_and_markers_survives_a_reload(served, browser)
     enter(browser, shift=True)
     typed(browser, "c")
     assert sel(browser)["text"] == "- a\n  - b\n  - c"
-    key_js = "localStorage.getItem('salaweb.draft.' + %s)" % json.dumps(NAME)
+    key_js = "localStorage.getItem('salaweb.sessionDraft.' + %s)" % json.dumps(NAME)
     browser.evaluate("new Promise((r) => setTimeout(r, 600))")  # saved 400 ms after the last keystroke
     assert browser.evaluate(key_js) == "- a\n  - b\n  - c"
     browser.reload(CHAT_READY)
@@ -628,7 +628,7 @@ def test_a_draft_with_numbers_as_they_were_typed_is_not_renumbered_by_a_reload(s
     draft = "1. a\n  5. b\n7. c"
     put(browser, draft, len(draft))
     typed(browser, "!")
-    key_js = "localStorage.getItem('salaweb.draft.' + %s)" % json.dumps(NAME)
+    key_js = "localStorage.getItem('salaweb.sessionDraft.' + %s)" % json.dumps(NAME)
     browser.evaluate("new Promise((r) => setTimeout(r, 600))")  # saved 400 ms after the last keystroke
     assert browser.evaluate(key_js) == draft + "!"
     browser.reload(CHAT_READY)

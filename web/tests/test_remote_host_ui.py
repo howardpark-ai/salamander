@@ -4,9 +4,11 @@ stub of fetch and EventSource in the page; all values are invented."""
 
 from __future__ import annotations
 
+import json
 
 from conftest import advanced_on
 from helpers_board_items_ui import wait_for
+from sala_web import owner as OW
 
 HOST = "box-b"
 STUB = """
@@ -95,6 +97,42 @@ def test_the_agents_table_opens_the_remote_row_on_its_own_machine(served, browse
     assert browser.evaluate(f"{link}.textContent") == served["name"]
     browser.evaluate(f"{link}.click()")
     assert wait_for(browser, "document.querySelector('#chat').textContent.includes('words from the other machine')")
+
+
+def test_what_is_kept_of_another_machines_session_is_its_own_and_its_403_removes_nothing(
+        served, browser, monkeypatch):
+    monkeypatch.setattr(OW.Owner, "email_of", lambda self, request: "alex@example.test")
+    advanced_on(served)
+    name = served["name"]
+    key = f"{name}@{HOST}"
+    refusing = """const under = window.fetch; window.fetch = (u, o) => String(u).includes("api/search")
+      ? Promise.resolve(new Response("{}", { status: 403 })) : under(u, o);"""
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB + refusing})
+    browser.width = 1280
+    browser.open(f"{served['url']}/s/{name}")
+    browser.wait_ready()
+    assert wait_for(browser, f"state.byName.has({key!r}) && !!composerOwner?.id")
+    browser.evaluate("setText('for this machine'); saveDraft()")
+    browser.evaluate(f"selectSession({key!r})")
+    assert wait_for(browser, "document.querySelector('#chat').textContent.includes('words from the other machine')")
+    browser.evaluate("setText('for the other one'); saveDraft(); dispatchEvent(new Event('pagehide'))")
+
+    views = json.loads(browser.evaluate("localStorage.getItem('salaweb.lastShown')"))["views"]
+    far = [v for v in views.values() if v["session"] == key]
+    assert far and all(v["id"].endswith(f"@{HOST}") for v in far), views
+    assert all(not v["id"].endswith(f"@{HOST}") for v in views.values() if v["session"] == name), views
+    records = json.loads(browser.evaluate("localStorage.getItem('salaweb.draftOf')"))
+    local, other = (records[f"salaweb.sessionDraft.{n}"]["id"] for n in (name, key))
+    assert other.endswith(f"@{HOST}") and not local.endswith(f"@{HOST}")
+    assert browser.evaluate(f"SalaDrafts.read({name!r}, [{other!r}])") is None
+    assert browser.evaluate(f"SalaDrafts.read({key!r}, [{local!r}])") is None
+
+    browser.evaluate(f"fetch('api/search?q=a&host={HOST}').then(() => '')")
+    assert browser.evaluate(f"SalaDrafts.read({name!r}, [{local!r}])") == "for this machine"
+    assert browser.evaluate("!!localStorage.getItem('salaweb.lastShown')")
+    browser.evaluate("fetch('api/search?q=a').then(() => '')")
+    assert browser.evaluate("!localStorage.getItem('salaweb.draftOf') && !localStorage.getItem('salaweb.lastShown')")
 
 
 NOTES = """

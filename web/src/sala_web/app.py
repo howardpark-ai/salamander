@@ -1091,7 +1091,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     role_gate = [Middleware(ScreenOnly)] if screen else []   # before any sign-in or handler (screenrole.py)
     # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after
     # it (access.py)
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(routes_pages.NameWho, email_of=owners.email_of), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version

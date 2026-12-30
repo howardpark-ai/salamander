@@ -40,6 +40,8 @@ def routes(st, owned) -> list[Route]:
         events = DL.events_of(body)
         if isinstance(events, str):
             return _err(400, events)
+        if request.path_params["kind"] == "timing":
+            events = TD.with_server(events)
         async with st.debug_lock:
             try:
                 await run_in_threadpool(log.append, events)

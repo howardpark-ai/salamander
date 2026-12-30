@@ -56,7 +56,7 @@ def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, 
     browser.evaluate("document.querySelector('#input').focus(); ''")
     browser.send("Input.insertText", {"text": "draft 초안 kept"})
     assert browser.evaluate(COMPOSER_TEXT) == "draft 초안 kept"
-    key = "localStorage.getItem('salaweb.draft.' + %s)" % json.dumps(NAME)
+    key = "localStorage.getItem('salaweb.sessionDraft.' + %s)" % json.dumps(NAME)
     browser.evaluate("new Promise((r) => setTimeout(r, 600))")  # saved 400 ms after the last keystroke
     assert browser.evaluate(key) == "draft 초안 kept"
     loaded = browser.evaluate("document.querySelector('meta[name=sala-web-version]').content")

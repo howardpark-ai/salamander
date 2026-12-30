@@ -667,7 +667,7 @@ def test_a_list_draft_comes_back_drawn_and_a_switch_leaves_no_undo(served, brows
     enter(browser, shift=True)
     typed(browser, "b")
     browser.evaluate("new Promise((r) => setTimeout(r, 600))")   # saved 400 ms after the last key
-    key_js = "localStorage.getItem('salaweb.draft.' + %s)" % json.dumps(NAME)
+    key_js = "localStorage.getItem('salaweb.sessionDraft.' + %s)" % json.dumps(NAME)
     assert browser.evaluate(key_js) == "- a\n- b"                 # the draft is the plain markdown
     browser.reload(CHAT_READY)
     s = browser.evaluate(STATE)

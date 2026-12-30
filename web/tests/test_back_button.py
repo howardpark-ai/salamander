@@ -619,7 +619,7 @@ def type_text(browser, text: str) -> None:
 
 
 def drafted(name: str, text: str) -> str:
-    return f"localStorage.getItem('salaweb.draft.{name}') === {json.dumps(text)}"
+    return f"localStorage.getItem('salaweb.sessionDraft.{name}') === {json.dumps(text)}"
 
 
 SPY_SEND = spy_send()
@@ -627,36 +627,37 @@ SPY_SEND = spy_send()
 
 def test_unsent_text_is_kept_per_session_and_the_composer_is_emptied_on_a_switch(served, browser):
     open_app(browser, served, f"#s={A}")
-    type_text(browser, "draft for A 초안")
-    assert wait_for(browser, drafted(A, "draft for A 초안"), 3.0)   # saved a moment after the last keystroke
+    type_text(browser, "draft for A unsent")
+    assert wait_for(browser, drafted(A, "draft for A unsent"), 3.0)   # saved a moment after the last keystroke
     # to B: A's text is kept, the box is empty (it would have been sent to B), B has its own
     open_drawer(browser)
     tap(browser, row(B))
     assert browser.evaluate("getText()") == "" and browser.evaluate("!!document.querySelector('#composer-editor .cm-placeholder')")
-    assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{A}')") == "draft for A 초안"
+    assert browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{A}')") == "draft for A unsent"
     type_text(browser, "text for B")
     open_drawer(browser)
     tap(browser, row(A))   # and back: A's text is back, B's kept
-    assert browser.evaluate("getText()") == "draft for A 초안"
-    assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{B}')") == "text for B"
+    assert browser.evaluate("getText()") == "draft for A unsent"
+    assert browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{B}')") == "text for B"
     # the Overview round trip: the text is kept while it is shown and back after
     open_drawer(browser)
     tap(browser, "#sidebar a.v3-nav[href='overview']")
-    assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{A}')") == "draft for A 초안" and browser.evaluate("getText()") == ""
+    assert browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{A}')") == "draft for A unsent"
+    assert browser.evaluate("getText()") == ""
     to_agents(browser)
     tap(browser, table(A))
-    assert browser.evaluate("getText()") == "draft for A 초안"
+    assert browser.evaluate("getText()") == "draft for A unsent"
     # a closed app: the tab's sessionStorage gone, the text still there after a reload
     browser.evaluate("sessionStorage.clear(); ''")
-    reload(browser, "!!state.current && getText() === 'draft for A 초안' && !document.getElementById('send').disabled")
-    assert browser.evaluate("getText()") == "draft for A 초안"
+    reload(browser, "!!state.current && getText() === 'draft for A unsent' && !document.getElementById('send').disabled")
+    assert browser.evaluate("getText()") == "draft for A unsent"
     # the button sends it; the draft is gone from the session and from storage, and does not come back
     settle(browser)
     browser.settle("document.getElementById('send')")   # the button is tapped at the centre of where it is: not while a late font re-flows the page
     browser.evaluate(SPY_SEND)
     tap(browser, "#send")
-    assert wait_for(browser, "__sent.length === 1 && __sent[0].text === 'draft for A 초안'", 5.0), browser.evaluate("window.__sent")
-    assert browser.evaluate("getText()") == "" and browser.evaluate(f"localStorage.getItem('salaweb.draft.{A}')") is None
+    assert wait_for(browser, "__sent.length === 1 && __sent[0].text === 'draft for A unsent'", 5.0), browser.evaluate("window.__sent")
+    assert browser.evaluate("getText()") == "" and browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{A}')") is None
     open_drawer(browser)
     tap(browser, row(B))
     assert browser.evaluate("getText()") == "text for B"   # B's draft: still B's alone
@@ -665,19 +666,14 @@ def test_unsent_text_is_kept_per_session_and_the_composer_is_emptied_on_a_switch
     assert browser.evaluate("getText()") == ""
 
 
-def test_a_draft_emptied_by_hand_is_dropped_and_one_of_the_first_build_is_carried_over(served, browser):
+def test_a_draft_emptied_by_hand_is_dropped_and_a_long_one_is_capped(served, browser):
     open_app(browser, served, f"#s={A}")
     type_text(browser, "x")
     assert wait_for(browser, drafted(A, "x"), 3.0)
     browser.evaluate("selectOffsets(0, 1); ''")   # emptied by hand: the character selected and deleted
     key(browser, "Backspace", 8)
     assert browser.evaluate("getText()") == ""
-    assert wait_for(browser, f"localStorage.getItem('salaweb.draft.{A}') === null", 3.0)
-    # the first build kept it in this tab's sessionStorage, once
-    browser.evaluate(f"sessionStorage.setItem('salaweb.draft.{A}', 'from before'); ''")
-    reload(browser, "getText() === 'from before'")
-    assert browser.evaluate(f"sessionStorage.getItem('salaweb.draft.{A}')") is None
-    assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{A}')") == "from before"
+    assert wait_for(browser, f"localStorage.getItem('salaweb.sessionDraft.{A}') === null", 3.0)
     # capped, text only
     browser.evaluate("setText('y'.repeat(25000)); saveDraft(); ''")
-    assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{A}').length") == 20000
+    assert browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{A}').length") == 20000
