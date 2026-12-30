@@ -377,6 +377,25 @@ kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; rm -f "$HOME/.claude/ses
 "$SALA" rename --sync >/dev/null 2>&1
 [ "$(renames)" = $((r0 + 1)) ] && [ "$(typed)" = "$t0" ] && ok "rename --sync: a claude still under '$BT' is renamed to $NS through the mod, nothing typed" \
     || bad "sync restore: heard $(tail -1 "$HEARD") / typed $(typed) vs $t0 / $(tail -2 "$SALA_LOG_DIR/salamander-rename.log" 2>/dev/null)"
+BST="$SALA_LOG_DIR/salamander-branch-restore.state"
+# no pane-map row: nothing is sent
+cp "$SALA_SIDECAR" "$HOME/map.kept"; awk -F'\t' -v s="$NS" '$1!=s' "$HOME/map.kept" > "$SALA_SIDECAR"
+r0=$(renames); "$SALA" rename --sync >/dev/null 2>&1
+[ "$(renames)" = "$r0" ] && ok "rename --sync: no pane-map row: the branch title stays" || bad "sync with no row: $(tail -1 "$HEARD")"
+cp "$HOME/map.kept" "$SALA_SIDECAR"
+# another conversation: the old record under the branch title is not the pane's claude (the pane shell's pid stands for it); the pane's own claude is inside its grace
+ROW="$HOME/.claude/sessions/$NC.json"; cp "$ROW" "$HOME/row.kept"; SH=$(tmux display -p -t "$NP" '#{pane_pid}')
+python3 -c 'import json,sys,time; f,o=sys.argv[1:3]; d=json.load(open(f)); e=dict(d, pid=int(sys.argv[3]), sessionId="ffffffff-0000-4000-8000-00000000000f"); d["startedAt"]=int(time.time()*1000); json.dump(d,open(f,"w")); json.dump(e,open(o,"w"))' "$ROW" "$HOME/.claude/sessions/$SH.json" "$SH"
+r0=$(renames); "$SALA" rename --sync >/dev/null 2>&1
+[ "$(renames)" = "$r0" ] && ok "rename --sync: a title on another conversation than the pane's claude: nothing sent" || bad "sync acted on another claude: $(tail -1 "$HEARD")"
+rm -f "$HOME/.claude/sessions/$SH.json"; cp "$HOME/row.kept" "$ROW"
+# no mod: nothing is pushed, the failure is remembered and not asked again before its time
+rm -f "$RUN/$UN.json" "$BST"; h0=$(heard_n); "$SALA" rename --sync >/dev/null 2>&1
+[ "$(heard_n)" = "$h0" ] && [ "$(awk -F'\t' -v u="$UN" '$1==u {print $4}' "$BST")" = 600 ] && ok "rename --sync: no mod: nothing pushed, next try in 10 min" || bad "no mod: heard $(tail -1 "$HEARD") / $(cat "$BST" 2>/dev/null)"
+stamp "$RUN" "$UN"; r0=$(renames); "$SALA" rename --sync >/dev/null 2>&1
+[ "$(renames)" = "$r0" ] && ok "rename --sync: inside the backoff nothing is sent" || bad "backoff ignored: $(tail -1 "$HEARD")"
+awk -F'\t' -v OFS='\t' '{$3=0; print}' "$BST" > "$BST.t" && mv -f "$BST.t" "$BST"; "$SALA" rename --sync >/dev/null 2>&1
+[ "$(renames)" = $((r0 + 1)) ] && ! grep -q "$UN" "$BST" && ok "rename --sync: past the backoff it is sent, and the row is dropped" || bad "after backoff: heard $(tail -1 "$HEARD") / $(cat "$BST" 2>/dev/null)"
 
 echo "mod: $([ "$fail" = 0 ] && echo pass || echo FAIL)"
 exit $fail

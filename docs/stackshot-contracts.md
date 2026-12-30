@@ -1428,6 +1428,14 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   one row per session: `<tmux session> TAB <conversation uuid> TAB <name> TAB <folder>`. stackshot reads the first two
   columns, and only for a registry record whose name is the CLI's branch title ("Branched session (Branch N)"): the record
   is reported under the row's tmux session. A uuid on no row or on two names nothing.
+- **Live-name rule**: a name another live registry record on that machine carries is not given again; that record keeps its
+  branch title. Two live sessions are never reported under one name by this read.
+- **The title**: exactly `Branched session`, `Branched session (Branch)` or `Branched session (Branch N)`. A name that only
+  starts with those words is one someone chose, and neither repo replaces it.
+- **Owners**: sala `lib/common.sh` (the pane-map ledger, `ledger_write`; `branch_title`), `lib/rename.sh` (`--sync`, which
+  takes the name back). stackshot `stackshot/fleet/puller.py` (`_named_by_fleet_tool`).
+- **Absent or changed**: with no file, an unreadable one or no row for the uuid, stackshot reports the registry's own name,
+  as before this version. A change to the file's path or to its first two columns bumps the version.
 - **Test**: `tests/client_scenario.py` in stackshot (section 6c).
 - **Stable**: the first two columns.
 
