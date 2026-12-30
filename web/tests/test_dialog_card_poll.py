@@ -100,6 +100,7 @@ const run = async (how) => {
     markRead: nothing, persistHeld: nothing, settleHeld: nothing, setConn: nothing, liveSoon: nothing,
     setStatus: nothing, refreshSessions: nothing, followRename: nothing, selectSession: nothing,
     paintSleeping: nothing, waking: new Map(), renameAsked: new Set(), SalaWaiting: { tick: nothing },
+    movedAway: { listed: nothing },
     SalaHost: { hostOf: () => 'vm-a' }, isAway: () => false, isSleeping: () => false,
     updateHeader: (s) => { state.current = s; window.SalaQuestionCard.sync(s); },
   };
