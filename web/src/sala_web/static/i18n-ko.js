@@ -571,6 +571,8 @@ window.SALA_I18N_KO = {
   "mc.follow.unreported": "\uc5c5\ub370\uc774\ud2b8 \uc815\ubcf4 \uc5c6\uc74c",
   "mc.hl.title": "\uc9c0\ub09c 24\uc2dc\uac04",
   "mc.hl.wsl": "WSL \uae30\uc900",
+  "mc.move.label": "{name} \uce74\ub4dc \uc774\ub3d9: \ub04c\uac70\ub098 \uc704\u00b7\uc544\ub798 \ud654\uc0b4\ud45c \ud0a4\ub97c \ub204\ub974\uc138\uc694",
+  "mc.move.tip": "\ub04c\uc5b4\uc11c \uc21c\uc11c \ubcc0\uacbd (\ud734\ub300\ud3f0\uc740 \uae38\uac8c \ub204\ub974\uae30)",
   "mc.hl.none": "CPU\u00b7\uba54\ubaa8\ub9ac \uae30\ub85d\uc774 \uc544\uc9c1 \uc5c6\uc2b5\ub2c8\ub2e4",
   "mc.hl.cpu": "CPU",
   "mc.hl.min": "{m}\ubd84",
