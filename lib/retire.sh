@@ -397,6 +397,7 @@ if [ -n "$(ledger_row "$name")" ]; then
 fi
 [ -z "$mapuuid" ] || sleeping_clear "$mapuuid"   # its sleeping marker with it (common.sh, THE SLEEPING SESSIONS): a later session must not read as asleep
 lane_drop "$name" || true   # its lane row with it (common.sh, lanes): a later session of the same name starts on the default
+alert_job_drop "$name" || true   # an open alert about it is closed (common.sh, the job alert)
 agent_key_drop "$name"      # its agent key revoked and its files deleted (common.sh, agent keys); a failure is one line in the lanes log, never a stop
 model_drop "$name" || true  # its model row too (common.sh, models): a later session of the same name takes its transcript's
 "$SALA_BIN" snapshot --now && echo "'$name': resurrect snapshot taken (a reboot will not restore the pane)"

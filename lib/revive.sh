@@ -716,6 +716,7 @@ folder_plan() {
 }
 
 if [ "$SELF_WORKER" = 1 ]; then
+    ! name_left_out "$(tmux display -p -t "$SELF_PANE" '#{session_name}' 2>/dev/null)" || exit 0   # the invoking pane is another machine's: the sweep counted it left out
     [ "$DRY" = 1 ] || echo "[$(date -Is)] self-worker: waiting for pane $SELF_PANE to go idle"
     pane_exists() { tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qxF "$1"; }
     # every abort here is unattended: say it out loud, never only in the log (a background watch-loop in the invoking pane
@@ -1227,7 +1228,7 @@ verify_pane() {
 
 ROWS=(); NOREL=(); SLEEPING=(); while IFS= read -r line; do [ -n "$line" ] && ROWS+=("$line"); done < <(ordered_panes)
 # phase 1: check
-T0=$(date +%s); D1=0; D2=0; D3=0; N=0; ELIG=(); RESUMED=(); nclaude=0; nshell=0; nwould=0; CWD_END=""
+T0=$(date +%s); D1=0; D2=0; D3=0; N=0; LEFT_OUT=0; ELIG=(); RESUMED=(); nclaude=0; nshell=0; nwould=0; CWD_END=""
 for line in ${ROWS[@]+"${ROWS[@]}"}; do
     IFS='|' read -r pane sess win title cmd panepid cwd <<<"$line"; label="$sess:$win"
     [ -n "$ONLY" ] && ! only_has "$sess" && continue
@@ -1238,6 +1239,7 @@ for line in ${ROWS[@]+"${ROWS[@]}"}; do
     # skipped-failed, not in the set's count. It has its own line in the plan and the summary, `sleeping`, apart from SALA_NO_RELAUNCH's.
     is_sleeping "$sess" && { SLEEPING+=("$(sleeping_line "$label")"); continue; }
     no_relaunch "$sess" && { NOREL+=("$(no_relaunch_line "$label")"); continue; }
+    name_left_out "$sess" && { LEFT_OUT=$((LEFT_OUT+1)); continue; }   # another machine's (common.sh, THE NAMES THIS MACHINE STARTS): no row, no count
     [ -n "${SALA_SKIP_PANE:-}" ] && [ "$pane" = "$SALA_SKIP_PANE" ] && { OK+=("$label: invoking pane — the driver relaunches it once idle"); continue; }
     N=$((N+1)); run_job "$TMPD/1.$N" check_pane "$pane" "$sess" "$win" "$title" "$cmd" "$panepid" "$cwd"
 done
@@ -1248,6 +1250,7 @@ for ((i=1; i<=N; i++)); do
 done
 if [ "$DRY" = 1 ]; then echo "[$(date -Is)] phase 1 (check): $N pane(s) → $nwould would be relaunched, ${#OK[@]} current, ${#SKIPPED[@]} skipped, in $(( $(date +%s) - T0 ))s${SLEEPING[0]:+; ${#SLEEPING[@]} sleeping}"
 else D1=$(( $(date +%s) - T0 )); echo "[$(date -Is)] phase 1 (check): $N pane(s) → $nclaude claude + $nshell shell to relaunch, ${#OK[@]} current, ${#SKIPPED[@]} skipped, in ${D1}s${NOREL[0]:+; ${#NOREL[@]} not relaunched (SALA_NO_RELAUNCH)}${SLEEPING[0]:+; ${#SLEEPING[@]} sleeping}"; fi
+[ "$LEFT_OUT" = 0 ] || echo "left out: $LEFT_OUT session(s) this machine's start lists leave to another machine"
 # phase 2: close
 if [ "$nclaude" -gt 0 ]; then
     T1=$(date +%s); closed=0
@@ -1391,7 +1394,7 @@ if [ -n "$SET" ] && ! set_has "$SET" && { [ "$SET_KIND" = Recycle ] || [ "$START
     nback=0; for l in ${UPDATED[@]+"${UPDATED[@]}"} ${REVIVED[@]+"${REVIVED[@]}"}; do case "$l" in *"⤷ told:"*) ;; *) nback=$((nback+1));; esac; done
     outs=" "; for e in ${RETRY[@]+"${RETRY[@]}"}; do IFS='|' read -r _ s _ <<< "$e"; outs="$outs$s "; done
     for s in ${DEFS[@]+"${DEFS[@]}"}; do outs="$outs$s "; done
-    [ -n "${SALA_SET_SELF:-}" ] && [ "$SET_KIND" = Recycle ] && selfsess=$(tmux display -p -t "$SALA_SET_SELF" '#{session_name}' 2>/dev/null) && outs="$outs$selfsess "
+    [ -n "${SALA_SET_SELF:-}" ] && [ "$SET_KIND" = Recycle ] && selfsess=$(tmux display -p -t "$SALA_SET_SELF" '#{session_name}' 2>/dev/null) && { ! name_left_out "$selfsess" || selfsess=""; } && outs="$outs$selfsess "
     kv=(); for s in $outs; do case " ${kv[*]-} " in *" out=$s "*) ;; *) kv+=("out=$s");; esac; done
     for l in ${SKIPPED[@]+"${SKIPPED[@]}"}; do
         b=$(hold_bullet_sess "${l%%:*}" "${l#*: }") || b=$(set_bullet "$l")   # a held pane in the one short form (common.sh, hold_bullet)
@@ -1401,6 +1404,7 @@ if [ -n "$SET" ] && ! set_has "$SET" && { [ "$SET_KIND" = Recycle ] || [ "$START
     for l in ${UPDATED[@]+"${UPDATED[@]}"}; do case "$l" in *" · paused at "*) kv+=("paused=${l%%:*}: paused at ${l##* · paused at }");; esac; done   # THE PAUSE: the panes this sweep paused (the set did not exist yet when they were)
     kv+=("src=$(flag_src)" "fscope=${ONLY:-all}")   # the flag (common.sh, "recycle sets"): its source, and its scope - every live pane, or the --only list
     [ -n "${SALA_FLAG_ROUTINE:-}" ] && kv+=("routine=1")   # raised by the watchdog (an automatic CLI update): may close one pane short (common.sh, _set_short_pane)
+    [ -z "${SALA_OP_ID:-}" ] || kv+=("op=$SALA_OP_ID")   # the queued operation that made it (common.sh, _set_op_posts)
     kv+=("force=$FORCE")   # what the straggler's deferred row carries when the flag closes one short
     kv+=("why=$(relaunch_kind)" "took=$(( $(date +%s) - T0 ))" "timing=check ${D1}s · close ${D2}s · resume ${D3}s")   # why: which relaunch this is, for the waiting flag
     set_create "$SET" "$SET_KIND" "$SET_SCOPE" $(( nback + ${#SKIPPED[@]} + $([ -n "$selfsess" ] && echo 1 || echo 0) )) "$nback" "$CURRENT_VER" "$([ "$SET_KIND" = Revive ] && echo 1 || echo 0)" "${kv[@]}"

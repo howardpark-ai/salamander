@@ -373,7 +373,8 @@ sq_send() {  # <headline> [bullet…] → the notify command's exit code (sala_p
 # has waited SALA_ALERT_MESSAGE_AFTER seconds, whatever became of the post. The watch's tick only writes it down (sq_tell, under the stuck lock);
 # `sala watch --tell` sends it outside that lock, in its own unit, so a send that hangs holds up neither the lock nor a post. A clear refusal is tried
 # again that much later, SALA_ALERT_MESSAGE_TRIES times in all. .told is the hash of the question claimed or told, .telltries "<hash>:<refusals>",
-# .tellnext the time of the next try.
+# .tellnext the time of the next try. A job alert (common.sh alert_job) is closed once the question has gone:
+# sq_settle marks it over and `sala watch --tell` sends the job-ok.
 : "${SALA_ALERT_MESSAGE_AFTER:=300}"; : "${SALA_ALERT_MESSAGE_TRIES:=12}"
 SQ_TELL_DIR="$SALA_STATE_DIR/tell.d"
 sq_tell() {  # <session> <key prefix> <claude pid> <hash> <since>
@@ -387,8 +388,10 @@ sq_tell() {  # <session> <key prefix> <claude pid> <hash> <since>
     url=$(session_url "$1" "$(registry_field "$3" bridgeSessionId 2>/dev/null | grep -v '^null$')")
     mkdir -p "$SQ_TELL_DIR" && printf '%s\n' "$4" "$1" "$2" "[sala watch] $1 has waited $(( (now - $5) / 60 )) min at a question in its terminal" ${url:+"$url"} > "$SQ_TELL_DIR/$2"
 }
-_sq_tell_claim() {  # <key prefix> <hash> — under the stuck lock: the question still stands and nobody has it; claimed before the send, so a sender that dies sends nothing twice
-    [ "$(sq_get "$1.hash")" = "$2" ] && [ "$(sq_get "$1.told")" != "$2" ] && sq_set "$1.told" "$2"
+# claimed before the send, so a sender that dies sends nothing twice
+_sq_tell_claim() {  # <key prefix> <hash> <token> — under the stuck lock: the question still stands and nobody has it
+    [ "$(sq_get "$1.hash")" = "$2" ] && [ "$(sq_get "$1.told")" != "$2" ] &&
+        sq_set "$1.told" "$2" && sq_set "$1.claim" "$3"
 }
 _sq_tell_refused() {  # <key prefix> <hash> <session> — under the stuck lock
     local t n=0
@@ -398,19 +401,34 @@ _sq_tell_refused() {  # <key prefix> <hash> <session> — under the stuck lock
     if [ "$n" -ge "$SALA_ALERT_MESSAGE_TRIES" ]; then sq_set "$1.tellnext" ""; sq_log "stuck: the message about $3 was refused $n times: given up for this question"
     else sq_set "$1.told" ""; sq_set "$1.tellnext" $(( $(date +%s) + SALA_ALERT_MESSAGE_AFTER )); sq_log "stuck: the message about $3 was not sent: tried again in $SALA_ALERT_MESSAGE_AFTER s"; fi
 }
+# What a send finds once it is over, filed or not (a job-failed that failed may have arrived). A session still at a
+# question keeps the alert; one renamed meanwhile (the claim's token now under another key) takes it along; else the
+# question has ended. Never matched by what the screen showed: two sessions can show one dialog from the same tick on.
+_sq_tell_ended() {  # <key prefix> <session> <token> — under the stuck lock
+    local k2
+    [ -z "$(sq_get "$1.hash")" ] || return 0
+    k2=$(awk -F= -v t="$3" '$1 ~ /\.claim$/ && $2 == t {print substr($1, 1, length($1) - 6); exit}' \
+        "$SQ_STATE" 2>/dev/null)
+    if [ -n "$k2" ]; then alert_job_rename "$2" "${k2#s.}"; else alert_job_over question "$2"; fi
+}
 sq_tell_run() {  # `sala watch --tell`: sends what the ticks wrote down; the stuck lock is held only to claim and to record
-    local f hash sess k text to
+    local f hash sess k text to claim rc
+    alert_job_flush   # first: an ended question's job-ok goes before the next one's job-failed
     for f in "$SQ_TELL_DIR"/*; do
         [ -e "$f" ] || continue
         { IFS= read -r hash; IFS= read -r sess; IFS= read -r k; text=$(cat); } < "$f"
         rm -f "$f"
-        ( flock -w 30 8 || exit 1; _sq_tell_claim "$k" "$hash" ) 8>>"$SQ_STATE.lock" || continue
-        if to=$(alert_message "$sess" "$text"); then
+        claim="${BASHPID:-$$}.$RANDOM.$RANDOM"; rc=0
+        ( flock -w 30 8 || exit 1; _sq_tell_claim "$k" "$hash" "$claim" ) 8>>"$SQ_STATE.lock" || continue
+        to=$(alert_message "$sess" "$text" question) || rc=1
+        ( flock -w 30 8 || exit 0; _sq_tell_ended "$k" "$sess" "$claim" ) 8>>"$SQ_STATE.lock"
+        if [ "$rc" = 0 ]; then
             ( flock -w 30 8 || exit 0; sq_set "$k.tellnext" ""; sq_log "stuck: told $to about $sess" ) 8>>"$SQ_STATE.lock"
         else
             ( flock -w 30 8 || exit 0; _sq_tell_refused "$k" "$hash" "$sess" ) 8>>"$SQ_STATE.lock"
         fi
     done
+    alert_job_flush
 }
 sq_log() { if declare -F wlog >/dev/null 2>&1; then wlog "$@"; else echo "[$(date -Is)] $*" >> "${WLOG:-$SALA_LOG_DIR/salamander-watch.log}"; fi; }   # the watch's own log, from the hook too
 # sq_compose <session> <claude pid> <summary> → SQ_HL and SQ_B (the post's headline and bullets): the one wording of the 90 s
@@ -485,6 +503,7 @@ sq_settle() {  # <session> <key prefix> — the pane shows no question any more:
     fi
     [ -z "$(sq_get "$k.tellnext")" ] || sq_log "stuck: $sess left its question before the message about it could be sent"
     sq_drop "$k"
+    alert_job_over question "$sess"   # after the drop: a flush that runs now must not read the question as still up
     [ -z "$row" ] || { sq_set "$k.row" "$row"; sq_set "$k.board" "$board"; }
     [ -z "$bpend" ] || { sq_set "$k.bpend" "$bpend"; sq_set "$k.bpendn" "$bpendn"; }
     [ -z "$row$bpend" ] || { sq_set "$k.pane" "$pane"; sq_set "$k.sess" "$sess"; }

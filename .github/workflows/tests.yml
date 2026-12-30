@@ -201,6 +201,15 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then git fetch -q --no-tags --depth=1 origin main; base=FETCH_HEAD   # sala's queue, a push to queue/**
           else base=HEAD^1; fi
           uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py --base "$base"
+      - name: type check and lint of the web app, only new findings fail (web/tools/lint/check.py; when web/ or .github/ changed)
+        if: ${{ !cancelled() && env.RUN == 'true' }}   # a finding outside web/ does not hide one inside it
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then base=FETCH_HEAD; else base=HEAD^1; fi   # FETCH_HEAD: main, fetched by the step above
+          if git diff --quiet "$base" HEAD -- web .github; then echo "nothing under web/ or .github/ changed"; exit 0; fi
+          python3 -I .github/scripts/combine_parts.py   # web/README.md, which web/pyproject.toml reads
+          cd web
+          npm ci --prefix tools/lint --no-audit --no-fund
+          uv run --frozen --with ruff==0.17.8 --with mypy==2.5.0 python tools/lint/check.py
   suites-shard:
     # The shell suites, tests/*.sh, in two shards that run side by side. Each runs its share of the suites, dealt by their recorded
     # times (tests/run.sh --shard K/N → .github/scripts/deal.py, tests/timings.json: SHARDING BY RECORDED TIMES above), the longest first,
@@ -324,7 +333,7 @@ jobs:
           tools: tmux ttyd caddy chrome
           python: "3.14"
           uv: "true"
-      - name: what the web app needs (uv; node for the syntax check of its scripts; npm for their type check and lint)
+      - name: what the web app needs (uv; node for the syntax check of its scripts)
         if: steps.plan.outputs.run == 'true'
         run: |
           for t in uv node npm; do command -v "$t" >/dev/null || { echo "missing on the runner: $t"; exit 1; }; done
@@ -352,12 +361,6 @@ jobs:
         if: matrix.shard == 1 && steps.plan.outputs.run == 'true'
         working-directory: web
         run: find src -name '*.js' -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0 | xargs -0 -r -n1 node --check
-      - name: type check and lint of the web app, only new findings fail (web/tools/lint/check.py; shard 1 only)
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.plan.outputs.run == 'true' }}   # a failed test does not hide a new finding
-        working-directory: web
-        run: |
-          npm ci --prefix tools/lint --no-audit --no-fund
-          uv run --frozen --with ruff==0.17.8 --with mypy==2.5.0 python tools/lint/check.py
       - name: the board inside the chat answers a finger's tap (the board is stackshot's main; only the shard dealt the file)
         if: ${{ !cancelled() && steps.plan.outputs.board == 'true' }}   # last, so it skips no other step; an earlier failure does not skip it
         working-directory: web

@@ -44,6 +44,8 @@ recycles was counted back in only one and the other set stayed open. Now:
   (only for the job's newest flag), ✅ the flag cleared, ⚠️ closed at n/N (a partial clear).
   A post names each pane held back on a line of its own, except that panes held for the same reason are one line with a count once more than
   5 share it (`all N sessions were relaunched 4-16 min ago on <version>: each rests 30 min, then sala relaunches it`); 5 or fewer keep their names.
+  A set made by a queued recycle or revive (`sala op`) sends no "closed at n/N" of its own while that operation has not ended: the operation's one post names
+  the panes given up. Its progress posts, and a closure after the operation ended, are sent as usual.
 - **The job is the newest flag's run**: `sets/current.recycle` names it, one retry worker serves it, the deferred list keeps one
   row per pane (repointed at the newest flag). A flag raised while the job is at 30/40 reads 0/40 against the new flag (the 30
   relaunch again), the same job carries on, and the older flag clears by its own condition.

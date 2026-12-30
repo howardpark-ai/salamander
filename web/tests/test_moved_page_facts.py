@@ -42,7 +42,7 @@ def shown(monkeypatch, row: dict, send: bool = True, other: str | None = None) -
     c._kept[PEER] = (PR.time.monotonic(), [PR.clean_row(row)])
     if other:
         c._other[PEER] = other
-    [got] = c.session_rows()
+    [got] = c.session_rows(PR.Local())
     return got
 
 
@@ -183,7 +183,7 @@ def test_the_chat_view_s_row_read_has_the_vm_row_a_held_message_waits_on(tmp_pat
     (settings.sala_state_dir / "sessions.json").write_text(json.dumps({"sessions": {AGENT: REGISTRY[0]}}))
     monkeypatch.setattr(PR, "may_see", lambda owners, request: True)
     listed = [row(), row(name="bea", sessionId=OTHER, agentId=OTHER), row(name="cy", sessionId="c", agentId="c")]
-    monkeypatch.setattr(PR.Collector, "session_rows", lambda self: [dict(r) for r in listed])
+    monkeypatch.setattr(PR.Collector, "session_rows", lambda self, local: [dict(r) for r in listed])
     page = TestClient(create_app(settings))
 
     def read(query: str) -> list[str]:

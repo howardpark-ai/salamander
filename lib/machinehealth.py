@@ -42,6 +42,7 @@ KEEP_S = 48 * 3600
 CPU_LIMIT = 50.0
 MEM_LIMIT = 10.0
 SSH_TIMEOUT = 30
+HOLD_S = 1800               # how long a login that gave no reading is left alone
 MAX_BYTES = 1024 * 1024
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -222,27 +223,50 @@ def targets(setting) -> list[tuple[str, str | None]]:
     return out
 
 
-def _ask(target: str, command: str) -> tuple[int | None, str]:
+def _ask(target: str, command: str, opts: tuple[str, ...] = ()) -> tuple[int | None, str]:
     """`command` on `target` ("" = `sh -s` here) with the PROBE on stdin: (exit code, stdout); (None, "") when it could not run."""
-    argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, command] if target else ["sh", "-s"]
+    argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *opts, "--", target, command] if target else ["sh", "-s"]
     try:
-        r = subprocess.run(argv, input=PROBE, capture_output=True, text=True, errors="replace", timeout=SSH_TIMEOUT)
+        r = subprocess.run(argv, input=PROBE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace",
+                           timeout=SSH_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None, ""
     return r.returncode, r.stdout if r.returncode == 0 else ""
 
 
-def probe(target: str) -> str:
+def probe(target: str, hold: Path | None = None) -> str:
     """The PROBE's output from `target` ("" = here); "" when it did not answer. ssh's own messages are not kept: they name addresses.
     A Windows machine's ssh login answers with a Windows command interpreter, where `sh` fails: when the other side was reached and the
     command failed (ssh's own failure is 255), the probe is asked of a WSL distribution that is already running. A stopped WSL is left
-    stopped (no reading): started for each sample it would boot and shut down again between two, and no two readings would share a boot."""
-    rc, out = _ask(target, "sh -s")
-    if not target or rc in (None, 0, 255):
-        return out
-    running = _ask(target, "wsl.exe --list --running --quiet")[1].replace("\0", "").splitlines()  # wsl.exe writes UTF-16
-    distro = next((ln.strip() for ln in running if NAME_RE.fullmatch(ln.strip())), None)
-    return _ask(target, f"wsl.exe -d {distro} -e sh -s")[1] if distro else ""
+    stopped (no reading): started for each sample it would boot and shut down again between two, and no two readings would share a boot.
+    Every login is a logon on the other machine, so the commands share one connection, and a login that gave no reading writes
+    `hold`, which keeps the machine from being asked again for HOLD_S."""
+    if not target:
+        return _ask("", "sh -s")[1]
+    try:
+        if hold and time.time() - hold.stat().st_mtime < HOLD_S:
+            return ""
+    except OSError:
+        pass
+    with tempfile.TemporaryDirectory(prefix="mh-") as tmp:
+        sock = os.path.join(tmp, "c")
+        opts = ("-o", f"ControlPath={sock}", "-o", f"ControlPersist={SSH_TIMEOUT}")
+        try:
+            rc, out = _ask(target, "sh -s", ("-M", *opts))  # -M: this login opens the shared connection
+            if rc in (None, 0, 255):
+                return out
+            running = _ask(target, "wsl.exe --list --running --quiet", opts)[1].replace("\0", "").splitlines()  # wsl.exe writes UTF-16
+            distro = next((ln.strip() for ln in running if NAME_RE.fullmatch(ln.strip())), None)
+            out = _ask(target, f"wsl.exe -d {distro} -e sh -s", opts)[1] if distro else ""
+            if hold:
+                if out:
+                    hold.unlink(missing_ok=True)
+                else:
+                    hold.touch()
+            return out
+        finally:
+            if os.path.exists(sock):
+                _ask(target, "", ("-o", f"ControlPath={sock}", "-O", "exit"))
 
 
 def sample(dry: bool = False) -> int:
@@ -266,7 +290,9 @@ def sample(dry: bool = False) -> int:
 
         def one(item: tuple[str, str | None]) -> bool:
             name, target = item
-            raw = parse(probe(target), time.time()) if target is not None else None
+            path = doc_path(folder, name)
+            hold = folder / f".{path.stem}.hold" if path else None
+            raw = parse(probe(target, hold), time.time()) if target is not None else None
             if not raw:
                 return False
             try:

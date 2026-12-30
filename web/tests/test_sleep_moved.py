@@ -1,8 +1,8 @@
 """A session put to sleep for a move into a VM (`sala op sleep --only NAME --for-move VM`, the mark in `<sleep
-dir>.moving/`) is not woken by the page, and a message held for it from before is sent to its conversation
-once that runs in the VM.
+dir>.moving/`) is not woken by the page, and a message held for it from before stays held: it is never typed into
+the session in the VM.
 
-The pane is a made-up screen (helpers_outbox_send.py); the VM is a stand-in for the two peer reads.
+The pane is a made-up screen (helpers_outbox_send.py); the VM is a stand-in for the peer read and send.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from helpers_outbox_send import NAME, PANE, SID, env, until  # noqa: F401  (the fixture)
+from helpers_outbox_send import NAME, PANE, SID, env  # noqa: F401  (the fixture)
 
 from sala_web import peers as PR
 from sala_web import sessions as S
@@ -35,7 +35,7 @@ def moved(env, rows: list, sent: list):
     async def listing(self):
         return {"rows": list(rows)}
 
-    async def send(self, key, text):
+    async def send(self, key, text, user):
         sent.append((key, text))
         return 200, {"ok": True}
 
@@ -49,7 +49,7 @@ def test_the_page_does_not_wake_it(env):
     assert r.status_code == 409 and "not woken here" in r.json()["error"], r.text
 
 
-def test_a_message_held_from_before_the_move_goes_to_the_session_in_the_vm(env):
+def test_a_message_held_from_before_the_move_is_not_sent_to_the_session_in_the_vm(env):
     rows: list = []
     sent: list = []
     moved(env, rows, sent)
@@ -59,9 +59,9 @@ def test_a_message_held_from_before_the_move_goes_to_the_session_in_the_vm(env):
     time.sleep(0.4)
     assert (m["state"], m["reason"]) == ("held", "asleep") and sent == []
     rows.append({"machine": "vm-a", "sessionId": SID, "key": "vm-a:x", "sleeping": None})
-    assert until(lambda: [x["state"] for x in env.msgs()] == ["delivered"])
     time.sleep(0.4)
-    assert sent == [("vm-a:x", "before the move")] and env.pane.submitted == []
+    assert [x["state"] for x in env.msgs()] == ["held"]
+    assert sent == [] and env.pane.submitted == []
 
 
 def test_the_watch_never_wakes_it_for_a_waiting_line(tmp_path):

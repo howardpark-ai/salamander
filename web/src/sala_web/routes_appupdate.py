@@ -121,7 +121,7 @@ def routes(settings: Settings, owned) -> list[Route]:
         try:
             meta = await run_in_threadpool(read_latest, folder)
         except ValueError as e:
-            log.warning("app update: latest.json is no publication: %s", e)
+            log.warning("app update: latest.json is no publication: %s", type(e).__name__)
             return _reply(503, BROKEN)
         if meta is None:
             return _reply(404, NONE_PUBLISHED)
@@ -133,7 +133,7 @@ def routes(settings: Settings, owned) -> list[Route]:
         try:
             meta = await run_in_threadpool(read_latest, folder)
         except ValueError as e:
-            log.warning("app update: latest.json is no publication: %s", e)
+            log.warning("app update: latest.json is no publication: %s", type(e).__name__)
             return _reply(503, BROKEN)
         if meta is None:
             return _reply(404, NONE_PUBLISHED)

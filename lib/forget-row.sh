@@ -62,6 +62,7 @@ ledger_write retire "$name" || die "'$name': no tmux session, and its pane-map r
 [ -z "$ouuid" ] || sleeping_clear "$ouuid"   # a sleeping session's marker goes with its row (common.sh, THE SLEEPING SESSIONS); no marker: nothing to do
 lane_drop "$name" || true
 model_drop "$name" || true
+alert_job_drop "$name" || true
 echo "'$name': no tmux session — its pane-map row removed (nothing killed, no /exit, nothing archived on claude.ai)"
 echo "forgot '$name'${ouuid:+; the transcript stays — bring the conversation back with: claude --resume $ouuid}"
 retire_drop_agent "$name" "$proj" "${psrc:-}"

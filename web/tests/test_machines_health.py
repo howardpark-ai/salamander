@@ -103,10 +103,26 @@ def test_a_stopped_wsl_is_not_started(tmp_path, monkeypatch):
     assert log.read_text().splitlines() == ["sh -s", "wsl.exe --list --running --quiet"]
 
 
+def test_a_login_that_gave_no_reading_is_left_alone_for_a_while(tmp_path, monkeypatch):
+    log = fake_windows(tmp_path, monkeypatch, [])
+    hold = tmp_path / ".alpha-box.hold"
+    assert H.probe("alpha-box", hold) == "" and H.probe("alpha-box", hold) == ""
+    assert len(log.read_text().splitlines()) == 2
+    os.utime(hold, (0, 0))
+    (tmp_path / "running").write_bytes("Distro\r\n".encode("utf-16-le"))
+    assert H.probe("alpha-box", hold) and not hold.exists()
+
+
 def test_a_machine_ssh_cannot_reach_is_asked_once(tmp_path, monkeypatch):
     log = fake_ssh(tmp_path, monkeypatch, "exit 255")
     assert H.probe("alpha-box") == ""
     assert log.read_text().splitlines() == ["sh -s"]
+
+
+def test_a_machine_ssh_cannot_reach_is_not_held(tmp_path, monkeypatch):
+    fake_ssh(tmp_path, monkeypatch, "exit 255")
+    H.probe("alpha-box", tmp_path / "hold")
+    assert not (tmp_path / "hold").exists()
 
 
 def test_record_adds_points_and_drops_old_ones(tmp_path):
@@ -136,7 +152,7 @@ def test_one_machines_failed_write_does_not_stop_the_others(tmp_path, monkeypatc
     values = {"SALA_MACHINE_HEALTH_DIR": str(tmp_path)}
     monkeypatch.setattr(H, "_lib", lambda *a: type("F", (), {"sala_setting": values.get}))
     monkeypatch.setattr(H, "targets", lambda setting: [("alpha-box", ""), ("beta-box", "")])
-    monkeypatch.setattr(H, "probe", lambda target: reading(busy=1, idle=1))
+    monkeypatch.setattr(H, "probe", lambda target, hold=None: reading(busy=1, idle=1))
     assert H.sample() == 0
     assert H.read_doc(tmp_path / "beta-box.json")["side"] == "linux"
     assert "1 of 2 read; not read: alpha-box" in capsys.readouterr().out

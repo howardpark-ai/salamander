@@ -49,7 +49,7 @@ def send_core(st, settings):
         try:
             st.cleared_log.append(s.name, text)
         except OSError as e:
-            log.warning("send: could not keep the text cleared from %s's input line: %s", s.name, e)
+            log.warning("send: could not keep the text cleared from %s's input line: %s", s.name, type(e).__name__)
         log.info("send: %s %d characters from %s's input line (kept in %s)", doing, len(text), s.name, OB.CLEARED_FILE)
 
     async def _replace_box(s: S.Session, pane: str, captured: str, box_text: str, replace: str) -> Response | None:

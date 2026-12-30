@@ -12,21 +12,37 @@
   if (!host || !/^\d+$/.test(pid) || !sid) { state.textContent = tl("term.remote.none"); return; }
   const at = new URL(`../api/s/${pid}/tty?host=${encodeURIComponent(host)}&sid=${encodeURIComponent(sid)}`, location.href);
   at.protocol = at.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(at);
-  ws.onmessage = (e) => {
-    const d = JSON.parse(e.data);
-    const atEnd = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 20;
-    screen.textContent = d.screen;
-    if (atEnd) screen.scrollTop = screen.scrollHeight;
-    state.textContent = d.input ? host : tl("term.remote.readOnly", { host });
-    box.disabled = !d.input;
+  // A socket a restart closes is opened again for KEEP_MS, as a tap is kept (address.js), before it says it is gone. What
+  // was typed and not yet sent is dropped: the pane it was typed at may not be what comes back.
+  const KEEP_MS = 20000, AGAIN_MS = 2000;
+  let ws, downAt = 0, queued = "";
+  const open = () => {
+    ws = new WebSocket(at);
+    ws.onmessage = (e) => {
+      const d = JSON.parse(e.data);
+      const atEnd = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 20;
+      screen.textContent = d.screen;
+      if (atEnd) screen.scrollTop = screen.scrollHeight;
+      state.textContent = d.input ? host : tl("term.remote.readOnly", { host });
+      box.disabled = !d.input;
+      if (downAt) box.focus();   // disabling it took the focus
+      downAt = 0;
+    };
+    ws.onclose = (e) => {
+      box.disabled = true;
+      queued = "";
+      downAt = downAt || Date.now();
+      if (Date.now() - downAt + AGAIN_MS >= KEEP_MS) { state.textContent = e.reason || tl("term.remote.gone"); return; }
+      state.textContent = tl("app.st.opening");
+      setTimeout(open, AGAIN_MS);
+    };
   };
-  ws.onclose = (e) => { state.textContent = e.reason || tl("term.remote.gone"); box.disabled = true; };
+  open();
   // Front and farterm.py close a socket that sends a frame over 4096 characters or types faster than their rates (40
   // frames a second, 120 at once; 2048 bytes a second, 16384 at once), and one frame's bytes must also fit in one tmux
   // command. So typing and pastes leave through one queue, under those limits with room for frames that arrive bunched.
   const FRAME = 2048, BYTES_S = 1536, BYTES_MAX = 8192, FRAMES_S = 20, FRAMES_MAX = 60;
-  let queued = "", bytes = BYTES_MAX, frames = FRAMES_MAX, filled = performance.now(), timer = 0;
+  let bytes = BYTES_MAX, frames = FRAMES_MAX, filled = performance.now(), timer = 0;
   const pump = () => {
     timer = 0;
     const now = performance.now(), passed = (now - filled) / 1000;
