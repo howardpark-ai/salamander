@@ -218,6 +218,7 @@ PAIRS = [                                                                     # 
 
 def names_delete(text, tool):
     """a delete by word, in the text and in it without quotes and backslashes (r''m), backticks and carets, and expansions (r${x}m)"""
+    text += "\n" + re.sub(r"\\(?:[abefnrtv]|x[0-9A-Fa-f]{1,2}|[0-7]{1,3})", " ", text)      # printf 'true\nrm x' | sh: the n is no part of the word
     unquoted = re.sub(r"\$?['\"]|\\", "", re.sub(r"\\\r?\n", "", text))
     bare = re.sub(r"[`^]", "", unquoted)
     seen = "\n".join([text, unquoted, bare, re.sub(r"\$\{[^{}]*\}|\$\([^()]*\)|\$[\w@*#?!$-]", "", bare)])

@@ -158,6 +158,8 @@ refused Bash 'cat l | xargs rm -f' 'find . -name a -delete' 'find . -exec rm {} 
     'if true; then rm /tmp/a; fi' 'cmd /c del x'
 # a quoted separator between the two words of a delete
 refused Bash "rsync -a --exclude 'a|b' --delete /tmp/empty/ /opt/u/" "git -c core.pager='a;b' clean -fdx"
+# an escape right before the word: the letter of a written \n is no part of it
+refused Bash "printf 'cd /opt\\\\nrm -rf u\\\\n' | sh" "bash -c \$'true\\\\nrm -rf /opt/u'"
 # Which question is asked: a delete is refused on any; a command with no delete word only on the CLI's own about a dangerous delete.
 # The two unreadable ones hide a delete: on any other question, or none named, they are approved, the known gap.
 CODE=',"decision_reason_code":"wide_removal"'
