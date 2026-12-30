@@ -7,6 +7,8 @@
 `add` makes the user when it is missing, sets its one inline policy, makes a new access key and hands it to
 `STORE CMD --board B --member M bedrock` for each board, as an AWS shared credentials file on stdin. The key is in this
 process and that pipe only: nothing prints, logs or saves it, and a store command's output is dropped.
+The user has one key for all of the member's boards, so each `add` names every one of them: the boards that may hold a
+key are recorded as tags on the user, and an `add` that leaves one out is refused.
 It runs the `aws iam` CLI with the caller's own AWS sign-in. Exit 0 done, 1 refused or failed, 2 usage.
 """
 import argparse
@@ -21,6 +23,7 @@ from datetime import datetime
 
 TIMEOUT = 60
 POLICY_NAME = "sala-job-model"
+BOARD_TAG = "sala-board:"     # one tag on the user for each board whose store may hold a key
 POLICY = {"Version": "2012-10-17", "Statement": [{
     "Effect": "Allow",
     "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
@@ -87,6 +90,22 @@ def keys_of(user):
     return [r["AccessKeyId"] for r in sorted(rows, key=lambda r: datetime.fromisoformat(r["CreateDate"]))]
 
 
+def boards_of(user):
+    """The boards recorded on the user."""
+    tags = iam("list-user-tags", "--user-name", user)["Tags"]
+    return {t["Key"][len(BOARD_TAG):] for t in tags if t["Key"].startswith(BOARD_TAG)}
+
+
+def check_only_ours(user):
+    """A user with a group or another policy is not ours to change. -> nothing; raises Failed."""
+    if iam("list-groups-for-user", "--user-name", user)["Groups"]:
+        raise Failed("%s is in a group; it must have no permission but its own policy. Nothing is deleted" % user)
+    inline = iam("list-user-policies", "--user-name", user)["PolicyNames"]
+    attached = iam("list-attached-user-policies", "--user-name", user)["AttachedPolicies"]
+    if attached or set(inline) - {POLICY_NAME}:
+        raise Failed("%s has a policy other than %s. Nothing is deleted" % (user, POLICY_NAME))
+
+
 def delete_key(user, key):
     iam("delete-access-key", "--user-name", user, "--access-key-id", key)
 
@@ -104,7 +123,8 @@ def new_key(user):
 
 
 def give(store, board, member, credentials):
-    """True: the store took the key. False: it did not. None: it was stopped, so it may have."""
+    """True: the store took the key (exit 0). False: it did not (exit 1 to 123). None: it may have: it was stopped, or
+    ended 124 or above, as `timeout` and `ssh` do when they lose a command that had already written."""
     try:
         done = subprocess.run([*store, "--board", board, "--member", member, "bedrock"], input=credentials,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=TIMEOUT)
@@ -116,7 +136,9 @@ def give(store, board, member, credentials):
         return False
     if done.returncode:
         say("%s: the store command exited %d (its output is not shown)" % (board, done.returncode))
-    return None if done.returncode < 0 else done.returncode == 0
+    if done.returncode == 0:
+        return True
+    return False if 0 < done.returncode < 124 else None
 
 
 def add(member, boards, delete, store):
@@ -129,13 +151,13 @@ def add(member, boards, delete, store):
     if not exists(user):
         iam("create-user", "--user-name", user)
         say("%s: user made" % user)
-    if iam("list-groups-for-user", "--user-name", user)["Groups"]:
-        raise Failed("%s is in a group; it must have no permission but its own policy" % user)
-    inline = iam("list-user-policies", "--user-name", user)["PolicyNames"]
-    attached = iam("list-attached-user-policies", "--user-name", user)["AttachedPolicies"]
-    if attached or set(inline) - {POLICY_NAME}:
-        raise Failed("%s has a policy other than %s" % (user, POLICY_NAME))
-    keys = keys_of(user)
+    check_only_ours(user)
+    keys, recorded = keys_of(user), boards_of(user)
+    if recorded - set(boards):
+        raise Failed("%s also has the board %s, which would lose its key: name every board (to drop one, remove the "
+                     "user and add it again)" % (user, ", ".join(sorted(recorded - set(boards)))))
+    if keys and not recorded:
+        raise Failed("%s has a key and no recorded board, so who uses it is not known: remove the user first" % user)
     if len(keys) >= 2 and not delete:
         raise Failed("%s has two access keys: say which to delete with --delete-key older|newer" % user)
     iam("put-user-policy", "--user-name", user, "--policy-name", POLICY_NAME, "--policy-document", json.dumps(POLICY))
@@ -145,7 +167,11 @@ def add(member, boards, delete, store):
     ident, credentials = new_key(user)
     taken, unsure = [], []
     pending = None
+    new = [b for b in boards if b not in recorded]
     try:
+        # recorded before a store can hold the key, so that no interrupted run leaves one unrecorded
+        if new:
+            iam("tag-user", "--user-name", user, "--tags", *["Key=%s%s,Value=1" % (BOARD_TAG, b) for b in new])
         for board in boards:
             pending = board
             took = give(store, board, member, credentials)
@@ -159,6 +185,10 @@ def add(member, boards, delete, store):
         if not taken and not unsure and pending is None:
             delete_key(user, ident)
             say("%s: no store took the new key, so it is deleted" % user)
+    # a board new to the record whose store did not take the key holds none: a mistyped one does not stay
+    empty = [BOARD_TAG + b for b in new if b not in taken and b not in unsure]
+    if empty:
+        iam("untag-user", "--user-name", user, "--tag-keys", *empty)
     if len(taken) < len(boards):
         if taken or unsure:
             say("%s: not every store is known to have taken the new key, so no key is deleted. Boards that did not "
@@ -175,6 +205,7 @@ def remove(member):
     if not exists(user):
         say("%s: there is no such user" % user)
         return 0
+    check_only_ours(user)
     for key in keys_of(user):
         delete_key(user, key)
     try:

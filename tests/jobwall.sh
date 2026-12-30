@@ -1339,15 +1339,23 @@ def load(name, default):
 if a[:2] == ["configure", "get"]:
     sys.stdout.write(load("history.json", "")); sys.exit(0 if load("history.json", "") else 1)
 assert a[0] == "iam" and a[2:4] == ["--output", "json"], a
-verb, opt, state = a[1], dict(zip(a[4::2], a[5::2])), load("state.json", {})
+verb, state, opt, name = a[1], load("state.json", {}), {}, None
+for word in a[4:]:
+    if word.startswith("--"): name = word; opt[name] = []
+    else: opt[name].append(word)
+many = {k: opt[k] for k in ("--tags", "--tag-keys") if k in opt}
+opt = {k: v[0] for k, v in opt.items()}
 def error(code): sys.exit("An error occurred (%s) when calling the operation: said AKIAFAKE FAKESECRET" % code)
 if verb in load("fail.json", []): error("AccessDenied")
 user = opt["--user-name"]; u = state.get(user); out = {}
 if verb == "create-user":
-    u = state[user] = {"groups": [], "inline": {}, "attached": [], "keys": [], "made": 0}
+    u = state[user] = {"groups": [], "inline": {}, "attached": [], "keys": [], "made": 0, "tags": []}
 elif u is None: error("NoSuchEntity")
 elif verb == "get-user": out = {"User": {"UserName": user}}
 elif verb == "list-groups-for-user": out = {"Groups": u["groups"]}
+elif verb == "list-user-tags": out = {"Tags": [{"Key": k, "Value": "1"} for k in u["tags"]]}
+elif verb == "tag-user": u["tags"] += [t[len("Key="):-len(",Value=1")] for t in many["--tags"]]
+elif verb == "untag-user": u["tags"] = [t for t in u["tags"] if t not in many["--tag-keys"]]
 elif verb == "list-user-policies": out = {"PolicyNames": list(u["inline"])}
 elif verb == "list-attached-user-policies": out = {"AttachedPolicies": u["attached"]}
 elif verb == "list-access-keys": out = {"AccessKeyMetadata": u["keys"][::-1]}
@@ -1380,6 +1388,7 @@ print(value); print(value, file=sys.stderr)   # a careless store: none of it may
 how = json.load(open(os.path.join(M, "store.json"))).get(board) if os.path.exists(os.path.join(M, "store.json")) else None
 if how == "killed": os.kill(os.getpid(), signal.SIGKILL)
 if how == "slow": time.sleep(5)
+if how == "lost": sys.exit(255)
 sys.exit(1 if how == "fail" else 0)
 PY
 chmod +x "$T/model/bin/aws" "$T/model/bin/store"
@@ -1406,7 +1415,7 @@ def reset(n=0, **user):
     for f in glob.glob(os.path.join(M, "*.json")) + glob.glob(os.path.join(M, "store.log")):
         os.unlink(f)
     if n or user:
-        u = {"groups": [], "inline": {}, "attached": [], "made": n,
+        u = {"groups": [], "inline": {}, "attached": [], "made": n, "tags": ["sala-board:demo"] if n else [],
              "keys": [{"AccessKeyId": "AKIAFAKE%d" % i, "CreateDate": "2026-01-%02dT00:00:00+00:00" % i} for i in range(1, n + 1)]}
         put("state.json", {"sala-jobs-ann": dict(u, **user)})
     else:
@@ -1416,6 +1425,7 @@ def run(*args, code=None):
     q = subprocess.run(start + list(args), env=ENV, capture_output=True, text=True, timeout=120)
     printed.append(q.stdout + q.stderr)
     return q
+def boards_recorded(): return sorted(t.split(":", 1)[1] for t in state()["sala-jobs-ann"]["tags"])
 def add(*more, boards=("demo",), member="ann", code=None):
     args = ["add", "--member", member]
     for b in boards:
@@ -1435,8 +1445,17 @@ check("the policy allows the two calls on Claude models and nothing else",
 creds = "[default]\naws_access_key_id = AKIAFAKE1\naws_secret_access_key = FAKESECRET1\n"
 check("each board's store gets a credentials file on stdin, and no key in its arguments",
       stored() == [[["put", "--board", b, "--member", "ann", "bedrock"], creds] for b in ("demo", "other")], stored())
-q = add()
-check("a second add replaces the key", q.returncode == 0 and keys() == ["AKIAFAKE2"], q.stderr)
+check("its boards are recorded on the user", boards_recorded() == ["demo", "other"], state())
+had = state()
+for name, boards in (("fewer boards", ("demo",)), ("another board only", ("third",))):
+    q = add(boards=boards)
+    check("an add with %s is refused: the board left out would lose its key" % name,
+          q.returncode == 1 and state() == had and "other" in q.stderr and len(stored()) == 2, q.stderr)
+q = add(boards=("other", "demo", "third"))
+check("a second add with every board and a new one replaces the key",
+      q.returncode == 0 and keys() == ["AKIAFAKE2"] and boards_recorded() == ["demo", "other", "third"], q.stderr)
+reset(1, tags=[]); had = state(); q = add()
+check("a user with a key and no recorded board is refused", q.returncode == 1 and state() == had and not stored(), q.stderr)
 reset(1); q = add("--delete-key", "older")
 check("with one key, --delete-key deletes nothing before the stores have the new one",
       q.returncode == 0 and keys() == ["AKIAFAKE2"] and "older key is deleted" not in q.stderr, q.stderr)
@@ -1460,6 +1479,12 @@ reset(1); put("store.json", {"demo": "fail", "other": "fail"}); q = add(boards=(
 check("no store takes it: the new key is deleted, the old one stays", q.returncode == 1 and keys() == ["AKIAFAKE1"], q.stderr)
 reset(1); put("store.json", {"other": "fail"}); q = add(boards=("demo", "other"))
 check("only some take it: nothing is deleted", q.returncode == 1 and keys() == ["AKIAFAKE1", "AKIAFAKE2"], q.stderr)
+check("a new board whose store did not take the key is not recorded", boards_recorded() == ["demo"], state())
+reset(1); put("store.json", {"demo": "lost"}); q = add(boards=("demo", "other"))
+check("a store that ends 255 may have taken it: nothing is deleted, its board stays recorded",
+      q.returncode == 1 and keys() == ["AKIAFAKE1", "AKIAFAKE2"] and boards_recorded() == ["demo", "other"], q.stderr)
+reset(); put("store.json", {"demo": "lost"}); q = add()
+check("and a new user's only key is kept", q.returncode == 1 and keys() == ["AKIAFAKE1"] and boards_recorded() == ["demo"], q.stderr)
 reset(1); put("store.json", {"demo": "killed"}); q = add()
 check("a killed store may have taken it: nothing is deleted", q.returncode == 1 and keys() == ["AKIAFAKE1", "AKIAFAKE2"], q.stderr)
 slow = ("import importlib.util as u, sys; s = u.spec_from_file_location('m', %r); m = u.module_from_spec(s); "
@@ -1482,8 +1507,10 @@ reset(2, inline={"sala-job-model": {}}); q = run("remove", "--member", "ann")
 check("remove takes the keys, the policy and the user", q.returncode == 0 and state() == {}, q.stderr)
 q = run("remove", "--member", "ann")
 check("remove of a user that is not there is done", q.returncode == 0, q.stderr)
-reset(1, groups=[{"GroupName": "g"}]); q = run("remove", "--member", "ann")
-check("remove of a user with more on it takes its keys and says it failed", q.returncode == 1 and keys() == [], q.stderr)
+for name, user in (("a group", {"groups": [{"GroupName": "g"}]}), ("another inline policy", {"inline": {"x": {}}}),
+                   ("an attached policy", {"attached": [{"PolicyName": "x"}]})):
+    reset(1, **user); had = state(); q = run("remove", "--member", "ann")
+    check("remove of a user with %s deletes nothing and says so" % name, q.returncode == 1 and state() == had, q.stderr)
 reset()
 check("usage errors exit 2 and change nothing",
       [run(*a).returncode for a in (("add", "--member", "ann", "--board", "demo"), ("add", "--member", "ann", "--", "true"),

@@ -385,10 +385,12 @@ model-user.py remove --member M
 
 - **User:** `sala-jobs-<member>`. A member who is no plain lower-case name of at most 54 characters gets `sala-jobs--` and the first 12 characters of the sha256 of the member.
 - **Policy:** one inline policy, `sala-job-model`: `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on `global.anthropic.claude-*` inference profiles and `anthropic.claude-*` models.
-- **Refused by `add`:** a user in a group or with any other policy, a user with two access keys unless `--delete-key` names the one to delete, and an AWS CLI with `cli_history = enabled` (it would save the key).
-- **The store:** for each board the script runs `STORE CMD --board B --member M bedrock`, without a shell, with an AWS shared credentials file on stdin. The command puts it where that wall's `bedrock` sign-in is read from (`jobwall.py signin set <wall> bedrock` on the job's machine) and exits 0 only when it is stored. Its output is dropped.
-- **The old key** is deleted only when every board's store took the new one. When none did, the new key is deleted. When only some did, or a store was killed or ran past 60 seconds (it may have stored the key), no key is deleted: run `add` again for every board with `--delete-key` (the boards that did not take the new key still use the older one).
-- **`remove`** deletes the user's access keys, its policy and the user.
+- **Every board, every time:** the member has one key for all their boards, so each `add` names every one of them. The boards whose store may hold a key are tags on the user (`sala-board:<board>`), and an `add` that leaves one out is refused. To drop a board, `remove` the user and `add` the rest.
+- **Refused by `add`:** a user with a key and no recorded board, a user in a group or with any other policy, a user with two access keys unless `--delete-key` names the one to delete, and an AWS CLI with `cli_history = enabled` (it would save the key).
+- **The store:** for each board the script runs `STORE CMD --board B --member M bedrock`, without a shell, with an AWS shared credentials file on stdin. The command puts it where that wall's `bedrock` sign-in is read from (`jobwall.py signin set <wall> bedrock` on the job's machine) and exits 0 only when it is stored, 1 to 123 only when it is not. Its output is dropped.
+- **The old key** is deleted only when every board's store took the new one. When none did, the new key is deleted. When only some did, or a store was killed, ran past 60 seconds or ended 124 or above, as `ssh` does when its connection drops (it may have stored the key), no key is deleted: run `add` again for every board with `--delete-key` (the boards that did not take the new key still use the older one).
+- **`--delete-key`** deletes that key before any store has the new one, as IAM holds two: a board still on it has no working key until an `add` stores one there.
+- **`remove`** deletes the user's access keys, its policy and the user. It deletes nothing of a user in a group or with any other policy.
 
 No key is printed, logged or saved by the script. Exit 0 done, 1 refused or failed, 2 usage.
 
