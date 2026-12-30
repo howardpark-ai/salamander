@@ -2359,6 +2359,33 @@ project_record_agent_any() {  # <name> → project_record_agent "" <name> with t
 throwaway_name_p() { case "$1" in scratch-*|*-check-*|*-test-*|*-probe-*) return 0 ;; esac; return 1; }   # <name> → 0 for a name a throwaway carries by habit (op.sh's no-words retire door shares this list)
 # No restart brings back a session whose name holds "throwaway" (`restore NAME` does). throwaway_name_p has no such word
 no_restore_name_p() { case "$1" in *throwaway*) return 0 ;; esac; return 1; }   # <name>
+# …nor one the registry PROVES a throwaway: the one live row of its conversation is under this very name, has no project, role or
+# side, and carries throwaway=1 or a throwaway_name_p name. Anything unclear restores it. The registry is read once per shell.
+no_restore_p() {  # <name> <conversation uuid, or "" for the name rule alone>
+    no_restore_name_p "$1" && return 0
+    sessions_on && [ -n "${2:-}" ] || return 1
+    [ -n "${_NOREST_ROWS+x}" ] || _NOREST_ROWS=$(sessions_py list --json </dev/null 2>/dev/null | python3 -c 'import json,sys
+rows={}
+for r in json.load(sys.stdin)["sessions"]:
+    for u in {t.get("id") for t in r.get("transcripts") or []}: rows.setdefault(u,[]).append(r)
+for u,rs in rows.items():
+    if len(rs)==1 and not any(rs[0].get(k) for k in ("project","role","side")): print(u,rs[0].get("name"),rs[0].get("throwaway") or "-",sep="\t")' 2>/dev/null)
+    local u n tag
+    while IFS=$'\t' read -r u n tag; do
+        [ "$u" = "$2" ] && [ "$n" = "$1" ] || continue
+        { [ "$tag" = 1 ] || throwaway_name_p "$1"; } && ! side_is "$1"; return
+    done <<< "$_NOREST_ROWS"
+    return 1
+}
+# …for a BARE PANE (the heal, the whole sweep) the registry rule is a restart's only: a conversation whose transcript was written since
+# this boot died or was stopped in it, and is brought back. No transcript or no time to read: brought back too.
+no_restore_bare_p() {  # <name> <conversation uuid>
+    no_restore_name_p "$1" && return 0
+    local t m b
+    t=$(transcript_for_uuid "$2"); [ -n "$t" ] || return 1
+    m=$(stat -c %Y "$t" 2>/dev/null || stat -f %m "$t" 2>/dev/null); b=$(boot_epoch)
+    [[ $m =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]] && [ "$m" -lt "$b" ] && no_restore_p "$1" "$2"
+}
 agent_gate_exempt() {  # <name> <side 0|1> <generated 0|1> [<no role 0|1>] → rc 0 exempt (stdout: the class, in words) · rc 1 the gate applies
     local n=$1
     if is_shell_session "$n"; then echo "sala's own shell session"; return 0; fi
@@ -4897,12 +4924,13 @@ back_cwd_row() {
 # end of a recycle sweep and the reboot's boot half run ledger_compare_restore over the frozen roster on their own.
 ledger_missing() {  # → the map's rows whose tmux session does not exist (the Remote Control server's never counts)
     [ -r "$SALA_SIDECAR" ] || return 0
-    local line s
+    local line s u
     while IFS= read -r line; do
         s=${line%%$'\t'*}; [ -n "$s" ] && [ "$s" != "$SALA_RC_SESSION" ] || continue
         no_relaunch "$s" && continue   # managed outside sala, or sleeping (its tmux session may be gone after a reboot, on purpose): never recreated, so never missing (no_relaunch)
-        no_restore_name_p "$s" && continue   # a throwaway is not to come back, so it is not missing
-        tmux has-session -t "=$s" 2>/dev/null || printf '%s\n' "$line"
+        tmux has-session -t "=$s" 2>/dev/null && continue
+        u=${line#*$'\t'}; u=${u%%$'\t'*}
+        no_restore_p "$s" "$u" || printf '%s\n' "$line"   # a throwaway is not to come back, so it is not missing
     done < "$SALA_SIDECAR"
 }
 restore_check() {  # <session> [row] → 0 it can be recreated · 3 left alone (its conversation is live elsewhere) · 1 refused; its line in RS_MSG. Sets RS_UUID RS_CWD RS_NOTE (the cwd it would use, and " (its directory … is gone, so in $HOME)" when it falls back). Changes nothing: restore_session and `restore --dry-run` both ask it
@@ -4966,8 +4994,8 @@ restore_session() {  # <session> [row] → 0 recreated and resumed · 3 left alo
     why=$(printf '%s\n' "$out" | grep -F "$sess:0: " | tail -1 | sed "s/^ *$sess:0: //"); [ -n "$why" ] || why=$(printf '%s\n' "$out" | grep . | tail -1)
     echo "$sess: recreated in $cwd$note, but not resumed — ${why:-no verdict from revive}"; return 1
 }
-ledger_compare_restore() {  # <Recycle|Reboot> [roster] — the frozen roster against tmux: every session of it that is gone is recreated; one post
-    local what="$1" roster="${2:-$SALA_LEDGER_FROZEN}" line s rc out n back=() left=() failed=() log
+ledger_compare_restore() {  # <Recycle|Reboot> [roster] [sessions up when the sweep began] — the frozen roster against tmux: every session of it that is gone is recreated; one post
+    local what="$1" roster="${2:-$SALA_LEDGER_FROZEN}" swept="${3:-}" line s u rc out n back=() left=() failed=() log
     case "$what" in Reboot) log="~/.claude/salamander-reboot.log";; *) log="~/.claude/salamander-revive.log";; esac
     [ -s "$roster" ] || { echo "$what: no frozen roster to compare against — nothing recreated"; return 0; }
     while IFS= read -r line; do
@@ -4976,7 +5004,9 @@ ledger_compare_restore() {  # <Recycle|Reboot> [roster] — the frozen roster ag
         is_sleeping "$s" && { echo "  $(sleeping_line "$s")"; continue; }   # its tmux session is gone (a reboot): a wake resumes it, never a restore
         no_relaunch "$s" && { echo "  $(no_relaunch_line "$s"); not recreated, not counted"; continue; }
         name_left_out "$s" && continue   # its row stays
-        no_restore_name_p "$s" && { echo "  $s: not restored — a throwaway's name"; continue; }
+        u=${line#*$'\t'}; u=${u%%$'\t'*}
+        grep -qxF -- "$s" <<< "$swept" && u=""   # it went during sala's own sweep, not a restart: the name rule alone
+        no_restore_p "$s" "$u" && { echo "  $s: not restored — a throwaway"; continue; }
         out=$(restore_session "$s" "$line"); rc=$?
         printf '%s\n' "$out" | sed 's/^/  /'; out=$(printf '%s\n' "$out" | tail -1)
         case "$rc" in 0) back+=("$out");; 3) left+=("$out");; *) failed+=("$out");; esac

@@ -1241,9 +1241,9 @@ for line in ${ROWS[@]+"${ROWS[@]}"}; do
     is_sleeping "$sess" && { SLEEPING+=("$(sleeping_line "$label")"); continue; }
     no_relaunch "$sess" && { NOREL+=("$(no_relaunch_line "$label")"); continue; }
     name_left_out "$sess" && { LEFT_OUT=$((LEFT_OUT+1)); continue; }   # another machine's (common.sh, THE NAMES THIS MACHINE STARTS): no row, no count
-    # A THROWAWAY with no claude is not resumed by the whole sweep, a restart's (common.sh, no_restore_name_p)
-    if [ -z "$ONLY" ] && no_restore_name_p "$sess" && ! claude_pid_under "$panepid" >/dev/null; then
-        THROWN+=("$label: not restored — a throwaway's name"); continue
+    # A THROWAWAY with no claude is not resumed by the whole sweep, a restart's (common.sh, no_restore_bare_p)
+    if [ -z "$ONLY" ] && ! claude_pid_under "$panepid" >/dev/null && no_restore_bare_p "$sess" "$(ledger_row "$sess" | cut -f2)"; then
+        THROWN+=("$label: not restored — a throwaway"); continue
     fi
     [ -n "${SALA_SKIP_PANE:-}" ] && [ "$pane" = "$SALA_SKIP_PANE" ] && { OK+=("$label: invoking pane — the driver relaunches it once idle"); continue; }
     N=$((N+1)); run_job "$TMPD/1.$N" check_pane "$pane" "$sess" "$win" "$title" "$cmd" "$panepid" "$cwd"
@@ -1352,7 +1352,7 @@ fi
 # in its directory and resumed by uuid — one post says what came back. A session that exists but ran no claude was this
 # sweep's shell-pane business already. The driver lifts the freeze after the self-worker.
 if [ "$DRY" = 0 ] && [ -n "${SALA_RECYCLE:-}" ] && [ -z "$ONLY" ] && [ -z "${SALA_RETRY_WORKER:-}" ] && [ -s "$SALA_LEDGER_FROZEN" ]; then
-    echo "[$(date -Is)] compare: the frozen roster ($(grep -c . "$SALA_LEDGER_FROZEN") rows) against tmux"; ledger_compare_restore Recycle
+    echo "[$(date -Is)] compare: the frozen roster ($(grep -c . "$SALA_LEDGER_FROZEN") rows) against tmux"; ledger_compare_restore Recycle "" "$(printf '%s\n' ${ROWS[@]+"${ROWS[@]}"} | cut -d'|' -f2)"
 fi
 
 echo; echo "── salamander revive (target $CURRENT_VER)"

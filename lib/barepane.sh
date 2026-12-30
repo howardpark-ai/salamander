@@ -78,12 +78,12 @@ bare_tick() {
         # marked seen, so the clock loop below clears its bare.* state key (a clock started before it slept would otherwise run on to a revive)
         is_sleeping "$sess" && continue
         no_relaunch "$sess" && continue
-        no_restore_name_p "$sess" && continue   # or a restart's bare throwaway pane would be resumed a few ticks later
         [ -n "${pfirst[$sess]+x}" ] || continue                                 # no tmux session: `sala restore --missing` recreates it
         [ -z "${hasclaude[$sess]+x}" ] || continue                               # a claude lives under it: healthy
         IFS='|' read -r pp cmd <<< "${pfirst[$sess]}"
         case "$cmd" in bash|sh|zsh|fish|dash) ;; *) continue;; esac              # running something else: not a bare shell
         kids=$(pgrep -P "$pp" 2>/dev/null); [ -z "$kids" ] || continue           # busy with a child process
+        no_restore_bare_p "$sess" "$uuid" && continue  # or a restart's bare throwaway pane would be resumed a few ticks later
         _key_r key "$sess"; key="bare.$key"
         if [ "${pcount[$sess]}" != 1 ]; then
             [ -n "$(st_get "$key.multi")" ] || { st_set "$key.multi" 1; wlog "bare panes: '$sess' has ${pcount[$sess]} panes and no claude — left alone (revive would treat every pane as a shell to resume into); sala revive --only $sess by hand"; }

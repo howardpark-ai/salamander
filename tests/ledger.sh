@@ -21,6 +21,7 @@ fake_claude "$HOME/.local/bin/claude" || { rm -rf "$HOME"; exit 1; }   # the tem
 export PATH="$HOME/.local/bin:$PATH"; export FAKE_LOG="$HOME/fake.log"
 POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"   # no post leaves the box
 export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT"
+export SALA_SESSIONS=off   # sala-test-* rows with no project are throwaways to the registry rule (common.sh no_restore_p); its cases turn the registry on
 SALA="$ROOT/bin/salamander"; SOCK="sala-ledger-$$"; T="tmux -L $SOCK -f /dev/null"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
 cleanup() {  # drivers and retry workers the tests may have left, the tmux server (its panes take the fakes with it), the HOME
@@ -430,7 +431,7 @@ rec_boot() { head -1 "$REC" 2>/dev/null; }
 { vrow sala-test-vm "$UB" work-b; vrow sala-throwaway-vm "$UC" work-c; } > "$VMAP"
 out=$(vm vm-boot-1 restore --missing); rc=$?; echo "$out" | sed 's/^/    /'
 [ "$rc" = 0 ] && tmux has-session -t =sala-test-vm 2>/dev/null && ! tmux has-session -t =sala-throwaway-vm 2>/dev/null \
-    && has "$out" "not restored, a throwaway's name (sala restore NAME brings one back): sala-throwaway-vm" \
+    && has "$out" "not restored, a throwaway (sala restore NAME brings one back): sala-throwaway-vm" \
     && ok "the session is back, the throwaway is left down and named" || bad "vm --missing: rc=$rc $out"
 [ "$(rec_boot)" = vm-boot-1 ] && grep -q '^1 resumed · 0 left alone · 0 did not come up$' "$REC" \
     && grep -q '^excluded: sala-throwaway-vm: not restored' "$REC" \
@@ -448,9 +449,54 @@ kill_wait sala-test-vm
 echo "== the whole revive sweep leaves a throwaway's bare pane at its shell"
 tmux new-session -d -s sala-throwaway-vm -c "$HOME/work-c"
 out=$(vm vm-boot-4 revive)
-has "$out" "sala-throwaway-vm:0: not restored — a throwaway's name" && [ -z "$(pane_claude sala-throwaway-vm)" ] \
+has "$out" "sala-throwaway-vm:0: not restored — a throwaway" && [ -z "$(pane_claude sala-throwaway-vm)" ] \
     && ok "revive: the throwaway is not resumed, and is said" || bad "revive, throwaway: $out"
 tmux kill-session -t =sala-throwaway-vm
+
+echo "== a throwaway the registry proves stays down too; a project session with -test- in its name does not"
+TMAP="$HOME/tw-map.tsv"; TREG="${TMAP%/*}/sessions.json"   # the registry is the file beside the pane map (common.sh)
+UT=11111111-0000-4000-8000-000000000001 US=22222222-0000-4000-8000-000000000002 UP=33333333-0000-4000-8000-000000000003
+tw() { SALA_SESSIONS=write VMAP="$TMAP" vm "$@"; }   # <boot id> <verb…>
+up() { tmux has-session -t "=$1" 2>/dev/null; }
+python3 - "$TREG" "$UT" "$US" "$UP" <<'PY'
+import json, os, sys
+path, ut, us, up = sys.argv[1:]
+def row(i, name, conv, **kv):
+    return dict({"id": i, "name": name, "state": "live", "transcripts": [{"id": conv}], "project": None, "role": None, "side": None, "throwaway": None}, **kv)
+rows = [row("a1", "sala-tagged-vm", ut, throwaway="1"), row("a2", "scratch-vm", us), row("a3", "sala-test-proj", up, project="projects/p")]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+json.dump({"schema": 1, "sessions": {r["id"]: r for r in rows}}, open(path, "w"))
+PY
+{ vrow sala-tagged-vm "$UT" work-a; vrow scratch-vm "$US" work-b; vrow sala-test-proj "$UP" work-c; } > "$TMAP"
+out=$(tw vm-boot-5 restore --missing); echo "$out" | sed 's/^/    /'
+up sala-tagged-vm && bad "a tagged throwaway was restored" || ok "a tagged throwaway without the word stays down"
+up scratch-vm && bad "an untagged scratch-* was restored" || ok "an untagged scratch-* with no project stays down"
+up sala-test-proj && ok "a project session with -test- in its name is restored in the same run" || bad "project session: $out"
+has "$out" "not restored, a throwaway (sala restore NAME brings one back): sala-tagged-vm scratch-vm" && grep -q '^excluded: sala-tagged-vm: not restored — a throwaway$' "$REC" \
+    && ok "both are named, in the output and in the boot record" || bad "named: $out / $(cat "$REC" 2>/dev/null)"
+echo "== …the whole revive sweep the same, and an explicit restore or revive --only brings one back"
+up sala-tagged-vm && tmux kill-session -t =sala-tagged-vm
+mkdir -p "$HOME/.claude/projects/tw"; : > "$HOME/.claude/projects/tw/$UT.jsonl"; touch -t 200001010000 "$HOME/.claude/projects/tw/$UT.jsonl"   # last ran before this boot
+kill_wait sala-test-proj
+tmux new-session -d -s sala-tagged-vm -c "$HOME/work-a"; tmux new-session -d -s sala-test-proj -c "$HOME/work-c"
+out=$(tw vm-boot-6 revive)
+has "$out" "sala-tagged-vm:0: not restored — a throwaway" && [ -z "$(pane_claude sala-tagged-vm)" ] && [ -n "$(pane_claude sala-test-proj)" ] \
+    && ok "revive: the tagged throwaway stays at its shell, the project session is resumed" || bad "revive, tagged: $out"
+touch "$HOME/.claude/projects/tw/$UT.jsonl"   # it ran in this boot: a sweep that finds it at a shell brings it back
+out=$(tw vm-boot-6b revive)
+[ -n "$(pane_claude sala-tagged-vm)" ] && ok "revive: a tagged throwaway that ran in this boot is resumed" || bad "revive, ran this boot: $out"
+kill_wait sala-tagged-vm
+out=$(tw vm-boot-7 restore sala-tagged-vm)
+[ -n "$(pane_claude sala-tagged-vm)" ] && ok "restore NAME brings the tagged throwaway back" || bad "explicit restore: $out"
+tmux new-session -d -s scratch-vm-bare -c "$HOME/work-b"; up scratch-vm && kill_wait scratch-vm; tmux rename-session -t =scratch-vm-bare scratch-vm
+out=$(tw vm-boot-8 revive --only scratch-vm)
+[ -n "$(pane_claude scratch-vm)" ] && ok "revive --only NAME brings one back" || bad "revive --only: $out"
+echo "== …and a registry that cannot be read restores everything"
+for s in sala-tagged-vm scratch-vm sala-test-proj; do up "$s" && kill_wait "$s"; done
+echo 'not json' > "$TREG"
+out=$(tw vm-boot-9 restore --missing)
+up sala-tagged-vm && up scratch-vm && up sala-test-proj && ok "unreadable registry: all three are back" || bad "unreadable: $out"
+kill_wait sala-tagged-vm scratch-vm sala-test-proj; rm -f "$TREG"
 
 echo "== and no server at all: still said so"
 tmux kill-server; waitfor '! tmux list-sessions >/dev/null 2>&1' 20

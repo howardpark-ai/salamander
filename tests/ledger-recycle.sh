@@ -22,6 +22,7 @@ fake_claude "$HOME/.local/bin/claude" || { rm -rf "$HOME"; exit 1; }   # the tem
 export PATH="$HOME/.local/bin:$PATH"; export FAKE_LOG="$HOME/fake.log"
 POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"   # no post leaves the box
 export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT"
+export SALA_SESSIONS=off   # sala-test-* rows with no project are throwaways to the registry rule (common.sh no_restore_p); its case turns the registry on
 SALA="$ROOT/bin/salamander"; SOCK="sala-ledger-recycle-$$"; T="tmux -L $SOCK -f /dev/null"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
 cleanup() {  # drivers and retry workers the tests may have left, the tmux server (its panes take the fakes with it), the HOME
@@ -87,6 +88,34 @@ for s in sala-test-a2 sala-test-b; do tmux has-session -t "=$s" 2>/dev/null && o
 grep -q "	freeze	-	open → recycle" "$LOG" && grep -q "	unfreeze	-	.*recycle done" "$LOG" && ok "log: freeze and unfreeze lines for the recycle" || bad "log: $(tail -3 "$LOG")"
 ledger_freeze recycle $$ >/dev/null; out=$(ledger_compare_restore Recycle); ledger_unfreeze test >/dev/null
 echo "$out" | grep -q 'every session of the frozen roster (3) exists' && ok "nothing missing → nothing recreated, no post" || bad "compare with nothing missing: $out"
+
+echo "== tagged throwaways and a recycle: one that was down stays down; one whose pane sala's own /exit closed comes back"
+TREG="$SALA_SESSIONS_FILE"; mkdir -p "${TREG%/*}"; UT=11111111-0000-4000-8000-000000000001 UD=22222222-0000-4000-8000-000000000002
+python3 - "$TREG" "$UT" "$UD" <<'PY'
+import json, sys
+path, ut, ud = sys.argv[1:]
+rows = [{"id": i, "name": n, "state": "live", "transcripts": [{"id": c}], "throwaway": "1"} for i, n, c in (("a1", "sala-tagged-busy", ut), ("a2", "sala-tagged-down", ud))]
+json.dump({"schema": 1, "sessions": {r["id"]: r for r in rows}}, open(path, "w"))
+PY
+cp "$MAP" "$HOME/map.keep"
+ledger_write add sala-tagged-down "$UD" sala-tagged-down "$HOME/work-c" >/dev/null
+# `claude; exit`: the /exit of the sweep's relaunch takes the shell, and with it the tmux session
+$T new-session -d -s sala-tagged-busy -c "$HOME/work-c" -e FAKE_SESSION_ID="$UT" -e FAKE_NAME=sala-tagged-busy -e FAKE_LOG="$FAKE_LOG"
+$T send-keys -t sala-tagged-busy 'claude; exit' Enter; fake_up sala-tagged-busy
+ledger_write add sala-tagged-busy "$UT" sala-tagged-busy "$HOME/work-c" >/dev/null
+n0=$(grep -c "^start $UT" "$FAKE_LOG"); LOCK="$HOME/.claude/salamander-recycle.lock"
+out=$(SALA_SESSIONS=write SALA_LOCK_WHO=test-driver "$SALA" recycle --force 2>&1)
+waitfor '[ -s "$SALA_LEDGER_FREEZE" ] && [ -n "$(cut -f1 "$LOCK" 2>/dev/null)" ]' 20; DRIVER=$(cut -f1 "$LOCK" 2>/dev/null)
+for ((i=0; i<150; i++)); do flock -n "$LOCK" true 2>/dev/null && break; sleep 1; done; DRIVER=""
+[ -n "$(pane_claude sala-tagged-busy)" ] && [ "$(grep -c "^start $UT" "$FAKE_LOG")" -gt "$n0" ] && ok "the tagged throwaway the recycle stopped is back" || bad "busy throwaway: $(tail -15 "$HOME/.claude/salamander-revive.log")"
+tmux has-session -t =sala-tagged-down 2>/dev/null && bad "the recycle brought back a throwaway that was down" || ok "the tagged throwaway that was down stays down"
+echo "== …and the boot half leaves it down"
+ledger_freeze reboot $$ >/dev/null
+printf 'boot_id=not-this-boot\nwritten=%s\npaused_at=%s\npanes=%s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$HOME/.claude/salamander-reboot-panes.tsv" > "$HOME/.claude/salamander-reboot.marker"
+out=$(SALA_SESSIONS=write "$SALA" reboot --resume 2>&1)
+! tmux has-session -t =sala-tagged-down 2>/dev/null && has "$out" "sala-tagged-down: not restored — a throwaway" && ok "reboot --resume: left down, and said" || bad "reboot, tagged: $out"
+for s in sala-tagged-busy sala-tagged-down; do tmux has-session -t "=$s" 2>/dev/null && kill_wait "$s"; done
+rm -f "$HOME/.claude/salamander-reboot.marker.done-"* "$TREG"; cp "$HOME/map.keep" "$MAP"
 
 echo "== a pane that is slow to reach its shell: restore waits for it (a new pane reads 'tmux', then the launcher shell's name, then the starter's, before 'bash')"
 # the server's default-command stands in for a loaded machine. tmux runs it through `<shell> -c`, so until that shell has

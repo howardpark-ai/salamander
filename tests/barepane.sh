@@ -63,6 +63,7 @@ mk a "$(uuid 1)"; mk b "$(uuid 2)"; mk c "$(uuid 3)"; mk d "$(uuid 4)"; mk e "$(
 mk h "$(uuid 8)" -e FAKE_RESUME_FAIL=1
 fake_up sala-test-a sala-test-b sala-test-c sala-test-d sala-test-e sala-test-f sala-test-g sala-test-h || exit 1
 for n in a b c d e f g h; do "$SALA" adopt "sala-test-$n" >/dev/null 2>&1 || bad "adopt sala-test-$n failed"; done
+for n in a b c d e f g h; do sessions_set "sala-test-$n" project=projects/sample; done   # project agents: a -test- name alone would make each a throwaway (no_restore_p)
 [ "$($T display -p '#{socket_path}')" = "$SALA_TMUX_SOCKET" ] && ok "the tmux server is the suite's private socket ($SOCK)" || bad "socket: $($T display -p '#{socket_path}')"
 export SALA_BARE_GRACE=1 SALA_BARE_MAX=2 SALA_BARE_RETRY=1 SALA_BARE_TRIES=2
 
@@ -193,6 +194,20 @@ kill "$LOCKPID" 2>/dev/null; wait "$LOCKPID" 2>/dev/null; LOCKPID=""   # the loc
 tick; grep -q '^gone.sala-test-h=' "$ST" && [ "$(nposts 'lost its tmux session: sala-test-h')" = 0 ] && ok "the lock gone: a fresh clock, not said on the first tick" || bad "state: $(grep gone "$ST"); posts $(<"$POSTS")"
 sleep 1; tick
 has "$(post 'lost its tmux session: sala-test-h')" sala-test-h && ok "said once the grace passed after the lock" || bad "posts: $(<"$POSTS")"
+
+echo "== a tagged throwaway (the registry's throwaway=1, no project): its bare pane is not revived, its gone tmux session not said"
+mk t "$(uuid 20)"; fake_up sala-test-t || bad "t did not start"
+"$SALA" adopt sala-test-t >/dev/null 2>&1 || bad "adopt sala-test-t failed"
+sessions_set sala-test-t throwaway=1
+TT="$HOME/.claude/projects/x/$(uuid 20).jsonl"; : > "$TT"; touch -t 200001010000 "$TT"   # last ran before this boot
+t0=$(n_starts 20); killfake sala-test-t; waitfor '! hasclaude t' 40
+tick; sleep 1; tick; sleep 1; tick
+! hasclaude t && [ "$(n_starts 20)" = "$t0" ] && ! grep -q '^bare\.sala-test-t=' "$ST" && ok "t, not run since the boot, stays bare past the grace, with no clock" || bad "t: starts $(n_starts 20) vs $t0; $(tail -5 "$WLOG")"
+touch "$TT"; tick; sleep 1; tick
+waitfor 'hasclaude t' 40 && [ "$(n_starts 20)" = "$((t0 + 1))" ] && ok "t, run in this boot, is healed" || bad "t healed: starts $(n_starts 20) vs $t0; $(tail -5 "$WLOG")"
+touch -t 200001010000 "$TT"; killfake sala-test-t; waitfor '! hasclaude t' 40
+$T kill-session -t =sala-test-t; tick; sleep 1; tick
+! grep -q '^gone\.sala-test-t=' "$ST" && [ "$(nposts 'lost its tmux session: sala-test-t')" = 0 ] && ok "and its gone tmux session raises nothing" || bad "gone: $(grep gone "$ST"); $(<"$POSTS")"
 
 [ "$fail" = 0 ] && echo "barepane: pass" || echo "barepane: FAIL"
 exit $fail

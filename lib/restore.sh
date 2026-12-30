@@ -2,7 +2,7 @@
 #
 #   salamander restore NAME… [--dry-run]        the named sessions
 #   salamander restore --missing [--dry-run]    every pane-map row whose tmux session does not exist
-#                                               (never one whose name holds "throwaway": it is named, not recreated)
+#                                               (never a throwaway, common.sh no_restore_p: it is named, not recreated)
 #
 # The pane map is a ledger that keeps a row across a crash, a force-quit, or a reboot that did not
 # bring the session back (common.sh, "pane-map ledger"); this verb turns such a row back into a session: the tmux
@@ -27,16 +27,16 @@ for a in "$@"; do case "$a" in --missing) MISSING=1;; --dry-run) DRY=1; DRYFLAG=
 [ "$MISSING" = 1 ] && [ ${#NAMES[@]} -gt 0 ] && die "--missing takes no names ($usage)"
 ops_guard restore "${NAMES[0]:-missing}" $DRYFLAG
 no_server="no tmux server running — start it first (systemctl --user start tmux.service; its resurrect restore and revive may bring the sessions back by themselves), then restore what is still missing"
-# THE LEFT OUT (common.sh, no_restore_name_p): --missing never recreates a throwaway, and names the ones it left
+# THE LEFT OUT (common.sh, no_restore_p): --missing never recreates a throwaway, and names the ones it left
 left_out=()
 left_out_say() {  # [line prefix]
-    local n
+    local n u
     [ "$MISSING" = 1 ] && [ -r "$SALA_SIDECAR" ] || return 0
-    while IFS=$'\t' read -r n _; do
-        [ -n "$n" ] && no_restore_name_p "$n" && ! tmux has-session -t "=$n" 2>/dev/null && left_out+=("$n")
+    while IFS=$'\t' read -r n u _; do
+        [ -n "$n" ] && ! tmux has-session -t "=$n" 2>/dev/null && no_restore_p "$n" "$u" && left_out+=("$n")
     done < "$SALA_SIDECAR"
     [ ${#left_out[@]} -eq 0 ] ||
-        echo "${1:-}not restored, a throwaway's name (sala restore NAME brings one back): ${left_out[*]}"
+        echo "${1:-}not restored, a throwaway (sala restore NAME brings one back): ${left_out[*]}"
 }
 # THE BOOT RECORD: the post-boot report waits for it, and revive writes it at the end of its whole sweep, which the
 # resurrect hook runs. A machine with no such hook (a VM node) has no whole sweep: this verb is its boot's revive. Once
@@ -51,7 +51,7 @@ boot_record() {
     { echo "$bid"; date +%s
       echo "$back resumed · $(( ${#NAMES[@]} - back - fails )) left alone · $fails did not come up"
       for n in ${failed[@]+"${failed[@]}"}; do echo "skipped: $n: did not come up"; done
-      for n in ${left_out[@]+"${left_out[@]}"}; do echo "excluded: $n: not restored — a throwaway's name"; done
+      for n in ${left_out[@]+"${left_out[@]}"}; do echo "excluded: $n: not restored — a throwaway"; done
     } > "$SALA_BOOT_REC.tmp" && mv -f "$SALA_BOOT_REC.tmp" "$SALA_BOOT_REC"
 }
 if [ "$DRY" = 1 ]; then
