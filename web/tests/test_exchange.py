@@ -7,6 +7,7 @@ import json
 
 import httpx2
 import pytest
+from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from sala_web import peer_guard as PG
@@ -210,3 +211,22 @@ def test_a_peers_page_call_that_needs_a_newer_format_is_refused_by_number(
     hostile.version, hostile.strict = "1", True
     r = here.request(method, f"/api/peers/vm-a:{SID}/{action}", json=body)
     assert r.status_code >= 400 and not hostile.asked(f"/api/s/{PID}/{action}")
+
+
+# a command line needs no new field or route: the page server of the number before sends it as today's does
+@pytest.mark.parametrize("number", [VM.EXCHANGE - 1, VM.EXCHANGE], ids=["older", "this"])
+@pytest.mark.parametrize("chat, status", [(True, 409), (False, 400)], ids=["owner", "key-alone"])
+def test_a_command_line_from_either_number_is_the_owner_s_alone(tmp_path, monkeypatch, certificate, number, chat,
+                                                                status):
+    configure(tmp_path, monkeypatch, certificate)
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_PEER_ADMIN_EMAIL", KEYED["X-Sala-Peer-User"])
+    if chat:
+        monkeypatch.setenv("SALA_PEER_CHAT", "on")
+    else:
+        monkeypatch.delenv("SALA_PEER_CHAT", raising=False)
+    r = TestClient(make_app(tmp_path / "a", [(SID, "x")])).post(
+        SEND, headers={**KEYED, "X-Sala-Version": str(number)},
+        json={"text": "!ls", "sessionId": "99999999-0000-0000-0000-000000000000"},
+    )
+    assert r.status_code == status, r.text

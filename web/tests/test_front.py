@@ -256,6 +256,23 @@ def test_a_write_needs_the_switch_and_this_origin(hostile, here, monkeypatch):
     assert not [g for g in hostile.got if g[0] == "POST" and not g[1].startswith("/api/upload")]
 
 
+@pytest.mark.parametrize("text", [
+    line for s in "/!#" for line in (f"{s}go", f"   {s}go", f"{s}go\nand then this")
+])
+@pytest.mark.parametrize("path", [SEND, "/api/outbox/ada", "/api/outbox/ada/m1/edit"])
+def test_a_sign_line_for_the_chat_is_not_forwarded_whatever_the_vm_thinks(hostile, here, monkeypatch, path, text):
+    """This machine knows the session is the chat: the line is held here, since the VM may not."""
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    r = here.post(path + "?host=vm-a", json={"text": text})
+    assert (r.status_code, r.json()["error"]) == (400, "a line may not start with ! / # or &")
+    assert not hostile.asked(path)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "another")   # that session is not the chat: the VM judges the line
+    assert here.post(path + "?host=vm-a", json={"text": text}).status_code == 200
+    assert hostile.asked(path)
+
+
 def test_a_send_is_forwarded_once_with_nothing_of_the_browser_s_and_logged_without_words(
     hostile, here, monkeypatch, caplog
 ):

@@ -33,7 +33,7 @@ from . import search as SRC
 from . import vmhosts as VM
 from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, TEXT_MAX, UPLOAD_PART_MAX
 from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
-from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
+from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on, sign_line
 from .request_log import plain_session
 
 log = logging.getLogger("sala_web.front")
@@ -56,6 +56,15 @@ DOWNLOAD_BYTES, DOWNLOAD_SECONDS = 1 << 30, 900.0
 _IMAGE = re.compile(r"api/(?:image|file-image|md-image|upload-image|upload)/[A-Za-z0-9._/-]+")
 _ID_KEYS = ("id", "renamedTo", "sessionId", "agentId", "session")
 _SSE_EVENT = re.compile(r"(?:event|id): ?[A-Za-z0-9_.:-]{0,128}|retry: ?[0-9]{1,9}")
+
+
+def _words(raw: bytes) -> str:
+    """The message's words in a body the page sent, or "" when it holds none that can be read."""
+    try:
+        text = json.loads(raw).get("text")
+    except (ValueError, RecursionError, AttributeError):
+        return ""
+    return text if isinstance(text, str) else ""
 
 
 def _image(url: object) -> bool:
@@ -307,6 +316,12 @@ class Front:
                         return _fail(502, NOT_ANSWERING, "unreachable")
                     note("notAsleep")
                     return _fail(409, "that session is not asleep in the other machine's list", "notLive")
+            # the chat session takes no ! / # line: held here too, since the VM may not know that session is the chat
+            if route in TEXT_ROUTES and sign_line(_words(body)):
+                home = await run_in_threadpool(PR.chat_home, self.state_dir)
+                ref = params.get("pid", params.get("name"))
+                if home is not None and home.peer == peer and await self.collector.is_chat(home, ref):
+                    return no(400, "a line may not start with ! / # or &")
             if route == "/api/s/{pid:int}/send":
                 body = await self._send_body(peer, params["pid"], body)
                 if body is None:

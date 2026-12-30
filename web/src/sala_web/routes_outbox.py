@@ -37,7 +37,7 @@ from . import tmuxio as T
 from . import transcript as TR
 from . import tz as TZ
 from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIRMED, TAKE_BACK_UNREAD, TEXT_MAX
-from .peer_guard import attached_refused, is_peer, typed_refused
+from .peer_guard import attached_refused, commands_ok, is_peer, typed_refused
 from .apphelpers import _cross_origin, _err, log, logged
 
 
@@ -65,7 +65,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = request.path_params.get("name", "")
         return name if isinstance(name, str) and 0 < len(name) <= 200 else None
 
-    def _text_and_uploads(body: object, peer: bool) -> tuple[str, list[str], list[Path]] | Response:
+    def _text_and_uploads(body: object, peer: bool, commands: bool) -> tuple[str, list[str], list[Path]] | Response:
         if not isinstance(body, dict):
             return _err(400, "body must be a JSON object")
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
@@ -79,7 +79,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(400, "an uploaded file is missing", why="fileMissing")
         if not text.strip() and not paths:
             return _err(400, "nothing to send")
-        if peer and (refused := attached_refused(names) or (typed_refused(text, TEXT_MAX) if text.strip() else None)):
+        words = typed_refused(text, TEXT_MAX, commands) if peer and text.strip() else None
+        if peer and (refused := attached_refused(names) or words):
             return _err(400, refused)
         if text.lstrip().startswith(T.SHELL):
             return JSONResponse({"ok": False, "bang": True, "error": "a ! command is never held; it goes to the pane now or not at all (api/s/<pid>/send)"}, status_code=400)
@@ -152,7 +153,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             body = await request.json()
         except ValueError:
             return _err(400, "body must be JSON")
-        got = _text_and_uploads(body, is_peer(request.scope))
+        got = _text_and_uploads(body, is_peer(request.scope), commands_ok(request.scope, s))
         if isinstance(got, Response):
             return got
         text, names, paths = got
@@ -536,7 +537,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             body = await request.json()
         except ValueError:
             return _err(400, "body must be JSON")
-        got = _text_and_uploads(body, is_peer(request.scope))
+        got = _text_and_uploads(body, is_peer(request.scope), commands_ok(request.scope, s))
         if isinstance(got, Response):
             return got
         text, names, _paths = got
