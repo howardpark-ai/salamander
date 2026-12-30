@@ -327,6 +327,8 @@ window.SALA_I18N_EN = {
   "app.sess.forkTip": "Fork this session…",
   "app.sess.none": "No live sessions.",
   "app.moved.note": "{name} runs in {machine} now, so nothing is typed or woken here.",
+  "app.moved.held": "Not sent, and it is not sent on by itself: the session runs on another machine now",
+  "app.moved.unsent": "Not sent: the session runs on another machine now",
   "app.peer.box": "Message to the other machine's session",
   "app.peer.cut": "Shortened.",
   "app.peer.failed": "Could not read this conversation from the other machine.",

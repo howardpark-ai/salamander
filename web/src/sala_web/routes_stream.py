@@ -37,6 +37,7 @@ from starlette.routing import Route
 from .peer_guard import is_peer
 from . import peers as PR
 from . import access as ACS
+from . import chatactive as CA
 from . import chatrendered as RN
 from . import chatsuperseded as CSUP
 from . import livehub as LH
@@ -283,6 +284,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         heard_at = now
                         if presence.listening(page, seen_at):
                             mark_viewed(settings)   # a hidden page holds no stream (live.js), so an open one stands for the page's own beats
+                            if of_chat:
+                                CA.mark_on_screen(settings.sala_state_dir)
                     ask = presence.asking()
                     if ask and ask != asked:
                         asked = ask

@@ -1295,6 +1295,7 @@ function sessionsRead(rows, asked) {
   if (state.selected && !document.hidden) markRead(state.selected);
   for (const [k, w] of waking) { if (asked && !asked.has(k)) continue; const t = state.byName.get(k); if (!isSleeping(t)) { waking.delete(k); w.state = "woke"; persistHeld(); } }   // it is awake (or gone): nothing left to follow
   settleHeld(asked);   // what was held for a session that is live now goes in
+  movedAway.listed();
   SalaWaiting.tick();   // waiting messages: a sleeper's list from the server, and the shown session's buttons by its status now
   // keep the selection in step with the registry (a relaunched session gets a new pid)
   if (state.selected && (!asked || state.chatOpen || asked.has(state.selected))) {
@@ -3912,6 +3913,7 @@ function selectSession(name, { force = false } = {}) {
     // a session link that outlived its session (an old bookmark, a stale launch view): the way out is a link, not Back
     const asked = name ? refAsked.get(name) : undefined;   // the page asks the server once what the value is (an id, an old name, a retired session)
     if (name && asked === undefined) { refAsked.set(name, null); askRef(name); }
+    if (name) movedAway.read();   // where nothing of another machine is shown, a moved session's own address has them
     chat.replaceChildren(name ? refPage(asked || {})   /* until the server answers, the plain not-live page stands: it never waits */
                               : el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
     updateJump();
@@ -4000,6 +4002,9 @@ const showAway = (s) => {
   $("#chat").replaceChildren(el("div", { class: "empty", text: note }));
   olderReset(null);
   updateJump();
+  // the note above wiped what waits here
+  for (const p of state.pending) if (p.session === s.name) { redrawPending(p); $("#chat").append(p.node); }
+  if (s.movedTo) SalaWaiting.refresh(s.name);   // what this machine still holds for it, never sent
 };
 async function showSleeping(s) {
   state.current = null;
@@ -4120,11 +4125,104 @@ function settleHeld(asked) {
   for (const name of names) {
     if (asked && !asked.has(name)) continue;
     const s = state.byName.get(name);
-    if (!s) { failHeld(name, "notLive"); continue; }
+    if (!s) { movedAway.unlisted(name); continue; }
+    if (s.movedTo) { failHeld(name, "movedAway"); continue; }
     if (s.unreachable) continue;   // held until its machine answers
     if (!isSleeping(s) || outBang(name)) releaseHeld(name);   // a command that was out waits for no wake: releaseHeld says so
   }
 }
+/* ---------- what never reached a session that moved to a VM ----------
+   The copy kept here is not listed and not opened, so its messages are drawn at the end of the VM session's view: those
+   this machine's outbox holds (GET api/moved-unsent) and those this page held itself, which it keeps in localStorage.
+   The box counts as a pending bubble, so what the transcript gets meanwhile goes in above it (appendToChat). The
+   outbox's are read when such a view is opened, and with the session list while some are shown: never on a timer. */
+const movedAway = (() => {
+  const KEY = "salaweb.moved";
+  const box = el("div", { class: "msg pending moved-unsent" });
+  let server = [], sig = "", shown = null, off = false;
+  function page() {
+    try {
+      const got = JSON.parse(localStorage.getItem(KEY) || "[]");
+      return got.filter((m) => m && typeof m.text === "string" && Array.isArray(m.uploads));
+    } catch { return []; }
+  }
+  function keep(list) {
+    try {
+      if (list.length) localStorage.setItem(KEY, JSON.stringify(list)); else localStorage.removeItem(KEY);
+      return true;
+    } catch { return false; }
+  }
+  // another machine's session: a view a moved one's messages can be in (a view with no row asks too: selectSession)
+  const there = (name) => !!name && (!!SalaHost.hostOf(name) || SalaPeers.isKey(name));
+  function paint() {
+    if (shown !== state.selected) {
+      shown = state.selected;
+      if (there(shown)) read();
+    }
+    const mine = [...server, ...page()].filter((m) => m.to === state.selected);
+    if (!mine.length) { box.remove(); return; }
+    const now = JSON.stringify(mine);
+    if (sig !== now) {
+      sig = now;
+      box.replaceChildren(...mine.map(node));
+    }
+    if (box.parentNode !== $("#chat")) $("#chat").append(box);
+  }
+  function node(m) {
+    const failed = m.state === "failed";
+    const why = failed ? (m.why === "movedAway" ? tl("app.moved.unsent") : failedLine(m)) : tl("app.moved.held");
+    return el("div", { class: "msg user local failed" },
+      el("div", { class: "bubble", text: m.text }),
+      ...(m.uploads.length ? [el("div", { class: "note", text: m.uploads.join(", ") })] : []),
+      el("div", { class: "note err", text: why }),
+      el("div", { class: "note-actions" }, el("button", { type: "button", class: "moved-drop",
+        text: tl(failed ? "app.pend.dismiss" : "app.wait.cancel"), onclick: () => drop(m) })),
+      copyBar(m.text, null));
+  }
+  async function read() {
+    if (off) return;
+    try {
+      const r = await fetch("api/moved-unsent", { cache: "no-store" });
+      if (r.status === 403 || r.status === 404) off = true;   // not an account that may see them: asked once
+      if (r.ok) server = (await r.json()).messages;
+    } catch { /* the next ask */ }
+    paint();
+  }
+  async function drop(m) {
+    if (!m.id) { keep(page().filter((x) => x.n !== m.n)); paint(); return; }
+    const out = await nsPost(`api/outbox/${encodeURIComponent(m.key)}/${encodeURIComponent(m.id)}/cancel`, {});
+    if (!(out.status === 200 && out.d.ok) && out.status !== 404) setStatus(() => tl("app.st.takeBusy"), "error");
+    await read();
+  }
+  // The list has no row of `name`, for which this page holds messages. A session that moved to a VM is shown from there
+  // alone, so they go to that session's view, as not sent. Else they are told as not sent where they are.
+  async function unlisted(name) {
+    if (releasing.has(name)) return;
+    releasing.add(name);
+    let to = "";
+    try {
+      const r = await apiFetch("api/resolve/" + encodeURIComponent(name), { cache: "no-store" });
+      if (r.ok) to = String((await r.json()).name || "");
+    } catch { /* told where they are */ }
+    releasing.delete(name);
+    if (!SalaHost.hostOf(to) && !SalaPeers.isKey(to)) { failHeld(name, "notLive"); return; }
+    const held = state.pending.filter((x) => x.session === name && x.status === "held");
+    // a "!" command whose request was out at a reload may have run: it is not said to be unsent for the move
+    const moved = held.map((p) => ({ n: SalaWaiting.newCid(), to, text: p.text, uploads: p.images.map((im) => im.name),
+      state: "failed", why: p.tried && isBang(p.text) ? null : "movedAway" }));
+    if (!keep([...page(), ...moved])) { failHeld(name, "movedAway"); return; }   // no storage: they stay as bubbles
+    held.forEach((p) => dropPending(p));
+    paint();
+  }
+  function watch() {
+    new MutationObserver(paint).observe($("#chat"), { childList: true });   // each view draws #chat anew
+    SalaI18n.onChange(() => { sig = ""; paint(); });
+    paint();
+  }
+  // the session list was read: what is shown here may have been sent or failed since
+  const listed = () => { if (server.some((m) => m.to === state.selected)) read(); };
+  return { watch, read, listed, unlisted };
+})();
 // the oldest held one is a "!" command whose request was out at a reload: it may have run
 const outBang = (name) => { const p = state.pending.find((x) => x.session === name && x.status === "held"); return !!p && p.tried && isBang(p.text); };
 // `behind`: they waited on a refused message. Each shows its reason; a "!" command says it was not run for that
@@ -6431,6 +6529,7 @@ paintShellTip();
   if (wholeList) await lanes;
   const asked = wholeList ? await readList() : await loadSessionRows(window.SalaFirstRead && window.SalaFirstRead.rows);   // readList: a tab drawn above has asked already
   restoreHeld(asked);   // what a reload left held for a sleeping session comes back before the chat is drawn
+  movedAway.watch();
   const name = hashName();
   if (name) perfMark("restore", { session: name });
   if (bare) {
