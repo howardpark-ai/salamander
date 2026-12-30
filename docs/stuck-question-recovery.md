@@ -137,7 +137,7 @@ nothing here.
 ## A post that cannot go out: notices and `sala alert`
 
 Where the notify command is absent or fails **and** `SALA_ALERT_MESSAGE_TO` is set, a warning (a post that opens with
-a warning sign, and every `sala alert`) is not lost. A machine whose notify command works, or with nobody named, does
+a warning sign, a fleet provision report with a box not OK, and every `sala alert`) is not lost. A machine whose notify command works, or with nobody named, does
 as before.
 
 - **Read the detail here:** `salamander-unposted.log` in sala's log folder (`SALA_LOG_DIR`, `~/.claude`), on the

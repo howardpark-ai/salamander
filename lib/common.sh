@@ -2763,7 +2763,9 @@ sala_send_post() {   # <cmd> [<channel>]  — stdin, board ids linked, digit run
 sala_notify_raw() {   # the message exactly as given (a formatted post that must start with its own header)
     local cmd="${SALA_NOTIFY_CMD:-${SALA_WATCH_NOTIFY_CMD:-}}"
     if [ -n "$cmd" ] && printf '%s\n' "$*" | sala_send_post "$cmd" >/dev/null 2>&1; then return 0; fi
-    case "$*" in "⚠"*|"🚨"*|"🛑"*) alert_unposted "$*" ;; esac   # a warning; good news is no alert
+    case "$*" in   # a warning, or the fleet provision report with a box not OK; good news is no alert
+        "⚠"*|"🚨"*|"🛑"*|"*fleet provision*"*$'\n'"❌ "*|"*fleet provision*"*$'\n'"⚠"*) alert_unposted "$*" ;;
+    esac
     return 0
 }
 # sala_post_destination — where sala's own posts go, in words, resolved from the config now (never a literal channel name): "Slack: the
