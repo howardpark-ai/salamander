@@ -10,7 +10,8 @@ only reads. The file is `<live store>/<letter>/agent-state.json`, written atomic
   state      busy | idle | unknown   busy: the pane is in a turn, or a subagent applies; idle: the pane is idle, shell or asleep and no subagent applies and read is true;
                                      unknown: read is false, or the pane's state cannot be read, or the name is not one session's. A reader never takes unknown for idle.
   since      epoch s   when the state last changed (the last file's `since` while the state is the same; else the pane's own status stamp when it flipped since the last
-                       file, else `written`)
+                       file, else `written`). Idle, not a shell pane, with a status stamp not in the future: the later of the last `since` and the stamp while the state
+                       is the same; the stamp when there is no last entry or it was unknown
   why        one plain line
   pane       turn | idle | shell | sleeping | unknown   the CLI's registry status of the agent's pane (busy is a turn); sleeping = no claude, its marker; unknown = not readable
   read       false when the subagents could not be read (running() raised): subagents is [] then, and state is unknown
@@ -166,9 +167,12 @@ def build(rows: list, panes: list, now: float, prev: dict | None, tie, roots: li
                     else:
                         state, why = "idle", ("asleep" if pane == "sleeping" else "no turn") + (" (background shell)" if pane == "shell" else "") + ", no subagents"
         old = pa.get(name) if isinstance(pa.get(name), dict) else {}
+        idle_at = stamp if state == "idle" and pane != "shell" and stamp and stamp <= now_i else None
         if old.get("state") == state and isinstance(old.get("since"), int) and old["since"] <= now_i:
-            since = old["since"]
-        elif stamp and pw and pw < stamp <= now_i:      # the pane flipped since the last file: that is the better time (no earlier file: `written`, the time of the first look)
+            since = max(old["since"], idle_at or 0)      # a short turn between two runs leaves the state idle: the pane's stamp says it ran
+        elif idle_at and old.get("state") in (None, "unknown"):      # first look at a long-idle pane: it did not just stop
+            since = idle_at
+        elif stamp and pw and pw < stamp <= now_i:     # the pane flipped since the last file: that is the better time (no earlier file: `written`, the time of the first look)
             since = stamp
         else:
             since = now_i
@@ -266,10 +270,13 @@ def write_atomic(path: str, text: str) -> None:
             pass
 
 
-def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_NAME, tag: str = "agent-state") -> bool:
+def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_NAME, tag: str = "agent-state",
+         quiet_404: bool = False) -> bool:
     """Hand the file to stackshot: `cmd` (shell words) with the file's path as its last argument, at most `timeout` seconds (then its process group is killed). Anything but a clean answer is ONE
     log line per five minutes and nothing else: exit status other than 0, a timeout, a command that cannot start, or an answer on stdout that is JSON and says ok is not true (stackshot answers
-    200 {ok, agents}). Returns True only when the command ran and answered cleanly, False for no command or any failure. Never raises. `log_name` and `tag` as in `note`."""
+    200 {ok, agents}). Returns True only when the command ran and answered cleanly, False for no command or any failure.
+    Never raises. `log_name` and `tag` as in `note`.
+    `quiet_404`: a failure whose stderr says [404] (a board without the route yet) logs nothing."""
     def say(msg: str) -> None:
         note(log_dir, "post", msg, log_name=log_name, tag=tag)
     try:
@@ -298,6 +305,8 @@ def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_
         return False
     tail = " ".join((err or out or "").split())[-160:]
     if p.returncode != 0:
+        if quiet_404 and "[404]" in (err or ""):
+            return False
         say("not handed to stackshot: the post command exited %d%s" % (p.returncode, (": " + tail) if tail else ""))
         return False
     try:
@@ -352,7 +361,7 @@ def publish(E: dict, letter: str, rows: list, panes: list, mode: str) -> str:
                 timeout = float(E.get("HB_AS_TIMEOUT") or 30)
             except ValueError:
                 timeout = 30.0
-            post(E.get("HB_AS_CMD", ""), path, timeout, log_dir)
+            post(E.get("HB_AS_CMD", ""), path, timeout, log_dir, quiet_404=E.get("HB_AS_VM") == "on")
     except Exception as e:      # noqa: BLE001  — nothing here may fail the heartbeat
         if E.get("HB_AS_LOGDIR"):
             note(E["HB_AS_LOGDIR"], "error", "not published (%s: %s)" % (e.__class__.__name__, e))
