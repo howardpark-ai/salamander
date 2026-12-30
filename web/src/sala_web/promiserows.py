@@ -33,7 +33,8 @@ _FAR = {SP.WORKING: 0, "arrived": 1, SP.ANSWER_READY: 2}      # how far an answe
 
 
 def _ready(h: dict) -> dict:
-    return {"state": SP.ANSWER_READY, "answer": h["answer"], **({"pressable": True} if h["pressable"] else {}), **({"reply_head": h["head"]} if h["head"] else {})}
+    return {"state": SP.ANSWER_READY, "answer": h["answer"], **({"pressable": True} if h["pressable"] else {}),
+            **({"writing": True} if h.get("writing") else {}), **({"reply_head": h["head"]} if h["head"] else {})}
 
 
 def _held_for(rec: dict, answers: list[str], held: list[dict]) -> tuple[dict | None, list[dict]]:

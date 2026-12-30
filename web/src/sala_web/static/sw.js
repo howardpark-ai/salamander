@@ -17,6 +17,9 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
+// The app's name and icon on a notification. On stackshot's address the server serves this line with stackshot's
+// (app.py service_worker), so keep it as one line.
+const APP = { name: "sala", icon: "static/icons/icon-192.png" };
 // A push from sala (notify.py): {title, body, tag, url, id?, silent?}. A notification with the tag of an earlier one replaces it, and renotify makes
 // the replacement sound too, unless the message says silent. Every push shows one: a browser takes the subscription away from a site that
 // receives a push and shows nothing. A reply's url is `chat?notice=<id>#m=<id>`, the id of its message in the chat's thread (id has the same).
@@ -25,9 +28,10 @@ self.addEventListener("push", (event) => {
   try { m = event.data.json() || {}; } catch (e) { /* an empty or unreadable push still shows */ }
   const data = { url: m.url || "./" };
   if (m.id) data.id = m.id;
-  event.waitUntil(self.registration.showNotification(m.title || "sala", {
+  // "sala" as the title is notify.py naming the app (a preview that says the kind only): the address's name stands there
+  event.waitUntil(self.registration.showNotification(!m.title || m.title === "sala" ? APP.name : m.title, {
     body: m.body || "", tag: m.tag || "sala", renotify: !m.silent, silent: !!m.silent, data,
-    icon: "static/icons/icon-192.png",
+    icon: APP.icon,
   }).then(() => close(m.gone, m.tag)));
 });
 // The notices handled since they were shown (m.gone) close with the next push that shows one, never on a push of their own.

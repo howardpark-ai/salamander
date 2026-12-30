@@ -69,11 +69,8 @@ def until(browser, expression: str, seconds: float = 40.0):
 
 def test_a_row_opens_its_conversation_as_plain_text_and_types_into_it(page):
     browser, url, fake = page
-    browser.open(url + "/overview")
+    browser.open(url + "/s/peer:" + KEY_)
     browser.wait_ready()
-    row = "r.textContent.includes('far-away') && r.querySelector('.sp-peer')"
-    until(browser, f"[...document.querySelectorAll('#sp-table tbody tr')].some((r) => {row})")
-    browser.evaluate("[...document.querySelectorAll('#sp-table a')].find((a) => a.textContent === 'far-away').click()")
     until(browser, "document.querySelector('#chat').textContent.includes('a question from there')")
     assert browser.evaluate("document.querySelector('#chat').textContent.includes('<img src=x')")
     assert browser.evaluate("!document.querySelector('#chat img, #chat a') && !window.pwned")

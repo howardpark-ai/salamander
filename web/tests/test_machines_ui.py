@@ -16,6 +16,7 @@ import base64
 import contextlib
 import json
 import os
+import time
 
 import pytest
 
@@ -77,8 +78,7 @@ SHOWN = """(() => {
   const t = (n) => n.textContent.replace(/\\s+/g, " ").trim();
   return {
     tab: document.querySelector("#overview-pane").dataset.tab,
-    selected: [...document.querySelectorAll(".ov-tab")].map((a) => [a.id, a.getAttribute("aria-selected")]),
-    count: document.querySelector("#ov-n-machines").textContent,
+    count: (document.querySelector("#v3-go-machines .v3-nav-count") || {}).textContent || "",
     cards: [...document.querySelectorAll("#mc-grid .mc-card")].map((c) => ({ name: c.querySelector(".mc-name").textContent, bad: c.classList.contains("mc-bad"),
       rows: [...c.querySelectorAll(".mc-vr")].map((r) => [...r.children].map(t)), fails: [...c.querySelectorAll(".mc-fail")].map(t), last: t(c.querySelector(".mc-fl")),
       missing: [...c.querySelectorAll(".mc-nr")].map(t) })),
@@ -90,11 +90,11 @@ SHOWN = """(() => {
 })()"""
 
 
-def test_the_machines_tab_shows_the_cards_and_the_age_and_has_no_control_in_it(served, browser, monkeypatch):
+def test_the_machines_page_shows_the_cards_and_the_age_and_has_no_control_in_it(served, browser, monkeypatch):
     with fleet(served, monkeypatch):
         open_tab(served, browser, DESKTOP)
         m = browser.evaluate(SHOWN)
-    assert m["tab"] == "machines" and m["selected"] == [["ov-tab-sessions", "false"], ["ov-tab-machines", "true"], ["ov-tab-usage", "false"]], m
+    assert m["tab"] == "machines", m
     assert m["count"] == "6" and [c["name"] for c in m["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"]
     by = {c["name"]: c for c in m["cards"]}
     assert by["alpha-box"]["rows"] == [["claude code", "2.1.5", "latest ✓"], ["gbrain", "0.5.0", "→ 0.6.0"]] and by["alpha-box"]["last"] == "the machine the others follow"
@@ -107,7 +107,7 @@ def test_the_machines_tab_shows_the_cards_and_the_age_and_has_no_control_in_it(s
     assert by["beta-box"]["bad"] and by["beta-box"]["fails"] == ["setup failed ✗ step 4", "update failed ✗ claude code 2.1.2"]
     assert [c["name"] for c in m["cards"] if c["bad"]] == ["beta-box"]
     assert m["footer"] == "updated 4 min ago" and m["none"] == "" and m["note"] == ""      # the age of the versions file's reading
-    assert m["controls"] == 0, "the tab is a view: no button, field or form in it (its Reload is in the tab bar)"
+    assert m["controls"] == 0, "the tab is a view: no button, field or form in it (its Reload is in the page head)"
     assert "runner" not in browser.evaluate("document.querySelector('#ov-machines').textContent").lower()   # no runner section is drawn
     screenshot(browser, "machines-1280.png")
 
@@ -152,11 +152,9 @@ def test_the_layout_is_one_card_to_a_row_and_never_scrolls_sideways(served, brow
                    paneClient: document.querySelector("#overview-pane").clientWidth, panel: document.querySelector("#ov-machines").scrollWidth,
                    panelClient: document.querySelector("#ov-machines").clientWidth, over,
                    heights: Object.fromEntries([...document.querySelectorAll("#mc-grid .mc-card")].map((c) => [c.dataset.machine, c.getBoundingClientRect().height])),
-                   cardCols: tracks("#mc-grid"), cardsAcross: new Set([...document.querySelectorAll("#mc-grid .mc-card")].map((c) => top(c))).size,
-                   tabs: [...document.querySelectorAll(".ov-tab")].map((a) => Math.round(a.getBoundingClientRect().width)), bar: [document.querySelector(".ov-bar").scrollWidth, document.querySelector(".ov-bar").clientWidth] }; })()""")
+                   cardCols: tracks("#mc-grid"), cardsAcross: new Set([...document.querySelectorAll("#mc-grid .mc-card")].map((c) => top(c))).size }; })()""")
     assert m["doc"] <= m["vw"] and m["body"] <= m["vw"] + 1 and m["pane"] <= m["paneClient"] and m["panel"] <= m["panelClient"], m   # no sideways scroll
     assert m["over"] == [], m["over"]
-    assert m["bar"][0] <= m["bar"][1], m                                                                                      # three tabs and the Reload fit the bar
     assert m["cardCols"] == 1 and m["cardsAcross"] == 6, m                                                                     # six cards, one to a row
     if name == "desktop":   # gamma-box has no version, no alert and no history: its words run along one row
         short, full = m["heights"]["gamma-box"], m["heights"]["alpha-box"]
@@ -166,57 +164,31 @@ def test_the_layout_is_one_card_to_a_row_and_never_scrolls_sideways(served, brow
     screenshot(browser, f"machines-{size['width']}.png")
 
 
-def test_a_phone_shows_the_three_tabs_and_the_reload_in_one_bar_each_tab_a_comfortable_target(served, browser, monkeypatch):
+def test_a_phone_shows_the_reload_in_the_page_head_at_a_comfortable_size(served, browser, monkeypatch):
     with fleet(served, monkeypatch):
         open_tab(served, browser, PHONE)
-        # the Agents count arrives with the session list, after the tabs are drawn: measure once it has
-        wait(browser, 'document.querySelector(".ov-tab").textContent.trim() === "Agents 1"', "the Agents tab's count")
-        m = browser.evaluate("""(() => ({ tabs: [...document.querySelectorAll(".ov-tab")].map((a) => { const r = a.getBoundingClientRect(); return [a.textContent.trim(), Math.round(r.width), Math.round(r.height)]; }),
-          reload: (() => { const r = document.querySelector("#mc-reload").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width), "none"]; })(),
-          lastRight: Math.round(document.querySelector("#ov-tab-machines").getBoundingClientRect().right),
-          clipped: [...document.querySelectorAll(".ov-tab")].filter((a) => a.scrollWidth > a.clientWidth + 1).map((a) => a.id),
-          vw: document.documentElement.clientWidth }))()""")
-    assert [t[0] for t in m["tabs"]] == ["Agents 1", "Machines 6", "Usage analysis"], m
-    assert all(t[2] >= 44 for t in m["tabs"]) and m["reload"][0] + m["reload"][1] <= m["vw"] and m["reload"][2] == "none", m   
-    assert m["lastRight"] <= m["reload"][0] and m["clipped"] == [] and m["reload"][1] >= 44, m                              # the Reload sits beside the last tab, never over its count
+        m = browser.evaluate("""(() => { const b = document.querySelector("#mc-reload"), r = b.getBoundingClientRect();
+          return { inHead: !!b.closest("#overview-pane .sp-head"), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height), vw: document.documentElement.clientWidth }; })()""")
+    assert m["inHead"] and m["right"] <= m["vw"] and m["width"] >= 44 and m["height"] >= 44, m
 
 
-def test_the_tab_reads_when_it_opens_and_on_reload_and_never_by_itself(served, browser, monkeypatch):
+def test_the_page_reads_when_it_opens_and_on_reload_and_never_by_itself(served, browser, monkeypatch):
     with fleet(served, monkeypatch):
         open_tab(served, browser, DESKTOP, "#sessions", cards=False)
-        wait(browser, '!!document.querySelector("#sp-table")', "the Agents tab")
+        wait(browser, '!!document.querySelector("#sp-table")', "the Agents page")
         assert browser.evaluate("window.__mcFetches") == 0 and browser.evaluate("document.querySelector('#ov-machines').offsetParent") is None   # not read, not shown
-        browser.evaluate("document.querySelector('#ov-tab-machines').click(); ''")
-        wait(browser, f'document.querySelectorAll("{CARD}").length === 6', "the cards after the tab opened")
+        browser.evaluate("go('#machines'); ''")
+        wait(browser, f'document.querySelectorAll("{CARD}").length === 6', "the cards after the page opened")
         assert browser.evaluate("SalaAddress.here()") == "#machines" and browser.evaluate("window.__mcFetches") == 1
         browser.evaluate("document.querySelector('#mc-reload').click(); ''")
         wait(browser, "window.__mcFetches === 2", "Reload reads again")
-        browser.evaluate("document.querySelector('#ov-tab-sessions').click(); ''")
-        assert browser.evaluate("document.querySelector('#overview-pane').dataset.tab") == "sessions" and browser.evaluate("document.querySelector('#ov-machines').offsetParent") is None
-        browser.evaluate("document.querySelector('#ov-tab-machines').click(); ''")
-        wait(browser, "window.__mcFetches === 3", "the tab reads again when it opens again")
+        browser.evaluate("go('#sessions'); ''")
+        wait(browser, "document.querySelector('#overview-pane').dataset.tab === 'sessions'", "the Agents page again")
+        assert browser.evaluate("document.querySelector('#ov-machines').offsetParent") is None
+        browser.evaluate("history.back(); ''")
+        wait(browser, 'SalaAddress.here() === "#machines" && window.__mcFetches === 3', "Back returns to the Machines page, which reads again")
         browser.evaluate("new Promise((r) => setTimeout(r, 1500))")
         assert browser.evaluate("window.__mcFetches") == 3                                               # and at no other time
-
-
-def test_the_keyboard_reaches_the_tab_and_back_leaves_it(served, browser, monkeypatch):
-    with fleet(served, monkeypatch):
-        open_tab(served, browser, DESKTOP, "#sessions", cards=False)
-        wait(browser, '!!document.querySelector("#sp-table")', "the Agents tab")
-        for want in ("#machines",):   # Agents → Machines
-            browser.evaluate("""document.querySelector("#overview-pane .ov-tabs").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); ''""")
-            wait(browser, f'SalaAddress.here() === "{want}"', f"ArrowRight reaches {want}")
-        wait(browser, f'document.querySelectorAll("{CARD}").length === 6', "the cards")
-        assert browser.evaluate("document.activeElement && document.activeElement.id") == "ov-tab-machines"
-        browser.evaluate("document.querySelector('#overview-pane .ov-tabs').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); ''")
-        wait(browser, 'SalaAddress.here() === "#usage"', "ArrowRight from Machines reaches Usage analysis, the last tab")
-        browser.evaluate("document.querySelector('#overview-pane .ov-tabs').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); ''")
-        wait(browser, 'SalaAddress.here() === "#sessions"', "ArrowRight from the last tab wraps to Agents")
-        browser.evaluate("history.back(); ''")
-        wait(browser, 'SalaAddress.here() === "#usage"', "Back returns to the Usage analysis tab")
-        browser.evaluate("history.back(); ''")
-        wait(browser, 'SalaAddress.here() === "#machines"', "Back returns to the Machines tab")
-        assert browser.evaluate("document.querySelector('#overview-pane').dataset.tab") == "machines"
 
 
 def test_a_missing_versions_file_is_a_line_in_the_tab_never_an_error_and_the_footer_goes_blank(served, browser, monkeypatch):
@@ -278,8 +250,8 @@ def test_a_retired_machine_is_no_card_and_is_counted_nowhere(served, browser, mo
         open_tab(served, browser, DESKTOP)
         wait(browser, 'document.querySelector("#v3-go-machines") && /\\d/.test(document.querySelector("#v3-go-machines").textContent)', "the menu row's count")
         m = browser.evaluate("""({ names: [...document.querySelectorAll("#mc-grid .mc-card")].map((c) => c.dataset.machine),
-          tab: document.querySelector("#ov-n-machines").textContent, badge: document.querySelector("#v3-go-machines").textContent.replace(/\\D/g, "") })""")
-    assert m == {"names": ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"], "tab": "6", "badge": "6"}, m
+          badge: document.querySelector("#v3-go-machines").textContent.replace(/\\D/g, "") })""")
+    assert m == {"names": ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"], "badge": "6"}, m
 
 
 def test_a_korean_page_has_no_english_of_the_apps_own_in_a_card(served, browser, monkeypatch):
@@ -293,3 +265,112 @@ def test_a_korean_page_has_no_english_of_the_apps_own_in_a_card(served, browser,
         text = text.replace(reason, "")
     english = ("latest", "offline", "online", "updates itself", "the machine the others follow", "follows", "not reported", "last ", "setup", "update", "failed", "step", " ago", "no record")
     assert [w for w in english if w in text] == [], text
+
+
+# ── the owner's order of the cards ──────────
+
+NAMES_NOW = 'JSON.stringify([...document.querySelectorAll("#mc-grid .mc-card")].map((c) => c.dataset.machine))'
+FIRST = ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"]
+SWAPPED = ["beta-box", "alpha-box", *FIRST[2:]]
+
+
+def shown(browser) -> list[str]:
+    return json.loads(browser.evaluate(NAMES_NOW))
+
+
+def saved(served, want: list[str]) -> None:
+    path = served["settings"].state_dir / "prefs.json"
+    for _ in range(100):
+        with contextlib.suppress(OSError, ValueError):
+            if json.loads(path.read_text()).get("machineOrder") == want:
+                return
+        time.sleep(0.1)
+    raise AssertionError(f"not saved: {path.read_text()}")
+
+
+def at(browser, selector: str) -> tuple[float, float]:
+    return tuple(browser.evaluate(f"""(() => {{ const r = document.querySelector('{selector}').getBoundingClientRect();
+      return [r.left + Math.min(20, r.width / 2), r.top + r.height / 2]; }})()"""))
+
+
+def head(name: str) -> str:
+    return f'#mc-grid .mc-card[data-machine="{name}"] .mc-head'
+
+
+def mouse_drag(browser, start: str, dy: float) -> None:
+    x, y = at(browser, start)
+    browser.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1})
+    for k in range(1, 6):
+        browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y + dy * k / 5, "button": "left", "buttons": 1})
+    browser.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y + dy, "button": "left", "buttons": 0, "clickCount": 1})
+
+
+def past(browser, name: str) -> float:
+    """How far down from the middle of the first card's title row the pointer is past the middle of `name`'s card."""
+    return browser.evaluate(f"""(() => {{ const c = document.querySelector('#mc-grid .mc-card[data-machine="{name}"]').getBoundingClientRect(),
+      h = document.querySelector('#mc-grid .mc-head').getBoundingClientRect(); return c.top + c.height / 2 + 4 - (h.top + h.height / 2); }})()""")
+
+
+def test_the_title_row_drags_a_card_by_mouse_the_order_outlives_a_reload_and_text_drags_nothing(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, DESKTOP)
+        for elsewhere in (".mc-vr", ".mc-fl", ".mc-hl"):
+            mouse_drag(browser, f'#mc-grid .mc-card {elsewhere}', 300)
+        assert shown(browser) == FIRST
+        mouse_drag(browser, head("alpha-box"), past(browser, "beta-box"))
+        assert shown(browser) == SWAPPED
+        saved(served, SWAPPED)
+        browser.reload()
+        wait(browser, f'document.querySelectorAll("{CARD}").length === 6', "the cards after a reload", 60000)
+        assert shown(browser) == SWAPPED
+
+
+def test_the_arrow_keys_on_the_title_row_move_a_card_up_and_down(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, DESKTOP)
+        browser.evaluate(f"document.querySelector('{head('beta-box')}').focus(); ''")
+        for key in ("ArrowUp", "ArrowDown", "ArrowUp"):
+            for kind in ("keyDown", "keyUp"):
+                browser.send("Input.dispatchKeyEvent", {"type": kind, "key": key, "code": key})
+        assert shown(browser) == SWAPPED
+        assert browser.evaluate("document.activeElement.textContent").startswith("beta-box")
+        saved(served, SWAPPED)
+
+
+def test_a_phone_drags_a_card_after_a_long_press_and_a_swipe_drags_nothing(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, PHONE)
+        browser.touch()
+
+        def touch(start: str, dy: float, hold: float) -> None:
+            x, y = at(browser, start)
+            browser.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+            time.sleep(hold)
+            for k in range(1, 6):
+                browser.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y + dy * k / 5}]})
+            browser.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+        # zeta-host has nothing recorded: two short cards fit a phone's height
+        browser.evaluate(f"document.querySelector('{head('gamma-box')}').scrollIntoView(); ''")
+        touch(head("gamma-box"), -60, 0.0)
+        time.sleep(0.8)
+        assert shown(browser) == FIRST
+        browser.evaluate(f"document.querySelector('{head('beta-box')}').scrollIntoView(); ''")
+        # the card above is taller than the screen: the finger held at the top edge scrolls the page under the drag
+        x, y = at(browser, head("beta-box"))
+        browser.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        time.sleep(0.8)
+        browser.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": 60}]})
+        wait(browser, f'{NAMES_NOW} !== JSON.stringify({json.dumps(FIRST)})', "beta-box moved up")
+        browser.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        assert shown(browser)[:2] == ["beta-box", "alpha-box"], shown(browser)
+        saved(served, shown(browser))
+
+
+def test_another_open_tab_redraws_in_the_saved_order(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, DESKTOP)
+        # the other tab's part: it saves an order and says so, as saveOrder does
+        browser.evaluate("""(async () => { await fetch("api/prefs", { method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ machineOrder: ["beta-box", "alpha-box"] }) }); new BroadcastChannel("sala-machine-order").postMessage("saved"); return ""; })()""")
+        wait(browser, f'{NAMES_NOW} === JSON.stringify({json.dumps(SWAPPED)})', "the other tab's order")

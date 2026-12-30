@@ -81,6 +81,29 @@ does and posts at once.
 - Never blocks or fails a turn: exit 0 always, 15 s bound on the post (`SALA_STUCK_INSTANT_TIMEOUT`), nothing on stdout (but
   `--dry-run`, which prints the post and writes nothing). `SALA_STUCK_INSTANT=off` or `SALA_STUCK_POST=off` turns it off.
 
+## The board message: a machine whose post reaches nobody
+
+A VM holds no Slack key, and a session's lead may run on another machine: the post is then refused or never configured, and
+the overdue-promise alert finds no inbox (exit 5). `SALA_ALERT_MESSAGE_TO` names who gets a stackshot board message
+instead (`client.py message`, this machine's own credential; a name that is the session concerned is skipped).
+
+- **Whom to name:** the project's lead by session name, or a `projects/<slug>` page key. Never a front agent: a message to
+  one is rerouted or held, yet the send exits 0. The board key of a member who is not an admin is refused and will never
+  deliver.
+- **A question:** `[sala watch] <session> has waited <N> min at a question in its terminal`, then the session's link on the
+  next line. No text from the pane goes into it: the masking cannot be trusted to clean a command for a reader elsewhere.
+  Once per question, after `SALA_ALERT_MESSAGE_AFTER` seconds (300), whatever became of the post. No key is pressed.
+  `SALA_STUCK_POST=off` turns the whole stuck watch off, this message included.
+- **Sending:** the tick only writes the message down; `sala watch --tell` sends it in its own unit, outside the stuck lock,
+  so a send that hangs holds up neither the next tick nor a post.
+- **A promise:** only when no local lead was reached: the alert's first sentence (session, minutes, record ids; never a
+  message's words), cut to 200 characters, then the link.
+- **Once or again:** a send is cut at `SALA_ALERT_SEND_TIMEOUT` (180 s, above the client's own 130 s wait). One cut off, or
+  answered with no clear yes or no, counts as possibly delivered and is not sent again. A clear refusal (a 4xx, a server
+  that could not be connected to) tries the next name and is tried again later: a question
+  `SALA_ALERT_MESSAGE_TRIES` times (12), a promise until it is marked `failed` after a day. The reason is in
+  `salamander-watch.log`.
+
 ## C: the parked background run
 
 `salamander question run` starts `claude -p` with `SALA_DEFER_QUESTIONS=1`, `--permission-prompt-tool mcp__salahost__approve`

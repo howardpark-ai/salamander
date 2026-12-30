@@ -4,6 +4,7 @@ The pane runs a stand-in for Claude Code: it turns on bracketed paste, draws an 
 receives to a file, so the test sees exactly what sala-web typed.
 """
 
+import dataclasses
 import json
 import os
 import shlex
@@ -16,6 +17,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
+from sala_web import vmhosts as VM
 from sala_web import sessions as S
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -475,9 +477,12 @@ def _peer_send(env, pid, monkeypatch, tmp_path, text):
     monkeypatch.setenv("SALA_PEER_SEND", "on")
     (tmp_path / "peer-key").write_text("fake-peer-key-for-tests")
     monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer-key"))
+    monkeypatch.setenv("SALA_PEER_OWNER_EMAILS", "user@example.test")
     body = {"text": text, "sessionId": "aaaaaaaa-0000-0000-0000-000000000000"}
     client = TestClient(create_app(env["settings"]))
-    return client.post(f"/api/s/{pid}/send", headers={"X-Sala-Peer-Key": "fake-peer-key-for-tests"}, json=body)
+    return client.post(f"/api/s/{pid}/send", json=body, headers={
+        "X-Sala-Peer-Key": "fake-peer-key-for-tests", "X-Sala-Version": VM.VERSION,
+        "X-Sala-Peer-User": "user@example.test", "X-Sala-Peer-From": "127.0.0.1"})
 
 
 def test_a_peer_s_words_are_typed_into_an_empty_prompt(tmux_env, monkeypatch, tmp_path):
@@ -503,7 +508,41 @@ def test_a_peer_types_nothing_into_a_shell_mode_box(tmux_env, monkeypatch, tmp_p
 def test_a_peer_types_nothing_where_no_empty_prompt_is_shown(tmux_env, monkeypatch, tmp_path):
     dialog = "#!/bin/sh\nprintf 'Do you want to proceed?\\n\\n 1. Yes\\n 2. No\\n'\nstty -echo\nexec cat > \"$1\"\n"
     pid = _respawn(tmux_env, dialog, "fake-dialog.sh")
-    r = _peer_send(tmux_env, pid, monkeypatch, tmp_path, "1")
+    r = _peer_send(tmux_env, pid, monkeypatch, tmp_path, "yes")
     assert (r.status_code, r.json()["why"]) == (409, "inputBox"), r.text
+    time.sleep(0.5)
+    assert not tmux_env["out"].exists() or tmux_env["out"].read_text() == ""
+
+
+def test_an_accepted_peer_send_is_logged_without_its_words(tmux_env, monkeypatch, tmp_path, caplog):
+    register(tmux_env, tmux_env["pid"], tmux_env["pane"])
+    caplog.set_level("INFO", logger="sala_web")
+    r = _peer_send(tmux_env, tmux_env["pid"], monkeypatch, tmp_path, "TYPED-TEXT-9137")
+    assert r.status_code == 200, r.text
+    line = (
+        f"peer send accepted: by the peer key, pid {tmux_env['pid']}, "
+        "session aaaaaaaa-0000-0000-0000-000000000000, 15 characters"
+    )
+    assert line in [rec.getMessage() for rec in caplog.records]
+    assert "TYPED-TEXT-9137" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "change, why",
+    [({"session_id": "bbbbbbbb-0000-0000-0000-000000000000"}, "notLive"), ({"status": "waiting"}, "dialog")],
+    ids=["cleared", "asking"],
+)
+def test_a_peer_send_reads_the_session_again_before_it_types(tmux_env, monkeypatch, tmp_path, change, why):
+    register(tmux_env, tmux_env["pid"], tmux_env["pane"])
+    real, reads = S.find_session, []
+
+    def later_changed(settings, pid):
+        reads.append(pid)
+        found = real(settings, pid)
+        return found if len(reads) == 1 else dataclasses.replace(found, **change)
+
+    monkeypatch.setattr(S, "find_session", later_changed)
+    r = _peer_send(tmux_env, tmux_env["pid"], monkeypatch, tmp_path, "hello")
+    assert (r.status_code, r.json()["why"]) == (409, why), r.text
     time.sleep(0.5)
     assert not tmux_env["out"].exists() or tmux_env["out"].read_text() == ""

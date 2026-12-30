@@ -4,7 +4,7 @@
 Standard library only, no model call; run as `python3 -I -S inboxhold.py <verb> …` by lib/common.sh and lib/wrapup.sh. On the box that runs stackshot's server these are
 files (lib/common.sh `_hold_edit`, lib/wrapup.sh `inbox_line_waiting`) and this file is not used. On another box the same four things are client API calls:
 
-  mode                         files | server. $SALA_INBOX_MODE=files|server decides outright; anything else (the default `auto`) is what the stackshot client's own settings say: $ANCHOR_PUSH_MODE,
+  mode                         files | server (a second line says why when `auto` took files and that may be wrong). $SALA_INBOX_MODE=files|server decides outright; anything else (the default `auto`) is what the stackshot client's own settings say: $ANCHOR_PUSH_MODE,
                                else `[client] push_mode` of its config (local = files, server = server, auto = server when the client's URL ($STACKSHOT_URL, else <secrets>/client.url, else [client] url)
                                names another machine, files when its host is this box or loopback). So a box whose lines go to the server through push.py holds there too, with one setting.
                                When the client's settings cannot be read (no stackshot checkout here, no config) the URL rule alone decides, and no URL at all is files.
@@ -65,7 +65,9 @@ except Exception:
     pass
 try:
     from stackshot.core import config
-    out["push_mode"] = str(config.get("client", "push_mode", default="local") or "local")
+    # a box with no config file of its own reads the shipped example, whose push_mode = "local" is nobody's choice for this box: left out, as an unset key is
+    shipped = getattr(config, "PATH", None) is not None and config.PATH == getattr(config, "EXAMPLE", None)
+    out["push_mode"] = "" if shipped else str(config.get("client", "push_mode", default="") or "")
 except Exception:
     pass
 print(json.dumps(out))
@@ -150,19 +152,26 @@ def names_another_box(url):
 
 
 def mode(client):
+    """(files | server, '') or ('files', why): why is said when auto took files and that may be wrong (a box whose push_mode says local against its URL, or no URL to judge by)."""
     m = (os.environ.get("SALA_INBOX_MODE") or "auto").strip().lower()
     if m in ("files", "server"):
-        return m
+        return m, ""
     if m != "auto":
         log("SALA_INBOX_MODE=%r is none of files, server, auto: taken as auto" % m)
     url, pm = client_settings(client)
     if pm == "server":
-        return "server"
+        return "server", ""
     if pm in ("local", "files"):
-        return "files"
+        if not names_another_box(url):
+            return "files", ""
+        return "files", "SALA_INBOX_MODE auto took files because push_mode is %s, though the stackshot client's URL names another machine: on a box that is not stackshot's server set SALA_INBOX_MODE=server" % pm
     if pm and pm != "auto":
         log("[client] push_mode %r is none of local, server, auto: taken as auto" % pm[:40])
-    return "server" if names_another_box(url) else "files"
+    if names_another_box(url):
+        return "server", ""
+    if not url and client:
+        return "files", "SALA_INBOX_MODE auto cannot tell whether stackshot's server is this machine (the stackshot client names no address) and took files: on a box that is not the server's set SALA_INBOX_MODE=server"
+    return "files", ""
 
 
 # ---- the calls --------------------------------------------------------------------------------------------------------------------------
@@ -531,7 +540,10 @@ OTHERS = ("hold", "release", "waiting", "holds", "rename")   # `<verb>-others`: 
 def main(argv):
     client = os.environ.get("SALA_INBOX_CLIENT", "")
     if argv and argv[0] == "mode":
-        print(mode(client))
+        got, why = mode(client)
+        print(got)
+        if why:
+            print(why)
         return 0
     if argv and argv[0] == "has-others":   # 0 this machine keeps another board · 1 it does not · 2 the list cannot be read (from the cached list when it is fresh)
         names, why = other_boards(client)

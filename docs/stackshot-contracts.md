@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 107
+contract-version: 108
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -373,6 +373,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **106** — Mon Dec 28th 2026. Interfaces 11 and 20: the board's own front and back agent (the roster's `fields.front` and `fields.back`) may be on no project. While the project record lists such a name nowhere and the roster lists it with no project, on any machine: `spawn` accepts it, the unregistered-agent watch passes over it, `tag --auto` gives its row that side as the role with no project (`lib/roster.py board-own`). For those two names, further: a spawn of one, with `--project` or without, never asks stackshot to list it (`post project-agent`), and while the roster cannot answer, a spawn of a name the last roster kept on the machine gives as one of them stops (exit 6, nothing listed, no pane; `--role none` too, and a dry run only says so) and any other name goes on; a rename of one posts nothing, because stackshot follows the session's new name itself (the board's front or back setting moves); the auto spawn door takes the board's back agent as `--lead` for the project its registry row names. Sala web knows the two by the roles list's entries (`"board_agent": true`, `"project": ""`) and matches them by the entry's `id`, never by name: the page keeps the two in one group, the project the back agent's registry row names (else the front's), and `/api/resolve` names the board's front as `lead` for them; a list holding two boards' pairs, or an entry with no `id`, gets neither. Sala reads only; no call is added or changed.
 - **107** — Tue Dec 29th 2026. New interface 47: sala's own requests to the board's client routes carry a Cloudflare Access
   service token's two headers when one is set on the machine.
+- **108** — Tue Dec 29th 2026. New interface 48: the terminal page's address. The sessions proxy sends `X-Forwarded-Shell: 1`
+  and passes `/shell?arg=` to sala-web, which serves it and sends `/terminal` there.
 
 ## How each entry reads
 
@@ -487,7 +489,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 ## 3. Inbox hold
 
 - **Direction**: sala → stackshot (files in stackshot's state dir; on a box that is not the server's, the four client calls below, from version 54).
-- **Mechanism**: **where it is held (version 54): the stackshot client's own setting, `[client] push_mode` (`$ANCHOR_PUSH_MODE` for one process): `local` is files, `server` is server, `auto` is server when the client's URL names another machine.** `SALA_INBOX_MODE=files|server` overrides it for sala alone (the default `auto` means "ask the client's setting"); with no client to ask, the config file's `[client] push_mode`, else the URL rule alone. `files` is everything below this paragraph. `server` replaces it, on a box
+- **Mechanism**: **where it is held (version 54): the stackshot client's own setting, `[client] push_mode` (`$ANCHOR_PUSH_MODE` for one process; a value only the shipped example config holds, on a box with no config file, counts as unset, which is `auto`; `mode` prints a second line saying why when `auto` takes files and that may be wrong): `local` is files, `server` is server, `auto` is server when the client's URL names another machine.** `SALA_INBOX_MODE=files|server` overrides it for sala alone (the default `auto` means "ask the client's setting"); with no client to ask, the config file's `[client] push_mode`, else the URL rule alone. `files` is everything below this paragraph. `server` replaces it, on a box
   whose stackshot state directory is not the server's, with four calls of stackshot's client (`lib/inboxhold.py` runs them, each with a `SALA_INBOX_TIMEOUT` (5) s timeout; the final contract is stackshot's `docs/inbox-holds.md`):
   `client.py post inbox-hold KEY… [--kind msg|hub] [--minutes N]` → `{"held": {"msg": [..], "hub": [..]}, "expires": epoch|null}` (holding again refreshes the time; sala holds both
   sources for `SALA_INBOX_HOLD_MINUTES`, 10, and counts the hold as made only when every key is listed in both; **never `--minutes 0`**: the server refuses it because a hold made by the call always ends, so sala sends 1440, the longest, for a setting of 0, 10 for a negative or non-numeric one, and never more than 1440; at most 20 keys a call and 500 keys a source; the server takes its own hold out when its time is up);
@@ -1385,6 +1387,14 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 - **Absent or changed**: with neither value the request is as before; with one alone neither is sent and one line is logged.
 - **Test**: `web/tests/test_access_token.py`.
 - **Stable / unstable**: unstable (first release).
+
+## 48. The terminal page's address
+
+- **stackshot → sala.** With `[sessions_proxy] chat_at_root` on, every request passed on to sala-web carries `X-Forwarded-Chat-Root: 1` and
+  `X-Forwarded-Shell: 1`, and `GET /shell?arg=<tmux session>` on the board's address is passed on as `/shell` with the checks of the other
+  pages (a bare `/shell` stays a person's own machine).
+- **sala → stackshot.** With both headers on a request that passes the trusted-proxy key check, sala-web serves `/shell` (the owner's only),
+  links the terminal page there, and answers `/terminal` with a 301 to `/shell`, the query kept (`web/docs/spec/hosts.md`).
 
 ## Not an interface, but a name
 

@@ -66,6 +66,14 @@ def path_prefix() -> str:
     return "/" + v if v and PREFIX_RE.fullmatch(v) else ""
 
 
+def on_stackshot() -> bool:
+    """Whether the request is served as part of stackshot's address, which chooses the page's title ending and tab icon,
+    and the installed app's and its notifications' name and icons (pagetitle.py), and nothing else:
+    a trusted proxy sent the prefix with it, or the settings put sala under a path prefix beside a board
+    (web/docs/spec/hosts.md)."""
+    return _request_prefix.get() is not None or bool(path_prefix() and board_url())
+
+
 def prefix_or(default: str) -> str:
     """The request's prefix when a trusted proxy sent one, else `default` (a value read once at startup, such as Settings.path_prefix)."""
     per_request = _request_prefix.get()
@@ -434,6 +442,16 @@ def _web_setting(name: str) -> str:
     """A path setting of the web UI's own: `name` in the environment, else `name` in sala's config file (sala_setting),
     else empty."""
     return os.environ.get(name) or sala_setting(name)
+
+
+def board_items_period(default: float) -> float:
+    """SALA_WEB_BOARD_ITEMS_PERIOD (environment, else sala's config file): the seconds between two rounds of board item
+    reads (board.py). `default` when it is unset or not a number of at least 60."""
+    try:
+        v = float(_web_setting("SALA_WEB_BOARD_ITEMS_PERIOD"))
+    except ValueError:
+        return default
+    return v if v >= 60 else default
 
 
 def _optional_path(name: str) -> Path | None:

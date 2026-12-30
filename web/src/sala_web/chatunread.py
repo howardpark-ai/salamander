@@ -206,7 +206,9 @@ def _states(root: Path, kept: dict) -> dict:
     stamp = SUP.stamp(root)
     got = kept.get("states")
     if got is None or got[0] != stamp:
-        got = kept["states"] = (stamp, CS.send_states(kept["rows"], SUP.released_at(root)))
+        states = CS.send_states(kept["rows"], SUP.released_at(root))
+        states.update(dict.fromkeys(SUP.uuids(root), DQ.WITHDRAWN))     # superseded: neither counts nor rings
+        got = kept["states"] = (stamp, states)
     return got[1]
 
 

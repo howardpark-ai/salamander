@@ -29,9 +29,13 @@ older than LIST_FRESH_S; an older list counts as unknown, never as online. The f
 The merge is stackshot's own, written again from its code so that the two pages agree and no machine is named here:
 
   order    the list's order, retired machines left out (see above); then the fleet-state letters the list does not know.
-  online   the puller's check-in first: a package's `machine_state` of the machine in versions.json, else `online` and `checked` of its
-           clients/fleet/<letter>/machine.json, fresh within stackshot.toml [client] online_minutes (default 10). Only a machine with no
+  online   what the machine reports now: a health reading no older than two sampling periods, or a list reading of online no older than
+           900 s. Else the puller's check-in (a package's `machine_state` of the machine in versions.json, else `online` and `checked` of its
+           clients/fleet/<letter>/machine.json, fresh within stackshot.toml [client] online_minutes, default 10); only a machine with no
            puller takes the list's `online` (resolve_online).
+  one card names whose health readings carry one install id are one machine (one_per_install). A letter's fleet state under a name of
+           another install than the names file's machine is left over from a reuse of the letter and is not read.
+  order    the owner's (api/prefs machineOrder, in_saved_order), a card it does not hold after the others.
   versions the puller's rows as below; the list's `versions` fill only a machine that has no version from a puller.
   rows     a package row per package, in the order versions.json lists them. A fleet machine takes its row from versions.json's
            per-machine versions (stackshot render.py fleet_card). A package with no per-machine versions shows under the
@@ -56,7 +60,7 @@ import json
 import re
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -161,11 +165,41 @@ def _machines_lib():
     return _sala_lib("machines.py", "sala_lib_machines")
 
 
-def health(s: Settings, name: str, now: float) -> dict | None:
-    """The machine's last 24 hours of CPU and memory (lib/machinehealth.py `view`); None with no reading."""
-    lib = _sala_lib("machinehealth.py", "sala_lib_machinehealth")
-    path = lib.doc_path(s.machine_health_dir, name) if lib else None
-    return lib.view(lib.read_doc(path), now) if path else None
+def _health_lib():
+    return _sala_lib("machinehealth.py", "sala_lib_machinehealth")
+
+
+def _health_docs(s: Settings, names: list[str]) -> list[dict]:
+    """The health file of each name that has one, in the names' order."""
+    lib = _health_lib()
+    if lib is None:
+        return []
+    paths = [lib.doc_path(s.machine_health_dir, n) for n in dict.fromkeys(n.lower() for n in names)]
+    return [d for d in (lib.read_doc(p) for p in paths if p) if d]
+
+
+def last_reading(s: Settings, names: list[str]) -> dict | None:
+    """The newest raw reading under any of the names: `t`, `boot` and, where the machine gave one, `mid` (the digest
+    of its install's own id)."""
+    return max((d["last"] for d in _health_docs(s, names) if "last" in d), key=lambda r: r["t"], default=None)
+
+
+def health(s: Settings, names: list[str], now: float) -> dict | None:
+    """One machine's last 24 hours of CPU and memory (lib/machinehealth.py `view`); None with no reading. `names` are its
+    names. The file read last is the base (a rename leaves the card under either name); the others add what is older
+    than its points, unless they are of another install."""
+    docs = sorted((d for d in _health_docs(s, names) if d.get("points")),
+                  key=lambda d: d.get("last", {}).get("t", 0), reverse=True)
+    if not docs:
+        return None
+    base = docs[0]
+    mid = base.get("last", {}).get("mid")
+    points = list(base["points"])
+    for d in docs[1:]:
+        if d.get("last", {}).get("mid") in (mid, None):
+            first = min(p[0] for p in points)
+            points += [p for p in d["points"] if p[0] < first]
+    return _health_lib().view(dict(base, points=sorted(points, key=lambda p: p[0])), now)
 
 
 def machine_list(s: Settings, also: dict | None = None) -> list[dict]:
@@ -182,11 +216,17 @@ def machine_list(s: Settings, also: dict | None = None) -> list[dict]:
         return []
 
 
+NAMES_FILE_SOURCE = "fleet-names.tsv"   # the `sources` word of an entry the names file has (lib/machines.py)
+
+
 @dataclass(frozen=True)
 class Entry:
-    """One card's identity: its name and its fleet letter ("" for none)."""
+    """One card's identity: its name, its fleet letter ("" for none), the other names it answers to (case folded), and
+    whether the letter's fleet state is left over from a machine that had the letter before."""
     name: str
     letter: str
+    others: frozenset[str] = frozenset()
+    stale_state: bool = False
 
 
 def _fleet_state_names(s: Settings) -> dict[str, str]:
@@ -226,13 +266,15 @@ def card_order(s: Settings, listed: list[dict] | None = None, also: dict | None 
             if letter:
                 letters.add(letter)
             continue
-        name = state.get(letter) or m["name"]
+        name, stale = state.get(letter) or m["name"], False
+        if name.casefold() not in names and _other_install(s, name, [m["name"], *names]):
+            name, stale = m["name"], True   # the letter is another machine's now: the old name leaves, its files stay
         if name.casefold() in seen:
             continue
         seen |= names | {name.casefold()}
         if letter:
             letters.add(letter)
-        live.append(Entry(name, letter))
+        live.append(Entry(name, letter, frozenset(names - {name.casefold()}), stale))
     for letter, name in state.items():
         if letter in letters:
             continue
@@ -244,13 +286,76 @@ def card_order(s: Settings, listed: list[dict] | None = None, also: dict | None 
             continue
         for i, e in enumerate(live):   # the list names this machine with no letter: it keeps its place and takes the letter the fleet state gives it
             if e.letter == "" and name.casefold() in {e.name.casefold()} | also.get(e.name.casefold(), set()):
-                live[i] = Entry(name, letter)
+                live[i] = Entry(name, letter, e.others | {e.name.casefold()} - {name.casefold()})
                 letters.add(letter)
                 break
     return live
 
 
-# ---- online: the puller's check-in, else the list's reading ----------------------------------------------------------
+def _other_install(s: Settings, old: str, current: list[str]) -> bool:
+    """True when both `old` and the machine of `current` have a reading with an install id and the two differ."""
+    a, b = last_reading(s, [old]), last_reading(s, current)
+    return bool(a and b and a.get("mid") and b.get("mid") and a["mid"] != b["mid"])
+
+
+def _sampled(reading: dict | None, now: float) -> bool:
+    """True while the machine's own health reading is no older than two sampling periods."""
+    lib = _health_lib()
+    return bool(reading and lib and 0 <= now - reading["t"] <= 2 * lib.PERIOD_S)
+
+
+def one_per_install(s: Settings, entries: list[Entry], listed: list[dict], now: float) -> list[Entry]:
+    """The entries with those of one OS install (the same install id in their health readings) made one card. It goes by
+    the name the fleet state reports, else the names file's, else the one read last, and stands where that entry
+    stood. Two that answer now with different boot ids are two machines (a copied install). The other names' files are
+    kept and only feed the card."""
+    state = {n.casefold() for n in _fleet_state_names(s).values()}
+    named = {m["name"].casefold() for m in listed if NAMES_FILE_SOURCE in m.get("sources", ())}
+    readings = {e: last_reading(s, [e.name, *sorted(e.others)]) or {} for e in entries}
+
+    def preference(e: Entry) -> tuple:
+        key = e.name.casefold()
+        return key in state, key in named, bool(e.letter), readings[e].get("t", 0)
+
+    groups: dict[str, list[list[Entry]]] = {}
+    for e in sorted(entries, key=preference, reverse=True):
+        r = readings[e]
+        if not r.get("mid"):
+            continue
+        machines = groups.setdefault(r["mid"], [])
+        for group in machines:
+            now_elsewhere = (_sampled(readings[o], now) and readings[o]["boot"] != r["boot"] for o in group)
+            if not (_sampled(r, now) and any(now_elsewhere)):
+                group.append(e)
+                break
+        else:
+            machines.append([e])
+    merged: dict[Entry, Entry | None] = {}
+    for first, *rest in (g for gs in groups.values() for g in gs):
+        if not rest:
+            continue
+        others = first.others.union(*(o.others | {o.name.casefold()} for o in rest)) - {first.name.casefold()}
+        letter = first.letter or next((o.letter for o in rest if o.letter), "")
+        merged[first] = replace(first, others=others, letter=letter)
+        merged.update(dict.fromkeys(rest))
+    return [x for e in entries if (x := merged.get(e, e)) is not None]
+
+
+def in_saved_order(order: list[Entry], saved: list[str]) -> list[Entry]:
+    """The cards in the owner's order (api/prefs machineOrder, card names): a card is found by its present name, else by
+    another of its names, so a rename keeps its place. A card the order does not hold follows the held ones in the
+    list's order."""
+    place = {n.casefold(): i for i, n in enumerate(saved)}
+
+    def rank(e: Entry) -> int:
+        if e.name.casefold() in place:
+            return place[e.name.casefold()]
+        return min((place[n] for n in e.others if n in place), default=len(place))
+
+    return sorted(order, key=rank)
+
+
+# ---- online: what the machine reports now, else the puller's check-in ------------------------------------------------
 
 TAILNET_TIMEOUT_S = 3.0            # `tailscale status` for one request
 LIST_FRESH_S = 900.0               # the list's reading counts while its `checked` is no older than this (the heartbeat posts every 10 minutes)
@@ -275,14 +380,19 @@ class ListReading:
 
 @dataclass(frozen=True)
 class Signals:
-    """The three readings of one machine's presence: the puller's check-in (True online, False offline, None = this machine has no puller) and the
-    list's reading with its age."""
+    """The readings of one machine's presence: the puller's check-in (True online, False offline, None = this machine has
+    no puller), the list's reading with its age, and whether its health was read just now."""
     puller: bool | None
     listed: ListReading | None = None
+    sampled: bool = False
 
 
 def resolve_online(sig: Signals) -> bool | None:
-    """True online, False offline, None unknown. The puller's answer wins whenever the machine has a puller; the list's only for a machine without one, and only while it is fresh."""
+    """True online, False offline, None unknown. A health reading just taken or a fresh list reading of online is the
+    machine answering now. Without either, the puller's answer wins whenever the machine has a puller; the list's only
+    for a machine without one, and only while it is fresh."""
+    if sig.sampled or (sig.listed is not None and sig.listed.fresh and sig.listed.online):
+        return True
     if sig.puller is not None:
         return sig.puller
     if sig.listed is not None and sig.listed.fresh:
@@ -367,7 +477,7 @@ def _packages(doc: dict) -> list[dict]:
     return [p for p in (doc.get("packages") if isinstance(doc.get("packages"), list) else []) if isinstance(p, dict) and _text(p.get("name"))]
 
 
-def fleet_rows(letter: str, publisher: str, packages: list[dict]) -> dict[str, dict]:
+def fleet_rows(letter: str, publisher: str, packages: list[dict], online: bool | None = None) -> dict[str, dict]:
     """The package rows of fleet machine `letter`, keyed by package: only the packages that run there."""
     out: dict[str, dict] = {}
     for p in packages:
@@ -377,7 +487,8 @@ def fleet_rows(letter: str, publisher: str, packages: list[dict]) -> dict[str, d
             if not inst:
                 continue
             ms = p.get("machine_state") if isinstance(p.get("machine_state"), dict) else {}
-            state = "offline" if _text(ms.get(letter)).startswith("offline") else ("update" if _behind(inst, p.get("latest")) else "latest")
+            gone = online is not True and _text(ms.get(letter)).startswith("offline")
+            state = "offline" if gone else ("update" if _behind(inst, p.get("latest")) else "latest")
         else:
             if letter != publisher:
                 continue                                 # a package of the publisher alone
@@ -484,34 +595,38 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
     listed_names = {x["letter"]: x["name"] for x in shown if x.get("letter")}
     cards = []
     for e in order:
-        m = _json(s.stackshot_state / "clients" / "fleet" / e.letter / "machine.json") if e.letter else None
+        own_state = e.letter and not e.stale_state
+        m = _json(s.stackshot_state / "clients" / "fleet" / e.letter / "machine.json") if own_state else None
         alerts = card_alerts(m, server) if isinstance(m, dict) else []
         filed = listed_names.get(e.letter, e.name)   # the collector files under the list's name
-        names = also.get(filed.casefold(), set()) | {filed.casefold(), e.name.casefold()}
+        names = also.get(filed.casefold(), set()) | {filed.casefold(), e.name.casefold()} | e.others
+        ordered = list(dict.fromkeys((e.name.casefold(), filed.casefold(), *sorted(names))))
         # the newest reading under any of its names
         lr = min((listed[n] for n in names if n in listed), key=lambda r: r.age or 0.0, default=None)
         puller = puller_online(e.letter, packages, m, now, minutes)
-        own = list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else []
+        online = resolve_online(Signals(puller, lr, _sampled(last_reading(s, ordered), now)))
+        own = list(fleet_rows(e.letter, publisher, packages, online).values()) if e.letter else []
         heard = puller is not None or isinstance(m, dict) or bool(own)
-        graph = next((g for g in (health(s, n, now) for n in dict.fromkeys((filed, *sorted(names)))) if g), None)
         line = follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard, names)
-        cards.append({"name": e.name, "online": resolve_online(Signals(puller, lr)), "alert": bool(alerts),
+        cards.append({"name": e.name, "online": online, "alert": bool(alerts),
                       "rows": _list_rows(own, lr), "alerts": alerts, "follow": line,
-                      "health": graph})
+                      "health": health(s, ordered, now)})
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 
 
 # ---- the answer ------------------------------------------------------------------------------------------------------
 
-def collect(s: Settings, toml: dict | None = None, now: float | None = None) -> dict:
-    """The whole answer. `toml` is stackshot's settings file as a dict (read now when not given); `now` the moment it is for."""
+def collect(s: Settings, toml: dict | None = None, now: float | None = None,
+            saved_order: list[str] | None = None) -> dict:
+    """The whole answer. `toml` is stackshot's settings file as a dict (read now when not given); `now` the moment it is
+    for; `saved_order` the owner's order of the cards (card names)."""
     if toml is None:
         toml = C._stackshot_toml()
     now = datetime.now(timezone.utc).timestamp() if now is None else now
     publisher = _text((toml.get("fleet") or {}).get("publisher_letter")) or "a"
     also: dict = {}
     listed = machine_list(s, also)
-    order = card_order(s, listed, also)
+    order = in_saved_order(one_per_install(s, card_order(s, listed, also), listed, now), saved_order or [])
     publisher_name = next((e.name for e in order if e.letter == publisher), "")
     machines = machines_section(s, toml, now, order, publisher, publisher_name, listed, also)
     return {"generated": now, "tzLabel": TZ.label(), "updated": machines.get("ts"), "machines": machines}   # the footer's reading: the versions file's time

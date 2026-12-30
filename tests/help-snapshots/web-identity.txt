@@ -1,0 +1,5 @@
+
+### sala web-identity --help (exit 0)
+usage: sala web-identity --headers
+  print the request headers a local caller of sala-web's socket sends to be answered as the owner.
+  The values are secrets: give them straight to the client, as in curl -H @<(sala web-identity --headers)

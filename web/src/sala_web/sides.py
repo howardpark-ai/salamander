@@ -17,10 +17,12 @@ SIDES: dict[str, str] = {
         # The pages. Page titles (pagetitle.py) read the address, the saved language and Advanced switch, the lane names held and, when it is
         # there, sala's session registry (the chat session's name). The served page reads the registry too (that name, its picture, the Help chip).
         # All of it may be missing: the page then goes without.
-        "/", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
+        "/", "/agents", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
         "/jobs", "/search", "/find", "/list", "/schedules", "/sessions", "/chat", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}",
         "/mockup", "/mockup/{n:path}",
         "/manifest.webmanifest", "/sw.js", "/static",
+        # The versions an open page compares with what it loaded: only the server that drew it can say.
+        "/api/page-version",
         # App sign-in. /app-signin/link redeems a code `sala sign-in-link` writes on its own machine, so the link must be made where this side runs.
         "/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout",
         "/app-signin/link", "/oauth2/callback",
@@ -36,7 +38,7 @@ SIDES: dict[str, str] = {
         # With Advanced off it reads the session registry to pick its redirect: with no registry every session's address lands on the chat.
         "/s/{name:path}",
         # The terminal and what the proxy asks before it hands over ttyd.
-        "/terminal", "/api/tty-auth",
+        "/terminal", "/shell", "/api/tty-auth",
         # Read sala's operation logs, and the app package published under sala's state folder.
         "/op", "/op/{id:path}", "/app-update/latest", "/app-update/apk",
         # Read the board with its token and address files (and the boards file), which a screen server does not hold: its key only asks
@@ -54,7 +56,7 @@ SIDES: dict[str, str] = {
         "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/s/{pid:int}/stream", "/api/stream",
         "/api/s/{pid:int}/send", "/api/s/{pid:int}/stop", "/api/s/{pid:int}/send-now", "/api/s/{pid:int}/dialog",
         "/api/s/{pid:int}/logincard", "/api/s/{pid:int}/logincard/open", "/api/s/{pid:int}/logincard/code", "/api/s/{pid:int}/logincard/rearm",
-        "/api/s/{pid:int}/usagecard",
+        "/api/s/{pid:int}/usagecard", "/api/s/{pid:int}/tty",
         "/api/outbox/{name}", "/api/outbox/{name}/{mid}/cancel", "/api/outbox/{name}/{mid}/edit",
         "/api/image/{sid}/{uuid}/{i:int}/{j}", "/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", "/api/md-image/{sid}/{uuid}/{i:int}/{n:int}",
         "/api/upload", "/api/upload/chunked", "/api/upload/chunked/{folder}", "/api/upload/{folder}/{name}", "/api/upload-image/{name}",

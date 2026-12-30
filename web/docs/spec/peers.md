@@ -56,9 +56,16 @@ Pictures, files, links, cards and every other field are dropped. The page draws 
 
 Off unless `SALA_PEER_SEND=on` is set on both machines; either one alone refuses. A peer's text goes only to a live session, only at an empty
 prompt: never as the answer to a permission or question dialog, never into shell mode, no line that starts with `!`, `/`, `#` or `&`, no lone `exit`,
-`quit`, `:q` or `:wq` (with or without `!`), no control characters, no files. Words typed to a session are instructions it may act on with everything that session may do.
+`quit`, `:q` or `:wq` (with or without `!`), no line that starts with `<`, no text that starts with `[`, none of the program's own tags (`<system-reminder>` and the like,
+anywhere in the text), no text that is only digits, no control characters or variation selectors U+E0100 to U+E01EF, no files. A refused and an
+accepted send are both logged on the receiving machine, never with the text. Words typed to a session are instructions it may act on with everything that session may do.
+They arrive as the owner's own words, with nothing that says where they came from. Switching typing on makes every copy of the read key a typing key:
+set a fresh peer key at that moment.
 
 ## Not there
 
 A conversation is read, not streamed (again every 10 seconds while it is open). No unread marks, notifications, board column or model for these
-rows. They are in the Agents table only, not in search.
+rows. They are in the Agents table only; `api/search` does not list these rows.
+
+Search is forwarded (`GET /api/search?host=<name>`, read only, owner checked on the other machine); only the fields the page reads are kept
+and the query is not logged.

@@ -10,6 +10,9 @@ const SalaPeers = (() => {
 
   const isKey = (name) => KEY.test(name || "");
   const rows = () => listing.rows;
+  // the machines with no chats here that cannot be read (the others come with the list's hostErrors)
+  const errors = () => Object.fromEntries(
+    (listing.peers || []).filter((p) => p.error && !p.chat).map((p) => [p.name, p.error]));
   const rowOf = (key) => listing.rows.find((r) => r.key === key);
   const path = (key) => "api/peers/" + encodeURIComponent(key.slice("peer:".length));
 
@@ -22,7 +25,7 @@ const SalaPeers = (() => {
         if (r.status === 403 || r.status === 404) return;   // not an account that may see them: asked once
         if (r.ok) {
           const got = await r.json();
-          const changed = JSON.stringify(got.rows) !== JSON.stringify(listing.rows);
+          const changed = JSON.stringify([got.rows, got.peers]) !== JSON.stringify([listing.rows, listing.peers]);
           listing = got;
           if (changed) overview.redraw();
           if (view) paintBand();
@@ -46,11 +49,14 @@ const SalaPeers = (() => {
     const band = $("#peer-band");
     const machine = view.key.split(":")[1];
     const r = rowOf(view.key);
-    const typing = listing.send && !!r && r.sleeping === undefined;
-    if (band.dataset.key === view.key && band.dataset.typing === String(typing)) return;   // what is typed stays
+    const down = !!r && r.unreachable === true;
+    const typing = listing.send && !!r && !down && r.sleeping === undefined;
+    const how = down ? "down" : String(typing);
+    if (band.dataset.key === view.key && band.dataset.typing === how) return;   // what is typed stays
     band.dataset.key = view.key;
-    band.dataset.typing = String(typing);
-    const line = el("span", { text: tl(typing ? "app.peer.onTyping" : "app.peer.on", { machine }) });
+    band.dataset.typing = how;
+    const line = el("span", { text: down ? tl("app.unreachable.tag")
+      : tl(typing ? "app.peer.onTyping" : "app.peer.on", { machine }) });
     if (!typing) return band.replaceChildren(line);
     const box = el("textarea", { id: "peer-text", rows: "2", maxlength: "4000", "aria-label": tl("app.peer.box") });
     const said = el("span", { class: "peer-said", role: "status" });
@@ -115,7 +121,9 @@ const SalaPeers = (() => {
         if (!same) draw();
         paintHead(v.key);
       } else if (!d && !v.messages) {
-        $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.peer.failed") }));
+        const r = rowOf(v.key);
+        $("#chat").replaceChildren(el("div", { class: "empty", text: r && r.unreachable
+          ? tl("app.unreachable.note", { name: r.name, machine: r.tag || r.machine }) : tl("app.peer.failed") }));
       }
     }
     v.timer = setTimeout(read, EVERY);
@@ -158,6 +166,6 @@ const SalaPeers = (() => {
 
   // once app.js is in (a redraw calls into it), and only where the server says there is something to ask for
   addEventListener("DOMContentLoaded", () => { if (document.documentElement.dataset.peers) list(); });
-  return { isKey, rows, show, leave, paintHead };
+  return { isKey, rows, errors, show, leave, paintHead };
 })();
 window.SalaPeers = SalaPeers;

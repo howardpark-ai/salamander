@@ -38,7 +38,7 @@ from . import unread as UR
 from . import usage as USG
 from . import vouch as VCH
 from . import yourmove as YM
-from .config import Settings
+from .config import Settings, board_items_period
 
 
 class AppState:
@@ -75,9 +75,10 @@ class AppState:
         self.usage = USG.UsageCache(settings, lambda: S.read_live_sessions(settings), lane_table, self.lane_names.rows,
                                     lambda: self.quota.get(dormant_lanes()))
         self.lane_hours = LD.Record(settings.state_dir / LD.HOURS_FILE)   # the aws lanes' dollars per hour, written by the daily job (lanedays.py)
-        # the board items of every live session: one round of client-API reads a minute, served from the cache
+        # the board items of every live session: one round of client-API reads per period, served from the cache
         self.board = B.BoardCache(settings.stackshot_token, settings.stackshot_url, settings.stackshot_web,
-                                  settings.state_dir / "board-items.json", sources=feed_sources)
+                                  settings.state_dir / "board-items.json", sources=feed_sources,
+                                  period=board_items_period(B.TTL))
         # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s, of each board
         self.your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json", home_name=settings.home_board or "board")
         # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key

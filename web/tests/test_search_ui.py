@@ -61,11 +61,9 @@ def hits(browser) -> list[dict]:
       href: (li.querySelector("a") || {}).getAttribute ? li.querySelector("a").getAttribute("href") : null }))""")
 
 
-def test_the_markup_has_the_box_in_the_sidebar_the_page_of_its_own_and_no_overview_tab():
+def test_the_markup_has_the_box_in_the_sidebar_and_the_page_of_its_own():
     from sala_web.app import STATIC
     index = (STATIC / "index.html").read_text()
-    tabs = re.findall(r'<a id="ov-tab-(\w+)" class="ov-tab" role="tab" href="(\w+)"', index)
-    assert tabs == [("sessions", "overview"), ("machines", "machines"), ("usage", "usage")]                  # the Overview's Search tab is gone
     assert "ov-search" not in index and "ov-tab-search" not in index and 'id="se-q"' not in index
     side = index[index.index('<aside id="sidebar">'):index.index("</aside>")]
     # the box is at the top of the sidebar: just under its header, before the views and the session list; it has no filters
@@ -271,18 +269,8 @@ def test_a_snippet_is_text_never_markup(served, browser):
     assert xss[0]["marks"] == ["zebra"]
 
 
-def test_the_overview_has_three_tabs_and_an_old_search_link_opens_the_page(served, advanced, browser):   # the Overview's tab bar is drawn only with Advanced on (v3-advanced.js)
+def test_an_old_search_link_opens_the_page(served, advanced, browser):
     open_page(served, browser, "#sessions")
-    got = browser.evaluate("""(() => ({ tabs: [...document.querySelectorAll("#overview-pane .ov-tab")].map((t) => t.getAttribute("href")),
-      panels: [...document.querySelectorAll("#overview-pane .ov-panel")].map((p) => p.id) }))()""")
-    assert got == {"tabs": ["overview", "machines", "usage"], "panels": ["ov-agents", "ov-machines", "ov-usage"]}, got
-    seen = []
-    for _ in range(3):
-        browser.evaluate("""document.querySelector('#overview-pane .ov-tab[aria-selected="true"]').dispatchEvent(
-          new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))""")
-        wait(browser, 'SalaAddress.here() !== %s' % json.dumps(seen[-1] if seen else "#sessions"), "the tab changes")
-        seen.append(browser.evaluate("SalaAddress.here()"))
-    assert seen == ["#machines", "#usage", "#sessions"]                                      # the arrows walk three tabs and wrap
     # an old #search link (the tab it was) opens the Search page, which asks for a query and searches nothing
     browser.evaluate('go("#search")')
     wait(browser, 'document.body.classList.contains("search-open")', "the Search page")
@@ -415,3 +403,33 @@ def test_the_phone_results_box_takes_the_full_width_and_searches_again(served, b
     wait(browser, 'window.__searchCalls.length === 3 && document.querySelectorAll("#se-hits .se-hit").length === 1', "the new query")
     assert address(browser) == {"q": "answer", **DEFAULTS, "tools": "1"}
     assert browser.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+
+FAR = """(() => {
+  const real = window.fetch.bind(window), json = { headers: { "Content-Type": "application/json" } };
+  const answer = (d) => Promise.resolve(new Response(JSON.stringify(d), json));
+  window.fetch = (url, opts) => {
+    const u = String(url);
+    if (u === "api/peers") return answer({ peers: [{ name: "vm-a", chat: true }, { name: "vm-b", chat: true }] });
+    const far = (name) => u.startsWith("api/search") && u.includes("host=" + name);
+    if (far("vm-b")) return new Promise(() => {});   // one that never answers
+    const hit = { host: "vm-a", name: "bob", agent: "a1", role: "front", sub: false, kind: "messages", tool: "",
+                  session: "", uuid: "u9", target: "u9", pos: 0, ts: Date.now() + 60000, when: "now", at: "now",
+                  snippet: [["zebra far", 0]] };
+    if (far("vm-a")) return answer({ matches: 1, capped: false, timedOut: false,
+                                     counts: { agents: {}, content: {} }, results: [hit] });
+    return real(url, opts);
+  };
+})();"""
+
+
+def test_another_machine_s_results_join_this_one_s_and_a_silent_machine_holds_nothing_back(
+        served, browser, monkeypatch):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a,vm-b")
+    open_page(served, browser)
+    browser.evaluate(FAR)
+    box_search(browser, "zebra")
+    wait(browser, 'document.querySelectorAll("#se-hits .se-hit").length === 4',
+        "three of this machine's and one of the other's")
+    first = browser.evaluate('document.querySelector("#se-hits .se-hit").textContent')
+    assert "bob" in first and "vm-a" in first and "zebra far" in first

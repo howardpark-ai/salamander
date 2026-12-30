@@ -34,9 +34,11 @@ none itself):
                                   (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the
                                   configured chat session (never named by the body) in <sala state>/chat-rendered.log. 404 with no chat session, 400 for a bad
                                   body, 413 too large, 429 over 60 reports a minute, 403 cross-origin, 415 without application/json
-  POST /api/chat/open             a click on a "Reply ready" row: a held send is released in place -> {ok, again: false, opened, released: [ids], at: the id the
-                                  thread draws it under}. Otherwise a click on the head row (chatopen.py): {"uuid"} of the held reply; only the head of the held queue (409 names the oldest, 404 not held).
-                                  With a live chat session it types ONE prompt through the outbox (cid "open-<uuid>": a double click is one turn): `[open-reply <8 of the uuid>]`,
+  POST /api/chat/open             a click on a "Reply ready" row: a waiting send or a peer's held reply is a stored draft that is never drawn: with a live session it
+                                  types ONE prompt carrying the drafts, their written times and the open promises, asking for `sala chat send --tapped N` -> {ok, again: false, opened,
+                                  message: {state, id}}; being written: {ok, again: true}; no session: {uuid, items: [], session: false, draft: true}, nothing sent.
+                                  Otherwise a click on the head row (chatopen.py): {"uuid"} of the held reply; only the head of the held queue (409 names the oldest, 404 not held).
+                                  With a live chat session it types ONE prompt through the outbox (cid "open-<uuid>": a double click is one turn): `[open-reply <8 of the uuid, or a store id whole>]`,
                                   the time now, one sentence of instruction and the original messages the reply answered (read as /api/chat/ready does), quoted, cut to 800
                                   characters, at most 25, markers neutralized, and asks the session to end with the addressed marker naming those ids. The held reply is superseded
                                   (<sala state>/chat-superseded.log): it leaves the queue, its row closes and it is never drawn. The turn it types releases no held reply and is not the
@@ -108,7 +110,8 @@ none itself):
                                   "dormant": {reason, since}, and the card shows the figures beside the reason. With no
                                   api row in lane-state, a refusal in the shared API-credit record (apicredit.py) gives the
                                   same lane and dormant (reason "credit used up")
-  GET  /api/bedrock-key          the temporary Bedrock key card (bedrockcard.py): {"on": false} unless SALA_BEDROCK_SM_CARD is on (no call to AWS);
+  GET  /api/bedrock-key          the temporary Bedrock key card (bedrockcard.py): {"on": false} unless SALA_BEDROCK_SM_CARD is on or dormant (no call to AWS);
+                                  dormant {on, label, state: "dormant"} (no call to AWS);
                                   else {label, line, region, pricesAsOf, today, since, state, ...}, state ok (models, total: today, week, lastWeek, month and lastMonth,
                                   each {in, out, cacheRead, cacheWrite, usd, partial}, and the period starts), pending, not_connected or cant_read (reason denied, refused, timeout, nocli, failed).
                                   The CloudWatch read (aws CLI, credentials file and profile only) is kept in memory 5 minutes, a failure 60 seconds

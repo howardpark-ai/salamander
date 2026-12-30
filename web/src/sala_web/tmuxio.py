@@ -276,6 +276,8 @@ RULE_LABEL_MAX = 40       # the longest label with spaces in it (a label like "�
 RULE_NAME_MAX = 64        # the longest label that is one word, which is how a session name reads
 RULE_LABELS_MAX = 3       # "↑ N more" and the session name are what Claude Code draws; one spare
 RULE_GAP_RE = re.compile(RULE_CHAR + "{2,}")
+# the input box's top rule with a session title of any length in it (only ever read with the box under it: _rules)
+TITLED_RULE_RE = re.compile(RULE_CHAR + r"{3,} .*\S.* " + RULE_CHAR + "+")
 
 
 def _is_rule(line: str) -> bool:
@@ -326,6 +328,31 @@ def _glyph(line: str) -> str | None:
     return next((g for g in BOX_GLYPHS if t.startswith(g)), None)
 
 
+def _rules(lines: list[str]) -> list[int]:
+    """The rule lines a box is read between: what _is_rule accepts, and the box's top rule with a long title.
+
+    A session title with spaces can be any length and can leave few rule characters in a narrow pane, which reads like
+    prose. So such a line counts only right above a box: the next line starts with the box glyph at column 0 (or the
+    title line says "↑ N more"), the lines after it are blank or indented, and the next rule is a plain one (or
+    "↓ N more")."""
+    rules = [i for i, ln in enumerate(lines) if _is_rule(ln)]
+    titled = []
+    for top, ln in enumerate(lines[:-1]):
+        if top in rules or not TITLED_RULE_RE.fullmatch(plain(ln).rstrip()):
+            continue
+        if not (plain(lines[top + 1]).startswith(BOX_GLYPHS) or MORE_ABOVE_RE.search(plain(ln))):
+            continue
+        bottom = next((i for i in rules if i > top + 1), None)
+        if bottom is None:
+            continue
+        end = plain(lines[bottom]).strip()
+        inside = (plain(x).replace("\u00a0", " ") for x in lines[top + 2:bottom])
+        closes = not end.strip(RULE_CHAR) or MORE_BELOW_RE.search(end)
+        if closes and all(not x.strip() or x[0] == " " for x in inside):
+            titled.append(top)
+    return sorted(rules + titled)
+
+
 def _box(lines: list[str], rule_idx: list[int]):
     """Yield (first, bottom, glyph) for each candidate input box, last one first: a rule, then a line starting with a
     box glyph; bottom is the next rule after it, or None (never for a shell-mode box).
@@ -354,7 +381,7 @@ def _box(lines: list[str], rule_idx: list[int]):
 
 def _used_box(lines: list[str]):
     """(first, bottom, glyph) of the input box input_box reads: the last candidate box that has a bottom rule, or None."""
-    rule_idx = [i for i, ln in enumerate(lines) if _is_rule(ln)]
+    rule_idx = _rules(lines)
     return next(((first, bottom, glyph) for first, bottom, glyph in _box(lines, rule_idx) if bottom is not None), None)
 
 
@@ -458,7 +485,7 @@ def retry_matches(box_text: str, message: str, above: bool = False, below: bool 
 def shell_mode(captured: str) -> bool:
     """True when the last input box is in shell mode (its first glyph is !, not ❯)."""
     lines = captured.split("\n")
-    rule_idx = [i for i, ln in enumerate(lines) if _is_rule(ln)]
+    rule_idx = _rules(lines)
     for _first, bottom, glyph in _box(lines, rule_idx):
         if bottom is not None:
             return glyph == SHELL
@@ -467,7 +494,7 @@ def shell_mode(captured: str) -> bool:
 
 def count_chips(captured: str) -> int:
     lines = captured.split("\n")
-    rule_idx = [i for i, ln in enumerate(lines) if _is_rule(ln)]
+    rule_idx = _rules(lines)
     for first, bottom, _glyph_ in _box(lines, rule_idx):
         bottom = len(lines) if bottom is None else bottom
         return len(CHIP_RE.findall("\n".join(plain(ln) for ln in lines[first:bottom])))

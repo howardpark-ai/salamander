@@ -20,6 +20,7 @@ from .config import header_prefix, request_prefix
 
 HEADER = "x-forwarded-prefix"
 CHAT_ROOT_HEADER = "x-forwarded-chat-root"
+SHELL_HEADER = "x-forwarded-shell"
 
 
 def trusted_prefix(conn: HTTPConnection) -> str | None:
@@ -38,6 +39,15 @@ def chat_root_prefix(conn: HTTPConnection) -> str | None:
     if conn.headers.get(CHAT_ROOT_HEADER) != "1":
         return None
     return trusted_prefix(conn) or None
+
+
+def shell_prefix(conn: HTTPConnection) -> str | None:
+    """The request's prefix when the trusted front server also routes `/shell?arg=` here (`X-Forwarded-Shell: 1`, sent
+    with the chat-root header), else None.
+    Like that header it chooses addresses only: no check reads it."""
+    if conn.headers.get(SHELL_HEADER) != "1":
+        return None
+    return chat_root_prefix(conn)
 
 
 class PrefixHeader:
