@@ -11,14 +11,15 @@ python, one start per prompt). The CLI runs it the moment a dialog is about to s
 - **Approve:** it prints `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}` and exits 0. The
   dialog never shows.
 - **Leave:** it prints nothing and exits 0. The CLI shows its normal dialog. A PermissionRequest hook can only allow or deny, never defer
-  (docs/stuck-question-recovery.md), and a deny would answer for the person, so silence is the only "not mine".
+  (docs/stuck-question-recovery.md), so silence hands a main thread's call to the person. A subagent's is denied.
 - **A left prompt is picked up by the existing instant alert D.** About 6 s after the dialog shows, the Notification hook
   (`salamander hook notify`, lib/stuck.sh `sq_instant`) posts it to Slack once, and the stuck watch's 90 s post stays the fallback. Nothing in
   this hook posts anything. A prompt it leaves is exactly a prompt that would have waited before.
 - **Deny, for a subagent only:** a call that would be left, in a payload with an `agent_id` (a subagent's;
   `agent_type` alone is a main thread), is denied with the reason, so the helper takes another way and the session
   does not wait. What is never approved is the same. With the switch off it is left like any other.
-- **Never an error to the turn:** exit 0 on every path, nothing on stdout but the allow or deny line, an error is a leave.
+- **Never an error to the turn:** exit 0 on every path, nothing on stdout but the allow or deny line. An error
+  while judging a call counts as not approved: left, or denied for a subagent.
 - **Off switch:** `SALA_PERMISSION_APPROVE=off` (also `0`, `no`, `false`) leaves every prompt. Removing the hook from settings.json has the
   same effect.
 - **Log:** one line per decision in `~/.claude/salamander-permission.log` (`$SALA_LOG_DIR`): time, `allowed`,
@@ -38,7 +39,7 @@ command is also matched with its quotes and backslashes taken out.
 | 2 | the permission and instruction surface | `.claude/settings*.json`, `settings.json`, `settings.local.json`, `~/.claude.json`, `CLAUDE.md`, `.mcp.json`, `managed-settings`, `/etc/claude-code`, a `hooks/` directory; for Edit, Write, MultiEdit and NotebookEdit also a hook script that the settings wire | What decides what a session may do and what it is told. A session that could change these through an auto-approved call could grant itself anything. |
 | 3 | credentials | `~/.ssh`, `.aws`, `.gnupg`, `.env` files, token files of the owner's tools, `id_rsa` and its kin, `.pem` / `.p12` / `.key` (a `.key(` right before an opening parenthesis is a call in code, not a file), file names with token / secret / credential / password and a data extension, dotfiles with token / secret / credential, `.netrc`, `.npmrc`, `~/.config/gh`, `.kube/config`, `/etc/shadow` | A call that reads or writes them is for a person to see. |
 | 4 | plan mode | `permission_mode` = `plan` | A person reads a plan before anything runs. |
-| 5 | input it cannot read | stdin that is empty, not JSON, not an object, or has no string `tool_name` | Without the tool there is nothing to judge: a leave. |
+| 5 | input it cannot read | stdin that is empty, not JSON, not an object, or has no string `tool_name` | Without the tool there is nothing to judge: a leave, or a deny when the object has a subagent's `agent_id`. |
 | 6 | the switch | `SALA_PERMISSION_APPROVE=off` | The owner or an operator turning it off. |
 
 **What is scanned, per tool:** a file tool (Read, Edit, Write, MultiEdit, NotebookEdit, Glob, Grep, LS) its path fields only, because the
@@ -53,7 +54,8 @@ MCP server's included, every string in its input.
   `rm -rf`, `sudo`, a force-push and a command with `dangerouslyDisableSandbox` included. Those are the tools' own permission rules'
   business (settings.json), and an operator's call whether the table should grow.
 - The over-matches are on purpose: a command that mentions CLAUDE.md, a jq `.token`, a `process.env` or a file called `tokenizer_config.json`
-  is left to the dialog. The cost is an alert for a harmless prompt; the other side of the error is worse.
+  is left to the dialog, or denied in a subagent. The cost is an alert or a refused call for something harmless; the
+  other side of the error is worse.
 - A hook script that the settings wire is protected from Edit and Write only under the path the settings spell. An edit of the file
   behind a symlink (`~/.local/bin/salamander` is one, into the repo) by its real path is not matched; sala's own hook code is therefore
   reviewed in a PR, not guarded here.

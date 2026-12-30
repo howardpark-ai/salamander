@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""lib/permissions.py — the PermissionRequest hook of sala's panes: approve a permission prompt at once, and leave the dialog alone
-for the few cases that must stay a person's.
+"""lib/permissions.py — the PermissionRequest hook of sala's panes: approve a permission prompt at once, except
+in the few cases that must stay a person's.
 
   permissions.py        reads the PermissionRequest hook input on stdin (lib/hook.sh, `salamander hook permission-request`).
                         APPROVE: prints {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}.
                         LEAVE:   prints nothing. The CLI then shows its normal dialog, and sala's instant alert D (`hook notify`,
                         docs/stuck-question-recovery.md) posts it about 6 s later. A PermissionRequest hook can only allow or deny,
-                        never defer, so "leave" is silence, never a deny.
+                        never defer, so "leave" is silence.
                         DENY:    a subagent's call (the payload has agent_id) that would be left is denied with the
                         reason, so the session does not wait on a dialog.
-                        Exit 0 on every path, whatever happens (an error is a leave). One line per decision goes to
+                        Exit 0 on every path, whatever happens (an error while judging a call counts as not approved:
+                        left, or denied for a subagent). One line per decision goes to
                         $SALA_PERMISSION_LOG (~/.claude/salamander-permission.log): allowed|left|denied, tool, why,
                         session, input (80 chars, masked).
   SALA_PERMISSION_APPROVE=off|0|no|false   leaves every prompt (the hook still logs it).

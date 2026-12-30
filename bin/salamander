@@ -173,8 +173,10 @@
 #   salamander hook subagent-stop     SubagentStop hook (matcher "*"): after a subagent handed back, SIGTERM the background shells it
 #                                      started and left running under the pane's claude, each logged; exit 0 always (lib/hook.sh, lib/holders.py)
 #   salamander hook permission-request   PermissionRequest hook (matcher "*"): approve a permission prompt at once; print nothing (the dialog
-#                                      stays, and the instant alert D fires) for a question to a person, the settings / CLAUDE.md / rulebook / hooks
-#                                      surface, credentials, plan mode; exit 0 always; SALA_PERMISSION_APPROVE=off (lib/hook.sh, lib/permissions.py)
+#                                      stays, alert D fires) for a question to a person, the settings /
+#                                      CLAUDE.md / rulebook / hooks surface, credentials, plan mode (a subagent's
+#                                      such call is denied with the reason instead); exit 0 always;
+#                                      SALA_PERMISSION_APPROVE=off (lib/hook.sh, lib/permissions.py)
 #   salamander hook notify [--dry-run]   Notification hook (matcher "permission_prompt|elicitation_dialog|elicitation_url_dialog"): the instant
 #                                      alert for a pane stopped on a dialog, once per question, beside the stuck watch's 90 s post (lib/hook.sh)
 #   salamander question run [--cwd D] [--label T] [--model M] [--json] PROMPT… [-- claude args…]   a background `claude -p` run that parks on an
