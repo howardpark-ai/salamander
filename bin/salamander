@@ -283,9 +283,6 @@
 #   salamander owner [claim NAME…|--all]   the owner record: which machine may run each session (the start gate, SALA_OWNER_GATE, is off by default)
 #   salamander owner start NAME  a person's start by hand while stackshot gives no answer (no reach, a timeout, a 5xx) and the gate refuses: at a terminal,
 #                                with a typed confirmation, never against an answer, and any 4xx is one (refused inside a Claude session; lib/owner.sh)
-#   salamander peer-read <peer> [<session> [-n N]]
-#                                read-only, GET alone: a peer's sessions (name, state, permission mode, conversation id), or one session's last N messages (10) and the question
-#                                it waits on. <peer> is a name in SALA_PEERS_FILE; its certificate is pinned and its key never an argument or printed (lib/peerread.py, docs/web-proxy.md)
 #   salamander config            print the effective configuration
 #
 # Config: ~/.config/salamander/config (sourced bash; see config.example).
@@ -330,7 +327,6 @@ case "$sub" in
     stackshot-key) . "$SALA_ROOT/lib/stackshot-key.sh" ;;   # sala's own key for stackshot and the pass it trades for (docs/stackshot-contracts.md)
     sign-in-link) . "$SALA_ROOT/lib/sign-in-link.sh" ;;   # the one-time link into sala-web that needs no board server (web/docs/spec/emergency-link.md)
     chat) . "$SALA_ROOT/lib/chat.sh" ;;   # what the chat view put on the owner's screen: the delivered log (docs/subcommands.md)
-    peer-read) exec python3 -I "$SALA_ROOT/lib/peerread.py" "${SALA_PEERS_FILE:-}" "$@" ;;   # a peer's sessions, GET alone (docs/web-proxy.md)
     config) cs_print_config ;;
     -h|--help|'') sed -n '2,/^#   salamander config/p' "$SALA_BIN" | sed 's/^# \{0,1\}//'; [ -n "$sub" ] || exit 2 ;;
     *) echo "salamander: unknown subcommand '$sub'" >&2; exit 2 ;;

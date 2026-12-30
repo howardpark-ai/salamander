@@ -521,11 +521,6 @@ an empty or missing one.
 Every request with this key is logged, served or refused, the session list each time it is asked: method, path without the query, the
 status answered, source address and `SALA_PEER_READ_KEY_FILE`.
 
-To read such a machine from a shell, without its web pages: `salamander peer-read <peer>` lists its sessions with state and permission
-mode, and `salamander peer-read <peer> <session>` prints that session's last messages and the question it waits on. It needs
-`SALA_PEERS_FILE` in the reading machine's sala config, and the `key_file` and `cert_file` that file names for the peer; put the
-read-only key in that `key_file`.
-
 ### Only from this machine
 
 `SALA_PEER_LOCAL_ONLY=on` (off by default) refuses (403) every request with a right key that does not come from this machine: the connection,
