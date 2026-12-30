@@ -8,7 +8,8 @@
 #    Unreadable gives unknown with read false; a dialog open, no live pane and two live rows of one name give unknown; a retired row is no agent; `text` is dropped, a brief is
 #    cut at 2048 bytes on a character boundary; `running` is asked for the pane's own conversation and the transcript roots;
 #  - the file: the keys in the contract's order, written on every run (`written` moves), `since` kept while the state is the same and set to the pane's stamp when the pane
-#    flipped, atomic, never in the store repo's commit, nothing written with SALA_AGENT_STATE=off, no post for --no-push, nothing written for --dry-run (counts only on stderr);
+#    flipped; an idle (not shell) agent takes a newer pane stamp while it stays idle, and the stamp when it had no last entry or an unknown one;
+#    atomic, never in the store repo's commit, nothing written with SALA_AGENT_STATE=off, no post for --no-push, nothing written for --dry-run (counts only on stderr);
 #  - the post: the file's path is the command's last argument and the posted bytes are the file; the default command is the stackshot client's `post agent-state --file`;
 #    a failing, not-ok, missing or slow command logs ONE line per five minutes and never fails the heartbeat; a slow one is stopped after SALA_AGENT_STATE_TIMEOUT with its
 #    process group;
@@ -222,9 +223,17 @@ r=$(JQ '[a["why"] for n, a in sorted(d["agents"].items()) if n in ("a-turn", "a-
 [ ! -e "$ASLOG" ] && ok "a clean run logs nothing" || bad "log: $(cat "$ASLOG")"
 ls -a "$LIVE/q" | grep -q 'agent-state.json.*tmp' && bad "a temp file was left beside the file" || ok "no temp file left beside it (atomic write)"
 
-echo "== since: kept while the state holds, the pane's stamp when it flipped"
-r1=$(JQ '[d["written"], sorted(set(a["since"] for a in d["agents"].values()))]' < "$AS")
-[ "$r1" = "$(JQ '[d["written"], [d["written"]]]' < "$AS")" ] && ok "first run: every since is written" || bad "first since: $r1"
+echo "== since: kept while the state holds, the pane's stamp when it flipped or when an idle pane's stamp is the better time"
+r1=$(python3 - "$AS" "$HOME" <<'PY'
+import calendar, glob, json, sys, time
+d = json.load(open(sys.argv[1])); w = d["written"]
+s = {x["name"]: int(x["statusUpdatedAt"] / 1000) for x in (json.load(open(f)) for f in glob.glob(sys.argv[2] + "/.claude/sessions/*.json"))}
+want = {n: w for n in d["agents"]}
+want.update({"a-idle": s["a-idle"], "a-quietidle": s["a-quietidle"], "a-sleep": calendar.timegm(time.strptime("2026-11-22T06:10:00Z", "%Y-%m-%dT%H:%M:%SZ"))})
+print(sorted((n, a["since"], want[n]) for n, a in d["agents"].items() if a["since"] != want[n]))
+PY
+)
+[ "$r1" = "[]" ] && ok "first run: an idle agent's since is its pane's stamp (sleeping: the marker's time); every other since, the shell pane's included, is written" || bad "first since (name, got, wanted): $r1"
 cp "$AS" "$HOME/as.1"; sleep 1.3
 python3 - "$HOME" <<'PY'
 import glob, json, sys, time
@@ -232,6 +241,10 @@ for f in glob.glob(sys.argv[1] + "/.claude/sessions/*.json"):
     d = json.load(open(f))
     if d["name"] == "a-turn":
         d["status"] = "idle"; d["statusUpdatedAt"] = int(time.time() * 1000); json.dump(d, open(f, "w")); open(sys.argv[1] + "/flip.stamp", "w").write(str(int(d["statusUpdatedAt"] / 1000)))
+    elif d["name"] == "a-idle":      # a short turn between two runs: still idle, a newer stamp
+        d["statusUpdatedAt"] = int(time.time() * 1000); json.dump(d, open(f, "w")); open(sys.argv[1] + "/turn.stamp", "w").write(str(int(d["statusUpdatedAt"] / 1000)))
+    elif d["name"] == "a-waiting":   # unknown → idle, the stamp older than the last file
+        d["status"] = "idle"; json.dump(d, open(f, "w")); open(sys.argv[1] + "/known.stamp", "w").write(str(int(d["statusUpdatedAt"] / 1000)))
 PY
 hb >/dev/null
 w1=$(JQ 'd["written"]' < "$HOME/as.1"); w2=$(JQ 'd["written"]' < "$AS")
@@ -239,11 +252,13 @@ w1=$(JQ 'd["written"]' < "$HOME/as.1"); w2=$(JQ 'd["written"]' < "$AS")
 r=$(python3 - "$HOME/as.1" "$AS" "$(cat "$HOME/flip.stamp")" <<'PY'
 import json, sys
 a, b = json.load(open(sys.argv[1]))["agents"], json.load(open(sys.argv[2]))["agents"]; stamp = int(sys.argv[3])
-same = all(a[n]["since"] == b[n]["since"] for n in a if n != "a-turn")
+same = all(a[n]["since"] == b[n]["since"] for n in a if n not in ("a-turn", "a-idle", "a-waiting"))
 print(same, b["a-turn"]["state"], b["a-turn"]["since"] == stamp, a["a-turn"]["since"] != stamp)
 PY
 )
 [ "$r" = "True idle True True" ] && ok "unchanged agents keep their since; a-turn went busy → idle and its since is the pane's own stamp" || bad "since: $r"
+r=$(JQ '[d["agents"]["a-idle"]["state"], d["agents"]["a-idle"]["since"], d["agents"]["a-waiting"]["state"], d["agents"]["a-waiting"]["since"]]' < "$AS")
+[ "$r" = "[\"idle\", $(cat "$HOME/turn.stamp"), \"idle\", $(cat "$HOME/known.stamp")]" ] && ok "an agent idle in both files takes its pane's newer stamp; one unknown before and idle now takes the stamp, not written" || bad "idle since: $r"
 
 echo "== --dry-run writes nothing and shows counts only; --no-push writes and posts nothing"
 cp "$AS" "$HOME/as.2"; n=$(wc -l < "$HOME/push.calls"); sleep 1.1
@@ -479,6 +494,43 @@ sleep 1.0
 [ ! -e "$AS" ] && [ ! -s "$HOME/lock.out" ] && kill -0 "$hbp" 2>/dev/null && ok "(f) while the heartbeat lock is held, the light run waits (nothing written, still running)" || bad "(f) the light run did not wait: $(ls "$LIVE/q" | tr '\n' ' ')"
 wait "$lkp"; wait "$hbp"; rc=$?
 [ "$rc" = 0 ] && [ -s "$AS" ] && has "$(cat "$HOME/lock.out")" "agent-state refreshed" && ok "(f) once the lock is free the light run goes on and writes agent-state.json" || bad "(f) after the lock: rc=$rc $(cat "$HOME/lock.out")"
+
+echo "== a VM's own run (SALA_AGENT_STATE_VM=on): the stub client, no board key, a board without the route"
+# getent names the sandbox as this account's home, so no key of the real account is looked at
+printf '#!/bin/bash\necho "x:x:1:1::%s:/bin/sh"\n' "$HOME" > "$FB/getent"; chmod +x "$FB/getent"
+cat > "$HOME/vmclient.py" <<'PY'
+import os, sys
+with open(os.environ["HOME"] + "/vm.calls", "a") as f: f.write(" ".join(sys.argv[1:3]) + "\n")
+code = open(os.environ["HOME"] + "/vm.code").read().strip()
+if code == "200": print('{"ok":true,"agents":1}'); sys.exit(0)
+print("stackshot: agent state not sent [%s] refused" % code, file=sys.stderr); sys.exit(1)
+PY
+vm() {   # vm → one run as a VM makes it, the default post command, the stub as its client
+    env -u SALA_AGENT_STATE_POST_CMD -u STACKSHOT_CONFIG -u BOARD_MCP_CONFIG -u STACKSHOT_CLIENT_PASS \
+        -u SALA_RETIRE_ITEMS_CMD PATH="$FB:$PATH" SALA_CLAUDE="$FB/claude" SALA_HEARTBEAT_STATE_DIR="$LIVE" \
+        SALA_HEARTBEAT_LETTER=q SALA_SESSIONS=write SALA_STACKSHOT_CHECKOUT="$STUB" \
+        SALA_STACKSHOT_CLIENT="$HOME/vmclient.py" SALA_AGENT_STATE_VM=on "$SALA" heartbeat --agent-state 2>&1
+}
+nvm() { [ -f "$HOME/vm.calls" ] && wc -l < "$HOME/vm.calls" || echo 0; }
+# vmis <label> <posts so far> <log lines> → the last run ended 0 with that many posts and lines
+vmis() {
+    if [ "$rc" = 0 ] && [ "$(nvm)" = "$2" ] && [ "$(logn)" = "$3" ]; then ok "$1"
+    else bad "$1: rc=$rc posts=$(nvm) log=$(cat "$ASLOG") $out"; fi
+}
+: > "$ASLOG"; rm -f "$LOGD"/salamander-agent-state.*.mark "${AS:?}"; echo 200 > "$HOME/vm.code"
+out=$(vm); rc=$?
+vmis "no board key: no post, no log line" 0 0
+[ -z "$out" ] && [ ! -e "$AS" ] && ok "no board key: nothing written or said" || bad "keyless: $out"
+mkdir -p "$HOME/.config/stackshot"; echo not-a-real-token > "$HOME/.config/stackshot/client.token"
+out=$(vm); rc=$?
+vmis "with a board key: one post, nothing logged" 1 0
+[ "$(cat "$HOME/vm.calls")" = "post agent-state" ] && [ -s "$AS" ] && ok "written, and sent through the client" \
+    || bad "keyed: $(cat "$HOME/vm.calls") $out"
+echo 404 > "$HOME/vm.code"; out=$(vm); rc=$?
+vmis "a board without the route (404): one try, nothing logged, exit 0" 2 0
+echo 503 > "$HOME/vm.code"; out=$(vm); rc=$?
+vmis "another refusal (503): one try, one line, exit 0" 3 1
+! grep -q not-a-real-token "$ASLOG" && ok "the token is not in the log" || bad "the token is in the log"
 
 [ "$fail" = 0 ] && echo "agentstate: pass" || echo "agentstate: FAIL"
 exit $fail

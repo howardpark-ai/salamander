@@ -73,7 +73,9 @@
 #
 # Portability: plain bash + python3 + git on the writer; a swept box needs only ssh and a POSIX shell (Linux or macOS) — no
 # salamander, git or python there. Schedule it on the writer: systemd/sala-heartbeat.timer (every 5 min; the SubagentStop hook adds `--agent-state` runs) or
-# launchd/ai.salamander.heartbeat.plist. The Windows side of the sweep (a PowerShell payload, the hub and stackshot pulls, the
+# launchd/ai.salamander.heartbeat.plist. A member VM can post its own sessions' states only: run `--agent-state`
+# with a live store of its own and SALA_AGENT_STATE_VM=on. contrib/member/install.sh sets up no timer for that yet.
+# The Windows side of the sweep (a PowerShell payload, the hub and stackshot pulls, the
 # registry-age fallback SALA_HEARTBEAT_WIN_TTL) was retired with Thu Oct 15th 2026, sala off Windows; the key
 # is ignored where a config still sets it.
 
@@ -92,6 +94,7 @@
 : "${SALA_STACKSHOT_CHECKOUT:=${SALA_STACKSHOT_DIR:-$HOME/stackshot}}"   # stackshot's production checkout: its audit/subagent_tie.py is imported from here, read only
 : "${SALA_AGENT_STATE_TRANSCRIPTS:=$SALA_PROJECTS:${SALA_LANE_TEAM_DIR:-$HOME/.claude-team}/projects}"   # where Claude Code keeps the transcripts on this box (`:` separated)
 : "${SALA_AGENT_STATE_MAX_BODY:=900000}"   # stackshot refuses a body over 1 MB: over this many bytes the briefs are shortened
+: "${SALA_AGENT_STATE_VM:=}"   # on (a member VM's own run): no board key, no light run; a 404 is silent
 if [ -z "${SALA_AGENT_STATE_POST_CMD+x}" ]; then
     _as_client=$(stackshot_client 2>/dev/null) || _as_client=""
     SALA_AGENT_STATE_POST_CMD="${_as_client:+env -u STACKSHOT_CLIENT_PASS python3 $_as_client post agent-state --file}"   # the machine token, never a pass: stackshot answers 403 to a pass on any call but the New session form's (so not the bgagents post's wrapper)
@@ -114,6 +117,8 @@ case "${1:-}" in
     '') ;; --no-push) mode=nopush ;; --dry-run) mode=dry ;; --check) mode=check ;; --agent-state) mode=agentstate ;;
     *) die "usage: salamander heartbeat [--no-push|--dry-run|--check|--agent-state]" ;;
 esac
+# A VM's own run: a machine with no board key has nobody to tell, so nothing is read, written or said.
+[ "$mode" = agentstate ] && [ "$SALA_AGENT_STATE_VM" = on ] && stackshot_keyless && exit 0
 [ -n "$SALA_HEARTBEAT_REPO$SALA_HEARTBEAT_STATE_DIR" ] || { echo "heartbeat: SALA_HEARTBEAT_STATE_DIR and SALA_HEARTBEAT_REPO not set — nothing to publish to"; [ "$mode" = check ] && exit 1; exit 0; }
 state="${SALA_HEARTBEAT_STATE_DIR/#\~/$HOME}"
 repo=""; [ "$SALA_HEARTBEAT_GIT" = off ] || repo="${SALA_HEARTBEAT_REPO/#\~/$HOME}"
@@ -191,7 +196,8 @@ report=$(HB_NOW="$now" HB_STATE="$state" HB_GITMODE="$SALA_HEARTBEAT_GIT" HB_STO
     HB_SESSIONS_PY="$SALA_SESSIONS_PY" HB_SESSIONS_FILE="$SALA_SESSIONS_FILE" HB_SESSIONS_LOG="$SALA_SESSIONS_LOG" HB_SESSIONS_ON="$(sessions_on && echo 1 || echo 0)" \
     HB_RENAMES="$SALA_LOG_DIR/salamander-renames.jsonl" HB_SLEEP_DIR="$SALA_SLEEP_DIR" HB_SIDECAR="$SALA_SIDECAR" HB_URL_PY="$SALA_SESSION_URL_PY" SALA_SESSIONS_FILE="${SALA_SESSIONS_FILE:-}" HB_URL_TPL="$(session_url_template)" \
     HB_AS_ON="$SALA_AGENT_STATE" HB_AS_CMD="$SALA_AGENT_STATE_POST_CMD" HB_AS_TIMEOUT="$SALA_AGENT_STATE_TIMEOUT" HB_AS_CHECKOUT="${SALA_STACKSHOT_CHECKOUT/#\~/$HOME}" \
-    HB_AS_ROOTS="${SALA_AGENT_STATE_TRANSCRIPTS//\~/$HOME}" HB_AS_MAX_BODY="$SALA_AGENT_STATE_MAX_BODY" HB_AS_LOGDIR="$SALA_LOG_DIR" HB_AS_PY="$SALA_ROOT/lib/agentstate.py" \
+    HB_AS_ROOTS="${SALA_AGENT_STATE_TRANSCRIPTS//\~/$HOME}" HB_AS_MAX_BODY="$SALA_AGENT_STATE_MAX_BODY" \
+    HB_AS_LOGDIR="$SALA_LOG_DIR" HB_AS_PY="$SALA_ROOT/lib/agentstate.py" HB_AS_VM="$SALA_AGENT_STATE_VM" \
     HB_MP_ON="$SALA_MACHINES_POST" HB_MP_CMD="$SALA_MACHINES_POST_CMD" HB_MP_TIMEOUT="$SALA_MACHINES_POST_TIMEOUT" HB_MP_MAX_BODY="$SALA_MACHINES_POST_MAX_BODY" HB_MP_LOGDIR="$SALA_LOG_DIR" \
     HB_MP_NAMES="${SALA_FLEET_NAMES/#\~/$HOME}" HB_MP_FOLLOW="${SALA_MACHINE_FOLLOW_MACHINES/#\~/$HOME}" HB_MP_PY="$SALA_ROOT/lib/machinespost.py" HB_MACHINES_PY="$SALA_ROOT/lib/machines.py" \
     python3 - "$SALA_REG_DIR" <<'PY'
