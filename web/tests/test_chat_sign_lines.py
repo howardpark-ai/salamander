@@ -115,3 +115,18 @@ def test_a_chat_message_is_never_typed_into_a_box_in_shell_mode(chat, monkeypatc
         assert [m["text"] for m in chat.msgs()] == [words]
     pane = chat.pane
     assert (pane.draft, pane.submitted, pane.enters, pane.keys, pane.edits) == (draft, [], 0, [], [])
+
+
+def test_a_chat_message_is_not_typed_once_a_scrolled_shell_box_has_been_emptied(chat, monkeypatch):
+    """A box that has scrolled shows no "!", so shell mode is seen only after the text left there is cleared."""
+    chat.pane.draft = "a long line"
+    drawn = chat.pane.screen
+
+    def screen():
+        chat.pane.cut = "above" if chat.pane.draft else ""
+        return drawn().replace(T.PROMPT + "\u00a0", T.SHELL + "\u00a0")
+
+    monkeypatch.setattr(chat.pane, "screen", screen)
+    assert chat.post("plain words; demo").status_code == 200
+    assert until(lambda: [m["state"] for m in chat.msgs()] == [OB.FAILED]), chat.states()
+    assert (chat.pane.submitted, chat.pane.enters) == ([], 0)

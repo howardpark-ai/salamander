@@ -137,6 +137,8 @@ def send_core(st, settings):
             retry, hidden = False, T.box_hidden(captured)
             if state == "missing":
                 return _err(409, "the input box disappeared after it was cleared; nothing typed", why="inputBox"), None
+            if (plain_only or chat) and T.shell_mode(captured):    # a scrolled box shows no "!" until it is emptied
+                return _err(409, "the session is not at an empty prompt; nothing typed", why="inputBox"), None
         if T.shell_mode(captured) and text.lstrip().startswith(T.SHELL):
             # the box is already in shell mode (it starts with "!"): the command's own "!" would be a second one
             text = text.lstrip()[len(T.SHELL):]
