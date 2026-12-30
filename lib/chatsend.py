@@ -263,7 +263,8 @@ def main(argv: list[str]) -> int:
         print(f"sala chat send: refused, nothing stored: {e}", file=sys.stderr)
         return 1
     except Exception as e:      # noqa: BLE001 - whatever failed, the caller is told nothing was stored
-        print(f"sala chat send: failed, nothing stored: {type(e).__name__}", file=sys.stderr)
+        missing = f": {e.name}" if isinstance(e, ModuleNotFoundError) and e.name else ""
+        print(f"sala chat send: failed, nothing stored: {type(e).__name__}{missing}", file=sys.stderr)
         return 1
     return 0
 

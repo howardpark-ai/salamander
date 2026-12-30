@@ -349,6 +349,19 @@ def test_a_machine_one_release_behind_stays_listed_and_its_chats_open(hostile, h
     assert not hostile.asked(SEND)   # nothing is written to another version
 
 
+def test_a_write_held_back_from_another_version_is_logged(hostile, here, monkeypatch, caplog):
+    """The chat page's read report is such a write: with no line, it looks as if the page never sent one."""
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    hostile.version, hostile.strict = "older", True
+    assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200   # a read tells its version
+    caplog.set_level(logging.INFO, "sala_web.front")
+    r = here.post("/api/chat/rendered", json={"items": []})
+    assert (r.status_code, r.json()["why"]) == (502, "version") and not hostile.asked("/api/chat/rendered")
+    [line] = [m for m in caplog.messages if m.startswith("forward ")]
+    assert line.endswith("route=POST /api/chat/rendered status=502 refused version"), line
+
+
 def test_a_chat_of_an_older_machine_opens_before_the_list_was_read(hostile, here):
     hostile.version, hostile.strict = "older", True
     assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200
