@@ -43,6 +43,7 @@
   let last = "";
   try { last = localStorage.getItem("salaweb.lastView3") || ""; } catch { /* storage unavailable */ }
   const v3 = ((document.documentElement || {}).dataset || {}).ui === "v3";
+  if (v3) last = SalaAddress.reopened(last, session);   // as app.js reopens it
   if (!chatBootWanted(session, SalaAddress.here(), media("(max-width: 760px)") || media("(display-mode: standalone)"), last, v3, SalaAddress.fallback(true))) return;
 
   // the thread, asked for now (chatlayer.js's own read, and its time limit), and beside it the rows app.js reads in place of the session list: the chat session's,
