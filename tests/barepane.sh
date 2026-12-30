@@ -63,7 +63,6 @@ mk a "$(uuid 1)"; mk b "$(uuid 2)"; mk c "$(uuid 3)"; mk d "$(uuid 4)"; mk e "$(
 mk h "$(uuid 8)" -e FAKE_RESUME_FAIL=1
 fake_up sala-test-a sala-test-b sala-test-c sala-test-d sala-test-e sala-test-f sala-test-g sala-test-h || exit 1
 for n in a b c d e f g h; do "$SALA" adopt "sala-test-$n" >/dev/null 2>&1 || bad "adopt sala-test-$n failed"; done
-for n in a b c d e f g h; do sessions_set "sala-test-$n" project=projects/sample; done   # project agents: a -test- name alone would make each a throwaway (no_restore_p)
 [ "$($T display -p '#{socket_path}')" = "$SALA_TMUX_SOCKET" ] && ok "the tmux server is the suite's private socket ($SOCK)" || bad "socket: $($T display -p '#{socket_path}')"
 export SALA_BARE_GRACE=1 SALA_BARE_MAX=2 SALA_BARE_RETRY=1 SALA_BARE_TRIES=2
 
@@ -195,7 +194,7 @@ tick; grep -q '^gone.sala-test-h=' "$ST" && [ "$(nposts 'lost its tmux session: 
 sleep 1; tick
 has "$(post 'lost its tmux session: sala-test-h')" sala-test-h && ok "said once the grace passed after the lock" || bad "posts: $(<"$POSTS")"
 
-echo "== a tagged throwaway (the registry's throwaway=1, no project): its bare pane is not revived, its gone tmux session not said"
+echo "== a tagged throwaway (throwaway=1 on a -test- name, no project): its bare pane is not revived, its gone tmux session not said"
 mk t "$(uuid 20)"; fake_up sala-test-t || bad "t did not start"
 "$SALA" adopt sala-test-t >/dev/null 2>&1 || bad "adopt sala-test-t failed"
 sessions_set sala-test-t throwaway=1

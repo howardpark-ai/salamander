@@ -97,6 +97,7 @@ never revive --force --dry-run
 has "$OUT" "left out: 1 " && ! has "$OUT" "scratch-owned" && ok "...the dry run's plan says the same" || bad "dry sweep: rc=$RC — $OUT"
 never adopt scratch-owned; refused "adopt refuses it" "never-start list"
 gone scratch-taken 3
+sessions_set scratch-taken project=projects/demo   # a project's row: a restart does not take it for a throwaway, so only the list refuses it
 never restore scratch-taken --dry-run; refused "restore --dry-run refuses" "never-start list"
 never restore scratch-taken; refused "restore refuses" "never-start list"
 ! exists scratch-taken && ok "...and no tmux session is made" || bad "a session was made"
@@ -121,7 +122,7 @@ recycle_sweep() {  # <set id> → the recycle's own sweep, run in the foreground
     SALA_RECYCLE=1 SALA_SET="$1" SALA_NEVER_START_FILE=$NEVER run revive --force
     ledger_unfreeze test >/dev/null
 }
-n=$(tmux list-sessions -F x | grep -c x)   # before the sweep: its compare recreates scratch-plain
+n=$(tmux list-sessions -F x | grep -c x)   # counted before the sweep (its compare leaves scratch-plain, a throwaway, down)
 recycle_sweep 1000-1
 listed='scratch-owned|scratch-taken|never-start list'
 ! grep -qE "$listed" "$POSTS" && ok "no post names a listed session, pane or gone row" || bad "posts: $(<"$POSTS")"

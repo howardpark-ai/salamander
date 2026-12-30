@@ -2360,27 +2360,39 @@ throwaway_name_p() { case "$1" in scratch-*|*-check-*|*-test-*|*-probe-*) return
 # No restart brings back a session whose name holds "throwaway" (`restore NAME` does). throwaway_name_p has no such word
 no_restore_name_p() { case "$1" in *throwaway*) return 0 ;; esac; return 1; }   # <name>
 # …nor one the registry PROVES a throwaway: the one live row of its conversation is under this very name, has no project, role or
-# side, and carries throwaway=1 or a throwaway_name_p name. Anything unclear restores it. The registry is read once per shell.
+# side, and its name is scratch-* (what an unnamed spawn gets), or is *-check-*, *-test-* or *-probe-* AND the row carries
+# throwaway=1. The tag alone or such a name alone proves nothing: a bare spawn is tagged wherever no record lists it. A row under
+# this name with a project, role or side restores it, the word included. Anything unclear restores it, save that the word still
+# counts with no row to ask. The registry is read once per shell.
 no_restore_p() {  # <name> <conversation uuid, or "" for the name rule alone>
-    no_restore_name_p "$1" && return 0
-    sessions_on && [ -n "${2:-}" ] || return 1
-    [ -n "${_NOREST_ROWS+x}" ] || _NOREST_ROWS=$(sessions_py list --json </dev/null 2>/dev/null | python3 -c 'import json,sys
+    local u n owned sole tag
+    if sessions_on && [ -n "${2:-}" ]; then
+        [ -n "${_NOREST_ROWS+x}" ] || _NOREST_ROWS=$(sessions_py list --json </dev/null 2>/dev/null | python3 -c 'import json,sys
 rows={}
 for r in json.load(sys.stdin)["sessions"]:
     for u in {t.get("id") for t in r.get("transcripts") or []}: rows.setdefault(u,[]).append(r)
 for u,rs in rows.items():
-    if len(rs)==1 and not any(rs[0].get(k) for k in ("project","role","side")): print(u,rs[0].get("name"),rs[0].get("throwaway") or "-",sep="\t")' 2>/dev/null)
-    local u n tag
-    while IFS=$'\t' read -r u n tag; do
-        [ "$u" = "$2" ] && [ "$n" = "$1" ] || continue
-        { [ "$tag" = 1 ] || throwaway_name_p "$1"; } && ! side_is "$1"; return
-    done <<< "$_NOREST_ROWS"
-    return 1
+    for n in {r.get("name") for r in rs}:
+        named=[r for r in rs if r.get("name")==n]
+        owned=any(r.get(k) for r in named for k in ("project","role","side"))
+        print(u,n,int(owned),int(len(rs)==1),named[0].get("throwaway") or "-",sep="\t")' 2>/dev/null)
+        while IFS=$'\t' read -r u n owned sole tag; do
+            [ "$u" = "$2" ] && [ "$n" = "$1" ] || continue
+            [ "$owned" = 0 ] || return 1
+            no_restore_name_p "$1" && return 0
+            [ "$sole" = 1 ] || return 1
+            case "$1" in
+                scratch-*) ;;
+                *) throwaway_name_p "$1" && [ "$tag" = 1 ] || return 1 ;;
+            esac
+            ! side_is "$1"; return
+        done <<< "$_NOREST_ROWS"
+    fi
+    no_restore_name_p "$1"
 }
-# …for a BARE PANE (the heal, the whole sweep) the registry rule is a restart's only: a conversation whose transcript was written since
+# …for a BARE PANE (the heal, the whole sweep) both rules are a restart's only: a conversation whose transcript was written since
 # this boot died or was stopped in it, and is brought back. No transcript or no time to read: brought back too.
 no_restore_bare_p() {  # <name> <conversation uuid>
-    no_restore_name_p "$1" && return 0
     local t m b
     t=$(transcript_for_uuid "$2"); [ -n "$t" ] || return 1
     m=$(stat -c %Y "$t" 2>/dev/null || stat -f %m "$t" 2>/dev/null); b=$(boot_epoch)
@@ -4995,7 +5007,7 @@ restore_session() {  # <session> [row] → 0 recreated and resumed · 3 left alo
     echo "$sess: recreated in $cwd$note, but not resumed — ${why:-no verdict from revive}"; return 1
 }
 ledger_compare_restore() {  # <Recycle|Reboot> [roster] [sessions up when the sweep began] — the frozen roster against tmux: every session of it that is gone is recreated; one post
-    local what="$1" roster="${2:-$SALA_LEDGER_FROZEN}" swept="${3:-}" line s u rc out n back=() left=() failed=() log
+    local what="$1" roster="${2:-$SALA_LEDGER_FROZEN}" swept="${3:-}" line s u rc out n back=() left=() failed=() log thrown=0
     case "$what" in Reboot) log="~/.claude/salamander-reboot.log";; *) log="~/.claude/salamander-revive.log";; esac
     [ -s "$roster" ] || { echo "$what: no frozen roster to compare against — nothing recreated"; return 0; }
     while IFS= read -r line; do
@@ -5004,15 +5016,20 @@ ledger_compare_restore() {  # <Recycle|Reboot> [roster] [sessions up when the sw
         is_sleeping "$s" && { echo "  $(sleeping_line "$s")"; continue; }   # its tmux session is gone (a reboot): a wake resumes it, never a restore
         no_relaunch "$s" && { echo "  $(no_relaunch_line "$s"); not recreated, not counted"; continue; }
         name_left_out "$s" && continue   # its row stays
-        u=${line#*$'\t'}; u=${u%%$'\t'*}
-        grep -qxF -- "$s" <<< "$swept" && u=""   # it went during sala's own sweep, not a restart: the name rule alone
-        no_restore_p "$s" "$u" && { echo "  $s: not restored — a throwaway"; continue; }
+        if ! grep -qxF -- "$s" <<< "$swept"; then   # one that was up went during sala's own sweep, not a restart: restored whatever it is
+            u=${line#*$'\t'}; u=${u%%$'\t'*}
+            no_restore_p "$s" "$u" && { echo "  $s: not restored — a throwaway"; thrown=$((thrown+1)); continue; }
+        fi
         out=$(restore_session "$s" "$line"); rc=$?
         printf '%s\n' "$out" | sed 's/^/  /'; out=$(printf '%s\n' "$out" | tail -1)
         case "$rc" in 0) back+=("$out");; 3) left+=("$out");; *) failed+=("$out");; esac
     done < "$roster"
     n=$(( ${#back[@]} + ${#left[@]} + ${#failed[@]} ))
-    [ "$n" -gt 0 ] || { echo "$what: every session of the frozen roster ($(grep -c . "$roster")) exists — nothing to recreate"; return 0; }
+    if [ "$n" = 0 ]; then
+        if [ "$thrown" = 0 ]; then echo "$what: every session of the frozen roster ($(grep -c . "$roster")) exists — nothing to recreate"
+        else echo "$what: nothing to recreate — of the frozen roster's $(grep -c . "$roster") sessions, $thrown left down as throwaways"; fi
+        return 0
+    fi
     echo "$what: $n of the roster's sessions were gone — ${#back[@]} recreated, ${#left[@]} left alone, ${#failed[@]} could not be"
     if [ ${#failed[@]} -gt 0 ]; then
         sala_post "🚨 *$what: ${#failed[@]} of $n missing session$([ "$n" -gt 1 ] && echo s) could not be recreated*" "${failed[@]}" ${left[@]+"${left[@]}"} ${back[@]+"${back[@]}"} "Details: $log"

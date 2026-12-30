@@ -2,9 +2,13 @@
 
 ## After a restart
 
-- **Throwaways stay down.** A session whose name holds "throwaway" is not brought back by `restore --missing`, the whole
-  `revive` sweep, the bare-pane heal or the reboot's boot half; the post-boot report names it once. `sala restore NAME`
-  still brings one back.
+- **Throwaways stay down.** A session stays down if its name holds "throwaway", unless its registry row has a project,
+  role or side. It also stays down if its row has none of those and its name is `scratch-*`, or its name is `*-check-*`,
+  `*-test-*` or `*-probe-*` and the row is tagged a throwaway. The tag alone or such a name alone is not enough. Anything
+  unclear is brought back. With no row to read, the word "throwaway" still counts. This holds for `restore --missing`, the whole `revive` sweep, the bare-pane
+  heal, the reboot's boot half and a recycle's compare. The sweep and the heal bring back a bare pane whose conversation
+  ran since the boot. A recycle brings back a session that was up when it began. The post-boot report names a throwaway
+  left down once. `sala restore NAME` still brings one back.
 - **The boot record.** Where the tmux server has no `@resurrect-hook-post-restore-all` (a VM node), `sala restore`
   writes the summary the post-boot report waits for: `--missing` always, a run with names when nothing is missing after.
 - **`no-pane`.** `sala sessions` shows it in the STATE column for a live row with no tmux session. The registry file and
