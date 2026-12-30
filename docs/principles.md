@@ -125,6 +125,6 @@ Test: no test yet
 
 ## SA-21 A promised result is announced when it arrives
 
-When a result the user was promised arrives (a cause found, work restarted, work done), the chat tells the user at that moment and names the cause, without waiting to be asked. A held reply that is already waiting when the user's next message arrives is still written fresh below the answer to that message, never released as written (SA-15, SA-16). So the answer is written when the result arrives and goes to the chat, or to a ready row if it must wait.
+When a result the user was promised arrives (a cause found), the chat tells the user at that moment and names the cause, without waiting to be asked. Work that finishes or restarts is a result of its board item: it may be told, but no chat answer ever waits for it. A held reply that is already waiting when the user's next message arrives is still written fresh below the answer to that message, never released as written (SA-15, SA-16). So the answer is written when the result arrives and goes to the chat, or to a ready row if it must wait.
 Why: after "I will let you know" the user has no other way to see the state.
 Test: no test yet
