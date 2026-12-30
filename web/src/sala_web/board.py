@@ -69,11 +69,17 @@ class Unauthorized(Exception):
     pass
 
 
+class HttpError(RuntimeError):
+    """A read the server answered with an HTTP error; `code` is its status, 0 where there is none."""
+
+    code = 0
+
+
 class NoBatch(RuntimeError):
     """The server has no batch route (HTTP 404)."""
 
 
-class StillWorking(RuntimeError):
+class StillWorking(HttpError):
     """A read given up unanswered (a timeout, a gateway's 504 or 524): the server is likely still at it."""
 
 
@@ -198,7 +204,7 @@ def lang_path(path: Path | None, lang: object) -> Path | None:
 
 def _get(url: str, token: str, path: str) -> object:
     """One GET of a client route (blocking). Raises Unauthorized on 401 and 403, RuntimeError otherwise, with a message that
-    carries neither the token nor the URL; an HTTP error's RuntimeError has its status as `.code`."""
+    carries neither the token nor the URL; an HTTP status is raised as HttpError."""
     req = urllib.request.Request(f"{url}{path}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
     AT.add(req)
     try:
@@ -207,7 +213,7 @@ def _get(url: str, token: str, path: str) -> object:
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             raise Unauthorized() from None
-        error = (StillWorking if e.code in (504, 524) else RuntimeError)(f"stackshot answered HTTP {e.code}")
+        error = (StillWorking if e.code in (504, 524) else HttpError)(f"stackshot answered HTTP {e.code}")
         error.code = e.code
         raise error from None
     except urllib.error.URLError as e:  # the reason names the network fault (refused, reset, a timeout); no token or URL in it
@@ -234,11 +240,10 @@ def fetch_batch(url: str, token: str, names: list[str], locale: str = "en") -> d
         query += "&" + urllib.parse.urlencode(locale_query(locale))
     try:
         return _get(url, token, f"/client/items-batch?{query}")
-    except RuntimeError as e:
-        code = getattr(e, "code", None)
-        if code == 404:
+    except HttpError as e:
+        if e.code == 404:
             raise NoBatch("stackshot has no batch read") from None
-        if code == 503:
+        if e.code == 503:
             raise RuntimeError("stackshot has no items kept yet (HTTP 503)") from None
         raise
 
@@ -464,15 +469,16 @@ class BoardCache:
             token, url = src.target()
         except ConfigError as e:
             return _Read({}, {}, e)
-        sessions: dict = {n: None for n in names}
-        errors: dict = {}
 
-        def take(name: str, body: object) -> None:
+        def answered(asked: str, body: object) -> tuple[str, list[dict] | None, BaseException | None]:
             try:
-                sessions[name] = parse_items(body, src.web, src.name, multi)
+                return asked, parse_items(body, src.web, src.name, multi), None
             except Exception as e:
-                errors[name] = e if isinstance(e, RuntimeError) else RuntimeError(f"board could not be read ({type(e).__name__})")
+                if not isinstance(e, RuntimeError):
+                    e = RuntimeError(f"board could not be read ({type(e).__name__})")
+                return asked, None, e
 
+        rows: list[tuple[str, list[dict] | None, BaseException | None]] = []   # one per name asked, in `names` order
         batch = self.batch or (fetch_batch if self.fetch is fetch_items else None)
         if batch:
             for at in range(0, len(names), BATCH_MAX):
@@ -480,23 +486,19 @@ class BoardCache:
                 try:
                     body = await _ask(batch, lang, url, token, chunk)
                 except NoBatch:
-                    batch = None
                     break
                 except (Unauthorized, RuntimeError) as e:
-                    errors.update(dict.fromkeys(chunk, e))
+                    rows += [(n, None, e) for n in chunk]
                     continue
                 kept = body.get("items") if isinstance(body, dict) else None
-                for name in chunk:
-                    take(name, kept.get(name) if isinstance(kept, dict) else None)
-        if not batch:
-            for name in names:
-                if sessions[name] is not None or name in errors:
-                    continue
-                try:
-                    take(name, await _ask(self.fetch, lang, url, token, name))
-                except (Unauthorized, RuntimeError) as e:
-                    errors[name] = e
-        return _Read(sessions, errors)
+                kept = kept if isinstance(kept, dict) else {}
+                rows += [answered(n, kept.get(n)) for n in chunk]   # keyed by the board's names
+        for n in names[len(rows):]:   # all of them without a batch read, the rest after a 404
+            try:
+                rows.append(answered(n, await _ask(self.fetch, lang, url, token, n)))
+            except (Unauthorized, RuntimeError) as e:
+                rows.append((n, None, e))
+        return _Read({n: items for n, items, _ in rows}, {n: e for n, _, e in rows if e is not None})
 
     @staticmethod
     def _message(e: BaseException) -> str:

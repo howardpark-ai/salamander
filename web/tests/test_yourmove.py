@@ -355,6 +355,7 @@ def test_the_feeds_rows_say_their_kind_from_their_needs(chat_app):
     feed["rows"] = [dict(r, mover=owner, needs=needs) for r, needs in zip(feed_rows(1, 2, 3), (["decision"], [], ["external"]))]
     stack.your_move_reply = (500, "boom")
     with TestClient(app) as c:
+        c.get("/api/board-items")   # the New session page's read: the chat asks the board for no items
         d = chat(c, expect=["item#1", "item#2", "item#3"])
     assert [w.get("kind") for w in d["waiting"]] == ["decision", "step", "step"], d["waiting"]
 
@@ -483,5 +484,6 @@ def test_api_chat_has_no_group_while_the_strip_is_the_feeds(chat_app):
     stack.your_move_group = GOOD
     stack.your_move_reply = (500, "boom")                             # no list read: the feed's rows, and no group
     with TestClient(app) as c:
+        c.get("/api/board-items")   # the New session page's read: the chat asks the board for no items
         d = chat(c, expect=["item#1", "item#2"])
     assert d["group"] is None

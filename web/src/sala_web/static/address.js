@@ -147,7 +147,7 @@ const SalaHost = (() => {
     opening: /** @type {(on: boolean) => void} */ (() => {}) };
   if (window.fetch) {
     const real = window.fetch;
-    window.fetch = (input, init) => {
+    window.fetch = (input, /** @type {(RequestInit & { poll?: boolean }) | undefined} */ init) => {
       const to = typeof input === "string" ? path(input) : input;
       return typeof to === "string" && !init?.poll && far(to) ? kept(real, to, init) : real.call(window, to, init);
     };

@@ -627,7 +627,8 @@ async function loadChatMarks(sent) {
   let ok = false;
   const done = window.SalaLive?.reading?.("chat");
   try {
-    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store", poll: true });
+    const r = sent ? await sent : await fetch("api/chat",
+      /** @type {RequestInit} */ ({ cache: "no-store", poll: true }));
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
@@ -1042,7 +1043,8 @@ function pressHeld(m) {
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
   const waiting = (on) => { u.onitNote.textContent = on ? openingWords() : ""; };   // the other machine restarts: said by the row
-  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }), waiting })
+  fetch("api/chat/open", /** @type {RequestInit} */ ({ method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ uuid: m.answer }), waiting }))
     .then((r) => r.json().catch(() => null).then((doc) => {
       if (r.status === 409) { u.onitNote.textContent = tl("chat.onit.openOlder"); return; }
       if (r.status === 429) { u.onitNote.textContent = tl("chat.onit.openMany"); return; }
@@ -1892,22 +1894,23 @@ function updateInflight() {
    (and pulled to refresh there): no timer and no stream topic. One ask is out at a time, and a second opener shares it. The
    first request answers at once with what the server keeps; when the server is still reading the board, one more (wait=1)
    is held until that read ends. A board that is slow or away leaves the last list in place, with a line that says so. */
-const board = { sessions: {}, loaded: false, asking: null, problem: "" };   // problem: "" | "slow" | "failed"
-async function askBoard(query) {
+const board = { sessions: {}, loaded: false, asking: null, problem: "" };   // problem: "" or an i18n key
+const askBoard = async (query) => {
   const r = await fetch("api/board-items" + query, { cache: "no-store" });
   if (!r.ok) throw new Error("HTTP " + r.status);
   const d = await r.json();
   takeBoard(d);
   return d;
-}
+};
 function loadBoard() {
   board.asking ||= (async () => {
     try {
       let d = await askBoard("");
       if (d.refreshing) d = await askBoard("?wait=1");
-      board.problem = d.error || (d.boards || []).some((b) => !b.reached) ? "failed" : d.refreshing ? "slow" : "";
+      board.problem = d.error || (d.boards || []).some((b) => !b.reached) ? "app.pick.item.failed"
+        : d.refreshing ? "app.pick.item.slow" : "";
     } catch {
-      board.problem = "failed";   // what is kept stays; the next opening asks again
+      board.problem = "app.pick.item.failed";   // what is kept stays; the next opening asks again
     }
     board.asking = null;
     sdItemPick.render();
@@ -1920,7 +1923,7 @@ function takeBoard(d) {
   sdItemPick.render();
 }
 // what the picker says beside its list; "" when the list is up to date
-const boardStatus = () => (board.asking ? "app.pick.item.loading" : board.problem ? "app.pick.item." + board.problem : "");
+const boardStatus = () => (board.asking ? "app.pick.item.loading" : board.problem);
 
 // A popover a mouse opens by hovering its trigger (after IN ms) and closes OUT ms after the pointer has left both the trigger
 // and the popover; a click on the trigger while it is open that way pins it (it stays after the pointer leaves), and a second

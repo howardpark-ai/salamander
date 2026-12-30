@@ -326,6 +326,7 @@
       waits = now;
       paintOpen(true);
     });
+    window.SalaLive?.on("config", () => paintOpen(true));   // said on every new stream: reconnected, or shown again
     document.addEventListener("visibilitychange", () => { if (!document.hidden) paintOpen(); });
   }
   /* ---- the phone's tab bar: Chat, Overview, Jobs (owners) and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css

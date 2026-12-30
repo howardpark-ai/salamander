@@ -126,9 +126,12 @@
     let d = null;
     const done = window.SalaLive?.reading?.("dialog");
     try {
-      let r = await fetch(`api/s/${pid}/dialog`, { cache: "no-store", poll: true });
+      const init = /** @type {RequestInit} */ ({ cache: "no-store", poll: true });
+      let r = await fetch(`api/s/${pid}/dialog`, init);
       // no registry row (yet): the server finds the pane by the session's tmux name
-      if (r.status === 404 && cur.name) r = await fetch(`api/s/${pid}/dialog?name=${encodeURIComponent(cur.name)}`, { cache: "no-store", poll: true });
+      if (r.status === 404 && cur.name) {
+        r = await fetch(`api/s/${pid}/dialog?name=${encodeURIComponent(cur.name)}`, init);
+      }
       if (r.ok) d = await r.json();
     } catch { /* the next poll tries again */ }
     if (run !== cur.run || cur.busy) return true;   // another session was selected, or an answer is on its way
