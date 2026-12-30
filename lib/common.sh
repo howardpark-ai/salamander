@@ -1572,6 +1572,15 @@ owner_start_ok() {  # <session> → 0 this machine may start it (or the gate is 
     OWNER_WHY=${out##*$'\n'}; [ -n "$OWNER_WHY" ] || OWNER_WHY="owner record: the check failed (exit $rc)"
     return "$rc"
 }
+# THE TAKEOVER (lib/owner.py takeover): `--take-over` on revive, wake and unpark, one named session, never a timer's or a sweep's own choice. Stackshot gives the record to this
+# machine only while the recorded one is not reporting; lib/watch.sh takeover_tick ends the claude a returning machine still runs.
+owner_take() {  # <session> → 0 this machine may start it, its record taken over where another machine had it · else as owner_start_ok, OWNER_WHY = the reason. Never over a move left half done
+    local rc=0 out
+    owner_start_ok "$1" || rc=$?
+    [ "$rc" = 3 ] && ! move_in_unready "$1" >/dev/null || return "$rc"
+    out=$(owner_py takeover "$1" 2>&1) || { OWNER_WHY=${out##*$'\n'}; return 3; }
+    owner_start_ok "$1"
+}
 stackshot_client() {  # → the path of stackshot's client (SALA_STACKSHOT_CLIENT, else stackshot/fleet/client.py under SALA_STACKSHOT_DIR, or client.py there on an older checkout), or 1 with nothing
     local c="${SALA_STACKSHOT_CLIENT:-}"
     [ -n "$c" ] || stackshot_prog_r c "${SALA_STACKSHOT_DIR:-}" client

@@ -77,6 +77,16 @@ def main(argv):
             with open(STORE, "w") as f:
                 json.dump(owners, f)
     rec = owners.get(name)
+    if op == "takeover":   # $FAKE_OWNER_DIR/silent-<machine> stands for a machine stackshot no longer hears from
+        if rec and rec["machine"] == ME and rec["state"] == "owned":
+            return 0
+        if not rec or rec["epoch"] != int(rest[1]) or not os.path.exists(os.path.join(DIR, "silent-" + rec["machine"])):
+            print("stackshot: owner record not written [409] its machine has not been silent", file=sys.stderr)
+            return 3
+        owners[name] = {"machine": ME, "epoch": rec["epoch"] + 1, "state": "owned", "by": "takeover", "from": rec["machine"]}
+        with open(STORE, "w") as f:
+            json.dump(owners, f)
+        return 0
     if op == "claim":
         if rec and (rec["machine"] != ME or rec["state"] != "owned"):
             print(f"stackshot: owner record not written [409] '{name}' is owned by {rec['machine']}", file=sys.stderr)

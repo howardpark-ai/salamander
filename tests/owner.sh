@@ -11,7 +11,9 @@
 #  - spawn claims a new name and makes no pane for a name another machine owns;
 #  - the watch's deferred heal tries only this machine's session;
 #  - a spawn that makes no session (registration refused, mandate not written, tmux failing) leaves no record it made;
-#  - rename moves the record with the session, and renames nothing when the new name is taken.
+#  - rename moves the record with the session, and renames nothing when the new name is taken;
+#  - --take-over: a moved record starts with no takeover; a silent machine's session is taken by revive, wake and unpark, a reporting one's never; the watch ends this
+#    machine's claude for a session taken over, and leaves one merely moved.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is this suite's compiled fake claude; the tmux server is a private socket (tmux -L sala-owner-<pid> -f /dev/null),
 # HOME is a mktemp -d, the server is tests/fake-owner-client.py. Usage: bash tests/owner.sh (exit 0 = pass)
 # shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
@@ -134,6 +136,39 @@ sleeping_clear "$(uuid 2)"
 OUT=$("$SALA" sdk-pane "$(uuid 2)" "$N-b" 2>&1); rc=$?
 [ "$rc" = 1 ] && has "$OUT" box-two && ok "sdk-pane refuses" || bad "sdk-pane (rc=$rc): $OUT"
 
+echo "== a move and a machine that is off: a moved record starts as it is; --take-over takes a silent machine's session and no other"
+took() { grep -c "^post owner takeover $N-b " "$FAKE_OWNER_DIR/calls"; }
+record b box-two owned; revive b
+! hasclaude b && [ "$(took)" = 0 ] && ok "without --take-over nothing is taken" || bad "no flag: $OUT"
+OUT=$("$SALA" revive --only "$N-b" --take-over 2>&1)
+! hasclaude b && has "$OUT" "has not been silent" && [ "$(owner_of $N-b)" = box-two ] && ok "its machine reports: revive is refused" || bad "reporting: $OUT"
+touch "$FAKE_OWNER_DIR/silent-box-two"
+n=$(took); OUT=$("$SALA" revive --only "$N-b" --take-over --dry-run 2>&1)
+[ "$(took)" = "$n" ] && [ "$(owner_of $N-b)" = box-two ] && ok "a dry run takes nothing" || bad "dry run: $OUT"
+OUT=$("$SALA" revive --only "$N-b" --take-over 2>&1)
+waitfor 'hasclaude b' 40 && [ "$(owner_of $N-b)" = box-one ] && ok "its machine is off: revive takes it over and starts it" || bad "revive --take-over: $OUT"
+killfake b; record b box-two owned; sleeping_mark "$(uuid 2)" "$N-b"
+OUT=$("$SALA" wake "$N-b" --take-over 2>&1)
+waitfor 'hasclaude b' 40 && [ "$(owner_of $N-b)" = box-one ] && ok "wake --take-over" || bad "wake --take-over: $OUT"
+killfake b; record b box-one owned; n=$(took); revive b
+waitfor 'hasclaude b' 40 && [ "$(took)" = "$n" ] && ok "a moved record starts at once, with no takeover" || bad "moved: $OUT"
+rm -f "$FAKE_OWNER_DIR/silent-box-two"
+killfake b; record b box-two owned
+
+echo "== the watch of a machine that comes back ends its claude for a session taken over, not for one moved"
+waitfor 'hasclaude a' 40
+record a box-two owned; "$SALA" watch >/dev/null 2>&1; sleep 2
+hasclaude a && ok "moved (no takeover): the claude stays" || bad "moved: $(tail -5 "$WLOG")"
+python3 - "$FAKE_OWNER_DIR/owners.json" "$N-a" <<'EOF'
+import json, sys
+owners = json.load(open(sys.argv[1]))
+owners[sys.argv[2]] = {"machine": "box-two", "epoch": 2, "state": "owned", "by": "takeover", "from": "box-one"}
+json.dump(owners, open(sys.argv[1], "w"))
+EOF
+"$SALA" watch >/dev/null 2>&1
+waitfor '! hasclaude a' 40 && grep -q "takeover: '$N-a'" "$WLOG" && ok "taken over: ended" || bad "taken over: $(tail -5 "$WLOG")"
+record a box-one owned; revive a; waitfor 'hasclaude a' 40
+
 echo "== unpark and revive --self ask too: another machine's session keeps its claude as it is"
 waitfor 'hasclaude a' 40
 APANE=$($T list-panes -t "=$N-a" -F '#{pane_id}' | head -1)
@@ -154,6 +189,12 @@ OUT=$("$SALA" unpark "$N-a" 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "not unparked" && has "$OUT" box-two && hasclaude a && ok "unpark refuses, the pane's claude stays" || bad "unpark (rc=$rc): $OUT"
 OUT=$(TMUX_PANE=$APANE "$SALA" revive --self 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "--self refused" && has "$OUT" box-two && ! has "$OUT" "self-relaunch scheduled" && ok "revive --self refuses, no worker" || bad "revive --self (rc=$rc): $OUT"
+touch "$FAKE_OWNER_DIR/silent-box-two"
+OUT=$("$SALA" unpark "$N-a" --take-over --dry-run 2>&1); rc=$?
+[ "$rc" != 0 ] && [ "$(owner_of $N-a)" = box-two ] && ok "unpark --take-over, dry run: nothing taken" || bad "unpark dry (rc=$rc): $OUT"
+rm -f "$FAKE_OWNER_DIR/silent-box-two"
+OUT=$("$SALA" unpark "$N-a" --take-over 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "has not been silent" && hasclaude a && ok "unpark --take-over: refused while its machine reports" || bad "unpark take (rc=$rc): $OUT"
 record a box-one owned
 OUT=$("$SALA" unpark "$N-a" --dry-run 2>&1)
 has "$OUT" "would end fork" && ok "unpark goes on for this machine's session" || bad "unpark, own: $OUT"
