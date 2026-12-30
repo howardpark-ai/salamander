@@ -113,8 +113,8 @@ def launch(browser, url: str, path: str, app: bool = False, saved: str = "") -> 
 def stayed_on_chat(browser) -> None:
     """The page has opened the chat session, and every address it wrote, also after the chat and the sessions were read
     again, is /chat (or the root it was launched on)."""
-    until(browser, "(typeof state !== 'undefined' && !!state.current) || location.pathname.startsWith('/s/') || "
-                   "document.body.classList.contains('overview-open')")
+    until(browser, "typeof loadChatMarks === 'function' && (!!state.current || location.pathname.startsWith('/s/') || "
+                   "document.body.classList.contains('overview-open'))")
     browser.evaluate("loadChatMarks().then(() => refreshSessions()).then(() => '')")
     time.sleep(2)   # what a late answer, or the app's Back stack (300 ms after the load), would still write
     at, written, shown, told = json.loads(browser.evaluate(
@@ -168,6 +168,9 @@ def test_a_tap_on_the_chat_tab_opens_chat(page, apps, monkeypatch, tmp_path, dat
     until(browser, f"typeof state !== 'undefined' && state.byName.has({json.dumps(AWAY)}) && "
                    "!!document.querySelector('#v3-tab-chat')")
     browser.evaluate("window.__addresses = []; document.querySelector('#v3-tab-chat').click(); ''")
+    # the tap may load a new page: the old one still has the overview open, the new one has no script yet
+    until(browser, "typeof loadChatMarks === 'function' && !!document.body && "
+                   "!document.body.classList.contains('overview-open')")
     stayed_on_chat(browser)
     drawn(browser, FAR if data_told else TYPED)
 
