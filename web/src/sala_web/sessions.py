@@ -338,9 +338,9 @@ def read_sleeping_sessions(settings: Settings, live: list[Session]) -> list[Sess
 # `--effort`: sala puts both on every resume line, lib/common.sh resume_cmd), then sala's record for the session
 # (models.tsv: what its next relaunch takes), then the latest reply. A CLI alias on the line (opus, sonnet) has no
 # version, and the table must always show one, so it is resolved as the CLI resolves it:
-# a reply of that family written after the process started (it also catches a /model switch within the family), else
-# the process's ANTHROPIC_DEFAULT_<ALIAS>_MODEL, else the alias's default in the model catalog baked into the binary
-# the process runs. Only when none of these answers does the row show the alias, marked "version unknown".
+# the session's own latest reply when it is of that family, else the process's ANTHROPIC_DEFAULT_<ALIAS>_MODEL, else the
+# alias's default in the CLI's alias table (the model catalog of the binary the process runs). When none of these answers
+# the row shows the family's name alone.
 MODEL_FAMILIES = ("opus", "sonnet", "haiku", "fable")   # the CLI's aliases (sala's SALA_MODEL_FAMILIES)
 ALIAS_RE = re.compile(r"([a-z]+)(\[1m\])?", re.I)       # opus, sonnet[1m]: a model name with no version
 
@@ -431,12 +431,14 @@ def _catalog_at(m: mmap.mmap, pos: int) -> dict:
 # cache instead (<config dir>/cache/model-catalog/<account>-cc.json, provider_alias_targets: {alias: {"default": id}}).
 # A model list, no sign-in in it.
 CATALOG_CACHE_DIR = Path.home() / ".claude" / "cache" / "model-catalog"
+# a box whose sessions all run under a second login's directory has its cache there only
+CATALOG_CACHE_DIRS = (CATALOG_CACHE_DIR, *(d / "cache" / "model-catalog" for d in LANE_DIRS.values()))
 
 
-def served_catalog(folder: Path) -> dict:
-    """parse_catalog's shape from the most recently fetched catalog in the CLI's cache; {} when there is none."""
+def served_catalog(*folders: Path) -> dict:
+    """parse_catalog's shape from the most recently fetched catalog in the CLI's caches; {} when there is none."""
     best: tuple[float, dict] = (-1, {})
-    for f in folder.glob("*-cc.json"):
+    for f in (f for folder in folders for f in folder.glob("*-cc.json")):
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
             targets = d["catalog"]["config"]["provider_alias_targets"]
@@ -457,8 +459,8 @@ class CatalogCache:
     readable table is answered from the CLI's cached catalog (served_catalog), read each time since the CLI
     refreshes it."""
 
-    def __init__(self, served: Path = CATALOG_CACHE_DIR) -> None:
-        self._served = served
+    def __init__(self, served: Path | None = None) -> None:
+        self._served = (served,) if served else CATALOG_CACHE_DIRS
         self._by_file: dict[tuple, dict] = {}
         self._lock = threading.Lock()   # overview polls run in a threadpool: one scan per binary, not one per poll
 
@@ -481,7 +483,7 @@ class CatalogCache:
                 self._by_file[key] = got
             if self._by_file[key]:
                 return self._by_file[key]
-            got = served_catalog(self._served)
+            got = served_catalog(*self._served)
         return {**got, "binary": Path(name.removesuffix(" (deleted)")).name} if got else {}
 
 
@@ -627,7 +629,7 @@ def plain_model_id(model: str) -> str:
     return out + "[1m]" if out.startswith("claude-") and model.lower().endswith("[1m]") else out
 
 
-def resolve_alias(alias: str, reply: dict, started_at: int | None, env: dict, catalog: dict) -> tuple[str | None, str | None]:
+def resolve_alias(alias: str, reply: dict, env: dict, catalog: dict) -> tuple[str | None, str | None]:
     """(exact id, how) for a bare alias, how being "reply", "env" or "catalog"; (None, None) when nothing names it.
     A [1m] on the alias carries over to the id."""
     m = ALIAS_RE.fullmatch(alias)
@@ -641,7 +643,7 @@ def resolve_alias(alias: str, reply: dict, started_at: int | None, env: dict, ca
     fam_m = re.match(r"claude-([a-z]+)-", default or "")
     fam = name if name in MODEL_FAMILIES else (fam_m.group(1) if fam_m else None)
     full = reply.get("model")
-    if fam and isinstance(full, str) and full.startswith(f"claude-{fam}-") and _after_start(reply.get("ts"), started_at):
+    if fam and isinstance(full, str) and full.startswith(f"claude-{fam}-"):
         return widen(full), "reply"
     override = env.get(name)
     if override and not is_alias(override):
@@ -678,11 +680,11 @@ def running_model(launch: dict, record: dict | None, reply: dict, started_at: in
     with no readable time, or an older one, changes nothing. When none of
     the three names one (a session on the default model that sala's idle wrap-up just cleared), the CLI's default
     (`default["model"]`, spawn.claude_defaults: the default lane's settings.json), modelSource "default".
-    A bare alias from any of them (opus) is resolved (resolve_alias: a newer reply of its family, the env override `env`,
+    A bare alias from any of them (opus) is resolved (resolve_alias: the latest reply of its family, the env override `env`,
     the binary's `catalog`): modelSource is then "alias", or stays "default" for the default's, and modelAlias says
     {"name": the alias, "from": "launch", "record" or "default", "via": "reply", "env", "catalog" or None, "binary": the
-    CLI version whose catalog answered}. Unresolved, the model stays the alias with via None, which the page marks
-    "version unknown". The effort: the launch line's, the record's, the reply's, else `default["effort"]`, effortSource
+    CLI version whose catalog answered}. Unresolved, the model stays the alias with via None, which the page shows as the
+    family's name alone. The effort: the launch line's, the record's, the reply's, else `default["effort"]`, effortSource
     naming which ("launch", "record", "reply", "default"), with a newer reply's effort, when it carries one, first; the default's effort is taken only when the model is the
     default one or of the default model's family (after an alias is resolved: `--model opus` resolved to claude-opus-5-5
     is of opus), since it is that family's setting: another family's pane keeps effort None. A default that is empty or
@@ -696,7 +698,7 @@ def running_model(launch: dict, record: dict | None, reply: dict, started_at: in
             break
     alias = None
     if is_alias(model):
-        full, via = resolve_alias(model, reply, started_at, env or {}, catalog or {})
+        full, via = resolve_alias(model, reply, env or {}, catalog or {})
         alias = {"name": model, "from": source, "via": via,
                  "binary": (catalog or {}).get("binary") if via == "catalog" else None}
         model, source = full or model, "default" if source == "default" else "alias"

@@ -157,26 +157,26 @@ def test_running_model_prefers_the_launch_line_over_an_old_reply():
     assert S.running_model({"effort": "low"}, record, reply, STARTED)["effort"] == "low"
 
 
-def test_running_model_alias_takes_the_reply_version_only_when_newer_and_of_the_family():
+def test_running_model_alias_takes_the_version_of_the_latest_reply_of_its_family():
     record = {"model": "opus", "effort": None}
-    # launched as --model opus (no version): a reply of that family written after the start names the version
+    # launched as --model opus (no version): a reply of that family names the version
     assert S.running_model({"model": "opus", "effort": "medium"}, record,
                            {"model": "claude-opus-5-5", "effort": "medium", "ts": AFTER}, STARTED) == {
         "model": "claude-opus-5-5", "effort": "medium", "modelSource": "alias", "effortSource": "launch",
         "modelAlias": {"name": "opus", "from": "launch", "via": "reply", "binary": None}}
-    # the reply predates the process: it may be the old version, so the alias stays
+    # also the session's last answer from before this process started (a relaunch that has not answered yet)
     got = S.running_model({"model": "opus", "effort": "medium"}, record,
                           {"model": "claude-opus-5-5", "effort": "medium", "ts": BEFORE}, STARTED)
-    assert got["model"] == "opus" and got["modelSource"] == "alias" and got["modelAlias"]["via"] is None
+    assert (got["model"], got["modelSource"], got["modelAlias"]["via"]) == ("claude-opus-5-5", "alias", "reply")
     # a reply of another family does not resolve the alias; a reply newer than the launch names the model itself (a /model typed in the pane)
     got = S.running_model({"model": "sonnet"}, None, {"model": "claude-opus-5-5", "ts": AFTER}, STARTED)
     assert (got["model"], got["modelSource"], got["modelAlias"]) == ("claude-opus-5-5", "reply", None)
     got = S.running_model({"model": "sonnet"}, None, {"model": "claude-opus-5-5", "ts": BEFORE}, STARTED)
     assert (got["model"], got["modelSource"]) == ("sonnet", "alias")
-    # no timestamp on the reply, or no start time known: never newer
-    assert S.running_model({"model": "opus"}, None, {"model": "claude-opus-5-5"}, STARTED)["model"] == "opus"
-    assert S.running_model({"model": "opus"}, None, {"model": "claude-opus-5-5", "ts": AFTER}, None)["model"] == "opus"
-    assert S.running_model({"model": "opus"}, None, {"model": "claude-opus-5-5", "ts": "yesterday"}, STARTED)["model"] == "opus"
+    # no timestamp on the reply, or no start time known: never newer, and still the version of its family
+    for reply, started in (({"model": "claude-opus-5-5"}, STARTED), ({"model": "claude-opus-5-5", "ts": AFTER}, None),
+                           ({"model": "claude-opus-5-5", "ts": "yesterday"}, STARTED)):
+        assert S.running_model({"model": "opus"}, None, reply, started)["model"] == "claude-opus-5-5"
     # a full id on the line is shown as it is, unless a reply newer than the launch says another model
     assert S.running_model({"model": "claude-sonnet-5"}, None, {"model": "claude-opus-5-5", "ts": BEFORE}, STARTED)["model"] == "claude-sonnet-5"
     assert S.running_model({"model": "claude-sonnet-5"}, None, {"model": "claude-opus-5-5", "ts": AFTER}, STARTED)["model"] == "claude-opus-5-5"
@@ -357,7 +357,12 @@ CATALOG = {"aliases": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5",
 
 def test_running_model_alias_resolution_order():
     old = {"model": "claude-opus-5", "ts": BEFORE}
-    # the catalog of the binary the process runs: its alias default
+    # the session's last answer beats the alias table and the override, however old it is
+    for env in ({}, {"opus": "claude-opus-5-5"}):
+        got = S.running_model({"model": "opus"}, None, old, STARTED, env, CATALOG)
+        assert (got["model"], got["modelAlias"]["via"]) == ("claude-opus-5", "reply")
+    # with no reply of the family: the catalog of the binary the process runs, its alias default
+    old = {"model": "claude-fable-5-1", "ts": BEFORE}
     got = S.running_model({"model": "opus", "effort": "medium"}, None, old, STARTED, {}, CATALOG)
     assert got == {"model": "claude-opus-5-5", "effort": "medium", "modelSource": "alias", "effortSource": "launch",
                    "modelAlias": {"name": "opus", "from": "launch", "via": "catalog", "binary": "2.1.299"}}
@@ -383,9 +388,9 @@ def test_running_model_alias_resolution_order():
 
 
 def test_running_model_unresolved_alias_says_so():
-    # no newer reply, no override, no catalog (another program, an unreadable or unknown-layout binary)
+    # no reply of the family, no override, no catalog (another program, an unreadable or unknown-layout binary)
     for catalog in (None, {}, {"aliases": {"sonnet": "claude-sonnet-5-5"}, "latest": {}}):
-        got = S.running_model({"model": "opus", "effort": "low"}, None, {"model": "claude-opus-5", "ts": BEFORE},
+        got = S.running_model({"model": "opus", "effort": "low"}, None, {"model": "claude-fable-5-1", "ts": BEFORE},
                               STARTED, {}, catalog)
         assert got == {"model": "opus", "effort": "low", "modelSource": "alias", "effortSource": "launch",
                        "modelAlias": {"name": "opus", "from": "launch", "via": None, "binary": None}}
@@ -568,10 +573,14 @@ def test_overview_shows_what_the_pane_runs_now(env):
     env["launch"].update(model="claude-opus-5-5", effort="medium")
     row = env["client"].get("/api/overview").json()["sessions"][0]
     assert (row["model"], row["effort"], row["modelSource"]) == ("claude-opus-5-5", "medium", "launch")
-    # launched as --model opus and the only reply predates the process: the binary's catalog names the version
+    # launched as --model opus and the only reply predates the process: that last answer still names the version
     env["launch"].clear()
     env["launch"].update(model="opus", effort="medium")
     env["catalog"].update(CATALOG)
+    row = env["client"].get("/api/overview").json()["sessions"][0]
+    assert (row["model"], row["modelSource"], row["modelAlias"]["via"]) == ("claude-opus-5", "alias", "reply")
+    # no reply of the family: the binary's catalog names the version
+    env["transcript"].write_text(user() + assistant("claude-fable-5-1", effort="high", timestamp=BEFORE))
     row = env["client"].get("/api/overview").json()["sessions"][0]
     assert (row["model"], row["effort"], row["modelSource"]) == ("claude-opus-5-5", "medium", "alias")
     assert row["modelAlias"] == {"name": "opus", "from": "launch", "via": "catalog", "binary": "2.1.299"}
@@ -611,7 +620,7 @@ def test_overview_alias_pane_with_only_a_provider_env_override_shows_the_plain_i
     (env["claude"] / "sessions" / "a.json").write_text(json.dumps(
         {"pid": env["pid"], "sessionId": SID_A, "name": "example-x", "cwd": "/home/alex/work", "status": "busy",
          "tmux": "example-x:@1.%1", "startedAt": STARTED}))
-    env["transcript"].write_text(user() + assistant("claude-sonnet-5-5", effort="high", timestamp=BEFORE))
+    env["transcript"].write_text(user() + assistant("claude-haiku-5-5", effort="high", timestamp=BEFORE))
     env["launch"].update(model="sonnet", effort="medium")
     env["menv"]["sonnet"] = "global.anthropic.claude-sonnet-5-5"
     row = env["client"].get("/api/overview").json()["sessions"][0]

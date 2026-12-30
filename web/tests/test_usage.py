@@ -14,6 +14,7 @@ import json
 import os
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 from starlette.testclient import TestClient
@@ -370,6 +371,21 @@ def test_a_second_login_folder_that_links_to_the_first_is_counted_once_and_a_sep
     w.holder = {"path": None}
     got = w.count()
     assert {r[2] for r in got["rows"]} == {"subscription-1", "subscription-3"}               # the separate login's replies carry its fixed lane
+
+
+def test_a_session_on_subscription_1_in_the_directory_it_shares_with_subscription_3_is_not_counted_as_the_third(w, monkeypatch, tmp_path):
+    shared = tmp_path / "shared"
+    folder = shared / "projects" / "-work-other"
+    folder.mkdir(parents=True)
+    for sid, mid in ((A, "s1"), (B, "s2"), (C, "s3")):
+        (folder / f"{sid}.jsonl").write_text(reply(mid, "claude-sonnet-5-5", at(22, 1), out=100_000))
+        os.utime(folder / f"{sid}.jsonl", (NOW, NOW))
+    monkeypatch.setattr(U, "_login_dirs", lambda: {"subscription-3": shared})
+    w.registry("example-alpha-recorded", B, lane="subscription-1")
+    live = [SimpleNamespace(session_id=A, name="example-alpha-live", lane="subscription-1")]   # the lane: proc_lane's answer
+    got = U.compute(w.settings, live, LANE_ROWS, [], quota(), NOW, w.holder, None, None)
+    assert {r[5]: r[2] for r in got["rows"]} == {"example-alpha-live": "subscription-1", "example-alpha-recorded": "subscription-1",
+                                                 U.UNNAMED: "subscription-3"}   # no record: the folder's lane, never the default
 
 
 # ── the endpoint ─────────────────────────────────────────────────────────────

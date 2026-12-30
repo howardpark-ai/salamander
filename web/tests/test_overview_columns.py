@@ -44,11 +44,11 @@ new Promise((res) => { const t0 = Date.now(); (function poll() {
   if (n === %d || Date.now() - t0 > 15000) res(n); else setTimeout(poll, 100);
 })(); })""" % len(ROWS)
 
-# each row: its name, the model cell's tag (text, class, colours), its "version unknown" note, the effort cell
+# each row: its name, the model cell's tag (text, class, colours), any warning beside it, the effort cell
 CELLS = """(() => [...document.querySelectorAll("#sp-table tbody tr")].map((tr) => {
   const td = tr.children, tag = (c) => { const t = c.querySelector(".sp-tag"); if (!t) return null;
     const cs = getComputedStyle(t); return { text: t.textContent, cls: t.className, color: cs.color, bg: cs.backgroundColor }; };
-  return { name: td[0].textContent, model: tag(td[4]), modelText: td[4].textContent, vu: !!td[4].querySelector(".sp-vu"),
+  return { name: td[0].textContent, model: tag(td[4]), modelText: td[4].textContent, warned: !!td[4].querySelector(".sp-warn"),
            modelTitle: (td[4].firstElementChild || {}).title || "", effort: tag(td[5]), effortText: td[5].textContent,
            effortMuted: !!td[5].querySelector(".sp-muted") };
 }))()"""
@@ -116,11 +116,11 @@ def test_model_and_effort_cells(served, advanced, browser):
     assert cells["s-none"]["model"]["text"] == "Opus 5.5"
     assert cells["s-high"]["model"]["text"] == "Sonnet 5.5 (1M)"
     assert cells["s-max"]["model"]["text"] == "Fable 5.1" and cells["s-medium"]["model"]["text"] == "Haiku 5.5"
-    # an alias no version could be read for: the family label, "version unknown" beside it, the source in the tooltip
+    # an alias no version could be read for: the family label alone, no warning beside it, the reason in the tooltip
     a = cells["s-alias"]
-    assert a["model"]["text"] == "Opus" and a["vu"] and a["modelText"] == "Opus version unknown", a
+    assert a["model"]["text"] == "Opus" and a["modelText"] == "Opus", a
     assert "version unknown" in a["modelTitle"], a
-    assert not any(c["vu"] for n, c in cells.items() if n != "s-alias")
+    assert not any(c["warned"] for c in cells.values()), cells
     # a missing effort and a session with no reply yet stay readable, never blank
     assert cells["s-none"]["effort"] is None and cells["s-none"]["effortText"] == "not set" and cells["s-none"]["effortMuted"]
     assert cells["s-noreply"]["model"] is None and cells["s-noreply"]["modelText"] == "no reply yet"
@@ -155,6 +155,21 @@ def test_default_model_and_effort_are_labelled_as_the_default(served, advanced, 
     assert "settings.json" in cells["s-default"]["modelTitle"]
     # a model the pane names itself carries no label
     assert cells["s-launch"]["modelText"] == "Opus 5.5" and cells["s-launch"]["effortText"] == "high"
+
+
+def test_the_machine_under_a_name_shows_only_where_it_is_not_the_board(served, advanced, browser):
+    rows = [dict(row("s-peer-same", "claude-opus-5-5", "high"), machine="vm-a", board="vm-a"),
+            dict(row("s-peer-tag", "claude-opus-5-5", "high"), machine="vm-b", tag="team-vm", board="team-vm"),
+            dict(row("s-peer-other", "claude-opus-5-5", "high"), machine="vm-a", board="team-board"),
+            dict(row("s-host-same", "claude-opus-5-5", "high"), host="vm-c", board="vm-c"),
+            dict(row("s-host-other", "claude-opus-5-5", "high"), host="vm-c", board="team-board")]
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB.replace(json.dumps(ROWS), json.dumps(rows), 1)})
+    browser.open(f"{served['url']}/#sessions", dark=True)
+    assert browser.evaluate(WAIT_ROWS.replace(f"n === {len(ROWS)}", f"n === {len(rows)}")) == len(rows)
+    tags = dict(browser.evaluate("[...document.querySelectorAll('#sp-table tbody tr')].map((tr) => "
+                                 "[tr.querySelector('a').textContent, tr.children[0].querySelector('.hosttag')?.textContent || ''])"))
+    assert tags == {"s-peer-same": "", "s-peer-tag": "", "s-peer-other": "vm-a", "s-host-same": "", "s-host-other": "vm-c"}, tags
 
 
 def effort_order(browser) -> list[str]:

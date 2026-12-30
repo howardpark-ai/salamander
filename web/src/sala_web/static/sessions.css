@@ -60,7 +60,7 @@
 #overview-pane :is(#sp-table, #ld-table) :is(.sp-tag, .sp-pill) { display: inline-block; box-sizing: border-box; max-width: 100%; min-width: 0; vertical-align: middle;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
 #overview-pane :is(#sp-table, #ld-table) .sp-model { display: flex; flex-wrap: wrap; row-gap: 4px; max-width: 100%; min-width: 0; overflow: hidden; }
-/* the model's name is never squeezed by the words beside it ("default", "version unknown"): they go under it */
+/* the model's name is never squeezed by the words beside it ("default"): they go under it */
 #overview-pane :is(#sp-table, #ld-table) .sp-model .sp-tag { flex: none; }
 /* the Surface column: "slack" in the accent colour, "sala" in the text's; the dash of a row with no surface is muted */
 #overview-pane .ag-slack { color: var(--accent); }
@@ -127,7 +127,6 @@
 #overview-pane .fam-sonnet { --fam: var(--fam-sonnet); }
 #overview-pane .fam-haiku { --fam: var(--fam-haiku); }
 #overview-pane .fam-other { --fam: var(--fam-other); }
-#overview-pane .sp-vu { font-size: 12px; }
 #overview-pane .sp-def { font-size: 12px; }
 #overview-pane .sp-eff { color: var(--text); background: color-mix(in srgb, var(--accent-solid, var(--accent)) var(--eff-pct), var(--panel)); }
 #overview-pane .eff-low { --eff-pct: 8%; }

@@ -8,7 +8,8 @@ rule that a reply is counted once (a streamed reply is several lines with one me
 the largest of every token field, the first file by path keeps it), the same reading of subagent transcripts (they belong to the
 session whose folder holds them) and the same lane records (spend.Facts: lanes.log, the live processes, the registry, lanes.tsv).
 What differs is the reach: spend.py reads only the sessions that are or were on an AWS lane, this reads every transcript of the
-last three weeks, under the default config directory and under each second login's (sessions.LANE_DIRS, whose lane is fixed).
+last three weeks, under the default config directory and under each second login's (sessions.LANE_DIRS, whose lane is fixed, but
+for the one two logins share: see compute).
 Only THIS machine's transcripts are read; the tab says so.
 
 THE WEEKS. A week runs from one weekly reset of the subscription lane to the next (the "This week" limit's `resetsAt`, read from
@@ -18,7 +19,8 @@ is used, and with none the weeks are plain seven-day windows ending now (`resetK
 
 THE ROWS. One row per (week, day, lane, model, project, agent, folder): dollars, replies and the five token counts. The tokens are
 kept on record and never shown by the page. A model with no price is counted with $0 and listed in `unpriced`, never silently.
-  - lane: the lane at the reply's time (spend.Facts timeline), or the second login's fixed lane;
+  - lane: the lane at the reply's time (spend.Facts timeline), or the second login's fixed lane (subscription-1 may run in
+    subscription-3's directory: a session a record puts on subscription-1 then counts there);
   - agent: the session's name in sala's registry (a rename counts under the current name), "(unnamed)" for a session it does not know;
   - project: the agent's name up to the project part. Sessions are named <scope>-<project>-…, the scopes being this box's
     (scopes.py), so `<scope>-<project>`; a name whose first part is no scope has its first part. "(unnamed)" stays "(unnamed)";
@@ -420,13 +422,16 @@ def compute(settings, live: list, lane_rows: list[dict], lane_names: list[dict],
         wk = 0 if t >= starts[0] else 1 if t >= starts[1] else 2 if t >= starts[2] else -1
         if wk < 0 or t >= ends[0]:   # before the oldest week, or after the running week's end (a reset not rolled forward yet)
             continue
-        if fixed:
-            lane = fixed
-        else:
+        lane = fixed
+        # subscription-3's directory also holds subscription-1 sessions, so the folder gives way to a record that says so
+        # (a live process's lane is sessions.proc_lane's answer). The default lane is no record of a session.
+        if not fixed or (fixed == "subscription-3" and facts.recorded(sid)):
             tl = timelines.get(sid)
             if tl is None:
                 tl = timelines[sid] = facts.timeline(sid)
-            lane = tl.lane_at(t)
+            at = tl.lane_at(t)
+            if not fixed or at == "subscription-1":
+                lane = at
         rate = SPD.PRICES.get(model)   # the model is already normalized (Reader.model)
         if rate is None:
             unpriced[model] = unpriced.get(model, 0) + 1
