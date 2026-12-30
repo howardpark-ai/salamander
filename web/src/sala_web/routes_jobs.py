@@ -32,6 +32,7 @@ def routes(st, settings, owned, owners, read_json_post, collector=None) -> list[
         # this machine from the last reading of systemd (schedules.py's, served at once) with the switch state read now; the other machine
         # over ssh, read only, kept 30 s; ?fresh=1 asks both again. Windows tasks and a second user's jobs (jobsources.py) are read behind the answer
         fresh = request.query_params.get("fresh") == "1"
+        await st.schedules.settle()   # after a switch here, the reading from before it is not answered
         reading = st.schedules.get(fresh=fresh)
         # each linked VM's jobs came with its session list (peers.py): the same read, key and guard
         lists = await collector.job_lists() if collector else []
@@ -65,6 +66,8 @@ def routes(st, settings, owned, owners, read_json_post, collector=None) -> list[
         if machine is None or machine == JB.machine_name():
             machine = JB.machine_name()
             rc, words = await run_in_threadpool(JB.switch, settings.sala_cmd, name, action, who)
+            if rc == 0 and action != "run":
+                st.schedules.switched()
         elif door := await run_in_threadpool(sources.door, machine, name):
             state, rc, words = await run_in_threadpool(JB.peer_act, door[0], action, name, who, None, door[1])
             if state == "unreachable":

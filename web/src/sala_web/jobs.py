@@ -179,13 +179,14 @@ def peer_listing(reading: dict, state_dir: Path) -> list[dict] | None:
     for r in job_rows(reading, state_dir, machine_name(), epochs=True):
         if r["kind"] != "timer" or len(out) >= LIST_MAX:
             continue
+        r = _starred(r)   # before any cut: a secret cut in two no longer looks like one
         nxt, last = r["next"], r["last"]
-        out.append(_starred({
+        out.append({
             "name": r["name"], "state": r["state"], "held": r["held"], "plain_parts": r["plain_parts"],
             **{k: (r[k] or "")[:n] for k, n in LIST_TEXT.items()},
             "next": {"epoch": nxt["epoch"]} if nxt and nxt.get("epoch") is not None else None,
             "last": {"result": last["result"], "summary": (last.get("summary") or "")[:300], "when": last.get("when"), "epoch": last.get("epoch")} if last else None,
-        }))
+        })
     return out
 
 

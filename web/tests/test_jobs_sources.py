@@ -277,6 +277,24 @@ def test_the_status_file_holds_no_secret_from_a_unit_a_run_record_or_the_crontab
     assert "zz-" not in out and out.count("***") == 3, out
 
 
+def test_a_secret_across_the_cut_of_a_listed_text_is_starred_before_the_cut(tmp_path):
+    def across(cap):   # the cut falls inside the password, before the "@" that marks it as one
+        return "a" * (cap - 20) + " https://user:" + "zz" * 20 + "@example.test/x"
+
+    record = {"result": "failed", "summary": across(300), "start": {"when": "today 09:00", "epoch": NOW}}
+    reading = {"timers": [{"name": "a.timer", "scope": "user", "summary": across(JB.LIST_TEXT["use"]), "record": record}]}
+    out = json.dumps(JB.peer_listing(reading, tmp_path))
+    assert "zz" not in out and out.count("***") == 2, out
+
+
+def test_a_vm_s_row_with_korean_text_at_every_cap_is_kept():
+    peer = VM.Peer("vm-a", "127.0.0.1", 1, "k", "c", "team-vm")
+    job = {"name": "job-a", "state": "on", **{k: "\uac00" * n for k, n in JB.LIST_TEXT.items()},
+           "last": {"result": "ok", "summary": "\uac00" * 300, "when": "w"}}
+    [row] = JS.vm_listing([(peer, "ok", [job])], set())[1]
+    assert row["use_ko"] == job["use_ko"] and row["last"]["summary"] == job["last"]["summary"]
+
+
 # ---- a read is bounded, here and on the peer --------------------------------------------------------------------------
 
 def test_output_over_the_limit_stops_the_command_at_once_and_is_not_kept():

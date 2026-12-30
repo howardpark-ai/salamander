@@ -402,7 +402,7 @@ def _vm_row(j: object, machine: str, aliases: list[str], stale: bool, now: float
     if not (isinstance(j, dict) and isinstance(j.get("name"), str) and JB.NAME_RE.fullmatch(j["name"]) and j.get("state") in ("on", "off")):
         return None
     try:
-        if len(json.dumps(j)) > VM_ROW_MAX:
+        if len(json.dumps(j, ensure_ascii=False)) > VM_ROW_MAX:   # characters, not escapes: Korean text at its caps fits
             return None
         row = _status_row({k: j[k] for k in _VM_FIELDS if k in j})
     except (ValueError, TypeError, RecursionError):

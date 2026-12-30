@@ -1173,11 +1173,27 @@ class SchedulesCache:
         self._swr = SWR.Revalidating(None, TTL, ERROR_RETRY, {"generated": None, "timezone": "", "tzLabel": "", "timers": [], "cron": [],
                                                               "counts": {"timers": 0, "cron": 0, "packaged": 0, "flagged": 0, "byReason": {}},
                                                               "scopes": {}})
+        self._switches = 0   # switches made through this server
+        self._settled = 0    # the `_switches` the last read waited for by `settle` began after
 
     def get(self, fresh: bool = False) -> dict:
         if fresh and not self._swr.running:
             self._swr.expire()
         return self._swr.serve(self._refresh)
+
+    def switched(self) -> None:
+        """A switch was made: the reading held is from before it."""
+        self._switches += 1
+
+    async def settle(self) -> None:
+        """After a switch, wait for a read begun after it: `get` alone would serve the old reading once more."""
+        switches = self._switches
+        if self._settled >= switches:
+            return
+        if self._swr.running:   # it may have begun before the switch
+            await self._swr.refresh_now(self._refresh)
+        await self._swr.refresh_now(self._refresh)
+        self._settled = switches
 
     async def _refresh(self) -> dict:
         return await asyncio.to_thread(self._collector or (lambda: collect(runs_dir=self.runs_dir)))

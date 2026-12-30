@@ -386,6 +386,8 @@ def env(tmp_path, monkeypatch):
     cache = app.state.schedules
     cache._swr.state = {**FAKE, "timers": [{**FAKE["timers"][0], "name": "swj.timer", "service": "swj.service", "summary": "a test job", "project": "team/demo"}], "fetchedAt": 1}
     cache._swr._next = float("inf")   # the reading is the test's own: never read again
+    reading = cache._swr.state
+    cache._collector = lambda: reading   # the read after a switch gives it again, never this machine's systemd
     return {"client": TestClient(app, follow_redirects=False), "mp": monkeypatch, "state": settings.sala_state_dir, "ssh": asked, "ctl": tmp_path / "ctl.log"}
 
 
@@ -464,6 +466,22 @@ def test_switch_off_then_on_runs_the_verb_and_records_the_signed_in_owner(env):
     assert [(l["from"], l["to"], l["enabled"]) for l in started] == [("on", "off", True), ("off", "on", False)]
     assert [(l["switched_by"], l["name"], l["from"], l["to"], l["enabled"]) for l in lines] == [(OWNER, "swj", "on", "off", False), (OWNER, "swj", "off", "on", True)]
     assert all(l["switched_at"] and l["machine"] and l["account"] for l in lines)
+
+
+def test_switching_on_does_not_answer_from_the_reading_that_found_the_timer_stopped(env):
+    cache = env["client"].app.state.schedules
+    running = cache._swr.state
+
+    def mine():
+        [row] = [j for j in env["client"].get("/api/jobs").json()["jobs"] if j["machine"] == MINE]
+        return row["state"], row["switchable"]
+
+    assert post(env, "swj", {"state": "off"}).status_code == 200
+    cache._collector = lambda: {**running, "timers": [{**running["timers"][0], "stopped": True}]}
+    assert mine() == ("off", True)
+    cache._collector = lambda: running
+    assert post(env, "swj", {"state": "on"}).status_code == 200
+    assert mine() == ("on", True)
 
 
 @pytest.mark.parametrize("sig", ["HUP", "TERM"])
