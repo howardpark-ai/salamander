@@ -380,5 +380,41 @@ for id in $U; do
     [ "$got" = ordinary ] && ok "the board host's issue command sees the mark (session $id)" || bad "mark on the board host: '$got' (session $id)"
 done
 
+echo "== retire: an old name-keyed key with no owner note is revoked and removed, never another session's"
+writecfg 'agent-one'; . "$SALA_CONFIG"
+loose() {  # <owner id or ""> <registry rows…> → a name-keyed key of agent-one, then a retire of $A
+    local o=$1; shift; rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$@"; old_files agent-one "$o" M
+}
+gone() { [ -z "$(kept)" ] && grep -q 'revoke agent-one' "$SSHLOG"; }
+left() { [ -e "$KD/agent-one.key" ] && [ -e "$KD/agent-one.board" ] && ! grep -q ' revoke ' "$SSHLOG"; }
+for st in live retired; do
+    loose "" "$(row $A agent-one $st 1)"; agent_key_drop $A agent-one
+    gone && ok "its own name's key ($st row): revoked, every file gone" || bad "loose $st: $(ls "$KD") $(cat "$SSHLOG")"
+done
+loose "" "$(row $A agent-one retired 3)" "$(row $B agent-one retired 1)"; agent_key_drop $A agent-one
+gone && ok "a key issued since this session began, the name once another's: revoked" || bad "reused, newer key: $(ls "$KD")"
+loose "" "$(row $A agent-one retired 3)" "$(row $B agent-one retired 1)"; touch -d 2026-01-02T00:00:00Z "$KD/agent-one.key"; agent_key_drop $A agent-one
+left && ok "a key older than this session, the name once another's: left" || bad "reused, older key: $(ls "$KD") $(cat "$SSHLOG")"
+loose "" "$(row $A agent-one retired 1)" "$(row $B agent-one live 2)"; agent_key_drop $A agent-one
+left && ok "another session goes by the name now: left" || bad "name taken: $(ls "$KD") $(cat "$SSHLOG")"
+loose "" "$(row $A agent-one retired 1)" "$(row $B agent-two live 1 agent-one)"; agent_key_drop $A agent-one
+left && ok "a session renamed away from the name: left" || bad "renamed away: $(ls "$KD") $(cat "$SSHLOG")"
+loose $C "$(row $A agent-one retired 1)"; agent_key_drop $A agent-one
+[ -e "$KD/alpha-$C.key" ] && ! grep -q ' revoke ' "$SSHLOG" && ok "a key noted as another session's: moved to that id, not revoked" || bad "owner: $(ls "$KD") $(cat "$SSHLOG")"
+loose "" "$(row $A agent-one retired 1)"; printf 'beta\n' > "$KD/agent-one.board"; agent_key_drop $A agent-one
+left && ok "a key of another board than the session's: left" || bad "board: $(ls "$KD") $(cat "$SSHLOG")"
+loose "" "$(row $A agent-two retired 1)"; agent_key_drop $A agent-two
+left && ok "a key under a name the session does not go by: left" || bad "other name: $(ls "$KD") $(cat "$SSHLOG")"
+loose "" "$(row $A agent-one retired 1)"; mkdir -p "$HOME/fleet/far"
+printf '{"schema":1,"sessions":{%s}}\n' "$(row $B agent-one live 1)" > "$HOME/fleet/far/sessions.json"
+SALA_HEARTBEAT_STATE_DIR="$HOME/fleet" agent_key_drop $A agent-one
+left && ok "another machine runs a session of the name: left" || bad "fleet: $(ls "$KD") $(cat "$SSHLOG")"
+loose "" "$(row $A agent-one retired 1)"; SALA_AGENT_KEY_PLACED=on; echo SALA_AGENT_KEY_PLACED=on >> "$SALA_CONFIG"; agent_key_drop $A agent-one
+left && ok "a placed key: left" || bad "placed: $(ls "$KD") $(cat "$SSHLOG")"
+unset SALA_AGENT_KEY_PLACED; writecfg 'agent-one'; . "$SALA_CONFIG"
+loose "" "$(row $A agent-one live 1)"; "$SALA" agent-key list >/dev/null; printf '%s\n' $A > "$KD/agent-one.owner"
+"$SALA" agent-key unmigrate >/dev/null 2>&1; registry "$(row $A agent-one retired 1)"; agent_key_drop $A agent-one
+[ ! -e "$KD/agent-one.key" ] && grep -q 'revoke agent-one' "$SSHLOG" && ok "a key put back under its name (unmigrate) is revoked on retire" || bad "unmigrated: $(ls "$KD") $(cat "$SSHLOG")"
+
 [ "$fail" = 0 ] && echo "agentkey: pass" || echo "agentkey: FAIL"
 exit $fail

@@ -62,7 +62,7 @@ A pane the feature is on for launches with `--mcp-config <that file>` on every l
 
 `ensure` runs at spawn, and at every revive, recycle and unpark; it asks the board host only when the key is missing or stale. A failed `ensure` never blocks a launch: one line without any key goes to `lanes.log` and the pane starts without the flag. The line is built fresh each time, so the flag never stacks.
 
-`sala retire` revokes the session's key and deletes its files. A failed revoke does not stop the retire: one line in `lanes.log`, and `sala agent-key revoke <session>` repeats it.
+`sala retire` revokes the session's key and deletes its files. A failed revoke does not stop the retire: one line in `lanes.log`, and `sala agent-key revoke <session>` repeats it. A key still filed under the session's name (no `<name>.owner` moved it) is revoked and removed with it, unless it may be another session's: another owner noted, another session here or in the fleet state that goes by the name (or was renamed away from it), another board, a placed key, or a key older than the session where an earlier one had the name.
 
 ## Rename
 

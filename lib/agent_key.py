@@ -741,11 +741,40 @@ def cmd_header(ref):
     sys.stdout.write(json.dumps(out) + "\n")
 
 
+def own_loose(rows, sid, name):
+    """The key still filed under NAME (nothing moved it to an id) is the session SID's to revoke. A revoke goes by name and board, so any sign that
+    it is another session's leaves it: another owner noted, another session that goes or went by the name and may run on it (here or published by
+    another machine), another board, or, for a key with no owner noted, one older than SID where the name was once another's."""
+    row = rows[sid]
+    owner = first_line(raw_file(name, "owner"))
+    if not goes_by(row, name) or owner not in ("", sid):
+        return False
+    others = [r for i, r in rows.items() if i != sid and (goes_by(r, name) or name in (r.get("aliases") or []))]
+    if any(r.get("state") != "retired" for r in others) or name in carried_names(but=sid):
+        return False
+    noted = first_line(board_file(name))
+    if noted:
+        import roster
+        board = roster.Seats("agent-key").agent_board(name)[0]
+        if board and board != noted:
+            return False
+    if owner or not others:
+        return True
+    try:
+        return os.path.getmtime(key_file(name)) >= calendar.timegm(time.strptime(str(row.get("created")), "%Y-%m-%dT%H:%M:%SZ"))
+    except (OSError, ValueError):
+        return False
+
+
 def revoke_target(rows, recs, ref):
-    """(stem, the one earlier name to revoke or None for the whole key) for `revoke <ref>`: an id's key, the live holder's of a name, else the key
-    issued under the name. (None, None) when there is none."""
+    """(stem, the one earlier name to revoke or None for the whole key) for `revoke <ref>`: an id's key (or, with none, the one still under its
+    session's name), the live holder's of a name, else the key issued under the name. (None, None) when there is none."""
     if ref in recs and is_id(ref, rows):
         return ref, None
+    if ref in rows:
+        for name in (rows[ref].get("name"), rows[ref].get("pane")):
+            if name in recs and not is_id(name, rows) and own_loose(rows, ref, name):
+                return name, None
     live = holder(rows, ref)
     if live in recs:
         return live, None
@@ -807,9 +836,10 @@ def cmd_list():
         print(n)
 
 
-def carried_names():
+def carried_names(but=""):
     """Every name a session goes by now: this machine's registry rows that are not retired, and each machine's published rows. The board host
-    revokes by name, so a name another machine runs is carried too. A file that is there and cannot be read carries unknown names: refused."""
+    revokes by name, so a name another machine runs is carried too. A file that is there and cannot be read carries unknown names: refused.
+    The rows of the id BUT are not counted."""
     path = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(state_dir(), "sessions.json")
     files = [path]
     fleet = os.path.expanduser(os.environ.get("SALA_HEARTBEAT_STATE_DIR", ""))
@@ -822,11 +852,11 @@ def carried_names():
             with open(f, encoding="utf-8") as fh:
                 d = json.load(fh)
             rows = d.get("sessions", d)
-            names |= {r.get(k) for r in rows.values() if isinstance(r, dict) and r.get("state") != "retired" for k in ("name", "pane")}
+            names |= {r.get(k) for i, r in rows.items() if i != but and isinstance(r, dict) and r.get("state") != "retired" for k in ("name", "pane")}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError, TypeError) as e:
-            raise Refused("cannot read %s, so no key is called an orphan" % f) from e
+            raise Refused("cannot read %s, so whose names are in use is not known" % f) from e
     return names
 
 
