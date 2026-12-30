@@ -17,7 +17,6 @@ and never again: Failed.sent says whether any of it may have reached the host.""
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import ipaddress
 import json
 import logging
@@ -48,19 +47,40 @@ VERSION_HEADER = "x-sala-version"
 FROM_HEADER = "x-sala-peer-from"  # set by the listener in front of the asked machine: the address that reached it
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 VERSION_WORD = re.compile(r"[A-Za-z0-9._-]{1,64}")  # another machine's version, fit to say back to it
+# The number of the exchange format: what two machines say to each other (the routes of peer_guard, their fields and
+# headers). Raised only when that changes, never for other code, so two releases talk across a deploy. A side serves its
+# own number and the one before; a call that needs a newer format than the other side has is refused (Route.since).
+EXCHANGE = 1
+VERSION = str(EXCHANGE)  # what VERSION_HEADER says
+# a release from before the numbers said one hash of its own code; its format is number 0
+_CODE_HASH = re.compile(r"[0-9a-f]{16}")
 
 
-def _code_version() -> str:
-    """One hash of this package's own code and page files: two machines run the same version when they match."""
-    top = Path(__file__).parent
-    h = hashlib.sha256()
-    for p in sorted(top.rglob("*")):
-        if p.suffix in (".py", ".js", ".css", ".html") and p.is_file():
-            h.update(p.relative_to(top).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
-    return h.hexdigest()[:16]
+def number(word: str | None) -> int | None:
+    """The exchange number a header says; None for no header or one that says no number."""
+    if word is None:
+        return None
+    if _CODE_HASH.fullmatch(word):
+        return 0
+    return int(word) if re.fullmatch(r"[0-9]{1,9}", word) else None
 
 
-VERSION = _code_version()
+def serves(word: str | None, since: int = 0) -> bool:
+    """Whether a request that says `word` is answered: this side's number or the one before, and at least `since`."""
+    n = number(word)
+    return n is not None and EXCHANGE - 1 <= n <= EXCHANGE and n >= since
+
+
+def speak(theirs: str | None) -> str | None:
+    """What to say to a machine last heard saying `theirs` (None: it says what this side says, or was not heard): this
+    side's number, or the other's word when that is the one before (a code hash is said back, its release takes no
+    other). None: the two are further apart, and nothing is written."""
+    if theirs is None:
+        return VERSION
+    n = number(theirs)
+    if n is None or not EXCHANGE - 1 <= n <= EXCHANGE + 1:
+        return None
+    return theirs if n < EXCHANGE else VERSION
 
 
 class Peer(NamedTuple):
@@ -112,18 +132,29 @@ def _peer(x: object) -> Peer | None:
     return Peer(name, at.hostname, port, key, cert, tag if isinstance(tag, str) and _NAME.fullmatch(tag) else "")
 
 
-def hosts() -> list[Peer]:
-    """The hosts of SALA_PEERS_FILE, read now; [] when it is unset, unreadable or not of the shape above."""
+_good: dict[str, list[tuple[Peer, dict]]] = {}   # path -> its entries as last read whole
+
+
+def _entries(keep: bool) -> list[tuple[Peer, dict]]:
+    """(the host, its entry) for each host of SALA_PEERS_FILE, read now; [] when it is unset, unreadable or not of the
+    shape above. With `keep`, a file that can not be read (gone, or caught half written) gives its last good list: for
+    what must not be lifted by that, never for reaching a host. {"peers": []} is a good list."""
     path = sala_setting(FILE_ENV).strip()
     if not path:
         return []
     try:
         got = json.loads(Path(path).expanduser().read_text())["peers"]
-        found = [p for p in map(_peer, got[:MAX_HOSTS]) if p]
+        found = [(p, x) for x in got[:MAX_HOSTS] if (p := _peer(x))]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         log.warning("%s cannot be read as a list of peers", FILE_ENV)
-        return []
-    return list({p.label: p for p in found}.values())
+        return _good.get(path, []) if keep else []
+    _good[path] = list({p.label: (p, x) for p, x in found}.values())
+    return _good[path]
+
+
+def hosts(keep: bool = False) -> list[Peer]:
+    """The hosts of SALA_PEERS_FILE (_entries)."""
+    return [p for p, _ in _entries(keep)]
 
 
 def _never_start() -> set[str]:
@@ -142,17 +173,13 @@ def _never_start() -> set[str]:
     return {w.lower() for w in words if re.fullmatch(r"[A-Za-z0-9_-]+", w)}
 
 
-def released() -> dict[str, set[str]]:
+def released(keep: bool = False) -> dict[str, set[str]]:
     """Host name -> the session names (lower case) whose sleeping copy on this machine gives way to that host's session:
     in the host's own "released" list in SALA_PEERS_FILE and on the never-start list. A name two hosts list is released
-    to neither. Nothing when either file cannot be read. Nothing a host sends counts here."""
-    try:
-        got = json.loads(Path(sala_setting(FILE_ENV).strip()).expanduser().read_text())["peers"]
-        entries = {p.label: x for x in got[:MAX_HOSTS] if (p := _peer(x))}
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        return {}
+    to neither. Nothing when either file cannot be read (`keep`: _entries). Nothing a host sends counts here."""
     lists = {}
-    for label, x in entries.items():
+    for p, x in _entries(keep):
+        label = p.label
         names = x.get("released")
         if isinstance(names, list) and all(isinstance(n, str) for n in names):
             lists[label] = {n.lower() for n in names}
@@ -170,19 +197,19 @@ def chat_names() -> set[str]:
     return {x.strip() for x in sala_setting(CHAT_ENV).split(",") if x.strip()}
 
 
-def chat_hosts() -> list[Peer]:
+def chat_hosts(keep: bool = False) -> list[Peer]:
     names = chat_names()
-    return [p for p in hosts() if p.label in names] if names else []
+    return [p for p in hosts(keep) if p.label in names] if names else []
 
 
 def chat_host(name: str) -> Peer | None:
     return next((p for p in chat_hosts() if p.label == name), None)
 
 
-def chat_home() -> Peer | None:
+def chat_home(keep: bool = False) -> Peer | None:
     """The VM the owner's chat session lives in (SALA_CHAT_HOST), while it is one of chat_hosts(). None: it is here."""
     name = sala_setting(HOME_ENV).strip()
-    return chat_host(name) if name else None
+    return next((p for p in chat_hosts(keep) if p.label == name), None) if name else None
 
 
 def credentials(peer: Peer) -> tuple[str, bytes]:
@@ -260,7 +287,7 @@ async def request(
     user: str | None = None,
     body: bytes | None = None,
     content_type: str | None = None,
-    version: str = VERSION,  # said as this side's: the host's own for a read of a host that runs other code
+    version: str = VERSION,  # said as this side's: speak(), or the host's own word for a read of one further off
     seconds: float = 20.0,
     connect_seconds: float = 5.0,
 ) -> Answer:
@@ -372,8 +399,9 @@ class Socket:
         self._writer.transport.abort()
 
 
-async def websocket(peer: Peer, target: str, *, user: str, seconds: float = 10.0) -> Socket:
-    """A websocket to `peer`, pinned as a request is. Failed("version") for other code, "refused" when it says no."""
+async def websocket(peer: Peer, target: str, *, user: str, version: str = VERSION, seconds: float = 10.0) -> Socket:
+    """A websocket to `peer`, pinned as a request is. Failed("version") when it answers in another number, "refused"
+    when it says no."""
     key, pin = credentials(peer)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
@@ -384,7 +412,7 @@ async def websocket(peer: Peer, target: str, *, user: str, seconds: float = 10.0
         if writer.get_extra_info("ssl_object").getpeercert(binary_form=True) != pin:
             raise Failed("certificate")
         conn = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
-        headers = [(KEY_HEADER.encode(), key.encode()), (VERSION_HEADER.encode(), VERSION.encode()),
+        headers = [(KEY_HEADER.encode(), key.encode()), (VERSION_HEADER.encode(), version.encode()),
                    (USER_HEADER.encode(), user.encode())]
         writer.write(conn.send(WE.Request(host=f"{peer.host}:{peer.port}", target=target, extra_headers=headers)))
         sock = Socket(reader, writer, conn)
@@ -392,7 +420,7 @@ async def websocket(peer: Peer, target: str, *, user: str, seconds: float = 10.0
         if not isinstance(event, WE.AcceptConnection):
             raise Failed("refused", True)
         got = {bytes(k).decode("latin-1").lower(): bytes(v).decode("latin-1") for k, v in event.extra_headers}
-        if got.get(VERSION_HEADER) != VERSION:
+        if got.get(VERSION_HEADER) != version:
             raise Failed("version", True)
         writer = None
         return sock

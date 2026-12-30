@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import conftest
-from conftest import CDP, PROFILE_MARK, PROFILE_PREFIX, chromium_binary
+from conftest import CDP, PROFILE_MARK, PROFILE_PREFIX, chromium_binary, end_group, group_running
 
 # A test process of its own that starts a browser and then waits to be killed; it prints the browser's pid.
 RUN = """import sys, time
@@ -102,25 +102,28 @@ def test_a_killed_run_takes_its_browser_with_it(box, how):
     pids = []
     try:
         pids = [int(n) for n in run.stdout.readline().split()]
+        assert os.getpgid(pids[0]) == pids[0]   # a group of the browser's own: its child processes are waited for too
         run.kill()
         run.wait()
         end = time.time() + 20
-        while running(pids[0]) and time.time() < end:
+        while group_running(pids[0]) and time.time() < end:
             time.sleep(0.1)
-        assert not running(pids[0])
+        assert not group_running(pids[0])
     finally:
         if run.poll() is None:
             run.kill()
             run.wait()
         run.stdout.close()
-        for pid in pids:   # the browser and the forked child of this run only
-            if pid and running(pid):
-                os.kill(pid, signal.SIGKILL)
+        if pids:   # the browser's group and the forked child of this run only
+            end_group(pids[0], 5)   # before box removes the folders they write into
+            if pids[1] and running(pids[1]):
+                os.kill(pids[1], signal.SIGKILL)
 
 
 def test_the_next_launch_removes_a_killed_runs_profile(box):
     binary, home, tmp = box
     run = subprocess.Popen([sys.executable, "-c", RUN, binary], cwd=Path(__file__).parent, stdout=subprocess.PIPE, text=True)
+    browser = 0
     try:
         browser = int(run.stdout.readline())
         [left] = tmp.glob(PROFILE_PREFIX + "*")
@@ -129,12 +132,13 @@ def test_the_next_launch_removes_a_killed_runs_profile(box):
         os.utime(left, (0, 0))   # old enough to be swept, but its run is alive and holds it
         conftest._sweep_profiles()
         assert left.exists()
+        assert os.getpgid(browser) == browser
         run.send_signal(signal.SIGKILL)
         run.wait()
         end = time.time() + 60
-        while running(browser) and time.time() < end:   # its pipe closed with the run, and it exits
+        while group_running(browser) and time.time() < end:   # its pipe closed with the run, and it exits
             time.sleep(0.1)
-        assert not running(browser)
+        assert not group_running(browser)
         os.utime(left, (0, 0))
         CDP(binary, 390, 844).close()
     finally:
@@ -142,5 +146,7 @@ def test_the_next_launch_removes_a_killed_runs_profile(box):
             run.kill()
             run.wait()
         run.stdout.close()
+        if browser:   # never group 0, which is this process's own
+            end_group(browser, 5)
     assert not list(tmp.glob(PROFILE_PREFIX + "*"))
     assert not list(home.rglob("scoped_dir*"))
