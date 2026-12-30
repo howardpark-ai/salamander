@@ -1294,7 +1294,13 @@ function sessionsRead(rows, asked) {
     }
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
     else if (s) { renameAsked.delete(s.name); updateHeader(s); }
-    else if (state.current && state.current.name === state.selected) followRename(state.selected);   // it was open and the list lost it: renamed, or gone
+    else if (state.current && state.current.name === state.selected) {   // open, and the list lost it: renamed, or gone
+      state.current.ended = true; window.SalaQuestionCard?.sync(state.current);
+      followRename(state.selected);
+    }
+    else if (listedByRef(state.byName.values(), state.selected, SalaHost.hostOf(state.selected))) {
+      selectSession(state.selected, { force: true });   // opened by its id before that machine's list was in
+    }
   }
 }
 // The open session vanished from the list. In the chat view api/chat names the chat session's new name (chatMarks rebinds); a plain session is asked once, as a stale address is (askRef),
@@ -3833,7 +3839,11 @@ function refPage(d) {
   return el("div", { class: "empty ref-page" }, ...lines);
 }
 
-function selectSession(name, { force = false } = {}) {
+function selectSession(ref, { force = false } = {}) {
+  // api/resolve is this machine's: the id or old name of another machine's session is looked up in the list
+  const there = state.byName.get(ref) ? null : listedByRef(state.byName.values(), ref, SalaHost.hostOf(ref));
+  const name = there ? there.name : ref;
+  if (there) navWrite(nav.cur, "#s=" + encodeURIComponent(name), false);
   // the chat's thread drawn ahead of the session list (chatlayer.js) is this one's: until the list has answered, opening it changes nothing
   const early = !!window.SalaThreadLayer && SalaThreadLayer.holds(name);
   if (early && !state.listRead) return;
@@ -3872,6 +3882,8 @@ function selectSession(name, { force = false } = {}) {
   if (!early) { state.modelInfo = null; updateModelLine(); }   // a thread drawn ahead keeps the model line it came with
   const s = state.byName.get(name);
   perfMark("select", { session: name || "", live: !!s, force });
+  // a view with no live session of its own: the card of the one before goes, and nothing keeps it as the open one
+  if (far || !s || isAway(s) || isSleeping(s)) { state.current = null; window.SalaQuestionCard?.sync(null); }
   if (state.es) { state.es.close(); state.es = null; }
   clearTimeout(reopen.timer); reopen.timer = null;
   setConn("sse", false);
@@ -4263,6 +4275,9 @@ function openStream(s, { resume = false } = {}) {
     es.close();
     if (state.es === es) { state.es = null; setConn("sse", false); liveSoon(); }
     setStatus(() => tl("app.st.ended"), "error");
+    if (state.current && state.current.pid === s.pid) {
+      state.current.ended = true; window.SalaQuestionCard?.sync(state.current);
+    }
     refreshSessions();
   });
 }
@@ -5559,7 +5574,8 @@ function mountComposer() {
     // bundle's commands leave the key to the browser then.
     touch: () => touchMode.matches,
     onSend: () => send(),
-    onChange: () => { refreshSendButton(); saveDraftSoon(); },   // a change by typing, a paste or a key; setText makes none (callers refresh)
+    // a change by typing, a paste or a key; setText makes none (callers refresh)
+    onChange: () => { window.SalaQuestionCard?.typing(state.current, getText()); refreshSendButton(); saveDraftSoon(); },
     extensions: [composerImageHandlers(),
       cm6Composer.EditorView.updateListener.of((u) => { if (u.docChanged || u.selectionSet || u.focusChanged) syncListKeys(); })],
   });
@@ -5593,7 +5609,7 @@ function selectOffsets(start, end, backward = false) {
 function focusEnd() { if (!composer) return; composer.focus(); const n = getText().length; selectOffsets(n, n); composer.dispatch({ effects: cm6Composer.EditorView.scrollIntoView(n) }); }  // as a textarea's value= leaves the caret
 // a quote from the reply's selection (chatquote.js) goes to the end of the composer, as if typed: its text, the buttons, the draft and the focus
 let quotedText = null;   // the composer's text as the last quote left it: it ends with the newline the quote added
-function quoteInto(block) { setText(SalaQuote.appendTo(getText(), block)); quotedText = getText(); refreshSendButton(); saveDraftSoon(); focusEnd(); }
+function quoteInto(block) { setText(SalaQuote.appendTo(getText(), block)); quotedText = getText(); window.SalaQuestionCard?.typing(state.current, getText()); refreshSendButton(); saveDraftSoon(); focusEnd(); }
 SalaQuote.init({ insert: quoteInto, label: () => tl("chat.quote") });
 let statusFn = null;
 function setStatus(msg, kind) { const n = $("#send-status"); statusFn = typeof msg === "function" ? msg : null; n.textContent = statusFn ? statusFn() : msg; n.className = kind || ""; }
@@ -5614,6 +5630,9 @@ function send() {
   const ups = attach.getUploads().filter((u) => u.name);
   if (!text.trim() && !ups.length) return;
   if (ups.some((u) => (u.host || "") !== SalaHost.hostOf(s.name))) { setStatus(() => tl("app.up.otherHost"), "error"); return; }
+  // a question of a session in a VM shown on its card takes the words as its answer (dialogcard.js); they stay in the box until it has gone
+  const answered = !asleep && !ups.length && window.SalaQuestionCard?.composed(s, text);
+  if (answered) { const had = getText(); answered.then((ok) => { if (ok) answeredFromComposer(s.name, had); }); return; }
   // show it at once, like claude.ai; the composer empties now and the bubble holds the text if sending fails
   // the server's outbox takes the message, so it can be edited or cancelled while it waits. Not a "!" command; nor, to a live session with
   // nothing waiting ahead of it, a slash command (the chat session takes its slash text as words, so it goes as any message does); nor what
@@ -5627,6 +5646,7 @@ function send() {
   setText("");
   quotedText = null;
   clearDraft(s.name);   // sent: nothing to come back to
+  window.SalaQuestionCard?.typing(s, "");   // and no question it was begun under
   attach.clear();
   clearStatus();
   redrawPending(p);
@@ -5638,6 +5658,16 @@ function send() {
   else if (asleep) holdForWake(p);
   else if (hold) releaseHeld(s.name);
   else deliver(p);
+}
+
+// the composer's words answered a question card: they leave the box, or the draft of a session left meanwhile, unless written in since
+function answeredFromComposer(name, had) {
+  if (state.selected !== name) {
+    try { if (localStorage.getItem(draftKey(name)) === had) localStorage.removeItem(draftKey(name)); } catch { /* storage unavailable */ }
+    return;
+  }
+  if (getText() !== had) return;
+  setText(""); quotedText = null; clearDraft(name); refreshSendButton();
 }
 
 // The editor's own handlers run after these (EditorView.domEventHandlers, returning true cancels them): a paste of text,

@@ -584,11 +584,12 @@ def multi_dialog(captured: str) -> dict | None:
 
 
 def card(captured: str) -> dict | None:
-    """What the page draws as a card with buttons for the question or dialog the pane shows, or None (nothing is drawn then).
-    {"kind": "choice" | "multi", "text": the dialog's words (an answer names them to say which dialog it is for), "title": the words above
-    the options, "options": [{"n", "label", "description", "checked"}], "focus"}. Only a screen where overlay() says something sits over the
-    prompt box counts, so a numbered line of the conversation is never a card. The free-text row of a multi-select question is left out:
-    a button cannot type."""
+    """What the page draws as a card with buttons for the question or dialog the pane shows, or None (nothing is drawn
+    then). {"kind": "choice" | "multi", "text": the dialog's words (an answer names them to say which dialog it is for),
+    "title": the words above the options, "options": [{"n", "label", "description", "checked"}], "focus"}, and "free",
+    the number of the "Type something" row, on a question that has one. Only a screen where overlay() says something
+    sits over the prompt box counts, so a numbered line of the conversation is never a card. The free-text row of a
+    multi-select question is left out of the options: a button cannot type."""
     if not overlay(captured):
         return None
     p = preview_dialog(captured)   # first: a preview may draw anything, numbered rows and a "Submit" included
@@ -597,8 +598,9 @@ def card(captured: str) -> dict | None:
     m = multi_dialog(captured)
     if m is not None:
         options = [{k: r[k] for k in ("n", "label", "description", "checked")} for r in m["rows"] if r["label"] != FREE_TEXT_LABEL]
+        free = next((r["n"] for r in m["rows"] if r["label"] == FREE_TEXT_LABEL), None)
         return {"kind": "multi", "text": m["text"], "title": m["title"], "options": options, "focus": m["focus"],
-                "button": m["button"]} if options else None
+                "button": m["button"], **({"free": free} if free else {})} if options else None
     numbers, text = dialog(captured)
     if not numbers:
         return None
@@ -614,8 +616,40 @@ def card(captured: str) -> dict | None:
             head.append(ln)
     if len(options) != len(numbers):
         return None
+    free = next((o["n"] for o in options if o["label"].rstrip(".") == FREE_TEXT_LABEL), None)
     return {"kind": "choice", "text": text, "title": "\n".join(head), "options": options, "focus": focused_option(captured),
-            "preview": False}
+            "preview": False, **({"free": free} if free else {})}
+
+
+def _squash(words: str) -> str:
+    """The words without spaces and rule characters: typed words wrap anywhere, and a row's description may take in the
+    rule under it."""
+    return "".join(c for c in words if not c.isspace() and c != RULE_CHAR)
+
+
+def question_focus(captured: str, got: dict, row: str, marks: set[int]) -> int | str | None:
+    """Where the focus is (a row's number, "submit", or 0 for elsewhere) when the screen still shows the question of
+    card `got`: the same words above the options, every other option as it was, `row` in its "Type something" row and,
+    on a multi-select question, exactly `marks` set. None for any other screen."""
+    if not overlay(captured):
+        return None
+    free = got["free"]
+    if got["kind"] == "multi":
+        seen = multi_dialog(captured)
+        if seen is None or {r["n"] for r in seen["rows"] if r["checked"]} != marks:
+            return None
+        rows = seen["rows"]
+    else:
+        seen = card(captured)
+        if seen is None or seen["kind"] != "choice":
+            return None
+        rows = seen["options"]
+    if seen["title"] != got["title"] or len(rows) < free:
+        return None
+    if _squash(rows[free - 1]["label"] + rows[free - 1]["description"]) != _squash(row):
+        return None
+    others = [[(o["label"], o["description"]) for o in side if o["n"] != free] for side in (rows, got["options"])]
+    return (seen["focus"] or 0) if others[0] == others[1] else None
 
 
 def _cells(ch: str) -> int:
@@ -700,7 +734,8 @@ def focused_option(captured: str) -> int | None:
 # "ctrl+s to change scope · Esc to cancel", the detailed transcript (Ctrl+O) "Showing detailed transcript · ctrl+o to toggle ...".
 # The prompt box's own footer never says either, so the last two non-blank lines (a footer wrapped on a narrow pane runs onto two)
 # are the only place looked in: a line quoted higher up the conversation is not an overlay.
-OVERLAY_FOOTER_RE = re.compile(r"Esc\s+to\s+cancel\s*$|Showing\s+detailed\s+transcript\b")
+# Claude Code 2.1.358 writes these footers in lower case ("tab to amend · esc to cancel"; lib/common.sh reads both)
+OVERLAY_FOOTER_RE = re.compile(r"[Ee]sc\s+to\s+cancel\s*$|Showing\s+detailed\s+transcript\b")
 
 
 def overlay(captured: str) -> bool:
@@ -709,8 +744,19 @@ def overlay(captured: str) -> bool:
     as the owner's own "1. fix this", has the box's rules below it and is not), or the footer of a picker, the history search
     or the transcript view (OVERLAY_FOOTER_RE). False for everything else, a screen where no prompt box can be found
     included: the pane's mod says what the box holds, the screen only refuses."""
-    raw = captured.split("\n")
-    lines = [plain(ln).replace("\u00a0", " ").strip() for ln in raw]
+    lines = [plain(ln).replace("\u00a0", " ").strip() for ln in captured.split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    # a named session (claude -n, /rename) closes a permission dialog with a rule holding its name (2.1.358).
+    # A prompt box can end the screen with such a rule too (blank footer), and it is told by its ❯ row standing right
+    # under a rule: a dialog's focused option has text or other options above it, or is not option 1.
+    # A plain rule is never looked past
+    row = next((i for i in range(len(lines) - 1, 0, -1) if lines[i].strip(BOX_SIDES).strip().startswith(PROMPT)), None)
+    option = row is not None and OPTION_RE.match(lines[row].strip(BOX_SIDES).strip())
+    boxed = row is not None and (not option or option.group(1) == "1") and bool(
+        _is_rule(lines[row - 1]) or TITLED_RULE_RE.fullmatch(lines[row - 1]))
+    if lines and TITLED_RULE_RE.fullmatch(lines[-1]) and not boxed:
+        lines.pop()
     tail = [ln for ln in lines if ln][-2:]
     if OVERLAY_FOOTER_RE.search(" ".join(tail)):
         return True
@@ -720,7 +766,8 @@ def overlay(captured: str) -> bool:
         return False
     focused = next((i for i in range(len(lines) - 1, -1, -1)
                     if lines[i].strip(BOX_SIDES).strip().startswith(PROMPT) and OPTION_RE.match(lines[i].strip(BOX_SIDES).strip())), None)
-    return focused is not None and not any(_is_rule(raw[i]) for i in range(focused + 1, len(raw)))
+    # TITLED_RULE_RE too: a long session title leaves too few rule characters for _is_rule
+    return focused is not None and not any(_is_rule(ln) or TITLED_RULE_RE.fullmatch(ln) for ln in lines[focused + 1:])
 
 
 def _is_timer(line: str) -> bool:
