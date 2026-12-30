@@ -273,7 +273,7 @@ hold "$S1" "stale"; age "$HD/$S1"; out=$(hprompt "$S1"); [ -z "$out" ] && [ ! -e
     ok "a held notice older than 7 days is not delivered" || bad "stale: $out"
 hold "$S2" "stale too"; age "$HD/$S2"; hold "$S4" "fresh"; "$SALA" notice prune >/dev/null
 [ ! -e "$HD/$S2" ] && [ -s "$HD/$S4" ] && ok "prune: the old file goes, the fresh one stays" || bad "prune: $(ls "$HD")"
-out=$(PATH=/nonexistent; payload "$S1" PostToolUse | "$BASH" "$SALA" hook post-tool 2>&1); [ -z "$out" ] &&
+out=$(payload "$S1" PostToolUse | PATH=/nonexistent "$BASH" "$SALA" hook post-tool 2>&1); [ -z "$out" ] &&
     ok "held for someone else: a session with none starts no process" || bad "fast path: $out"
 rm -f "$HD/$S4"
 mkdir -p "$ST/held"; echo marker > "$ST/held/$S1"; hold "$S1" "beside the drain mark"; t=$(text_of "$(hprompt "$S1")")
