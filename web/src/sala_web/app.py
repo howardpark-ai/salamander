@@ -129,6 +129,7 @@ from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stacksh
 from .appconst import PAGE_CSP
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
+    KEEP_ALIVE_S,
     IMAGE_HEADERS,
     IMAGE_TYPES,
     NAME_MAX,
@@ -1174,7 +1175,8 @@ def main() -> None:
             app.state.shutting_down.set()  # SSE generators return on their next tick (under a second)
             super().handle_exit(sig, frame)
 
-    common = dict(log_level="info", access_log=False, ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
+    common = dict(log_level="info", access_log=False, ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S,
+                  timeout_keep_alive=KEEP_ALIVE_S)
     fd = _systemd_listen_fd()  # set only when systemd started this process; a manual run uses the socket path
     if fd is not None:
         # Socket activation (contrib/sala-web.socket): systemd owns the socket, so it outlives a restart and requests
