@@ -710,12 +710,19 @@ def overlay(captured: str) -> bool:
     as the owner's own "1. fix this", has the box's rules below it and is not), or the footer of a picker, the history search
     or the transcript view (OVERLAY_FOOTER_RE). False for everything else, a screen where no prompt box can be found
     included: the pane's mod says what the box holds, the screen only refuses."""
-    raw = captured.split("\n")
-    # a named session (claude -n, /rename) closes a permission dialog with a rule holding its name (2.1.358): a rule
-    # that ends the screen has no prompt box under it, so it is not one of the box's
-    while raw and (not plain(raw[-1]).strip() or _is_rule(raw[-1]) or TITLED_RULE_RE.fullmatch(plain(raw[-1]).strip())):
-        raw.pop()
-    lines = [plain(ln).replace("\u00a0", " ").strip() for ln in raw]
+    lines = [plain(ln).replace("\u00a0", " ").strip() for ln in captured.split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    # a named session (claude -n, /rename) closes a permission dialog with a rule holding its name (2.1.358).
+    # A prompt box can end the screen with such a rule too (blank footer), and it is told by its ❯ row standing right
+    # under a rule: a dialog's focused option has text or other options above it, or is not option 1.
+    # A plain rule is never looked past
+    row = next((i for i in range(len(lines) - 1, 0, -1) if lines[i].strip(BOX_SIDES).strip().startswith(PROMPT)), None)
+    option = row is not None and OPTION_RE.match(lines[row].strip(BOX_SIDES).strip())
+    boxed = row is not None and (not option or option.group(1) == "1") and bool(
+        _is_rule(lines[row - 1]) or TITLED_RULE_RE.fullmatch(lines[row - 1]))
+    if lines and TITLED_RULE_RE.fullmatch(lines[-1]) and not boxed:
+        lines.pop()
     tail = [ln for ln in lines if ln][-2:]
     if OVERLAY_FOOTER_RE.search(" ".join(tail)):
         return True
@@ -725,7 +732,8 @@ def overlay(captured: str) -> bool:
         return False
     focused = next((i for i in range(len(lines) - 1, -1, -1)
                     if lines[i].strip(BOX_SIDES).strip().startswith(PROMPT) and OPTION_RE.match(lines[i].strip(BOX_SIDES).strip())), None)
-    return focused is not None and not any(_is_rule(raw[i]) for i in range(focused + 1, len(raw)))
+    # TITLED_RULE_RE too: a long session title leaves too few rule characters for _is_rule
+    return focused is not None and not any(_is_rule(ln) or TITLED_RULE_RE.fullmatch(ln) for ln in lines[focused + 1:])
 
 
 def _is_timer(line: str) -> bool:
