@@ -1875,39 +1875,40 @@ function updateInflight() {
 }
 
 /* ---------- board items ----------
-   Each live session's open stackshot items, from api/board-items: the server reads stackshot's client API at most one
-   round a period (5 minutes unless set) for the live sessions and answers at once from its cache, so a poll here costs it nothing. The page
-   draws nothing of them in a session or on the Overview (the title bar's item count button, the items sheet and the
-   Agents table's red count were removed Thu Nov 5th 2026); they are kept for one reader, the New session page's board
-   item picker (sdItemRows, "new session" below), which lists the open items of the live sessions from `board.sessions`.
-   Read while the New session page is open: when it opens, every 60 s while the page is visible and when it comes back into
-   view; a failed poll changes nothing, so a board that is away leaves the last list in place. */
-const BOARD_MS = 60000;
-const BOARD_FOLLOW_MS = 1500;  // the server's first answer after a start is a placeholder while it reads: ask again soon,
-const BOARD_FOLLOW_MAX = 10;   // a few times
-const board = { sessions: {}, fetchedAt: null, error: null, pending: true, loaded: false, lastAt: 0, follow: 0 };
-async function loadBoard() {
-  board.lastAt = Date.now();
-  let d;
-  const done = window.SalaLive?.reading?.("board");
-  try {
-    const r = await fetch("api/board-items", { cache: "no-store" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    d = await r.json();
-  } catch { return false; }  // what is kept stays; the next poll asks again
+   Each live session's open stackshot items, from api/board-items, for one reader: the New session page's board item picker
+   (sdItemRows, "new session" below), which lists them from `board.sessions`. Asked ONLY when the New session page is opened
+   (and pulled to refresh there): no timer and no stream topic. One ask is out at a time, and a second opener shares it. The
+   first request answers at once with what the server keeps; when the server is still reading the board, one more (wait=1)
+   is held until that read ends. A board that is slow or away leaves the last list in place, with a line that says so. */
+const board = { sessions: {}, loaded: false, asking: null, problem: "" };   // problem: "" | "slow" | "failed"
+async function askBoard(query) {
+  const r = await fetch("api/board-items" + query, { cache: "no-store" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const d = await r.json();
   takeBoard(d);
-  if (d.refreshing && d.pending && !window.SalaLive?.carries?.("board") && board.follow++ < BOARD_FOLLOW_MAX) setTimeout(loadBoard, BOARD_FOLLOW_MS);
-  else if (!d.refreshing) board.follow = 0;
-  done?.();
+  return d;
 }
-// GET api/board-items' answer, read or brought by the stream
+function loadBoard() {
+  board.asking ||= (async () => {
+    try {
+      let d = await askBoard("");
+      if (d.refreshing) d = await askBoard("?wait=1");
+      board.problem = d.error || (d.boards || []).some((b) => !b.reached) ? "failed" : d.refreshing ? "slow" : "";
+    } catch {
+      board.problem = "failed";   // what is kept stays; the next opening asks again
+    }
+    board.asking = null;
+    sdItemPick.render();
+  })();
+  return board.asking;
+}
 function takeBoard(d) {
   if (d.sessions && typeof d.sessions === "object") board.sessions = d.sessions;
-  board.fetchedAt = d.fetchedAt || null;
-  board.error = d.error || null;
-  board.pending = !!d.pending;
   board.loaded = true;
+  sdItemPick.render();
 }
+// what the picker says beside its list; "" when the list is up to date
+const boardStatus = () => (board.asking ? "app.pick.item.loading" : board.problem ? "app.pick.item." + board.problem : "");
 
 // A popover a mouse opens by hovering its trigger (after IN ms) and closes OUT ms after the pointer has left both the trigger
 // and the popover; a click on the trigger while it is open that way pins it (it stays after the pointer leaves), and a second
@@ -2719,7 +2720,8 @@ function sdParse(h) {
 /* A picker for the quick session's two fields: the project box's look (nsPick's one-line summary with an arrow, a search box, a
    header row, the list), for any list. cfg: noun, none (the summary of an empty field), placeholder, head [name column, description
    column], empty / noMatch (the list's words), rows() -> [{key, name, desc}], typed(text) -> a row for text that is not in the
-   list but is a valid value, or null, onChange(key). `set` and `clear` do not call onChange (the caller is the one changing). */
+   list but is a valid value, or null, onChange(key). `set` and `clear` do not call onChange (the caller is the one changing).
+   status() (optional) -> the key of a line said above the list (it is loading, or could not be read), or "". */
 function nsPicker(host, cfg) {
   const st = { key: "", row: null, open: false };
   const sum = el("button", { class: "ns-sum", type: "button", "aria-expanded": "false", "aria-haspopup": "listbox" });
@@ -2743,7 +2745,9 @@ function nsPicker(host, cfg) {
     const typed = q && !all.some((r) => r.key === q) ? cfg.typed(q) : null;
     const rows = hit.map((r) => opt(r, false));
     if (typed) rows.push(opt(typed, true));
-    if (!rows.length) rows.push(el("div", { class: "ns-empty", text: tl(q ? cfg.noMatch : cfg.empty) }));
+    const status = cfg.status?.();
+    if (status) rows.unshift(el("div", { class: "ns-empty ns-status", role: "status", text: tl(status) }));
+    else if (!rows.length) rows.push(el("div", { class: "ns-empty", text: tl(q ? cfg.noMatch : cfg.empty) }));
     list.replaceChildren(...rows);
     panel.hidden = !st.open;
     sum.setAttribute("aria-expanded", String(st.open));
@@ -2799,7 +2803,7 @@ function sdSessionRows() {
 const sdItemPick = nsPicker(sdEl.itemPick, {
   noun: "app.pick.item.noun", nouns: "app.pick.item.nouns", none: "app.pick.none", placeholder: "app.pick.item.ph", head: ["app.pick.item.hk", "app.pick.item.ht"],
   empty: "app.pick.item.empty", noMatch: "app.pick.item.noMatch",
-  rows: sdItemRows, typed: (t) => (SD_ITEM_RE.test(t) ? { key: t, name: t, desc: tl("app.pick.item.typed") } : null),
+  status: boardStatus, rows: sdItemRows, typed: (t) => (SD_ITEM_RE.test(t) ? { key: t, name: t, desc: tl("app.pick.item.typed") } : null),
   onChange: (key) => sdChanged("item", key) });
 const sdForkPick = nsPicker(sdEl.forkPick, {
   noun: "app.pick.session.noun", nouns: "app.pick.session.nouns", none: "app.pick.none", placeholder: "app.pick.session.ph", head: ["common.session", "app.pick.session.ht"],
@@ -3729,7 +3733,7 @@ function setNewPage(on) {
   if (document.body.classList.contains("new-open") === on) return;
   document.body.classList.toggle("new-open", on);
   $("#side-new").classList.toggle("selected", on);
-  if (on) { $("#side-new").setAttribute("aria-current", "page"); setTopMenu(false); nsShow(); if (Date.now() - board.lastAt > 5000) loadBoard(); }
+  if (on) { $("#side-new").setAttribute("aria-current", "page"); setTopMenu(false); nsShow(); queueMicrotask(loadBoard); }
   else { $("#side-new").removeAttribute("aria-current"); nsHide(); document.body.classList.remove("side-mode"); }
 }
 // the header's name and the tab's title: "Overview", or "Lane <label>" on a lane's details page
@@ -4151,10 +4155,10 @@ function holdForWake(p) {
 // The first "reset" on a reconnected stream replaces the chat with the same tail, so it keeps the scroll state:
 // pinned stays at the bottom, a reader scrolled up keeps the message they were reading in place.
 const reopen = { timer: null, delay: 1000 };
-/* A page reads the sessions, the chat's marks, the board and the config on its stream's word, not on a timer (live.js, /api/stream): an open
+/* A page reads the sessions, the chat's marks and the config on its stream's word, not on a timer (live.js, /api/stream): an open
    session's stream carries the topics too, and with none to stream (a list page, a session that sleeps or is gone) they come on a stream of
    their own. */
-const LIVE_WATCH = "rows,chat,board,config,gone";
+const LIVE_WATCH = "rows,chat,config,gone";
 const resting = () => !!window.SalaLive && SalaLive.serving();   // the stream says what changed: a timer asks nothing
 const topicStream = { es: null, url: "" };
 function liveSync() {
@@ -4174,7 +4178,6 @@ for (const [topic, fn] of Object.entries({
   rows: (doc) => took(doc, takeList, async () => { const r = await refreshSessions(); return r !== false && !r?.failed; }),
   chat: (doc) => took(doc, chatMarks, loadChatMarks),
   config: (doc) => took(doc, heardConfig, checkVersion),
-  board: (doc) => took(doc, takeBoard, () => (document.body.classList.contains("new-open") ? loadBoard() : true)),
   outbox: (doc) => took(doc, (d) => SalaWaiting.take(d), () => SalaWaiting.tick()),
   dialog: (doc) => took(doc, (d) => window.SalaQuestionCard?.take(d), () => window.SalaQuestionCard?.poll()),
   logincard: (doc) => took(doc, (d) => window.SalaLoginCard?.take(d), () => window.SalaLoginCard?.poll()),
@@ -6420,13 +6423,11 @@ paintShellTip();
   // a hidden page asks nothing; it refreshes when it is shown again (below). The stream stands for the sessions, version and marks timers (resting)
   setInterval(() => { if (!document.hidden && !resting()) refreshSessions(); }, 10000);
   setInterval(() => { if (!document.hidden && !resting()) checkVersion(); }, 60000);   // shown again, it checks at once (checkSoon)
-  setInterval(() => { if (!document.hidden && !resting() && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);
   setInterval(() => { if (!resting()) pollChatMarks(); }, CHAT_MARKS_MS);   // whether or not the chat session is open
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     pollChatMarks();
     refreshSessions();  // the sessions, and a reply that landed while the page was hidden, are read now that it is in view
-    if (document.body.classList.contains("new-open") && Date.now() - board.lastAt > 5000) loadBoard();
   });
 })();
 

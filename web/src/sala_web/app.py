@@ -335,7 +335,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         sess = SR.pick(rows, name)
         name = sess.name if sess else name      # the page reads the session's own name, whether the setting holds its name or its id
         lang = await run_in_threadpool(ui_lang, st.prefs_path)   # the texts of the board's items are asked for in the UI language (stackshot's `locale`), never translated here
-        board_doc = await st.board.get([x.name for x in rows], lang)
+        board_doc = st.board.peek(lang)   # what the New session page last read; a chat never asks the board for items
         your_move = st.your_move_cache.items(lang)   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
         statuses = st.your_move_cache.statuses(lang)   # read here, not in the thread below: a list that has fallen due starts its refresh on the event loop
@@ -343,7 +343,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             name=name, display=PF.chat_name(settings.sala_state_dir / "sessions.json"), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
-            not_reached=B.not_reached(board_doc, {"boards": statuses}),
+            not_reached=B.not_reached(board_doc if your_move is None else None, {"boards": statuses}),   # an unused kept answer says nothing
             unseen=st.read_state.unseen_ids(sess.name, sess.agent_id) if sess else None))
 
 

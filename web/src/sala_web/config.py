@@ -445,8 +445,8 @@ def _web_setting(name: str) -> str:
 
 
 def board_items_period(default: float) -> float:
-    """SALA_WEB_BOARD_ITEMS_PERIOD (environment, else sala's config file): the seconds between two rounds of board item
-    reads (board.py). `default` when it is unset or not a number of at least 60."""
+    """SALA_WEB_BOARD_ITEMS_PERIOD (environment, else sala's config file): how old the kept board items are before the next
+    ask reads them again (board.py). `default` when it is unset or not a number of at least 60."""
     try:
         v = float(_web_setting("SALA_WEB_BOARD_ITEMS_PERIOD"))
     except ValueError:

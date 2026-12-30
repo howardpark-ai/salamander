@@ -6,8 +6,8 @@ removed, because open items are read on the board, not on this page. What is hel
 carry no trace of them; with a board that answers items for the open session, the title bar has no such button, the page
 has no sheet and no scrim, the Agents table has no count; the sidebar rows still carry no board count (the
 unread reply count is there); and the one reader of the data that stays, the New session page's board item picker, still lists the
-items of the live sessions. The page asks for the board only while the New session page is open, once a minute (the picker's data). The server side
-(api/board-items, board.py) is untouched: test_board_items.py.
+items of the live sessions. The page asks for the board only when the New session page is opened, one ask at a time, and on no timer. The server side
+(api/board-items, board.py): test_board_items.py.
 
 This module is also the shared harness of the browser tests: `stub` (api/sessions, api/overview and api/board-items as fixed
 answers installed before the page loads), `open_page`, `wait_for`, `CONTRAST`, and the fake sessions. Runs in a
@@ -97,9 +97,9 @@ def test_the_sources_carry_no_item_count_button_sheet_or_count():
 
 def test_the_one_reader_that_stays_is_still_in_the_script():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert 'fetch("api/board-items"' in js and "async function loadBoard()" in js
+    assert 'fetch("api/board-items"' in js and "function loadBoard()" in js
     assert "function sdItemRows()" in js and "board.sessions" in js and "rows: sdItemRows" in js
-    assert 'setInterval(() => { if (!document.hidden && !resting() && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);' in js and "const BOARD_MS = 60000;" in js
+    assert "BOARD_MS" not in js and "SalaLive?.on(\"board\"" not in js
 
 
 # ── the page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -177,30 +177,35 @@ window.__advance = (ms) => { for (const { fn, ms: every } of [...window.__iv.val
 })();"""
 
 
-def test_with_no_stream_the_page_asks_for_the_board_once_a_minute_while_the_new_session_page_is_open(served, browser):
+STATUS = "(document.querySelector('#sd-item-pick .ns-status') || {}).textContent || ''"
+
+
+def test_the_board_is_asked_only_as_the_new_session_page_opens_and_once_while_an_ask_is_out(served, browser):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": INTERVALS})
-    open_page(browser, served, f"#s={FAKE}")
+    open_page(browser, served, f"#s={FAKE}", gated=True)
     browser.wait_ready(CHAT_READY)
-    browser.evaluate("SalaLive.serving = () => false; ''")   # with a stream up the timer asks nothing (test_idle_requests_ui.py)
-    browser.evaluate("window.__advance(60000); ''")
+    browser.evaluate("SalaLive.serving = () => false; window.__advance(600000); ''")
     time.sleep(0.5)
-    assert browser.evaluate("window.__boardCalls") == 0   # a session's view asks for none: not with the load, not by the minute
+    assert browser.evaluate("window.__boardCalls") == 0   # a session's view asks for none: not with the load, not on any timer
     browser.evaluate("go('#side='); ''")
+    assert wait_for(browser, "window.__boardCalls === 1")
+    click(browser, "#sd-item-pick .ns-sum")
+    assert "Loading" in browser.evaluate(STATUS)
+    browser.evaluate(f"go('#s={FAKE}'); ''")
+    time.sleep(0.3)
+    browser.evaluate("go('#side='); ''")   # opened again while the first ask is out: it is shared
+    time.sleep(0.3)
+    assert browser.evaluate("window.__boardCalls") == 1
+    browser.evaluate("window.__releaseBoard(); ''")
     assert browser.evaluate(WAIT_BOARD)
-    time.sleep(2.0)   # the stream's first word on the board follows a read begun after it opened: a tick or two of the server later
-    opened = browser.evaluate("window.__boardCalls")
-    assert 1 <= opened <= 2   # as the New session page opens, and once more at its stream's first word
-    browser.evaluate("window.__advance(60000 - 1); ''")
+    assert wait_for(browser, "!document.querySelector('#sd-item-pick .ns-status')")
+    browser.evaluate("window.__advance(600000); ''")
     time.sleep(0.3)
-    assert browser.evaluate("window.__boardCalls") == opened
-    browser.evaluate("window.__advance(60000); ''")
-    time.sleep(0.3)
-    assert browser.evaluate("window.__boardCalls") == opened + 1   # the next minute: one
-    assert browser.evaluate("[...window.__iv.values()].some((v) => v.ms === 60000)")
-    # a failed poll changes nothing the page holds, and shows no error on the page
+    assert browser.evaluate("window.__boardCalls") == 1
+    # a failed ask keeps the list the page holds and says so beside it
     before = browser.evaluate("JSON.stringify(board.sessions)")
-    browser.evaluate("window.__boardFail = true; ''")
-    browser.evaluate("loadBoard()")
+    browser.evaluate("window.__boardFail = true; loadBoard()")
     assert browser.evaluate("JSON.stringify(board.sessions)") == before
+    assert "could not be read" in browser.evaluate(STATUS)
     assert browser.evaluate("document.body.textContent").count("503") == 0

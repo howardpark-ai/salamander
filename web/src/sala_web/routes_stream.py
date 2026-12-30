@@ -57,7 +57,7 @@ from . import tmuxio as T
 from . import transcript as TR
 from . import usagecard as UC
 from .appconst import SSE_RETRY_MS
-from .apphelpers import _err, ui_lang
+from .apphelpers import _err
 from .config import card_on, chat_session, config_path, path_prefix
 from .door import is_key_door
 from .notify import mark_viewed
@@ -80,7 +80,7 @@ NAME_MAX = 200
 SLOW_S = 60.0   # how old the answer of a topic with no file to watch may get before it is read again
 SESSION_TOPICS = ("dialog", "logincard", "usagecard", "thread")     # they need a pid
 CARD_TOPICS = ("quota", "credit", "spend", "bedrock")
-TOPICS = ("rows", "chat", "board", "config", "push", "gone", "outbox", "overview", "lane") + CARD_TOPICS + SESSION_TOPICS
+TOPICS = ("rows", "chat", "config", "push", "gone", "outbox", "overview", "lane") + CARD_TOPICS + SESSION_TOPICS
 OWNER_TOPICS = ("push", "gone", "logincard", "usagecard")
 ADMIN_TOPICS = CARD_TOPICS + ("lane",)     # the lane cards, API spend and a lane's page: access.ADMIN's answers
 CARD_SWITCH = {"logincard": "SALA_LOGIN_CARD", "usagecard": "SALA_USAGE_CARD"}
@@ -123,11 +123,6 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
     hub = LH.Hub()
     state = settings.sala_state_dir
     presence = notifier.presence
-
-    async def board_doc() -> object:
-        live = await run_in_threadpool(live_and_sleeping)
-        lang = await run_in_threadpool(ui_lang, st.prefs_path)
-        return await st.board.get([x.name for x in live], lang)
 
     async def chat_read() -> object:
         name = chat_session()
@@ -182,7 +177,6 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                          # the supersede log: a tap on one device turns the row to "Writing..." on the others
                          stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)),
                                         LH.file_stamp(state / RN.LOG_NAME, state / CSUP.FILE))),
-        "board": LH.Topic(board_doc, every=lambda d: 2.0 if d is not None and (d.get("refreshing") or d.get("pending")) else 60.0, push=True),
         "config": LH.Topic(config_doc, every=60.0, stamp=lambda: LH.file_stamp(config_path()), push=True),
         "push": LH.Topic(push_doc, every=60.0, stamp=lambda: LH.file_stamp(notifier.store.subs_path), owner=True),
     }

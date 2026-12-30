@@ -86,6 +86,7 @@ def access(headers):
 
 CALLS = {
     "items": lambda base: board.fetch_items(base, "t", "a-session"),
+    "items-batch": lambda base: board.fetch_batch(base, "t", ["a-session"]),
     "your-move": lambda base: yourmove.fetch_your_move(base, "t"),
     "requests": lambda base: promiselink._read_board("t", base),
     "projects": lambda base: projpick._send(f"{base}/client/projects", "GET", "t", None, 5),

@@ -1,6 +1,6 @@
 """GET /api/stream (routes_stream.py): the one stream a chat screen reads in place of its timers.
 
-Held, on the app served on a loopback port with no tmux (the pane, the login card's script and the board are stand-ins):
+Held, on the app served on a loopback port with no tmux (the pane and the login card's script are stand-ins):
   - every watched topic is said once at the open and once per change of its source, and nothing is said when nothing changed;
   - no stream, no read;
   - the server does not end a stream that the page holds;
@@ -44,7 +44,7 @@ from test_push import Browser, PushService, item
 FIX = Path(__file__).parent / "fixtures"
 EMPTY_PANE = (FIX / "capture-empty.txt").read_text()
 DIALOG_PANE = (FIX / "capture-dialog.txt").read_text()
-ALL = "rows,chat,board,config,push,dialog,logincard,usagecard"
+ALL = "rows,chat,config,push,dialog,logincard,usagecard"
 OWNER, OTHER = "owner@example.test", "trial@example.test"
 HEADER = "X-Test-Identity"
 FAST = 8.0     # the hub's clock: its periods (10 s to 60 s) pass in seconds
@@ -132,8 +132,7 @@ class Live:
         self.registry.write_text(json.dumps(self.record))
         self.screen = EMPTY_PANE
         self.card = {"card": None}
-        self.board = {"items": [], "note": "one"}
-        self.reads = {"board": 0, "logincard": 0}
+        self.reads = {"logincard": 0}
 
         async def pane_pid(_settings, pane_id):
             return pid
@@ -144,10 +143,6 @@ class Live:
         async def card_script(_settings, *args, stdin=None):
             self.reads["logincard"] += 1
             return 0, json.dumps(self.card)
-
-        async def board_get(*_a, **_kw):
-            self.reads["board"] += 1
-            return dict(self.board)
 
         monkeypatch.setattr(T, "pane_pid", pane_pid)
         monkeypatch.setattr(T, "capture", capture)
@@ -163,7 +158,6 @@ class Live:
         self.settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, sala_state_dir=tmp_path / "sala",
                                  tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
         self.app = create_app(self.settings)
-        monkeypatch.setattr(self.app.state.board, "get", board_get)
         self.presence: NF.Presence = self.app.state.notifier.presence
         from helpers_serve import serve_app
         self.server, self.server_thread, port = serve_app(self.app)
@@ -261,10 +255,6 @@ def test_each_source_says_its_topic_once_and_no_change_says_nothing(live):
     at = stream.mark()
     time.sleep(8)          # by the hub's clock over a minute: every source was read again
     assert stream.topics(at) == [], stream.events[at:]
-    assert live.reads["board"] >= 2
-
-    def board():
-        live.board = {"items": [], "note": "two"}
 
     def config():
         live.config.write_text("SALA_BRAND_SUFFIX=demo\n")
@@ -286,7 +276,6 @@ def test_each_source_says_its_topic_once_and_no_change_says_nothing(live):
     one_change(stream, "logincard", lambda: live.login_card("open"))
     one_change(stream, "usagecard", usagecard)
     one_change(stream, "config", config)
-    one_change(stream, "board", board, within=12)      # read again after 60 s, as the page did (7.5 s here)
     one_change(stream, "push", push)
     one_change(stream, "rows", lambda: live.registry.write_text(json.dumps({**live.record, "status": "waiting"})))
 
@@ -308,7 +297,7 @@ def test_a_reply_and_the_status_arrive_as_the_sessions_events(live):
 
 def test_no_stream_means_nothing_is_read(live):
     time.sleep(2)
-    assert live.reads == {"board": 0, "logincard": 0}
+    assert live.reads == {"logincard": 0}
     stream = live.open()
     opened(stream)
     stream.close()
@@ -364,7 +353,7 @@ def test_a_changed_word_carries_the_answer_of_its_route(live):
     version = next(d for n, d in stream.events if n == "version")
     assert set(version["carries"]) == set(ALL.split(",")) - {"push"}
     pid = live.pid
-    routes = {"rows": "/api/sessions", "chat": "/api/chat", "board": "/api/board-items", "config": "/api/config",
+    routes = {"rows": "/api/sessions", "chat": "/api/chat", "config": "/api/config",
               "dialog": f"/api/s/{pid}/dialog", "logincard": f"/api/s/{pid}/logincard", "usagecard": f"/api/s/{pid}/usagecard"}
     for topic, path in routes.items():
         status, want = route(live, path)
@@ -452,14 +441,15 @@ def test_a_stream_for_another_session_than_the_chats_carries_no_thread(live, mon
 
 
 def test_a_large_answer_comes_gzipped_to_a_page_that_takes_it(live):
-    live.board = {"items": [], "note": "demo " * 2000}
-    zipped = live.open(watch="board", extra="&z=1")
-    opened(zipped, "board")
-    bare = live.open(watch="board")
-    opened(bare, "board")
+    live.login_card("open")
+    live.card = {"card": {**live.card["card"], "note": "demo " * 2000}}
+    zipped = live.open(watch="logincard", extra="&z=1")
+    opened(zipped, "logincard")
+    bare = live.open(watch="logincard")
+    opened(bare, "logincard")
     words = {s: next(d for n, d in s.events if n == "changed") for s in (zipped, bare)}
     assert set(words[zipped]) == {"topic", "z"} and set(words[bare]) == {"topic", "doc"}
-    assert got(zipped, "board") == got(bare, "board") == live.board
+    assert got(zipped, "logincard") == got(bare, "logincard") == live.card
 
 
 def status_of(live: Live, path: str, headers: dict) -> int:
@@ -495,7 +485,6 @@ def test_no_answer_leaves_a_sign_in_that_has_ended(live, monkeypatch):
     opened(stream)
     monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "on")
     at = stream.mark()
-    live.board = {"items": [], "note": "two"}
     live.screen = DIALOG_PANE
     assert stream.ended.wait(6), stream.events[at:]
     assert "changed" not in stream.names(at), stream.events[at:]
@@ -524,28 +513,24 @@ def open_one(live: Live, which: str, headers: dict | None = None) -> Stream:
 def test_a_stream_ends_when_its_reader_stops_being_the_owner(live, monkeypatch, which):
     stream = open_one(live, which)
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")
-    live.board = {"items": [], "note": "two"}
     assert stream.ended.wait(6), stream.events
 
 
 def test_an_answer_the_guard_held_back_is_sent_when_its_topic_is_allowed_again(live, monkeypatch):
     monkeypatch.setattr(RS, "GUARD_S", 3600.0)     # only the check made before an answer goes is left
     on, real = [True], RS.card_on
-    monkeypatch.setattr(RS, "CARD_SWITCH", {**RS.CARD_SWITCH, "board": "DEMO_BOARD_SWITCH"})   # a switch the test can turn
-    monkeypatch.setattr(RS, "card_on", lambda name: on[0] if name == "DEMO_BOARD_SWITCH" else real(name))
-    stream = live.open(watch="board")
-    opened(stream, "board")
+    monkeypatch.setattr(RS, "CARD_SWITCH", {**RS.CARD_SWITCH, "config": "DEMO_CONFIG_SWITCH"})   # a switch the test can turn
+    monkeypatch.setattr(RS, "card_on", lambda name: on[0] if name == "DEMO_CONFIG_SWITCH" else real(name))
+    stream = live.open(watch="config")
+    opened(stream, "config")
     on[0] = False
-    at, reads = stream.mark(), live.reads["board"]
-    live.board = {"items": [], "note": "two"}
-    deadline = time.monotonic() + 20
-    while live.reads["board"] == reads and time.monotonic() < deadline:
-        time.sleep(0.1)
-    time.sleep(2)          # the new answer is read, and the stream has looked at it
-    assert live.reads["board"] > reads and stream.topics(at) == [], stream.events[at:]
+    at = stream.mark()
+    live.config.write_text("SALA_BRAND_SUFFIX=demo\n")
+    time.sleep(3)          # the new answer is read, and the stream has looked at it
+    assert stream.topics(at) == [], stream.events[at:]
     on[0] = True
-    assert stream.wait(lambda s: "board" in s.topics(at), timeout=4), stream.events[at:]
-    assert got(stream, "board") == live.board
+    assert stream.wait(lambda s: "config" in s.topics(at), timeout=4), stream.events[at:]
+    assert plain(got(stream, "config")) == plain(route(live, "/api/config")[1])
 
 
 @BOTH
@@ -575,7 +560,7 @@ def test_another_account_holds_no_stream_and_only_the_owner_s_page_is_asked(live
 def test_a_card_that_is_off_is_not_watched(live, monkeypatch):
     monkeypatch.setenv("SALA_LOGIN_CARD", "off")
     stream = live.open()
-    opened(stream, "rows,chat,board,config,push,dialog,usagecard")
+    opened(stream, "rows,chat,config,push,dialog,usagecard")
     time.sleep(1.5)
     assert "logincard" not in stream.topics() and live.reads["logincard"] == 0
 

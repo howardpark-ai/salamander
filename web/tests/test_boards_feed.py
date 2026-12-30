@@ -42,6 +42,8 @@ class Board:
                     return self._send(int(outer.mode), {"error": "no"})
                 if self.headers.get("Authorization") != f"Bearer {outer.token}":
                     return self._send(401, {"error": "bad token"})
+                if "items-batch" in self.path:
+                    return self._send(404, {"error": "no such read"})
                 self._send(200, {"items": outer.moves if "your-move" in self.path else outer.rows})
 
             def _send(self, code, body):

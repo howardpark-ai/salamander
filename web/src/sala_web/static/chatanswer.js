@@ -569,7 +569,6 @@ window.SalaAnswerFrame = (() => {
     waitSaid = now;
     said();
   });
-  window.SalaLive?.on("board", said);
   // a read is asked for: `rev` is the revision it is made at, and past the first read of a copy a new one asks the board, not the server's copy
   function askFor(it, e, rev) {
     if (rev !== undefined && rev !== e.rev && e.at) e.fresh = true;

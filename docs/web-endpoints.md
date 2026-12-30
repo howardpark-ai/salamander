@@ -218,9 +218,10 @@ none itself):
                                   "waiting": n}}}, waiting = the mover is the owner (without a mover: needs
                                   lists "decision" and the item is not held), the fields in brackets passed through
                                   from stackshot's one rule for an item that waits;
-                                  the last answer at once, one round of reads per
-                                  minute in the background (4 at a time, the live sessions only), kept in
-                                  state_dir/board-items.json (text only, never the token); "error" a plain string when
+                                  the last answer at once; read only when this is asked (no timer), a batch read, else
+                                  one per session, one request at a time, kept for SALA_WEB_BOARD_ITEMS_PERIOD seconds
+                                  (300) in state_dir/board-items.json (text only, never the token); ?wait=1 holds the
+                                  answer while a read runs (90 s at most); "error" a plain string when
                                   the board cannot be read
   GET  /api/v3/item/<key>         one board item for the v3 item panel (itempanel.py), <key> the item's number, ?ref=<the reference as written, for an item of another board>: {key, title, state,
                                   mover, needs, ask, step, brief, description, canvases: [{number, title, url}], updated} (a missing
@@ -279,8 +280,8 @@ none itself):
                                   so the page asks nothing for it. With no "doc" (the read failed, or a render through the view
                                   door) the page reads the route, as a page does with a server that sends none. A rows change is looked for every 2 s in the
                                   files the list is made of (and the list read every 10 s for what only tmux knows), and is said
-                                  at most once in 10 s. Topics: rows (/api/sessions), chat (/api/chat), board
-                                  (/api/board-items), config (/api/config), push (/api/push, owner), dialog, logincard (owner,
+                                  at most once in 10 s. Topics: rows (/api/sessions), chat (/api/chat),
+                                  config (/api/config), push (/api/push, owner), dialog, logincard (owner,
                                   switch) and usagecard (owner, switch) (each of these three needs pid), outbox (needs name, no
                                   pid), overview (/api/overview, looked for and limited as rows), lane (/api/lanes/<id>,
                                   owner, needs lane), thread (the chat session's newest page of /api/chat/thread; with that

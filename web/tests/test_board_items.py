@@ -1,13 +1,15 @@
 """GET /api/board-items: each live session's open stackshot items, read from stackshot's client API with this
-machine's token, served at once from the last good answer and refreshed in the background (swr.py, one round of reads a
-minute for the live sessions, four at a time), kept under the state dir as text only.
+machine's token, only when the route is asked: served at once from the last good answer and read again once it is a period
+old (swr.py, one round at a time, one request unanswered at a time: a batch read, else one per session), kept under the
+state dir as text only.
 
 What is held here: the parse (waiting = needs lists "decision" and the item is not held; held passed through; the item
 page's address from the shown id), the cache (answered at once, one round per TTL however many pages ask, a restart
 serving the saved answer while it refreshes once), the state file carrying no token, a missing token / a 401 / an
 unreachable server answered with a plain error string that carries no secret, a session whose read fails keeping its last
-answer, and the concurrency cap. The client API is a fake here; the real token file is never read (conftest points the
-defaults at missing files). The page's markers and sheet are test_board_items_ui.py's."""
+answer, one request at a time, the batch read and its fallbacks, and that nothing but the route reads the board. The
+client API is a fake here; the real token file is never read (conftest points the defaults at missing files). The page's
+markers and sheet are test_board_items_ui.py's."""
 
 import asyncio
 import json
@@ -15,11 +17,13 @@ import os
 import threading
 import time
 import urllib.error
+import urllib.parse
 
 import pytest
 from starlette.testclient import TestClient
 
 from sala_web import board as B
+from sala_web import routes_stream as RS
 from sala_web import sessions as S
 from sala_web import swr as SWR
 from sala_web.app import create_app
@@ -408,27 +412,11 @@ def test_a_session_whose_read_fails_keeps_its_last_answer(env, monkeypatch):
     assert got["fetchedAt"] > first["fetchedAt"]
 
 
-def test_at_most_four_reads_in_flight(tmp_path):
-    cfg = tmp_path / "stackshot"
-    cfg.mkdir()
-    (cfg / "client.token").write_text(TOKEN)
-    (cfg / "client.url").write_text(URL)
-    fake = FakeBoard(delay=0.05)
-    cache = B.BoardCache(cfg / "client.token", cfg / "client.url", WEB, None, fetch=fake)
+def test_one_read_in_flight_without_the_batch_route(tmp_path):
+    fake = FakeBoard(delay=0.02)
     names = [f"s{i}" for i in range(12)]
-
-    async def run():
-        first = await cache.get(names)
-        assert first["pending"] and first["refreshing"]
-        for _ in range(200):
-            await __import__("asyncio").sleep(0.02)
-            got = await cache.get(names)
-            if not got.get("refreshing"):
-                return got
-        raise AssertionError("never landed")
-
-    got = __import__("asyncio").run(run())
-    assert sorted(fake.calls) == sorted(names) and fake.max_inflight <= B.CONCURRENCY == 4 and fake.max_inflight >= 2
+    got, = asyncio.run(_landed(_cache(tmp_path, fetch=fake), names, "en"))
+    assert fake.calls == names and fake.max_inflight == 1
     assert set(got["sessions"]) == set(names)
 
 
@@ -447,7 +435,11 @@ async def _landed(cache, names, *langs):
     raise AssertionError("never landed")
 
 
-def test_an_unanswered_read_keeps_its_slot_until_the_server_can_no_longer_be_working(tmp_path, monkeypatch):
+def _no_batch(url, token, names):
+    raise B.NoBatch("stackshot has no batch read")
+
+
+def test_an_unanswered_read_is_waited_out_before_the_next(tmp_path, monkeypatch):
     sent, waits = [], []
 
     def urlopen(req, timeout):
@@ -458,16 +450,16 @@ def test_an_unanswered_read_keeps_its_slot_until_the_server_can_no_longer_be_wor
     monkeypatch.setattr(B.urllib.request, "urlopen", urlopen)
     assert B.ASK_TIMEOUT > 170   # the longest the board server has been seen to take
     monkeypatch.setattr(B, "ASK_TIMEOUT", 0.3)
-    got, = asyncio.run(_landed(_cache(tmp_path), [f"s{i}" for i in range(8)], "en"))
-    assert got["error"] == "stackshot unreachable (TimeoutError)" and waits == [0.3] * 8
-    assert sent[3] - sent[0] < 0.3 <= sent[4] - sent[0] + 0.01   # four go out, the fifth when a slot's time is over
+    got, = asyncio.run(_landed(_cache(tmp_path, batch=_no_batch), ["a", "b", "c"], "en"))
+    assert got["error"] == "stackshot unreachable (TimeoutError)" and waits == [0.3] * 3
+    assert sent[1] - sent[0] >= 0.29 and sent[2] - sent[1] >= 0.29
 
 
 def test_english_and_korean_are_never_read_at_once(tmp_path):
     fake = FakeBoard(delay=0.05)
     cache = _cache(tmp_path, fetch=lambda url, token, key, locale="en": fake(url, token, key))
     asyncio.run(_landed(cache, [f"s{i}" for i in range(8)], "en", "ko"))
-    assert len(fake.calls) == 16 and fake.max_inflight <= B.CONCURRENCY
+    assert len(fake.calls) == 16 and fake.max_inflight == 1
 
 
 def test_the_period_is_a_setting_with_five_minutes_as_the_default(env, monkeypatch):
@@ -543,3 +535,144 @@ def test_item_addresses_do_not_depend_on_the_board_name():
         assert B.item_url("https://stackshot.example/", shown) == "https://stackshot.example/items/25", shown
     assert B.item_href("board-tmp-box#3") == "board-tmp-box-3"
     assert B.item_href("g46") == "g46" and B.item_href("25") == "25"
+
+
+# one batch read for every session, and nothing read unless asked
+
+class _Reply:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return json.dumps(self.body).encode()
+
+
+def _server(monkeypatch, batch_status=None):
+    """urlopen answering both reads from ANSWERS; `batch_status["code"]` makes the batch route answer that HTTP status."""
+    seen = []
+
+    def urlopen(req, timeout):
+        seen.append(req.full_url[len(URL):])
+        path, _, query = seen[-1].partition("?")
+        keys = query.split("&")[0].removeprefix("key=")
+        if path == "/client/items":
+            return _Reply({"items": ANSWERS.get(urllib.parse.unquote_plus(keys), [])})
+        assert path == "/client/items-batch"
+        if batch_status and batch_status.get("code"):
+            raise urllib.error.HTTPError(req.full_url, batch_status["code"], "x", {}, None)
+        names = [urllib.parse.unquote(k) for k in keys.split(",")]
+        return _Reply({"items": {n: {"items": ANSWERS.get(n, [])} for n in names}, "taken": 1})
+
+    monkeypatch.setattr(B.urllib.request, "urlopen", urlopen)
+    return seen
+
+
+def test_one_batch_read_takes_every_session_with_each_name_encoded(tmp_path, monkeypatch):
+    seen = _server(monkeypatch)
+    got, = asyncio.run(_landed(_cache(tmp_path), ["demo", "a,b c"], "en"))
+    assert seen == ["/client/items-batch?key=demo,a%2Cb%20c"]
+    assert got["sessions"]["demo"]["waiting"] == 1 and got["sessions"]["a,b c"] == {"items": [], "waiting": 0}
+    seen.clear()
+    asyncio.run(_landed(_cache(tmp_path), ["demo"], "ko"))
+    assert seen == ["/client/items-batch?key=demo&locale=ko"]
+
+
+def test_more_than_a_hundred_sessions_are_asked_in_chunks(tmp_path, monkeypatch):
+    seen = _server(monkeypatch)
+    names = [f"s{i}" for i in range(B.BATCH_MAX + 1)]
+    got, = asyncio.run(_landed(_cache(tmp_path), names, "en"))
+    assert [u.count(",") + 1 for u in seen] == [B.BATCH_MAX, 1] and set(got["sessions"]) == set(names)
+
+
+def test_a_server_without_the_batch_route_is_asked_once_per_session(tmp_path, monkeypatch):
+    seen = _server(monkeypatch, {"code": 404})
+    got, = asyncio.run(_landed(_cache(tmp_path), ["demo", "demo-web"], "en"))
+    assert seen == ["/client/items-batch?key=demo,demo-web", "/client/items?key=demo", "/client/items?key=demo-web"]
+    assert got["sessions"]["demo"]["waiting"] == 1 and "error" not in got
+
+
+def test_a_batch_read_with_nothing_kept_yet_keeps_the_last_rows(tmp_path, monkeypatch):
+    status = {}
+    seen = _server(monkeypatch, status)
+    cache = _cache(tmp_path)
+
+    async def run():
+        first, = await _landed(cache, ["demo"], "en")
+        status["code"] = 503
+        cache._swr.expire()
+        got, = await _landed(cache, ["demo"], "en")
+        return first, got
+
+    first, got = asyncio.run(run())
+    assert got["sessions"] == first["sessions"] and got["fetchedAt"] == first["fetchedAt"]
+    assert got["error"] == "stackshot has no items kept yet (HTTP 503)"
+    assert all(u.startswith("/client/items-batch?") for u in seen)   # no per-session asks after a 503
+
+
+def test_two_openers_share_the_one_request_that_is_out(tmp_path):
+    calls, gate = [], threading.Event()
+
+    def batch(url, token, names):
+        calls.append(names)
+        assert gate.wait(10)
+        return {"items": {n: {"items": []} for n in names}}
+
+    cache = _cache(tmp_path, batch=batch)
+
+    async def run():
+        first = await cache.get(["demo"])
+        assert first["pending"] and first["refreshing"]
+        waiting = [asyncio.create_task(cache.get(["demo"], wait=True)) for _ in range(2)]
+        await asyncio.sleep(0.1)
+        assert not any(t.done() for t in waiting)
+        gate.set()
+        return await asyncio.gather(*waiting)
+
+    try:
+        got = asyncio.run(run())
+    finally:
+        gate.set()
+    assert calls == [["demo"]]
+    assert all("refreshing" not in g and set(g["sessions"]) == {"demo"} for g in got)
+
+
+def test_a_held_request_gives_up_on_a_slow_board_and_leaves_the_read_running(tmp_path, monkeypatch):
+    gate = threading.Event()
+
+    def batch(url, token, names):
+        assert gate.wait(10)
+        return {"items": {}}
+
+    monkeypatch.setattr(B, "WAIT_MAX", 0.1)
+
+    async def run():
+        cache = _cache(tmp_path, batch=batch)
+        got = await cache.get(["demo"], wait=True)
+        gate.set()
+        await cache._swr.settled(5)
+        return got
+
+    try:
+        got = asyncio.run(run())
+    finally:
+        gate.set()
+    assert got["refreshing"] is True and got["pending"] is True
+
+
+def test_nothing_but_the_picker_s_route_reads_the_board(env, monkeypatch):
+    app, fake, *_ = env
+    monkeypatch.setenv("SALA_CHAT_SESSION", "demo")
+    with TestClient(app) as c:
+        for path in ("/api/sessions", "/api/chat", "/api/chat"):
+            assert c.get(path).status_code == 200
+        time.sleep(0.5)
+        assert fake.calls == [] and not app.state.board._swr.running
+        c.get("/api/board-items?wait=1")
+    assert sorted(fake.calls) == ["demo", "demo-web", "gamma-harbor"]
+    assert "board" not in RS.TOPICS

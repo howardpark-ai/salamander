@@ -25,7 +25,8 @@ def routes(st, _live_and_sleeping, read_json_post, owned) -> list[Route]:
         # the live sessions' names are the keys the board knows them by (the pane name, as the sidebar lists them)
         live = await run_in_threadpool(_live_and_sleeping)   # a sleeping session still has its items
         lang = await run_in_threadpool(ui_lang, st.prefs_path)
-        return JSONResponse(await st.board.get([s.name for s in live], lang), headers={"Cache-Control": "no-store"})
+        wait = request.query_params.get("wait") == "1"       # the page's second ask: held while the board is being read
+        return JSONResponse(await st.board.get([s.name for s in live], lang, wait), headers={"Cache-Control": "no-store"})
 
     # One board item for the v3 item panel (itempanel.py); nothing in either page calls it yet. GET only (the router answers 405 to
     # the rest); the key is checked before it reaches a URL, so a bad one costs no request to the board.

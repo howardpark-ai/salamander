@@ -302,6 +302,7 @@ def test_an_empty_your_move_group_is_an_empty_strip_even_when_the_feed_has_rows(
     app, feed, stack = chat_app
     stack.your_move = []
     with TestClient(app) as c:
+        c.get("/api/board-items")   # the New session page's read: the chat asks the board for no items
         d = chat(c, expect=[])
     assert d["waiting"] == []
 
@@ -310,6 +311,7 @@ def test_the_read_failing_keeps_the_last_good_list_then_falls_back_to_the_feed(c
     app, feed, stack = chat_app
     stack.your_move = [move(i) for i in (3, 2, 1)]
     with TestClient(app) as c:
+        c.get("/api/board-items")   # the New session page's read: the chat asks the board for no items
         assert ids(chat(c, expect=["item#3", "item#2", "item#1"])["waiting"]) == ["item#3", "item#2", "item#1"]
         stack.your_move_reply = (502, "bad gateway")
         app.state.your_move._swr.expire()
@@ -324,6 +326,7 @@ def test_with_no_list_ever_read_the_strip_is_the_feeds(chat_app):
     app, feed, stack = chat_app
     stack.your_move_reply = (500, "boom")
     with TestClient(app) as c:
+        c.get("/api/board-items")   # the New session page's read: the chat asks the board for no items
         d = chat(c, expect=["item#1", "item#2"])
     assert [w["subject"] for w in d["waiting"]] == ["[x] feed 1", "[x] feed 2"]
 

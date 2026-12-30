@@ -326,7 +326,6 @@
       waits = now;
       paintOpen(true);
     });
-    window.SalaLive?.on("board", () => paintOpen(true));
     document.addEventListener("visibilitychange", () => { if (!document.hidden) paintOpen(); });
   }
   /* ---- the phone's tab bar: Chat, Overview, Jobs (owners) and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
