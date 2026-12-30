@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 110
+contract-version: 111
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -379,6 +379,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   in `SALA_NOTICE_VMS_FROM` reads a board's `get state-files` and sends the line to each VM session with `client.py
   message --fyi`. Both verbs exist; nothing changes on stackshot's side.
 - **110** — Wed Dec 30th 2026. New interface 50 (session state): with `SALA_SESSION_STATE=on` (off by default) the heartbeat posts each of this machine's sessions' mode, activity, since and window kind with `client.py post session-state`, and posts neither interface 38 nor interface 39. With the setting off nothing sala sends changes.
+- **111** — Wed Dec 30th 2026. Interface 50: `window` gains `startup` (a window before a session starts); every running session has a
+  row, one the CLI has not recorded included; `mode` is the running process's, never a record from before it started.
 
 ## How each entry reads
 
@@ -1439,14 +1441,18 @@ With it on, this is all the heartbeat posts: interfaces 38 and 39 are written on
   is sent. The server takes the machine from the key; the body names none. It refuses the machine token, a body with any
   other field or value, and a board whose entry does not set `session_state = true`.
 - **The body.** `{"schema": 1, "written": <epoch s>, "sessions": {"<name>": {"mode", "activity", "since", "window"}}}`.
-  `mode`: `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`, `dontAsk` or `unknown` (the last one the transcript
-  records; `unknown` for any other, and asleep). `activity`: `working` (the CLI's `busy`, and `waiting`), `idle` (`idle`,
-  `shell`), `asleep` or `unknown` (any other
-  status). `since`: epoch seconds or null, when the CLI's status last changed, or when the session went to
-  sleep. `window`: `none`, `permission`, `question`, `other` or `unknown` (read from the pane; `unknown` for a screen that
-  cannot be read or is not recognised, a parked pane and a sleeper).
-- **Which sessions.** This box's live registry rows. Left out: a name two rows hold, a name outside
-  `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a session with no pane that is not asleep, and a sleeper moved to a VM.
+  `mode`: `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`, `dontAsk` or `unknown`, the running process's: the
+  mode words in the footer under the input box; else the last one in a transcript record written since the process
+  started; else the one its command line names (`--permission-mode`, `--dangerously-skip-permissions`); else `unknown`, as
+  for a sleeper and a `startup` window. `activity`: `working` (the CLI's `busy`, and `waiting`), `idle` (`idle`,
+  `shell`), `asleep` or `unknown` (any other status, and a session the CLI has not recorded). `since`: epoch seconds or null,
+  when the CLI's status last changed, when the session went to sleep, or for a `startup` window the CLI has not recorded
+  when the process started. `window`: `none`, `permission`, `question`, `other`, `startup` (the folder-trust question, asked
+  before a session starts, and any other window a session the CLI has not recorded stands at) or `unknown` (read from the pane; `unknown` for a screen that cannot be read or is not
+  recognised, a parked pane and a sleeper).
+- **Which sessions.** This box's live registry rows, one row for every one that runs (a pane the CLI registry lists, else
+  a `claude` under the tmux session of that name, never a `-p` / `--print` one) or sleeps. Left out: a name two rows hold, a name outside
+  `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a session that neither runs nor sleeps, and a sleeper moved to a VM.
 - **When.** At most once a minute when `sessions` changed, else every five minutes (from 270 s, so a 5-minute timer does
   not miss a beat). A post that failed, an unknown verb or a refusal included, is not tried again for five minutes and
   costs one line in `salamander-session-state.log`. It goes with a heartbeat run: something has to run one each minute for

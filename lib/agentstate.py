@@ -62,7 +62,10 @@ OFF_WORDS = ("off", "0", "no", "false")
 # the session report: its values, and its limits
 MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk", "unknown")
 ACTIVITY = {"busy": "working", "waiting": "working", "idle": "idle", "shell": "idle"}     # the CLI registry's status; a sleeper is "asleep", any other status "unknown"
-WINDOWS = ("none", "permission", "question", "other", "unknown")
+WINDOWS = ("none", "permission", "question", "other", "startup", "unknown")
+# the mode words Claude Code draws under the input box, each after its mark
+FOOTER_MODES = {"bypass permissions": "bypassPermissions", "accept edits": "acceptEdits", "auto mode": "auto",
+                "plan mode": "plan", "manual mode": "default", "don't ask": "dontAsk"}
 REPORT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 CONVERSATION = re.compile(r"[0-9a-fA-F-]{36}")
 REPORT_GAP = 60                # a change is sent at most this often, in seconds
@@ -71,7 +74,7 @@ REPORT_SLACK = 30              # an unchanged report this close to REPORT_ALIVE 
 REPORT_LOG = "salamander-session-state.log"
 REPORT_SENT = "salamander-session-state.sent"
 AGENT_KEY = re.compile(r"ssk_[A-Za-z0-9_-]{43}")      # an agent key as the board issues it
-MODE_TAILS = (256 << 10, 4 << 20)     # how much of a transcript's end is read for its last permission mode
+MODE_TAILS = (256 << 10, 4 << 20)     # how much of a transcript's end is read for the running process's permission mode
 FOOTER_ROWS = 20               # the most non-blank lines taken for a footer under the input box
 
 
@@ -341,9 +344,55 @@ def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_
 
 
 # ---- the session report --------------------------------------------------------------------------------------------------------
-def permission_mode(sid: str, roots: list) -> str:
-    """The permission mode the conversation's transcript records last (a "permission-mode" line or a user line of the main thread), as one of MODES."""
-    if not CONVERSATION.fullmatch(sid or ""):
+def _mode(value) -> str:
+    """A mode as the CLI names it, as one of MODES."""
+    if value == "manual":      # the CLI's newer name for "default"
+        return "default"
+    return value if isinstance(value, str) and value in MODES else "unknown"
+
+
+def _record(raw: bytes) -> dict:
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _written_at(d: dict) -> float | None:
+    """The epoch of a transcript record's `timestamp`, or None when it has none."""
+    try:
+        return calendar.timegm(time.strptime(str(d.get("timestamp"))[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _mode_since(lines: list, started: float) -> str | None:
+    """The last mode in `lines` if it was written after `started`, "unknown" if it is not shown to be, None if `lines` cannot say.
+    A "permission-mode" line has no time of its own: it takes the one of the last timed record before it (the file is only appended to)."""
+    found = None
+    for raw in reversed(lines):
+        if found is None:
+            if b'"permissionMode"' not in raw:
+                continue
+            d = _record(raw)
+            if d.get("type") not in ("permission-mode", "user") or d.get("isSidechain") or "permissionMode" not in d:
+                continue
+            found = _mode(d["permissionMode"])
+        elif b'"timestamp"' not in raw:
+            continue
+        else:
+            d = _record(raw)
+        at = _written_at(d)
+        if at is not None:
+            return found if at >= started else "unknown"
+    return None
+
+
+def permission_mode(sid: str, roots: list, started: float | None) -> str:
+    """The permission mode the conversation's transcript records last (a "permission-mode" line or a user line of the main thread), as one of MODES: only
+    one written since the running process started (`started`, epoch s). "unknown" with no such record or no start time."""
+    if started is None or not CONVERSATION.fullmatch(sid or ""):
         return "unknown"
     for root in roots:
         for path in glob.glob(os.path.join(glob.escape(root), "*", sid + ".jsonl")):
@@ -354,20 +403,40 @@ def permission_mode(sid: str, roots: list) -> str:
                         lines = f.read().split(b"\n")
                 except OSError:
                     return "unknown"
-                for raw in reversed(lines):
-                    if b'"permissionMode"' not in raw:
-                        continue
-                    try:
-                        d = json.loads(raw)
-                    except ValueError:
-                        continue
-                    if isinstance(d, dict) and d.get("type") in ("permission-mode", "user") and not d.get("isSidechain") and "permissionMode" in d:
-                        m = d["permissionMode"]
-                        if m == "manual":      # the CLI's newer name for "default"
-                            return "default"
-                        return m if isinstance(m, str) and m in MODES else "unknown"
+                mode = _mode_since(lines, started)
+                if mode is not None:
+                    return mode
             return "unknown"
     return "unknown"
+
+
+def _launch_mode(argv: list) -> str:
+    """The mode the command line names, "" when it names none."""
+    if "--" in argv:
+        argv = argv[:argv.index("--")]
+    if "--dangerously-skip-permissions" in argv:
+        return "bypassPermissions"
+    named = ""
+    for i, word in enumerate(argv):
+        if word == "--permission-mode":
+            named = _mode(argv[i + 1]) if i + 1 < len(argv) else ""
+        elif word.startswith("--permission-mode="):
+            named = _mode(word.partition("=")[2])
+    return "" if named == "unknown" else named
+
+
+def process_facts(pid: int) -> tuple[float | None, str]:
+    """(when the process started, epoch s; the mode its command line names). (None, "") where /proc does not say. Nothing else of the command line is kept."""
+    try:
+        with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as f:
+            ticks = int(f.read().rsplit(")", 1)[1].split()[19])
+        with open("/proc/stat", encoding="ascii", errors="replace") as f:
+            boot = next(int(ln.split()[1]) for ln in f if ln.startswith("btime "))
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            argv = f.read().decode("utf-8", "replace").split("\0")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None, ""
+    return boot + ticks / os.sysconf("SC_CLK_TCK"), _launch_mode(argv)
 
 
 _CURSOR_ROW = re.compile(r"^[ │┃|]*❯ *[1-9]\. ")
@@ -375,23 +444,61 @@ _OPTION_ROW = re.compile(r"^[ │┃|]*(?:❯ *)?[1-9]\. +")
 _FOOTER = re.compile(r"(?i)esc to (?:cancel|close|go back|exit|dismiss)|enter to (?:select|confirm|continue|submit)|press enter|any key to continue|showing detailed transcript")
 _FREE_ROW = re.compile(r"^[ │┃|]*(?:❯ *)?[1-9]\. +(?:\[[ ✔xX]\] +)?(?:Type something|Chat about this)")
 _ASKS = re.compile(r"^[ │┃|]*(?:Do you want to|Allow )[^?]*\?")
+_TRUST_TITLE = re.compile(r"(?:Do you trust the files in this folder\?|Quick safety check: Is this a project you created or one you trust|Trust this folder\?$)")
+_TRUST_YES = re.compile(r"(?:❯ *)?(?:[1-9]\. +)?Yes, (?:proceed|I trust this folder)$")
+_TRUST_NO = re.compile(r"(?:❯ *)?(?:[1-9]\. +)?No, exit$")
+_TRUST_FOOTER = re.compile(r"(?i)esc to (?:cancel|exit)|enter to confirm")
+_MODE_LINE = re.compile(r"\s*(?:⏵⏵|⏸) (%s) on\b" % "|".join(FOOTER_MODES))
+
+
+def _lines(screen: str) -> list:
+    return [ln.replace("\u00a0", " ").rstrip() for ln in screen.split("\n")]
+
+
+def _rules(lines: list) -> list:
+    return [i for i, ln in enumerate(lines) if ln.startswith("───")]     # column 0: a box quoted in the conversation is indented
+
+
+def _under_input_box(lines: list) -> list | None:
+    """The non-blank lines under the input box of a screen that ends in one, else None."""
+    rules = _rules(lines)
+    if len(rules) < 2:
+        return None
+    first = lines[rules[-2] + 1]
+    under = [ln for ln in lines[rules[-1] + 1:] if ln]
+    return under if first.startswith(("❯", "!")) and not _CURSOR_ROW.match(first) and len(under) <= FOOTER_ROWS else None
+
+
+def footer_mode(screen: str | None) -> str:
+    """The mode the footer under the input box names, else "unknown". Words elsewhere on the screen are the conversation's and never count; a footer
+    with no mode words says nothing (a hint can stand in their place in any mode)."""
+    for ln in _under_input_box(_lines(screen or "")) or []:
+        if m := _MODE_LINE.match(ln):
+            return FOOTER_MODES[m.group(1)]
+    return "unknown"
+
+
+def _trust_question(dialog: list) -> bool:
+    """The folder-trust question, which Claude Code asks before a session starts: its title, its two answers and a footer as the last line."""
+    words = [ln.strip(" │┃|") for ln in dialog if ln.strip(" │┃|╭╮╰╯─")]
+    return (bool(words) and bool(_TRUST_FOOTER.search(words[-1])) and any(_TRUST_TITLE.match(w) for w in words)
+            and any(_TRUST_YES.match(w) for w in words) and any(_TRUST_NO.match(w) for w in words))
 
 
 def window_kind(screen: str | None) -> str:
     """The window standing open on a pane's screen (`capture-pane -p` text), as one of WINDOWS. "none" only for a screen that ends in the input box and shows no
-    sign of a window; a screen that cannot be read, or one not recognised, is "unknown"."""
+    sign of a window; "startup" for the folder-trust question; a screen that cannot be read, or one not recognised, is "unknown"."""
     if screen is None:
         return "unknown"
-    lines = [ln.replace("\u00a0", " ").rstrip() for ln in screen.split("\n")]
+    lines = _lines(screen)
     shown = [ln for ln in lines if ln]
     if not shown:
         return "unknown"
-    rules = [i for i, ln in enumerate(lines) if ln.startswith("───")]     # column 0: a box quoted in the conversation is indented
-    if len(rules) > 1:
-        top, bottom = rules[-2], rules[-1]
-        first = lines[top + 1]
-        if first.startswith(("❯", "!")) and not _CURSOR_ROW.match(first) and sum(1 for ln in lines[bottom + 1:] if ln) <= FOOTER_ROWS:
-            return "unknown" if any(_CURSOR_ROW.match(ln) or _FOOTER.search(ln) for ln in lines) else "none"
+    rules = _rules(lines)
+    if _under_input_box(lines) is not None:
+        return "unknown" if any(_CURSOR_ROW.match(ln) or _FOOTER.search(ln) for ln in lines) else "none"
+    if _trust_question(lines[rules[-1] + 1:] if rules else lines):
+        return "startup"
     footer = " ".join(shown[-2:])
     cursor = any(_CURSOR_ROW.match(ln) for ln in lines)
     if not (_FOOTER.search(footer) or (cursor and _OPTION_ROW.match(shown[-1]))):
@@ -441,10 +548,56 @@ def screens(socket: str):
     return read
 
 
-def session_report(rows: list, panes: list, now: float, roots: list, read, moving: str = "") -> dict:
-    """The report: {"schema", "written", "sessions": {name: {"mode", "activity", "since", "window"}}} for this machine's own registered sessions, live or asleep.
-    Left out: a name two rows hold or that is no name, a session with no pane that is not asleep, and a sleeper moved to a VM (`moving`, the move marks: that
-    machine reports it). `since` is when the pane's status last changed, or when it went to sleep: null when neither is recorded."""
+def _print_mode(pid: int) -> bool:
+    """Whether the process is a `claude -p` / `--print` run: a helper a session or a script starts, never the session itself."""
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            argv = f.read().split(b"\0")
+    except OSError:
+        return True       # gone, or not to be told apart from a helper
+    if b"--" in argv:
+        argv = argv[:argv.index(b"--")]
+    return b"-p" in argv or b"--print" in argv
+
+
+def unrecorded(socket: str):
+    """tmux session name → {"tmux", "pid"} of the claude running under a pane of that name, a print-mode one apart, else None. For a session the CLI
+    registry does not list (one still at a startup question has no record there)."""
+    panes: dict = {}
+    running: list = []
+    try:
+        out = subprocess.run(["tmux", "-S", socket, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_pid}\t#{session_name}"],
+                             capture_output=True, text=True, errors="replace", timeout=5, check=True).stdout
+        for ln in out.splitlines():
+            pane, pid, name = ln.split("\t", 2)
+            panes.setdefault(name, []).append((pane, int(pid)))
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                with open("/proc/%s/comm" % d, encoding="utf-8", errors="replace") as f:
+                    if f.read().strip() == "claude":
+                        running.append(int(d))
+            except OSError:
+                pass
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return lambda name: None
+
+    def find(name: str) -> dict | None:
+        for pane, root in panes.get(name, ()):
+            for pid in sorted(running):       # the oldest first: a claude it started itself is younger
+                if _descends(pid, root) and not _print_mode(pid):
+                    return {"tmux": pane, "pid": pid}
+        return None
+    return find
+
+
+def session_report(rows: list, panes: list, now: float, roots: list, read, moving: str = "", find=lambda name: None, facts=process_facts) -> dict:
+    """The report: {"schema", "written", "sessions": {name: {"mode", "activity", "since", "window"}}} for this machine's own registered sessions, running or asleep.
+    A running session has a row whether or not the CLI registry lists it (`find`, `unrecorded`); one it has no record of that stands at a window is at "startup". `mode` is the running process's: the footer's words, else a
+    transcript record written since it started, else its command line (`facts`, `process_facts`). Left out: a name two rows hold or that is no name, a session
+    that neither runs nor sleeps, and a sleeper moved to a VM (`moving`, the move marks: that machine reports it). `since` is when the pane's status last
+    changed, when it went to sleep, or for a startup window when the process started: null when none is recorded."""
     live = [r for r in rows if isinstance(r, dict) and r.get("state") == "live" and isinstance(r.get("name"), str)]
     names = [r["name"] for r in live]
     sessions: dict = {}
@@ -453,15 +606,29 @@ def session_report(rows: list, panes: list, now: float, roots: list, read, movin
         if names.count(name) > 1 or not REPORT_NAME.fullmatch(name):
             continue
         tr = [t.get("id") for t in (r.get("transcripts") or []) if isinstance(t, dict) and t.get("id")]
-        p = find_pane({name}, set(tr), panes)
+        listed = find_pane({name}, set(tr), panes)
+        p = listed or find(name)
         if p:
-            activity = ACTIVITY.get(str(p.get("status") or ""), "unknown")
+            status = str(p.get("status") or "")
             changed = p.get("since")
             since = int(changed / 1000) if isinstance(changed, (int, float)) and changed > 0 else None
-            window = window_kind(read(p))
-            if p.get("status") == "waiting" and window == "none":      # the CLI says a window is open
+            screen = read(p)
+            window = window_kind(screen)
+            if status == "waiting" and window == "none":      # the CLI says a window is open
                 window = "unknown"
-            mode = permission_mode(p.get("sessionId") or "", roots)
+            # the CLI records a session once it is past its startup windows: with no record, any window it stands at is one of them
+            if window == "other" and not listed and not any(x.get("pid") == p.get("pid") for x in panes):
+                window = "startup"
+            started, launched = facts(int(p.get("proc") or p.get("pid") or 0))
+            mode = footer_mode(screen)
+            if mode == "unknown":
+                mode = permission_mode(p.get("sessionId") or "", roots, started)
+            if mode == "unknown":
+                mode = launched or "unknown"
+            if window == "startup":      # no conversation yet: no mode is in force
+                mode = "unknown"
+                since = since if since is not None or started is None else int(started)
+            activity = ACTIVITY.get(status, "unknown")
         elif r.get("sleeping") and not (moving and any(os.path.exists(os.path.join(moving, str(i))) for i in tr)):
             activity, since, window, mode = "asleep", _iso_epoch(r["sleeping"]), "unknown", "unknown"
         else:
@@ -498,7 +665,8 @@ def publish_sessions(E: dict, letter: str, rows: list, panes: list, mode: str, n
             return ""
         now = time.time() if now is None else now
         roots = [os.path.expanduser(x) for x in str(E.get("HB_AS_ROOTS", "")).split(":") if x] or [os.path.expanduser("~/.claude/projects")]
-        doc = session_report(rows, panes, now, roots, screens(E.get("HB_SS_TMUX", "")), E.get("HB_SS_MOVING", ""))
+        sock = E.get("HB_SS_TMUX", "")
+        doc = session_report(rows, panes, now, roots, screens(sock), E.get("HB_SS_MOVING", ""), find=unrecorded(sock))
         if mode == "dry":
             return "session-state: %d sessions" % len(doc["sessions"])
         sent = os.path.join(log_dir, REPORT_SENT)

@@ -7,7 +7,9 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -39,8 +41,29 @@ def pane(name: str, status: str = "busy", sid: str = SID, **more) -> dict:
             "since": (NOW - 90) * 1000, "at": (NOW - 5) * 1000, "title": WORDS, **more}
 
 
-def report(tmp_path, rows, panes, shown: str | None = None, moving: str = "") -> dict:
-    return AS.session_report(rows, panes, NOW + 0.7, [str(tmp_path)], lambda p: shown, moving)
+STARTED = NOW - 500          # when the running process started, unless a test says otherwise
+
+
+RULE = "─" * 60
+BOX = f"{RULE}\n❯ \n{RULE}\n  ? for shortcuts\n"
+
+
+def footed(line: str) -> str:
+    return f"{RULE}\n❯ \n{RULE}\n  {line}\n"
+
+
+def report(tmp_path, rows, panes, shown: str | None = None, moving: str = "", launched: str = "",
+           find=lambda name: None) -> dict:
+    return AS.session_report(rows, panes, NOW + 0.7, [str(tmp_path)], lambda p: shown, moving,
+                             find=find, facts=lambda pid: (STARTED, launched))
+
+
+def stamp(t: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+
+
+def turn(mode, at: int = NOW - 100, **more) -> dict:
+    return {"type": "user", "permissionMode": mode, "timestamp": stamp(at), **more}
 
 
 def transcript(tmp_path, *lines: dict, sid: str = SID) -> None:
@@ -49,7 +72,7 @@ def transcript(tmp_path, *lines: dict, sid: str = SID) -> None:
 
 
 def test_the_body_holds_these_fields_and_no_words(tmp_path):
-    transcript(tmp_path, {"type": "user", "permissionMode": "plan", "message": {"content": WORDS}},
+    transcript(tmp_path, turn("plan", message={"content": WORDS}),
                {"type": "ai-title", "title": WORDS})
     got = report(tmp_path, [row("d1")], [pane("d1", "waiting")], screen("capture-dialog.txt"))
     assert got == {"schema": 1, "written": NOW, "sessions": {
@@ -60,7 +83,7 @@ def test_the_body_holds_these_fields_and_no_words(tmp_path):
 def test_the_value_lists():
     assert AS.MODES == ("default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk", "unknown")
     assert set(AS.ACTIVITY.values()) == {"working", "idle"}       # "asleep" is a sleeper's
-    assert AS.WINDOWS == ("none", "permission", "question", "other", "unknown")
+    assert AS.WINDOWS == ("none", "permission", "question", "other", "startup", "unknown")
 
 
 @pytest.mark.parametrize("status,activity", [("busy", "working"), ("waiting", "working"), ("idle", "idle"),
@@ -91,7 +114,7 @@ def test_two_rows_of_one_name_and_a_retired_row_are_left_out(tmp_path):
                                            ("dontAsk", "dontAsk"), ("manual", "default"), (WORDS, "unknown"),
                                            (["x"], "unknown")])
 def test_mode_is_of_the_list(tmp_path, recorded, sent):
-    transcript(tmp_path, {"type": "permission-mode", "permissionMode": "plan"},
+    transcript(tmp_path, turn("plan"), {"type": "permission-mode", "permissionMode": "plan"},
                {"type": "permission-mode", "permissionMode": recorded},
                {"type": "permission-mode", "permissionMode": "plan", "isSidechain": True},
                {"type": "assistant", "permissionMode": "plan"})
@@ -99,8 +122,114 @@ def test_mode_is_of_the_list(tmp_path, recorded, sent):
 
 
 def test_mode_is_unknown_with_no_record(tmp_path):
-    assert AS.permission_mode(SID, [str(tmp_path)]) == "unknown"
-    assert AS.permission_mode("../*", [str(tmp_path)]) == "unknown"
+    assert AS.permission_mode(SID, [str(tmp_path)], STARTED) == "unknown"
+    assert AS.permission_mode("../*", [str(tmp_path)], STARTED) == "unknown"
+
+
+def mode_of(tmp_path, shown: str | None = None, launched: str = "") -> str:
+    return report(tmp_path, [row("a")], [pane("a", "idle")], shown, launched=launched)["sessions"]["a"]["mode"]
+
+
+def test_relaunched_with_no_turn_since(tmp_path):
+    transcript(tmp_path, turn("auto", STARTED - 60), {"type": "permission-mode", "permissionMode": "auto"})
+    assert mode_of(tmp_path, footed("⏵⏵ bypass permissions on (shift+tab to cycle)")) == "bypassPermissions"
+    assert mode_of(tmp_path, launched="bypassPermissions") == "bypassPermissions"      # no screen to read
+    assert mode_of(tmp_path) == "unknown"                                              # the old record is never used
+
+
+def test_the_footer_beats_the_transcript_and_the_launch(tmp_path):
+    transcript(tmp_path, turn("auto", STARTED + 60))
+    assert mode_of(tmp_path, footed("⏸ plan mode on · ← for agents"), "bypassPermissions") == "plan"
+    assert mode_of(tmp_path, None, "bypassPermissions") == "auto"                      # the record beats the launch
+
+
+def test_a_record_with_no_time_counts_after_one_the_process_wrote(tmp_path):
+    transcript(tmp_path, turn("auto", STARTED - 60), {"type": "system", "timestamp": stamp(STARTED + 5)},
+               {"type": "permission-mode", "permissionMode": "plan"})
+    assert mode_of(tmp_path) == "plan"
+
+
+@pytest.mark.parametrize("line,mode", [
+    ("⏵⏵ bypass permissions on", "bypassPermissions"), ("⏵⏵ accept edits on (shift+tab to cycle)", "acceptEdits"),
+    ("⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt", "auto"), ("⏸ plan mode on", "plan"),
+    ("⏸ manual mode on · ← for agents", "default"), ("⏵⏵ don't ask on", "dontAsk"),
+    # no mode words: the hint line stands in every mode, so it says nothing
+    ("? for shortcuts", "unknown"), ("! for shell mode", "unknown"), ("the words auto mode on", "unknown"),
+])
+def test_the_footer_s_mode_words(tmp_path, line, mode):
+    assert mode_of(tmp_path, footed(line)) == mode
+
+
+def test_mode_words_in_the_conversation_never_count(tmp_path):
+    quoted = f"● a reply\n  ⏵⏵ bypass permissions on\n  {RULE}\n  ❯ \n  {RULE}\n  ⏵⏵ bypass permissions on\n"
+    assert mode_of(tmp_path, quoted + footed("? for shortcuts")) == "unknown"
+    assert mode_of(tmp_path, quoted) == "unknown"
+
+
+def test_stuck_at_a_startup_window(tmp_path):
+    never = row("a", transcripts=[])
+    found = {"tmux": "%1", "pid": 7}
+    got = report(tmp_path, [never], [], TRUST, find=lambda name: found if name == "a" else None)
+    assert got["sessions"] == {"a": {"mode": "unknown", "activity": "unknown", "since": STARTED, "window": "startup"}}
+    assert report(tmp_path, [never], [], TRUST)["sessions"] == {}                      # nothing runs: no row
+
+
+def test_a_running_session_the_cli_has_not_recorded_has_a_row(tmp_path):
+    got = report(tmp_path, [row("a", transcripts=[], sleeping="2027-01-01T00:00:00Z")], [], None,
+                 find=lambda name: {"tmux": "%1", "pid": 7})
+    assert got["sessions"] == {"a": {"mode": "unknown", "activity": "unknown", "since": None, "window": "unknown"}}
+
+
+def test_an_unrecorded_session_at_any_window_is_at_startup(tmp_path):
+    asked = f"{RULE}\n Some warning\n ❯ 1. Yes\n   2. No\n\n Enter to confirm · Esc to cancel\n"
+    assert AS.window_kind(asked) == "other"
+
+    def said(panes, shown):
+        got = report(tmp_path, [row("a", transcripts=[])], panes, shown, launched="plan",
+                     find=lambda name: {"tmux": "%1", "pid": 7})["sessions"]["a"]
+        return got["window"], got["mode"]
+
+    assert said([], asked) == ("startup", "unknown")
+    assert said([], BOX) == ("none", "plan") and said([], "$ ls\n") == ("unknown", "plan")
+    assert said([pane("a", pid=8)], asked) == ("other", "plan")           # the CLI has recorded it: it got past startup
+    assert said([pane("b", pid=7, sid="2" * 36)], asked) == ("other", "plan")    # recorded under another name
+
+
+def test_the_running_process_s_start_and_launch_mode():
+    for flags, mode in ((["--permission-mode", "plan"], "plan"), (["--permission-mode=manual"], "default"),
+                        (["--permission-mode", "auto", "--dangerously-skip-permissions"], "bypassPermissions"),
+                        (["--permission-mode", WORDS], ""), ([], "")):
+        child = subprocess.Popen(["python3", "-c", "import time; time.sleep(30)", *flags])
+        try:
+            started, launched = AS.process_facts(child.pid)
+            assert launched == mode and abs(started - time.time()) < 5
+        finally:
+            child.kill()
+            child.wait()
+    assert AS.process_facts(0) == (None, "")
+
+
+@pytest.mark.skipif(not (shutil.which("tmux") and Path("/proc/self/stat").exists()), reason="needs tmux and /proc")
+def test_a_running_claude_is_found_in_its_tmux_session(tmp_path):
+    fake = tmp_path / "claude"
+    shutil.copy(os.path.realpath("/bin/sh"), fake)      # a shell: it waits for a line, under its copy's name
+    sock = str(tmp_path / "s")
+    tmux = ["tmux", "-S", sock, "-f", "/dev/null"]
+    try:
+        subprocess.run([*tmux, "new-session", "-d", "-s", "a", f"{fake} -c 'read x'; true"], check=True)
+        subprocess.run([*tmux, "new-session", "-d", "-s", "b", "sleep 30"], check=True)
+        find = AS.unrecorded(sock)
+        for _ in range(100):
+            got = find("a")
+            if got:
+                break
+            time.sleep(0.05)
+            find = AS.unrecorded(sock)
+        assert got and os.readlink(f"/proc/{got['pid']}/exe") == str(fake)
+        assert AS.screens(sock)(got) is not None
+        assert find("b") is None and find("c") is None
+    finally:
+        subprocess.run([*tmux, "kill-server"], capture_output=True)
 
 
 def test_since_is_when_the_status_changed_never_the_last_write(tmp_path):
@@ -119,8 +248,10 @@ def test_a_sleeper_and_one_moved_to_a_vm(tmp_path):
     assert report(tmp_path, rows, [], moving=str(moving))["sessions"] == {}
 
 
-RULE = "─" * 60
-BOX = f"{RULE}\n❯ \n{RULE}\n  ? for shortcuts\n"
+TRUST = (f"$ claude\n{RULE}\n Trust this folder?\n\n /w/demo\n\n Some words about it.\n\n ❯ No, exit\n"
+         "   Yes, I trust this folder\n\n Enter to confirm · esc to cancel\n")
+TRUST_BOXED = ("╭──────────────╮\n│ Do you trust the files in this folder? │\n│ /w/demo │\n│ ❯ 1. Yes, proceed │\n"
+               "│   2. No, exit │\n╰──────────────╯\n  Enter to confirm · Esc to exit\n")
 
 
 @pytest.mark.parametrize("shown,kind", [
@@ -135,6 +266,11 @@ BOX = f"{RULE}\n❯ \n{RULE}\n  ? for shortcuts\n"
     (screen("capture-overlay-model-picker.txt"), "other"),
     (screen("capture-overlay-history-search.txt"), "other"),
     (screen("capture-overlay-transcript.txt"), "other"),
+    (TRUST, "startup"),
+    (TRUST_BOXED, "startup"),
+    # the question quoted above an input box, or in another window, is no startup window
+    (TRUST.replace(RULE, "  " + RULE) + BOX, "unknown"),
+    (f"{RULE}\n Trust this folder?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n", "other"),
     # a window over an input box left under it, and one not recognised: never "none"
     (f"Teach auto mode?\n ❯ 1. Yes\n   2. Not now\n\n Enter to confirm · Esc to cancel\n{BOX}", "unknown"),
     ("A window nobody knows\n  [ OK ]\n", "unknown"),
@@ -316,3 +452,24 @@ def test_the_heartbeat_posts_the_report_alone_when_it_is_on(tmp_path, asked, pla
     if sent["agents"]:
         assert set(posts(tmp_path, "agents")[0]["agents"]["d1"]) == set(AS.ENTRY_KEYS)
         assert (tmp_path / "agents.bearer").read_text() == "\n"
+
+
+@pytest.mark.skipif(not (shutil.which("tmux") and Path("/proc/self/stat").exists()), reason="needs tmux and /proc")
+def test_a_print_mode_helper_is_never_the_session(tmp_path):
+    fake = tmp_path / "claude"
+    shutil.copy(os.path.realpath("/bin/sh"), fake)
+    sock = str(tmp_path / "s")
+    tmux = ["tmux", "-S", sock, "-f", "/dev/null"]
+    try:
+        for name, words in (("p", "-p"), ("q", "--print"), ("a", "-v")):       # "a" is no helper: the control
+            subprocess.run([*tmux, "new-session", "-d", "-s", name, f"{fake} -c 'read x' x {words}; true"], check=True)
+        for _ in range(100):
+            find = AS.unrecorded(sock)
+            if find("a"):
+                break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        find = AS.unrecorded(sock)
+        assert find("a") and find("p") is None and find("q") is None
+    finally:
+        subprocess.run([*tmux, "kill-server"], capture_output=True)
