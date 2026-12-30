@@ -30,10 +30,11 @@ from . import farterm as FT
 from . import peers as PR
 from . import schedules as SCH
 from . import search as SRC
+from . import slashesc
 from . import vmhosts as VM
 from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, TEXT_MAX, UPLOAD_PART_MAX
 from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
-from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on, sign_line
+from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
 from .request_log import plain_session
 
 log = logging.getLogger("sala_web.front")
@@ -316,12 +317,8 @@ class Front:
                         return _fail(502, NOT_ANSWERING, "unreachable")
                     note("notAsleep")
                     return _fail(409, "that session is not asleep in the other machine's list", "notLive")
-            # the chat session takes no ! / # line: held here too, since the VM may not know that session is the chat
-            if route in TEXT_ROUTES and sign_line(_words(body)):
-                home = await run_in_threadpool(PR.chat_home, self.state_dir)
-                ref = params.get("pid", params.get("name"))
-                if home is not None and home.peer == peer and await self.collector.is_chat(home, ref):
-                    return no(400, "a line may not start with ! / # or &")
+            if route in TEXT_ROUTES:
+                body = await self._as_words(peer, params.get("pid", params.get("name")), body)
             if route == "/api/s/{pid:int}/send":
                 body = await self._send_body(peer, params["pid"], body)
                 if body is None:
@@ -555,6 +552,18 @@ class Front:
                 await ws.close()
             except (RuntimeError, WebSocketDisconnect):
                 pass
+
+    async def _as_words(self, peer: VM.Peer, ref: int | str, raw: bytes) -> bytes:
+        """A message for the chat session, its sign lines marked before it leaves (slashesc.py): the other machine's
+        guard takes them as words, and nothing runs whether or not that machine knows the session is the chat. A
+        message for any other session, or with no such line, goes as it is."""
+        words = _words(raw)
+        if (typed := slashesc.escape(words)) == words:
+            return raw
+        home = await run_in_threadpool(PR.chat_home, self.state_dir)
+        if home is None or home.peer != peer or not await self.collector.is_chat(home, ref):
+            return raw
+        return json.dumps({**json.loads(raw), "text": typed}).encode()
 
     async def _send_body(self, peer: VM.Peer, pid: int, raw: bytes) -> bytes | None:
         """The page's send, as the other machine takes it: the words and the session they were written for."""

@@ -4207,7 +4207,7 @@ const movedAway = (() => {
     const held = state.pending.filter((x) => x.session === name && x.status === "held");
     // a "!" command whose request was out at a reload may have run: it is not said to be unsent for the move
     const moved = held.map((p) => ({ n: SalaWaiting.newCid(), to, text: p.text, uploads: p.images.map((im) => im.name),
-      state: "failed", why: p.tried && isBang(p.text) ? null : "movedAway" }));
+      state: "failed", why: p.tried && isBang(p) ? null : "movedAway" }));
     if (!keep([...page(), ...moved])) { failHeld(name, "movedAway"); return; }   // no storage: they stay as bubbles
     held.forEach((p) => dropPending(p));
     paint();
@@ -4222,11 +4222,11 @@ const movedAway = (() => {
   return { watch, read, listed, unlisted };
 })();
 // the oldest held one is a "!" command whose request was out at a reload: it may have run
-const outBang = (name) => { const p = state.pending.find((x) => x.session === name && x.status === "held"); return !!p && p.tried && isBang(p.text); };
+const outBang = (name) => { const p = state.pending.find((x) => x.session === name && x.status === "held"); return !!p && p.tried && isBang(p); };
 // `behind`: they waited on a refused message. Each shows its reason; a "!" command says it was not run for that
 function failHeld(name, why, httpStatus, behind = false) {
   for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) {
-    Object.assign(p, { status: "failed", why: behind && isBang(p.text) ? "behind" : why, httpStatus, hold: false });
+    Object.assign(p, { status: "failed", why: behind && isBang(p) ? "behind" : why, httpStatus, hold: false });
     redrawPending(p);
   }
   persistHeld();
@@ -5303,23 +5303,25 @@ const QUEUED_AFTER_MS = 60000;
 // Claude Code records a pasted image as "[Image #N]" in the prompt text; whitespace may differ
 // (the server strips Claude Code's <pasted_content id="..."> wrapper too; done here as well so an older server matches)
 const normText = (t) => String(t || "").replace(/<\/?pasted_content(?:\s+id="[^"]*")?\s*>/g, " ")
-  .replace(/\[Image #\d+\]/g, " ").replace(/^[\s\p{Cc}\p{Cf}\p{Co}\p{Cn}]+(?=\/)/u, "").replace(/\s+/g, " ").trim();
+  .replace(/\[Image #\d+\]/g, " ").replace(/^[\s\p{Cc}\p{Cf}\p{Co}\p{Cn}]+(?=[!/#&])/u, "").replace(/\s+/g, " ").trim();
 
 // "! cmd" runs a shell command in the pane (Claude Code's bash mode). Claude Code records it as a <bash-input> entry, which
 // the server turns into a "command" block with the text "! cmd", never a text block: a pending bubble for it merges with
 // that block by the command, and is never offered a resend or shown as queued (a shell command run twice is the danger).
-const isBang = (t) => /^\s*!/.test(String(t || ""));
+// The chat session takes such a line as words (the server marks it), so a message to it is never a shell command here.
+const opensBang = (t) => /^\s*!/.test(String(t || ""));
+const isBang = (p) => opensBang(p.text) && !SalaWaiting.isChat(p.session, state.byName.get(p.session));
 const bangCmd = (t) => String(t || "").replace(/^\s*!\s*/, "").replace(/\s+/g, " ").trim();
 
 // live: m is a new line from the stream (not the replay in a reset), so it may take the fallback below
 const tapShort = (t) => (SalaWaiting.isReadyTapText(t) ? SalaWaiting.readyTapShort(t) : t);
 function matchPending(m, live) {
   const first = SalaWaiting.firstSeen(m.uuid);
-  const bang = m.blocks.find((b) => b.kind === "command" && isBang(b.text));
+  const bang = m.blocks.find((b) => b.kind === "command" && opensBang(b.text));
   if (bang) {
     const bts = Date.parse(m.sentTs || m.ts || "");
     const want = bangCmd(bang.text);
-    return state.pending.find((p) => p.session === state.selected && isBang(p.text) && bangCmd(p.text) === want
+    return state.pending.find((p) => p.session === state.selected && isBang(p) && bangCmd(p.text) === want
       && (Number.isNaN(bts) || bts >= p.sentAt - 120000)) || null;
   }
   const texts = m.blocks.filter((b) => b.kind === "text").map((b) => b.text);
@@ -5343,7 +5345,7 @@ function matchPending(m, live) {
   // (a text block, not a notice) to arrive after a send is that send, so it takes the oldest pending bubble.
   if (!live || !texts.length) return null;
   // not a message the server tracks: it says itself when such a one was delivered
-  return state.pending.find((p) => p.session === state.selected && !p.ob && p.status !== "held" && !isBang(p.text) && (Number.isNaN(ts) || ts >= p.sentAt - 10000)) || null;
+  return state.pending.find((p) => p.session === state.selected && !p.ob && p.status !== "held" && !isBang(p) && (Number.isNaN(ts) || ts >= p.sentAt - 10000)) || null;
 }
 
 // The pictures a message was sent with, by the uuid of its transcript message, for a copy that holds no image block (a prompt read in the
@@ -5391,8 +5393,8 @@ const BANG_WHY = {
 const bangKey = (p) => (Object.hasOwn(BANG_WHY, p.why) ? BANG_WHY[p.why]
   : String(p.httpStatus || "").startsWith("4") ? "app.pend.why.bang.refused" : "app.pend.why.bang");
 // `tried`: it was being sent when the page was reloaded, so whatever was answered since, it may have gone
-const whyKey = (p) => (p.tried ? (isBang(p.text) ? "app.pend.why.bang" : "app.pend.unsure")
-  : isBang(p.text) ? bangKey(p) : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other");
+const whyKey = (p) => (p.tried ? (isBang(p) ? "app.pend.why.bang" : "app.pend.unsure")
+  : isBang(p) ? bangKey(p) : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other");
 const failedLine = (p) => tl(whyKey(p), { status: p.httpStatus || "" }).replace("  ", " ");   // a line that names a status closes up when there is none
 // a send's refusal as an error that carries its code; a request that got no answer (fetch throws a TypeError) is "noNet"
 // Another machine's length limit (peer_guard.typed_refused) comes with no code, only its words
@@ -5446,7 +5448,7 @@ function pendingNode(p) {
         ...(held ? [el("button", { type: "button", class: "replace-btn", text: tl("app.pend.replace"), title: tl("app.pend.replaceTip"),
                                    onclick: () => replacePending(p) })] : []),
         // no Retry for a shell command: the failed request may have reached the pane, and a second send would run it twice
-        ...(isBang(p.text) ? [] : [el("button", { type: "button", text: tl("app.pend.retry"), onclick: () => retryPending(p) })]),
+        ...(isBang(p) ? [] : [el("button", { type: "button", text: tl("app.pend.retry"), onclick: () => retryPending(p) })]),
         ...(SalaWaiting.isReadyTap(p) ? [] : [el("button", { type: "button", text: tl("app.pend.edit"), onclick: () => editPending(p) })]),
         el("button", { type: "button", text: tl("app.pend.dismiss"), onclick: () => (p.ob ? SalaWaiting.dismiss(p) : dropPending(p)) })));
   }
@@ -5536,7 +5538,7 @@ async function deliver(p, retry = false, replace = null) {
     p.status = "sent"; redrawPending(p);
     p.timer = setTimeout(() => {
       if (p.merged || p.status !== "sent") return;
-      if (isBang(p.text)) p.late = true; else p.status = "queued";  // a shell command never reads as "queued"
+      if (isBang(p)) p.late = true; else p.status = "queued";  // a shell command never reads as "queued"
       redrawPending(p);
     }, QUEUED_AFTER_MS);
   } catch (e) {
@@ -5775,7 +5777,8 @@ function send() {
   // nothing waiting ahead of it, a slash command (the chat session takes its slash text as words, so it goes as any message does); nor what
   // follows a message this page holds itself (the order is kept)
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
-  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isCommand(s.name, s, text) || SalaWaiting.active(s.name));
+  const bang = isBang({ text, session: s.name });
+  const ob = !behind && !bang && (!!asleep || !SalaWaiting.isCommand(s.name, s, text) || SalaWaiting.active(s.name));
   const hold = !ob && (!!asleep || behind);
   const p = { id: ++pendingSeq, session: s.name, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
               status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}) };

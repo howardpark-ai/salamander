@@ -477,7 +477,7 @@ class Collector:
         """Whether the chat session of `home` is the one at pid `ref` there, or the one `ref` names or addresses."""
         if isinstance(ref, int):
             ref = await self.session_at(home.peer, ref) or ""
-        named = {ref, *(x for r in self._rows_of(home.peer) if ref in (r["name"], r["sessionId"])
+        named = {ref, *(x for r in self._rows_of(home.peer) if ref in (r["name"], r["sessionId"], r.get("agentId"))
                         for x in (r["name"], r["sessionId"]))}
         return any(x in home.refs or SR.name_in(x, home.refs) for x in named if x)
 

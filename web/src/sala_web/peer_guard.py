@@ -171,11 +171,6 @@ def commands_ok(scope: Scope, session) -> bool:
     return scope.get(ADMIN_MARK) is True and not SR.is_ref(session, chat_session())
 
 
-def sign_line(text: str) -> bool:
-    """Whether a line of `text` opens with one of ! / #, behind any white space."""
-    return any(line.lstrip().startswith(_SIGNS) for line in text.splitlines())
-
-
 def typed_refused(text: str, longest: int = TYPED_MAX, commands: bool = False) -> str | None:
     """Why `text` may not be typed into a session from another machine, or None. A caller passes TEXT_MAX as `longest`
     only for a request the guard took with the owner's address (CHAT). `commands`: commands_ok's answer."""

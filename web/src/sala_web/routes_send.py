@@ -21,9 +21,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from . import sessionref as SR
+from . import slashesc
 from . import tmuxio as T
 from .appconst import BOX_MAX, DUP_WINDOW, TEXT_MAX
 from .apphelpers import _cross_origin, _err, logged
+from .config import chat_session
 from .peer_guard import TYPED_MAX, attached_refused, chat_on, commands_ok, is_peer, typed_refused
 
 log = logging.getLogger("sala_web.routes_send")
@@ -115,6 +118,8 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
             if not seen and (stopped := _peer_stopped(s, body["sessionId"])):
                 return stopped
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
+        if peer and SR.is_ref(s, chat_session()):
+            text = slashesc.unescape(text)    # marked by the asker to pass the guard; send_locked marks it again
         names = body.get("uploads") or []
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             return _err(400, "bad upload names")
