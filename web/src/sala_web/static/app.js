@@ -582,6 +582,15 @@ function chatSessionName() {
   const tag = document.querySelector("script[data-chat-session]"), flagged = [...state.byName.values()].find((x) => x.chat === true);
   return (chatView.data && chatView.data.session) || (tag && tag.getAttribute("data-chat-session")) || (flagged && flagged.name) || null;
 }
+// What the chat view ("#chat") opens for the session a server calls `told`: the name this page's rows have it under.
+// The server that drew the page, or the one that answers api/chat, may not know the chat runs on another machine and
+// say "ada" where the row is "ada@vm-a": the row the server flags says so, else api/resolve's answer (askRef).
+let chatElsewhere = null;   // {told, name}
+const chatRowName = (told) => {
+  const row = [...state.byName.values()].find((x) => x.chat === true && SalaHost.bare(x.name) === told);
+  if (row) return row.name;
+  return chatElsewhere && chatElsewhere.told === told ? chatElsewhere.name : told;
+};
 /* The address of a session's view (address.js `path`): outside Advanced a session's name is never an address. The chat session is the chat view, another
    session its permanent id (a name that is not in the list but looks like an id is one), and a session with no id has no address of its own (the root).
    With Advanced on the name stays, as it was. The server's side is routes_pages.py: /s/<name> there is a redirect to the same two.
@@ -659,8 +668,10 @@ function chatMarks(d) {
   // (updateHeader; no other session has a label). "Went" needs wasHere: once the entry is off, isChatRow is false and the old label would stay
   if (chatLabelKey() !== label && (wasHere || isChatHere(state.current))) updateHeader(state.current);
   // the open chat view holds the chat session's name from when it was opened; a rename (api/chat now names another session) rebinds it: its thread, stream, title and read marks are the new name's
-  const to = chatFollowTo(d, state.selected, V3 && state.chatOpen && here() === "#chat");
-  if (to) { selectSession(to, { force: true }); checkSoon(); }   // checkSoon: api/config again, a rename often comes with the display name (chatName) the thread's author label wears
+  const said = chatFollowTo(d, state.selected, V3 && state.chatOpen && here() === "#chat");
+  const to = said && chatRowName(said);   // said as "ada", it may be the open "ada@vm-a"
+  // checkSoon: api/config again, a rename often comes with the display name (chatName) the thread's author label wears
+  if (to && to !== state.selected) { selectSession(to, { force: true }); checkSoon(); }
 }
 // the chat session's label as api/chat last gave it ("" when none): it changes when the label comes, is renamed or goes
 const chatLabelKey = () => (chatLabel() ? chatSessionName() + "\n" + chatLabel() : "");
@@ -1233,9 +1244,14 @@ function takeSessions(data) {
   state.listAt = Date.now(); state.listHeld = true;
   sessionsRead(rowsOf(state.scopes), null);
 }
-/* Which of the two a view reads. A view that draws sessions reads the whole list (api/sessions). The chat view, and the pages that draw none, read only the rows of
-   the chat session and of the sessions a held message or a wake waits on (api/chat/session): the chat never asks for the list. */
-const listWanted = (h = here()) => !(h === "#chat" || jobsHash(h) || harnessHash(h) || boardShown(h) || termHash(h));   // the Machines and Usage tabs count the listed agents (sessions.js paintCounts)
+/* Which of the two a view reads. A view that draws sessions reads the whole list (api/sessions). The chat view, and the
+   pages that draw none, read only the rows of the chat session and of the sessions a held message or a wake waits on
+   (api/chat/session): the chat does not ask for the list, except where no row of that read is the chat session (the
+   server was not told which machine it runs on, and api/resolve found it: askRef). */
+const listWanted = (h = here()) => (h === "#chat"
+  ? !!chatElsewhere && ![...state.byName.values()].some((x) => x.chat === true)
+  // the Machines and Usage tabs count the listed agents (sessions.js paintCounts)
+  : !(jobsHash(h) || harnessHash(h) || boardShown(h) || termHash(h)));
 const refreshSessions = () => (listWanted() ? loadSessions() : loadSessionRows());
 // the whole list the stream brought: a view that draws sessions takes it all, one that reads only rows takes the rows it would have asked for
 function takeList(data) {
@@ -3045,7 +3061,8 @@ nsEl.form.addEventListener("submit", nsSubmit);
 // the shown view, as its "#..." form ("" for none)
 function here() { return SalaAddress.here(); }
 function hashName(h = here()) {
-  if (h === "#chat") return V3 ? chatSessionName() : null;   // the chat view's address names the chat session (a view of the page, not of the terminal)
+  // the chat view's address names the chat session (a view of the page, not of the terminal)
+  if (h === "#chat") return V3 ? chatRowName(chatSessionName()) : null;
   const m = /(?:^|&)s=([^&]*)/.exec(h.slice(1));
   if (!m) return null;
   try { return decodeURIComponent(m[1]); } catch { return m[1]; }
@@ -3820,8 +3837,14 @@ async function askRef(value) {
   refAsked.set(value, d);
   if (state.selected !== value || state.byName.get(value)) return;   // the owner moved on, or the list gained it
   if (d.found && d.state === "live" && d.name && d.name !== value) {
-    navWrite(nav.cur, "#s=" + encodeURIComponent(d.name), false);
-    selectSession(d.name, { force: true });   // not route(): outside Advanced the address reads back as the id just asked about
+    // the chat session: what "#chat" opens from here on
+    if (state.chatOpen || value === chatSessionName()) chatElsewhere = { told: value, name: d.name };
+    if (!state.chatOpen) navWrite(nav.cur, "#s=" + encodeURIComponent(d.name), false);
+    else if (!state.byName.has(d.name)) {   // /chat stays the address; its own rows lack the session: read the list
+      await readList();
+      if (state.selected !== value) return;
+    }
+    selectSession(d.name, { force: true });   // not route(): outside Advanced the address reads back as the id asked
     return;
   }
   selectSession(value, { force: true });
@@ -4521,7 +4544,9 @@ function scheduleReopen(name) {
    place.chat: the chat view's own press: on the page the chat session opens at "#chat",
    not at its plain view, which Search keeps. */
 function openAt(name, uuid, place = null) {
-  const at = V3 && place && place.chat === true && name === chatSessionName() ? "#chat" : "#s=" + encodeURIComponent(name);
+  const toChat = V3 && !!place && place.chat === true && chatRowName(name) === hashName("#chat");
+  if (toChat) name = hashName("#chat");   // the chat session by the name its thread is open under
+  const at = toChat ? "#chat" : "#s=" + encodeURIComponent(name);
   if (!uuid) { state.focusAt = null; go(at); return; }   // no entry to find: just the chat
   const pos = place && Number.isInteger(place.pos) ? place.pos : null;
   const f = state.focusAt = { name, uuid, pos, session: place ? place.session || null : null, answer: !!(place && place.answer), prompt: (place && place.prompt) || "" };
@@ -4550,7 +4575,7 @@ function pendingFocus(name, uuid) {
 }
 // A tap on a reply's notification in a page that is open already (sw.js posts it the link, or the shell loads the link and only its fragment changes): the same as Search's press.
 function openMessage(view, uuid) {
-  const name = view === "#chat" ? chatSessionName() : hashName(view);
+  const name = hashName(view);
   if (name && uuid) openAt(name, uuid, { chat: view === "#chat" });
 }
 if ("serviceWorker" in navigator) {
@@ -6515,8 +6540,10 @@ paintShellTip();
   if (listless) route();
   // the view the page opens on decides what is read: the address's, or for a launch with none the one it is rewritten to below (one Advanced keeps back is the chat's)
   const bare = hashName() === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !termHash() && !jobsHash() && !boardShown();
-  // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents tab), else the default. A wide browser: the default
-  const saved = bare && phoneOrApp() ? rememberedView() : "", last = saved === "#list" ? "#sessions" : saved;
+  // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents
+  // tab), else the default. A wide browser: the default. With a chat session, address.js `reopened` says what counts
+  const saved = bare && phoneOrApp() ? SalaAddress.reopened(rememberedView(), chatSessionName()) : "";
+  const last = saved === "#list" ? "#sessions" : saved;
   const opening = !bare ? here() : PAGE_HASHES.includes(last) || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
   openedView = opening;
   const wholeList = listWanted((window.SalaV3Advanced && SalaV3Advanced.route(opening)) || opening);
