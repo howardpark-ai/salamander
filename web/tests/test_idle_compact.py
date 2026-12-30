@@ -531,3 +531,15 @@ def test_a_session_named_by_name_and_by_id_is_compacted_once(world, monkeypatch)
     world.tick()
     assert world.pane.submitted == ["/compact"]
     assert [r["event"] for r in world.log] == ["trigger"]
+
+
+@pytest.mark.parametrize("cursor", [True, False])
+def test_words_starting_with_t_right_after_the_command_are_not_touched(world, monkeypatch, cursor):
+    """With one space uncounted, deleting the word's "t" reads the same as deleting the command's."""
+    drawn_after_the_attempt(world, monkeypatch)
+    drawn_like_tmux(world, monkeypatch, cursor)
+    world.pane.box = "/compactthe fix "
+    world.tick(NOW + MIN)
+    world.tick(NOW + 2 * MIN)
+    assert world.pane.box == "/compactthe fix " and world.pane.back == 0
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed", "not_cleared"]
