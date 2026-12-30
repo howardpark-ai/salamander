@@ -191,7 +191,8 @@ class Seats:
         return got
 
     def stand_in(self, name):
-        """The back session that stands in for NAME (`fields.back` of its board's roster) when NAME is that board's front agent (`fields.front`, else its board front), else ""."""
+        """The back session that stands in for NAME (`fields.back` of its board's roster) when NAME is that board's
+        front agent (`fields.front`, else its board front), else ""."""
         try:
             d, _why = self._read("")
             own = d["agents"].get(name, {}).get("board") if d is not None else None

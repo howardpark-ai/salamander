@@ -55,8 +55,10 @@ A PROJECT IT CANNOT START NEVER STAYS SILENT, AND IS NOT PUT TO THE OWNER. A fai
 attempts (the words the failed step gave, kept in the ledger's `last_error`, cut to 300 characters, never a guessed cause) and what to do (`sala bg-agents --reset KEY` once the cause is
 fixed). Everything below that says "board item" or "raised" holds for the report as well, with the report in its place (the ledger's `raised` and `raised_at` record that it went out,
 `raised_item` the session it went to, `raise_token` the id a retry reuses and the message carries as "Report id"; the logs say `report needed: <project>` and `reported to <session>`);
-no prefix, ask line or option is made for it. Where that message is refused because this machine's board token may send none (a VM), the report is filed as a job alert instead
-(lib/bgagents-alert.sh: the unit, the machine, the time and the project key, no text), closed by `--reset` or once the project is off the want list and nothing is pending for it. SALA_BGAGENTS_RAISE=ask keeps the old route, a decision item for the owner, described below.
+no prefix, ask line or option is made for it. Where that message is refused because this machine's board token may send
+none (a VM), the report is filed as a job alert instead (lib/bgagents-alert.sh: the unit, the machine, the time and the
+project key, no text), closed by `--reset` or once the project is off the want list and nothing is pending for it.
+SALA_BGAGENTS_RAISE=ask keeps the old route, a decision item for the owner, described below.
 When a project reaches the attempt cap ("given up") or the ledger sets retire_needed (an agent this job listed
 whose pane did not start) or `unplaced` (a pane that is live but not placed in its project by the record, roles.json and sala's row), the job raises ONE board item for the owner through stackshot's client (`client.py post question`: a decision item with a short
 ask and three options; the want list's project is its page), once per project: the ledger's `raised` is set with the item's id and the time, and it is set
@@ -107,8 +109,8 @@ KEY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$")
 PREFIX_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ASK_SENDER = "sala-bg-agents"       # the job's own label on the board item and on the report (a script's label, never a session's name)
 ALERT_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bgagents-alert.sh")
-VM_REFUSAL = "not open to a VM's board token"     # the server's [403] to `message` from a VM (lib/common.sh alert_message)
-JOB, JOB_CLOSED = "job alert ", "job alert closed"     # raised_item where the report went as a job alert: `job alert <unit>`
+VM_REFUSAL = "not open to a VM's board token"     # the server's [403] to a VM's `message` (lib/common.sh alert_message)
+JOB, JOB_CLOSED = "job alert ", "job alert closed"     # raised_item of a report sent as a job alert: `job alert <unit>`
 ERROR_MAX = 300                     # the longest real error a report carries; an owner's board item carries 160
 SUBJECT_MAX = 80
 BRACKET_RE = re.compile(r"^\[[A-Za-z0-9._-]+\] $")
@@ -588,7 +590,8 @@ def alert(cfg, text, log):
         return
     covered = cfg["ask_cmd"] if cfg["raise_mode"] == "ask" else cfg["report_cmd"] and cfg["report_to"]
     cmd = ["env", "SALA_ALERT_NO_FALLBACK=1"] if covered else []      # the report that follows tells the same cause
-    rc, out = run(cmd + cfg["alert_cmd"] + [text, "The job left its session running and did not count it as a start."], 60)
+    rc, out = run(cmd + cfg["alert_cmd"] + [text, "The job left its session running and did not count it as a start."],
+                  60)
     log.say("alert", "posted to Slack" if rc == 0 else "the Slack post failed (exit %d: %s)" % (rc, last_line(out, 100)))
 
 
@@ -697,7 +700,7 @@ def attempt(cfg, key, prefix, e, now, log, led):
     return False
 
 
-# ---- the job alert: the report of a machine that may send no message -------------------------------------------------------------
+# ---- the job alert: the report of a machine that may send no message -------------------------------------------------
 
 def vm_refused(text):
     return any(l.startswith("[403]") and VM_REFUSAL in l for l in text.splitlines())
@@ -713,7 +716,8 @@ def job_open(e):
 
 
 def cause_cleared(cfg, key, e):
-    """Of a project off the want list: nothing is pending for it, or its agent is live and placed (a pending one is off the list because its agent is on the map)."""
+    """Of a project off the want list: nothing is pending for it, or its agent is live and placed (a pending one is off
+    the list because its agent is on the map)."""
     if not pending(e):
         return True
     return alive_state(cfg, e["agent"]) is True and read_back(dict(cfg, place_wait=0), e["agent"], key)[0] == 0
@@ -941,7 +945,8 @@ def raise_item(cfg, key, e, now, log, led, dry, lock=None, known=True):
                     finally:
                         held = lock.retake() if lock else True
                     if not held:
-                        log.say("raise", "%s needed: %s (the ledger is locked by another process; the job alert may be filed and the next try joins it)" % (noun, key))
+                        log.say("raise", "%s needed: %s (the ledger is locked by another process; the job alert "
+                                "may be filed and the next try joins it)" % (noun, key))
                         return False
                     if jrc == 0:
                         item, why = JOB + last_line(jout, 120), ""

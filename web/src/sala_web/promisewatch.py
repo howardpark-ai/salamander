@@ -10,7 +10,8 @@ unmarked answer in the chat closes the record by naming it: `sala chat settle <r
 
 OVERDUE. Time closes nothing. A record open for SALA_PROMISE_ALERT_MINUTES (default 60) stays open, and one message naming it goes to the lead of the session's project
 (lib/promise-alert.sh: sala's own inbox push; never to the session itself, never to the owner), whether no answer was written or one was and the chat never showed it.
-The alert is marked sent only when the send said so. A send that failed or was cut off is due again later, so the lead may read one twice and never misses one, and is
+The alert is marked sent only when the send said so. A send that failed or was cut off is due again later,
+so the lead may read one twice and never misses one, and is
 listed in undelivered-alarms.json until it arrives or its record is settled (undelivered.py).
 Once none of the records it was sent for is open, the script is run with `--over`, which closes the board item where the
 alert had to be filed as one.

@@ -523,7 +523,8 @@ def alarms(root):
 def watcher_round(root, tmp_path, monkeypatch, at, code):
     """One whole round of the watcher, the alert command answering `code`."""
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
-    PWA.tick(SimpleNamespace(promise_cache={}), SimpleNamespace(sala_state_dir=root, projects_dir=tmp_path / "projects"), list, at, lambda s, t: code, lambda s: 0)
+    cfg = SimpleNamespace(sala_state_dir=root, projects_dir=tmp_path / "projects")
+    PWA.tick(SimpleNamespace(promise_cache={}), cfg, list, at, lambda s, t: code, lambda s: 0)
 
 
 def test_an_alarm_that_did_not_arrive_is_listed_until_it_does(root, tmp_path, monkeypatch):
@@ -531,7 +532,8 @@ def test_an_alarm_that_did_not_arrive_is_listed_until_it_does(root, tmp_path, mo
     watcher_round(root, tmp_path, monkeypatch, T + HOUR, 5)
     watcher_round(root, tmp_path, monkeypatch, T + HOUR + 11 * MIN, 5)
     (key, entry), = alarms(root).items()
-    assert entry == {"kind": "promise", "since": (T + HOUR) // 1000, "last_try": (T + HOUR + 11 * MIN) // 1000, "tries": 2}
+    since, last_try = (T + HOUR) // 1000, (T + HOUR + 11 * MIN) // 1000
+    assert entry == {"kind": "promise", "since": since, "last_try": last_try, "tries": 2}
     text = (root / "undelivered-alarms.json").read_text()
     assert json.loads(text)["schema"] == 1 and NAME not in text and rid not in text and "Looking" not in text
     watcher_round(root, tmp_path, monkeypatch, T + HOUR + 22 * MIN, 0)

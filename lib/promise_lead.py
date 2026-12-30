@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """promise_lead.py <session> — who hears that a session's promised answer never showed (lib/promise-alert.sh), one name a line, in the order to try: its
-project's lead (the background agent, lib/roster.py), its project's front or board front, the session that spawned it. For a board's front agent the board's back session
-stands in (roster `fields.back`): it takes the front's place in that list, and comes first when the late session is the front itself. The session's registry row is read from stdin (`sessions resolve NAME --json`).
+project's lead (the background agent, lib/roster.py), its project's front or board front, the session that spawned it.
+For a board's front agent the board's back session stands in (roster `fields.back`): it takes the front's place in that
+list, and comes first when the late session is the front itself. The session's registry row is read from stdin
+(`sessions resolve NAME --json`).
 Never the session itself; no name is no line."""
 
 from __future__ import annotations

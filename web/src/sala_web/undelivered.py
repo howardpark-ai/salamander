@@ -1,4 +1,5 @@
-"""<sala state>/undelivered-alarms.json: the alarms that did not arrive, for a watcher to read. Its shape is what that reader expects:
+"""<sala state>/undelivered-alarms.json: the alarms that did not arrive, for a watcher to read.
+Its shape is what that reader expects:
 
     {"schema": 1, "alarms": {"<id>": {"kind": "promise"|"job", "since": <epoch s>, "last_try": <epoch s>,
                                      "tries": <n>}}}
@@ -71,7 +72,8 @@ def _change(root: Path, edit) -> None:
             alarms = dict(old)
             edit(alarms)
             if alarms != old:
-                tmp.write_text(json.dumps({"schema": 1, "alarms": alarms}, separators=(",", ":")) + "\n", encoding="utf-8")
+                text = json.dumps({"schema": 1, "alarms": alarms}, separators=(",", ":")) + "\n"
+                tmp.write_text(text, encoding="utf-8")
                 os.replace(tmp, path)
     except OSError as e:
         with contextlib.suppress(OSError):
@@ -120,8 +122,10 @@ def clear(root: Path, records: list[dict]) -> None:
 
 
 def sync(root: Path) -> None:
-    """Drop the entries of records that are no longer open (settled by any road, `sala chat settle` included) or whose alarm was sent."""
+    """Drop the entries of records that are no longer open (settled by any road, `sala chat settle` included) or whose
+    alarm was sent."""
     from . import promises as PM
 
     if (Path(root) / FILE).exists():
-        clear(root, [r for _, r in PM.entries(root) if r.get("state") != PM.OPEN or (r.get("alert") or {}).get("state") == "sent"])
+        clear(root, [r for _, r in PM.entries(root)
+                     if r.get("state") != PM.OPEN or (r.get("alert") or {}).get("state") == "sent"])
