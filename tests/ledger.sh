@@ -21,6 +21,7 @@ fake_claude "$HOME/.local/bin/claude" || { rm -rf "$HOME"; exit 1; }   # the tem
 export PATH="$HOME/.local/bin:$PATH"; export FAKE_LOG="$HOME/fake.log"
 POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"   # no post leaves the box
 export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT"
+export SALA_SESSIONS=off   # the sala-test-* sessions spawned bare here are tagged, so throwaways to the registry rule (common.sh no_restore_p); its cases turn the registry on
 SALA="$ROOT/bin/salamander"; SOCK="sala-ledger-$$"; T="tmux -L $SOCK -f /dev/null"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's (common.sh, on_fleet_server)
 cleanup() {  # drivers and retry workers the tests may have left, the tmux server (its panes take the fakes with it), the HOME
