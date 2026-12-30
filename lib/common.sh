@@ -13,6 +13,7 @@
 # so the same code runs on Linux and macOS.
 
 SALA_CONFIG="${SALA_CONFIG:-$HOME/.config/salamander/config}"
+unset SALA_NOTICE_VMS SALA_NOTICE_VMS_FROM   # from the config file alone, never the caller's environment
 [ -r "$SALA_CONFIG" ] && . "$SALA_CONFIG"
 : "${SALA_RC_SESSION:=claude-rc}"                 # tmux session hosting `claude remote-control`
 : "${SALA_SHELL_SESSION:=sala-shell}"             # tmux session of the web UI's shell drawer: a plain login bash, never a Claude pane;
@@ -153,7 +154,8 @@ cs_print_config() {
              SALA_LANE_SUBSCRIPTION2_TOKEN_FILE SALA_LANE_SUBSCRIPTION3_TOKEN_FILE \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
-             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE SALA_NOTICE_VMS; do
+             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE \
+             SALA_NOTICE_VMS SALA_NOTICE_VMS_FROM; do
         printf '%-20s %s\n' "$v" "${!v}"
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
@@ -413,6 +415,8 @@ SALA_SESSION_URL_DEFAULT=''
 : "${SALA_STACKSHOT_WEB:=}"
 # The VMs that run their own sala and get this machine's `sala notice` lines too (lib/noticerelay.py): space separated `[board:]machine`. Empty: none.
 : "${SALA_NOTICE_VMS:=}"
+# The tmux sessions whose `sala notice add` goes to those VMs, space separated (lib/notice.sh). Empty: nobody's does.
+: "${SALA_NOTICE_VMS_FROM:=}"
 SALA_SESSION_URL_PY='def session_id(name):   # the registry id of the live session called name ("" when there is none): {id} in the template
     import json, os
     p = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "salamander", "sessions.json")

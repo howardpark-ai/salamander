@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""lib/noticerelay.py: send a new `sala notice` on to the sessions of the VMs that run their own sala (standard library only; lib/notice.sh calls it after `add`).
+"""lib/noticerelay.py: send a new `sala notice` on to the sessions of the VMs
+that run their own sala (standard library only; lib/notice.sh calls it after `add`, for a listed sender).
 
   noticerelay.py ID UNTIL_TEXT
 

@@ -102,6 +102,8 @@
                                  #   excepted, under either list). Unset (the default): nothing changes
 #SALA_NOTICE_VMS=                 # the VMs that run their own sala and also get this machine's `sala notice` lines, space separated `[board:]machine` (the machine's
                                  #   fleet name; the board it reports to, left out: this machine's own), sent through stackshot's server (docs/notices-and-hooks.md). Unset: none
+#SALA_NOTICE_VMS_FROM=            # the tmux sessions whose `sala notice add` is sent on to those VMs, space separated; any other call posts on this machine only. Read, like the
+                                 #   line above, from this file alone, never the environment. Unset (the default): nobody sends
 #SALA_LANE_API_KEY_FILE=~/.config/anthropic/api-key          # lanes (`sala lane`; lib/common.sh "lanes"): subscription-1 · subscription-2 · api · bedrock · aws-platform (the first two were called max and team: the old words are still read as them), the
                                  #   account or key a pane's claude runs on. api: the key file, read by the PANE'S shell at launch ($(cat <file>)
                                  #   on the typed line — sala never holds or logs the value); 0600, an absolute path with no shell-special characters

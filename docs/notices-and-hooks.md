@@ -47,7 +47,14 @@ should hear it too: each entry is a machine's fleet name, with the board whose s
 board). After `add` posts the notice here, `lib/noticerelay.py` reads that board's live sessions (`client.py get state-files`) and sends
 each one on those machines the line as a message (`client.py message … --fyi`, sender `sala-notice`, with this machine's token):
 `[sala notice <id> from <sender>, until <time>] <text>`. It takes the path every message to another machine takes, so the VM needs no
-setting, key or open port: its puller already asks the server for what waits. What differs from a local notice:
+setting, key or open port: its puller already asks the server for what waits.
+
+Only a call from a Claude session whose tmux session name is in `SALA_NOTICE_VMS_FROM` is sent on (empty or unset:
+none is); `--from` does not count. Any other call, job alerts included, stays on this machine and says so. Both
+settings are read from the config file alone (who that does and does not stop: `docs/stackshot-contracts.md`,
+interface 49).
+
+What differs from a local notice:
 
 - it starts a turn in an idle session, instead of waiting for the next tool call or prompt;
 - it goes to the sessions live at that moment only. A sleeping one is not woken and does not get it later, and a session started after it never does;

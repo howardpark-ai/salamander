@@ -375,8 +375,9 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   service token's two headers when one is set on the machine.
 - **108** — Tue Dec 29th 2026. New interface 48: the terminal page's address. The sessions proxy sends `X-Forwarded-Shell: 1`
   and passes `/shell?arg=` to sala-web, which serves it and sends `/terminal` there.
-- **109** — Tue Dec 29th 2026. New interface 49: with `SALA_NOTICE_VMS` set, `sala notice add` reads a board's `get state-files`
-  and sends the line to each VM session with `client.py message --fyi`. Both verbs exist; nothing changes on stackshot's side.
+- **109** — Tue Dec 29th 2026. New interface 49: with `SALA_NOTICE_VMS` set, `sala notice add` from a session listed
+  in `SALA_NOTICE_VMS_FROM` reads a board's `get state-files` and sends the line to each VM session with `client.py
+  message --fyi`. Both verbs exist; nothing changes on stackshot's side.
 
 ## How each entry reads
 
@@ -1401,10 +1402,19 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 
 ## 49. Notices to VMs
 
-`sala notice add` on a machine whose config names `SALA_NOTICE_VMS` (`[board:]machine …`) runs, per board named, `client.py get state-files [--board <b>]`
-and reads `fleet.<letter>.machine.fleet` (the machine's name) and `fleet.<letter>.sessions.<uuid>`'s `name`, `gone` and `sleeping`; then, per live session of a named
-machine, `client.py message <name> "<line>" --sender sala-notice --fyi [--board <b>]`, with the machine's own token (`lib/noticerelay.py`;
-`docs/notices-and-hooks.md`, *VMs with their own sala*).
+`sala notice add` on a machine whose config file names `SALA_NOTICE_VMS` (`[board:]machine …`) runs, per board named,
+`client.py get state-files [--board <b>]` and reads `fleet.<letter>.machine.fleet` (the machine's name) and
+`fleet.<letter>.sessions.<uuid>`'s `name`, `gone` and `sleeping`; then, per live session of a named machine,
+`client.py message <name> "<line>" --sender sala-notice --fyi [--board <b>]`, with the machine's own token
+(`lib/noticerelay.py`; `docs/notices-and-hooks.md`, *VMs with their own sala*).
+
+- **Who sends.** Only a call from a Claude session whose tmux session name is in `SALA_NOTICE_VMS_FROM` (space
+  separated; empty or unset: nobody). The name comes from process ancestry, never `--from` or `TMUX_PANE`. Any other
+  call, one with no pane (job alerts) included, posts on this machine only, says so in one line and keeps a local
+  post's exit status. A stop is a notice like any other.
+- **Settings.** Both are read from the config file alone, not the caller's environment. This guards against mistakes,
+  not against a process of the same user: it can point `SALA_CONFIG` or `HOME` at its own file, run
+  `lib/noticerelay.py`, or call `client.py` itself.
 
 ## Not an interface, but a name
 
