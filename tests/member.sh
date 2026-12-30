@@ -5,6 +5,7 @@
 #   the settings   the member block of the config once, the hooks merged beside what settings.json already held
 #   the roles      both CLAUDE.md files rendered with the names; the tracked role files name no address and no home path
 #   the units      web units, the HTTPS listener, the update timer; enabled through systemctl
+#   session states the heartbeat unit and its drop-in, on one machine (rendered) and on a node (linked); skipped by a lib without the mode
 #   a node         --node links its units, makes no roles and no update timer; only --home-jobs enables the once-only jobs, and a run
 #                  without it stops them, before its first change; a key file another user owns is left as it is, and refused when everyone
 #                  may read it; --home-jobs is refused without a signed-in gh, push access to origin and a deny list, each asked as the
@@ -91,6 +92,18 @@ is "tracked role files name no address and no home path" '! grep -E "/home/|/Use
 is "units are in place" '[ -s "$U/sala-web.service" ] && [ -s "$U/sala-web-ttyd.service" ] && [ -s "$U/sala-member-proxy.service" ] && [ -s "$U/sala-member-update.timer" ] && grep -qxF "ExecStart=$ROOT/contrib/member/update.sh" "$U/sala-member-update.service"'
 is "the script the update timer runs is there and parses" '[ -x "$ROOT/contrib/member/update.sh" ] && bash -n "$ROOT/contrib/member/update.sh"'
 is "units are enabled" 'grep -q "^systemctl --user enable --now .*sala-web.socket .*sala-member-proxy.service .*sala-member-update.timer" "$T/calls"'
+HB="$U/sala-heartbeat.service.d/member.conf"
+is "the heartbeat unit and timer are rendered to this checkout and the timer enabled" '[ ! -L "$U/sala-heartbeat.service" ] && [ -s "$U/sala-heartbeat.timer" ] && grep -qF "$ROOT/lib/jobrun.py" "$U/sala-heartbeat.service" && ! grep -q "%h/salamander" "$U/sala-heartbeat.service" && grep "^systemctl --user enable --now" "$T/calls" | grep -q " sala-heartbeat.timer"'
+printf '%s\n' '[Service]' 'Environment=SALA_AGENT_STATE_VM=on SALA_HEARTBEAT_LETTER=v SALA_HEARTBEAT_STATE_DIR=%h/.local/state/salamander/vm-live' \
+  "ExecCondition=/usr/bin/grep -rqs --exclude-dir=__pycache__ SALA_AGENT_STATE_VM $ROOT/lib" 'ExecStart=' \
+  "ExecStart=/usr/bin/python3 -I -S $ROOT/lib/jobrun.py run %n -- %h/.local/bin/salamander heartbeat --agent-state" >"$T/member.conf"
+is "its drop-in makes it the light run for this VM" 'cmp -s "$T/member.conf" "$HB"'
+# the drop-in's own condition, pointed at a stand-in lib: systemd skips the run when it fails
+cond() { local line; local -a c; line=$(sed -n "s|^ExecCondition=||p" "$HB"); read -ra c <<<"${line/"$ROOT/lib"/"$T/gate"}"; "${c[@]}"; }
+mkdir -p "$T/gate"; echo 'mode=agentstate' >"$T/gate/heartbeat.sh"
+is "a lib without the VM mode skips the run" '! cond'
+echo ': "${SALA_AGENT_STATE_VM:=}"' >>"$T/gate/heartbeat.sh"
+is "a lib with the VM mode runs it" 'cond'
 is "the Caddyfile has no placeholder left and asks sala-web first" '! grep -q "@[A-Z]*@" "$H/.config/sala-member/Caddyfile" && grep -q "forward_auth" "$H/.config/sala-member/Caddyfile"'
 is "a Caddy without fallback_sni takes the listener's config" 'run caddy adapt --config "$H/.config/sala-member/Caddyfile"'
 printf 'activating\n' >"$T/proxy-state"; printf 'Error: the unit says why\n' >"$T/journal"
@@ -169,6 +182,7 @@ is "a node: no chat session, no unit-gap pass" 'grep -qxF "SALA_CHAT_SESSION=" "
 is "a node: a plain shell may queue a throwaway's retire with no words" 'grep -qxF SALA_OP_SHELL_THROWAWAY=on "$NCFG"'
 is "a node: no member agents, so spawn accepts no name from the board's record" '! grep -q "^SALA_MEMBER_AGENTS=" "$NCFG"'
 is "a node: units are linked to the checkout, no roles, no update timer" '[ "$(readlink "$NU/sala-watch.timer")" = "$NH/salamander/systemd/sala-watch.timer" ] && [ -L "$NU/sala-follow.service" ] && [ ! -e "$NH/cos" ] && [ ! -e "$NU/sala-member-update.timer" ]'
+is "a node: the heartbeat unit and timer are linked, with the drop-in, and the timer enabled" '[ "$(readlink "$NU/sala-heartbeat.service")" = "$NH/salamander/systemd/sala-heartbeat.service" ] && [ "$(readlink "$NU/sala-heartbeat.timer")" = "$NH/salamander/systemd/sala-heartbeat.timer" ] && grep -qxF "ExecStart=/usr/bin/python3 -I -S $NH/salamander/lib/jobrun.py run %n -- %h/.local/bin/salamander heartbeat --agent-state" "$NU/sala-heartbeat.service.d/member.conf" && enabled sala-heartbeat.timer'
 # sala-follow on a fresh account: Claude Code has not run, so there is no ~/.claude/sessions yet
 env -i HOME="$NH" PATH="$T/bin" LANG=C.UTF-8 timeout 3 "$UB/sala" follow >"$T/follow" 2>&1; rc=$?
 is "a node: sala follow stays up before Claude Code has made its sessions folder" '[ $rc = 124 ] && [ -d "$NH/.claude/sessions" ]'
@@ -427,7 +441,7 @@ commit() { gitc add -A && gitc commit -qm "$1"; }
 mkdir -p "$UP/contrib/member" "$UP/systemd" "$UP/web" "$UH/.config/sala-member"
 # only what an install on one machine opens: tests/suites.map is measured from what this suite reads
 cp -r "$ROOT"/contrib/member/{install.sh,update.sh,settings.py,Caddyfile,roles,systemd} "$UP/contrib/member/"
-cp "$ROOT"/systemd/{sala-watch.service,sala-watch.timer,sala-job-failed@.service} "$UP/systemd/"; : >"$UP/web/.keep"
+cp "$ROOT"/systemd/{sala-watch.service,sala-watch.timer,sala-job-failed@.service,sala-heartbeat.service,sala-heartbeat.timer} "$UP/systemd/"; : >"$UP/web/.keep"
 printf '#!/bin/sh\nmkdir -p "$HOME/.config/salamander" && touch "$HOME/.config/salamander/config"\n' >"$UP/install.sh"; chmod +x "$UP/install.sh"
 "$GIT" init -q -b main "$UP"; commit one; "$GIT" clone -q "$UP" "$CO"
 echo two >"$UP/two"; commit two

@@ -26,6 +26,16 @@ The listener answers a request only when it carries `X-Stackshot-Proxy-Key` with
 the person's address; anything else gets 403, the terminal included. The front server adds both headers and removes any the browser sent.
 Keep the port closed to everyone but that server.
 
+## Session states on the board
+
+The install adds `sala-heartbeat.timer` (every 5 minutes) with a drop-in, `sala-heartbeat.service.d/member.conf`, that turns the
+unit into `salamander heartbeat --agent-state`: no ssh sweep and no git, only which of this VM's agents are busy or idle, written
+under `~/.local/state/salamander/vm-live/v/` and posted to stackshot. The drop-in sets `SALA_AGENT_STATE_VM=on`. While the
+checkout's `lib/` does not know that setting, the unit's `ExecCondition=` skips each run, so nothing is written or posted:
+stackshot keeps one snapshot and each post replaces it, and a VM's run sent as the whole fleet's would replace everyone's.
+The runs start by themselves once the checkout has it. The drop-in replaces the unit's command, so a heartbeat unit linked
+here by hand stops doing the full sweep.
+
 ## After it
 
 The install watches the HTTPS listener for a few seconds after starting it. If it does not stay up, the install prints the unit's
