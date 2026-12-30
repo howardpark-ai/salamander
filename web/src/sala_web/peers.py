@@ -191,6 +191,7 @@ def clean_row(x: object) -> dict | None:
         "modelSource": _source(x.get("modelSource")),
         "effortSource": _source(x.get("effortSource")),
         "board": _match(x.get("board"), _BOARD),
+        "agentId": _match(x.get("agentId"), TR.UUID_RE),   # only an address is matched by it (routes_reads.moved_to)
     }
 
 
@@ -278,9 +279,15 @@ def _tag(peer: Peer) -> dict:
     return {"tag": peer.tag} if peer.tag else {}
 
 
+def _reach(r: dict) -> dict:
+    return {"unreachable": True} if r.get("unreachable") else {}
+
+
 class Collector:
-    def __init__(self, own=lambda: set(), moved=lambda label: set()):
+    def __init__(self, own=lambda: set(), moved=lambda label: set(), gone=lambda: {}, awake=lambda: set()):
         self._own = own  # the ids of this machine's sessions
+        self._gone = gone  # movedaway.gone: the sleeping copies here whose session runs in a VM
+        self._awake = awake  # the ids of the sessions awake here
         self._moved = moved  # of those, the ids the host `label` may claim: a session released or living there
         self._kept: dict[Peer, tuple[float, list[dict]]] = {}  # the last good list and when
         self._tried: dict[Peer, float] = {}
@@ -328,12 +335,12 @@ class Collector:
         task = self._tasks[peer] = asyncio.create_task(self._load(peer))
         return task
 
-    def _rows_of(self, peer: Peer, own: set[str] | None = None) -> list[dict]:
+    def _rows_of(self, peer: Peer, own: set[str] | None = None, keep: float = LIST_KEEP) -> list[dict]:
         """The kept list, less a chat host's row that has an id of this machine's now and is not its to claim. Asked
         at each use (`own`: this machine's ids, when the caller has just read them): a list read while a session was not
         here never stands in for it once it is."""
         at, rows = self._kept.get(peer, (0.0, []))
-        if not rows or time.monotonic() - at >= LIST_KEEP:
+        if not rows or time.monotonic() - at >= keep:
             return []
         if peer.label in VM.chat_names():
             mine = {r["sessionId"] for r in rows} & (self._own() if own is None else own)
@@ -341,16 +348,46 @@ class Collector:
                 rows = [r for r in rows if r["sessionId"] not in mine]
         return rows
 
+    def _shown(self, peer: Peer, own: set[str] | None = None, gone: dict | None = None) -> list[dict]:
+        """The rows to list for `peer`. A list that is old stays. While the host does not answer each row of it says
+        `unreachable`, and so does the one made for a session gone there that the list does not have."""
+        rows = self._rows_of(peer, own, keep=float("inf"))
+        gone = self._gone() if gone is None else gone
+        if peer.label not in VM.chat_names():   # one row a conversation: one awake here, or gone to another VM, is not
+            awake = self._awake()               # listed from this one
+            rows = [r for r in rows if r["sessionId"] not in awake
+                    and gone.get(r["sessionId"], (peer.label,))[0] == peer.label]
+        ids, names = {r["sessionId"] for r in rows} | self._awake(), {r["name"].lower() for r in rows}
+        if peer in self._failed:
+            rows = [{**r, "status": "unreachable", "unreachable": True} for r in rows]
+        unknown = dict.fromkeys(("lane", "sleeping", "role", "model", "effort", "modelSource", "effortSource", "board"))
+        return rows + [{**unknown, "sessionId": sid, "name": s.name, "pid": 0, "status": "unreachable",
+                        "unreachable": True}
+                       for sid, (label, s) in gone.items()
+                       if label == peer.label and sid not in ids and s.name.lower() not in names]
+
+    async def _first_reads(self, peers: list[Peer]) -> None:
+        """A read of every list that is due; only a peer never read yet is waited for, and not for long."""
+        first = [t for p in peers if (t := self._refresh(p)) and p not in self._kept and p not in self._failed]
+        if first:
+            await asyncio.wait(first, timeout=2.0)
+
+    async def address_rows(self) -> list[tuple[str, dict]]:
+        """(host, row) of every linked machine's kept list: what an address can be resolved to."""
+        peers = configured()
+        await self._first_reads(peers)
+        own = self._own()
+        return [(p.label, r) for p in peers for r in self._rows_of(p, own)]
+
     async def listing(self) -> dict:
         peers = configured()
         for gone in set(self._kept) - set(peers):
             del self._kept[gone]
-        first = [t for p in peers if (t := self._refresh(p)) and p not in self._kept and p not in self._failed]
-        if first:  # only a peer never read yet is waited for, and not for long
-            await asyncio.wait(first, timeout=2.0)
+        await self._first_reads(peers)
         rows = []
+        moved = self._gone() if peers else {}
         for peer in [p for p in peers if p.label not in VM.chat_names()]:   # those are in the session list itself
-            far = {r["sessionId"]: r for r in self._rows_of(peer)}
+            far = {r["sessionId"]: r for r in self._shown(peer, gone=moved)}
             sessions = [
                 S.Session(
                     pid=0,
@@ -369,7 +406,8 @@ class Collector:
                 for k in ("cwd", "tmuxSession", "startedAt"):
                     row.pop(k)
                 row.update(_facts(far[row["sessionId"]]))
-                row.update(machine=peer.label, key=f"peer:{peer.label}:{row['sessionId']}", **_tag(peer))
+                row.update(machine=peer.label, key=f"peer:{peer.label}:{row['sessionId']}", **_tag(peer),
+                           **_reach(far[row["sessionId"]]))
                 rows.append(row)
         return {
             "on": bool(peers),
@@ -425,9 +463,10 @@ class Collector:
         """Every host's kept rows, checked. Never waits: a list that is old or missing is read behind this answer."""
         peers, out = VM.chat_hosts(), []
         own = self._own() if peers else set()  # one read for every host
+        gone = self._gone() if peers else {}
         for peer in peers:
             self._refresh(peer)
-            out += [(peer, r) for r in self._rows_of(peer, own)]
+            out += [(peer, r) for r in self._shown(peer, own, gone)]
         return out
 
     @staticmethod
@@ -437,12 +476,12 @@ class Collector:
 
     def session_rows(self) -> list[dict]:
         """Every host's kept sessions in the shape of this machine's own rows, each with `host`."""
-        return [{**self._session(r).to_json(), "role": r["role"], "host": peer.label, **_tag(peer)}
+        return [{**self._session(r).to_json(), "role": r["role"], "host": peer.label, **_tag(peer), **_reach(r)}
                 for peer, r in self._far()]
 
     def overview_rows(self) -> list[dict]:
         """The kept sessions in the shape of the Agents table's rows (GET /api/overview), each with `host`."""
-        return [{**got, **_facts(r), "host": peer.label, **_tag(peer)}
+        return [{**got, **_facts(r), "host": peer.label, **_tag(peer), **_reach(r)}
                 for peer, r in self._far() for got in S.overview_rows([self._session(r)], {})]
 
     def errors(self) -> dict[str, str]:

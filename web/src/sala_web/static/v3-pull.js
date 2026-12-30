@@ -61,10 +61,10 @@
     return Array.from(root.querySelectorAll('[contenteditable]:not([contenteditable="false"])')).some((el) => el.textContent.trim() !== "");
   }
 
-  // the Overview reads what its open tab shows
+  // the pane reads what its open page shows
   function readOverview() {
     const tab = $("overview-pane").dataset.tab;
-    return tab === "machines" ? machines.reload() : tab === "usage" ? usage.reload() : overview.refresh();
+    return tab === "machines" ? machines.reload() : tab === "usage" ? Promise.all([usage.reload(), overview.refresh()]) : overview.refresh();   // Usage analysis and the Overview: the lane cards above are read too
   }
   // the New session page: the lanes, models and projects it offers. What was typed and picked stays
   function readNew() {

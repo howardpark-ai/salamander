@@ -159,7 +159,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         if e is None or e["uploads"] or not send_on() or typed_refused(e["text"]):
             return False
         rows = (await peers.listing())["rows"]
-        row = next((r for r in rows if r["machine"] == vm and r["sessionId"] == conversation and not r.get("sleeping")), None)
+        row = next((r for r in rows if r["machine"] == vm and r["sessionId"] == conversation and not r.get("sleeping")
+                    and not r.get("unreachable")), None)
         if row is None:
             return False
         try:
