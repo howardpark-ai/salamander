@@ -31,6 +31,8 @@ full tests/help-snapshots/*
 # The verify-sala skill's scripts are a second harness over tests/lib.sh and the fake claude. No suite runs them: a change to one
 # runs every suite, which also has syntax.sh parse it.
 full .claude/skills/verify-sala/*.sh
+# The web server's throwaway check: no suite or web test runs it yet (test_vm_push.py stubs the call), so a change to it runs every suite.
+full lib/throwaway-check.sh
 # none: prose and repository housekeeping that no suite parses, named file by file. NOT `*.md`: the briefing's model prompts
 # (contrib/briefing/*.prompt.md) are text the briefing suite feeds a fake claude, so they are measured. The launchd plists are
 # XML for macOS boxes that only launchd reads (syntax.sh opens their first line to look for a shebang, which a firstline
