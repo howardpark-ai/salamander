@@ -83,7 +83,7 @@ def test_the_label_function_has_one_definition_and_one_call_in_the_header():
 
 
 def test_every_other_view_keeps_its_title_code_and_every_name_of_a_session_goes_through_one_function():
-    for old in ('setTitle(tl("common.overview"));', 'setTitle(tl("ui.newSession"));', 'setTitle(tl("common.search"));'):
+    for old in ('function setOverviewTitle()', 'setTitle(tl("ui.newSession"));', 'setTitle(tl("common.search"));'):
         assert old in APP_JS, old                                # the Overview, the New session page, the Search page
     assert 'setTitle(shownName(s.name, s));' in APP_JS    # a sleeping session
     assert 'tl("app.notRunning", { name: shown })' in APP_JS and 'tl(when ? "app.sleeping.band" : "app.sleeping.bandNoTime", { name: shown, when })' in APP_JS

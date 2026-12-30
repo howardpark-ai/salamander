@@ -70,26 +70,30 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
 @needs_node
 def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off():
     rows = {r["name"]: r for r in run("console.log(JSON.stringify(GATE));")}
-    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-tab", "usage-reload", "usage-panel", "usage-view", "usage-row",
+    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"usage-reload", "usage-panel", "usage-view", "usage-row", "overview-view",
                                                                         "lane-cards"}   # the lane cards are an admin's, on or off as before
-    for n in ("machines-row", "agents-tab", "machines-tab", "machines-reload", "agents-table", "machines-panel"):
+    assert {n for n, r in rows.items() if r["when"] == "agents"} == {"agents-row", "agents-view"}
+    for n in ("machines-row", "machines-reload", "agents-table", "machines-panel"):
         assert rows[n]["when"] == "advanced", n
     # (on, owner) -> is the row shown
     got = run("const r = {}; for (const row of GATE) r[row.name] = [[false, true], [true, true], [false, false], [true, false], [false, 'yes'], [undefined, undefined]].map(([on, o]) => shown(row, on, o)); console.log(JSON.stringify(r));")
+    want = {"owner": [True, True, False, True, False, False], "agents": [False, True, True, True, True, True],
+            "advanced": [False, True, False, True, False, False]}
     for n, row in rows.items():
-        if row["when"] == "owner":
-            assert got[n] == [True, True, False, True, False, False], (n, got[n])
-        else:
-            assert got[n] == [False, True, False, True, False, False], (n, got[n])
+        assert got[n] == want[row["when"]], (n, got[n])
     # the views: the usage address opens for the owner with Advanced off, the other fleet views do not
     u = run("const r = {}; for (const v of ['#usage', '#machines', '#lane=api']) r[v] = [[false, true], [false, false]].map(([on, o]) => { const c = closed(v, on, o); return c && c.name; }); console.log(JSON.stringify(r));")
     assert u == {"#usage": [None, "usage-view"], "#machines": ["machines-view", "machines-view"], "#lane=api": ["lane-view", "lane-view"]}, u
 
 
 @needs_node
-def test_the_overview_opens_on_usage_only_with_advanced_off_for_the_owner():
-    got = run("const r = {}; for (const on of [false, true, undefined]) for (const o of [false, true, undefined]) r[on + '/' + o] = home(on, o); console.log(JSON.stringify(r));")
-    assert {k: v for k, v in got.items() if v == "usage"}.keys() == {"false/true", "undefined/true"}, got
+def test_the_overview_and_the_agents_page_send_on_who_has_nothing_there():
+    # (on, owner, admin) -> where each of the two addresses goes; None: it is drawn
+    got = run("const r = {}; for (const v of ['#overview', '#sessions'])"
+              " r[v] = [[false, true, true], [true, true, true], [false, false, true], [true, true, false], [false, true, false]]"
+              ".map((a) => { const c = closed(v, ...a); return c && c.to; }); console.log(JSON.stringify(r));")
+    assert got == {"#overview": [None, None, "#sessions", "#sessions", "#sessions"],
+                   "#sessions": ["#overview", None, None, None, None]}, got
 
 
 @needs_node
@@ -98,9 +102,10 @@ def test_the_table_is_data_names_are_one_each_and_every_row_has_a_kind_and_a_sta
     names = [r["name"] for r in rows]
     assert len(names) == len(set(names)) and len(rows) >= 15, names
     for r in rows:
-        assert r["kind"] in ("element", "view") and r["when"] in ("advanced", "owner", "never") and r["at"], r
+        assert r["kind"] in ("element", "view") and r["when"] in ("advanced", "owner", "agents", "never") and r["at"], r
     assert {r["name"] for r in rows if r["kind"] == "view"} >= {"machines-view", "usage-view", "lane-view", "new-view", "side-view"}
-    assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "agents-table", "overview-tabs", "agents-tab", "machines-tab", "machines-panel", "usage-panel"}
+    assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "agents-table", "agents-row",
+                                                                        "machines-row", "machines-panel", "usage-panel"}
 
 
 @needs_node
@@ -118,7 +123,7 @@ def test_every_element_row_names_a_piece_the_page_or_the_menus_script_makes():
 def test_no_style_sheet_hides_what_the_table_takes_out():
     for name in ("v3-bar.css", "v3-menu.css", "v3.css", "v3-rail.css"):
         css = re.sub(r"/\*.*?\*/", "", (A.STATIC / name).read_text(), flags=re.S)
-        for sel in ("#menu-session", "#menu-view .tabs", "#ov-agents", "#ov-machines", "#ov-usage", ".ov-bar"):
+        for sel in ("#menu-session", "#menu-view .tabs", "#ov-agents", "#ov-machines", "#ov-usage"):
             hits = [m for m in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if sel in m[0] and re.search(r"display\s*:\s*none|visibility\s*:\s*hidden|height\s*:\s*0", m[1])]
             assert not hits, (name, sel, hits)
 

@@ -77,11 +77,11 @@ def test_leaving_the_chat_for_a_session_view_reads_the_list_then(readable, brows
     assert 1 <= browser.evaluate(LIST_READS) <= 2, browser.evaluate("window.__asked")
 
 
-def test_a_tab_that_counts_the_agents_reads_the_list_once_at_its_start(served, browser, monkeypatch):
+def test_a_page_that_counts_the_agents_reads_the_list_once_at_its_start(served, browser, monkeypatch):
     watch(browser)
-    advanced_on(served)   # Machines is a view only Advanced shows
+    advanced_on(served)
     open_page(browser, served, monkeypatch, DESKTOP, hash_="machines", ready=False, layer=True)
-    assert wait_for(browser, "(document.getElementById('ov-n-agents') || {}).textContent === '1'", 20.0), browser.evaluate("[location.href, window.__asked]")
+    assert wait_for(browser, f"{LIST_READS} >= 1", 20.0), browser.evaluate("[location.href, window.__asked]")
     assert browser.evaluate(LIST_READS) == 1, browser.evaluate("window.__asked")
 
 

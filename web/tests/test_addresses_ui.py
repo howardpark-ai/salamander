@@ -53,7 +53,7 @@ def test_a_reload_on_a_session_s_address_shows_that_session(served, browser, wid
 
 @pytest.mark.parametrize("old, new, shown", [
     (f"#s={B}", f"/s/{B}", f"state.selected === '{B}'"),
-    ("#sessions", "/overview", "document.body.classList.contains('overview-open')"),
+    ("#sessions", "/agents", "document.body.classList.contains('overview-open')"),
     ("#usage", "/usage", "document.querySelector('#overview-pane').dataset.tab === 'usage'"),
     ("#new", "/new", "document.body.classList.contains('new-open')"),   # v3-advanced.js gates the New session view on Advanced: the test turns it on for this case
     ("#lane=api", "/lane/api", "document.body.classList.contains('lane-open')"),
@@ -72,24 +72,24 @@ def test_a_link_of_before_opens_its_view_at_the_view_s_address(served, browser, 
 
 
 def test_back_and_forward_walk_the_addresses_before_and_after_a_reload(served, browser):
-    open_app(browser, served, "overview", width=1280)
+    open_app(browser, served, "agents", width=1280)
     on_overview(hist(browser))
-    tap(browser, f"#sp-table a[href='s/{B}']")   # the Overview's table opens a session
+    tap(browser, f"#sp-table a[href='s/{B}']")   # the Agents page's table opens a session
     tap(browser, row(C))
-    assert addresses(browser) == ["/overview", f"/s/{B}", f"/s/{C}"]
+    assert addresses(browser) == ["/agents", f"/s/{B}", f"/s/{C}"]
     in_session(back(browser), B)
     assert browser.evaluate(AT) == f"/s/{B}"
     on_overview(back(browser))
-    assert browser.evaluate(AT) == "/overview"
+    assert browser.evaluate(AT) == "/agents"
     in_session(forward(browser), B)
     # after a reload the entries around are other documents, each loaded from the server at its own address
     reload(browser, f"state.selected === '{B}'")
     for step, path, shown in ((1, f"/s/{C}", f"state.selected === '{C}'"), (-1, f"/s/{B}", f"state.selected === '{B}'"),
-                              (-1, "/overview", "document.body.classList.contains('overview-open')")):
+                              (-1, "/agents", "document.body.classList.contains('overview-open')")):
         browser.evaluate_navigating(f"history.go({step}); ''")
         until(browser, f"{PAGE_READY} && location.pathname === '{path}' && {shown}")
         assert browser.evaluate(MISPLACED) == []
-    assert addresses(browser) == ["/overview", f"/s/{B}", f"/s/{C}"]
+    assert addresses(browser) == ["/agents", f"/s/{B}", f"/s/{C}"]
 
 
 @pytest.fixture

@@ -17,7 +17,7 @@ SIDES: dict[str, str] = {
         # The pages. Page titles (pagetitle.py) read the address, the saved language and Advanced switch, the lane names held and, when it is
         # there, sala's session registry (the chat session's name). The served page reads the registry too (that name, its picture, the Help chip).
         # All of it may be missing: the page then goes without.
-        "/", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
+        "/", "/agents", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
         "/jobs", "/search", "/find", "/list", "/schedules", "/sessions", "/chat", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}",
         "/mockup", "/mockup/{n:path}",
         "/manifest.webmanifest", "/sw.js", "/static",
