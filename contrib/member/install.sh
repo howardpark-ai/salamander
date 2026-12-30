@@ -10,6 +10,7 @@
 # It asks nothing, needs no `gh` and no private file (--home-jobs needs both), and may be run again (same arguments: same result).
 # It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
 # merges sala's hooks into ~/.claude/settings.json, builds the web app, and enables the web units, the HTTPS listener and the update timer.
+# It also installs the heartbeat timer, for session states on the board only (README.md): idle until this checkout's lib knows that mode.
 # --node: one of two machines that run one person's sala (README.md). --home-jobs: the once-only jobs run here. --agent: a session with a placed key.
 # --github-app-slug: a node that fetches its own short-lived GitHub tokens with stackshot, for the GitHub App of that slug.
 #   --github-app-dir: the directory your git and gh tooling reads that App's app.json from.
@@ -27,7 +28,7 @@ EMAIL=""; PEER=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LIST
 ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --email|--proxy-key-file|--peer-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url|--github-app-slug|--github-app-dir|--daily-model-usd|--model-day-start)
       [ $# -ge 2 ] || die "$1 takes a value"
       case "$1" in
@@ -269,6 +270,20 @@ else
   for u in sala-watch.service sala-watch.timer sala-job-failed@.service; do render "$ROOT/systemd/$u" "$UNITS/$u"; done   # this checkout in place of %h/salamander
   ENABLE+=(sala-member-update.timer)
 fi
+# Session states on the board (README.md): the heartbeat unit, made the light run by a drop-in.
+for u in sala-heartbeat.service sala-heartbeat.timer; do
+  if [ "$NODE" = 1 ]; then link "$u"; else render "$ROOT/systemd/$u" "$UNITS/$u"; fi
+done
+mkdir -p "$UNITS/sala-heartbeat.service.d"
+# ExecCondition: a heartbeat that does not know SALA_AGENT_STATE_VM would post this VM's sessions as the whole fleet's, so the run is skipped.
+cat >"$UNITS/sala-heartbeat.service.d/member.conf" <<EOF
+[Service]
+Environment=SALA_AGENT_STATE_VM=on SALA_HEARTBEAT_LETTER=v SALA_HEARTBEAT_STATE_DIR=%h/.local/state/salamander/vm-live
+ExecCondition=/usr/bin/grep -rqs --exclude-dir=__pycache__ SALA_AGENT_STATE_VM $ROOT/lib
+ExecStart=
+ExecStart=/usr/bin/python3 -I -S $ROOT/lib/jobrun.py run %n -- %h/.local/bin/salamander heartbeat --agent-state
+EOF
+ENABLE+=(sala-heartbeat.timer)
 printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs this file again with them
 
 (cd "$ROOT/web" && uv sync --frozen --no-dev --quiet)
