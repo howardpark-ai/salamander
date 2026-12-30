@@ -127,6 +127,23 @@ unset SALA_PERMISSION_APPROVE
 allowed "back on once the switch is unset"    "$(mk Read '{"file_path":"/x"}')"
 SALA_PERMISSION_APPROVE=on allowed "SALA_PERMISSION_APPROVE=on" "$(mk Read '{"file_path":"/x"}')"
 
+echo "== denied: a subagent's call that would be left"
+SUB=',"agent_id":"a1b2c3","agent_type":"worker-1"'
+denied() {  # <label> <payload>
+    run "$2"
+    if [ "$RC" = 0 ] && python3 -c 'import json,sys; d=json.loads(sys.argv[1])["hookSpecificOutput"]["decision"]
+assert d["behavior"]=="deny" and d["message"]' "$OUT" 2>/dev/null && has "$(slurp "$LOG" | tail -n 1)" "denied tool="
+    then ok "denied: $1"; else bad "$1: wanted the deny line, got rc=$RC out='$OUT'"; fi
+}
+denied "a subagent's CLAUDE.md command"  "$(mk Bash '{"command":"cat CLAUDE.md"}' default "$SUB")"
+denied "a subagent's key-file command"   "$(mk Bash '{"command":"cat server.key"}' default "$SUB")"
+denied "a subagent that asks a person"   "$(mk AskUserQuestion '{}' default "$SUB")"
+allowed "a subagent's ordinary command"  "$(mk Bash '{"command":"ls"}' default "$SUB")"
+left "agent_type alone is a main thread" "$(mk Bash '{"command":"cat CLAUDE.md"}' default ',"agent_type":"worker-1"')"
+SALA_PERMISSION_APPROVE=off; export SALA_PERMISSION_APPROVE
+left "the switch off: a subagent's too"  "$(mk Bash '{"command":"ls"}' default "$SUB")"
+unset SALA_PERMISSION_APPROVE
+
 echo "== the verb itself"
 out=$("$SALA" hook permission-request < /dev/null 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "closed stdin (/dev/null): exit 0" || bad "closed stdin: rc=$rc out=$out"
