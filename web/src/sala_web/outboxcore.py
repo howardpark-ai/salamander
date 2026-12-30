@@ -349,14 +349,14 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             try:
                 await _pump_name(name, by_key.get(name))
             except Exception as e:   # one session's trouble never stops the others' messages
-                log.warning("outbox: %s: %s: %s", name, type(e).__name__, " ".join(str(e).split())[:200])
+                log.warning("outbox: %s: %s", name, type(e).__name__)
 
     async def outbox_loop() -> None:
         while not st.shutting_down.is_set():
             try:
                 await _pump_all()
             except Exception as e:
-                log.warning("outbox: %s: %s", type(e).__name__, " ".join(str(e).split())[:200])
+                log.warning("outbox: %s", type(e).__name__)
             try:
                 await asyncio.wait_for(st.outbox_kick.wait(), tick_s())
             except asyncio.TimeoutError:
