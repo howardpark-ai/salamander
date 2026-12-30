@@ -19,9 +19,9 @@
 #   The session registry's row (phase 2) gets the fork as a `resume` conversation first (sessions_record_soft), by the
 #   same record call the SessionStart hook uses; a repeat is a no-op, a failure one line in sessions.log.
 
-name="${1:-}"; DRY=0; TAKE_OVER=0
-case "$name" in ''|-*) die "usage: salamander unpark <tmux-session> [--dry-run] [--take-over]";; esac
-shift; while [ $# -gt 0 ]; do case "$1" in --dry-run) DRY=1 ;; --take-over) TAKE_OVER=1 ;; *) die "unknown option: $1" ;; esac; shift; done
+name="${1:-}"; DRY=0
+case "$name" in ''|-*) die "usage: salamander unpark <tmux-session> [--dry-run]";; esac
+shift; while [ $# -gt 0 ]; do case "$1" in --dry-run) DRY=1 ;; *) die "unknown option: $1" ;; esac; shift; done
 [ "$DRY" = 1 ] || ledger_frozen_die unpark   # a recycle or reboot holds the pane map
 tmux has-session -t "=$name" 2>/dev/null || die "no tmux session '$name'"
 pane=$(tmux list-panes -t "$(tmux_win_t "$name")" -F '#{pane_id}' | head -1)
@@ -41,8 +41,7 @@ if [ -n "$fpid" ]; then
 fi
 d=$(pane_draft "$pane" "$cpid"); [ -z "$d" ] || die "unsubmitted text in the pane's composer (\"$d\") — clear it first"
 bdir=""; back_cwd_r bdir "$name" || true   # a back agent's folder (common.sh, THE FOLDER OF A BACK AGENT)
-if [ "$TAKE_OVER" = 1 ] && [ "$DRY" = 0 ]; then owner_take "$name" || die "'$name': not unparked — $OWNER_WHY"   # common.sh, THE TAKEOVER
-else owner_start_ok "$name" || die "'$name': not unparked — $OWNER_WHY"; fi
+owner_start_ok "$name" || die "'$name': not unparked — $OWNER_WHY"
 if [ "$DRY" = 1 ]; then echo "[dry-run] would end fork pid ${fpid:-none}, quit the pane's stale claude (pid $cpid), resume $fork in $pane${bdir:+ in $bdir (a back agent: SALA_BACK_CWD)}, rename to '${label:-$name}'"; exit 0; fi
 
 if [ -n "$fpid" ]; then

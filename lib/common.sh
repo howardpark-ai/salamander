@@ -1572,7 +1572,7 @@ owner_start_ok() {  # <session> → 0 this machine may start it (or the gate is 
     OWNER_WHY=${out##*$'\n'}; [ -n "$OWNER_WHY" ] || OWNER_WHY="owner record: the check failed (exit $rc)"
     return "$rc"
 }
-# THE TAKEOVER (lib/owner.py takeover): `--take-over` on revive, wake and unpark, one named session, never a timer's or a sweep's own choice. Stackshot gives the record to this
+# THE TAKEOVER (lib/owner.py takeover): `--take-over` on revive and wake, one named session, never a timer's or a sweep's own choice. Stackshot gives the record to this
 # machine only while the recorded one is not reporting; lib/watch.sh takeover_tick ends the claude a returning machine still runs.
 owner_take() {  # <session> → 0 this machine may start it, its record taken over where another machine had it · else as owner_start_ok, OWNER_WHY = the reason. Never over a move left half done
     local rc=0 out

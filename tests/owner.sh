@@ -12,7 +12,7 @@
 #  - the watch's deferred heal tries only this machine's session;
 #  - a spawn that makes no session (registration refused, mandate not written, tmux failing) leaves no record it made;
 #  - rename moves the record with the session, and renames nothing when the new name is taken;
-#  - --take-over: a moved record starts with no takeover; a silent machine's session is taken by revive, wake and unpark, a reporting one's never; the watch ends this
+#  - --take-over: a moved record starts with no takeover; a silent machine's session is taken by revive and wake, a reporting one's never; the watch ends this
 #    machine's claude for a session taken over, and leaves one merely moved.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is this suite's compiled fake claude; the tmux server is a private socket (tmux -L sala-owner-<pid> -f /dev/null),
 # HOME is a mktemp -d, the server is tests/fake-owner-client.py. Usage: bash tests/owner.sh (exit 0 = pass)
@@ -189,12 +189,6 @@ OUT=$("$SALA" unpark "$N-a" 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "not unparked" && has "$OUT" box-two && hasclaude a && ok "unpark refuses, the pane's claude stays" || bad "unpark (rc=$rc): $OUT"
 OUT=$(TMUX_PANE=$APANE "$SALA" revive --self 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "--self refused" && has "$OUT" box-two && ! has "$OUT" "self-relaunch scheduled" && ok "revive --self refuses, no worker" || bad "revive --self (rc=$rc): $OUT"
-touch "$FAKE_OWNER_DIR/silent-box-two"
-OUT=$("$SALA" unpark "$N-a" --take-over --dry-run 2>&1); rc=$?
-[ "$rc" != 0 ] && [ "$(owner_of $N-a)" = box-two ] && ok "unpark --take-over, dry run: nothing taken" || bad "unpark dry (rc=$rc): $OUT"
-rm -f "$FAKE_OWNER_DIR/silent-box-two"
-OUT=$("$SALA" unpark "$N-a" --take-over 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$OUT" "has not been silent" && hasclaude a && ok "unpark --take-over: refused while its machine reports" || bad "unpark take (rc=$rc): $OUT"
 record a box-one owned
 OUT=$("$SALA" unpark "$N-a" --dry-run 2>&1)
 has "$OUT" "would end fork" && ok "unpark goes on for this machine's session" || bad "unpark, own: $OUT"
