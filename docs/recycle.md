@@ -258,6 +258,33 @@ recycles was counted back in only one and the other set stayed open. Now:
   a flag with a live pane that has not relaunched, and logs what it closed (`sets: …` in `salamander-revive.log`). `--dry-run`
   prints and changes nothing.
 
+## The recycle of the linked VMs
+With `SALA_OP_VM_RUN` set, a queued `sala op recycle` also queues the same recycle on every linked VM. Unset (the default, and
+what every VM keeps), an operation does what it did before. No other verb reaches a VM.
+
+- **The setting.** `SALA_OP_VM_RUN` is one command, a path or a name on `PATH`, with no arguments of its own. It is run as
+  `<command> <vm-name> <argv...>` and must run `argv` as the sala account in that VM, keep each argument as one argument, forward
+  stdin, and pass the exit status through. When it cannot reach the VM it exits 255 (what `ssh` does). `sala` must resolve on
+  the `PATH` it gives `argv`.
+- **The VMs** are the names in `SALA_PEERS_FILE`. A name has lowercase letters, digits and hyphens, at most 32.
+- **`--from`** goes on as given when it is a session name (letters, digits, `_` and `-`), a plain shell's as `host-shell`;
+  anything else asks no VM.
+- **What runs** in each VM is `env SALA_OP_NO_VMS=1 sala op recycle [--update] [--force] --from <the same name> --stdin`, with the
+  owner's words on stdin and never in `argv`. `SALA_OP_NO_VMS=1` marks the VM's operation so it never fans out again. The flags
+  are those of the recycle requests; an `update` of this machine folded into the recycle adds nothing on the VMs, and a folded
+  request that itself came from another machine takes nothing from them.
+- **When.** The runner asks all VMs side by side as it starts the local recycle, so a VM never stops or delays it. Each call has
+  `SALA_OP_VM_TIMEOUT` seconds (default 60, also for 0 or anything that is not a number). Only the queue's own unit for that
+  operation asks, and once: `op --run` of it again, or from anywhere else, asks no VM.
+- **The outcome** of each VM is in the operation's result: `queued (op <id> there)`; `refused (exit <n>)`; `unclear (exit <n>)`
+  when the answer says queued but the call failed; or `unreachable` (exit 255, or no answer in time). After `unclear` or no
+  answer the VM may have queued it, so check `sala op --list` there. `queued` means queued: the VM posts its own result. A VM
+  that was not queued is also a line in the operation's post. An operation that ended before it asked says `no outcome
+  recorded` for each VM, and one with no owner's words asks none.
+- **A VM's own text** is not trusted. A refusal carries at most 80 letters, digits, commas, `_` and `-` of it, marked `the VM's
+  own text, unverified`, and in the asking session's message it comes after the owner's words. Only the end of an answer is kept.
+- `sala op --plan recycle` lists the VMs and calls none.
+
 ## Panes sala never relaunches
 `SALA_NO_RELAUNCH="<tmux session> …"` (default empty) names sessions managed outside sala, such as a pane launched by
 hand with an environment sala does not know, which sala's launch line would bring back without it (a lane sala knows
