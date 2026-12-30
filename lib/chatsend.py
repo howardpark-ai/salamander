@@ -49,8 +49,9 @@ usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-promise] [-
   --same-topic N,..   both stay valid, on one topic
   --other-topic N,..  both stay valid, on separate topics
 
-  An answer or news sent after another answer waits on its "answer ready" row until he taps it; urgent and --soon show at once. His next message withdraws what
-  still waits; a promise row stays open. A send of a scheduled turn shows at once, whatever its kind.
+  An answer or news sent after another answer waits on its "answer ready" row until he taps it; urgent and --soon show at once. So does any send
+  while he is in the chat: a message or tap of his in the last 5 minutes and the chat page on screen. His next message withdraws what still waits; a promise row
+  stays open. A send of a scheduled turn shows at once, whatever its kind.
   The chat shows what is sent this way; the turn's final reply never shows on it.
   The same words sent twice in one turn with the same --to ids, --interim and --soon are stored once; an urgent message is never
   dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again, except an --interim whose promise is still open.

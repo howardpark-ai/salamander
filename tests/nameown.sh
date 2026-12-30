@@ -92,7 +92,9 @@ pid=$(claude_pid_under "$(tmux display -p -t scratch-owned '#{pane_pid}')")
 never revive --force --only scratch-owned; refused "revive --only refuses" "never-start list"
 [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ok "...and its running claude is not stopped" || bad "the claude is gone"
 never revive --force
-has "$OUT" "never-start list" && kill -0 "$pid" 2>/dev/null && ok "a sweep skips it, saying which list, and leaves it running" || bad "sweep: rc=$RC — $OUT"
+has "$OUT" "left out: 1 " && ! has "$OUT" "scratch-owned" && kill -0 "$pid" 2>/dev/null && ok "a sweep leaves it out, one count line, and leaves it running" || bad "sweep: rc=$RC — $OUT"
+never revive --force --dry-run
+has "$OUT" "left out: 1 " && ! has "$OUT" "scratch-owned" && ok "...the dry run's plan says the same" || bad "dry sweep: rc=$RC — $OUT"
 never adopt scratch-owned; refused "adopt refuses it" "never-start list"
 gone scratch-taken 3
 never restore scratch-taken --dry-run; refused "restore --dry-run refuses" "never-start list"
@@ -108,6 +110,29 @@ never wake scratch-taken; refused "wake refuses" "never-start list"
 gone scratch-plain 4
 SALA_NEVER_START_FILE=$NEVER run restore scratch-plain --dry-run
 [ "$RC" = 0 ] && ok "an ordinary name is still restored" || bad "ordinary restore: rc=$RC — $OUT"
+
+echo "== a recycle leaves never-start names out: not counted, no notice, rows kept; a real failure is posted once"
+POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="cat >> $POSTS"
+tmux new-session -d -s scratch-busy -c "$HOME/work"; pane_wait_shell "$(tmux_win_t scratch-busy)" >/dev/null 2>&1   # no row: a real skip
+sleeping_clear "$(uuid 3)"   # awake again: the listed row with no tmux session is then the roster compare's to pass over
+rows=$(grep -c . "$SALA_SIDECAR")
+recycle_sweep() {  # <set id> → the recycle's own sweep, run in the foreground, with the roster frozen as its driver freezes it
+    : > "$POSTS"; ledger_freeze recycle $$ >/dev/null
+    SALA_RECYCLE=1 SALA_SET="$1" SALA_NEVER_START_FILE=$NEVER run revive --force
+    ledger_unfreeze test >/dev/null
+}
+n=$(tmux list-sessions -F x | grep -c x)   # before the sweep: its compare recreates scratch-plain
+recycle_sweep 1000-1
+listed='scratch-owned|scratch-taken|never-start list'
+! grep -qE "$listed" "$POSTS" && ok "no post names a listed session, pane or gone row" || bad "posts: $(<"$POSTS")"
+has "$OUT" "left out: 1 " && ! grep -qE "$listed" <<< "$OUT" && ok "one count line, no line per name" || bad "plan: $OUT"
+[ "$(grep -c '^⚠️' "$POSTS")" = 1 ] && [ "$(grep -c '• scratch-busy' "$POSTS")" = 1 ] && ok "the real failure is posted, once" || bad "posts: $(<"$POSTS")"
+[ "$(set_val 1000-1 total)" = "$((n - 1))" ] && ok "the set counts $((n - 1)) of $n sessions" || bad "total=$(set_val 1000-1 total) of $n"
+[ "$(grep -c . "$SALA_SIDECAR")" = "$rows" ] && ok "the rows are kept" || bad "rows: $(<"$SALA_SIDECAR")"
+mkdir -p "$SALA_STATE_DIR/ops"; echo verb=recycle > "$SALA_STATE_DIR/ops/op-x.op"
+SALA_OP_ID=op-x recycle_sweep 1001-1
+[ "$(set_val 1001-1 closed)" = 1 ] && ! grep -q . "$POSTS" && ok "queued as an operation: the set posts nothing, the operation's post is the one" || bad "op posts: $(<"$POSTS")"
+rm -f "$SALA_STATE_DIR/ops/op-x.op"; tmux kill-session -t =scratch-busy; unset SALA_NOTIFY_CMD
 
 echo "== a move's receiving side"
 SALA_OWNER_GATE=on SALA_MOVE_TRANSPORT=/bin/true never move-recv check scratch-owned <<< "uuid=$(uuid 9)"; refused "move-recv check answers no" "no 'scratch-owned' is on this machine's never-start list"

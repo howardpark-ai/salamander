@@ -37,6 +37,7 @@ from .apphelpers import _read_prefs
 from .config import sala_setting
 from . import movedaway as MA
 from . import moving as MV
+from . import outbox as OB
 from .peer_guard import is_peer
 
 log = logging.getLogger("sala_web.routes_reads")
@@ -314,7 +315,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
             "credit": credit, "spend": spend, "bedrock": bedrock}
 
 
-def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, address_rows) -> list[Route]:
+def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, address_rows, owners) -> list[Route]:
     async def list_sessions(request: Request) -> Response:
         doc = await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope))
         if is_peer(request.scope):
@@ -415,7 +416,13 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
         if home is None:
             return None
         there = f"{home.name}@{home.peer.label}"
-        return there if ref in home.refs or ref == there or agent_id in home.refs else None
+        if ref == there:
+            return there
+        if ref not in home.refs and agent_id not in home.refs:
+            return None
+        live = S.read_live_sessions(settings)
+        named = SR.pick([*live, *S.read_sleeping_sessions(settings, live)], ref)   # one awake here first
+        return None if named is not None and not home.holds(named) else there   # a former name another bears now
 
     async def resolve_ref(request: Request) -> Response:
         # a session's id, id prefix, name or an old name: the session it is now (sessionref.py); the registry and the project record are read at each call
@@ -434,6 +441,27 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
                 out = {**out, "found": True, "state": "live", "name": there}
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
+    async def moved_unsent(request: Request) -> Response:
+        # what this machine's outbox still holds for the copies that run in a VM: no copy is shown anywhere, so each
+        # message carries the address of the VM's session, where the page draws it (and `key`, to cancel it under). None
+        # is sent on by itself. With no owner list and no board server nothing of another machine is shown
+        # (peers.may_see), so the address is the copy's own name: its messages are this machine's to show
+        out: list[dict] = []
+        if is_peer(request.scope) or not await run_in_threadpool(owners.is_admin, request):
+            return JSONResponse({"messages": out}, status_code=403)
+        rows = await address_rows(request)
+        held = st.outbox.names_unsent()   # the store: on the loop's thread only
+        for _, s in (await run_in_threadpool(MA.gone, settings)).values() if held else ():
+            key = OB.key_of(s)
+            if key not in held:
+                continue
+            to = s.name if rows is None else (
+                await run_in_threadpool(chat_in_vm, s.name, s.agent_id)
+                or await run_in_threadpool(moved_to, settings, s.name, s.agent_id or "", rows))
+            out += [{**{k: m[k] for k in ("id", "text", "state", "why", "uploads")}, "key": key, "to": to}
+                    for m in OB.public(st.outbox.entries(key)) if m["state"] in OB.UNSENT]
+        return JSONResponse({"messages": out}, headers={"Cache-Control": "no-store"})
+
     async def get_harness(request: Request) -> Response:
         # the Harness page (harness.py): one small JSON file another program writes, parsed at each request (in a thread), never
         # cached and never written; a missing or bad file is "ok": false with a reason, still 200
@@ -443,6 +471,7 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
     return [
         Route("/api/sessions", list_sessions),
         Route("/api/resolve/{ref:path}", resolve_ref),
+        Route("/api/moved-unsent", moved_unsent),
         Route("/api/overview", get_overview),
         Route("/api/lane-names", get_lane_names),
         Route("/api/quota", answer("quota")),

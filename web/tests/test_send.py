@@ -468,7 +468,7 @@ def test_a_send_that_fails_inside_is_logged_as_a_500_with_its_exception(tmux_env
     client = TestClient(create_app(tmux_env["settings"]), raise_server_exceptions=False)
     url = f"/api/s/{tmux_env['pid']}/send"
     assert client.post(url, json={"text": "TYPED-TEXT-9137"}).status_code == 500
-    assert _refusals(caplog) == [f"send refused: {url} 500 RuntimeError: it broke over two lines"]
+    assert _refusals(caplog) == [f"send refused: {url} 500 RuntimeError"]
 
 
 # --- another machine's typing (peer_guard.SEND): words into an empty prompt, never a dialog's key or a shell ----------
