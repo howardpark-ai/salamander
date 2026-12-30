@@ -312,7 +312,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         if feed.looks == looks:
                             continue
                         looks = feed.looks
-                        card = T.card(feed.screen) if feed.screen else None
+                        card = T.card(feed.screen, is_peer(request.scope)) if feed.screen else None
                         fp = LH.fingerprint(card)
                         doc = None if feed.screen is None else {"card": card}     # no screen: the page's own read says why
                     elif topic == "outbox":
