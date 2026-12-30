@@ -235,7 +235,8 @@ def test_a_thread_drawn_before_any_session_is_selected_wears_the_picture(browser
 def test_a_moved_session_wears_the_picture_of_its_name(browser, served, monkeypatch, tmp_path):
     picture(tmp_path, monkeypatch, PICTURE)
     open_v3(browser, served, msgs=thread("A"))
-    face = """(() => { const b = document.createElement('span'); SalaAvatar(b, %s, 'X'); return b.querySelector('img') ? 'picture' : b.textContent; })()"""
+    face = ("(() => { const b = document.createElement('span'); SalaAvatar(b, %s, 'X');"
+            " return b.querySelector('img') ? 'picture' : b.textContent; })()")
     assert browser.evaluate(face % json.dumps(f"{NAME}@vm-a")) == "picture"
     assert browser.evaluate(face % json.dumps("nobody@vm-a")) == "X"
 
