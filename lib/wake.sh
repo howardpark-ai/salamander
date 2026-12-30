@@ -33,7 +33,7 @@ usage="usage: salamander wake NAME… [--dry-run]
 NAMES=(); DRY=0; TAKE_OVER=0; DRYFLAG=""; CWD=""; ncwd=0; nonly=0; npos=0
 while [ $# -gt 0 ]; do case "$1" in
     --dry-run) DRY=1; DRYFLAG=--dry-run ;; -h|--help) echo "$usage"; exit 0 ;;
-    --take-over) TAKE_OVER=1 ;;
+    --take-over) TAKE_OVER=1; ! owner_take_off || die "$OWNER_WHY" ;;
     --only) [ -n "${2:-}" ] || die "--only needs a tmux session name"; NAMES+=("$2"); nonly=$((nonly + 1)); shift ;;
     --cwd) ncwd=$((ncwd + 1)); CWD=${2:-}; [ $# -lt 2 ] || shift ;;
     -*) die "unknown option: $1

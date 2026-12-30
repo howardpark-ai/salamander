@@ -1574,11 +1574,15 @@ owner_start_ok() {  # <session> → 0 this machine may start it (or the gate is 
 }
 # THE TAKEOVER (lib/owner.py takeover): `--take-over` on revive and wake, one named session, never a timer's or a sweep's own choice. Stackshot gives the record to this
 # machine only while the recorded one is not reporting; lib/watch.sh takeover_tick ends the claude a returning machine still runs.
+owner_take_off() {  # → 0 with OWNER_WHY set when the gate is off: no record is read then, so a takeover would take nothing
+    owner_gate_on && return 1
+    OWNER_WHY="--take-over needs SALA_OWNER_GATE on here: with it off no owner record is read or taken (run it without --take-over)"
+}
 owner_take() {  # <session> → 0 this machine may start it, its record taken over where another machine had it · else as owner_start_ok, OWNER_WHY = the reason. Never over a move left half done
     local rc=0 out
     owner_start_ok "$1" || rc=$?
     [ "$rc" = 3 ] && ! move_in_unready "$1" >/dev/null || return "$rc"
-    out=$(owner_py takeover "$1" 2>&1) || { OWNER_WHY=${out##*$'\n'}; return 3; }
+    out=$(owner_py takeover "$1" "${SALA_OP_REASON:-a direct call with --take-over, not through the operation queue}" 2>&1) || { OWNER_WHY=${out##*$'\n'}; return 3; }
     owner_start_ok "$1"
 }
 owner_take_plan() {  # <session> → a dry run of --take-over: 0 when a real run would start it, or would ask stackshot for the record · else as owner_start_ok. Asks for nothing

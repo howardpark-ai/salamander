@@ -9,7 +9,7 @@ Called by lib/common.sh (owner_py), which hands it SALA_OWNER_CLIENT (stackshot'
   rename-check <old> <new>     would a rename of the record go through?
   rename <old> <new>           move the record to the new name
   list                         every record, as the server answers now
-  takeover <session>           take the record of a session from a machine stackshot no longer hears from (a person's --take-over; stackshot judges the silence)
+  takeover <session> <why>     take the record of a session from a machine stackshot no longer hears from (a person's --take-over; stackshot judges the silence)
   taken                        the sessions another machine has taken over, one name a line, as the server answers now
   record <session>             this machine and the session's record, as the server answers now: `here=`, `machine=`, `epoch=`, `state=` (empty values when there is no record)
   set <session> <epoch> <machine> <owned|moving>   the move's write (lib/move.sh): only the owner, at the record's epoch
@@ -262,13 +262,13 @@ def rename(old: str, new: str) -> None:
         fetch()
 
 
-def takeover(name: str) -> None:
+def takeover(name: str, why: str) -> None:
     a = now()
     rec = a["owners"].get(name)
     if rec is None:
         raise No(4, f"owner record: '{name}' has no owner record (salamander owner claim {name})")
     if not mine(a, rec):
-        write("takeover", name, str(rec.get("epoch")))
+        write("takeover", name, str(rec.get("epoch")), why)
         fetch()
 
 
@@ -277,6 +277,9 @@ def taken() -> None:
     for name, rec in sorted(a["owners"].items()):
         if rec.get("by") == "takeover" and rec.get("machine") != a["machine"]:
             print(name)
+            was = rec.get("was")      # renamed since: this machine knows it by the earlier name, unless that name is its own session again
+            if was and not ((other := a["owners"].get(was)) and mine(a, other)):
+                print(was)
 
 
 def listing() -> None:
@@ -301,7 +304,7 @@ def put(name: str, epoch: str, machine: str, state: str) -> None:
 
 
 VERBS = {"record": (record, 1), "set": (put, 4), "check": (check, 1), "free": (free, 1), "claim": (claim, 1), "release": (release, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0),
-         "unanswered": (unanswered, 1), "takeover": (takeover, 1), "taken": (taken, 0)}
+         "unanswered": (unanswered, 1), "takeover": (takeover, 2), "taken": (taken, 0)}
 
 
 def main(argv: list[str]) -> int:

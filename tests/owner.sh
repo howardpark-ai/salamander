@@ -138,6 +138,10 @@ OUT=$("$SALA" sdk-pane "$(uuid 2)" "$N-b" 2>&1); rc=$?
 
 echo "== a move and a machine that is off: a moved record starts as it is; --take-over takes a silent machine's session and no other"
 took() { grep -c "^post owner takeover $N-b " "$FAKE_OWNER_DIR/calls"; }
+for v in "revive --only $N-b" "wake $N-b"; do
+    OUT=$(SALA_OWNER_GATE=off "$SALA" $v --take-over 2>&1); rc=$?
+    [ "$rc" != 0 ] && has "$OUT" "needs SALA_OWNER_GATE on" && [ "$(took)" = 0 ] && ok "the gate off: ${v%% *} --take-over is refused" || bad "gate off, $v (rc=$rc): $OUT"
+done
 record b box-two owned; revive b
 ! hasclaude b && [ "$(took)" = 0 ] && ok "without --take-over nothing is taken" || bad "no flag: $OUT"
 OUT=$("$SALA" revive --only "$N-b" --take-over 2>&1)
@@ -147,6 +151,18 @@ n=$(took); OUT=$("$SALA" revive --only "$N-b" --take-over --dry-run 2>&1)
 [ "$(took)" = "$n" ] && [ "$(owner_of $N-b)" = box-two ] && ok "a dry run takes nothing" || bad "dry run: $OUT"
 OUT=$("$SALA" revive --only "$N-b" --take-over 2>&1)
 waitfor 'hasclaude b' 40 && [ "$(owner_of $N-b)" = box-one ] && ok "its machine is off: revive takes it over and starts it" || bad "revive --take-over: $OUT"
+grep "^post owner takeover $N-b " "$FAKE_OWNER_DIR/calls" | tail -1 | grep -q "a direct call with --take-over" && ok "the takeover names its reason" || bad "no reason: $(grep takeover "$FAKE_OWNER_DIR/calls")"
+python3 - "$FAKE_OWNER_DIR/owners.json" "$N-b" <<'EOF'
+import json, sys
+path, name = sys.argv[1:]
+owners = json.load(open(path))
+owners["renamed-since"] = {"machine": "box-two", "epoch": 4, "state": "owned", "by": "takeover", "from": "box-one", "was": name}
+owners.pop(name, None)
+json.dump(owners, open(path, "w"))
+EOF
+"$SALA" watch >/dev/null 2>&1
+waitfor '! hasclaude b' 40 && ok "taken over and renamed since: the watch ends the claude under the earlier name" || bad "renamed takeover: $(cat "$WLOG")"
+python3 -c 'import json,sys; p=sys.argv[1]; o=json.load(open(p)); o.pop("renamed-since", None); json.dump(o, open(p, "w"))' "$FAKE_OWNER_DIR/owners.json"
 killfake b; record b box-two owned; sleeping_mark "$(uuid 2)" "$N-b"
 OUT=$("$SALA" wake "$N-b" --take-over 2>&1)
 waitfor 'hasclaude b' 40 && [ "$(owner_of $N-b)" = box-one ] && ok "wake --take-over" || bad "wake --take-over: $OUT"

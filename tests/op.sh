@@ -1374,6 +1374,7 @@ touch "$FAKE_OWNER_DIR/silent-box-two"
 enq revive --only sala-test-tk --take-over --from t --words "bring tk back, box-two is off"
 tick; waitfor "[ -f '$DONE/$ID.op' ]" 120
 [ "$(mval "$ID" state)" = done ] && waitfor '[ -n "$(tkpid)" ]' 40 && has "$(cat "$FAKE_OWNER_DIR/owners.json")" box-one && ok "its machine is off: taken over and running" || bad "takeover: $(cat "$DONE/$ID.op" 2>/dev/null)"
+grep "^post owner takeover sala-test-tk " "$FAKE_OWNER_DIR/calls" | tail -1 | grep -q "bring tk back, box-two is off" && ok "the queued takeover sends the operation's words" || bad "reason: $(grep takeover "$FAKE_OWNER_DIR/calls")"
 unset SALA_OWNER_GATE
 $T kill-session -t sala-test-tk 2>/dev/null
 

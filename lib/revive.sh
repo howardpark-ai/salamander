@@ -383,7 +383,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY=1 ;;
         --force)   FORCE=1 ;;
-        --take-over) TAKE_OVER=1 ;;   # one --only session whose machine is not reporting (common.sh, THE TAKEOVER)
+        --take-over) TAKE_OVER=1; ! owner_take_off || die "$OWNER_WHY" ;;   # one --only session whose machine is not reporting (common.sh, THE TAKEOVER)
         --lane-default) LANE_DEFAULT_OK=1; export SALA_LANE_DEFAULT_OK=1 ;;   # the self-worker and the workers this run starts see it
         --rescue)  RESCUE=1; export SALA_RESCUE=1 ;;   # read ahead too (above); is_idle_reason and pane_exit (common.sh) see it
         --only)    [ -n "${2:-}" ] || die "--only needs a tmux session name"
