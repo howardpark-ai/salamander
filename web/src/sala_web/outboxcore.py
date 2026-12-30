@@ -307,13 +307,20 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
 
     idle_since: dict[str, float] = {}      # a list's key -> when its session, with a queued message, was seen idle
 
+    def _reads_back(text: str) -> bool:
+        """Whether the transcript reader gives a line of these words back as the owner's, whole: it cuts a long one and
+        takes one that opens with a tag for the CLI's own, so their absence says nothing."""
+        block = TR._user_text_block(text.replace("\t", "    "))
+        return block is None or (block["kind"] == "text" and not block["truncated"])
+
     async def _missing(name: str, s: S.Session | None) -> None:
         """A queued message the transcript still does not show after the session has been idle `lost_after` s is failed
         with its text (why "unsure"), and never typed again by sala: nothing proves it did not arrive. `_track` goes on
-        looking for it (OB.unsettled). A slash command is left alone, for many write no line."""
+        looking for it (OB.unsettled). Left alone: a slash command, for many write no line, and a message whose line
+        can not be read back (_reads_back). "shell" is idle too: the turn is over and a background shell runs."""
         queued = sorted((e for e in st.outbox.entries(name) if e["state"] == OB.QUEUED and e.get("sentAt")),
                         key=lambda e: e["sentAt"])
-        if not queued or s is None or s.sleeping or s.status != "idle":
+        if not queued or s is None or s.sleeping or s.status not in ("idle", "shell"):
             idle_since.pop(name, None)
             return
         now = time.monotonic()
@@ -321,7 +328,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             return
         sent_by = int((time.time() - lost_after()) * 1000)
         chat = SR.is_ref(s, chat_session())      # there a slash is typed as words (slashesc), so it has its line
-        due = [e for e in queued if e["sentAt"] <= sent_by and (chat or not slashesc.is_slash(e["text"]))]
+        due = [e for e in queued if e["sentAt"] <= sent_by and (chat or not slashesc.is_slash(e["text"]))
+               and _reads_back(e["text"])]
         if not due:
             return
         idle_since[name] = now - max(lost_after() - 10.0, 0.0)      # one left waiting: looked at again in 10 s

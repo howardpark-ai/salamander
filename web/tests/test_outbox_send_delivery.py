@@ -384,6 +384,21 @@ def test_a_line_the_transcript_shows_is_never_failed_as_missing(env, monkeypatch
     assert _state(env) == "delivered" and env.pane.submitted == [m["text"]]
 
 
+def test_a_missing_line_is_found_while_a_background_shell_runs(env, monkeypatch):
+    _typed_while_busy(env, monkeypatch)
+    env.register(status="shell")
+    assert until(lambda: _state(env) == "failed")
+
+
+@pytest.mark.parametrize("text", ["<div>demo</div>", "demo " * 5000], ids=["opens-with-a-tag", "cut-by-the-reader"])
+def test_a_line_that_can_not_be_read_back_is_never_failed_as_missing(env, monkeypatch, text):
+    _typed_while_busy(env, monkeypatch, text)
+    env.register(status="idle")
+    time.sleep(1.0)
+    settled(env)
+    assert _state(env) == "queued"
+
+
 def _queued_beside_a_line_with_no_text(env) -> dict:
     """A queued message long typed, and an enqueue line after it that carries no text."""
     m = env.post("water the demo plants").json()["message"]
