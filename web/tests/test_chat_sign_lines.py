@@ -25,7 +25,7 @@ def marked(text: str) -> str:
 
 
 @pytest.fixture
-def chat(env, monkeypatch):  # noqa: F811
+def chat(env, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     return env
 
@@ -71,14 +71,14 @@ def test_a_direct_send_to_the_chat_session_is_typed_as_words(chat, text):
 
 
 @pytest.mark.parametrize("text", TEXTS)
-def test_another_session_takes_the_line_as_typed(env, monkeypatch, text):  # noqa: F811
+def test_another_session_takes_the_line_as_typed(env, monkeypatch, text):
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-front")
     r = env.client.post(f"/api/s/{env.pid}/send", json={"text": text})
     assert r.status_code == 200, r.text
     assert env.pane.submitted == [text]
 
 
-def test_another_session_s_bang_is_still_never_held(env, monkeypatch):  # noqa: F811
+def test_another_session_s_bang_is_still_never_held(env, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-front")
     assert env.post("!demo").status_code == 400
     assert env.pane.submitted == []

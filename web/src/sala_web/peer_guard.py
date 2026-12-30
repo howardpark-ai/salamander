@@ -38,7 +38,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from . import owner as OW
 from . import sessionref as SR
 from . import vmhosts as VM
-from .appconst import TEXT_MAX, UPLOAD_RE
+from .appconst import UPLOAD_RE
 from .apphelpers import valid_file_ref
 from .config import chat_session, sala_setting
 

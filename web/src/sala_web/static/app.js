@@ -5310,7 +5310,8 @@ const normText = (t) => String(t || "").replace(/<\/?pasted_content(?:\s+id="[^"
 // that block by the command, and is never offered a resend or shown as queued (a shell command run twice is the danger).
 // The chat session takes such a line as words (the server marks it), so a message to it is never a shell command here.
 const opensBang = (t) => /^\s*!/.test(String(t || ""));
-const isBang = (p) => opensBang(p.text) && !SalaWaiting.isChat(p.session, state.byName.get(p.session));
+// `chat`: the row the message was written to was the chat session's; a bubble brought back (a reload, the outbox) has none and goes by its session
+const isBang = (p) => opensBang(p.text) && !(p.chat || SalaWaiting.isChat(p.session));
 const bangCmd = (t) => String(t || "").replace(/^\s*!\s*/, "").replace(/\s+/g, " ").trim();
 
 // live: m is a new line from the stream (not the replay in a reset), so it may take the fallback below
@@ -5777,10 +5778,10 @@ function send() {
   // nothing waiting ahead of it, a slash command (the chat session takes its slash text as words, so it goes as any message does); nor what
   // follows a message this page holds itself (the order is kept)
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
-  const bang = isBang({ text, session: s.name });
+  const bang = isBang({ text, session: s.name, chat: s.chat === true });
   const ob = !behind && !bang && (!!asleep || !SalaWaiting.isCommand(s.name, s, text) || SalaWaiting.active(s.name));
   const hold = !ob && (!!asleep || behind);
-  const p = { id: ++pendingSeq, session: s.name, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
+  const p = { id: ++pendingSeq, session: s.name, chat: s.chat === true, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
               status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}) };
   state.pending.push(p);
   setText("");

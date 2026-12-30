@@ -25,6 +25,7 @@ from sala_web import split as SP
 from sala_web import transcript as TR
 from sala_web import vmhosts as VM
 from sala_web.app import create_app
+from sala_web.appconst import TEXT_MAX
 from sala_web.config import Settings
 from test_member_access import _certificate
 from test_signin_check import key  # noqa: F401  (a fixture)
@@ -660,7 +661,7 @@ def test_an_owner_who_is_not_the_admin_still_sends_words(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "chat, length, refused",
-    [(False, 4001, True), (True, 4001, False), (True, PG.TEXT_MAX + 1, True)],
+    [(False, 4001, True), (True, 4001, False), (True, TEXT_MAX + 1, True)],
     ids=["key-alone", "owner-long", "owner-too-long"],
 )
 def test_only_the_owner_s_chat_sends_more_than_the_key_alone_may(tmp_path, monkeypatch, chat, length, refused):

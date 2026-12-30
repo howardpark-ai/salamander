@@ -318,7 +318,7 @@ class Front:
                     note("notAsleep")
                     return _fail(409, "that session is not asleep in the other machine's list", "notLive")
             if route in TEXT_ROUTES:
-                body = await self._as_words(peer, params.get("pid", params.get("name")), body)
+                body = await self._as_words(peer, params["pid"] if "pid" in params else params["name"], body)
             if route == "/api/s/{pid:int}/send":
                 body = await self._send_body(peer, params["pid"], body)
                 if body is None:
