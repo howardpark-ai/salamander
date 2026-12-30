@@ -146,6 +146,13 @@ if [ "$PROC_ENV" = 1 ]; then
         && ok "a revive under this HOME still makes watch skip its run" || bad "watch did not skip for this HOME's revive: $(tail -3 "$HOME/.claude/salamander-watch.log")"
 else ok "no /proc environ: busy_elsewhere stays machine-wide (the same-HOME check needs /proc)"; fi
 
+echo "== an unmapped scratch- session: logged, never posted"
+tmux rename-session -t '=sala-test-m' scratch-test-m; reset_unmapped
+wtick SALA_UNMAPPED_YOUNG=0
+[ "$(grep -c 'scratch-test-m is not in the pane map' "$POSTS")" = 0 ] && grep -q "unmapped: 'scratch-test-m'" "$WLOGF" &&
+    ok "a scratch- name: the log line, no post" || bad "scratch: posts $(slurp "$POSTS"), log $(tail -2 "$WLOGF")"
+tmux rename-session -t '=scratch-test-m' sala-test-m 2>/dev/null; reset_unmapped
+
 echo "== adopt: the honored path for a hand-made session"
 out=$("$SALA" adopt sala-test-m 2>&1); echo "$out" | sed 's/^/    /'
 [ "$(row sala-test-m)" = "sala-test-m	$UM	sala-test-m	$HOME/work-m" ] && ok "row: session, uuid, name, cwd (from the process)" || bad "row: '$(row sala-test-m)'"

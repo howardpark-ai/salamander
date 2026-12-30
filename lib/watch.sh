@@ -2185,6 +2185,7 @@ deferred_revive() {
 # before. The map is read once more just before the post (the row may have landed since the first read): found, nothing is posted or
 # set. One ps pass for every pane (note.sh's ancestry walk in awk); the key clears once the session is mapped, so a later unmapped
 # life is reported again. The post says who acts (a session adopts it if it is meant to stay) and gives the owner no command.
+# A name that starts with scratch- is a throwaway: logged, never posted.
 unmapped_report() {
     local sess c u k kk su tm sv pt seen=" "
     _panes_get_r pt
@@ -2202,6 +2203,7 @@ unmapped_report() {
         su=""; [ -r "$SALA_SIDECAR" ] && _tsv_col_r su "$SALA_SIDECAR" "$sess" 2
         [ -z "$su" ] || continue   # the row landed since the first read: nothing posted, nothing set
         st_set "$k" "$u"; wlog "unmapped: '$sess' runs conversation $u with no pane-map row — sala adopt $sess registers it"
+        case "$sess" in scratch-*) continue;; esac   # a throwaway started by hand: the log line alone
         notify "⚠️ *$sess is not in the pane map*" "a live session with no pane-map row: a reboot or recycle could not bring it back" "a sala session adopts it if it is meant to stay"
     done <<< "$pt"
 }
