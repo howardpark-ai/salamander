@@ -31,6 +31,7 @@ from . import vmhosts as VM
 from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, UPLOAD_PART_MAX
 from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
 from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, field_since, is_peer, send_on
+from .request_log import plain_session
 
 log = logging.getLogger("sala_web.front")
 
@@ -163,10 +164,11 @@ class RefusedWrites:
         async def watched(message) -> None:
             if message["type"] == "http.response.start" and message["status"] >= 400 and "sala.front" not in scope:
                 parts = path.split("/")   # /api/s/<pid>/<action>, /api/outbox/<name>/..., /api/<action>
-                session = parts[3] if len(parts) > 3 else query.get("session", "-")
+                session = parts[3] if len(parts) > 3 else plain_session(query.get("session"))
+                named = VM.chat_host(query["host"])
                 log.info("forward time=%s host=%r session=%r route=%s %r status=%s refused",
-                         datetime.now().astimezone().isoformat(timespec="seconds"), query["host"][:40], session[:80],
-                         scope["method"], path[:100], message["status"])
+                         datetime.now().astimezone().isoformat(timespec="seconds"), named.label if named else "?",
+                         session[:80], scope["method"], path[:100], message["status"])
             await send(message)
 
         await self.app(scope, receive, watched)
@@ -210,7 +212,7 @@ class Front:
     async def forward(self, request: Request, names: list[str], query: list[tuple[str, str]]) -> Response:
         peer = VM.chat_host(names[0]) if len(names) == 1 else None
         route, params = self._route(request.scope)
-        session = str(params.get("pid", params.get("name", "")) or dict(query).get("session", "-"))
+        session = str(params.get("pid", params.get("name", "")) or plain_session(dict(query).get("session")))
 
         if route == SEARCH_ROUTE:
             session = "-"   # no session is named, and nothing of the query goes into a log

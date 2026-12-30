@@ -61,6 +61,7 @@ SIDES: dict[str, str] = {
         "/api/vmtty/{host}/{pid:int}/{sid}/", "/api/vmtty/{host}/{pid:int}/{sid}/token",
         "/api/vmtty/{host}/{pid:int}/{sid}/ws",
         "/api/outbox/{name}", "/api/outbox/{name}/{mid}/cancel", "/api/outbox/{name}/{mid}/edit",
+        "/api/moved-unsent",   # what that outbox still holds for the sessions that moved to a VM
         "/api/image/{sid}/{uuid}/{i:int}/{j}", "/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", "/api/md-image/{sid}/{uuid}/{i:int}/{n:int}",
         "/api/upload", "/api/upload/chunked", "/api/upload/chunked/{folder}", "/api/upload/{folder}/{name}", "/api/upload-image/{name}",
         "/api/profile", "/api/profile/picture", "/api/profile/picture/back", "/api/profile/name",

@@ -132,18 +132,29 @@ def _peer(x: object) -> Peer | None:
     return Peer(name, at.hostname, port, key, cert, tag if isinstance(tag, str) and _NAME.fullmatch(tag) else "")
 
 
-def hosts() -> list[Peer]:
-    """The hosts of SALA_PEERS_FILE, read now; [] when it is unset, unreadable or not of the shape above."""
+_good: dict[str, list[tuple[Peer, dict]]] = {}   # path -> its entries as last read whole
+
+
+def _entries(keep: bool) -> list[tuple[Peer, dict]]:
+    """(the host, its entry) for each host of SALA_PEERS_FILE, read now; [] when it is unset, unreadable or not of the
+    shape above. With `keep`, a file that can not be read (gone, or caught half written) gives its last good list: for
+    what must not be lifted by that, never for reaching a host. {"peers": []} is a good list."""
     path = sala_setting(FILE_ENV).strip()
     if not path:
         return []
     try:
         got = json.loads(Path(path).expanduser().read_text())["peers"]
-        found = [p for p in map(_peer, got[:MAX_HOSTS]) if p]
+        found = [(p, x) for x in got[:MAX_HOSTS] if (p := _peer(x))]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         log.warning("%s cannot be read as a list of peers", FILE_ENV)
-        return []
-    return list({p.label: p for p in found}.values())
+        return _good.get(path, []) if keep else []
+    _good[path] = list({p.label: (p, x) for p, x in found}.values())
+    return _good[path]
+
+
+def hosts(keep: bool = False) -> list[Peer]:
+    """The hosts of SALA_PEERS_FILE (_entries)."""
+    return [p for p, _ in _entries(keep)]
 
 
 def _never_start() -> set[str]:
@@ -162,17 +173,13 @@ def _never_start() -> set[str]:
     return {w.lower() for w in words if re.fullmatch(r"[A-Za-z0-9_-]+", w)}
 
 
-def released() -> dict[str, set[str]]:
+def released(keep: bool = False) -> dict[str, set[str]]:
     """Host name -> the session names (lower case) whose sleeping copy on this machine gives way to that host's session:
     in the host's own "released" list in SALA_PEERS_FILE and on the never-start list. A name two hosts list is released
-    to neither. Nothing when either file cannot be read. Nothing a host sends counts here."""
-    try:
-        got = json.loads(Path(sala_setting(FILE_ENV).strip()).expanduser().read_text())["peers"]
-        entries = {p.label: x for x in got[:MAX_HOSTS] if (p := _peer(x))}
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        return {}
+    to neither. Nothing when either file cannot be read (`keep`: _entries). Nothing a host sends counts here."""
     lists = {}
-    for label, x in entries.items():
+    for p, x in _entries(keep):
+        label = p.label
         names = x.get("released")
         if isinstance(names, list) and all(isinstance(n, str) for n in names):
             lists[label] = {n.lower() for n in names}
@@ -190,19 +197,19 @@ def chat_names() -> set[str]:
     return {x.strip() for x in sala_setting(CHAT_ENV).split(",") if x.strip()}
 
 
-def chat_hosts() -> list[Peer]:
+def chat_hosts(keep: bool = False) -> list[Peer]:
     names = chat_names()
-    return [p for p in hosts() if p.label in names] if names else []
+    return [p for p in hosts(keep) if p.label in names] if names else []
 
 
 def chat_host(name: str) -> Peer | None:
     return next((p for p in chat_hosts() if p.label == name), None)
 
 
-def chat_home() -> Peer | None:
+def chat_home(keep: bool = False) -> Peer | None:
     """The VM the owner's chat session lives in (SALA_CHAT_HOST), while it is one of chat_hosts(). None: it is here."""
     name = sala_setting(HOME_ENV).strip()
-    return chat_host(name) if name else None
+    return next((p for p in chat_hosts(keep) if p.label == name), None) if name else None
 
 
 def credentials(peer: Peer) -> tuple[str, bytes]:

@@ -77,7 +77,7 @@ def test_a_vm_whose_chats_are_not_served_here_gives_one_row_and_the_old_addresse
     key = f"peer:vm-a:{SID}"
     assert front.resolved(NAME) == front.resolved(AGENT) == front.resolved(SID) == key
     refused(front)
-    front.machines["vm-a"].row = None   # it answers without the session: still one row, from this machine's record
+    front.machines["vm-a"].close()   # silent: still one row, from this machine's record
     monkeypatch.setattr(PR, "LIST_EVERY", 0.0)
     assert soon(lambda: [(r["key"], r.get("unreachable")) for r in front.client.get("/api/peers").json()["rows"]]
                  == [(key, True)])
