@@ -671,11 +671,25 @@ MC="$HOME/mc"; mkdir -p "$MC"; echo up > "$MC/mode"
 cat > "$MC/client.py" <<'PY'
 import os, sys, time
 d = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1:2] in (["job-failed"], ["job-ok"]) and "sala-test-msg" in sys.argv[2]:
+    open(os.path.join(d, "jobs"), "a").write(" ".join(sys.argv[1:]) + "\n")
+    if sys.argv[1] == "job-failed":
+        if os.path.exists(os.path.join(d, "jobfail")):
+            print("stackshot: job-failed not sent [0] TimeoutError", file=sys.stderr); sys.exit(1)
+        print("demo#7")
 if sys.argv[1:2] != ["message"]: sys.exit(0)
 body = sys.stdin.read()
 if "sala-test-msg" not in body: sys.exit(0)   # other panes of this suite still show questions
 mode = open(os.path.join(d, "mode")).read().strip()
 open(os.path.join(d, "attempts"), "a").write(sys.argv[2] + "\n")
+if mode == "vm-hang":   # a send still running while the question is answered; then the VM's refusal
+    for _ in range(600):
+        time.sleep(0.1)
+        try:
+            if open(os.path.join(d, "mode")).read().strip() != "vm-hang": break
+        except OSError: sys.exit(1)
+    mode = "vm"
+if mode == "vm": print("[403] Refused: this call is not open to a VM's board token."); sys.exit(1)
 if mode == "refuse": print("[403] not a member of this board"); sys.exit(1)
 if mode == "hang":   # ends when the mode changes, when the suite's HOME goes, or after 60 s
     for _ in range(600):
@@ -726,6 +740,58 @@ ask stp-posted; n=$(posts)
 SALA_STACKSHOT_CLIENT="$MC/client.py" SALA_ALERT_MESSAGE_TO=back-a SALA_ALERT_MESSAGE_AFTER=1000 sw
 [ "$(posts)" = $((n + 1)) ] && ok "and the post goes out meanwhile" || bad "$(posts) posts, wanted $((n + 1))"
 mv "$MC/bg" "$MC/fg"; echo up > "$MC/mode"
+echo vm > "$MC/mode"; ask stp-vm; : > "$MC/jobs"
+tell 0; tell 0
+[ "$(lines jobs)" = 1 ] && grep -qE '^job-failed sala-question\.sala-test-msg\.[0-9]+ ' "$MC/jobs" \
+    && ok "a VM's token: one job alert for the question" || bad "jobs: $(slurp "$MC/jobs"); log: $(tail -3 "$WLOG")"
+unit=$(awk 'NR==1 {print $2}' "$MC/jobs")
+rm -f "$HOME/q-msg.txt"; tmux send-keys -t sala-test-msg Escape
+waitfor '! screen msg | grep -q "Do you want to proceed"' 20 || bad "the dialog did not close: $(screen msg)"
+tell 0; tell 0
+[ "$(awk '$1 == "job-ok" {print $2}' "$MC/jobs")" = "$unit" ] \
+    && ok "the question answered: one job-ok for the same unit" || bad "jobs: $(slurp "$MC/jobs")"
+# answered while the send runs, and the job-failed then fails (it may still have arrived): the job-ok goes all the same
+echo vm-hang > "$MC/mode"; : > "$MC/jobs"; : > "$MC/attempts"; : > "$MC/jobfail"; mv "$MC/fg" "$MC/bg"
+bash_q "./stp-late.sh" "Another one" > "$HOME/q-msg.txt"; \
+    tmux send-keys -t sala-test-msg Enter   # (the pane is at its prompt)
+waitfor 'screen msg | grep -q stp-late' 20 || bad "the stp-late dialog did not show: $(screen msg)"
+tell 0
+waitfor '[ "$(lines attempts)" = 1 ]' 20 || bad "the send did not start: $(tail -3 "$WLOG")"
+mv "$MC/bg" "$MC/fg"
+rm -f "$HOME/q-msg.txt"; tmux send-keys -t sala-test-msg Escape
+waitfor '! screen msg | grep -q "Do you want to proceed"' 20 || bad "the dialog did not close: $(screen msg)"
+sw; echo vm > "$MC/mode"
+waitfor '{ tell 0; grep -q "^job-ok " "$MC/jobs"; }' 20 \
+    && ok "answered during a send whose job-failed failed: job-ok sent" || bad "jobs: $(slurp "$MC/jobs")"
+rm -f "$MC/jobfail"
+# what the send finds afterwards (lib/stuck.sh sq_tell_run), with a stub send during which something
+# happens to x. y shows the same dialog, first seen in the same tick.
+during() {  # <what happens during x's send> → the alert-jobs files left, each as name=unit
+    ( . "$LIB_COMMON"; . "$LIB_STUCK"; SALA_STATE_DIR="$HOME/during"
+      SQ_STATE="$SALA_STATE_DIR/stuck.state"; SQ_TELL_DIR="$SALA_STATE_DIR/tell.d"
+      rm -rf "$HOME/during"; mkdir -p "$SALA_STATE_DIR/alert-jobs" "$SQ_TELL_DIR"; : > "$SQ_STATE"
+      for s in x y; do
+          echo "unit-$s" > "$SALA_STATE_DIR/alert-jobs/question.$s"; sq_set "s.$s.hash" h1; sq_set "s.$s.since" 5
+      done
+      printf '%s\n' h1 x s.x text > "$SQ_TELL_DIR/s.x"
+      alert_message() { eval "$HAPPENS"; return 1; }
+      alert_job_flush() { :; }
+      HAPPENS=$1; sq_tell_run
+      cd "$SALA_STATE_DIR/alert-jobs" &&
+          for f in *; do printf '%s=%s ' "$(sed -E 's/\.[0-9]+\.over$/.over/' <<<"$f")" "$(cat "$f")"; done )
+}
+r=$(during 'sq_drop s.x'); [ "$r" = "question.x.over=unit-x question.y=unit-y " ] \
+    && ok "answered: over, another session's same dialog aside" || bad "ended: $r"
+r=$(during 'sq_set s.x.hash h2; sq_set s.x.since 9'); [ "$r" = "question.x=unit-x question.y=unit-y " ] \
+    && ok "a new question during the send: the alert stays" || bad "new question: $r"
+r=$(during 'stuck_state_rename x z'); [ "$r" = "question.y=unit-y question.z=unit-x " ] \
+    && ok "a rename during the send: the alert follows" || bad "rename: $r"
+# the rename lands before the alert is written down: it is under the old name still
+r=$(during 'mv "$SALA_STATE_DIR/alert-jobs/question.x" "$HOME/held"; stuck_state_rename x z
+    mv "$HOME/held" "$SALA_STATE_DIR/alert-jobs/question.x"')
+[ "$r" = "question.y=unit-y question.z=unit-x " ] \
+    && ok "a rename before the alert is written down: it follows too" || bad "early rename: $r"
+echo up > "$MC/mode"
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$TOKEN" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HEX" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HOOK" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" \

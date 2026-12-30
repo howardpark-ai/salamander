@@ -468,6 +468,37 @@ def test_an_alert_that_failed_or_was_cut_off_is_tried_again_and_is_marked_sent_o
     assert codes == [5, None, 0] and alert() == "sent"
 
 
+def test_once_no_alerted_record_is_open_the_alert_is_closed_once(root):
+    first, second = promise(root, T), promise(root, T + MIN)
+    codes, calls = [5, 0], []
+
+    def over(session):
+        calls.append(session)
+        return codes.pop(0)
+    PWA.settle_alerts(root, NAME, T, over)
+    PWA.expire(root, NAME, T + 2 * HOUR, HOUR, lambda s, t: 0)
+    paths = {r["id"]: p for p, r in PM.open_of(root, NAME)}
+    PM.close(root, paths[first], PM.SHOWN, T + 3 * HOUR, "m1")
+    PWA.settle_alerts(root, NAME, T + 3 * HOUR, over)
+    assert calls == [], "one alerted record is still open"
+    PM.close(root, paths[second], PM.SHOWN, T + 3 * HOUR, "m2")
+    for later in (0, 1, 11, 22):
+        PWA.settle_alerts(root, NAME, T + 3 * HOUR + later * MIN, over)
+    assert calls == [NAME, NAME], "tried again after the failure, not at once, then never more"
+
+
+def test_an_ended_record_closes_its_alert_whichever_session_is_the_chat(root):
+    rid, calls = promise(root, T), []
+    PWA.expire(root, NAME, T + HOUR, HOUR, lambda s, t: 0)
+    PWA.settle_all(root, T + HOUR, lambda s: calls.append(s) or 0)
+    assert calls == [], "still open"
+    (path, rec), = PM.entries(root)
+    PM.update(root, path, lambda r: r.update(state=PM.VOID, why=PM.NOT_IN_CHAT))  # the chat moved to another session
+    for later in (1, 2):
+        PWA.settle_all(root, T + HOUR + later * MIN, lambda s: calls.append(s) or 0)
+    assert calls == [NAME] and by_id(root)[rid]["alert"]["over"] is True
+
+
 def test_an_alert_left_half_sent_by_a_stop_is_due_again(root):
     rid = promise(root, T)
     (path, _), = PM.entries(root)

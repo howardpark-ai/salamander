@@ -1243,8 +1243,8 @@ stuck_tick() {
 }
 sq_tell_launch() {  # after the lock: the sender of the board messages, one at a time (systemd refuses a second unit of the name while one runs)
     local f
-    for f in "$SQ_TELL_DIR"/*; do
-        [ -e "$f" ] && [ "$SQ_DRY" != 1 ] || return 0
+    for f in "$SQ_TELL_DIR"/* "$SALA_STATE_DIR"/alert-jobs/*.over; do
+        [ -e "$f" ] && [ "$SQ_DRY" != 1 ] || continue
         wd_launch --fixed tell "$SALA_LOG_DIR/salamander-watch.log" watch --tell -- -p RuntimeMaxSec=900 2>/dev/null
         return 0
     done

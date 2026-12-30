@@ -57,6 +57,7 @@ from . import transcript as TR
 
 HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED = "held", "typing", "queued", "delivered", "withdrawn", "failed"
 STATES = (HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED)
+UNSENT = (HELD, TYPING, FAILED)   # never went in, and can be taken back
 ACTIVE = (HELD, TYPING)        # the states sala still owns
 # what a held message waits for; the page words each (static/app.js, app.pend.ob.*)
 REASONS = ("asleep",           # the session sleeps: its pane has no Claude (the page asks for the wake)
@@ -292,6 +293,11 @@ class Outbox:
         """Sessions that have a held, typing or queued entry: those the sender or the transcript check has work for."""
         self._scan()
         return [n for n, box in self._boxes.items() if any(e["state"] in (HELD, TYPING, QUEUED) for e in box)]
+
+    def names_unsent(self) -> set[str]:
+        """Sessions with a message that never went in (UNSENT)."""
+        self._scan()
+        return {n for n, box in self._boxes.items() if any(e["state"] in UNSENT for e in box)}
 
     def names_unsettled(self) -> list[str]:
         """Sessions that have a failed entry of unknown outcome the transcript check still looks for (`unsettled`)."""

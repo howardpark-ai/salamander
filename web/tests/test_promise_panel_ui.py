@@ -14,6 +14,7 @@ from conftest import NAME, transcript_file
 from helpers_board_items_ui import wait_for
 from helpers_chat_kept_ui import OWNER, open_real, stamp, write
 from helpers_chat_session_view_ui import DESKTOP, PHONE
+from sala_web import chatactive as CA
 from sala_web import chatstore as CS
 from sala_web import promises as PM
 from test_chatkeep import assistant, human
@@ -29,6 +30,8 @@ AFRESH = "Checked again: the demo is green."
 def test_a_row_stays_until_its_answer_is_drawn(served, browser, monkeypatch, size):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.delenv("SALA_CHAT_FROM", raising=False)      # the thread as it is served: from the chat store, where a sent line is
+    # as when he is not in the chat: with its page open a further answer would show at once (chatactive.py)
+    monkeypatch.setattr(CA, "shows", lambda seen: False)
     root = served["settings"].sala_state_dir
     write(served, stamp([human(ASKED, 1)]))
     now = int(time.time() * 1000)

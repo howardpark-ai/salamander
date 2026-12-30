@@ -107,6 +107,36 @@ instead (`client.py message`, this machine's own credential; a name that is the 
   `SALA_ALERT_MESSAGE_TRIES` times (12), a promise until it is marked `failed` after a day. The reason is in
   `salamander-watch.log`.
 
+### A VM's board token: the alert is filed as a job alert
+
+The server lets a VM's board token send no message (`[403] Refused: this call is not open to a VM's board token.`).
+Only when **every** name tried was refused with that answer, the alert goes as `client.py job-failed` instead: one
+board item, moved by the project's lead, who is told once. Another refusal, or a send that may have arrived, files
+nothing here.
+
+- **Unit:** `sala-question.<session>.<epoch>` or `sala-promise.<session>.<epoch>`, the session name cut to
+  `A-Za-z0-9_-` (60 characters at most); the host is this machine's name. No text of the alert, and no link, goes into
+  the call, and its time is the time it is sent.
+- **One item:** the server keeps one open item per kind, session and host, whatever the epoch, and opens it at once; a
+  later alert joins it and nobody is told again. A server that does not know these units treats one as a failed job and
+  opens its item only after the grace period (`[job_alert] grace_minutes`, 10).
+- **Project:** the session's project page key (registry row, side record, roles list, project record), else
+  `SALA_JOB_ALERT_FALLBACK`, else `-`, which the server files under its `[job_alert] fallback_project`. With none
+  there either the server refuses (409): nothing is filed, the watch log has the reason, and the alert is retried like
+  a refused message.
+- **Closing:** `client.py job-ok` for the same unit, after every end. A question: it left the screen or its pane is
+  gone. A promise: no record an alert was tried for is open, whichever session is the chat by then (answered, settled,
+  removed or voided). Either: the session is retired, forgotten or moved away. `sala watch --tell` sends it, and for a
+  promise the web app's promise watcher too (`lib/promise-alert.sh --over`). A `job-ok` that fails is tried again for
+  a day, then given up with a log line.
+- **Held back:** no `job-ok` while the item still stands for something: a newer alert of the session, or a newer
+  question it waits at, not told yet (one question replaced by another keeps the item). The server also ignores a
+  `job-ok` older than the item's latest alert. A held `job-ok`, one that failed before included, is dropped: the newer
+  alert has joined the same item (one per kind, session and host), and its `job-ok` closes it.
+- **What sala cannot close:** an item whose end it never sees stays open for the lead to close by hand: the watch is
+  off (`SALA_STUCK_POST=off`; questions) or the web app is (promises), or a promise record stays open for good. With
+  the watch off, a retired, forgotten or moved session's promise alert also stays open while its record does.
+
 ## C: the parked background run
 
 `salamander question run` starts `claude -p` with `SALA_DEFER_QUESTIONS=1`, `--permission-prompt-tool mcp__salahost__approve`
