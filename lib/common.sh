@@ -13,6 +13,7 @@
 # so the same code runs on Linux and macOS.
 
 SALA_CONFIG="${SALA_CONFIG:-$HOME/.config/salamander/config}"
+unset SALA_NOTICE_VMS SALA_NOTICE_VMS_FROM   # from the config file alone, never the caller's environment
 [ -r "$SALA_CONFIG" ] && . "$SALA_CONFIG"
 : "${SALA_RC_SESSION:=claude-rc}"                 # tmux session hosting `claude remote-control`
 : "${SALA_SHELL_SESSION:=sala-shell}"             # tmux session of the web UI's shell drawer: a plain login bash, never a Claude pane;
@@ -153,7 +154,8 @@ cs_print_config() {
              SALA_LANE_SUBSCRIPTION2_TOKEN_FILE SALA_LANE_SUBSCRIPTION3_TOKEN_FILE \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
-             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
+             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE \
+             SALA_NOTICE_VMS SALA_NOTICE_VMS_FROM; do
         printf '%-20s %s\n' "$v" "${!v}"
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
@@ -411,6 +413,10 @@ SALA_SESSION_URL_DEFAULT=''
 # The board's web address, for the link a side conversation's mandate carries to its item (<this>/items/<n>). Empty (the default): the
 # mandate says how to read the item with the stackshot connector instead. Example: https://board.example.com
 : "${SALA_STACKSHOT_WEB:=}"
+# The VMs that run their own sala and get this machine's `sala notice` lines too (lib/noticerelay.py): space separated `[board:]machine`. Empty: none.
+: "${SALA_NOTICE_VMS:=}"
+# The tmux sessions whose `sala notice add` goes to those VMs, space separated (lib/notice.sh). Empty: nobody's does.
+: "${SALA_NOTICE_VMS_FROM:=}"
 SALA_SESSION_URL_PY='def session_id(name):   # the registry id of the live session called name ("" when there is none): {id} in the template
     import json, os
     p = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "salamander", "sessions.json")
@@ -776,6 +782,7 @@ _set_close_posts() {
     _set_put "$id" closed 1
     [ "$k" = Provision ] || _set_cleared_hook "$id"   # once per cleared flag, the given-up panes as skipped
     [ "$ng" -gt 0 ] || return 0
+    _set_op_posts "$id" && return 0
     mapfile -t g < <(set_vals "$id" gave); it=$([ "$ng" = 1 ] && echo it || echo them)
     mapfile -t g < <(post_group_bullets ${g[@]+"${g[@]}"})
     if [ "$k" = Provision ]; then _set_post "⚠️ *$hd closed at $n/$N*" "${g[@]}"; return 0; fi
@@ -816,6 +823,12 @@ _set_paused() { set_has "$1" || return 0; _set_add "$1" paused "$2"; return 0; }
 # self-worker relaunches next — says "not relaunched yet"; a pane settled before the post drops out), then the retry and
 # deferred notes; nothing left to wait for → that same post headed "closed at n/N", which closes the set.
 set_report() { _set_locked _set_report "$1"; }
+# _set_op_posts <id> → 0 a queued recycle or revive made this set and has not ended: its one post (lib/op.sh, THE OP POST) names the panes given up, so the set's
+# "closed at n/N" would send the same failures a second time
+_set_op_posts() {
+    local o; o=$(set_val "$1" op)
+    [ -n "$o" ] && grep -qxE 'verb=(recycle|revive)' "$SALA_STATE_DIR/ops/$o.op" 2>/dev/null
+}
 _set_report() {
     local id="$1"; set_has "$id" && [ "$(set_val "$id" reported)" != 1 ] || return 0
     _set_put "$id" reported 1
@@ -842,6 +855,7 @@ _set_report() {
     mapfile -t bg < <(post_group_bullets ${bl[@]+"${bl[@]}"})   # panes left behind for one reason: one line with a count (post_group_bullets)
     if [ "$left" = 0 ]; then
         _set_put "$id" closed 1; _set_cleared_hook "$id"; it=$([ ${#bl[@]} = 1 ] && echo it || echo them)
+        _set_op_posts "$id" && return 0
         sala_post "⚠️ *$hd closed at $n/$N*" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")" ${bg[@]+"${bg[@]}"} "open $it on claude.ai and check $it" "Details: ~/.claude/salamander-revive.log"
         return 0
     fi
@@ -1237,10 +1251,13 @@ _inbox_push() {
     sock=$(session_socket "$mpid"); [ -n "$sock" ] || return 4
     session_push "$sock" "$2" >/dev/null 2>&1 || return 4
 }
-# alert_message <session the alert is about> <text> → sends <text> as a stackshot board message to a session of SALA_ALERT_MESSAGE_TO other than that
+# alert_message <session the alert is about> <text> [question|promise] → sends <text> as a stackshot board message to a
+# session of SALA_ALERT_MESSAGE_TO other than that
 # one, and prints its name. 0 = delivered, or possibly delivered (no answer after the send: it is not sent again, to anyone). 1 = none took it: each
 # clear refusal tries the next name. For a machine whose alerts reach nobody otherwise (a VM with no Slack key and no local lead). It uses this
 # machine's own board credential and types nothing into a pane. Every refusal and unanswered send is in the watch log with the client's reason.
+# Where EVERY name was refused because a VM's board token may send no message, and a kind is given, it is filed as a job
+# alert instead (alert_job).
 : "${SALA_ALERT_MESSAGE_TO:=}"
 : "${SALA_ALERT_SEND_TIMEOUT:=180}"   # above `client.py message`'s own 130 s wait for delivery: a shorter cut would leave a delivered message looking unsent
 _alert_log() { mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$(date -Is)] $*" >> "$SALA_LOG_DIR/salamander-watch.log"; }
@@ -1252,8 +1269,86 @@ _alert_refused() {  # <exit code> <the client's status line> → 0 when the mess
     esac
     return 0   # no status line: the client stopped before it sent
 }
+# THE JOB ALERT. `client.py job-failed <unit> <host> <time> <project>` files a board item for the project; `job-ok`
+# closes it. No text goes into it: the unit says the kind and the session. The server keeps ONE open item per kind,
+# session and host (the epoch is no part of it), and a later alert joins it with nobody told again, so every end of a
+# question or a promise sends its job-ok. $SALA_STATE_DIR/alert-jobs/<kind>.<session> holds the unit while the thing
+# is open; alert_job_over renames it to *.<epoch>.over (no call, so it is safe under a lock) and alert_job_flush
+# sends the job-ok, with the time of the end: the server holds a job-ok older than the item's latest alert.
+_alert_iso_r() { TZ=UTC0 printf -v "$1" '%(%Y-%m-%dT%H:%M:%SZ)T' "$2"; }   # <var> <epoch>
+_alert_job_call() {  # <job-failed|job-ok> <args…> → the client's exit code, ALERT_OUT = what it said
+    local c; c=$(stackshot_client) || { ALERT_OUT="no stackshot client on this machine"; return 1; }
+    ALERT_OUT=$(timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" "$@" </dev/null 2>&1)
+}
+alert_job() {  # <question|promise> <session> → 0 filed (ALERT_UNIT), 1 not (logged)
+    local key f unit="" now at host project rc
+    _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
+    { IFS= read -r unit < "$f"; } 2>/dev/null || :
+    _now_r now; [ -n "$unit" ] || unit="sala-$1.${key:0:60}.$now"
+    ALERT_UNIT=$unit
+    # written before the call: one that is cut off may have arrived, and must still be closed
+    mkdir -p "${f%/*}" && printf '%s\n' "$unit" > "$f" ||
+        { _alert_log "job alert about $2 not filed: ${f%/*} cannot be written"; return 1; }
+    retire_project_of "$2"; project=$RETIRE_PROJ
+    local word='[A-Za-z0-9][A-Za-z0-9._-]{0,59}'   # the server's own shape of a project
+    [[ $project =~ ^$word(/$word){0,2}$ ]] || project=${SALA_JOB_ALERT_FALLBACK:--}
+    _hostname_r host
+    _alert_iso_r at "$now"
+    _alert_job_call job-failed "$unit" "$host" "$at" "$project"; rc=$?
+    [ "$rc" = 0 ] ||
+        { _alert_log "job alert about $2 not filed (exit $rc): $(_lastline "${ALERT_OUT:0:300}")"; return 1; }
+    _alert_log "job alert about $2 filed as $unit (project $project): $(_lastline "${ALERT_OUT:0:200}")"
+}
+alert_job_over() {  # <question|promise> <session> — what the alert was about has ended; nothing when none was filed
+    local key f now; _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
+    [ -e "$f" ] || return 0; _now_r now; mv -f "$f" "$f.$now.over"
+}
+# A job-ok is not sent while its item still stands for something: a newer alert of the session holds it (the .over
+# file goes), or the session waits at a newer question, not told yet (the alert is open again, and that question's
+# end closes it).
+_alert_job_held() {  # <.over file> <unit> → 0 held
+    local m kind u other
+    m=${1%.over}; m=${m%.*}; kind=${m##*/}; kind=${kind%%.*}
+    for u in "${m%/*}/$kind".*; do
+        [[ $u != *.over ]] && { IFS= read -r other < "$u"; } 2>/dev/null && [ "${other%.*}" = "${2%.*}" ] || continue
+        rm -f "$1"; return 0
+    done
+    [ "$kind" = question ] && _alert_waits "${m##*/question.}" && mv -f "$1" "$m"
+}
+_alert_waits() {  # <session key, 60 characters at most> → 0 when the stuck watch has a question of it up
+    awk -F= -v p="s.$1" 'index($1, p) == 1 && $1 ~ /\.hash$/ && $2 != "" && (length(p) == 62 || $1 == p ".hash") {f = 1}
+        END {exit !f}' "$SALA_STATE_DIR/stuck.state" 2>/dev/null
+}
+alert_job_drop() {  # <session> — retired or gone from this machine: nothing here will see its question or promise end
+    alert_job_over question "$1"; alert_job_over promise "$1"
+}
+alert_job_flush() {  # [<question|promise> <session>] → job-ok for what is over (all, or that one's); 1: not all sent
+    local f unit at host now iso rc=0 key="" glob="*"
+    if [ $# = 2 ]; then _key_r key "$2"; glob="$1.${key:0:60}.*"; fi
+    for f in "$SALA_STATE_DIR"/alert-jobs/$glob.over; do
+        [ -e "$f" ] || continue
+        { IFS= read -r unit < "$f"; } 2>/dev/null || continue
+        ! _alert_job_held "$f" "$unit" || continue
+        at=${f%.over}; at=${at##*.}; _now_r now; _hostname_r host; _alert_iso_r iso "$at"
+        if _alert_job_call job-ok "$unit" "$host" "$iso"; then rm -f "$f"; _alert_log "job alert $unit closed"
+        elif [ $(( now - at )) -gt 86400 ]; then
+            rm -f "$f"
+            _alert_log "job alert $unit not closed in a day: close its item by hand: $(_lastline "${ALERT_OUT:0:300}")"
+        else rc=1; _alert_log "job alert $unit not closed, tried again: $(_lastline "${ALERT_OUT:0:300}")"; fi
+    done
+    return $rc
+}
+alert_job_rename() {  # <old> <new> — an open alert follows its session (its unit keeps the old name)
+    local k d="$SALA_STATE_DIR/alert-jobs" old new f from; _key_r old "$1"; _key_r new "$2"
+    for k in question promise; do
+        from="$d/$k.${old:0:60}"
+        for f in "$from" "$from".*.over; do
+            [ ! -e "$f" ] || mv -f "$f" "$d/$k.${new:0:60}${f#"$from"}"
+        done
+    done
+}
 alert_message() {
-    local to c out rc why; local -a names=()
+    local to c out rc why tried=0 vm=0; local -a names=()
     [ -n "$SALA_ALERT_MESSAGE_TO" ] || return 1
     c=$(stackshot_client) || { _alert_log "message about $1 not sent: no stackshot client on this machine"; return 1; }
     IFS=$' \t\n,' read -r -d '' -a names <<<"$SALA_ALERT_MESSAGE_TO"   # read, not an unquoted expansion: no filename expansion
@@ -1262,11 +1357,14 @@ alert_message() {
         out=$(printf '%s\n' "$2" | timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" message "$to" - --sender sala-watch 2>&1); rc=$?
         [ "$rc" != 0 ] || { printf '%s\n' "$to"; return 0; }
         why=$(grep -m1 '^\[[0-9]' <<<"$out" || tail -n 1 <<<"$out"); why=${why:0:200}
+        tried=$((tried + 1)); case "$why" in "[403]"*"not open to a VM's board token"*) vm=$((vm + 1)) ;; esac
         if _alert_refused "$rc" "$why"; then _alert_log "message to $to about $1 was refused (exit $rc): $why"; continue; fi
         _alert_log "message to $to about $1 got no answer (exit $rc): possibly delivered, not sent again: $why"
         printf '%s\n' "$to"; return 0
     done
-    return 1
+    [ -n "${3:-}" ] && [ "$tried" -gt 0 ] && [ "$vm" = "$tried" ] || return 1
+    alert_job "$3" "$1" || return 1
+    printf 'job alert %s\n' "$ALERT_UNIT"
 }
 # pset_tell <id> — tell SALA_PSET_TARGET (a session name, unset = none: a front agent) about the set's session/owner items
 # not told yet, `[for <owner>]` on the first line of the text. A target that is not live changes
@@ -1553,22 +1651,25 @@ name_list_scan() {  # <file> <name> <1: whatever the capitals> → NL_HIT=1 when
     [ "$bad" = 0 ] || NL_WHY="has a line that is not a list of names (line $bad)"
 }
 name_start_ok() {  # <session> → 0 this machine may start or take the name · 1 refused, NAME_WHY = which list and why
-    local f; NAME_WHY=""
+    local f; NAME_WHY=""; NAME_LISTED=0   # 1 = a list that was read leaves the name to another machine; 0 on a refusal = the list itself is broken
     [ "$1" != "${SALA_RC_SESSION:-}" ] || return 0   # the Remote Control server is each machine's own, not a session anyone owns
     if [ -n "${SALA_ONLY_START_FILE:-}" ]; then
         name_list_path_r f "$SALA_ONLY_START_FILE"; name_list_scan "$f" "$1" 0
         [ -z "$NL_WHY" ] || { NAME_WHY="this machine's only-these-names list (SALA_ONLY_START_FILE, $f) $NL_WHY, so no name is started until it can be read"; return 1; }
-        [ "$NL_HIT" = 1 ] || { NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1; }
+        [ "$NL_HIT" = 1 ] || { NAME_LISTED=1; NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1; }
     fi
     [ -n "${SALA_NEVER_START_FILE:-}" ] || return 0
     name_list_path_r f "$SALA_NEVER_START_FILE"; name_list_scan "$f" "$1" 1
-    [ "$NL_HIT" != 1 ] || { NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1; }
+    [ "$NL_HIT" != 1 ] || { NAME_LISTED=1; NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1; }
     [ -n "$NL_WHY" ] && [ -z "${_NAME_NEVER_SAID:-}" ] || return 0
     _NAME_NEVER_SAID=1
     if [ "$NL_WHY" = "cannot be read" ]; then echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) cannot be read: no name on it is refused until it can" >&2
     else echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) $NL_WHY: only the names read from it are refused until that line is fixed" >&2; fi
     return 0
 }
+# name_left_out <session> → 0 the lists give the name to another machine, so a sweep, a recycle or the roster compare passes it over in silence: not a target,
+# not counted, no notice. A list that cannot be read is not that: its refusal stays a failure. Naming the session (`revive --only`) still refuses out loud.
+name_left_out() { ! name_start_ok "$1" && [ "$NAME_LISTED" = 1 ]; }
 owner_gate_on() { case "${SALA_OWNER_GATE:-off}" in ''|off|0|no|false) return 1 ;; esac; return 0; }
 owner_py() {  # <lib/owner.py's verb and arguments>
     local c b; c=$(stackshot_client 2>/dev/null) || c=""; b=$(boot_id 2>/dev/null) || b=""
@@ -3064,8 +3165,9 @@ sleeping_clear() {  # <conversation uuid> → removes the marker (none: nothing 
     _sleep_uuid_ok "${1:-}" || return 0
     rm -f "$SALA_SLEEP_DIR/$1" "$SALA_SLEEP_DIR.moving/$1" 2>/dev/null; return 0
 }
-# THE MOVE MARK, $SALA_SLEEP_DIR.moving/<uuid> (the VM's name): a sleeper on its way into a VM, or gone there. The watch never wakes it for a waiting line, so the
-# line waits for the session in the VM, and sala-web sends what it holds for it to that session. A wake by hand takes the mark off with the marker (sleeping_clear).
+# THE MOVE MARK, $SALA_SLEEP_DIR.moving/<uuid> (the VM's name): a sleeper on its way into a VM, or gone there. The watch
+# never wakes it for a waiting line, so the line waits. sala-web sends nothing it holds on to the VM: it keeps the message
+# and shows it as not sent, to be cancelled. A wake by hand takes the mark off with the marker (sleeping_clear).
 sleeping_moving_mark() {  # <conversation uuid> <vm>
     _sleep_uuid_ok "${1:-}" || return 1
     mkdir -p "$SALA_SLEEP_DIR.moving" 2>/dev/null && printf '%s\n' "${2:-}" > "$SALA_SLEEP_DIR.moving/$1"
@@ -4882,6 +4984,7 @@ ledger_compare_restore() {  # <Recycle|Reboot> [roster] — the frozen roster ag
         tmux has-session -t "=$s" 2>/dev/null && continue
         is_sleeping "$s" && { echo "  $(sleeping_line "$s")"; continue; }   # its tmux session is gone (a reboot): a wake resumes it, never a restore
         no_relaunch "$s" && { echo "  $(no_relaunch_line "$s"); not recreated, not counted"; continue; }
+        name_left_out "$s" && continue   # its row stays
         out=$(restore_session "$s" "$line"); rc=$?
         printf '%s\n' "$out" | sed 's/^/  /'; out=$(printf '%s\n' "$out" | tail -1)
         case "$rc" in 0) back+=("$out");; 3) left+=("$out");; *) failed+=("$out");; esac
@@ -7350,7 +7453,7 @@ watch_state_rename() {  # <old> <new>
 }
 # stuck.state: every field of s.<k> (hash, since, posted, tries, row, pane, sess, …)
 stuck_state_rename() {  # <old> <new>
-    local f="$SALA_STATE_DIR/stuck.state"; [ -r "$f" ] || return 0
+    local f="$SALA_STATE_DIR/stuck.state"; alert_job_rename "$1" "$2"; [ -r "$f" ] || return 0
     _rename_locked "$f.lock" _kv_rekey "$f" "$1" "$2" s
 }
 # salamander-deferred.tsv rows start with the tmux session name; NEW's own row, if any, gives way to OLD's
@@ -8278,7 +8381,7 @@ leave_shell_mode() {
 # one (measured on 2.1.296: the backslash-Enter two-liner needed a second Enter, the one-liner went on the first). A
 # marked line left in a composer is sala's own (SALA_OWN_RESIDUE): cleared and typed over, as a leftover /exit is.
 SALA_MSG_MARK='<!-- sala -->'   # fixed, not a config knob: stackshot matches this exact string at the start of a recorded user message
-SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|compact|rename( .*)?)$)"
+SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|rename( .*)?)$)"
 tui_send() {
     local id dir="$SALA_STATE_DIR/composer-locks"
     command -v flock >/dev/null 2>&1 || { _tui_send "$@"; return; }

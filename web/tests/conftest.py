@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -371,6 +372,36 @@ PROFILE_MARK = "sala-test-profile"   # a file in each folder made here, written 
 PROFILE_YOUNG = 60   # seconds: a folder this new may not be locked yet
 
 
+def group_running(pgid: int) -> bool:
+    """Whether a process of this group still runs (a zombie does not). Reads /proc: False without it."""
+    for stat in glob.iglob("/proc/[0-9]*/stat"):
+        try:
+            state, _, group = Path(stat).read_text(errors="replace").rsplit(")", 1)[1].split()[:3]
+        except OSError:   # it ended while being read
+            continue
+        if int(group) == pgid and state not in "ZX":
+            return True
+    return False
+
+
+def end_group(pgid: int, grace: float) -> None:
+    """Wait up to `grace` seconds for a browser's process group to end, then kill what is left and wait as long again.
+    Chromium's child processes outlive its main one for a moment and go on writing into the profile."""
+    for kill in (False, True):
+        if kill:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                return
+        end = time.time() + grace
+        while group_running(pgid):
+            if time.time() >= end:
+                break
+            time.sleep(0.05)
+        else:
+            return
+
+
 def _sweep_profiles() -> None:
     """Remove the profile folders made here that no live test process holds locked."""
     for d in Path(tempfile.gettempdir()).glob(PROFILE_PREFIX + "*"):
@@ -482,7 +513,7 @@ class CDP:
         try:
             self.p = subprocess.Popen([sys.executable, "-c", wrap, str(r_in), str(w_out), *args],
                                       pass_fds=(r_in, w_out), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL)
+                                      stderr=subprocess.DEVNULL, start_new_session=True)   # its own group: end_group
         finally:
             os.close(r_in)
             os.close(w_out)
@@ -693,6 +724,8 @@ class CDP:
         finally:
             self.w.close()
             self.r.close()
+            if self.p is not None:
+                end_group(self.p.pid, self.KILL_WAIT)   # first: a child still writing keeps the folder
             shutil.rmtree(self.profile, ignore_errors=True)
             os.close(self.profile_lock)
             self.profile_lock = None
