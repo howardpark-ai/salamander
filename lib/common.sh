@@ -9088,7 +9088,8 @@ renderer_question_key() {
 # auto_mode_question_key <pane> → prints the key that picks "Not now" (0), else nothing and 1. Read from the bottom of the visible screen:
 # the input box (a rule, ONE ❯ row, a full rule; the status rows under it are free), maybe the frame's bottom rule, the footer, the rows
 # Yes / Not now / Don't show again in any order with one cursor, a few description rows, the title, and the frame's top rule, at column 0
-# and as wide as the box's: text quoted in the chat is indented, its rules too.
+# and as wide as the box's: text quoted in the chat is indented, its rules too. The box for a command auto mode refused may stand
+# between the footer and the input box: it is stepped over, told by its │ at column 0 (its text is a model's), and never sent a key.
 auto_mode_question_key() {
     tmux capture-pane -p -t "$1" 2>/dev/null | sed 's/\xc2\xa0/ /g; s/[[:space:]]*$//' | awk '
         function full(s) { if (s !~ /^───/) return 0; gsub(/─/, "", s); return s == "" }
@@ -9098,7 +9099,15 @@ auto_mode_question_key() {
             for (i = NR; i > 0 && !full(L[i]); i--) ;
             if (i < 3 || L[i-1] !~ /^❯/ || L[i-2] !~ /^───.*─$/) exit 1
             w = length(L[i]); i -= 2; up()
-            if (full(L[i])) { if (length(L[i]) != w) exit 1; up() }
+            if (L[i] ~ /^╰ ctrl\+x y this session · ctrl\+x o once · ctrl\+x d deny( · Learn more)?$/) {
+                i--
+                for (t = ""; L[i] ~ /^│ / && L[i] !~ /^│ │/; i--) t = L[i]
+                if (t !~ /^│ in /) exit 1
+                for (t = ""; L[i] ~ /^│ │/; i--) t = L[i]
+                if (t == "") exit 1
+                for (t = ""; L[i] ~ /^│/; i--) t = L[i]
+                if (t != "" && t !~ /^│ Claude says: /) exit 1
+            } else if (full(L[i])) { if (length(L[i]) != w) exit 1; up() }
             if (L[i] !~ /^ *[Ee]nter to confirm · [Ee]sc to cancel$/) exit 1
             up()
             for (n = 3; n; n--) {
