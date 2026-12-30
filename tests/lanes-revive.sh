@@ -131,5 +131,19 @@ eval "$(lib_fn revive.sh lane_ran_seed)"   # the function alone: revive.sh is a 
 lane_ran_seed seed-readable $$; lane_ran_seed seed-unreadable 999999999
 [ "$(ran seed-readable)" = subscription-1 ] && [ ! -e "$SALA_STATE_DIR/lane-ran/seed-unreadable" ] && ok "a process whose lane cannot be read leaves no record" || bad "seed: readable '$(ran seed-readable)' unreadable '$(ran seed-unreadable)'"
 
+echo "== a token file the launch line would refuse: the healthy session is not asked to leave"
+echo > "$HOME/.claude/oauth-token-subscription-1"
+lane_write sala-test-e subscription-1; fake_up sala-test-e; wait_lock
+pid=$(cpid e); n=$(starts "$U5"); x=$(grep -c '/exit' "$FAKE_TYPED_LOG" 2>/dev/null)
+kept() { sleep 3; [ "$(cpid e)" = "$pid" ] && [ "$(starts "$U5")" = "$n" ] && [ "$(grep -c '/exit' "$FAKE_TYPED_LOG" 2>/dev/null)" = "$x" ]; }
+out=$("$SALA" revive --force --only sala-test-e 2>&1)
+kept && grep -q "sala-test-e.*token file is missing, unreadable or blank.*left running" <<< "$out" \
+    && ok "revive: no /exit, the session runs on, and it says why" || bad "revive with a blank token file: $out"
+wait_lock
+TMUX_PANE=$(tmux display -p -t sala-test-e '#{pane_id}') "$SALA" revive --self >/dev/null 2>&1
+waitfor 'grep -q "self-worker:.*token file is missing, unreadable or blank" "$RLOG"' 60 && kept \
+    && ok "the self-worker: the same" || bad "self-worker with a blank token file: $(tail -4 "$RLOG")"
+rm -f "$HOME/.claude/oauth-token-subscription-1"
+
 [ "$fail" = 0 ] && echo "lanes-revive: pass" || echo "lanes-revive: FAIL"
 exit $fail

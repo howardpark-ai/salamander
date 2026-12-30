@@ -280,8 +280,8 @@ p0=$(posts); n=$(calls "cfg=$U2"); sw
 printf '{"fake":true}\n' > "$U2/.credentials.json"; mv "$TF" "$TF.away"
 why=$(lane_check subscription-3); rc=$?
 [ "$rc" = 1 ] && [[ $why == *"$TF"*SALA_LANE_SUBSCRIPTION3_TOKEN_FILE* ]] &&
-    [ "$(typed subscription-3)" = none ] &&
-    ok "file missing: not ready and says which, the directory's login does not stand in" ||
+    [ -z "$(typed subscription-3)" ] &&
+    ok "file missing: not ready and says which, and the typed line starts no claude" ||
     bad "missing: $why"
 sw; p=$(lastpost)
 [ "$(posts)" = $((p0 + 1)) ] && has "$p" "lane's token file cannot be read" &&
@@ -297,6 +297,16 @@ mv -f "$TF.away" "$TF"; sw
 ! grep -qF -- "$TOK" "$POSTS" "$WLOG" "$CALLS" "$STATE" &&
     ok "the token is in no post, log, call or state" || bad "the token's value leaked"
 unset SALA_LANE_SUBSCRIPTION3_TOKEN_FILE
+T1="$HOME/.claude/oauth-token-subscription-1"; (umask 077; printf '%s\n' "$TOK" > "$T1")
+n=$(calls "cfg=-"); p0=$(posts); sw
+[ "$(calls "cfg=-")" = "$n" ] && [ "$(posts)" = "$p0" ] && [[ $(stv subscription-1.seen) == "ok: a token file"* ]] &&
+    ok "subscription-1's token file: judged by the file, the CLI not asked" ||
+    bad "subscription-1 by its file: $(stv subscription-1.seen)"
+echo > "$T1"; sw
+[[ $(stv subscription-1.seen) == "wrong: "*"blank"* ]] && ok "a blank token file for subscription-1: the lane is seen as wrong" ||
+    bad "blank token file: $(stv subscription-1.seen)"
+rm -f "$T1"; sw
+[ "$(calls "cfg=-")" -gt "$n" ] && ok "the file gone: the login in ~/.claude is asked again" || bad "no auth status after the file went"
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$CALLS" "$STATE" && ok "the key's value is in no post, log, call or state" || bad "the key's value leaked"
