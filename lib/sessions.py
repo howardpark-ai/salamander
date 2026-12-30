@@ -1112,10 +1112,18 @@ def row_sleeping_since(r, sleeping_dir):
         return ""
 
 
-def row_state_shown(r, sleeping_dir):
-    """The STATE column of the text listing: `sleeping` for a live row whose session is asleep (row_sleeping_since). The row and the registry file keep `live`;
-    the JSON listing and the heartbeat's files say it in their own `sleeping` key."""
-    return "sleeping" if row_sleeping_since(r, sleeping_dir) is not None else (r.get("state") or "-")
+def row_no_pane(r, tmux_sessions):
+    """A live row whose tmux session is not there. None: tmux was not asked or did not answer, so nothing is claimed."""
+    return tmux_sessions is not None and r.get("state") == "live" and not {r.get("pane"), r.get("name")} & tmux_sessions
+
+
+def row_state_shown(r, sleeping_dir, tmux_sessions=None):
+    """The STATE column of the text listing: `sleeping` for a live row whose session is asleep (row_sleeping_since),
+    `no-pane` for one with no tmux session (row_no_pane). The row and the registry file keep `live`; the JSON listing
+    and the heartbeat's files say sleep in their own `sleeping` key."""
+    if row_sleeping_since(r, sleeping_dir) is not None:
+        return "sleeping"
+    return "no-pane" if row_no_pane(r, tmux_sessions) else (r.get("state") or "-")
 
 
 def _local_text(iso):
@@ -1134,9 +1142,12 @@ def _local_text(iso):
     return "%s %s %d%s %s %s" % (d.strftime("%a"), d.strftime("%b"), n, suf, d.strftime("%H:%M"), d.strftime("%Z"))
 
 
-def is_plain_row(r, sleeping_dir):
-    """A live row that has only its name: no lane, model, effort, project, role, side or slack mark, no alias, at most one conversation, not asleep.
-    The text listing folds such rows into one line (--full keeps one line each)."""
+def is_plain_row(r, sleeping_dir, tmux_sessions=None):
+    """A live row that has only its name: no lane, model, effort, project, role, side or slack mark, no alias, at most
+    one conversation, not asleep, not without its tmux session. The text listing folds such rows into one line (--full
+    keeps one line each)."""
+    if row_no_pane(r, tmux_sessions):
+        return False
     return (r.get("state") == "live" and row_sleeping_since(r, sleeping_dir) is None and not norm_lane(r.get("lane")) and not r.get("model") and not r.get("effort")
             and not r.get("project") and not r.get("role") and not r.get("side") and not row_surface(r) and not r.get("aliases") and len(r.get("transcripts") or []) <= 1)
 
@@ -1252,11 +1263,12 @@ def cmd_list(R, a):
         return
     out = []; plain = []
     mc = (here,) if others else ()   # the MACHINE cell: only where one sala runs on several
+    tm = None if a.tmux_sessions is None else set(a.tmux_sessions.split("\n"))
     for r in rows:
-        if not a.full and is_plain_row(r, a.sleeping):   # a live row with nothing recorded but its name: one line below, not a line of dashes
+        if not a.full and is_plain_row(r, a.sleeping, tm):   # nothing recorded but its name: one line below, not dashes
             plain.append(r.get("name") or "-"); continue
         me = "%s%s" % (shown_model(r, a.projects), "/" + r["effort"] if r.get("effort") else "")
-        out.append((r["id"][:8], r.get("name") or "-", *mc, row_state_shown(r, a.sleeping), norm_lane(r.get("lane")) or "-", me, shown_project(r, keys, rec) or "-",
+        out.append((r["id"][:8], r.get("name") or "-", *mc, row_state_shown(r, a.sleeping, tm), norm_lane(r.get("lane")) or "-", me, shown_project(r, keys, rec) or "-",
                     (r.get("role") or ("side" if r.get("side") else "-")) + (" [slack]" if row_surface(r) else ""),   # a side session (spawn --side) has no role: its column says so; a slack agent's mark follows it
                     len(r.get("transcripts") or []), ",".join(r.get("aliases") or []) or "-"))
     there_plain = {}
@@ -1615,6 +1627,7 @@ def main():
     p.add_argument("--roles", default=""); p.add_argument("--roles-max-age", type=int, default=ROLES_MAX_AGE, dest="roles_max_age")
     p.add_argument("--older-than", default="3d", dest="older_than"); p.add_argument("--keep-alias", action="append", dest="keep_alias"); p.add_argument("--apply", action="store_true")
     p.add_argument("--left", default="")
+    p.add_argument("--tmux-sessions", dest="tmux_sessions")   # list: the fleet server's session names, one per line
     p.add_argument("--map"); p.add_argument("--lanes", default=""); p.add_argument("--models", default=""); p.add_argument("--renames", default="")
     a = p.parse_args()
     R = Registry(a)

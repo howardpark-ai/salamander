@@ -2357,6 +2357,8 @@ project_record_agent_any() {  # <name> → project_record_agent "" <name> with t
 # *-side-* name), a spawn's auto-generated throwaway name, and a throwaway's name (scratch-*, *-check-*, *-test-*, *-probe-*). Everything else that is not on the record is refused
 # with the reason and the register command. Revive, recycle, adopt, restore and the relaunch paths never come here: they resume a session that already exists.
 throwaway_name_p() { case "$1" in scratch-*|*-check-*|*-test-*|*-probe-*) return 0 ;; esac; return 1; }   # <name> → 0 for a name a throwaway carries by habit (op.sh's no-words retire door shares this list)
+# No restart brings back a session whose name holds "throwaway" (`restore NAME` does). throwaway_name_p has no such word
+no_restore_name_p() { case "$1" in *throwaway*) return 0 ;; esac; return 1; }   # <name>
 agent_gate_exempt() {  # <name> <side 0|1> <generated 0|1> [<no role 0|1>] → rc 0 exempt (stdout: the class, in words) · rc 1 the gate applies
     local n=$1
     if is_shell_session "$n"; then echo "sala's own shell session"; return 0; fi
@@ -4899,6 +4901,7 @@ ledger_missing() {  # → the map's rows whose tmux session does not exist (the 
     while IFS= read -r line; do
         s=${line%%$'\t'*}; [ -n "$s" ] && [ "$s" != "$SALA_RC_SESSION" ] || continue
         no_relaunch "$s" && continue   # managed outside sala, or sleeping (its tmux session may be gone after a reboot, on purpose): never recreated, so never missing (no_relaunch)
+        no_restore_name_p "$s" && continue   # a throwaway is not to come back, so it is not missing
         tmux has-session -t "=$s" 2>/dev/null || printf '%s\n' "$line"
     done < "$SALA_SIDECAR"
 }
@@ -4973,6 +4976,7 @@ ledger_compare_restore() {  # <Recycle|Reboot> [roster] — the frozen roster ag
         is_sleeping "$s" && { echo "  $(sleeping_line "$s")"; continue; }   # its tmux session is gone (a reboot): a wake resumes it, never a restore
         no_relaunch "$s" && { echo "  $(no_relaunch_line "$s"); not recreated, not counted"; continue; }
         name_left_out "$s" && continue   # its row stays
+        no_restore_name_p "$s" && { echo "  $s: not restored — a throwaway's name"; continue; }
         out=$(restore_session "$s" "$line"); rc=$?
         printf '%s\n' "$out" | sed 's/^/  /'; out=$(printf '%s\n' "$out" | tail -1)
         case "$rc" in 0) back+=("$out");; 3) left+=("$out");; *) failed+=("$out");; esac

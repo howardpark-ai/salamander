@@ -421,6 +421,37 @@ out=$("$SALA" revive 2>&1); rc=$?
 out=$("$SALA" restore sala-test-b 2>&1); rc=$?
 [ "$rc" = 0 ] && ! has "$out" "no tmux server running" && tmux has-session -t =sala-test-b 2>/dev/null && ok "restore on an empty server: sala-test-b is back" || bad "restore, empty server: rc=$rc $out"
 kill_wait sala-test-b
+
+echo "== a VM's start (no resurrect hook): --missing leaves a throwaway down and writes the boot record"
+VMAP="$HOME/vm-map.tsv"; REC="$HOME/.claude/salamander-boot-revive"
+vm() { local boot=$1; shift; SALA_SIDECAR="$VMAP" SALA_BOOT_ID="$boot" "$SALA" "$@" 2>&1; }   # <boot id> <verb…>
+vrow() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$1" "$HOME/$3"; }                             # <name> <uuid> <dir>
+rec_boot() { head -1 "$REC" 2>/dev/null; }
+{ vrow sala-test-vm "$UB" work-b; vrow sala-throwaway-vm "$UC" work-c; } > "$VMAP"
+out=$(vm vm-boot-1 restore --missing); rc=$?; echo "$out" | sed 's/^/    /'
+[ "$rc" = 0 ] && tmux has-session -t =sala-test-vm 2>/dev/null && ! tmux has-session -t =sala-throwaway-vm 2>/dev/null \
+    && has "$out" "not restored, a throwaway's name (sala restore NAME brings one back): sala-throwaway-vm" \
+    && ok "the session is back, the throwaway is left down and named" || bad "vm --missing: rc=$rc $out"
+[ "$(rec_boot)" = vm-boot-1 ] && grep -q '^1 resumed · 0 left alone · 0 did not come up$' "$REC" \
+    && grep -q '^excluded: sala-throwaway-vm: not restored' "$REC" \
+    && ok "the boot record: this boot, the counts, the throwaway" || bad "vm record: $(cat "$REC" 2>/dev/null)"
+kill_wait sala-test-vm
+tmux set -g @resurrect-hook-post-restore-all 'salamander revive'
+out=$(vm vm-boot-2 restore --missing)
+[ "$(rec_boot)" = vm-boot-1 ] && ok "with a resurrect hook, the record is left to revive" || bad "hook: $(rec_boot)"
+tmux set -gu @resurrect-hook-post-restore-all
+kill_wait sala-test-vm
+vrow sala-test-vm2 "$UX" work-c >> "$VMAP"
+out=$(vm vm-boot-3 restore sala-test-vm)
+[ "$(rec_boot)" = vm-boot-1 ] && ok "a run with names that leaves one missing writes no record" || bad "partial: $out"
+kill_wait sala-test-vm
+echo "== the whole revive sweep leaves a throwaway's bare pane at its shell"
+tmux new-session -d -s sala-throwaway-vm -c "$HOME/work-c"
+out=$(vm vm-boot-4 revive)
+has "$out" "sala-throwaway-vm:0: not restored — a throwaway's name" && [ -z "$(pane_claude sala-throwaway-vm)" ] \
+    && ok "revive: the throwaway is not resumed, and is said" || bad "revive, throwaway: $out"
+tmux kill-session -t =sala-throwaway-vm
+
 echo "== and no server at all: still said so"
 tmux kill-server; waitfor '! tmux list-sessions >/dev/null 2>&1' 20
 tmux_server_up && bad "tmux_server_up with no server" || ok "tmux_server_up: no server, 1"

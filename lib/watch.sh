@@ -1700,6 +1700,7 @@ boot_report() {  # the report text, one line per fact; the post-boot report is i
         when=$(printf '%s\n' "$rec" | head -1)
         echo "Revive finished at $(local_human "$when"): $(printf '%s\n' "$rec" | sed -n 2p)"
         printf '%s\n' "$rec" | sed -n 's/^skipped: /  - /p'
+        printf '%s\n' "$rec" | sed -n 's/^excluded: \(.*: not restored .*\)/  - \1/p'
         printf '%s\n' "$rec" | sed -n 's/^served: .*⤷ served /  ⤷ Remote Control served session /p'
     else
         echo "Revive left no summary within $((SALA_BOOT_GRACE/60)) min of boot — the resurrect restore or its post-restore hook may not have run; check the panes."

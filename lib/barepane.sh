@@ -78,6 +78,7 @@ bare_tick() {
         # marked seen, so the clock loop below clears its bare.* state key (a clock started before it slept would otherwise run on to a revive)
         is_sleeping "$sess" && continue
         no_relaunch "$sess" && continue
+        no_restore_name_p "$sess" && continue   # or a restart's bare throwaway pane would be resumed a few ticks later
         [ -n "${pfirst[$sess]+x}" ] || continue                                 # no tmux session: `sala restore --missing` recreates it
         [ -z "${hasclaude[$sess]+x}" ] || continue                               # a claude lives under it: healthy
         IFS='|' read -r pp cmd <<< "${pfirst[$sess]}"

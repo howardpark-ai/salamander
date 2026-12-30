@@ -76,6 +76,16 @@ Every sala command with its options, one row each.
 | `owner` · `owner claim NAME…\|--all` · `owner start NAME` | **the owner record** (stackshot's; [docs/stackshot-contracts.md](stackshot-contracts.md), interface 46): `owner` lists which machine may run each session; `claim` records this machine for sessions of its own pane map (refused for a name another machine holds). With `SALA_OWNER_GATE` on (off by default), a session whose record does not name this machine, or that has none, is not started by any gated sala path. `start` is the one way round, for a person: while stackshot gives no answer (no reach, a timeout, a 5xx), it starts one session of the pane map after a typed confirmation that another machine may still be running it. Refused inside a Claude session or without a terminal, against any answer of the server (any 4xx included) and against a kept answer naming another machine; logged to `salamander-owner.log` |
 | `config` | effective configuration |
 
+## After a restart
+
+- **Throwaways stay down.** A session whose name holds "throwaway" is not brought back by `restore --missing`, the whole
+  `revive` sweep, the bare-pane heal or the reboot's boot half; the post-boot report names it once. `sala restore NAME`
+  still brings one back.
+- **The boot record.** Where the tmux server has no `@resurrect-hook-post-restore-all` (a VM node), `sala restore`
+  writes the summary the post-boot report waits for: `--missing` always, a run with names when nothing is missing after.
+- **`no-pane`.** `sala sessions` shows it in the STATE column for a live row with no tmux session. The registry file and
+  `--json` keep `live`.
+
 ## Sleeping sessions
 
 A session may **sleep**: `sala sleep` ends its claude on purpose, its tmux session and its pane-map row stay, and `sala wake` resumes its conversation by its id. Both are fleet operations a Claude session queues with `sala op sleep|wake --only NAME (--item NAME#N (or board#N) | --why "<one line>") --from YOU`, with a reason on the record and no words from the owner; a whole project's sleep, `sala op sleep --project KEY --from YOU --words "<the owner's words>"`, takes his words and no reason door (*The asked sleep*, below) (the same door as `revive` and `restore`: the session asking is placed by process ancestry; never the asker; `sala op wake` of a session that is not asleep queues nothing). Nothing puts a session to sleep on its own unless `SALA_IDLE_SLEEP` is turned on, and then the watch sleeps whole inactive projects, never one session (below). Stage 3 made a sleeper visible everywhere sessions are listed (*Display*, below).

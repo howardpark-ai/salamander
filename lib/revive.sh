@@ -1229,6 +1229,7 @@ verify_pane() {
 ROWS=(); NOREL=(); SLEEPING=(); while IFS= read -r line; do [ -n "$line" ] && ROWS+=("$line"); done < <(ordered_panes)
 # phase 1: check
 T0=$(date +%s); D1=0; D2=0; D3=0; N=0; LEFT_OUT=0; ELIG=(); RESUMED=(); nclaude=0; nshell=0; nwould=0; CWD_END=""
+THROWN=()   # the throwaways this sweep left at their shell
 for line in ${ROWS[@]+"${ROWS[@]}"}; do
     IFS='|' read -r pane sess win title cmd panepid cwd <<<"$line"; label="$sess:$win"
     [ -n "$ONLY" ] && ! only_has "$sess" && continue
@@ -1240,6 +1241,10 @@ for line in ${ROWS[@]+"${ROWS[@]}"}; do
     is_sleeping "$sess" && { SLEEPING+=("$(sleeping_line "$label")"); continue; }
     no_relaunch "$sess" && { NOREL+=("$(no_relaunch_line "$label")"); continue; }
     name_left_out "$sess" && { LEFT_OUT=$((LEFT_OUT+1)); continue; }   # another machine's (common.sh, THE NAMES THIS MACHINE STARTS): no row, no count
+    # A THROWAWAY with no claude is not resumed by the whole sweep, a restart's (common.sh, no_restore_name_p)
+    if [ -z "$ONLY" ] && no_restore_name_p "$sess" && ! claude_pid_under "$panepid" >/dev/null; then
+        THROWN+=("$label: not restored — a throwaway's name"); continue
+    fi
     [ -n "${SALA_SKIP_PANE:-}" ] && [ "$pane" = "$SALA_SKIP_PANE" ] && { OK+=("$label: invoking pane — the driver relaunches it once idle"); continue; }
     N=$((N+1)); run_job "$TMPD/1.$N" check_pane "$pane" "$sess" "$win" "$title" "$cmd" "$panepid" "$cwd"
 done
@@ -1251,6 +1256,7 @@ done
 if [ "$DRY" = 1 ]; then echo "[$(date -Is)] phase 1 (check): $N pane(s) → $nwould would be relaunched, ${#OK[@]} current, ${#SKIPPED[@]} skipped, in $(( $(date +%s) - T0 ))s${SLEEPING[0]:+; ${#SLEEPING[@]} sleeping}"
 else D1=$(( $(date +%s) - T0 )); echo "[$(date -Is)] phase 1 (check): $N pane(s) → $nclaude claude + $nshell shell to relaunch, ${#OK[@]} current, ${#SKIPPED[@]} skipped, in ${D1}s${NOREL[0]:+; ${#NOREL[@]} not relaunched (SALA_NO_RELAUNCH)}${SLEEPING[0]:+; ${#SLEEPING[@]} sleeping}"; fi
 [ "$LEFT_OUT" = 0 ] || echo "left out: $LEFT_OUT session(s) this machine's start lists leave to another machine"
+for l in ${THROWN[@]+"${THROWN[@]}"}; do echo "$l"; done
 # phase 2: close
 if [ "$nclaude" -gt 0 ]; then
     T1=$(date +%s); closed=0
@@ -1452,6 +1458,7 @@ if [ "$DRY" = 0 ] && [ -z "$ONLY" ] && [ -z "${SALA_RECYCLE:-}" ] && [ -z "${SAL
       echo "${#REVIVED[@]} resumed$([ "${nr:-0}" -gt 0 ] && echo ", $nr of them $nw") · ${#UPDATED[@]} updated$([ "${nu:-0}" -gt 0 ] && echo ", $nu of them $nw") · ${#OK[@]} already running · ${#SKIPPED[@]} skipped (target $CURRENT_VER)"
       for l in ${SKIPPED[@]+"${SKIPPED[@]}"}; do echo "skipped: $l"; done
       for l in ${NOREL[@]+"${NOREL[@]}"}; do echo "excluded: $l"; done   # not "skipped: " (reboot.sh reads those as left behind)
+      for l in ${THROWN[@]+"${THROWN[@]}"}; do echo "excluded: $l"; done
       for l in ${REVIVED[@]+"${REVIVED[@]}"} ${UPDATED[@]+"${UPDATED[@]}"}; do case "$l" in *"⤷ served"*) echo "served: $l";; esac; done
     } > "$SALA_BOOT_REC.tmp" && mv -f "$SALA_BOOT_REC.tmp" "$SALA_BOOT_REC"
 fi

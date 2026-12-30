@@ -235,6 +235,7 @@ if [ "$MODE" = --after-boot ]; then
         # managed outside sala (Tue Oct 13th 2026; common.sh, no_relaunch): revive left it alone, so it is
         # neither checked nor "not back" (bad feeds the post-recycle hook's skipped list), and nothing is typed into it
         no_relaunch "$sess" && { excl+=("$sess"); continue; }
+        no_restore_name_p "$sess" && { say "  $sess: not restored — a throwaway's name"; continue; }
         row=$(printf '%s\n' "$live" | awk -F'|' -v s="$sess" '$2==s' | head -1)
         IFS='|' read -r pane _ cpid luuid lbr <<< "$row"
         if [ -z "$row" ] || [ "$luuid" != "$uuid" ]; then bad+=("$sess: not back on its conversation"); continue; fi
