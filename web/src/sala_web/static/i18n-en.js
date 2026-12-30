@@ -323,6 +323,7 @@ window.SALA_I18N_EN = {
   "app.sess.forkHint": "A quick session that continues this session's conversation",
   "app.sess.forkTip": "Fork this session…",
   "app.sess.none": "No live sessions.",
+  "app.moved.attachments": "[Attachments not carried over, attach them again: {names}]",
   "app.moved.note": "{name} runs in {machine} now, so nothing is typed or woken here.",
   "app.peer.box": "Message to the other machine's session",
   "app.peer.cut": "Shortened.",

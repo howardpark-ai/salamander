@@ -70,6 +70,44 @@ function applyLaneNames(doc) {
 // the address of one of the page's views as a link: the view's path with the page's own prefix (s/<name>, none for the root), relative to <base>, so a link
 // keeps the path prefix the app is served under; `plain` when there is no address script (a test in node)
 const viewHref = (view, plain) => { const p = globalThis.SalaAddress && SalaAddress.path(view); return p === "/" ? "./" : typeof p === "string" ? p : plain; };   // "/" (data-pages, a session with no address of its own): the front server's own, so the app's root
+// <moved-words>
+// A row of a VM with `movedFrom` (movedaway.mark_moved) is a session that was here: its saved place is under the bare
+// registry id, and its picture and unsent words may be under the bare names the server lists. No other row has
+// `movedFrom`, so a session that shares a name takes nothing.
+const orderKey = (s) => (s.movedFrom ? String(s.agentId).replace(/@[^@]*$/, "") : s.agentId || s.name);
+const pictureName = (pictures, session, row) =>
+  [session, ...((row && row.movedFrom) || [])].find((n) => Object.hasOwn(pictures, n)) || session;
+const keptOf = (store, held) => { try { return JSON.parse(store.getItem(held) || "{}") || {}; } catch { return {}; } };
+// Unsent words kept under an old bare name go to the row's own draft, the held messages among them: a draft is never
+// sent by itself. The draft of `selected` stays where it is (the composer still writes it). Answers the rows that got
+// words. A draft holds text alone, so `lost` words the line that names a message's attachments.
+const carryMoved = (rows, store, { held, draft, max, take, lost, selected }) => {
+  const got = [];
+  const kept = keptOf(store, held);
+  for (const s of rows.values()) {
+    for (const old of s.movedFrom || []) {
+      if (rows.has(old)) continue;
+      const taken = take(old);
+      const stored = ((kept[old] && kept[old].msgs) || []).filter((m) => m && typeof m.text === "string").map((m) =>
+        ({ text: m.text, files: (m.images || []).map((im) => im.fileName || String(im.name).split("/").pop()) }));
+      const msgs = taken.length ? taken : stored;
+      const typed = old === selected ? null : store.getItem(draft(old));
+      const said = msgs.map((m) => [m.text, m.files.length ? lost(m.files) : ""].filter(Boolean).join("\n"));
+      const words = [store.getItem(draft(s.name)), ...said, typed].filter(Boolean);
+      if (msgs.length || typed) {
+        store.setItem(draft(s.name), words.join("\n").slice(0, max));
+        got.push(s.name);
+      }
+      if (typed != null) store.removeItem(draft(old));
+      if (Object.hasOwn(kept, old)) {
+        delete kept[old];
+        store.setItem(held, JSON.stringify(kept));
+      }
+    }
+  }
+  return [...new Set(got)];
+};
+// </moved-words>
 // <unread-words> (the tests run what is between these two markers in node)
 // The unread reply count of one session as the side panel shows it: a front agent has one, and so has a session the owner works with that has a
 // project and no role (`sala spawn --role none`: no role, no `side`; unread.py counts_unread is the same rule). The server sends every other

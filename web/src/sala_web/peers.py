@@ -68,6 +68,7 @@ _ROLE = re.compile(r"[a-z][a-z0-9_-]{0,23}")
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,119}")
 _EFFORT = re.compile(r"[A-Za-z]{1,12}")
 _BOARD = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_PROJECT = re.compile(r"(?=.{1,120}$)[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+){0,3}")
 _SOURCES = {"launch", "record", "reply", "default", "alias"}
 _NO_STORE = {"Cache-Control": "no-store"}
 # a block's kind -> its text fields and how long each may be; every other kind (a picture, a file) and field is left
@@ -163,6 +164,12 @@ def _source(v: object) -> str | None:
     return v if isinstance(v, str) and v in _SOURCES else None
 
 
+def _aliases(v: object) -> list[str]:
+    """A session's old names, without any that could be taken for another machine's ("@")."""
+    got = (_str(a, 80).strip() for a in (v if isinstance(v, list) else [])[:20])
+    return [a for a in got if a and "@" not in a and "\n" not in a and "\t" not in a]
+
+
 def clean_row(x: object) -> dict | None:
     """One row of another machine's session list, its fields checked; None for one that is not a session."""
     if not isinstance(x, dict):
@@ -191,7 +198,10 @@ def clean_row(x: object) -> dict | None:
         "modelSource": _source(x.get("modelSource")),
         "effortSource": _source(x.get("effortSource")),
         "board": _match(x.get("board"), _BOARD),
-        "agentId": _match(x.get("agentId"), TR.UUID_RE),   # only an address is matched by it (routes_reads.moved_to)
+        "agentId": _match(x.get("agentId"), TR.UUID_RE),   # the registry id: the saved order and a moved row go by it
+        "aliases": _aliases(x.get("aliases")),
+        "project": _match(x.get("project"), _PROJECT),
+        "unread_count": _int(x.get("unread_count"), 0, TR.REPLY_COUNT_MAX) or 0,
     }
 
 
@@ -476,8 +486,16 @@ class Collector:
 
     def session_rows(self) -> list[dict]:
         """Every host's kept sessions in the shape of this machine's own rows, each with `host`."""
-        return [{**self._session(r).to_json(), "role": r["role"], "host": peer.label, **_tag(peer), **_reach(r)}
-                for peer, r in self._far()]
+        out = []
+        for peer, r in self._far():
+            # a count only where opening the row can mark it read: both ends type, the row is awake and answers
+            awake = r["sleeping"] is None and not r.get("unreachable")
+            count = r.get("unread_count", 0) if awake and send_on() and peer not in self._other else 0
+            out.append({**self._session(r).to_json(), "role": r["role"], "project": r.get("project"),
+                        "unread": count > 0, "unread_count": count,
+                        **({"agentId": r["agentId"], "aliases": r.get("aliases", [])} if r.get("agentId") else {}),
+                        "host": peer.label, **_tag(peer), **_reach(r)})
+        return out
 
     def overview_rows(self) -> list[dict]:
         """The kept sessions in the shape of the Agents table's rows (GET /api/overview), each with `host`."""

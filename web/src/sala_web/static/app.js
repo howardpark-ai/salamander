@@ -583,7 +583,7 @@ SalaAddress.named((name) => {
   if (advancedOn()) return null;
   const s = state.byName.get(name) || [...state.byName.values()].find((x) => (x.aliases || []).includes(name));   // an old name of a listed session is that session
   if (V3 && (s ? s.chat === true : name === chatSessionName())) return "chat";
-  if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : s.host ? null : "";
+  if (s) return s.host ? null : s.agentId ? "s/" + encodeURIComponent(s.agentId) : "";
   if (/^[0-9a-f-]{8,}$/.test(name)) return "s/" + name;
   return listFresh() ? "" : null;
 });
@@ -1228,7 +1228,8 @@ const refreshSessions = () => (listWanted() ? loadSessions() : loadSessionRows()
 // the whole list the stream brought: a view that draws sessions takes it all, one that reads only rows takes the rows it would have asked for
 function takeList(data) {
   if (listWanted()) return takeSessions(data);
-  const asked = waitedFor(), wanted = (s) => s.chat === true || asked.has(s.name) || (s.aliases || []).some((a) => asked.has(a));
+  const asked = waitedFor(), had = (s) => [s.name, ...(s.aliases || []), ...(s.movedFrom || [])];
+  const wanted = (s) => s.chat === true || had(s).some((a) => asked.has(a));
   state.listHeld = false;
   setConn("api", false);
   sessionsRead(rowsOf(data.scopes || []).filter(wanted), asked);
@@ -1265,6 +1266,24 @@ async function loadSessionRows(first) {
   done?.();
   return asked;
 }
+// what this browser kept under a moved session's old name goes to its row (shared.js carryMoved)
+const carryHere = () => {
+  if (![...state.byName.values()].some((s) => s.movedFrom)) return;
+  if (draftTimer) saveDraft();
+  const unsent = (old) => (p) => p.session === old && (p.status === "held" || p.status === "failed");
+  const take = (old) => state.pending.filter(unsent(old)).map((p) => {
+    dropPending(p);
+    waking.delete(old);
+    return { text: p.text, files: p.images.map((im) => (im.file ? im.file.name : im.name)) };
+  });
+  try {
+    const lost = (names) => tl("app.moved.attachments", { names: names.join(", ") });
+    const kept = { held: HELD_KEY, draft: draftKey, max: DRAFT_MAX, take, lost, selected: state.selected };
+    if (!carryMoved(state.byName, localStorage, kept).includes(state.selected)) return;
+    setText(localStorage.getItem(draftKey(state.selected)) || "");
+    refreshSendButton();
+  } catch { /* storage unavailable */ }
+};
 // a read of the sessions is taken in. `asked`: the names a rows read asked about, the only ones besides the chat's it says anything of; null: `rows` is the whole list
 function sessionsRead(rows, asked) {
   // the whole list replaces the map. A rows answer replaces what it speaks of, the chat session's row and the asked ones: another session's row, kept from an
@@ -1273,6 +1292,7 @@ function sessionsRead(rows, asked) {
   else for (const [name, s] of state.byName) if (s.chat === true || asked.has(name)) state.byName.delete(name);
   for (const s of rows) state.byName.set(s.name, s);
   state.listRead = true;
+  carryHere();   // before settleHeld, which would fail what is held under a moved session's old name
   renderSidebar();
   chatSync();   // the open session may have gained or lost the chat flag
   nsOwnSeen(); sdOwnSeen();   // a session one of the two forms just queued may be in the list now
@@ -1378,7 +1398,7 @@ $("#side-unread").addEventListener("click", () => { savePrefs({ unreadOnly: !sta
 // moved) follows the saved ones in the order the server gave; keys not live now are ignored. A session is keyed by sala's
 // permanent id for the agent (agentId: it outlives a rename, a recycle and a /clear), and by its name when it has none (a run
 // sala keeps no record of). Lists saved before the ids hold names: migrateSessionOrder turns them into ids on the first load.
-const sessKey = (s) => s.agentId || s.name;
+const sessKey = orderKey;   // shared.js: a moved row keeps the id it had here
 const orderedSessions = (g) => inOrder(g.sessions, state.prefs.sessionOrder, sessKey);
 const liveSessions = () => state.scopes.flatMap((sc) => sc.groups.flatMap((g) => g.sessions));
 // a list saved by names read as ids: an old entry is the agent that has the name now, else had it (a rename); a name nothing live
@@ -1387,9 +1407,12 @@ function sessionOrderAsIds(saved) {
   const all = liveSessions();
   const live = new Set(all.map(sessKey));
   const byName = new Map();
-  for (const s of all) if (s.agentId) byName.set(s.name, s.agentId);
+  for (const s of all) if (s.agentId) byName.set(s.name, sessKey(s));
+  for (const s of all) for (const n of s.movedFrom || []) if (!byName.has(n)) byName.set(n, sessKey(s));
   const names = new Set(all.map((s) => s.name));
-  for (const s of all) for (const a of s.aliases || []) if (s.agentId && !names.has(a) && !byName.has(a)) byName.set(a, s.agentId);
+  for (const s of all) {
+    for (const a of s.aliases || []) if (s.agentId && !names.has(a) && !byName.has(a)) byName.set(a, sessKey(s));
+  }
   return [...new Set(saved.map((k) => (live.has(k) ? k : byName.get(k) || k)))];
 }
 let migratingOrder = false;
@@ -4061,10 +4084,13 @@ const releasing = new Set();
 function persistHeld() {
   const out = {};
   for (const p of state.pending) {
-    if (!p.hold || p.merged || (p.status !== "held" && p.status !== "sending")) continue;
+    // `unsent`: told as not sent, its session not listed. Its words stay until it is sent, edited or dismissed
+    const kept = p.unsent && (p.status === "failed" || p.status === "sending");
+    if (p.merged || (!kept && (!p.hold || (p.status !== "held" && p.status !== "sending")))) continue;
     const e = out[p.session] || (out[p.session] = { op: (waking.get(p.session) || {}).op || "", msgs: [] });
     e.msgs.push({ text: p.text, at: p.sentAt, images: p.images.map((im) => ({ name: im.name, fileName: im.file ? im.file.name : "", size: im.file ? im.file.size : 0 })),
-      ...((p.status === "sending" && !p.noRequest) || p.tried ? { tried: true } : {}), ...(p.sendId ? { sendId: p.sendId } : {}) });   // its request may have reached the server
+      ...((p.status === "sending" && !p.noRequest) || p.tried ? { tried: true } : {}),   // may have reached the server
+      ...(kept ? { failed: true } : {}), ...(p.sendId ? { sendId: p.sendId } : {}) });
   }
   for (const [name, w] of waking) {   // the wake a server-held message waits on
     if (w.op && !out[name] && (w.kept || SalaWaiting.active(name))) { w.kept = true; out[name] = { op: w.op, msgs: [] }; }
@@ -4082,6 +4108,8 @@ function restoreHeld(asked) {
       const p = { id: ++pendingSeq, session: name, text: m.text, status: "held", hold: true, sentAt: Number.isFinite(m.at) ? m.at : Date.now(), tried: m.tried === true, ...(typeof m.sendId === "string" ? { sendId: m.sendId } : {}),
                   images: (Array.isArray(m.images) ? m.images : []).filter((im) => im && typeof im.name === "string")
                     .map((im) => ({ name: im.name, url: null, file: { name: im.fileName || im.name, size: im.size || 0 } })) };
+      // one already told as not sent comes back so: it never goes by itself
+      if (m.failed === true) Object.assign(p, { status: "failed", why: "notLive", hold: false, unsent: true });
       state.pending.push(p);
       redrawPending(p);
     }
@@ -4111,7 +4139,8 @@ const outBang = (name) => { const p = state.pending.find((x) => x.session === na
 // `behind`: they waited on a refused message. Each shows its reason; a "!" command says it was not run for that
 function failHeld(name, why, httpStatus, behind = false) {
   for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) {
-    Object.assign(p, { status: "failed", why: behind && isBang(p.text) ? "behind" : why, httpStatus, hold: false });
+    Object.assign(p, { status: "failed", why: behind && isBang(p.text) ? "behind" : why, httpStatus, hold: false,
+                       unsent: why === "notLive" });
     redrawPending(p);
   }
   persistHeld();
@@ -5234,7 +5263,7 @@ function dropPending(p, { keepImages = false } = {}) {
   state.pending = state.pending.filter((x) => x !== p);
   p.node.remove();
   if (!keepImages) for (const im of p.images) if (im.url) URL.revokeObjectURL(im.url);
-  if (p.hold) { p.hold = false; persistHeld(); }
+  if (p.hold || p.unsent) { p.hold = p.unsent = false; persistHeld(); }
   if (p.ob) SalaWaiting.forget(p);
 }
 
@@ -5418,7 +5447,7 @@ function retryPending(p) {
   if (state.sending) return;
   p.status = "sending"; p.sentAt = Date.now(); redrawPending(p);
   pinToBottom();
-  deliver(p, true);
+  deliver(p, true).then(persistHeld);   // one that went is no longer kept
 }
 function replacePending(p) {
   if (state.sending || typeof p.boxText !== "string") return;

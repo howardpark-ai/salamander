@@ -26,7 +26,9 @@
   let avatars = served ? { [served.dataset.session]: served.content } : {};
   const broken = new Set();   // addresses that did not load: not asked again
   function draw(box) {
-    const url = Object.hasOwn(avatars, box.dataset.session) ? avatars[box.dataset.session] : "";
+    const row = typeof state !== "undefined" ? state.byName.get(box.dataset.session) : null;
+    const named = pictureName(avatars, box.dataset.session, row);   // shared.js: a moved one's is under its old name
+    const url = Object.hasOwn(avatars, named) ? avatars[named] : "";
     const img = box.firstElementChild;
     if (url && !broken.has(url)) {
       if (img && img.getAttribute("src") === url) return;   // the header is drawn again at every list read

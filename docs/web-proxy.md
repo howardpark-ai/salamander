@@ -465,7 +465,8 @@ With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain 
 
 With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
 `GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
-`web/src/sala_web/peer_guard.py`. A peer's read of the session list leaves the unread marks as they were.
+`web/src/sala_web/peer_guard.py`. A peer's read of the session
+list moves no unread mark; it keeps only a session's first one, so that later replies count.
 
 The header alone makes a request a peer request, so it is refused (401) with no peer key set, with a wrong key, with one whose file is empty
 or unreadable, and with one that equals the relay's key. A key file is read again when its modification time changes: emptying it switches

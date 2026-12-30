@@ -528,6 +528,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # each carries its registry id: what a list is kept under (outbox.key_of)
         return live + S.read_sleeping_sessions(settings, live)
 
+    def _mark_moved(rows: list[dict]) -> None:
+        there = {r["sessionId"] for r in rows}   # a sleeping copy here gives way to the VM's row (one_of_each)
+        here = [s for s in routes_reads._listed_here(settings, _live_and_sleeping)
+                if s.sleeping is None or s.session_id not in there]
+        MA.mark_moved(rows, here, S.load_registry_rows(settings.sala_state_dir / "sessions.json"))
+
     def dormant_lanes() -> dict[str, dict]:
         """The lanes sala's record says are dormant (lanestate.py; read at each request, a small file): their card is one
         line, they are asked nothing, and the New session form does not offer them."""
@@ -951,6 +957,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             for r in rows:   # the chat session, in the VM: the page's own chat (static/address.js)
                 if r["host"] == home.peer.label and (SR.name_in(r["name"], home.refs) or r["sessionId"] in home.refs):
                     r["chat"] = r["chatHere"] = True
+        if rows:
+            await run_in_threadpool(_mark_moved, rows)
         return rows, collector.errors()
 
     reads = routes_reads.docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset)   # the Overview's answers: its routes and the page's stream
@@ -958,7 +966,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
         *routes_pages.routes(settings, owners, owned, _page, st.prefs_path, st.lane_names, lambda: STATIC),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
-        *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue),   # the chat entry, thread and rendered report (routes_chat.py)
+        # the chat entry, thread and rendered report (routes_chat.py)
+        *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue, remote_rows),
         *AG.routes(app_google, _on_sign_out),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *RE.routes(emergency_links, emergency_button),   # the emergency page (routes_emergency.py): the link's, issued from a shell only, and the button
         *AS.routes(app_signin, owners, app_google),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it

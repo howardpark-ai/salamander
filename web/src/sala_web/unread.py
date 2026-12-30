@@ -282,7 +282,8 @@ class ReadState:
     def annotate(self, scopes: list[dict], now_ms: int | None = None, save: bool = True) -> None:
         """Set `unread_count` (an int) and `unread` (a bool, count > 0) on every session dict of group_sessions()'s result,
         making the entry of a front agent seen for the first time (read: nothing is unread on first sight). `save=False`
-        (a peer's read): nothing is kept, in memory or in the file."""
+        (a peer's read): no marker moves; only the first one of a session and its "seen" are kept, without which a
+        session read from another machine alone would never count."""
         now = int(time.time() * 1000) if now_ms is None else now_ms
         chat = self._chat()      # read once: only the chat session has store work, the others none
         store_on: bool | None = None
@@ -309,10 +310,14 @@ class ReadState:
                             ts, from_store = self._ts(cwd, sid, False, name, is_chat, use)
                             rows[key] = {"read": ts or 0, "seen": now, **({"store": True} if from_store else {})}
                             dirty = True
+                            if not save:
+                                self._load()[key] = dict(rows[key])
                             continue
                         if now - e["seen"] > SEEN_REFRESH_MS:
                             e["seen"] = now
                             dirty = True
+                            if not save and (kept := self._load().get(key)):
+                                kept["seen"] = now
                         if use and not e.get("store") and self._adopt(e, name):
                             dirty = True
                         strict = s.get("status") != "idle"
@@ -323,8 +328,8 @@ class ReadState:
                             n = self.replies.count_since(path, e["read"], strict) if path else 0
                         s["unread_count"] = n
                         s["unread"] = n > 0
-            if dirty and save:
-                self._save(rows, now)
+            if dirty:
+                self._save(rows if save else self._load(), now)
 
     def unseen_ids(self, name: str, agent_id: str | None = None) -> list[str] | None:
         """The store ids of the chat session `name`'s replies newer than its read marker, so that the chat's page can tell which of the unread ones a row of

@@ -31,6 +31,26 @@ def gone(settings, live: list[S.Session] | None = None) -> dict[str, tuple[str, 
     return out
 
 
+def mark_moved(rows: list[dict], here: list[S.Session], registry: list[dict]) -> None:
+    """Set `movedFrom` on each VM row that is a session this machine knew and no longer lists: its registry id is in
+    `registry`, no row of `here` (this machine's listed sessions) has it, and no other VM row claims it. The value is
+    the names it had here that nothing else holds: what the page may look for under a bare name."""
+    known = {e["id"]: e for e in registry}
+    for r in rows:
+        entry = known.get(r.get("agentId") or "")
+        others = [o for o in rows if o is not r]
+        if entry is None or any(o.get("agentId") == r["agentId"] for o in others) or \
+                any(s.agent_id == r["agentId"] or s.session_id == r["sessionId"] for s in here):
+            continue
+        taken = {n for s in here for n in (s.name, *s.aliases)}
+        taken |= {n for o in others for n in (o["name"], *(o.get("aliases") or []))}
+        rest = [e for e in registry if e["id"] != entry["id"]]
+        taken |= {str(e.get("name")) for e in rest if e.get("state") == "live" and not e.get("left")}
+        old = {a for e in rest for a in (e.get("name"), *(e.get("aliases") or []))}
+        names = [entry.get("name"), *[a for a in entry.get("aliases") or [] if a not in old]]
+        r["movedFrom"] = list(dict.fromkeys(n for n in names if isinstance(n, str) and n and n not in taken))
+
+
 def runs_in(settings, s: S.Session) -> str | None:
     """The VM `s` runs in when it is only the sleeping copy of it, else None: nothing may be typed to it or started
     from it. A linked VM (gone), or one this machine cannot ask, which the move mark alone names (Session.moved_to)."""
