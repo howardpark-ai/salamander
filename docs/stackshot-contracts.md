@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 109
+contract-version: 110
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -378,6 +378,11 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **109** — Tue Dec 29th 2026. New interface 49: with `SALA_NOTICE_VMS` set, `sala notice add` from a session listed
   in `SALA_NOTICE_VMS_FROM` reads a board's `get state-files` and sends the line to each VM session with `client.py
   message --fyi`. Both verbs exist; nothing changes on stackshot's side.
+- **110** — Wed Dec 30th 2026. Interface 20 (project record): the stuck watch reads the roster's `fields.back` of a session's
+  own board (`lib/roster.py board-back`) and tells that agent of a front agent's question window, with `client.py message
+  --sender sala-watch` (`--board` for another board) where the agent runs on no pane here. Where nothing can be
+  delivered to, it files the `question` job alert (`client.py job-failed`, later `job-ok`). All exist; nothing changes on
+  stackshot's side.
 
 ## How each entry reads
 
