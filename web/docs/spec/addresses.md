@@ -68,7 +68,8 @@ session's name. The avatar's accessible text is `v3.names.avatar`. The look is `
 **Session pictures.** A file `<session name>.svg` (or `.png`, `.webp`, `.jpg`) in the folder `avatars` beside sala's config file
 (`~/.config/salamander/avatars/`) is that session's avatar, on the sender line and on the phone's pill; a new or changed file shows at the next
 load of the page, with no release and no restart. `GET /api/config` lists them as `avatars` (no key when there is none) and
-`GET /api/avatar/<session>` serves one. With no file, or one that does not load, the avatar is the letter.
+`GET /api/avatar/<session>` serves one. A session in a VM, `name@host` on the page, wears the picture filed under `name`.
+With no file, or one that does not load, the avatar is the letter.
 The served page carries the chat session's picture itself (up to 256 KB), so its face is the picture from the first frame,
 before `api/config` answers.
 

@@ -313,6 +313,7 @@ class Front:
         # A host that runs other code is still read (its version said back to it, its guard's owner checks unchanged);
         # a write says this side's version and is not sent to a host known to differ.
         if entry.write and self.collector.other_version(peer):
+            note("502 refused version")
             return _fail(502, VERSION_ERROR, "version")
         version = VM.VERSION if entry.write else await self.collector.read_version(peer)
         try:
