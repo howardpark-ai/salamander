@@ -33,6 +33,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route, request_response
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp
 
 from . import board as B
 from . import chatcapture as CCAP
@@ -49,6 +50,7 @@ from . import notify as NF
 from . import stripsource as SS
 from . import access as ACS
 from . import refusal_log
+from . import request_log
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
@@ -263,16 +265,15 @@ class RevalidatedStatic(StaticFiles):
 FACE_INLINE_MAX = 256 * 1024   # the served page carries the chat session's picture up to this size (an uploaded one is a 512 px JPEG, under 256 KB, so only a large hand-placed file is left to api/config)
 
 
-def _no_search_words(record: logging.LogRecord) -> bool:
-    """uvicorn's access line quotes the whole address: a search's is cut to the route, so no query is ever logged."""
-    args = record.args
-    if isinstance(args, tuple) and len(args) == 5 and str(args[2]).split("?")[0].endswith("/api/search"):
-        record.args = (*args[:2], str(args[2]).split("?")[0], *args[3:])
-    return True
+class _LoggedApp(Starlette):
+    """The app with the request log around all of it, the 500 an unhandled error is answered with included."""
+
+    def build_middleware_stack(self) -> ASGIApp:
+        return request_log.RequestLog(super().build_middleware_stack())
 
 
 def create_app(settings: Settings | None = None) -> Starlette:
-    logging.getLogger("uvicorn.access").addFilter(_no_search_words)   # once: a filter already there is not added again
+    request_log.install()
     settings = settings or Settings()
 
     async def lane_configured() -> dict[str, bool | None]:
@@ -1091,7 +1092,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     role_gate = [Middleware(ScreenOnly)] if screen else []   # before any sign-in or handler (screenrole.py)
     # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after
     # it (access.py)
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
+    app = _LoggedApp(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
@@ -1171,7 +1172,7 @@ def main() -> None:
             app.state.shutting_down.set()  # SSE generators return on their next tick (under a second)
             super().handle_exit(sig, frame)
 
-    common = dict(log_level="info", ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
+    common = dict(log_level="info", access_log=False, ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
     fd = _systemd_listen_fd()  # set only when systemd started this process; a manual run uses the socket path
     if fd is not None:
         # Socket activation (contrib/sala-web.socket): systemd owns the socket, so it outlives a restart and requests
