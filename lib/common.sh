@@ -9105,7 +9105,7 @@ auto_mode_question_key() {
                 t = L[i--]; sub(/^ */, "", t); c = sub(/^❯ +/, "", t)
                 if (substr(t, 1, 3) != n ". ") exit 1
                 sub(/^[1-3]\. +/, "", t)
-                if (t == "Don\047t show again" || t == "Don’t show again") t = "Never"
+                if (t == "Don\047t show again" || t == "Don\342\200\231t show again") t = "Never"
                 if ((t != "Yes" && t != "Not now" && t != "Never") || seen[t]++) exit 1
                 cur += c
                 if (t == "Not now") key = c ? "Enter" : n
