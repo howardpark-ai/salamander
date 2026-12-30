@@ -380,7 +380,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   message --fyi`. Both verbs exist; nothing changes on stackshot's side.
 - **110** — Wed Dec 30th 2026. Interface 20 (project record): the stuck watch reads the roster's `fields.back` of a session's
   own board (`lib/roster.py board-back`) and tells that agent of a front agent's question window, with `client.py message
-  --sender sala-watch` (`--board` for another board) where the agent runs on no pane here. Both exist; nothing changes on
+  --sender sala-watch` (`--board` for another board) where the agent runs on no pane here. Where nothing can be
+  delivered to, it files the `question` job alert (`client.py job-failed`, later `job-ok`). All exist; nothing changes on
   stackshot's side.
 
 ## How each entry reads

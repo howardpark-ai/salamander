@@ -111,26 +111,34 @@ instead (`client.py message`, this machine's own credential; a name that is the 
 
 - **What:** a front agent (`SALA_CHAT_SESSION`, or role front) stopped at a question window is told to the back agent of
   its board (the roster's `fields.back`, `lib/roster.py board-back`), after `SALA_FRONT_ALERT_AFTER` seconds (60), at the
-  watch's first tick from then on. Attached clients and open pages do not matter. A window on that back agent itself
-  goes to `SALA_WINDOW_ALERT_FALLBACK` (else `SALA_ALERT_MESSAGE_TO`; the first name that is not the session). Once per
-  window. It needs no `SALA_ALERT_MESSAGE_TO` for a front agent.
+  watch's first tick from then on. Attached clients and open pages do not matter. Once per window. It needs no
+  `SALA_ALERT_MESSAGE_TO` for a front agent.
+- **The fallback:** `SALA_WINDOW_ALERT_FALLBACK` (else `SALA_ALERT_MESSAGE_TO`; names in order, never the session
+  itself) is told where the roster names no back agent or the named one cannot be delivered to, and of a window on the
+  back agent itself. Cannot be delivered to means the send certainly did not arrive: a refused board send, an inbox push
+  that failed, or no stackshot client. A back agent on another machine that the board message reaches is delivered to.
 - **The text:** the session, the kind (permission prompt, plan approval, question window), since when, and the link; no
-  text from the pane. It only tells: no key, no post, no board row, no job alert.
+  text from the pane. It only tells: no key, no post, no board row.
+- **Nothing to deliver to:** where nobody is named, or every name was not delivered to, the window is filed as a
+  `question` job alert (below), whatever the reason of the refusals. Filed counts as told; it closes when the question
+  ends. One that could not be filed is tried again with the sends.
 - **The way:** a recipient running on this machine gets it in its inbox, and it has arrived once that session's
   transcript holds the alert's mark (looked for `SALA_WINDOW_ALERT_SEEN` seconds, 10, then at every tick). Any other gets
   a board message (`--board` for a session on another board), arrived when the send exits 0.
-- **Not arrived:** not marked told. A refused send or push is tried again after `SALA_ALERT_MESSAGE_AFTER` seconds. An
-  inbox push not seen in the transcript is repeated only when the recipient is idle or restarted, so nothing can still be
-  queued. `SALA_ALERT_MESSAGE_TRIES` tries in all. A board send cut off or left without a clear answer cannot be checked
+- **Not arrived:** not marked told, and tried again after `SALA_ALERT_MESSAGE_AFTER` seconds. An inbox push not seen in
+  the transcript is repeated only when the recipient is idle or restarted, so nothing can still be queued. After
+  `SALA_ALERT_MESSAGE_TRIES` tries no more messages are sent, only the job alert, given up after as many tries again. A
+  board send cut off or left without a clear answer cannot be checked
   from the sending machine: it stays untold and is not sent again, so no second copy can arrive; the log says so.
-- **A VM's board token** may send no message: there the alert arrives only where the recipient runs on the same VM.
+- **A VM's board token** may send no message: there the alert arrives where a recipient runs on the same VM, else as a
+  job alert.
 
 ### A VM's board token: the alert is filed as a job alert
 
 The server lets a VM's board token send no message (`[403] Refused: this call is not open to a VM's board token.`).
 Only when **every** name tried was refused with that answer, the alert goes as `client.py job-failed` instead: one
 board item, moved by the project's lead, who is told once. Another refusal, or a send that may have arrived, files
-nothing here.
+nothing here. (The window alert above files it wherever nothing could be delivered to.)
 
 - **Unit:** `sala-question.<session>.<epoch>` or `sala-promise.<session>.<epoch>`, the session name cut to
   `A-Za-z0-9_-` (60 characters at most); the host is this machine's name. No text of the alert, and no link, goes into

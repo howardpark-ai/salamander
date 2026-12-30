@@ -397,36 +397,35 @@ sq_tell() {  # <session> <key prefix> <claude pid> <hash> <since> <pane id> <sum
 }
 # THE WINDOW ALERT: a question window of a front agent, or of the back agent of its board, told to another agent after
 # SALA_FRONT_ALERT_AFTER seconds, once per window (one hash since one moment), whether or not anyone is attached. A front
-# agent's goes to the back agent the roster names for its board (`fields.back`); the back agent's own goes to
-# SALA_WINDOW_ALERT_FALLBACK, else SALA_ALERT_MESSAGE_TO. It only tells: no key, no post, no board row, no job alert.
-# A recipient running on this machine gets it in its inbox, and it has arrived once its transcript holds the window's
-# mark; else it is a board message, arrived when the server took it. .wmark is the window the .w* fields are about, .wstate
-# "" (to send) · sent (in an inbox, not seen yet) · unknown (a board send without an answer: never sent again) · told · gaveup.
+# agent's goes to the back agent the roster names for its board (`fields.back`); where none is named or it cannot be
+# delivered to, and for the back agent's own window, to SALA_WINDOW_ALERT_FALLBACK, else SALA_ALERT_MESSAGE_TO. It only
+# tells: no key, no post, no board row. Where nothing can be delivered to, it is filed as a job alert (common.sh alert_job).
+# Cannot be delivered to: a send or an inbox push that certainly did not arrive. A recipient on another machine that the
+# board message reaches is deliverable. A recipient running on this machine gets it in its inbox, and it has arrived once
+# its transcript holds the window's mark; else it is a board message, arrived when the server took it. .wmark is the window
+# the .w* fields are about, .wstate "" (to send) · sent (in an inbox, not seen yet) · unknown (a board send without an
+# answer: never sent again) · told · gaveup.
 : "${SALA_FRONT_ALERT_AFTER:=60}"; : "${SALA_WINDOW_ALERT_FALLBACK:=}"; : "${SALA_WINDOW_ALERT_SEEN:=10}"
 sq_window_tell() {  # <session> <key prefix> <claude pid> <hash> <since> <summary> → 0 when this session is one of the two (the plain message is not for it)
-    local now r="" board="" back="" front="" to kind url mark st next
+    local now r="" board="" back="" front="" fallback names kind url mark st next
     _now_r now
     [ $(( now - $5 )) -ge "$SALA_FRONT_ALERT_AFTER" ] || [ $(( now - $5 )) -ge "$SALA_ALERT_MESSAGE_AFTER" ] || return 1
     ! sleep_is_front "$1" || front=1
     r=$(roster_run python3 -I "$SALA_ROSTER_PY" board-back "$1" 2>/dev/null) && { board=${r%%|*}; back=${r#*|}; }
-    if [ "$1" = "$back" ]; then to=${SALA_WINDOW_ALERT_FALLBACK:-$SALA_ALERT_MESSAGE_TO}; board=""
-    elif [ -n "$front" ]; then to=$back
-    else return 1; fi
+    if [ "$1" = "$back" ]; then back=""; board=""
+    elif [ -z "$front" ]; then return 1; fi
     [ $(( now - $5 )) -ge "$SALA_FRONT_ALERT_AFTER" ] || return 0
     mark="w-$4-$5"
     if [ "$(sq_get "$2.wmark")" = "$mark" ]; then
         sq_get_r st "$2.wstate"; sq_get_r next "$2.wnext"
         case "$st" in told|unknown|gaveup) return 0 ;; sent) ;; *) [ "${next:-0}" -le "$now" ] || return 0 ;; esac
     fi
-    [ "$SQ_DRY" != 1 ] || { echo "$1: would tell ${to:-nobody (none is named)} about this window"; return 0; }
-    if [ -z "$to" ]; then
-        sq_set "$2.wmark" "$mark"; sq_set "$2.wstate" ""; sq_set "$2.wnext" $(( now + SALA_ALERT_MESSAGE_AFTER ))
-        sq_log "stuck: nobody to tell about the window of $1: the roster names no back agent for its board, or no fallback is set"
-        return 0
-    fi
+    fallback=${SALA_WINDOW_ALERT_FALLBACK:-$SALA_ALERT_MESSAGE_TO}; fallback=${fallback//$'\n'/ }
+    names="$back${back:+${fallback:+ }}$fallback"
+    [ "$SQ_DRY" != 1 ] || { echo "$1: would tell ${names:-nobody (none is named: a job alert)} about this window"; return 0; }
     case "$6" in *"plan is waiting"*|*"Ready to code"*|*"Here is Claude"*) kind="plan approval" ;; *"Do you want to "*) kind="permission prompt" ;; *) kind="question window" ;; esac
     url=$(session_url "$1" "$(registry_field "$3" bridgeSessionId 2>/dev/null | grep -v '^null$')")
-    mkdir -p "$SQ_TELL_DIR" && printf '%s\n' "$4" "$1" "$2" "$5" "$board" "$to" \
+    mkdir -p "$SQ_TELL_DIR" && printf '%s\n' "$4" "$1" "$2" "$5" "$board" "$back" "$fallback" \
         "[sala watch] $1 has a $kind open in its terminal since $(local_human "$5"). You are only being told: do not answer it for ${SALA_OWNER_NAME}. (alert $mark)" \
         ${url:+"$url"} > "$SQ_TELL_DIR/window.$2"
 }
@@ -450,8 +449,8 @@ _sq_window_told() {  # <key prefix> <session> <recipient>
 }
 # sq_window_send <file> — sends one window alert, or looks whether the one already sent has arrived
 sq_window_send() {
-    local hash sess k since board names text mark st="" to="" now next=0 tries=0 uuid="" pid="" rc out why i c
-    { IFS= read -r hash; IFS= read -r sess; IFS= read -r k; IFS= read -r since; IFS= read -r board; IFS= read -r names; text=$(cat); } < "$1"
+    local hash sess k since board back fallback text mark st="" to="" now next=0 tries=0 uuid="" pid="" rc out why i c n claim
+    { IFS= read -r hash; IFS= read -r sess; IFS= read -r k; IFS= read -r since; IFS= read -r board; IFS= read -r back; IFS= read -r fallback; text=$(cat); } < "$1"
     rm -f "$1"
     [ "$(sq_get "$k.hash")" = "$hash" ] && [ "$(sq_get "$k.since")" = "$since" ] || return 0   # answered meanwhile
     mark="w-$hash-$since"; _now_r now
@@ -465,22 +464,25 @@ sq_window_send() {
             _sq_seen "$uuid" "$mark"; rc=$?
             [ "$rc" != 0 ] || { _sq_window_told "$k" "$sess" "$to"; return 0; }
             [ "$rc" = 1 ] && [ "${next:-0}" -le "$now" ] || return 0
-            ! _sq_local "$to" || [ "$SQL_PID" != "$pid" ] || [ "$SQL_STATUS" = idle ] || return 0
-            names=$to ;;
+            ! _sq_local "$to" || [ "$SQL_PID" != "$pid" ] || [ "$SQL_STATUS" = idle ] || return 0 ;;
         *) [ "${next:-0}" -le "$now" ] || return 0 ;;
     esac
-    if [ "${tries:-0}" -ge "$SALA_ALERT_MESSAGE_TRIES" ]; then
+    # after SALA_ALERT_MESSAGE_TRIES tries no more messages, the job alert alone; as many tries at that, then given up
+    if [ "${tries:-0}" -ge $(( SALA_ALERT_MESSAGE_TRIES * 2 )) ]; then
         _sq_w "$k" wstate gaveup; sq_log "stuck: the alert about the window of $sess did not arrive in $tries tries: given up for this window"; return 0
     fi
     _sq_w "$k" wtries $(( ${tries:-0} + 1 )) wnext $(( now + SALA_ALERT_MESSAGE_AFTER )) || return 0
-    local -a list=(); IFS=$' \t\n,' read -r -d '' -a list <<<"$names"
+    local -a list=()
+    [ "${tries:-0}" -ge "$SALA_ALERT_MESSAGE_TRIES" ] || IFS=$' \t\n,' read -r -d '' -a list <<<"$back $fallback"
+    n=0
     for to in ${list[@]+"${list[@]}"}; do
+        n=$(( n + 1 )); [ "$n" = 1 ] || [ "$to" != "$back" ] || continue   # the back agent once, on its own board
         [ "$to" != "$sess" ] || continue
         if _sq_local "$to"; then
             ! _sq_seen "$SQL_UUID" "$mark" || { _sq_window_told "$k" "$sess" "$to"; return 0; }
             _sq_w "$k" wstate sent wto "$to" wuuid "$SQL_UUID" wpid "$SQL_PID" || return 0
             if ! session_push "$SQL_SOCK" "$text" >/dev/null 2>&1; then
-                _sq_w "$k" wstate ""; sq_log "stuck: the alert to $to about $sess did not go into its inbox: tried again"; return 0
+                _sq_w "$k" wstate ""; sq_log "stuck: the alert to $to about $sess did not go into its inbox"; continue
             fi
             for (( i = 0; i < SALA_WINDOW_ALERT_SEEN * 2; i++ )); do
                 ! _sq_seen "$SQL_UUID" "$mark" || { _sq_window_told "$k" "$sess" "$to"; return 0; }
@@ -488,9 +490,10 @@ sq_window_send() {
             done
             sq_log "stuck: the alert to $to about $sess is not in its transcript yet: not marked told, looked for again"; return 0
         fi
-        c=$(stackshot_client) || { _sq_w "$k" wstate ""; sq_log "stuck: the alert about $sess was not sent: no stackshot client on this machine"; return 0; }
+        c=$(stackshot_client) || { _sq_w "$k" wstate ""; sq_log "stuck: the alert to $to about $sess was not sent: no stackshot client on this machine"; continue; }
+        local -a on=(); [ "$to" != "$back" ] || [ -z "$board" ] || on=(--board "$board")
         _sq_w "$k" wstate unknown wto "$to" || return 0   # before the call: a sender that dies sends nothing twice
-        out=$(printf '%s\n' "$text" | timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" message "$to" - --sender sala-watch ${board:+--board "$board"} 2>&1); rc=$?
+        out=$(printf '%s\n' "$text" | timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" message "$to" - --sender sala-watch ${on[@]+"${on[@]}"} 2>&1); rc=$?
         [ "$rc" != 0 ] || { _sq_window_told "$k" "$sess" "$to"; return 0; }
         why=$(grep -m1 '^\[[0-9]' <<<"$out" || tail -n 1 <<<"$out"); why=${why:0:200}
         if ! _alert_refused "$rc" "$why"; then
@@ -498,6 +501,14 @@ sq_window_send() {
         fi
         _sq_w "$k" wstate ""; sq_log "stuck: the alert to $to about $sess was refused (exit $rc): $why"
     done
+    # nothing took it: the job alert. The claim lets it follow a rename, or end, as the plain message's does (_sq_tell_ended)
+    claim="${BASHPID:-$$}.$RANDOM.$RANDOM"
+    ( flock -w 30 8 || exit 1; [ "$(sq_get "$k.hash")" = "$hash" ] && sq_set "$k.claim" "$claim" ) 8>>"$SQ_STATE.lock" || return 0
+    rc=0; alert_job question "$sess" || rc=1
+    ( flock -w 30 8 || exit 0; _sq_tell_ended "$k" "$sess" "$claim" ) 8>>"$SQ_STATE.lock"
+    if [ "$rc" = 0 ]; then
+        _sq_w "$k" wstate told; sq_log "stuck: nobody could be told about the window of $sess: filed as job alert $ALERT_UNIT"
+    else _sq_w "$k" wstate ""; fi
 }
 # claimed before the send, so a sender that dies sends nothing twice
 _sq_tell_claim() {  # <key prefix> <hash> <token> — under the stuck lock: the question still stands and nobody has it

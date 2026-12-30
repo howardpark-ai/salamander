@@ -803,12 +803,19 @@ if sys.argv[1:3] == ["get", "roster"]:
     r = json.load(open(os.path.join(d, "roster-" + board + ".json")))
     r["generated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     print(json.dumps(r)); sys.exit(0)
+if sys.argv[1:2] in (["job-failed"], ["job-ok"]):
+    if "sala-test-win" not in sys.argv[2]: sys.exit(0)
+    if sys.argv[1] == "job-failed" and open(os.path.join(d, "mode")).read().strip() == "refuse":
+        print("[403] not a member of this board"); sys.exit(1)
+    open(os.path.join(d, "jobs"), "a").write(sys.argv[1] + " " + sys.argv[2] + "\n"); sys.exit(0)
 if sys.argv[1:2] != ["message"]: sys.exit(0)
 body = sys.stdin.read()
 if "sala-test-win" not in body: sys.exit(0)
 open(os.path.join(d, "attempts"), "a").write(sys.argv[2] + "\n")
 mode = open(os.path.join(d, "mode")).read().strip()
-if mode == "refuse": print("[403] not a member of this board"); sys.exit(1)
+try: refused = open(os.path.join(d, "refused")).read().split()
+except OSError: refused = []
+if mode == "refuse" or sys.argv[2] in refused: print("[400] Refused: no session by that name in the heartbeat"); sys.exit(1)
 if mode == "hang":   # ends when the mode changes, when the suite's HOME goes, or after 60 s
     for _ in range(600):
         time.sleep(0.1)
@@ -829,8 +836,9 @@ tries() { if [ -e "$WA/attempts" ]; then grep -c . "$WA/attempts"; else echo 0; 
 wask() {  # <command word> — another question up in the front agent's pane, seen by one tick and then a minute old
     bash_q "./$1.sh" "Another one" > "$HOME/q-win.txt"; tmux send-keys -t sala-test-win Escape
     waitfor "screen win | grep -q '$1'" 20 || bad "the $1 dialog did not show: $(screen win)"
-    : > "$WA/attempts"; : > "$WA/calls"; AFTER=1000 wsw; age 61
+    : > "$WA/attempts"; : > "$WA/calls"; : > "$WA/jobs"; : > "$WA/refused"; AFTER=1000 wsw; age 61
 }
+jobs_of() { grep -c "^$1 sala-question\.sala-test-win\." "$WA/jobs" 2>/dev/null || :; }
 bash_q "./stw-first.sh" "Another one" > "$HOME/q-win.txt"
 mk win "$(uuid 21)" "$HOME/q-win.txt"; fake_up sala-test-win || bad "no front pane"
 waitfor 'screen win | grep -q stw-first' 20 || bad "the front pane shows no dialog: $(screen win)"
@@ -867,6 +875,41 @@ SALA_WINDOW_ALERT_FALLBACK=demo-infra wsw
 [ "$(slurp "$WA/calls")" = "message demo-infra - --sender sala-watch" ] \
     && ok "the back agent's own window: the fallback is told" || bad "calls: $(slurp "$WA/calls")"
 
+roster home demo-back; wask stw-fallback; echo demo-back > "$WA/refused"
+SALA_WINDOW_ALERT_FALLBACK=demo-infra wsw; SALA_WINDOW_ALERT_FALLBACK=demo-infra AFTER=0 wsw
+[ "$(slurp "$WA/calls")" = "message demo-infra - --sender sala-watch" ] && [ "$(tries)" = 2 ] && [ "$(wst)" = told ] && [ "$(jobs_of job-failed)" = 0 ] \
+    && ok "the back agent cannot be delivered to: the fallback is told, once" || bad "attempts: $(slurp "$WA/attempts"); calls: $(slurp "$WA/calls"); state: $(wst)"
+
+roster home ""; wask stw-unnamed
+SALA_WINDOW_ALERT_FALLBACK=demo-infra wsw; SALA_WINDOW_ALERT_FALLBACK=demo-infra AFTER=0 wsw
+[ "$(slurp "$WA/calls")" = "message demo-infra - --sender sala-watch" ] && [ "$(tries)" = 1 ] && [ "$(wst)" = told ] \
+    && ok "no back agent named: the fallback is told, once" || bad "calls: $(slurp "$WA/calls"); state: $(wst)"
+
+roster home ""; wask stw-nobody
+wsw; AFTER=0 wsw; AFTER=0 wsw
+[ "$(tries)" = 0 ] && [ "$(jobs_of job-failed)" = 1 ] && [ "$(wst)" = told ] \
+    && ok "nobody named: one job alert" || bad "jobs: $(slurp "$WA/jobs"); state: $(wst); log: $(tail -3 "$WLOG")"
+rm -f "$HOME/q-win.txt"; tmux send-keys -t sala-test-win Escape
+waitfor '! screen win | grep -q stw-nobody' 20 || bad "the dialog did not close: $(screen win)"
+wsw; wsw
+[ "$(jobs_of job-ok)" = 1 ] && ok "the question ended: its job alert is closed" || bad "jobs: $(slurp "$WA/jobs"); log: $(tail -3 "$WLOG")"
+bash_q "./stw-again.sh" "Another one" > "$HOME/q-win.txt"; tmux send-keys -t sala-test-win Enter   # a dialog up again, for the next wask
+waitfor 'screen win | grep -q stw-again' 20 || bad "the front pane shows no dialog again: $(screen win)"
+
+roster home demo-back; wask stw-none-take; printf 'demo-back demo-infra\n' > "$WA/refused"
+SALA_WINDOW_ALERT_FALLBACK=demo-infra wsw; SALA_WINDOW_ALERT_FALLBACK=demo-infra AFTER=0 wsw
+[ "$(tries)" = 2 ] && [ "$(jobs_of job-failed)" = 1 ] && [ "$(wst)" = told ] \
+    && ok "back agent and fallback both refused: one job alert, no more sends" || bad "attempts: $(slurp "$WA/attempts"); jobs: $(slurp "$WA/jobs"); state: $(wst)"
+
+roster home sala-test-win; wask stw-own-alone
+wsw; AFTER=0 wsw
+[ "$(tries)" = 0 ] && [ "$(jobs_of job-failed)" = 1 ] && ok "the back agent's own window with no fallback: one job alert" || bad "jobs: $(slurp "$WA/jobs"); state: $(wst)"
+
+roster home ""; wask stw-unfiled; echo refuse > "$WA/mode"
+AFTER=0 wsw; before=$(wst)$(jobs_of job-failed); echo up > "$WA/mode"; AFTER=0 wsw; AFTER=0 wsw; AFTER=0 wsw
+[ "$before" = 0 ] && [ "$(jobs_of job-failed)" = 1 ] && [ "$(wst)" = told ] \
+    && ok "a job alert that could not be filed is tried again, then filed once" || bad "before: $before; jobs: $(slurp "$WA/jobs"); state: $(wst)"
+
 # a recipient on this machine: its inbox, and arrived only once its transcript holds the alert
 SL="$WA/sock.log"; TR="$HOME/.claude/projects/x/$(uuid 22).jsonl"; : > "$TR"
 $T new-session -d -s sala-test-bk -x 160 -y 40 -c "$HOME" -e FAKE_SESSION_ID="$(uuid 22)" -e FAKE_NAME=sala-test-bk -e FAKE_LOG="$FAKE_LOG" -e FAKE_SOCK_LOG="$SL"
@@ -882,6 +925,13 @@ cat "$SL" >> "$TR"; AFTER=0 wsw; AFTER=0 wsw
 sed -i 's/"status":"busy"/"status":"idle"/' "$bkrow"; : > "$SL"; : > "$TR"
 wask stw-lost; AFTER=0 wsw; AFTER=0 wsw
 [ "$(pushed)" = 2 ] && [ "$(wst)" = sent ] && ok "idle and not in the transcript: it did not arrive, pushed again" || bad "pushed: $(pushed); state: $(wst)"
+# a socket nobody listens on: the push fails
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$WA/dead.sock"
+sed -i "s|\"messagingSocketPath\":\"[^\"]*\"|\"messagingSocketPath\":\"$WA/dead.sock\"|" "$bkrow"
+wask stw-deadsock
+SALA_WINDOW_ALERT_FALLBACK=demo-infra wsw
+[ "$(slurp "$WA/calls")" = "message demo-infra - --sender sala-watch" ] && [ "$(wst)" = told ] \
+    && ok "a failed inbox push: the fallback is told" || bad "calls: $(slurp "$WA/calls"); state: $(wst); log: $(tail -3 "$WLOG")"
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$TOKEN" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HEX" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HOOK" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" \
