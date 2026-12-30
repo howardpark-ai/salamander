@@ -695,8 +695,8 @@ def test_sessions_overview_is_a_view_of_the_main_page(env):
     assert env["client"].get("/static/sessions.html").status_code == 404
     index = env["client"].get("/").text
     assert "{{v}}" not in index and "{{build}}" not in index
-    # the overview sits at the top of the sidebar and in the main area; the header's table icon is gone
-    assert 'id="side-ovw"' in index and 'href="overview"' in index and 'id="overview-pane"' in index
+    # the Usage page sits at the top of the sidebar and in the main area; the header's table icon is gone
+    assert 'id="side-ovw"' in index and 'href="usage"' in index and 'id="overview-pane"' in index
     assert 'id="side-table"' not in index and 'href="sessions"' not in index
     assert f'href="s/{HELP_ID}"' in index and 'href="s/help-session"' not in index   # the Get Help chip's address is the session's id, never its name
     assert 'href="static/sessions.css?v=' in index

@@ -41,7 +41,7 @@ def test_every_rail_count_is_the_same_bubble_on_one_right_edge_and_overview_has_
     if advanced:
         browser.evaluate("SalaV3Rail.count('machines', 5); ''")
     assert wait_for(browser, "document.querySelector('#v3-board-open .v3-nav-count').textContent === '1'", 10.0)
-    assert browser.evaluate("document.querySelectorAll('#v3-go-overview .v3-nav-count').length") == 0, "the Overview row has no count"
+    assert browser.evaluate("document.querySelectorAll('#v3-go-usage .v3-nav-count').length") == 0, "the Usage row has no count"
     got = browser.evaluate(BADGES)
     ids = {g["id"] for g in got}
     assert {"v3-nav-onit", "v3-board-open"} <= ids, got

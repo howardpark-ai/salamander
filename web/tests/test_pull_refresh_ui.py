@@ -57,7 +57,6 @@ WALK = {
     "#sessions": ["api/overview", "api/quota"],
     "#machines": ["api/machines"],
     "#usage": ["api/usage?", "api/quota"],
-    "#overview": ["api/usage?", "api/quota"],
     "#lane=api": ["api/lanes/api", "api/overview"],
     "#jobs": ["api/jobs"],
     "#job=nightly": ["api/jobs"],
@@ -91,7 +90,7 @@ def pull(browser, selector: str) -> None:
 
 
 def test_every_view_with_the_bottom_bar_reads_its_own_data_on_a_pull(served, browser, monkeypatch):
-    at(browser, served, monkeypatch, "/overview", advanced=True)   # the Machines page, a lane's page and the new-session page are Advanced's
+    at(browser, served, monkeypatch, "/usage", advanced=True)   # the Machines page, a lane's page and the new-session page are Advanced's
     browser.evaluate("document.documentElement.setAttribute('data-test', ''); window.__marker = 'same page'; " + COUNT_FETCHES)
     walked_panes, missing = set(), []
     for view, reads in WALK.items():

@@ -2,13 +2,13 @@
 address are invented.
 
 Held, at 390 x 844 in the light and the dark scheme unless said:
-  - the bar is at the bottom of the window with four tabs, Chat, Overview, Jobs and Board, each at least 44 px high, nothing sideways, no tab overlapping the next
+  - the bar is at the bottom of the window with four tabs, Chat, Usage, Jobs and Board, each at least 44 px high, nothing sideways, no tab overlapping the next
     or clipping its own label, at 390 and at 320 px wide, and the page's composer sits above it (the bar covers nothing);
-  - a tap on Overview opens the Overview and moves the mark to it, a tap on Chat brings the chat back and the mark with it; the Board tab is a link to the
+  - a tap on Usage opens the Usage page and moves the mark to it, a tap on Chat brings the chat back and the mark with it; the Board tab is a link to the
     address the server was given and is never the marked one; the Jobs tab is the Jobs page's own entry (owners only, as the rail's row is);
-  - the drawer holds both menu groups (Chat and Overview too: the bar keeps its tabs as well); the bar's drawer button opens it and its search box takes the cursor (the bar has no search icon); the account foot is still in it;
+  - the drawer holds both menu groups (Chat and Usage too: the bar keeps its tabs as well); the bar's drawer button opens it and its search box takes the cursor (the bar has no search icon); the account foot is still in it;
   - the bar is not drawn while the soft keyboard is up (the keyboard's room), and is back when it closes; the composer pads its own inset only then;
-  - a desktop window draws no bar and no search icon, and its sidebar keeps its Chat and Overview entries.
+  - a desktop window draws no bar and no search icon, and its sidebar keeps its Chat and Usage entries.
 Not held here: a real keyboard's resize (the focus rule is the one the page has)."""
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ def test_the_bar_is_at_the_bottom_with_four_tabs_and_covers_nothing(served, brow
       return { bar: r(bar), tabs: [...bar.querySelectorAll('.v3-tab')].map((a) => ({ id: a.id, clipped: clipped(a), ...r(a) })), composer: r(document.getElementById('composer')), win: innerHeight,
         over: document.documentElement.scrollWidth - innerWidth, shown: getComputedStyle(bar).display }; })()""")
     assert m["shown"] == "flex" and abs(m["bar"]["b"] - m["win"]) <= 1, m
-    assert [t["id"] for t in m["tabs"]] == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs", "v3-tab-board"], m
+    assert [t["id"] for t in m["tabs"]] == ["v3-tab-chat", "v3-tab-usage", "v3-tab-jobs", "v3-tab-board"], m
     assert all(t["h"] >= 44 and t["l"] >= 0 and t["r"] <= size[0] for t in m["tabs"]) and m["over"] <= 0, m
     assert all(a["r"] <= b["l"] + 1 for a, b in zip(m["tabs"], m["tabs"][1:])), ("a tab overlaps the next", m)
     assert not any(t["clipped"] for t in m["tabs"]), ("a tab clips its label", m)
@@ -57,9 +57,9 @@ def test_the_bar_is_at_the_bottom_with_four_tabs_and_covers_nothing(served, brow
 def test_a_tap_on_each_tab_changes_the_screen_and_the_mark(served, browser, monkeypatch):
     phone_at(browser, served, monkeypatch)
     assert browser.evaluate(MARKED) == "v3-tab-chat"
-    press(browser, "#v3-tab-overview")
+    press(browser, "#v3-tab-usage")
     assert wait_for(browser, "document.body.classList.contains('overview-open')", 15.0)
-    assert wait_for(browser, f"{MARKED} === 'v3-tab-overview'", 5.0), browser.evaluate(MARKED)
+    assert wait_for(browser, f"{MARKED} === 'v3-tab-usage'", 5.0), browser.evaluate(MARKED)
     press(browser, "#v3-tab-chat")
     assert wait_for(browser, "!document.body.classList.contains('overview-open')", 15.0)
     assert wait_for(browser, f"{MARKED} === 'v3-tab-chat'", 5.0), browser.evaluate(MARKED)
@@ -68,7 +68,7 @@ def test_a_tap_on_each_tab_changes_the_screen_and_the_mark(served, browser, monk
 def test_the_board_tab_is_a_link_to_the_given_address_and_is_never_marked(served, browser, monkeypatch):
     phone_at(browser, served, monkeypatch)
     assert browser.evaluate("document.getElementById('v3-tab-board').href") == BOARD + "/"
-    press(browser, "#v3-tab-overview")
+    press(browser, "#v3-tab-usage")
     assert wait_for(browser, "document.body.classList.contains('overview-open')", 15.0)
     assert browser.evaluate("document.getElementById('v3-tab-board').hasAttribute('aria-current')") is False
     assert not browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the bar draws no Board link: on a phone the tab is the way"
@@ -77,7 +77,7 @@ def test_the_board_tab_is_a_link_to_the_given_address_and_is_never_marked(served
 def test_with_no_board_address_there_are_three_tabs_the_jobs_tab_among_them(served, browser, monkeypatch):
     monkeypatch.delenv("SALA_BOARD_URL", raising=False)
     phone_at(browser, served, monkeypatch, board=False)
-    assert browser.evaluate(f"{TABS}.map((a) => a.id)") == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs"]
+    assert browser.evaluate(f"{TABS}.map((a) => a.id)") == ["v3-tab-chat", "v3-tab-usage", "v3-tab-jobs"]
 
 
 def test_the_drawer_holds_both_groups_as_well_as_the_tabs_and_the_search_icon_opens_it_on_the_box(served, browser, monkeypatch):
@@ -89,7 +89,7 @@ def test_the_drawer_holds_both_groups_as_well_as_the_tabs_and_the_search_icon_op
     assert wait_for(browser, "document.activeElement === document.getElementById('side-q')", 5.0)
     assert wait_for(browser, "(document.getAnimations().forEach((a) => a.finish()), document.getElementById('sidebar').getBoundingClientRect().left === 0)", 5.0)
     shown = browser.evaluate("[...document.querySelectorAll('#sidebar a, #sidebar button')].filter((e) => e.getClientRects().length > 0).map((e) => e.id)")
-    assert "v3-go-chat" in shown and "v3-go-overview" in shown and "v3-board-open" in shown, shown   # the drawer holds the whole menu; the bar keeps its tabs too
+    assert "v3-go-chat" in shown and "v3-go-usage" in shown and "v3-board-open" in shown, shown   # the drawer holds the whole menu; the bar keeps its tabs too
     assert browser.evaluate(SHOWN + "(document.querySelector('#sidebar #v3-sec-account, #sidebar .v3-sec'))"), "the foot is still in the drawer"
 
 
@@ -131,5 +131,5 @@ def test_a_desktop_window_draws_no_bar_and_keeps_its_entries(served, browser, mo
     phone_at(browser, served, monkeypatch, size=DESKTOP)
     assert browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display") == "none"
     assert not browser.evaluate(SHOWN + "(document.getElementById('v3-bar-search'))")
-    assert browser.evaluate(SHOWN + "(document.getElementById('v3-go-chat'))") and browser.evaluate(SHOWN + "(document.getElementById('v3-go-overview'))")
+    assert browser.evaluate(SHOWN + "(document.getElementById('v3-go-chat'))") and browser.evaluate(SHOWN + "(document.getElementById('v3-go-usage'))")
     assert not browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the bar draws no Board link: the rail's Board group is the way"

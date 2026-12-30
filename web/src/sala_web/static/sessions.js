@@ -1,5 +1,5 @@
 "use strict";
-/* The sessions overview, a view of index.html's main area (/overview): every live session's project, role, status,
+/* The sessions overview, a view of index.html's main area (/agents, /usage): every live session's project, role, status,
    model and lane, from api/overview; above it, each account lane's usage limits from api/quota,
    and the API key's spend (metered and sdk lanes) from api/credit, and the
    AWS lanes' month-to-date spend (an estimate at list prices) from api/spend. The page's stream (live.js)

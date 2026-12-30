@@ -28,7 +28,13 @@ DATA = ["/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies"
         "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/api"]   # last 5: lane cards, spend
 CARD_TOPICS = ["quota", "credit", "spend", "bedrock", "lane"]       # the same answers, pushed on the page's stream
 # what every account the server lets in keeps
-KEPT = ["/", "/overview", "/jobs", "/api/sessions"]
+KEPT = ["/", "/agents", "/jobs", "/api/sessions"]
+
+
+@pytest.mark.parametrize("admin,to", [(True, "usage"), (False, "agents")], ids=["admin", "member"])
+def test_the_old_overview_address_redirects_by_account_with_its_query(env, admin, to):
+    r = get(env, "/overview?x=1", ADMIN if admin else let_in_without_admin(env))
+    assert (r.status_code, r.headers["location"], r.headers["cache-control"]) == (302, f"{to}?x=1", "no-store")
 
 
 @pytest.fixture
@@ -153,7 +159,7 @@ def test_a_refusal_is_one_log_line_with_no_address(env, caplog):
     assert not any(who in r.getMessage() for r in caplog.records if r.name.startswith("sala_web"))
 
 
-@pytest.mark.parametrize("path", ["/", "/overview", "/jobs", "/chat"])
+@pytest.mark.parametrize("path", ["/", "/agents", "/jobs", "/chat"])
 def test_the_served_page_is_marked_for_anyone_the_rule_refuses(env, monkeypatch, path):
     monkeypatch.setenv("SALA_CHAT_SESSION", "my-chat")   # with none set, /chat only redirects
     assert ' data-admin="0"' in get(env, path, let_in_without_admin(env)).text

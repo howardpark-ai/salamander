@@ -32,10 +32,10 @@ KEY = "fake-key-for-tests-0002"
 PROXIED = {"X-Stackshot-Proxy-Key": KEY, "X-Forwarded-Prefix": "/sessions"}
 ROOT = {**PROXIED, "X-Forwarded-Chat-Root": "1"}
 CHAT_ID, OTHER_ID, HELP_ID = (str(uuid.uuid4()) for _ in range(3))   # made at run time: the registry's ids
-PAGES = ["/chat", f"/s/{OTHER_ID}", "/agents", "/overview", "/machines", "/usage", "/lane/api", "/jobs", "/jobs/nightly-sync", "/jobs/nightly-sync/on/box-b",
+PAGES = ["/chat", f"/s/{OTHER_ID}", "/agents", "/machines", "/usage", "/lane/api", "/jobs", "/jobs/nightly-sync", "/jobs/nightly-sync/on/box-b",
          "/new", "/side", "/find", "/harness", "/board"]
 # every address a client without the header, or with one that does not count, is asked here
-EVERY = PAGES + ["/", "/search", "/list", "/schedules", "/sessions", "/s/demo-chat", "/s/demo-other", "/old", "/v3/s/demo-chat", "/terminal",
+EVERY = PAGES + ["/", "/overview", "/search", "/list", "/schedules", "/sessions", "/s/demo-chat", "/s/demo-other", "/old", "/v3/s/demo-chat", "/terminal",
                  "/manifest.webmanifest", "/sw.js", "/find/", "/?arg=demo", "/search?q=zebra"]
 
 
@@ -90,7 +90,7 @@ def links(text: str) -> list[str]:
 def test_without_the_header_the_pages_are_where_they_were(client):
     page = ask(client, "/", PROXIED)
     assert page.status_code == 200 and '<base href="./">' in page.text and "data-pages" not in page.text
-    assert {"overview", "new", "side", f"s/{HELP_ID}"} <= set(links(page.text))
+    assert {"usage", "new", "side", f"s/{HELP_ID}"} <= set(links(page.text))
     assert ask(client, "/search", PROXIED).status_code == 200
     assert [ask(client, p, PROXIED).status_code for p in ("/find", "/find/", "/find?q=a")] == [404, 404, 404]
     assert client.post("/find", headers=PROXIED).status_code == 404
@@ -127,7 +127,7 @@ def test_every_page_names_the_prefix_as_its_root_and_links_to_the_root_addresses
     assert r.status_code == 200, (path, r.status_code, r.headers.get("location"))
     assert '<base href="/sessions/" data-pages>' in r.text and "{{" not in r.text
     found = set(links(r.text))
-    assert {"/chat", "/overview", "/new", "/side", "/harness", f"/s/{HELP_ID}"} <= found, found
+    assert {"/chat", "/usage", "/new", "/side", "/harness", f"/s/{HELP_ID}"} <= found, found
     assert {h for h in found if not h.startswith("/")} == {"terminal"}, found   # the terminal stays under the app's root
     # assets stay relative, so <base> takes them under the prefix
     assert 'src="static/address.js?v=' in r.text and 'href="manifest.webmanifest"' in r.text
@@ -152,7 +152,7 @@ def test_signing_in_lands_on_the_page_s_address_at_the_root(env, client, path, t
 def test_the_terminal_page_stays_and_its_links_move(client):
     r = ask(client, "/terminal", ROOT)
     assert r.status_code == 200
-    assert {"/chat", "/find", "/overview", "/jobs", "/machines", "/usage"} == set(links(r.text))
+    assert {"/chat", "/find", "/agents", "/usage", "/jobs", "/machines"} == set(links(r.text))
     assert 'src="static/terminal.js?v=' in r.text
 
 
@@ -180,13 +180,15 @@ def test_a_name_address_reaches_the_root_addresses(client):
         assert r.status_code == 302 and str(r.url.join(r.headers["location"]).path) == to, (name, r.headers.get("location"))
 
 
-def test_with_no_chat_session_the_root_leads_to_the_overview_and_chat_is_left_to_the_front_server(env, client):
+def test_with_no_chat_session_the_root_leads_to_the_usage_page_and_chat_is_left_to_the_front_server(env, client):
     env.delenv("SALA_CHAT_SESSION")
     r = ask(client, "/", ROOT)
-    assert (r.status_code, r.headers["location"]) == (301, "/overview")
+    assert (r.status_code, r.headers["location"]) == (301, "/overview")   # which answers by account
+    r = ask(client, "/overview", ROOT)
+    assert (r.status_code, r.headers["location"]) == (301, "/usage")
     r = ask(client, "/chat", ROOT)
     assert (r.status_code, r.headers["location"]) == (302, "./")   # as without the header: the front server says what its "/" is then
-    assert ask(client, "/overview", ROOT).status_code == 200
+    assert ask(client, "/usage", ROOT).status_code == 200
     assert ask(client, "/manifest.webmanifest", ROOT).json()["start_url"] == "/overview"
 
 
@@ -235,7 +237,7 @@ def run_node(body: str):
     return json.loads(r.stdout)
 
 
-FORMS = [("", "/"), ("#chat", "/chat"), ("#sessions", "/agents"), ("#overview", "/overview"), ("#machines", "/machines"), ("#usage", "/usage"), ("#new", "/new"),
+FORMS = [("", "/"), ("#chat", "/chat"), ("#sessions", "/agents"), ("#machines", "/machines"), ("#usage", "/usage"), ("#new", "/new"),
          ("#harness", "/harness"), ("#jobs", "/jobs"), ("#job=nightly-sync&on=box-b", "/jobs/nightly-sync/on/box-b"), ("#lane=api", "/lane/api"),
          ("#s=demo-main", "/s/demo-main"), ("#search", "/find"), ("#search?q=zebra&hours=24", "/find?q=zebra&hours=24"), ("#side=", "/side"),
          ("#side=item%2338", "/side?item%2338"), ("#board=", "/board"), ("#board=/items/7", "/items/7"), ("#board=/quay/canvas/3", "/quay/canvas/3"), ("#board=/?item=a", "/board?/?item=a")]
@@ -254,9 +256,9 @@ def test_a_view_becomes_its_address_at_the_root_and_is_read_back():
 
 @needs_node
 def test_an_old_address_under_the_app_s_root_takes_the_page_s_own():
-    cases = [("/sessions/chat", "/chat"), ("/sessions/overview?debug=timing", "/overview?debug=timing"), ("/sessions/search?q=a", "/find?q=a"),
+    cases = [("/sessions/chat", "/chat"), ("/sessions/usage?debug=timing", "/usage?debug=timing"), ("/sessions/search?q=a", "/find?q=a"),
              ("/sessions/s/demo-main", "/s/demo-main"), ("/sessions/jobs/nightly-sync", "/jobs/nightly-sync"), ("/sessions/chat#m=abc-1", "/chat#m=abc-1"),
-             ("/sessions/board?/items/7", "/board?/items/7"), ("/sessions/overview#usage", "/usage")]
+             ("/sessions/board?/items/7", "/board?/items/7"), ("/sessions/usage#usage", "/usage")]
     got = run_node(f"""console.log(JSON.stringify({json.dumps(cases)}.map(([from]) => {{
       const p = load(from); return [p.location.pathname + p.location.search + p.location.hash, p.A.takeMessage(), load(from, false).replaced]; }})));""")
     for (start, after), (now, message, before) in zip(cases, got, strict=True):
@@ -271,17 +273,17 @@ def test_the_board_s_addresses_and_this_app_s_are_not_mistaken_for_each_other():
       const B = p.A.board;
       console.log(JSON.stringify({
         home: B.src("#board="), homeAnchor: B.src("#board=/%23x"), item: B.src("#board=/items/7"), query: B.src("#board=/?item=a"), offHome: off.A.board.src("#board="),
-        views: ["/?view=board", "/?view=board#x", "/", "/?item=a", "/items/7", "/boards", "/chat", "/find?q=a", "/jobs", "/sessions/overview"].map((u) => B.view(p.at(u))),
+        views: ["/?view=board", "/?view=board#x", "/", "/?item=a", "/items/7", "/boards", "/chat", "/find?q=a", "/jobs", "/sessions/usage"].map((u) => B.view(p.at(u))),
         own: ["/chat", "/chat?x=1", "/s/demo", "/sessions/chat", "/find", "/", "/?view=board", "/items/7", "/boards", "/sessions/static/app.js", "/sessions/terminal"].map((u) => p.A.own(p.at(u))),
-        read: ["/sessions/overview", "/overview", "/boards", "/?item=a", "/items/7"].map((u) => p.A.read(p.at(u))),
-        offRead: off.A.read(off.at("/overview")), offOwn: off.A.own(off.at("/chat")),
+        read: ["/sessions/usage", "/usage", "/boards", "/?item=a", "/items/7"].map((u) => p.A.read(p.at(u))),
+        offRead: off.A.read(off.at("/usage")), offOwn: off.A.own(off.at("/chat")),
       }));""")
     b = "https://board.example.test"
     assert got["home"] == b + "/?view=board" and got["homeAnchor"] == b + "/?view=board#x" and got["offHome"] == b + "/"
     assert got["item"] == b + "/items/7" and got["query"] == b + "/?item=a"
     assert got["views"] == ["#board=", "#board=/%23x", "#board=", "#board=/?item=a", "#board=/items/7", "#board=/boards", None, None, None, None]
     assert got["own"] == ["#chat", "#chat", "#s=demo", "#chat", "#search", None, None, None, None, None, None]
-    assert got["read"] == ["#overview", "#overview", None, None, None]
+    assert got["read"] == ["#usage", "#usage", None, None, None]
     assert got["offRead"] is None and got["offOwn"] is None
 
 
@@ -305,7 +307,7 @@ require(process.argv[1]);
 @needs_node
 @pytest.mark.parametrize("windows, url, focused, opened", [
     (["/", "/chat"], "chat#m=abc-1", "/chat", None), (["/s/a1b2"], "s/a1b2#m=abc-1", "/s/a1b2", None), (["/sessions/chat"], "chat#m=abc-1", "/sessions/chat", None),
-    (["/", "/overview"], "chat#m=abc-1", None, "/sessions/chat#m=abc-1"), (["/"], "./", None, "/sessions/"), (["/s/other"], "s/a1b2", None, "/sessions/s/a1b2"),
+    (["/", "/usage"], "chat#m=abc-1", None, "/sessions/chat#m=abc-1"), (["/"], "./", None, "/sessions/"), (["/s/other"], "s/a1b2", None, "/sessions/s/a1b2"),
     (["/quay/items/7"], "board?/quay/items/7", "/quay/items/7", None), (["/quay/items/7?lang=en#notes"], "board?/quay/items/7?lang=en%23top", "/quay/items/7?lang=en#notes", None),
     (["/quay/items/8"], "board?/quay/items/7", None, "/sessions/board?/quay/items/7"),
     (["/quay/items/7 nested", "/chat"], "board?/quay/items/7", None, "/sessions/board?/quay/items/7")],
@@ -318,7 +320,7 @@ def test_a_tap_finds_the_window_of_a_page_at_the_root(windows, url, focused, ope
     assert json.loads(out) == {"focused": [base + focused] if focused else [], "opened": [base + opened] if opened else [], "posted": [url] if focused else []}
 
 
-@pytest.mark.parametrize("path", ["/chat", "/overview"])
+@pytest.mark.parametrize("path", ["/chat", "/usage"])
 def test_the_apps_page_names_the_boards_at_the_root_too(client, path):
     app = {**ROOT, "User-Agent": "Mozilla/5.0 (Linux; Android 16; wv) salaapp/0.5.11"}
     page = ask(client, path, app).text

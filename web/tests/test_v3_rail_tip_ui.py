@@ -61,7 +61,7 @@ def test_every_icon_of_the_folded_rail_shows_its_name_on_hover(served, browser, 
     assert browser.evaluate("!document.getElementById('v3-rail-tip')?.getClientRects().length")
     fold(browser)
     entries = browser.evaluate(ENTRIES)
-    assert {"v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-board-open", "v3-board-canvas", "v3-go-overview", "v3-acc-row"} <= {i for i, _ in entries}, entries
+    assert {"v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-board-open", "v3-board-canvas", "v3-go-usage", "v3-acc-row"} <= {i for i, _ in entries}, entries
     for element_id, name in entries:
         assert name, element_id
         hover(browser, *box(browser, element_id))
@@ -85,7 +85,7 @@ def test_the_name_follows_the_keyboard_focus_and_the_language(served, browser, m
         if now in want:
             check(browser, now, want[now], "sidebar")
             seen.append(now)
-    assert {"v3-nav-search", "v3-go-chat", "v3-go-overview", "v3-acc-row"} <= set(seen), seen
+    assert {"v3-nav-search", "v3-go-chat", "v3-go-usage", "v3-acc-row"} <= set(seen), seen
     key(browser, "Escape", "Escape", 27)
     assert wait_for(browser, f"!({TIP})", 2.0), "Escape does not shut the name"
 
@@ -93,7 +93,7 @@ def test_the_name_follows_the_keyboard_focus_and_the_language(served, browser, m
 def test_the_open_sidebar_shows_no_name_tip(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch, DESKTOP, "dark")
     assert browser.evaluate("document.documentElement.getAttribute('data-v3-side')") == "open"
-    hover(browser, *box(browser, "v3-go-overview"))
+    hover(browser, *box(browser, "v3-go-usage"))
     hover(browser, *box(browser, "v3-go-chat"))
     assert browser.evaluate(f"!({TIP})")
 
@@ -102,7 +102,7 @@ def test_a_phones_drawer_shows_no_name_tip(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch, PHONE, "light")
     browser.evaluate("document.documentElement.setAttribute('data-v3-side', 'folded'); ''")   # a saved fold choice does not turn the drawer into a rail
     open_drawer(browser)
-    for element_id in ("v3-go-overview", "v3-acc-row", "v3-side-fold"):
+    for element_id in ("v3-go-usage", "v3-acc-row", "v3-side-fold"):
         hover(browser, *box(browser, element_id))
         assert browser.evaluate(f"!({TIP})"), element_id
 

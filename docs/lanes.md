@@ -265,7 +265,7 @@ already makes (no new network call, never a test call to find out whether a lane
 
 A lane set by hand (`sala lane dormant <lane> [--reason …]`) is held until `sala lane active <lane>`.
 
-**The Overview's api card and the api lane's details page** (`/lane/api`, `/lane/sdk`) also read the shared API-credit record (`$XDG_STATE_HOME/api-credit/state.json`, written by a job whose key call comes back "credit balance is too low"; read by `web/src/sala_web/apicredit.py`). With no api row in `lane-state.tsv`, a refusal there shows both as dormant (reason "credit used up", worded "No credit on the API key" in the page's language; since = the refusal's time). This reading is display only: what marks a lane dormant for `sala lane`, the New session form and the automatic fallback is still `lane-state.tsv` (sala's own gate on an sdk launch reads the shared record as before, `lib/api-credit.sh`), so the form still offers the api lane (and the details page does not say otherwise), and a top-up with no key call leaves the card and the page dormant until a key call succeeds.
+**The Usage page's api card and the api lane's details page** (`/lane/api`, `/lane/sdk`) also read the shared API-credit record (`$XDG_STATE_HOME/api-credit/state.json`, written by a job whose key call comes back "credit balance is too low"; read by `web/src/sala_web/apicredit.py`). With no api row in `lane-state.tsv`, a refusal there shows both as dormant (reason "credit used up", worded "No credit on the API key" in the page's language; since = the refusal's time). This reading is display only: what marks a lane dormant for `sala lane`, the New session form and the automatic fallback is still `lane-state.tsv` (sala's own gate on an sdk launch reads the shared record as before, `lib/api-credit.sh`), so the form still offers the api lane (and the details page does not say otherwise), and a top-up with no key call leaves the card and the page dormant until a key call succeeds.
 
 **A monthly usage cap** is the one stop no retry can end before a known time, so the limit watch treats it as a dormant lane and not as a passing
 rate limit (`lib/watch.sh`, *THE MONTHLY CAP*; fixture `tests/fixtures/limit-monthly.jsonl`; test `tests/monthlycap.sh`). The lane is marked dormant
@@ -276,7 +276,7 @@ returns, the fallback lane, the sessions moved), or the dormant post when nothin
 lane it moved to, as after any move. Before the regain time passes, nothing is polled.
 
 While a lane is dormant:
-the web Overview card keeps its head (the lane pill and plan name) with one line under it (`No seat since <date>`, with a Dormant chip beside `Details ›`) and asks nothing; spawn's picker (the CLI's
+the web Usage card keeps its head (the lane pill and plan name) with one line under it (`No seat since <date>`, with a Dormant chip beside `Details ›`) and asks nothing; spawn's picker (the CLI's
 list of lanes, the web form) leaves it out and `spawn --lane <lane>` is refused, as is a spawn whose default lane is dormant;
 `sala lane <lane> <session>`, `lane <lane> --all`, `lane default <lane>` refuse to move onto it in plain words;
 `sala lane` shows it with its reason and since; `lane_out` counts it out. The sessions still on it are posted once per dormant

@@ -37,7 +37,7 @@
   const GATE = [
     { name: "terminal-tab", kind: "element", at: "#menu-view .tabs", when: "advanced" },
     { name: "session-facts", kind: "element", at: "#menu-session", when: "advanced" },
-    // the Overview's lane cards and API spend: an admin's, with Advanced off or on
+    // the Usage page's lane cards and API spend: an admin's, with Advanced off or on
     { name: "lane-cards", kind: "element", at: "#quota", when: "owner", admin: true },
     // the Sessions group's rows (v3-rail.js): Machines is Advanced's, Usage is the owner's
     { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced", admin: true },
@@ -50,11 +50,10 @@
     { name: "machines-panel", kind: "element", at: "#ov-machines", when: "advanced", admin: true },
     { name: "usage-panel", kind: "element", at: "#ov-usage", when: "owner", admin: true },
     { name: "machines-view", kind: "view", at: "^#machines$", when: "advanced", admin: true },
-    { name: "usage-view", kind: "view", at: "^#usage$", when: "owner", admin: true },
-    // the Overview is the lane cards and Usage analysis: an account without the latter is sent to the Agents page; the Agents page
-    // with Advanced off has nothing for an account that has the Overview, and sends it there
-    { name: "overview-view", kind: "view", at: "^#overview$", when: "owner", admin: true, to: "#sessions" },
-    { name: "agents-view", kind: "view", at: "^#sessions$", when: "agents", to: "#overview" },
+    // the Usage page is an admin's: any other account is sent to the Agents page; the Agents page with Advanced off has nothing
+    // for an account that has the Usage page, and sends it there
+    { name: "usage-view", kind: "view", at: "^#usage$", when: "owner", admin: true, to: "#sessions" },
+    { name: "agents-view", kind: "view", at: "^#sessions$", when: "agents", to: "#usage" },
     { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced", admin: true },
     { name: "new-view", kind: "view", at: "^#new$", when: "advanced" },
     { name: "side-view", kind: "view", at: "^#side=", when: "advanced" },
@@ -139,10 +138,10 @@
     if (typeof overview !== "undefined") { overview.redraw(); overview.recards(); }   // the table was not drawn while it was out; a lane card has its page's link only with Advanced on
   }
 
-  // the address a closed view with no `to` is sent to: the chat session's own view, else the Overview (which sends on an account that has none)
+  // the address a closed view with no `to` is sent to: the chat session's own view, else the Usage page (which sends on an account that has none)
   function chatAddress() {
     try { if (chatSessionName()) return "#chat"; } catch { /* app.js has not started */ }   // the chat session's chat view: the served page names it before api/chat answers
-    return "#overview";
+    return "#usage";
   }
   // app.js route(): the pieces of the page in step with the switch, then null to draw `view`, or the address to draw in its place
   function route(view) {

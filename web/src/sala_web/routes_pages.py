@@ -1,5 +1,5 @@
 """The page routes, moved out of app.py's create_app: the root and each view's path, the redirects from /v3 and /old (addresses of before), the chat view's
-address /chat and the full-size terminal page (GET /, /overview ... /harness, /list, /s/{name}, the /old and /v3 redirects, /terminal, /chat).
+address /chat and the full-size terminal page (GET /, /agents ... /harness, /list, /s/{name}, the /old and /v3 redirects, /terminal, /chat).
 
 `routes(settings, owners, owned, _page, ...)` takes the settings, the owner check, the owner-only wrapper and `_page`, the function that fills a page of
 static/ in and answers it, which stays in create_app because it reads `STATIC` and the page versions at each request (tests patch `app.STATIC`
@@ -49,10 +49,10 @@ def late_scripts(html: str, late: bool, lang: str) -> str:
 
 
 def root_address(rest: str) -> str | None:
-    """The address at the root for `rest`, a path under the app's root: "" is the chat, or the Overview with no chat session. None for what is no page,
+    """The address at the root for `rest`, a path under the app's root: "" is the chat, or the Usage page (by /overview) with no chat session. None for what is no page,
     or stays under the prefix (the terminal)."""
     if not rest:
-        return "/chat" if chat_session() else "/overview"
+        return "/chat" if chat_session() else "/overview"   # which answers by account
     head, slash, tail = rest.partition("/")
     head = _NEW_NAMES.get(head, head)
     return "/" + head + slash + tail if head in _AT_ROOT else None
@@ -130,9 +130,9 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         pfx = chat_root_prefix(request)
         if shell_prefix(request):   # app.js shows the terminal page as a view of this page, at /shell?arg=
             attrs += ' data-shell="1"'
-        # the Overview and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
+        # the Usage, Agents and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
         view = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/")
-        late = view.split("/")[0] in ("overview", "agents", "jobs")
+        late = view.split("/")[0] in ("usage", "agents", "jobs")
         title = await run_in_threadpool(page_name, request, owner)
         home = settings.home_board if owner else ""
         title, board = await run_in_threadpool(PT.of_board, title, view,
@@ -145,7 +145,7 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         else:
             page = _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner,
                 attrs=attrs, title=title, late=late, admin=admin, title_board=board)
-        # the two list views draw their first rows before the other scripts (first_rows.py); with Advanced off the Overview has no table of rows
+        # the two list views draw their first rows before the other scripts (first_rows.py); with Advanced off the Agents page has no table of rows
         if owner and view in ("agents", "jobs"):
             advanced = (await run_in_threadpool(_read_prefs, prefs_path))["v3Advanced"] is True
             if advanced or view == "jobs":   # "overview" names the pane the Agents rows are drawn in
@@ -214,6 +214,14 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         query = request.scope["query_string"].decode("latin-1")
         return moved(request, "list") or RedirectResponse("agents" + ("?" + query if query else ""), status_code=302)
 
+    async def from_overview(request: Request) -> Response:
+        # /overview was the lane cards and the usage analysis, now /usage; an account refused the latter goes to
+        # /agents, where its cards are. Not stored: the answer depends on who asks
+        sees = await run_in_threadpool(lambda: owners.is_owner(request) and owners.is_admin(request))
+        to, query = "usage" if sees else "agents", request.scope["query_string"].decode("latin-1")
+        url = to + ("?" + query if query else "")
+        return moved(request, to) or RedirectResponse(url, status_code=302, headers={"Cache-Control": "no-store"})
+
     async def to_jobs(request: Request) -> Response:
         # /schedules was the Overview's Schedules tab; the Jobs page lists those jobs now. Relative, the query kept, like to_agents
         query = request.scope["query_string"].decode("latin-1")
@@ -247,7 +255,8 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
 
     return [
         Route("/", root_page),
-        *(Route(path, index_v3) for path in ("/agents", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board", "/jobs")),
+        *(Route(path, index_v3) for path in ("/agents", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board", "/jobs")),
+        Route("/overview", from_overview),
         Route("/search", search_page),
         _RootOnly("/find", index_v3),
         Route("/list", to_agents),

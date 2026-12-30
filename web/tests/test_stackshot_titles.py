@@ -32,7 +32,7 @@ STACKSHOT = {"X-Stackshot-Proxy-Key": KEY, "X-Forwarded-Prefix": "/sessions", "X
 UNDER = {k: v for k, v in STACKSHOT.items() if k not in ("X-Forwarded-Chat-Root", "X-Forwarded-Shell")}
 ADDRESSES = {"sala": {}, "stackshot": STACKSHOT, "stackshot-under": UNDER}
 # routes with no GET page of their own without this much set up are reached by the fakes below
-MUST_BE_SERVED = {"/", "/chat", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs", "/jobs/{name}", "/new",
+MUST_BE_SERVED = {"/", "/chat", "/agents", "/machines", "/usage", "/lane/{id}", "/jobs", "/jobs/{name}", "/new",
     "/side", "/search", "/harness", "/board",
                   "/terminal", "/s/{name:path}", emergency.ROUTE, owner_signin.ROUTE, AS.DONE_PATH}
 
@@ -132,7 +132,8 @@ def test_the_page_named_done_lets_its_inline_icon_load(client):
 # address -> the whole title on stackshot's address: a board page names its board (the home board, "quay", when the
 # address names none), an item keeps its id first
 TITLES = {
-    "/overview": "Overview - stackshot",
+    "/usage": "Usage - stackshot",
+    "/overview": "Usage - stackshot",   # redirects to /usage
     "/chat": "Zed - stackshot",
     "/terminal?framed=1": "Terminal - stackshot",
     "/terminal?arg=box-b-shell&framed=1": "box-b-shell - stackshot",
@@ -159,22 +160,22 @@ def test_the_titles_on_stackshots_address(client):
 def test_the_titles_on_stackshots_address_are_in_the_saved_language(client, env):
     ko = table("ko")
     save(env, lang="ko", v3Advanced=True)
-    for address, want in (("/overview", f"{ko['common.overview']} - stackshot"), ("/board?/pier/closed",
+    for address, want in (("/usage", f"{ko['v3.menu.usage']} - stackshot"), ("/board?/pier/closed",
         f"{ko['v3.board.done']} - pier - stackshot"),
                           ("/board", f"{ko['v3.menu.board']} - quay - stackshot")):
         assert f"<title>{want}</title>" in client.get(address, headers=STACKSHOT).text, address
 
 
 def test_a_proxy_that_is_not_trusted_changes_nothing(client):
-    text = client.get("/overview", headers={"X-Forwarded-Prefix": "/sessions"}).text
+    text = client.get("/usage", headers={"X-Forwarded-Prefix": "/sessions"}).text
     assert wrong("sala", text) == ""
 
 
 def test_a_prefix_set_beside_a_board_is_stackshots_address_and_a_prefix_alone_is_not(client, monkeypatch):
     monkeypatch.setenv("SALA_WEB_PATH_PREFIX", "/sessions")
-    assert wrong("stackshot", client.get("/overview").text) == ""
+    assert wrong("stackshot", client.get("/usage").text) == ""
     monkeypatch.delenv("SALA_BOARD_URL")
-    assert wrong("sala", client.get("/overview").text) == ""
+    assert wrong("sala", client.get("/usage").text) == ""
 
 
 def manifest(client, headers) -> dict:

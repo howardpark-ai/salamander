@@ -1,5 +1,5 @@
 "use strict";
-/* The Digest view of the Overview's Usage analysis tab (#us-v-digest): the week in a few plain sentences. The sentences are written by code on the server
+/* The Digest view of the Usage page's analysis (#us-v-digest): the week in a few plain sentences. The sentences are written by code on the server
    (usage_digest.py, GET api/usage/digest?week=<n>, from the same cached count as the Report: no model call, no second scan); this file only asks for them
    and shows them under the same week picker the Report has. It shows dollars as the server wrote them and never reads a token count.
    usage.js mounts it: it calls show(ctx) whenever the Digest view is the one on screen (every render, so it must be cheap and must only ask the server when

@@ -1,5 +1,5 @@
 "use strict";
-/* The Overview's Usage analysis tab (/usage): what the Claude Code replies on this machine cost, at list prices, as api/usage reports them (usage.py).
+/* The Usage page's analysis (/usage): what the Claude Code replies on this machine cost, at list prices, as api/usage reports them (usage.py).
    One data layer, three views: Report (this file), Explorer (usage-explorer.js, which registers itself here) and Digest (usage-digest.js: the week in a few plain sentences).
    Report: a week picker (a week runs from one weekly reset of the subscription lane to the next), the total, one card per lane, a Group by control, the
    filter chips, a stacked chart by day and a sortable table with share bars. A tap on a lane card, a table row, a legend name or a day filters everything
@@ -379,9 +379,9 @@ async function load({ fresh = false } = {}) {
     uc.error = errOf("us.err.read", e);   // the last answer stays on screen
   }
   if (uc.active) render();
-  // with Advanced off /overview shows this tab, so its figures are when the Overview is shown (app.js, the open record)
+  // the Usage page is shown when its figures are (app.js, the open record)
   // (only once render has drawn them: an answer with no count yet, or only an error, has no figures)
-  if (uc.active && uc.view === "report" && D() && typeof perfShown === "function" && !usageHash()) perfShown("overview:painted");
+  if (uc.active && uc.view === "report" && D() && typeof perfShown === "function") perfShown("usage:painted");
 }
 function paintGroup() {   // the Group by control: its label and one button per dimension
   $u("#us-glbl").textContent = WORDS.group;

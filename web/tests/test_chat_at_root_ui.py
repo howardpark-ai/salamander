@@ -103,14 +103,14 @@ def test_the_chat_at_the_root_takes_its_assets_and_data_from_under_the_prefix(pa
     assert page.evaluate(AT) == "/chat"
     assert page.evaluate("document.baseURI").endswith("/sessions/")
     assert "/sessions/static/app.js" in fronted["under"] and "/sessions/api/chat" in fronted["under"], fronted["under"]
-    assert page.evaluate("document.querySelector('#side-ovw').getAttribute('href')") == "/overview"
+    assert page.evaluate("document.querySelector('#side-ovw').getAttribute('href')") == "/usage"
     assert page.evaluate("document.querySelector('#shell-full').pathname") == "/shell"
     assert fronted["outside"] == [], "every asset and fetch was asked for under /sessions/"
 
     page.evaluate("go('#sessions'); ''")
-    assert wait_for(page, "location.pathname === '/overview' && document.body.classList.contains('overview-open')")
+    assert wait_for(page, "location.pathname === '/usage' && document.body.classList.contains('overview-open')")
     page.reload("document.body.classList.contains('overview-open')")
-    assert page.evaluate(AT) == "/overview"
+    assert page.evaluate(AT) == "/usage"
     page.evaluate("go('#chat'); ''")
     assert wait_for(page, f"location.pathname === '/chat' && {CHAT_VIEW}")
     assert fronted["outside"] == []
@@ -118,9 +118,9 @@ def test_the_chat_at_the_root_takes_its_assets_and_data_from_under_the_prefix(pa
 
 def test_an_old_address_under_the_prefix_takes_the_page_s_own(page, served):
     page.evaluate("window.__stale = true; ''")
-    page.send("Page.navigate", {"url": f"{served['url']}/sessions/overview"})
+    page.send("Page.navigate", {"url": f"{served['url']}/sessions/usage"})
     page.wait_ready("document.body.classList.contains('overview-open')")
-    assert page.evaluate(AT) == "/overview"
+    assert page.evaluate(AT) == "/usage"
 
 
 def test_the_board_view_frames_the_board_s_home_and_never_this_app(page, fronted, served):
@@ -190,7 +190,7 @@ def test_the_chat_links_lead_to_the_app_before_the_chat_is_read(page, served):
     # api/chat never answers: the page as it is before the chat session is read
     hold = "(() => { const real = window.fetch; window.fetch = (u, o) => /api\\/chat(\\?|$)/.test(String(u)) ? new Promise(() => {}) : real(u, o); })()"
     page.send("Page.addScriptToEvaluateOnNewDocument", {"source": hold})
-    page.send("Page.navigate", {"url": served["url"] + "/overview"})
+    page.send("Page.navigate", {"url": served["url"] + "/usage"})
     page.wait_ready("document.body.classList.contains('overview-open') && !!document.getElementById('v3-go-chat')")
     hrefs = "['#v3-go-chat', '#v3-tab-chat', '#v3-wordmark'].map((s) => document.querySelector(s).getAttribute('href'))"
     # the page was served with the chat session's name, so the links are the chat's own address already

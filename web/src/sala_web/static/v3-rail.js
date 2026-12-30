@@ -10,13 +10,13 @@
      Chat            the chat's own entry, directly under Search. It carries one number, what waits in the chat: the answers in preparation and the unread replies beside them
      Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, Projects and Canvas (each greyed until the board's
                      address for it is known) and, with Advanced on and for the board's admin, Audits; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
-     Sessions        Overview, Jobs, Runners, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js; Runners the board admin's, and a page
+     Sessions        Agents, Jobs, Runners, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js; Runners the board admin's, and a page
                      of the board drawn in the shell's frame); the open one is marked (aria-current).
                      Overview carries no number (the session list is not on this page); Machines carries the number its tab has read. Folded: icons only; the name is the aria-label, shown beside the icon on hover and keyboard focus (rail-tip.js; no native title), a click follows the link
      the foot        Account, Theme, Language, the Advanced switch, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
-   On a phone (under 760 px) Chat, Overview and the Board are a tab bar at the bottom of the main column (#v3-tabs), and Search is the drawer's own box (the bar has no icon for it). The chat strip has no tabs on a phone: the drawer's top has an "On it" row (and a "Your move" row where
+   On a phone (under 760 px) Chat, Usage and the Board are a tab bar at the bottom of the main column (#v3-tabs), and Search is the drawer's own box (the bar has no icon for it). The chat strip has no tabs on a phone: the drawer's top has an "On it" row (and a "Your move" row where
    the bar has no Board tab), and the account popup has Reload (v3-menu.js); the drawer holds both groups, the search box and the foot. The bar is hidden while the
    composer's editor has the focus, so the keyboard never leaves it floating over the composer.
 
@@ -79,7 +79,6 @@
   const IC = {
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
     agents: '<circle cx="9" cy="8.5" r="3.5"/><path d="M3 19c.8-3 3.2-4.5 6-4.5s5.2 1.5 6 4.5M16 5.5a3.5 3.5 0 0 1 0 6.5M18 15c1.6.6 2.6 2 3 4"/>',
-    overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
     jobs: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
     usage: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
@@ -123,7 +122,7 @@
   fold.append(icon(IC.fold));
   if (head) head.prepend(fold, mark); else side.prepend(fold, mark);
 
-  /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Jobs, Machines, Usage; Machines is Advanced's and Usage the owner's
+  /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Agents, Jobs, Machines, Usage; Machines is Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
      the board's views, each a link to the board's address (the greyed ones no link): with the board on this page's origin the link is the shell's own address (/board or the board page's own path, the page in the shell's frame), else a plain link (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
      name as aria-label (shown beside the icon: rail-tip.js); a click on one always goes where the link goes ---- */
@@ -143,7 +142,7 @@
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
   const screens = groupNav("v3-screens", "v3.menu.sessions");
   const top = el("nav", { id: "v3-screens-top", class: "v3-screens" });
-  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#overview"], ["agents", "ui.ov.agents", "#sessions", "plain"], ["jobs", "jobs.title", "#jobs", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
+  const SCREENS = [["chat", "ui.hdr.chat", ""], ["agents", "ui.ov.agents", "#sessions", "plain"], ["jobs", "jobs.title", "#jobs", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
   const L = {};
   // a count at the row's end: drawn only while it holds a number this page has (never a made-up one); `hot` is the accent chip of the unread and Your move counts
   const countOf = () => el("span", { class: "v3-nav-count", "aria-hidden": "true", hidden: "" });   // THE badge: every count of the rail is this one element and one style (v3-rail.css)
@@ -165,8 +164,7 @@
   const notOwner = root.dataset.owner === "0";
   // an account that is not an admin (data-admin="0", the server's answer: access.py) has no Machines, Usage or Runners row: not made, the same way
   const notAdmin = root.dataset.admin === "0";
-  // the Overview is the lane cards and Usage analysis: an account without the latter has no row for it, its cards being on the Agents page
-  for (const [name, key, hash, count] of SCREENS) if (!((notOwner || notAdmin) && name === "overview") && !(notOwner && (name === "jobs" || name === "machines" || name === "usage")) && !(notAdmin && (name === "machines" || name === "usage"))) L[name] = rowOf(name, key, (addr && hash && addr.path(hash)) || "./", "v3-go-" + name, count);
+  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "machines" || name === "usage")) && !(notAdmin && (name === "machines" || name === "usage"))) L[name] = rowOf(name, key, (addr && hash && addr.path(hash)) || "./", "v3-go-" + name, count);
   const links = Object.values(L);
   top.append(L.chat);
   screens.append(...links.filter((a) => a !== L.chat));
@@ -329,15 +327,15 @@
     window.SalaLive?.on("board", () => paintOpen(true));
     document.addEventListener("visibilitychange", () => { if (!document.hidden) paintOpen(); });
   }
-  /* ---- the phone's tab bar: Chat, Overview, Jobs (owners) and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
+  /* ---- the phone's tab bar: Chat, Usage (Agents for an account without it), Jobs (owners) and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
      draws it under 760 px only; the drawer then holds what the bar does not). The first two are the Sessions group's own links, kept in step by paintScreens; the Board tab
      has the bar link's address (the shell's own address for the board's page when the board is on this page's origin, and then the open one while that page is shown) ---- */
   const tabs = el("nav", { id: "v3-tabs", class: "v3-tabs", label: "v3.rail.tabs" });
   const tabOf = (key, name, href) => el("a", { class: "v3-tab", id: "v3-tab-" + name, href }, icon(IC[name]), el("span", { class: "v3-tab-t", text: key }));
   const tabChat = tabOf("ui.hdr.chat", "chat", L.chat.getAttribute("href"));
-  const tabOvw = L.overview ? tabOf("common.overview", "overview", L.overview.getAttribute("href")) : tabOf("ui.ov.agents", "agents", L.agents.getAttribute("href"));
+  const tabUse = L.usage ? tabOf("v3.menu.usage", "usage", L.usage.getAttribute("href")) : tabOf("ui.ov.agents", "agents", L.agents.getAttribute("href"));
   const tabJobs = L.jobs ? tabOf("jobs.tab", "jobs", L.jobs.getAttribute("href")) : null;   // the recurring jobs' page; owners only, as its row is
-  tabs.append(tabChat, tabOvw);
+  tabs.append(tabChat, tabUse);
   if (tabJobs) tabs.append(tabJobs);
   if (boardLink && boardLink.getAttribute("href")) tabs.append(tabOf("v3.bar.board", "board", inShell(boardLink.getAttribute("href"))));
   if (boardLink && boardLink.dataset.at) boardLink.setAttribute("href", inShell(boardLink.dataset.at));
@@ -457,7 +455,7 @@
     tabChat.setAttribute("href", chatHref);
     mark.setAttribute("href", chatHref);
     const here = addr ? addr.here() : "";
-    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#overview" ? "overview" : here === "#sessions" ? "agents" : here === "#jobs" || here.startsWith("#job=") ? "jobs" : ["#machines", "#usage"].includes(here) ? here.slice(1) : "";
+    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "agents" : here === "#jobs" || here.startsWith("#job=") ? "jobs" : ["#machines", "#usage"].includes(here) ? here.slice(1) : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     for (const a of Object.values(B)) { if (a.dataset.view && a.dataset.view === here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     // the runners page is a board page with an entry of its own: it marks Runners, never the Board
@@ -465,7 +463,7 @@
     if (runners) { if (atRunners) runners.setAttribute("aria-current", "page"); else runners.removeAttribute("aria-current"); }
     const tabBoard = tabs.querySelector("#v3-tab-board");
     if (tabBoard) { if (here.startsWith("#board=") && !atRunners) tabBoard.setAttribute("aria-current", "page"); else tabBoard.removeAttribute("aria-current"); }
-    for (const a of [tabChat, tabOvw, tabJobs].filter(Boolean)) { if (a.id === "v3-tab-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+    for (const a of [tabChat, tabUse, tabJobs].filter(Boolean)) { if (a.id === "v3-tab-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   }
   mark.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
   window.addEventListener("popstate", paintScreens);
