@@ -15,6 +15,7 @@ from starlette.testclient import TestClient
 from helpers_outbox_send import Pane
 from sala_web import chatstore as CS
 from sala_web import tmuxio as T
+from test_chat_sign_lines import TEXTS, marked
 from test_front import configure, serving
 from test_peers import ADDRESS, CWD, KEYED, OTHER, SID, certificate, clean, make_app  # noqa: F401  (fixtures)
 from test_signin_gate import HEADER
@@ -168,6 +169,22 @@ def test_a_line_typed_at_chat_arrives_in_the_vm_once(apps, page):
     until(lambda: pane.submitted)
     time.sleep(1.5)
     assert pane.submitted == ["typed at chat"]
+
+
+@pytest.mark.parametrize("text", TEXTS)
+@pytest.mark.parametrize("way", ["send", "outbox"])
+def test_a_sign_line_typed_at_chat_arrives_in_the_vm_as_words(apps, page, way, text):
+    there, pane = apps[1], apps[3]
+    [row] = page.get("/api/chat/session").json()["sessions"]
+    url = f"/api/s/{row['pid']}/send?host=vm-a" if way == "send" else f"/api/outbox/{NAME}?host=vm-a"
+    r = page.post(url, json={"text": text}, headers={"Origin": "https://testserver"})
+    assert r.status_code == 200, r.text
+    until(lambda: pane.submitted)
+    assert pane.submitted == [marked(text)]
+    if way == "outbox":     # the message the page shows and the VM's chat store holds is the one typed, unmarked
+        assert r.json()["message"]["text"] in (text, text.strip())
+        root = there.state.settings.sala_state_dir
+        assert [x["body"] for x in CS.lines(root, NAME) if x["from"] == "user"] == [text.strip()]
 
 
 def test_another_member_s_chat_never_reaches_the_vm(apps, page, caplog):
