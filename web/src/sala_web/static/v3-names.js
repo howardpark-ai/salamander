@@ -14,7 +14,7 @@
    it, so the line costs no request), and only in the chat session's own thread (body.chat-layer); in advanced mode the open session's name. The
    advanced mode is the attribute `data-advanced` on <html> (a later stage writes it; until then a test sets it).
 
-   The avatar of a session, here and in v3-rail.js's pill (`SalaAvatar`): the picture api/config `avatars` names for it, else the first letter of
+   The avatar of a session, here and in v3-rail.js's pill (`SalaAvatar`): the picture api/config `avatars` names for it (for `name@host`, for `name`), else the first letter of
    the name; a picture that does not load leaves the letter. The chat session's is carried in the served page, and is there before api/config answers. */
 (function () {
   const WHO = "v3-who";
@@ -26,9 +26,8 @@
   let avatars = served ? { [served.dataset.session]: served.content } : {};
   const broken = new Set();   // addresses that did not load: not asked again
   function draw(box) {
-    const row = typeof state !== "undefined" ? state.byName.get(box.dataset.session) : null;
-    const named = pictureName(avatars, box.dataset.session, row);   // shared.js: a moved one's is under its old name
-    const url = Object.hasOwn(avatars, named) ? avatars[named] : "";
+    const name = SalaHost.bare(box.dataset.session);   // a session in a VM is "name@host" (address.js); its picture is filed under the name
+    const url = Object.hasOwn(avatars, name) ? avatars[name] : "";
     const img = box.firstElementChild;
     if (url && !broken.has(url)) {
       if (img && img.getAttribute("src") === url) return;   // the header is drawn again at every list read
