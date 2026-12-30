@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 109
+contract-version: 110
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -378,6 +378,12 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **109** — Tue Dec 29th 2026. New interface 49: with `SALA_NOTICE_VMS` set, `sala notice add` from a session listed
   in `SALA_NOTICE_VMS_FROM` reads a board's `get state-files` and sends the line to each VM session with `client.py
   message --fyi`. Both verbs exist; nothing changes on stackshot's side.
+- **110** — Wed Dec 30th 2026. Interface 10: sala's web app now also reads the first line of each item's `next` from
+  `GET /client/items`. For the chat's list of matters (`web/src/sala_web/chatmatters.py`) it also reads, in the chat
+  session's transcript, the first words of the answers to its stackshot create, update and complete calls
+  (`created|updated|completed <board>#<n>`) and of a message (`request item <board>#<n> filed for this request`, or
+  `already records this request`), and `state`, `title`, `mover` and `updated` of `GET /client/items/<key>`. All of it
+  is sent today; nothing changes on stackshot's side.
 
 ## How each entry reads
 
@@ -643,7 +649,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   Answer: `{"items": [{"gid", "shown", "subject", "needs": [], "held", "updated", …}]}`; sala-web keeps
   `shown|gid`, `subject`, `needs`, `held` and, when sent (contract 2; stackshot's `_wait_fields`), `mover` {kind
   session|owner|outside, who, via?}, `wait` (after|failed|hold|wake|recycle|due|check|needs|end|idle; `end` is a verifying item's end date), `expected_by` (epoch
-  seconds, or `null`), `overdue`, `step`, and builds `/items/<id>` (`NAME#N` → `N`, for any board name such as `ops#12` and for the older `board#N`; `board-tmp-box#N` →
+  seconds, or `null`), `overdue`, `step`, the first line of `next` (contract 110), and builds `/items/<id>` (`NAME#N` → `N`, for any board name such as `ops#12` and for the older `board#N`; `board-tmp-box#N` →
   `board-tmp-box-N`, `sN` → `sN`). Served at `/api/board-items` as
   `{"sessions": {<name>: {"items": [...], "waiting": n}}, "error"?, "partial"?}`; TTL 60 s, retry 30 s, 4 reads at a time;
   cache `state_dir/board-items.json` (text, never the token).
