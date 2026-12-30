@@ -33,7 +33,7 @@ from . import search as SRC
 from . import vmhosts as VM
 from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, UPLOAD_PART_MAX
 from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
-from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
+from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, field_since, is_peer, send_on
 
 log = logging.getLogger("sala_web.front")
 
@@ -320,7 +320,7 @@ class Front:
         # The two may be a release apart (vmhosts.speak). A host further off is still read (its own word said back to
         # it, its guard's owner checks unchanged); what it may not be asked is may_ask's.
         version = await self.collector.read_version(peer)
-        if not self.collector.may_ask(peer, (request.method, route)):
+        if not self.collector.may_ask(peer, (request.method, route), field_since((request.method, route), body)):
             self.collector.recheck(peer)
             note("502 refused version")
             return _fail(502, VERSION_ERROR, "version")
