@@ -76,7 +76,11 @@ said "{\"session_id\":\"$U\",\"prompt\":\"hello $BASE/h1/.local/state/sala-web/u
 said "{\"session_id\":\"$U\",\"last_assistant_message\":\"a reply\"}" stop
 grep -q 'a reply' "$CHAT1/$ID.jsonl" || bad "the chat store was not written: $(ls "$CHAT1")"
 echo picture > "$BASE/h1/.local/state/sala-web/uploads/shot-1.png"; echo '{"file":"shot-1.png"}' >> "$(tfile 1 "$U")"
-OUT=$(sala 1 move $N-a --to box-2 2>&1); rc=$?
+# box-2 has no zone and no owner name of its own: it takes box-1's
+FAR="env -u SALA_TZ -u SALA_OWNER_NAME SALA_CONFIG=$BASE/h2.config $BASE/transport"
+OUT=$(SALA_TZ=Asia/Kolkata SALA_OWNER_NAME=Rowan SALA_MOVE_TRANSPORT=$FAR sala 1 move $N-a --to box-2 2>&1); rc=$?
+grep -qx 'SALA_TZ="Asia/Kolkata"' "$BASE/h2.config" && grep -qx 'SALA_OWNER_NAME="Rowan"' "$BASE/h2.config" &&
+    ok "the zone and the owner name went along" || bad "box-2's config: $(cat "$BASE/h2.config" 2>&1)"
 [ "$rc" = 0 ] && settled a 2 2 && ok "moved: box-2 owns it and runs it, box-1 keeps nothing resumable" || bad "move (rc=$rc): $OUT $(state a 2)"
 [ -f "$BASE/h2/.claude/projects/$SLUG/$U/subagents/agent-a.jsonl" ] && grep -q 'a reply' "$BASE/h2/.local/state/salamander/chat-record/store/$ID.jsonl" && [ -f "$BASE/h2/.local/state/sala-web/uploads/shot-1.png" ] &&
     [ -f "$BASE/h2/.local/state/sala-web/uploads/$FOLDER/report.pdf" ] &&

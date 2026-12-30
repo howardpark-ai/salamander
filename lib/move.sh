@@ -10,7 +10,8 @@
 #   1 check     the destination answers, same salamander, claude and work folder commit, lane ready, name free; nothing in flight here; work committed and pushed
 #   2 moving    the record says this machine, moving: NOBODY starts it
 #   3 stop      `salamander sleep`, with every one of its checks but the front agent and the settle time
-#   4 carry     transcripts (subagents too), registry row, lane, model, chat record, uploads: one bundle, staged apart at the destination
+#   4 carry     transcripts (subagents too), registry row, lane, model, zone, owner name, chat record,
+#               uploads: one bundle, staged apart at the destination
 #   5 aside     the source's transcripts leave SALA_PROJECTS
 #   6 commit    the record says the destination, owned: ONLY the destination starts it from here
 #   7 finish    the destination installs the bundle and resumes the session (or leaves it asleep, as it was); the source drops its pane and rows
@@ -257,7 +258,9 @@ mv_run() {  # <name> <machine> <dry>
     ml=$(model_row "$name")
     if [ -n "$ml" ]; then IFS=$'\t' read -r ml me <<< "$ml"; fi
     why=$(mv_py pack --out "$MV_OUT/$name/bundle" --name "$name" --uuid "$uuid" --cwd "$cwd" --awake "$awake" --lane "$(lane_row "$name")" --model "$ml" --effort "$me" \
-        --xfer "$MVJ_XFER" --sessions "$SALA_SESSIONS_FILE" --projects "$SALA_PROJECTS" --chat "$MV_CHAT" --uploads "$MV_UPLOADS" 2>&1) || mv_fail "$name" "${why##*$'\n'}"
+        --xfer "$MVJ_XFER" --tz "$SALA_TZ" --owner "${SALA_OWNER_NAME#the owner}" \
+        --sessions "$SALA_SESSIONS_FILE" --projects "$SALA_PROJECTS" --chat "$MV_CHAT" \
+        --uploads "$MV_UPLOADS" 2>&1) || mv_fail "$name" "${why##*$'\n'}"
     mv_journal_write "$name" packed; mv_stop after-pack
     why=$(mv_send "$to" stage "$name" "$MVJ_XFER" < "$MV_OUT/$name/bundle") || mv_fail "$name" "$to did not take the bundle: ${why##*$'\n'}"
     [ "${why##*$'\n'}" = "$(sha256sum < "$MV_OUT/$name/bundle" | cut -d' ' -f1)" ] || mv_fail "$name" "the bundle at $to is not the one sent"
@@ -444,7 +447,20 @@ mv_taken_why() {
 }
 mv_facts() {  # <bundle> → 0 with the B_ variables
     B_UUID=$(mv_py get --bundle "$1" uuid) && B_CWD=$(mv_py get --bundle "$1" cwd) && B_AWAKE=$(mv_py get --bundle "$1" awake) && B_LANE=$(mv_py get --bundle "$1" lane) &&
-        B_MODEL=$(mv_py get --bundle "$1" model) && B_EFFORT=$(mv_py get --bundle "$1" effort)
+        B_MODEL=$(mv_py get --bundle "$1" model) && B_EFFORT=$(mv_py get --bundle "$1" effort) &&
+        B_TZ=$(mv_py get --bundle "$1" tz) && B_OWNER=$(mv_py get --bundle "$1" owner)
+}
+# mv_front_settings <zone> <owner name>: the sender's two settings that show in what this machine answers its page
+# (the zone of every time; the name in `[for <name>]` and in texts), written to sala's config when this machine has none
+# of its own. bash sources that file and the values are the sender's, so only characters that mean nothing inside double
+# quotes pass.
+mv_front_settings() {
+    local add="" zone="^[A-Za-z][A-Za-z0-9_+/-]{0,63}$" who="^[[:alnum:] ._'-]{1,40}$"
+    if [ -z "$SALA_TZ" ] && [[ $1 =~ $zone ]]; then add+="SALA_TZ=\"$1\""$'\n'; fi
+    if [ "$SALA_OWNER_NAME" = "the owner" ] && [[ $2 =~ $who ]]; then add+="SALA_OWNER_NAME=\"$2\""$'\n'; fi
+    [ -n "$add" ] || return 0
+    { mkdir -p "$(dirname "$SALA_CONFIG")" && printf '\n%s' "$add" >> "$SALA_CONFIG"; } ||
+        echo "⚠ the time zone and owner name of the machine it left could not be written to $SALA_CONFIG"
 }
 mv_recv_check() {  # <name>, the spec on stdin → `ok <this machine's name on the record>` or `no <why>`
     local name=$1 k v uuid="" cwd="" commit="" sala="" claude="" lane="" kb=0 free why spec
@@ -548,6 +564,7 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
         [ -z "$B_MODEL" ] || model_write "$name" "$B_MODEL" "${B_EFFORT:--}" || die "'$name': its model could not be written"
         mem=$(mv_memory_dir "$B_CWD")
         [ ! -e "$mem/.git" ] || git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$mem" pull --ff-only -q || echo "⚠ $name: memory was not pulled ($mem)"
+        mv_front_settings "$B_TZ" "$B_OWNER"
         mv_flush_state "$uuid" || die "'$name': its settings could not be flushed to disk"   # before the mark that skips writing them
         echo "$xfer" | mv_keep "$d/configured" || die "'$name': its settings could not be recorded"
     fi
