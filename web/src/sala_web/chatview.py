@@ -22,7 +22,7 @@ THE MESSAGES, in time order.
      labels narration, drawn as text), the files and questions of a reply, an interrupt, a command's output. The store holds final replies and inputs only, so these
      still come from the transcript (chatthread's selector over the page's time window), and the board ids in them are linked here: the reply-links mod
      (outside this repo) links a reply's text as it streams and never sees these lines. A transcript message that is none of the store's (and is not held back by
-     the store: a reply to sessions only, a refused one) is kept, so no line the old screen draws goes missing.
+     the store: a reply to sessions only, a refused one, a test's) is kept, so no line the old screen draws goes missing.
 
 PAGES keep the keys the page reads: {"session", "messages", "offset", "before", "start", "busy", "cards"}; a cursor is a store line's `seq` (`before`: the first
 line of the page; `after`: its last). A page covers the time from its first store line to the next page's first. `later` is gone (the store line is written when
@@ -275,7 +275,7 @@ class _Line:
         """`mark`: the owner's mark (CT._mark_re)."""
         self.r = r
         self.role = "user" if r["from"] == "user" else "assistant"
-        self.shown = r["status"] == "ok" and (self.role == "user" or r["to"] == "user")
+        self.shown = r["status"] == "ok" and not r.get("test") and (self.role == "user" or r["to"] == "user")
         self.words = _line_words(self.role, r["body"], mark)
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
         self.peer = False      # a reply of a turn a delivered message started (set by `_lines`)
@@ -301,7 +301,7 @@ def void_ids(rows: list[dict], by: str = "human") -> set[str]:
     `by`: who started the turn the next reply answers: the last input line before it (a delivered message is another's; none yet: the owner's)."""
     out: set[str] = set()
     for r in rows:
-        if r.get("kind") != "text" or not isinstance(r.get("id"), str):
+        if r.get("kind") != "text" or not isinstance(r.get("id"), str) or r.get("test"):
             continue
         if r["from"] == "other":
             by = "other"
@@ -319,9 +319,9 @@ def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
         if r.get("kind") != "text" or not isinstance(r.get("id"), str):
             continue
         if r["from"] == "other":
-            by = "other"
+            by = by if r.get("test") else "other"
             continue
-        if r["from"] == "user":
+        if r["from"] == "user" and not r.get("test"):
             by = "human"
         ln = _Line(r, mark)
         ln.peer = by == "other" and ln.role == "assistant" and not ln.sent      # a send waits by the queue alone, whatever started the turn
@@ -419,7 +419,8 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     seen: list[tuple[_Line, bool]] = []      # the shown user lines so far, and whether each claimed a transcript message
     gone: set[int] = skip if skip is not None else set()
     for ln in lines:
-        if ln.sent or not ln.words or (ln.role == "user" and not ln.shown):
+        # a test's line takes its transcript copy, so that the copy is not drawn
+        if ln.sent or not ln.words or (ln.role == "user" and not ln.shown and not ln.r.get("test")):
             continue
         best, gap = None, 0.0
         if ln.role in by_role:
