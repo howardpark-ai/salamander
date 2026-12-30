@@ -144,12 +144,10 @@ def screenshot(browser, name: str, height: int = 2400) -> None:
 
 
 # ── the shell ────────────────────────────────────────────────────────────────
-def test_the_markup_has_the_tab_after_machines_its_panel_its_files_and_the_hash_registered_in_app_js():
-    import re
+def test_the_markup_has_the_panel_its_files_and_the_hash_registered_in_app_js():
     from sala_web.app import STATIC
     html = (STATIC / "index.html").read_text()
-    assert re.search(r'<a id="ov-tab-usage"[^>]*href="usage"[^>]*aria-selected="false"', html)
-    assert re.findall(r'<a id="ov-tab-(\w+)"', html)[-1] == "usage"
+    assert "ov-tab" not in html, "no tab bar: the menu opens the page"
     assert "Usage analysis" in html and 'id="ov-usage"' in html and 'id="us-reload"' in html
     assert 'href="static/usage.css?v={{sv}}"' in html and 'src="static/usage.js?v={{v}}"' in html
     js = (STATIC / "app.js").read_text()
@@ -173,17 +171,17 @@ def test_the_tab_opens_on_its_link_with_the_report_first_explorer_and_digest_bui
     assert errors(browser) == []
 
 
-def test_the_tab_reads_when_it_opens_and_on_reload_and_the_other_tabs_never_read_it(served, browser):
+def test_the_page_reads_when_it_opens_and_on_reload_and_the_other_pages_never_read_it(served, browser):
     open_tab(served, browser, DESKTOP, "#sessions", ready=False)
-    wait(browser, '!!document.querySelector("#sp-table")', "the Agents tab")
+    wait(browser, '!!document.querySelector("#sp-table")', "the Agents page")
     browser.evaluate("new Promise((r) => setTimeout(r, 800))")
     assert browser.evaluate("window.__usFetches") == 0                                      # not read, not shown
-    click(browser, "#ov-tab-usage")
-    wait(browser, 'document.querySelectorAll("#us-tbody tr[data-k]").length > 0', "the table after the tab opened")
+    browser.evaluate("go('#usage'); ''")
+    wait(browser, 'document.querySelectorAll("#us-tbody tr[data-k]").length > 0', "the table after the page opened")
     assert browser.evaluate("SalaAddress.here()") == "#usage" and browser.evaluate("window.__usFetches") == 1
     click(browser, "#us-reload")
     wait(browser, "window.__usFetches === 2", "Reload reads again")
-    click(browser, "#ov-tab-sessions")
+    browser.evaluate("go('#sessions'); ''")
     browser.evaluate("new Promise((r) => setTimeout(r, 800))")
     assert browser.evaluate("window.__usFetches") == 2 and browser.evaluate('document.querySelector("#ov-usage").offsetParent') is None
 
@@ -402,33 +400,28 @@ def test_a_count_of_forty_minutes_is_not_called_old(served, browser):
 
 # ── the layout ───────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
-def test_the_layout_never_scrolls_sideways_and_a_phone_has_44px_targets_and_three_tabs_in_one_bar(served, browser, size, name):
+def test_the_layout_never_scrolls_sideways_and_a_phone_has_44px_targets_and_the_reload_in_the_page_head(served, browser, size, name):
     open_tab(served, browser, size)
     if name == "phone":
         browser.touch()   # the 44 px targets are the touch size: the look draws controls 32 px under a mouse
     for g in ("agent", "folder", "model", "day", "lane"):                                       # the widest names are the likeliest to push the page
         click(browser, f'#us-group [data-g="{g}"]')
     # the page's typeface comes from outside, and a part of it is asked for only when text first needs it, so the frames after a click may still be drawn
-    # in the machine's own, wider one, which the tab bar is not fitted to: measure once the typeface is in and the pane has stopped moving
+    # in the machine's own, wider one, which the controls are not fitted to: measure once the typeface is in and the pane has stopped moving
     browser.settle("document.getElementById('overview-pane')")
     m = browser.evaluate("""(() => { const vw = document.documentElement.clientWidth, r = (n) => n.getBoundingClientRect();
       const over = [...document.querySelectorAll("#ov-usage *")].filter((n) => r(n).right > vw + 0.5 && n.getClientRects().length && !n.closest(".us-tw, .us-seg, .us-pw")).map((n) => n.className || n.tagName);
-      const small = [...document.querySelectorAll("#ov-usage button, #us-reload, .ov-tab, #us-tbody tr")].filter((n) => n.getClientRects().length && r(n).height < 43.5).map((n) => (n.id || n.className || n.tagName) + ":" + Math.round(r(n).height));
+      const small = [...document.querySelectorAll("#ov-usage button, #us-reload, #us-tbody tr")].filter((n) => n.getClientRects().length && r(n).height < 43.5).map((n) => (n.id || n.className || n.tagName) + ":" + Math.round(r(n).height));
       const pn = document.querySelector("#overview-pane"), wide = [...pn.querySelectorAll("*")].filter((n) => n.getClientRects().length && r(n).right + pn.scrollLeft > pn.clientWidth + 0.5 && !n.closest(".us-tw, .us-seg, .us-pw")).slice(0, 8).map((n) => (n.id || n.className || n.tagName) + ":" + Math.round(r(n).right + pn.scrollLeft));
       const typeface = [...document.fonts].filter((f) => f.family.includes("Pretendard") && f.status === "loaded").length;
       return { typeface, vw, wide, scrollLeft: pn.scrollLeft, doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, pane: pn.scrollWidth,
                paneClient: document.querySelector("#overview-pane").clientWidth, over, small,
-               tabs: [...document.querySelectorAll(".ov-tab")].map((a) => a.textContent.trim().replace(/\\s+/g, " ")),
-               bar: [document.querySelector(".ov-bar").scrollWidth, document.querySelector(".ov-bar").clientWidth],
-               lastRight: Math.round(r(document.querySelector("#ov-tab-usage")).right), reload: [Math.round(r(document.querySelector("#us-reload")).left), Math.round(r(document.querySelector("#us-reload")).width)],
-               clipped: [...document.querySelectorAll(".ov-tab")].filter((a) => a.scrollWidth > a.clientWidth + 1).map((a) => a.id),
+               reload: (() => { const b = document.querySelector("#us-reload"), box = r(b); return [!!b.closest("#overview-pane .sp-head"), Math.round(box.right)]; })(),
                lanes: new Set([...document.querySelectorAll("#us-lanes .us-lane")].map((c) => Math.round(r(c).top))).size,
                cols: [...document.querySelectorAll("#us-thead th")].filter((th) => th.getClientRects().length).length }; })()""")
     assert m["doc"] <= m["vw"] and m["body"] <= m["vw"] + 1 and m["pane"] <= m["paneClient"], m      # no sideways scroll ("wide": what reaches past the pane)
     assert m["over"] == [], m["over"]
-    drawn = f"loaded faces of the page's typeface: {m['typeface']} (at 0 the machine's own draws the tabs); {m}"
-    assert m["bar"][0] <= m["bar"][1] and m["tabs"][1:] == ["Machines", "Usage analysis"], drawn             # three tabs and the Reload fit the bar
-    assert m["lastRight"] <= m["reload"][0] and m["clipped"] == [], drawn                          # the Reload sits beside the last tab, never over it
+    assert m["reload"][0] and m["reload"][1] <= m["vw"], f"loaded faces of the page's typeface: {m['typeface']}; {m}"
     if name == "phone":
         assert m["small"] == [], m["small"]                                                         # every control a comfortable target
         assert m["lanes"] == 2 and m["cols"] == 2, m                                                # one card to a line; the table keeps its name and its cost

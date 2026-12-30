@@ -95,7 +95,7 @@ def fake(monkeypatch, tmp_path):
 
 def show(browser, url, dark):
     browser.width, browser.height = 390, 844
-    browser.open(f"{url}/#sessions", dark=dark)
+    browser.open(f"{url}/#overview", dark=dark)
     # the document is complete, every stylesheet has its sheet (index.html asks again for one that failed and puts the copy in later) and the fonts
     # are in: the card's rows are measured for wrapping, so a measure taken before that reads a layout the user never sees
     assert wait_for(browser, "document.readyState === 'complete' && document.fonts.status === 'loaded' && [...document.querySelectorAll('link[rel=stylesheet]')].every((l) => l.sheet) && !!document.getElementById('q-strip') && getComputedStyle(document.getElementById('q-strip')).display !== 'none'", timeout=60.0)

@@ -20,6 +20,11 @@ html[data-ui="v3"] body.board-open #v3-bar #v3-board { display: none; }
   html[data-ui="v3"] body.board-open:not(:has(#v3-bar.v3-has-call)) #main > #board-pane { padding-top: 0; }
   html[data-ui="v3"] body.board-open:not(:has(#v3-bar.v3-has-call)) #v3-bar#v3-bar #top-menu-btn { display: none; }
 }
+/* the terminal page (/shell, app.js showTermPage): the same kind of view, one frame filling the main area */
+#termpage-pane { flex-direction: column; overflow: hidden; background: #000; }
+body.termpage-open :is(#chat-pane, #terminal-pane, #composer, #overview-pane, #menu-reload, #top-tools, #top-menu-btn, #title .dot) { display: none; }
+body.termpage-open #termpage-pane { display: flex; }
+#termpage-pane iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
 #board-pane .board-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
 
 /* the board's fragment (board-fragment.js): in place of the frame while the page is one the board lists as a fragment; it scrolls on its own, under the shell's bar */

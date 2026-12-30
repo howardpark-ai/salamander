@@ -25,7 +25,7 @@ from test_signin_gate import HEADER, BoardServer
 ADMIN, MEMBER = "admin@example.test", "member@example.test"
 ADMINS = ["v3-go-runners", "v3-go-machines", "v3-go-usage"]
 ROWS = f"[...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((e) => e.id)"
-EVERY = "[...document.querySelectorAll('[id^=v3-go-], [id^=v3-tab-], [id^=ov-tab-], [id^=term-go-]')].map((e) => e.id)"
+EVERY = "[...document.querySelectorAll('[id^=v3-go-], [id^=v3-tab-], [id^=term-go-]')].map((e) => e.id)"
 KEPT_YES = "try { localStorage.setItem('sala-v3-runners', '1') } catch (e) {}"
 
 
@@ -51,13 +51,15 @@ def signed(board, served, browser, monkeypatch, server, key):  # noqa: F811
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     monkeypatch.setenv("SALA_BOARD_URL", served["url"] + "/")
 
-    def at(who, size=DESKTOP, path="/chat", advanced=True, ready="!!document.getElementById('v3-go-overview')"):
+    def at(who, size=DESKTOP, path="/chat", advanced=True, ready="!!document.getElementById('v3-go-chat')"):
         save_advanced(served, advanced)
         browser.send("Network.enable")
         browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: who}})
-        if path.endswith("/terminal"):   # the terminal page loads none of the app's scripts open_at waits for
+        if path.endswith("/terminal"):   # an old address: it moves to /shell, which open_at's own navigation would not follow
             browser.width, browser.height = size
             browser.send("Page.enable")
+            browser.send("Emulation.setDeviceMetricsOverride",
+                         {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
             browser.send("Page.navigate", {"url": served["url"] + path})
             assert wait_for(browser, f"document.readyState === 'complete' && {ready}", 30.0), "the terminal page did not load"
             return browser
@@ -73,11 +75,11 @@ def test_an_account_that_is_not_an_admin_has_no_row_for_the_three_pages(signed, 
     if size == PHONE:
         open_drawer(page)
     assert wait_for(page, "document.documentElement.hasAttribute('data-v3-advanced') && !!document.getElementById('v3-go-shell')")
-    assert page.evaluate(ROWS) == ["v3-go-overview", "v3-go-jobs", "v3-go-shell"]
+    assert page.evaluate(ROWS) == ["v3-go-agents", "v3-go-jobs", "v3-go-shell"]
     if size == DESKTOP:
         press(page, "#v3-side-fold")
         assert wait_for(page, "document.documentElement.dataset.v3Side === 'folded'")
-        assert page.evaluate(ROWS) == ["v3-go-overview", "v3-go-jobs", "v3-go-shell"]
+        assert page.evaluate(ROWS) == ["v3-go-agents", "v3-go-jobs", "v3-go-shell"]
     assert [i for i in page.evaluate(EVERY) if i in ADMINS] == []
     assert page.evaluate("localStorage.getItem('sala-v3-runners')") is None
 
@@ -105,15 +107,16 @@ def test_an_admin_has_all_three(signed, size):
     page = signed(ADMIN, size)
     if size == PHONE:
         open_drawer(page)
-    want = ["v3-go-overview", "v3-go-jobs", "v3-go-runners", "v3-go-machines", "v3-go-usage", "v3-go-shell"]
+    want = ["v3-go-overview", "v3-go-agents", "v3-go-jobs",
+            "v3-go-runners", "v3-go-machines", "v3-go-usage", "v3-go-shell"]
     assert wait_for(page, f"JSON.stringify({ROWS}) === JSON.stringify({want})"), page.evaluate(ROWS)
 
 
 @pytest.mark.parametrize("advanced", [True, False], ids=["advanced", "daily"])
-def test_a_member_s_overview_has_no_machines_or_usage_tab_and_their_addresses_close(signed, advanced):
+def test_a_member_has_no_machines_or_usage_page_and_their_addresses_close(signed, advanced):
     page = signed(MEMBER, path="/overview", advanced=advanced)
-    assert wait_for(page, "document.body.classList.contains('overview-open')")
-    assert [i for i in page.evaluate(EVERY) if i in ("ov-tab-machines", "ov-tab-usage", "v3-go-usage", "v3-go-machines")] == []
+    assert wait_for(page, "document.body.classList.contains('overview-open') && SalaAddress.here() === '#sessions'")
+    assert [i for i in page.evaluate(EVERY) if i in ("v3-go-usage", "v3-go-machines")] == []
     assert page.evaluate("document.getElementById('overview-pane').dataset.tab") == "sessions"
     assert page.evaluate("['ov-machines', 'ov-usage', 'mc-reload', 'us-reload'].filter((i) => document.getElementById(i))") == []
     for view in ("#machines", "#usage"):
@@ -122,18 +125,26 @@ def test_a_member_s_overview_has_no_machines_or_usage_tab_and_their_addresses_cl
         assert page.evaluate("document.getElementById('overview-pane').dataset.tab") == "sessions"
 
 
-def test_an_admin_s_overview_keeps_both_tabs(signed):
+def test_an_admin_s_page_keeps_both_reload_buttons(signed):
     page = signed(ADMIN, path="/overview")
-    want = ["ov-tab-machines", "ov-tab-usage"]
-    assert wait_for(page, f"{want}.every((i) => !!document.getElementById(i))"), page.evaluate(EVERY)
-    assert page.evaluate("!!document.getElementById('us-reload') && !!document.getElementById('mc-reload')")
+    assert wait_for(page, "!!document.getElementById('us-reload') && !!document.getElementById('mc-reload')"), \
+        page.evaluate(EVERY)
 
 
 @pytest.mark.parametrize("who,shown", [(MEMBER, False), (ADMIN, True)], ids=["member", "admin"])
-def test_the_terminal_page_s_rail(signed, who, shown):
-    page = signed(who, path="/sessions/terminal", ready="!!document.getElementById('term-go-jobs')")
-    assert page.evaluate(f"['term-go-machines', 'term-go-usage'].map((i) => {SHOWN}(document.getElementById(i)))") == [shown, shown]
-    assert page.evaluate(f"{SHOWN}(document.getElementById('term-go-jobs'))") is True
+def test_the_old_terminal_address_keeps_each_account_s_rows(signed, who, shown):
+    inner = "document.querySelector('#termpage-pane iframe')?.contentDocument"
+    ready = ("location.pathname === '/shell' && !!document.getElementById('v3-go-shell')"
+             f" && !!{inner}?.getElementById('term-go-jobs')")
+    page = signed(who, path="/sessions/terminal", ready=ready)
+    want = [*(["v3-go-overview"] if shown else []), "v3-go-agents", "v3-go-jobs", *(ADMINS if shown else []), "v3-go-shell"]
+    assert wait_for(page, f"JSON.stringify({ROWS}) === JSON.stringify({want})"), page.evaluate(ROWS)
+    # the terminal page's own rail is hidden inside the frame; without the frame's mark (the page as a front with no
+    # /shell serves it) it keeps the account's links
+    rail = f"['term-go-jobs', 'term-go-machines', 'term-go-usage'].map((i) => {SHOWN}({inner}.getElementById(i)))"
+    assert page.evaluate(rail) == [False, False, False]
+    page.evaluate(f"{inner}.documentElement.removeAttribute('data-framed'); ''")
+    assert page.evaluate(rail) == [True, shown, shown]
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])

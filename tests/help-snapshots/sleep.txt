@@ -1,6 +1,6 @@
 
 ### sala sleep --help (exit 0)
-usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--dry-run] | --list [--json] | --candidates | --pin KEY [--why TEXT] | --unpin KEY | --pins
+usage: salamander sleep NAME… [--dry-run] | NAME --for-move VM [--dry-run] | --project KEY [--asked] [--dry-run] | --list [--json] | --candidates | --pin KEY [--why TEXT] | --unpin KEY | --pins
   puts idle sessions to sleep: their claude ends, their tmux session and pane-map row stay; salamander wake NAME resumes one
   --project KEY: every session of one project, together; the watch's idle sleep tick (SALA_IDLE_SLEEP=on, off by default) sleeps a project only when it has had no external
     anchor notice and no input from its owner for SALA_SLEEP_QUIET (2 days), every one of its sessions is idle with nothing in flight, and it is not pinned

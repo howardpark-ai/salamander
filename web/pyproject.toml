@@ -12,6 +12,7 @@ dependencies = [
     "pyjwt[crypto]>=2.10",
     "starlette>=1.7.0",
     "uvicorn>=0.54.0",
+    "wsproto>=1.2",
 ]
 
 [project.scripts]

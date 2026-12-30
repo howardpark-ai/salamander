@@ -266,6 +266,12 @@ job_env_args subscription-1 && [[ " ${JOB_ENV[*]} " == *" -u CLAUDE_CODE_OAUTH_T
 ! job_env_args subscription-3 && [[ $JOB_ENV_WHY == *"token file"* ]] \
     && ok "a job on the token lane, with no login of its own there, is refused" ||
     bad "job on the token lane: $JOB_ENV_WHY"
+jobrun() {  # lane exec on the token lane: whether its command holds the file's token (compared, not printed)
+    CLAUDE_CODE_OAUTH_TOKEN=held-by-the-shell TOK="$TOK" "$SALA" lane exec subscription-3 -- bash -c '
+        case ${CLAUDE_CODE_OAUTH_TOKEN-} in "$TOK") echo file;; "") echo none;; *) echo other;; esac' 2>&1
+}
+got=$(jobrun); [ "$got" = file ] && ok "lane exec hands its command the token from the file" || bad "lane exec: $got"
+! lane_job_env subscription-3 >/dev/null && ok "lane env still hands no token and refuses" || bad "lane env passed"
 p0=$(posts); n=$(calls "cfg=$U2"); sw
 [ "$(posts)" = "$p0" ] && [ "$(calls "cfg=$U2")" = "$n" ] &&
     [[ $(stv subscription-3.seen) == "ok: a token file"* ]] \
@@ -281,6 +287,11 @@ sw; p=$(lastpost)
 [ "$(posts)" = $((p0 + 1)) ] && has "$p" "lane's token file cannot be read" &&
     ok "the watch posts it once" || bad "missing: $p"
 : > "$TF"; ! lane_check subscription-3 >/dev/null && ok "an empty file: not ready" || bad "an empty file passed"
+got=$(jobrun); rc=$?; [ "$rc" = 1 ] && [[ $got == *"$TF"* ]] && ok "lane exec on an empty file: an error naming it" || bad "empty: $rc $got"
+printf '\n' > "$TF"; got=$(jobrun); rc=$?
+[ "$rc" = 1 ] && [[ $got == *"$TF"* ]] && ok "lane exec on a file holding only a newline: the same" || bad "newline: $rc $got"
+printf '%s\n' "$TOK" > "$TF"; chmod 000 "$TF"; got=$(jobrun); rc=$?; chmod 600 "$TF"
+[ "$rc" = 1 ] && [[ $got == *"$TF"* && $got != *"$TOK"* ]] && ok "lane exec on an unreadable file: names it, not its content" || bad "unreadable: $rc"
 mv -f "$TF.away" "$TF"; sw
 [ "$(posts)" = $((p0 + 2)) ] && ok "the file back: lifted once" || bad "back: $(lastpost)"
 ! grep -qF -- "$TOK" "$POSTS" "$WLOG" "$CALLS" "$STATE" &&

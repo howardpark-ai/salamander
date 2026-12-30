@@ -6,6 +6,14 @@ import re
 
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 # on every answer that carries a session's image: whatever the bytes are, a browser opening the URL shows an image or nothing
+# the chat page, and what is passed on from another machine: pictures, video and requests from this address alone, so
+# no spelling in a chat's text reaches outside. data: is the page's own icons, blob: an attached picture's preview
+# 'unsafe-inline': the pages carry inline scripts and styles. data: and blob: are what the page makes itself. Frames: an
+# item's answer card comes from the web server its link names (chatanswer.js). _CDN: the page's optional font
+_CDN = "https://cdn.jsdelivr.net"
+PAGE_CSP = ("img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; default-src 'self'; "
+            f"script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' {_CDN}; "
+            f"font-src 'self' data: {_CDN}; frame-src 'self' blob: https: http:")
 IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"}
 UPLOAD_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|gif|webp)$")
 UPLOAD_MAX_AGE_DAYS = 30
@@ -21,6 +29,8 @@ UPLOAD_PARTIAL_MAX_AGE_S = 86400
 UPLOAD_CHUNK = 1024 * 1024    # written to disk in pieces of this size
 UPLOAD_DISK_CHECK_EVERY = 64 * 1024 * 1024
 UPLOAD_PART_MAX = 64 * 1024 * 1024   # one piece of a chunked upload at most: well under the 100 MB a proxy in front may allow a body
+# a file from or to another machine's session goes in one request
+PEER_FILE_MAX = 64 * 1024 * 1024
 UPLOAD_META = ".meta"   # a chunked upload's folder keeps its declared size and safe name here until the file is whole
 TAIL_N = 200
 SEARCH_DEFAULT_HOURS = 24
@@ -31,10 +41,10 @@ MOD_ENTER_POLL = 0.15
 PREFS_MAX_BYTES = 64 * 1024
 PREFS_MAX_GROUPS = 500
 PREFS_DEFAULTS = {"scopeOrder": [], "groupOrder": [], "sessionOrder": [], "collapsed": [],
-                  "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en",
+                  "laneOrder": [], "machineOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en",
                   "displayNames": {}}   # displayNames: signed-in address (lower case) -> the name its header shows; set only by PUT /api/account/name, never by PUT /api/prefs
 NAME_MAX = 40       # characters of a display name
-PREFS_LISTS = ("scopeOrder", "groupOrder", "sessionOrder", "collapsed", "laneOrder", "agentsFolded")
+PREFS_LISTS = ("scopeOrder", "groupOrder", "sessionOrder", "collapsed", "laneOrder", "machineOrder", "agentsFolded")
 PREFS_BOOLS = ("showAll", "showSleeping", "unreadOnly", "showTools", "v3Advanced")
 PREFS_AGENT_GROUPS = ("", "status", "lane", "role", "project")   # how the Agents list is grouped ("" is the plain list); the page's AGENT_GROUPS (static/shared.js)
 PREFS_LANGS = ("en", "ko")        # the interface languages (static/i18n.js); English is the default
@@ -51,3 +61,4 @@ TAKE_BACK_STILL_THERE = ("this was taken back, but it may still be in the termin
                          "as it is; Enter there would send it, and no new message goes in until that line is empty; check the terminal")
 TAKE_BACK_STRAY = ("this was in the terminal's input line after the take-back and is none of the messages taken back; it was not sent; "
                    "check it, then Edit to send it")
+BOX_MAX = 20_000     # the pane's input text that Replace names back, between machines

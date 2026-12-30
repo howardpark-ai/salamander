@@ -122,7 +122,7 @@ echo "== the queue verbs' flag table (op_verb_flags_r) agrees with the queue, th
     # <verb> <flag> → a whole call that uses the flag (a flag with no line here: the base call plus the flag)
     declare -A WITH=(
         [revive --only]="--only a" [revive --cwd]="--only a --cwd $vf" [restore --only]="--only a" [sleep --only]="--only a"
-        [sleep --project]="--project demo" [wake --only]="--only a" [wake --cwd]="--only a --cwd $vf" [retire --id]="--id abc"
+        [sleep --project]="--project demo" [sleep --for-move]="--only a --for-move vm-a" [wake --only]="--only a" [wake --cwd]="--only a --cwd $vf" [retire --id]="--id abc"
         [move --to]="a --to box-two"
         [retire-machine --also]="oldbox --also other" [lane --all]="$lane --all" [model --effort]="opus --effort high a"
         [model --clear]="--clear a" [provision --only]="--only settings"

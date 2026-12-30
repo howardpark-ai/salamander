@@ -165,7 +165,7 @@ case "${1:-}" in
                   echo "lane exec: the $(lane_label "$(lane_state_id "$jl")") lane is dormant ($(lane_dormant_since_words "$jl")): $(basename -- "$1") runs on its fallback, the $(lane_label "$jfb") lane" >&2; jl=$jfb
               else echo "lane exec: the $(lane_label "$(lane_state_id "$jl")") lane is dormant and has no usable fallback ($jfb): $(basename -- "$1") runs on it as it is" >&2; fi
           fi
-          job_env_args "$jl" || { echo "lane exec $jl: $JOB_ENV_WHY" >&2; exit 1; }
+          job_env_args "$jl" exec || { echo "lane exec $jl: $JOB_ENV_WHY" >&2; exit 1; }
           exec env ${JOB_ENV[@]+"${JOB_ENV[@]}"} "$@" ;;
 esac
 

@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from . import chatkeep as CK
+from . import movedaway as MA
 from . import outbox as OB
 from . import sessions as S
 from . import tmuxio as T
@@ -221,7 +222,7 @@ def routes(st, settings, _session, _own_pane, page_versions, still=None) -> list
             return _err(404, "no sleeping session with that name")
         sleepers = await run_in_threadpool(lambda: S.read_sleeping_sessions(settings, S.read_live_sessions(settings)))
         s = next((x for x in sleepers if x.session_id == name), None) or next((x for x in sleepers if x.name == name), None)   # the conversation id first: it outlives a rename
-        if s is None:
+        if s is None or await run_in_threadpool(MA.runs_in, settings, s) is not None:   # one that runs in a VM is read there
             return _err(404, "no sleeping session with that name")
         return await _transcript_reply(request, s)
 

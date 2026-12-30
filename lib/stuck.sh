@@ -368,6 +368,50 @@ sq_send() {  # <headline> [bullet…] → the notify command's exit code (sala_p
     on_fleet_server || { sq_log "stuck: not posted, the pane is on another tmux server ($FLEET_SOCKET_SEEN, the fleet's is $(fleet_socket)): ${1:-}"; return 0; }
     sala_post_text "$@" | sala_board_links "${SALA_STACKSHOT_WEB:-}" | sala_slack_safe_send | timeout -k 5 "${SQ_SEND_TIMEOUT:-${SALA_NOTIFY_TIMEOUT:-60}}" sh -c "$cmd" >/dev/null 2>&1   # SQ_SEND_TIMEOUT: set by the hook, which must not hold a turn; else the bound of every post
 }
+# THE BOARD MESSAGE (SALA_ALERT_MESSAGE_TO; lib/common.sh alert_message): for a machine whose post reaches nobody. Fixed words, the session, the minutes
+# waited and its link: never a word read off the pane, which the masking cannot be trusted to clean for a reader elsewhere. Once per question, after it
+# has waited SALA_ALERT_MESSAGE_AFTER seconds, whatever became of the post. The watch's tick only writes it down (sq_tell, under the stuck lock);
+# `sala watch --tell` sends it outside that lock, in its own unit, so a send that hangs holds up neither the lock nor a post. A clear refusal is tried
+# again that much later, SALA_ALERT_MESSAGE_TRIES times in all. .told is the hash of the question claimed or told, .telltries "<hash>:<refusals>",
+# .tellnext the time of the next try.
+: "${SALA_ALERT_MESSAGE_AFTER:=300}"; : "${SALA_ALERT_MESSAGE_TRIES:=12}"
+SQ_TELL_DIR="$SALA_STATE_DIR/tell.d"
+sq_tell() {  # <session> <key prefix> <claude pid> <hash> <since>
+    local now t url
+    [ -n "$SALA_ALERT_MESSAGE_TO" ] && on_fleet_server || return 0
+    sq_get_r t "$2.told"; [ "$t" != "$4" ] || return 0
+    _now_r now
+    [ $(( now - $5 )) -ge "$SALA_ALERT_MESSAGE_AFTER" ] || return 0
+    sq_get_r t "$2.tellnext"; [ "${t:-0}" -le "$now" ] || return 0
+    [ "$SQ_DRY" != 1 ] || { echo "$1: would send a board message about this question"; return 0; }
+    url=$(session_url "$1" "$(registry_field "$3" bridgeSessionId 2>/dev/null | grep -v '^null$')")
+    mkdir -p "$SQ_TELL_DIR" && printf '%s\n' "$4" "$1" "$2" "[sala watch] $1 has waited $(( (now - $5) / 60 )) min at a question in its terminal" ${url:+"$url"} > "$SQ_TELL_DIR/$2"
+}
+_sq_tell_claim() {  # <key prefix> <hash> — under the stuck lock: the question still stands and nobody has it; claimed before the send, so a sender that dies sends nothing twice
+    [ "$(sq_get "$1.hash")" = "$2" ] && [ "$(sq_get "$1.told")" != "$2" ] && sq_set "$1.told" "$2"
+}
+_sq_tell_refused() {  # <key prefix> <hash> <session> — under the stuck lock
+    local t n=0
+    [ "$(sq_get "$1.hash")" = "$2" ] || return 0
+    t=$(sq_get "$1.telltries"); [ "${t%:*}" != "$2" ] || n=${t##*:}
+    n=$(( n + 1 )); sq_set "$1.telltries" "$2:$n"
+    if [ "$n" -ge "$SALA_ALERT_MESSAGE_TRIES" ]; then sq_set "$1.tellnext" ""; sq_log "stuck: the message about $3 was refused $n times: given up for this question"
+    else sq_set "$1.told" ""; sq_set "$1.tellnext" $(( $(date +%s) + SALA_ALERT_MESSAGE_AFTER )); sq_log "stuck: the message about $3 was not sent: tried again in $SALA_ALERT_MESSAGE_AFTER s"; fi
+}
+sq_tell_run() {  # `sala watch --tell`: sends what the ticks wrote down; the stuck lock is held only to claim and to record
+    local f hash sess k text to
+    for f in "$SQ_TELL_DIR"/*; do
+        [ -e "$f" ] || continue
+        { IFS= read -r hash; IFS= read -r sess; IFS= read -r k; text=$(cat); } < "$f"
+        rm -f "$f"
+        ( flock -w 30 8 || exit 1; _sq_tell_claim "$k" "$hash" ) 8>>"$SQ_STATE.lock" || continue
+        if to=$(alert_message "$sess" "$text"); then
+            ( flock -w 30 8 || exit 0; sq_set "$k.tellnext" ""; sq_log "stuck: told $to about $sess" ) 8>>"$SQ_STATE.lock"
+        else
+            ( flock -w 30 8 || exit 0; _sq_tell_refused "$k" "$hash" "$sess" ) 8>>"$SQ_STATE.lock"
+        fi
+    done
+}
 sq_log() { if declare -F wlog >/dev/null 2>&1; then wlog "$@"; else echo "[$(date -Is)] $*" >> "${WLOG:-$SALA_LOG_DIR/salamander-watch.log}"; fi; }   # the watch's own log, from the hook too
 # sq_compose <session> <claude pid> <summary> → SQ_HL and SQ_B (the post's headline and bullets): the one wording of the 90 s
 # post and of the instant alert
@@ -439,6 +483,7 @@ sq_settle() {  # <session> <key prefix> — the pane shows no question any more:
         elif [ "$row" -ge 4 ]; then sq_log "stuck: terminal-prompt clear for $sess given up after $row tries"; row=""
         else row=$(( row + 1 )); fi
     fi
+    [ -z "$(sq_get "$k.tellnext")" ] || sq_log "stuck: $sess left its question before the message about it could be sent"
     sq_drop "$k"
     [ -z "$row" ] || { sq_set "$k.row" "$row"; sq_set "$k.board" "$board"; }
     [ -z "$bpend" ] || { sq_set "$k.bpend" "$bpend"; sq_set "$k.bpendn" "$bpendn"; }
