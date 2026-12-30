@@ -187,7 +187,7 @@ def peer_listing(reading: dict, state_dir: Path) -> list[dict] | None:
     unit's flags or links, secrets starred, text cut. None while there is no reading yet."""
     if reading.get("pending"):
         return None
-    out = []
+    out: list[dict] = []
     for r in job_rows(reading, state_dir, machine_name(), epochs=True):
         if r["kind"] != "timer" or len(out) >= LIST_MAX:
             continue
