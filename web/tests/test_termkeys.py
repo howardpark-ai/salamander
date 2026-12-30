@@ -136,3 +136,27 @@ def test_a_list_clients_line_is_read_with_the_status_line_on_top():
     got = FT.read_state("77|$0|%1|copy-mode|40|0|40|22|||2|top|80|24|80|22")
     assert got == FT.State("$0", "%1", "copy-mode", TK.Box(40, 2, 40, 22), True)
     assert FT.read_state("77|$0|%1||0|0|80|23|||on|bottom|80|24|120|40").fits is False
+
+
+@pytest.mark.parametrize("status,position,box,outside", [
+    ("on", "bottom", TK.Box(0, 0, 80, 23), [24]),
+    ("on", "top", TK.Box(0, 1, 80, 23), [1]),
+    ("2", "bottom", TK.Box(0, 0, 80, 22), [23, 24]),
+    ("2", "top", TK.Box(0, 2, 80, 22), [1, 2]),
+    ("off", "bottom", TK.Box(0, 0, 80, 24), [25]),
+], ids=["bottom", "top", "two-bottom", "two-top", "off"])
+def test_a_window_larger_than_the_client_leaves_the_status_lines_outside_the_pane(status, position, box, outside):
+    state = FT.read_state(f"77|$0|%1||0|0|120|40|0|5|{status}|{position}|80|24|120|40")
+    assert state.box == box
+    for row in outside:
+        for button in (0, 64, 65):
+            assert TK.MouseGate().report(TK.Mouse(button, 5, row, True), state.box) is None, (button, row)
+
+
+def test_a_pane_wholly_out_of_view_gets_no_mouse_report():
+    box = FT.read_state("77|$0|%1||0|30|80|10|0|0|on|top|80|24|80|40").box
+    assert box.height == 0
+    gate = TK.MouseGate()
+    gate.held = True
+    assert gate.report(TK.Mouse(32, 5, 1, True), box) is None
+    assert gate.report(TK.Mouse(0, 5, 1, False), box) is None

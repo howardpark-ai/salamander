@@ -150,7 +150,11 @@ def read_state(line: str) -> State:
     left, top, width, height, off_x, off_y = (int(v or 0) for v in f[4:10])
     lines = 0 if f[10] == "off" else int(f[10]) if f[10].isdigit() else 1
     columns, rows, window_width, window_height = (int(v or 0) for v in f[12:16])
-    box = TK.Box(left - off_x, top - off_y + (lines if f[11] == "top" else 0), width, height)
+    # a window larger than the client is cut to what shows: past that are the status lines, whose clicks and wheel
+    # tmux's own bindings turn into a switch of session or window
+    x, y = max(left - off_x, 0), max(top - off_y, 0)
+    right, bottom = min(left - off_x + width, columns), min(top - off_y + height, rows - lines)
+    box = TK.Box(x, y + (lines if f[11] == "top" else 0), max(right - x, 0), max(bottom - y, 0))
     return State(session, pane, mode, box, (columns, rows - lines) == (window_width, window_height))
 
 

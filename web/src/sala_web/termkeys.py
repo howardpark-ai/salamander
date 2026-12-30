@@ -32,7 +32,7 @@ class Mouse(NamedTuple):
 
 
 class Box(NamedTuple):
-    """Where the pane is on the client's screen: 0-based cells."""
+    """The part of the pane the client's screen shows, status lines left out: 0-based cells. Empty when none."""
     left: int
     top: int
     width: int
@@ -142,6 +142,8 @@ class MouseGate:
         self.held = False
 
     def report(self, mouse: Mouse, box: Box) -> bytes | None:
+        if box.width <= 0 or box.height <= 0:       # none of the pane shows: there is no edge to hold a drag at
+            return None
         button = mouse.button & ~(4 | 8 | 16)       # Shift, Alt and Ctrl
         inside = box.left < mouse.x <= box.left + box.width and box.top < mouse.y <= box.top + box.height
         if button in (64, 65):                      # the wheel
