@@ -44,7 +44,10 @@
 #                               nothing (the dialog stays, so a person sees it and the instant alert D fires) for a question to a person
 #                               (AskUserQuestion, ExitPlanMode), the permission and instruction surface (settings, CLAUDE.md, the rulebook,
 #                               hooks, .mcp.json), credentials, plan mode, and input that is not understood (lib/permissions.py holds the
-#                               table, docs/permission-hook.md the reasons); exit 0 always; SALA_PERMISSION_APPROVE=off leaves every prompt
+#                               table, docs/permission-hook.md the reasons); exit 0 always; SALA_PERMISSION_APPROVE=off leaves every prompt;
+#                               a command that holds a delete is approved only when every delete in it is a literal path strictly below /tmp,
+#                               the scratch folder ($CLAUDE_CODE_TMPDIR) or the session's git worktree; otherwise a helper is denied with the
+#                               reason and a main session gets no answer
 #   salamander hook stamp …     internal: the detached waiter `stop` leaves behind, which stamps the record with the idle flip
 #
 # THE INPUT (verified against https://code.claude.com/docs/en/hooks and the CLI binary): Stop carries
