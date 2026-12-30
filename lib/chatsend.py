@@ -16,7 +16,7 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 CHECK_TIMEOUT = 60
 
-usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-promise] [--interim] [--soon] [--reason TEXT]
+USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-promise] [--interim] [--soon] [--reason TEXT]
                       [--briefing] [--replaces N,..] [--same-topic N,..] [--other-topic N,..] [--tapped N] <<'MSG'
        the message, in the words the owner reads
        MSG
