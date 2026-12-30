@@ -52,7 +52,7 @@ main session. In a subagent it is denied, and the reason says that the hook appr
 to remove fixed paths another allowed way. The check runs before every other rule, so nothing approves past it.
 
 **What counts as a delete** is read by word, and too wide on purpose: `rm`, `rmdir`, `unlink`, `shred`, `Remove-Item`, `find -delete`,
-`git rm`, and the words `git` and `clean`, or `rsync` and `--delete…`, anywhere in one command; in PowerShell, or beside `pwsh`,
+`git rm`, and the words `git` and `clean`, or `rsync` and `--delete…`, anywhere in one command; for the PowerShell tool, or beside `pwsh`,
 `powershell` or `cmd`, also `ri`, `rd`, `del` and `erase`. It is looked for in the text and in copies with the quotes, backslashes and
 expansions taken out, so `r''m` and `r${x}m` are found, and so is a mere mention (a search, a commit message).
 
