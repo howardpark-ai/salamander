@@ -12,6 +12,7 @@ from helpers_outbox_send import NAME, env, until  # noqa: F401  (env is a fixtur
 from sala_web import outbox as OB
 from sala_web import peer_guard as PG
 from sala_web import slashesc
+from sala_web import tmuxio as T
 from sala_web import transcript as TR
 
 MARK = chr(0x2800)
@@ -95,3 +96,22 @@ def test_another_session_s_bang_is_still_never_held(env, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-front")
     assert env.post("!demo").status_code == 400
     assert env.pane.submitted == []
+
+
+@pytest.mark.parametrize("draft", ["", "half typed"])
+@pytest.mark.parametrize("way", ["send", "outbox"])
+def test_a_chat_message_is_never_typed_into_a_box_in_shell_mode(chat, monkeypatch, way, draft):
+    """A pane left in shell mode runs what is typed there, so nothing is typed or pressed and the words are kept."""
+    chat.pane.draft = draft
+    drawn = chat.pane.screen
+    monkeypatch.setattr(chat.pane, "screen", lambda: drawn().replace(T.PROMPT + "\u00a0", T.SHELL + "\u00a0"))
+    words = "plain words; demo"
+    if way == "send":
+        r = chat.client.post(f"/api/s/{chat.pid}/send", json={"text": words})
+        assert (r.status_code, r.json()["why"]) == (409, "inputBox"), r.text
+    else:
+        assert chat.post(words).status_code == 200
+        assert until(lambda: [m["state"] for m in chat.msgs()] == [OB.FAILED]), chat.states()
+        assert [m["text"] for m in chat.msgs()] == [words]
+    pane = chat.pane
+    assert (pane.draft, pane.submitted, pane.enters, pane.keys, pane.edits) == (draft, [], 0, [], [])
