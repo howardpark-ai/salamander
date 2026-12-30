@@ -1109,8 +1109,10 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   the follow list, all read-only; a machine one file names and another does not is listed with the missing parts empty. A machine under two names (a rename in progress) is one entry (the head of `lib/machines.py` says by what). A letter the names file reserves for a machine that is gone (a `# <letter> = <name>, retired` comment)
   is no card and is not counted (the list and `sala machines --json` keep it); a machine with no letter is a card; the cards follow the list's order. The list's own readings (`online`, `versions`, `checked` of each machine) are read from the heartbeat's
   `<live store>/<letter>/machines.json` (interface 39; `SALA_HEARTBEAT_STATE_DIR`), the newest `checked` of each machine over every letter's file, and only while that `checked` is no older than 900 s. The puller's check-in
-  decides online first, the list's reading only for a machine with no puller or with one that stopped (its `checked`
-  past `online_minutes` and older than sala's current reading; a health reading of two periods or less counts too); the list's `versions` only fill a machine with none from a puller. A file over 4 MB is not read. sala-web reads no runner file (version 36).
+  decides online first, the list's reading only for a machine with no puller or with one that stopped
+  (it reads offline, its `checked` past `online_minutes` and older than sala's current reading; a health reading of
+  two periods or less counts too); the list's `versions` only fill a machine with none from a puller. A file over 4 MB
+  is not read. sala-web reads no runner file (version 36).
 - **Owners**: sala `web/src/sala_web/machines.py` (`collect`), `config.py`, `lib/machines.py` (`machine_list`). stackshot `fleet.py`, `ui/render.py` (`fleet_card`, `machine_alerts`, `server_commit`), `clients.py` (`_advertise`, which writes `advertised-commit`), whose merge
   and alert rules `machines.py` reproduces.
 - **Absent or changed**: a missing, unreadable or oversized `site/versions.json` makes the tab say "No reading yet" (never an error). A missing, unreadable or malformed `clients/advertised-commit` (or a view without `stackshot`)

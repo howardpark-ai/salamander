@@ -249,9 +249,9 @@ def test_the_tab_reads_online_minutes_from_the_settings_and_a_missing_live_store
 NOW = 1_800_000_000   # whole seconds, so a record and a reading can be of one instant
 
 
-def puller_record(w, letter: str, fleet: str, age: float | None) -> None:
+def puller_record(w, letter: str, fleet: str, age: float | None, ok: bool = True) -> None:
     """The machine.json of `letter`, its `checked` `age` seconds before now; no `checked` at all for None."""
-    doc = machine_json(letter, fleet)
+    doc = machine_json(letter, fleet, online={"ok": ok})
     del doc["checked"]
     if age is not None:
         doc["checked"] = datetime.fromtimestamp(w.now - age, UTC).isoformat()
@@ -276,7 +276,7 @@ def test_a_puller_that_stopped_does_not_call_a_machine_offline_that_sala_reads_o
 
 def test_the_same_holds_for_a_machine_whose_only_puller_reading_is_its_machine_json():
     with world(now=NOW) as w:
-        puller_record(w, "c", "gamma-box", 86400)
+        puller_record(w, "c", "gamma-box", 86400, ok=False)
         silent = collect(w)
         list_file(w, "a", [listed("gamma-box", w.now, online=True)])
         read = collect(w)
@@ -290,6 +290,14 @@ def test_a_machine_that_sala_reads_offline_stays_offline():
 def test_a_running_puller_is_left_as_it_is_though_salas_reading_is_newer():
     d = delta(300)
     assert online(d, "delta-box") is False and rows(d, "delta-box")[0][2] == "offline"
+
+
+def test_a_running_puller_whose_unchanged_record_keeps_an_old_time_is_not_replaced():
+    with world(now=NOW) as w:   # stackshot does not rewrite machine.json for a check-in that changes only the time
+        puller_record(w, "a", "alpha-box", 86400)
+        list_file(w, "a", [listed("alpha-box", w.now, online=False)])
+        d = collect(w)
+    assert online(d, "alpha-box") is True and rows(d, "alpha-box")[0][2] == "latest"
 
 
 def test_a_record_newer_than_salas_reading_or_of_the_same_instant_is_not_replaced():

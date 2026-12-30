@@ -49,8 +49,8 @@ The merge is stackshot's own, written again from its code so that the two pages 
   follow   the card's last line, from data: the coordinator (publisher), a machine listed in machines.toml (follows <run_on>, with its
            record's at_epoch), any other (self).
 
-A puller that stopped does not decide: where its machine.json is past online_minutes and older than sala's current
-reading of the machine (health or list), the card is shown by that reading (puller_outdated).
+A puller that stopped does not decide: where it reads offline and its machine.json is past online_minutes and older
+than sala's current reading of the machine (health or list), the card is shown by that reading (puller_outdated).
 
 The answer carries facts, not sentences: the page words them in its own language (static/machines.js). It holds no token, key or file
 path, and a failure reason has a NAME=value secret starred (schedules.redact).
@@ -428,11 +428,23 @@ def puller_online(letter: str, packages: list[dict], m: Any, now: float, minutes
     return on if isinstance(on, bool) else True
 
 
-def puller_outdated(m: Any, age: float | None, now: float, minutes: float) -> bool:
-    """True when the puller of a machine has stopped (its machine.json's `checked` is past `minutes`) and sala's current
-    reading of the machine, `age` seconds old, is newer than that. No reading, or a record with no time, replaces
-    nothing."""
-    if age is None or not isinstance(m, dict):
+def puller_says_offline(letter: str, packages: list[dict], m: dict) -> bool:
+    """True when what the puller last wrote is offline: every `machine_state` of the machine in versions.json, else its
+    machine.json's `online`."""
+    states = [_text(p["machine_state"].get(letter)) for p in packages if isinstance(p.get("machine_state"), dict)]
+    states = [x for x in states if x]
+    if states:
+        return all(x.startswith("offline") for x in states)
+    on = m.get("online")
+    return (on.get("ok") if isinstance(on, dict) else on) is False
+
+
+def puller_outdated(letter: str, packages: list[dict], m: Any, age: float | None, now: float, minutes: float) -> bool:
+    """True when the puller of a machine has stopped and sala's current reading of the machine, `age` seconds old, is
+    newer than its record. Stopped: the puller reads offline and its machine.json's `checked` is past `minutes`. An old
+    `checked` alone says nothing, since stackshot leaves the file as it is on a check-in that changes only the time. No
+    reading, or a record with no time, replaces nothing."""
+    if age is None or not isinstance(m, dict) or not puller_says_offline(letter, packages, m):
         return False
     at = _fact_epoch(m.get("checked"))
     return at is not None and now - at > max(minutes * 60, age)
@@ -619,7 +631,7 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         reading = last_reading(s, ordered)
         sampled = _sampled(reading, now)
         age = now - reading["t"] if sampled and reading else lr.age if lr and lr.fresh and lr.online is not None else None
-        outdated = puller_outdated(m, age, now, minutes)
+        outdated = puller_outdated(e.letter, packages, m, age, now, minutes)
         if outdated:   # the puller stopped: sala's newer reading decides
             puller = None
         online = resolve_online(Signals(puller, lr, sampled))
