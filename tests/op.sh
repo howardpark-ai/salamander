@@ -121,7 +121,7 @@ echo "== the queue verbs' flag table (op_verb_flags_r) agrees with the queue, th
         [provision]="" [spawn]="a --project projects/demo --role none" [reboot]="" [poweroff]="" [move]="a --to box-two")
     # <verb> <flag> → a whole call that uses the flag (a flag with no line here: the base call plus the flag)
     declare -A WITH=(
-        [revive --only]="--only a" [revive --cwd]="--only a --cwd $vf" [restore --only]="--only a" [sleep --only]="--only a"
+        [revive --only]="--only a" [revive --cwd]="--only a --cwd $vf" [revive --take-over]="--only a --take-over" [wake --take-over]="--only a --take-over" [restore --only]="--only a" [sleep --only]="--only a"
         [sleep --project]="--project demo" [sleep --for-move]="--only a --for-move vm-a" [wake --only]="--only a" [wake --cwd]="--only a --cwd $vf" [retire --id]="--id abc"
         [move --to]="a --to box-two"
         [retire-machine --also]="oldbox --also other" [lane --all]="$lane --all" [model --effort]="opus --effort high a"
@@ -1342,6 +1342,41 @@ sed -i 's/^echo "RENAME-WORKER.*$//' "$FR/lib/rename.sh"; frunop "$RW3"
 [ "$(runs)" = $((H0 + 1)) ] && ok "a rename that fails otherwise (exit 1) still gets its one claude -p" || bad "exit 1 rename: runs=$(runs) (was $H0) / $(cat "$DONE/$RW4.op" 2>/dev/null)"
 $T kill-session -t sala-test-rn1 2>/dev/null; $T kill-session -t sala-test-rn2 2>/dev/null; $T kill-session -t demo-rn1 2>/dev/null
 rm -f "$HOME/norun"
+
+echo "== --take-over: revive and wake of one session only, on words or a reason, never a marker sala writes itself; the queued run takes a silent machine's session and no other"
+(
+    . "$LIB_OP"; set +e
+    fail=0
+    op_shape revive --only a --take-over && has "${OP_RUN[*]}" "--take-over" && ok "revive: the run carries it" || bad "revive shape: ${OP_RUN[*]-} $OP_BAD"
+    op_shape wake --only a --take-over && has "${OP_RUN[*]}" "--take-over" && ok "wake: the run carries it" || bad "wake shape: ${OP_RUN[*]-} $OP_BAD"
+    for args in "revive --only a --only b --take-over" "wake --only a --only b --take-over" "revive --take-over" "sleep --only a --take-over" "restore --only a --take-over"; do
+        op_shape $args >/dev/null 2>&1 && bad "taken: $args" || ok "refused: $args"
+    done
+    for v in revive wake; do op_words_policy "$v" --only a --take-over; [ "$OP_POLICY" = reason ] && ok "$v: a reason will do, as without the flag" || bad "$v policy: $OP_POLICY"; done
+    op_words_policy sleep --only a --take-over; [ "$OP_POLICY" = owner ] && ok "sleep: no door" || bad "sleep policy: $OP_POLICY"
+    exit $fail
+) || fail=1
+mk tk "$(uuid 41)"; fake_up sala-test-tk || bad "no claude in sala-test-tk"
+"$SALA" adopt sala-test-tk >/dev/null 2>&1 || bad "adopt sala-test-tk failed"
+export FAKE_OWNER_DIR="$HOME/srv" SALA_STACKSHOT_CLIENT="$ROOT/tests/fake-owner-client.py" SALA_OWNER_GATE=on SALA_OP_STUCK=off
+mkdir -p "$FAKE_OWNER_DIR"
+printf '{"sala-test-tk": {"machine": "box-two", "epoch": 1, "state": "owned"}}' > "$FAKE_OWNER_DIR/owners.json"
+tkpid() { claude_pid_under "$(tmux display -p -t sala-test-tk '#{pane_pid}')" 2>/dev/null; }
+p=$(tkpid); [ -n "$p" ] && [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p"   # this suite's own fake claude, by its pid
+waitfor '[ -z "$(tkpid)" ]' 40 || bad "the fake claude of sala-test-tk did not end"
+enq revive --only sala-test-tk --take-over --from t --auto; [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && ok "--auto: refused" || bad "auto: rc=$RC — $OUT"
+enq revive --only sala-test-tk --take-over --from t; [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && ok "no words and no reason: refused" || bad "no words: rc=$RC — $OUT"
+enq revive --only sala-test-tk --take-over --from t --words "bring tk back"
+[ "$RC" = 0 ] && [ -n "$ID" ] && has "$(mvals "$ID" arg)" "--take-over" && ok "queued, the flag on the marker" || bad "queue: rc=$RC — $OUT"
+tick; waitfor "[ -f '$DONE/$ID.op' ]" 120
+[ "$(mval "$ID" state)" = stuck ] && [ -z "$(tkpid)" ] && has "$(cat "$FAKE_OWNER_DIR/owners.json")" box-two && ok "its machine reports: the operation is stuck, nothing started, the record stays" || bad "reporting: $(cat "$DONE/$ID.op" 2>/dev/null)"
+touch "$FAKE_OWNER_DIR/silent-box-two"
+enq revive --only sala-test-tk --take-over --from t --words "bring tk back, box-two is off"
+tick; waitfor "[ -f '$DONE/$ID.op' ]" 120
+[ "$(mval "$ID" state)" = done ] && waitfor '[ -n "$(tkpid)" ]' 40 && has "$(cat "$FAKE_OWNER_DIR/owners.json")" box-one && ok "its machine is off: taken over and running" || bad "takeover: $(cat "$DONE/$ID.op" 2>/dev/null)"
+grep "^post owner takeover sala-test-tk " "$FAKE_OWNER_DIR/calls" | tail -1 | grep -q "bring tk back, box-two is off" && ok "the queued takeover sends the operation's words" || bad "reason: $(grep takeover "$FAKE_OWNER_DIR/calls")"
+unset SALA_OWNER_GATE
+$T kill-session -t sala-test-tk 2>/dev/null
 
 [ "$fail" = 0 ] && echo "op: pass" || echo "op: FAIL"
 exit $fail

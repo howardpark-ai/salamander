@@ -11,7 +11,9 @@
 #  - spawn claims a new name and makes no pane for a name another machine owns;
 #  - the watch's deferred heal tries only this machine's session;
 #  - a spawn that makes no session (registration refused, mandate not written, tmux failing) leaves no record it made;
-#  - rename moves the record with the session, and renames nothing when the new name is taken.
+#  - rename moves the record with the session, and renames nothing when the new name is taken;
+#  - --take-over: a moved record starts with no takeover; a silent machine's session is taken by revive and wake, a reporting one's never; the watch ends this
+#    machine's claude for a session taken over, and leaves one merely moved.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is this suite's compiled fake claude; the tmux server is a private socket (tmux -L sala-owner-<pid> -f /dev/null),
 # HOME is a mktemp -d, the server is tests/fake-owner-client.py. Usage: bash tests/owner.sh (exit 0 = pass)
 # shellcheck disable=SC1090  # the lib/ files are sourced from "$LIB_<NAME>", found by lib_r (tests/lib.sh)
@@ -133,6 +135,55 @@ OUT=$("$SALA" wake "$N-b" 2>&1); rc=$?
 sleeping_clear "$(uuid 2)"
 OUT=$("$SALA" sdk-pane "$(uuid 2)" "$N-b" 2>&1); rc=$?
 [ "$rc" = 1 ] && has "$OUT" box-two && ok "sdk-pane refuses" || bad "sdk-pane (rc=$rc): $OUT"
+
+echo "== a move and a machine that is off: a moved record starts as it is; --take-over takes a silent machine's session and no other"
+took() { grep -c "^post owner takeover $N-b " "$FAKE_OWNER_DIR/calls"; }
+for v in "revive --only $N-b" "wake $N-b"; do
+    OUT=$(SALA_OWNER_GATE=off "$SALA" $v --take-over 2>&1); rc=$?
+    [ "$rc" != 0 ] && has "$OUT" "needs SALA_OWNER_GATE on" && [ "$(took)" = 0 ] && ok "the gate off: ${v%% *} --take-over is refused" || bad "gate off, $v (rc=$rc): $OUT"
+done
+record b box-two owned; revive b
+! hasclaude b && [ "$(took)" = 0 ] && ok "without --take-over nothing is taken" || bad "no flag: $OUT"
+OUT=$("$SALA" revive --only "$N-b" --take-over 2>&1)
+! hasclaude b && has "$OUT" "has not been silent" && [ "$(owner_of $N-b)" = box-two ] && ok "its machine reports: revive is refused" || bad "reporting: $OUT"
+touch "$FAKE_OWNER_DIR/silent-box-two"
+n=$(took); OUT=$("$SALA" revive --only "$N-b" --take-over --dry-run 2>&1)
+[ "$(took)" = "$n" ] && [ "$(owner_of $N-b)" = box-two ] && ok "a dry run takes nothing" || bad "dry run: $OUT"
+OUT=$("$SALA" revive --only "$N-b" --take-over 2>&1)
+waitfor 'hasclaude b' 40 && [ "$(owner_of $N-b)" = box-one ] && ok "its machine is off: revive takes it over and starts it" || bad "revive --take-over: $OUT"
+grep "^post owner takeover $N-b " "$FAKE_OWNER_DIR/calls" | tail -1 | grep -q "a direct call with --take-over" && ok "the takeover names its reason" || bad "no reason: $(grep takeover "$FAKE_OWNER_DIR/calls")"
+fake_as() { FAKE_OWNER_ME=$1 python3 "$ROOT/tests/fake-owner-client.py" post owner "${@:2}" >/dev/null 2>&1 || bad "as $1: owner $2 was refused"; }
+epoch_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["epoch"])' "$FAKE_OWNER_DIR/owners.json" "$1"; }
+# this machine loses b, then the taker does too, and the third renames it: this machine is still to end its claude
+touch "$FAKE_OWNER_DIR/silent-box-one"
+fake_as box-two takeover "$N-b" "$(epoch_of "$N-b")" "box-one is off"
+fake_as box-three takeover "$N-b" "$(epoch_of "$N-b")" "box-two is off"
+fake_as box-three rename "$N-b" "$(epoch_of "$N-b")" renamed-since
+"$SALA" watch >/dev/null 2>&1
+waitfor '! hasclaude b' 40 && ok "taken twice and renamed since: the watch ends the claude under the name it knew" || bad "second takeover: $(cat "$WLOG")"
+rm -f "$FAKE_OWNER_DIR/silent-box-one"
+python3 -c 'import json,sys; p=sys.argv[1]; o=json.load(open(p)); o.pop("renamed-since", None); json.dump(o, open(p, "w"))' "$FAKE_OWNER_DIR/owners.json"
+killfake b; record b box-two owned; sleeping_mark "$(uuid 2)" "$N-b"
+OUT=$("$SALA" wake "$N-b" --take-over 2>&1)
+waitfor 'hasclaude b' 40 && [ "$(owner_of $N-b)" = box-one ] && ok "wake --take-over" || bad "wake --take-over: $OUT"
+killfake b; record b box-one owned; n=$(took); revive b
+waitfor 'hasclaude b' 40 && [ "$(took)" = "$n" ] && ok "a moved record starts at once, with no takeover" || bad "moved: $OUT"
+rm -f "$FAKE_OWNER_DIR/silent-box-two"
+killfake b; record b box-two owned
+
+echo "== the watch of a machine that comes back ends its claude for a session taken over, not for one moved"
+waitfor 'hasclaude a' 40
+record a box-two owned; "$SALA" watch >/dev/null 2>&1; sleep 2
+hasclaude a && ok "moved (no takeover): the claude stays" || bad "moved: $(tail -5 "$WLOG")"
+python3 - "$FAKE_OWNER_DIR/owners.json" "$N-a" <<'EOF'
+import json, sys
+owners = json.load(open(sys.argv[1]))
+owners[sys.argv[2]] = {"machine": "box-two", "epoch": 2, "state": "owned", "by": "takeover", "from": "box-one"}
+json.dump(owners, open(sys.argv[1], "w"))
+EOF
+"$SALA" watch >/dev/null 2>&1
+waitfor '! hasclaude a' 40 && grep -q "takeover: '$N-a'" "$WLOG" && ok "taken over: ended" || bad "taken over: $(tail -5 "$WLOG")"
+record a box-one owned; revive a; waitfor 'hasclaude a' 40
 
 echo "== unpark and revive --self ask too: another machine's session keeps its claude as it is"
 waitfor 'hasclaude a' 40

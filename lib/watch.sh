@@ -1359,6 +1359,23 @@ move_settle_tick() {
     [ "$n" -lt 2 ] || wlog "moves: still unfinished after $((n + 1)) settle runs with the one just started — later ones come at longer gaps, up to 30 minutes; what each said is in salamander-move.log"
     return 0
 }
+# A SESSION TAKEN OVER (lib/owner.py taken; common.sh, THE TAKEOVER): another machine took the record while this one did not report, so a claude still running here (a
+# resumed or reconnected machine) is a second copy of it: ended, busy or not. Only on the server's answer now and only for a takeover; nothing is called with the gate off.
+takeover_tick() {
+    owner_gate_on || return 0
+    local names n p c
+    names=$(owner_py taken 2>/dev/null) || return 0
+    while IFS= read -r n; do
+        [ -n "$n" ] && [ -n "$(ledger_row "$n")" ] || continue
+        for p in $(tmux list-panes -s -t "=$n" -F '#{pane_pid}' 2>/dev/null); do
+            c=$(claude_pid_under "$p" 2>/dev/null) && [ -n "$c" ] || continue
+            kill -TERM "$c" 2>/dev/null || continue
+            wlog "takeover: '$n' is another machine's now — its claude here (pid $c) ended"
+            notify "⚠️ *$n was taken over by another machine*" "its claude here was ended, so it does not run twice"
+        done
+    done <<< "$names"
+    return 0
+}
 # THE UNIT-GAP PASS (lib/unitjob.py, docs/units.md): a timer of ours (a unit file not shipped under /usr/ or /lib/) with no
 # Description=, no X-Model-Lane= or not in git gets one board item (client.py post job-gap open; stackshot moves it by the builder of the repo that owns its script), once per
 # timer and gap, and the item is closed (post job-gap clear) and the record goes when the gap does. One python process per run, reading the unit folders: no systemctl, no model. The same pass
@@ -1715,6 +1732,7 @@ boot_report() {  # the report text, one line per fact; the post-boot report is i
     return 0
 }
 
+[ "$CHECK_ONLY" = 1 ] || takeover_tick      # before anything here heals a pane: a session another machine took over is ended
 [ "$CHECK_ONLY" = 1 ] || move_settle_tick   # before the exits below: a move is settled with no tmux.service here and beside a long revive worker; a folder listing while none is unfinished
 # 1. tmux server
 if ! tmux_server_up; then

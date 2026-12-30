@@ -9,6 +9,8 @@ Called by lib/common.sh (owner_py), which hands it SALA_OWNER_CLIENT (stackshot'
   rename-check <old> <new>     would a rename of the record go through?
   rename <old> <new>           move the record to the new name
   list                         every record, as the server answers now
+  takeover <session> <why>     take the record of a session from a machine stackshot no longer hears from (a person's --take-over; stackshot judges the silence)
+  taken                        the sessions another machine has taken over, one name a line, as the server answers now
   record <session>             this machine and the session's record, as the server answers now: `here=`, `machine=`, `epoch=`, `state=` (empty values when there is no record)
   set <session> <epoch> <machine> <owned|moving>   the move's write (lib/move.sh): only the owner, at the record's epoch
   unanswered <session>         may a person start it by hand? (`salamander owner start`, before it asks for the typed confirmation)
@@ -260,6 +262,25 @@ def rename(old: str, new: str) -> None:
         fetch()
 
 
+def takeover(name: str, why: str) -> None:
+    a = now()
+    rec = a["owners"].get(name)
+    if rec is None:
+        raise No(4, f"owner record: '{name}' has no owner record (salamander owner claim {name})")
+    if not mine(a, rec):
+        write("takeover", name, str(rec.get("epoch")), why)
+        fetch()
+
+
+def taken() -> None:
+    a = now()
+    for _, rec in sorted(a["owners"].items()):
+        for lost in rec.get("lost") or []:      # kept by the server until the record is this machine's again
+            name = lost.get("name")      # the name this machine knows it by; it may have been renamed since
+            if lost.get("machine") == a["machine"] and name and (a["owners"].get(name) or {}).get("machine") != a["machine"]:
+                print(name)
+
+
 def listing() -> None:
     a = now()
     print(f"this machine: {a['machine']}")
@@ -282,7 +303,7 @@ def put(name: str, epoch: str, machine: str, state: str) -> None:
 
 
 VERBS = {"record": (record, 1), "set": (put, 4), "check": (check, 1), "free": (free, 1), "claim": (claim, 1), "release": (release, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0),
-         "unanswered": (unanswered, 1)}
+         "unanswered": (unanswered, 1), "takeover": (takeover, 2), "taken": (taken, 0)}
 
 
 def main(argv: list[str]) -> int:

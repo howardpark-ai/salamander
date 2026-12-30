@@ -77,6 +77,20 @@ def main(argv):
             with open(STORE, "w") as f:
                 json.dump(owners, f)
     rec = owners.get(name)
+    if op == "takeover":   # $FAKE_OWNER_DIR/silent-<machine> stands for a machine stackshot no longer hears from
+        if rec and rec["machine"] == ME and rec["state"] == "owned":
+            return 0
+        if len(rest) != 3 or not rest[2].strip():
+            print("stackshot: owner record not written [400] reason = why the session is taken over", file=sys.stderr)
+            return 3
+        if not rec or rec["epoch"] != int(rest[1]) or not os.path.exists(os.path.join(DIR, "silent-" + rec["machine"])):
+            print("stackshot: owner record not written [409] its machine has not been silent", file=sys.stderr)
+            return 3
+        lost = [e for e in rec.get("lost", []) if e["machine"] not in (ME, rec["machine"])] + [{"machine": rec["machine"], "name": name}]
+        owners[name] = {"machine": ME, "epoch": rec["epoch"] + 1, "state": "owned", "by": "takeover", "from": rec["machine"], "lost": lost}
+        with open(STORE, "w") as f:
+            json.dump(owners, f)
+        return 0
     if op == "claim":
         if rec and (rec["machine"] != ME or rec["state"] != "owned"):
             print(f"stackshot: owner record not written [409] '{name}' is owned by {rec['machine']}", file=sys.stderr)
@@ -98,7 +112,10 @@ def main(argv):
         if not rec or rec["machine"] != ME or rec["epoch"] != epoch or state not in ("owned", "moving"):
             print(f"stackshot: owner record not written [409] '{name}' cannot be set", file=sys.stderr)
             return 3
-        owners[name] = {"machine": to, "epoch": epoch + 1, "state": state}
+        marks = {} if to == rec.get("from") else {k: rec[k] for k in ("by", "from") if k in rec}
+        if lost := [e for e in rec.get("lost", []) if e["machine"] != to]:
+            marks["lost"] = lost
+        owners[name] = {**marks, "machine": to, "epoch": epoch + 1, "state": state}
     else:
         return 2
     with open(STORE, "w") as f:

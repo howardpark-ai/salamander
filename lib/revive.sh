@@ -61,7 +61,7 @@
 # pass-over is said in the sweep's output (the revive log), and the row's note names it. Never for a recycle: a whole
 # fleet confirmed blind is not a rescue.
 
-DRY=0; FORCE=0; SELF_WORKER=0; SELF_PANE=""; ONLY=""; ONLY_LIST=(); RESCUE=0; RESCUE_NOTE=""; PAUSE_NOTE=""; DRAFTS_NOTE=""; RELAUNCH_CWD=""; CWD_PLAN=""
+DRY=0; FORCE=0; TAKE_OVER=0; SELF_WORKER=0; SELF_PANE=""; ONLY=""; ONLY_LIST=(); RESCUE=0; RESCUE_NOTE=""; PAUSE_NOTE=""; DRAFTS_NOTE=""; RELAUNCH_CWD=""; CWD_PLAN=""
 # read ahead of the flag loop: `--self` acts the moment the loop reaches it, before a `--rescue` that
 # follows it on the line would have been seen (lib/lane.sh writes `revive --self $RESCUEFLAG`)
 for a in "$@"; do case "$a" in --rescue) RESCUE=1; export SALA_RESCUE=1;; esac; done
@@ -372,10 +372,18 @@ write_sidecar() {  # OBSERVE ONLY: the live registry against the pane map; the o
     return $rc
 }
 
+revive_owner_ok() {  # <session> → the owner record lets this machine start it, taking it over under --take-over; a dry run asks only
+    [ "$TAKE_OVER" = 1 ] || { owner_start_ok "$1"; return; }
+    [ ${#ONLY_LIST[@]} = 1 ] || { OWNER_WHY="--take-over takes exactly one --only session"; return 1; }
+    [ "$DRY" = 0 ] || { owner_take_plan "$1"; return; }
+    owner_take "$1"
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY=1 ;;
         --force)   FORCE=1 ;;
+        --take-over) TAKE_OVER=1; ! owner_take_off || die "$OWNER_WHY" ;;   # one --only session whose machine is not reporting (common.sh, THE TAKEOVER)
         --lane-default) LANE_DEFAULT_OK=1; export SALA_LANE_DEFAULT_OK=1 ;;   # the self-worker and the workers this run starts see it
         --rescue)  RESCUE=1; export SALA_RESCUE=1 ;;   # read ahead too (above); is_idle_reason and pane_exit (common.sh) see it
         --only)    [ -n "${2:-}" ] || die "--only needs a tmux session name"
@@ -1012,7 +1020,7 @@ check_pane() {
         if rest_applies && rest=$(recycle_rest_left "$cpid") && [ -n "$rest" ]; then
             skip "$label: relaunched only $(( (SALA_RECYCLE_REST - rest) / 60 )) min ago (on $ver) — resting until $(local_clock $(( $(date +%s) + rest ))); sala relaunches it then (SALA_RECYCLE_REST $(dur_words "$SALA_RECYCLE_REST"))"; return
         fi
-        owner_start_ok "$sess" || { SKIPPED+=("$label: not relaunched — $OWNER_WHY"); return; }   # before the pause and the /exit (common.sh, THE OWNER RECORD)
+        revive_owner_ok "$sess" || { SKIPPED+=("$label: not relaunched — $OWNER_WHY"); return; }   # before the pause and the /exit (common.sh, THE OWNER RECORD)
         # the lane line (the header, THE LANE LINE): a mismatch with no row refuses this pane, dry run and real alike
         lane_plan "$sess" "$cpid" || { SKIPPED+=("$label: not relaunched — $LANE_WHY ($LANE_LINE)"); return; }
         why=$(is_idle_reason "$cpid"); mh=""
@@ -1054,7 +1062,7 @@ check_pane() {
         fi
         [ -n "$(pgrep -P "$panepid" 2>/dev/null)" ] && { SKIPPED+=("$label: shell busy with a child process"); return; }
         lane_plan "$sess" ""   # a shell runs on no lane: never refused, the line still said
-        owner_start_ok "$sess" || { SKIPPED+=("$label: not resumed — $OWNER_WHY"); return; }
+        revive_owner_ok "$sess" || { SKIPPED+=("$label: not resumed — $OWNER_WHY"); return; }
         if [ "$DRY" = 1 ]; then folder_plan "$sess"; emit ECHO "[dry-run] $label: would resume $uuid on $CURRENT_VER (post-restore shell) · $LANE_LINE$FPLAN"; emit WOULD ""; return; fi
         dedupe_ok "$uuid" "$label" || return 0
         # --name <session> always: a shell pane has no live registry row to read (a wake, a restore, a post-restore shell), and a resume without it registers the
@@ -1463,5 +1471,9 @@ if [ -n "$RELAUNCH_CWD" ] && [ "$CWD_END" != set ]; then
     if [ "$DRY" = 1 ]; then [ "$nwould" -gt 0 ] || { echo "[dry-run] would refuse: ${ONLY_LIST[0]}: nothing would be relaunched now, so the pane map would stay as it is (the reason is above; a live claude on the current version is relaunched only with --force)"; exit 1; }
     elif [ "$CWD_END" = unwritten ]; then echo "✗ ${ONLY_LIST[0]}: relaunched in $RELAUNCH_CWD, but the pane-map folder was not written (the line above says why)"; exit 1
     else echo "✗ ${ONLY_LIST[0]}: not relaunched, so the pane-map folder is unchanged (the reason is above; a live claude on the current version is relaunched only with --force): run it again"; exit 1; fi
+fi
+# --take-over that did not end with the record here says so and fails: a queued operation is then stuck, never done
+if [ "$TAKE_OVER" = 1 ] && [ "$DRY" = 0 ] && [ ${#ONLY_LIST[@]} = 1 ] && ! owner_start_ok "${ONLY_LIST[0]}"; then
+    echo "✗ ${ONLY_LIST[0]}: not taken over — $OWNER_WHY (the reason is above)"; exit 1
 fi
 exit 0

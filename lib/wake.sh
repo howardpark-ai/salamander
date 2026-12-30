@@ -24,14 +24,16 @@
 # Read-only, so it passes the guard from a Claude session like every verb's dry run.
 
 usage="usage: salamander wake NAME… [--dry-run]
+       salamander wake NAME --take-over   a session whose machine stackshot no longer hears from: its owner record is taken to this one first
        salamander wake --only NAME --cwd DIR [--dry-run]
   resumes sleeping sessions by their conversation id; salamander sleep --list names them
   --cwd DIR (exactly one --only NAME; an absolute, existing, readable directory): resumed in DIR, and DIR written into the pane-map row, so a later restore starts there (a back agent's: see below)
   with no --cwd, a back agent wakes in SALA_BACK_CWD when that names a directory; every other session keeps its folder"
 [ $# -gt 0 ] || die "$usage"
-NAMES=(); DRY=0; DRYFLAG=""; CWD=""; ncwd=0; nonly=0; npos=0
+NAMES=(); DRY=0; TAKE_OVER=0; DRYFLAG=""; CWD=""; ncwd=0; nonly=0; npos=0
 while [ $# -gt 0 ]; do case "$1" in
     --dry-run) DRY=1; DRYFLAG=--dry-run ;; -h|--help) echo "$usage"; exit 0 ;;
+    --take-over) TAKE_OVER=1; ! owner_take_off || die "$OWNER_WHY" ;;
     --only) [ -n "${2:-}" ] || die "--only needs a tmux session name"; NAMES+=("$2"); nonly=$((nonly + 1)); shift ;;
     --cwd) ncwd=$((ncwd + 1)); CWD=${2:-}; [ $# -lt 2 ] || shift ;;
     -*) die "unknown option: $1
@@ -46,6 +48,7 @@ elif [ "$nonly" -gt 0 ]; then die "unknown option: --only (it goes with --cwd; n
 $usage"
 fi
 [ ${#NAMES[@]} -gt 0 ] || die "$usage"
+[ "$TAKE_OVER" = 0 ] || [ ${#NAMES[@]} = 1 ] || die "--take-over takes exactly one session"
 ops_guard wake "${NAMES[0]}" $DRYFLAG
 dry() { echo "[dry-run] $*"; }
 
@@ -92,7 +95,9 @@ wake_one() {
         [ -z "$CWD" ] || { echo "✗ $n: awake — its claude (pid $lpid) was already running and the sleeping marker is off, but it was not relaunched, so the pane-map folder is unchanged (it is moved with: $move)"; return 1; }
         echo "✅ $n: awake — its claude (pid $lpid) was already running; the sleeping marker is off"; return 0
     fi
-    if ! owner_start_ok "$n"; then   # the marker stays: nothing here may start it (common.sh, THE OWNER RECORD)
+    rc=0
+    if [ "$TAKE_OVER" = 0 ]; then owner_start_ok "$n" || rc=$?; elif [ "$DRY" = 0 ]; then owner_take "$n" || rc=$?; else owner_take_plan "$n" || rc=$?; fi
+    if [ "$rc" != 0 ]; then   # the marker stays: nothing here may start it (common.sh, THE OWNER RECORD)
         if [ "$DRY" = 1 ]; then dry "would refuse: $n: $OWNER_WHY"; else echo "✗ $n: left asleep — $OWNER_WHY"; fi
         return 1
     fi
