@@ -14,7 +14,8 @@
    (webpush.py): that browser drops its own, and a press on its switch says why.
 
    Visibility: the owner's visible page says so every 10 s, and says it is hidden as it goes, with or without notifications on: a release
-   waits for it too (deploy.sh). A page does not repeat it while its stream is up (live.js): the open stream stands for the release,
+   waits for it too (deploy.sh). It also says when it is tapped or typed on (at most every 10 s), which the server records
+   (activity.py) and no update script reads yet. A page does not repeat it while its stream is up (live.js): the open stream stands for the release,
    and before the server sends a message it asks over the stream (the topic `here`), which the page answers with the same POST. */
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
@@ -57,6 +58,13 @@
     }, 10000);
     document.addEventListener("visibilitychange", () => { beat(); if (!document.hidden) prune().catch(() => {}); });
     window.addEventListener("pagehide", () => say(false));
+    let touched = 0;
+    const touch = () => {
+      if (Date.now() - touched < 10000) return;
+      touched = Date.now();
+      post("api/push/presence", { page: PAGE, visible: !document.hidden, input: true }, { keepalive: true }).catch(() => {});
+    };
+    for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, touch, { capture: true, passive: true });
     window.SalaLive?.on("here", () => { say(!document.hidden); });
     window.SalaLive?.on("gone", (doc) => { told = doc?.gone ?? null; return prune(told); });
   }

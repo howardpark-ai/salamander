@@ -112,6 +112,7 @@ from . import oplog as OL
 from . import outboxcore as OBC
 from . import sendcore as SND
 from .vouchloop import vouch_loop
+from .activity import answering_loop
 from . import pageversion as PV
 from . import search as SRC
 from . import sessionref as SR
@@ -1045,6 +1046,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         await run_in_threadpool(prune_uploads)
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
+        # records open answers (activity.py)
+        answering_task = asyncio.create_task(answering_loop(st, settings, _live_and_sleeping))
         vouch_task = asyncio.create_task(vouch_loop(st, settings))   # the said-vouch loop (vouchloop.py)
         notify_task = asyncio.create_task(NF.notify_loop(st, notifier))   # sends the notifications (notify.py); with no subscription it does nothing
         handoff_task = asyncio.create_task(HO.handoff_loop(st, settings, _handoff_rows, sala_setting, lambda: PF.chat_name(settings.sala_state_dir / "sessions.json"),
@@ -1085,6 +1088,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         handoff_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await handoff_task
+        answering_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await answering_task
         vouch_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await vouch_task
