@@ -197,8 +197,8 @@ def _from_cli(d: dict) -> str | None:
     a line with no origin (nobody sent it) is one."""
     if d.get("type") == "system":
         content = d.get("content")
-        local = d.get("subtype") == "local_command" and isinstance(content, str)
-        local = local and content.lstrip().startswith(_OUTPUT)
+        local = (d.get("subtype") == "local_command" and isinstance(content, str)
+                 and content.lstrip().startswith(_OUTPUT))
         return "output" if local else None
     if d.get("type") != "user" or d.get("isSidechain") or d.get("origin") is not None:
         return None
