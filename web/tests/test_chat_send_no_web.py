@@ -84,7 +84,7 @@ def test_a_promise_is_answered_settled_and_removed_with_a_tap_open(box):
     promised = [send(box, f"I will look at {what}.", "--kind", "answer", "--interim") for what in words]
     opened = [r.stdout.split()[1] for r in promised]
     send(box, "One is done.", "--kind", "answer", "--to", f"q:{opened[0]}")
-    send(box, "Two is done.", "--kind", "answer")
+    send(box, "Two is done.", "--kind", "answer", "--no-promise")
     answer = sent(box)[-1]["id"]
     RN.record(box[0], NAME, [{"id": answer, "kind": "assistant", "text": "shown"}])
     records = {r["id"].removeprefix("q:"): r for r in PM.all_records(box[0])}

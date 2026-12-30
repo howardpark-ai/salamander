@@ -16,8 +16,8 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 CHECK_TIMEOUT = 60
 
-USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--interim] [--soon] [--reason TEXT] [--briefing]
-                      [--replaces N,..] [--same-topic N,..] [--other-topic N,..] [--tapped N] <<'MSG'
+USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..|--no-promise] [--interim] [--soon] [--reason TEXT]
+                      [--briefing] [--replaces N,..] [--same-topic N,..] [--other-topic N,..] [--tapped N] <<'MSG'
        the message, in the words the owner reads
        MSG
 
@@ -30,6 +30,8 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--i
   --kind news       something he did not ask for
   --to q:<id>,..    every promise this answers, comma-separated (or --to again): each closes when the chat shows the message, with --interim too (the new promise
                     then holds what is still owed). Promises handed on this way are one row, and closing the newest closes the older ones with it
+  --no-promise      this answer answers none of the open promises (--kind answer only, not with --to or --interim). While a promise is open, an answer that names
+                    no open one and lacks this is refused, stores nothing and lists the open ones; a scheduled turn's answer and its summary are not asked
   --interim         an answer is still owed in this chat: the message promises one, such as a cause to find, a lookup or a text to write (--kind answer only). Opens a
                     promise row and prints its id for a later --to. Without it an answer says everything owed in the chat is in it, even when work goes on: work on a
                     board item is followed there and keeps no chat row open
@@ -53,7 +55,7 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--i
   The chat shows what is sent this way; the turn's final reply never shows on it.
   The same words sent twice in one turn with the same --to ids, --interim and --soon are stored once; an urgent message is never
   dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again, except an --interim whose promise is still open.
-  An id in --to that names no open promise still stores the message and warns on stderr.
+  An id in --to that names no open promise stores the message and warns on stderr, unless the refusal above applies.
 
   Exit: 0 stored, 1 refused or not written (nothing is stored), 2 a wrong call."""
 
@@ -72,6 +74,7 @@ class Listed(Exception):
 
 DECLARE = ("--replaces", "--same-topic", "--other-topic")
 FULL_MAX, PEEK = 2000, 300      # how much of an unread message the refusal shows: one on the new message's board item, any other
+LABEL_MAX = 80      # how much of an open promise's words its refusal shows
 
 
 def quoted(text: str, limit: int) -> str:
@@ -109,14 +112,26 @@ def listed(e, zone, now_ms: int) -> str:
     return "\n".join(out)
 
 
+def unnamed(e) -> str:
+    """The refusal of chatstore.Unnamed: that the text was not sent, what to do, then each open promise."""
+    n = len(e.owed)
+    out = [f"sala chat send: refused, your text was NOT sent and nothing is stored: this answer names no open promise, and {n} {'is' if n == 1 else 'are'} open.",
+           "Send the same text again with every promise it answers in --to q:<id>,.., or with --no-promise if it answers none.", ""]
+    for rec, answered in e.owed:
+        words = " ".join("".join(c for c in (rec.get("asked") or {}).get("title") or rec.get("text") or "" if c.isprintable() or c.isspace()).split())
+        out.append(f"  q:{rec['id']}  {words[:LABEL_MAX]}{'  (an answer to it is stored, not yet shown)' if answered else ''}")
+    return "\n".join(out)
+
+
 def parse(argv: list[str]) -> dict:
-    opts = {"kind": "", "to": None, "interim": False, "soon": False, "briefing": False, "reason": "", "replaces": [], "same_topic": [], "other_topic": [], "tapped": None}
+    opts = {"kind": "", "to": None, "interim": False, "no_promise": False, "soon": False, "briefing": False, "reason": "", "replaces": [],
+            "same_topic": [], "other_topic": [], "tapped": None}
     args = list(argv)
     while args:
         a = args.pop(0)
         name, eq, value = a.partition("=")
-        if a in ("--interim", "--soon", "--briefing"):
-            opts[a[2:]] = True
+        if a in ("--interim", "--soon", "--briefing", "--no-promise"):
+            opts[a[2:].replace("-", "_")] = True
         elif name in ("--kind", "--to", "--reason"):
             if not eq:
                 if not args:
@@ -151,6 +166,8 @@ def parse(argv: list[str]) -> dict:
         raise Wrong("--briefing goes with --kind news only")
     if opts["interim"] and opts["kind"] != "answer":
         raise Wrong("--interim goes with --kind answer only")
+    if opts["no_promise"] and (opts["kind"] != "answer" or opts["interim"] or opts["to"] is not None):
+        raise Wrong("--no-promise goes with --kind answer only, without --to and --interim")
     if opts["kind"] == "urgent" and len("".join(opts["reason"].split())) < 3:
         raise Wrong("--kind urgent needs --reason with at least 3 characters")
     if opts["to"] not in (None, [""]) and not all(t.startswith("q:") and len(t) > 2 for t in opts["to"]):
@@ -216,7 +233,7 @@ def send(opts: dict) -> str:
     ids = [t[2:] for t in to if t]
     command = CFG.sala_setting("SALA_CHAT_SEND_CHECK").strip()
     if command and body.strip():
-        check(command, {"session": name, "body": body, **{k: v for k, v in opts.items() if k != "briefing"}, "to": ",".join(to)})
+        check(command, {"session": name, "body": body, **{k: v for k, v in opts.items() if k not in ("briefing", "no_promise")}, "to": ",".join(to)})
     try:
         zone = tz.zone()
     except Exception:      # noqa: BLE001 - as the hooks: no zone is the process's own
@@ -225,9 +242,11 @@ def send(opts: dict) -> str:
         rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
                                    reason=opts["reason"], to_id=",".join(ids), zone=zone, transcript=transcript(), replaces=opts["replaces"],
                                    same_topic=opts["same_topic"], other_topic=opts["other_topic"], read_ms=RM.marker(CFG.web_state_dir(), state, name),
-                                   tapped=opts["tapped"], briefing=opts["briefing"])
+                                   tapped=opts["tapped"], briefing=opts["briefing"], no_promise=opts["no_promise"])
     except CS.Unread as e:
         raise Listed(listed(e, zone, int(time.time() * 1000))) from e
+    except CS.Unnamed as e:
+        raise Listed(unnamed(e)) from e
     except CS.NoSuchSend as e:
         raise Wrong(str(e)) from e
     if opts["same_topic"] or opts["other_topic"]:

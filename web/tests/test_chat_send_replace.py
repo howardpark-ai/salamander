@@ -235,7 +235,7 @@ def test_an_on_it_line_never_has_to_be_named(box, no_age_roll):
     asked(box)
     write(box, "Answer A.", 2)
     write(box, "Still on the other one.", 3, interim=True)
-    write(box, "Answer B.", 4, read_ms=at(30))      # no Unread raised
+    write(box, "Answer B.", 4, read_ms=at(30), no_promise=True)      # no Unread raised
     with pytest.raises(ValueError, match="replaces nothing"):
         write(box, "Looking.", 5, interim=True, replaces=(1,))
 
