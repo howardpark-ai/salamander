@@ -139,7 +139,8 @@ def clean_search(doc: dict, label: str, foreign: set[str], now: float) -> dict:
             "results": results}
 
 
-VERSION_ERROR = "the other machine runs a different version of sala; update both to the same one"
+VERSION_ERROR = "the other machine runs a different version of sala, too far from this one; update the older one"
+NOT_ANSWERING = "the other machine does not answer; nothing was done"
 
 
 def _fail(status: int, error: str, why: str) -> Response:
@@ -296,11 +297,17 @@ class Front:
                     name = None
                 session = name if isinstance(name, str) else "-"
                 if route == "/api/wake" and not await self.collector.sleeps_at(peer, session):
+                    if not self.collector.listed(peer):
+                        note("unread")
+                        return _fail(502, NOT_ANSWERING, "unreachable")
                     note("notAsleep")
                     return _fail(409, "that session is not asleep in the other machine's list", "notLive")
             if route == "/api/s/{pid:int}/send":
                 body = await self._send_body(peer, params["pid"], body)
                 if body is None:
+                    if not self.collector.listed(peer):   # it restarts, say: the page asks again, nothing was sent
+                        note("unread")
+                        return _fail(502, NOT_ANSWERING, "unreachable")
                     note("notLive")
                     return _fail(409, "that session is not in the other machine's list; nothing sent", "notLive")
         if route == "/api/stream":   # one session's question, and no other topic of that machine
@@ -310,12 +317,13 @@ class Front:
             query = [("pid", session), ("watch", "dialog")]
         path = quote(request.scope["path"], safe="/-._~")
         target = path + (f"?{urlencode(query)}" if query else "")
-        # A host that runs other code is still read (its version said back to it, its guard's owner checks unchanged);
-        # a write says this side's version and is not sent to a host known to differ.
-        if entry.write and self.collector.other_version(peer):
+        # The two may be a release apart (vmhosts.speak). A host further off is still read (its own word said back to
+        # it, its guard's owner checks unchanged); what it may not be asked is may_ask's.
+        version = await self.collector.read_version(peer)
+        if not self.collector.may_ask(peer, (request.method, route)):
+            self.collector.recheck(peer)
             note("502 refused version")
             return _fail(502, VERSION_ERROR, "version")
-        version = VM.VERSION if entry.write else await self.collector.read_version(peer)
         try:
             answer = await VM.request(peer, request.method, target, user=user, body=body, content_type=content_type,
                                       version=version,
@@ -326,11 +334,15 @@ class Front:
             note(str(e))
             if entry.write and e.sent:
                 return _unknown_outcome()
-            return _fail(502, "the other machine does not answer; nothing was done", "unreachable")
+            return _fail(502, NOT_ANSWERING, "unreachable")
         note(answer.status)
         streaming = False
         try:
-            if answer.headers.get(VM.VERSION_HEADER) != version:
+            if (said := answer.headers.get(VM.VERSION_HEADER)) != version:   # it restarted into another release
+                self.collector.heard(peer, said)
+                # why "version" tells the page nothing ran, which holds for a read and for the guard's bare refusal
+                if entry.write and not (answer.status in (401, 403, 409) and "content-type" not in answer.headers):
+                    return _unknown_outcome()
                 return _fail(502, VERSION_ERROR, "version")
             kind = (answer.headers.get("content-type") or "").split(";")[0].strip().lower()
             if answer.headers.get("content-encoding", "identity") != "identity" or answer.status not in STATUSES:
@@ -464,7 +476,11 @@ class Front:
         if not peer.loopback:
             return await refuse("notLoopback")
         try:
-            far = await VM.websocket(peer, quote(ws.scope["path"], safe="/-._~") + f"?sid={sid}", user=user)
+            version = await self.collector.read_version(peer)
+            if not self.collector.may_ask(peer, ("WS", route)):
+                return await refuse(VERSION_ERROR)
+            far = await VM.websocket(peer, quote(ws.scope["path"], safe="/-._~") + f"?sid={sid}", user=user,
+                                     version=version)
         except VM.Failed as e:
             return await refuse(VERSION_ERROR if str(e) == "version" else "the other machine does not answer")
         session, pid = sid, params.get("pid")
