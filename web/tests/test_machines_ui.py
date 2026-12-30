@@ -260,17 +260,20 @@ def test_a_korean_page_has_no_english_of_the_apps_own_in_a_card(served, browser,
         browser.evaluate("SalaI18n.setLang('ko'); ''")
         wait(browser, 'document.documentElement.lang === "ko" && !!document.querySelector("#mc-grid .mc-fl")', "the page in Korean")
         text = browser.evaluate("""[...document.querySelectorAll("#mc-grid .mc-vs, #mc-grid .mc-nr, #mc-grid .mc-fl, #mc-grid .mc-failw, #mc-grid .mc-fail, #mc-grid [title], #mc-grid .mc-unknown")]
-          .map((n) => n.textContent + " | " + (n.getAttribute("title") || "") + " | " + (n.getAttribute("aria-label") || "")).join(" || ")""")
+          .map((n) => [n.textContent, n.getAttribute("title") || "", n.getAttribute("aria-label") || ""].join(" | ")).join(" || ")""")
     for reason in ("the step failed", "network down"):   # the machine's own words for why a step failed, not the app's
         text = text.replace(reason, "")
     english = ("latest", "offline", "online", "updates itself", "the machine the others follow", "follows", "not reported", "last ", "setup", "update", "failed", "step", " ago", "no record")
     assert [w for w in english if w in text] == [], text
 
 
-# every card's dot and name: the dot is the element just before the name, its text is the state, and on screen it is left of the name on the same line
+# every card's dot and name: the dot is the element just before the name, its text is the state, and on screen it is
+# left of the name on the same line
 DOTS = """[...document.querySelectorAll("#ov-machines .mc-card")].map((c) => {
-  const n = c.querySelector(".mc-name"), d = n.previousElementSibling, a = d.getBoundingClientRect(), b = n.getBoundingClientRect(), head = c.querySelector(".mc-head");
-  return { name: n.textContent, at: c.parentElement.id, dots: c.querySelectorAll(".mc-dot").length, dot: d.classList.contains("mc-dot"), role: d.getAttribute("role"),
+  const n = c.querySelector(".mc-name"), d = n.previousElementSibling, head = c.querySelector(".mc-head");
+  const a = d.getBoundingClientRect(), b = n.getBoundingClientRect();
+  return { name: n.textContent, at: c.parentElement.id, dots: c.querySelectorAll(".mc-dot").length,
+    dot: d.classList.contains("mc-dot"), role: d.getAttribute("role"),
     word: d.getAttribute("aria-label"), head: head.getAttribute("aria-label") || "", gap: b.left - a.right,
     level: a.top >= b.top && a.bottom <= b.bottom };
 })"""
@@ -280,7 +283,8 @@ DOTS = """[...document.querySelectorAll("#ov-machines .mc-card")].map((c) => {
 def test_the_dot_stands_directly_before_the_name_on_every_card_and_says_the_state(served, browser, monkeypatch, size):
     from sala_web import machines as M
     with fleet(served, monkeypatch):
-        gone = {"HostName": "gamma-box", "DNSName": "gamma-box.example.invalid.", "OS": "linux", "Online": False, "LastSeen": "2020-01-01T00:00:00Z"}
+        gone = {"HostName": "gamma-box", "DNSName": "gamma-box.example.invalid.", "OS": "linux",
+                "Online": False, "LastSeen": "2020-01-01T00:00:00Z"}
         new = {"HostName": "new-box", "DNSName": "new-box.example.invalid.", "OS": "linux", "Online": True}
         monkeypatch.setattr(M._machines_lib(), "tailnet_status", lambda *a, **k: {"Peer": {"1": gone, "2": new}})
         open_tab(served, browser, size)

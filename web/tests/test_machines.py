@@ -687,7 +687,8 @@ def test_a_saved_order_from_the_release_before_is_kept_and_new_machines_and_devi
 
             before = [x["name"] for x in read()["cards"]]
             w.names.write_text(w.names.read_text().replace("beta-os\t", "new-os\taaa-box\tf\nbeta-os\t"))
-            nodes["1"] = {"HostName": "aaa-device", "DNSName": "aaa-device.example.invalid.", "OS": "linux", "Online": True}
+            nodes["1"] = {"HostName": "aaa-device", "DNSName": "aaa-device.example.invalid.", "OS": "linux",
+                          "Online": True}
             after = read()
         assert json.loads(prefs.read_text())["machineOrder"] == saved
     assert before == held
