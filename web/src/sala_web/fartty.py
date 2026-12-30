@@ -242,15 +242,12 @@ async def _relay(ws: WebSocket, owners, collector: PR.Collector, peer: VM.Peer, 
                     screen.copy_asked()
                 for at in range(0, len(body), FT.PART_MAX):      # a large paste goes in pieces, at a pace
                     part = body[at:at + FT.PART_MAX]
-                    while not frames.take():
-                        await asyncio.sleep(0.02)
-                    while not octets.take(len(part)):
-                        await asyncio.sleep(0.02)
+                    await frames.wait()
+                    await octets.wait(len(part))
                     await far.send(json.dumps({"keys": base64.b64encode(part).decode(),
                                                "more": at + FT.PART_MAX < len(body)}))
             elif kind == b"1" and (new := _size(body)):
-                while not frames.take():
-                    await asyncio.sleep(0.02)
+                await frames.wait()
                 await far.send(json.dumps({"size": new}))
             elif kind == b"2":
                 flowing.clear()
@@ -268,10 +265,10 @@ async def _relay(ws: WebSocket, owners, collector: PR.Collector, peer: VM.Peer, 
     try:
         done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in done:
-            if (e := t.exception()) is None:
+            if (error := t.exception()) is None:
                 end = t.result()
-            elif not isinstance(e, WebSocketDisconnect):
-                log.warning("forward host=%s route=WS /api/vmtty ended: %s", peer.label, type(e).__name__)
+            elif not isinstance(error, WebSocketDisconnect):
+                log.warning("forward host=%s route=WS /api/vmtty ended: %s", peer.label, type(error).__name__)
                 end = "lost"
     finally:
         far.close()      # first: a cancelled wait below must not leave it open

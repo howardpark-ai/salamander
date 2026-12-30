@@ -79,7 +79,8 @@ EXCHANGED = {
         "field since": set(),
     },
 }
-# 2: the dialog route takes `text` (a side of number 1 would pass over it, submitting a multi-select's marks without it),
+# 2: the dialog route takes `text` (a side of number 1 would pass over it,
+# submitting a multi-select's marks without it),
 # and the terminal's frames (farterm.py) became a tmux client's bytes and size, which number 1 does not speak
 TTY_1 = "WS /api/s/{pid:int}/tty tty"
 EXCHANGED[2] = {**EXCHANGED[1], "chat": EXCHANGED[1]["chat"] - {TTY_1} | {f"{TTY_1} since 2"},

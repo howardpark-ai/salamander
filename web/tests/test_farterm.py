@@ -255,7 +255,8 @@ def test_a_tmux_client_there_draws_the_session_at_the_page_s_size(front, vm):
         wait(lambda: tmux(sock, "display", "-p", "-t", "=ada:", "#{window_width}") == "90", "not resized")
         assert b"SECRET-ELSEWHERE" not in term.got
     wait(lambda: clients(sock) == "", "the client stayed after the page left")
-    assert tmux(sock, "list-sessions", "-F", "#{session_name}").split() == ["ada", "other"]
+    # sala-shell is the app's own: it makes the Shell drawer's session at start-up on a running tmux server
+    assert set(tmux(sock, "list-sessions", "-F", "#{session_name}").split()) - {"sala-shell"} == {"ada", "other"}
 
 
 def test_every_key_reaches_the_pane_and_none_is_tmux_s(front, vm, tmp_path):
@@ -529,6 +530,8 @@ def test_there_is_no_terminal_into_a_session_that_runs_sala_or_the_shell(vm, nam
         return True
 
     assert asyncio.run(opened()) is True
+    with contextlib.suppress(subprocess.CalledProcessError):
+        tmux(sock, "kill-session", "-t", "=" + name)      # the app made the Shell's own at start-up: free the name
     tmux(sock, "rename-session", "-t", "=ada", name)
     assert asyncio.run(opened()) is False
 

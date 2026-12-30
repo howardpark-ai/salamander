@@ -12,8 +12,8 @@ Frames are JSON text. From the other machine: {"size": [columns, rows], "prefix"
 and {"keys": base64, "more": bool} while SALA_PEER_SEND is on ("more": the input goes on in the next frame). To it:
 {"data": base64} of what the client drew, which that machine filters, and {"end": word} before closing.
 
-Only a peer's request is served (peer_guard.py checked its key, the owner and the exchange number): this machine's own pages use
-ttyd as before."""
+Only a peer's request is served (peer_guard.py checked its key, the owner and the exchange number): this machine's
+own pages use ttyd as before."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ MESSAGE_MAX = 4 * PART_MAX     # one frame, before it is read as JSON
 SEND_BYTES = 1000              # one send-keys -H: a tmux command holds 16 KB
 OUTPUT_MAX = 32768             # also what one frame of it holds: fartty.py takes no large one
 TERM = "xterm-256color"        # what ttyd says it is
-STATE = "|".join("#{%s}" % name for name in (
+STATE = "|".join(f"#{{{name}}}" for name in (
     "client_pid", "session_id", "pane_id", "pane_mode", "pane_left", "pane_top", "pane_width", "pane_height",
     "window_offset_x", "window_offset_y", "status", "status-position", "client_width", "client_height",
     "window_width", "window_height"))
@@ -73,6 +73,13 @@ class Rate:
         self.left -= n
         return True
 
+    async def wait(self, n: int = 1) -> None:
+        """take, once there is room."""
+        while True:
+            if self.take(n):
+                return
+            await asyncio.sleep(0.02)
+
 
 def rates() -> tuple[Rate, Rate]:
     """Frames and bytes of typing one socket may send: above what the asking machine paces itself to (fartty.py)."""
@@ -83,9 +90,13 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def _serves(name: str) -> bool:
-    """A tmux session that runs sala itself, or the Shell drawer's, which no page of another machine gets."""
-    return name in ("sala-server", SHELL_SESSION, sala_setting("SALA_RC_SESSION").strip() or "claude-rc")
+async def _serves(settings, tmux_id: str) -> bool:
+    """Whether the tmux session of id `tmux_id` runs sala itself, or is the Shell drawer's, which no page of another
+    machine gets."""
+    listed = await T.run_tmux(settings, "list-sessions", "-F", "#{session_id} #{session_name}")
+    ids = {label: ident for ident, label in (line.split(" ", 1) for line in listed.splitlines())}
+    served = ("sala-server", SHELL_SESSION, sala_setting("SALA_RC_SESSION").strip() or "claude-rc")
+    return tmux_id in {ids.get(label) for label in served}
 
 
 async def _pane_of(settings, pid: int, session_id: str) -> str | None:
@@ -95,10 +106,11 @@ async def _pane_of(settings, pid: int, session_id: str) -> str | None:
         return None
     try:
         top = await T.pane_pid(settings, s.pane_id)
-        name = await T.run_tmux(settings, "display-message", "-p", "-t", s.pane_id, "#{session_name}")
+        inside = await T.run_tmux(settings, "display-message", "-p", "-t", s.pane_id, "#{session_id}")
+        served = await _serves(settings, inside.strip())
     except (T.TmuxError, TimeoutError):
         return None
-    return s.pane_id if S.is_same_or_descendant(s.pid, top) and not _serves(name.strip()) else None
+    return s.pane_id if S.is_same_or_descendant(s.pid, top) and not served else None
 
 
 async def stop(tasks: list[asyncio.Task]) -> None:
@@ -140,14 +152,14 @@ class Attached:
 
     def __init__(self, settings, session: str, pane: str, prefix: bytes | None):
         self.settings, self.session, self.pane, self.prefix = settings, session, pane, prefix
-        self.master = -1
+        self.pty = -1
         self.proc: asyncio.subprocess.Process | None = None
         self.kept: tuple[str, str] | None = None
         self.gate, self.prefixed, self.resized = TK.MouseGate(), False, 0.0
 
     async def open(self, columns: int, rows: int) -> None:
         await self._keep()
-        self.master, slave = os.openpty()
+        self.pty, slave = os.openpty()
         try:
             self.size(columns, rows)
             socket = self.settings.tmux_socket_name
@@ -157,7 +169,7 @@ class Attached:
                 "-t", self.session, stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
         finally:
             os.close(slave)
-        os.set_blocking(self.master, False)
+        os.set_blocking(self.pty, False)
 
     async def _keep(self) -> None:
         """The client is to leave when its session ends: a user's tmux.conf may have tmux move it to another session."""
@@ -185,7 +197,7 @@ class Attached:
                              "detach-on-destroy", *value)
 
     def size(self, columns: int, rows: int) -> None:
-        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+        fcntl.ioctl(self.pty, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
         self.signal_size()
 
     def signal_size(self) -> None:
@@ -199,18 +211,23 @@ class Attached:
         """What the client has drawn, b"" when nothing came in `seconds`, None once it has gone."""
         loop = asyncio.get_running_loop()
         ready = loop.create_future()
-        loop.add_reader(self.master, lambda: ready.done() or ready.set_result(None))
+
+        def readable() -> None:
+            if not ready.done():
+                ready.set_result(None)
+
+        loop.add_reader(self.pty, readable)
         try:
             await asyncio.wait_for(ready, seconds)
         except TimeoutError:
             return b""
         finally:
-            loop.remove_reader(self.master)
+            loop.remove_reader(self.pty)
         await asyncio.sleep(0.01)      # a redraw arrives whole
         got = bytearray()
         while len(got) < OUTPUT_MAX:
             try:
-                piece = os.read(self.master, 8192)
+                piece = os.read(self.pty, 8192)
             except BlockingIOError:
                 break
             except OSError:
@@ -267,7 +284,7 @@ class Attached:
                 await flush()
                 if report := self.gate.report(token, state.box):
                     with contextlib.suppress(BlockingIOError):
-                        os.write(self.master, report)
+                        os.write(self.pty, report)
                     if token.button & 32 == 0:
                         await asyncio.sleep(0.03)    # tmux acts on it before a later key is judged
                         state = await self.state()
@@ -303,9 +320,9 @@ class Attached:
         return True
 
     async def close(self) -> None:
-        if self.master >= 0:
-            os.close(self.master)
-            self.master = -1
+        if self.pty >= 0:
+            os.close(self.pty)
+            self.pty = -1
         try:
             if self.proc is None or self.proc.returncode is not None:
                 return
