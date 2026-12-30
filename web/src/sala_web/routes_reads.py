@@ -21,6 +21,7 @@ from starlette.routing import Route
 
 from . import apicredit as AC
 from . import harness as HX
+from . import jobs as JB
 from . import jobruns as JR
 from . import lanedays as LD
 from . import machines as MCH
@@ -320,6 +321,10 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
         doc = await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope))
         if is_peer(request.scope):
             add_facts(doc, await reads["peer_overview"]())
+            try:   # this machine's jobs go with its sessions, to a peer alone; a failure leaves them out, never the sessions
+                doc["jobs"] = await run_in_threadpool(JB.peer_listing, st.schedules.get(), settings.sala_state_dir)
+            except Exception:
+                logging.getLogger("sala_web.jobs").exception("the job list for a peer")
         rows, errors = await remote_rows(request)
         if rows or errors:
             doc = with_remote(doc, rows, errors)

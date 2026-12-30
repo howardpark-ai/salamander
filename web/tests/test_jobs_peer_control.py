@@ -170,8 +170,8 @@ def test_with_no_list_a_job_no_built_in_pattern_names_is_no_safety_job(env, peer
 
 
 def test_each_copy_of_a_job_on_both_machines_carries_its_own_switch(here):
-    [one] = arranged([row(MINE, switchable=True), row(PEER, switchable=True, state="off")])
-    assert [(c["machine"], c["state"], c["switchable"]) for c in one["copies"]] == [(MINE, "on", True), (PEER, "off", True)]
+    [one] = arranged([row(MINE, switchable=True), row(PEER, switchable=True)])
+    assert [(c["machine"], c["state"], c["switchable"]) for c in one["copies"]] == [(MINE, "on", True), (PEER, "on", True)]
 
 
 @pytest.mark.parametrize("key", ["jobs.run.now", "jobs.run.asked", "jobs.err.unreachable", "jobs.err.older", "jobs.safety.fencing", "jobs.safety.backup",

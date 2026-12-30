@@ -1094,11 +1094,14 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
         # held back: the timer is switched on but systemd did try its start condition (a ConditionPathExists=, say) and it was not met, so the timer is not
         # active and has no next run. A timer never tried also reads ConditionResult=no, but with no ConditionTimestamp, so the timestamp is the proof.
         held = bool(tprops.get("ConditionResult") == "no" and epoch_of_show(tprops.get("ConditionTimestamp", "")) and tprops.get("ActiveState") != "active")
+        # switched off, whoever did it and however
+        stopped = tprops.get("ActiveState") in ("inactive", "failed") and not held
         runs = redact(" ".join(argv)) if argv else ""
         sched = timer_schedule(tcat, tprops)
         plain, plain_parts = read_schedule(sched)
         rows.append({
-            "scope": scope, "walled": walled, "name": t["unit"], "service": sname, "held": held, "description": (desc := svc.get("Description") or tprops.get("Description", "")),
+            "scope": scope, "walled": walled, "name": t["unit"], "service": sname, "held": held, "stopped": stopped,
+                "description": (desc := svc.get("Description") or tprops.get("Description", "")),
             "summary": summary_of(desc, t["unit"]), "summary_ko": korean.get(t["unit"].removesuffix(".timer")), "project": project,
             "runs": {"command": os.path.basename(argv[0]) if argv else "", "script": tilde(script) if script else "",
                      "line": tilde(runs) if runs else ""},
@@ -1172,11 +1175,27 @@ class SchedulesCache:
         self._swr = SWR.Revalidating(None, TTL, ERROR_RETRY, {"generated": None, "timezone": "", "tzLabel": "", "timers": [], "cron": [],
                                                               "counts": {"timers": 0, "cron": 0, "packaged": 0, "flagged": 0, "byReason": {}},
                                                               "scopes": {}})
+        self._switches = 0   # switches made through this server
+        self._settled = 0    # the `_switches` the last read waited for by `settle` began after
 
     def get(self, fresh: bool = False) -> dict:
         if fresh and not self._swr.running:
             self._swr.expire()
         return self._swr.serve(self._refresh)
+
+    def switched(self) -> None:
+        """A switch was made: the reading held is from before it."""
+        self._switches += 1
+
+    async def settle(self) -> None:
+        """After a switch, wait for a read begun after it: `get` alone would serve the old reading once more."""
+        switches = self._switches
+        if self._settled >= switches:
+            return
+        if self._swr.running:   # it may have begun before the switch
+            await self._swr.refresh_now(self._refresh)
+        await self._swr.refresh_now(self._refresh)
+        self._settled = switches
 
     async def _refresh(self) -> dict:
         return await asyncio.to_thread(self._collector or (lambda: collect(runs_dir=self.runs_dir)))
