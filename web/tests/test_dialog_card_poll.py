@@ -97,7 +97,8 @@ const run = async (how) => {
       return { ok: true, status: 200, json: async () => ({ card: { kind: 'choice', text: 'q', options: [] } }) };
     },
     renderSidebar: nothing, chatSync: nothing, nsOwnSeen: nothing, sdOwnSeen: nothing, perfMark: nothing,
-    markRead: nothing, persistHeld: nothing, settleHeld: nothing, movedAway: { listed: nothing }, setConn: nothing, liveSoon: nothing,
+    markRead: nothing, persistHeld: nothing, settleHeld: nothing, setConn: nothing, liveSoon: nothing,
+    movedAway: { listed: nothing },
     setStatus: nothing, refreshSessions: nothing, followRename: nothing, selectSession: nothing,
     paintSleeping: nothing, waking: new Map(), renameAsked: new Set(), SalaWaiting: { tick: nothing },
     SalaHost: { hostOf: () => 'vm-a' }, isAway: () => false, isSleeping: () => false,
