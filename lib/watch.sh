@@ -1414,19 +1414,25 @@ back_lane_run() {  # [--dry-run]
     done <<< "$out"
     return 0
 }
-# THE KEY FOLLOWS THE NAME (docs/agent-keys.md, Rename). A rename (the queued op, `sala rename`, a hand /rename that rename --sync followed, or one done
-# long ago) leaves the pane's claude started with the old name's --mcp-config. Such a pane gets a key of its new name, is relaunched once it is idle, and
-# only then does the old name's key have no user. A key this machine renamed its session away from, and nothing has any more, is revoked. SALA_AGENT_KEY_RETRY: after a failed issue, relaunch
+# THE KEY FOLLOWS THE NAME (docs/agent-keys.md, Rename). The key files go by the session's id, but the board host issues a key to a NAME. A renamed session
+# (the queued op, `sala rename`, a hand /rename that rename --sync followed, or one done long ago) gets a key of its new name, its pane is relaunched once
+# it is idle, and only then has the old name's key no user. A key this machine renamed its session away from, and nothing has any more, is revoked. SALA_AGENT_KEY_RETRY: after a failed issue, relaunch
 # or revoke, or a session sala will not relaunch, the next try or log line is this many seconds away (600).
 _ak_quiet() { local t; t=$(st_get "$1"); [ -n "$t" ] && [ $(($(date +%s) - t)) -lt "${SALA_AGENT_KEY_RETRY:-600}" ]; }   # <state key>
-agent_key_move() {  # <session> <claude-pid> <the name whose key it runs on>
-    local s=$1 c=$2 old=$3 k="agentkey.$1" why="" pp nc kf
+_ak_older() {  # <claude-pid> <file> → 0 when the claude started before the file's time
+    local e m; e=$(ps -o etimes= -p "$1" 2>/dev/null); e=${e//[[:space:]]/}
+    m=$(stat -c %Y "$2" 2>/dev/null || stat -f %m "$2" 2>/dev/null)
+    [ -n "$e" ] && [ -n "$m" ] && [ $(($(date +%s) - e)) -lt "$m" ]
+}
+agent_key_move() {  # <session> <claude-pid> <the name whose key it runs on> <session id>
+    local s=$1 c=$2 old=$3 sid=$4 k="agentkey.$4" why="" pp nc kf now=""
     _ak_quiet "$k" && return 0
     agent_key_on "$s" || why="agent keys are off for this name"
     [ -n "$why" ] || ! no_relaunch "$s" || why="sala does not relaunch this session"
     if [ -n "$why" ]; then lane_log agent-key "$s" "stays on the key of $old: $why"; st_set "$k" "$(date +%s)"; return 0; fi
-    agent_key_prepare "$s"; kf=$(agent_key_file "$s")
-    if [ "$AGENT_KEY_HELD" = "$s" ] || [ ! -r "$kf" ] || [ ! -r "${kf%.mcp.json}.key" ]; then st_set "$k" "$(date +%s)"; return 0; fi   # prepare logged why
+    agent_key_prepare "$s"; kf="$SALA_STATE_DIR/agent-keys/$(agent_key_stem "$sid")"
+    [ -r "$kf.agent" ] && read -r now _ < "$kf.agent"
+    if [ "$AGENT_KEY_HELD" = "$s" ] || [ "$now" != "$s" ] || [ ! -r "$kf.mcp.json" ] || [ ! -r "$kf.key" ]; then st_set "$k" "$(date +%s)"; return 0; fi   # prepare logged why
     pp=$(tmux display -p -t "$(tmux_win_t "$s")" '#{pane_pid}' 2>/dev/null)
     [ -z "$(is_idle_reason "$c")" ] && [ -z "$(mod_hold "$c" || true)" ] || return 0
     [ -z "$(pane_draft "$(tmux list-panes -t "$(tmux_win_t "$s")" -F '#{pane_id}' 2>/dev/null | head -1)" "$c")" ] || return 0
@@ -1437,26 +1443,34 @@ agent_key_move() {  # <session> <claude-pid> <the name whose key it runs on>
     else lane_log agent-key "$s" "the relaunch did not go through, it stays on the key of $old"; st_set "$k" "$(date +%s)"; fi
 }
 agent_key_tick() {
-    local kd="$SALA_STATE_DIR/agent-keys" pt s c args old tm rx
+    local kd="$SALA_STATE_DIR/agent-keys" pt s c args stem sid old tm now on
+    local -a w
     [ -n "${SALA_AGENT_KEY_MCP_URL//[[:space:]]/}" ] && [ -d "$kd" ] && [ -r "$SALA_SIDECAR" ] && on_fleet_server || return 0
+    "$SALA_BIN" agent-key list > /dev/null 2>> "$WLOG" < /dev/null   # moves files still named by a session name to its id
     _panes_get_r pt
     while IFS='|' read -r s c; do
         [ -n "$s" ] && [ "$s" != "$SALA_RC_SESSION" ] || continue
         args=$(ps -ww -o args= -p "$c" 2>/dev/null)
         [[ $args == *" --mcp-config $kd/"*.mcp.json* ]] || continue
-        old=${args#*" --mcp-config $kd/"}; old=${old%%.mcp.json*}
-        [ "$old" != "$s" ] || continue
+        stem=${args#*" --mcp-config $kd/"}; stem=${stem%%.mcp.json*}
+        sid=$(agent_key_id "$s") || continue
+        [[ $stem != *-"$sid" ]] || stem=$sid
+        on=$(agent_key_stem "$sid"); w=(); [ ! -r "$kd/$on.agent" ] || mapfile -t w < "$kd/$on.agent"
+        now=${w[0]:-}; now=${now%% *}
+        if [ -z "$now" ]; then [ "$stem" != "$sid" ] && [ "$stem" != "$s" ] || continue; old=$stem
+        elif [ "$now" != "$s" ]; then old=$now
+        elif [ "${#w[@]}" -gt 1 ] && _ak_older "$c" "$kd/$on.agent"; then old=${w[1]%% *}
+        else continue; fi
         registry_field_r tm "$c" tmux; [ -n "$tm" ] && ! is_rc_child "$c" || continue
-        agent_key_move "$s" "$c" "$old" </dev/null
+        agent_key_move "$s" "$c" "$old" "$sid" </dev/null
     done <<< "$pt"
     # the names are read before what holds them: a spawn that makes its key meanwhile has its tmux session already
     while IFS= read -r s; do
         [ -n "$s" ] && ! _ak_quiet "agentkey-revoke.$s" || continue
         tmux has-session -t "$(tmux_sess_t "$s")" 2>/dev/null && continue
         [ -z "$(ledger_row "$s")" ] && ! spawn_in_flight "$s" "$(tmux_win_t "$s")" || continue
-        re_escape_r rx "agent-keys/$s.mcp.json"; pgrep_mine "$rx" >/dev/null && continue   # a claude still runs on it
         agent_key_drop "$s"
-        [ ! -e "$kd/$s.key" ] || st_set "agentkey-revoke.$s" "$(date +%s)"
+        st_set "agentkey-revoke.$s" "$(date +%s)"
     done < <("$SALA_BIN" agent-key orphans 2>> "$WLOG" </dev/null)
 }
 [ "$BACKLANES_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] || sessions_fill_roles; back_lane_run "${2:-}"; exit 0; }   # `sala watch --back-lanes [--dry-run]` (a real pass tags the rows with no role first; a dry run writes nothing, the rule reads the record for those rows itself)

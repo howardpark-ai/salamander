@@ -447,6 +447,18 @@ def departed(a) -> None:
             print(r["name"])
 
 
+def listed_id(a) -> None:
+    """`yes` when one of the entries is the id, or an 8+ prefix of it, of the arriving session: the one it comes with, or a row's here that lists its conversation."""
+    ids = [a.rid, *(i for i, r in registry(a.sessions).items() if a.uuid in listed(r))]
+    if any(re.fullmatch(r"[0-9a-f-]{8,}", e) and i.startswith(e) for e in a.paths for i in ids):
+        print("yes")
+
+
+def rid(a) -> None:
+    v = (load(a.bundle)[0]["row"] or {}).get("id")
+    print(v if isinstance(v, str) else "")
+
+
 def get(a) -> None:
     v = load(a.bundle)[0].get(a.paths[0])
     print("" if v is None else v)
@@ -544,11 +556,11 @@ def restore(a) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="movebundle.py")
-    verbs = {"pack": pack, "verify": verify, "free": free, "departed": departed, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held,
+    verbs = {"pack": pack, "verify": verify, "free": free, "departed": departed, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held, "listed": listed_id, "rid": rid,
              "flush": lambda a: flush(*a.paths)}
     p.add_argument("cmd", choices=verbs)
     p.add_argument("paths", nargs="*")   # get: the key; flush: the paths
-    for opt in (*WORDS, "out", "bundle", "sessions", "projects", "chat", "uploads", "into", "outbox", "map", "left", "accepted", "was-here"):
+    for opt in (*WORDS, "out", "bundle", "sessions", "projects", "chat", "uploads", "into", "outbox", "map", "left", "accepted", "was-here", "rid"):
         p.add_argument("--" + opt, default="")
     p.add_argument("--from", dest="from_", default="")
     p.add_argument("--max-bytes", type=int, default=0)

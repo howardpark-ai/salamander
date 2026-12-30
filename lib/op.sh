@@ -1266,7 +1266,7 @@ op_shapes() {
   close-shell NAME [--busy]                 ends a tmux session whose panes run no Claude (exact name; refused for the RC session and the caller's own session; --busy for a shell still running something). Needs the owner's words
   move NAME --to MACHINE                    carries an idle session to another machine and resumes it there (salamander move). Needs the owner's words
   forget-row NAME                           drops a pane-map row (and its lane and model rows) whose tmux session is gone. Needs the owner's words
-  rename OLD NEW                            renames the session and its entry on the project's page, and moves the settings (SALA_CHAT_SESSION, SALA_PSET_TARGET, SALA_HELP_SESSION) and the lane, model and sleep history rows that name it. The plan asks stackshot whether NEW is a name its project takes and refuses at queue time with its reason (an unreachable check is not a refusal; the plan says it was not checked)
+  rename OLD NEW                            renames the session and its entry on the project's page, and turns a setting that names it (SALA_CHAT_SESSION, SALA_NO_RELAUNCH and the like) into the session's id and moves the lane, model and sleep history rows. The plan asks stackshot whether NEW is a name its project takes and refuses at queue time with its reason (an unreachable check is not a refusal; the plan says it was not checked)
   lane <lane> <session>… | <lane> --all | default <lane> | fallback <lane>
                                             fallback <lane>: the dormant lane's sessions, default and jobs move to its fallback lane (SALA_LANE_FALLBACK), ONE notice with a line per session and any model change; the watch queues it by itself the moment a lane turns dormant (a monthly usage cap included, until the regain time; a pane mid-turn on such a lane gets one Escape first); nothing moves back unless a person says so
   model <model> [--effort <level>] <session>… | --clear <session>… | <session> <model> [--effort <level>] | <session> --clear
@@ -1638,6 +1638,34 @@ op_shape() {
     fi
     return 0
 }
+# A QUEUED OPERATION IS FOR THE SESSIONS IT WAS QUEUED FOR: the marker holds one `sid=<name> <registry id>` line per named session that was live, and the
+# runner acts only while each name is still that session (a name can be renamed away or taken by another while the operation waits).
+op_sid_lines() {  # <name…> → the sid= lines · 1 the registry cannot be read
+    local n i; sessions_on || return 0
+    for n in "$@"; do i=$(sessions_py pane-id -- "$n" 2>/dev/null) || return 1; [ -z "$i" ] || printf 'sid=%s %s\n' "$n" "$i"; done
+}
+# → the marker's lines · 1 refused, OP_SIDS_WHY. An unreadable registry: a spawn names a session that does not exist yet, and recovery (revive, restore,
+# wake) must stay possible, so it queues marked unverified=1 and runs by name.
+op_queue_sids() {  # <verb> <the sessions it names>
+    OP_SIDS=""; OP_SIDS_WHY=""; local -a t; read -ra t <<< "$2"
+    OP_SIDS=$(op_sid_lines ${t[@]+"${t[@]}"}) || case $1 in
+        spawn) OP_SIDS="" ;;
+        revive|restore|wake) OP_SIDS="unverified=1" ;;
+        *) OP_SIDS_WHY="the session registry cannot be read, so a queued $1 could not be held to the session it names"; return 1 ;;
+    esac
+    [ -z "$OP_SIDS" ] || printf '%s\n' "$OP_SIDS"
+}
+op_same_sessions() {  # <id> → 0 · 1 with OP_SAME_WHY. A marker with no sid= line (queued before) passes
+    local name sid now to; OP_SAME_WHY=""
+    to=""; [ "$(op_val "$1" verb)" != rename ] || to=$(op_vals "$1" arg | grep -v '^-' | sed -n 2p)
+    while read -r name sid; do
+        [ -n "$sid" ] || continue
+        if ! sessions_on || ! now=$(sessions_py pane-id -- "$name" 2>/dev/null); then OP_SAME_WHY="the session registry cannot be read, so sala cannot tell whether '$name' is still the session this was queued for"; return 1; fi
+        [ "$now" != "$sid" ] || continue
+        [ -n "$now" ] || [ -z "$to" ] || [ "$(sessions_py pane-id -- "$to" 2>/dev/null)" != "$sid" ] || continue   # a rename run again after it moved the name
+        OP_SAME_WHY="'$name' is not the session this was queued for (registry id $sid, now ${now:-none}): it was renamed or retired since"; return 1
+    done < <(op_vals "$1" sid)
+}
 op_targets_of() { ( op_shape "$@" >/dev/null 2>&1; echo "$OP_TARGETS" ); }   # <verb> [args…] → the sessions it names (in a subshell: the OP_* of the caller stay)
 op_targets() { local a; mapfile -t a < <(op_vals "$1" arg); op_targets_of "$(op_val "$1" verb)" ${a[@]+"${a[@]}"}; }   # <id> → the same
 op_conflict_with() {  # <verb> <targets> [id to skip] → the id of a queued, running or waiting operation of another verb (or of a spawn) naming one of the sessions; 1 when none
@@ -1900,13 +1928,15 @@ op_main() {
         die "refused: op $c ($(op_line "$c"), from $(op_val "$c" from), $(op_val "$c" state)) names the same session; say the words again once it is done (salamander op --list), or drop it (salamander op --cancel $c)"
     fi
     f="$SALA_OP_DIR/$id.op"
+    if ! op_queue_sids "$verb" "$OP_TARGETS" >/dev/null; then [ -n "$OP_MANDATE_FILE" ] && rm -f "$OP_MANDATE_FILE"; die "refused: $OP_SIDS_WHY; nothing queued"; fi
     { printf 'id=%s\ntime=%s\nfrom=%s\nwords=%s\nverb=%s\n' "$id" "$ep" "$from" "$words" "$verb"
       for c in ${args[@]+"${args[@]}"}; do printf 'arg=%s\n' "$c"; done
       [ "$auto" = 1 ] && printf 'auto=1\n'; [ "$viashell" = 1 ] && printf 'shell=1\n'; [ -n "$OP_AUTO_NAME" ] && { printf 'autospawn=%s\n' "$OP_AUTO_NAME"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$OP_AUTO_RETIRE" ] && { printf 'autoretire=%s\n' "$OP_AUTO_RETIRE"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$nowords" ] && printf 'nowords=%s\n' "$nowords"; [ -n "$ownrow" ] && while IFS= read -r _r; do printf 'ownrow=%s\n' "$_r"; done <<< "$ownrow"   # one per row id (a no-words revive of several sessions: in the order of its --only)
       [ -n "$item" ] && printf 'item=%s\n' "$item"; [ -n "$why" ] && printf 'reason=%s\n' "$why"   # (reason=, not why=: the runner's own why= is the stuck handler's)
+      [ -z "$OP_SIDS" ] || printf '%s\n' "$OP_SIDS"
       [ "$verb" = recycle ] && [ -n "${SALA_OP_NO_VMS:-}" ] && printf 'novms=1\n'   # another machine's fan-out: it goes no further
       printf 'state=queued\n'; } > "$f.tmp" && mv -f "$f.tmp" "$f" || die "could not write $f"
-    op_log "op $id queued by $from: $(op_line "$id")${words:+ — \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+ — $nowords}$([ "$_ad" != 0 ] && printf ' (peer %s)' "$OP_AUTO_PEER")"
+    op_log "op $id queued by $from: $(op_line "$id")${words:+ — \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+ — $nowords}$([ "$_ad" != 0 ] && printf ' (peer %s)' "$OP_AUTO_PEER")$([ "$OP_SIDS" != unverified=1 ] || printf ' (unverified: the session registry cannot be read, so it runs by name)')"
     OP_QUEUED=1
     [ "$_ad" != 0 ] && op_auto_record "$id"
     echo "queued op $id: salamander ${OP_RUN[*]} — from $from${words:+, \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+, $nowords}"
@@ -2182,6 +2212,7 @@ op_run() {  # <id> — the unit's main process
         op_stuck "$id" "it conflicts with queued op $c ($(op_line "$c"), from $(op_val "$c" from)): both name the same session, and the queue runs neither on a guess"; return 0
     fi
     shutting_down && { op_stuck "$id" "a reboot or power-off is under way"; return 0; }
+    op_same_sessions "$id" || { op_say "$id" "stuck — $OP_SAME_WHY"; op_finish "$id" stuck "$OP_SAME_WHY; nothing was done"; op_auto_release "$id"; return 0; }   # never op_stuck: its helper would run the verb by name
     if [ -n "$(op_val "$id" nowords)" ]; then
         # A retire queued with no words is judged again here, before it ends anything: the session under that name may have been
         # replaced since it was queued. The same checks as at queue time, and the registry row id the marker carries.
@@ -2222,6 +2253,7 @@ op_run() {  # <id> — the unit's main process
         if op_retry_verb "$verb"; then op_finish "$id" stuck "$rw$OP_RETRY_SUFFIX"; else op_stuck "$id" "$rw"; fi
         return 0
     fi
+    op_same_sessions "$id" || { op_say "$id" "stuck — $OP_SAME_WHY"; op_finish "$id" stuck "$OP_SAME_WHY; nothing was done"; op_auto_release "$id"; return 0; }   # asked again: the wait for the lock can last minutes
     [ "$OP_LOCK" = own ] && exec 9>&-
     if [ "${OP_POLICY:-}" = autoretire ] && ! op_auto_bound "${OP_ARGS[0]:-}"; then   # the wait for the lock can last minutes: the session under the name may be another one now, so the identity is asked once more before anything is ended
         flock -u 9 2>/dev/null; exec 9>&-   # the lock given back; op_finish, never op_stuck (its claude -p helper can run salamander retire with none of these checks)
@@ -2359,6 +2391,8 @@ op_rename_wait() {  # <id> <worker pid> — the waiter: the worker ended → don
 op_stuck() {  # <id> <failure> — the one claude -p, then the result
     local id="$1" why="$2" verdict
     op_say "$id" "stuck — $why"
+    # The helper runs sala by NAME, so it gets only an operation whose names are still the sessions it was queued for. Every stuck path comes through here.
+    op_same_sessions "$id" || { op_say "$id" "stuck — $OP_SAME_WHY"; op_finish "$id" stuck "$why — $OP_SAME_WHY; no automatic second try"; return 0; }
     # A no-words retire is never handed to the helper: it runs salamander retire with none of the throwaway checks.
     if [ "$SALA_OP_STUCK" = on ] && [ -z "$(op_val "$id" helper)" ] && [ -z "$(op_val "$id" nowords)" ]; then
         op_put "$id" helper "$(date +%s)"

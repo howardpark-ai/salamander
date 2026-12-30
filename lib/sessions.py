@@ -432,6 +432,46 @@ def find_session(R, ref):  # a registry id, else the live row's name, else a uni
     raise RegistryError("no session '%s' (not an id, not the name of a live session): nothing recorded" % ref)
 
 
+# -- a setting that names a session -------------------------------------------------------------------------------------------
+# A config value that names a session holds its registry id (the whole id, or a unique prefix of 8+ characters) or its name. An id follows the session
+# through a rename, a relaunch and a new conversation; a name is matched as written, so it means whoever holds it now. An alias matches nothing.
+def setting_row(rows, entry):
+    """The live row `entry` addresses BY ID; None for a name (a live row holding the name wins over an id prefix) and for anything else."""
+    if not _hex_prefix(entry or ""):
+        return None
+    live = [r for r in rows.values() if r.get("state") == "live"]
+    if any(r.get("name") == entry for r in live):
+        return None
+    found = [r for r in live if (r.get("id") or "").startswith(entry)]
+    return found[0] if len(found) == 1 else None
+
+
+def cmd_setting(R, a):
+    """For each entry of a setting, the word(s) to compare a session with: an id's session by the name it has now (and its tmux session, when that
+    differs), any other entry as it is."""
+    for entry in a.args:
+        row = setting_row(R.rows, entry)
+        for word in dict.fromkeys([row.get("name"), row.get("pane")] if row else [entry]):
+            if word:
+                print(word)
+
+
+def cmd_live_id(R, a):
+    """The id of the live row named (first name that has one); nothing when none has."""
+    for name in a.args:
+        row = R.live(name, None)
+        if row is not None:
+            print(row["id"])
+            return
+
+
+def cmd_pane_id(R, a):
+    """The id of the live row of one session as sala calls it: by its name, else by its tmux session (an adopted one's differ)."""
+    row = R.live(a.args[0], a.args[0]) if a.args else None
+    if row is not None:
+        print(row["id"])
+
+
 def cmd_record(R, a):
     """An explicit fresh start (the SessionStart hook's clear, resume, start; unpark's resume): the conversation joins the row's grow-only
     list. Idempotent: a conversation the row already lists (any `why`) changes nothing."""
@@ -1603,7 +1643,7 @@ def main():
     p.add_argument("--keep", type=int, default=30)
     p.add_argument("--caller", default="")
     p.add_argument("--machine", default="")
-    p.add_argument("cmd", choices=["import", "left", "dual", "set", "prepare", "abandon", "record", "tag", "list", "resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface", "migrate", "check", "relane", "aliases"])
+    p.add_argument("cmd", choices=["import", "left", "dual", "set", "prepare", "abandon", "record", "tag", "list", "resolve", "setting", "live-id", "pane-id", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface", "migrate", "check", "relane", "aliases"])
     p.add_argument("args", nargs="*")
     p.add_argument("--lane"); p.add_argument("--model"); p.add_argument("--effort")
     p.add_argument("--transcript"); p.add_argument("--why"); p.add_argument("--tmachine", default="")
@@ -1625,11 +1665,11 @@ def main():
         except Exception as e:
             print("sessions aliases: %s" % e, file=sys.stderr)
             return 1
-    if a.cmd in ("resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface"):  # read-only to the letter: not even an error line in sessions.log
+    if a.cmd in ("resolve", "setting", "live-id", "pane-id", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface"):  # read-only to the letter: not even an error line in sessions.log
         try:
             if a.cmd == "record-surface":   # answers from the project record alone: the registry is never opened, so one that is missing, corrupt or unreadable cannot change the answer (spawn's start directory follows it)
                 return cmd_record_surface(a)
-            return {"resolve": cmd_resolve, "transcript": cmd_transcript, "back-names": cmd_back_names, "front-names": cmd_front_names, "back-agent": cmd_back_agent, "project-sessions": cmd_project_sessions, "slack-names": cmd_slack_names}[a.cmd](R.load(), a)
+            return {"resolve": cmd_resolve, "setting": cmd_setting, "live-id": cmd_live_id, "pane-id": cmd_pane_id, "transcript": cmd_transcript, "back-names": cmd_back_names, "front-names": cmd_front_names, "back-agent": cmd_back_agent, "project-sessions": cmd_project_sessions, "slack-names": cmd_slack_names}[a.cmd](R.load(), a)
         except Exception as e:
             print("sessions %s: %s" % (a.cmd, e), file=sys.stderr)
             return 1

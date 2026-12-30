@@ -286,7 +286,7 @@ what every VM keeps), an operation does what it did before. No other verb reache
 - `sala op --plan recycle` lists the VMs and calls none.
 
 ## Panes sala never relaunches
-`SALA_NO_RELAUNCH="<tmux session> …"` (default empty) names sessions managed outside sala, such as a pane launched by
+`SALA_NO_RELAUNCH="<tmux session or registry id> …"` (default empty) names sessions managed outside sala, such as a pane launched by
 hand with an environment sala does not know, which sala's launch line would bring back without it (a lane sala knows
 is recorded and kept instead: *Lanes* above; `sala lane` refuses such a session by name and leaves it out of `--all`). Every path
 that relaunches or restores panes leaves such a session alone and says so (`<session>: not relaunched — SALA_NO_RELAUNCH
@@ -319,7 +319,7 @@ sidebar order is its own; only when `SALA_SCOPES` is empty or unset does it read
 "other" and the New session form accepts any scope-shaped name (stackshot is the one that checks it). `/api/config` tells the
 page the list (`scopes`, `defaultScope`). `SALA_BRAND_SUFFIX` is what follows "salamander" in the page's title bar
 (`salamander : <suffix>`, served as `brand` by `/api/config`; at most 40 characters); empty shows "salamander" alone.
-`SALA_HELP_SESSION` names the session the overview's Get Help chip opens (empty: no chip). The web
+`SALA_HELP_SESSION` names the session, by name or registry id, that the overview's Get Help chip opens (empty: no chip). The web
 manifest, the page title and the shipped unit descriptions name no owner, host or domain. sala-web reads `SALA_BRAND_SUFFIX`
 on each page load and each `/api/config` call (not cached), and the scopes from `SALA_SCOPES` or the settings files again when
 the environment or either file's modification time changes, so a change shows without a restart; the title bar's text is in

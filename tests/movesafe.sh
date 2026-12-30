@@ -493,6 +493,29 @@ for list in SALA_NO_RELAUNCH SALA_SHELL_SESSION SALA_RC_SESSION; do
     OUT=$(env "$list=$EVIL" "$BASE/on" 2 "$SALA_BIN" move-recv stage $EVIL $XF < "$BASE/evil.tgz" 2>&1); rc=$?
     [ "$rc" != 0 ] && has "$OUT" "$list" && [ ! -e "$S2/moves-in/$EVIL" ] && ok "and so does stage" || { bad "stage, $list (rc=$rc): $OUT"; unstage; }
 done
+echo "== nor one whose registry id the receiver lists, though its registry has no row for it yet"
+NR=11111111-2222-4333-8444-555555555555
+OUT=$(printf 'uuid=%s\nid=%s\n' "$EU" "$NR" | env "SALA_NO_RELAUNCH=${NR:0:8}" "$BASE/on" 2 "$SALA_BIN" move-recv check $EVIL 2>&1)
+has "$OUT" SALA_NO_RELAUNCH && ok "check refuses it by the id it comes with" || bad "check by id: $OUT"
+RID0=00000000-0000-4000-8000-0000000000ee
+python3 -I -c 'import gzip, io, json, sys, tarfile
+src = tarfile.open(sys.argv[1])
+items = [(m, src.extractfile(m).read()) for m in src.getmembers()]
+meta = json.loads(items[0][1]); meta["row"] = {"id": sys.argv[3], "name": meta["name"], "state": "live", "aliases": [], "transcripts": [{"id": meta["uuid"]}]}
+items[0] = (items[0][0], json.dumps(meta).encode())
+with tarfile.open(sys.argv[2], "w:gz", format=tarfile.GNU_FORMAT) as out:
+    for m, data in items:
+        m.size = len(data); out.addfile(m, io.BytesIO(data))' "$BASE/evil.tgz" "$BASE/evil-row.tgz" "$RID0"
+OUT=$(env "SALA_NO_RELAUNCH=$RID0" "$BASE/on" 2 "$SALA_BIN" move-recv stage $EVIL $XF < "$BASE/evil-row.tgz" 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" SALA_NO_RELAUNCH && [ ! -e "$S2/moves-in/$EVIL" ] && ok "and stage, by the id of its bundle's row" || { bad "stage by id (rc=$rc): $OUT"; unstage; }
+rm -f "${BASE:?}/evil-row.tgz"
+
+echo "== a session the source lists by id is not moved"
+new ni 87 || exit 1
+NID=$(rowid 1 $N-ni)
+OUT=$(env "SALA_NO_RELAUNCH=$NID" "$BASE/on" 1 "$SALA_BIN" move $N-ni --to box-2 --dry-run 2>&1)
+[ -n "$NID" ] && has "$OUT" "would refuse: managed outside sala (SALA_NO_RELAUNCH)" && ok "refused on the source by its id" || bad "source by id '$NID': $OUT"
+drop ni
 EVIL=$N-evil; EU=$(uuid 80)
 
 echo "== what a sender may not choose"

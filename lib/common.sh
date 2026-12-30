@@ -1264,14 +1264,15 @@ pset_tell() {
     # the list first, then the text: an item added in between is sent and told again later, never marked told unsent
     mapfile -t tells < <(set_vals "$id" tell)
     txt=$(_set_locked _pset_tell_text "$id"); [ -n "$txt" ] || return 0
-    if [ -n "${SALA_PSET_TARGET:-}" ]; then
-        _inbox_push "$SALA_PSET_TARGET" "[for ${SALA_OWNER_NAME}]"$'\n'"$txt" || trc=$?
+    local to; to=$(setting_name "${SALA_PSET_TARGET:-}")
+    if [ -n "$to" ]; then
+        _inbox_push "$to" "[for ${SALA_OWNER_NAME}]"$'\n'"$txt" || trc=$?
         if [ "$trc" = 0 ]; then
-            _set_locked _pset_told "$id" "${tells[@]}"; pset_log "set $id: told $SALA_PSET_TARGET about ${#tells[@]} item(s)"; return 0
+            _set_locked _pset_told "$id" "${tells[@]}"; pset_log "set $id: told $to about ${#tells[@]} item(s)"; return 0
         fi
-        pset_log "set $id: $SALA_PSET_TARGET (SALA_PSET_TARGET) could not be told (exit $trc)"
+        pset_log "set $id: $to (SALA_PSET_TARGET) could not be told (exit $trc)"
         if [ "$trc" = 4 ]; then   # the session is live but nothing reached it: not told; the Slack post goes out once, the tick retries the push
-            [ "$(set_val "$id" tellfail)" = 1 ] || sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $SALA_PSET_TARGET did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
+            [ "$(set_val "$id" tellfail)" = 1 ] || sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $to did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
             _set_locked _set_put "$id" tellfail 1; pset_log "set $id: ${#tells[@]} item(s) NOT delivered, kept open (not counted as told)"; return 0
         fi
     fi
@@ -1962,11 +1963,13 @@ except Exception: pass' 2>/dev/null
 # RL_LINE (the mandate line, one line cut at 200 characters: the first line of the owner's own instructions for the session when its mandate file has them,
 # else where the session came from) · rc 1: RL_WHY says why sala cannot list it
 chat_session_set() { [[ ${SALA_CHAT_SESSION:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }   # → 0 when SALA_CHAT_SESSION names a session (an invalid name counts as empty, as the web UI reads it)
+chat_session_name() { ! chat_session_set || setting_name "$SALA_CHAT_SESSION"; }   # → the chat session's name now; empty with none configured
 one_front_refuse() {  # <session name or empty> [<page key>] → rc 1 and the reason on stderr when SALA_CHAT_SESSION is set and the name is neither that session nor the front agent the roster gives the project's board (no page key: the default board's): a board has one front agent, a project's lead is --role back. A roster that cannot say leaves the setting alone to decide
     chat_session_set || return 0
-    [ "${1:-}" = "$SALA_CHAT_SESSION" ] && return 0
+    local chat; chat=$(chat_session_name)
+    [ "${1:-}" = "$chat" ] && return 0
     [ -n "${1:-}" ] && [ "$(roster_run python3 -I "$SALA_ROSTER_PY" board-front ${2:+"$2"} 2>/dev/null)" = "$1" ] && return 0
-    echo "refused: SALA_CHAT_SESSION=$SALA_CHAT_SESSION is set, so only $SALA_CHAT_SESSION or the board's front agent may take --role front; a project's lead is --role back" >&2
+    echo "refused: SALA_CHAT_SESSION=$SALA_CHAT_SESSION is set, so only $chat or the board's front agent may take --role front; a project's lead is --role back" >&2
     return 1
 }
 rename_side_hub() {  # <OLD> <NEW> → rc 0: RL_HUB (the side record's project, else its origin agent's) · rc 1: RL_WHY says why not. Reads no stackshot record.
@@ -2104,7 +2107,7 @@ record_file_r() {
 export SALA_ROSTER_FILE SALA_ROSTER_MAX_AGE   # lib/roster.py reads them from its environment, and the config file may set them without export
 roster_run() {  # <command ...> → runs it with the settings lib/roster.py reads, which this shell does not all export
     local c chat=""; c=$(stackshot_client 2>/dev/null) || c=""
-    ! chat_session_set || chat=$SALA_CHAT_SESSION   # an invalid value counts as empty
+    chat=$(chat_session_name)   # an invalid value counts as empty
     SALA_STACKSHOT_CLIENT=$c SALA_STATE_DIR=$SALA_STATE_DIR SALA_LOG_DIR=$SALA_LOG_DIR SALA_ROLES_FILE=$SALA_ROLES_FILE SALA_CHAT_SESSION=$chat "$@"
 }
 record_file() {  # <projects|roles> [--file-only] → stdout the path (see record_file_r); the rc is its rc
@@ -2269,7 +2272,7 @@ agent_gate_exempt() {  # <name> <side 0|1> <generated 0|1> [<no role 0|1>] → r
 # record names it as its front or back (the roster's `fields`): they are on no project's agents map. The spawn gate and the unregistered-agent watch ask here.
 : "${SALA_MEMBER_AGENTS:=}"
 member_agent_side() {  # <name> → rc 0: stdout front|back · 3 not one of the member's agents · 1 the record cannot answer (stdout: why)
-    [ -n "${1:-}" ] && [[ " $SALA_MEMBER_AGENTS " == *" $1 "* ]] || return 3
+    [ -n "${1:-}" ] && setting_has "$SALA_MEMBER_AGENTS" "$1" || return 3
     roster_run python3 -I "$SALA_ROSTER_PY" board-side "$1"
 }
 # THE BOARD'S OWN AGENTS ON NO PROJECT: the board's record names a front and a back agent (the roster's `fields`), and either may be on no project's agents map. Such an agent
@@ -2437,9 +2440,8 @@ for n in order:
 sys.exit(3 if listed else 2)' "$@"
 }
 # A RENAME MOVES THE SETTINGS AND THE HISTORY THAT NAME THE SESSION (`sala rename`, step 3; lib/rename.sh). Two things outside the state tables still carry OLD after the tables followed:
-# (1) the config values SALA_CHAT_SESSION, SALA_PSET_TARGET and SALA_HELP_SESSION: a session that is one of them keeps its role only if the value follows, else the chat/pset/help
-# routes point at a name no pane has; (2) the history logs lanes.log, models.log and sleep.log (and sleep.log.1), whose third column is the session: "what happened to this session" read by NEW
-# must find OLD's rows. Only a value equal to OLD, and only rows whose column 3 is exactly OLD, move (OLD=a never touches a-b). Each file is rewritten through a temp file beside it and `mv` (the
+# (1) the config settings that name sessions (rename_config_move's list): an entry written as OLD would name nobody, so it is turned into the session's registry id (SALA_CHAT_SESSION into NEW: hooks and jobs outside sala compare it by name); (2) the history logs lanes.log, models.log and sleep.log (and sleep.log.1), whose third column is the session: "what happened to this session" read by NEW
+# must find OLD's rows. Only an entry equal to OLD, and only rows whose column 3 is exactly OLD, move (OLD=a never touches a-b). Each file is rewritten through a temp file beside it and `mv` (the
 # config keeps its mode, a symlinked config is followed to its target); a file with nothing to move is not touched, so a second run is a no-op. Appends that land during the rewrite can be lost
 # (the logs are appended without a lock): the rewrite is one pass over a small file. A watch or web process that has the setting exported in its environment follows at its next start, not now.
 # rename_history_move <OLD> <NEW> <count|apply> → one line "<file>: <n>" a file with rows for OLD (stdout; count writes nothing); rc 1 when a file could not be rewritten
@@ -2470,32 +2472,42 @@ if n: print("%s: %d" % (os.path.basename(path), n))' "$1" "$2" "$3" "$f" || rc=1
     done
     return "$rc"
 }
-# rename_config_move <OLD> <NEW> <count|apply> → the NAMES (never the values) of the settings it moves, one a line; rc 1 when the config could not be rewritten
+# rename_config_move <OLD> <NEW> <count|apply> → the NAMES (never the values) of the settings it moves, one a line; rc 1 when the config could not be rewritten.
+# An entry that is OLD becomes the session's registry id, which no later rename has to follow; with no registry row to take one from, it becomes NEW.
+# The row is OLD's before the rename and NEW's after it, so the count and the apply find the same one.
 rename_config_move() {
-    local c=${SALA_CONFIG:-$HOME/.config/salamander/config}
+    local c=${SALA_CONFIG:-$HOME/.config/salamander/config} id=""
     [ -f "$c" ] || return 0
-    python3 -I -c '
+    ! sessions_on || id=$(sessions_py live-id -- "$1" "$2" 2>/dev/null) || id=""
+    local lock=()   # one rewrite at a time: two renames that read the same file would each write back the other's old entry
+    [ "$3" != apply ] || lock=(_rename_locked "$SALA_STATE_DIR/config-rewrite.lock")
+    ${lock[@]+"${lock[@]}"} python3 -I -c '
 import os, re, sys, tempfile
-old, new, mode, path = sys.argv[1:5]
-path = os.path.realpath(path); names = ("SALA_CHAT_SESSION", "SALA_PSET_TARGET", "SALA_HELP_SESSION"); hit = []; out = []
+old, to, mode, path, new = sys.argv[1:6]
+path = os.path.realpath(path); hit = []
+names = "CHAT_SESSION|PSET_TARGET|HELP_SESSION|NO_RELAUNCH|AGENT_KEY_PANES|IDLE_COMPACT|MEMBER_AGENTS"
+# a quoted list may run over several lines: the closing quote is what ends it
+setting = re.compile(r"^([ \t]*(?:export[ \t]+)?(SALA_(?:" + names + r"))=)(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s\"\x27]*)(?=[ \t\r]*$|[ \t]+#)", re.M)
+def moved(m):
+    value = m.group(3)
+    q = value[:1] if value[:1] in ("\"", "\x27") else ""
+    parts = re.split(r"([\s,]+)", value[len(q):len(value) - len(q)])
+    if old not in parts: return m.group(0)
+    if m.group(2) not in hit: hit.append(m.group(2))
+    word = new if m.group(2) == "SALA_CHAT_SESSION" else to
+    return m.group(1) + q + "".join(word if p == old else p for p in parts) + q
 with open(path, newline="") as fh:
-    for line in fh:
-        for nm in names:
-            m = re.match(r"^(\s*(?:export\s+)?" + nm + r"=)([\"\x27]?)" + re.escape(old) + r"\2(\s+#.*|\s*)$", line.rstrip("\n"))
-            if m:
-                nl = "\n" if line.endswith("\n") else ""
-                line = m.group(1) + m.group(2) + new + m.group(2) + m.group(3) + nl; hit.append(nm); break
-        out.append(line)
+    out = setting.sub(moved, fh.read())
 if hit and mode == "apply":
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".")
     try:
-        with os.fdopen(fd, "w", newline="") as o: o.write("".join(out))
+        with os.fdopen(fd, "w", newline="") as o: o.write(out)
         os.chmod(tmp, os.stat(path).st_mode & 0o7777); os.replace(tmp, path)
     except Exception:
         try: os.unlink(tmp)
         except OSError: pass
         sys.exit(1)
-for nm in hit: print(nm)' "$1" "$2" "$3" "$c"
+for nm in hit: print(nm)' "$1" "${id:-$2}" "$3" "$c" "$2"
 }
 # THE RENAME'S NAME CHECK (`sala rename`, its dry run and so `sala op --plan rename`): stackshot's `post project-agent-rename` refuses a NEW whose form or prefix the project does not take, or that clashes
 # with another project's agent, with a 400 or 409 only AFTER the operation was queued and the pane typed into. The same three checks are in `get agent-name` (codes format, prefix, clash), a pure read,
@@ -2975,11 +2987,23 @@ stale_panes() {
 # and the reboot leave it alone), the revive sweep drops it without a summary row, `spawn --list` and the lane lists leave it
 # out, and `adopt` refuses it.
 is_shell_session() { [ -n "$1" ] && [ "$1" = "${SALA_SHELL_SESSION:-}" ]; }   # <tmux session>
-no_relaunch() { [ -n "$1" ] || return 1; is_shell_session "$1" && return 0; case " ${SALA_NO_RELAUNCH//[$'\t\n']/ } " in *" $1 "*) return 0;; esac; is_sleeping "$1"; }   # <tmux session> (a sleeping session counts: its claude ended on purpose, THE SLEEPING SESSIONS below)
+no_relaunch() { [ -n "$1" ] || return 1; is_shell_session "$1" && return 0; no_relaunch_listed "$1" || is_sleeping "$1"; }   # <tmux session> (a sleeping session counts: its claude ended on purpose, THE SLEEPING SESSIONS below)
+no_relaunch_listed() {  # <tmux session> → 0 when SALA_NO_RELAUNCH holds it, or may: with an id in it and no readable registry, every session is left alone, and says so
+    local rc=0; setting_has "$SALA_NO_RELAUNCH" "$1" || rc=$?
+    [ "$rc" != 2 ] || [ -n "${_SALA_NR_SAID:-}" ] || { _SALA_NR_SAID=1; echo "⚠ $(no_relaunch_unread)" >&2; }
+    [ "$rc" != 1 ]
+}
+no_relaunch_unread() { echo "SALA_NO_RELAUNCH holds a session id and the session registry ($SALA_SESSIONS_FILE) cannot be read, so every session is left alone"; }
 # no_relaunch_fix <tmux session> <advice for a session in SALA_NO_RELAUNCH>: the closing words of a refusal. The shell session is not
 # in SALA_NO_RELAUNCH (it is sala's own), so "take it out of SALA_NO_RELAUNCH" would send the reader to a list it is not on.
 no_relaunch_fix() { if is_shell_session "$1"; then echo "it is sala's own shell session (SALA_SHELL_SESSION), not a Claude session"; elif is_sleeping "$1"; then echo "it is sleeping: its claude ended on purpose, so there is nothing to relaunch"; else echo "$2"; fi; }   # <tmux session> <advice>
-no_relaunch_line() { if is_shell_session "$1"; then echo "$1: not relaunched — the web UI's shell, not a Claude session"; elif is_sleeping "$1"; then sleeping_line "$1"; else echo "$1: not relaunched — SALA_NO_RELAUNCH (managed outside sala)"; fi; }   # <tmux session>
+no_relaunch_line() {  # <tmux session>
+    local rc=0
+    if is_shell_session "$1"; then echo "$1: not relaunched — the web UI's shell, not a Claude session"; return; fi
+    if is_sleeping "$1"; then sleeping_line "$1"; return; fi
+    setting_has "$SALA_NO_RELAUNCH" "$1" || rc=$?
+    if [ "$rc" = 2 ]; then echo "$1: not relaunched — $(no_relaunch_unread)"; else echo "$1: not relaunched — SALA_NO_RELAUNCH (managed outside sala)"; fi
+}   # <tmux session>
 # THE SLEEPING SESSIONS (stage 1: the predicate and every exclusion; nothing yet puts a session to sleep or wakes one, a marker is made by hand).
 # A session that has been idle a long time may SLEEP: its claude process ends, its tmux session and its pane-map row stay, and a later wake
 # resumes the conversation by its id. The record is one marker file per conversation, $SALA_SLEEP_DIR/<conversation uuid>, holding one line,
@@ -5001,6 +5025,27 @@ sessions_py() {  # <command> [args…] → sessions.py's exit status; stdout and
     ${t[@]+"${t[@]}"} python3 "$SALA_SESSIONS_PY" --file "$SALA_SESSIONS_FILE" --log "$SALA_SESSIONS_LOG" --history "$SALA_SESSIONS_HISTORY" \
         --keep "$SALA_SESSIONS_KEEP_DAYS" --caller "${SALA_LEDGER_CALLER:-$(lock_who 2>/dev/null)}" --machine "$(sessions_machine)" "$@"
 }
+# A SETTING THAT NAMES A SESSION holds its registry id or its name (lib/sessions.py setting_row is the one rule). These are how the shell reads one: an id
+# becomes the name its session has now, so everything after compares names. Resolved at each use, never kept: a rename changes the answer.
+# A REGISTRY THAT CANNOT BE READ leaves an id unresolved (status 2): a setting that grants something then grants nothing by it, a setting that
+# protects a session (SALA_NO_RELAUNCH, no_relaunch_listed) protects.
+setting_names() {  # <entry>… → one word a line: each entry, an id one as its session's name (and tmux session). The registry is read only when an entry could be an id.
+    local e id=""; for e in "$@"; do [[ $e =~ ^[0-9a-f-]{8,}$ ]] && id=1; done
+    [ -n "$id" ] || { printf '%s\n' "$@"; return 0; }
+    [ -s "$SALA_SESSIONS_FILE" ] && sessions_py setting -- "$@" 2>/dev/null && return 0
+    printf '%s\n' "$@"; return 2
+}
+setting_has() {  # <space-separated entries> <name or tmux session> → 0 when an entry names that session · 1 none does · 2 none as written, and the ids cannot be resolved
+    local -a w; local n names rc=1; read -ra w <<< "${1//[$'\t\n']/ }"
+    [ "${#w[@]}" -gt 0 ] && [ -n "${2:-}" ] || return 1
+    names=$(setting_names "${w[@]}") || rc=2
+    while IFS= read -r n; do [ "$n" != "$2" ] || return 0; done <<< "$names"
+    return "$rc"
+}
+setting_name() {  # <value of a one-session setting> → that session's name now; the value itself when it is no live session's id
+    local n; [ -n "${1:-}" ] || return 0
+    IFS= read -r n < <(setting_names "$1"); printf '%s\n' "${n:-$1}"
+}
 sessions_dual_write() {  # <add|adopt|rename|retire> args… — from _ledger_apply, under the map's lock, after its mv; ALWAYS returns 0
     sessions_on || return 0
     local out op="$1" lane="" mr="" model="" effort="" n=""
@@ -5118,7 +5163,7 @@ sessions_record() {  # <id|name> <claude session id> <clear|resume|start> [machi
       sessions_py record "$1" --transcript "$2" --why "$3" ${4:+--tmachine "$4"} ) 6>>"$SALA_SIDECAR.lock"
 }
 sessions_tag() {  # <id|name> [--project P] [--role R] [--surface S] [--project-key P] [--dry-run] | --auto [<id|name>] [--dry-run] — fill project/role of a live row; sessions_py's status. A dry run only reads: no lock
-    local -x SALA_CHAT_SESSION="$(chat_session_set && echo "$SALA_CHAT_SESSION")"   # sessions.py reads it: with it set, tag --role front is refused for any other session but the board's front agent (an invalid value counts as empty)
+    local -x SALA_CHAT_SESSION="$(chat_session_name)"   # sessions.py reads it: with it set, tag --role front is refused for any other session but the board's front agent (an invalid value counts as empty)
     local -x SALA_STACKSHOT_CLIENT="$(stackshot_client 2>/dev/null)" SALA_STATE_DIR="$SALA_STATE_DIR" SALA_LOG_DIR="$SALA_LOG_DIR" SALA_ROLES_FILE="$SALA_ROLES_FILE"   # what that refusal's roster lookup reads (lib/roster.py)
     local ra=() rf; case " $* " in *" --auto "*) record_file_r rf projects || true; ra=(--record "$rf" --record-max-age "$SALA_PROJECT_RECORD_MAX_AGE");; esac   # --auto: the roles come from stackshot's project record (stackshot first, the file copy when it does not answer)
     case " $* " in *" --dry-run "*) sessions_py tag "$@" ${ra[@]+"${ra[@]}"}; return $? ;; esac
@@ -5936,7 +5981,7 @@ lane_args() {
 }
 # ---- a pane's own stackshot agent key (lib/agent_key.py, docs/agent-keys.md; OFF while SALA_AGENT_KEY_MCP_URL is empty) ----
 # The feature is on for a session when the address is set and the session matches SALA_AGENT_KEY_PANES (names or globs, or *). A pane it is on for launches with
-# `--mcp-config <state>/agent-keys/<session>.mcp.json` BESIDE the lane's own file (the flag takes several files; never --strict-mcp-config: the user's own MCP
+# `--mcp-config <state>/agent-keys/<session id>.mcp.json` BESIDE the lane's own file (the flag takes several files; never --strict-mcp-config: the user's own MCP
 # entries stay). The file holds the address and the command that prints the header, never the key. The line is built fresh on every launch, so the flag never stacks.
 : "${SALA_AGENT_KEY_MCP_URL=}" "${SALA_AGENT_KEY_PANES=}"
 agent_key_on() {  # <session> → 0 when the feature is on for the session
@@ -5948,22 +5993,33 @@ agent_key_on() {  # <session> → 0 when the feature is on for the session
         # shellcheck disable=SC2254
         case "$s" in $p) return 0 ;; esac
     done
-    return 1
+    setting_has "${SALA_AGENT_KEY_PANES//,/ }" "$s"   # an entry may be a session's id
 }
-agent_key_file() { printf '%s/agent-keys/%s.mcp.json' "$SALA_STATE_DIR" "$1"; }   # <session> → the pane's MCP config file (the same path as `sala agent-key path`)
+agent_key_id() {  # <session> → the registry id of the live session of the name, which its key files are named by; 1 when the registry tells none
+    local i; sessions_on || return 1
+    i=$(sessions_py pane-id -- "${1:-}" 2>/dev/null) && [ -n "$i" ] && printf '%s' "$i"
+}
+agent_key_stem() {  # <id> → the on-disk stem of its key files, `<board>-<id>` (lib/agent_key.py disk); the bare id when none has a prefix
+    local f; for f in "$SALA_STATE_DIR/agent-keys/"*-"$1".key "$SALA_STATE_DIR/agent-keys/"*-"$1".mcp.json; do
+        [ -e "$f" ] || continue
+        f=${f##*/}; f=${f%.key}; printf '%s' "${f%.mcp.json}"; return 0
+    done
+    printf '%s' "$1"
+}
+agent_key_file() { local i; i=$(agent_key_id "$1") && printf '%s/agent-keys/%s.mcp.json' "$SALA_STATE_DIR" "$(agent_key_stem "$i")"; }   # <session> → its MCP config file (the path of `sala agent-key path`); 1 with no id
 agent_key_args() {  # <session> → " --mcp-config <file>" when the feature is on for it and its key and config file are there; nothing otherwise
     local f; agent_key_on "${1:-}" || return 0
-    [ "${AGENT_KEY_HELD:-}" != "$1" ] || return 0   # a renamed session runs on that file (agent_key_prepare)
-    f=$(agent_key_file "$1")
-    [ -r "$f" ] && [ -r "${f%.mcp.json}.key" ] && lane_plain_path "$f" && printf ' --mcp-config %s' "$f"
+    [ "${AGENT_KEY_HELD:-}" != "$1" ] || return 0   # a renamed session runs on this name's key (agent_key_prepare)
+    f=$(agent_key_file "$1") || return 0
+    [ -r "$f" ] && { [ -r "${f%.mcp.json}.key" ] || [[ ${SALA_AGENT_KEY_PLACED:-} =~ ^(1|on|true|yes)$ ]]; } && lane_plain_path "$f" && printf ' --mcp-config %s' "$f"
     return 0
 }
-agent_key_drop() {  # <session> → on retire: revokes the session's key and deletes its files (`sala agent-key revoke`); never fails, never blocks the retire: a failure is one line in the lanes log
-    local s="${1:-}" kf out rc=0; kf="$SALA_STATE_DIR/agent-keys/$s.key"
-    [[ $s =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ -e "$kf" ] || return 0
+agent_key_drop() {  # <session id or name> → on retire: revokes the session's key and deletes its files (`sala agent-key revoke`); never fails, never blocks the retire: a failure is one line in the lanes log
+    local s="${1:-}" out rc=0
+    [[ $s =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ -d "$SALA_STATE_DIR/agent-keys" ] || return 0
     out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key revoke "$s" </dev/null 2>&1) || rc=$?
-    [ "${out##*$'\n'}" != revoked ] || lane_log agent-key "$s" "revoked the key"
-    [ "$rc" = 0 ] || lane_log agent-key "$s" "revoke failed (exit $rc), the key file stays (sala agent-key revoke $s): $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
+    [ "${out##*$'\n'}" != revoked ] || lane_log agent-key "${2:-$s}" "revoked the key"
+    [ "$rc" = 0 ] || lane_log agent-key "${2:-$s}" "revoke failed (exit $rc), the key file stays (sala agent-key revoke $s): $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
 }
 agent_key_prepare() {  # <session> → makes the pane's key and config file when missing, and replaces a key of an earlier session of the name (`sala agent-key ensure` decides); never fails, never blocks a launch: one line in the lanes log, no key text
@@ -6126,6 +6182,8 @@ lane_set_default() {  # <lane>
 # (`salamander lane <lane> <session>`). The list is a plain TSV, one "<session>\t<lane>" row per pinned session, in the state dir
 # beside lanes.tsv (SALA_LANE_PINS overrides the path); a line starting with # is a comment. It ships absent, so nothing is pinned
 # until the operator pins one (`salamander lane pin <session> <lane>`, `lane unpin <session>`, `lane pins`, or by editing the file).
+# A pin is the SESSION's, not the name's: a row is "<session>\t<lane>\t<registry id>", and it does not hold a later session that took the name. A row with
+# no id (written by hand, or before) holds the session of the name and is stamped with its id. An unreadable registry leaves every pin in force.
 # The lane in a row is the lane the session is held on: a session with no row of its own in lanes.tsv launches there, not on the
 # default, so a change of the default never re-homes it. A row in lanes.tsv (an explicit move) still wins over the pin.
 #
@@ -6139,7 +6197,19 @@ lane_set_default() {  # <lane>
 # A move that names the session (`lane <lane> <session>`) does not call these to skip it; it says pinned_moving_note once and moves.
 : "${SALA_LANE_PINS:=$SALA_STATE_DIR/lane-pins.tsv}"
 _lane_pin_row_r() { printf -v "$1" %s ""; case "${2:-}" in ""|"#"*) return 0;; esac; [ -r "$SALA_LANE_PINS" ] && _tsv_row_r "$1" "$SALA_LANE_PINS" "$2"; return 0; }   # <var> <session> → its row, or nothing
-_lane_pin_raw_r() { local _row; printf -v "$1" %s ""; _lane_pin_row_r _row "${2:-}"; [ -n "$_row" ] || return 0; if [[ $_row == *$'\t'* ]]; then _row=${_row#*$'\t'}; else _row=""; fi; _row=${_row%%$'\t'*}; _row=${_row//[$' \r']/}; _lane_norm_r _row "$_row"; printf -v "$1" %s "${_row:-?}"; }   # <var> <session> → the pinned lane ("?" for a row naming none), nothing when not pinned
+_lane_pin_raw_r() { local _row; printf -v "$1" %s ""; _lane_pin_row_r _row "${2:-}"; [ -n "$_row" ] && _lane_pin_mine "$2" "$_row" || return 0; if [[ $_row == *$'\t'* ]]; then _row=${_row#*$'\t'}; else _row=""; fi; _row=${_row%%$'\t'*}; _row=${_row//[$' \r']/}; _lane_norm_r _row "$_row"; printf -v "$1" %s "${_row:-?}"; }   # <var> <session> → the pinned lane ("?" for a row naming none), nothing when not pinned
+_lane_pin_id_r() { local _p=""; if [[ $2 == *$'\t'*$'\t'* ]]; then _p=${2#*$'\t'*$'\t'}; _p=${_p%%$'\t'*}; _p=${_p//[$' \r']/}; fi; printf -v "$1" %s "$_p"; }   # <var> <row> → the id it carries, or nothing
+_lane_pin_mine() {  # <session> <row> → 1 only when the registry says the row's session is not the one that has the name now
+    local _id _now; _lane_pin_id_r _id "$2"
+    _now=$(agent_key_id "$1") || return 0
+    [ -z "$_id" ] || { [ "$_id" = "$_now" ]; return; }
+    command -v flock >/dev/null 2>&1 || return 0
+    ( flock -n 3 || exit 0; _lane_pin_stamp "$1" "$_now" ) 3>>"$SALA_LANE_PINS.lock"; return 0   # -n: a caller that holds the lock already stamps it another time
+}
+_lane_pin_stamp() {  # <session> <id>: the id onto the session's row that has none, in place
+    local t="$SALA_LANE_PINS.t.${BASHPID:-$$}"
+    awk -F'\t' -v OFS='\t' -v s="$1" -v i="$2" '$1==s && $3=="" {$3=i} {print}' "$SALA_LANE_PINS" > "$t" && mv -f "$t" "$SALA_LANE_PINS" || rm -f "$t"
+}
 _lane_pin_lane_r() { local _p; printf -v "$1" %s ""; _lane_pin_raw_r _p "${2:-}"; if lane_known "$_p"; then printf -v "$1" %s "$_p"; fi; return 0; }   # <var> <session> → the pinned lane when it is a lane sala knows (the one a launch may use), else nothing
 lane_pin_of() { local _p; _lane_pin_raw_r _p "${1:-}"; [ -z "$_p" ] || printf '%s\n' "$_p"; return 0; }
 lane_is_pinned() { local _p; _lane_pin_raw_r _p "${1:-}"; [ -n "$_p" ]; }
@@ -6149,15 +6219,21 @@ PIN_MOVE=(); PIN_SKIP=()
 lane_pins_split() { PIN_MOVE=(); PIN_SKIP=(); local s; for s in "$@"; do if lane_is_pinned "$s"; then PIN_SKIP+=("$s"); else PIN_MOVE+=("$s"); fi; done; return 0; }
 _lane_pin_locked() { tsv_locked "$SALA_LANE_PINS" "lanes: the pin list's" "$@"; }
 _lane_pin_put() {  # <session> <lane>: replace the session's row (comments and other rows kept)
-    tsv_table "$SALA_LANE_PINS" put "$1" "$1"$'\t'"$2" || { echo "lanes: could not write $SALA_LANE_PINS" >&2; return 1; }
+    local id; id=$(agent_key_id "$1") || id=""
+    tsv_table "$SALA_LANE_PINS" put "$1" "$1"$'\t'"$2${id:+$'\t'$id}" || { echo "lanes: could not write $SALA_LANE_PINS" >&2; return 1; }
     lane_log pin "$1" "pinned to $2"
 }
 _lane_pin_del() {  # <session>
-    lane_is_pinned "$1" || return 0
+    local row; _lane_pin_row_r row "$1"; [ -n "$row" ] || return 0
     tsv_table "$SALA_LANE_PINS" del "$1" || return 1
     lane_log unpin "$1" "pin removed"
 }
-_lane_pin_mv() { local l; l=$(lane_pin_of "$1"); [ -n "$l" ] || return 0; _lane_pin_del "$1" && _lane_pin_put "$2" "$l"; }   # <old> <new>
+_lane_pin_mv() {  # <old> <new>: only a row of the renamed session moves
+    local l row id now; l=$(lane_pin_of "$1"); [ -n "$l" ] || return 0
+    _lane_pin_row_r row "$1"; _lane_pin_id_r id "$row"; now=$(agent_key_id "$2") || now=""
+    [ -z "$id" ] || [ -z "$now" ] || [ "$id" = "$now" ] || return 0
+    tsv_table "$SALA_LANE_PINS" del "$1" && _lane_pin_put "$2" "$l"
+}
 lane_pin_set() { lane_known "${2:-}" || return 1; local l; _lane_norm_r l "$2"; _lane_pin_locked _lane_pin_put "$1" "$l"; }   # <session> <lane>
 lane_pin_clear() { [ -r "$SALA_LANE_PINS" ] || return 0; _lane_pin_locked _lane_pin_del "$1"; }   # <session>
 lane_pin_rename() { [ -r "$SALA_LANE_PINS" ] || return 0; _lane_pin_locked _lane_pin_mv "$1" "$2"; }   # <old> <new> — a renamed session stays pinned
@@ -6495,7 +6571,7 @@ back_lane_pinned_note() {  # → "; skipped (pinned to <lane>): <session>; …" 
 # left alone: its claude ended on purpose, so the move is only its lane row, written by the same `sala op lane` (lib/lane.sh relaunches nothing for a sleeper) and a wake
 # resumes it on that lane (resume_cmd reads the table). Pins, the order, the Fable rule and a dormant target apply to it as to a live one.
 back_lane_left_alone() {
-    is_sleeping "$1" && ! is_shell_session "$1" && { case " ${SALA_NO_RELAUNCH//[$'\t\n']/ } " in *" $1 "*) return 0;; esac; return 1; }
+    is_sleeping "$1" && ! is_shell_session "$1" && { no_relaunch_listed "$1"; return; }
     no_relaunch "$1"
 }
 # back_lane_sleep_note <lane> <name>… → "; N sleeping: recorded only, they wake on the <lane> lane: <names>" for the sleeping ones among the names, nothing when none

@@ -322,6 +322,8 @@ Code: `lib/common.sh` ("THE PINNED SESSIONS"), `lib/lane.sh` (`lane pin`, `lane 
   `<session>` TAB `<lane>` row per pinned session; a line starting with `#` is a comment. It ships absent, so nothing is pinned until
   the owner pins a session. Manage it with `sala lane pin <session> <lane>`, `sala lane unpin <session>` and `sala lane pins`, or edit the file.
   Pinning writes only the list: no pane is touched or relaunched. A renamed session keeps its pin.
+  sala adds the session's registry id as a third column (to a hand-written row when it first reads it), so a later session that takes the
+  name is not pinned; the row stays. While the registry cannot be read, every row holds its name.
 - **What a pin does.** The lane in the row is the lane the session is held on. A session with no row of its own in `lanes.tsv` launches on its
   pin's lane instead of the default, so a change of the default never re-homes it; a row of its own (an explicit move) wins over the pin.
 - **The bulk moves that skip it:** `sala lane <lane> --all`, `sala lane default <lane>`, `sala lane fallback <lane>` (and so the move a

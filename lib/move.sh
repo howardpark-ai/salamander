@@ -203,7 +203,7 @@ mv_memory_dir() { local s=${1//[^A-Za-z0-9]/-}; echo "$SALA_PROJECTS/$s/memory";
 
 # ── the source ────────────────────────────────────────────────────────────────────────────────────────────────────────
 mv_run() {  # <name> <machine> <dry>
-    local name=$1 to=$2 dry=$3 row uuid cwd awake=1 mem why lane ml="" me="" answer caller size spec
+    local name=$1 to=$2 dry=$3 row uuid cwd awake=1 mem why lane ml="" me="" answer caller size spec id=""
     refuse() { if [ "$dry" = 1 ]; then echo "[dry-run] would refuse: $1"; echo "[dry-run] nothing was changed"; exit 1; fi; die "'$name': not moved — $1"; }
     owner_gate_on || refuse "the owner record is off (SALA_OWNER_GATE): without it nothing keeps the two machines from both running the session"
     [ -n "${SALA_MOVE_TRANSPORT:-}" ] || refuse "no transport: SALA_MOVE_TRANSPORT names the command that reaches the other machine"
@@ -212,7 +212,7 @@ mv_run() {  # <name> <machine> <dry>
     caller=$(ancestry_session 2>/dev/null || true); [ -n "$caller" ] || caller=${SALA_OP_FROM:-}
     [ "$name" != "$caller" ] || refuse "it is the session that asks, and a move would end the call that made it"
     [ "$name" != "${SALA_RC_SESSION:-}" ] && ! is_shell_session "$name" || refuse "not a Claude session that sala moves"
-    case " ${SALA_NO_RELAUNCH//[$'\t\n']/ } " in *" $name "*) refuse "managed outside sala (SALA_NO_RELAUNCH)" ;; esac
+    ! no_relaunch_listed "$name" || refuse "managed outside sala (SALA_NO_RELAUNCH)"
     row=$(ledger_row "$name"); [ -n "$row" ] || refuse "not in the pane map"
     IFS=$'\t' read -r _ uuid _ cwd <<< "$row"
     [ -n "$uuid" ] && [ -d "$cwd" ] || refuse "its pane-map row has no conversation or its folder '$cwd' is gone"
@@ -232,7 +232,8 @@ mv_run() {  # <name> <machine> <dry>
     elif [ -d "$mem" ]; then echo "ℹ $mem is not a git checkout: memory is not carried"; fi
     size=$(du -sck "$SALA_PROJECTS"/*/"$uuid".jsonl "$SALA_PROJECTS"/*/"$uuid" 2>/dev/null | tail -1 | cut -f1)
     [ "$to" != "$R_HERE" ] || refuse "$to is this machine"
-    spec=$(printf 'uuid=%s\ncwd=%s\ncommit=%s\nsala=%s\nclaude=%s\nlane=%s\nkb=%s\n' "$uuid" "$cwd" "$(mv_commit_id "$cwd")" "$(mv_commit_id "$SALA_ROOT")" "$(claude_ver)" "$lane" "${size:-0}")
+    ! sessions_on || id=$(sessions_py live-id -- "$name" 2>/dev/null) || id=""
+    spec=$(printf 'uuid=%s\ncwd=%s\ncommit=%s\nsala=%s\nclaude=%s\nlane=%s\nkb=%s\nid=%s\n' "$uuid" "$cwd" "$(mv_commit_id "$cwd")" "$(mv_commit_id "$SALA_ROOT")" "$(claude_ver)" "$lane" "${size:-0}" "$id")
     answer=$(printf '%s\n' "$spec" | mv_send "$to" check "$name") || answer=${answer:-"no $to did not answer"}
     answer=${answer##*$'\n'}
     case "$answer" in "ok "?*) ;; *) refuse "$to: ${answer#no }" ;; esac
@@ -427,14 +428,21 @@ mv_here() {
     HERE=(--name "$1" --sessions "$MV_ROWS" --map "$SALA_SIDECAR" --left "$left" --accepted "$3" --was-here "$was" --keep-free "$MV_KEEP_FREE"
         --projects "$SALA_PROJECTS" --chat "$MV_CHAT" --uploads "$MV_UPLOADS")
 }
-# mv_taken_why <name> <uuid> [ours] → 0 with the reason when this machine has a session of that name, or the conversation. `ours`: the transfer has changed owner,
+# mv_id_listed <uuid> <id it comes with> → 0 when an id in SALA_NO_RELAUNCH is the arriving session's: its row is not live here yet, so the
+# setting cannot be resolved through the registry. The ids known: the one it comes with, and those of the rows here that list its conversation
+mv_id_listed() {
+    local -a w ids=(); local e; read -ra w <<< "${SALA_NO_RELAUNCH//[$'\t\n']/ }"
+    for e in ${w[@]+"${w[@]}"}; do [[ $e =~ ^[0-9a-f][0-9a-f-]{7,}$ ]] && ids+=("$e"); done
+    [ "${#ids[@]}" -gt 0 ] && [ "$(mv_py listed "${ids[@]}" --uuid "$1" --rid "$2" --sessions "$MV_ROWS")" = yes ]
+}
+# mv_taken_why <name> <uuid> [ours] [id it comes with] → 0 with the reason when this machine has a session of that name, or the conversation. `ours`: the transfer has changed owner,
 # so a pane-map row on its conversation, and a tmux session with no claude in it, are what an earlier try left
 mv_taken_why() {
     if ! name_start_ok "$1"; then echo "$NAME_WHY"
     # a name sala never starts here: taken, it would have an owner and no claude, and the move would never settle
     elif [ "$1" = "${SALA_RC_SESSION:-}" ]; then echo "'$1' is its Remote Control server's session there (SALA_RC_SESSION)"
     elif is_shell_session "$1"; then echo "'$1' is its web shell's session there (SALA_SHELL_SESSION)"
-    elif [[ " ${SALA_NO_RELAUNCH//[$'\t\n']/ } " == *" $1 "* ]]; then echo "'$1' is managed outside sala there (SALA_NO_RELAUNCH)"
+    elif no_relaunch_listed "$1" || mv_id_listed "$2" "${4:-}"; then echo "'$1' is managed outside sala there (SALA_NO_RELAUNCH)"
     elif ledger_frozen; then echo "its pane map is frozen"
     elif [ -e "$MV_OUT/$1/journal" ]; then echo "a move of '$1' away from there has not finished (salamander move --settle $1 there)"
     elif [ -n "$(ledger_row "$1")" ] && ! { [ -n "${3:-}" ] && [ "$(sidecar_uuid_for_session "$1")" = "$2" ]; }; then echo "its pane map already has '$1'"
@@ -444,17 +452,17 @@ mv_taken_why() {
 }
 mv_facts() {  # <bundle> → 0 with the B_ variables
     B_UUID=$(mv_py get --bundle "$1" uuid) && B_CWD=$(mv_py get --bundle "$1" cwd) && B_AWAKE=$(mv_py get --bundle "$1" awake) && B_LANE=$(mv_py get --bundle "$1" lane) &&
-        B_MODEL=$(mv_py get --bundle "$1" model) && B_EFFORT=$(mv_py get --bundle "$1" effort)
+        B_MODEL=$(mv_py get --bundle "$1" model) && B_EFFORT=$(mv_py get --bundle "$1" effort) && B_ID=$(mv_py rid --bundle "$1")
 }
 mv_recv_check() {  # <name>, the spec on stdin → `ok <this machine's name on the record>` or `no <why>`
-    local name=$1 k v uuid="" cwd="" commit="" sala="" claude="" lane="" kb=0 free why spec
+    local name=$1 k v uuid="" cwd="" commit="" sala="" claude="" lane="" kb=0 free why spec id=""
     no() { echo "no $*"; exit 1; }
     # the closing dot keeps trailing newlines in the count, and a NUL, which a variable cannot hold, is counted as `?`
     spec=$(head -c "$((MV_SPEC_MAX + 1))" | tr '\0' '?'; echo .); spec=${spec%.}
     [ "$(LC_ALL=C; echo "${#spec}")" -le "$MV_SPEC_MAX" ] || no "the check's input is over $MV_SPEC_MAX bytes"
-    while IFS='=' read -r k v; do case "$k" in uuid) uuid=$v ;; cwd) cwd=$v ;; commit) commit=$v ;; sala) sala=$v ;; claude) claude=$v ;; lane) lane=$v ;; kb) kb=$v ;; esac; done <<< "$spec"
+    while IFS='=' read -r k v; do case "$k" in uuid) uuid=$v ;; cwd) cwd=$v ;; commit) commit=$v ;; sala) sala=$v ;; claude) claude=$v ;; lane) lane=$v ;; kb) kb=$v ;; id) id=$v ;; esac; done <<< "$spec"
     mv_uuid_ok "$uuid" || no "'$uuid' is not a conversation id"
-    why=$(mv_taken_why "$name" "$uuid") && no "$why"
+    why=$(mv_taken_why "$name" "$uuid" "" "$id") && no "$why"
     tmux_server_up || no "its tmux server is not running"
     [ "$sala" = "$(mv_commit_id "$SALA_ROOT")" ] || no "another salamander version"
     [ "$claude" = "$(claude_ver)" ] || no "claude $(claude_ver) there, $claude here"
@@ -499,8 +507,8 @@ mv_recv_stage() {  # <name> <xfer>, the bundle on stdin → its sha256, once it 
     [ -z "$B_LANE" ] || { lane_known "$B_LANE" && lane_check "$B_LANE" >&2; } || refuse_bundle "names a lane that is not ready here"
     [ -z "$B_MODEL" ] || model_valid "$B_MODEL" || refuse_bundle "names a model that is not one"
     case "$B_EFFORT" in ''|-) ;; *) effort_known "$B_EFFORT" || refuse_bundle "names an effort that is not one" ;; esac
-    if [ "$accepted" = 0 ]; then why=$(mv_taken_why "$name" "$B_UUID") && refuse_bundle "is not taken: $why"
-    elif ! mv_is "$d/configured" "$xfer"; then why=$(mv_taken_why "$name" "$B_UUID" ours) && refuse_bundle "is not taken: $why"; fi
+    if [ "$accepted" = 0 ]; then why=$(mv_taken_why "$name" "$B_UUID" "" "$B_ID") && refuse_bundle "is not taken: $why"
+    elif ! mv_is "$d/configured" "$xfer"; then why=$(mv_taken_why "$name" "$B_UUID" ours "$B_ID") && refuse_bundle "is not taken: $why"; fi
     # the record first: a copy with no record of it here is one that was never answered for
     printf 'xfer=%s\nsha=%s\nepoch=%s\nuuid=%s\n' "$xfer" "$sha" "$epoch" "$B_UUID" | mv_keep "$MV_COMING/$name" &&
         mv_flush "$b" && mv -f "$b" "$d/bundle" && mv_flush "$d/bundle" || die "the bundle of '$name' could not be kept"
@@ -532,7 +540,7 @@ mv_recv_finish() {  # <name> <xfer>: install what is staged and resume it
     uuid=$B_UUID
     mv_stop dest-before-install
     if ! mv_is "$d/configured" "$xfer"; then
-        why=$(mv_taken_why "$name" "$uuid" ours) && die "'$name': not installed yet: $why"
+        why=$(mv_taken_why "$name" "$uuid" ours "$B_ID") && die "'$name': not installed yet: $why"
         mv_here "$name" "$uuid" 1 "$b" || die "'$name': what is staged here cannot be installed yet"
         if ! mv_is "$d/installed" "$xfer"; then
             mv_py install --bundle "$b" "${HERE[@]}" || die "'$name': its files could not be written"

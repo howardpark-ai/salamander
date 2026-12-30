@@ -9,6 +9,7 @@
 sessionref.py:find:edge: the one resolver of a typed ref (id, prefix, name, alias)
 sessionref.py:pick:edge: the session a ref names, by id first
 sessionref.py:is_ref:edge: whether a session is the one a ref names, by id first
+config.py:_name_of_id:edge: a setting that names a session by its name, told apart from an id prefix on this machine's live rows
 outboxcore.py:_session_named:edge: the outbox route's name fallback after the id and the alias
 routes_outbox.py:_renamed:edge: tells a client that asked by an old name the current one (renamedTo)
 chatstore.py:_row_named:edge: the registry row a writer's name files under
@@ -27,15 +28,7 @@ app.js:advancedOn:id now, fix pending: the advanced-view setting is stored under
 board.py:_refresh:id now, fix pending: keyed by the board's session name and cached on disk
 chatpage.py:waiting:edge: the board's answer is keyed by session name; its items are read per entry and dealt out by id
 chatrendered.py:_seen:id now, fix pending: a rendered-turns line carries the session's name in its column
-chatstore.py:_last_reply:id now, fix pending: a chat line's from and to hold the session's name
-chatunread.py:_replies:id now, fix pending: a chat line's from holds the session's name
 chatthread.py:entry_answer:edge: `session` is the id the page sent, compared with the row's own id
-outboxcore.py:_release:id now, fix pending: the outbox is filed under the session's name
-outboxcore.py:_track:in-memory: the `track_seen` and `track_deep` maps of the process, keyed by the pump's name
-outboxcore.py:_pump_name:in-memory: the per-name pump lock of the process
-routes_outbox.py:_take_back:id now, fix pending: the outbox entry and the pump lock are keyed by the session's name
-routes_outbox.py:outbox_cancel:id now, fix pending: the outbox entry is read by the session's name
-routes_outbox.py:outbox_edit:id now, fix pending: the outbox entry is read by the session's name
 routes_dialog.py:get_dialog:edge: the typed `?name=` of a window with no registry row, checked by shape and against tmux's own answer
 routes_spawn.py:wake_post:edge: the typed name of POST /api/wake, which must be a sleeper's
 search.py:role_of:id now, fix pending: stackshot's roles are keyed by name; the row's own name and its aliases are tried
