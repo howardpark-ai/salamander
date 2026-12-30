@@ -97,6 +97,24 @@ unsent draft, or corrupt the pane map or the restore point; no tests for wording
 instance and keeps the evidence. The pull request's "Done when" names the run and its verdict; no mutation testing is asked
 for. A journey is not a suite and CI does not run it, so the rules above for suites stay.
 
+## Lint and types before you push
+
+The `lint` job of `.github/workflows/tests.yml` lets what is already in the baselines pass and fails a new finding. Run the same
+two checks before you push, with the tool versions the job pins (they change there first).
+
+Everything outside `web/` (ruff and ShellCheck against `.github/lint-baseline.tsv`), from the repo root:
+
+```
+uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py --base origin/main
+```
+
+The web app (ruff, mypy, tsc and ESLint against `web/tools/lint/baseline.json`), from `web/`:
+
+```
+npm ci --prefix tools/lint --no-audit --no-fund
+uv run --frozen --with ruff==0.17.8 --with mypy==2.5.0 python tools/lint/check.py
+```
+
 ## Where work is recorded
 
 The maintainers' own work is recorded as a pull request. Its description is the public record of the change: what changed,
