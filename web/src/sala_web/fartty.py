@@ -45,6 +45,7 @@ from .appconst import PAGE_CSP
 from .apphelpers import _cross_origin, _err, ui_lang
 from .config import path_prefix
 from .peer_guard import WS_POLICY_CLOSE, is_peer, send_on
+from .request_log import plain_session
 
 log = logging.getLogger("sala_web.fartty")
 
@@ -152,13 +153,13 @@ def routes(settings, owners, collector: PR.Collector, prefs_path: Path) -> list[
             return
         await ws.accept(subprotocol="tty" if "tty" in ws.scope.get("subprotocols", []) else None)
         log.info("forward time=%s host=%s session=%s pid=%d route=WS /api/vmtty status=open",
-                 FT.now(), peer.label, sid, pid)
+                 FT.now(), peer.label, plain_session(sid), pid)
         try:
             updating = FT.UPDATING[await run_in_threadpool(ui_lang, prefs_path)]
             await _relay(ws, owners, collector, peer, user, pid, sid, await tmux_prefix(settings), updating)
         finally:
             log.info("forward time=%s host=%s session=%s pid=%d route=WS /api/vmtty status=closed",
-                     FT.now(), peer.label, sid, pid)
+                     FT.now(), peer.label, plain_session(sid), pid)
             with contextlib.suppress(RuntimeError, WebSocketDisconnect):
                 await ws.close(1000)      # ttyd's page waits for Enter then, and does not come back by itself
 
