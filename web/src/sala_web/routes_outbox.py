@@ -28,6 +28,7 @@ from starlette.routing import Route
 
 from . import chatstore as CST
 from . import clientkind as CK
+from . import movedaway as MA
 from . import moving as MV
 from . import outbox as OB
 from . import sessionref as SR
@@ -161,6 +162,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(400, "a reply to a line is no longer taken: the panel keeps no lines to answer; reload the page")
         if why := MV.why(settings.sala_state_dir, s.name):
             return _err(409, why, why="moving")
+        if vm := await run_in_threadpool(MA.runs_in, settings, s):
+            return _err(409, MA.said(s, vm), why="movedAway", machine=vm)
         try:
             passed = None if is_peer(request.scope) else await _dialog_pass(s, text, paths)
             if passed is not None:
@@ -539,6 +542,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         text, names, _paths = got
         if why := MV.why(settings.sala_state_dir, s.name):     # before the old one is withdrawn
             return _err(409, why, why="moving")
+        if vm := await run_in_threadpool(MA.runs_in, settings, s):
+            return _err(409, MA.said(s, vm), why="movedAway", machine=vm)
         old = st.outbox.get(name, request.path_params["mid"])
         if old is None:
             return _err(404, "no such message")

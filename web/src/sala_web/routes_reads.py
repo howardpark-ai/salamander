@@ -33,7 +33,9 @@ from . import transcript as TR
 from . import usage as USG
 from . import usage_digest as USGD
 from . import vmhosts as VM
+from .apphelpers import _read_prefs
 from .config import sala_setting
+from . import movedaway as MA
 from . import moving as MV
 from .peer_guard import is_peer
 
@@ -68,7 +70,7 @@ class LastAnswer:
 
 async def rows_doc(st, settings, _live_and_sleeping, save: bool = True) -> dict:
     """GET /api/sessions' answer. `save=False` (a peer's ask): the read markers are not touched."""
-    live = await run_in_threadpool(_live_and_sleeping)
+    live = await run_in_threadpool(_listed_here, settings, _live_and_sleeping)
     # the role and project lists as last read, refreshed behind the answer: a queued operation that ended since (or a project the page changed) is waited for
     ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
     r = await st.roles.listed(ended)
@@ -76,54 +78,69 @@ async def rows_doc(st, settings, _live_and_sleeping, save: bool = True) -> dict:
     scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.listed_types(ended))
     # sets each session's "unread_count" and "unread"
     await run_in_threadpool(st.read_state.annotate, scopes, None, save)
-    await run_in_threadpool(mark_moved, scopes, settings.sleep_dir)
     # "groups" is the same projects as a flat list, for clients that predate scopes
     return {"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]], "rolesError": st.roles.last_error}
 
 
-def mark_moved(scopes: list[dict], sleep_dir) -> None:
-    """A sleeper this machine put to sleep for a move into a VM whose chats it serves gets `opensIn`, the VM's name:
-    the page opens its address there. From this machine's move mark alone, nothing another machine says."""
-    hosts = VM.chat_names()
-    for s in (s for sc in scopes for g in sc["groups"] for s in g["sessions"]):
-        if hosts and s.get("sleeping") is not None and (vm := MV.vm_of(sleep_dir, s["sessionId"])) in hosts:
-            s["opensIn"] = vm
+def _listed_here(settings, _live_and_sleeping) -> list[S.Session]:
+    """This machine's sessions as its lists show them: without the sleeping copy of one that runs in a VM."""
+    rows = _live_and_sleeping()
+    gone = MA.gone(settings)
+    return [s for s in rows if s.sleeping is None or s.session_id not in gone]
 
 
 def one_of_each(sessions: list[dict], rows: list[dict]) -> tuple[list[dict], list[dict]]:
     """This machine's `sessions` and other hosts' `rows` with one row a conversation. One awake here stays. A sleeping
-    copy gives way to the host's row: peers.py lets such a row through only for a session released to that host,
-    the chat session living there, or one this machine's move mark names that host for."""
+    copy gives way to the host's row (those gone to a VM are not listed to begin with, _listed_here)."""
     awake = {s["sessionId"] for s in sessions if "sleeping" not in s}
     rows = [r for r in rows if r["sessionId"] not in awake]
     there = {r["sessionId"] for r in rows}
-    released = VM.released() if rows else {}   # released there and awake, its conversation new since
-    moved = [r["name"] for r in rows if "sleeping" not in r and r["name"].lower() in released.get(r["host"], ())]
-    return [s for s in sessions
-            if "sleeping" not in s or (s["sessionId"] not in there and not SR.name_in(s["name"], moved))], rows
+    return [s for s in sessions if "sleeping" not in s or s["sessionId"] not in there], rows
 
 
-def moved_to(settings, ref: str, agent_id: str, rows: list[dict]) -> str | None:
-    """"name@host" when `ref` names a session this machine released, or by its move mark moved, to the host whose row
-    has its conversation, else None. Its sleeping copy need not be here: the registry says which conversations are
-    its own."""
+def moved_to(settings, ref: str, agent_id: str, rows: list[tuple[str, dict]]) -> str | None:
+    """The page's name for the session in a VM that `ref` (a name, an old name or an id) stands for, else None. `rows`
+    are the VMs' lists as (host, row). A session of this machine's leads there only when it is released or move-marked
+    to that VM (or is the chat session living there) and none of it is awake here; a ref this machine has no record of
+    leads to the one VM row that has it as its id."""
     live = S.read_live_sessions(settings)
-    if SR.pick(live, agent_id or ref):
+    if SR.pick(live, agent_id or ref) or any(s.session_id == ref for s in live):
         return None
-    sleeper = SR.pick(S.read_sleeping_sessions(settings, live), agent_id or ref)
-    entry = SR.find(S.load_registry_rows(settings.sala_state_dir / "sessions.json"), ref) or {}
-    name = sleeper.name if sleeper else str(entry.get("name") or "")
-    mine = {t.get("id") for t in entry.get("transcripts") or [] if isinstance(t, dict)}
+    registry = S.load_registry_rows(settings.sala_state_dir / "sessions.json")
+    entry = SR.find(registry, ref) or next(
+        (x for x in registry if any(isinstance(t, dict) and t.get("id") == ref for t in x.get("transcripts") or [])),
+        None)
+    if entry and any(s.agent_id == entry.get("id") for s in live):
+        return None
+    sleepers = S.read_sleeping_sessions(settings, live)
+    sleeper = SR.pick(sleepers, agent_id or ref) or next(
+        (s for s in sleepers if s.session_id == ref or (entry and s.agent_id == entry.get("id"))), None)
+
+    def address(host: str, name: str, sid: str) -> str:
+        # a chat host's session is in the page's own list, another's has a page of its own (static/peers.js)
+        return f"{name}@{host}" if host in VM.chat_names() else f"peer:{host}:{sid}"
+
+    if sleeper is None and entry is None:
+        held = [(h, r) for h, r in rows if ref in (r["sessionId"], r.get("agentId"))]
+        return address(held[0][0], held[0][1]["name"], held[0][1]["sessionId"]) if len(held) == 1 else None
+    name = sleeper.name if sleeper else str((entry or {}).get("name") or "")
+    mine = {t.get("id") for t in (entry or {}).get("transcripts") or [] if isinstance(t, dict)}
     if sleeper:
         mine.add(sleeper.session_id)
     released = VM.released()
-    there = next((r for r in rows
-                  if r["sessionId"] in mine and (name.lower() in released.get(r["host"], ())
-                                                 or MV.vm_of(settings.sleep_dir, r["sessionId"]) == r["host"])), None)
-    # released, awake there and its conversation new since: by name, the row one_of_each hides the sleeping copy for
-    there = there or next((r for r in rows if "sleeping" not in r and SR.name_in(r["name"], [name])
-                           and name.lower() in released.get(r["host"], ())), None)
-    return f"{there['name']}@{there['host']}" if there else None
+    there = next(((h, r) for h, r in rows
+                  if r["sessionId"] in mine and (name.lower() in released.get(h, ())
+                                                 or MV.vm_of(settings.sleep_dir, r["sessionId"]) == h)), None)
+    # released there, its conversation new since: by name
+    there = there or next(((h, r) for h, r in rows
+                           if SR.name_in(r["name"], [name]) and name.lower() in released.get(h, ())), None)
+    if there is None and sleeper and (gone := MA.gone(settings, live).get(sleeper.session_id)):
+        host = gone[0]   # gone there by this machine's own record: by name, or not listed (not reachable)
+        there = next(((h, r) for h, r in rows if h == host and SR.name_in(r["name"], [sleeper.name])),
+                     (host, {"name": sleeper.name, "sessionId": sleeper.session_id}))
+    if there:
+        return address(there[0], there[1]["name"], there[1]["sessionId"])
+    return sleeper.name if sleeper and sleeper.moved_to else None   # in a VM nothing here can ask: its own row says so
 
 
 PEER_FACTS = ("model", "effort", "modelSource", "effortSource", "board", "lane")
@@ -170,7 +187,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
     last_roles, last_roster, last_types = LastAnswer(st.roles.get), LastAnswer(st.roster.get), LastAnswer(st.pages.types)
 
     def _listed() -> tuple[list, dict[str, dict]]:
-        listed = _live_and_sleeping()
+        listed = _listed_here(settings, _live_and_sleeping)
         # a sleeper's lane and model are what its wake will start (sala's own answer: sleep --list --json), never "unknown" and never an alias with no version
         plans = st.wake_plans.latest() if any(s.sleeping is not None for s in listed) else {}
         return listed, plans
@@ -297,7 +314,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
             "credit": credit, "spend": spend, "bedrock": bedrock}
 
 
-def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) -> list[Route]:
+def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, address_rows) -> list[Route]:
     async def list_sessions(request: Request) -> Response:
         doc = await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope))
         if is_peer(request.scope):
@@ -389,7 +406,7 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) ->
     async def get_machines(request: Request) -> Response:
         # the Machines tab (machines.py): stackshot's last reading of the machines' versions, a few small files read at each request
         # (in a thread), never cached, never a call to GitHub or to a machine; a missing file is "no reading yet"
-        out = await run_in_threadpool(lambda: MCH.collect(settings))
+        out = await run_in_threadpool(lambda: MCH.collect(settings, saved_order=_read_prefs(st.prefs_path)["machineOrder"]))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     def chat_in_vm(ref: str, agent_id: str | None) -> str | None:
@@ -410,8 +427,9 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows) ->
         if there := await run_in_threadpool(chat_in_vm, ref, out.get("agentId")):
             out = {**out, "found": True, "state": "live", "name": there}
         else:
-            rows, _errors = await remote_rows(request)
-            if rows and (there := await run_in_threadpool(moved_to, settings, ref, out.get("agentId") or "", rows)):
+            rows = await address_rows(request)   # None: an account that sees no other machine's sessions
+            if rows is not None and (
+                    there := await run_in_threadpool(moved_to, settings, ref, out.get("agentId") or "", rows)):
                 # a moved session is called by its row there
                 out = {**out, "found": True, "state": "live", "name": there}
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
