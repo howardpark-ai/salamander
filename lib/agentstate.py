@@ -24,13 +24,20 @@ not in a turn is sala's own rule (`applies`): stackshot reads the listed subagen
 Settings (heartbeat.sh passes them in HB_AS_*): SALA_AGENT_STATE=off writes and posts nothing; SALA_AGENT_STATE_POST_CMD is the command the file's path is appended to (empty = no post; the default is the stackshot client's `post agent-state --file` with the machine token and STACKSHOT_CLIENT_PASS unset, since a pass opens only the New session form's calls);
 SALA_AGENT_STATE_TIMEOUT is how long that command may run (30 s); SALA_STACKSHOT_CHECKOUT; SALA_AGENT_STATE_TRANSCRIPTS (the roots of Claude Code's transcripts, `:` separated);
 SALA_AGENT_STATE_MAX_BODY (900000 bytes: stackshot refuses a body over 1 MB). A failure to import, write or post logs ONE line per five minutes to
-$SALA_LOG_DIR/salamander-agent-state.log and never fails the heartbeat."""
+$SALA_LOG_DIR/salamander-agent-state.log and never fails the heartbeat.
+
+THE SESSION REPORT (interface 50; SALA_SESSION_STATE=on, off by default) is for a user VM, which posts with an agent key its maker placed (SALA_AGENT_KEY_PLACED),
+and is all such a machine's heartbeat sends: `session_report` and `publish_sessions` below, with `post session-state --file`, the key as the client's
+STACKSHOT_CLIENT_PASS and nowhere else. Every value is one of a fixed list or a time, the session's registry name apart,
+which is taken only in a name's shape; the server refuses a body with any other field or value."""
 from __future__ import annotations
 
 import calendar
+import glob
 import importlib
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -50,6 +57,22 @@ LOG_GAP = 300                  # one log line of a kind per this many seconds
 LOG_NAME = "salamander-agent-state.log"
 STATUS_PANE = {"busy": "turn", "idle": "idle", "shell": "shell"}      # the CLI registry's status → pane; any other status (a dialog open, say) reads unknown, as the audit does
 OFF_WORDS = ("off", "0", "no", "false")
+
+
+# the session report: its values, and its limits
+MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk", "unknown")
+ACTIVITY = {"busy": "working", "waiting": "working", "idle": "idle", "shell": "idle"}     # the CLI registry's status; a sleeper is "asleep", any other status "unknown"
+WINDOWS = ("none", "permission", "question", "other", "unknown")
+REPORT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+CONVERSATION = re.compile(r"[0-9a-fA-F-]{36}")
+REPORT_GAP = 60                # a change is sent at most this often, in seconds
+REPORT_ALIVE = 300             # with no change it is sent this often; a post that failed is not tried again sooner
+REPORT_SLACK = 30              # an unchanged report this close to REPORT_ALIVE goes now: a 5-minute timer's runs are not exactly 300 s apart
+REPORT_LOG = "salamander-session-state.log"
+REPORT_SENT = "salamander-session-state.sent"
+AGENT_KEY = re.compile(r"ssk_[A-Za-z0-9_-]{43}")      # an agent key as the board issues it
+MODE_TAILS = (256 << 10, 4 << 20)     # how much of a transcript's end is read for its last permission mode
+FOOTER_ROWS = 20               # the most non-blank lines taken for a footer under the input box
 
 
 # ---- the snapshot --------------------------------------------------------------------------------------------------------------
@@ -266,10 +289,12 @@ def write_atomic(path: str, text: str) -> None:
             pass
 
 
-def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_NAME, tag: str = "agent-state") -> bool:
+def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_NAME, tag: str = "agent-state", key: str = "", refused: list | None = None) -> bool:
     """Hand the file to stackshot: `cmd` (shell words) with the file's path as its last argument, at most `timeout` seconds (then its process group is killed). Anything but a clean answer is ONE
     log line per five minutes and nothing else: exit status other than 0, a timeout, a command that cannot start, or an answer on stdout that is JSON and says ok is not true (stackshot answers
-    200 {ok, agents}). Returns True only when the command ran and answered cleanly, False for no command or any failure. Never raises. `log_name` and `tag` as in `note`."""
+    200 {ok, agents}). Returns True only when the command ran and answered cleanly, False for no command or any failure. Never raises. `log_name` and `tag` as in `note`.
+    `key`: sent in place of the machine token, in the command's environment alone (STACKSHOT_CLIENT_PASS); it is taken out of whatever is logged.
+    `refused`: gets one entry when the command says the server refused who asked (the client's `[401]` or `[403]`), so a caller with another key can try it."""
     def say(msg: str) -> None:
         note(log_dir, "post", msg, log_name=log_name, tag=tag)
     try:
@@ -279,7 +304,8 @@ def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_
     if not words:
         return False
     try:
-        p = subprocess.Popen(words + [path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+        p = subprocess.Popen(words + [path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
+                             env={**os.environ, "STACKSHOT_CLIENT_PASS": key} if key else None)
     except OSError as e:
         say("not handed to stackshot: the post command cannot start (%s)" % e.__class__.__name__)
         return False
@@ -296,8 +322,12 @@ def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_
             pass
         say("not handed to stackshot: the post command ran longer than %s s and was stopped" % timeout)
         return False
+    if key:
+        out, err = (out or "").replace(key, "***"), (err or "").replace(key, "***")
     tail = " ".join((err or out or "").split())[-160:]
     if p.returncode != 0:
+        if refused is not None and re.search(r"\[40[13]\]", (err or "") + (out or "")):
+            refused.append(p.returncode)
         say("not handed to stackshot: the post command exited %d%s" % (p.returncode, (": " + tail) if tail else ""))
         return False
     try:
@@ -308,6 +338,197 @@ def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_
         say("not handed to stackshot: the answer was not ok (%s)" % " ".join(str(ans)[:120].split()))
         return False
     return True
+
+
+# ---- the session report --------------------------------------------------------------------------------------------------------
+def permission_mode(sid: str, roots: list) -> str:
+    """The permission mode the conversation's transcript records last (a "permission-mode" line or a user line of the main thread), as one of MODES."""
+    if not CONVERSATION.fullmatch(sid or ""):
+        return "unknown"
+    for root in roots:
+        for path in glob.glob(os.path.join(glob.escape(root), "*", sid + ".jsonl")):
+            for tail in MODE_TAILS:
+                try:
+                    with open(path, "rb") as f:
+                        f.seek(max(0, os.fstat(f.fileno()).st_size - tail))
+                        lines = f.read().split(b"\n")
+                except OSError:
+                    return "unknown"
+                for raw in reversed(lines):
+                    if b'"permissionMode"' not in raw:
+                        continue
+                    try:
+                        d = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict) and d.get("type") in ("permission-mode", "user") and not d.get("isSidechain") and "permissionMode" in d:
+                        m = d["permissionMode"]
+                        if m == "manual":      # the CLI's newer name for "default"
+                            return "default"
+                        return m if isinstance(m, str) and m in MODES else "unknown"
+            return "unknown"
+    return "unknown"
+
+
+_CURSOR_ROW = re.compile(r"^[ │┃|]*❯ *[1-9]\. ")
+_OPTION_ROW = re.compile(r"^[ │┃|]*(?:❯ *)?[1-9]\. +")
+_FOOTER = re.compile(r"(?i)esc to (?:cancel|close|go back|exit|dismiss)|enter to (?:select|confirm|continue|submit)|press enter|any key to continue|showing detailed transcript")
+_FREE_ROW = re.compile(r"^[ │┃|]*(?:❯ *)?[1-9]\. +(?:\[[ ✔xX]\] +)?(?:Type something|Chat about this)")
+_ASKS = re.compile(r"^[ │┃|]*(?:Do you want to|Allow )[^?]*\?")
+
+
+def window_kind(screen: str | None) -> str:
+    """The window standing open on a pane's screen (`capture-pane -p` text), as one of WINDOWS. "none" only for a screen that ends in the input box and shows no
+    sign of a window; a screen that cannot be read, or one not recognised, is "unknown"."""
+    if screen is None:
+        return "unknown"
+    lines = [ln.replace("\u00a0", " ").rstrip() for ln in screen.split("\n")]
+    shown = [ln for ln in lines if ln]
+    if not shown:
+        return "unknown"
+    rules = [i for i, ln in enumerate(lines) if ln.startswith("───")]     # column 0: a box quoted in the conversation is indented
+    if len(rules) > 1:
+        top, bottom = rules[-2], rules[-1]
+        first = lines[top + 1]
+        if first.startswith(("❯", "!")) and not _CURSOR_ROW.match(first) and sum(1 for ln in lines[bottom + 1:] if ln) <= FOOTER_ROWS:
+            return "unknown" if any(_CURSOR_ROW.match(ln) or _FOOTER.search(ln) for ln in lines) else "none"
+    footer = " ".join(shown[-2:])
+    cursor = any(_CURSOR_ROW.match(ln) for ln in lines)
+    if not (_FOOTER.search(footer) or (cursor and _OPTION_ROW.match(shown[-1]))):
+        return "unknown"
+    if "enter to select" in footer.lower() and ("n to add notes" in footer or any(_FREE_ROW.match(ln) for ln in lines)):
+        return "question"
+    dialog = lines[rules[-1] + 1:] if rules else lines
+    options = [ln[m.end():] for ln in dialog if (m := _OPTION_ROW.match(ln))]
+    if (any(_CURSOR_ROW.match(ln) for ln in dialog) and any(_ASKS.match(ln) for ln in dialog)
+            and any(re.match(r"Yes\b", o) for o in options) and any(re.match(r"No\b", o) for o in options)):
+        return "permission"
+    return "other"
+
+
+def _descends(pid: int, root: int) -> bool:
+    for _ in range(8):
+        if pid == root:
+            return True
+        try:
+            with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+        if pid <= 1:
+            return False
+    return False
+
+
+def screens(socket: str):
+    """pane (as heartbeat.sh builds it) → its screen's text, or None when it cannot be read: asked of sala's tmux server, and only for a pane whose process runs under
+    that server's pane of that id. A pane parked on a background job shows another conversation: None."""
+    def tmux(*args: str) -> str:
+        return subprocess.run(["tmux", "-S", socket, *args], capture_output=True, text=True, errors="replace", timeout=5, check=True).stdout
+    try:
+        roots = dict(ln.split() for ln in tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}").splitlines())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        roots = {}
+
+    def read(p: dict) -> str | None:
+        m = re.search(r"%\d+$", str(p.get("tmux") or ""))
+        if not m or p.get("parked") or m.group(0) not in roots or not _descends(int(p.get("pid") or 0), int(roots[m.group(0)])):
+            return None
+        try:
+            return tmux("capture-pane", "-p", "-t", m.group(0))
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return read
+
+
+def session_report(rows: list, panes: list, now: float, roots: list, read, moving: str = "") -> dict:
+    """The report: {"schema", "written", "sessions": {name: {"mode", "activity", "since", "window"}}} for this machine's own registered sessions, live or asleep.
+    Left out: a name two rows hold or that is no name, a session with no pane that is not asleep, and a sleeper moved to a VM (`moving`, the move marks: that
+    machine reports it). `since` is when the pane's status last changed, or when it went to sleep: null when neither is recorded."""
+    live = [r for r in rows if isinstance(r, dict) and r.get("state") == "live" and isinstance(r.get("name"), str)]
+    names = [r["name"] for r in live]
+    sessions: dict = {}
+    for r in live:
+        name = r["name"]
+        if names.count(name) > 1 or not REPORT_NAME.fullmatch(name):
+            continue
+        tr = [t.get("id") for t in (r.get("transcripts") or []) if isinstance(t, dict) and t.get("id")]
+        p = find_pane({name}, set(tr), panes)
+        if p:
+            activity = ACTIVITY.get(str(p.get("status") or ""), "unknown")
+            changed = p.get("since")
+            since = int(changed / 1000) if isinstance(changed, (int, float)) and changed > 0 else None
+            window = window_kind(read(p))
+            if p.get("status") == "waiting" and window == "none":      # the CLI says a window is open
+                window = "unknown"
+            mode = permission_mode(p.get("sessionId") or "", roots)
+        elif r.get("sleeping") and not (moving and any(os.path.exists(os.path.join(moving, str(i))) for i in tr)):
+            activity, since, window, mode = "asleep", _iso_epoch(r["sleeping"]), "unknown", "unknown"
+        else:
+            continue
+        sessions[name] = {"mode": mode, "activity": activity, "since": since, "window": window}
+    return {"schema": SCHEMA, "written": int(now), "sessions": sessions}
+
+
+def placed_keys(keys_dir: str) -> list[str]:
+    """The agent keys in `keys_dir` (<name>.key, as the VM's maker placed them), by file name. The board takes the machine from any one. Never printed, written or logged."""
+    keys: list[str] = []
+    if not keys_dir:
+        return keys
+    for path in sorted(glob.glob(os.path.join(glob.escape(keys_dir), "*.key"))):
+        try:
+            with open(path, encoding="ascii") as f:
+                key = f.read(200).strip()
+        except (OSError, ValueError):
+            continue
+        if AGENT_KEY.fullmatch(key):
+            keys.append(key)
+    return keys
+
+
+def publish_sessions(E: dict, letter: str, rows: list, panes: list, mode: str, now: float | None = None) -> str:
+    """The heartbeat's call for the session report: build it and, when it is due, write and post it. Due: REPORT_GAP after the last post when the sessions changed,
+    REPORT_ALIVE after it when they did not or when it failed. With no placed key nothing is built or sent. `mode` run | nopush | dry; only run posts. Returns a count
+    for a dry run, else "". Never raises."""
+    log_dir = E.get("HB_AS_LOGDIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    try:
+        state = E.get("HB_STATE", "")
+        keys = placed_keys(E.get("HB_SS_KEYS", ""))
+        if not state or not keys or mode == "nopush":
+            return ""
+        now = time.time() if now is None else now
+        roots = [os.path.expanduser(x) for x in str(E.get("HB_AS_ROOTS", "")).split(":") if x] or [os.path.expanduser("~/.claude/projects")]
+        doc = session_report(rows, panes, now, roots, screens(E.get("HB_SS_TMUX", "")), E.get("HB_SS_MOVING", ""))
+        if mode == "dry":
+            return "session-state: %d sessions" % len(doc["sessions"])
+        sent = os.path.join(log_dir, REPORT_SENT)
+        try:
+            with open(sent, encoding="utf-8") as f:
+                last = json.load(f)
+            age = now - float(last["at"])
+            changed = bool(last["ok"]) and last["sessions"] != doc["sessions"]
+            wait = REPORT_GAP if changed else REPORT_ALIVE - (REPORT_SLACK if last["ok"] else 0)
+            if 0 <= age < wait:
+                return ""
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        path = os.path.join(state, letter, "session-state.json")
+        write_atomic(path, dump(doc))
+        mark = {"at": now, "ok": False, "sessions": doc["sessions"]}
+        write_atomic(sent, dump(mark))       # before the post: a run that is killed in it still counts as a try
+        try:
+            timeout = float(E.get("HB_AS_TIMEOUT") or 30)
+        except ValueError:
+            timeout = 30.0
+        for key in keys:
+            refused: list = []
+            if post(E.get("HB_SS_CMD", ""), path, timeout, log_dir, log_name=REPORT_LOG, tag="session-state", key=key, refused=refused):
+                write_atomic(sent, dump({**mark, "ok": True}))
+            if not refused:      # sent, or a failure another key would meet too
+                break
+    except Exception as e:      # noqa: BLE001  — nothing here may fail the heartbeat
+        note(log_dir, "error", "not published (%s)" % e.__class__.__name__, log_name=REPORT_LOG, tag="session-state")
+    return ""
 
 
 def publish(E: dict, letter: str, rows: list, panes: list, mode: str) -> str:

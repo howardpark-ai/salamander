@@ -71,6 +71,12 @@
 #                  token, never a pass) when the list changed since the last good post, else every 10 minutes (so stackshot can show the list's age); stackshot's route is its own to build, a 404 until then is one line per five minutes in
 #                  salamander-machines.log and never a failed heartbeat. A list with no machine in it is neither written nor posted. SALA_MACHINES_POST=off skips both. docs/stackshot-contracts.md interface 39: tell the board's main session BEFORE changing it.
 #
+#   session-state.json  (interface 50; only with SALA_SESSION_STATE=on, off by default, on a VM with placed agent keys, SALA_AGENT_KEY_PLACED) {"schema":1,"written":<epoch s>,
+#                  "sessions":{"<name>":{"mode","activity":"working|idle|asleep|unknown","since":<epoch s>|null,"window":"none|permission|question|other|unknown"}}}: lib/agentstate.py
+#                  `session_report`. Posted with `post session-state --file` (SALA_SESSION_STATE_POST_CMD), a placed agent key as the client's STACKSHOT_CLIENT_PASS, at most
+#                  once a minute when the sessions change, else every five minutes; with no key file nothing is sent. With it on, agent-state.json and machines.json are
+#                  still written and NEITHER is posted. docs/stackshot-contracts.md interface 50.
+#
 # Portability: plain bash + python3 + git on the writer; a swept box needs only ssh and a POSIX shell (Linux or macOS) — no
 # salamander, git or python there. Schedule it on the writer: systemd/sala-heartbeat.timer (every 5 min; the SubagentStop hook adds `--agent-state` runs) or
 # launchd/ai.salamander.heartbeat.plist. The Windows side of the sweep (a PowerShell payload, the hub and stackshot pulls, the
@@ -107,6 +113,21 @@ if [ -z "${SALA_MACHINES_POST_CMD+x}" ]; then
     _mp_client=$(stackshot_client 2>/dev/null) || _mp_client=""
     SALA_MACHINES_POST_CMD="${_mp_client:+env -u STACKSHOT_CLIENT_PASS python3 $_mp_client post machines --file}"   # the machine token, never a pass (as for agent state)
     unset _mp_client
+fi
+
+# THE SESSION REPORT (session-state.json, header above; lib/agentstate.py): off by default, and only where the VM's maker placed the agent keys
+# (SALA_AGENT_KEY_PLACED: a box that issues its own keys is no such machine). On, it is all this box's heartbeat posts
+: "${SALA_SESSION_STATE:=off}"
+_ss=off
+case "${SALA_SESSION_STATE,,}" in on|1|yes|true) case "${SALA_AGENT_KEY_PLACED:-}" in 1|[Oo][Nn]|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]) _ss=on ;; esac ;; esac
+SALA_SESSION_STATE=$_ss; unset _ss
+if [ "$SALA_SESSION_STATE" = on ]; then
+    SALA_AGENT_STATE_POST_CMD=""; SALA_MACHINES_POST_CMD=""   # both carry more than the report's values (a subagent's brief, host names and addresses)
+    if [ -z "${SALA_SESSION_STATE_POST_CMD+x}" ]; then
+        _ss_client=$(stackshot_client 2>/dev/null) || _ss_client=""
+        SALA_SESSION_STATE_POST_CMD="${_ss_client:+python3 $_ss_client post session-state --file}"   # lib/agentstate.py gives it the key as STACKSHOT_CLIENT_PASS
+        unset _ss_client
+    fi
 fi
 
 mode=run
@@ -193,6 +214,7 @@ report=$(HB_NOW="$now" HB_STATE="$state" HB_GITMODE="$SALA_HEARTBEAT_GIT" HB_STO
     HB_AS_ON="$SALA_AGENT_STATE" HB_AS_CMD="$SALA_AGENT_STATE_POST_CMD" HB_AS_TIMEOUT="$SALA_AGENT_STATE_TIMEOUT" HB_AS_CHECKOUT="${SALA_STACKSHOT_CHECKOUT/#\~/$HOME}" \
     HB_AS_ROOTS="${SALA_AGENT_STATE_TRANSCRIPTS//\~/$HOME}" HB_AS_MAX_BODY="$SALA_AGENT_STATE_MAX_BODY" HB_AS_LOGDIR="$SALA_LOG_DIR" HB_AS_PY="$SALA_ROOT/lib/agentstate.py" \
     HB_MP_ON="$SALA_MACHINES_POST" HB_MP_CMD="$SALA_MACHINES_POST_CMD" HB_MP_TIMEOUT="$SALA_MACHINES_POST_TIMEOUT" HB_MP_MAX_BODY="$SALA_MACHINES_POST_MAX_BODY" HB_MP_LOGDIR="$SALA_LOG_DIR" \
+    HB_SS_ON="$SALA_SESSION_STATE" HB_SS_CMD="${SALA_SESSION_STATE_POST_CMD:-}" HB_SS_TMUX="$(fleet_socket)" HB_SS_MOVING="$SALA_SLEEP_DIR.moving" HB_SS_KEYS="$SALA_STATE_DIR/agent-keys" \
     HB_MP_NAMES="${SALA_FLEET_NAMES/#\~/$HOME}" HB_MP_FOLLOW="${SALA_MACHINE_FOLLOW_MACHINES/#\~/$HOME}" HB_MP_PY="$SALA_ROOT/lib/machinespost.py" HB_MACHINES_PY="$SALA_ROOT/lib/machines.py" \
     python3 - "$SALA_REG_DIR" <<'PY'
 import json, glob, os, sys, time
@@ -282,6 +304,19 @@ def publish_agent_state(letter, doc, panes):
         print("heartbeat: agent-state not published (%s)" % e.__class__.__name__, file=sys.stderr); return
     if line and dry: print("== " + line, file=sys.stderr)
 
+def publish_session_state(letter, doc, panes):
+    """THE SESSION REPORT (header, session-state.json; docs/stackshot-contracts.md interface 50), off unless SALA_SESSION_STATE. All of it in lib/agentstate.py, which never
+    raises; here only the load."""
+    if E.get("HB_SS_ON") != "on" or not doc: return
+    try:
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("sala_agentstate", E["HB_AS_PY"])
+        mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
+        line = mod.publish_sessions(E, letter, list((doc.get("sessions") or {}).values()), panes, "run" if E["HB_MODE"] == "agentstate" else E["HB_MODE"])
+    except Exception as e:
+        print("heartbeat: session-state not published (%s)" % e.__class__.__name__, file=sys.stderr); return
+    if line and dry: print("== " + line, file=sys.stderr)
+
 def publish_machines(letter):
     """MACHINES (header, machines.json; docs/stackshot-contracts.md interface 39): <live store>/<letter>/machines.json from sala's machine list (lib/machines.py), then handed to stackshot when it changed or
     10 minutes have passed. All of it in lib/machinespost.py, which never raises; here only the load. A dry run prints the counts and nothing else; --no-push writes the file and posts nothing."""
@@ -312,6 +347,7 @@ for f in glob.glob(os.path.join(sys.argv[1], "*.json")):
     try: os.kill(int(pid), 0)
     except PermissionError: pass
     except Exception: continue
+    d["pid"] = int(pid)
     regrows.append(d)
 for d in regrows:
     sid = d.get("sessionId") or ""
@@ -327,7 +363,9 @@ for d in regrows:
                 if not d.get("bridgeSessionId") and j.get("bridgeSessionId"): d = dict(d, bridgeSessionId=j["bridgeSessionId"])
                 break
     panes.append({"ids": [pane0.get("sessionId") or "", sid], "sessionId": sid, "name": pane0.get("name") or "", "kind": pane0.get("kind"), "status": live.get("status") or "",
-                  "at": live.get("statusUpdatedAt") or live.get("updatedAt") or 0})
+                  "at": live.get("statusUpdatedAt") or live.get("updatedAt") or 0,
+                  # the session report's own: when the status changed (never a last write), and whose screen to read
+                  "since": live.get("statusUpdatedAt"), "pid": pane0["pid"], "tmux": pane0.get("tmux"), "parked": bool(pj)})
     sess[sid] = row(d, E["HB_LETTER"], E["HB_URL_TPL"])   # this box's own row: its link template (SESSION LINKS above)
     rn = renames.get(sid)
     if rn and rn.get("to") == sess[sid]["name"]:   # `sala rename` gave it this name: say what it was, for stackshot
@@ -356,7 +394,9 @@ if sd and os.path.isdir(sd):
 # ── --agent-state: the light refresh (the SubagentStop hook, lib/hook.sh): this box's registry and agent-state.json, written and posted, and nothing else —
 # no sweep, no machine.json or sessions.json, no machines post, no git. The shell below the python prints its one line and stops.
 if E["HB_MODE"] == "agentstate":
-    publish_agent_state(E["HB_LETTER"], publish_registry(E["HB_LETTER"]), panes)
+    reg_doc = publish_registry(E["HB_LETTER"])
+    publish_agent_state(E["HB_LETTER"], reg_doc, panes)
+    publish_session_state(E["HB_LETTER"], reg_doc, panes)
     print(json.dumps({"changed": [], "n": len(sess), "fleet": []})); sys.exit(0)
 
 # ── the fleet
@@ -422,6 +462,7 @@ if not E["HB_CVER"]:
 changed = publish(E["HB_LETTER"], me, sess) + changed
 reg_doc = publish_registry(E["HB_LETTER"])   # this box's registry only: a swept box's sessions.json is not reachable from here
 publish_agent_state(E["HB_LETTER"], reg_doc, panes)   # …and so is the agent state: this box's registered agents
+publish_session_state(E["HB_LETTER"], reg_doc, panes)   # …and, on a machine with its own key, the session report
 publish_machines(E["HB_LETTER"])   # …and the machine list: the fleet's machines, as sala reads them
 # RETIRED MACHINES: a letter the names file marks retired keeps no record in the live store: <live store>/<letter>/ goes. One line on stderr per
 # folder removed, silence otherwise; never this box's letter. The git store's copy is the store's own.

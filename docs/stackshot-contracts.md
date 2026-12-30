@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 109
+contract-version: 110
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -378,6 +378,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **109** — Tue Dec 29th 2026. New interface 49: with `SALA_NOTICE_VMS` set, `sala notice add` from a session listed
   in `SALA_NOTICE_VMS_FROM` reads a board's `get state-files` and sends the line to each VM session with `client.py
   message --fyi`. Both verbs exist; nothing changes on stackshot's side.
+- **110** — Wed Dec 30th 2026. New interface 50 (session state): with `SALA_SESSION_STATE=on` (off by default) the heartbeat posts each of this machine's sessions' mode, activity, since and window kind with `client.py post session-state`, and posts neither interface 38 nor interface 39. With the setting off nothing sala sends changes.
 
 ## How each entry reads
 
@@ -444,6 +445,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 45 | May this address sign in? (`POST /client/may-sign-in`, `SALA_SIGNIN_CHECK_URL`; where it is set, the answer decides who may use sala web; the admin pages pass only on `admin`) | sala web → stackshot | unstable (first release) | `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` |
 | 46 | The owner record (`client.py get owners`, `post owner claim` / `rename` / `release` / `set`; which machine may run each session) | sala → stackshot | unstable (first release; off by default) | `tests/owner.sh` (a fake client.py) |
 | 49 | Notices to VMs (`client.py get state-files`, `message --fyi`, from `sala notice add` with `SALA_NOTICE_VMS`) | sala → stackshot | unstable (first release; off by default) | `tests/notice.sh` (a stub client.py) |
+| 50 | Session state (`session-state.json` in the live store, `POST /client/session-state`; `SALA_SESSION_STATE`) | sala → stackshot | unstable (first release; off by default, stackshot's route is being built) | `web/tests/test_session_state.py` (made-up screens, a stub post command) |
 
 ## 1. Heartbeat fleet store
 
@@ -1425,3 +1427,27 @@ Places that name stackshot without coupling to it (no bump when they change): `l
 "Stackshot" as an example), `mod/hooks/register.ts:91` (a comment; `lib/cue.sh:16` held another until the cue was retired), `web/README.md` (prose),
 `docs/test-coverage.md`, `config.example` comments, and the `web/tests` fixtures that carry board
 URLs on placeholder hosts (`board.example.test` and the like) as sample text.
+
+## 50. Session state
+
+Off unless `SALA_SESSION_STATE=on` and `SALA_AGENT_KEY_PLACED` are both set: a user VM, whose maker placed its agent keys.
+With it on, this is all the heartbeat posts: interfaces 38 and 39 are written on the box and not sent.
+
+- **The post.** `client.py post session-state --file <path>` (`SALA_SESSION_STATE_POST_CMD`) with one of the VM's agent keys
+  (`<sala state>/agent-keys/<name>.key`, by name; on a `[401]` or `[403]` the next one) in place of the machine token: read
+  at each post and given to the client in its environment (`STACKSHOT_CLIENT_PASS`), never on a command line or in a log. With no key file nothing
+  is sent. The server takes the machine from the key; the body names none. It refuses the machine token, a body with any
+  other field or value, and a board whose entry does not set `session_state = true`.
+- **The body.** `{"schema": 1, "written": <epoch s>, "sessions": {"<name>": {"mode", "activity", "since", "window"}}}`.
+  `mode`: `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`, `dontAsk` or `unknown` (the last one the transcript
+  records; `unknown` for any other, and asleep). `activity`: `working` (the CLI's `busy`, and `waiting`), `idle` (`idle`,
+  `shell`), `asleep` or `unknown` (any other
+  status). `since`: epoch seconds or null, when the CLI's status last changed, or when the session went to
+  sleep. `window`: `none`, `permission`, `question`, `other` or `unknown` (read from the pane; `unknown` for a screen that
+  cannot be read or is not recognised, a parked pane and a sleeper).
+- **Which sessions.** This box's live registry rows. Left out: a name two rows hold, a name outside
+  `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a session with no pane that is not asleep, and a sleeper moved to a VM.
+- **When.** At most once a minute when `sessions` changed, else every five minutes (from 270 s, so a 5-minute timer does
+  not miss a beat). A post that failed, an unknown verb or a refusal included, is not tried again for five minutes and
+  costs one line in `salamander-session-state.log`. It goes with a heartbeat run: something has to run one each minute for
+  a change to arrive within a minute.
