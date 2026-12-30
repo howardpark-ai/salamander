@@ -459,6 +459,21 @@ def box_hidden(captured: str) -> tuple[bool, bool]:
             bool(MORE_BELOW_RE.search(plain(lines[bottom]))))
 
 
+CURSOR_AT_END_RE = re.compile(r"\x1b\[(?:[0-9;]*;)?7m[ \u00a0](?:\x1b\[[0-9;]*m)*$")
+
+
+def box_trailing_spaces(captured: str) -> int:
+    """The spaces that end the input box's last row, which input_box strips, without the reverse-video cell of a cursor
+    drawn after them. `capture-pane` keeps them only when that cell follows, so with the cursor elsewhere the answer is 0."""
+    lines = captured.split("\n")
+    used = _used_box(lines)
+    if used is None:
+        return 0
+    raw = lines[used[1] - 1]
+    row = plain(raw).replace("\u00a0", " ")
+    return max(len(row) - len(row.rstrip(" ")) - bool(CURSOR_AT_END_RE.search(raw)), 0)
+
+
 def retry_matches(box_text: str, message: str, above: bool = False, below: bool = False) -> bool:
     """True when the input box's visible text is the message being retried. A box that shows all of its text must
     equal the message. A part counts only on the side the box says is hidden (above and below come from box_hidden):

@@ -13,7 +13,8 @@ queued by Claude Code and answered next.
 The words are typed here, not through the chat's send path, which escapes a leading "/" so that nothing the owner writes
 runs as a command. While it types, it holds the pane's composer lock, which the shell's `tui_send` takes too, so the two
 never type into one box at once. Enter is pressed only when the box holds exactly `/compact`, and a `/compact` that did
-not go in is taken out of the box again, at once or, if the pane draws it late, at a later look.
+not go in is taken out of the box again, at once or, if the pane draws it late, at a later look. When the box does not
+read as expected after the first key of that, it is logged `not_cleared` and left to its owner.
 
 Each trigger and what came of it is a line of `idle-compact.jsonl` in sala's state folder: times, session names and ids,
 token counts and record ids, never a word of a conversation. The file is also the loop's memory across restarts."""
@@ -235,8 +236,9 @@ async def _type_command(settings, pane: str) -> bool:
     return False
 
 
-async def _take_out(settings, pane: str, just_typed: bool) -> bool:
-    """Remove a `/compact` of the loop's own from the box and leave every other character. True when it did.
+async def _take_out(settings, pane: str, just_typed: bool) -> bool | None:
+    """Remove a `/compact` of the loop's own from the box and leave every other character. True when it did, None when
+    no key was pressed, False when the check failed: the caller never tries that box again.
 
     Words typed beside it are kept: the cursor is taken to sit at the end, where typing leaves it, and the
     first Backspace is checked before the other seven, so a cursor elsewhere costs one character at most.
@@ -245,13 +247,14 @@ async def _take_out(settings, pane: str, just_typed: bool) -> bool:
     captured = await T.capture(settings, pane)
     state, text = T.input_box(captured)
     if state != "text" or COMMAND not in text or "\n" in text or any(T.box_hidden(captured)) or T.shell_mode(captured):
-        return False
+        return None
+    drawn = text + " " * T.box_trailing_spaces(captured)     # the cursor moves over these too
+    if not just_typed and drawn.startswith(COMMAND + " "):
+        return None
     if text == COMMAND:
         await T.send_edit_key(settings, pane, "C-u")
         return True
-    if not just_typed and text.startswith(COMMAND + " "):
-        return False
-    head, tail = text.split(COMMAND, 1)
+    head, tail = drawn.split(COMMAND, 1)
     for _ in tail:
         await T.send_edit_key(settings, pane, "Left")
     await T.send_edit_key(settings, pane, "BSpace")
@@ -298,8 +301,10 @@ async def _one(st, settings, s, rows, readiness, name: str, now_ms: int) -> None
     if last.get("event") == "not_typed" and pane and now_ms - last["ts"] < SETTLE_MS:
         async with st.send_locks.setdefault(pane, asyncio.Lock()):
             with _composer(root, pane) as mine:
-                if mine and await _take_out(settings, pane, just_typed=False):
-                    _record(logfile, now_ms, name, "cleared", agent=s.agent_id, record=last["record"], sid=last["sid"])
+                out = await _take_out(settings, pane, just_typed=False) if mine else None
+                if out is not None:
+                    _record(logfile, now_ms, name, "cleared" if out else "not_cleared", agent=s.agent_id,
+                            record=last["record"], sid=last["sid"])
                     return
     if await _quiet(settings, s, now_ms, last.get("record", "")) is None:
         return
@@ -321,8 +326,9 @@ async def _one(st, settings, s, rows, readiness, name: str, now_ms: int) -> None
             _record(logfile, now_ms, name, "trigger", **entry)      # before the keys: a restart never types it twice
             if not await _type_command(settings, pane):
                 _record(logfile, now_ms, name, "not_typed", **entry)
-                if await _take_out(settings, pane, just_typed=True):
-                    _record(logfile, now_ms, name, "cleared", **entry)
+                out = await _take_out(settings, pane, just_typed=True)
+                if out is not None:
+                    _record(logfile, now_ms, name, "cleared" if out else "not_cleared", **entry)
 
 
 async def tick(st, settings, rows, readiness, now_ms: int) -> None:
