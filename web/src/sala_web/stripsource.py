@@ -186,9 +186,10 @@ def _waiting_sends(state_dir: Path, name: str, cache: dict, path: Path) -> list[
         lines = PS.lines_of(state_dir, name, mine)
     if not any(lines.sent):
         return []
-    states = DQ.fold(DQ.send_states(zip(lines.ids, lines.ts, lines.code), CS.released_at(state_dir)), zip(lines.ids, lines.folds))
-    return [{"answer": i, "ids": [i], "mid": "", "text": "", "head": SP.head_of(words), "sent": int(ts / 1000), "pressable": True, "past": False, "release": [i]}
-            for i, ts, words in zip(lines.ids, lines.ts, lines.words) if states.get(i) == DQ.WAITING]
+    states = chatstore.taken_in(DQ.send_states(zip(lines.ids, lines.ts, lines.code, strict=True), CS.released_at(state_dir)),
+                              zip(lines.ids, lines.folds, strict=True), zip(lines.ids, lines.merged, strict=True))
+    return [{"answer": i, "ids": [i], "mid": "", "text": "", "head": SP.head_of(own or words), "sent": int(ts / 1000), "pressable": True, "past": False, "release": [i]}
+            for i, ts, words, own in zip(lines.ids, lines.ts, lines.words, lines.own, strict=True) if states.get(i) == DQ.WAITING]
 
 
 def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, owner: str | None = None) -> tuple[list[dict], frozenset, dict, list] | None:

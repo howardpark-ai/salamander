@@ -12,8 +12,7 @@ THE MESSAGES, in time order.
      A message the chat session sent (`sala chat send`) is drawn whatever started its turn, when the queue shows it (deliveryqueue.send_states): one that waits on
      its "answer ready" row is not drawn (a tap has it written afresh), and one the owner's next message withdrew is
      not drawn at all. One a tap of an earlier version released is drawn where it was sent.
-     A message another send replaced stays where it was sent and is listed in `changed` {uuid: {"by": the uuid of the one in its place, "at": that one's time,
-     "folded": replaced while unread, "waiting": the new one still waits}}: the page folds or marks it (chatstore.changed_sends).
+     A message once drawn is never altered: a correction is a new message (chatstore.write_send). A draft a later send took in is not drawn.
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
      and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
      too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
@@ -335,12 +334,12 @@ def sent_lines(state_dir: Path, session: str, owner: str) -> list[tuple[str, int
     """(id, ts in ms, words as drawn) of each line `sala chat send` wrote that the chat session's thread draws, oldest first, from the live window the thread
     itself reads: what a search matches as that session's messages (search.py)."""
     rows = CS.lines(Path(state_dir), session)
-    queued, changed = CS.send_states(rows, SUP.released_at(state_dir)), CS.changed_sends(rows, SUP.released_at(state_dir))
+    queued, merged = CS.send_states(rows, SUP.released_at(state_dir)), CS.merged_sends(rows, SUP.released_at(state_dir))
     mark = CT._mark_re(owner)
     replaced = SUP.uuids(state_dir)
     out = []
     for ln in _lines(rows, mark):
-        if ln.sent and ln.shown and ln.words and ln.r["id"] not in replaced and _draws(ln.r["id"], queued, changed):
+        if ln.sent and ln.shown and ln.words and ln.r["id"] not in replaced and _draws(ln.r["id"], queued, merged):
             m = _built(ln.r, ln.role, mark)
             if m is not None:
                 out.append((ln.r["id"], ln.ts, _words(m)))
@@ -511,13 +510,12 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
     return _finish({"session": name, "busy": bool(working and CTH.is_open(path, sess.session_id, owner)), "before": _cursor_of(cursor), "start": start}, got, host)
 
 
-def _draws(lid: str, states: dict, changed: dict) -> bool:
-    """Whether the queue leaves the store line `lid` on the screen: a shown send and every line that is no send, and a send folded behind the one that replaced
-    it (chatstore.changed_sends) once it showed or the new one does."""
+def _draws(lid: str, states: dict, merged: dict) -> bool:
+    """Whether the queue leaves the store line `lid` on the screen: a shown send and every line that is no send, and a draft of an earlier version's data
+    (chatstore.merged_sends "draw")."""
     if states.get(lid, DQ.SHOWN) == DQ.SHOWN:
         return True
-    got = changed.get(lid)
-    return bool(got and got["folded"] and got["drawn"])
+    return bool(merged.get(lid, {}).get("draw"))
 
 
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, after, host: str, cache: dict, rest: bool = False,
@@ -533,11 +531,11 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     mark = CT._mark_re(owner)
     rows = CS.lines(Path(state_dir), name) if state_dir is not None else []
     lines = _lines(rows, mark)
-    queued, changed = CS.send_states(rows, SUP.released_at(state_dir)), CS.changed_sends(rows, SUP.released_at(state_dir))
+    queued, merged = CS.send_states(rows, SUP.released_at(state_dir)), CS.merged_sends(rows, SUP.released_at(state_dir))
     replaced = SUP.uuids(state_dir)     # what was written afresh or dropped: never drawn
     for ln in lines:
-        # a send that waits on its ready row, that his message withdrew, or folded and never shown
-        if ln.r["id"] in replaced or not _draws(ln.r["id"], queued, changed):
+        # a send that waits on its ready row, that his message withdrew, or a draft a later send took in
+        if ln.r["id"] in replaced or not _draws(ln.r["id"], queued, merged):
             ln.shown = False
     cut = _cursor(before) if before is not None else None
     if not lines:       # no store line: the transcript alone, as the old path draws it
@@ -641,7 +639,4 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         doc.update(before=back, start=start)
         if before is None:
             doc["offset"] = last_seq
-    if changed:      # every replaced send, not this page's alone: an old message the page already holds is folded or marked by the newest read
-        # a send is drawn under its store id (`_match` gives it no transcript copy), so these are the uuids the page holds
-        doc["changed"] = {old: {"by": c["by"], "at": _iso(c["at"]), "folded": c["folded"], "waiting": c["waiting"]} for old, c in changed.items()}
     return _finish(doc, kept, host)

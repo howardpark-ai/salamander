@@ -14,7 +14,8 @@ usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--interim] [--
   wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
   chat view, is laid out and in view, and the document is visible ($SALA_STATE_DIR/chat-rendered.log; 1 MB, then chat-rendered.log.1).
 
-  send          store one message for the owner's chat; only the chat session may (SALA_CHAT_SESSION). `sala chat send --help` explains every option
+  send          store one message for the owner's chat; only the chat session may (SALA_CHAT_SESSION). A message the chat has shown is never altered:
+                --replaces on one sends a new message that says what it corrects. `sala chat send --help` explains every option
 
   log           the session's rendered messages, oldest first, one line each: date and time, kind (assistant, user or row), id, the first 80 characters.
                 Times are in SALA_TZ (an IANA name), else this machine's own zone. A session with nothing logged prints nothing and exits 0.

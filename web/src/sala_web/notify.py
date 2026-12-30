@@ -45,8 +45,8 @@ SETTINGS (sala's config file, read at every tick, so a change needs no restart):
 NOTHING IS SENT while a sala page is visible on any device (Presence), and what happens then is dropped: the owner is looking. A chat screen
 posts nothing while idle, so before a message goes out its page is asked and has CONFIRM_S to answer that it is visible. During quiet
 hours events are kept and sent as one message when the hours end. A conversation has one notification (the same `tag`, so a newer message
-replaces the older one); each Your move item has its own. A notice whose send another replaced while it was out is sent again under its tag, without sound, with the
-newer one's first line (chatstore.changed_sends). A Your move item that leaves the list has its notice withdrawn (pushwithdraw.py) and
+replaces the older one); each Your move item has its own. A notice whose draft a later send took in while it was out is sent again under its tag, without sound, with the
+newer one's first line (chatstore.merged_sends); a notice of a message the chat showed is left as it was. A Your move item that leaves the list has its notice withdrawn (pushwithdraw.py) and
 rings again if it comes back; a reply's notice is withdrawn once the owner has opened the conversation up to it on any device. A Your move item with no address of its own opens the chat, as a chat reply does:
 when both come within PAIR_S the second arrives without sound.
 
@@ -410,18 +410,18 @@ class Notifier:
         return out
 
     def _replaced_by(self, event: dict) -> dict | None:
-        """A sent reply's notice once another send replaced it (chatstore.changed_sends): that one's first line; None while it stands, or when the store cannot be
-        read. The tap goes to the new send, and while that one waits on its ready row to the folded old one, which leads to it."""
+        """A sent draft's notice once a later send took it in (chatstore.merged_sends): that one's first line; None while it stands, or when the store cannot be
+        read. The tap goes to the new send; while that one waits on its ready row it stays on the old address."""
         if not event.get("send"):
             return None
         name, uuid = event["send"]
         try:
             rows = CS.lines(self.settings.sala_state_dir, name)
-            got = CS.changed_sends(rows, SUP.released_at(self.settings.sala_state_dir)).get(uuid)
+            got = CS.merged_sends(rows, SUP.released_at(self.settings.sala_state_dir)).get(uuid)
         except OSError:
             return None
         new = got and next((d for d in rows if d.get("id") == got["by"]), None)
-        line = first_line(new["body"], owner_name()) if new else ""
+        line = first_line(CS.own_body(new), owner_name()) if new else ""
         if not line:
             return None
         out = {**event, "line": line, "send": [name, got["by"]]}
@@ -687,7 +687,7 @@ class Notifier:
             at = r["ts"] / 1000
             if at < floor or r["id"] in state["done"]:
                 continue
-            line = first_line(r["body"], owner, r["by"])
+            line = first_line(CS.own_body(r), owner, r["by"])      # a correction rings with its new words
             if r["sent"]:
                 if r["queue"] != DQ.SHOWN:
                     continue
