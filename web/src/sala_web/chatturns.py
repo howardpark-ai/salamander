@@ -177,6 +177,39 @@ def from_model(d: dict) -> bool:
     return not d.get("isSidechain") and isinstance(msg, dict) and msg.get("model") != "<synthetic>"
 
 
+# Claude Code's own records (the whole text of an interrupt; how the notice ahead of a local command and the command's
+# local output begin). Here and not in chatthread.py: the store's writers read them under `python3 -I -S`, where no web
+# package is installed.
+_INTERRUPT = re.compile(r"\[Request interrupted by user(?: for tool use)?\]")
+_CAVEAT = "<local-command-caveat>"
+_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>")
+
+
+def _raw(d: dict) -> str:
+    """A user line's own text, cleaned as classify_user cleans it ("" for a tool result: it holds no text block)."""
+    msg = d.get("message")
+    return _clean(_texts(msg.get("content") if isinstance(msg, dict) else None)[0])
+
+
+def _from_cli(d: dict) -> str | None:
+    """What Claude Code itself recorded about an interrupt or a command it ran locally: "interrupt", "output" (the
+    command's local output), "caveat" (the notice it writes ahead of a local command), or None for any other line. Only
+    a line with no origin (nobody sent it) is one."""
+    if d.get("type") == "system":
+        content = d.get("content")
+        local = d.get("subtype") == "local_command" and isinstance(content, str)
+        local = local and content.lstrip().startswith(_OUTPUT)
+        return "output" if local else None
+    if d.get("type") != "user" or d.get("isSidechain") or d.get("origin") is not None:
+        return None
+    text = _raw(d)
+    if d.get("isMeta"):
+        return "caveat" if text.startswith(_CAVEAT) else None
+    if _INTERRUPT.fullmatch(text):
+        return "interrupt"
+    return "output" if text.startswith(_OUTPUT) else None
+
+
 def classify_user(d: dict) -> dict | None:
     """One `user` or queued_command line -> {"by": "human" | "other", "text", "images", "src": {...}, "cont": bool, "ts", "uuid"}, or None for a
     line that is no turn start (a tool result, a sidechain, a compaction stub, a command's own output). "src" (delivered lines) says where
