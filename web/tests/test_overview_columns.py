@@ -48,7 +48,8 @@ new Promise((res) => { const t0 = Date.now(); (function poll() {
 CELLS = """(() => [...document.querySelectorAll("#sp-table tbody tr")].map((tr) => {
   const td = tr.children, tag = (c) => { const t = c.querySelector(".sp-tag"); if (!t) return null;
     const cs = getComputedStyle(t); return { text: t.textContent, cls: t.className, color: cs.color, bg: cs.backgroundColor }; };
-  return { name: td[0].textContent, model: tag(td[4]), modelText: td[4].textContent, warned: !!td[4].querySelector(".sp-warn"),
+  return { name: td[0].textContent, model: tag(td[4]), modelText: td[4].textContent,
+      warned: !!td[4].querySelector(".sp-warn"),
            modelTitle: (td[4].firstElementChild || {}).title || "", effort: tag(td[5]), effortText: td[5].textContent,
            effortMuted: !!td[5].querySelector(".sp-muted") };
 }))()"""
@@ -164,12 +165,15 @@ def test_the_machine_under_a_name_shows_only_where_it_is_not_the_board(served, a
             dict(row("s-host-same", "claude-opus-5-5", "high"), host="vm-c", board="vm-c"),
             dict(row("s-host-other", "claude-opus-5-5", "high"), host="vm-c", board="team-board")]
     browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB.replace(json.dumps(ROWS), json.dumps(rows), 1)})
+    browser.send("Page.addScriptToEvaluateOnNewDocument",
+                 {"source": STUB.replace(json.dumps(ROWS), json.dumps(rows), 1)})
     browser.open(f"{served['url']}/#sessions", dark=True)
     assert browser.evaluate(WAIT_ROWS.replace(f"n === {len(ROWS)}", f"n === {len(rows)}")) == len(rows)
     tags = dict(browser.evaluate("[...document.querySelectorAll('#sp-table tbody tr')].map((tr) => "
-                                 "[tr.querySelector('a').textContent, tr.children[0].querySelector('.hosttag')?.textContent || ''])"))
-    assert tags == {"s-peer-same": "", "s-peer-tag": "", "s-peer-other": "vm-a", "s-host-same": "", "s-host-other": "vm-c"}, tags
+                                 "[tr.querySelector('a').textContent, "
+                                 "tr.children[0].querySelector('.hosttag')?.textContent || ''])"))
+    assert tags == {"s-peer-same": "", "s-peer-tag": "",
+                    "s-peer-other": "vm-a", "s-host-same": "", "s-host-other": "vm-c"}, tags
 
 
 def effort_order(browser) -> list[str]:

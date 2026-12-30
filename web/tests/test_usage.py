@@ -373,7 +373,8 @@ def test_a_second_login_folder_that_links_to_the_first_is_counted_once_and_a_sep
     assert {r[2] for r in got["rows"]} == {"subscription-1", "subscription-3"}               # the separate login's replies carry its fixed lane
 
 
-def test_a_session_on_subscription_1_in_the_directory_it_shares_with_subscription_3_is_not_counted_as_the_third(w, monkeypatch, tmp_path):
+def test_a_session_on_subscription_1_in_the_directory_it_shares_with_subscription_3_is_not_counted_as_the_third(
+    w, monkeypatch, tmp_path):
     shared = tmp_path / "shared"
     folder = shared / "projects" / "-work-other"
     folder.mkdir(parents=True)
@@ -382,10 +383,13 @@ def test_a_session_on_subscription_1_in_the_directory_it_shares_with_subscriptio
         os.utime(folder / f"{sid}.jsonl", (NOW, NOW))
     monkeypatch.setattr(U, "_login_dirs", lambda: {"subscription-3": shared})
     w.registry("example-alpha-recorded", B, lane="subscription-1")
-    live = [SimpleNamespace(session_id=A, name="example-alpha-live", lane="subscription-1")]   # the lane: proc_lane's answer
+    # the lane: proc_lane's answer
+    live = [SimpleNamespace(session_id=A, name="example-alpha-live", lane="subscription-1")]
     got = U.compute(w.settings, live, LANE_ROWS, [], quota(), NOW, w.holder, None, None)
-    assert {r[5]: r[2] for r in got["rows"]} == {"example-alpha-live": "subscription-1", "example-alpha-recorded": "subscription-1",
-                                                 U.UNNAMED: "subscription-3"}   # no record: the folder's lane, never the default
+    assert {r[5]: r[2] for r in got["rows"]} == {"example-alpha-live": "subscription-1",
+                                                 "example-alpha-recorded": "subscription-1",
+                                                 # no record: the folder's lane, never the default
+                                                 U.UNNAMED: "subscription-3"}
 
 
 # ── the endpoint ─────────────────────────────────────────────────────────────
