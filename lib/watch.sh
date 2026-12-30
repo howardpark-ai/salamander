@@ -1363,8 +1363,9 @@ move_settle_tick() {
 # Description=, no X-Model-Lane= or not in git gets one board item (client.py post job-gap open; stackshot moves it by the builder of the repo that owns its script), once per
 # timer and gap, and the item is closed (post job-gap clear) and the record goes when the gap does. One python process per run, reading the unit folders: no systemctl, no model. The same pass
 # runs from sala-unit-gaps.path when a unit file changes. SALA_UNIT_GAPS=off turns it off. Fail-soft: a failure is a log line, never the tick's.
-notice_tick() {   # `sala notice` housekeeping: one python only while a notice or a delivery file is there
-    [ -s "$SALA_STATE_DIR/notices.tsv" ] || [ -d "$SALA_STATE_DIR/notices-seen" ] || return 0
+notice_tick() {   # `sala notice` housekeeping: one python only while a notice, a delivery file or a held line is there
+    [ -s "$SALA_STATE_DIR/notices.tsv" ] || [ -d "$SALA_STATE_DIR/notices-seen" ] ||
+        compgen -G "$SALA_STATE_DIR/held-lines/*" >/dev/null || return 0
     "$SALA_BIN" notice prune >/dev/null 2>&1 || true
 }
 where_tick() { "$SALA_BIN" where --scan >/dev/null 2>&1 || true; }   # the owner's box from the newest ssh-attached tmux client (lib/where.sh); fail-soft

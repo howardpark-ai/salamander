@@ -42,6 +42,20 @@ the first 512 bytes of the hook input with the shell's own `read` and compares `
 deliver`), once. A notice is text any process of this user can write into every session's context, so it carries its sender and
 `--from` is required; `tests/notice.sh` covers it.
 
+## Held notices: a line with nothing to answer starts no turn
+A message pushed into a session's inbox starts a model turn, which ends in a filler reply when there was nothing to do.
+A sender whose line needs no reply marks it (in `lib/op.sh`: `op_tell --no-reply <session> <text>`): for a session that
+is live, the line is kept for its conversation (`lib/notice.py hold`, `<state>/held-lines/<session id>`) and the two
+hooks above attach it to the next real turn as `[sala held, no reply needed] <text>`, oldest first, once. It is keyed by
+the conversation, so a relaunch that resumes it still gets it. A session that is not live, or a hold that fails, gets
+the push as before. Unmarked lines are pushed as before: a stop, an alert, a wake-up, a job failure or anything from a
+person is never marked.
+
+Bounds: 20 lines a conversation and 8000 characters in all (the oldest go, and the block says how many), 2000 characters
+a line, 7 days (the watch's `notice prune` removes the file of a conversation that never came back; `/clear` starts a
+new conversation, so what was held for the old one expires). A sala move does not carry held lines. The one sender
+marked today is the operation queue's "folded into another operation" line.
+
 ## Drain mode: a waiting session starts nothing new
 `salamander hook pre-tool` (PreToolUse, matcher `Bash|Agent|Task|Monitor`; `install.sh` says when the matcher is missing one) is the second half of the
 relaunch-waiting line `post-tool` tells a session once (*Recycle*, `docs/recycle.md`, "Drain mode"). While the flag under `waiting/<session id>` stands, the

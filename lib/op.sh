@@ -1860,7 +1860,10 @@ op_absorb() {  # <id of the recycle about to start> — every queued recycle, an
         op_add "$id" absorbed "op $o ($(op_line "$o")) from $(op_val "$o" from)"
         op_put "$o" state absorbed; op_put "$o" into "$id"; op_put "$o" ended "$(date +%s)"; op_put "$o" result "folded into op $id ($(op_line "$id"))"
         op_log "op $o absorbed into op $id: $(op_line "$o") (from $(op_val "$o" from))"
-        op_tell "$(op_val "$o" from)" "[sala op $o] $(op_line "$o") was folded into op $id ($(op_line "$id")), which runs now and covers it; the result comes as op $id's. (Automatic salamander message from the operation queue; nothing to reply to.)"
+        op_tell --no-reply "$(op_val "$o" from)" "[sala op $o] $(op_line "$o") was folded into op $id "\
+"($(op_line "$id")),"\
+" which runs now and covers it; the result comes as op $id's. (Automatic salamander message from the operation queue;"\
+" nothing to reply to.)"
         op_archive "$o"
     done
 }
@@ -2347,6 +2350,18 @@ op_helper() {  # <id> <failure> → prints the verdict; 0 = done (checked), 1 = 
            op_say "$id" "the claude -p gave no verdict (exit $rc)"; return 1 ;;
     esac
 }
+# <tmux session> <text> → 0 the line is held for the conversation of that session's live claude, which gets it on its
+# next real turn (lib/notice.py hold) · 1 not held
+op_hold() {
+    local pane cpid sid
+    pane=$(tmux list-panes -t "=$1:" -F '#{pane_id}' 2>/dev/null | head -1)   # "=$1:" as in op_push
+    [ -n "$pane" ] || return 1
+    cpid=$(claude_pid_pushable "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null) || return 1
+    [ -n "$cpid" ] || return 1
+    sid=$(registry_field "$cpid" sessionId 2>/dev/null) && [ -n "$sid" ] && [ "$sid" != null ] || return 1
+    SALA_STATE_DIR="$SALA_STATE_DIR" python3 -I -S "$SALA_ROOT/lib/notice.py" hold "$sid" "$2" 2>/dev/null || return 1
+    op_log "held for $1 (conversation ${sid:0:8}): ${2:0:120}"
+}
 op_push() {  # <tmux session> <text> → 0 pushed into that session's inbox · 1 not live here (no pane, no claude under it, no socket) · 2 live, but the push failed
     local s="$1" pane cpid sock
     # "=$s:" (with the colon): list-panes reads a bare "=name" as a window/pane target and falls through to a PREFIX match, so the
@@ -2359,13 +2374,19 @@ op_push() {  # <tmux session> <text> → 0 pushed into that session's inbox · 1
     fi
     return 1
 }
-op_tell() {  # <tmux session> <text> → into that session's inbox when it is live here. A project-name pane that retired
-    # is no longer live, so the reply goes to <session>-main, with the line [for <owner>] first (a front agent takes a message only
-    # then): with SALA_CHAT_SESSION set, only while that one is live with role front; unset, unless its role is back. Nobody told →
-    # one failure line in the op log (the post stands; a third argument replaces those words). A from that is no session (sala-watch, sala-web, "<host> shell") tells
-    # nobody. Always returns 0; OP_TOLD=1 when somebody was told.
+op_tell() {
+    # [--no-reply] <tmux session> <text> → into that session's inbox when it is live here. --no-reply marks a line
+    # with nothing to act on: it is held for the session's next real turn and starts none (op_hold); where it cannot
+    # be held it goes as below. Never for a result, a failure or a stop. A project-name pane that retired is no longer
+    # live, so the reply goes to <session>-main, with the line [for <owner>] first (a front agent takes a message only
+    # then): with SALA_CHAT_SESSION set, only while that one is live with role front; unset, unless its role is back.
+    # Nobody told → one failure line in the op log (the post stands; a third argument replaces those words). A from
+    # that is no session (sala-watch, sala-web, "<host> shell") tells nobody. Always returns 0; OP_TOLD=1 when
+    # somebody was told.
+    local hold=0; [ "$1" != --no-reply ] || { hold=1; shift; }
     local s="$1" t="$2" rc m="" f stands="; the Slack post stands"
     [ "$#" -lt 3 ] || stands=$3   # a caller that posted nothing says so here
+    [ "$hold" = 0 ] || ! op_hold "$s" "$t" || { OP_TOLD=1; return 0; }
     op_push "$s" "$t"; rc=$?
     [ "$rc" = 0 ] && { OP_TOLD=1; return 0; }
     if [ "$rc" = 1 ]; then

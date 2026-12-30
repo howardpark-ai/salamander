@@ -225,6 +225,62 @@ out=$("$SALA" notice list --full | tail -1); [ "${out#    }" = "$(printf 'x%.0s'
 for n in $("$SALA" notice list --json | python3 -c 'import json, sys; print(*[d["id"] for d in json.load(sys.stdin)])'); do "$SALA" notice drop "$n" >/dev/null; done
 [ "$(count_notices)" = 0 ] && ok "cleaned up: no notice left" || bad "left over: $(slurp "$NF")"
 
+echo "== held notices: one conversation's, sent at its next turn, in order, once"
+hold() { python3 -I -S "$LIB_NOTICE_PY" hold "$1" "$2"; }   # <session id> <text>, the call op_tell --no-reply makes
+HD="$ST/held-lines"
+hold "$S3" "held one"; rc=$?; hold "$S3" "$(printf 'held two\n  - its second line')"
+[ "$rc" = 0 ] && [ -s "$HD/$S3" ] && ok "hold: kept in the state folder" || bad "hold: rc=$rc"
+out=$(hprompt "$S1"); [ -z "$out" ] && ok "another conversation is not shown it" || bad "other got: $out"
+out=$(hpost "$S3" ',"agent_id":"abc123"'); [ -z "$out" ] && [ -s "$HD/$S3" ] &&
+    ok "a subagent's tool call: not delivered, still held" || bad "subagent: $out"
+t=$(text_of "$(hprompt "$S3")")
+want=$'UserPromptSubmit|[sala held, no reply needed] held one\n'
+want+=$'[sala held, no reply needed] held two\n  - its second line'
+[ "$t" = "$want" ] &&
+    ok "prompt: both, oldest first, for a process started after they were held (a relaunch)" || bad "prompt: $t"
+out=$(hprompt "$S3")$(hpost "$S3"); [ -z "$out" ] && [ ! -e "$HD/$S3" ] &&
+    ok "delivered once: the next calls say nothing, the file is gone" || bad "again: $out"
+"$SALA" notice add "for all" --from tester >/dev/null; hold "$S1" "held three"
+t=$(text_of "$(hpost "$S1")")
+[[ $t == "PostToolUse|[sala notice "*"] for all"$'\n'"[sala held, no reply needed] held three" ]] &&
+    ok "post-tool: a notice and a held one in one block" || bad "both: $t"
+ids=$("$SALA" notice list --json | python3 -c 'import json, sys; print(*[d["id"] for d in json.load(sys.stdin)])')
+for n in $ids; do "$SALA" notice drop "$n" >/dev/null; done
+hold "$S1" "only held"; t=$(text_of "$(hpost "$S1")")
+[ "$t" = "PostToolUse|[sala held, no reply needed] only held" ] &&
+    ok "delivered with no notice file at all" || bad "no notices: $t"
+
+echo "== held notices are bounded: 20 a conversation, 8000 characters, 7 days"
+for i in $(seq 1 23); do hold "$S1" "n$i."; done
+t=$(text_of "$(hprompt "$S1")")
+[ "$(grep -c 'no reply needed' <<< "$t")" = 20 ] && has "$t" "3 older held notices were dropped" &&
+    has "$t" " n4." && ! has "$t" " n3." && has "$t" " n23." &&
+    ok "the newest 20, three said to be dropped" || bad "cap: $t"
+long=$(printf 'y%.0s' $(seq 1 3000)); for i in 1 2 3 4 5; do hold "$S1" "$i$long"; done
+t=$(text_of "$(hprompt "$S1")"); [ "${#t}" -le 9000 ] && has "$t" "older held notices were dropped" &&
+    has "$t" "5yyy" && has "$t" "…" &&
+    ok "long ones are cut and the block stays under the hook's limit" || bad "size: ${#t}"
+age() { python3 - "$1" <<'PY'
+import json, os, sys
+d = json.load(open(sys.argv[1]))
+for r in d["rows"]:
+    r[0] -= 8 * 86400
+json.dump(d, open(sys.argv[1], "w"))
+os.utime(sys.argv[1], (os.path.getmtime(sys.argv[1]) - 8 * 86400,) * 2)
+PY
+}
+hold "$S1" "stale"; age "$HD/$S1"; out=$(hprompt "$S1"); [ -z "$out" ] && [ ! -e "$HD/$S1" ] &&
+    ok "a held notice older than 7 days is not delivered" || bad "stale: $out"
+hold "$S2" "stale too"; age "$HD/$S2"; hold "$S4" "fresh"; "$SALA" notice prune >/dev/null
+[ ! -e "$HD/$S2" ] && [ -s "$HD/$S4" ] && ok "prune: the old file goes, the fresh one stays" || bad "prune: $(ls "$HD")"
+out=$(PATH=/nonexistent; payload "$S1" PostToolUse | "$BASH" "$SALA" hook post-tool 2>&1); [ -z "$out" ] &&
+    ok "held for someone else: a session with none starts no process" || bad "fast path: $out"
+rm -f "$HD/$S4"
+mkdir -p "$ST/held"; echo marker > "$ST/held/$S1"; hold "$S1" "beside the drain mark"; t=$(text_of "$(hprompt "$S1")")
+[[ $t == *"beside the drain mark" ]] && [ "$(slurp "$ST/held/$S1")" = marker ] &&
+    ok "drain mode's own held/<id> mark is another file: left as it was" || bad "drain mark: $t"
+rm -f "$ST/held/$S1"
+
 echo "== the help text"
 out=$("$SALA" notice --help); [[ $out == *"sala notice add"* ]] && [[ $out == *"hook prompt"* ]] && ok "notice --help" || bad "help: $out"
 out=$("$SALA" hook 2>&1); [[ $out == *"salamander hook prompt"* ]] && ok "hook usage lists prompt" || bad "hook usage: $out"

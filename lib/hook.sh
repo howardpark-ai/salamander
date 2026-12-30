@@ -8,9 +8,11 @@
 #   salamander hook post-tool   PostToolUse hook (matcher "*"): when a relaunch sala started waits for this session (a flag
 #                               under $SALA_WAITING_DIR, raised by a recycle's retry worker or the reboot drain), tell it
 #                               once, as hookSpecificOutput.additionalContext — the relaunch_text line (common.sh); and the sala
-#                               notices not shown to this session yet (`sala notice`, lib/notice.sh), in the same block
+#                               notices not shown to this session yet (`sala notice`, lib/notice.sh) and the lines held
+#                               for it (lib/notice.py hold), in the same block
 #   salamander hook prompt      UserPromptSubmit hook (matcher none; "Telling every session something" in docs/notices-and-hooks.md): the notices
-#                               not shown to this session yet, as additionalContext, at its next prompt; it prints nothing else, and marks a
+#                               not shown to this session yet and the held lines, as additionalContext, at its next
+#                               prompt; it prints nothing else, and marks a
 #                               lane note as had (THE LANE NOTE, below; `stop` does too)
 #   salamander hook pre-tool    PreToolUse hook (matcher "Bash|Agent|Task|Monitor"): (1) DRAIN MODE: while a relaunch waits for this session,
 #                               deny a new background subagent, Monitor or background Bash call of its own turn (a subagent's own calls, carrying
@@ -347,7 +349,9 @@ case "${1:-}" in
     post-tool|prompt)
         # post-tool (PostToolUse, every tool call of every session) and prompt (UserPromptSubmit) carry two things to a session: the line a
         # waiting relaunch asks for (post-tool only; flag files under waiting/) and the sala notices nobody has shown it yet (`sala notice`,
-        # lib/notice.sh). Both are flags in the state folder, so the common case is bash builtins only: a glob test and one `-s` test, exit.
+        # lib/notice.sh) with the lines held for this conversation alone (held-lines/<session id>, lib/notice.py hold).
+        # All are files in the state folder, so the common case is bash builtins only: glob
+        # tests and one `-s` test, exit.
         _ev=PostToolUse; _wait=""
         if [ "$1" = prompt ]; then _ev=UserPromptSubmit; else _row_check; fi
         _sd="${XDG_STATE_HOME:-$HOME/.local/state}/salamander"; _wd="$_sd/waiting"; _nf="$_sd/notices.tsv"
@@ -359,7 +363,9 @@ case "${1:-}" in
         fi
         if [ "$_ev" = PostToolUse ]; then set -- "$_wd"/*; [ -e "$1" ] && _wait=1; fi
         _lane=""; if [ "$_ev" = UserPromptSubmit ]; then set -- "$_sd"/lane-ran/*.next; [ -e "$1" ] && _lane=1; fi
-        [ -n "$_wait" ] || [ -s "$_nf" ] || [ -n "$_lane" ] || exit 0   # nothing waits for anyone, no notice is up, no lane note: the common case, done
+        _held=""; set -- "$_sd"/held-lines/*; [ -e "$1" ] && _held=1
+        # nothing waits for anyone, no notice is up, no lane note, nothing held: the common case, done
+        [ -n "$_wait" ] || [ -s "$_nf" ] || [ -n "$_lane" ] || [ -n "$_held" ] || exit 0
         [ -t 0 ] && { echo "salamander hook $([ "$_ev" = PostToolUse ] && echo post-tool || echo prompt) reads the $_ev hook input on stdin (a settings.json hook)" >&2; exit 2; }
         IFS= read -r -N 512 _in || true                                # session_id leads the JSON; tool_response can run to megabytes: never read past what is needed
         _re='"session_id"[[:space:]]*:[[:space:]]*"([^"]+)"'
@@ -374,7 +380,8 @@ case "${1:-}" in
         _re='^[0-9A-Za-z_-]{8,64}$'; _more=""
         if [ "$_ev" = PostToolUse ]; then
             if { [ -n "$_wait" ] && [ -e "$_wd/$_sid" ] && [ ! -e "$_wd/$_sid.told" ]; } \
-               || { [ -s "$_nf" ] && [[ $_sid =~ $_re ]] && [ "$_nf" -nt "$_sd/notices-seen/$_sid" ]; }; then
+               || { [ -s "$_nf" ] && [[ $_sid =~ $_re ]] && [ "$_nf" -nt "$_sd/notices-seen/$_sid" ]; } \
+               || { [ -n "$_held" ] && [[ $_sid =~ $_re ]] && [ -s "$_sd/held-lines/$_sid" ]; }; then
                 IFS= read -r -N 8192 _more || true
                 _re='"agent_id"[[:space:]]*:'
                 [[ $_in$_more =~ $_re ]] && _agent=1
@@ -391,7 +398,9 @@ case "${1:-}" in
         fi
         _due=""; _skip=""
         _re='^[0-9A-Za-z_-]{8,64}$'
-        if [ -s "$_nf" ] && [[ $_sid =~ $_re ]] && [ "$_nf" -nt "$_sd/notices-seen/$_sid" ]; then   # notices changed since this session last looked: once per session per change
+        # notices changed since this session last looked (once per session per change), or a line is held for it
+        if [[ $_sid =~ $_re ]] && { { [ -s "$_nf" ] && [ "$_nf" -nt "$_sd/notices-seen/$_sid" ]; } ||
+            [ -s "$_sd/held-lines/$_sid" ]; }; then
             _due=1
             [ -n "$_agent" ] && { _due=""; _skip=1; }                  # a tool call inside a subagent: the notice goes to the session's own turn, not into the subagent
         fi

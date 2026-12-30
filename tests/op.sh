@@ -318,7 +318,10 @@ sleep 1; enq recycle --force --from x --words "force it"; R2="$ID"; [ -n "$R2" ]
 [ "$(grep -c -- "--unit=sala-op-$R1 " "$LAUNCHES")" = 1 ] && grep -q -- "-p KillMode=process" "$LAUNCHES" && [ "$(grep -c -- '--unit=sala-op-' "$LAUNCHES")" = 1 ] && ok "a plain watch tick started the oldest as unit sala-op-$R1 (KillMode=process), and only that one" || bad "launches: $(<"$LAUNCHES")"
 [ "$(mval "$R1" state)" = running ] && [ "$(mval "$R1" unit)" = "sala-op-$R1" ] && [ -n "$(mval "$R1" boot)" ] && [ "$(mvals "$R1" arg | paste -sd' ' -)" = "--update --force" ] && ok "its marker: running, unit, boot; the flags folded in: --update --force" || bad "marker: $(<"$OPS/$R1.op")"
 [ "$(mval "$U1" state)" = absorbed ] && [ "$(mval "$U1" into)" = "$R1" ] && [ -f "$DONE/$U1.op" ] && [ "$(mval "$R2" state)" = absorbed ] && [ -f "$DONE/$R2.op" ] && [ "$(mvals "$R1" absorbed | grep -c .)" = 2 ] && ok "the update and the second recycle: absorbed into $R1, archived, named on its marker" || bad "absorbed: $(cat "$DONE/$U1.op" "$DONE/$R2.op" 2>/dev/null)"
-waitfor "grep -q 'folded into op $R1' '$SOCKLOG'" 20 && ok "the update's hearer (h) was told in its inbox" || bad "sock log: $(slurp "$SOCKLOG")"
+HELDF="$SALA_STATE_DIR/held-lines/$(uuid 1)"
+waitfor "grep -q 'folded into op $R1' '$HELDF'" 20 && ! grep -q 'folded into' "$SOCKLOG" &&
+    ok "the update's hearer (h): the folded line is held for its next turn, nothing pushed to start one" ||
+    bad "held: $(slurp "$HELDF") / sock log: $(slurp "$SOCKLOG")"
 out=$("$SALA" op --cancel "$R1" 2>&1); [ $? != 0 ] && has "$out" "cannot be dropped" && [ "$(mval "$R1" state)" = running ] && ok "--cancel of a running operation: refused" || bad "cancel running: $out"
 export ANTHROPIC_API_KEY="dummy-key-NOT-REAL-$$" ANTHROPIC_CUSTOM_HEADERS="x-test: 1" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CONFIG_DIR="$HOME/.claude-other"   # the api lane's env on the watch: the claude -p must not see it
 tick   # the unit never ran (norun): a runner gone without a result
@@ -524,6 +527,23 @@ has "$out" "rc=0" && ! grep -q 'result three' "$SOCKLOG" && grep -q 'reply FAILE
 out=$(tell sala-test-yy-main "[sala op 1-4] result four")
 has "$out" "rc=0" && ! grep -q 'result four' "$SOCKLOG" && grep -q 'reply FAILED: sala-test-yy-main has no live pane; nobody was told' "$OPLOG" && ! grep -q 'yy-main-main' "$OPLOG" \
     && ok "a dead *-main asker: no second fallback (no -main-main), a failure line" || bad "dead main: $out / $(<"$OPLOG")"
+
+echo "== op_tell --no-reply: held for a live asker; one that is not live gets today's push (the front agent's turn)"
+: > "$SOCKLOG"; : > "$OPLOG"; rm -f "$SALA_STATE_DIR/held-lines/$(uuid 1)"
+nr() {
+    bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_tell --no-reply "$2" "$3"
+        echo "rc=$? told=$OP_TOLD"' _ "$ROOT" "$1" "$2" 2>&1
+}
+out=$(nr sala-test-h "[sala op 1-7] result seven")
+has "$out" "rc=0 told=1" && grep -q 'result seven' "$SALA_STATE_DIR/held-lines/$(uuid 1)" &&
+    ! grep -q 'result seven' "$SOCKLOG" &&
+    ok "live: held, not pushed" ||
+    bad "no-reply live: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
+out=$(nr sala-test-zq "[sala op 1-8] result eight")
+has "$out" "rc=0 told=1" && waitfor "grep -q 'result eight' '$SOCKLOG'" 20 &&
+    ok "gone pane: as before, to the front agent" ||
+    bad "no-reply dead: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
+rm -f "$SALA_STATE_DIR/held-lines/$(uuid 1)"
 
 echo "== SALA_CHAT_SESSION set: the reply for a gone pane goes to a live <name>-main whose role is front, else to nobody (that session is no fallback); unset, a <name>-main whose role is back gets none"
 mk chat "$(uuid 10)" -e FAKE_SOCK_LOG="$SOCKLOG"; fake_up sala-test-chat || exit 1
