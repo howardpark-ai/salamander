@@ -59,6 +59,7 @@ class AppState:
         self.roles = S.RolesCache(settings)
         self.roster = S.RosterCache(settings)
         self.models = TR.ModelCache()
+        self.modes = TR.ModelCache(TR.latest_permission_mode)
         # which front agents have a reply the owner has not opened yet (unread.py): the sidebar's orange count
         self.read_state = UR.ReadState(settings.state_dir / UR.FILE_NAME, settings.projects_dir, store_root=settings.sala_state_dir)
         self.catalogs = S.CatalogCache()  # each claude binary's model catalog, scanned once: resolves a bare --model alias

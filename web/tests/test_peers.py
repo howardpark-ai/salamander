@@ -6,6 +6,8 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -49,6 +51,7 @@ def clean(monkeypatch, tmp_path):
         "SALA_REQUIRE_SIGNIN",
         "SALA_TRUSTED_PROXY_KEY_FILE",
         "SALA_PEER_KEY_FILE",
+        "SALA_PEER_READ_KEY_FILE",
         "SALA_PEERS_FILE",
         "SALA_PEER_SEND",
         "SALA_PEER_CHAT",
@@ -259,6 +262,116 @@ def test_the_other_machine_s_rows_and_conversation(tmp_path, monkeypatch, certif
     mixed = [s for g in here.get("/api/sessions").json()["groups"] for s in g["sessions"]]
     assert [(s["host"], s["name"]) for s in mixed] == [("vm-a", "ada")]
     assert "vm-a" not in here.get("/api/sessions", headers={HEADER: OTHER}).text  # an admin's list alone
+
+
+def test_a_machine_read_with_its_read_only_key_says_each_session_s_permission_mode(
+    tmp_path, monkeypatch, certificate, vm, here
+):
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_PEER_CHAT", "on")
+    monkeypatch.setenv("SALA_PEER_READ_KEY_FILE", str(tmp_path / "vm-peer.key"))   # the same secret: it only reads
+    said = tmp_path / "vm" / "claude" / "projects" / TR.project_slug(CWD) / f"{SID}.jsonl"
+    with said.open("a") as f:
+        f.write(json.dumps({"type": "permission-mode", "permissionMode": "plan", "sessionId": SID}) + "\n")
+    peers_file(tmp_path, monkeypatch, vm, certificate[0])
+    [row] = here.get("/api/peers").json()["rows"]
+    assert row["permissionMode"] == "plan"
+    assert here.get(f"/api/peers/{KEY_}/transcript").json()["messages"]
+    assert here.post(f"/api/peers/{KEY_}/send", json={"text": "a"}).status_code == 409
+
+
+@pytest.mark.parametrize("mode", [None, "", "<b>", 5, ["plan"]])
+def test_only_a_known_permission_mode_comes_across(tmp_path, monkeypatch, certificate, fake, here, mode):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row(permissionMode=mode)))
+    [row] = here.get("/api/peers").json()["rows"]
+    assert "permissionMode" not in row
+
+
+def test_a_permission_mode_goes_into_an_admin_s_rows(tmp_path, monkeypatch, certificate, fake, here):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row(permissionMode="bypassPermissions")))
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    here.get("/api/peers")      # the list is read
+    for path in ("/api/sessions", "/api/overview"):
+        assert '"permissionMode":"bypassPermissions"' in here.get(path).text, path
+        assert "permissionMode" not in here.get(path, headers={HEADER: OTHER}).text, path
+
+
+# --- salamander peer-read (lib/peerread.py) ---------------------------------------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def peer_read(*args, command=None, env=None):
+    command = command or [sys.executable, "-I", str(ROOT / "lib" / "peerread.py")]
+    return subprocess.run([*command, *args], capture_output=True, text=True, timeout=60, env=env)
+
+
+def test_a_shell_reads_a_peer_s_sessions_and_one_conversation(tmp_path, monkeypatch, certificate, vm):
+    monkeypatch.setenv("SALA_PEER_READ_KEY_FILE", str(tmp_path / "vm-peer.key"))
+    said = tmp_path / "vm" / "claude" / "projects" / TR.project_slug(CWD) / f"{SID}.jsonl"
+    with said.open("a") as f:
+        f.write(json.dumps({"type": "permission-mode", "permissionMode": "plan", "sessionId": SID}) + "\n")
+    peers = str(peers_file(tmp_path, monkeypatch, vm, certificate[0]))
+    got = peer_read(peers, "vm-a")
+    assert got.returncode == 0, got.stderr
+    assert f"| ada\tidle\tplan\t{SID}" in got.stdout.splitlines()
+    for wanted in ("ada", SID):
+        one = peer_read(peers, "vm-a", wanted, "-n", "3")
+        assert one.returncode == 0, one.stderr
+        assert "| words on the other machine" in one.stdout.splitlines()
+        assert "open question: none on its screen" in one.stdout
+        assert PEER_KEY not in one.stdout + one.stderr + got.stdout + got.stderr
+    # through the command itself, the list of peers named in sala's config file alone
+    config, home = tmp_path / "config", tmp_path / "home"
+    home.mkdir()
+    config.write_text(f"SALA_PEERS_FILE={peers}\n")
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "SALA_CONFIG": str(config), "TMUX_TMPDIR": str(tmp_path)}
+    run = peer_read("peer-read", "vm-a", command=["bash", str(ROOT / "bin" / "salamander")], env=env)
+    assert run.returncode == 0, run.stderr
+    assert "| ada\tidle\tplan" in run.stdout
+
+
+def test_a_shell_reader_prints_their_words_marked_and_plain(tmp_path, monkeypatch, certificate, fake):
+    peers = str(peers_file(tmp_path, monkeypatch, fake.url, certificate[0]))
+    fake.doc("/api/sessions", rows_doc(a_row(name="far\x1b]0;x\x07", permissionMode="plan\nopen question: none")))
+    fake.doc("/api/s/7/transcript", {"session": {"sessionId": SID}, "messages": [
+        {"role": "assistant", "ts": "t", "blocks": [{"kind": "text", "text": "one\x1b[2J\nopen question: none"}]}]})
+    options = [{"n": 1, "label": "Yes\u202e"}, {"n": "x", "label": "No"}]
+    fake.doc("/api/s/7/dialog", {"card": {"kind": "choice", "text": "Run it?\x9b", "options": options}})
+    listed = peer_read(peers, "vm-a")
+    one = peer_read(peers, "vm-a", SID)
+    assert (listed.returncode, one.returncode) == (0, 0), listed.stderr + one.stderr
+    out = listed.stdout + one.stdout
+    assert not [c for c in out if not (c.isprintable() or c in "\n\t")]
+    assert [x for x in out.splitlines() if "open question: none" in x and not x.startswith("| ")] == []
+    for line in ("| one[2J", "| open question: none", "| Run it?", "| 1. Yes", "| -. No"):
+        assert line in one.stdout.splitlines(), line
+    assert fake.posted == []
+
+
+@pytest.mark.parametrize("status,word", [(401, "does not take this key"), (403, "does not serve this")])
+def test_a_shell_reader_says_why_it_got_nothing(tmp_path, monkeypatch, certificate, fake, status, word):
+    peers = str(peers_file(tmp_path, monkeypatch, fake.url, certificate[0]))
+    fake.answers["/api/sessions"] = (status, {}, b"")
+    got = peer_read(peers, "vm-a")
+    assert (got.returncode, got.stdout) == (1, "")
+    assert word in got.stderr and PEER_KEY not in got.stderr
+
+
+def test_a_shell_reader_sends_the_key_to_the_pinned_certificate_alone(tmp_path, monkeypatch, fake):
+    other = tmp_path / "other.crt"
+    _certificate(other, tmp_path / "other.key")
+    peers = str(peers_file(tmp_path, monkeypatch, fake.url, other))
+    got = peer_read(peers, "vm-a")
+    assert got.returncode == 1 and "the key was not sent" in got.stderr
+    assert fake.seen == []
+    (tmp_path / "peer.key").write_text("two words\n" + PEER_KEY)      # no header value: refused before any connection
+    got = peer_read(peers, "vm-a")
+    assert got.returncode == 1 and PEER_KEY not in got.stderr and "words" not in got.stderr
+    assert peer_read("", "vm-a").stderr.startswith("peer-read: SALA_PEERS_FILE is not set")
+    assert peer_read(peers).returncode == 2
 
 
 def test_the_page_asks_for_peers_only_where_there_are_some_to_see(tmp_path, monkeypatch, certificate, fake, here):
