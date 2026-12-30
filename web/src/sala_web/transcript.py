@@ -948,7 +948,7 @@ class ModelCache:
 
     MAX_ENTRIES = 500
 
-    def __init__(self, read: Callable[[Path], dict] = latest_model):
+    def __init__(self, read: Callable[[Path], dict] | None = None):
         self._read = read
         self._entries: dict[Path, tuple[int, int, dict]] = {}
 
@@ -961,7 +961,7 @@ class ModelCache:
         hit = self._entries.get(path)
         if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
             return hit[2]
-        got = self._read(path)
+        got = (self._read or latest_model)(path)  # looked up here, not bound at definition
         if len(self._entries) >= self.MAX_ENTRIES:
             self._entries.clear()  # sessions come and go; dropping all now and then keeps it small
         self._entries[path] = (st.st_mtime_ns, st.st_size, got)
