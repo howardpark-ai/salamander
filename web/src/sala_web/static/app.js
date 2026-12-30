@@ -627,8 +627,7 @@ async function loadChatMarks(sent) {
   let ok = false;
   const done = window.SalaLive?.reading?.("chat");
   try {
-    const r = sent ? await sent
-      : await fetch("api/chat", /** @type {RequestInit} */ ({ cache: "no-store", poll: true }));
+    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store", poll: true });
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
