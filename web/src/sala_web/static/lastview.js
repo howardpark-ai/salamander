@@ -1,7 +1,7 @@
 "use strict";
 /* The last view, drawn from this browser's own storage while the server is asked.
 
-   What is kept (localStorage "salaweb.lastShown"): the HTML of the last messages of a chat or session thread, and of the Overview's sessions view, at most
+   What is kept (localStorage "salaweb.lastShown"): the HTML of the last messages of a chat or session thread, and of the Agents page, at most
    VIEWS_MAX of them, each no longer than MAX_CHARS and no older than MAX_AGE_MS. Only for an account the server names on the page (<html data-viewer>, a
    hash of its address and role: routes_pages.py): a page that names none, or another one, removes it, and so does a press on Sign out or Switch account,
    a 401, a 403 to a read of the sessions or the account, or a failed answer for the chat's thread. A page whose answers name another account
@@ -115,6 +115,7 @@
 
   const kindOf = (view) => (view === "#chat" || /^#s=/.test(view) ? "thread" : view === "#sessions" ? "list" : null);
 
+  const PAGES = ["#overview", "#sessions", "#machines", "#usage"];   // app.js PAGE_HASHES: a saved one of these opens again
   // the view this load opens, as app.js's init decides it (a test holds the files together)
   function opening() {
     const here = window.SalaAddress ? SalaAddress.here() : "";
@@ -124,7 +125,7 @@
       try { last = localStorage.getItem("salaweb.lastView3") || ""; } catch { /* storage unavailable */ }
     }
     if (last === "#list") last = "#sessions";
-    return last === "#sessions" || /^#s=/.test(last) ? last : window.SalaAddress ? SalaAddress.fallback(!!$("script[data-chat-session]")) : "";
+    return PAGES.includes(last) || /^#s=/.test(last) ? last : window.SalaAddress ? SalaAddress.fallback(!!$("script[data-chat-session]")) : "";
   }
 
   /* ---- keep ---- */
@@ -239,6 +240,7 @@
     const copy = document.createElement("section");
     copy.id = pane.id;
     copy.className = "pane active lastview";
+    if (!thread) copy.dataset.tab = "sessions";   // the Agents page: the pane's other panels and the lane cards stay hidden (sessions.css)
     copy.setAttribute("aria-busy", "true");
     const inner = document.createElement("div");
     if (thread) inner.id = "chat"; else inner.className = "sp";

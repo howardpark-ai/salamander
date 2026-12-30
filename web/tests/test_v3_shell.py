@@ -346,7 +346,8 @@ const load = (href, base, ui) => {
 };
 """
 ROOTS = ["https://sala.example.test/", "https://sala.example.test/some/prefix/"]
-FORMS = [("#sessions", "overview"), ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
+FORMS = [("#sessions", "agents"), ("#overview", "overview"),
+         ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
          ("#s=demo-main", "s/demo-main"), ("#s=a%2Fb", "s/a%2Fb"), ("#lane=subscription-1", "lane/subscription-1"), ("#search", "search"),
          ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"), ("#side=", "side"), ("#side=item%2338", "side?item%2338")]
 
@@ -377,7 +378,7 @@ def test_the_chat_view_is_a_view_of_the_page_only_and_the_fallback_is_the_chat_v
       const page = load(root, "./", "v3").A, bare = load(root, "./", "").A;
       console.log(JSON.stringify([page.path("#chat"), page.fallback(true), page.fallback(false), bare.path("#chat"),
         load(root + "chat", "./", "v3").A.here(), page.url("#chat")]));""")
-    assert got == ["chat", "#chat", "#sessions", None, "#chat", root + "chat"]
+    assert got == ["chat", "#chat", "#overview", None, "#chat", root + "chat"]
 
 
 @needs_node
@@ -388,7 +389,7 @@ def test_a_v3_prefixed_path_is_still_read_as_the_view_and_no_other_prefix_is(roo
       const at = (p) => page.A.read(new URL(root + p));
       console.log(JSON.stringify([at("s/demo"), at("overview"), at(""), at("v3/s/demo"), at("v3/overview"), at("v3"), at("v3/"), at("v3/chat"),
         at("v3x"), at("v3/v3"), at("old/s/demo"), at("old/"), at("old")]));""")
-    assert got == ["#s=demo", "#sessions", "", "#s=demo", "#sessions", "", "", "#chat", None, None, None, None, None]
+    assert got == ["#s=demo", "#overview", "", "#s=demo", "#overview", "", "", "#chat", None, None, None, None, None]
 
 
 @needs_node
@@ -399,9 +400,9 @@ def test_a_link_of_before_is_written_to_the_view_s_path_and_a_path_is_left_alone
       console.log(JSON.stringify([run("", "./", "v3", "#s=demo-main"), run("", "./", "v3", "#sessions"), run("", "./", "", "#s=demo-main"),
         run("", "./", "", "#sessions"), run("overview", "./", "v3", ""), run("overview", "./", "", ""), run("v3/overview", "../", "v3", ""),
         run("", "./", "v3", "")]));""")
-    assert got == [[[], "#s=demo-main"], [[root + "overview"], "#sessions"],
-                   [[], "#s=demo-main"], [[root + "overview"], "#sessions"], [[], "#sessions"], [[], "#sessions"],
-                   [[], "#sessions"], [[], ""]]
+    assert got == [[[], "#s=demo-main"], [[root + "agents"], "#sessions"],
+                   [[], "#s=demo-main"], [[root + "agents"], "#sessions"], [[], "#overview"], [[], "#overview"],
+                   [[], "#overview"], [[], ""]]
 
 
 @needs_node

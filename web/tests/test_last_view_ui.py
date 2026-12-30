@@ -175,23 +175,27 @@ def test_the_module_and_the_app_agree_on_their_keys():
     assert "salaweb.lastView3" in module and "salaweb.lastView3" in app
     assert "salaweb.sessionDraft." in module, "drafts are read and written in one place"
     assert "salaweb.sessionDraft." not in app and "salaweb.draft." not in app
+    pages = re.search(r"const PAGE_HASHES = (\[[^\]]*\]);", app).group(1)
+    assert f"const PAGES = {pages};" in module, "a saved page opens the same view in both"
     index = (STATIC / "index.html").read_text()
     assert index.index("static/lastview.js") < index.index("static/vendor/")
     assert "lastview.js?v={{v}}\" data-late" not in index
 
 
-def test_the_overviews_sessions_are_on_screen_before_the_server_answers(who, served, browser):
+def test_the_agents_rows_are_on_screen_before_the_server_answers(who, served, browser):
     put_advanced(served, True)
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS})
-    browser.open(served["url"] + "/overview")
+    browser.open(served["url"] + "/agents")
     rows = "#sp-table tbody td:not(.sp-empty)"
     browser.wait_ready(f"!!document.querySelector('{rows}')")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": "window.fetch = () => new Promise(() => {});"})
-    load_held(browser, served, "overview", API, APP_JS)
+    load_held(browser, served, "agents", API, APP_JS)
     try:
         assert browser.evaluate(f"document.querySelectorAll('{COPY} {rows}').length > 0")
         assert browser.evaluate("typeof loadSessions === 'undefined'")
+        # the lane cards are not the Agents page's
+        assert browser.evaluate(f"getComputedStyle(document.querySelector('{COPY} #quota')).display") == "none"
     finally:
         browser.send("Fetch.disable")
 
@@ -200,10 +204,10 @@ def test_the_first_rows_that_beat_the_modules_file_are_not_covered(who, served, 
     put_advanced(served, True)
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS})
-    browser.open(served["url"] + "/overview")
+    browser.open(served["url"] + "/agents")
     rows = "#sp-table tbody td:not(.sp-empty)"
     browser.wait_ready(f"!!document.querySelector('{rows}')")
-    load_held(browser, served, "overview", "*/static/lastview.js\\?*", APP_JS)
+    load_held(browser, served, "agents", "*/static/lastview.js\\?*", APP_JS)
     try:
         until(browser, "performance.getEntriesByName('overview:rows').length === 1")
         go_on(browser, "/static/lastview.js")

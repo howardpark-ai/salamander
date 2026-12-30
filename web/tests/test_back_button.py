@@ -70,6 +70,13 @@ def table(name: str) -> str:
     return f"#sp-table a[href='s/{name}']"
 
 
+def to_agents(browser) -> None:
+    """The Agents page, where the sessions table is, by its menu row: in the drawer on a phone, else the docked sidebar."""
+    if browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display !== 'none'"):
+        open_drawer(browser)
+    tap(browser, "#sidebar a.v3-nav[href='agents']")
+
+
 def on_top(h: dict, views: list, layers=()) -> None:
     """`views` are sala's entries up to the current one, a layer's entry repeating its view; `layers` are the open ones."""
     assert h["past"] == views + views[-1:] * len(layers) and h["i"] == len(h["past"]) - 1 and h["state"]["layers"] == list(layers), h
@@ -91,16 +98,21 @@ def test_on_a_phone_every_view_is_an_entry_and_back_walks_them_and_leaves_from_t
         in_session(h, name)
         seen.append(f"#s={name}")
         on_top(h, seen)
-    # the Overview is a view of its own, and its table opens a session the same way
+    # the Overview and the Agents page are views of their own, and the Agents table opens a session the same way
     open_drawer(browser)
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
-    on_top(h, seen + ["#sessions"])
+    on_top(h, seen + ["#overview"])
+    to_agents(browser)
+    h = hist(browser)
+    on_overview(h)
+    on_top(h, seen + ["#overview", "#sessions"])
     tap(browser, table(A))
     h = hist(browser)
     in_session(h, A)
-    on_top(h, seen + ["#sessions", f"#s={A}"])
+    on_top(h, seen + ["#overview", "#sessions", f"#s={A}"])
+    on_overview(back(browser))
     on_overview(back(browser))
     in_session(back(browser), C)
     in_session(back(browser), B)
@@ -111,10 +123,10 @@ def test_on_a_phone_every_view_is_an_entry_and_back_walks_them_and_leaves_from_t
 
 
 def test_back_from_the_overview_leaves_and_the_overview_counts_as_a_session_view(served, browser):
-    open_app(browser, served, "#sessions")
+    open_app(browser, served, "#overview")
     h = hist(browser)
     on_overview(h)
-    assert h["entries"] == ["#sessions"] and h["len"] == 3, h
+    assert h["entries"] == ["#overview"] and h["len"] == 3, h
     # the drawer opened on the Overview closes on Back and the Overview stays
     open_drawer(browser)
     h = hist(browser)
@@ -202,23 +214,23 @@ def test_a_launch_with_no_view_opens_the_last_view_with_the_sidebar_closed(serve
     assert h["entries"] == [f"#s={B}"], h
     assert back(browser)["left"]
     # the Overview, remembered or nothing remembered
-    open_app(browser, served, "", remembered="#sessions")
+    open_app(browser, served, "", remembered="#overview")
     h = hist(browser)
     on_overview(h)
-    assert h["entries"] == ["#sessions"] and not h["drawer"], h
+    assert h["entries"] == ["#overview"] and not h["drawer"], h
     open_app(browser, served, "")
     h = hist(browser)
     on_overview(h)
-    assert h["entries"] == ["#sessions"] and not h["drawer"], h
+    assert h["entries"] == ["#overview"] and not h["drawer"], h
     # a remembered session that is gone
     open_app(browser, served, "", remembered="#s=gone-for-good")
     h = hist(browser)
     on_overview(h)
-    assert h["entries"] == ["#sessions"], h
+    assert h["entries"] == ["#overview"], h
     # a deep link wins over what was remembered
     open_app(browser, served, f"#s={C}", remembered=f"#s={B}")
     in_session(hist(browser), C)
-    open_app(browser, served, "#sessions", remembered=f"#s={B}")
+    open_app(browser, served, "#overview", remembered=f"#s={B}")
     on_overview(hist(browser))
 
 
@@ -228,6 +240,8 @@ def test_every_view_is_remembered_for_the_next_launch(served, browser):
     assert browser.evaluate(get) == f"#s={A}"
     open_drawer(browser)
     tap(browser, "#sidebar a.v3-nav[href='overview']")
+    assert browser.evaluate(get) == "#overview"
+    to_agents(browser)
     assert browser.evaluate(get) == "#sessions"
     tap(browser, table(B))
     assert browser.evaluate(get) == f"#s={B}"
@@ -241,7 +255,7 @@ def test_a_session_link_that_outlived_its_session_has_a_way_to_the_overview(serv
     tap(browser, "#chat .empty a")
     h = hist(browser)
     on_overview(h)
-    on_top(h, ["#s=gone-for-good", "#sessions"])
+    on_top(h, ["#s=gone-for-good", "#overview"])
     assert back(browser)["selected"] == "gone-for-good"
     assert back(browser)["left"]
 
@@ -355,7 +369,7 @@ def test_a_rapid_double_back_closes_the_layer_and_the_second_leaves(served, brow
 
 def test_an_entry_of_the_first_build_is_read_as_no_layers(served, browser):
     open_app(browser, served, f"#s={A}")
-    browser.evaluate("""history.replaceState({ sala: { depth: 1, base: "#sessions", overlays: ["drawer"], idx: 5 } }, ""); ''""")
+    browser.evaluate("""history.replaceState({ sala: { depth: 1, base: "#overview", overlays: ["drawer"], idx: 5 } }, ""); ''""")
     reload(browser)
     settle(browser)
     h = hist(browser)
@@ -390,7 +404,7 @@ def test_in_the_installed_app_at_a_tablet_or_desktop_width_back_walks_the_views(
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
-    on_top(h, [f"#s={A}", f"#s={B}", f"#s={C}", "#sessions"])
+    on_top(h, [f"#s={A}", f"#s={B}", f"#s={C}", "#overview"])
     in_session(back(browser), C)
     in_session(back(browser), B)
     in_session(back(browser), A)
@@ -403,19 +417,20 @@ def test_in_the_installed_app_at_a_tablet_or_desktop_width_back_walks_the_views(
 # ---------- a desktop browser ----------
 
 def test_a_desktop_browser_has_a_view_per_entry_and_back_walks_the_sessions_visited(served, browser):
-    open_app(browser, served, "#sessions", width=1280)
+    open_app(browser, served, "#overview", width=1280)
     h = hist(browser)
     on_overview(h)
     assert not h["phone"], h
-    tap(browser, table(A))   # the Overview's table opens a session
+    to_agents(browser)
+    tap(browser, table(A))   # the Agents table opens a session
     for name in (B, C):
         tap(browser, row(name))   # the sidebar is docked on a desktop: a row is a tap away
     h = hist(browser)
     in_session(h, C)
-    assert h["entries"] == ["#sessions", f"#s={A}", f"#s={B}", f"#s={C}"] and h["i"] == 3, h
+    assert h["entries"] == ["#overview", "#sessions", f"#s={A}", f"#s={B}", f"#s={C}"] and h["i"] == 4, h
     # the same session again is no new entry
     tap(browser, row(C))
-    assert hist(browser)["i"] == 3
+    assert hist(browser)["i"] == 4
     in_session(back(browser), B)
     in_session(back(browser), A)
     on_overview(back(browser))
@@ -424,38 +439,39 @@ def test_a_desktop_browser_has_a_view_per_entry_and_back_walks_the_sessions_visi
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
-    assert h["entries"] == ["#sessions", f"#s={A}", "#sessions"] and h["i"] == 2, h   # the push cut the Forward entries
+    assert h["entries"] == ["#overview", "#sessions", f"#s={A}", "#overview"] and h["i"] == 3, h   # Forward was cut
     in_session(back(browser), A)
     # nothing is laid over the view on a desktop (the items popover that was a layer here was removed): no layer in the record
     h = hist(browser)
-    assert h["i"] == 1 and h["state"]["layers"] == [], h
+    assert h["i"] == 2 and h["state"]["layers"] == [], h
     # Get Help on the Overview: a view entry pushed from there
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     tap(browser, "#sp-help")
     h = hist(browser)
-    assert h["hash"] == "#s=help-session" and h["entries"][-2:] == ["#sessions", "#s=help-session"], h
+    assert h["hash"] == "#s=help-session" and h["entries"][-2:] == ["#overview", "#s=help-session"], h
 
 
 def test_the_new_session_page_is_a_view_with_a_link_of_its_own(served, browser):
-    open_app(browser, served, "#sessions", width=1280)
+    open_app(browser, served, "#overview", width=1280)
+    to_agents(browser)
     tap(browser, table(A))
     in_session(hist(browser), A)
     # the New session page is a view with a link of its own (/new), not a layer: Back returns from it
     browser.evaluate("go('#new')")   # no menu has an entry for it; this is the page's own navigation (Advanced on: open_app saves it)
     settle(browser)
     h = hist(browser)
-    assert h["newOpen"] and h["hash"] == "#new" and h["state"]["layers"] == [] and h["i"] == 2 and h["entries"][-1] == "#new" and not h["drawer"], h
+    assert h["newOpen"] and h["hash"] == "#new" and h["state"]["layers"] == [] and h["i"] == 3 and h["entries"][-1] == "#new" and not h["drawer"], h
     h = back(browser)
-    assert not h["newOpen"] and h["i"] == 1 and h["hash"] == f"#s={A}", h
+    assert not h["newOpen"] and h["i"] == 2 and h["hash"] == f"#s={A}", h
 
 
 def test_a_wide_browser_with_no_hash_opens_on_the_overview_by_replacing_the_launch_entry(served, browser):
-    # no empty "Select a session" page; #sessions is written over the launch entry, so no entry is added
+    # no empty "Select a session" page; #overview is written over the launch entry, so no entry is added
     open_app(browser, served, "", width=1280, remembered=f"#s={B}")   # a remembered session is not used on a wide browser
     h = hist(browser)
     on_overview(h)
-    assert not h["phone"] and h["entries"] == ["#sessions"] and h["i"] == 0 and h["len"] == 3 and h["state"]["layers"] == [], h
-    # Back from it leaves sala, as for a #sessions deep link
+    assert not h["phone"] and h["entries"] == ["#overview"] and h["i"] == 0 and h["len"] == 3 and h["state"]["layers"] == [], h
+    # Back from it leaves sala, as for a #overview deep link
     assert back(browser)["left"]
     # a reload keeps the Overview and adds nothing
     open_app(browser, served, "", width=1280)
@@ -463,12 +479,14 @@ def test_a_wide_browser_with_no_hash_opens_on_the_overview_by_replacing_the_laun
     settle(browser)
     h = hist(browser)
     on_overview(h)
-    assert h["entries"] == ["#sessions"], h
+    assert h["entries"] == ["#overview"], h
     # the views pushed from it are entries over that base: Back walks them and returns to the Overview, then leaves
+    to_agents(browser)
     tap(browser, table(A))
     h = hist(browser)
     in_session(h, A)
-    assert h["entries"] == ["#sessions", f"#s={A}"] and h["i"] == 1, h
+    assert h["entries"] == ["#overview", "#sessions", f"#s={A}"] and h["i"] == 2, h
+    on_overview(back(browser))
     on_overview(back(browser))
     assert back(browser)["left"]
     # a deep link to a session is untouched: it opens that session, one entry, and Back leaves
@@ -489,7 +507,7 @@ def test_a_phone_in_landscape_wider_than_the_drawer_layout_launches_like_a_brows
     h = hist(browser)
     in_session(h, A)
     assert not h["phone"], h
-    tap(browser, "#sidebar a.v3-nav[href='overview']")   # below 1100 px v3's sidebar is the folded icon rail: the Overview is its icon
+    to_agents(browser)   # below 1100 px the sidebar is the folded icon rail
     tap(browser, table(B))
     h = hist(browser)
     in_session(h, B)
@@ -499,7 +517,7 @@ def test_a_phone_in_landscape_wider_than_the_drawer_layout_launches_like_a_brows
 # ---------- links and rows ----------
 
 def test_modified_clicks_and_links_to_other_pages_are_the_browser_s(served, browser):
-    open_app(browser, served, "#sessions")
+    open_app(browser, served, "#overview")
     assert wait_for(browser, "!!document.querySelector('#sp-table a[href^=\"s/\"]')")
     # a click is dispatched and what sala left of it read at the window (after sala's handler), then stopped there so
     # the browser opens nothing in the test
@@ -509,17 +527,17 @@ def test_modified_clicks_and_links_to_other_pages_are_the_browser_s(served, brow
     link = f"#sp-table a[href='s/{A}']"
     for init in ({"ctrlKey": True}, {"metaKey": True}, {"shiftKey": True}, {"altKey": True}):
         assert browser.evaluate(probe + f"({json.dumps(link)}, {json.dumps(init)})") is True, init   # the browser's: a new tab
-    assert hist(browser)["entries"] == ["#sessions"]
+    assert hist(browser)["entries"] == ["#overview"]
     # a plain click is sala's
     assert browser.evaluate(probe + f"({json.dumps(link)}, {{}})") is False
     settle(browser)
     h = hist(browser)
     in_session(h, A)
-    assert h["past"] == ["#sessions", f"#s={A}"], h
+    assert h["past"] == ["#overview", f"#s={A}"], h
 
 
 # the v3 page's own addresses are at the root (static/address.js), written with the "#" form, the view's path or the full address
-REPLY_LINKS = {"bare": "#s=demo", "full": "{origin}/#s=demo", "overview": "#sessions", "path": "{origin}/s/demo", "page": "overview",
+REPLY_LINKS = {"bare": "#s=demo", "full": "{origin}/#s=demo", "overview": "#overview", "path": "{origin}/s/demo", "page": "overview",
                "stack": "https://board.example.test/items/133", "gh": "https://github.com/example-org/salamander/pull/1",
                "api": "{origin}/api/sessions"}
 
@@ -561,7 +579,7 @@ def test_a_link_in_a_reply_to_sala_s_own_page_stays_in_sala(served, browser, wid
     h = hist(browser)
     if kind in ("overview", "page"):
         on_overview(h)
-        want = [f"#s={A}", "#sessions"]
+        want = [f"#s={A}", "#overview"]
     else:
         in_session(h, B)
         want = [f"#s={A}", f"#s={B}"]
@@ -583,13 +601,13 @@ def test_a_reply_s_link_to_sala_s_mockup_page_opens_in_a_new_tab_like_any_other(
 @pytest.mark.parametrize("width", [390, 1280])
 def test_the_overview_link_keeps_working_at_both_widths(served, browser, width):
     open_app(browser, served, f"#s={A}", width=width)
-    # the Overview link (#sessions) from the deep link
+    # the Overview link (#overview) from the deep link
     if width <= 760:
         open_drawer(browser)
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
-    assert h["past"] == [f"#s={A}", "#sessions"], h
+    assert h["past"] == [f"#s={A}", "#overview"], h
     in_session(back(browser), A)
 
 
@@ -626,6 +644,7 @@ def test_unsent_text_is_kept_per_session_and_the_composer_is_emptied_on_a_switch
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     assert browser.evaluate(f"localStorage.getItem('salaweb.sessionDraft.{A}')") == "draft for A unsent"
     assert browser.evaluate("getText()") == ""
+    to_agents(browser)
     tap(browser, table(A))
     assert browser.evaluate("getText()") == "draft for A unsent"
     # a closed app: the tab's sessionStorage gone, the text still there after a reload

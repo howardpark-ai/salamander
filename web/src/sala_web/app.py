@@ -416,9 +416,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return HTMLResponse(html, headers=headers)
 
     async def sessions_page(request: Request) -> Response:
-        # the overview is a view of the main page now; links and bookmarks to /sessions land on it. Relative, so
+        # the list is the Agents page; links and bookmarks to /sessions land on it. Relative, so
         # it resolves against whatever host and path prefix the browser used
-        return routes_pages.moved(request, "overview") or RedirectResponse("./overview", status_code=302)
+        return routes_pages.moved(request, "agents") or RedirectResponse("./agents", status_code=302)
 
     async def manifest(request: Request) -> Response:
         # The web app manifest, at the root: its start_url and scope ("./") resolve against its own URL, so the app
