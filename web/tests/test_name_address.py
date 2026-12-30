@@ -101,6 +101,24 @@ def test_a_name_that_names_nothing_leads_to_the_chat_view(app):
     assert go(app, "/s/a/b").headers["location"] == "../../chat"   # a name with a "/" is two steps down: the way up is counted on the path as sent
 
 
+@pytest.mark.parametrize("ref", ["demo-far", IDS[HELP][::-1], "demo-far-old"])
+def test_a_session_of_a_chat_host_is_the_page(app, monkeypatch, ref):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    r = go(app, f"/s/{ref}%40vm-a")
+    assert r.status_code == 200 and "location" not in r.headers and 'data-ui="v3"' in r.text
+
+
+@pytest.mark.parametrize("name", ["demo-far@vm-b", "demo-far@vm-a@vm-b", "demo-far@VM-A", "@vm-a", "demo-far@"])
+def test_a_name_that_is_not_a_chat_host_s_still_leads_to_the_chat_view(app, monkeypatch, name):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    assert go(app, f"/s/{name}").headers["location"] == "../chat"
+
+
+def test_with_no_chat_host_set_an_address_with_a_host_leads_to_the_chat_view(app, monkeypatch):
+    monkeypatch.delenv("SALA_VM_CHAT_HOSTS", raising=False)
+    assert go(app, "/s/demo-far%40vm-a").headers["location"] == "../chat"
+
+
 def test_the_query_is_kept_across_the_redirect(app):
     assert go(app, f"/s/{OTHER}?debug=timing").headers["location"] == f"../s/{IDS[OTHER]}?debug=timing"
 

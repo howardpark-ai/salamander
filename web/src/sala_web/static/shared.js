@@ -98,6 +98,10 @@ const sessionLabelFrom = (chat, isChat, name) => {
 // bound to its own name: when the list lost it, api/resolve's answer (`ans`) names the live session it became, or null.
 const chatFollowTo = (chat, selected, atChat) => (atChat === true && chat && chat.configured === true && typeof chat.session === "string" && chat.session && chat.session !== selected ? chat.session : null);
 const renamedTo = (ans, selected) => (ans && ans.found === true && ans.state === "live" && typeof ans.name === "string" && ans.name && ans.name !== selected ? ans.name : null);
+// "<id or old name>@<host>" (address.js writes another machine's session by its id) as the listed row of that host,
+// which the page knows by name; null for none
+const listedByRef = (rows, ref, host) => (host
+  ? [...rows].find((s) => s.host === host && (s.agentId === ref || (s.aliases || []).includes(ref))) || null : null);
 // </follow-words>
 // <chat-view-words> (the tests run what is between these two markers in node)
 // Is the open session shown as the chat view (the strip and panel, the held-back replies, the chat layer, the header's label)? Only the chat session (the server's `chat` flag)

@@ -23,6 +23,7 @@ from . import pagetitle as PT
 from . import peers as PR
 from . import sessionref as SR
 from . import sessions as S
+from . import vmhosts as VM
 from . import wheresight as WS
 from .apphelpers import _read_prefs
 from .config import chat_session, on_stackshot, prefix_or
@@ -171,18 +172,32 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
     def name_target(name: str) -> str | None:
         """Where a /s/<ref> goes with Advanced off, or None when it is the page: a session's name is never an address there (a name is renamed and reused).
         The chat session, by its name or an old one, is /chat; another session is /s/<its id>; a name the registry does not know is /chat. An id (the whole
-        id, or a unique hex prefix) is the page itself."""
+        id, or a unique hex prefix) is the page itself, and so is "<ref>@<chat host>", a session in that VM."""
         # another machine's session (peers.py): its key is the address, there is no id here to send it to
         if name.startswith("peer:"):
             return None
         rows = S.load_registry_rows(settings.sala_state_dir / "sessions.json")
         row = SR.find(rows, name)
         if row is None:
-            return "chat"
+            return vm_target(rows, name)
         if SR.names_id(row["id"], name):
             return None
         mine = SR.find(rows, chat_session()) if chat_session() else None
         return "chat" if mine is not None and mine["id"] == row["id"] else "s/" + quote(row["id"], safe="")
+
+    def vm_target(rows: list[dict], name: str) -> str | None:
+        """name_target for a text the registry has no row for. "<ref>@<host>" with a host of SALA_VM_CHAT_HOSTS is a row
+        of the page's own list (static/address.js), so the page; the chat session's stays /chat. Any other text is
+        /chat."""
+        ref, _, host = name.rpartition("@")
+        if not ref or host not in VM.chat_names():
+            return "chat"
+        home = VM.chat_home()
+        if home is None or home.label != host:
+            return None
+        mine, row = SR.find(rows, chat_session()), SR.find(rows, ref)
+        chat = ref == chat_session() or (mine is not None and row is not None and mine["id"] == row["id"])
+        return "chat" if chat else None
 
     async def session_page_v3(request: Request) -> Response:
         name = request.path_params["name"]

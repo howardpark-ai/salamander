@@ -146,6 +146,12 @@ def test_every_old_address_of_the_chat_session_leads_to_the_vm_s_row(page, ref):
     assert (got["found"], got["state"], got["name"]) == (True, "live", AWAY)
 
 
+@pytest.mark.parametrize("ref", [AWAY, f"{AGENT}@vm-a", "ada-old@vm-a"])
+def test_the_chat_session_s_address_in_the_vm_still_leads_to_the_chat_view(page, ref):
+    r = page.get(f"/s/{ref}")
+    assert (r.status_code, r.headers["location"]) == (302, "../chat")
+
+
 @pytest.mark.parametrize("off", ["SALA_CHAT_HOST", "SALA_VM_CHAT_HOSTS"])
 def test_with_the_setting_or_the_link_off_the_chat_is_this_machine_s(apps, page, monkeypatch, off):
     monkeypatch.delenv(off)

@@ -27,10 +27,15 @@ PROGRAM = r"""
 const fs = require('fs');
 const text = fs.readFileSync(process.argv[1], 'utf8');
 const block = (name) => new RegExp('// <' + name + '>[^\\n]*\\n([\\s\\S]*?)// </' + name + '>').exec(text)[1];
-eval(block('follow-words') + 'globalThis.api = { chatFollowTo, renamedTo };');
-const { chatFollowTo: c, renamedTo: r } = globalThis.api;
+eval(block('follow-words') + 'globalThis.api = { chatFollowTo, renamedTo, listedByRef };');
+const { chatFollowTo: c, renamedTo: r, listedByRef: l } = globalThis.api;
+const rows = [{ name: 'demo-a@vm-a', host: 'vm-a', agentId: 'id-1@vm-a', aliases: ['demo-old@vm-a'] },
+  { name: 'demo-b', agentId: 'id-2' }];
+const by = (ref, host) => (l(rows.values(), ref, host) || {}).name || null;
 const chat = { configured: true, session: 'demo-chat', name: 'Ada' };
 console.log(JSON.stringify({
+  listed: [by('id-1@vm-a', 'vm-a'), by('demo-old@vm-a', 'vm-a')],
+  notListed: [by('id-1@vm-b', 'vm-b'), by('id-1@vm-a', 'vm-b'), by('id-2', ''), by('id-3@vm-a', 'vm-a')],
   renamed: c(chat, 'demo-cos', true),
   same: c(chat, 'demo-chat', true),
   notAtChat: [c(chat, 'demo-cos', false), c(chat, 'demo-cos', undefined), c(chat, 'demo-cos', 'yes')],
@@ -77,3 +82,10 @@ def test_the_page_rebinds_when_api_chat_names_another_session_and_asks_where_a_v
     follow = APP_JS[j:APP_JS.index("\n}\n", j)]
     assert "loadChatMarks()" in follow and "api/resolve/" in follow and "renamedTo(d, name)" in follow
     assert "followRename(state.selected)" in APP_JS       # the sessions read calls it when the open session left the list
+
+
+@needs_node
+def test_an_id_or_old_name_of_another_machine_is_the_listed_row_of_that_machine():
+    r = run()
+    assert r["listed"] == ["demo-a@vm-a", "demo-a@vm-a"]   # api/resolve is not asked of another machine
+    assert r["notListed"] == [None, None, None, None]
