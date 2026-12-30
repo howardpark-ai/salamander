@@ -1283,11 +1283,11 @@ const carryHere = () => {
   if (![...state.byName.values()].some((s) => s.movedFrom)) return;
   if (draftTimer) saveDraft();
   const unsent = (old) => (p) => p.session === old && (p.status === "held" || p.status === "failed");
-  const take = (old) => state.pending.filter(unsent(old)).map((p) => {
-    dropPending(p);
-    waking.delete(old);
-    return { text: p.text, files: p.images.map((im) => (im.file ? im.file.name : im.name)) };
-  });
+  // `drop`: carryMoved calls it once the words are in the row's draft, not before
+  const take = (old) => state.pending.filter(unsent(old)).map((p) => ({
+    text: p.text, files: p.images.map((im) => (im.file ? im.file.name : im.name)),
+    drop: () => { waking.delete(old); dropPending(p); },
+  }));
   try {
     const lost = (names) => tl("app.moved.attachments", { names: names.join(", ") });
     const kept = { held: HELD_KEY, draft: draftKey, max: DRAFT_MAX, take, lost, selected: state.selected };

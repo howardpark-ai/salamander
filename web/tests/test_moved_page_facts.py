@@ -177,6 +177,77 @@ def test_the_page_s_saved_place_and_words_follow_a_moved_row():
     assert got["open"] == ["ada@vm"] and got["got"] == ["ada@vm"]
 
 
+CARRY = r"""
+const fs = require('fs');
+const [shared, app] = [process.argv[1], process.argv[2]].map((f) => fs.readFileSync(f, 'utf8'));
+const words = shared.split('// <moved-words>')[1].split('// </moved-words>')[0];
+const carryMoved = new Function(words + 'return carryMoved;')();
+const here = 'const carryHere' + app.split('const carryHere')[1].split('// a read of the sessions is taken in')[0];
+const held = (...texts) => JSON.stringify({ ada: { msgs: texts.map((text) => ({ text })) } });
+function kept(start) {   // a storage in which the writes named in `full` throw
+  const data = { ...start }, full = new Set();
+  const write = (k, f) => { if (full.has(k)) throw new Error('QuotaExceededError'); f(); };
+  return { data, full, getItem: (k) => (k in data ? data[k] : null),
+    setItem: (k, v) => write(k, () => { data[k] = v; }),
+    removeItem: (k) => write('rm ' + k, () => { delete data[k]; }) };
+}
+const rows = new Map([['ada@vm', { name: 'ada@vm', movedFrom: ['ada'] }]]);
+const run = (store, max) => carryMoved(rows, store, { held: 'held', draft: (n) => 'd.' + n, max, take: () => [],
+  lost: () => '', selected: null });
+function twice(start, full, max = 100) {
+  const store = kept(start);
+  full.forEach((k) => store.full.add(k));
+  const got = [run(store, max), run(store, max)];
+  const stuck = { ...store.data };
+  store.full.clear();
+  run(store, max);
+  return { got, stuck, then: store.data };
+}
+function page(full) {   // app.js's carryHere over a message the page holds
+  const store = kept({ held: held('words') });
+  full.forEach((k) => store.full.add(k));
+  const message = { session: 'ada', status: 'held', text: 'words', images: [] };
+  const state = { byName: rows, selected: null, pending: [message] };
+  const dropPending = (p) => { state.pending = state.pending.filter((x) => x !== p); store.removeItem('held'); };
+  new Function('state', 'localStorage', 'dropPending', 'carryMoved', `const draftTimer = null, waking = new Map();
+    const HELD_KEY = 'held', draftKey = (n) => 'd.' + n, DRAFT_MAX = 100, tl = () => '';
+    ${here} carryHere();`)(state, store, dropPending, carryMoved);
+  return { pending: state.pending.length, data: store.data };
+}
+const both = { 'd.ada': 'typed', held: held('one', 'one') };
+console.log(JSON.stringify({
+  over: twice({ ...both, 'd.ada@vm': 'x'.repeat(10) }, [], 20),
+  full: twice(both, ['d.ada@vm']),
+  draftStays: twice(both, ['rm d.ada']),
+  heldStays: twice(both, ['held']),
+  sent: twice({ 'd.ada@vm': 'note\ntyped', 'd.ada': 'typed' }, []),
+  part: twice({ 'd.ada@vm': 'another', 'd.ada': 'other' }, []),
+  pageFull: page(['d.ada@vm']), page: page([]) }));
+"""
+
+
+def test_words_under_an_old_name_go_only_once_the_row_s_draft_holds_them_all():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    run = [node, "-e", CARRY, str(STATIC / "shared.js"), str(STATIC / "app.js")]
+    got = json.loads(subprocess.run(run, capture_output=True, text=True, check=True).stdout)
+    before = {"d.ada": "typed", "held": json.dumps({"ada": {"msgs": [{"text": "one"}] * 2}}, separators=(",", ":"))}
+    moved = {"d.ada@vm": "one\none\ntyped", "held": "{}"}
+    # over the limit, and a write that throws: nothing is cut and nothing goes
+    assert got["over"]["then"] == {**before, "d.ada@vm": "x" * 10} and got["over"]["got"] == [[], []]
+    assert got["full"]["stuck"] == before and got["full"]["then"] == moved
+    # an original that could not be removed is not added again
+    for case in ("draftStays", "heldStays"):
+        assert got[case]["stuck"]["d.ada@vm"] == "one\none\ntyped" and got[case]["got"] == [["ada@vm"], []]
+        assert got[case]["then"] == moved
+    assert got["sent"]["then"] == {"d.ada@vm": "note\ntyped"}
+    assert got["part"]["then"] == {"d.ada@vm": "another\nother"}   # inside another word is not in the draft
+    assert got["pageFull"] == {"pending": 1, "data": {"held": json.dumps({"ada": {"msgs": [{"text": "words"}]}},
+                                                                        separators=(",", ":"))}}
+    assert got["page"] == {"pending": 0, "data": {"d.ada@vm": "words"}}
+
+
 def test_the_chat_view_s_row_read_has_the_vm_row_a_held_message_waits_on(tmp_path, monkeypatch):
     settings = settings_for(tmp_path)
     settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
