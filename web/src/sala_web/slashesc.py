@@ -3,8 +3,8 @@
 Claude Code takes a prompt whose first non-blank character is "/" as a command (leading whitespace does not stop
 that) and drops one it does not know with only a warning line. The chat session's messages are typed with a blank
 braille character (U+2800) in front: it is drawn blank, and the CLI keeps it and does not count it as whitespace, so
-the prompt is plain text (seen for all four signs on Claude Code 2.1.358, typed idle and queued, pasted and filled
-through the pane's mod). Every line that opens with one is marked: the CLI reads the start of a prompt alone, but
+the prompt is plain text (seen on Claude Code 2.1.358: all four signs typed idle, pasted and filled through the pane's
+mod, and "/" also queued). Every line that opens with one is marked: the CLI reads the start of a prompt alone, but
 another machine on an earlier release judges each line.
 Every reader of a transcript or of the pane's input box takes the mark off again, so it is never shown, stored or
 compared."""
