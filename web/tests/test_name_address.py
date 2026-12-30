@@ -192,7 +192,7 @@ def test_a_hook_decides_the_path_of_a_session_s_view_and_no_hook_keeps_the_name(
     assert got["before"] == ["s/demo-a", "s/a%2Fb"]
     assert (got["id"], got["chat"], got["none"], got["keep"]) == ("s/id-1", "chat", "", "s/demo-c")
     assert got["url"] == "https://sala.example.test/s/id-1"
-    assert (got["lane"], got["overview"]) == ("lane/x", "overview")
+    assert (got["lane"], got["overview"]) == ("lane/x", "agents")
 
 
 @needs_node
@@ -201,4 +201,4 @@ def test_a_link_of_before_with_a_name_is_not_rewritten_to_a_name_path_at_the_loa
       const a = load("https://sala.example.test/", "#s=demo-a"), b = load("https://sala.example.test/", "#sessions");
       console.log(JSON.stringify({ name: a.replaced, view: b.replaced }));
     """)
-    assert got == {"name": [], "view": ["https://sala.example.test/overview"]}
+    assert got == {"name": [], "view": ["https://sala.example.test/agents"]}
