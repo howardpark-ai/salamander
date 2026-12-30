@@ -110,7 +110,7 @@ const SalaHost = (() => {
   function repeatable(url, init) {
     const method = String(init?.method || "GET").toUpperCase(), route = url.split("?")[0];
     if (method === "GET" || method === "HEAD" || /^api\/(read|chat\/(open|rendered))$/.test(route)) return true;
-    let body = null;
+    let body;
     try { body = JSON.parse(String(init.body)); } catch { return false; }
     return (/^api\/outbox\/[^/]+$/.test(route) && !!body?.cid) || (/^api\/s\/\d+\/send$/.test(route) && !!body?.sendId);
   }
@@ -147,7 +147,7 @@ const SalaHost = (() => {
     opening: /** @type {(on: boolean) => void} */ (() => {}) };
   if (window.fetch) {
     const real = window.fetch;
-    window.fetch = (input, init) => {
+    window.fetch = (input, /** @type {(RequestInit & { poll?: boolean }) | undefined} */ init) => {
       const to = typeof input === "string" ? path(input) : input;
       return typeof to === "string" && !init?.poll && far(to) ? kept(real, to, init) : real.call(window, to, init);
     };
