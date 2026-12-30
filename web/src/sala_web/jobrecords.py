@@ -110,6 +110,14 @@ def _last_run(name: str, reading: dict, state_dir: Path) -> dict | None:
     return {"result": run.get("result") or "unknown", "summary": run.get("summary") or "", "when": (run.get("start") or {}).get("when")}
 
 
+def _by_job(records: list[dict]) -> dict[str, list[dict]]:
+    """The job records grouped by job name."""
+    by: dict[str, list[dict]] = {}
+    for rec in records:
+        by.setdefault(rec["name"], []).append(rec)
+    return by
+
+
 def stand_ins(out: dict, records: list[dict]) -> dict:
     """jobs.board's answer with a view-only copy for each recurring job the records enable
     on a linked VM whose list was not read
@@ -117,10 +125,8 @@ def stand_ins(out: dict, records: list[dict]) -> dict:
     taken off the answer), unless another machine's list already runs it. A list that was read is the word on its machine."""
     unread = out.get("unread") or []
     out = {k: v for k, v in out.items() if k != "unread"}
-    by: dict[str, list[dict]] = {}
-    for r in records:
-        by.setdefault(r["name"], []).append(r)
-    running = {j["name"] for j in out["jobs"] if j["state"] == "on" and not j.get("held") and not j.get("vm")
+    by = _by_job(records)
+    running ={j["name"] for j in out["jobs"] if j["state"] == "on" and not j.get("held") and not j.get("vm")
                and not j.get("user") and j.get("kind") != "cron"}
     _, rules = SCH.job_groups()
     more = []
@@ -176,9 +182,7 @@ def place(out: dict, got: tuple[str, list[dict], bool], table: dict[str, str], a
     of finished and condition jobs no timer lists, and `records` when the records could not be read. A view-only row passes `jobs.arrange`'s
     board check: the table's board of the name, `allowed` None keeping all."""
     state, records, running = got
-    by: dict[str, list[dict]] = {}
-    for r in records:
-        by.setdefault(r["name"], []).append(r)
+    by = _by_job(records)
     rows, listed = [], set()
     for row in out["jobs"]:
         theirs = [r for r in by.get(row["name"], []) if not row.get("user") or r["account"] == row["user"]]
