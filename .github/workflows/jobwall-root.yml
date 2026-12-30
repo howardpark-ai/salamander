@@ -3,11 +3,16 @@ name: jobwall-root
 # it adds users, units and firewall rules to the box, so it never runs on a self-hosted one.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: [lib/jobwall.py, bin/salamander, lib/common.sh, lib/jobalert.py, lib/jobrun.py, .github/scripts/jobwall-root.sh, .github/workflows/jobwall-root.yml]
 permissions:
   contents: read
+concurrency:   # a newer push to a pull request cancels that pull request's older run
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   jobwall-root:
+    if: github.event.pull_request.draft != true   # a draft runs the short check alone
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

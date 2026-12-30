@@ -43,6 +43,9 @@ variables, so a variable is never a place for anything private: the clean-text d
 - **The queue entry runs every suite and the web tests in full** (GitHub's `merge_group` run, or a push to `queue/**` for `sala mq`), on the commit that `main` becomes. What passes there is what lands, so `main` stays green,
   and a suite that `tests/suites.map` missed on the PR fails here, before the merge.
 - **A pull request runs only what its change reaches** (`tests/suites.map`, below), so its feedback is quick.
+- **A draft runs a short check alone:** the map check (`changes`), `lint` and `clean-text.yml`; no suite, no web test, no `fast-check`, no root or image job. Its `gate` job
+  is named `draft check (suites not run)`, so the required check `gate` is not reported and nothing can merge on it. Marking the pull request ready (`ready_for_review`)
+  runs everything. A draft's code, a `vm/` branch's included, is therefore tested only once it is marked ready.
 - **A push to `main` runs no suite and no web test.** Its `changes` job runs (the map check), and `suites` and `web` report *skipped*, which the branch rule accepts and `release.sh` reads as a verdict. The pushed commit is the one the queue
   tested, so a rerun would test the same tree twice.
 - **A release takes the commit the queue tested:** `release.sh` puts the PR in the queue pinned to its head, waits for MERGED and for `main`'s push run on the merge commit the queue made (`changes` passes, `suites` and `web` are

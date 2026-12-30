@@ -265,9 +265,9 @@ GATE="$ROOT/.github/scripts/gate.sh"
 gate() {  # <label> <want: pass|fail> <changes> <suites-shard> <suites> <web-shard> <web> <sala> <web needed> [<fast-check: default skipped> [<fast: default false> [<regen-check: default skipped> [<regen needed: default false>]]]]]; an empty result is passed as unset
     local label=$1 want=$2 rc; shift 2
     local fc=${8-skipped} fast=${9-false} regen=${10-skipped} regenneeded=${11-false}
-    env -u GATE_CHANGES -u GATE_LINT -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED -u GATE_FAST_CHECK -u GATE_FAST -u GATE_REGEN -u GATE_REGEN_NEEDED \
+    env -u GATE_CHANGES -u GATE_LINT -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED -u GATE_FAST_CHECK -u GATE_FAST -u GATE_REGEN -u GATE_REGEN_NEEDED -u GATE_DRAFT \
         ${1:+GATE_CHANGES=$1} GATE_LINT=${LINT-success} ${2:+GATE_SUITES_SHARD=$2} ${3:+GATE_SUITES=$3} ${4:+GATE_WEB_SHARD=$4} ${5:+GATE_WEB=$5} \
-        ${6:+GATE_SALA=$6} ${7:+GATE_WEB_NEEDED=$7} ${fc:+GATE_FAST_CHECK=$fc} ${fast:+GATE_FAST=$fast} ${regen:+GATE_REGEN=$regen} ${regenneeded:+GATE_REGEN_NEEDED=$regenneeded} bash "$GATE" >"$HOME/gate.out" 2>&1; rc=$?
+        ${6:+GATE_SALA=$6} ${7:+GATE_WEB_NEEDED=$7} ${fc:+GATE_FAST_CHECK=$fc} ${fast:+GATE_FAST=$fast} ${regen:+GATE_REGEN=$regen} ${regenneeded:+GATE_REGEN_NEEDED=$regenneeded} ${DRAFT:+GATE_DRAFT=$DRAFT} bash "$GATE" >"$HOME/gate.out" 2>&1; rc=$?
     if { [ "$want" = pass ] && [ "$rc" = 0 ]; } || { [ "$want" = fail ] && [ "$rc" = 1 ]; }; then ok "gate: $label → $want"
     else bad "gate: $label: wanted $want, rc=$rc: $(paste -sd'|' "$HOME/gate.out")"; fi
 }
@@ -325,6 +325,12 @@ gate "regen: the check skipped although needed"                 fail  success su
 gate "regen: the check result missing"                          fail  success success success skipped skipped true  false skipped false ""      true
 gate "regen: the check missing from an ordinary run"            fail  success success success success success true  true  skipped false ""      false
 gate "regen: the check ran though not needed"                   fail  success success success success success true  true  skipped false success false
+# a draft: no test job runs, whatever `changes` says it touched; lint and changes are still judged
+DRAFT=true gate "draft: the test jobs skipped"                  pass  success skipped skipped skipped skipped true  true
+DRAFT=true gate "draft: a fast change, fast-check skipped"      pass  success skipped skipped skipped skipped false false skipped true
+DRAFT=true gate "draft: a test job ran"                        fail  success success success skipped skipped true  false
+DRAFT=true gate "draft: changes failed"                        fail  failure skipped skipped skipped skipped true  true
+DRAFT=true LINT=failure gate "draft: lint failed"              fail  success skipped skipped skipped skipped true  true
 # the job's condition and the gate's "was it needed" are one expression
 cond="github.event_name == 'pull_request' && startsWith(github.head_ref, 'bot/regen-') && github.event.pull_request.head.repo.full_name == github.repository"
 Y="$ROOT/.github/workflows/tests.yml"
