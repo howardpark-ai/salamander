@@ -134,6 +134,26 @@ nothing here.
   off (`SALA_STUCK_POST=off`; questions) or the web app is (promises), or a promise record stays open for good. With
   the watch off, a retired, forgotten or moved session's promise alert also stays open while its record does.
 
+## A post that cannot go out: notices and `sala alert`
+
+Where the notify command is absent or fails **and** `SALA_ALERT_MESSAGE_TO` is set, a warning (a post that opens with
+a warning sign, and every `sala alert`) is not lost. A machine whose notify command works, or with nobody named, does
+as before.
+
+- **Read the detail here:** `salamander-unposted.log` in sala's log folder (`SALA_LOG_DIR`, `~/.claude`), on the
+  machine the alert names. It holds each post's whole text. The text stays on that machine.
+- **What is sent:** fixed words with the kind and the machine, as the board message above, by `sala watch --tell`,
+  tried again up to `SALA_ALERT_MESSAGE_TRIES` times. Only for the VM's `[403]` is it filed as a job alert, with the unit
+  `sala-alert-<kind>`: one item per kind and machine.
+- **One per cause:** a repeat is not told again. `sala alert` is one cause for all its calls (`sala-alert-alert`).
+- **A cause with a visible end** closes when it ends: a name list reads again; the watchdog restores it; a dormant lane
+  is moved back; a lane is signed in right; a usage limit lifts; a session is registered, adopted, back in its tmux
+  session, revived or relaunched; a settings change applies; a recycle or provision set closes; a parked question is
+  answered.
+- **Every other alert** closes itself after 24 hours with no repeat.
+- **With the watch off**, nothing queued is sent and nothing expires: the text is in the log, and an item already filed
+  is closed by hand.
+
 ## C: the parked background run
 
 `salamander question run` starts `claude -p` with `SALA_DEFER_QUESTIONS=1`, `--permission-prompt-tool mcp__salahost__approve`

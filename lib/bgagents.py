@@ -586,7 +586,9 @@ def alert(cfg, text, log):
     if not cfg["alert_cmd"]:
         log.say("alert", "not posted: no alert command (SALA_BGAGENTS_ALERT_CMD)")
         return
-    rc, out = run(cfg["alert_cmd"] + [text, "The job left its session running and did not count it as a start."], 60)
+    covered = cfg["ask_cmd"] if cfg["raise_mode"] == "ask" else cfg["report_cmd"] and cfg["report_to"]
+    cmd = ["env", "SALA_ALERT_NO_FALLBACK=1"] if covered else []      # the report that follows tells the same cause
+    rc, out = run(cmd + cfg["alert_cmd"] + [text, "The job left its session running and did not count it as a start."], 60)
     log.say("alert", "posted to Slack" if rc == 0 else "the Slack post failed (exit %d: %s)" % (rc, last_line(out, 100)))
 
 

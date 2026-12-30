@@ -414,6 +414,7 @@ _sq_tell_ended() {  # <key prefix> <session> <token> — under the stuck lock
 sq_tell_run() {  # `sala watch --tell`: sends what the ticks wrote down; the stuck lock is held only to claim and to record
     local f hash sess k text to claim rc
     alert_job_flush   # first: an ended question's job-ok goes before the next one's job-failed
+    alert_post_send   # the posts that could not go out (common.sh, alert_unposted)
     for f in "$SQ_TELL_DIR"/*; do
         [ -e "$f" ] || continue
         { IFS= read -r hash; IFS= read -r sess; IFS= read -r k; text=$(cat); } < "$f"

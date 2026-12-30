@@ -8,6 +8,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
 lib_r promise-alert.sh; export LIB_PROMISE_ALERT=$LIB_FILE
+lib_r common.sh; export LIB_COMMON=$LIB_FILE
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-promise-alert.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null
 trap 'exec 8<&-; rm -rf "$T"' EXIT
@@ -128,9 +129,53 @@ check "a session with no project: the fallback setting" "$(jobs | awk 'NR==1 {pr
 check "neither: '-'; a name is cut to safe characters" \
     "$(jobs | awk 'NR==1 {sub(/\.[0-9]+$/, "", $2); print $2, $5}')" "sala-promise.demo_other__id_ -"
 
+# A POST THAT CANNOT GO OUT (lib/common.sh alert_unposted): the notify command is absent or fails and SALA_ALERT_MESSAGE_TO is set
+export SALA_ALERT_MESSAGE_TO=demo-back; unset SALA_NOTIFY_CMD SALA_WATCH_NOTIFY_CMD SALA_JOB_ALERT_FALLBACK
+P=$SALA_STATE_DIR/alert-post
+lib() { bash -c '. "$LIB_COMMON"; "$@"' _ "$@"; }          # one call of a common.sh function
+fresh() { rm -rf "$P" "$SALA_STATE_DIR/alert-jobs"; : > "$T/jobs"; : > "$T/attempts"; : > "$T/calls"; echo "${1:-vm}" > "$T/mode"; }
+told() { wc -l < "$T/attempts" | tr -d ' '; }
+units() { jobs | awk -v v="$1" '$1 == v {print $2}' | xargs; }
+fresh; lib sala_post "🚨 *Zebra broke*" "token zebra-secret"
+check "a post with no notify command is written down, not sent in the caller" "$(ls "$P" | wc -l | tr -d ' '):$(told)" "1:0"
+lib alert_post_send
+kind=$(ls "$P" | sed 's/\..*//')
+check "a VM: the message is refused, one job alert named for the kind alone" "$(told):$(units job-failed)" "1:sala-alert-$kind"
+check "no word of the post in the job call" "$(jobs | grep -ci zebra)" "0"
+check "the post itself is kept here to be read" "$(grep -c zebra-secret "$SALA_LOG_DIR/salamander-unposted.log")" "1"
+lib sala_post "🚨 *Zebra broke*" again; lib alert_post_send
+check "a repeat is not told again" "$(told):$(units job-failed)" "1:sala-alert-$kind"
+lib alert_post_expire; lib alert_job_flush
+check "a one-off stays open inside 24 hours" "$(units job-ok)" ""
+sed -i -E 's/[0-9]+$/1000/' "$P"/*; lib alert_post_expire; lib alert_job_flush
+check "a one-off closes itself after 24 hours with no repeat" "$(units job-ok):$(ls "$P")" "sala-alert-$kind:"
+fresh up; lib sala_post "⚠️ *Zebra*" x; lib alert_post_send
+check "a machine that may message: the fixed words, no word of the post" \
+    "$(told):$(grep -ci zebra "$T/body"):$(grep -c 'could not be posted' "$T/body"):$(units job-failed)" "1:0:1:"
+ALERT_KIND=demo-kind ALERT_CAUSE=$'one\ntwo words' lib sala_post "⚠️ *x*"; lib alert_post_send
+: > "$T/jobs"; lib alert_ended demo-kind one "two words"; lib alert_job_flush
+check "a cause that ended after a message alone: nothing to close" "$(units job-ok):$(compgen -G "$P/demo-kind.*")" ":"
+fresh; ALERT_KIND=demo-kind ALERT_CAUSE=$'one\ntwo' lib sala_post "⚠️ *x*"; lib alert_post_send
+lib alert_ended demo-kind one; lib alert_job_flush
+check "one of two causes ended: the item stays" "$(units job-ok)" ""
+lib alert_ended demo-kind two; lib alert_job_flush
+check "the last cause ended: closed" "$(units job-ok)" "sala-alert-demo-kind"
+fresh refuse; lib sala_post "⚠️ *x*"; lib alert_post_send
+check "another refusal files nothing and is tried again" "$(units job-failed):$(cut -d' ' -f1,2 "$P"/*)" ":queued 1"
+for _ in {1..12}; do lib alert_post_send; done
+check "and given up after SALA_ALERT_MESSAGE_TRIES" "$(ls "$P")" ""
+fresh; lib sala_post "✅ *all well*"; check "good news is no alert" "$(ls "$P" 2>/dev/null)" ""
+fresh; SALA_NOTIFY_CMD='cat >/dev/null' lib sala_post "🚨 *x*"; check "a notify command that works: nothing more" "$(ls "$P" 2>/dev/null)" ""
+fresh; SALA_NOTIFY_CMD=false lib sala_post "🚨 *x*"; check "a notify command that fails: written down" "$(ls "$P" | wc -l | tr -d ' ')" "1"
+fresh; SALA_ALERT_MESSAGE_TO='' lib sala_post "🚨 *x*"; check "nobody set to tell: nothing" "$(ls "$P" 2>/dev/null)" ""
+fresh; bash "$ROOT/bin/salamander" alert "Zebra is down" >/dev/null 2>&1; rc=$?
+bash "$ROOT/bin/salamander" watch --tell >/dev/null 2>&1
+check "sala alert with no notify command: exit 3 as before, then the job alert from the watch" "$rc:$(units job-failed)" "3:sala-alert-alert"
+fresh; SALA_NOTIFY_CMD=false bash "$ROOT/bin/salamander" alert "Zebra" >/dev/null 2>&1; rc=$?
+check "sala alert with a failing command: exit 1 as before, written down" "$rc:$(ls "$P")" "1:alert.once"
+export SALA_ALERT_MESSAGE_TO="demo-alone demo-back"
+
 # when a job-ok is held, and what follows a session (lib/common.sh _alert_job_held, alert_job_rename, alert_job_drop)
-lib_r common.sh; export LIB_COMMON=$LIB_FILE
-# shellcheck source=/dev/null
 left() {  # <state lines…> -- <alert-jobs file=unit…> → the files left, then the units a job-ok was sent for
     # shellcheck source=/dev/null
     ( . "$LIB_COMMON"; SALA_STATE_DIR=$T/held; rm -rf "$T/held"; mkdir -p "$T/held/alert-jobs"; : > "$T/jobs"

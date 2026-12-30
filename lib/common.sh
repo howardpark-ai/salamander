@@ -793,7 +793,7 @@ _set_deferred() {
     for b in "$@"; do _set_add "$id" skip "$b"; done   # kept as the pane's bullet: the 🔄 follow-ups name it with the same words
     [ "$(set_val "$id" reported)" != 1 ] && return 0
     local gb=(); mapfile -t gb < <(post_group_bullets "$@")   # the post groups panes held for one reason; the record above keeps each
-    sala_post "⚠️ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
+    ALERT_KIND=recycle-deferred ALERT_CAUSE="$id" sala_post "⚠️ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
 }
 # set_paused <id> <line> — a pane whose turn the relaunch paused (THE PAUSE, below): `paused=<session>: paused at 13:12 …`, which `sala op`'s result
 # (lib/op.sh op_finish) and the set's closure say in words; no set, no line
@@ -1258,7 +1258,7 @@ alert_job() {  # <kind> <session or name> [<project>] → 0 filed (ALERT_UNIT), 
     local key f unit="" now at host project="${3:-}" rc
     _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
     { IFS= read -r unit < "$f"; } 2>/dev/null || :
-    _now_r now; [ -n "$unit" ] || unit="sala-$1.${key:0:60}.$now"
+    _now_r now; [ -n "$unit" ] || unit=${ALERT_FIXED:-sala-$1.${key:0:60}.$now}
     ALERT_UNIT=$unit
     # written before the call: one that is cut off may have arrived, and must still be closed
     mkdir -p "${f%/*}" && printf '%s\n' "$unit" > "$f" ||
@@ -1340,6 +1340,67 @@ alert_message() {
     alert_job "$3" "$1" || return 1
     printf 'job alert %s\n' "$ALERT_UNIT"
 }
+# A POST THAT CANNOT GO OUT. Where the notify command is absent or fails and SALA_ALERT_MESSAGE_TO is set, a warning is
+# written to salamander-unposted.log and queued in $SALA_STATE_DIR/alert-post/<kind>.<cause> ("state tries epoch").
+# `sala watch --tell` sends fixed words as the board message (alert_message; a VM's token gets the job alert, unit
+# sala-alert-<kind>); no word of the post leaves the machine. One entry a cause: a repeat only dates it anew. A cause
+# with a visible end is named by ALERT_KIND and ALERT_CAUSE (one a line) and ends at alert_ended; "once", the cause of a
+# post that names none, ends after a day with no repeat (alert_post_expire, the watch's tick).
+alert_unposted() {  # <the post's text>
+    [ -n "$SALA_ALERT_MESSAGE_TO" ] && [ -z "${SALA_ALERT_NO_FALLBACK:-}" ] || return 0
+    local kind="${ALERT_KIND:-}" d="$SALA_STATE_DIR/alert-post" s c key f now state tries
+    if [ -z "$kind" ]; then   # named for the file that posted
+        for s in "${BASH_SOURCE[@]}"; do s=${s##*/}; s=${s%.sh}; [ "$s" = common ] || break; done
+        case "$s" in common|salamander) kind=fleet ;; barepane) kind=panes ;; op) kind=operation ;; *) kind=$s ;; esac
+    fi
+    mkdir -p "$d" "$SALA_LOG_DIR" 2>/dev/null || return 0
+    _now_r now
+    ( umask 077; printf '[%s] %s\n%s\n' "$(date -Is)" "$kind" "$1" >> "$SALA_LOG_DIR/salamander-unposted.log" )
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        _key_r key "$c"; f="$d/$kind.${key:0:60}"; state=queued tries=0
+        [ ! -r "$f" ] || read -r state tries _ < "$f" || :
+        printf '%s %s %s\n' "$state" "$tries" "$now" > "$f"
+    done <<< "${ALERT_CAUSE:-once}"
+}
+alert_ended() {  # <kind> <cause…> — what was posted about has ended
+    local kind=$1 c key f; shift
+    [ -d "$SALA_STATE_DIR/alert-post" ] || return 0
+    for c in "$@"; do
+        _key_r key "$c"; key=${key:0:60}; f="$SALA_STATE_DIR/alert-post/$kind.$key"
+        [ -e "$f" ] || continue
+        rm -f "$f"; alert_job_over "$kind" "$key"
+    done
+}
+alert_post_expire() {  # the one-offs with no repeat for a day are over
+    local f now at
+    _now_r now
+    for f in "$SALA_STATE_DIR"/alert-post/*.once; do
+        [ -r "$f" ] && read -r _ _ at < "$f" || continue
+        [ $(( now - at )) -lt 86400 ] || { f=${f##*/}; alert_ended "${f%.once}" once; }
+    done
+}
+alert_post_send() {  # `sala watch --tell`: what is queued, told once
+    local f name kind key state tries at to host text ALERT_FIXED
+    _hostname_r host
+    for f in "$SALA_STATE_DIR"/alert-post/*; do
+        [ -r "$f" ] && read -r state tries at < "$f" && [ "$state" = queued ] || continue
+        name=${f##*/}; kind=${name%%.*}; key=${name#*.}; ALERT_FIXED="sala-alert-$kind"
+        text="[sala watch] an alert of kind $kind on $host could not be posted there. Read it on $host in "
+        text+="salamander-unposted.log, in sala's log folder, and mend the notify command."
+        if to=$(alert_message "$key" "$text" "$kind"); then
+            state=message; [[ $to != "job alert "* ]] || state=job
+        else tries=$((tries + 1)); fi
+        if [ ! -e "$f" ]; then alert_job_over "$kind" "$key"    # it ended while the send ran
+        elif [ "$state" = queued ] && [ "$tries" -ge "${SALA_ALERT_MESSAGE_TRIES:-12}" ]; then
+            rm -f "$f"; alert_job_over "$kind" "$key"
+            _alert_log "alert of kind $kind told to nobody after $tries tries: see salamander-unposted.log"
+        else
+            read -r _ _ at < "$f" || :   # a repeat during the send dated it anew
+            printf '%s %s %s\n' "$state" "$tries" "$at" > "$f"
+        fi
+    done
+}
 # pset_tell <id> — tell SALA_PSET_TARGET (a session name, unset = none: a front agent) about the set's session/owner items
 # not told yet, `[for <owner>]` on the first line of the text. A target that is not live changes
 # nothing: the items go out as one post to sala's alert destination (config BRIEFING_BOT_*) naming `sala provision --sets`, and count as told (nothing to retry against). A live target whose push fails (exit 4) keeps its items open: the one post, retried each tick.
@@ -1355,11 +1416,11 @@ pset_tell() {
         fi
         pset_log "set $id: $SALA_PSET_TARGET (SALA_PSET_TARGET) could not be told (exit $trc)"
         if [ "$trc" = 4 ]; then   # the session is live but nothing reached it: not told; the Slack post goes out once, the tick retries the push
-            [ "$(set_val "$id" tellfail)" = 1 ] || sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $SALA_PSET_TARGET did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
+            [ "$(set_val "$id" tellfail)" = 1 ] || ALERT_KIND=provision-items ALERT_CAUSE="$id" sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $SALA_PSET_TARGET did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
             _set_locked _set_put "$id" tellfail 1; pset_log "set $id: ${#tells[@]} item(s) NOT delivered, kept open (not counted as told)"; return 0
         fi
     fi
-    sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) with nobody to hand them to*" "no session is set to take them (SALA_PSET_TARGET), so they are posted here instead of a session's inbox" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
+    ALERT_KIND=provision-items ALERT_CAUSE="$id" sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) with nobody to hand them to*" "no session is set to take them (SALA_PSET_TARGET), so they are posted here instead of a session's inbox" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
     _set_locked _pset_told "$id" "${tells[@]}"; pset_log "set $id: ${#tells[@]} item(s) posted to Slack instead"
 }
 # pset_worker <id> — the set's retry worker for its failed items, detached, one per set
@@ -2684,8 +2745,9 @@ sala_send_post() {   # <cmd> [<channel>]  — stdin, board ids linked, digit run
 }
 sala_notify_raw() {   # the message exactly as given (a formatted post that must start with its own header)
     local cmd="${SALA_NOTIFY_CMD:-${SALA_WATCH_NOTIFY_CMD:-}}"
-    [ -n "$cmd" ] || return 0
-    printf '%s\n' "$*" | sala_send_post "$cmd" >/dev/null 2>&1 || true
+    if [ -n "$cmd" ] && printf '%s\n' "$*" | sala_send_post "$cmd" >/dev/null 2>&1; then return 0; fi
+    case "$*" in "⚠"*|"🚨"*|"🛑"*) alert_unposted "$*" ;; esac   # a warning; good news is no alert
+    return 0
 }
 # sala_post_destination — where sala's own posts go, in words, resolved from the config now (never a literal channel name): "Slack: the
 # <app> app's DM" from the same BRIEFING_BOT_* mapping the post path reads (bot_destination in contrib/briefing/lib.sh, run in a

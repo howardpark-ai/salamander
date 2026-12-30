@@ -94,10 +94,12 @@ alert_headline "$head"
 cmd="${SALA_NOTIFY_CMD:-${SALA_WATCH_NOTIFY_CMD:-}}"
 mkdir -p "$SALA_LOG_DIR"
 if [ -z "$cmd" ]; then
+    ALERT_KIND=alert alert_unposted "$(sala_post_text "$head" "$@")"
     echo "[$(date -Is)] not posted (no SALA_NOTIFY_CMD / SALA_WATCH_NOTIFY_CMD): $head" >> "$ALOG"
     echo "salamander alert: no notify command configured (SALA_WATCH_NOTIFY_CMD in $SALA_CONFIG)" >&2; exit 3
 fi
 sala_post_text "$head" "$@" | sala_send_post "$cmd" "$chan" >/dev/null 2>&1; rc=$?
 echo "[$(date -Is)] exit $rc${chan:+ (channel $chan)}: $head" >> "$ALOG"
+[ "$rc" = 0 ] || ALERT_KIND=alert alert_unposted "$(sala_post_text "$head" "$@")"
 [ "$rc" = 0 ] || { echo "salamander alert: the notify command failed (exit $rc)" >&2; exit 1; }
 exit 0

@@ -187,6 +187,8 @@ qs_file() {  # <qid> — file the question: the seam, else a post through the no
     fi
     b=("it asks: $(tr '\n' '|' <<< "$text" | sed 's/|$//; s/|/ · /g')" "answer it: sala resume-answer $qid --answer \"<an option's label or number>\"" "until it is answered, the run stays parked and nothing is granted")
     sq_send "⏸ *$label is waiting for ${SALA_OWNER_NAME}'s answer*" "${b[@]}"; rc=$?
+    [ "$rc" = 0 ] ||
+        ALERT_KIND=parked-question ALERT_CAUSE="$qid" alert_unposted "$(sala_post_text "⏸ *$label is waiting*" "${b[@]}")"
     case "$rc" in
         0) qpy set "$qid" filed post; qlog "filed: $qid ($label) as a post (no file seam)" ;;
         3) qpy set "$qid" filed none; qlog "filed: $qid ($label) nowhere — neither a file seam nor a notify command is configured; \`sala question list\` shows it" ;;
@@ -207,6 +209,8 @@ qs_failed() {  # <qid> <label> <text> <rc> <why> — a filing that failed: count
     [ "$rc" != 124 ] || why="${why:+$why; }it did not answer in time"
     b=("the board did not take it after $n tries${why:+: $why}" "it asks: $(tr '\n' '|' <<< "$text" | sed 's/|$//; s/|/ · /g')" "answer it: sala resume-answer $qid --answer \"<an option's label or number>\"" "sala keeps trying to put it on the board; until it is answered, the run stays parked and nothing is granted")
     sq_send "⏸ *$label is waiting for ${SALA_OWNER_NAME}'s answer*" "${b[@]}"; prc=$?
+    [ "$prc" = 0 ] ||
+        ALERT_KIND=parked-question ALERT_CAUSE="$qid" alert_unposted "$(sala_post_text "⏸ *$label is waiting*" "${b[@]}")"
     case "$prc" in
         0|3) : > "$QS_DIR/$qid/announced"; qlog "announced: $qid ($label) as a post, the board did not take it after $n tries" ;;
         *) qlog "announcing $qid failed: the post failed (exit $prc), tried again at the next failed filing" ;;
@@ -260,7 +264,7 @@ qs_resume() {
     if [ "$dry" = 1 ]; then echo "would resume session $sid in $cwd: claude -p --resume $sid ${pm[*]-} …  (the answer fits: $aout)"; return 0; fi
     qs_claude "$cwd" "$label" - --resume "$sid" ${pm[@]+"${pm[@]}"} ${extra[@]+"${extra[@]}"}
     qs_report "$QS_OUT" 0 "$QS_ERR"; rc=$?
-    [ "$rc" = 0 ] && { qpy finish "$qid"; qlog "resumed: $qid ($label) finished"; }   # the hook marks it done when it allows; this covers a hook that did not
+    [ "$rc" = 0 ] && { qpy finish "$qid"; alert_ended parked-question "$qid"; qlog "resumed: $qid ($label) finished"; }   # the hook marks it done when it allows; this covers a hook that did not
     return "$rc"
 }
 qs_sweep() {

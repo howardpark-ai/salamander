@@ -1197,7 +1197,7 @@ njobs() { jobs_of "$1" | grep -c .; }
 vreset() { reset; rm -f "$T/srv.calls" "$T/msg.code" "$T/msg.why" "$T/job.code"; printf '%s\n' "$KEY example example-main" > "$T/list.txt"; echo 403 > "$T/post.mode"; }
 vreset; run
 read -r unit host at project < <(jobs_of job-failed)
-[ "$RC" = 0 ] && [ "$(njobs message)" = 1 ] && [ "$(njobs job-failed)" = 1 ] && [[ $unit == sala-bgagent.projects_example.[0-9]* ]] && [ "$host" = "$(cat /proc/sys/kernel/hostname)" ] && [ "$project" = "$KEY" ] &&
+[ "$RC" = 0 ] && [ "$(njobs message)" = 1 ] && [ "$(njobs job-failed)" = 1 ] && [ "$unit" = sala-alert-bg-agent ] && [ "$host" = "$(cat /proc/sys/kernel/hostname)" ] && [ "$project" = "$KEY" ] &&
     ok "VM: a refused report is filed as one job alert: unit, machine, time and project, no text" || bad "vm report: rc=$RC [$OUT] $(cat "$T/srv.calls")"
 [ "$(led $KEY raised)" = True ] && [ "$(led $KEY raised_item)" = "job alert $unit" ] && ok "VM: the ledger keeps the report as out" || bad "vm ledger: $(cat "$L")"
 NOW=$((N0+100)) run
@@ -1214,6 +1214,10 @@ vreset; echo ok > "$T/post.mode"; echo fail > "$T/spawn.mode"; run; : > "$T/list
 [ "$(njobs job-failed)" = 1 ] && [ "$(njobs job-ok)" = 0 ] && ok "VM: a listed agent whose pane never started stays open off the list" || bad "vm pending: $(cat "$T/srv.calls") $(cat "$L")"
 echo "$NAME" > "$T/alive.txt"; NOW=$((N0+1100)); SALA_BGAGENTS_NOW=$NOW python3 "$T/place.py" "$NAME" --project "$KEY"; run
 [ "$(njobs job-ok)" = 1 ] && ok "VM: closed once the agent is live and placed" || bad "vm started: [$OUT] $(cat "$T/srv.calls")"
+# the alert of a start that is live but not placed is told by the report after it: not by `sala alert`'s own fallback too
+printf '#!/usr/bin/env bash\necho "${SALA_ALERT_NO_FALLBACK:-unset}" >> "$T/alert.env"\n' > "$T/bin/alertenv"; chmod +x "$T/bin/alertenv"
+vreset; echo ok > "$T/post.mode"; echo record > "$T/place.skip"; SALA_BGAGENTS_ALERT_CMD=$T/bin/alertenv run
+[ "$(cat "$T/alert.env")" = 1 ] && ok "VM: the unplaced alert leaves the telling to the report" || bad "vm alert env: [$OUT]"
 # any other refusal files nothing: the report is retried as before
 vreset; echo "Refused: the project is hidden" > "$T/msg.why"; run
 [ "$RC" = 1 ] && [ "$(njobs job-failed)" = 0 ] && [ "$(led $KEY raised)" = False ] && ok "another 403 files no job alert" || bad "vm other 403: rc=$RC [$OUT]"

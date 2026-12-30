@@ -114,6 +114,11 @@ sa_due() {  # <fp> → the boxes behind it that are due now
 sa_stale_check() {  # <fp> — a box still behind a day after the spec changed: one post per fingerprint
     local fp="$1" seen now t why off b=()
     seen=$(sa_get fp_seen); now=$(date +%s)
+    if [ -e "$SALA_STATE_DIR/alert-post/settings-stale.spec" ]; then
+        for t in $(sa_targets); do [ "$(sa_get "done.$t")" = "$fp" ] || { off=1; break; }; done
+        [ -n "${off:-}" ] || alert_ended settings-stale spec
+        off=""
+    fi
     [ -n "$seen" ] && [ $(( now - seen )) -ge "$SALA_SETTINGS_STALE" ] || return 0
     [ "$(sa_get stale_posted)" = "$fp" ] && return 0
     for t in $(sa_targets); do
@@ -125,7 +130,7 @@ sa_stale_check() {  # <fp> — a box still behind a day after the spec changed: 
     done
     [ ${#b[@]} -gt 0 ] || return 0
     sa_set stale_posted "$fp"; sa_log "stale: $(dur_words "$SALA_SETTINGS_STALE") after spec $fp changed, still behind: $(printf '%s; ' "${b[@]}")"
-    sala_post "⚠️ *A settings change is not on every box after $(dur_words "$SALA_SETTINGS_STALE")*" "the spec changed $(local_human "$seen") (spec $fp, $(sa_repo) $(sa_get commit))" "${b[@]}" "Details: $SALA_SETTINGS_LOG"
+    ALERT_KIND=settings-stale ALERT_CAUSE=spec sala_post "⚠️ *A settings change is not on every box after $(dur_words "$SALA_SETTINGS_STALE")*" "the spec changed $(local_human "$seen") (spec $fp, $(sa_repo) $(sa_get commit))" "${b[@]}" "Details: $SALA_SETTINGS_LOG"
 }
 sa_tick_locked() {  # <fp> — under the state lock: the fingerprint's change, the stale post, what is due; prints the boxes to launch for
     local fp="$1"
@@ -274,10 +279,10 @@ sa_run() {  # <check|run> [box…]
                 drift) sa_say "$t: first look at spec $fp: would apply $words — recorded, nothing changed; applied from the next spec change on";;
                 *) sa_say "$t: first look at spec $fp: $v: $words — recorded, nothing changed; applied from the next spec change on";;
             esac
-            sa_set "done.$t" "$fp"; sa_del "fail.$t"; sa_del "offline.$t"; continue
+            sa_set "done.$t" "$fp"; sa_del "fail.$t"; sa_del "offline.$t"; alert_ended settings-failed "$t"; continue
         fi
         case "$v" in
-            ok) sa_say "$t: in step with spec $fp ($okn steps ok)"; sa_set "done.$t" "$fp"; sa_del "fail.$t"; sa_del "offline.$t";;
+            ok) sa_say "$t: in step with spec $fp ($okn steps ok)"; sa_set "done.$t" "$fp"; sa_del "fail.$t"; sa_del "offline.$t"; alert_ended settings-failed "$t";;
             drift) apply+=("$t"); sa_say "$t: drift: $words — applying";;
             failed|manual) sa_say "$t: the check $( [ "$v" = manual ] && echo "left for ${SALA_OWNER_NAME}" || echo failed): $words"; sa_set "fail.$t" "$words"; fails+=("$t: $words");;
             fixed) sa_say "$t: the check changed something it should not have: $words"; sa_set "fail.$t" "the check wrote: $words"; fails+=("$t: the check wrote: $words");;
@@ -301,7 +306,7 @@ sa_run() {  # <check|run> [box…]
             fi
             case "$v" in
                 fixed|ok) sa_say "$t: applied spec $fp ($(sa_repo) $commit): ${words:-nothing to change} · $okn steps ok; panes take it at their next relaunch"
-                          sa_set "done.$t" "$fp"; sa_del "fail.$t"; sa_del "offline.$t"; sa_del "posted.$t";;
+                          sa_set "done.$t" "$fp"; sa_del "fail.$t"; sa_del "offline.$t"; sa_del "posted.$t"; alert_ended settings-failed "$t";;
                 offline) sa_say "$t: went offline before the apply — tried again once it answers"; sa_set "offline.$t" "$now"; continue;;
                 none) words="no result from the apply (see ~/.claude/salamander-provision-$t.log)"; sa_say "$t: $words"; sa_set "fail.$t" "$words"; fails+=("$t: $words");;
                 *) sa_say "$t: apply $( [ "$v" = manual ] && echo "left for ${SALA_OWNER_NAME}" || echo failed) (spec $fp): $words"; sa_set "fail.$t" "$words"; fails+=("$t: $words");;
@@ -316,7 +321,7 @@ sa_run() {  # <check|run> [box…]
     if [ "$mode" = run ] && [ ${#fails[@]} -gt 0 ]; then
         posted=(); for t in "${targets[@]}"; do [ -n "$(sa_get "fail.$t")" ] && [ "$(sa_get "posted.$t")" != "$fp" ] && { sa_set "posted.$t" "$fp"; posted+=("$t"); }; done
         if [ ${#posted[@]} -gt 0 ]; then
-            sala_post "🚨 *Settings apply failed on $(printf '%s, ' "${posted[@]}" | sed 's/, $//')*" "${fails[@]}" "spec $fp ($(sa_repo) $commit); tried again every $(dur_words "$SALA_SETTINGS_RETRY") until it passes or the spec changes" "Details: $SALA_SETTINGS_LOG"
+            ALERT_KIND=settings-failed ALERT_CAUSE=$(printf '%s\n' "${posted[@]}") sala_post "🚨 *Settings apply failed on $(printf '%s, ' "${posted[@]}" | sed 's/, $//')*" "${fails[@]}" "spec $fp ($(sa_repo) $commit); tried again every $(dur_words "$SALA_SETTINGS_RETRY") until it passes or the spec changes" "Details: $SALA_SETTINGS_LOG"
             sa_say "run: posted the failure on ${posted[*]}"
         fi
         return 1
