@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # lib/laneconn.sh — the connector check before a lane move (lib/lane.sh; docs/lanes.md "The connector check"). A lane is an
 # account, but the MCP servers a claude lists can depend on the account and on the config directory, so a session moved to
 # another lane could lose one without a word. Before a move, the servers `claude mcp list` names under the new lane are compared

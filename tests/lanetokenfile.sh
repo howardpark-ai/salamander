@@ -11,7 +11,7 @@ for v in $(compgen -e | grep -E '^(SALA_|AWS_|CLAUDE_CODE_USE_|ANTHROPIC_|ENABLE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+HOME=$(mktemp -d); export HOME SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 trap 'rm -rf "$HOME"' EXIT
 U3="$HOME/.claude-ultra-2"; TF="$HOME/.claude/oauth-token-subscription-1"; TOK="dummy-token-NOT-REAL"
 mkdir -p "$HOME/.claude/projects" "$HOME/.local/bin" "$U3" "$HOME/.claude-team"
