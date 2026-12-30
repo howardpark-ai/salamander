@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hmac
 import ipaddress
+import json
 import logging
 import re
 
@@ -126,6 +127,23 @@ CHAT: dict[tuple[str, str], Route] = {
     ("POST", "/api/s/{pid:int}/stop"): Route("json", True),  # stop the session's running ! command
     ("POST", "/api/s/{pid:int}/send-now"): Route("json", True),  # interrupt the turn so a queued message goes in
 }
+# A body field that a side of an older number would pass over, doing part of what was asked: a call that carries it
+# needs that number (Route.since, for one field of a route). The asking side checks it, before anything is sent
+FIELD_SINCE: dict[tuple[str, str], dict[str, int]] = {("POST", "/api/s/{pid:int}/dialog"): {"text": 2}}
+
+
+def field_since(asked: tuple[str, str], body: bytes | None) -> int:
+    """The lowest exchange number the fields of `body` need on the route `asked`; 0 for none."""
+    needed = FIELD_SINCE.get(asked)
+    if not needed:
+        return 0
+    try:
+        doc = json.loads(body or b"")
+    except (ValueError, RecursionError):
+        return 0      # not a body the asked machine can read either
+    return max((n for field, n in needed.items() if isinstance(doc, dict) and field in doc), default=0)
+
+
 # The chat view's own routes, about the session SALA_CHAT_SESSION names on the machine asked and no other, with the only
 # query parameters each takes from another machine (none may select a session). front.py forwards them to
 # SALA_CHAT_HOST alone.

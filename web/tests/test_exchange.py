@@ -76,18 +76,14 @@ EXCHANGED = {
             "POST /api/chat/open",
         },
         "send keys": {"text", "sessionId", "uploads", "retry", "replace", "sendId"},
+        "field since": set(),
     },
 }
-# 2: the terminal's frames (farterm.py) became a tmux client's bytes and size, which number 1 does not speak
+# 2: the dialog route takes `text` (a side of number 1 would pass over it, submitting a multi-select's marks without it),
+# and the terminal's frames (farterm.py) became a tmux client's bytes and size, which number 1 does not speak
 TTY_1 = "WS /api/s/{pid:int}/tty tty"
-EXCHANGED[2] = {**EXCHANGED[1], "chat": EXCHANGED[1]["chat"] - {TTY_1} | {f"{TTY_1} since 2"}}
-
-
-@pytest.fixture
-def number_one(monkeypatch):
-    """This side under number 1, the one a release from before the numbers is one behind."""
-    monkeypatch.setattr(VM, "EXCHANGE", 1)
-    monkeypatch.setattr(VM, "VERSION", "1")
+EXCHANGED[2] = {**EXCHANGED[1], "chat": EXCHANGED[1]["chat"] - {TTY_1} | {f"{TTY_1} since 2"},
+                "field since": {"POST /api/s/{pid:int}/dialog text 2"}}
 
 
 def exchanged() -> dict:
@@ -100,7 +96,14 @@ def exchanged() -> dict:
         },
         "view params": {" ".join((m, p, *q)) for (m, p), q in PG.CHAT_VIEW.items()},
         "send keys": set(RS._PEER_KEYS),
+        "field since": {f"{m} {p} {k} {n}" for (m, p), fields in PG.FIELD_SINCE.items() for k, n in fields.items()},
     }
+
+
+def at_number(monkeypatch, number: int) -> None:
+    """This side as the release of exchange number `number`."""
+    monkeypatch.setattr(VM, "EXCHANGE", number)
+    monkeypatch.setattr(VM, "VERSION", str(number))
 
 
 def test_the_exchange_format_does_not_change_under_its_number():
@@ -108,7 +111,8 @@ def test_the_exchange_format_does_not_change_under_its_number():
     assert exchanged() == EXCHANGED[VM.EXCHANGE], "the format changed: raise vmhosts.EXCHANGE (see EXCHANGED above)"
 
 
-def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, monkeypatch, certificate, number_one):
+def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, monkeypatch, certificate):
+    at_number(monkeypatch, 1)
     with serving(make_app(tmp_path / "a", [(SID, "words on a")]), certificate) as url:
         configure(tmp_path, monkeypatch, certificate, vm_a=url)
         with httpx2.Client(base_url=url, verify=False) as vm:
@@ -126,7 +130,8 @@ def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, mo
             assert ask(OLD) == (409, "2")   # two behind
 
 
-def test_a_machine_a_release_behind_takes_writes(hostile, here, monkeypatch, number_one):
+def test_a_machine_a_release_behind_takes_writes(hostile, here, monkeypatch):
+    at_number(monkeypatch, 1)   # a release from before the numbers is one behind number 1 alone
     monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
     hostile.version, hostile.strict = OLD, True
     assert here.post(SEND + "?host=vm-a", json={"text": "hello"}).status_code == 200
@@ -142,7 +147,8 @@ def test_a_machine_one_number_behind_is_spoken_to_in_its_number(hostile, here, m
     assert hostile.asked(SEND)[0][2]["x-sala-version"] == "1"
 
 
-def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here, number_one):
+def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here):
+    at_number(monkeypatch, 1)
     hostile.version, hostile.strict = OLD, True
     assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200   # its word is heard
     hostile.version = OLD_RESTARTED
@@ -206,3 +212,23 @@ def test_a_peers_page_call_that_needs_a_newer_format_is_refused_by_number(
     hostile.version, hostile.strict = "1", True
     r = here.request(method, f"/api/peers/vm-a:{SID}/{action}", json=body)
     assert r.status_code >= 400 and not hostile.asked(f"/api/s/{PID}/{action}")
+
+
+@pytest.mark.parametrize("picks", [{}, {"picks": [1]}], ids=["one-answer", "several"])
+def test_a_typed_answer_is_not_sent_to_a_machine_that_would_pass_over_it(hostile, here, monkeypatch, picks):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    at_number(monkeypatch, 2)
+    hostile.version, hostile.strict = "1", True
+    dialog = f"/api/s/{PID}/dialog"
+    r = here.post(dialog + "?host=vm-a", json={"expect": "Which?", "text": "teal", **picks})
+    assert (r.status_code, r.json()["why"]) == (502, "version") and not hostile.asked(dialog)
+    for plain in ({"key": "1"}, {"picks": [1]}):
+        assert here.post(dialog + "?host=vm-a", json={"expect": "Which?", **plain}).status_code == 200
+    assert [g[2]["x-sala-version"] for g in hostile.asked(dialog)] == ["1", "1"]
+
+
+def test_a_typed_answer_goes_to_a_machine_of_the_number_that_reads_it(hostile, here, monkeypatch):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    hostile.strict = True
+    assert here.post(f"/api/s/{PID}/dialog?host=vm-a", json={"expect": "Which?", "text": "teal"}).status_code == 200
+    assert len(hostile.asked(f"/api/s/{PID}/dialog")) == 1

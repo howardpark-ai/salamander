@@ -17,6 +17,68 @@ from . import sessions as S
 from . import tmuxio as T
 from .apphelpers import _cross_origin, _err, logged
 from .config import SESSION_NAME_RE
+from .peer_guard import typed_refused
+
+# characters of a typed answer: a longer paste may be drawn as a placeholder, which can not be read back
+ANSWER_MAX = 500
+
+
+def answer_refused(words: str) -> str | None:
+    """Why `words` may not be typed into a question's "Type something" row, or None. They must be harmless at the prompt
+    box too, where they stay unsubmitted should the question close as they are pasted: one line, no command mark, no
+    number alone. Never quotes the words."""
+    if len(words) > ANSWER_MAX:
+        return "the text is too long"
+    if "\n" in words or "\t" in words:
+        return "the answer must be one line"
+    if any(c in words for c in T.BOX_SIDES):   # cut off as a box's side where a line ends or wraps: never submitted
+        return "the text holds a | or a box's side line"
+    if words.rstrip(".") == T.FREE_TEXT_LABEL:
+        return "the text reads as the empty row"
+    return typed_refused(words)
+
+
+async def type_answer(settings, pane: str, got: dict, words: str, picks: set[int]) -> Response:
+    """Type `words` into the "Type something" row of the question of card `got` and submit it. Every Down, the paste
+    and Enter each follow a fresh read of the screen that shows that same question (T.question_focus): Down until the
+    focus is on the row (a Down chooses nothing), the paste, then Enter only once the row reads as the words. A
+    multi-select question has its marks set to `picks` first, as picks do, and goes on through Submit (or Next)."""
+    free, multi, sent = got["free"], got["kind"] == "multi", []
+    empty = next((o["label"] for o in got["options"] if o["n"] == free), T.FREE_TEXT_LABEL)
+
+    async def look(row: str, marks: set[int]) -> int | str | None:
+        await asyncio.sleep(T.SETTLE_S)
+        return T.question_focus(await T.capture(settings, pane), got, row, marks)
+
+    async def down_to(target: int | str, row: str, marks: set[int]) -> bool:
+        for _ in range(free + 4):
+            at = await look(row, marks)
+            if at is None:
+                return False
+            if at == target:
+                return True
+            await T.send_key(settings, pane, "Down")
+            sent.append("Down")
+        return False
+
+    if multi:
+        for o in got["options"]:
+            if (o["n"] in picks) != o["checked"]:
+                await T.send_key(settings, pane, str(o["n"]))
+                sent.append(str(o["n"]))
+    if not await down_to(free, empty, picks):
+        return _err(409, "the row to type into could not be reached; nothing typed", code="noTextRow", sent=sent)
+    await T.paste(settings, pane, words)
+    marks = picks | {free} if multi else picks
+    for _ in range(4):
+        at = await look(words, marks)
+        if at is not None:
+            break
+    if at != free or (multi and not await down_to("submit", words, marks)):
+        why = "the question does not show the typed words as asked; Enter not pressed"
+        return _err(409, why, code="notSubmitted", sent=sent)
+    await T.send_key(settings, pane, "Enter")
+    return JSONResponse({"ok": True, "sent": [*sent, "text", "Enter"]})
 
 
 def routes(st, settings, session, own_pane) -> list[Route]:
@@ -54,8 +116,10 @@ def routes(st, settings, session, own_pane) -> list[Route]:
         return JSONResponse({"card": got}, headers={"Cache-Control": "no-store"})
 
     async def post_dialog(request: Request) -> Response:
-        """Answer the card: {"expect": the card's `text`, "key": "<option number>" or "esc"} for a choice, or {"expect", "picks": [option numbers]}
-        for a multi-select question. The answer is for the question it was made on: when the pane shows another by now, 409 and nothing is sent.
+        """Answer the card: {"expect": the card's `text`, "key": "<option number>" or "esc"} for a choice, {"expect",
+        "picks": [option numbers]} for a multi-select question, or {"expect", "text": words} (with "picks" on a
+        multi-select one) for its "Type something" row (type_answer). The answer is for the question it was made on:
+        when the pane shows another by now, 409 and nothing is sent.
         A choice is one keypress. A multi-select question gets the digit of each option whose mark differs from the one asked for, then the screen is
         read to see the marks are exactly the picks (else nothing more is sent), Down is pressed until the focus is on the row under the options, Submit or Next (read from the screen
         each time, at most one press per row and a few more), and Enter. The review Claude Code then draws is a numbered dialog, the next card."""
@@ -71,15 +135,21 @@ def routes(st, settings, session, own_pane) -> list[Route]:
         except ValueError:
             return _err(400, "body must be JSON")
         body = body if isinstance(body, dict) else {}
-        expect, key, picks = body.get("expect"), body.get("key"), body.get("picks")
+        expect, key, picks, words = body.get("expect"), body.get("key"), body.get("picks"), body.get("text")
         if not isinstance(expect, str) or not expect:
             return _err(400, "expect must be the words of the question the answer is for")
         if key is not None and not isinstance(key, str):
             return _err(400, "key must be an option number or esc")
         if picks is not None and not (isinstance(picks, list) and all(isinstance(n, int) and not isinstance(n, bool) for n in picks)):
             return _err(400, "picks must be a list of option numbers")
-        if (key is None) == (picks is None):
-            return _err(400, "give a key or picks")
+        if words is not None and not isinstance(words, str):
+            return _err(400, "text must be the words of the answer")
+        if (key is None) == (picks is None and words is None):
+            return _err(400, "give a key, picks or text")
+        if words is not None:
+            words = words.strip()
+            if refused := answer_refused(words):
+                return _err(400, f"nothing typed: {refused}", code="badText")
         pane = s.pane_id
         if not pane:
             return _err(409, "session has no tmux pane on record", code="noPane")
@@ -93,6 +163,17 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                 if got["text"] != expect:
                     return _err(409, "the question changed; nothing sent", changed=True)
                 numbers = [str(o["n"]) for o in got["options"]]
+                if words is not None:
+                    if not got.get("free"):
+                        return _err(409, "this question has no row to type into; nothing sent", code="noTextRow")
+                    if got["kind"] != "multi" and picks is not None:
+                        return _err(409, "this question takes one answer; nothing sent", code="oneAnswer")
+                    if picks is None:
+                        picks = [o["n"] for o in got["options"] if o["checked"]]
+                    elif len(set(picks)) != len(picks) or any(str(n) not in numbers for n in picks):
+                        return _err(409, f"picks must be among the options ({', '.join(numbers)}); nothing sent",
+                                    code="picksNotOptions")
+                    return await type_answer(settings, pane, got, words, set(picks))
                 if key is not None:
                     if got["kind"] != "choice" and key.strip().lower() != "esc":
                         return _err(409, "this question takes several answers; nothing sent", code="severalAnswers")

@@ -524,16 +524,16 @@ class Collector:
         theirs = self._other.get(peer)
         return VM.speak(theirs) or theirs or VM.VERSION
 
-    def may_ask(self, peer: Peer, asked: tuple[str, str]) -> bool:
+    def may_ask(self, peer: Peer, asked: tuple[str, str], since: int = 0) -> bool:
         """The one check before a call on `peer` (`asked`: a key of CHAT): nothing that writes or types to a host too
-        far off, and no call that needs a newer format than it has (Route.since). A host that is not a chat host is told
-        no number and checks none, so it gets no call that needs one."""
+        far off, and no call that needs a newer format than it has (Route.since, or `since` for what its body carries).
+        A host that is not a chat host is told no number and checks none, so it gets no call that needs one."""
         entry, theirs = CHAT[asked], self._other.get(peer)
         if (entry.write or entry.kind == "tty") and VM.speak(theirs) is None:
             return False
-        if not entry.since:
+        if not (needed := max(entry.since, since)):
             return True
-        return peer.label in VM.chat_names() and (VM.number(theirs or VM.VERSION) or 0) >= entry.since
+        return peer.label in VM.chat_names() and (VM.number(theirs or VM.VERSION) or 0) >= needed
 
     async def transcript(self, key: str, before: int | None, user: str | None) -> dict:
         peer, row = await self.find(key)

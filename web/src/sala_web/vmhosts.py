@@ -50,7 +50,7 @@ VERSION_WORD = re.compile(r"[A-Za-z0-9._-]{1,64}")  # another machine's version,
 # The number of the exchange format: what two machines say to each other (the routes of peer_guard, their fields and
 # headers). Raised only when that changes, never for other code, so two releases talk across a deploy. A side serves its
 # own number and the one before; a call that needs a newer format than the other side has is refused (Route.since).
-EXCHANGE = 2
+EXCHANGE = 2  # 2: the dialog route's `text` (peer_guard.FIELD_SINCE) and the terminal's frames (farterm.py)
 VERSION = str(EXCHANGE)  # what VERSION_HEADER says
 # a release from before the numbers said one hash of its own code; its format is number 0
 _CODE_HASH = re.compile(r"[0-9a-f]{16}")

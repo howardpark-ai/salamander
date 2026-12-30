@@ -4,6 +4,8 @@
    sends it. A question that takes several is a checkbox row per option and one Send (the button, and the hint that names it, read Next when the question is not the last one): the server sets the marks, moves to the row under the options (Submit, or Next) and presses it, and
    refuses when the screen does not read as asked. The free-text row of such a question has no button (a button cannot type). Cancel sends Escape.
    Every answer carries the words of the question it was made for, so a card that has gone stale answers nothing.
+   While the card of a session on another machine (a VM) is shown, the composer answers it too (composed): the same post, the same words.
+   The composer's words are tied to the question on screen when they were begun (typing): another one, or none, by the time of Send gets nothing.
    A page may draw the card in a box of its own instead of at the end of #chat: SalaQuestionCard.mount(() => box) (the page, v3-choice.js). The card, its
    polling and its answers are the same; only the place differs, and the thread is not scrolled to it.
    NO SIDEWAYS SCROLL: every box shrinks and every run of text breaks anywhere (dialogcard.css). Words are set as text, never as HTML. */
@@ -11,7 +13,7 @@
   const POLL_MS = 2000;
   const IDLE_POLL_MS = 5000;   // a session that does not wait: a choice window (a picker, a trust window) may still be open in its pane
   let boxOf = null;   // (v3-choice.js): the box the card is drawn in, under the bar; null when no box is mounted (the end of #chat)
-  const cur = { pid: null, name: "", mode: "", timer: null, card: null, sig: "", node: null, picks: new Set(), busy: false, run: 0, read: false, told: "", pushed: null };
+  const cur = { pid: null, name: "", host: "", mode: "", timer: null, card: null, sig: "", node: null, picks: new Set(), busy: false, run: 0, read: false, told: "", pushed: null };
 
   const kids = (n, ...c) => { for (const x of c) if (x != null) n.append(x); return n; };
   const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -28,14 +30,15 @@
     noQuestion: "app.st.card.why.noQuestion", severalAnswers: "app.st.card.why.severalAnswers", notAnOption: "app.st.card.why.notAnOption",
     focusStuck: "app.st.card.why.focusStuck", oneAnswer: "app.st.card.why.oneAnswer", picksNotOptions: "app.st.card.why.picksNotOptions",
     questionGone: "app.st.card.why.questionGone", choicesNotSet: "app.st.card.why.choicesNotSet", rowUnreachable: "app.st.card.why.rowUnreachable",
-    tmux: "app.st.card.why.tmux",
+    tmux: "app.st.card.why.tmux", badText: "app.st.card.why.badText", noTextRow: "app.st.card.why.noTextRow",
+    notSubmitted: "app.st.card.why.notSubmitted",
   };
   const whyNot = (status, d) => (d && Object.hasOwn(CARD_WHY, d.code) ? tl(CARD_WHY[d.code], { n: d.option })
     : !status ? tl("app.pend.noNet") : status === 404 ? tl("app.pend.notLive")
     : status === 409 ? tl("app.st.cardNotTaken") : tl("app.why.http", { status }));
 
   async function answer(body) {
-    if (cur.busy || !cur.card) return;
+    if (cur.busy || !cur.card) return false;
     cur.busy = true;
     cur.node.classList.add("q-busy");
     for (const b of cur.node.querySelectorAll("button, input")) b.disabled = true;
@@ -48,6 +51,34 @@
     cur.sig = "";   // drawn again from what the pane shows now
     poll();
     setTimeout(poll, 700);
+    return res.ok;
+  }
+
+  // the card that was on screen when the composer's words for a session were begun (null: none), by its pid; kept until the box empties or they go
+  const begun = new Map();
+  // the owner changed the composer's text of session `s` (app.js): by hand, never a draft put back
+  function typing(s, text) {
+    if (!s?.host) return;
+    if (!text.trim()) begun.delete(s.pid);
+    else if (!begun.has(s.pid)) begun.set(s.pid, cur.pid === s.pid ? cur.card : null);
+  }
+
+  // The composer's words for the shown card of session `s`, when it is on another machine: a lone option number or "esc" is that key, other words
+  // go into the question's "Type something" row where it has one. null: no card, neither the shown one nor the one they were begun under, takes them,
+  // and they go the composer's usual way; else a promise of whether the answer went. It goes only when the shown question is the one they were begun
+  // under: otherwise nothing is sent, the words stay, and the shown one is read again
+  function composed(s, text) {
+    if (!s.host) return null;
+    const card = cur.pid === s.pid ? cur.card : null, then = begun.get(s.pid), word = text.trim(), key = /^([1-9]|esc)$/i.test(word);
+    const takes = (c) => !!c && (key || !!c.free);
+    if (!takes(card) && !takes(then)) return null;
+    if (!card || !then || card.text !== then.text) {
+      setStatus(() => tl("app.st.cardMoved"), "error");
+      poll();
+      return Promise.resolve(false);
+    }
+    const body = key ? { key: word.toLowerCase() } : card.kind === "multi" ? { text: word, picks: [...cur.picks].sort((a, b) => a - b) } : { text: word };
+    return answer(body).then((ok) => { if (ok) begun.delete(s.pid); return ok; });
   }
 
   function draw(card) {
@@ -72,6 +103,7 @@
       }
     }
     node.append(opts);
+    if (card.free && cur.host) node.append(mk("div", "q-hint", tl("app.st.cardType")));
     const foot = mk("div", "q-foot");
     if (multi) {
       // "Next" when the pane's button is Next (a question that is not the last one): the picks go on to the next question. The hint names the same button
@@ -164,9 +196,14 @@
   // A busy session is asked too (slowly): a permission dialog of a subagent, or a hard-coded check such as "This shell -c script runs rm and could
   // not be checked", can open while the registry still says busy. The server draws a card only for a screen that shows a numbered dialog with no
   // prompt box under it, so a busy session mid-turn answers no card.
-  const modeOf = (s) => (!s ? "" : s.status === "waiting" ? "waiting" : (s.status === "idle" || s.status === "busy" || s.status === "unknown" || !s.status) && s.pid > 0 ? "idle" : "");
-  // an open stream says when the pane's card differs (app.js): the timer reads only without one
-  const every = (mode) => setInterval(() => { if (!document.hidden && !window.SalaLive?.serving()) poll(); }, mode === "waiting" ? POLL_MS : IDLE_POLL_MS);
+  // `ended` (app.js): its stream said "gone", or the list lost its row; a list read that has it again brings a new row
+  const modeOf = (s) => (!s || s.ended ? "" : s.status === "waiting" ? "waiting" : (s.status === "idle" || s.status === "busy" || s.status === "unknown" || !s.status) && s.pid > 0 ? "idle" : "");
+  // an open stream says when the pane's card differs of a session of this machine (app.js; with no answer in the word, the
+  // route is read then): the timer reads only without one. Another machine's session (`host`) has a stream of its own that
+  // says no such thing, so it is read while the page's topic stream is up. A session the page has left without a sync (the
+  // overview) is not asked about
+  const unsaid = () => !document.hidden && state.current?.pid === cur.pid && (!!state.current.host || !window.SalaLive?.serving());
+  const every = (mode) => setInterval(() => { if (unsaid()) poll(); }, mode === "waiting" ? POLL_MS : IDLE_POLL_MS);
   function sync(s) {
     const mode = modeOf(s);
     if (!mode) { if (cur.pid != null) stop(); return; }
@@ -183,10 +220,10 @@
       return;
     }
     stop();
-    cur.pid = s.pid; cur.name = s.name || ""; cur.mode = mode;
+    cur.pid = s.pid; cur.name = s.name || ""; cur.host = s.host || ""; cur.mode = mode;
     cur.timer = every(mode);
     poll();
   }
 
-  window.SalaQuestionCard = { sync, poll, take, standing, mount: (fn) => { boxOf = fn; } };
+  window.SalaQuestionCard = { sync, poll, take, standing, typing, composed, mount: (fn) => { boxOf = fn; } };
 })();
