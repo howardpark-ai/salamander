@@ -1343,5 +1343,13 @@ sed -i 's/^echo "RENAME-WORKER.*$//' "$FR/lib/rename.sh"; frunop "$RW3"
 $T kill-session -t sala-test-rn1 2>/dev/null; $T kill-session -t sala-test-rn2 2>/dev/null; $T kill-session -t demo-rn1 2>/dev/null
 rm -f "$HOME/norun"
 
+echo "== a lane move with sleeping sessions: they are recorded only and do not count as not relaunched"
+got=$(bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"
+    op_val() { case "$2" in verb) echo lane ;; esac; }; op_out() { echo /dev/null; }; op_out_tail() { :; }
+    is_sleeping() { [ "$1" = napping ]; }; op_claude_pid() { case "$1" in awake) echo 22 ;; esac; }
+    op_done() { echo "done"; }; op_stuck_plain() { echo "stuck: $2"; }
+    op_no_set x "awake napping" "awake:11 napping:"' _ "$ROOT")
+[ "$got" = "done" ] && ok "one relaunched, one asleep: done" || bad "lane move with a sleeper: $got"
+
 [ "$fail" = 0 ] && echo "op: pass" || echo "op: FAIL"
 exit $fail

@@ -2297,6 +2297,7 @@ op_pids_of() { local s out=""; for s in $1; do out="$out $s:$(op_claude_pid "$s"
 # that brought every pane back leaves none): each session it had to relaunch is checked on its own, by its claude being another process than before.
 # Done when every one is, or none needed it (a model switched in place, one already on it, a lane already run); else NOT done,
 # "relaunched N of M named session(s)". The asking session is left out: its own relaunch comes last, from the self-worker.
+# So is a sleeping one: it is recorded only, with no claude to relaunch.
 op_no_set() {
     local id="$1" verb out n=0 r=0 s want="" b; verb=$(op_val "$id" verb); out=$(op_out "$id")
     case "$verb" in
@@ -2307,6 +2308,7 @@ op_no_set() {
     esac
     for s in $want; do
         [ "$s" != "$(op_val "$id" from)" ] || continue
+        ! is_sleeping "$s" || continue
         n=$((n+1)); b=""; case " $3 " in *" $s:"*) b=${3#*"$s:"}; b=${b%% *};; esac
         [ "$(op_claude_pid "$s")" = "$b" ] || r=$((r+1))
     done
