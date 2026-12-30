@@ -86,8 +86,16 @@ def state_dir():
     return os.path.join(base, "salamander", "pr-watcher-cleanup")
 
 
+def own_config_dir():
+    """The CLAUDE_CONFIG_DIR whose sign-in is this process's, or "" for the default. Under SALA_LANE_MARK=subscription-1 the
+    directory is another lane's, lent to subscription-1 (sala's lane_config_dir): the sign-in in it is not this account's."""
+    if os.environ.get("SALA_LANE_MARK") == "subscription-1":
+        return ""
+    return os.environ.get("CLAUDE_CONFIG_DIR") or ""
+
+
 def claude_dir():
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    return own_config_dir() or os.path.join(os.path.expanduser("~"), ".claude")
 
 
 def creds_path():
@@ -98,7 +106,8 @@ def account_path():
     p = os.environ.get("SALA_PRWATCH_ACCOUNT_FILE")
     if p:
         return p
-    return os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json") if os.environ.get("CLAUDE_CONFIG_DIR") else os.path.join(os.path.expanduser("~"), ".claude.json")
+    d = own_config_dir()
+    return os.path.join(d, ".claude.json") if d else os.path.join(os.path.expanduser("~"), ".claude.json")
 
 
 def _local(epoch):
