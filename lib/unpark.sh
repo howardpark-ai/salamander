@@ -42,6 +42,7 @@ fi
 d=$(pane_draft "$pane" "$cpid"); [ -z "$d" ] || die "unsubmitted text in the pane's composer (\"$d\") — clear it first"
 bdir=""; back_cwd_r bdir "$name" || true   # a back agent's folder (common.sh, THE FOLDER OF A BACK AGENT)
 owner_start_ok "$name" || die "'$name': not unparked — $OWNER_WHY"
+why=$(lane_token_ready "$(lane_for_session "$name")") || die "'$name': not unparked — $why; the pane is left as it is"
 if [ "$DRY" = 1 ]; then echo "[dry-run] would end fork pid ${fpid:-none}, quit the pane's stale claude (pid $cpid), resume $fork in $pane${bdir:+ in $bdir (a back agent: SALA_BACK_CWD)}, rename to '${label:-$name}'"; exit 0; fi
 
 if [ -n "$fpid" ]; then

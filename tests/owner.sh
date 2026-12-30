@@ -155,6 +155,11 @@ OUT=$("$SALA" unpark "$N-a" 2>&1); rc=$?
 OUT=$(TMUX_PANE=$APANE "$SALA" revive --self 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" "--self refused" && has "$OUT" box-two && ! has "$OUT" "self-relaunch scheduled" && ok "revive --self refuses, no worker" || bad "revive --self (rc=$rc): $OUT"
 record a box-one owned
+mkdir -p "$HOME/.claude"; echo > "$HOME/.claude/oauth-token-subscription-1"
+OUT=$("$SALA" unpark "$N-a" --dry-run 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "token file is missing, unreadable or blank" && ! has "$OUT" "would end fork" && hasclaude a &&
+    ok "unpark with a token file the line would refuse: the pane's claude stays" || bad "unpark, blank token (rc=$rc): $OUT"
+rm -f "$HOME/.claude/oauth-token-subscription-1"
 OUT=$("$SALA" unpark "$N-a" --dry-run 2>&1)
 has "$OUT" "would end fork" && ok "unpark goes on for this machine's session" || bad "unpark, own: $OUT"
 OUT=$(TMUX_PANE=$APANE "$SALA" revive --self --dry-run 2>&1)

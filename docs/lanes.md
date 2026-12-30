@@ -8,7 +8,7 @@ alias of `api` with client `claude-agent-sdk`) is a pane program in place of `cl
 
 | lane | on the launch line | needs |
 |---|---|---|
-| `subscription-1` | nothing set — the claude.ai login in `~/.claude` (the lane of every session nothing was recorded for); the other lanes' variables are unset first (*A lane's own variables only*) | — |
+| `subscription-1` (the lane of every session nothing was recorded for) | with no token file: nothing set, the claude.ai login in `~/.claude`; with one: the file, and the shared directory when there is one (*A token file*); the other lanes' variables are unset first (*A lane's own variables only*) | — |
 | `api` | `ANTHROPIC_API_KEY="$(cat <SALA_LANE_API_KEY_FILE>)"` and, when `SALA_LANE_API_WORKSPACE_FILE` exists, `ANTHROPIC_CUSTOM_HEADERS="anthropic-workspace-id: $(cat <file>)"` and `ENABLE_PROMPT_CACHING_1H=1` (the 1-hour prompt cache a long-lived pane gets on subscription-1; Claude Code writes the 5-minute one on an API key without it, so a wake after five idle minutes rewrites the whole context; a pane's line only, a one-shot job gets none); `--mcp-config <SALA_LANE_API_MCP_CONFIG>` when that file exists (stand-ins for the claude.ai connectors, which a key has no login for) | the key file, readable and non-empty, on a path that needs no shell quoting |
 | `subscription-2` | `CLAUDE_CONFIG_DIR=<SALA_LANE_TEAM_DIR>` — a second claude.ai login in a directory of its own, after the same unsets as `subscription-1` | the directory, signed in once by hand (`CLAUDE_CONFIG_DIR=<dir> claude`) |
 | `bedrock` | `AWS_PROFILE=<SALA_LANE_BEDROCK_PROFILE, no default: empty = the lane is not set up>` `CLAUDE_CODE_USE_BEDROCK=1` `AWS_REGION=<SALA_LANE_BEDROCK_REGION, no default: empty = the lane is not set up>` `ANTHROPIC_BEDROCK_REGION_PREFIX=<global>` and the three pinned models `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_MODEL` / `_HAIKU_MODEL` (Bedrock global inference-profile ids, `SALA_LANE_BEDROCK_OPUS_MODEL` / `_SONNET_MODEL` / `_HAIKU_MODEL`) and `ENABLE_PROMPT_CACHING_1H_BEDROCK=1` (the 1-hour prompt cache a long-lived pane gets on subscription-1; Claude Code writes the 5-minute one on Bedrock without it, so a wake after five idle minutes rewrote the whole context; a pane's line only, `sala lane env` and `lane exec` leave it off, as a one-shot `claude -p` never reuses a cache entry and the 1-hour write costs more); `--mcp-config <SALA_LANE_API_MCP_CONFIG>` when that file exists, as `api`. Names and ids only: no secret is on the line (the profile's keys are read by the CLI from `~/.aws/credentials`, which sala only tests for the `[<profile>]` header line and never reads or prints). Set on that pane's launch line, never exported, never in settings. No Remote Control, as `api` | a `[<profile>]` header line in `~/.aws/credentials` (add it with your key-entry script), a profile that is not an administrator one (any name containing `admin` is refused), the `--mcp-config` file readable if it exists, the claude launcher |
@@ -22,19 +22,57 @@ switches), so a pane shell or tmux environment that still holds one does not han
 
 **A token file.** `subscription-2` and `subscription-3` (a third login, in `SALA_LANE_SUBSCRIPTION3_DIR`) may name a
 token file in the config, `SALA_LANE_SUBSCRIPTION2_TOKEN_FILE` or `SALA_LANE_SUBSCRIPTION3_TOKEN_FILE` (empty by
-default: the login in the directory). The lane's line then starts with `CLAUDE_CODE_OAUTH_TOKEN="$(cat <file>)"`, read
-by the pane's own shell, and `CLAUDE_CONFIG_DIR` stays the lane's directory, which must exist. A directory no `claude`
+default: the login in the directory). The lane's line then starts with `sh <sala>/lib/lane-token.sh <file>`, which reads
+the file in the pane's own shell into `CLAUDE_CODE_OAUTH_TOKEN` and runs the rest of the line, or, for a file that is gone,
+unreadable or blank when the line runs, starts nothing and says so in the pane. `CLAUDE_CONFIG_DIR` stays the lane's
+directory, which must exist. A directory no `claude`
 has started in still shows the first-run screens, so finish them there once.
+
+**`subscription-1`'s token file.** `SALA_LANE_SUBSCRIPTION1_TOKEN_FILE` defaults to
+`~/.claude/oauth-token-subscription-1` and counts while a file is there (set it empty to never use one). While it counts,
+the lane's line starts with the same `lane-token.sh` step, so a blank or unreadable file stops the launch instead of
+signing in from a directory's login. With no file there when the line is built, the lane is the login in `~/.claude`. When `subscription-3`'s
+directory also shares `~/.claude/projects` (a link to it), the line sets `CLAUDE_CONFIG_DIR` to that directory and
+`SALA_LANE_MARK=subscription-1`, so the connectors and settings there stay with a session on either lane. The mark is
+what tells sala and the web app that a process in that directory is on `subscription-1`; every other lane's line and every
+job unset it, and `subscription-1`'s line without a shared directory also drops a `CLAUDE_CONFIG_DIR` that came with it. A job is handed neither the token nor the directory, except `sala lane exec`, which gets the token.
 
 - While a config names a token file, the other subscription lanes and every job unset `CLAUDE_CODE_OAUTH_TOKEN`.
 - A named file that is missing, unreadable or empty makes the lane not ready, with a message that names it: nothing new
   is launched on it, and the sign-in watch reports it. The login in the lane's directory does not stand in for it. A
-  pane relaunched without that check shows `cat`'s error.
+  pane relaunched without that check shows `lane-token.sh`'s message and starts no claude. `revive`, `recycle` and
+  `unpark` ask first: with such a file they leave a running session running and say why.
 - The watch does not ask whose account a token is.
 - `sala lane exec` hands its command the token in `CLAUDE_CODE_OAUTH_TOKEN`, read from the file, in the command's
   environment and on no command line. A file it cannot use stops the run with a message that names it.
 - `sala lane env` and `SALA_JOB_LANE` are not handed the token. They run on the lane only when the directory holds a
   login of its own, and are refused otherwise.
+
+## The connector check
+
+A lane is an account or key, but the MCP servers a claude lists can depend on the account (claude.ai connectors) and on the
+config directory (`.claude.json`). So before `lane <lane> <session>…`, `--all` and `lane default <lane>` record anything, sala
+runs `claude mcp list` under the new lane and under the lane each session is on, behind the same prefix as the launch line,
+once per lane, all at once. No model is called; with a claude.ai token one listing took about 30 seconds. Only names are read.
+
+- **A connector is missing** on the new lane: the move does not start. Nothing is recorded or relaunched, the exit status is
+  non-zero, and the message names the lane and the connectors. More connectors on the new lane are fine. A server that still
+  needs a sign-in there counts as missing.
+- **A list cannot be read** (the command fails, times out after `SALA_LANE_CONNECTORS_TIMEOUT` seconds, or prints no list):
+  the move does not start either.
+- **A server added for one project** (`claude mcp add`'s default scope) is compared too, from the two lanes' `.claude.json`,
+  for the directory each session is in. The api, bedrock and aws-platform lanes' `--mcp-config` file counts too.
+- **Off a lane that is out of use** (dormant, signed out, stopped at a limit, not ready: what `--rescue` looks at, judged for each session) the same
+  findings are warnings and the move goes on: a session stuck there does no work at all. So `lane fallback`, and the move it
+  queues for a dormant lane, always goes on; its post names what is lost.
+- `--dry-run` says the same as the real run. A refusal exits 8, and a queued move it refuses ends there, with no
+  automatic second try. `sala op lane` lists each lane once: the run reuses what its plan read.
+- **To move anyway** (an owner's call, for a move meant to give a connector up: a lane on a key or on AWS has no claude.ai
+  connector): `--skip-connector-check` as the last word, `sala lane …` or `sala op lane …`. `sala op --plan` shows it.
+  `SALA_LANE_CONNECTOR_CHECK=off` in the config turns the check off altogether.
+- **The back agents' rule** moves through `sala op lane`, so a refusal leaves them where they are, and it asks again only
+  after `SALA_WATCH_COOLDOWN` seconds. While the check is on, `sala watch` runs the rule as a unit of its own
+  (`sala-auto-backlanes`), so the listings do not hold up the tick.
 
 A `settings.json` `env` block replaces the shell's values, so the unsets and the prefix cannot beat it. The `bedrock` and
 `aws-platform` lines therefore also pass their three model pins as `--settings '{"env": {…}}'`, which outranks user settings;

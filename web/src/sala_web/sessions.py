@@ -135,6 +135,9 @@ def proc_lane(pid: int) -> str | None:
     cfg = next((e.split(b"=", 1)[1].decode(errors="replace") for e in env if e.startswith(b"CLAUDE_CONFIG_DIR=")), "")
     if not cfg:
         return "subscription-1"
+    # subscription-1 signed in by a token file runs in subscription-3's directory and says so (sala's lane_config_dir)
+    if b"SALA_LANE_MARK=subscription-1" in env and Path(cfg).resolve() == LANE_DIRS["subscription-3"].resolve():
+        return "subscription-1"
     for lane, d in LANE_DIRS.items():
         if Path(cfg).resolve() == d.resolve():
             return lane
