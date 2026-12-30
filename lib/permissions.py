@@ -6,9 +6,11 @@ for the few cases that must stay a person's.
                         APPROVE: prints {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}.
                         LEAVE:   prints nothing. The CLI then shows its normal dialog, and sala's instant alert D (`hook notify`,
                         docs/stuck-question-recovery.md) posts it about 6 s later. A PermissionRequest hook can only allow or deny,
-                        never defer, so "leave" is silence, never a deny.
+                        never defer, so "leave" is silence.
+                        DENY:    one case only, a subagent's (agent_id) delete (rule 6), with the reason.
                         Exit 0 on every path, whatever happens (an error is a leave). One line per decision goes to
-                        $SALA_PERMISSION_LOG (~/.claude/salamander-permission.log): allowed|left, tool, why, session, input (80 chars, masked).
+                        $SALA_PERMISSION_LOG (~/.claude/salamander-permission.log): allowed|left|denied, tool, why, session, input
+                        (80 chars, masked).
   SALA_PERMISSION_APPROVE=off|0|no|false   leaves every prompt (the hook still logs it).
 
 Auto-approve comes first and the dialog is the fallback. Everything not in the table below is approved.
@@ -66,6 +68,8 @@ WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}   # these also may 
 TEXT_TOOLS = {"Bash": ("command",), "PowerShell": ("command",), "Monitor": ("command",)}
 PROSE_TOOLS = {"WebFetch", "WebSearch", "Agent", "Task", "TodoWrite", "Skill", "SendMessage", "ToolSearch", "TaskOutput", "TaskStop"}
 # Glob's `pattern` is a path pattern; Grep's is a content regex and is not scanned.
+
+# 6. A delete in a shell tool's command: never approved, asked before every other rule. The section DELETES below.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 MAX_SCAN = 200000          # characters of one string looked at
@@ -80,6 +84,15 @@ HOME = os.path.expanduser("~")
 
 def allow_text():
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}, separators=(",", ":"))
+
+
+def deny_text():
+    msg = ("Not approved: this hook approves no delete, and nobody answers a subagent's permission prompt. The command holds a delete, or "
+           "Claude Code asks about one in it. Leave it to the session's own guard, or remove fixed paths another allowed way. "
+           "If the command only mentions a delete (a search, a commit message), use the Grep tool or git commit -F. "
+           "Otherwise leave the files and report it to the session that started you.")
+    out = {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}
+    return json.dumps({"hookSpecificOutput": out}, separators=(",", ":"))
 
 
 def env_scrub():
@@ -186,6 +199,42 @@ def wired_scripts():
     return found
 
 
+# ══ DELETES (rule 6) ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+# Finding a delete is by word, anywhere in the text and in copies with the shell's noise taken out, and too wide on purpose: a mention
+# counts. None is approved, however plain it looks: the session's own guard decides, not this hook.
+DELETE = "delete: this hook approves none"        # the reason of this rule; main() denies a subagent on it
+DELETES = re.compile(r"""(?ix)
+    (?<![a-z0-9_]) (?<!--) rm (?![a-z0-9_])                                   # rm, git rm, xargs rm, -exec rm; the option --rm is none
+  | (?<![a-z0-9_]) (?:rmdir|unlink|shred|remove-item) (?![a-z0-9_])
+  | (?<!-) -delete (?![a-z0-9_-])                                             # find -delete
+""")
+WINDOWS = re.compile(r"(?i)(?<![a-z0-9_])(?:ri|rd|del|erase)(?![a-z0-9_])")
+PAIRS = [                                                                     # two words that are a delete together, wherever each stands
+    (re.compile(r"(?i)(?<![\w-])rsync(?![\w-])"), re.compile(r"(?i)--(?:del|remove)")),
+    (re.compile(r"(?i)(?<![\w-])git(?![\w-])"), re.compile(r"(?i)(?<![\w./-])clean(?![\w./-])")),
+    (re.compile(r"(?i)(?<![\w.-])(?:pwsh|powershell|cmd)(?![\w-])"), WINDOWS),
+]
+
+
+def names_delete(text, tool):
+    """a delete by word, in the text and in it without quotes and backslashes (r''m), backticks and carets, and expansions (r${x}m)"""
+    text += "\n" + re.sub(r"\\(?:[abefnrtv]|x[0-9A-Fa-f]{1,2}|[0-7]{1,3})", " ", text)      # printf 'true\nrm x' | sh: the n is no part of the word
+    unquoted = re.sub(r"\$?['\"]|\\", "", re.sub(r"\\\r?\n", "", text))
+    bare = re.sub(r"[`^]", "", unquoted)
+    seen = "\n".join([text, unquoted, bare, re.sub(r"\$\{[^{}]*\}|\$\([^()]*\)|\$[\w@*#?!$-]", "", bare)])
+    return bool(DELETES.search(seen) or any(a.search(seen) and b.search(seen) for a, b in PAIRS)
+                or (tool == "PowerShell" and WINDOWS.search(seen)))
+
+
+def asks_about_delete(d):
+    """the question is the CLI's own about a dangerous delete. The CLI gives an SDK host the reason of its question in these two fields;
+    the documented input of this hook has neither, and then the answer is no and only the command's own words count"""
+    reason = d.get("decision_reason")
+    return d.get("decision_reason_code") == "wide_removal" or (
+        isinstance(reason, str) and bool(re.search(r"(?i)dangerous (?:rm|remov)|may remove files", reason)))
+# ══ end of DELETES ══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+
 def match(variants):
     for v in variants:
         for rx, why in RULES:
@@ -199,14 +248,19 @@ def decide(d):
     tool = d.get("tool_name")
     if not isinstance(tool, str) or not tool:
         return False, "no tool_name"
+    inp = d.get("tool_input")
+    inp = inp if isinstance(inp, dict) else {}
+    cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
+    texts = []
+    for k in TEXT_TOOLS.get(tool, ()):
+        strings(inp.get(k), texts)
+    if texts and (asks_about_delete(d) or any(names_delete(t, tool) for t in texts)):      # first: nothing below can turn it into an approval
+        return False, DELETE
     if LEAVE_TOOLS.search(tool):
         return False, "asks a person"
     mode = d.get("permission_mode")
     if isinstance(mode, str) and mode in LEAVE_MODES:
         return False, "permission mode " + mode
-    inp = d.get("tool_input")
-    inp = inp if isinstance(inp, dict) else {}
-    cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
     if tool in PATH_TOOLS:
         paths = []
         fields = PATH_FIELDS + (("pattern",) if tool == "Glob" else ())
@@ -224,9 +278,6 @@ def decide(d):
                         if v.rstrip("/") in wired:
                             return False, "surface: a hook script wired in the settings"
     elif tool in TEXT_TOOLS:
-        texts = []
-        for k in TEXT_TOOLS[tool]:
-            strings(inp.get(k), texts)
         for t in texts:
             why = match(text_variants(t))
             if why:
@@ -283,15 +334,19 @@ def main():
             ok, why = False, "error " + type(e).__name__
     if isinstance(d.get("tool_name"), str):
         tool = clean(d["tool_name"], 60)
+    deny = not ok and why == DELETE and bool(d.get("agent_id"))      # agent_id: a subagent's call only (a main thread may carry agent_type)
     try:
         scrub = env_scrub()
         sid = clean((d.get("session_id") or "")[:8] if isinstance(d.get("session_id"), str) else "", 8)
         agent = clean(d.get("agent_type") or d.get("agent_id") or os.environ.get("SALA_SESSION_ID") or os.environ.get("SALA_RC_NAME"))
-        log("%s tool=%s why=%s session=%s agent=%s input=%s" % ("allowed" if ok else "left", tool, why, sid, agent, snippet(d, scrub)))
+        verdict = "allowed" if ok else "denied" if deny else "left"
+        log("%s tool=%s why=%s session=%s agent=%s input=%s" % (verdict, tool, why, sid, agent, snippet(d, scrub)))
     except Exception:
         pass
     if ok:
         sys.stdout.write(allow_text() + "\n")
+    elif deny:
+        sys.stdout.write(deny_text() + "\n")
 
 
 if __name__ == "__main__":
