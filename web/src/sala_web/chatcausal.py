@@ -42,6 +42,7 @@ at most TRANSCRIPTS transcripts; the set memo holds MEMO_ENTRIES sets of uuids.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
@@ -54,12 +55,12 @@ from . import readyauto as RA
 from . import stripfacts as SF
 from . import stripproject as SP
 from . import stripsource as SS
-from .apphelpers import log
 
 DAY = 86400.0
 MEMO_ENTRIES = 16
 TRANSCRIPTS = 2              # transcripts whose walk and turns are kept between calls
 LOG_EVERY = 60.0
+log = logging.getLogger("sala_web")      # apphelpers' logger by name: no web package here (lib/ loads this)
 
 _LOCK = threading.Lock()
 _FACTS: dict = {}            # stripfacts.read_facts's cache, for this module alone
