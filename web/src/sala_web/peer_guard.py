@@ -8,12 +8,16 @@ alone:
     secret is served. Unset, empty, unreadable, a wrong
     or repeated header, or the same
     secret as SALA_TRUSTED_PROXY_KEY_FILE: a bare 401. So emptying a file switches that key off with no restart.
+  - SALA_PEER_READ_KEY_FILE names the file of a key that only reads: the (method, route) pairs of READ_ONLY with their
+    query parameters, whatever SEND, CHAT and the headers say. A secret that sits in this file and in another has this
+    reach, only while this file holds it: it is switched off by emptying every file that does.
   - While SALA_PEER_LOCAL_ONLY is on, a request that does not come from this machine (from_this_machine) gets 403.
-  - With the right key, only the (method, route) pairs of ALLOWED are served, and SEND while SALA_PEER_SEND is on.
-    Everything else gets a bare 403 (a websocket is closed).
+  - With either of the first two keys, only the (method, route) pairs of ALLOWED are served, SEND while SALA_PEER_SEND
+    is on, and CHAT while SALA_PEER_CHAT is on. Everything else gets a bare 403 (a websocket is closed).
 
 Each served request is logged (method, path, source address, the key's setting name); the session list at most once per
-source and key in LIST_LOG_EVERY_S.
+source and key in LIST_LOG_EVERY_S. With the read-only key every request is logged, served or refused, with the status
+it was answered.
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
 this one let it through: the key is
@@ -45,7 +49,9 @@ from .config import chat_session, sala_setting
 HEADER = "x-sala-peer-key"
 # two, so a second machine's key is added while the first keeps its own
 KEY_FILE_ENVS = ("SALA_PEER_KEY_FILE", "SALA_PEER_KEY_FILE_2")
+READ_KEY_ENV = "SALA_PEER_READ_KEY_FILE"  # the key that only reads (READ_ONLY)
 SCOPE_MARK = "sala.peer"
+READ_MARK = "sala.peer.read"  # served with the read-only key
 ADMIN_MARK = "sala.peer.admin"  # served (CHAT) for the signed-in address ADMIN_ENV names
 WS_POLICY_CLOSE = 1008
 SEND_ENV = "SALA_PEER_SEND"  # typing into a session, for both ends; off unless set
@@ -83,6 +89,16 @@ ALLOWED = frozenset(
     }
 )
 
+# What the read-only key is served: (method, route) -> the query parameters it may carry. Each changes nothing, and no
+# parameter selects another conversation or draws more of one (?all=1, ?name=). The chat thread is not here: its handler
+# loads the chat session's outbox, and a first load after a restart can write that file (outbox._load).
+_PAGE = ("n", "before", "after")
+READ_ONLY: dict[tuple[str, str], tuple[str, ...]] = {
+    ("GET", "/api/sessions"): (),
+    ("GET", "/api/s/{pid:int}/transcript"): _PAGE,
+    ("GET", "/api/sleeping/{name}/transcript"): _PAGE,
+    ("GET", "/api/s/{pid:int}/dialog"): (),  # the question a session waits on
+}
 
 
 class Route(NamedTuple):
@@ -152,6 +168,11 @@ def is_peer(scope: Scope) -> bool:
     return scope.get(SCOPE_MARK) is True
 
 
+def read_only(scope: Scope) -> bool:
+    """This request passed the guard with the read-only key."""
+    return scope.get(READ_MARK) is True
+
+
 def send_on() -> bool:
     return sala_setting(SEND_ENV).strip().lower() in ("1", "true", "on", "yes")
 
@@ -214,7 +235,7 @@ def key_matches(headers: Headers) -> str | None:
     if len(sent) != 1:
         return None
     given, proxy, used = sent[0].strip().encode("latin-1", "replace"), OW._proxy_key(), None
-    for env in KEY_FILE_ENVS:
+    for env in (READ_KEY_ENV, *KEY_FILE_ENVS):  # read-only first: a secret in it keeps that reach wherever else it is
         secret = OW.file_key(env, "that peer key is refused")
         if secret and secret != proxy and hmac.compare_digest(given, secret):
             used = used or env
@@ -273,6 +294,11 @@ def _source(scope: Scope, headers: Headers) -> str:
         return "unknown"
 
 
+def _named(scope: Scope, headers: Headers, key: str) -> tuple[str, str, str, str]:
+    """A log line's (method, path, source address, key's setting name); the path is the caller's, so cut short."""
+    return str(scope.get("method", "WS"))[:20], str(scope.get("path", ""))[:200], _source(scope, headers), key
+
+
 class PeerGuard:
     def __init__(self, app: ASGIApp, routes: list):
         self.app = app
@@ -280,20 +306,32 @@ class PeerGuard:
         self.listed: dict[tuple[str, str], float] = {}  # (source, key) -> when its session list read was last logged
 
     def log_accepted(self, scope: Scope, headers: Headers, key: str) -> None:
-        method, path, source = str(scope.get("method", "WS")), str(scope.get("path", "")), _source(scope, headers)
+        method, path, source, _ = _named(scope, headers, key)
         if (method, path) == ("GET", "/api/sessions"):
             now = monotonic()
             self.listed = {k: t for k, t in self.listed.items() if now - t < LIST_LOG_EVERY_S}
             if (source, key) in self.listed:
                 return
             self.listed[source, key] = now
-        log.info("peer accepted %r %r from %s with %s", method[:20], path[:200], source, key)
+        log.info("peer accepted %r %r from %s with %s", method, path, source, key)
 
-    def refused(self, scope: Scope, headers: Headers) -> int | None:
+    def read_refused(self, scope: Scope) -> int | None:
+        """refused() for the read-only key: READ_ONLY and its parameters, whatever other settings and headers say."""
+        path = next((getattr(r, "path", "") for r in self.routes if r.matches(scope)[0] is Match.FULL), "")
+        taken = READ_ONLY.get((scope.get("method", "WS"), path))
+        if taken is None:
+            return 403
+        # parsed as Starlette parses it for the handler
+        query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
+        return 403 if any(k not in taken for k, _ in query) else None
+
+    def refused(self, scope: Scope, headers: Headers, key: str) -> int | None:
         """The status a peer's request is refused with, or None. The router's own choice of route, so what is checked
         here is what would run."""
         if local_only() and not from_this_machine(scope, headers):
             return 403
+        if key == READ_KEY_ENV:
+            return self.read_refused(scope)
         on = chat_on()      # off: the reach is ALLOWED, and SEND while SEND_ENV is on, with no other check
         version = headers.get(VM.VERSION_HEADER) if on else None
         for route in self.routes:
@@ -325,6 +363,7 @@ class PeerGuard:
             return
         scope.pop(SCOPE_MARK, None)
         scope.pop(ADMIN_MARK, None)
+        scope.pop(READ_MARK, None)
         headers = Headers(scope=scope)
         if HEADER not in headers:
             await self.app(scope, receive, send)
@@ -338,25 +377,41 @@ class PeerGuard:
             said = headers.get(VM.VERSION_HEADER)
             word = said if said is not None and VM.serves(said) else VM.VERSION
             extra = [(VM.VERSION_HEADER.encode(), word.encode())] if chat_on() else []
-            status = self.refused(scope, headers)
+            status = self.refused(scope, headers, used)
             if status is None:
                 scope[SCOPE_MARK] = True
-                self.log_accepted(scope, headers, used)
+                reading = used == READ_KEY_ENV
+                if reading:
+                    scope[READ_MARK] = True
+                else:
+                    self.log_accepted(scope, headers, used)
+                answered = 500      # what an error no handler caught is answered, outside this guard
 
                 async def versioned(message) -> None:
+                    nonlocal answered
+                    if message["type"] == "http.response.start":
+                        answered = message["status"]
                     if message["type"] in ("http.response.start", "websocket.accept"):
                         message = {**message, "headers": [*message.get("headers", []), *extra]}
                     await send(message)
 
-                await self.app(scope, receive, versioned)
+                try:
+                    await self.app(scope, receive, versioned)
+                finally:
+                    if reading:  # every one, the session list too, with what it was answered
+                        log.info("peer accepted %r %r from %s with %s, answered %d",
+                                 *_named(scope, headers, used), answered)
                 return
         # never the key; the path is the caller's, so repr() and cut short
-        log.warning(
-            "peer refused %r %r, answered %d",
-            str(scope.get("method", "WS"))[:20],
-            str(scope.get("path", ""))[:100],
-            status,
-        )
+        if used == READ_KEY_ENV:
+            log.warning("peer refused %r %r from %s with %s, answered %d", *_named(scope, headers, used), status)
+        else:
+            log.warning(
+                "peer refused %r %r, answered %d",
+                str(scope.get("method", "WS"))[:20],
+                str(scope.get("path", ""))[:100],
+                status,
+            )
         if kind == "websocket":
             await receive()  # the connect message
             await send({"type": "websocket.close", "code": WS_POLICY_CLOSE})

@@ -49,6 +49,7 @@ def clean(monkeypatch, tmp_path):
         "SALA_REQUIRE_SIGNIN",
         "SALA_TRUSTED_PROXY_KEY_FILE",
         "SALA_PEER_KEY_FILE",
+        "SALA_PEER_READ_KEY_FILE",
         "SALA_PEERS_FILE",
         "SALA_PEER_SEND",
         "SALA_PEER_CHAT",
@@ -259,6 +260,40 @@ def test_the_other_machine_s_rows_and_conversation(tmp_path, monkeypatch, certif
     mixed = [s for g in here.get("/api/sessions").json()["groups"] for s in g["sessions"]]
     assert [(s["host"], s["name"]) for s in mixed] == [("vm-a", "ada")]
     assert "vm-a" not in here.get("/api/sessions", headers={HEADER: OTHER}).text  # an admin's list alone
+
+
+def test_a_machine_read_with_its_read_only_key_says_each_session_s_permission_mode(
+    tmp_path, monkeypatch, certificate, vm, here
+):
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_PEER_CHAT", "on")
+    monkeypatch.setenv("SALA_PEER_READ_KEY_FILE", str(tmp_path / "vm-peer.key"))   # the same secret: it only reads
+    said = tmp_path / "vm" / "claude" / "projects" / TR.project_slug(CWD) / f"{SID}.jsonl"
+    with said.open("a") as f:
+        f.write(json.dumps({"type": "permission-mode", "permissionMode": "plan", "sessionId": SID}) + "\n")
+    peers_file(tmp_path, monkeypatch, vm, certificate[0])
+    [row] = here.get("/api/peers").json()["rows"]
+    assert row["permissionMode"] == "plan"
+    assert here.get(f"/api/peers/{KEY_}/transcript").json()["messages"]
+    assert here.post(f"/api/peers/{KEY_}/send", json={"text": "a"}).status_code == 409
+
+
+@pytest.mark.parametrize("mode", [None, "", "<b>", 5, ["plan"]])
+def test_only_a_known_permission_mode_comes_across(tmp_path, monkeypatch, certificate, fake, here, mode):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row(permissionMode=mode)))
+    [row] = here.get("/api/peers").json()["rows"]
+    assert "permissionMode" not in row
+
+
+def test_a_permission_mode_goes_into_an_admin_s_rows(tmp_path, monkeypatch, certificate, fake, here):
+    peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
+    fake.doc("/api/sessions", rows_doc(a_row(permissionMode="bypassPermissions")))
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    here.get("/api/peers")      # the list is read
+    for path in ("/api/sessions", "/api/overview"):
+        assert '"permissionMode":"bypassPermissions"' in here.get(path).text, path
+        assert "permissionMode" not in here.get(path, headers={HEADER: OTHER}).text, path
 
 
 def test_the_page_asks_for_peers_only_where_there_are_some_to_see(tmp_path, monkeypatch, certificate, fake, here):
