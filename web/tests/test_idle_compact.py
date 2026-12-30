@@ -361,8 +361,58 @@ def test_a_cursor_that_is_not_at_the_end_costs_one_character_at_most(world, monk
     drawn_after_the_attempt(world, monkeypatch)
     world.pane.box, world.pane.back = "hel/compact", 3
     world.tick(NOW + MIN)
+    world.tick(NOW + 2 * MIN)
     assert len(world.pane.box) == len("hel/compact") - 1
-    assert [r["event"] for r in world.log] == ["trigger", "not_typed"]
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed", "not_cleared"]
+
+
+def drawn_like_tmux(world, monkeypatch, cursor: bool):
+    """capture-pane -e trims a row's trailing spaces, unless the reverse-video cursor cell follows them."""
+    async def capture(settings, pane):
+        row = f"❯ {world.pane.box}\x1b[7m \x1b[0m" if cursor else f"❯ {world.pane.box}".rstrip(" ")
+        return "\n".join(["old output", "─" * 40, row, "─" * 40])
+
+    monkeypatch.setattr(T, "capture", capture)
+
+
+@pytest.mark.parametrize("cursor", [None, True])      # None: the fake pane's own drawing
+@pytest.mark.parametrize("before,after,kept", [
+    ("", " please fix the bug ", " please fix the bug "), ("hel", "lo there   ", "hello there   ")])
+def test_words_ending_in_a_space_are_all_kept(world, monkeypatch, cursor, before, after, kept):
+    paste = world.pane.paste
+
+    async def with_company(settings, pane, text):
+        world.pane.box = before
+        await paste(settings, pane, text)
+        world.pane.box += after
+
+    monkeypatch.setattr(T, "paste", with_company)
+    if cursor:
+        drawn_like_tmux(world, monkeypatch, cursor)
+    world.idle_at(300_000)
+    world.tick()
+    world.tick(NOW + MIN)
+    assert world.pane.box == kept
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed", "cleared"]
+
+
+@pytest.mark.parametrize("box", ["hel/compactlo there ", "/compactplease fix the bug "])
+def test_after_one_failed_check_the_box_is_left(world, monkeypatch, box):
+    drawn_after_the_attempt(world, monkeypatch)
+    drawn_like_tmux(world, monkeypatch, cursor=False)      # the space cannot be seen: the Left count is one short
+    world.pane.box = box
+    for look in range(1, 5):
+        world.tick(NOW + look * MIN)
+    assert len(world.pane.box) == len(box) - 1
+    assert [r["event"] for r in world.log] == ["trigger", "not_typed", "not_cleared"]
+
+
+def test_a_command_someone_is_adding_to_is_left_after_an_attempt(world, monkeypatch):
+    drawn_after_the_attempt(world, monkeypatch)
+    drawn_like_tmux(world, monkeypatch, cursor=True)
+    world.pane.box = "/compact "
+    world.tick(NOW + MIN)
+    assert world.pane.box == "/compact "
 
 
 def test_the_app_runs_the_loop(tmp_path, monkeypatch):
