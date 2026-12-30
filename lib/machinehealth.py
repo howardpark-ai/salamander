@@ -250,9 +250,9 @@ def probe(target: str, hold: Path | None = None) -> str:
         pass
     with tempfile.TemporaryDirectory(prefix="mh-") as tmp:
         sock = os.path.join(tmp, "c")
-        opts = ("-o", "ControlMaster=auto", "-o", f"ControlPath={sock}", "-o", f"ControlPersist={SSH_TIMEOUT}")
+        opts = ("-o", f"ControlPath={sock}", "-o", f"ControlPersist={SSH_TIMEOUT}")
         try:
-            rc, out = _ask(target, "sh -s", opts)
+            rc, out = _ask(target, "sh -s", ("-M", *opts))  # -M: this login opens the shared connection
             if rc in (None, 0, 255):
                 return out
             running = _ask(target, "wsl.exe --list --running --quiet", opts)[1].replace("\0", "").splitlines()  # wsl.exe writes UTF-16
