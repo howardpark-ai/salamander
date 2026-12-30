@@ -13,7 +13,8 @@ from sala_web.config import Settings
 
 
 def test_only_a_tap_or_a_key_marks_typed(tmp_path):
-    c = TestClient(create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=tmp_path / "claude",
+    c = TestClient(create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state",
+                                       claude_dir=tmp_path / "claude",
                                        tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])))
     typed = tmp_path / "typed"
     assert c.post("/api/push/presence", json={"page": "p", "visible": True}).status_code == 200 and not typed.exists()
