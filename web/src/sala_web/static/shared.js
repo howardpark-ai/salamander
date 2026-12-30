@@ -14,6 +14,33 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const c of kids) if (c != null) n.append(c);
   return n;
 };
+/* A card being dragged among its siblings (the lane cards, the machine cards): until the pointer lets go, `place(x, y)` moves the card to
+   where the pointer is; a cancelled pointer puts it back. `done(moved)` runs once. The window is listened to, so the move is followed
+   wherever the pointer goes, captured or not. */
+const dragCard = (card, id, place, done) => {
+  const box = card.parentElement, before0 = card.nextElementSibling;
+  const move = (ev) => { if (ev.pointerId === id) place(ev.clientX, ev.clientY); };
+  const finish = (ev, ok) => {
+    if (ev.pointerId !== id) return;
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", cancel);
+    if (!ok) box.insertBefore(card, before0);
+    done(ok && card.nextElementSibling !== before0);
+  };
+  const up = (ev) => finish(ev, true), cancel = (ev) => finish(ev, false);
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", cancel);
+};
+/* one place earlier or later among its siblings; false when it is at that end already */
+const stepCard = (card, back) => {
+  const other = back ? card.previousElementSibling : card.nextElementSibling;
+  if (!other) return false;
+  card.parentElement.insertBefore(card, back ? other : other.nextElementSibling);
+  return true;
+};
+
 // the saved order first; entries not in it keep the server's order after them (so Unregistered stays last unless moved). Here and not in app.js: the first
 // rows put the lane cards in the saved order before app.js is in (sessions.js drawCards)
 function inOrder(items, saved, keyOf = (x) => x.key) {

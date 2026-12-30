@@ -41,10 +41,10 @@ MOD_ENTER_POLL = 0.15
 PREFS_MAX_BYTES = 64 * 1024
 PREFS_MAX_GROUPS = 500
 PREFS_DEFAULTS = {"scopeOrder": [], "groupOrder": [], "sessionOrder": [], "collapsed": [],
-                  "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en",
+                  "laneOrder": [], "machineOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en",
                   "displayNames": {}}   # displayNames: signed-in address (lower case) -> the name its header shows; set only by PUT /api/account/name, never by PUT /api/prefs
 NAME_MAX = 40       # characters of a display name
-PREFS_LISTS = ("scopeOrder", "groupOrder", "sessionOrder", "collapsed", "laneOrder", "agentsFolded")
+PREFS_LISTS = ("scopeOrder", "groupOrder", "sessionOrder", "collapsed", "laneOrder", "machineOrder", "agentsFolded")
 PREFS_BOOLS = ("showAll", "showSleeping", "unreadOnly", "showTools", "v3Advanced")
 PREFS_AGENT_GROUPS = ("", "status", "lane", "role", "project")   # how the Agents list is grouped ("" is the plain list); the page's AGENT_GROUPS (static/shared.js)
 PREFS_LANGS = ("en", "ko")        # the interface languages (static/i18n.js); English is the default
