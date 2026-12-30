@@ -450,7 +450,8 @@
   // the open Screen, and where Chat goes: the chat session's own view (#chat); with none named, the root, which the address opens as the chat
   function paintScreens() {
     let chat = false;
-    try { chat = !!(chatView.data && chatView.data.session); } catch { /* not read yet */ }
+    // ahead of api/chat's answer the page's own word counts: the root would load the page anew, and a phone reopens the view it was last on there
+    try { chat = !!(chatView.data ? chatView.data.session : chatSessionName()); } catch { /* the page's state is not there yet */ }
     const chatHref = (chat && addr && addr.path("#chat")) || "./";   // never path(""): with data-pages that is "/", the front server's own
     L.chat.setAttribute("href", chatHref);
     tabChat.setAttribute("href", chatHref);

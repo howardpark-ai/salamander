@@ -193,7 +193,8 @@ def test_the_chat_links_lead_to_the_app_before_the_chat_is_read(page, served):
     page.send("Page.navigate", {"url": served["url"] + "/overview"})
     page.wait_ready("document.body.classList.contains('overview-open') && !!document.getElementById('v3-go-chat')")
     hrefs = "['#v3-go-chat', '#v3-tab-chat', '#v3-wordmark'].map((s) => document.querySelector(s).getAttribute('href'))"
-    assert page.evaluate(hrefs) == ["./", "./", "./"]
+    # the page was served with the chat session's name, so the links are the chat's own address already
+    assert wait_for(page, f"""{hrefs}.join(' ') === '/chat /chat /chat'"""), page.evaluate(hrefs)
     # a session with no address of its own (address.js `named`)
     assert page.evaluate("viewHref('#s=nobody-here', 's/nobody-here')") == "./"
     page.evaluate("document.querySelector('#v3-go-chat').click(); ''")
