@@ -2,12 +2,13 @@
 /* The page's addresses. Each view has a path of its own under the app's root, and the page's code names a view by a short "#..." form:
 
      view form                  address
-     #sessions                  overview
+     #sessions                  agents
+     #overview                  overview
      #machines, #usage,         machines, usage,
      #new, #harness             new, harness
      #jobs                      jobs
      #job=<name>[&on=<machine>] jobs/<name>[/on/<machine>]         (a job's own page: its run history)
-     (#list, list               read as #sessions: the Session list of before is the Agents tab)
+     (#list, list               read as #sessions: the Session list of before is the Agents page)
      (#schedules, schedules     read as #jobs: the Overview's Schedules tab of before is the Jobs page)
      #s=<name>                  s/<name> in Advanced; outside it chat or s/<the session's id> (`named` below)
      #chat                      chat                (the page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
@@ -96,10 +97,60 @@ const SalaHost = (() => {
     return host ? on(seg.join("/") + query, host) : url;
   }
   const tag = (host) => tags.get(host) || host;
-  const api = { bare, hostOf, on, row, path, tag, now: "", here: (url) => on(url, api.now) };
+
+  /* A tap on a session of another machine that meets a restart, here or there, is kept and asked again for KEEP_MS; then its answer stands.
+     Nothing is carried out twice: a write is asked again only when it certainly never arrived, or when its receiver remembers it across a
+     restart. A request marked `poll` comes round by itself and is not held. */
+  const KEEP_MS = 20000, GAPS_MS = [500, 1000, 2000, 3000];
+  const GATEWAY = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
+  // whether a request goes to another machine: it names a host, or it is the chat's and the chat session lives there (the server forwards those)
+  const far = (url) => { const to = path(url); return /[?&]host=/.test(to) || (to.startsWith("api/chat") && api.chatFar()); };
+  // what the receiver answers a second time as it did the first: a read, a read marker, a rendered report, a reply's open (by the reply), a
+  // held message (by its cid), a send (by its sendId, kept on disk there). Not an upload: each one that arrives is stored
+  function repeatable(url, init) {
+    const method = String(init?.method || "GET").toUpperCase(), route = url.split("?")[0];
+    if (method === "GET" || method === "HEAD" || /^api\/(read|chat\/(open|rendered))$/.test(route)) return true;
+    let body;
+    try { body = JSON.parse(String(init.body)); } catch { return false; }
+    return (/^api\/outbox\/[^/]+$/.test(route) && !!body?.cid) || (/^api\/s\/\d+\/send$/.test(route) && !!body?.sendId);
+  }
+  // what a failed answer says of its request: "" it is the answer, "never" nothing of it was carried out, "maybe"
+  async function lost(r) {
+    if (!GATEWAY.has(r.status)) return "";
+    const why = await r.clone().json().then((d) => d?.why, () => undefined);
+    if (why === "unreachable" || why === "version") return "never";
+    return !why || why === "unknown" || why === "refused" ? "maybe" : "";
+  }
+  async function kept(real, url, init) {
+    const until = Date.now() + KEEP_MS, say = init?.waiting || api.opening;
+    let waiting = false, unsure = null;   // a try that may have arrived: its answer is the one to give up with, not a later "nothing was done"
+    try {
+      for (let i = 0; ; i++) {
+        let r, failed = null;
+        try { r = await real.call(window, url, init); } catch (e) { failed = e; }
+        const how = failed ? "maybe" : await lost(r);
+        const gap = GAPS_MS[Math.min(i, GAPS_MS.length - 1)];
+        if (how === "maybe") unsure = unsure || { r, failed };
+        if (!how || (how === "maybe" && !repeatable(url, init)) || Date.now() + gap >= until || init?.signal?.aborted) {
+          const last = how && unsure ? unsure : { r, failed };
+          if (last.failed) throw last.failed;
+          return last.r;
+        }
+        if (!waiting) { waiting = true; say(true); }
+        await new Promise((res) => setTimeout(res, gap));
+      }
+    } finally { if (waiting) say(false); }
+  }
+
+  // chatFar and opening are the page's to say (app.js)
+  const api = { bare, hostOf, on, row, path, tag, far, KEEP_MS, now: "", here: (url) => on(url, api.now), chatFar: () => false,
+    opening: /** @type {(on: boolean) => void} */ (() => {}) };
   if (window.fetch) {
     const real = window.fetch;
-    window.fetch = (input, init) => real.call(window, typeof input === "string" ? path(input) : input, init);
+    window.fetch = (input, /** @type {(RequestInit & { poll?: boolean }) | undefined} */ init) => {
+      const to = typeof input === "string" ? path(input) : input;
+      return typeof to === "string" && !init?.poll && far(to) ? kept(real, to, init) : real.call(window, to, init);
+    };
   }
   return api;
 })();
@@ -113,7 +164,7 @@ window.SalaHost = SalaHost;
   const html = document.documentElement;
   const UI = html && html.dataset ? html.dataset.ui : "";
   const V3 = UI === "v3";
-  const PLAIN = new Map([["#sessions", "overview"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
+  const PLAIN = new Map([["#sessions", "agents"], ["#overview", "overview"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
   const SHELL_PAGE = ROOT_PAGES && !!(html && html.dataset) && html.dataset.shell !== undefined;   // the terminal page is a view at /shell?arg=
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
@@ -131,7 +182,7 @@ window.SalaHost = SalaHost;
   function under(view) {
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
-    if (view === "#list") return "overview";
+    if (view === "#list") return "agents";
     if (view === "#schedules") return "jobs";
     if (view === "#chat") return V3 ? "chat" : null;   // the chat view is a view of the page: the session's own address is its plain view
     const own = (t) => t.replace(/#/g, "%23");
@@ -180,7 +231,7 @@ window.SalaHost = SalaHost;
   }
 
   // with data-pages: the path of one of this page's own addresses at the root, less its "/"; null for any other (the bare root and the board's pages)
-  const AT_ROOT = /^(chat|overview|machines|usage|new|harness|side|find|board|jobs|(s|lane|jobs)\/.+)$/;
+  const AT_ROOT = /^(chat|agents|overview|machines|usage|new|harness|side|find|board|jobs|(s|lane|jobs)\/.+)$/;
   const atRoot = (at) => (ROOT_PAGES && (AT_ROOT.test(at.pathname.slice(1)) || (at.pathname === "/shell" && ofPath("shell", at) !== null)) ? at.pathname.slice(1) : null);
   // the path of an address as ofPath reads it: under the app's root, or one of the pages at the root
   const restOf = (at) => { const top = root().pathname; return at.pathname.startsWith(top) ? at.pathname.slice(top.length) : atRoot(at); };
@@ -233,7 +284,7 @@ window.SalaHost = SalaHost;
 
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat
      view when a chat session is configured (`chat`), else the Overview. */
-  const fallback = (chat) => (V3 && chat === true ? "#chat" : "#sessions");
+  const fallback = (chat) => (V3 && chat === true ? "#chat" : "#overview");
 
   // with data-pages: the view of one of this page's own addresses (never the bare root), whatever its query; null otherwise. A document at one
   // inside the board's frame is this app inside itself (app.js boardSync)

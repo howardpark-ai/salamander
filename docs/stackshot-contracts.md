@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 108
+contract-version: 109
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -375,6 +375,9 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   service token's two headers when one is set on the machine.
 - **108** — Tue Dec 29th 2026. New interface 48: the terminal page's address. The sessions proxy sends `X-Forwarded-Shell: 1`
   and passes `/shell?arg=` to sala-web, which serves it and sends `/terminal` there.
+- **109** — Tue Dec 29th 2026. New interface 49: with `SALA_NOTICE_VMS` set, `sala notice add` from a session listed
+  in `SALA_NOTICE_VMS_FROM` reads a board's `get state-files` and sends the line to each VM session with `client.py
+  message --fyi`. Both verbs exist; nothing changes on stackshot's side.
 
 ## How each entry reads
 
@@ -440,6 +443,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 44 | Job record (`client.py post job put` / `remove`, from `sala job add` and `remove`) | sala → stackshot | stable from version 90 | `tests/jobs.sh` (a stub client.py) |
 | 45 | May this address sign in? (`POST /client/may-sign-in`, `SALA_SIGNIN_CHECK_URL`; where it is set, the answer decides who may use sala web; the admin pages pass only on `admin`) | sala web → stackshot | unstable (first release) | `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` |
 | 46 | The owner record (`client.py get owners`, `post owner claim` / `rename` / `release` / `set`; which machine may run each session) | sala → stackshot | unstable (first release; off by default) | `tests/owner.sh` (a fake client.py) |
+| 49 | Notices to VMs (`client.py get state-files`, `message --fyi`, from `sala notice add` with `SALA_NOTICE_VMS`) | sala → stackshot | unstable (first release; off by default) | `tests/notice.sh` (a stub client.py) |
 
 ## 1. Heartbeat fleet store
 
@@ -1109,7 +1113,10 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   the follow list, all read-only; a machine one file names and another does not is listed with the missing parts empty. A machine under two names (a rename in progress) is one entry (the head of `lib/machines.py` says by what). A letter the names file reserves for a machine that is gone (a `# <letter> = <name>, retired` comment)
   is no card and is not counted (the list and `sala machines --json` keep it); a machine with no letter is a card; the cards follow the list's order. The list's own readings (`online`, `versions`, `checked` of each machine) are read from the heartbeat's
   `<live store>/<letter>/machines.json` (interface 39; `SALA_HEARTBEAT_STATE_DIR`), the newest `checked` of each machine over every letter's file, and only while that `checked` is no older than 900 s. The puller's check-in
-  decides online first, the list's reading only for a machine with no puller; the list's `versions` only fill a machine with none from a puller. A file over 4 MB is not read. sala-web reads no runner file (version 36).
+  decides online first, the list's reading only for a machine with no puller or with one that stopped
+  (it reads offline, its `checked` past `online_minutes` and older than sala's current reading; a health reading of
+  two periods or less counts too); the list's `versions` only fill a machine with none from a puller. A file over 4 MB
+  is not read. sala-web reads no runner file (version 36).
 - **Owners**: sala `web/src/sala_web/machines.py` (`collect`), `config.py`, `lib/machines.py` (`machine_list`). stackshot `fleet.py`, `ui/render.py` (`fleet_card`, `machine_alerts`, `server_commit`), `clients.py` (`_advertise`, which writes `advertised-commit`), whose merge
   and alert rules `machines.py` reproduces.
 - **Absent or changed**: a missing, unreadable or oversized `site/versions.json` makes the tab say "No reading yet" (never an error). A missing, unreadable or malformed `clients/advertised-commit` (or a view without `stackshot`)
@@ -1395,6 +1402,22 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   pages (a bare `/shell` stays a person's own machine).
 - **sala → stackshot.** With both headers on a request that passes the trusted-proxy key check, sala-web serves `/shell` (the owner's only),
   links the terminal page there, and answers `/terminal` with a 301 to `/shell`, the query kept (`web/docs/spec/hosts.md`).
+
+## 49. Notices to VMs
+
+`sala notice add` on a machine whose config file names `SALA_NOTICE_VMS` (`[board:]machine …`) runs, per board named,
+`client.py get state-files [--board <b>]` and reads `fleet.<letter>.machine.fleet` (the machine's name) and
+`fleet.<letter>.sessions.<uuid>`'s `name`, `gone` and `sleeping`; then, per live session of a named machine,
+`client.py message <name> "<line>" --sender sala-notice --fyi [--board <b>]`, with the machine's own token
+(`lib/noticerelay.py`; `docs/notices-and-hooks.md`, *VMs with their own sala*).
+
+- **Who sends.** Only a call from a Claude session whose tmux session name is in `SALA_NOTICE_VMS_FROM` (space
+  separated; empty or unset: nobody). The name comes from process ancestry, never `--from` or `TMUX_PANE`. Any other
+  call, one with no pane (job alerts) included, posts on this machine only, says so in one line and keeps a local
+  post's exit status. A stop is a notice like any other.
+- **Settings.** Both are read from the config file alone, not the caller's environment. This guards against mistakes,
+  not against a process of the same user: it can point `SALA_CONFIG` or `HOME` at its own file, run
+  `lib/noticerelay.py`, or call `client.py` itself.
 
 ## Not an interface, but a name
 

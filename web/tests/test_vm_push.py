@@ -5,6 +5,7 @@ up."""
 
 import asyncio
 import json
+import logging
 import os
 import re
 import threading
@@ -17,6 +18,7 @@ import uvicorn
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from sala_web import chatstore as CS
 from sala_web import notify as NF
 from sala_web import peers as PR
 from sala_web import pushwithdraw as PW
@@ -398,6 +400,26 @@ def test_a_reply_on_a_real_far_app_is_fetched_and_rings_here(tmp_path, far, here
     (got,) = tick(here, {"vm-a": events}, later=5)
     assert (got["title"], got["body"]) == (f"vm-a · {NAME}", "New reply")
     assert got["url"] == f"s/{NAME}%40vm-a"
+
+
+def test_an_urgent_message_of_the_chat_there_reaches_the_push_service_once(tmp_path, far, here, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    there = PR.ChatHome(PR.VM.Peer("vm-a", "127.0.0.1", 1, "k", "p"), NAME, frozenset())
+    monkeypatch.setattr(PR, "chat_home", lambda _dir: there)
+    here.clock = time.time()
+    tick(here, {"vm-a": []})
+    CS.write_send(far.settings.sala_state_dir, NAME, "The pier gate will not close.", send="urgent",
+                  reason="writes fail", owner="Rowan", ts_ms=int((here.clock + 2) * 1000))
+    (tmp_path / "vm.key").write_text(KEY)
+    with served(far.app) as url:
+        vm = VP.VM("vm-a", "127.0.0.1", int(url.rsplit(":", 1)[1]), str(tmp_path / "vm.key"))
+        events = VP.fetch(vm, "chat")
+        (got,) = tick(here, {"vm-a": events}, later=5)
+        assert tick(here, {"vm-a": VP.fetch(vm, "chat")}, later=60) == []
+    assert (got["body"], got["url"].partition("#")[0]) == ("New reply", "chat")
+    assert "pier gate" not in caplog.text and "writes fail" not in caplog.text
 
 
 @pytest.mark.parametrize(

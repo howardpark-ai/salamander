@@ -25,6 +25,8 @@ session's page is named by the session, a job's by the job for the owner's accou
 page is named by what its address holds (`repo#5 · sala`, `Canvas 3 · sala`) until the board's page is in, then by that page's own title: an item's or a
 canvas's title is the board server's to give, to the accounts that may see it (`tests/test_page_titles.py`, `tests/test_page_titles_ui.py`).
 
+This form is for sala's own address. Under stackshot's address a title ends ` - stackshot` instead (see [*Hosts*](hosts.md), *The name of the site*).
+
 ### The page
 
 The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/jobs`, `/jobs/<name>`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/schedules`, the address of the old Schedules tab, is a relative 302 to `jobs` (the query kept), and `#schedules` is rewritten to `#jobs` by the page. `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
@@ -66,7 +68,8 @@ session's name. The avatar's accessible text is `v3.names.avatar`. The look is `
 **Session pictures.** A file `<session name>.svg` (or `.png`, `.webp`, `.jpg`) in the folder `avatars` beside sala's config file
 (`~/.config/salamander/avatars/`) is that session's avatar, on the sender line and on the phone's pill; a new or changed file shows at the next
 load of the page, with no release and no restart. `GET /api/config` lists them as `avatars` (no key when there is none) and
-`GET /api/avatar/<session>` serves one. With no file, or one that does not load, the avatar is the letter.
+`GET /api/avatar/<session>` serves one. A session in a VM, `name@host` on the page, wears the picture filed under `name`.
+With no file, or one that does not load, the avatar is the letter.
 The served page carries the chat session's picture itself (up to 256 KB), so its face is the picture from the first frame,
 before `api/config` answers.
 

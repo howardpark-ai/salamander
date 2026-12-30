@@ -56,6 +56,7 @@ html[data-ui="v3"] #side-edge { display: none; }
 /* Advanced off: Machines is not drawn (Usage only for an account that is not the owner's), and the ⋯ button is not (its menu would hold nothing: the open session's facts and the Chat / Terminal
    switch are Advanced's) */
 html[data-ui="v3"]:not([data-v3-advanced]) #v3-go-machines,
+html[data-ui="v3"]:not([data-v3-advanced]):not([data-owner="0"]):not([data-admin="0"]) #v3-go-agents,
 html[data-ui="v3"][data-owner="0"]:not([data-v3-advanced]) #v3-go-usage { display: none !important; }   /* what the Advanced gate (v3-advanced.js) takes out is not drawn before it has run: no shift of the search and the foot when it does */
 html[data-ui="v3"]:not([data-v3-advanced]) body #v3-bar #top-menu-btn { display: none; }
 

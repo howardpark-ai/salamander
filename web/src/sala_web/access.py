@@ -44,9 +44,10 @@ LEVELS: dict[str, str] = {
     **dict.fromkeys(("/app-update/latest", "/app-update/apk"), APP_DOOR),
     **dict.fromkeys(("/machines", "/usage", "/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies",
                     "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send",
+                    "/api/moved-unsent",
                     "/lane/{id}", "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/{lane}"), ADMIN),
     **dict.fromkeys((
-        "/", "/overview", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
+        "/", "/agents", "/overview", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
         "/jobs", "/search", "/find", "/list", "/schedules", "/s/{name:path}", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}", "/terminal", "/shell",
         "/chat", "/sessions", "/mockup", "/mockup/{n:path}", "/op", "/op/{id:path}",
         "/api/tty-auth",

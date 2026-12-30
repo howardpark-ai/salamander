@@ -57,7 +57,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -84,11 +83,8 @@ PIN_BACK = SCAN_MAX       # how far back from the file's end a reply the panel n
 PIN_CACHE = 64            # replies kept by uuid (a line of a transcript never changes)
 PIN_MISS = 30             # seconds a reply the file did not hold (yet) is not looked for again: it may be only too young to be in the file's tail
 _NOT_WRITTEN = ("tool_use", "tool_result", "thinking")
-# Claude Code's own records (the whole text of an interrupt; how a command, the notice ahead of it and its local output begin)
-_INTERRUPT = re.compile(r"\[Request interrupted by user(?: for tool use)?\]")
+# how Claude Code's record of a command begins
 _COMMAND = ("<command-name>", "<command-message>")
-_CAVEAT = "<local-command-caveat>"
-_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>")
 
 
 log = logging.getLogger("sala_web")
@@ -112,8 +108,8 @@ def _note(sel: "Selector", held: list[dict], what: str) -> None:
             _logged.add((uuid, what))
             size = sum(len(b.get("text") or "") for b in m.get("blocks", []) if b.get("kind") == "text")
             log.info("chat thread %s: reply %s (%d chars) %s; written %s", str(sel.sid)[:8], uuid, size, what, m.get("ts"))
-    except Exception:      # a log line is never worth a failed read
-        log.debug("chat thread: a log line could not be made", exc_info=True)
+    except Exception as e:      # a log line is never worth a failed read
+        log.debug("chat thread: a log line could not be made: %s", type(e).__name__)
 
 
 def _now() -> float:
@@ -145,29 +141,6 @@ def _words_only(d: dict) -> dict:
     return {**d, "message": {**msg, "content": blocks}}
 
 
-def _raw(d: dict) -> str:
-    """A user line's own text, cleaned as classify_user cleans it ("" for a tool result: it holds no text block)."""
-    msg = d.get("message")
-    return CT._clean(CT._texts(msg.get("content") if isinstance(msg, dict) else None)[0])
-
-
-def _from_cli(d: dict) -> str | None:
-    """What Claude Code itself recorded about an interrupt or a command it ran locally: "interrupt", "output" (the command's local output), "caveat"
-    (the notice it writes ahead of a local command), or None for any other line. Only a line with no origin (nobody sent it) is one."""
-    if d.get("type") == "system":
-        content = d.get("content")
-        local = d.get("subtype") == "local_command" and isinstance(content, str) and content.lstrip().startswith(_OUTPUT)
-        return "output" if local else None
-    if d.get("type") != "user" or d.get("isSidechain") or d.get("origin") is not None:
-        return None
-    text = _raw(d)
-    if d.get("isMeta"):
-        return "caveat" if text.startswith(_CAVEAT) else None
-    if _INTERRUPT.fullmatch(text):
-        return "interrupt"
-    return "output" if text.startswith(_OUTPUT) else None
-
-
 def _hook_errors(d: dict) -> bool:
     """Whether a stop_hook_summary line lists hook errors (hookErrors a non-empty list): every refusal has them and a passing run has none; missing, null or [] is a pass."""
     errs = d.get("hookErrors")
@@ -177,7 +150,7 @@ def _hook_errors(d: dict) -> bool:
 def _refusal(d: dict) -> bool:
     """Whether a line is Claude Code's record of a Stop hook refusing a reply: a user line, meta, not a sidechain, whose text is "Stop hook feedback:" and what
     the hook said (the same line chatturns takes for a hook's follow-up). The summary system line and the blocking-error attachment beside it say it a second time."""
-    return (d.get("type") == "user" and d.get("isMeta") is True and not d.get("isSidechain") and _raw(d).startswith(CT._CONTINUATION_TEXT))
+    return (d.get("type") == "user" and d.get("isMeta") is True and not d.get("isSidechain") and CT._raw(d).startswith(CT._CONTINUATION_TEXT))
 
 
 def _questions(content: object) -> list[dict]:
@@ -259,7 +232,7 @@ class Selector(CK.Keeper):
     def _feed(self, d: dict) -> list[dict]:
         if d.get("type") == "assistant":
             return self._reply(d)
-        cli = _from_cli(d)
+        cli = CT._from_cli(d)
         if cli == "caveat":              # part of the command that follows it, not a message that opens a turn
             return []
         if self._bang_end(d):            # the output of the owner's `!` command
@@ -287,7 +260,7 @@ class Selector(CK.Keeper):
         out = super().feed(d, True)
         if e["by"] != "human":
             return []
-        if d.get("type") == "user" and _raw(d).startswith(_COMMAND):
+        if d.get("type") == "user" and CT._raw(d).startswith(_COMMAND):
             self.before = found
         picked = []
         for m in out:
@@ -459,7 +432,7 @@ def _turn_start(path: Path, pos: int) -> int:
             if found is not None and CT.reply_of(d, True) is not None:
                 return found
             continue
-        if _from_cli(d) == "caveat":     # the selector passes over it, so no read starts at it
+        if CT._from_cli(d) == "caveat":     # the selector passes over it, so no read starts at it
             continue
         e = CT.classify_user(d)
         if e is not None:

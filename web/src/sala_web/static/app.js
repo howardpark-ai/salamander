@@ -56,7 +56,7 @@ let openedView = "";
   const device = window.matchMedia("(max-width: 760px)").matches ? "phone" : "desktop";
   const headless = !!navigator.webdriver || /HeadlessChrome/.test(navigator.userAgent);   // a check's or a lab's browser, not a person's
   // a view's route by a fixed list of names: nothing of its query, id or title can come through
-  const ROUTES = { s: "session", sessions: "overview", chat: "chat", board: "board", side: "side", search: "search", lane: "lane", jobs: "jobs", job: "job", machines: "machines", usage: "usage", new: "new", harness: "harness" };
+  const ROUTES = { s: "session", sessions: "agents", overview: "overview", chat: "chat", board: "board", side: "side", search: "search", lane: "lane", jobs: "jobs", job: "job", machines: "machines", usage: "usage", new: "new", harness: "harness" };
   const route = (view) => (view === "" ? "home" : ROUTES[(/^#([a-z]+)/.exec(view) || [])[1]] || "other");
   let long = 0, longMs = 0, sent = false;
   try {
@@ -89,7 +89,7 @@ let openedView = "";
   const late = setTimeout(() => send("late"), 60000);
   try {   // told of the mark, not polling for it
     new PerformanceObserver((l) => {
-      const own = route(openedView || landed) + ":painted";   // a session's or the chat's is its history
+      const page = route(openedView || landed), own = (page === "agents" ? "overview" : page) + ":painted";   // a session's or the chat's is its history; the sessions table's marks keep the name "overview"
       if (l.getEntries().some((e) => e.name === "history:painted" || e.name === own)) send("painted");
     }).observe({ type: "mark", buffered: true });
   } catch { /* no mark observer: sent when hidden, left or late */ }
@@ -109,7 +109,7 @@ const state = {
   es: null,             // EventSource
   defaultScope: "",     // the scope a new project starts in (api/config)
   scopes: [],           // this box's scopes (api/config) and other, each with its project groups; Unregistered last
-  prefs: { scopeOrder: [], groupOrder: [], sessionOrder: [], collapsed: [], laneOrder: [], agentsGroup: "", agentsFolded: [], showAll: false, showSleeping: false, unreadOnly: false, showTools: false, shellHeight: 300, lang: SalaI18n.lang },  // server-side (api/prefs): follows the owner
+  prefs: { scopeOrder: [], groupOrder: [], sessionOrder: [], collapsed: [], laneOrder: [], machineOrder: [], agentsGroup: "", agentsFolded: [], showAll: false, showSleeping: false, unreadOnly: false, showTools: false, shellHeight: 300, lang: SalaI18n.lang },  // server-side (api/prefs): follows the owner
   prefsNote: "",
   tab: "chat",
   terminalUrl: ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)),   // "/tty/?arg=" at the root, under a path prefix the prefix first (the page's <base>); api/config's terminalUrl replaces it
@@ -121,12 +121,14 @@ const state = {
 };
 
 /* ---------- fetch with brief retries (a restart of the server, a Cloudflare origin error) ---------- */
-// Only for requests that are safe to repeat (GETs, the prefs PUT, an upload under a new random name); a send is
-// never repeated on its own: its pending bubble offers Retry.
+// Only for requests that are safe to repeat (GETs, the prefs PUT, an upload under a new random name); a send to this
+// machine is never repeated on its own: its pending bubble offers Retry. A request for another machine is kept and
+// repeated by address.js alone, so it gets one try here.
 const RETRY_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 async function apiFetch(url, opts = {}, { tries = 5 } = {}) {
   let delay = 400;
+  if (!opts.poll && window.SalaHost?.far?.(url)) tries = 1;
   for (let i = 1; ; i++) {
     try {
       const r = await fetch(url, opts);
@@ -530,7 +532,7 @@ async function writeList(key, compute, n) {
   if (n === listSaves[key] && !same(next, state.prefs[key])) {
     state.prefs[key] = next;
     if (key === "agentsFolded") overview.redraw();   // the Agents list's folded groups
-    else if (key !== "laneOrder") renderSidebar();
+    else if (key !== "laneOrder" && key !== "machineOrder") renderSidebar();
   }
   if (same(next, cur)) return true;   // the server has it already
   await savePrefs({ [key]: next });
@@ -561,6 +563,15 @@ async function writeList(key, compute, n) {
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
 const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map(), reqOpen: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them; reqOpen: the merged rows opened into their entries (chatReqKey)
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
+// a tap on another machine's session that meets a restart is kept and asked again (address.js): the status line says so meanwhile
+const openingWords = () => tl("app.st.opening");
+let keptTaps = 0;
+SalaHost.chatFar = () => !!(chatView.data && SalaHost.hostOf(chatView.data.session));
+SalaHost.opening = (on) => {
+  keptTaps += on ? 1 : -1;
+  if (on) setStatus(openingWords, "");
+  else if (!keptTaps && statusFn === openingWords) clearStatus();
+};
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On the page only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
 // the query a transcript read or stream of a chat session in its plain view carries: every turn is asked for (the server keeps turns back for the chat view only); "" for every other read
@@ -616,7 +627,7 @@ async function loadChatMarks(sent) {
   let ok = false;
   const done = window.SalaLive?.reading?.("chat");
   try {
-    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store" });
+    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store", poll: true });
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
@@ -1030,7 +1041,8 @@ function pressHeld(m) {
   if (!d.session || !m.answer || chatView.confirming.has(key)) return;
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
-  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }) })
+  const waiting = (on) => { u.onitNote.textContent = on ? openingWords() : ""; };   // the other machine restarts: said by the row
+  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }), waiting })
     .then((r) => r.json().catch(() => null).then((doc) => {
       if (r.status === 409) { u.onitNote.textContent = tl("chat.onit.openOlder"); return; }
       if (r.status === 429) { u.onitNote.textContent = tl("chat.onit.openMany"); return; }
@@ -1248,7 +1260,7 @@ async function loadSessionRows(first) {
   const done = window.SalaLive?.reading?.("rows");
   try {
     let r = await first;
-    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", SalaHost.bare(n)])), { cache: "no-store" });
+    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", SalaHost.bare(n)])), { cache: "no-store", poll: true });
     if (!r.ok) throw new Error("HTTP " + r.status);
     rows = (await r.json()).sessions;
     if (!Array.isArray(rows)) throw new Error("not the rows");
@@ -1281,12 +1293,16 @@ function sessionsRead(rows, asked) {
   if (state.selected && !document.hidden) markRead(state.selected);
   for (const [k, w] of waking) { if (asked && !asked.has(k)) continue; const t = state.byName.get(k); if (!isSleeping(t)) { waking.delete(k); w.state = "woke"; persistHeld(); } }   // it is awake (or gone): nothing left to follow
   settleHeld(asked);   // what was held for a session that is live now goes in
+  movedAway.listed();
   SalaWaiting.tick();   // waiting messages: a sleeper's list from the server, and the shown session's buttons by its status now
   // keep the selection in step with the registry (a relaunched session gets a new pid)
   if (state.selected && (!asked || state.chatOpen || asked.has(state.selected))) {
     const s = state.byName.get(state.selected);
-    if (isSleeping(s)) {   // a sleeper has no pid: it is shown once, not reopened on every poll
-      if (state.sleepView !== s.name || opensAs(s)) selectSession(state.selected, { force: true });
+    if (isAway(s)) {   // no pid either: shown once, and opened again when it is here or its machine answers
+      if (state.awayView !== s.name) selectSession(state.selected, { force: true });
+    }
+    else if (isSleeping(s)) {   // a sleeper has no pid: it is shown once, not reopened on every poll
+      if (state.sleepView !== s.name) selectSession(state.selected, { force: true });
       else paintSleeping(s);
     }
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
@@ -1458,7 +1474,7 @@ function sessRow(s) {
     class: "sess" + (s.name === state.selected ? " selected" : ""),
     href: viewHref("#s=" + encodeURIComponent(s.name), "s/" + encodeURIComponent(s.name)),
     title: `${SalaHost.bare(s.name)}${s.host ? " · " + SalaHost.tag(s.host) : ""} · `
-      + `${s.movedTo ? tl("ov.row.inOwnVm") : s.status}`
+      + `${s.movedTo ? tl("ov.row.inOwnVm") : s.unreachable ? tl("app.unreachable.tag") : s.status}`
       + `${isSleeping(s) && !s.movedTo && sleptAt(s.sleeping)
         ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}`
       + `${s.role ? " · " + s.role : ""}`
@@ -1469,8 +1485,9 @@ function sessRow(s) {
     onpointerdown: (e) => dragStart(e, e.currentTarget),
   }, el("span", { class: "dot " + dotClass(s.status) }), el("span", { class: "label", text: SalaHost.bare(s.name) }),
      s.host ? el("span", { class: "hosttag", text: SalaHost.tag(s.host) }) : null,
-     isSleeping(s)
-       ? el("span", { class: "slp", text: s.movedTo ? tl("ov.row.inOwnVm") : tl("app.sleeping.tag") }) : null,
+     s.unreachable ? el("span", { class: "slp", text: tl("app.unreachable.tag") })
+       : isSleeping(s)
+         ? el("span", { class: "slp", text: s.movedTo ? tl("ov.row.inOwnVm") : tl("app.sleeping.tag") }) : null,
      s.role && s.role !== "front" ? el("span", { class: "role", text: s.role }) : null,
      rowMenuBtn(s), (() => { const n = unreadOf(s); return n ? unreadChip(n, unreadLabel(n, s.name)) : null; })());  // the ⋯ sits left of the count: the count stays at the row's far right, hovered or not
 }
@@ -3050,10 +3067,11 @@ function jobHashMachine(h = here()) {   // the machine a job's address names (#j
 }
 const jobsHash = (h = here()) => h === "#jobs" || jobHashName(h) !== null;
 const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.board.src(h);   // a page of the board, shown in the shell's frame (showBoardPage); with no board on this page's origin the address is no view, and opens the default
-const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
-const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
-const overviewHash = () => here() === "#sessions" || machinesHash() || usageHash();   // any of the Overview's three tabs
-const TAB_HASH = { sessions: "#sessions", machines: "#machines", usage: "#usage" };    // each tab's link
+const machinesHash = (h = here()) => h === "#machines";            // the Machines page
+const usageHash = (h = here()) => h === "#usage";                    // the Usage analysis page
+const agentsHash = (h = here()) => h === "#sessions";                // the Agents page
+const PAGE_HASHES = ["#overview", "#sessions", "#machines", "#usage"];   // the four pages of the one pane (#overview-pane)
+const overviewHash = () => PAGE_HASHES.includes(here());
 // /lane/<id>: a lane's details page, a view of the Overview's pane; null for any other view
 function laneHashId(h = here()) {
   const m = /^#lane=([^&]*)$/.exec(h);
@@ -3097,9 +3115,11 @@ function route() {
   else if (overviewFamily()) {
     if (!document.body.classList.contains("overview-open")) showOverview();
     overview.showLane(laneHashId());  // a lane's details page, or (null) the Overview itself
-    // /machines and /usage open the Overview on their tabs
-    setOverviewTab(laneHashId() !== null ? "sessions" : machinesHash() ? "machines" : usageHash() ? "usage" : window.SalaV3Advanced ? SalaV3Advanced.home() : "sessions");   // no tab named: the first one the page has (v3-advanced.js: with Advanced off, Usage analysis)
+    // a lane's page is drawn over the Agents list; the Overview draws the Usage analysis
+    if (laneHashId() === null) overviewView = here();
+    setOverviewTab(laneHashId() !== null || agentsHash() ? "sessions" : machinesHash() ? "machines" : "usage");
     setOverviewTitle();
+    window.SalaV3Rail?.paint();   // a page of the same pane: the menu's current row moves
   } else selectSession(hashName());
   if (overviewHash() || hashName()) rememberView(here());
 }
@@ -3155,7 +3175,7 @@ function go(hash) {
   }
   if (IN_APP && hash !== here()) { appGo(hash); return; }
   if (hash === here()) { route(); return; }  // where we are already
-  const fromOverview = Object.values(TAB_HASH).includes(shownHash());
+  const fromOverview = PAGE_HASHES.includes(shownHash());
   navWrite({ layers: [], idx: ++nav.idx, under: shownHash() }, hash, true);
   // a lane's page opened from the Overview: the entry under it is the Overview, so its Back button is the browser's Back
   nav.laneIdx = fromOverview && laneHashId(hash) !== null ? nav.idx : -1;
@@ -3280,7 +3300,7 @@ const shownHash = () => (document.body.classList.contains("new-open") ? (sideHas
   : document.body.classList.contains("jobs-open") ? (jobHashName() !== null ? here() : "#jobs")
   : document.body.classList.contains("board-open") ? boardAt
   : document.body.classList.contains("overview-open")
-  ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
+  ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : overviewView)
   : (state.selected ? (V3 && state.chatOpen ? "#chat" : "#s=" + encodeURIComponent(state.selected)) : ""));
 window.addEventListener("popstate", (e) => {
   const was = nav.cur;
@@ -3466,8 +3486,6 @@ function showOverview() {
   markBoardView(false);
   setOverview(true);
   renderSidebar();
-  setTitle(tl("common.overview"));
-  $("#title .name").textContent = tl("common.overview");
   clearHeaderBadges();
   layoutHeader();
   updateJump();
@@ -3740,6 +3758,7 @@ function retitle() {
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else if (SalaPeers.isKey(state.selected)) SalaPeers.paintHead(state.selected);
+  else if (state.awayView && state.awayView === state.selected) showAway(state.awayRow);
   else {
     const shown = state.selected && shownName(state.selected);
     if (state.selected) setTitle(notLiveTitle(state.selected, refAsked.get(state.selected)));   // with none open the tab keeps its title: this runs at a load too
@@ -3757,44 +3776,30 @@ SalaI18n.onChange(() => {
   if (asleep) paintSleeping(asleep);
   for (const p of state.pending) redrawPending(p);
 });
+const PAGE_TITLES = { "#overview": "common.overview", "#sessions": "ui.ov.agents", "#machines": "common.machines", "#usage": "v3.menu.usage" };
 function setOverviewTitle() {
-  const id = overview.laneId(), t = id === null ? tl("common.overview") : tl("app.laneTitle", { name: laneLabel(id) });
-  // the Machines and Usage tabs have an address of their own, so the tab is named by it; the header stays the Overview's
-  setTitle(machinesHash() ? tl("common.machines") : usageHash() ? tl("v3.menu.usage") : t);
+  const id = overview.laneId(), t = id === null ? tl(PAGE_TITLES[overviewView]) : tl("app.laneTitle", { name: laneLabel(id) });
+  setTitle(t);
   $("#title .name").textContent = t;
 }
-/* the Overview's three tabs: "sessions" (Agents, /overview), "machines" (/machines) and "usage" (Usage analysis, /usage). The pane's data-tab shows the
-   one panel (sessions.css); the Machines and Usage tabs read their api when they open, and again on their Reload, never by themselves, so
-   machines.start() / usage.start() run on the change to the tab only and .stop() on any change away (the Overview closing included).
-   Search is not a tab: it is the sidebar's box and a page of its own (search.js) */
-const OV_TABS = ["sessions", "machines", "usage"];
-let overviewTab = "sessions";
+/* one pane, four pages: its data-tab names the one panel drawn (sessions.css), "sessions" (Agents, /agents), "machines" (/machines) or "usage" (Usage
+   analysis, /usage, and the Overview, /overview). The Machines and Usage panels read their api when their page opens, and again on their Reload, never by
+   themselves, so machines.start() / usage.start() run on the change to it only and .stop() on any change away (the pane closing included).
+   The lane cards are the Overview's and Usage analysis's (data-cards).
+   Search is not one of them: it is the sidebar's box and a page of its own (search.js) */
+let overviewTab = "sessions", overviewView = "#overview";
 function setOverviewTab(tab) {
   const was = overviewTab;
   overviewTab = tab;
   liveSoon();   // the view's topics changed: the stream follows (also after a lane's page opened or closed, which names a tab next)
-  $("#overview-pane").dataset.tab = tab;
-  for (const t of OV_TABS) {
-    const a = $("#ov-tab-" + t);
-    if (!a) continue;   // with Advanced off: the tabs are not in the page (v3-advanced.js)
-    a.setAttribute("aria-selected", String(t === tab));
-    a.tabIndex = t === tab ? 0 : -1;
-  }
+  const pane = $("#overview-pane");
+  pane.dataset.tab = tab;
+  pane.toggleAttribute("data-cards", tab === "usage");
   if (tab === was) return;
-  if (tab === "sessions" && document.body.classList.contains("overview-open")) overview.back();   // not polled while another tab showed
+  if (tab === "sessions" && document.body.classList.contains("overview-open")) overview.back();   // not polled while another page showed
   if (tab === "machines") machines.start(); else if (was === "machines") machines.stop();
   if (tab === "usage") usage.start(); else if (was === "usage") usage.stop();
 }
-// arrow keys move between the tabs, as a tab list does (each is a link: Back, a reload and a shared link reach it)
-$("#overview-pane .ov-tabs").addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-  e.preventDefault();
-  const tabs = OV_TABS.filter((t) => $("#ov-tab-" + t));   // the tabs in the page: with Advanced off, Usage analysis alone
-  const to = tabs[(tabs.indexOf(overviewTab) + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
-  if (!to || to === overviewTab) return;
-  go(TAB_HASH[to]);
-  $("#ov-tab-" + to).focus();
-});
 function setOverview(on) {
   document.body.classList.toggle("overview-open", on);
   if (!on) setOverviewTab("sessions");
@@ -3830,7 +3835,7 @@ function notLiveTitle(name, answer) {
   return called || (/^[0-9a-f-]{8,}$/.test(name) ? tl("app.tab.session") : name);
 }
 function refPage(d) {
-  const overview = el("a", { href: viewHref("#sessions", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
+  const overview = el("a", { href: viewHref("#overview", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
   if (d.found === false) return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line", text: tl("app.ref.none"), "data-i18n": "app.ref.none" }), el("div", { class: "ref-line" }, overview));
   if (!d.found || d.state !== "retired") return el("div", { class: "empty" }, el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", overview);
   const when = d.retired_at ? new Date(d.retired_at) : null, day = when && !Number.isNaN(when.getTime()) ? refDay.format(when) : "";
@@ -3845,8 +3850,6 @@ function selectSession(name, { force = false } = {}) {
   // the chat's thread drawn ahead of the session list (chatlayer.js) is this one's: until the list has answered, opening it changes nothing
   const early = !!window.SalaThreadLayer && SalaThreadLayer.holds(name);
   if (early && !state.listRead) return;
-  const there = opensAs(state.byName.get(name));
-  if (there) { navWrite(nav.cur, "#s=" + encodeURIComponent(there), false); name = there; }
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
@@ -3870,6 +3873,7 @@ function selectSession(name, { force = false } = {}) {
   if (SalaHost.now && shell.open) setShell(false, false);
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
+  state.awayView = null;    // and showAway this one
   liveSoon();   // once the stream below is open, or is not
   $("#sleep-band").hidden = true;
   const far = SalaPeers.isKey(name);   // another machine's session (peers.js): its own view, nothing here acts on it
@@ -3902,11 +3906,13 @@ function selectSession(name, { force = false } = {}) {
     // a session link that outlived its session (an old bookmark, a stale launch view): the way out is a link, not Back
     const asked = name ? refAsked.get(name) : undefined;   // the page asks the server once what the value is (an id, an old name, a retired session)
     if (name && asked === undefined) { refAsked.set(name, null); askRef(name); }
+    if (name) movedAway.read();   // where nothing of another machine is shown, a moved session's own address has them
     chat.replaceChildren(name ? refPage(asked || {})   /* until the server answers, the plain not-live page stands: it never waits */
                               : el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
     updateJump();
     return;
   }
+  if (isAway(s)) { showAway(s); return; }
   if (isSleeping(s)) { showSleeping(s); return; }
   updateHeader(s);
   if (!(early && chat.hasAttribute("data-cl-in"))) chat.replaceChildren(el("div", { class: "empty", text: tl("app.loadingTranscript"), "data-i18n": "app.loadingTranscript" }));
@@ -3915,14 +3921,6 @@ function selectSession(name, { force = false } = {}) {
   openStream(s);
 }
 
-// a sleeper moved into a VM (the list's `opensIn`): the name its row on that machine goes by, "" until the list has it
-const opensAs = (s) => {
-  if (!s || !s.opensIn) return "";
-  const there = [...state.byName.values()].filter((x) => x.host === s.opensIn);
-  const row = there.find((x) => SalaHost.bare(x.sessionId) === s.sessionId)
-    || there.find((x) => SalaHost.bare(x.name) === s.name);
-  return row ? row.name : "";
-};
 /* ---------- a sleeping session ----------
    sala can end the claude of an idle session on purpose and keep its pane and its place in every list (`sala sleep`); the server lists it with
    `sleeping` (the time it went to sleep) and pid 0, and it shows as "sleeping" in the sidebar and the Overview, never as a dead or crashed
@@ -3938,7 +3936,7 @@ const WAKE_WHY = {
   listed: "app.sleeping.why.listed", movingIn: "app.sleeping.why.movingIn", otherMachine: "app.sleeping.why.otherMachine",
   owner: "app.sleeping.why.owner", noTmux: "app.sleeping.why.noTmux", notInMap: "app.sleeping.why.notInMap", busy: "app.sleeping.why.busy",
   reboot: "app.sleeping.why.reboot", launch: "app.sleeping.why.launch", noResult: "app.sleeping.why.noResult", cancelled: "app.sleeping.why.cancelled",
-  noOp: "app.sleeping.why.noOp", runError: "app.sleeping.why.runError",
+  noOp: "app.sleeping.why.noOp", runError: "app.sleeping.why.runError", movedAway: "app.sleeping.why.movedAway",
 };
 const wakeWhy = (d) => (Object.hasOwn(WAKE_WHY, d.why) ? tl(WAKE_WHY[d.why], { machine: d.machine }) : "");
 const WAKE_POLL_MS = 2000, WAKE_GIVE_UP_MS = 240000;
@@ -3973,6 +3971,34 @@ function paintSleepNote(s) {
   olderReset(null);
   updateJump();
 }
+// a session that cannot be typed to from here: its VM does not answer, or it runs in one this page cannot ask (`movedTo`)
+const isAway = (s) => !!s && !!(s.unreachable || s.movedTo);
+// a note, and no box to type in (the band takes the composer's place, as for peers.js)
+const showAway = (s) => {
+  state.current = null;
+  state.awayView = s.name;
+  state.awayRow = s;
+  const name = shownName(s.name, s), machine = s.unreachable ? SalaHost.tag(s.host) : s.movedTo;
+  const tag = tl(s.unreachable ? "app.unreachable.tag" : "ov.row.inOwnVm");
+  const note = tl(s.unreachable ? "app.unreachable.note" : "app.moved.note", { name: SalaHost.bare(s.name), machine });
+  $("#title .dot").className = "dot";
+  $("#title .dot").title = tag;
+  $("#title .name").replaceChildren(name, el("span", { class: "hosttag", text: machine }));
+  clearHeaderBadges();
+  titleBar.status.replaceChildren(el("span", { class: "pill", text: tag }));
+  setTitle(name);
+  layoutHeader();
+  document.body.classList.add("peer-view");
+  const band = $("#peer-band");
+  band.hidden = false;
+  band.replaceChildren(el("span", { text: note }));
+  $("#chat").replaceChildren(el("div", { class: "empty", text: note }));
+  olderReset(null);
+  updateJump();
+  // the note above wiped what waits here
+  for (const p of state.pending) if (p.session === s.name) { redrawPending(p); $("#chat").append(p.node); }
+  if (s.movedTo) SalaWaiting.refresh(s.name);   // what this machine still holds for it, never sent
+};
 async function showSleeping(s) {
   state.current = null;
   state.sleepView = s.name;
@@ -4092,10 +4118,104 @@ function settleHeld(asked) {
   for (const name of names) {
     if (asked && !asked.has(name)) continue;
     const s = state.byName.get(name);
-    if (!s) { failHeld(name, "notLive"); continue; }
+    if (!s) { movedAway.unlisted(name); continue; }
+    if (s.movedTo) { failHeld(name, "movedAway"); continue; }
+    if (s.unreachable) continue;   // held until its machine answers
     if (!isSleeping(s) || outBang(name)) releaseHeld(name);   // a command that was out waits for no wake: releaseHeld says so
   }
 }
+/* ---------- what never reached a session that moved to a VM ----------
+   The copy kept here is not listed and not opened, so its messages are drawn at the end of the VM session's view: those
+   this machine's outbox holds (GET api/moved-unsent) and those this page held itself, which it keeps in localStorage.
+   The box counts as a pending bubble, so what the transcript gets meanwhile goes in above it (appendToChat). The
+   outbox's are read when such a view is opened, and with the session list while some are shown: never on a timer. */
+const movedAway = (() => {
+  const KEY = "salaweb.moved";
+  const box = el("div", { class: "msg pending moved-unsent" });
+  let server = [], sig = "", shown = null, off = false;
+  function page() {
+    try {
+      const got = JSON.parse(localStorage.getItem(KEY) || "[]");
+      return got.filter((m) => m && typeof m.text === "string" && Array.isArray(m.uploads));
+    } catch { return []; }
+  }
+  function keep(list) {
+    try {
+      if (list.length) localStorage.setItem(KEY, JSON.stringify(list)); else localStorage.removeItem(KEY);
+      return true;
+    } catch { return false; }
+  }
+  // another machine's session: a view a moved one's messages can be in (a view with no row asks too: selectSession)
+  const there = (name) => !!name && (!!SalaHost.hostOf(name) || SalaPeers.isKey(name));
+  function paint() {
+    if (shown !== state.selected) {
+      shown = state.selected;
+      if (there(shown)) read();
+    }
+    const mine = [...server, ...page()].filter((m) => m.to === state.selected);
+    if (!mine.length) { box.remove(); return; }
+    const now = JSON.stringify(mine);
+    if (sig !== now) {
+      sig = now;
+      box.replaceChildren(...mine.map(node));
+    }
+    if (box.parentNode !== $("#chat")) $("#chat").append(box);
+  }
+  function node(m) {
+    const failed = m.state === "failed";
+    const why = failed ? (m.why === "movedAway" ? tl("app.moved.unsent") : failedLine(m)) : tl("app.moved.held");
+    return el("div", { class: "msg user local failed" },
+      el("div", { class: "bubble", text: m.text }),
+      ...(m.uploads.length ? [el("div", { class: "note", text: m.uploads.join(", ") })] : []),
+      el("div", { class: "note err", text: why }),
+      el("div", { class: "note-actions" }, el("button", { type: "button", class: "moved-drop",
+        text: tl(failed ? "app.pend.dismiss" : "app.wait.cancel"), onclick: () => drop(m) })),
+      copyBar(m.text, null));
+  }
+  async function read() {
+    if (off) return;
+    try {
+      const r = await fetch("api/moved-unsent", { cache: "no-store" });
+      if (r.status === 403 || r.status === 404) off = true;   // not an account that may see them: asked once
+      if (r.ok) server = (await r.json()).messages;
+    } catch { /* the next ask */ }
+    paint();
+  }
+  async function drop(m) {
+    if (!m.id) { keep(page().filter((x) => x.n !== m.n)); paint(); return; }
+    const out = await nsPost(`api/outbox/${encodeURIComponent(m.key)}/${encodeURIComponent(m.id)}/cancel`, {});
+    if (!(out.status === 200 && out.d.ok) && out.status !== 404) setStatus(() => tl("app.st.takeBusy"), "error");
+    await read();
+  }
+  // The list has no row of `name`, for which this page holds messages. A session that moved to a VM is shown from there
+  // alone, so they go to that session's view, as not sent. Else they are told as not sent where they are.
+  async function unlisted(name) {
+    if (releasing.has(name)) return;
+    releasing.add(name);
+    let to = "";
+    try {
+      const r = await apiFetch("api/resolve/" + encodeURIComponent(name), { cache: "no-store" });
+      if (r.ok) to = String((await r.json()).name || "");
+    } catch { /* told where they are */ }
+    releasing.delete(name);
+    if (!SalaHost.hostOf(to) && !SalaPeers.isKey(to)) { failHeld(name, "notLive"); return; }
+    const held = state.pending.filter((x) => x.session === name && x.status === "held");
+    // a "!" command whose request was out at a reload may have run: it is not said to be unsent for the move
+    const moved = held.map((p) => ({ n: SalaWaiting.newCid(), to, text: p.text, uploads: p.images.map((im) => im.name),
+      state: "failed", why: p.tried && isBang(p.text) ? null : "movedAway" }));
+    if (!keep([...page(), ...moved])) { failHeld(name, "movedAway"); return; }   // no storage: they stay as bubbles
+    held.forEach((p) => dropPending(p));
+    paint();
+  }
+  function watch() {
+    new MutationObserver(paint).observe($("#chat"), { childList: true });   // each view draws #chat anew
+    SalaI18n.onChange(() => { sig = ""; paint(); });
+    paint();
+  }
+  // the session list was read: what is shown here may have been sent or failed since
+  const listed = () => { if (server.some((m) => m.to === state.selected)) read(); };
+  return { watch, read, listed, unlisted };
+})();
 // the oldest held one is a "!" command whose request was out at a reload: it may have run
 const outBang = (name) => { const p = state.pending.find((x) => x.session === name && x.status === "held"); return !!p && p.tried && isBang(p.text); };
 // `behind`: they waited on a refused message. Each shows its reason; a "!" command says it was not run for that
@@ -4141,6 +4261,19 @@ function holdForWake(p) {
 // The first "reset" on a reconnected stream replaces the chat with the same tail, so it keeps the scroll state:
 // pinned stays at the bottom, a reader scrolled up keeps the message they were reading in place.
 const reopen = { timer: null, delay: 1000 };
+// another machine's stream that is down: "Opening" for as long as a tap is kept (address.js), asked again often meanwhile
+const farStream = { down: false, timer: null };
+const farStreamQuiet = () => {
+  if (!farStream.timer) return;
+  clearTimeout(farStream.timer); farStream.timer = null; SalaHost.opening(false);
+};
+const farStreamDown = () => {
+  if (farStream.down) return;
+  farStream.down = true;
+  SalaHost.opening(true);
+  farStream.timer = setTimeout(farStreamQuiet, SalaHost.KEEP_MS);
+};
+const farStreamUp = () => { farStreamQuiet(); farStream.down = false; };
 /* A page reads the sessions, the chat's marks, the board and the config on its stream's word, not on a timer (live.js, /api/stream): an open
    session's stream carries the topics too, and with none to stream (a list page, a session that sleeps or is gone) they come on a stream of
    their own. */
@@ -4192,7 +4325,8 @@ function openStream(s, { resume = false } = {}) {
   es.addEventListener("error", () => {
     if (state.es !== es) return;
     perfMark("stream:error", { state: es.readyState });
-    setConn("sse", true);
+    setConn("sse", true, es.remote ? SalaHost.KEEP_MS : undefined);
+    if (es.remote) farStreamDown();   // a restart there first: "Opening", and the pill only if it lasts
     if (es.readyState === EventSource.CLOSED) { window.SalaSignin?.check(); scheduleReopen(s.name); }   // no status here: an ended sign-in?
   });
   es.remote = !!s.host;
@@ -4366,7 +4500,7 @@ function scheduleReopen(name) {
   reopen.timer = setTimeout(async () => {
     reopen.timer = null;
     if (!stillDown()) return;
-    reopen.delay = Math.min(reopen.delay * 2, 15000);
+    reopen.delay = Math.min(reopen.delay * 2, farStream.timer ? 4000 : 15000);
     await refreshSessions();  // a relaunched session has a new pid: the read reselects it
     if (!stillDown()) return;
     const s = state.byName.get(name);
@@ -5236,6 +5370,7 @@ const PEND_WHY = {
   unknownCommand: "app.pend.why.unknownCommand", pulledBack: "app.pend.why.pulledBack", takeBackUnread: "app.pend.why.takeBackUnread",
   takeBackStillThere: "app.pend.why.takeBackStillThere", takeBackUnconfirmed: "app.pend.why.takeBackUnconfirmed",
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
+  movedAway: "app.pend.why.movedAway",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
   noInput: "app.pend.why.noInput", unknown: "app.pend.why.unknown", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
 };
@@ -5896,15 +6031,16 @@ function restoreFromSignIn(kept) {
 }
 
 // "Reconnecting…" in the header while the stream or the API is unreachable; shown only if it lasts past 800 ms,
-// so a quick restart does not flash it
+// so a quick restart does not flash it (another machine's stream gives it the time a tap is kept: `after`)
 const connDown = new Set();
 let connTimer = null;
-function setConn(key, down) {
+function setConn(key, down, after = 800) {
   if (down) connDown.add(key); else connDown.delete(key);
+  if (key === "sse" && !down) farStreamUp();
   const pill = $("#shell-conn");
   if (!connDown.size) { clearTimeout(connTimer); connTimer = null; if (!pill.hidden) { pill.hidden = true; layoutHeader(); } return; }
   if (pill.hidden && !connTimer) {
-    connTimer = setTimeout(() => { connTimer = null; if (connDown.size) { pill.hidden = false; layoutHeader(); } }, 800);  // it takes room beside the name
+    connTimer = setTimeout(() => { connTimer = null; if (connDown.size) { pill.hidden = false; layoutHeader(); } }, after);  // it takes room beside the name
   }
 }
 
@@ -6374,25 +6510,26 @@ paintShellTip();
   applyShowTools();
   loadChatMarks();   // the sidebar's chat entry: its name and marks, whichever view opens first
   // a page that reads nothing of the session list is drawn now, not after it; one Advanced keeps back is left for below, where its redirect knows the chat
-  const listless = (jobsHash() || harnessHash() || termHash() || machinesHash() || usageHash() || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
+  const listless = (jobsHash() || harnessHash() || termHash() || machinesHash() || usageHash() || here() === "#overview" || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
   const drawnAt = listless ? here() : null;
   if (listless) route();
   // the view the page opens on decides what is read: the address's, or for a launch with none the one it is rewritten to below (one Advanced keeps back is the chat's)
   const bare = hashName() === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !termHash() && !jobsHash() && !boardShown();
   // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents tab), else the default. A wide browser: the default
   const saved = bare && phoneOrApp() ? rememberedView() : "", last = saved === "#list" ? "#sessions" : saved;
-  const opening = !bare ? here() : last === "#sessions" || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
+  const opening = !bare ? here() : PAGE_HASHES.includes(last) || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
   openedView = opening;
   const wholeList = listWanted((window.SalaV3Advanced && SalaV3Advanced.route(opening)) || opening);
   if (wholeList) await lanes;
   const asked = wholeList ? await readList() : await loadSessionRows(window.SalaFirstRead && window.SalaFirstRead.rows);   // readList: a tab drawn above has asked already
   restoreHeld(asked);   // what a reload left held for a sleeping session comes back before the chat is drawn
+  movedAway.watch();
   const name = hashName();
   if (name) perfMark("restore", { session: name });
   if (bare) {
     // the launch entry is rewritten (replaceState), so Back is what it is for an /overview deep link; a saved view wins over the default while its session is live
     const lastName = hashName(last);
-    navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);
+    navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || PAGE_HASHES.includes(last) ? last : SalaAddress.fallback(!!chatSessionName()), false);
   }
   const pushedTo = SalaAddress.takeMessage();   // a push's link `chat#m=<id>`: the chat opens at that message (below, as a Search result does)
   if (pushedTo && hashName()) state.focusAt = pendingFocus(hashName(), pushedTo);

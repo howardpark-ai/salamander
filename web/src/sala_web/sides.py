@@ -17,7 +17,7 @@ SIDES: dict[str, str] = {
         # The pages. Page titles (pagetitle.py) read the address, the saved language and Advanced switch, the lane names held and, when it is
         # there, sala's session registry (the chat session's name). The served page reads the registry too (that name, its picture, the Help chip).
         # All of it may be missing: the page then goes without.
-        "/", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
+        "/", "/agents", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",
         "/jobs", "/search", "/find", "/list", "/schedules", "/sessions", "/chat", "/old", "/old/{rest:path}", "/v3", "/v3/{rest:path}",
         "/mockup", "/mockup/{n:path}",
         "/manifest.webmanifest", "/sw.js", "/static",
@@ -58,6 +58,7 @@ SIDES: dict[str, str] = {
         "/api/s/{pid:int}/logincard", "/api/s/{pid:int}/logincard/open", "/api/s/{pid:int}/logincard/code", "/api/s/{pid:int}/logincard/rearm",
         "/api/s/{pid:int}/usagecard", "/api/s/{pid:int}/tty",
         "/api/outbox/{name}", "/api/outbox/{name}/{mid}/cancel", "/api/outbox/{name}/{mid}/edit",
+        "/api/moved-unsent",   # what that outbox still holds for the sessions that moved to a VM
         "/api/image/{sid}/{uuid}/{i:int}/{j}", "/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", "/api/md-image/{sid}/{uuid}/{i:int}/{n:int}",
         "/api/upload", "/api/upload/chunked", "/api/upload/chunked/{folder}", "/api/upload/{folder}/{name}", "/api/upload-image/{name}",
         "/api/profile", "/api/profile/picture", "/api/profile/picture/back", "/api/profile/name",

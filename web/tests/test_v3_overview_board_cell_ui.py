@@ -39,7 +39,7 @@ CELLS = """[...document.querySelectorAll('#sp-table tbody tr')].map((tr) => { co
 @pytest.mark.parametrize("size", [pytest.param(DESKTOP, id="desktop-1280"), pytest.param(PHONE, id="phone-390")])
 def test_every_board_name_is_whole_in_the_advanced_overview_table(served, browser, monkeypatch, size, scheme):
     save_advanced(served, True)
-    open_at(browser, served, monkeypatch, "/v3/overview", size, scheme, doc=api_chat(), scripts=[STUB], ready="")
+    open_at(browser, served, monkeypatch, "/v3/agents", size, scheme, doc=api_chat(), scripts=[STUB], ready="")
     overview_up(browser)
     assert wait_for(browser, "document.querySelectorAll('#sp-table tbody tr td:first-child a').length === %d" % len(ROWS), 20.0)
     assert wait_for(browser, "document.fonts.status === 'loaded'", 20.0)

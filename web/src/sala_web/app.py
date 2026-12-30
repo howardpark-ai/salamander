@@ -33,6 +33,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route, request_response
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp
 
 from . import board as B
 from . import chatcapture as CCAP
@@ -49,6 +50,7 @@ from . import notify as NF
 from . import stripsource as SS
 from . import access as ACS
 from . import refusal_log
+from . import request_log
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
@@ -93,6 +95,7 @@ from .old_address import OldAddress
 from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
 from .peer_guard import PeerGuard
+from . import movedaway as MA
 from . import moving as MV
 from . import peers as PR
 from . import vmhosts as VM
@@ -263,16 +266,15 @@ class RevalidatedStatic(StaticFiles):
 FACE_INLINE_MAX = 256 * 1024   # the served page carries the chat session's picture up to this size (an uploaded one is a 512 px JPEG, under 256 KB, so only a large hand-placed file is left to api/config)
 
 
-def _no_search_words(record: logging.LogRecord) -> bool:
-    """uvicorn's access line quotes the whole address: a search's is cut to the route, so no query is ever logged."""
-    args = record.args
-    if isinstance(args, tuple) and len(args) == 5 and str(args[2]).split("?")[0].endswith("/api/search"):
-        record.args = (*args[:2], str(args[2]).split("?")[0], *args[3:])
-    return True
+class _LoggedApp(Starlette):
+    """The app with the request log around all of it, the 500 an unhandled error is answered with included."""
+
+    def build_middleware_stack(self) -> ASGIApp:
+        return request_log.RequestLog(super().build_middleware_stack())
 
 
 def create_app(settings: Settings | None = None) -> Starlette:
-    logging.getLogger("uvicorn.access").addFilter(_no_search_words)   # once: a filter already there is not added again
+    request_log.install()
     settings = settings or Settings()
 
     async def lane_configured() -> dict[str, bool | None]:
@@ -417,9 +419,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return HTMLResponse(html, headers=headers)
 
     async def sessions_page(request: Request) -> Response:
-        # the overview is a view of the main page now; links and bookmarks to /sessions land on it. Relative, so
+        # the list is the Agents page; links and bookmarks to /sessions land on it. Relative, so
         # it resolves against whatever host and path prefix the browser used
-        return routes_pages.moved(request, "overview") or RedirectResponse("./overview", status_code=302)
+        return routes_pages.moved(request, "agents") or RedirectResponse("./agents", status_code=302)
 
     async def manifest(request: Request) -> Response:
         # The web app manifest, at the root: its start_url and scope ("./") resolve against its own URL, so the app
@@ -921,25 +923,35 @@ def create_app(settings: Settings | None = None) -> Starlette:
     def moved_ids(label: str) -> set[str]:   # ids of this machine's that the VM `label` may claim: never one awake here
         names = VM.released().get(label) or set()
         home = PR.chat_home(settings.sala_state_dir)
-        chat = home.refs if home is not None and home.peer.label == label else frozenset()
+        home = home if home is not None and home.peer.label == label else None
+        chat = home.refs if home is not None else frozenset()
         live = S.read_live_sessions(settings)
         # asleep here and gone to `label`: released to it, the chat session, or one the move mark here names it for
         asleep = {x for s in S.read_sleeping_sessions(settings, live)
                   if s.name.lower() in names or MV.vm_of(settings.sleep_dir, s.session_id) == label
-                  or SR.name_in(s.name, chat) or s.agent_id in chat
+                  or (home is not None and home.holds(s))
                   for x in (s.session_id, s.agent_id) if x}
         awake = {x for s in live for x in (s.session_id, s.agent_id) if x}
         return (set(chat) | asleep) - awake
 
-    collector = PR.Collector(own_ids, moved_ids)
+    def awake_ids() -> set[str]:
+        return {x for s in S.read_live_sessions(settings) for x in (s.session_id, s.agent_id) if x}
+
+    collector = PR.Collector(own_ids, moved_ids, lambda: MA.gone(settings), awake_ids)
+
+    async def address_rows(request: Request) -> list[tuple[str, dict]] | None:
+        if is_peer(request.scope) or not await run_in_threadpool(PR.may_see, owners, request):
+            return None
+        return await collector.address_rows()
 
     async def remote_rows(request: Request, topic: str = "rows") -> tuple[list[dict], dict[str, str]]:
         if is_peer(request.scope) or not await run_in_threadpool(PR.may_see, owners, request):
             return [], {}
+        local = await run_in_threadpool(collector.local)
         if topic == "overview":
-            return collector.overview_rows(), collector.errors()
-        rows = collector.session_rows()
-        if home := PR.chat_home(settings.sala_state_dir):
+            return collector.overview_rows(local), collector.errors()
+        rows = collector.session_rows(local)
+        if home := await run_in_threadpool(PR.chat_home, settings.sala_state_dir):
             for r in rows:   # the chat session, in the VM: the page's own chat (static/address.js)
                 if r["host"] == home.peer.label and (SR.name_in(r["name"], home.refs) or r["sessionId"] in home.refs):
                     r["chat"] = r["chatHere"] = True
@@ -970,7 +982,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/tty-auth", owned(tty_auth)),   # what the proxy asks before it hands /tty/ to ttyd (docs/web-proxy.md)
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
-        *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads, remote_rows),   # the read-only JSON APIs (routes_reads.py)
+        *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads, remote_rows, address_rows, owners),   # the read-only JSON APIs (routes_reads.py)
         # other machines' sessions (peers.py; off unless SALA_PEERS_FILE)
         *PR.routes(collector, owners),
         *FT.routes(settings),   # a session's terminal for another machine's page (farterm.py)
@@ -1083,7 +1095,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     role_gate = [Middleware(ScreenOnly)] if screen else []   # before any sign-in or handler (screenrole.py)
     # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after
     # it (access.py)
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
+    app = _LoggedApp(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
@@ -1163,7 +1175,7 @@ def main() -> None:
             app.state.shutting_down.set()  # SSE generators return on their next tick (under a second)
             super().handle_exit(sig, frame)
 
-    common = dict(log_level="info", ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
+    common = dict(log_level="info", access_log=False, ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
     fd = _systemd_listen_fd()  # set only when systemd started this process; a manual run uses the socket path
     if fd is not None:
         # Socket activation (contrib/sala-web.socket): systemd owns the socket, so it outlives a restart and requests

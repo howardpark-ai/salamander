@@ -6,20 +6,19 @@ import contextlib
 import json
 import logging
 import os
-import re
 import socket
 import stat
 import sys
 import tempfile
-import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 
-from .appconst import (NAME_MAX, PREFS_AGENT_GROUPS, PREFS_BOOLS, PREFS_DEFAULTS, PREFS_LANGS, PREFS_LISTS, PREFS_MAX_GROUPS, SD_LISTEN_FDS_START, SHELL_HEIGHT_RANGE, UPLOAD_DIR_RE, UPLOAD_NAME_MAX_BYTES, UPLOAD_NAME_MAX_CHARS)
+from .appconst import (NAME_MAX, PREFS_AGENT_GROUPS, PREFS_BOOLS, PREFS_DEFAULTS, PREFS_LANGS, PREFS_LISTS, PREFS_MAX_GROUPS, SD_LISTEN_FDS_START, SHELL_HEIGHT_RANGE)
 from .config import Settings, app_origins
+from .uploadname import safe_upload_name, valid_file_ref      # noqa: F401 - the routes take them from here
 
 
 def _systemd_listen_fd() -> int | None:
@@ -95,30 +94,6 @@ def link_compat_sockets(settings: Settings, own: Path) -> list[tuple[Path, Path]
     return made
 
 
-def _safe_char(ch: str) -> bool:
-    return ch in "._-" or (ch.isascii() and ch.isalnum()) or (not ch.isascii() and (ch.isalpha() or ch.isdecimal()))
-
-
-def safe_upload_name(raw: str) -> str:
-    """A file name made safe to store and to paste into a pane unquoted: no path part, no control character, only
-    letters (non-ASCII ones too), digits, dot, dash and underscore; whitespace and every other character become an
-    underscore (runs of them one), runs of dots one dot, no leading dot, 120 characters and 240 bytes at most with the
-    extension kept, never empty ("file")."""
-    name = unicodedata.normalize("NFC", raw or "")
-    name = re.split(r"[/\\]", name)[-1]
-    name = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
-    name = "".join(ch if _safe_char(ch) else "_" for ch in name)
-    name = re.sub(r"_{2,}", "_", re.sub(r"\.{2,}", ".", name)).lstrip(".")
-    stem, dot, ext = name.rpartition(".")
-    if not dot or len(ext) > 20:  # no extension, or a tail too long to be one: cut the whole name
-        stem, ext = name, ""
-    else:
-        ext = "." + ext
-    while stem and (len(stem) + len(ext) > UPLOAD_NAME_MAX_CHARS or len((stem + ext).encode()) > UPLOAD_NAME_MAX_BYTES):
-        stem = stem[:-1]
-    return (stem + ext).lstrip(".") or "file"
-
-
 def image_type_of(data: bytes) -> str | None:
     """The image type (a key of appconst.IMAGE_TYPES) the first bytes are of, or None."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -132,13 +107,6 @@ def image_type_of(data: bytes) -> str | None:
     return None
 
 
-def valid_file_ref(ref: str) -> bool:
-    """"<32 hex>/<name>" with a name that safe_upload_name() could have made: nothing else is a stored file."""
-    folder, sep, name = ref.partition("/")
-    return bool(sep and UPLOAD_DIR_RE.fullmatch(folder) and name and safe_upload_name(name) == name
-                and ".." not in name and "/" not in name)
-
-
 def _err(status: int, msg: str, **more: object) -> JSONResponse:
     return JSONResponse({"ok": False, "error": msg, **more}, status_code=status)
 
@@ -148,17 +116,21 @@ log = logging.getLogger("sala_web")
 
 def refusal_reason(resp: Response) -> str:
     """The reason a refused response gives, for the log: its JSON `error` on one line, cut at 300 characters. Only that field:
-    the rest of a body (the text a pane's input box held, which is what the owner typed) never reaches the log."""
+    the rest of a body (the text a pane's input box held, which is what the owner typed) never reaches the log. A tmux
+    error's own words, which the answer carries after "tmux failed:", are cut: a line holds no exception's text."""
     try:
         err = json.loads(bytes(resp.body)).get("error")
     except (ValueError, AttributeError, TypeError):
         err = None
-    return " ".join(str(err).split())[:300] if err else "no reason in the response"
+    if not err:
+        return "no reason in the response"
+    said, failed, _ = str(err).partition("tmux failed:")
+    return " ".join((said + failed.rstrip(":")).split())[:300]
 
 
 def logged(what: str, handler):
     """Wraps an endpoint so that every refusal (status 400 and up) and every unhandled error is logged with the request path,
-    the status and the reason, and never the request body (the typed text, the file's bytes): uvicorn's access line says
+    the status and the reason, and never the request body (the typed text, the file's bytes): the request's line says
     "409 Conflict" and nothing more, which left a refused send without a reason anywhere but the page that showed it.
     A client that drops the connection while sending is no error of the server's: one line, no traceback."""
     async def run(request: Request) -> Response:
@@ -168,7 +140,7 @@ def logged(what: str, handler):
             log.warning("%s: %s the client went away before the request was complete", what, request.url.path)
             return Response(status_code=400)   # nobody is left to read it
         except Exception as e:
-            log.warning("%s refused: %s 500 %s: %s", what, request.url.path, type(e).__name__, " ".join(str(e).split())[:300])
+            log.warning("%s refused: %s 500 %s", what, request.url.path, type(e).__name__)   # its words may quote the query
             raise
         if resp.status_code >= 400:
             log.warning("%s refused: %s %d %s", what, request.url.path, resp.status_code, refusal_reason(resp))
