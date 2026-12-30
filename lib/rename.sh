@@ -51,6 +51,9 @@ usage="usage: salamander rename OLD NEW [--dry-run]   ·   salamander rename --s
 # name until spawn's own /rename), a pane a `rename` is already working on, and a name sala can't take (another live
 # session has it, or characters tmux refuses) — that one is reported once per name. A name changed and changed back
 # before this runs leaves nothing to do.
+# A CLI BRANCH TITLE IS NOT A RENAME: a claude running a copied conversation is named "Branched session (Branch N)". A relaunch takes the session's name back
+# once, right after the resume (pane_name_restore); a title that lands later, or a mod that did not take it then, is retried here, every run: for a session with
+# a pane-map row, on the pane's own claude, through the mod only (nothing typed), and only while no other live claude carries the session's name.
 if [ "${1:-}" = --sync ]; then
     exec 8>"$SALA_LOG_DIR/salamander-rename-sync.lock"; flock -n 8 || exit 0
     recycle_locked && exit 0   # a recycle holds the panes right now (common.sh): names are in flux, follow them next time
@@ -58,7 +61,7 @@ if [ "${1:-}" = --sync ]; then
     AST="$SALA_LOG_DIR/salamander-rename-sync.state"; [ -e "$AST" ] || >> "$AST"
     # a hand rename is a registry row whose name the user set (nameSource "user"): with no such row there is nothing to follow, and the
     # tmux call and the python scan below are skipped (they were four processes on every watch run)
-    cand=0; for f_ in "$SALA_REG_DIR"/*.json; do [ -e "$f_" ] || continue; c_=""; { IFS= read -r -d '' c_ < "$f_"; } 2>/dev/null || :; [[ $c_ =~ \"nameSource\"[[:space:]]*:[[:space:]]*\"user\" ]] && { cand=1; break; }; done
+    cand=0; for f_ in "$SALA_REG_DIR"/*.json; do [ -e "$f_" ] || continue; c_=""; { IFS= read -r -d '' c_ < "$f_"; } 2>/dev/null || :; [[ $c_ =~ \"nameSource\"[[:space:]]*:[[:space:]]*\"user\" || $c_ =~ \"name\"[[:space:]]*:[[:space:]]*\"Branched\ session ]] && { cand=1; break; }; done
     tell() {  # <line> <session> → the rename log
         case "$2" in sala-test-*) echo "[$(date -Is)] (test pane, not reported) $1" >> "$SALA_LOG_DIR/salamander-rename.log"; return ;; esac
         echo "[$(date -Is)] $1" >> "$SALA_LOG_DIR/salamander-rename.log"
@@ -66,6 +69,14 @@ if [ "${1:-}" = --sync ]; then
     while IFS='|' read -r sess name uuid age; do
         [ "$age" -ge 60 ] || continue
         re_escape_r sess_re "$sess"; pgrep_mine "bin/(sala|salamander) rename $sess_re " >/dev/null && continue   # this instance's renames only (common.sh)
+        case "$name" in "Branched session"*)   # not a hand rename (above): the session takes its own name again
+            [ -n "$(ledger_row "$sess")" ] || continue
+            pane=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_id}' 2>/dev/null | head -1)
+            cpid=$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}')") || continue
+            pane_name_restore "$pane" "$cpid" "$sess" </dev/null
+            [ -z "$NAME_NOTE" ] || echo "[$(date -Is)] sync: '$sess' ran as '$name'$NAME_NOTE" >> "$SALA_LOG_DIR/salamander-rename.log"
+            continue ;;
+        esac
         [ "$(awk -F= -v k="$uuid" '$1==k {print substr($0, length(k)+2); exit}' "$AST")" = "$name" ] && continue
         unl=""; rename_record_plan "$sess" "$name" && unl="'$name' is on no project's agents map, and '$sess' is on $RL_HUB's: that entry keeps the old name until it is renamed there (stackshot: project-agent-rename)."
         out=$(SALA_RENAME_SYNC=1 "$SALA_BIN" rename "$sess" "$name" 2>&1); rc=$?
@@ -92,10 +103,14 @@ def under(pid, top):   # pid descends from top (the pane shell); /proc/<pid>/sta
         try: st = open("/proc/%s/stat" % pid).read(); pid = st[st.rindex(")") + 2:].split()[1]
         except Exception: return False
     return False
+live = []
 for f in glob.glob(os.path.join(os.environ["REG"], "*.json")):
     try: d = json.load(open(f)); os.kill(int(os.path.basename(f)[:-5]), 0)
     except PermissionError: pass
     except Exception: continue
+    live.append((f, d))
+names = {d.get("name") for _, d in live}
+for f, d in live:
     t = d.get("tmux") or ""
     if "%" not in t: continue
     pid = "%" + t.rsplit("%", 1)[1]
@@ -104,7 +119,9 @@ for f in glob.glob(os.path.join(os.environ["REG"], "*.json")):
     # %1, and a rename that never happened was reported): the claude must run in that fleet pane
     if sess and not under(os.path.basename(f)[:-5], shells.get(pid, "")): continue
     name, uuid = d.get("name") or "", d.get("sessionId") or ""
-    if not sess or not name or not uuid or name == sess or sess == os.environ["RC"] or d.get("nameSource") != "user": continue
+    branch = name.startswith("Branched session")
+    if not sess or not name or not uuid or name == sess or sess == os.environ["RC"] or not (branch or d.get("nameSource") == "user"): continue
+    if branch and sess in names: continue   # another live claude carries the session name: never two under one
     age = int(time.time() - (d.get("startedAt") or 0) / 1000)
     print("%s|%s|%s|%d" % (sess, name, uuid, age))')
     exit 0

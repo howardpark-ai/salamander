@@ -366,6 +366,17 @@ out=$(SALA_RETRY_WORKER=1 "$SALA" revive --only "$NS" --force 2>&1); echo "$out"
 wait "$STAMPER"
 [ "$(registry_field "$(npid)" name)" = "$BT" ] && has "$out" "name restored" && [ "$(renames)" = $((r0 + 1)) ] && [ "$(typed)" = "$t0" ] \
     && ok "a relaunch that came up as '$BT': the mod renames it to $NS, nothing typed, the row says so" || bad "restore: $out / heard $(tail -1 "$HEARD") / typed $(typed) vs $t0"
+# the relaunch's one try can miss (a title that lands later, a mod that did not take it): `rename --sync` takes it up
+NC=$(npid); point_socket "$NC"; stamp "$RUN" "$UN"
+python3 -c 'import json,sys; f=sys.argv[1]; d=json.load(open(f)); d["startedAt"]=0; json.dump(d,open(f,"w"))' "$HOME/.claude/sessions/$NC.json"   # past the one-minute grace of a fresh claude
+sleep 60 & HOLDER=$!   # a second live record under the session's own name
+printf '{"pid":%s,"sessionId":"ffffffff-0000-4000-8000-00000000000f","name":"%s","status":"idle"}\n' "$HOLDER" "$NS" > "$HOME/.claude/sessions/$HOLDER.json"
+r0=$(renames); "$SALA" rename --sync >/dev/null 2>&1
+[ "$(renames)" = "$r0" ] && ok "rename --sync: another live claude carries the name: the branch title stays" || bad "sync gave a taken name: $(tail -1 "$HEARD")"
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; rm -f "$HOME/.claude/sessions/$HOLDER.json"
+"$SALA" rename --sync >/dev/null 2>&1
+[ "$(renames)" = $((r0 + 1)) ] && [ "$(typed)" = "$t0" ] && ok "rename --sync: a claude still under '$BT' is renamed to $NS through the mod, nothing typed" \
+    || bad "sync restore: heard $(tail -1 "$HEARD") / typed $(typed) vs $t0 / $(tail -2 "$SALA_LOG_DIR/salamander-rename.log" 2>/dev/null)"
 
 echo "mod: $([ "$fail" = 0 ] && echo pass || echo FAIL)"
 exit $fail

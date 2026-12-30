@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 109
+contract-version: 110
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -378,6 +378,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **109** — Tue Dec 29th 2026. New interface 49: with `SALA_NOTICE_VMS` set, `sala notice add` from a session listed
   in `SALA_NOTICE_VMS_FROM` reads a board's `get state-files` and sends the line to each VM session with `client.py
   message --fyi`. Both verbs exist; nothing changes on stackshot's side.
+- **110** — Wed Dec 30th 2026. New interface 50: the pane map. stackshot's puller (version 18) reads the file to name a
+  running claude that is registered under the CLI's branch title; sala writes nothing new.
 
 ## How each entry reads
 
@@ -1418,6 +1420,16 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 - **Settings.** Both are read from the config file alone, not the caller's environment. This guards against mistakes,
   not against a process of the same user: it can point `SALA_CONFIG` or `HOME` at its own file, run
   `lib/noticerelay.py`, or call `client.py` itself.
+
+## 50. The pane map's session name for a conversation
+
+- **Direction**: sala → stackshot (read only, on the machine that holds the file). Added in version 110.
+- **Mechanism**: `$SALA_STATE_DIR/pane-map.tsv` (`SALA_SIDECAR` moves it; default `~/.local/state/salamander/pane-map.tsv`),
+  one row per session: `<tmux session> TAB <conversation uuid> TAB <name> TAB <folder>`. stackshot reads the first two
+  columns, and only for a registry record whose name is the CLI's branch title ("Branched session (Branch N)"): the record
+  is reported under the row's tmux session. A uuid on no row or on two names nothing.
+- **Test**: `tests/client_scenario.py` in stackshot (section 6c).
+- **Stable**: the first two columns.
 
 ## Not an interface, but a name
 
