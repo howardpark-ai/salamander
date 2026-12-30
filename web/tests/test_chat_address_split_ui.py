@@ -167,10 +167,11 @@ def test_a_tap_on_the_chat_tab_opens_chat(page, apps, monkeypatch, tmp_path, dat
     launch(browser, url, "/overview")
     until(browser, f"typeof state !== 'undefined' && state.byName.has({json.dumps(AWAY)}) && "
                    "!!document.querySelector('#v3-tab-chat')")
-    browser.evaluate("window.__addresses = []; document.querySelector('#v3-tab-chat').click(); ''")
-    # the tap may load a new page: the old one still has the overview open, the new one has no script yet
-    until(browser, "typeof loadChatMarks === 'function' && !!document.body && "
-                   "!document.body.classList.contains('overview-open')")
+    # api/chat may not have answered yet (CHAT_DELAY_S): the tab leads to the chat view in this page all the same
+    browser.evaluate("window.__addresses = []; window.__tapped = true; "
+                     "document.querySelector('#v3-tab-chat').click(); ''")
+    until(browser, "!!document.body && !document.body.classList.contains('overview-open')")
+    assert browser.evaluate("window.__tapped === true"), "the tap loaded a new page"
     stayed_on_chat(browser)
     drawn(browser, FAR if data_told else TYPED)
 
