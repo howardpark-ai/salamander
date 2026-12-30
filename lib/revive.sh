@@ -808,6 +808,7 @@ if [ "$SELF_WORKER" = 1 ]; then
     why=$(is_idle_reason "$cpid")   # the loop ends on a sleep: one last look, so a pane that went idle in its final seconds is not handed off
     if [ -n "$why" ]; then inbox_release "$uuid" "$hname"; self_handoff "$why — it was not idle once its inbox was held"; fi
     owner_start_ok "$label" || wabort "$OWNER_WHY — /exit not sent, the session stays on its version"   # asked here, after the waits: the record may have changed in them
+    why=$(lane_token_ready "$(lane_for_session "$label")") || wabort "$why — /exit not sent, the session runs on"
     draft=$(pane_exit "$SELF_PANE" "$cpid"); rc=$?   # the mod first, else /exit typed (lib/common.sh)
     for ((i=0; rc==4 && i<SALA_SELF_WAIT; i+=5)); do [ $((i % 60)) -eq 0 ] && inbox_touch "$uuid" "$hname"; sleep 5; draft=$(pane_exit "$SELF_PANE" "$cpid"); rc=$?; done   # a turn started after the idle check: wait it out
     [ "$rc" = 4 ] && wabort "a turn is still running after $((SALA_SELF_WAIT/60)) min${draft:+ (held by $draft)} — /exit not sent, the session stays on its version"
@@ -1077,6 +1078,10 @@ close_pane() {
     # that title again). nameSource "user" is left alone: rename-sync follows a hand rename (lib/rename.sh). Read before the pane is closed.
     local rname rsrc; registry_field_r rname "$cpid" name; registry_field_r rsrc "$cpid" nameSource
     [ -n "$rname" ] && [ "$rname" != null ] && [ "$rname" != "$sess" ] && [ "$rsrc" != user ] && named=1
+    # a token file the resume line would refuse: nothing is typed or stopped, the session runs on (common.sh, lane_token_ready)
+    if ! why=$(lane_token_ready "$(lane_for_session "$sess")"); then
+        inbox_release "$uuid" "$hname"; SKIPPED+=("$label: $why — left running; put the file back and rerun"); return
+    fi
     # A RUNNING TURN THAT IS CUT (THE PAUSE, or lane fallback on a capped lane): claude is stopped by its pid, nothing is typed into the pane
     if pause_cut_mine "$cpid"; then how=pause; elif lane_cut "$pane" "$sess" "$cpid"; then how=lane; fi
     if [ -n "$how" ]; then

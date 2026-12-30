@@ -989,7 +989,7 @@ ld_post_tick() {
 #    "ACME", subscriptionType "team"), exit 0; not signed in → {"loggedIn":false,"authMethod":"none",…}, exit 1, and a
 #    CLAUDE_CONFIG_DIR that is only a path gets a `backups/` folder made in it, so a lane's directory is asked only when it
 #    exists and holds a login (.credentials.json, as lane_check reads it); a key in the environment → authMethod "api_key",
-#    no subscriptionType. A lane that names a token file (SALA_LANE_SUBSCRIPTION<n>_TOKEN_FILE) is not asked: it is
+#    no subscriptionType. A lane that signs in from a token file (SALA_LANE_SUBSCRIPTION<n>_TOKEN_FILE) is not asked: it is
 #    right while that file can be read, wrong while it cannot.
 #    The lane is RIGHT when subscriptionType is the expected one and, where an organization is expected,
 #    orgName is that organization; WRONG when it is not signed in, signed in with no subscription, or on another subscription
@@ -1156,15 +1156,15 @@ sw_locked() {
         sw_set login.checked "$now"
         for lane in subscription-1 subscription-2 subscription-3; do
             d=$(lane_dir "$lane")
+            [ -z "$d" ] || [ -d "$d" ] || continue   # not configured
+            _lane_token_file_r tf "$lane"
+            if [ -n "$tf" ]; then   # a token file is the lane's sign-in: whose account it is, is not asked
+                r="wrong|its token file is missing, unreadable or blank"
+                ! lane_token_ok "$tf" || r="ok|a token file (its account is not checked)"
+                fix="put the token file back at $tf (mode 0600); the lane's panes take it at their next relaunch"
+                sw_judge "$lane" "${r%%|*}" "${r#*|}" "a token file that can be read" "$fix"; continue
+            fi
             if [ -n "$d" ]; then
-                [ -d "$d" ] || continue   # not configured
-                _lane_token_file_r tf "$lane"
-                if [ -n "$tf" ]; then   # a token file is the lane's sign-in: whose account it is, is not asked
-                    r="wrong|its token file is missing, unreadable or empty"
-                    ! lane_token_ok "$tf" || r="ok|a token file (its account is not checked)"
-                    fix="put the token file back at $tf (mode 0600); the lane's panes take it at their next relaunch"
-                    sw_judge "$lane" "${r%%|*}" "${r#*|}" "a token file that can be read" "$fix"; continue
-                fi
                 if ! [ -s "$d/.credentials.json" ]; then
                     # a signed-out team directory is a change: its panes would sit at a login screen
                     sw_judge "$lane" wrong "not signed in" "$(sw_expected "$lane")" "$(sw_login_fix "$lane")"; continue
@@ -1399,6 +1399,12 @@ sets_tick() {
 # log, a `notice:` line is posted (a step that cannot be taken, a Fable session left where it is); the move itself is a queued `sala op lane … --from
 # sala-watch`, whose one notice the operation posts. Runs after the limit and sign-in scans (their state is what it reads) and before the queue
 # (a move queued here starts in the same tick). `--back-lanes --dry-run` prints every line, idle ones too, and queues and writes nothing.
+back_lane_start() {  # the tick's pass. With the connector check on, a move lists two lanes' connectors (30 s or more), so the pass runs as a unit of its own (systemd refuses a second while one runs)
+    back_lane_on || return 0
+    [ "$SALA_LANE_CONNECTOR_CHECK" != off ] && command -v systemd-run >/dev/null 2>&1 || { back_lane_run; return 0; }
+    wd_launch --fixed backlanes "$SALA_LOG_DIR/salamander-watch.log" watch --back-lanes -- -p RuntimeMaxSec=900 "--setenv=PATH=$(dirname "$SALA_CLAUDE"):$PATH" 2>/dev/null \
+        || wlog "back lanes: systemd-run refused to launch sala-auto-backlanes (one still running, or no user manager): tried again at the next tick"
+}
 back_lane_run() {  # [--dry-run]
     back_lane_on || { [ "${1:-}" = --dry-run ] && echo "idle: SALA_BACK_LANE_RULE is ${SALA_BACK_LANE_RULE:-off}: the rule is off"; return 0; }
     local out l
@@ -1621,7 +1627,7 @@ unregistered_tick() {
 [ "$CHECK_ONLY" = 1 ] || signin_tick   # the same: no tmux
 [ "$CHECK_ONLY" = 1 ] || ld_post_tick   # the same: the one post of a dormant lane's episode (the dormant record's signals)
 [ "$CHECK_ONLY" = 1 ] || sessions_fill_roles   # the same: every live row with no role takes the one the project record gives it (common.sh sessions_fill_roles); no tmux, a record that cannot answer changes nothing
-[ "$CHECK_ONLY" = 1 ] || back_lane_run   # the same: the back agents' lane rule (off unless SALA_BACK_LANE_RULE=on); reads the limit and quota state just written, queues before the queue runs
+[ "$CHECK_ONLY" = 1 ] || back_lane_start   # the same: the back agents' lane rule (off unless SALA_BACK_LANE_RULE=on); reads the limit and quota state just written, queues before the queue runs
 [ "$CHECK_ONLY" = 1 ] || lane_names_tick   # the same: lane-names.json (stackshot reads it); a tick that finds nothing changed starts no process for it
 [ "$CHECK_ONLY" = 1 ] || stuck_tick   # the same: tmux down reads as no panes
 [ "$CHECK_ONLY" = 1 ] || unregistered_tick   # the same: a file read per live agent pane (the project record), a post only past its grace and back-off
