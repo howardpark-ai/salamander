@@ -20,7 +20,8 @@
 #   builder tools  builder-tools.sh on stubbed apt and snap: what it installs and writes, and that a second run changes nothing
 #   the listener   its config is one a Caddy without fallback_sni takes (2.6.2); a proxy that does not stay up fails the install with its log
 #   session report --session-state is off unless given; it writes its three settings and the 1-minute timer, keeps the placed keys, needs --mcp-url,
-#                  a heartbeat and a client.py that know the report, and a run without it turns the timer off again
+#                  a heartbeat and a client.py that know the report, and a run without it turns the timer off again, before its settings;
+#                  a timer enabled before the option stays; an update whose install refuses or lacks the option leaves no report posting
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
 # Usage: bash tests/member.sh   (exit 0 = pass; seconds)
 set -u
@@ -54,6 +55,7 @@ cat >"$T/bin/systemctl" <<EOF
 #!/bin/sh
 echo "systemctl \$*" >>"$T/calls"
 case "\$*" in
+  *" is-enabled "*) [ -e "$T/timer-enabled" ]; exit ;;
   *"show -p ActiveState "*) if [ -e "$T/proxy-state" ]; then cat "$T/proxy-state"; elif caddy adapt --config "\$HOME/.config/sala-member/Caddyfile" 2>"$T/journal"; then echo active; else echo activating; fi ;;
   *"show -p NRestarts "*) if [ -e "$T/proxy-restarts" ]; then echo . >>"$T/asked"; wc -l <"$T/asked"; else echo 0; fi ;;
 esac
@@ -532,6 +534,37 @@ is "the heartbeat units are there, every minute, and enabled" '[ -s "$RU/sala-he
 is "the placed key is kept" '[ "$(cat "$K/acme-cos.key")" = agent-key-for-tests ]'
 : >"$T/calls"; report; rc=$?
 is "a run without it turns the setting and the timer off and keeps the key" '[ $rc = 0 ] && ! grep -qE "^SALA_(SESSION_STATE|HEARTBEAT)" "$RCFG" && [ ! -e "$DROP" ] && grep -qxF "systemctl --user disable --now sala-heartbeat.timer" "$T/calls" && [ -s "$K/acme-cos.key" ]'
+
+is "report config: git is off" 'report --session-state a && grep -qxF SALA_HEARTBEAT_GIT=off "$RCFG"'
+cp "$RH/.claude/settings.json" "$T/rsettings"; echo nope >"$RH/.claude/settings.json"; : >"$T/calls"
+is "turning it off stops the timer before anything can fail" '! report && grep -qxF "systemctl --user disable --now sala-heartbeat.timer" "$T/calls"'
+cp "$T/rsettings" "$RH/.claude/settings.json"
+touch "$T/timer-enabled"; : >"$T/calls"
+is "a timer enabled before the option is left on by turning it off" 'report --session-state a && report --session-state a && report && [ ! -e "$DROP" ] && ! grep -q "disable.*sala-heartbeat" "$T/calls"'
+rm "$T/timer-enabled"
+
+# the update with the report on: a clone whose upstream holds the real member files and a heartbeat that knows the report
+RUP="$T/rup"; UCO="$T/uco"; rg() { "$GIT" -C "$RUP" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+rc_() { rg add -A && rg commit -qm "$1"; }
+"$GIT" init -q -b main "$RUP"; cp -r "$UP"/{contrib,systemd,web,install.sh} "$RUP/"; mkdir -p "$RUP/lib"
+cp "$ROOT"/contrib/member/{install.sh,update.sh} "$RUP/contrib/member/"; cp "$ROOT/systemd"/sala-heartbeat.{service,timer} "$RUP/systemd/"
+cp "$ROOT/lib/stackshot-path.sh" "$RUP/lib/"; echo '# SALA_SESSION_STATE' >"$RUP/lib/heartbeat.sh"; rc_ one; "$GIT" clone -q "$RUP" "$UCO"
+renv() { env -i HOME="$RH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$@" </dev/null >"$T/report" 2>&1; }
+rup() { : >"$T/calls"; renv "$UCO/contrib/member/update.sh"; }
+off() { grep -qxF "systemctl --user disable --now sala-heartbeat.timer" "$T/calls" && ! grep -qE "^SALA_(SESSION_STATE|HEARTBEAT)" "$RCFG"; }
+on() { grep -q "^systemctl --user enable --now .*sala-heartbeat.timer" "$T/calls" && grep -qxF SALA_SESSION_STATE=on "$RCFG"; }
+is "update: an install with the report" 'renv "$UCO/contrib/member/install.sh" "${OWN[@]}" "${MCPA[@]}" --session-state a && grep -qxF SALA_SESSION_STATE=on "$RCFG"'
+was=$(at "$UCO"); echo '# no report' >"$RUP/lib/heartbeat.sh"; rc_ drop
+is "update: an incoming heartbeat without the report is not moved to, and the timer stops" '! rup && [ "$(at "$UCO")" = "$was" ] && grep -q "has no session report" "$T/report" && off'
+rg revert --no-edit HEAD >/dev/null
+is "update: once the report is back, it is installed and on again" 'rup && on'
+echo proxy >"$RUP/more"; rc_ more; echo failed >"$T/proxy-state"
+is "update: an install that fails after the move leaves no timer posting" '! rup && off'
+rm "$T/proxy-state"
+is "update: and the next run turns it on again" 'rup && on'
+printf '#!/usr/bin/env bash\necho "member install: unknown option --session-state" >&2\nexit 2\n' >"$RUP/contrib/member/install.sh"
+echo '# no report' >"$RUP/lib/heartbeat.sh"; rc_ back
+is "update: a branch taken back to an install without the option leaves no timer posting" '! rup && [ "$(at "$UCO")" = "$(at "$RUP")" ] && grep -q "unknown option" "$T/report" && off'
 
 [ $FAILED = 0 ] && echo "member: all checks passed"
 exit $FAILED

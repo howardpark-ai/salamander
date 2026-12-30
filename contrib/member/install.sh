@@ -135,8 +135,11 @@ if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
 fi
 
 if [ "$REPORT" = 1 ]; then
-  # an older heartbeat does not know the setting and would post its fuller reports on the timer this turns on
-  grep -q SALA_SESSION_STATE "$ROOT/lib/heartbeat.sh" || die "--session-state: the heartbeat of this checkout has no session report: update the checkout"
+  # an older heartbeat does not know the setting and would post its fuller reports on the timer this turns on.
+  # update.sh names the commit it would move to in SALA_MEMBER_REV: its --check reads that commit's heartbeat, not this checkout's.
+  if [ "$CHECK" = 1 ] && [ -n "${SALA_MEMBER_REV:-}" ]; then beat=$(git -C "$ROOT" show "$SALA_MEMBER_REV:lib/heartbeat.sh") || beat=""
+  else beat=$(cat "$ROOT/lib/heartbeat.sh"); fi
+  grep -q SALA_SESSION_STATE <<<"$beat" || die "--session-state: the heartbeat of this checkout has no session report: update the checkout"
   # the client the timer's run will find: from the config file, not from this shell
   client=$(env -u SALA_STACKSHOT_CLIENT -u SALA_STACKSHOT_DIR bash -c '[ ! -r "$1" ] || . "$1" >/dev/null 2>&1; . "$2"
     c=${SALA_STACKSHOT_CLIENT:-}; [ -n "$c" ] || stackshot_prog_r c "${SALA_STACKSHOT_DIR-$HOME/stackshot}" client; echo "$c"' _ "$CFG" "$ROOT/lib/stackshot-path.sh") || client=""
@@ -183,6 +186,14 @@ if [ "$HOMEJOBS" = 1 ]; then
 fi
 [ "$CHECK" = 0 ] || exit 0
 
+# The session report's timer. Its drop-in marks that the option was on, and whether the timer was enabled before that.
+# Turned off here, before any setting goes: a failure below must not leave the timer posting the fuller reports.
+DROPIN="$UNITS/sala-heartbeat.timer.d/session-state.conf"
+if [ "$REPORT" = 0 ] && [ -e "$DROPIN" ]; then
+  grep -q '^# enabled before' "$DROPIN" || "$SYSTEMCTL" --user disable --now sala-heartbeat.timer
+  rm -f "$DROPIN"
+fi
+
 # The home is the other machine: stop here what an earlier run started, before anything below can fail and leave both running the jobs.
 if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
   # Stopped first: disable removes a linked unit's file, and a timer still running then fails ("Unit to trigger vanished");
@@ -228,6 +239,7 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
     echo "SALA_SESSION_STATE=on"
     echo "SALA_HEARTBEAT_STATE_DIR=$STATE/fleet"
     echo "SALA_HEARTBEAT_LETTER=$LETTER"
+    echo "SALA_HEARTBEAT_GIT=off"
   fi
   echo "# <<< member install <<<"
 } >>"$tmp"
@@ -290,17 +302,15 @@ else
   for u in sala-watch.service sala-watch.timer sala-job-failed@.service; do render "$ROOT/systemd/$u" "$UNITS/$u"; done   # this checkout in place of %h/salamander
   ENABLE+=(sala-member-update.timer)
 fi
-# The session report's timer. Its drop-in marks a timer this file turned on, so a run without the option turns only that one off.
-DROPIN="$UNITS/sala-heartbeat.timer.d/session-state.conf"
 if [ "$REPORT" = 1 ]; then
   for u in sala-heartbeat.service sala-heartbeat.timer; do
     if [ "$NODE" = 1 ]; then link "$u"; else render "$ROOT/systemd/$u" "$UNITS/$u"; fi
   done
-  mkdir -p "${DROPIN%/*}"; printf '[Timer]\nOnUnitActiveSec=1min\n' >"$DROPIN"
+  mark=""
+  if [ -e "$DROPIN" ]; then mark=$(grep '^# enabled before' "$DROPIN" || true)
+  elif "$SYSTEMCTL" --user is-enabled --quiet sala-heartbeat.timer; then mark="# enabled before --session-state: turning it off leaves the timer on"; fi
+  mkdir -p "${DROPIN%/*}"; printf '%s\n[Timer]\nOnUnitActiveSec=1min\n' "$mark" >"$DROPIN"
   ENABLE+=(sala-heartbeat.timer)
-elif [ -e "$DROPIN" ]; then
-  "$SYSTEMCTL" --user disable --now sala-heartbeat.timer
-  rm -f "$DROPIN"
 fi
 printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs this file again with them
 
