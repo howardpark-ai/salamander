@@ -38,3 +38,4 @@ folder (`SALA_WEB_MACHINE_HEALTH_DIR` overrides).
 
 A renamed machine keeps its graph: each reading carries a digest of the install's `/etc/machine-id`, and a machine with no file under its
 new name takes over the file that carries the same digest under a name no longer listed.
+The Machines page also makes names whose files carry one digest one card, and counts a reading no older than two periods as online where no running puller says otherwise.
