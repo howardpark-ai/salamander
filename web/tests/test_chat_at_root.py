@@ -20,6 +20,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import pagetitle as PT
 from sala_web import wheresight as WS
 from sala_web.config import Settings
 
@@ -31,7 +32,7 @@ KEY = "fake-key-for-tests-0002"
 PROXIED = {"X-Stackshot-Proxy-Key": KEY, "X-Forwarded-Prefix": "/sessions"}
 ROOT = {**PROXIED, "X-Forwarded-Chat-Root": "1"}
 CHAT_ID, OTHER_ID, HELP_ID = (str(uuid.uuid4()) for _ in range(3))   # made at run time: the registry's ids
-PAGES = ["/chat", f"/s/{OTHER_ID}", "/overview", "/machines", "/usage", "/lane/api", "/jobs", "/jobs/nightly-sync", "/jobs/nightly-sync/on/box-b",
+PAGES = ["/chat", f"/s/{OTHER_ID}", "/agents", "/overview", "/machines", "/usage", "/lane/api", "/jobs", "/jobs/nightly-sync", "/jobs/nightly-sync/on/box-b",
          "/new", "/side", "/find", "/harness", "/board"]
 # every address a client without the header, or with one that does not count, is asked here
 EVERY = PAGES + ["/", "/search", "/list", "/schedules", "/sessions", "/s/demo-chat", "/s/demo-other", "/old", "/v3/s/demo-chat", "/terminal",
@@ -89,14 +90,16 @@ def links(text: str) -> list[str]:
 def test_without_the_header_the_pages_are_where_they_were(client):
     page = ask(client, "/", PROXIED)
     assert page.status_code == 200 and '<base href="./">' in page.text and "data-pages" not in page.text
-    assert {"overview", "machines", "usage", "new", "side", f"s/{HELP_ID}"} <= set(links(page.text))
+    assert {"overview", "new", "side", f"s/{HELP_ID}"} <= set(links(page.text))
     assert ask(client, "/search", PROXIED).status_code == 200
     assert [ask(client, p, PROXIED).status_code for p in ("/find", "/find/", "/find?q=a")] == [404, 404, 404]
     assert client.post("/find", headers=PROXIED).status_code == 404
-    for path, to in (("/list", "overview"), ("/schedules", "jobs"), ("/sessions", "./overview"), ("/v3", "./"), ("/v3/search?q=a", "../search?q=a")):
+    for path, to in (("/list", "agents"), ("/schedules", "jobs"), ("/sessions", "./agents"), ("/v3", "./"), ("/v3/search?q=a", "../search?q=a")):
         r = ask(client, path, PROXIED)
         assert (r.status_code, r.headers["location"]) == (302, to), path
-    assert ask(client, "/manifest.webmanifest", PROXIED).content == (A.STATIC / "manifest.webmanifest").read_bytes()
+    # the file, under stackshot's name and icons (test_stackshot_titles.py)
+    was = json.loads((A.STATIC / "manifest.webmanifest").read_text())
+    assert ask(client, "/manifest.webmanifest", PROXIED).json() == {**was, **PT.STACKSHOT_APP}
 
 
 @pytest.mark.parametrize("sent", [{"X-Forwarded-Chat-Root": "1"}, {"X-Forwarded-Chat-Root": "1", "X-Forwarded-Prefix": "/sessions"},
@@ -124,7 +127,7 @@ def test_every_page_names_the_prefix_as_its_root_and_links_to_the_root_addresses
     assert r.status_code == 200, (path, r.status_code, r.headers.get("location"))
     assert '<base href="/sessions/" data-pages>' in r.text and "{{" not in r.text
     found = set(links(r.text))
-    assert {"/chat", "/overview", "/machines", "/usage", "/new", "/side", "/harness", f"/s/{HELP_ID}"} <= found, found
+    assert {"/chat", "/overview", "/new", "/side", "/harness", f"/s/{HELP_ID}"} <= found, found
     assert {h for h in found if not h.startswith("/")} == {"terminal"}, found   # the terminal stays under the app's root
     # assets stay relative, so <base> takes them under the prefix
     assert 'src="static/address.js?v=' in r.text and 'href="manifest.webmanifest"' in r.text
@@ -155,8 +158,8 @@ def test_the_terminal_page_stays_and_its_links_move(client):
 
 @pytest.mark.parametrize("path, to", [
     ("/", "/chat"), ("/?debug=timing", "/chat?debug=timing"), ("/search", "/find"), ("/search?q=zebra&hours=24", "/find?q=zebra&hours=24"),
-    ("/list?x=1", "/overview?x=1"), ("/schedules", "/jobs"), ("/sessions", "/overview"), ("/old", "/chat"), ("/v3", "/chat"),
-    ("/v3/s/demo-chat?debug=1", "/s/demo-chat?debug=1"), ("/v3/search?q=a", "/find?q=a"), ("/old/list", "/overview"), ("/v3/s/a%2Fb", "/s/a%2Fb"),
+    ("/list?x=1", "/agents?x=1"), ("/schedules", "/jobs"), ("/sessions", "/agents"), ("/old", "/chat"), ("/v3", "/chat"),
+    ("/v3/s/demo-chat?debug=1", "/s/demo-chat?debug=1"), ("/v3/search?q=a", "/find?q=a"), ("/old/list", "/agents"), ("/v3/s/a%2Fb", "/s/a%2Fb"),
     ("/v3/jobs/nightly-sync/on/box-b", "/jobs/nightly-sync/on/box-b")])
 def test_an_address_the_server_can_tell_apart_redirects_for_good(client, path, to):
     r = ask(client, path, ROOT)
@@ -192,7 +195,7 @@ def test_the_manifest_takes_the_whole_address_and_keeps_the_app_s_identity(clien
     r = ask(client, "/manifest.webmanifest", ROOT)
     assert r.headers["content-type"].startswith("application/manifest+json") and r.headers["cache-control"] == "no-cache"
     # the installed app's identity is its old start_url, the prefix
-    assert r.json() == {**was, "id": "/sessions/", "start_url": "/chat", "scope": "/"}
+    assert r.json() == {**was, **PT.STACKSHOT_APP, "id": "/sessions/", "start_url": "/chat", "scope": "/"}
 
 
 @pytest.mark.parametrize("signed", [{}, {"X-Forwarded-User": "user@example.test"}], ids=["another", "owner"])
@@ -232,7 +235,7 @@ def run_node(body: str):
     return json.loads(r.stdout)
 
 
-FORMS = [("", "/"), ("#chat", "/chat"), ("#sessions", "/overview"), ("#machines", "/machines"), ("#usage", "/usage"), ("#new", "/new"),
+FORMS = [("", "/"), ("#chat", "/chat"), ("#sessions", "/agents"), ("#overview", "/overview"), ("#machines", "/machines"), ("#usage", "/usage"), ("#new", "/new"),
          ("#harness", "/harness"), ("#jobs", "/jobs"), ("#job=nightly-sync&on=box-b", "/jobs/nightly-sync/on/box-b"), ("#lane=api", "/lane/api"),
          ("#s=demo-main", "/s/demo-main"), ("#search", "/find"), ("#search?q=zebra&hours=24", "/find?q=zebra&hours=24"), ("#side=", "/side"),
          ("#side=item%2338", "/side?item%2338"), ("#board=", "/board"), ("#board=/items/7", "/items/7"), ("#board=/quay/canvas/3", "/quay/canvas/3"), ("#board=/?item=a", "/board?/?item=a")]
@@ -278,7 +281,7 @@ def test_the_board_s_addresses_and_this_app_s_are_not_mistaken_for_each_other():
     assert got["item"] == b + "/items/7" and got["query"] == b + "/?item=a"
     assert got["views"] == ["#board=", "#board=/%23x", "#board=", "#board=/?item=a", "#board=/items/7", "#board=/boards", None, None, None, None]
     assert got["own"] == ["#chat", "#chat", "#s=demo", "#chat", "#search", None, None, None, None, None, None]
-    assert got["read"] == ["#sessions", "#sessions", None, None, None]
+    assert got["read"] == ["#overview", "#overview", None, None, None]
     assert got["offRead"] is None and got["offOwn"] is None
 
 

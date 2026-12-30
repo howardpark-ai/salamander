@@ -65,4 +65,7 @@ set a fresh peer key at that moment.
 ## Not there
 
 A conversation is read, not streamed (again every 10 seconds while it is open). No unread marks, notifications, board column or model for these
-rows. They are in the Agents table only, not in search.
+rows. They are in the Agents table only; `api/search` does not list these rows.
+
+Search is forwarded (`GET /api/search?host=<name>`, read only, owner checked on the other machine); only the fields the page reads are kept
+and the query is not logged.

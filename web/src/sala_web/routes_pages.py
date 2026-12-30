@@ -9,6 +9,7 @@ after the app is built). The route order in create_app is unchanged: app.py spla
 from __future__ import annotations
 
 import re
+from html import escape
 from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
@@ -24,13 +25,13 @@ from . import sessionref as SR
 from . import sessions as S
 from . import wheresight as WS
 from .apphelpers import _read_prefs
-from .config import chat_session, prefix_or
-from .prefix_header import chat_root_prefix
+from .config import chat_session, on_stackshot, prefix_or
+from .prefix_header import chat_root_prefix, shell_prefix
 
 # The pages at the root of the address (prefix_header.chat_root_prefix): the first segment of each page's address there. "find" is the search page,
 # /search being the board's at the root; _NEW_NAMES is what an older name of a page under the app's root moved to.
-_AT_ROOT = frozenset(("chat", "s", "overview", "machines", "usage", "lane", "jobs", "new", "side", "find", "harness", "board"))
-_NEW_NAMES = {"search": "find", "list": "overview", "schedules": "jobs"}
+_AT_ROOT = frozenset(("chat", "s", "agents", "overview", "machines", "usage", "lane", "jobs", "new", "side", "find", "harness", "board"))
+_NEW_NAMES = {"search": "find", "list": "agents", "schedules": "jobs"}
 _LINK = re.compile(r'(<a\b[^>]*?\shref=")([^"#?:]+)"')
 
 
@@ -75,13 +76,27 @@ def moved(request: Request, rest: str) -> Response | None:
     return RedirectResponse(to + ("?" + query if query else ""), status_code=301, headers={"Cache-Control": "no-store"})
 
 
+def shell_address(query: str) -> str:
+    """The terminal page's address beside the site's other pages, for the query as sent. `arg` is always in it: without
+    one `/shell` is the front server's own."""
+    if not any(p == "arg" or p.startswith("arg=") for p in query.split("&")):
+        query = "arg=" + ("&" + query if query else "")
+    return "/shell?" + query
+
+
 class _RootOnly(Route):
     """A page address that is one only with the pages at the root: for any other request there is no such route."""
+    served = staticmethod(chat_root_prefix)
     def matches(self, scope):
         match, child = super().matches(scope)
-        if match is not Match.NONE and not chat_root_prefix(HTTPConnection(scope)):
+        if match is not Match.NONE and not self.served(HTTPConnection(scope)):
             return Match.NONE, {}
         return match, child
+
+
+class _ShellOnly(_RootOnly):
+    """`/shell`: a page only where the front server says it routes that address here."""
+    served = staticmethod(shell_prefix)
 
 
 def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> list[Route]:
@@ -95,8 +110,13 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
     async def index(request: Request, ui: str = "") -> Response:
         # ui "v3" (every view of the page): the page's <html data-ui> and its v3 script and style sheet
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
-        if "arg" in request.query_params:
-            return RedirectResponse(prefix_or(settings.path_prefix) + "/terminal?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
+        if "arg" in request.query_params and request.scope["path"].removeprefix(request.scope.get("root_path",
+            "")) != "/shell":
+            # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query
+            # off
+            query = request.scope["query_string"].decode("latin-1")
+            return RedirectResponse(shell_address(query) if shell_prefix(request) else prefix_or(
+                settings.path_prefix) + "/terminal?" + query, status_code=302)
         WS.note(request, settings)   # `sala where`: the box this visit came from (wheresight.py); background, throttled, never fails the page
         # every view's address serves this page. s/<name> and lane/<id> are a folder below the app's root, so the page's <base> climbs back up;
         # counted on the path as sent, where a %2F inside a name is no step
@@ -108,19 +128,28 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         if await run_in_threadpool(lambda: bool(PR.configured()) and PR.may_see(owners, request)):
             attrs += ' data-peers="1"'
         pfx = chat_root_prefix(request)
+        if shell_prefix(request):   # app.js shows the terminal page as a view of this page, at /shell?arg=
+            attrs += ' data-shell="1"'
         # the Overview and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
         view = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/")
-        late = view.split("/")[0] in ("overview", "jobs")
+        late = view.split("/")[0] in ("overview", "agents", "jobs")
         title = await run_in_threadpool(page_name, request, owner)
+        home = settings.home_board if owner else ""
+        title, board = await run_in_threadpool(PT.of_board, title, view,
+            request.scope["query_string"].decode("latin-1"), home)
+        if home and await run_in_threadpool(on_stackshot):   # app.js names a board page's board with it
+            attrs += f' data-home-board="{escape(home)}"'
         if pfx:   # the page is at the root of the address, outside the app's root: <base> names the root itself, so assets and the API stay under it
-            page = _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late, admin=admin)
+            page = _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title,
+                late=late, admin=admin, title_board=board)
         else:
-            page = _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late, admin=admin)
+            page = _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner,
+                attrs=attrs, title=title, late=late, admin=admin, title_board=board)
         # the two list views draw their first rows before the other scripts (first_rows.py); with Advanced off the Overview has no table of rows
-        if owner and view in ("overview", "jobs"):
+        if owner and view in ("agents", "jobs"):
             advanced = (await run_in_threadpool(_read_prefs, prefs_path))["v3Advanced"] is True
-            if advanced or view == "jobs":
-                return await run_in_threadpool(first_rows.response, static(), page, view, advanced, request.headers)
+            if advanced or view == "jobs":   # "overview" names the pane the Agents rows are drawn in
+                return await run_in_threadpool(first_rows.response, static(), page, "overview" if view == "agents" else view, advanced, request.headers)
         return page
 
     async def session_page(request: Request, ui: str = "") -> Response:
@@ -181,9 +210,9 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         return moved(request, rest) or RedirectResponse(up + rest + ("?" + query if query else ""), status_code=302)
 
     async def to_agents(request: Request) -> Response:
-        # /list was the Session list; the Agents tab of the Overview has it all now. Relative, the query kept, like to_root
+        # /list was the Session list; the Agents page has it all now. Relative, the query kept, like to_root
         query = request.scope["query_string"].decode("latin-1")
-        return moved(request, "list") or RedirectResponse("overview" + ("?" + query if query else ""), status_code=302)
+        return moved(request, "list") or RedirectResponse("agents" + ("?" + query if query else ""), status_code=302)
 
     async def to_jobs(request: Request) -> Response:
         # /schedules was the Overview's Schedules tab; the Jobs page lists those jobs now. Relative, the query kept, like to_agents
@@ -202,14 +231,23 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         # the full-size terminal (the Shell drawer's "Open full size", and the /?arg= links of before): ttyd's page in a frame that fills the
         # window, so that the clipboard code (static/termclip.js) is on it; bare /tty/ in a tab has none. Under the same login as
         # "/" (the proxy sends only /tty to ttyd, everything else here), and ?arg=<tmux session> is read by the page, not here.
+        # `framed=1`: the frame of the /shell view (app.js showTermPage), which has the menu and the top around it, so
+        # the page draws neither
+        framed = request.query_params.get("framed") == "1"
+        # the page's address is /shell now; not stored by the browser, like `moved`
+        if not framed and shell_prefix(request):
+            return RedirectResponse(shell_address(request.scope["query_string"].decode("latin-1")), status_code=301,
+                headers={"Cache-Control": "no-store"})
         WS.note(request, settings)
         name = request.query_params.get("arg") or ("ui.hdr.terminal", {})   # the owner's route: the session it names is his to see
         admin = await run_in_threadpool(owners.is_admin, request)   # its fixed rail has the Machines and Usage links
-        return _page("terminal.html", pages=bool(chat_root_prefix(request)), title=name, admin=admin)   # the terminal stays under the app's root; its links to the pages move
+        # the frame stays under the app's root; its links to the pages move
+        return _page("terminal.html", pages=bool(chat_root_prefix(request)), title=name, admin=admin,
+            attrs=' data-framed="1"' if framed else "")
 
     return [
         Route("/", root_page),
-        *(Route(path, index_v3) for path in ("/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board", "/jobs")),
+        *(Route(path, index_v3) for path in ("/agents", "/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board", "/jobs")),
         Route("/search", search_page),
         _RootOnly("/find", index_v3),
         Route("/list", to_agents),
@@ -221,5 +259,6 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         Route("/v3", to_root),
         Route("/v3/{rest:path}", to_root),
         Route("/terminal", owned(terminal_page)),
+        _ShellOnly("/shell", owned(index_v3)),
         Route("/chat", chat_page),
     ]

@@ -471,7 +471,12 @@ class CDP:
         # A small python puts the pipe ends on 3 and 4 and execs chromium: pass_fds alone leaves them at whatever
         # numbers the parent had free (under pytest, 8 and 11), a sh redirection cannot name a two-digit fd (dash:
         # "Bad fd number"), and os.dup makes non-inheritable fds (PEP 446), so 3 and 4 are made inheritable by hand.
-        wrap = ("import os, sys; a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2])); os.dup2(a, 3); os.dup2(b, 4); "
+        # Chromium exits when the pipe closes, which a forked child of the run can prevent and a hung browser never
+        # sees: on Linux the kernel also kills it when this process dies (PR_SET_PDEATHSIG; it follows the launching
+        # thread, so launch from one that lasts).
+        wrap = ("import ctypes, os, signal, sys; "
+                "sys.platform == 'linux' and ctypes.CDLL(None).prctl(1, signal.SIGKILL); "
+                "a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2])); os.dup2(a, 3); os.dup2(b, 4); "
                 "os.set_inheritable(3, True); os.set_inheritable(4, True); os.execv(sys.argv[3], sys.argv[3:])")
         self.w, self.r = os.fdopen(w_in, "wb", 0), os.fdopen(r_out, "rb", 0)
         try:

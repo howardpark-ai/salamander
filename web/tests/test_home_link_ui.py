@@ -32,6 +32,7 @@ from helpers_v3_bar_ui import SCHEMES, open_at
 
 # page -> (address as opened, the route's path in the table). The route of each is in the app's table; the terminal page is a page of its own, the rest are views of the one page.
 PAGES = {
+    "agents": ("/agents", "/agents"),
     "overview": ("/overview", "/overview"),
     "machines": ("/machines", "/machines"),
     "usage": ("/usage", "/usage"),
@@ -54,7 +55,7 @@ NO_LOGO = {"/board": "the board's view has no icon"}
 CLOSED_ON_V3: dict[str, str] = {}
 # the routes that are not a page of the app (a person never reads them as one): data, an asset, a redirect, a plain-text log
 NOT_PAGES = {
-    "/manifest.webmanifest": "the install manifest", "/sw.js": "the service worker", "/sessions": "a redirect to /overview", "/list": "a redirect to /overview", "/schedules": "a redirect to /jobs",
+    "/manifest.webmanifest": "the install manifest", "/sw.js": "the service worker", "/sessions": "a redirect to /agents", "/list": "a redirect to /agents", "/schedules": "a redirect to /jobs",
     "/mockup": "a redirect to the board's canvas", "/mockup/{n:path}": "a redirect to the board's canvas",
     "/op": "a plain-text log of an operation", "/op/{id:path}": "a plain-text log of an operation",
     "/oauth2/callback": "where Google returns the emergency button's sign-in: it hands the token to the app and moves"
@@ -62,6 +63,7 @@ NOT_PAGES = {
     "/.well-known/assetlinks.json": "Android's app link check: a JSON file for the app, not a page",
     "/v3": "a redirect to /", "/v3/{rest:path}": "a redirect to /", "/old": "a redirect to /", "/old/{rest:path}": "a redirect to /",
     "/find": "the search page's address with the pages at the root (routes_pages.py): the page is /search's, and there is no such route without the front server's header",
+    "/shell": "the terminal page as a view, only where the front server routes it (test_shell_page_ui.py)",
 }
 # whole families that are not pages: the app's data (/api/...), its files (/static), the apps' sign-in doors
 NOT_PAGE_PREFIXES = {"/api/": "data", "/static": "files", "/app-signin": "the Android app's sign-in doors", "/app-google": "the native Google sign-in doors", "/app-update": "the Android app's version note and update file"}

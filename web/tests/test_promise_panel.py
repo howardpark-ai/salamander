@@ -484,6 +484,13 @@ def test_an_alert_nobody_takes_is_given_up_after_a_day_and_marked_failed(root):
     assert by_id(root)[rid]["alert"]["state"] == "failed" and by_id(root)[rid]["state"] == PM.OPEN
 
 
+def test_the_alert_command_is_given_longer_than_a_board_send_takes(monkeypatch):
+    """A kill before the send's own limit (180 s, lib/common.sh alert_message) would send the message again."""
+    seen = {}
+    monkeypatch.setattr(PWA.subprocess, "run", lambda *a, **kw: seen.update(kw) or SimpleNamespace(returncode=0))
+    assert PWA.send_alert(NAME, "text") == 0 and seen["timeout"] > 2 * 180
+
+
 def test_the_alert_delay_is_read_from_config(monkeypatch):
     monkeypatch.delenv("SALA_PROMISE_ALERT_MINUTES", raising=False)
     assert PWA.alert_after_ms() == HOUR

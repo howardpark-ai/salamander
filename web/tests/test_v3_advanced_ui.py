@@ -84,40 +84,36 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     assert found(browser, PIECES) == PIECES
     assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
     got = browser.evaluate("""[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname + new URL(a.href).hash)""")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
-    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][3:] == ["machines", "usage"], got
+    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
+    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][4:] == ["machines", "usage"], got
 
 
-OVERVIEW_OFF_ABSENT = ["#ov-tab-sessions", "#ov-tab-machines", "#mc-reload", "#ov-agents", "#sp-table", "#ov-machines"]
-USAGE_PIECES = ["#overview-pane .ov-bar", "#ov-tab-usage", "#us-reload", "#ov-usage"]
-# the Usage analysis panel is drawn: its tab selected, the pane on that tab, the panel in view and inside the page's width
+OVERVIEW_OFF_ABSENT = ["#v3-go-agents", "#mc-reload", "#ov-agents", "#sp-table", "#ov-machines"]
+USAGE_PIECES = ["#us-reload", "#ov-usage"]
+# the Usage analysis panel is drawn: the pane on it, the panel in view and inside the page's width, the lane cards' section beside it
 USAGE_UP = """(() => {
-  const p = document.getElementById('ov-usage'), t = document.getElementById('ov-tab-usage'), b = p && p.getBoundingClientRect();
-  return !!p && !!t && document.getElementById('overview-pane').dataset.tab === 'usage' && t.getAttribute('aria-selected') === 'true' && p.getClientRects().length > 0
+  const p = document.getElementById('ov-usage'), b = p && p.getBoundingClientRect();
+  return !!p && document.getElementById('overview-pane').dataset.tab === 'usage' && p.getClientRects().length > 0 && document.getElementById('quota').getClientRects().length > 0
     && b.width > 0 && b.left >= 0 && b.right <= innerWidth + 1;
 })()"""
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_overview_has_only_the_usage_analysis_with_advanced_off_and_all_three_tabs_with_it_on(served, browser, monkeypatch, size):
+def test_the_overview_is_the_cards_and_usage_analysis_and_advanced_adds_the_agents_page(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, "/v3/overview", False, size, ready="", scripts=[OVERVIEW_STUB % 0])
     overview_up(browser)
     assert wait_for(browser, USAGE_UP, 20.0), browser.evaluate("[location.href, document.getElementById('overview-pane').dataset.tab]")
     assert found(browser, OVERVIEW_OFF_ABSENT) == [], "Agents and Machines are not in the page"
     assert found(browser, USAGE_PIECES) == USAGE_PIECES
-    assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-usage"]
-    assert browser.evaluate("document.getElementById('ov-n-agents') === null")
     assert browser.evaluate("document.querySelectorAll('#overview-pane .sp-head').length") > 0, "the Overview's cards and head stay"
     assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"], "Advanced off adds no row to the Sessions group"
     assert browser.evaluate("document.getElementById('v3-go-machines') === null"), "the Machines row of the sidebar stays Advanced's"
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "no sideways scroll"
-    page_at(browser, served, monkeypatch, "/v3/overview", True, size, ready="", scripts=[OVERVIEW_STUB % 0], peers=False)
+    page_at(browser, served, monkeypatch, "/v3/agents", True, size, ready="", scripts=[OVERVIEW_STUB % 0], peers=False)
     overview_up(browser)
     assert wait_for(browser, "document.querySelectorAll('#sp-table tbody tr').length >= 1", 20.0)
-    all_three = [*OVERVIEW_OFF_ABSENT, *USAGE_PIECES]
-    assert found(browser, all_three) == all_three
-    assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-sessions", "ov-tab-machines", "ov-tab-usage"]
-    assert browser.evaluate("document.getElementById('overview-pane').dataset.tab") == "sessions", "with Advanced on the Overview opens on Agents as before"
+    assert browser.evaluate("document.getElementById('overview-pane').dataset.tab") == "sessions"
+    assert browser.evaluate("!!document.getElementById('v3-go-agents') && document.getElementById('quota').getClientRects().length === 0"), "the cards are the Overview's"
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -128,15 +124,15 @@ def test_the_usage_address_opens_the_usage_analysis_with_advanced_off(served, br
     assert browser.evaluate("history.length") <= 2, "the address was not rewritten"
 
 
-def test_switching_advanced_off_on_the_agents_tab_lands_on_the_usage_analysis(served, browser, monkeypatch):
-    page_at(browser, served, monkeypatch, "/v3/overview", True, ready="", scripts=[OVERVIEW_STUB % 0])
+def test_switching_advanced_off_on_the_agents_page_lands_on_the_overview(served, browser, monkeypatch):
+    page_at(browser, served, monkeypatch, "/v3/agents", True, ready="", scripts=[OVERVIEW_STUB % 0])
     overview_up(browser)
     assert wait_for(browser, "document.getElementById('overview-pane').dataset.tab === 'sessions' && !!document.getElementById('ov-agents')", 20.0)
     flip(browser)
-    assert wait_for(browser, USAGE_UP, 20.0), browser.evaluate("document.getElementById('overview-pane').dataset.tab")
+    assert wait_for(browser, f"SalaAddress.here() === '#overview' && {USAGE_UP}", 20.0), browser.evaluate("location.href")
     assert found(browser, OVERVIEW_OFF_ABSENT) == []
     flip(browser)
-    assert wait_for(browser, "!!document.getElementById('ov-tab-sessions') && !!document.getElementById('ov-agents')", 20.0)
+    assert wait_for(browser, "!!document.getElementById('v3-go-agents')", 20.0)
 
 
 # ── the views ────────────────────────────────────────────────────────────────

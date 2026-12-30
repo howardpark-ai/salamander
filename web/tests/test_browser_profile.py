@@ -77,6 +77,47 @@ def test_the_sweep_leaves_a_folder_it_did_not_make(box):
     assert other.exists()
 
 
+# A run whose browser cannot learn of its death from the pipe: it prints the browser's pid and the forked child's, or 0.
+UNTOLD = """import os, signal, sys, time
+from conftest import CDP
+c = CDP(sys.argv[1], 390, 844)
+child = 0
+if sys.argv[2] == "held":   # a forked worker keeps the run's end of the pipe open
+    child = os.fork()
+    if not child:
+        time.sleep(600)
+        os._exit(0)
+else:   # the browser no longer reads the pipe
+    os.kill(c.p.pid, signal.SIGSTOP)
+print(c.p.pid, child, flush=True)
+time.sleep(600)
+"""
+
+
+@pytest.mark.parametrize("how", ["held", "stopped"])
+def test_a_killed_run_takes_its_browser_with_it(box, how):
+    binary, _, _ = box
+    run = subprocess.Popen([sys.executable, "-c", UNTOLD, binary, how], cwd=Path(__file__).parent,
+                           stdout=subprocess.PIPE, text=True)
+    pids = []
+    try:
+        pids = [int(n) for n in run.stdout.readline().split()]
+        run.kill()
+        run.wait()
+        end = time.time() + 20
+        while running(pids[0]) and time.time() < end:
+            time.sleep(0.1)
+        assert not running(pids[0])
+    finally:
+        if run.poll() is None:
+            run.kill()
+            run.wait()
+        run.stdout.close()
+        for pid in pids:   # the browser and the forked child of this run only
+            if pid and running(pid):
+                os.kill(pid, signal.SIGKILL)
+
+
 def test_the_next_launch_removes_a_killed_runs_profile(box):
     binary, home, tmp = box
     run = subprocess.Popen([sys.executable, "-c", RUN, binary], cwd=Path(__file__).parent, stdout=subprocess.PIPE, text=True)

@@ -1227,6 +1227,37 @@ _inbox_push() {
     sock=$(session_socket "$mpid"); [ -n "$sock" ] || return 4
     session_push "$sock" "$2" >/dev/null 2>&1 || return 4
 }
+# alert_message <session the alert is about> <text> → sends <text> as a stackshot board message to a session of SALA_ALERT_MESSAGE_TO other than that
+# one, and prints its name. 0 = delivered, or possibly delivered (no answer after the send: it is not sent again, to anyone). 1 = none took it: each
+# clear refusal tries the next name. For a machine whose alerts reach nobody otherwise (a VM with no Slack key and no local lead). It uses this
+# machine's own board credential and types nothing into a pane. Every refusal and unanswered send is in the watch log with the client's reason.
+: "${SALA_ALERT_MESSAGE_TO:=}"
+: "${SALA_ALERT_SEND_TIMEOUT:=180}"   # above `client.py message`'s own 130 s wait for delivery: a shorter cut would leave a delivered message looking unsent
+_alert_log() { mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$(date -Is)] $*" >> "$SALA_LOG_DIR/salamander-watch.log"; }
+_alert_refused() {  # <exit code> <the client's status line> → 0 when the message certainly did not arrive
+    [ "$1" != 124 ] && [ "$1" -lt 128 ] || return 1   # cut off
+    case "$2" in
+        "[4"[0-9][0-9]"]"*|*"Connection refused"*|*"Name or service not known"*|*"name resolution"*|*"Network is unreachable"*|*"No route to host"*|*"Cloudflare Access refused"*) return 0 ;;
+        "["[0-9]*) return 1 ;;
+    esac
+    return 0   # no status line: the client stopped before it sent
+}
+alert_message() {
+    local to c out rc why; local -a names=()
+    [ -n "$SALA_ALERT_MESSAGE_TO" ] || return 1
+    c=$(stackshot_client) || { _alert_log "message about $1 not sent: no stackshot client on this machine"; return 1; }
+    IFS=$' \t\n,' read -r -d '' -a names <<<"$SALA_ALERT_MESSAGE_TO"   # read, not an unquoted expansion: no filename expansion
+    for to in ${names[@]+"${names[@]}"}; do
+        [ "$to" != "$1" ] || continue
+        out=$(printf '%s\n' "$2" | timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" message "$to" - --sender sala-watch 2>&1); rc=$?
+        [ "$rc" != 0 ] || { printf '%s\n' "$to"; return 0; }
+        why=$(grep -m1 '^\[[0-9]' <<<"$out" || tail -n 1 <<<"$out"); why=${why:0:200}
+        if _alert_refused "$rc" "$why"; then _alert_log "message to $to about $1 was refused (exit $rc): $why"; continue; fi
+        _alert_log "message to $to about $1 got no answer (exit $rc): possibly delivered, not sent again: $why"
+        printf '%s\n' "$to"; return 0
+    done
+    return 1
+}
 # pset_tell <id> — tell SALA_PSET_TARGET (a session name, unset = none: a front agent) about the set's session/owner items
 # not told yet, `[for <owner>]` on the first line of the text. A target that is not live changes
 # nothing: the items go out as one post to sala's alert destination (config BRIEFING_BOT_*) naming `sala provision --sets`, and count as told (nothing to retry against). A live target whose push fails (exit 4) keeps its items open: the one post, retried each tick.
