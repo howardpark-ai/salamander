@@ -262,18 +262,35 @@ class ChatHome(NamedTuple):
     peer: Peer  # the VM the chat session lives in
     name: str  # the session's name, as this machine's registry has it
     refs: frozenset[str]  # every name and id it has had here
+    id: str | None = None  # its registry id
+
+    def holds(self, s: S.Session) -> bool:
+        """`s` is the chat session: by its id, its conversation or the name it has now. A former name alone is not
+        enough, since another session may bear it."""
+        if s.agent_id:
+            return s.agent_id == self.id or s.agent_id in self.refs
+        return s.session_id in self.refs or SR.name_in(s.name, [self.name])
 
 
-def chat_home(state_dir: Path) -> ChatHome | None:
+def chat_home(state_dir: Path, keep: bool = False) -> ChatHome | None:
     """Where the chat session is when it is not here: SALA_CHAT_SESSION is set and SALA_CHAT_HOST names a linked VM."""
-    ref, peer = chat_session(), VM.chat_home()
+    ref, peer = chat_session(), VM.chat_home(keep)
     if not ref or peer is None:
         return None
     row = SR.find(S.load_registry_rows(state_dir / "sessions.json"), ref) or {}
     name = str(row.get("name") or ref)
     talks = [t.get("id") for t in row.get("transcripts") or [] if isinstance(t, dict)]
     refs = (ref, name, row.get("id"), *(row.get("aliases") or []), *talks)
-    return ChatHome(peer, name, frozenset(x for x in refs if isinstance(x, str) and x))
+    own = row.get("id")
+    return ChatHome(peer, name, frozenset(x for x in refs if isinstance(x, str) and x),
+                    own if isinstance(own, str) else None)
+
+
+class Local(NamedTuple):
+    own: set[str] = set()  # this machine's session ids
+    gone: dict = {}  # movedaway.gone
+    awake: set[str] = set()  # the ids of the sessions awake here
+    claims: dict[str, set[str]] = {}  # chat host -> the ids of this machine's it may claim
 
 
 def _tag(peer: Peer) -> dict:
@@ -305,7 +322,9 @@ class Collector:
                                                   None, None, seen)
             if status != 200:
                 raise Failed("off" if status == 401 else "refused")
-            foreign = self.foreign(peer) if peer.label in VM.chat_names() else set()
+            foreign = set()
+            if peer.label in VM.chat_names():   # this machine's ids are read in a thread, the kept lists on the loop
+                foreign = self.foreign(peer, await run_in_threadpool(self._unclaimable, peer.label))
             rows = clean_rows(doc)
             ours = own_rows(doc, peer.label) if foreign or peer.label in VM.chat_names() else doc
             kept = [r for r in clean_rows(ours) if r["sessionId"] not in foreign]
@@ -336,7 +355,8 @@ class Collector:
         task = self._tasks[peer] = asyncio.create_task(self._load(peer))
         return task
 
-    def _rows_of(self, peer: Peer, own: set[str] | None = None, keep: float = LIST_KEEP) -> list[dict]:
+    def _rows_of(self, peer: Peer, own: set[str] | None = None, keep: float = LIST_KEEP,
+                 claims: dict[str, set[str]] | None = None) -> list[dict]:
         """The kept list, less a chat host's row that has an id of this machine's now and is not its to claim. Asked
         at each use (`own`: this machine's ids, when the caller has just read them): a list read while a session was not
         here never stands in for it once it is."""
@@ -345,22 +365,30 @@ class Collector:
             return []
         if peer.label in VM.chat_names():
             mine = {r["sessionId"] for r in rows} & (self._own() if own is None else own)
-            if mine and (mine := mine - self._moved(peer.label)):
+            if mine and (mine := mine - (self._moved(peer.label) if claims is None else claims.get(peer.label, set()))):
                 rows = [r for r in rows if r["sessionId"] not in mine]
         return rows
 
-    def _shown(self, peer: Peer, own: set[str] | None = None, gone: dict | None = None) -> list[dict]:
+    def local(self) -> Local:
+        """What the rows are checked against, read from this machine's files. Blocking: a caller on the event loop reads
+        it in a thread."""
+        if not configured():
+            return Local()
+        return Local(self._own(), self._gone(), self._awake(),
+                     {p.label: self._moved(p.label) for p in VM.chat_hosts()})
+
+    def _shown(self, peer: Peer, local: Local) -> list[dict]:
         """The rows to list for `peer`. A list that is old stays. While the host does not answer each row of it says
         `unreachable`, and so does the one made for a session gone there that the list does not have."""
-        rows = self._rows_of(peer, own, keep=float("inf"))
-        gone = self._gone() if gone is None else gone
+        own, gone, awake, claims = local
+        rows = self._rows_of(peer, own, keep=float("inf"), claims=claims)
         if peer.label not in VM.chat_names():   # one row a conversation: one awake here, or gone to another VM, is not
-            awake = self._awake()               # listed from this one
-            rows = [r for r in rows if r["sessionId"] not in awake
+            rows = [r for r in rows if r["sessionId"] not in awake      # listed from this one
                     and gone.get(r["sessionId"], (peer.label,))[0] == peer.label]
-        ids, names = {r["sessionId"] for r in rows} | self._awake(), {r["name"].lower() for r in rows}
-        if peer in self._failed:
-            rows = [{**r, "status": "unreachable", "unreachable": True} for r in rows]
+        if peer not in self._failed:
+            return rows
+        ids, names = {r["sessionId"] for r in rows} | awake, {r["name"].lower() for r in rows}
+        rows = [{**r, "status": "unreachable", "unreachable": True} for r in rows]
         unknown = dict.fromkeys(("lane", "sleeping", "role", "model", "effort", "modelSource", "effortSource", "board"))
         return rows + [{**unknown, "sessionId": sid, "name": s.name, "pid": 0, "status": "unreachable",
                         "unreachable": True}
@@ -377,8 +405,8 @@ class Collector:
         """(host, row) of every linked machine's kept list: what an address can be resolved to."""
         peers = configured()
         await self._first_reads(peers)
-        own = self._own()
-        return [(p.label, r) for p in peers for r in self._rows_of(p, own)]
+        local = await run_in_threadpool(self.local)
+        return [(p.label, r) for p in peers for r in self._rows_of(p, local.own, claims=local.claims)]
 
     async def listing(self) -> dict:
         peers = configured()
@@ -386,9 +414,9 @@ class Collector:
             del self._kept[gone]
         await self._first_reads(peers)
         rows = []
-        moved = self._gone() if peers else {}
+        local = await run_in_threadpool(self.local)
         for peer in [p for p in peers if p.label not in VM.chat_names()]:   # those are in the session list itself
-            far = {r["sessionId"]: r for r in self._shown(peer, gone=moved)}
+            far = {r["sessionId"]: r for r in self._shown(peer, local)}
             sessions = [
                 S.Session(
                     pid=0,
@@ -445,11 +473,15 @@ class Collector:
             await asyncio.wait([task], timeout=5.0)
         return look()
 
-    def foreign(self, peer: Peer) -> set[str]:
+    def _unclaimable(self, label: str) -> set[str]:
+        """This machine's session ids but those released to the host `label` or living there. Blocking."""
+        return set(self._own()) - self._moved(label)
+
+    def foreign(self, peer: Peer, mine: set[str] | None = None) -> set[str]:
         """The session ids that are not `peer`'s to claim: this machine's (but for a session released to it or living
         there), and another peer's."""
         others = {r["sessionId"] for p, (_, rows) in self._kept.items() if p != peer for r in rows}
-        return (set(self._own()) - self._moved(peer.label)) | others
+        return (self._unclaimable(peer.label) if mine is None else mine) | others
 
     async def sleeps_at(self, peer: Peer, name: str) -> bool:
         """The kept list has a sleeping session of this name there, so its chat can be opened here."""
@@ -460,14 +492,12 @@ class Collector:
             await asyncio.wait([task], timeout=5.0)
         return look()
 
-    def _far(self) -> list[tuple[Peer, dict]]:
+    def _far(self, local: Local) -> list[tuple[Peer, dict]]:
         """Every host's kept rows, checked. Never waits: a list that is old or missing is read behind this answer."""
         peers, out = VM.chat_hosts(), []
-        own = self._own() if peers else set()  # one read for every host
-        gone = self._gone() if peers else {}
         for peer in peers:
             self._refresh(peer)
-            out += [(peer, r) for r in self._shown(peer, own, gone)]
+            out += [(peer, r) for r in self._shown(peer, local)]
         return out
 
     @staticmethod
@@ -475,15 +505,15 @@ class Collector:
         return S.Session(pid=r["pid"], session_id=r["sessionId"], name=r["name"], cwd="", status=r["status"],
                          tmux="", lane=r["lane"], sleeping=r["sleeping"])
 
-    def session_rows(self) -> list[dict]:
+    def session_rows(self, local: Local) -> list[dict]:
         """Every host's kept sessions in the shape of this machine's own rows, each with `host`."""
         return [{**self._session(r).to_json(), "role": r["role"], "host": peer.label, **_tag(peer), **_reach(r)}
-                for peer, r in self._far()]
+                for peer, r in self._far(local)]
 
-    def overview_rows(self) -> list[dict]:
+    def overview_rows(self, local: Local) -> list[dict]:
         """The kept sessions in the shape of the Agents table's rows (GET /api/overview), each with `host`."""
         return [{**got, **_facts(r), "host": peer.label, **_tag(peer), **_reach(r)}
-                for peer, r in self._far() for got in S.overview_rows([self._session(r)], {})]
+                for peer, r in self._far(local) for got in S.overview_rows([self._session(r)], {})]
 
     def errors(self) -> dict[str, str]:
         """A word for each chat host that cannot be read ("files": the peers file has no usable entry of that name), or
