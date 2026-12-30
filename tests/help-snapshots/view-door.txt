@@ -5,23 +5,20 @@ usage: sala view-door exec [--lang en|ko] [--board | --sample-board] [--no-sampl
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
 another name) for <command>, and it is stopped when <command> ends, on an error or a signal too. The exit code is <command>'s (128+n for a signal n).
-No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /agents, /overview, /usage, /schedules, /jobs or /s/<name>.
+No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview, /usage, /schedules, /jobs or /s/<name>.
 
 The door adds the identity headers `sala web-identity --headers` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
   - a request whose Host is not 127.0.0.1, localhost or [::1] with the door's port, or that carries Forwarded, X-Forwarded-*, Cf-Connecting-Ip, Cf-Ray
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
-  - any path off the list: the pages /, /chat, /board, /agents, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
+  - any path off the list: the pages /, /chat, /board, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
     overview, sessions, lane-names, board-items, chat, chat/session, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, stream, s/<pid>/transcript, s/<pid>/stream,
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
-    transcript holds). Also GET (not HEAD) of /api/s/<pid>/dialog, the question or permission dialog a session's
-    pane shows, with no query key but host (never name); the POST that answers it is refused. Never
-    /terminal, /api/shell, /api/debug, /api/upload, /api/push,
+    transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
 
 Samples. Some of what is refused is what a card or a page is drawn from, so the door answers those GETs itself with invented data that says SAMPLE on screen:
-the temporary Bedrock key card and its chip, the login and usage-limit cards of a session, waiting messages,
-a lane's details, the Machines and Harness
+the temporary Bedrock key card and its chip, the choice, login and usage-limit cards of a session, waiting messages, a lane's details, the Machines and Harness
 tabs, the replies behind a usage figure, a job's runs, search, the name-and-picture sheet, saved colors, the New session and Side session forms, and pictures
 (avatars and attached images), and with --board the sidebar's open count and Runners entry and the Audits link and Audit now button over a board page (the
 board's own pages are not sampled). The pages /machines, /harness, /new, /side, /search, /find, /lane/<id> and /jobs/<name> are served too (the door fetches
