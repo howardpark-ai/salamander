@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """lib/movebundle.py: the files a session takes to another machine (lib/move.sh, `salamander move`). Standard library only.
 
-  pack --out F --name N --uuid U --cwd D --awake 0|1 --lane L --model M --effort E --xfer X --sessions F --projects D --chat D --uploads D
+  pack --out F --name N --uuid U --cwd D --awake 0|1 --lane L --model M --effort E --xfer X [--tz Z] [--owner O]
+       --sessions F --projects D --chat D --uploads D
   verify --bundle F [--max-bytes N] HERE             0 when every member is the one its manifest names, and nothing it would write is another session's
   install --bundle F HERE                            verify, then write every file in place, each one atomically
   free --name N --uuid U HERE                        0 when a session of that name and conversation may arrive here
@@ -40,7 +41,7 @@ ROOTS = ("projects", "chat", "uploads")
 PART = ".move."   # a file still being written; never read, carried or put back
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 RUNS = (".git", ".claude", ".mcp.json")   # git and claude run what these say; no path of a bundle has one, in any case
-WORDS = ("name", "uuid", "cwd", "awake", "lane", "model", "effort", "xfer")   # the meta's own values, each one line of text
+WORDS = ("name", "uuid", "cwd", "awake", "lane", "model", "effort", "xfer", "tz", "owner")   # one line of text each
 BLOCK = 1 << 20      # what is held in memory of a file
 META_MAX = 8 << 20   # the manifest: about 30000 files
 TAIL_MAX = 64 << 10  # the zeros a tar ends in

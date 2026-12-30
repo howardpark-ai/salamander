@@ -26,6 +26,7 @@ from . import lanedays as LD
 from . import machines as MCH
 from . import peers as PR
 from . import sessionref as SR
+from . import scopes as SC
 from . import sessions as S
 from . import spawn as SP
 from . import spend as SPD
@@ -168,6 +169,9 @@ def with_remote(doc: dict, rows: list[dict], errors: dict[str, str]) -> dict:
         if inside or not sc["groups"]:
             scopes.append({**sc, "groups": inside})
             groups += inside
+    loose = [r for r in rows if not r.get("project")]
+    scopes, groups = with_projects(scopes, [r for r in rows if r.get("project")])
+    rows = loose
     for name in sorted({r["host"] for r in rows}):
         inside = [r for r in rows if r["host"] == name]
         title = inside[0].get("tag") or name   # the machine's label; the key keeps its name
@@ -175,6 +179,34 @@ def with_remote(doc: dict, rows: list[dict], errors: dict[str, str]) -> dict:
         scopes.append({"key": f"host:{name}", "title": title, "host": name, "groups": [group]})
         groups.append(group)
     return {**doc, "scopes": scopes, "groups": groups, **({"hostErrors": errors} if errors else {})}
+
+
+def with_projects(scopes: list[dict], rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(scopes, groups) with each of `rows` in its project's group, as a row of this machine's is; a group or a scope
+    that no row here has is made. `scopes` and its groups are left as they were."""
+    scopes = [{**sc, "groups": [{**g, "sessions": list(g["sessions"])} for g in sc["groups"]]} for sc in scopes]
+    by_key = {g.get("key"): g for sc in scopes for g in sc["groups"]}
+    touched = []
+    for r in rows:
+        key = r["project"]
+        group = by_key.get(key)
+        if group is None:
+            scope = S.session_scope(r["name"])
+            sc = next((x for x in scopes if x["key"] == scope), None)
+            if sc is None:
+                sc = {"key": scope, "title": scope, "groups": []}
+                order = [*SC.names(), S.OTHER_SCOPE]
+                at = next((i for i, x in enumerate(scopes)
+                           if x["key"] not in order or order.index(x["key"]) > order.index(scope)), len(scopes))
+                scopes.insert(at, sc)
+            group = by_key[key] = {"key": key, "title": S.project_title(key, scope), "scope": scope, "sessions": []}
+            sc["groups"].append(group)
+            sc["groups"].sort(key=lambda g: (g["title"].lower(), g["key"]))
+        group["sessions"].append(r)
+        touched.append(group)
+    for g in touched:
+        g["sessions"].sort(key=lambda s: (S.ROLE_ORDER.get(s.get("role") or "", 2), s["name"].lower()))
+    return scopes, [g for sc in scopes for g in sc["groups"]]
 
 
 def with_remote_overview(doc: dict, rows: list[dict], errors: dict[str, str] | None = None) -> dict:
