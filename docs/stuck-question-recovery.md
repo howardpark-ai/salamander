@@ -96,8 +96,10 @@ instead (`client.py message`, this machine's own credential; a name that is the 
   `SALA_STUCK_POST=off` turns the whole stuck watch off, this message included.
 - **Sending:** the tick only writes the message down; `sala watch --tell` sends it in its own unit, outside the stuck lock,
   so a send that hangs holds up neither the next tick nor a post.
-- **A promise:** only when no local lead was reached: the alert's first sentence (session, minutes, record ids; never a
-  message's words), cut to 200 characters, then the link.
+- **A promise:** only when no local inbox took it: the alert's first sentence (session, minutes, record ids; never a
+  message's words), cut to 200 characters, then the link. It goes first to the session `lib/promise_lead.py` names first
+  (the project's lead; for a board's front agent its back session), which may be on another machine, and to
+  `SALA_ALERT_MESSAGE_TO` only when that send is refused or no name is known.
 - **Once or again:** a send is cut at `SALA_ALERT_SEND_TIMEOUT` (180 s, above the client's own 130 s wait). One cut off, or
   answered with no clear yes or no, counts as possibly delivered and is not sent again. A clear refusal (a 4xx, a server
   that could not be connected to) tries the next name and is tried again later: a question

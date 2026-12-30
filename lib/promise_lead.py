@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """promise_lead.py <session> — who hears that a session's promised answer never showed (lib/promise-alert.sh), one name a line, in the order to try: its
-project's lead (the background agent, lib/roster.py), its project's front or board front, the session that spawned it. The session's registry row is read from stdin (`sessions resolve NAME --json`).
+project's lead (the background agent, lib/roster.py), its project's front or board front, the session that spawned it. For a board's front agent the board's back session
+stands in (roster `fields.back`): it takes the front's place in that list, and comes first when the late session is the front itself. The session's registry row is read from stdin (`sessions resolve NAME --json`).
 Never the session itself; no name is no line."""
 
 from __future__ import annotations
@@ -33,8 +34,14 @@ def candidates(session: str, row: dict, record, seats) -> list[str]:
         seat = seats.of(key, entry)
         names = [seat.lead, seat.contact()[0]]
     names.append(str(row.get("spawned_by") or ""))
+    names.insert(0, seats.stand_in(session))
+
+    def receiver(n: str) -> str:
+        back = seats.stand_in(n) if n else ""
+        return back if back and back != session else n
+
     out: list[str] = []
-    for n in names:
+    for n in map(receiver, names):
         if n and n != session and n != row.get("name") and n not in out:
             out.append(n)
     return out
@@ -44,7 +51,7 @@ def main(argv: list[str]) -> int:
     try:
         row = json.load(sys.stdin)
     except ValueError:
-        return 0
+        row = {}      # no registry row: the project record may still list the session
     row = row.get("session", row) if isinstance(row, dict) else {}
     for name in candidates(argv[0], row, jobalert.read_record(), roster.Seats("promise-alert")):
         print(name)

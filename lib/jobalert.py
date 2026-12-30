@@ -13,6 +13,9 @@ Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> â
   alert retry UNIT    what that timer runs: starts UNIT, only if the marker still says `retrying`, waits for the run, and posts the failure when the job
                       did not run (a false Condition=, a start limit)
   alert sweep         what sala watch runs: posts each failure whose retry has had no outcome for RETRY_LOST_S (the timer was lost to a restart)
+                      A long-running service (a loaded user unit that is not oneshot) has no run that ends:
+                      it is posted at most once in SERVICE_S, the sweep closes its failure once it has been up that
+                      long, and posts it once more when it is still failed that long after the post
   alert ok UNIT       what a job's ExecStopPost= runs after every run: nothing, unless the run succeeded (SERVICE_RESULT) and the marker exists. A marker that
                       says `retrying` is removed and nothing is posted; after a posted failure it posts `client.py job-ok UNIT HOST TIME` (TIME = now) and
                       removes the marker (a failed post keeps the marker: the next success tries again)
@@ -21,6 +24,8 @@ Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> â
   A post that stackshot refuses or that does not go rewrites the marker as `TIME TAB PROJECT TAB unsent TAB the refusal`, tells every live session once (`sala notice`), and is
   posted again by `alert sweep` an hour after the last try (the log line names the refusal of the try before); a success removes an `unsent` marker with nothing posted,
   except the marker of a job that fails often: a good run mends nothing there, so it is kept until the post goes (a fifth field, `often`, keeps it past the day's count).
+  While a post is refused the unit is also on <state>/undelivered-alarms.json as a "job" alarm
+  (web/src/sala_web/undelivered.py).
   check-alerts [--quiet]   offline, for every scheduled job (the `sala job list` rows): the X-Project= it would post, the project page that names and the agent that takes
                       the item, the way `send_failed` resolves them; exits 1 listing the jobs whose route does not resolve, 2 when the project record cannot be read
   set-alert NAME [--checkout DIR] [--quiet]   write the two lines (OnFailure=, ExecStopPost=) into an existing job's service file in git; prints what to commit
@@ -55,6 +60,8 @@ RETRYING = "retrying"   # the marker's third field while the one retry is waitin
 UNSENT = "unsent"       # ... or while the post of the failure was refused or did not go; the fourth field is the refusal. `alert sweep` posts it again each UNSENT_RETRY_S
 UNSENT_RETRY_S = 60 * 60
 OFTEN = "often"       # ... and the fifth: the unsent report is of a job that fails often, so no success drops it
+AGAIN = "again"       # the third field of a service's reported failure once the sweep has posted it a second time
+SERVICE_S = 10 * 60   # a service: posted at most once in this, closed once up this long, posted again when still failed
 SAID_KEPT = 300         # characters of a refusal the marker keeps
 INACTIVE = ("done", "retired", "archived", "moved")   # a project page in one of these states is no place to file under
 EX_CONFIG = 78          # sysexits: a script exits with it to say that another run is no use
@@ -271,7 +278,33 @@ def write_marker(unit, *fields):
         return False
 
 
+def marker_age(unit):
+    try:
+        return time.time() - os.path.getmtime(marker_path(unit))
+    except OSError:
+        return 0
+
+
+def note_undelivered(unit, refused):
+    """<state>/undelivered-alarms.json, written by its one writer (web/src/sala_web/undelivered.py): UNIT's alarm goes
+    on it when its post is refused and comes off when a post goes or the failure is over. Fails soft."""
+    try:
+        import importlib.util
+        path = os.path.join(os.path.dirname(HERE), "web", "src", "sala_web", "undelivered.py")
+        spec = importlib.util.spec_from_file_location("sala_undelivered", path)
+        lib = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lib)
+        ids = [lib.job_id(unit)]
+        if refused:
+            lib.put(uj().state_dir(), ids, lib.JOB, int(time.time()))
+        else:
+            lib.drop(uj().state_dir(), ids)
+    except Exception as e:   # noqa: BLE001 - the list is for a watcher: the alarm's own road goes on without it
+        log("%s: the list of undelivered alarms was not written (%s: %s)" % (unit, type(e).__name__, e))
+
+
 def remove_marker(unit):
+    note_undelivered(unit, False)
     try:
         os.unlink(marker_path(unit))
     except OSError:
@@ -401,12 +434,15 @@ def post_failed(unit, when, project):
         log("%s: the post before this one was refused too: %s" % (unit, refusal_of(before) or "no reason kept"))
     write_marker(unit, when, project)   # no marker means the next success cannot close the item; the failure is still posted
     ok, why = send_failed(unit, when, project)
-    if not ok:
+    if ok:
+        note_undelivered(unit, False)
+    else:
         if read_marker(unit) != [when, project]:   # the post is slow: a success (or a newer failure) may have closed or replaced this marker meanwhile
             log("%s: the post was refused (%s), but its marker changed while it was sent: left as it is" % (unit, why))
             return ok
         often = is_often(before) or bool(flapping(unit))
         write_marker(unit, when, project, UNSENT, why, *([OFTEN] if often else []))
+        note_undelivered(unit, True)
         if not is_unsent(before):
             tell_sessions(unit, why)
     return ok
@@ -419,7 +455,13 @@ def alert_failed(unit):
     if not c or not os.path.isfile(c):
         log("%s failed at %s: no stackshot client.py on this box, nothing posted" % (unit, when))
         return
-    if read_marker(unit) is None:   # a first failure; with a marker, the retry failed too, or the failure is reported already
+    marker = read_marker(unit)
+    # a service in a crash loop fails every few seconds
+    if marker is not None and not is_retrying(marker) and marker_age(unit) < SERVICE_S and service_of(unit):
+        log("%s failed at %s: a service posted less than %d minutes ago, not posted again yet"
+            % (unit, when, SERVICE_S // 60))
+        return
+    if marker is None:   # a first failure; with a marker, the retry failed too, or the failure is reported already
         why = flapping(unit) or no_retry_reason(unit)
         if not why:
             delay = os.environ.get("SALA_JOB_RETRY_DELAY") or RETRY_DELAY
@@ -437,6 +479,26 @@ def show(unit, *props, scope=("--user",)):
     u = uj()
     p = u.run(u.systemctl_argv(*scope, "show", *[w for name in props for w in ("-p", name)], unit), 10)
     return dict(l.split("=", 1) for l in p.stdout.splitlines() if "=" in l) if p.returncode == 0 else {}
+
+
+def service_of(unit):
+    """What the user manager says of UNIT when it is a long-running service (loaded, not Type=oneshot), else {}."""
+    got = show(unit, "LoadState", "Type", "ActiveState", "ActiveEnterTimestampMonotonic")
+    return got if got.get("LoadState") == "loaded" and got.get("Type") not in (None, "", "oneshot") else {}
+
+
+def check_service(unit, marker):
+    """A reported failure of a long-running service has no next run to close it, so the sweep reads its state. Up for
+    SERVICE_S: closed, as a job's next success closes one. Still failed SERVICE_S after the post: posted once more,
+    since stackshot may hold a first failure until a later call."""
+    got = service_of(unit)
+    if got.get("ActiveState") == "active":
+        if time.monotonic() - int(got.get("ActiveEnterTimestampMonotonic") or 0) / 1e6 >= SERVICE_S:
+            alert_ok(unit)
+    elif got.get("ActiveState") == "failed" and marker[2:3] != [AGAIN] and marker_age(unit) >= SERVICE_S:
+        log("%s: still failed %d minutes after it was posted, posting once more" % (unit, SERVICE_S // 60))
+        if post_failed(unit, marker[0], marker[1]) and read_marker(unit) == marker[:2]:
+            write_marker(unit, marker[0], marker[1], AGAIN)
 
 
 def alert_retry(unit):
@@ -484,6 +546,8 @@ def alert_sweep():
     for unit in units:
         marker = read_marker(unit) if UNIT_RE.match(unit) else None
         if not is_retrying(marker) and not is_unsent(marker):
+            if marker and len(marker) >= 2:
+                check_service(unit, marker)
             continue
         try:
             age = time.time() - os.path.getmtime(marker_path(unit))

@@ -515,6 +515,48 @@ def test_an_alert_nobody_takes_is_given_up_after_a_day_and_marked_failed(root):
     assert by_id(root)[rid]["alert"]["state"] == "failed" and by_id(root)[rid]["state"] == PM.OPEN
 
 
+def alarms(root):
+    path = root / "undelivered-alarms.json"
+    return json.loads(path.read_text())["alarms"] if path.exists() else {}
+
+
+def watcher_round(root, tmp_path, monkeypatch, at, code):
+    """One whole round of the watcher, the alert command answering `code`."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    PWA.tick(SimpleNamespace(promise_cache={}), SimpleNamespace(sala_state_dir=root, projects_dir=tmp_path / "projects"), list, at, lambda s, t: code, lambda s: 0)
+
+
+def test_an_alarm_that_did_not_arrive_is_listed_until_it_does(root, tmp_path, monkeypatch):
+    rid = promise(root, T)
+    watcher_round(root, tmp_path, monkeypatch, T + HOUR, 5)
+    watcher_round(root, tmp_path, monkeypatch, T + HOUR + 11 * MIN, 5)
+    (key, entry), = alarms(root).items()
+    assert entry == {"kind": "promise", "since": (T + HOUR) // 1000, "last_try": (T + HOUR + 11 * MIN) // 1000, "tries": 2}
+    text = (root / "undelivered-alarms.json").read_text()
+    assert json.loads(text)["schema"] == 1 and NAME not in text and rid not in text and "Looking" not in text
+    watcher_round(root, tmp_path, monkeypatch, T + HOUR + 22 * MIN, 0)
+    assert alarms(root) == {}
+
+
+def test_an_alarm_given_up_stays_listed_until_its_promise_is_settled(root, tmp_path, monkeypatch):
+    promise(root, T)
+    for at in (T + HOUR, T + 27 * HOUR, T + 28 * HOUR):
+        watcher_round(root, tmp_path, monkeypatch, at, 5)
+    assert [e["since"] for e in alarms(root).values()] == [(T + HOUR) // 1000]
+    (path, _), = PM.entries(root)
+    PM.close(root, path, PM.SETTLED, T + 29 * HOUR, "m1")
+    watcher_round(root, tmp_path, monkeypatch, T + 29 * HOUR, 5)
+    assert alarms(root) == {}
+
+
+def test_an_alarm_list_that_cannot_be_written_is_logged_and_the_alert_is_still_due(root, tmp_path, monkeypatch, caplog):
+    rid = promise(root, T)
+    (root / "undelivered-alarms.json").mkdir()
+    watcher_round(root, tmp_path, monkeypatch, T + HOUR, 5)
+    assert "NOT written" in caplog.text or "not in its shape" in caplog.text
+    assert by_id(root)[rid]["alert"]["state"] == "due"
+
+
 def test_the_alert_command_is_given_longer_than_a_board_send_takes(monkeypatch):
     """A kill before the send's own limit (180 s, lib/common.sh alert_message) would send the message again."""
     seen = {}
@@ -538,6 +580,9 @@ class Seats:
 
     def of(self, key, entry):
         return self.seat
+
+    def stand_in(self, name):
+        return ""
 
 
 def test_the_lead_is_the_project_s_then_its_front_then_the_spawner_and_never_the_session(tmp_path):
