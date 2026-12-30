@@ -238,7 +238,8 @@ async def _type_command(settings, pane: str) -> bool:
 
 async def _take_out(settings, pane: str, just_typed: bool) -> bool | None:
     """Remove a `/compact` of the loop's own from the box and leave every other character. True when it did, None when
-    no key was pressed, False when the check failed: the caller never tries that box again.
+    there is nothing to take out, False when the check failed or could not be trusted: the caller never tries that box
+    again.
 
     Words typed beside it are kept: the cursor is taken to sit at the end, where typing leaves it, and the
     first Backspace is checked before the other seven, so a cursor elsewhere costs one character at most.
@@ -255,6 +256,8 @@ async def _take_out(settings, pane: str, just_typed: bool) -> bool | None:
         await T.send_edit_key(settings, pane, "C-u")
         return True
     head, tail = drawn.split(COMMAND, 1)
+    if tail.startswith("t"):     # one space uncounted and this "t" goes instead, which the check cannot tell apart
+        return False
     for _ in tail:
         await T.send_edit_key(settings, pane, "Left")
     await T.send_edit_key(settings, pane, "BSpace")
