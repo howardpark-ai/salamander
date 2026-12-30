@@ -1,5 +1,6 @@
-"""A test browser leaves no profile folder behind: close() removes its own, and the next launch removes a killed run's."""
+"""A test browser leaves no profile folder behind: close() removes its own, and a killed run's is removed too."""
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,9 +17,16 @@ from conftest import CDP, PROFILE_MARK, PROFILE_PREFIX, chromium_binary
 RUN = """import sys, time
 from conftest import CDP
 c = CDP(sys.argv[1], 390, 844)
-print(c.p.pid, flush=True)
+print(c.p.pid, c.profile, flush=True)
 time.sleep(600)
 """
+
+
+def gone(path: Path) -> bool:
+    end = time.time() + 30
+    while path.exists() and time.time() < end:
+        time.sleep(0.1)
+    return not path.exists()
 
 
 def running(pid: int) -> bool:
@@ -35,7 +43,8 @@ def box(monkeypatch):
     if not binary:
         pytest.skip("no headless Chromium")
     # short paths under /tmp: Chromium makes a unix socket under TMPDIR, whose path holds some 100 bytes, and pytest's tmp_path can be longer
-    with tempfile.TemporaryDirectory(prefix="bx-", dir="/tmp") as box_dir:
+    box_dir = conftest._run_folder("bx-", "/tmp")
+    try:
         home, tmp = Path(box_dir, "home"), Path(box_dir, "tmp")
         home.mkdir()
         tmp.mkdir()
@@ -45,13 +54,15 @@ def box(monkeypatch):
         monkeypatch.setenv("TMPDIR", str(tmp))
         monkeypatch.setattr(tempfile, "tempdir", str(tmp))
         yield binary, home, tmp
+    finally:
+        shutil.rmtree(box_dir, ignore_errors=True)
 
 
 def test_close_removes_the_profile(box):
     binary, home, tmp = box
     c = CDP(binary, 390, 844)
     try:
-        [profile] = tmp.glob(PROFILE_PREFIX + "*")
+        profile = Path(c.profile)
         assert {f.name for f in profile.iterdir()} - {PROFILE_MARK}, "Chromium wrote nothing into the profile it was given"
     finally:
         c.close()
@@ -118,29 +129,22 @@ def test_a_killed_run_takes_its_browser_with_it(box, how):
                 os.kill(pid, signal.SIGKILL)
 
 
-def test_the_next_launch_removes_a_killed_runs_profile(box):
-    binary, home, tmp = box
+def test_a_killed_runs_profile_is_removed(box):
+    binary, home, _ = box
     run = subprocess.Popen([sys.executable, "-c", RUN, binary], cwd=Path(__file__).parent, stdout=subprocess.PIPE, text=True)
     try:
-        browser = int(run.stdout.readline())
-        [left] = tmp.glob(PROFILE_PREFIX + "*")
-        conftest._sweep_profiles()
-        assert left.exists()
+        pid, profile = run.stdout.readline().split()
+        left = Path(profile)
         os.utime(left, (0, 0))   # old enough to be swept, but its run is alive and holds it
-        conftest._sweep_profiles()
+        conftest._sweep_profiles(str(left.parent))
         assert left.exists()
         run.send_signal(signal.SIGKILL)
         run.wait()
-        end = time.time() + 60
-        while running(browser) and time.time() < end:   # its pipe closed with the run, and it exits
-            time.sleep(0.1)
-        assert not running(browser)
-        os.utime(left, (0, 0))
-        CDP(binary, 390, 844).close()
+        assert gone(left)
+        assert not running(int(pid))
     finally:
         if run.poll() is None:
             run.kill()
             run.wait()
         run.stdout.close()
-    assert not list(tmp.glob(PROFILE_PREFIX + "*"))
     assert not list(home.rglob("scoped_dir*"))
