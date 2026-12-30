@@ -1,6 +1,7 @@
 #!/bin/bash -p
 # SALA_MOVE_TRANSPORT over ssh: `sala-move-ssh MACHINE VERB NAME [TRANSFER]` runs `salamander move-recv VERB NAME [TRANSFER]` on MACHINE,
-# with the caller's stdin and stdout. It is the ssh host `sala-move-MACHINE` in the file SALA_MOVE_SSH_CONFIG names
+# with the caller's stdin and stdout; a verb of the sending side (lib/move-args.sh) runs `salamander move-send …` there, over the ssh host
+# `sala-move-send-MACHINE` (its own key, bin/sala-move-send at the far end). It is the ssh host `sala-move-MACHINE` in the file SALA_MOVE_SSH_CONFIG names
 # (default ~/.config/salamander/move-ssh), the only ssh configuration it reads (docs/move-transport.md). The far end is bin/sala-move-recv.
 # The exit status is ssh's: 255 when the machine was not reached or the connection was cut.
 export LC_ALL=C
@@ -11,7 +12,9 @@ self=$(readlink -f -- "${BASH_SOURCE[0]}") || die "cannot find itself"
 machine=${1-}
 [[ $machine =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "usage: sala-move-ssh MACHINE check|stage|finish|discard NAME [TRANSFER]"
 shift
-move_args_ok "$@" || die "not a move-recv command: $*"
+if move_args_ok "$@"; then host=sala-move-$machine
+elif move_send_args_ok "$@"; then host=sala-move-send-$machine
+else die "not a move command: $*"; fi
 conf=${SALA_MOVE_SSH_CONFIG:-$HOME/.config/salamander/move-ssh}
 [ -r "$conf" ] || die "no ssh configuration at $conf"
 # These win over the file, for the machine and for a ProxyJump host on the way: neither gets an agent, forwarding or terminal from here; only the file's key is
@@ -25,4 +28,4 @@ always=(BatchMode=yes StrictHostKeyChecking=yes IdentitiesOnly=yes IdentityAgent
 used=${XDG_STATE_HOME:-$HOME/.local/state}/salamander/move-ssh.used
 umask 077
 mkdir -p "${used%/*}" && { echo "Host *"; printf '    %s\n' "${always[@]}"; cat -- "$conf"; } > "$used.$$" && mv -f -- "$used.$$" "$used" || { rm -f -- "$used.$$"; die "cannot write $used"; }
-exec ssh -F "$used" -T -a -x -- "sala-move-$machine" "$@"
+exec ssh -F "$used" -T -a -x -- "$host" "$@"

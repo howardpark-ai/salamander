@@ -145,6 +145,8 @@ unset _sala_drain_words
 : "${SALA_OWNER_GATE:=off}"
 # THE MOVE'S TRANSPORT (lib/move.sh): the command that reaches another machine; empty (the default) = `salamander move` refuses
 : "${SALA_MOVE_TRANSPORT:=}"
+# seconds a move driven from another machine is left alone after its last step, before this machine undoes an uncommitted one
+: "${SALA_MOVE_LEASE:=900}"
 
 cs_print_config() {
     for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SPAWN_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_OWNER_NAME SALA_OWNER_LANG SALA_LOG_DIR \
@@ -153,7 +155,7 @@ cs_print_config() {
              SALA_LANE_SUBSCRIPTION2_TOKEN_FILE SALA_LANE_SUBSCRIPTION3_TOKEN_FILE \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
-             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
+             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_MOVE_LEASE SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
         printf '%-20s %s\n' "$v" "${!v}"
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
@@ -4653,6 +4655,15 @@ ledger_freeze_stale() {  # → 0 when the freeze file names an owner dead on thi
 move_pending_why() {
     [ -e "$SALA_STATE_DIR/moves/$1/journal" ] || [ -e "$SALA_STATE_DIR/moves-in/.arrivals/$1" ] || return 1
     echo "a move of it has not finished: salamander move --settle $1"
+}
+# move_leased <name> → 0 with the seconds left: a move driven from another machine holds no lock between two of the driver's calls, so nothing here
+# undoes it by itself for SALA_MOVE_LEASE seconds after its last step
+move_leased() {
+    local t age max=${SALA_MOVE_LEASE:-900}
+    case "$max" in ''|*[!0-9]*) max=900 ;; esac
+    t=$(stat -c %Y "$SALA_STATE_DIR/moves/$1/lease" 2>/dev/null) || return 1
+    age=$(( $(date +%s) - t ))
+    [ "$age" -ge 0 ] && [ "$age" -lt "$max" ] && echo "$((max - age))"
 }
 # move_in_unready <name> → 0 with the reason while a session moved here is staged and not yet configured (lib/move.sh): nothing starts it, or takes its name,
 # until then, so it cannot come up without its lane, model and registry row. `.arrivals/NAME` is this machine's record of the transfer; `configured` names the

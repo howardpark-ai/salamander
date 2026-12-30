@@ -354,7 +354,7 @@ op_verb_flags_r() {
         retire-machine) _op_flags "--also="  "--dry-run" ;;
         close-shell)    _op_flags "--busy"  "--dry-run" ;;
         forget-row)     _op_flags ""  "--dry-run" ;;
-        move)           _op_flags "--to="  "--dry-run --settle" ;;
+        move)           _op_flags "--to="  "--dry-run --settle --source=" ;;
         rename)         _op_flags ""  "--dry-run" ;;
         lane)           _op_flags "--all"  "--dry-run --rescue --json --write --migrate" ;;
         model)          _op_flags "--effort= --clear"  "--dry-run" ;;

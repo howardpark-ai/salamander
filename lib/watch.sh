@@ -1332,6 +1332,7 @@ move_settle_tick() {
         for f in "$SALA_STATE_DIR/moves/.$name.lock" "$SALA_STATE_DIR/moves-in/.$name.lock"; do
             [ ! -e "$f" ] || flock -n "$f" true || continue 2
         done
+        ! move_leased "$name" >/dev/null || continue   # driven from another machine: not yet this one's to settle
         f=$d; [ ! -d "$d" ] || f=${d}journal
         sig+="$d"$'\n'; [ ! -f "$f" ] || sig+="$(cat "$f" 2>/dev/null)"$'\n'
     done

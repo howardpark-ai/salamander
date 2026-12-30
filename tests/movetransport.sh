@@ -20,7 +20,7 @@ trap cleanup EXIT
 U=01234567-89ab-cdef-0123-456789abcdef
 # the receiving checkout: the real gate and its argument check, beside a stand-in salamander
 mkdir -p "$BASE/co/bin" "$BASE/co/lib" "$BASE/path"
-cp "$ROOT/bin/sala-move-recv" "$BASE/co/bin/"; cp "$ROOT/lib/move-args.sh" "$BASE/co/lib/"
+cp "$ROOT/bin/sala-move-recv" "$ROOT/bin/sala-move-send" "$BASE/co/bin/"; cp "$ROOT/lib/move-args.sh" "$BASE/co/lib/"
 cat > "$BASE/co/bin/salamander" <<EOF
 #!/bin/bash
 printf '%s\n' "\$@" > "$BASE/ran"
@@ -90,6 +90,23 @@ refused "a transfer in capitals" "discard s ${U^^}"
 refused "a fourth word" "finish s $U x"
 out=$(SSH_ORIGINAL_COMMAND="check s" "$GATE" check s 2>&1); [ $? = 126 ] && [ ! -e "$BASE/pwned" ] && ok "refused: arguments of its own (a key line that adds some)" || bad "own args: $out"
 
+echo "== the sending side's forced command (a driven move)"
+SGATE="$BASE/co/bin/sala-move-send"; chmod +x "$SGATE"
+S64=$(printf 'a%.0s' {1..64})
+sgate() { rm -f "${BASE:?}/ran"; SSH_ORIGINAL_COMMAND=$1 "$SGATE" 2>&1 </dev/null; }
+for line in "status s" "offer s box-2" "pack s box-2 $U" "commit s $U $S64" "abort s" "close s $U"; do
+    out=$(sgate "$line"); rc=$?
+    [ "$rc" = 0 ] && [ "$(ran)" = "move-send $line " ] && ok "runs move-send ${line%% *}" || bad "$line (rc=$rc): $out / $(ran)"
+done
+for line in "" "bash" "check s" "stage s $U" "finish s $U" "move s" "move-send status s" "status s; id" "offer s -x" "offer s ../x" "pack s box-2 1234" "commit s $U abc" "close s"; do
+    out=$(sgate "$line"); rc=$?
+    [ "$rc" = 126 ] && has "$out" refused && [ ! -e "$BASE/ran" ] && ok "refused on the sending side: '$line'" || bad "'$line' (rc=$rc): $out / $(ran)"
+done
+for line in "status s" "offer s box-2" "pack s box-2 $U" "abort s" "close s $U"; do
+    out=$(gate "$line"); rc=$?
+    [ "$rc" = 126 ] && [ ! -e "$BASE/ran" ] && ok "the receiving key runs no ${line%% *}" || bad "recv ran $line (rc=$rc): $out"
+done
+
 echo "== the sender"
 printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "%s/argv"; cat > "%s/stdin"; echo answer; exit "${FAKE_RC:-0}"\n' "$BASE" "$BASE" > "$BASE/path/ssh"; chmod +x "$BASE/path/ssh"
 : > "$BASE/conf"
@@ -115,6 +132,8 @@ else
     done
     : > "$BASE/conf"
 fi
+echo | send box-2 status s >/dev/null; argv=$(tr '\n' ' ' < "$BASE/argv")
+has "$argv" "-- sala-move-send-box-2 status s " && ok "a sending verb goes to the sending side's host entry" || bad "send host: $argv"
 echo | FAKE_RC=255 send box-2 check s >/dev/null; [ $? = 255 ] && ok "a lost connection is ssh's status" || bad "status"
 nosend() {  # <what> <args…>
     local what=$1 out rc; shift; out=$(send "$@" </dev/null); rc=$?

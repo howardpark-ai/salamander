@@ -7,6 +7,8 @@
   free --name N --uuid U HERE                        0 when a session of that name and conversation may arrive here
   departed --uuid U --sessions F [--bundle F]        the names of the rows of sessions that left here by a move and may be this one, one a line
   held --name N --sessions F --outbox D              how many messages the web outbox still holds for the session
+  take --out F --max-bytes N --idle S                      stdin into F, at most N bytes; refused after S seconds with nothing arriving
+  send --bundle F --lease L --idle S                       F to stdout, L touched as it is read; refused after S seconds with nothing read
   get --bundle F KEY                 one value of the bundle's meta
   row --bundle F --out F             the session's registry row, 1 when it has none
   aside --bundle F --projects D --into D                   move the bundled transcripts out of --projects, so they cannot be resumed
@@ -31,9 +33,11 @@ import io
 import json
 import os
 import re
+import select
 import shutil
 import tarfile
 import tempfile
+import time
 import zlib
 
 ROOTS = ("projects", "chat", "uploads")
@@ -542,17 +546,54 @@ def restore(a) -> None:
     flush(*(os.path.join(a.projects, os.path.relpath(folder, a.from_)) for folder, _, _ in os.walk(a.from_)))
 
 
+def take(a: argparse.Namespace) -> None:
+    """A sender cut off in the middle never ends the stream: without a bound the receiver would hold the session's lock until the connection itself gave up."""
+    left = a.max_bytes
+    with open(a.out, "wb") as f:
+        while left > 0:
+            if not select.select([0], [], [], a.idle)[0]:
+                raise ValueError(f"nothing arrived for {a.idle} seconds")
+            chunk = os.read(0, min(left, 1 << 20))
+            if not chunk:
+                return
+            f.write(chunk)
+            left -= len(chunk)
+
+
+def send(a: argparse.Namespace) -> None:
+    """A move's lease lives while its bytes move, and a reader that stopped reading does not keep this run, and the session's lock, for ever."""
+    was, touched = os.get_blocking(1), 0.0
+    os.set_blocking(1, False)
+    try:
+        with open(a.bundle, "rb") as f:
+            while chunk := f.read(1 << 16):
+                view = memoryview(chunk)
+                while view:
+                    if not select.select([], [1], [], a.idle)[1]:
+                        raise ValueError(f"nothing was read for {a.idle} seconds")
+                    try:
+                        view = view[os.write(1, view):]
+                    except BlockingIOError:
+                        continue
+                    if time.monotonic() - touched >= 1:
+                        os.utime(a.lease)
+                        touched = time.monotonic()
+    finally:
+        os.set_blocking(1, was)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="movebundle.py")
     verbs = {"pack": pack, "verify": verify, "free": free, "departed": departed, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held,
-             "flush": lambda a: flush(*a.paths)}
+             "take": take, "send": send, "flush": lambda a: flush(*a.paths)}
     p.add_argument("cmd", choices=verbs)
     p.add_argument("paths", nargs="*")   # get: the key; flush: the paths
-    for opt in (*WORDS, "out", "bundle", "sessions", "projects", "chat", "uploads", "into", "outbox", "map", "left", "accepted", "was-here"):
+    for opt in (*WORDS, "out", "bundle", "sessions", "projects", "chat", "uploads", "into", "outbox", "lease", "map", "left", "accepted", "was-here"):
         p.add_argument("--" + opt, default="")
     p.add_argument("--from", dest="from_", default="")
     p.add_argument("--max-bytes", type=int, default=0)
     p.add_argument("--keep-free", type=int, default=0)
+    p.add_argument("--idle", type=int, default=0)
     p.add_argument("--copied", action="store_true")
     a = p.parse_args()
     try:
