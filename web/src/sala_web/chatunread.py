@@ -118,7 +118,8 @@ def _read(root: Path, session: str) -> dict | None:
             f.seek(start)
             data = f.read()
         whole = data[:data.rfind(b"\n") + 1]          # a half line at the end is read when it is finished
-        raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str) and (r.get("kind") not in ("void", "claim") or isinstance(r.get("ref"), str))]
+        raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str) and (r.get("kind") not in ("void", "claim", "test")
+                                                              or isinstance(r.get("ref"), str))]
         memo = {} if kept is None else kept["memo"]
         rows = CS._fold(raw)
         replies = _replies(raw, session, memo, rows)
@@ -169,7 +170,7 @@ def _replies(raw: list[dict], session: str, memo: dict | None = None, rows: list
     out: list[dict] = []
     by, scheduled, live, replied, have = "human", False, False, False, False   # the turn in hand: who started it, scheduled, open, has a reply, exists
     for r in rows:
-        if r.get("kind", "text") != "text":
+        if r.get("kind", "text") != "text" or r.get("test"):      # a test's lines start, close and count nothing
             continue
         if r["from"] in ("user", "other"):
             who, sched, cont = _input(r)

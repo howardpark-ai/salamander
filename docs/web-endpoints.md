@@ -357,7 +357,9 @@ none itself):
                                   latest.json names or it is missing
   POST /api/s/<pid>/send          {"text", "uploads": [names, as /api/upload returned them]} -> paste the stored paths and
                                   the text into the pane, then Enter (with a dialog
-                                  open: an option number or "esc" is sent as that one key)
+                                  open: an option number or "esc" is sent as that one key). "test": true: a test sends the line; it is stored marked
+                                  before it is typed (kept, never shown or counted; 503 and nothing typed when it cannot be marked). /api/outbox
+                                  refuses "test"
   GET  /api/outbox/<name>         the messages the server holds for a session (outbox.py): {"messages": [{id, state, reason, ...}]}
   POST /api/outbox/<name>         {"text", "uploads", "cid"?} -> typed at once when the pane can take it, else HELD and typed when it can,
                                   in order (a dialog is open, the terminal's box holds text, no input box, asleep, no pane); a lone option

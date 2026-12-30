@@ -37,6 +37,7 @@ REASONS = [
     ("takeBackUnconfirmed", "taken back into the input line, which could not be confirmed"),
     ("takeBackStray", "this was in the terminal's input line after the take-back"),
     ("inputBox", "the input box disappeared after it was cleared; nothing typed"),
+    ("unmarked", "the chat store could not mark the test line; nothing sent"),
     ("somethingNew", "a reason from a newer server"),
     (None, "a reason with no code"),
 ]
