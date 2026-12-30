@@ -68,6 +68,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
     def _text_and_uploads(body: object, peer: bool) -> tuple[str, list[str], list[Path]] | Response:
         if not isinstance(body, dict):
             return _err(400, "body must be a JSON object")
+        if "test" in body:      # this route would store it as the owner's
+            return _err(400, "a test line goes through api/s/<pid>/send, which marks it")
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
         names = body.get("uploads") or []
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):

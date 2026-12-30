@@ -1,5 +1,6 @@
 # lib/chat.sh — `sala chat send` stores one message for the owner's chat (lib/chatsend.py); `sala chat log` and `sala chat delivered` read the delivered log, what sala-web's chat view put on a visible screen; `sala chat settle` and
-# `sala chat remove` close one promise record. Sourced by bin/salamander; the work is lib/chatlog.py and lib/chatdelivered.py (read-only) and lib/chatsettle.py (standard library).
+# `sala chat remove` close one promise record; `sala chat mark-test` and `unmark-test` (lib/chatmark.py) mark lines a test sent.
+# Sourced by bin/salamander; the work is lib/chatlog.py and lib/chatdelivered.py (read-only) and lib/chatsettle.py (standard library).
 chat_usage() {
     cat <<'USAGE'
 usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--interim] [--soon] [--reason TEXT]
@@ -9,6 +10,8 @@ usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--interim] [--
        sala chat delivered --session NAME [--json] <message-id>...
        sala chat settle <record-id> <message-id>
        sala chat remove <record-id>
+       sala chat mark-test --session NAME <message-id>... | --find START
+       sala chat unmark-test --session NAME <message-id>...
 
   "The chat" is what was rendered on the owner's screen in sala's chat view, and nothing else. The session's transcript is a record of what the model
   wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
@@ -45,6 +48,13 @@ usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--interim] [--
                 is held back, or was never on the screen), or it is no answer to the owner written after the promise (a [pre-answer] is none)
   remove        take one row off that panel because the owner asked for it: its record closes as purged_on_request, with every other open record of the same
                 message of his, and never comes back. Exit 1, nothing changed: the record is not open
+  mark-test     mark stored lines a test sent (ids r:<session>:<n>): each stays on record, but the chat does not show
+                or count it and waits on no answer for it. --find START marks nothing and lists the unmarked lines that
+                begin with START, and the replies of their turns. Prints ids and counts only. A test sends a line marked
+                with "test": true on the web send route (api/s/<pid>/send)
+  unmark-test   take the mark off again: the chat shows and counts the line, unread when it is newer than what the owner
+                has read. The promise the mark voided is open again, and a [pre-answer] written marked opens one; a
+                closed promise and a refused reply's stay as they are. Each mark and unmark records who called
 
   Exit: 0 done (--check: a match; delivered: the states are the answer), 1 --check found no match or an unanswered relay, 2 a call that is wrong (no --session, an unknown option, a time
   that is not one, a message id of another shape, more than 50, a session the registry does not know) or a --check that could not run to an answer (any error line).
@@ -58,8 +68,10 @@ case "${1:-}" in
             export SALA_STATE_DIR SALA_SESSIONS_FILE SALA_PROJECTS; exec python3 -I -S "$SALA_ROOT/lib/chatsettle.py" "$@" ;;
     remove) shift; case "${1:-}" in -h|--help) chat_usage; exit 0 ;; esac
             export SALA_STATE_DIR SALA_SESSIONS_FILE; exec python3 -I -S "$SALA_ROOT/lib/chatsettle.py" --remove "$@" ;;
+    mark-test|unmark-test) verb=$1; shift; [ "$verb" = unmark-test ] && set -- --unmark "$@"
+            export SALA_STATE_DIR SALA_TZ SALA_REG_DIR; exec python3 -I -S "$SALA_ROOT/lib/chatmark.py" "$@" ;;
     -*) echo "sala chat: unknown option '$1'" >&2; chat_usage >&2; exit 2 ;;
-    *) echo "sala chat: unknown verb '$1' (send, log, delivered, settle, remove)" >&2; chat_usage >&2; exit 2 ;;
+    *) echo "sala chat: unknown verb '$1' (send, log, delivered, settle, remove, mark-test, unmark-test)" >&2; chat_usage >&2; exit 2 ;;
 esac
 export SALA_STATE_DIR SALA_TZ SALA_SESSIONS_FILE SALA_PROJECTS
 exec python3 -I -S "$SALA_ROOT/lib/chatlog.py" "$@"

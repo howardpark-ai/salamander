@@ -5275,6 +5275,7 @@ const PEND_WHY = {
   movedAway: "app.pend.why.movedAway",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
   noInput: "app.pend.why.noInput", unknown: "app.pend.why.unknown", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
+  unmarked: "app.pend.why.unmarked",
 };
 const BANG_WHY = {
   notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog",

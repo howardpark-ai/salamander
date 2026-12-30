@@ -18,6 +18,13 @@ Two kinds of control line sit in the same file and take a number too: {"kind": "
 dropped. A line is never rewritten. A third kind, {"kind": "turn_end"}, is the Stop hook's mark that the session's turn is over (`write_turn_end`, bg as at that Stop); it
 is no message, `lines` drops it, and `turn_mark` reads it for the wheel (turnstate.py).
 
+LINES A TEST SENT. Such a line holds `test`: true, written with it (the send route's `test`) or given later by a control
+line {"kind": "test", "ref": id} (`mark_test`, `sala chat mark-test`), which `lines` folds in and drops. The record is
+kept; the line is not drawn, counted, waited on or taken for the owner's words. A control line with `off`: true takes the
+mark off again (`unmark_test`, `sala chat unmark-test`); of the two the later one wins, over the line's own `test` too.
+Each control line holds `by`, who wrote it. A reply or a send of a turn whose every
+input is marked is written marked too (`_test_turn`); an urgent send never is. It is never guessed from the words.
+
 WHO WRITES. The Stop hook (`write_reply`): the session's final reply. THE CHAT SESSION (SALA_CHAT_SESSION) delivers by `sala chat send` alone: its final reply is stored
 `to` "sessions" with `unsent`: true whatever started the turn, and draws, counts and rings as nothing (one that opens with `[sessions only]` also holds `aside`: true, so no waiting row waits on it); its first Stop also marks the file `<stem>.sends-only` with
 that time (`sends_only_since`), and from then on the screen and the phone leave out the free words of its transcript (`chatthread.without_free_words`). Lines written
@@ -869,6 +876,75 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
         os.close(lock)
 
 
+def _named(root: Path, session: str, ids: list[str]) -> dict[str, dict]:
+    """The folded text lines `ids` of `session`. Raises ValueError when an id is no line of the session."""
+    have = {r["id"]: r for r in lines(root, session, archive=True) if r.get("kind") == "text"}
+    if gone := [i for i in ids if i not in have]:
+        raise ValueError(f"no line of this session has the id {', '.join(gone)}")
+    return {i: have[i] for i in ids}
+
+
+def mark_test(root: Path, session: str, ids: list[str], zone=None, by: str = "") -> tuple[list[str], int]:
+    """Mark the stored lines `ids` of `session` as a test's (LINES A TEST SENT) and close the open promise of each:
+    (the ids marked now, how many were already). Raises ValueError, with nothing written, when an id is no line of the
+    session."""
+    have = _named(root, session, ids)
+    new = [i for i, r in have.items() if not r.get("test")]
+    for ref in new:
+        append(root, session, frm=session, to="user", kind="test", ref=ref, src="mark", zone=zone, strict=True,
+               extra={"by": by}, within=lambda line, stem, ref=ref: PM.void_for(root, session, ref, PM.TEST))
+    return new, len(have) - len(new)
+
+
+def unmark_test(root: Path, session: str, ids: list[str], zone=None,
+                by: str = "") -> tuple[list[str], int, list[str]]:
+    """Take the test mark off the lines `ids` of `session`: (the ids unmarked now, how many were not marked, the ids
+    whose promise is open again). A promise is opened again where the mark voided it, and opened for a `[pre-answer]`
+    that was written marked and so never had one; a closed one and a refused reply's stay as they are. Raises
+    ValueError as `mark_test`."""
+    have = _named(root, session, ids)
+    new = [i for i, r in have.items() if r.get("test")]
+    again: list[str] = []
+
+    def restore(line: dict, stem: str, old: dict) -> None:
+        if old["status"] != "ok":
+            return
+        opens = old.get("label") == "pre-answer" and old["to"] == "user"
+        opens = opens and (old["src"] == "send" or _has_screen(root, session, stem))
+        if PM.restore_for(root, session, {**old, "test": False}, stem, opens):
+            again.append(old["id"])
+
+    for ref in new:
+        append(root, session, frm=session, to="user", kind="test", ref=ref, src="mark", zone=zone, strict=True,
+               extra={"by": by, "off": True}, within=lambda line, stem, old=have[ref]: restore(line, stem, old))
+    return new, len(have) - len(new), again
+
+
+def find_test(root: Path, session: str, start: str) -> list[tuple[str, str]]:
+    """What `mark_test` may be given: ("input", id) for each unmarked line that reached `session` from the user's side
+    and begins with `start`, and ("reply", id) for each unmarked reply or send of a turn that only such lines, and
+    marked ones, reached. Read only."""
+    raw = _raw(root, session, archive=True, stem=write_stem(root, session))
+    marked = marked_ids(raw)
+    found = {r["id"] for r in raw
+             if r.get("kind") == "text" and r.get("from") in ("user", "other") and isinstance(r.get("body"), str)
+             and CK.unstamp(r["body"]).lstrip().startswith(start)}
+    out: list[tuple[str, str]] = []
+    got: list[str] = []
+    for r in raw:
+        if r.get("kind") == "turn_end":
+            got = []
+        got += input_ids([r])
+        if r.get("kind") != "text" or r["id"] in marked:
+            continue
+        if r["id"] in found:
+            out.append(("input", r["id"]))
+        elif (r.get("from") not in ("user", "other") and r.get("send") != "urgent"
+              and set(got) <= found | marked and set(got) & found):
+            out.append(("reply", r["id"]))
+    return out
+
+
 # ── limits: rolling the old lines out of the live file ──────────────────────────────────────────────────────
 
 def _archives(d: Path, stem: str) -> list[tuple[int, str, Path]]:
@@ -1009,15 +1085,45 @@ def turn_ended(raw: list[dict]) -> bool:
     return ended
 
 
-def _turn_sends(raw: list[dict], ends: bool, blocked: bool = False) -> list[dict]:
-    """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end. `blocked`: the
-    Stop asking continues a blocked one, so the blocked Stop's turn_end (and those of the blocked Stops before it) ends no turn (see SENDS)."""
-    cuts = [i for i, r in enumerate(raw) if r.get("kind") == "turn_end"] if ends else []
+def _turn_from(raw: list[dict], blocked: bool = False) -> int:
+    """Where the open turn of the raw lines `raw` starts: after the last turn_end. `blocked`: see `_turn_sends`."""
+    cuts = [i for i, r in enumerate(raw) if r.get("kind") == "turn_end"]
     if blocked:
         while cuts and raw[cuts[-1]].get("continued"):
             cuts.pop()
         del cuts[-1:]
-    start = cuts[-1] + 1 if cuts else 0
+    return cuts[-1] + 1 if cuts else 0
+
+
+def marked_ids(raw: list[dict]) -> set[str]:
+    """The ids of the raw lines `raw` that are marked as a test's now (LINES A TEST SENT)."""
+    out: set[str] = set()
+    for r in raw:
+        if r.get("kind") == "test":
+            (out.discard if r.get("off") else out.add)(r["ref"])
+        elif r.get("test"):
+            out.add(r["id"])
+    return out
+
+
+def input_ids(raw: list[dict]) -> list[str]:
+    """The ids of the lines that reached the session in `raw`: an input line, or for a web line the claim that says the
+    terminal took it up."""
+    return [r["ref"] if r.get("kind") == "claim" else r["id"] for r in raw
+            if r.get("kind") == "claim"
+            or (r.get("kind") == "text" and r.get("from") in ("user", "other") and r.get("src") != "web")]
+
+
+def _test_turn(raw: list[dict], blocked: bool = False) -> bool:
+    """Whether everything that reached the open turn of `raw` was a test's."""
+    got = input_ids(raw[_turn_from(raw, blocked):])
+    return bool(got) and set(got) <= marked_ids(raw)
+
+
+def _turn_sends(raw: list[dict], ends: bool, blocked: bool = False) -> list[dict]:
+    """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end. `blocked`: the
+    Stop asking continues a blocked one, so the blocked Stop's turn_end (and those of the blocked Stops before it) ends no turn (see SENDS)."""
+    start = _turn_from(raw, blocked) if ends else 0
     for i in range(start, len(raw)):
         r = raw[i]
         kind = r.get("kind")
@@ -1124,6 +1230,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
 
     def once(stem: str) -> str | None:
         raw = _raw(root, session, stem=stem)
+        test = send != "urgent" and _test_turn(raw)
         late = _briefing_owed(raw, ts_ms) if briefing else None
         turn = _turn_sends(raw, ends=True)
         had.extend(r["id"] for r in turn if repeats(r) and not (late and not r.get("summary_of")))
@@ -1132,6 +1239,10 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             had.extend(r["id"] for r in _turn_sends(raw, ends=False) if r["id"] in open_ids and repeats(r))
         if had:
             return had[0]
+        if test:      # hidden: it replaces, keeps and closes nothing of what he sees
+            extra["test"] = True
+            kept.clear()
+            return None
         declare(raw, late)
         scheduled = _in_scheduled_turn(raw)
         owed = late or (_scheduled_line(raw) if scheduled else _owed(raw, returned))
@@ -1458,6 +1569,7 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
     aside = bool(m)
     label, body = CT.split_label(text)
     covered = False
+    test = _test_turn(_raw(root, session, stem=stem), blocked=continued)
     if chat:
         to = "sessions"
     else:
@@ -1471,8 +1583,10 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
         if _has_screen(root, session, stem):      # a session that has no chat screen promises the owner nothing in the chat
             PM.open_for(root, session, line, stem)
     within = opened if label == "pre-answer" and to == "user" else None      # a promise to answer in the chat opens with the reply
-    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within, kept=CT.kept_ids(text),
-                  extra={"unsent": True, **({"aside": True} if aside else {})} if chat else {"covered": True} if covered else None)
+    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within,
+                  kept=None if test else CT.kept_ids(text),
+                  extra={**({"unsent": True, **({"aside": True} if aside else {})} if chat
+                            else {"covered": True} if covered else {}), **({"test": True} if test else {})})
 
 
 # A turn's start, read from the LAST PROMPT EVENT before the Stop (the hook-prompt line, or a web line the terminal has claimed). "human": his own prompt. "notice": a
@@ -1669,13 +1783,15 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
             tail = _stored_tail(fd)
             if _holds(tail, _own_names(root, session), body, ts_ms):
                 return None
-            covered = not unsent and _sent_covers(_turn_sends([r for r in tail if (r.get("ts") or 0) <= ts_ms], ends=True), body)      # a newer turn's send covers no older reply
+            # a newer turn's send covers no older reply; a mark or unmark counts whenever it was written
+            before = [r for r in tail if (r.get("ts") or 0) <= ts_ms or r.get("kind") == "test"]
+            covered = not unsent and _sent_covers(_turn_sends(before, ends=True), body)
             if covered or unsent:
                 to = "sessions"
             seq = _next_seq(d, fd, left)
             line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": session, "to": to, "kind": "text", "status": "ok", "label": label, "bg": 0,
                     "body": body[:CT.TEXT_MAX], "ts": int(ts_ms), "day": RC.day_of(int(ts_ms), zone), "src": "reconcile", "recovered": True,
-                    **({"covered": True} if covered else {}),
+                    **({"covered": True} if covered else {}), **({"test": True} if _test_turn(before) else {}),
                     **({"unsent": True, **({"aside": True} if SESSIONS_ONLY.match(text) else {})} if unsent else {})}
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
@@ -1753,7 +1869,7 @@ def after_uploads(prompt: str, ups: list[dict]) -> str | None:
 
 
 def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None,
-                uploads: list | None = None, noted=None) -> str | None:
+                uploads: list | None = None, noted=None, test: bool = False) -> str | None:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
     message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that is a web message arriving
     puts in only a claim; any other is the terminal's own input, the words of a voided (cancelled) web line included. A web line arrives only when the prompt
@@ -1762,13 +1878,16 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
     With no number (a client nobody knows, a slash command, files with no words), or one that names no line with these words, the newest unclaimed web line of the
     last hours that carries them is claimed. `uploads`: (path, is_image) of a web
     message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words. A web message with files and
-    no text is stored too (an empty body), so one upload message is one line. `noted`: `append`'s, for a web line."""
+    no text is stored too (an empty body), so one upload message is one line. `noted`: `append`'s, for a web line.
+    `test`: a web line a test sent."""
     if not isinstance(text, str) or not (text.strip() or (src == "web" and uploads)):
         return None
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     if src == "web":
         body = CK.unstamp(text).strip()
-        cut = {"digest": _digest(_claim_words(body))} if len(body) > CT.TEXT_MAX else None
+        cut: dict = {"digest": _digest(_claim_words(body))} if len(body) > CT.TEXT_MAX else {}
+        if test:
+            cut["test"] = True
         return append(root, session, frm="user", to=session, body=body, src="web", ts_ms=ts_ms, zone=zone, uploads=uploads, noted=noted, extra=cut)
     text = slashesc.unescape(text)      # the prompt hook's payload is the prompt as typed into the pane
     if looks_delivered(text):
@@ -1847,9 +1966,10 @@ def _fold(raw: list[dict], unsent: bool | None = None) -> list[dict]:
     """`lines`' control-line folding on the rows `_raw` read: a void line refuses the line it names, a claim line is dropped, the defaults are set."""
     raw = as_read(raw, enabled() if unsent is None else unsent)
     voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
+    tests = marked_ids(raw)
     out = []
     for d in raw:
-        if d.get("kind") in ("void", "claim", "turn_end"):
+        if d.get("kind") in ("void", "claim", "turn_end", "test"):
             continue
         d = dict(d)
         d.setdefault("status", "ok")
@@ -1859,6 +1979,10 @@ def _fold(raw: list[dict], unsent: bool | None = None) -> list[dict]:
         d.setdefault("to", "")
         if d["id"] in voided:
             d["status"] = "refused"
+        if d["id"] in tests:
+            d["test"] = True
+        else:
+            d.pop("test", None)
         if d["from"] == "user" and d["src"] == "hook-prompt" and d.get("kind") == "text" and isinstance(d["body"], str) and looks_delivered(d["body"]):
             d["from"] = "other"      # stored as the owner's before the rules knew it; the file is append-only, so only what is read changes
         out.append(d)
@@ -1879,8 +2003,8 @@ def as_read(raw: list[dict], unsent: bool) -> list[dict]:
 def chat_code(r: dict) -> str:
     """What the stored line `r` (as `lines` gives it) is to the send queue (deliveryqueue.send_states)."""
     body = r.get("body") if isinstance(r.get("body"), str) else ""
-    if r.get("status") != "ok":
-        return ""      # a voided line: a refused reply, or a web message that never went in
+    if r.get("status") != "ok" or r.get("test"):
+        return ""      # a test's line, or a voided line: a refused reply, or a web message that never went in
     if r.get("from") == "user":
         text = CK.unstamp(body).strip()
         typed_for_him = r.get("src") != "web" and (text.startswith(CT._CONTINUATION_TEXT) or "<task-notification" in text)
@@ -1982,7 +2106,8 @@ def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, h
                 used[hit] = True
             elif role == "user" and r["status"] == "ok":      # the same input stored twice (the typed words, then the hook's line with its chip): the screen draws it once
                 hit = next((i for i, (ro, tx) in enumerate(screen) if ro == "user" and abs(V._stamp_ms(msgs[i]) - r["ts"]) <= V.DUP_MS and _same(tx, text)), None)
-        should = r["status"] == "ok" and r["kind"] == "text" and r["from"] != "other" and r["to"] != "sessions" and r["id"] not in void and bool(_norm(text))      # a message of files only has no words to find
+        should = not r.get("test")
+        should = should and r["status"] == "ok" and r["kind"] == "text" and r["from"] != "other" and r["to"] != "sessions" and r["id"] not in void and bool(_norm(text))      # a message of files only has no words to find
         why = "drawn" if hit is not None else "refused: never drawn" if r["status"] != "ok" else "delivered message: not drawn by design" if r["from"] == "other" \
             else "void reply of a delivered message's turn: not drawn by design" if r["id"] in void \
             else "sessions only" if r["to"] == "sessions" else "not drawn by the screen path"

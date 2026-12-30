@@ -247,6 +247,7 @@ window.SALA_I18N_EN = {
   "app.pend.why.tmux": "Not sent: the session's terminal did not answer. Press Retry.",
   "app.pend.why.unknown": "It may already have been sent. Check the conversation before you send it again.",
   "app.pend.why.unknownCommand": "Not sent: Claude read it as a command it does not know. Press Edit and change how it starts.",
+  "app.pend.why.unmarked": "Not sent: the test line could not be marked. Press Retry.",
   "app.pend.why.movedAway": "the session runs on another machine now",
   "app.pick.clear": "Clear the {noun}",
   "app.pick.fold": "Fold the {noun} list",

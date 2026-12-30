@@ -31,7 +31,7 @@ Shape. A record is <state>/chat-record/promises/<session stem>.<seq>.json, one J
   after      the ids of the open promises the reply that made this one kept (CHAINS); absent when it kept none
   item       the board item that tracks the request, when one does (promiselink.py); it changes no row of the panel
   state      "open", "closed", or "void" (the reply was refused, or `why` "not_in_chat")
-  why        shown, settled, purged_on_request; not_in_chat of a void one
+  why        shown, settled, purged_on_request; not_in_chat or test of a void one
   closed_by  the chat message that showed the answer, or "owner" (purged_on_request)
   closed_at  milliseconds
   alert      only of an overdue one (promisewatch.py): {state "due" | "sent" | "failed", tries, next, since}
@@ -57,6 +57,7 @@ DIR_NAME = "promises"
 OPEN, VOID, CLOSED = "open", "void", "closed"
 SHOWN, SETTLED, REMOVED = "shown", "settled", "purged_on_request"      # why a record is closed: these three and no other
 NOT_IN_CHAT = "not_in_chat"      # why an open record was voided (`void_outside`)
+TEST = "test"      # why an open record was voided (chatstore.mark_test); `restore_for` opens it again
 OWNER = "owner"
 _MARK = re.compile(r"^\s*\[for [^\]\n]{1,40}\][ \t]*:?[ \t]*", re.I)
 _CLAUSE_END = re.compile(r"(?<=[.!?\u3002])\s|\n")
@@ -101,6 +102,8 @@ def all_records(root: Path) -> list[dict]:
 
 def open_for(root: Path, session: str, line: dict, stem: str):
     """Write the open record of the reply `line` (the dict `append` has just stored). Opening the same id twice is one record, left as it stands: a closed one is not opened again. A clause that cannot be made is "" and the record is written all the same: the promise is the reply, not its summary."""
+    if line.get("test"):      # a test's reply leaves no answer waiting
+        return
     try:
         text = clause_of(line.get("body") or "")
     except Exception:      # noqa: BLE001 - the summary is a nicety; the record is not held back by it
@@ -119,7 +122,7 @@ def open_for(root: Path, session: str, line: dict, stem: str):
     _write(path, rec)
 
 
-def void_for(root: Path, session: str, ref: str) -> None:
+def void_for(root: Path, session: str, ref: str, why: str = "") -> None:
     """Void the record of the reply `ref`, when there is one that is open. A reply with no record changes nothing."""
     try:
         seq = int(ref.rsplit(":", 1)[1])
@@ -127,7 +130,24 @@ def void_for(root: Path, session: str, ref: str) -> None:
         return
     rec = get(root, session, seq)
     if rec is not None and rec.get("state") == OPEN:
-        _write(_path(root, session, seq), {**rec, "state": VOID})
+        _write(_path(root, session, seq), {**rec, "state": VOID, **({"why": why} if why else {})})
+
+
+def restore_for(root: Path, session: str, line: dict, stem: str, opens: bool) -> bool:
+    """Undo `void_for(..., TEST)` for the reply `line`: its record is open again. With no record and `opens`, one is
+    opened as `open_for` does. True when a record is open now that was not."""
+    path, rec = _path(root, session, line["seq"]), get(root, session, line["seq"])
+    if rec is None or rec.get("sid") != stem:
+        if opens:
+            open_for(root, session, line, stem)
+        return opens
+
+    def reopen(r):
+        if r.get("state") != VOID or r.get("why") != TEST:
+            return False
+        r["state"] = OPEN
+        del r["why"]
+    return update(root, path, reopen) is not None
 
 
 def _unlink(path: Path) -> None:
@@ -158,7 +178,9 @@ def _asked(root: Path, session: str, line: dict, stem: str) -> dict | None:
         before.append(r)
     if CS.origin_of(before) != "human" or (sent and CS.turn_ended(before)):
         return None
-    found = [r for r in CS.taken_up(before) if r.get("from") == "user" and isinstance(r.get("body"), str)]
+    tests = CS.marked_ids(CS._raw(root, session, stem=stem))
+    found = [r for r in CS.taken_up(before)
+             if r.get("from") == "user" and isinstance(r.get("body"), str) and r["id"] not in tests]
     return {"id": found[-1]["id"], "ts": found[-1].get("ts"), "title": SP.title_of(found[-1]["body"]), "item": PL.item_in(found[-1]["body"])} if found else None
 
 
