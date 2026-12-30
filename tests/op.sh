@@ -377,6 +377,7 @@ R=$(mval "$G" result); has "$R" "given up" && has "$R" "sala-test-b" && has "$R"
 B=$(<"$HOME/helper-brief.txt"); has "$B" "op $G" && has "$B" "revive --only sala-test-b --force" && has "$B" "\"bring b back\"" && has "$B" "its set $(mval "$G" set)" && has "$B" "given up: sala-test-b" && has "$B" "never type /feedback" && has "$B" "revive --only <session> --force --rescue" \
     && ok "the brief: the operation, the words, its set and what it gave up, the rescue allowed" || bad "brief: $B"
 P=$(post " · log ~/.claude/salamander-op-$G.log"); [ -n "$P" ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *revive of sala-test-b is stuck*" ] && has "$P" "• sala-test-b" && plain_post "$P" && [ "$(nops)" = 1 ] && ok "one post: stuck, the pane given up named with its reason" || bad "post: $P / $(<"$POSTS")"
+! grep -q 'closed at' "$POSTS" && ok "...and the set does not post the same failure a second time" || bad "set post too: $(<"$POSTS")"
 waitfor "grep -q 'sala op $G\] salamander revive --only sala-test-b --force .*stuck: Revive' '$SOCKLOG'" 20 && ok "h got it in its inbox" || bad "sock log: $(<"$SOCKLOG")"
 waitfor '[ "$(workers)" = 0 ]' 40; wait_lock
 mk b "$(uuid 3)"; fake_up sala-test-b   # b is back for the sections below

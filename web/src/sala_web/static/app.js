@@ -121,12 +121,14 @@ const state = {
 };
 
 /* ---------- fetch with brief retries (a restart of the server, a Cloudflare origin error) ---------- */
-// Only for requests that are safe to repeat (GETs, the prefs PUT, an upload under a new random name); a send is
-// never repeated on its own: its pending bubble offers Retry.
+// Only for requests that are safe to repeat (GETs, the prefs PUT, an upload under a new random name); a send to this
+// machine is never repeated on its own: its pending bubble offers Retry. A request for another machine is kept and
+// repeated by address.js alone, so it gets one try here.
 const RETRY_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 async function apiFetch(url, opts = {}, { tries = 5 } = {}) {
   let delay = 400;
+  if (!opts.poll && window.SalaHost?.far?.(url)) tries = 1;
   for (let i = 1; ; i++) {
     try {
       const r = await fetch(url, opts);
@@ -561,6 +563,15 @@ async function writeList(key, compute, n) {
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
 const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map(), reqOpen: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them; reqOpen: the merged rows opened into their entries (chatReqKey)
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
+// a tap on another machine's session that meets a restart is kept and asked again (address.js): the status line says so meanwhile
+const openingWords = () => tl("app.st.opening");
+let keptTaps = 0;
+SalaHost.chatFar = () => !!(chatView.data && SalaHost.hostOf(chatView.data.session));
+SalaHost.opening = (on) => {
+  keptTaps += on ? 1 : -1;
+  if (on) setStatus(openingWords, "");
+  else if (!keptTaps && statusFn === openingWords) clearStatus();
+};
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On the page only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
 // the query a transcript read or stream of a chat session in its plain view carries: every turn is asked for (the server keeps turns back for the chat view only); "" for every other read
@@ -616,7 +627,7 @@ async function loadChatMarks(sent) {
   let ok = false;
   const done = window.SalaLive?.reading?.("chat");
   try {
-    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store" });
+    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store", poll: true });
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
@@ -1030,7 +1041,8 @@ function pressHeld(m) {
   if (!d.session || !m.answer || chatView.confirming.has(key)) return;
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
-  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }) })
+  const waiting = (on) => { u.onitNote.textContent = on ? openingWords() : ""; };   // the other machine restarts: said by the row
+  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }), waiting })
     .then((r) => r.json().catch(() => null).then((doc) => {
       if (r.status === 409) { u.onitNote.textContent = tl("chat.onit.openOlder"); return; }
       if (r.status === 429) { u.onitNote.textContent = tl("chat.onit.openMany"); return; }
@@ -1248,7 +1260,7 @@ async function loadSessionRows(first) {
   const done = window.SalaLive?.reading?.("rows");
   try {
     let r = await first;
-    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", SalaHost.bare(n)])), { cache: "no-store" });
+    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", SalaHost.bare(n)])), { cache: "no-store", poll: true });
     if (!r.ok) throw new Error("HTTP " + r.status);
     rows = (await r.json()).sessions;
     if (!Array.isArray(rows)) throw new Error("not the rows");
@@ -1281,6 +1293,7 @@ function sessionsRead(rows, asked) {
   if (state.selected && !document.hidden) markRead(state.selected);
   for (const [k, w] of waking) { if (asked && !asked.has(k)) continue; const t = state.byName.get(k); if (!isSleeping(t)) { waking.delete(k); w.state = "woke"; persistHeld(); } }   // it is awake (or gone): nothing left to follow
   settleHeld(asked);   // what was held for a session that is live now goes in
+  movedAway.listed();
   SalaWaiting.tick();   // waiting messages: a sleeper's list from the server, and the shown session's buttons by its status now
   // keep the selection in step with the registry (a relaunched session gets a new pid)
   if (state.selected && (!asked || state.chatOpen || asked.has(state.selected))) {
@@ -3893,6 +3906,7 @@ function selectSession(name, { force = false } = {}) {
     // a session link that outlived its session (an old bookmark, a stale launch view): the way out is a link, not Back
     const asked = name ? refAsked.get(name) : undefined;   // the page asks the server once what the value is (an id, an old name, a retired session)
     if (name && asked === undefined) { refAsked.set(name, null); askRef(name); }
+    if (name) movedAway.read();   // where nothing of another machine is shown, a moved session's own address has them
     chat.replaceChildren(name ? refPage(asked || {})   /* until the server answers, the plain not-live page stands: it never waits */
                               : el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
     updateJump();
@@ -3981,6 +3995,9 @@ const showAway = (s) => {
   $("#chat").replaceChildren(el("div", { class: "empty", text: note }));
   olderReset(null);
   updateJump();
+  // the note above wiped what waits here
+  for (const p of state.pending) if (p.session === s.name) { redrawPending(p); $("#chat").append(p.node); }
+  if (s.movedTo) SalaWaiting.refresh(s.name);   // what this machine still holds for it, never sent
 };
 async function showSleeping(s) {
   state.current = null;
@@ -4101,11 +4118,104 @@ function settleHeld(asked) {
   for (const name of names) {
     if (asked && !asked.has(name)) continue;
     const s = state.byName.get(name);
-    if (!s) { failHeld(name, "notLive"); continue; }
+    if (!s) { movedAway.unlisted(name); continue; }
+    if (s.movedTo) { failHeld(name, "movedAway"); continue; }
     if (s.unreachable) continue;   // held until its machine answers
     if (!isSleeping(s) || outBang(name)) releaseHeld(name);   // a command that was out waits for no wake: releaseHeld says so
   }
 }
+/* ---------- what never reached a session that moved to a VM ----------
+   The copy kept here is not listed and not opened, so its messages are drawn at the end of the VM session's view: those
+   this machine's outbox holds (GET api/moved-unsent) and those this page held itself, which it keeps in localStorage.
+   The box counts as a pending bubble, so what the transcript gets meanwhile goes in above it (appendToChat). The
+   outbox's are read when such a view is opened, and with the session list while some are shown: never on a timer. */
+const movedAway = (() => {
+  const KEY = "salaweb.moved";
+  const box = el("div", { class: "msg pending moved-unsent" });
+  let server = [], sig = "", shown = null, off = false;
+  function page() {
+    try {
+      const got = JSON.parse(localStorage.getItem(KEY) || "[]");
+      return got.filter((m) => m && typeof m.text === "string" && Array.isArray(m.uploads));
+    } catch { return []; }
+  }
+  function keep(list) {
+    try {
+      if (list.length) localStorage.setItem(KEY, JSON.stringify(list)); else localStorage.removeItem(KEY);
+      return true;
+    } catch { return false; }
+  }
+  // another machine's session: a view a moved one's messages can be in (a view with no row asks too: selectSession)
+  const there = (name) => !!name && (!!SalaHost.hostOf(name) || SalaPeers.isKey(name));
+  function paint() {
+    if (shown !== state.selected) {
+      shown = state.selected;
+      if (there(shown)) read();
+    }
+    const mine = [...server, ...page()].filter((m) => m.to === state.selected);
+    if (!mine.length) { box.remove(); return; }
+    const now = JSON.stringify(mine);
+    if (sig !== now) {
+      sig = now;
+      box.replaceChildren(...mine.map(node));
+    }
+    if (box.parentNode !== $("#chat")) $("#chat").append(box);
+  }
+  function node(m) {
+    const failed = m.state === "failed";
+    const why = failed ? (m.why === "movedAway" ? tl("app.moved.unsent") : failedLine(m)) : tl("app.moved.held");
+    return el("div", { class: "msg user local failed" },
+      el("div", { class: "bubble", text: m.text }),
+      ...(m.uploads.length ? [el("div", { class: "note", text: m.uploads.join(", ") })] : []),
+      el("div", { class: "note err", text: why }),
+      el("div", { class: "note-actions" }, el("button", { type: "button", class: "moved-drop",
+        text: tl(failed ? "app.pend.dismiss" : "app.wait.cancel"), onclick: () => drop(m) })),
+      copyBar(m.text, null));
+  }
+  async function read() {
+    if (off) return;
+    try {
+      const r = await fetch("api/moved-unsent", { cache: "no-store" });
+      if (r.status === 403 || r.status === 404) off = true;   // not an account that may see them: asked once
+      if (r.ok) server = (await r.json()).messages;
+    } catch { /* the next ask */ }
+    paint();
+  }
+  async function drop(m) {
+    if (!m.id) { keep(page().filter((x) => x.n !== m.n)); paint(); return; }
+    const out = await nsPost(`api/outbox/${encodeURIComponent(m.key)}/${encodeURIComponent(m.id)}/cancel`, {});
+    if (!(out.status === 200 && out.d.ok) && out.status !== 404) setStatus(() => tl("app.st.takeBusy"), "error");
+    await read();
+  }
+  // The list has no row of `name`, for which this page holds messages. A session that moved to a VM is shown from there
+  // alone, so they go to that session's view, as not sent. Else they are told as not sent where they are.
+  async function unlisted(name) {
+    if (releasing.has(name)) return;
+    releasing.add(name);
+    let to = "";
+    try {
+      const r = await apiFetch("api/resolve/" + encodeURIComponent(name), { cache: "no-store" });
+      if (r.ok) to = String((await r.json()).name || "");
+    } catch { /* told where they are */ }
+    releasing.delete(name);
+    if (!SalaHost.hostOf(to) && !SalaPeers.isKey(to)) { failHeld(name, "notLive"); return; }
+    const held = state.pending.filter((x) => x.session === name && x.status === "held");
+    // a "!" command whose request was out at a reload may have run: it is not said to be unsent for the move
+    const moved = held.map((p) => ({ n: SalaWaiting.newCid(), to, text: p.text, uploads: p.images.map((im) => im.name),
+      state: "failed", why: p.tried && isBang(p.text) ? null : "movedAway" }));
+    if (!keep([...page(), ...moved])) { failHeld(name, "movedAway"); return; }   // no storage: they stay as bubbles
+    held.forEach((p) => dropPending(p));
+    paint();
+  }
+  function watch() {
+    new MutationObserver(paint).observe($("#chat"), { childList: true });   // each view draws #chat anew
+    SalaI18n.onChange(() => { sig = ""; paint(); });
+    paint();
+  }
+  // the session list was read: what is shown here may have been sent or failed since
+  const listed = () => { if (server.some((m) => m.to === state.selected)) read(); };
+  return { watch, read, listed, unlisted };
+})();
 // the oldest held one is a "!" command whose request was out at a reload: it may have run
 const outBang = (name) => { const p = state.pending.find((x) => x.session === name && x.status === "held"); return !!p && p.tried && isBang(p.text); };
 // `behind`: they waited on a refused message. Each shows its reason; a "!" command says it was not run for that
@@ -4151,6 +4261,19 @@ function holdForWake(p) {
 // The first "reset" on a reconnected stream replaces the chat with the same tail, so it keeps the scroll state:
 // pinned stays at the bottom, a reader scrolled up keeps the message they were reading in place.
 const reopen = { timer: null, delay: 1000 };
+// another machine's stream that is down: "Opening" for as long as a tap is kept (address.js), asked again often meanwhile
+const farStream = { down: false, timer: null };
+const farStreamQuiet = () => {
+  if (!farStream.timer) return;
+  clearTimeout(farStream.timer); farStream.timer = null; SalaHost.opening(false);
+};
+const farStreamDown = () => {
+  if (farStream.down) return;
+  farStream.down = true;
+  SalaHost.opening(true);
+  farStream.timer = setTimeout(farStreamQuiet, SalaHost.KEEP_MS);
+};
+const farStreamUp = () => { farStreamQuiet(); farStream.down = false; };
 /* A page reads the sessions, the chat's marks, the board and the config on its stream's word, not on a timer (live.js, /api/stream): an open
    session's stream carries the topics too, and with none to stream (a list page, a session that sleeps or is gone) they come on a stream of
    their own. */
@@ -4202,7 +4325,8 @@ function openStream(s, { resume = false } = {}) {
   es.addEventListener("error", () => {
     if (state.es !== es) return;
     perfMark("stream:error", { state: es.readyState });
-    setConn("sse", true);
+    setConn("sse", true, es.remote ? SalaHost.KEEP_MS : undefined);
+    if (es.remote) farStreamDown();   // a restart there first: "Opening", and the pill only if it lasts
     if (es.readyState === EventSource.CLOSED) { window.SalaSignin?.check(); scheduleReopen(s.name); }   // no status here: an ended sign-in?
   });
   es.remote = !!s.host;
@@ -4376,7 +4500,7 @@ function scheduleReopen(name) {
   reopen.timer = setTimeout(async () => {
     reopen.timer = null;
     if (!stillDown()) return;
-    reopen.delay = Math.min(reopen.delay * 2, 15000);
+    reopen.delay = Math.min(reopen.delay * 2, farStream.timer ? 4000 : 15000);
     await refreshSessions();  // a relaunched session has a new pid: the read reselects it
     if (!stillDown()) return;
     const s = state.byName.get(name);
@@ -5907,15 +6031,16 @@ function restoreFromSignIn(kept) {
 }
 
 // "Reconnecting…" in the header while the stream or the API is unreachable; shown only if it lasts past 800 ms,
-// so a quick restart does not flash it
+// so a quick restart does not flash it (another machine's stream gives it the time a tap is kept: `after`)
 const connDown = new Set();
 let connTimer = null;
-function setConn(key, down) {
+function setConn(key, down, after = 800) {
   if (down) connDown.add(key); else connDown.delete(key);
+  if (key === "sse" && !down) farStreamUp();
   const pill = $("#shell-conn");
   if (!connDown.size) { clearTimeout(connTimer); connTimer = null; if (!pill.hidden) { pill.hidden = true; layoutHeader(); } return; }
   if (pill.hidden && !connTimer) {
-    connTimer = setTimeout(() => { connTimer = null; if (connDown.size) { pill.hidden = false; layoutHeader(); } }, 800);  // it takes room beside the name
+    connTimer = setTimeout(() => { connTimer = null; if (connDown.size) { pill.hidden = false; layoutHeader(); } }, after);  // it takes room beside the name
   }
 }
 
@@ -6398,6 +6523,7 @@ paintShellTip();
   if (wholeList) await lanes;
   const asked = wholeList ? await readList() : await loadSessionRows(window.SalaFirstRead && window.SalaFirstRead.rows);   // readList: a tab drawn above has asked already
   restoreHeld(asked);   // what a reload left held for a sleeping session comes back before the chat is drawn
+  movedAway.watch();
   const name = hashName();
   if (name) perfMark("restore", { session: name });
   if (bare) {

@@ -119,5 +119,6 @@ those of a typed `/compact`.
 
 While it types, the loop holds the pane's lock (`composer-locks/<pane id>` in the state directory). The shell's `tui_send`,
 which types sala's and other sessions' lines into a pane, takes the same lock, so a message never merges with `/compact`.
-Enter is pressed only when the box holds exactly `/compact`; text typed beside it at the terminal is neither sent nor cleared.
-A `/compact` the pane draws too late to be submitted is sala's own leftover: the next `tui_send` clears it.
+Enter is pressed only when the box holds exactly `/compact`, and text typed beside it at the terminal is never sent. A
+`/compact` that did not go in is taken out of the box, and the text beside it stays: at once, or, when the pane draws it late,
+at a later look within 15 minutes (the log then has `cleared`). `tui_send` treats a bare `/compact` like any unsent line.
