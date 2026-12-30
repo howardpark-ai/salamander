@@ -14,6 +14,7 @@
 #              job-failed still drops the marker; a refused job-ok keeps it and the next success tries again; no client: no marker
 #   set-alert  the two lines are written into an existing job's git file (and nothing else), idempotent, a pr repo through a worktree, refusals
 #   with_alert the text function: trailing blank lines, no trailing newline, another OnFailure=, missing sections
+#   resident   the resident units carry the project, OnFailure= and ExecStopPost=, and install.sh --web keeps the ok line's path right
 #   retry      a first failure posts nothing, marks `retrying` and schedules one start through systemd-run (a stub that logs its argv; `fire` runs the command it
 #              was given); the second failure posts; a success cancels; a retry that does not run the job, or that sala watch finds without an outcome, posts; no
 #              retry for exit 78, a system unit, a unit that is not oneshot, a table line with 0, an unreadable or malformed table, a systemd-run that fails, no
@@ -627,6 +628,27 @@ printf '#!/bin/sh\necho "$*" >> "$JA_T/uv.log"\necho "error: no lockfile (test)"
 [ "$(calls)" = 1 ] && [ "$(cut -f1,2 "$LOG")" = "$(printf 'job-failed\tenv3.service')" ] && grep -q 'runs under python3: error: no lockfile (test)' "$T/err" && ok "a uv that cannot run the project: the client runs once under python3, and the log says why" || bad "failing uv: calls $(calls), $(cat "$T/err")"
 rm -f "$HOME/.local/bin/uv"; in_checkout env2.service
 [ "$(calls)" = 1 ] && [ ! -s "$T/uv.log" ] && ok "a box with no uv: the client still runs, under python3" || bad "no uv: calls $(calls), $(cat "$T/err")"
+
+# ---- the resident units sala ships carry the alert lines (read from the files) -------------------------------------------------------------------------
+# Each names its project and the failure template in [Unit]; each closes on a clean stop, and all but tmux also start the template from ExecStopPost=
+# (before the ok line), since a unit that is restarted or stops by itself is not always seen by OnFailure=.
+section() { awk -v s="[$1]" '/^\[/ {on = ($0 == s); next} on' "$2"; }
+OK_LINE='ExecStopPost=-%h/salamander/bin/salamander job alert ok %n'
+FAIL_LINE='ExecStopPost=-/bin/sh -c '\''[ "$$SERVICE_RESULT" = success ] || systemctl --user start --no-block sala-job-failed@%n.service'\'''
+for u in systemd/sala-follow.service systemd/sala-cipoll.service web/contrib/sala-web.service web/contrib/sala-web-ttyd.service \
+         web/contrib/sala-peer-forward.service contrib/member/systemd/tmux.service contrib/member/systemd/sala-member-proxy.service; do
+    head=$(section Unit "$u"); posts=$(section Service "$u" | grep '^ExecStopPost=')
+    case $u in */tmux.service) want=$OK_LINE ;; *) want=$FAIL_LINE$'\n'$OK_LINE ;; esac
+    [ "$(printf '%s\n' "$head" | grep -c -x -F 'X-Project=sala/salamander')" = 1 ] && [ "$(printf '%s\n' "$head" | grep -c -x -F 'OnFailure=sala-job-failed@%n.service')" = 1 ] \
+        && [ "$posts" = "$want" ] && ok "$u: project, OnFailure= and ExecStopPost=" || bad "$u: [Unit] '$head' ExecStopPost '$posts'"
+done
+
+# install.sh --web writes the checkout's path into the ok line too
+( . "$ROOT/lib/webunits.sh"; XDG_CONFIG_HOME=$T/webcfg web_units_install "$ROOT" ) > /dev/null 2> "$T/err"
+case "$ROOT" in "$HOME"/*) wroot="%h/${ROOT#"$HOME"/}" ;; *) wroot=$ROOT ;; esac
+for u in sala-web.service sala-web-ttyd.service; do
+    grep -q -x -F "ExecStopPost=-$wroot/bin/salamander job alert ok %n" "$T/webcfg/systemd/user/$u" && ok "installed $u: the ok line runs this checkout's salamander" || bad "installed $u: $(grep '^ExecStopPost=' "$T/webcfg/systemd/user/$u") / $(cat "$T/err")"
+done
 
 echo "jobalert: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

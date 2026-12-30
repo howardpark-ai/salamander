@@ -4,6 +4,7 @@ After=network-online.target sala-web.socket sala-web-ttyd.service
 Wants=network-online.target
 X-Model-Lane=none
 X-Project=sala/salamander
+OnFailure=sala-job-failed@%n.service
 
 [Service]
 Type=simple
@@ -11,6 +12,8 @@ Environment=XDG_RUNTIME_DIR=%t
 ExecStart=/usr/bin/caddy run --config %E/sala-member/Caddyfile --adapter caddyfile
 Restart=on-failure
 RestartSec=5
+ExecStopPost=-/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || systemctl --user start --no-block sala-job-failed@%n.service'
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 
 [Install]
 WantedBy=default.target

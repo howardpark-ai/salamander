@@ -385,6 +385,8 @@ OnFailure=sala-job-failed@%n.service      # %n = the job's own unit name
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 ```
 
+The resident units sala ships (`sala-follow`, `sala-cipoll`, `sala-web`, `sala-web-ttyd`, `sala-peer-forward`, a member's `tmux` and `sala-member-proxy`) carry `X-Project=sala/salamander` and these two lines. All but `tmux` also have an `ExecStopPost=` before the `ok` line that starts the template when `$SERVICE_RESULT` is not `success`.
+
 - **A failed run** (any non-success: exit code, signal, timeout) starts the template `systemd/sala-job-failed@.service` for that unit. It runs
   `sala job alert failed UNIT`.
 - **The first failure is not reported.** The marker `failed/UNIT` in sala's state folder (`~/.local/state/salamander/failed/UNIT`) gets one line, the time
