@@ -168,7 +168,7 @@ def local_only() -> bool:
 def commands_ok(scope: Scope, session) -> bool:
     """Whether a peer's message to `session` may open a line with ! / or #, as one typed on this machine may: only the
     signed-in admin's request (peer_admin), and never to the chat session."""
-    return scope.get(ADMIN_MARK) is True and not SR.is_ref(session, chat_session())
+    return scope.get(ADMIN_MARK) is True and not SR.may_be_chat(session, chat_session())
 
 
 def typed_refused(text: str, longest: int = TYPED_MAX, commands: bool = False) -> str | None:

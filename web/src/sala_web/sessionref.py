@@ -66,6 +66,13 @@ def is_ref(s, ref: str) -> bool:
     return bool(ref) and (names_id(getattr(s, "agent_id", None) or "", ref) or bool(s.name) and s.name == ref)
 
 
+def may_be_chat(s, ref: str) -> bool:
+    """is_ref, and also `ref` as a former name or the conversation id of `s`. For whether a ! / # & line of `s` may run:
+    in doubt the session is the chat."""
+    return is_ref(s, ref) or bool(ref) and (ref in (getattr(s, "aliases", None) or ())
+                                            or ref == getattr(s, "session_id", None))
+
+
 def name_in(name: str, refs) -> bool:
     """Whether one of `refs` is the session name `name` (is_ref on the name alone: no id or id prefix matches)."""
     return any(is_ref(SimpleNamespace(name=name), ref) for ref in refs)

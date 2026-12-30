@@ -84,7 +84,7 @@ def send_core(st, settings):
         plain_only (another machine's typing): only into an empty prompt, never a dialog's key and never a box in shell
         mode; a box that holds text is refused with it, and Retry and Replace treat it as they do here."""
         text = MB.enter_safe(text)      # a trailing backslash would turn the Enter into a line break (every path below presses one)
-        if SR.is_ref(s, chat_session()):
+        if SR.may_be_chat(s, chat_session()):
             text = slashesc.escape(text)    # the chat page's words never run as a command
         try:
             ppid = await T.pane_pid(settings, pane)

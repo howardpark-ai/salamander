@@ -4,6 +4,8 @@ always did. All words here are invented."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from helpers_outbox_send import NAME, env, until  # noqa: F401  (env is a fixture)
@@ -12,6 +14,7 @@ from sala_web import peer_guard as PG
 from sala_web import slashesc
 
 MARK = chr(0x2800)
+SID = "11111111-2222-3333-4444-555555555555"
 SIGNS = ("!", "/", "#", "&")
 SHAPES = ("  {}demo", "{}demo alpha\nmore words", "some words\n  {}demo beta\nlast words")
 TEXTS = [shape.format(sign) for sign in SIGNS for shape in SHAPES]
@@ -39,6 +42,16 @@ def test_the_marked_text_passes_the_guard_and_reads_back_word_for_word(text):
 
 def test_every_line_break_starts_a_line():
     assert slashesc.escape("a\r\n!b\r#c") == f"a\r\n{MARK}!b\r{MARK}#c"
+
+
+@pytest.mark.parametrize("chat_ref", ["ada", "ada-before", "99999999", SID])
+def test_the_admin_runs_no_line_in_a_chat_set_up_under_any_of_its_names_and_ids(monkeypatch, chat_ref):
+    session = SimpleNamespace(name="ada", aliases=("ada-before",), agent_id="99999999-1111", session_id=SID)
+    admin = {PG.ADMIN_MARK: True}
+    monkeypatch.setenv("SALA_CHAT_SESSION", chat_ref)
+    assert not PG.commands_ok(admin, session)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "another")
+    assert PG.commands_ok(admin, session)
 
 
 @pytest.mark.parametrize("text", TEXTS)
