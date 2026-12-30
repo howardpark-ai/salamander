@@ -1166,7 +1166,8 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         records = [rec for _, rec in PM.open_of(root, session)]
         if not records:
             return
-        continued = {i for rec in records for i in rec.get("after") or []}      # naming a chain's newest closes the rest
+        # naming a chain's newest closes the rest
+        continued = {i for rec in records for i in rec.get("after") or []}
         answered = PM.answered(_fold(raw), records)
         newest = sorted((r for r in records if r["id"] not in continued), key=lambda r: r.get("opened_at") or 0)
         raise Unnamed([(rec, rec["id"] in answered) for rec in newest])
