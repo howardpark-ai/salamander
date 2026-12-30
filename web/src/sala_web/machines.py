@@ -45,6 +45,9 @@ The merge is stackshot's own, written again from its code so that the two pages 
   follow   the card's last line, from data: the coordinator (publisher), a machine listed in machines.toml (follows <run_on>, with its
            record's at_epoch), any other (self).
 
+A puller that stopped does not decide: where its machine.json is past online_minutes and older than sala's fresh
+reading of the machine, the card is shown by that reading (puller_outdated).
+
 The answer carries facts, not sentences: the page words them in its own language (static/machines.js). It holds no token, key or file
 path, and a failure reason has a NAME=value secret starred (schedules.redact).
 """
@@ -316,6 +319,15 @@ def puller_online(letter: str, packages: list[dict], m: Any, now: float, minutes
     return on if isinstance(on, bool) else True
 
 
+def puller_outdated(m: Any, listed: ListReading | None, now: float, minutes: float) -> bool:
+    """True when the puller of a machine has stopped (its machine.json's `checked` is past `minutes`) and sala's fresh
+    reading of the machine is newer than that. A record or a reading that is missing or has no time replaces nothing."""
+    if listed is None or not listed.fresh or listed.online is None or not isinstance(m, dict):
+        return False
+    at = _fact_epoch(m.get("checked"))
+    return at is not None and now - at > max(minutes * 60, listed.age or 0.0)
+
+
 def list_readings(s: Settings, now: float) -> dict[str, ListReading]:
     """name (case folded) -> sala's reading of it, from every `<live store>/<letter>/machines.json` the heartbeats wrote: per machine the newest `checked`, and
     versions from the newest entry that has any. A missing store or file reads as no reading."""
@@ -491,7 +503,10 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         # the newest reading under any of its names
         lr = min((listed[n] for n in names if n in listed), key=lambda r: r.age or 0.0, default=None)
         puller = puller_online(e.letter, packages, m, now, minutes)
-        own = list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else []
+        seen = packages
+        if puller_outdated(m, lr, now, minutes):   # sala's reading decides; an online machine's rows drop "offline"
+            puller, seen = None, [{**p, "machine_state": {}} for p in packages] if lr and lr.online else packages
+        own = list(fleet_rows(e.letter, publisher, seen).values()) if e.letter else []
         heard = puller is not None or isinstance(m, dict) or bool(own)
         graph = next((g for g in (health(s, n, now) for n in dict.fromkeys((filed, *sorted(names)))) if g), None)
         line = follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard, names)

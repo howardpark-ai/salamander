@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from starlette.testclient import TestClient
@@ -242,6 +243,70 @@ def test_the_tab_reads_online_minutes_from_the_settings_and_a_missing_live_store
         (w.live / "a").mkdir()
         (w.live / "a" / "machines.json").write_text("not json")
         assert M.list_readings(settings(w), w.now) == {}
+
+# ── a puller that stopped, beside sala's own newer reading ──────────
+NOW = 1_800_000_000   # whole seconds, so a record and a reading can be of one instant
+
+
+def puller_record(w, letter: str, fleet: str, age: float | None) -> None:
+    """The machine.json of `letter`, its `checked` `age` seconds before now; no `checked` at all for None."""
+    doc = machine_json(letter, fleet)
+    del doc["checked"]
+    if age is not None:
+        doc["checked"] = datetime.fromtimestamp(w.now - age, UTC).isoformat()
+    folder = w.state / "clients" / "fleet" / letter
+    folder.mkdir(exist_ok=True)
+    (folder / "machine.json").write_text(json.dumps(doc))
+
+
+def delta(record_age: float | None, reading_age: float = 30, reading: bool | None = True) -> dict:
+    """The answer for a world where versions.json says delta-box is offline, with its record and sala's reading so old."""
+    with world(now=NOW) as w:
+        puller_record(w, "d", "delta-box", record_age)
+        list_file(w, "a", [listed("delta-box", w.now, age=reading_age, online=reading)])
+        return collect(w)
+
+
+def test_a_puller_that_stopped_does_not_call_a_machine_offline_that_sala_reads_online():
+    d = delta(86400)
+    assert online(d, "delta-box") is True
+    assert rows(d, "delta-box") == [("claude code", "2.1.5", "latest", "2.1.5")]
+
+
+def test_the_same_holds_for_a_machine_whose_only_puller_reading_is_its_machine_json():
+    with world(now=NOW) as w:
+        puller_record(w, "c", "gamma-box", 86400)
+        silent = collect(w)
+        list_file(w, "a", [listed("gamma-box", w.now, online=True)])
+        read = collect(w)
+    assert online(silent, "gamma-box") is False and online(read, "gamma-box") is True
+
+
+def test_a_machine_that_sala_reads_offline_stays_offline():
+    assert online(delta(86400, reading=False), "delta-box") is False
+
+
+def test_a_running_puller_is_left_as_it_is_though_salas_reading_is_newer():
+    d = delta(300)
+    assert online(d, "delta-box") is False and rows(d, "delta-box")[0][2] == "offline"
+
+
+def test_a_record_newer_than_salas_reading_or_of_the_same_instant_is_not_replaced():
+    assert online(delta(700, reading_age=800), "delta-box") is False
+    assert online(delta(800, reading_age=800), "delta-box") is False
+    assert online(delta(801, reading_age=800), "delta-box") is True
+
+
+def test_without_a_time_a_record_or_a_current_reading_the_puller_stands():
+    assert online(delta(None), "delta-box") is False
+    assert online(delta(86400, reading_age=901), "delta-box") is False
+    assert online(delta(86400, reading=None), "delta-box") is False
+    with world(now=NOW) as w:
+        (w.state / "clients" / "fleet" / "d" / "machine.json").write_text("{not json")
+        list_file(w, "a", [listed("delta-box", w.now)])
+        unreadable = collect(w)
+    assert online(unreadable, "delta-box") is False
+
 
 # ── a failed update or setup ─────────────────────────────────────────────────
 def test_a_failed_setup_and_a_failed_update_are_lines_in_the_card_and_mark_it_and_only_the_latest_attempt_of_a_package_counts():
