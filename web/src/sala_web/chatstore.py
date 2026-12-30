@@ -1285,8 +1285,7 @@ def _ends_turn(d: dict) -> bool:
     """Whether the transcript line `d`, after a prompt, says that prompt's turn is over: an interrupt of it, or a user
     line that somebody sent and that starts a turn. A message taken up by a running turn is an attachment, and a hook's
     follow-up belongs to its turn: neither does."""
-    from . import chatthread as CTH      # not at the top: only a tap needs it
-    if CTH._from_cli(d) == "interrupt":
+    if CT._from_cli(d) == "interrupt":
         return True
     if d.get("type") != "user" or not d.get("origin"):
         return False

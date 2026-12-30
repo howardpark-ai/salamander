@@ -6,20 +6,19 @@ import contextlib
 import json
 import logging
 import os
-import re
 import socket
 import stat
 import sys
 import tempfile
-import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 
-from .appconst import (NAME_MAX, PREFS_AGENT_GROUPS, PREFS_BOOLS, PREFS_DEFAULTS, PREFS_LANGS, PREFS_LISTS, PREFS_MAX_GROUPS, SD_LISTEN_FDS_START, SHELL_HEIGHT_RANGE, UPLOAD_DIR_RE, UPLOAD_NAME_MAX_BYTES, UPLOAD_NAME_MAX_CHARS)
+from .appconst import (NAME_MAX, PREFS_AGENT_GROUPS, PREFS_BOOLS, PREFS_DEFAULTS, PREFS_LANGS, PREFS_LISTS, PREFS_MAX_GROUPS, SD_LISTEN_FDS_START, SHELL_HEIGHT_RANGE)
 from .config import Settings, app_origins
+from .uploadname import safe_upload_name, valid_file_ref      # noqa: F401 - the routes take them from here
 
 
 def _systemd_listen_fd() -> int | None:
@@ -95,30 +94,6 @@ def link_compat_sockets(settings: Settings, own: Path) -> list[tuple[Path, Path]
     return made
 
 
-def _safe_char(ch: str) -> bool:
-    return ch in "._-" or (ch.isascii() and ch.isalnum()) or (not ch.isascii() and (ch.isalpha() or ch.isdecimal()))
-
-
-def safe_upload_name(raw: str) -> str:
-    """A file name made safe to store and to paste into a pane unquoted: no path part, no control character, only
-    letters (non-ASCII ones too), digits, dot, dash and underscore; whitespace and every other character become an
-    underscore (runs of them one), runs of dots one dot, no leading dot, 120 characters and 240 bytes at most with the
-    extension kept, never empty ("file")."""
-    name = unicodedata.normalize("NFC", raw or "")
-    name = re.split(r"[/\\]", name)[-1]
-    name = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
-    name = "".join(ch if _safe_char(ch) else "_" for ch in name)
-    name = re.sub(r"_{2,}", "_", re.sub(r"\.{2,}", ".", name)).lstrip(".")
-    stem, dot, ext = name.rpartition(".")
-    if not dot or len(ext) > 20:  # no extension, or a tail too long to be one: cut the whole name
-        stem, ext = name, ""
-    else:
-        ext = "." + ext
-    while stem and (len(stem) + len(ext) > UPLOAD_NAME_MAX_CHARS or len((stem + ext).encode()) > UPLOAD_NAME_MAX_BYTES):
-        stem = stem[:-1]
-    return (stem + ext).lstrip(".") or "file"
-
-
 def image_type_of(data: bytes) -> str | None:
     """The image type (a key of appconst.IMAGE_TYPES) the first bytes are of, or None."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -130,13 +105,6 @@ def image_type_of(data: bytes) -> str | None:
     if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
         return "image/webp"
     return None
-
-
-def valid_file_ref(ref: str) -> bool:
-    """"<32 hex>/<name>" with a name that safe_upload_name() could have made: nothing else is a stored file."""
-    folder, sep, name = ref.partition("/")
-    return bool(sep and UPLOAD_DIR_RE.fullmatch(folder) and name and safe_upload_name(name) == name
-                and ".." not in name and "/" not in name)
 
 
 def _err(status: int, msg: str, **more: object) -> JSONResponse:
