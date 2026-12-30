@@ -475,6 +475,45 @@ def _row_names(m: dict) -> set[str]:
     return {str(m.get(k)).lower() for k in ("name", "hostname", "ssh") if m.get(k)}
 
 
+def unlisted_nodes(status: dict | None, machines: list[dict], also: dict | None = None) -> list[dict]:
+    """The tailnet's devices that no entry is (retired ones included, so a retired machine never comes back as new), phones and tablets among them, by name:
+    {name, os, tags, shared, online, last_seen}. An entry claims a node by address or DNS label, and by OS hostname when the node is offline (an old
+    registration) or no other node has reached the entry (a second machine that is online under the same hostname is one of its own). `shared` is a node of
+    another tailnet or user. `machines` and `also` are `machine_list`'s, `status` `tailnet_status()`; [] with no reading."""
+    if not isinstance(status, dict):
+        return []
+    peers = status.get("Peer")
+    nodes = [n for n in [status.get("Self"), *(peers.values() if isinstance(peers, dict) else [])] if isinstance(n, dict)]
+    entries = [(m["retired"], _row_names(m) | (also or {}).get(m["name"].casefold(), set()), _addresses(m["addresses"])) for m in machines]
+    addresses = set().union(*(a for _, _, a in entries))
+
+    def label(node: dict) -> str:
+        return str(node.get("DNSName") or "").split(".")[0].lower()
+
+    def direct(node: dict, names: set[str], theirs: set[str]) -> bool:
+        return bool(theirs & _addresses(node.get("TailscaleIPs"))) or label(node) in names
+
+    reached = [any(direct(n, names, theirs) for n in nodes) for _, names, theirs in entries]
+    suffix = str(status.get("MagicDNSSuffix") or "").strip(".").lower()
+    out = []
+    for n in nodes:
+        if addresses & _addresses(n.get("TailscaleIPs")):
+            continue
+        host = str(n.get("HostName") or "").lower()
+        online = n.get("Online") is True or n is status.get("Self")
+        if any(label(n) in names or host in names and (retired or not online or not hit) for (retired, names, _), hit in zip(entries, reached, strict=True)):
+            continue
+        name = label(n) or host
+        if not name:
+            continue
+        _, _, domain = str(n.get("DNSName") or "").strip(".").lower().partition(".")
+        tags = n.get("Tags")
+        out.append({"name": name, "os": str(n.get("OS") or ""), "tags": [str(t) for t in tags] if isinstance(tags, list) else [],
+                    "shared": n.get("ShareeNode") is True or bool(suffix and domain and domain != suffix),
+                    "online": online, "last_seen": None if online else _epoch(n.get("LastSeen"))})
+    return sorted(out, key=lambda d: d["name"])
+
+
 def cap_versions(d) -> dict:
     """`versions` as the contract has it: text to text, empty values dropped, at most MAX_VERSIONS entries (the first ones)."""
     out: dict[str, str] = {}

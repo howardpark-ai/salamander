@@ -378,3 +378,25 @@ def test_another_open_tab_redraws_in_the_saved_order(served, browser, monkeypatc
         browser.evaluate("""(async () => { await fetch("api/prefs", { method: "PUT", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ machineOrder: ["beta-box", "alpha-box"] }) }); new BroadcastChannel("sala-machine-order").postMessage("saved"); return ""; })()""")
         wait(browser, f'{NAMES_NOW} === JSON.stringify({json.dumps(SWAPPED)})', "the other tab's order")
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_new_devices_show_and_long_unseen_ones_are_folded(served, browser, monkeypatch, size):
+    from sala_web import machines as M
+    with fleet(served, monkeypatch):
+        def node(name, **more):
+            return {"HostName": name, "DNSName": name + ".example.invalid.", "OS": "linux", "Online": True, **more}
+        gone = {"Online": False, "LastSeen": "2020-01-01T00:00:00Z"}
+        status = {"Peer": {"1": node("new-box"), "2": node("gamma-box", **gone), "3": node("a-phone", OS="iOS")}}
+        monkeypatch.setattr(M._machines_lib(), "tailnet_status", lambda *a, **k: status)
+        open_tab(served, browser, size)
+        got = browser.evaluate("""({
+          grid: [...document.querySelectorAll("#mc-grid .mc-name")].map((n) => n.textContent),
+          fresh: [...document.querySelectorAll("#mc-new .mc-card")].map((c) => [c.querySelector(".mc-name").textContent, c.querySelector(".mc-nr").textContent]),
+          open: document.querySelector("#mc-old").open,
+          old: [...document.querySelectorAll("#mc-old-grid .mc-name")].map((n) => n.textContent),
+          wide: document.documentElement.scrollWidth > window.innerWidth,
+        })""")
+    assert "gamma-box" not in got["grid"] and "beta-box" in got["grid"]
+    assert got["fresh"] == [["a-phone", "new, not set up"], ["new-box", "new, not set up"]]
+    assert got["open"] is False and got["old"] == ["gamma-box"] and not got["wide"]

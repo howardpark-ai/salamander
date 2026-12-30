@@ -1,6 +1,6 @@
 "use strict";
 /* The Overview's Machines tab (/machines): the machines with the versions each runs and how it stays current, as api/machines reports
-   them (machines.py). It shows stackshot's LAST reading: nothing here asks GitHub or a machine, and the footer says how old the reading
+   them (machines.py), then the tailnet's devices no machine file names, and under a closed fold those not seen for long. It shows stackshot's LAST reading: nothing here asks GitHub or a machine, and the footer says how old the reading
    is ("updated 4 min ago"). The tab reads when it opens (app.js calls machines.start()), when Reload is pressed, and, while it is open,
    when the window is shown again or another tab of this browser saved a new order; the one timer only re-words the footer's age (no request). When the source is missing the tab says "No reading yet".
    `el` and `apiFetch` come from app.js (used at call time). Everything else stays in this closure. */
@@ -197,7 +197,9 @@ function headKey(e, card) {
   saveOrder(card.parentElement);
   e.currentTarget.focus();
 }
-function headRow(c, card) {
+/* `fixed`: a folded card and a new device keep their place, so their head takes no drag */
+function headRow(c, card, fixed) {
+  if (fixed) return el("div", { class: "mc-head mc-fixed" }, el("b", { class: "mc-name", text: c.name }), statusLine(c));
   const head = el("div", { class: "mc-head", tabindex: "0", role: "button", title: tl("mc.move.tip"),
     "aria-label": tl("mc.move.label", { name: c.name }), "aria-keyshortcuts": "ArrowUp ArrowDown" },
     el("b", { class: "mc-name", text: c.name }), statusLine(c));
@@ -209,6 +211,7 @@ function headRow(c, card) {
   return head;
 }
 
+const unseenLine = (at) => el("div", { class: "mc-unseen", text: tl("mc.fold.since", { date: DAY.format(new Date(at * 1000)) }) });
 function machineCard(c) {
   const follow = followWords(c.follow);
   const short = !c.rows.length && !c.alerts.length && !c.health;   // nothing recorded: the card is one short row
@@ -217,7 +220,18 @@ function machineCard(c) {
     ...c.alerts.map(failLine),
     el("div", { class: "mc-fl", title: follow.tip || null, text: follow.text }),
     healthBlock(c.health));
-  card.prepend(headRow(c, card));
+  if (c.unseen != null) card.append(unseenLine(c.unseen));
+  card.prepend(headRow(c, card, c.unseen != null));
+  return card;
+}
+/* a tailnet device no machine file names */
+function newCard(d) {
+  const facts = [d.os, ...d.tags, d.shared ? tl("mc.new.shared") : ""].filter(Boolean).join(" · ");
+  const card = el("div", { class: "mc-card mc-new", "data-machine": d.name },
+    el("div", { class: "mc-nr", text: tl("mc.new.line") }),
+    facts ? el("div", { class: "mc-fl", text: facts }) : null,
+    d.unseen != null ? unseenLine(d.unseen) : null);
+  card.prepend(headRow(d, card, true));
   return card;
 }
 
@@ -244,16 +258,26 @@ function render() {
   const d = mc.data;
   if (!d) {
     grid.replaceChildren();
+    $in("#mc-new").replaceChildren();
+    $in("#mc-old").toggleAttribute("hidden", true);
     $in("#mc-none").hidden = true;
     $in("#mc-upd").textContent = "";
     return;
   }
   const m = d.machines;
-  if (window.SalaV3Rail) SalaV3Rail.count("machines", m.ok ? m.cards.length : NaN);   // and the sidebar row's
+  const all = m.ok ? [...m.cards.map((c) => [c, machineCard]), ...(m.new || []).map((d) => [d, newCard])] : [];
+  const here = all.filter(([c]) => c.unseen == null), old = all.filter(([c]) => c.unseen != null);
+  if (window.SalaV3Rail) SalaV3Rail.count("machines", m.ok ? here.length : NaN);   // and the sidebar row's
   const none = $in("#mc-none");
   none.hidden = m.ok;
   none.textContent = m.ok ? "" : tl("mc.noReading");
-  grid.replaceChildren(...(m.ok ? m.cards.map(machineCard) : []));
+  const made = (list, fresh) => list.filter(([, make]) => (make === newCard) === fresh).map(([c, make]) => make(c));
+  grid.replaceChildren(...made(here, false));   // the grid holds the movable cards alone: saveOrder reads its children
+  $in("#mc-new").replaceChildren(...made(here, true));
+  const fold = $in("#mc-old");
+  fold.toggleAttribute("hidden", !old.length);
+  fold.querySelector("summary").textContent = old.length ? tl("mc.fold.title", { days: m.foldDays, n: old.length }) : "";
+  $in("#mc-old-grid").replaceChildren(...old.map(([c, make]) => make(c)));
   showAge();
 }
 

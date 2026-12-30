@@ -18,6 +18,9 @@ Sources (all read-only; a missing or unreadable one makes the tab say "no readin
   machine-follow/<host>.json      when each one last followed (at_epoch), written by machine-follow.
   machine-health/<name>.json      each machine's CPU and memory readings (lib/machinehealth.py, docs/machine-health.md).
 
+The list is compared with this box's tailnet reading: a device no machine file names is listed as new (`new`, phones and tablets included; a
+retired machine never), and a machine or new device offline for FOLD_DAYS carries `unseen`, which the page folds away.
+
 WHICH machines there are, with their names and letters, comes from sala's own list of the fleet, `machine_list()` in lib/machines.py (the fleet names
 file, and beside it the candidates, ssh and host-record files, with the follow list: the machines registry the CLI's `sala machines` prints). A
 retired machine (its letter reserved in the names file) is no card and is not counted (lib/machines.py `shown`); a machine the list knows by name alone, with
@@ -205,15 +208,21 @@ def health(s: Settings, names: list[str], now: float) -> dict | None:
     return _health_lib().view(dict(base, points=sorted(points, key=lambda p: p[0])), now)
 
 
-def machine_list(s: Settings, also: dict | None = None) -> list[dict]:
+def tailnet() -> dict | None:
+    """This box's tailnet reading (lib/machines.py `tailnet_status`); None when there is none."""
+    lib = _machines_lib()
+    return lib.tailnet_status(TAILNET_TIMEOUT_S) if lib else None
+
+
+def machine_list(s: Settings, also: dict | None = None, status: Any = ...) -> list[dict]:
     """The fleet's machines as sala's registry reads them (lib/machines.py `machine_list`) from the files this
-    app is set to read, with this box's tailnet reading so one machine under two names is one entry (`also`
-    is filled with each one's names); [] when the module is missing."""
+    app is set to read, with this box's tailnet reading (`status`, None for none; read here when not given) so one machine
+    under two names is one entry (`also` is filled with each one's names); [] when the module is missing."""
     lib = _machines_lib()
     if lib is None:
         return []
     try:
-        status = lib.tailnet_status(TAILNET_TIMEOUT_S)
+        status = tailnet() if status is ... else status
         return lib.machine_list(s.fleet_names_file, s.follow_machines_file, status=status, also=also)
     except Exception:
         return []
@@ -482,6 +491,47 @@ def list_readings(s: Settings, now: float) -> dict[str, ListReading]:
     return out
 
 
+# ---- the list against the tailnet --------------------------------------------------------------------------------------
+
+FOLD_DAYS = 30   # a machine or device offline this long goes under the page's folded line
+
+
+def _unseen(online: bool | None, last_seen: float | None, now: float) -> float | None:
+    """When it was last seen, for one long enough offline to be folded away; None for any other."""
+    return last_seen if online is not True and last_seen and now - last_seen >= FOLD_DAYS * 86400 else None
+
+
+Seen = dict[str, tuple[bool | None, float | None]]   # name (case folded) -> (online, last seen)
+
+
+def tailnet_seen(status: dict | None, listed: list[dict], also: dict, now: float) -> Seen:
+    """name (case folded) -> (online, last seen) as the tailnet knows each listed machine."""
+    lib = _machines_lib()
+    if lib is None or status is None:
+        return {}
+    read = lib.add_readings(listed, status, now, lib.self_names(), also=also)
+    return {m["name"].casefold(): (m["online"], m["last_seen"]) for m in read}
+
+
+def card_unseen(names: set[str], online: bool | None, seen: Seen, now: float) -> float | None:
+    got = [seen[n] for n in names if n in seen]
+    if any(on for on, _ in got):
+        return None
+    return _unseen(online, max((at for _, at in got if at), default=None), now)
+
+
+def new_devices(s: Settings, status: dict | None, listed: list[dict], also: dict, known: set[str],
+                now: float) -> list[dict]:
+    """The tailnet's devices that are no listed machine and go by none of the `known` names. None while the names file
+    cannot be read: it is the record of the retired machines, which would otherwise come back as new."""
+    lib = _machines_lib()
+    if lib is None or not lib.names_rows(s.fleet_names_file):
+        return []
+    return [{**{k: d[k] for k in ("os", "tags", "shared", "online")}, "name": _text(d["name"]),
+             "unseen": _unseen(d["online"], d["last_seen"], now)}
+            for d in lib.unlisted_nodes(status, listed, also) if d["name"].casefold() not in known]
+
+
 # ---- the machine cards (stackshot render.py fleet_card, machine_alerts) ----------------------------------------------
 
 def _behind(installed: str, latest: Any) -> bool:
@@ -605,7 +655,7 @@ def _list_rows(rows: list[dict], listed: ListReading | None) -> list[dict]:
 
 
 def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], publisher: str, publisher_name: str,
-                     listed_machines: list[dict], also: dict) -> dict:
+                     listed_machines: list[dict], also: dict, status: dict | None = None) -> dict:
     doc = _json(s.stackshot_state / "site" / "versions.json")
     if not isinstance(doc, dict):
         return {"ok": False, "ts": None, "cards": []}   # stackshot has not written the machines' versions
@@ -613,10 +663,14 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
     follow = _toml(s.follow_machines_file)
     server = server_commit(s.stackshot_state)
     listed = list_readings(s, now)
+    seen = tailnet_seen(status, listed_machines, also, now)
     minutes = online_minutes(toml)
     lib = _machines_lib()
     shown = lib.shown(listed_machines, s.fleet_names_file) if lib else []
     listed_names = {x["letter"]: x["name"] for x in shown if x.get("letter")}
+    retired = {x.get("letter") for x in listed_machines if x.get("retired")} - set(listed_names)
+    # the names no new device may go by: what a retired letter's fleet state still says, and below every card's own
+    known = {n.casefold() for letter, n in _fleet_state_names(s).items() if letter in retired}
     cards = []
     for e in order:
         own_state = e.letter and not e.stale_state
@@ -638,10 +692,13 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         own = list(fleet_rows(e.letter, publisher, packages, online if outdated else None).values()) if e.letter else []
         heard = puller is not None or isinstance(m, dict) or bool(own)
         line = follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard, names)
+        known |= names
         cards.append({"name": e.name, "online": online, "alert": bool(alerts),
+                      "unseen": card_unseen(names, online, seen, now),
                       "rows": _list_rows(own, lr), "alerts": alerts, "follow": line,
                       "health": health(s, ordered, now)})
-    return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
+    return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards,
+            "foldDays": FOLD_DAYS, "new": new_devices(s, status, listed_machines, also, known, now)}
 
 
 # ---- the answer ------------------------------------------------------------------------------------------------------
@@ -655,8 +712,9 @@ def collect(s: Settings, toml: dict | None = None, now: float | None = None,
     now = datetime.now(timezone.utc).timestamp() if now is None else now
     publisher = _text((toml.get("fleet") or {}).get("publisher_letter")) or "a"
     also: dict = {}
-    listed = machine_list(s, also)
+    status = tailnet()
+    listed = machine_list(s, also, status)
     order = in_saved_order(one_per_install(s, card_order(s, listed, also), listed, now), saved_order or [])
     publisher_name = next((e.name for e in order if e.letter == publisher), "")
-    machines = machines_section(s, toml, now, order, publisher, publisher_name, listed, also)
+    machines = machines_section(s, toml, now, order, publisher, publisher_name, listed, also, status)
     return {"generated": now, "tzLabel": TZ.label(), "updated": machines.get("ts"), "machines": machines}   # the footer's reading: the versions file's time
