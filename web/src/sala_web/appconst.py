@@ -62,4 +62,6 @@ TAKE_BACK_STILL_THERE = ("this was taken back, but it may still be in the termin
                          "as it is; Enter there would send it, and no new message goes in until that line is empty; check the terminal")
 TAKE_BACK_STRAY = ("this was in the terminal's input line after the take-back and is none of the messages taken back; it was not sent; "
                    "check it, then Edit to send it")
+# characters of one message: the outbox keeps no more, and the owner types no more from another machine
+TEXT_MAX = 200_000
 BOX_MAX = 20_000     # the pane's input text that Replace names back, between machines

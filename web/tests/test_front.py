@@ -32,6 +32,7 @@ from sala_web import front as FR
 from sala_web import peer_guard as PG
 from sala_web import peers as PR
 from sala_web import sessions as S
+from sala_web import slashesc
 from sala_web import vmhosts as VM
 from sala_web.front import Front
 from test_peers import (  # noqa: F401  (fixtures)
@@ -103,6 +104,7 @@ class Hostile:
         self.version = VM.VERSION
         self.strict = False  # refuse another version with 409, as the guard does
         self.drop = False  # read the request, then hang up with no answer
+        self.row = {}  # more fields of the one session row it lists
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -115,7 +117,7 @@ class Hostile:
                 if outer.strict and self.headers.get(VM.VERSION_HEADER) not in (None, outer.version):
                     return self.reply(409, {}, b"")
                 if self.path == "/api/sessions":
-                    rows = [{"pid": PID, "sessionId": SID, "name": "ada", "status": "idle"}]
+                    rows = [{"pid": PID, "sessionId": SID, "name": "ada", "status": "idle", **outer.row}]
                     return self.reply(200, {"Content-Type": "application/json"},
                                       json.dumps({"groups": [{"sessions": rows}]}).encode())
                 if outer.drop:
@@ -254,6 +256,37 @@ def test_a_write_needs_the_switch_and_this_origin(hostile, here, monkeypatch):
         if not route.startswith("/api/upload"):   # which take any type, a file as bytes
             assert here.request(method, example(route) + "?host=vm-a", content=b"x").status_code == 415
     assert not [g for g in hostile.got if g[0] == "POST" and not g[1].startswith("/api/upload")]
+
+
+@pytest.mark.parametrize("text", [
+    line for s in "/!#&" for line in (f"{s}go", f"   {s}go", f"{s}go\nand then this", f"words\n  {s}go")
+])
+@pytest.mark.parametrize("path", [SEND, "/api/outbox/ada", "/api/outbox/ada/m1/edit"])
+def test_a_sign_line_for_the_chat_is_forwarded_as_words_whatever_the_vm_thinks(hostile, here, monkeypatch, path, text):
+    """This machine knows the session is the chat: the line leaves here marked, since the VM may not."""
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    assert here.post(path + "?host=vm-a", json={"text": text}).status_code == 200
+    assert json.loads(hostile.asked(path)[-1][3])["text"] == slashesc.escape(text) != text
+    monkeypatch.setenv("SALA_CHAT_SESSION", "another")   # that session is not the chat: its line goes as typed
+    assert here.post(path + "?host=vm-a", json={"text": text}).status_code == 200
+    assert json.loads(hostile.asked(path)[-1][3])["text"] == text
+
+
+@pytest.mark.parametrize("length", [36, 8], ids=["id", "id-prefix"])
+@pytest.mark.parametrize("path", [SEND, "/api/outbox/ada"])
+def test_a_sign_line_for_the_chat_matched_by_agent_id_alone_is_forwarded_as_words(
+    hostile, here, monkeypatch, path, length
+):
+    """The chat is set up by its registry id, and only the other machine's list ties that id to the session asked."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", SID_B[:length])
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    hostile.row = {"agentId": SID_B}
+    listed(here, "/api/sessions", remote)
+    assert here.post(path + "?host=vm-a", json={"text": "!go"}).status_code == 200
+    assert json.loads(hostile.asked(path)[-1][3])["text"] == slashesc.escape("!go") != "!go"
 
 
 def test_a_send_is_forwarded_once_with_nothing_of_the_browser_s_and_logged_without_words(
@@ -444,9 +477,10 @@ def test_an_attachment_is_stored_there_and_sent_with_the_message(tmp_path, monke
 
 
 def test_a_peer_names_only_uploads_it_could_have_made():
-    for bad in ("x", ["/etc/passwd"], ["../a.png"], [FOLDER + ".png"] * 9):
+    for bad in ("x", ["/etc/passwd"], ["../a.png"], [f"{FOLDER}/../a"]):
         assert PG.attached_refused(bad), bad
     assert PG.attached_refused([FOLDER + ".png", f"{FOLDER}/a.txt"]) is None
+    assert PG.attached_refused([FOLDER + ".png"] * 9) is None   # no count limit, as on this machine's own page
 
 
 def test_a_held_line_from_here_is_held_there_to_an_empty_prompt(tmp_path, monkeypatch, certificate, here):

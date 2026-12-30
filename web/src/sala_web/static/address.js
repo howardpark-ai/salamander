@@ -286,6 +286,17 @@ window.SalaHost = SalaHost;
      view when a chat session is configured (`chat`), else the Overview. */
   const fallback = (chat) => (V3 && chat === true ? "#chat" : "#overview");
 
+  /* The saved view `last` (salaweb.lastView3) as a launch with none of its own reopens it, "" for none (it opens
+     fallback()); app.js and chatboot.js ask here. With a chat session `chat` ("name" or "name@host"): the Android app
+     reopens nothing, so an app start is the chat (coming back to the app loads nothing: the page stays); and a saved
+     plain view of the chat session, under its name with or without the machine, is the chat view. */
+  const reopened = (last, chat) => {
+    if (!V3 || !chat) return last;
+    if (/\bsalaapp\//.test(ua)) return "";
+    const m = /^#s=([^&]*)/.exec(last), name = m ? decode(m[1]) : "";
+    return name === chat || name === SalaHost.bare(chat) || SalaHost.bare(name) === chat ? "#chat" : last;
+  };
+
   // with data-pages: the view of one of this page's own addresses (never the bare root), whatever its query; null otherwise. A document at one
   // inside the board's frame is this app inside itself (app.js boardSync)
   function own(at) {
@@ -379,8 +390,8 @@ window.SalaHost = SalaHost;
   const messageOf = (hash) => { const m = /^#m=([^&]+)$/.exec(hash || ""); return m ? decode(m[1]) : null; };
   let pushed = messageOf(location.hash);
 
-  window.SalaAddress = { path, read, here, own, url, watch, fallback, board: BOARD, named: (fn) => { named = fn; },
-    messageOf, takeMessage: () => { const id = pushed; pushed = null; return id; } };
+  window.SalaAddress = { path, read, here, own, url, watch, fallback, reopened, board: BOARD,
+    named: (fn) => { named = fn; }, messageOf, takeMessage: () => { const id = pushed; pushed = null; return id; } };
 
   // data-pages at an address from before the move (under the app's root): the page's own address takes its place. A front server that passes both on
   // alike leaves nothing for the server to tell them apart by

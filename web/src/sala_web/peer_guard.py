@@ -36,30 +36,32 @@ from starlette.routing import Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import owner as OW
+from . import sessionref as SR
 from . import vmhosts as VM
 from .appconst import UPLOAD_RE
 from .apphelpers import valid_file_ref
-from .config import sala_setting
+from .config import chat_session, sala_setting
 
 HEADER = "x-sala-peer-key"
 # two, so a second machine's key is added while the first keeps its own
 KEY_FILE_ENVS = ("SALA_PEER_KEY_FILE", "SALA_PEER_KEY_FILE_2")
 SCOPE_MARK = "sala.peer"
+ADMIN_MARK = "sala.peer.admin"  # served (CHAT) for the signed-in address ADMIN_ENV names
 WS_POLICY_CLOSE = 1008
 SEND_ENV = "SALA_PEER_SEND"  # typing into a session, for both ends; off unless set
 SEND = (
     "POST",
     "/api/s/{pid:int}/send",
-)  # the one write, allowed only while SEND_ENV is on (routes_send.py holds a peer to plain text)
+)  # the one write, allowed only while SEND_ENV is on (routes_send.py: plain text but from the admin, commands_ok)
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
 LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
-TYPED_MAX = 4000
-ATTACHED_MAX = 8  # pictures and files together in one message from another machine
-# a line that opens with one of these is a command of the program and not words to the session: a shell command, a
-# settings command, a memory
-# write, a task sent elsewhere
+TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
+# a message that opens with one of these is a command of the program and not words to the session: a shell command, a
+# settings command, a memory write, a task sent elsewhere. On a later line it is plain text, so the start alone is
+# judged
 _COMMAND_MARKS = ("!", "/", "#", "&")
+_SIGNS = ("!", "/", "#")  # of those, what the admin types on a session's page as on this machine's own (commands_ok)
 # alone at the prompt, the program takes these as its exit command
 _EXIT_WORDS = ("exit", "quit", ":q", ":q!", ":wq", ":wq!")
 # the tags the program writes around its own words. A session takes them for the program's, and the transcript reader
@@ -139,6 +141,8 @@ CHAT_VIEW: dict[tuple[str, str], tuple[str, ...]] = {
 }
 CHAT.update({asked: Route("json", asked[0] == "POST") for asked in CHAT_VIEW})
 OWNERS_ENV = "SALA_PEER_OWNER_EMAILS"  # who the asking machine's signed-in account must be; else SALA_OWNER_EMAILS
+# the one address whose ! / # commands are taken, of those OWNERS_ENV lets in; unset or empty: nobody's
+ADMIN_ENV = "SALA_PEER_ADMIN_EMAIL"
 
 log = logging.getLogger("sala_web.peer_guard")
 
@@ -161,11 +165,20 @@ def local_only() -> bool:
     return sala_setting(LOCAL_ENV).strip().lower() in ("1", "true", "on", "yes")
 
 
-def typed_refused(text: str) -> str | None:
-    """Why `text` may not be typed into a session from another machine, or None."""
+def commands_ok(scope: Scope, session) -> bool:
+    """Whether a peer's message to `session` may start with ! / or #, as one typed on this machine may: only the
+    signed-in admin's request (peer_admin), and never to the chat session."""
+    return scope.get(ADMIN_MARK) is True and not SR.may_be_chat(session, chat_session())
+
+
+def typed_refused(text: str, longest: int = TYPED_MAX, commands: bool = False, chat: bool = False) -> str | None:
+    """Why `text` may not be typed into a session from another machine, or None. A caller passes TEXT_MAX as `longest`
+    only for a request the guard took with the owner's address (CHAT). `commands`: commands_ok's answer. `chat`:
+    SR.may_be_chat as this machine judges it, never as the asker says: sendcore.py asks the same and types such a
+    message behind its mark (slashesc.py), so no sign refuses it."""
     if not text.strip():
         return "nothing to send"
-    if len(text) > TYPED_MAX:
+    if len(text) > longest:
         return "the text is too long"
     if any(not (c.isprintable() or c in "\n\t ") for c in text):  # a control character can press a key in the terminal
         return "the text holds a control character"
@@ -179,8 +192,9 @@ def typed_refused(text: str) -> str | None:
         return "the text may not start with ["
     if text.strip().isdigit():  # a lone number can answer a prompt that appears as it is typed
         return "a number alone is not sent"
-    if any(line.lstrip().startswith(_COMMAND_MARKS) for line in text.split("\n")):
-        return "a line may not start with ! / # or &"
+    marks = tuple(m for m in _COMMAND_MARKS if not (commands and m in _SIGNS))
+    if not chat and text.lstrip().startswith(marks):
+        return "the text may not start with ! / # or &"
     if text.strip().lower() in _EXIT_WORDS:
         return "that word ends the session"
     return None
@@ -191,8 +205,6 @@ def attached_refused(names: object) -> str | None:
     if not isinstance(names, list) or not all(
             isinstance(n, str) and (UPLOAD_RE.fullmatch(n) or valid_file_ref(n)) for n in names):
         return "bad upload names"
-    if len(names) > ATTACHED_MAX:
-        return f"at most {ATTACHED_MAX} attachments in one message"
     return None
 
 
@@ -215,6 +227,13 @@ def peer_owner(headers: Headers) -> bool:
     listed = listed or OW.owners() or frozenset()
     sent = headers.getlist(VM.USER_HEADER)
     return len(sent) == 1 and sent[0].strip().lower() in listed
+
+
+def peer_admin(headers: Headers) -> bool:
+    """The account signed in at the asking machine is the address ADMIN_ENV names here. None named: nobody is."""
+    admin = sala_setting(ADMIN_ENV).strip().lower()
+    sent = headers.getlist(VM.USER_HEADER)
+    return bool(admin) and len(sent) == 1 and sent[0].strip().lower() == admin
 
 
 def _loopback(host: str) -> bool:
@@ -293,7 +312,10 @@ class PeerGuard:
                     query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
                     if any(k not in CHAT_VIEW[asked] for k, _ in query):
                         return 403
-                return None if VM.serves(version, entry.since) else 409
+                if not VM.serves(version, entry.since):
+                    return 409
+                scope[ADMIN_MARK] = peer_admin(headers)
+                return None
         return 403
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -302,6 +324,7 @@ class PeerGuard:
             await self.app(scope, receive, send)
             return
         scope.pop(SCOPE_MARK, None)
+        scope.pop(ADMIN_MARK, None)
         headers = Headers(scope=scope)
         if HEADER not in headers:
             await self.app(scope, receive, send)

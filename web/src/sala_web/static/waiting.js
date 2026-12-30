@@ -36,7 +36,8 @@
   const isSlash = (text) => /^\s*\//.test(String(text || ""));
   // whether `text` sent to session `name` runs as a command there: the chat session takes it as words (the server types it so)
   // `s`: the session's row when the caller has one
-  const isCommand = (name, s, text) => isSlash(text) && !(s ? s.chat === true : name === chatSessionName());
+  const isChat = (name, s) => (s ? s.chat === true : name === chatSessionName());
+  const isCommand = (name, s, text) => isSlash(text) && !isChat(name, s);
   const STUCK_TRIES = 4;   // outbox.py STUCK_TRIES: a held message that failed this often says why it is not sent
   // the one line that says why, by the server's reason (outbox.py REASONS; "ahead" is no failed try)
   const STUCK_WHY = { asleep: "app.wait.why.asleep", gone: "app.wait.why.gone", pane: "app.wait.why.pane", tmux: "app.wait.why.tmux",
@@ -61,7 +62,7 @@
   const isReadyTap = (p) => isReadyTapText(p.sent || p.text);
 
   // a message that waits to be read: any bubble of this page but a failed one and a "!" command's (which nothing reads as a message)
-  const waits = (p) => p.status !== "failed" && !isBang(p.text);
+  const waits = (p) => p.status !== "failed" && !isBang(p);
   // whether something this page sent through the outbox still waits for `name`: a slash command then goes behind it, not past it
   const active = (name) => mine(name).some((p) => p.status === "waiting" && p.state !== "delivered");
 
@@ -365,5 +366,5 @@
   const edit = async (p) => { if (await takeOff(p)) toComposer(p); };
   const dismiss = async (p) => { await takeOff(p); };
 
-  window.SalaWaiting = { newCid, readyTapShort, TAP_MARK, isReadyTapText, isReadyTap, isCommand, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit, dismiss };
+  window.SalaWaiting = { newCid, readyTapShort, TAP_MARK, isReadyTapText, isReadyTap, isChat, isCommand, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit, dismiss };
 })();
