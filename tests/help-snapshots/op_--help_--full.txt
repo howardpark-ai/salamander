@@ -19,6 +19,8 @@
   salamander watch --ops                                                (lib/watch.sh) the queue alone, what `op` kicks
 verbs:
   recycle [--update] [--force]              "recycle claude" = recycle --update --force
+                                            with SALA_OP_VM_RUN set (a command `<cmd> <vm> <argv…>`), the same recycle is also queued on every linked VM (SALA_PEERS_FILE) and each VM's
+                                            outcome is in the result; --plan lists them (docs/recycle.md)
   update [HOST…|--fleet]                    this box (= recycle --update --force), named fleet hosts, or the fleet then this box
   reason path                               revive, restore, sleep --only and wake take a reason on the record in place of the owner's words:
                                             `VERB --only NAME [--only NAME]… --item NAME#N (or board#N) --from YOU` (or --why "<one line, three words or more>" in place of --item): no --words, accepted only when

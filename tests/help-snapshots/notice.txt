@@ -14,7 +14,12 @@ usage: sala notice add "<text>" --from <sender> [--until <when>]     (-h, --help
   list    the active notices, one line each: id, sender, how many live sessions are still due, and the text cut at 60 characters
           (with "…"). --full: two lines each as before, with when it was written and expires, how many sessions had it (or started
           after it) and the whole text. --json: every field, whole.
-  drop    withdraws a notice: a session not yet reached never gets it.
+  drop    withdraws a notice: a session not yet reached never gets it (a line already sent to a VM is not taken back).
+  With SALA_NOTICE_VMS set, add also sends the line as a message to every live session of those VMs, whose own sala does not
+  see this machine's notices; it starts a turn there. Only a call from a Claude session in a tmux session listed in
+  SALA_NOTICE_VMS_FROM sends (--from does not count; empty: nobody); any other posts here only, says so
+  and exits as usual. Both settings are read from the config file, not the environment. A VM or session it could not
+  reach is named, and add exits 3 (the notice stays posted here).
   Delivery needs the hooks `hook post-tool` (PostToolUse, already registered) and `hook prompt` (UserPromptSubmit; docs/notices-and-hooks.md,
   "Telling every session something"). Notices live in $SALA_STATE_DIR/notices.tsv;
   a notice every live session has had or skipped is dropped after a day; otherwise it expires at --until (default 7 days). Pruning runs on add, list, drop and a watch tick.
