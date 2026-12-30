@@ -492,6 +492,35 @@ machine while the old one keeps its own: add the line to sala's config by hand, 
 (`contrib/member/install.sh` neither writes nor checks it). The proxy route for peers is the one `--peer-key-file` writes, so keep that option.
 To finish the change, empty the old key's file, or put the new key in `SALA_PEER_KEY_FILE` and unset the second setting.
 
+### A key that only reads
+
+`SALA_PEER_READ_KEY_FILE` names the file of a key that can read and do nothing else, for a machine that only collects. Its reach is fixed
+on this machine: `SALA_PEER_SEND`, `SALA_PEER_CHAT` and the request's other headers do not widen it. It asks no owner address and no
+loopback origin (`SALA_PEER_LOCAL_ONLY` still applies). sala-web serves it these, with these query parameters and no other:
+
+| `GET` | query |
+| --- | --- |
+| `/api/sessions` | none |
+| `/api/s/<pid>/transcript` | `n`, `before`, `after` |
+| `/api/sleeping/<name>/transcript` | `n`, `before`, `after` |
+| `/api/s/<pid>/dialog` | none |
+
+Everything else gets 403, the chat thread and every websocket included. The list is `READ_ONLY` in `web/src/sala_web/peer_guard.py`.
+
+In this key's answer to `GET /api/sessions`, a row carries `permissionMode` where the session's conversation file records one: the last
+recorded, so a mode just switched at the terminal shows once the file says it. A sleeping row has none, and no other request gets the field.
+A collecting sala-web passes it on in its own rows.
+
+A secret that sits in this file and in another key file has this reach. That holds only while this file holds it, so to switch such a
+secret off, empty every file that does. The relay's key is refused here as in the others.
+
+Add the line to sala's config by hand, outside the member install block, with the file at mode 600 (`contrib/member/install.sh` neither
+writes nor checks it). The proxy route for peers is the one `--peer-key-file` writes, so keep that option: it may name this same file, or
+an empty or missing one.
+
+Every request with this key is logged, served or refused, the session list each time it is asked: method, path without the query, the
+status answered, source address and `SALA_PEER_READ_KEY_FILE`.
+
 ### Only from this machine
 
 `SALA_PEER_LOCAL_ONLY=on` (off by default) refuses (403) every request with a right key that does not come from this machine: the connection,
@@ -506,7 +535,7 @@ restart sala-web after turning it on.
 Each accepted peer request is one line in sala-web's journal: method, path without the query, source address (`unknown` when there is none) and
 the setting that names the key used, never a header, a key or a body. The session list is asked about every 10 seconds, so it is logged at most
 once per source and key in 5 minutes; every other accepted request is logged each time. "Accepted" is the key check's verdict: the route can
-still answer with an error. A websocket is logged when it opens.
+still answer with an error. A websocket is logged when it opens. The read-only key's requests are logged as *A key that only reads* says.
 
 A front proxy that asks sala-web before it passes a request on (`forward_auth`) must pass a request with `X-Sala-Peer-Key` to sala-web
 alone, without asking first and never to the terminal; asked first, sala-web refuses it. `contrib/member/install.sh --peer-key-file` does this.

@@ -38,7 +38,7 @@ from .config import sala_setting
 from . import movedaway as MA
 from . import moving as MV
 from . import outbox as OB
-from .peer_guard import is_peer
+from .peer_guard import is_peer, read_only
 
 log = logging.getLogger("sala_web.routes_reads")
 
@@ -154,6 +154,15 @@ def add_facts(doc: dict, overview: dict) -> None:
         for s in g["sessions"]:
             if row := facts.get(s["sessionId"]):
                 s.update({k: row.get(k) for k in PEER_FACTS})
+
+
+def add_modes(doc: dict, projects_dir: Path, modes: TR.ModelCache) -> None:
+    """For the read-only peer key: each row's permission mode as its conversation file last records it. No field where
+    it records none, nor on a sleeping row, which has no process to be in a mode."""
+    for g in doc["groups"]:
+        for s in g["sessions"]:
+            if "sleeping" not in s and (path := TR.transcript_path(projects_dir, s["cwd"], s["sessionId"])):
+                s.update(modes.get(path))
 
 
 def with_remote(doc: dict, rows: list[dict], errors: dict[str, str]) -> dict:
@@ -320,6 +329,8 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
         doc = await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope))
         if is_peer(request.scope):
             add_facts(doc, await reads["peer_overview"]())
+        if read_only(request.scope):
+            await run_in_threadpool(add_modes, doc, settings.projects_dir, st.modes)
         rows, errors = await remote_rows(request)
         if rows or errors:
             doc = with_remote(doc, rows, errors)

@@ -179,6 +179,7 @@ def clean_row(x: object) -> dict | None:
     ):
         return None
     status, lane, slept = x.get("status"), x.get("lane"), x.get("sleeping")
+    mode = x.get("permissionMode")
     return {
         "sessionId": sid,
         "name": name,
@@ -193,13 +194,19 @@ def clean_row(x: object) -> dict | None:
         "effortSource": _source(x.get("effortSource")),
         "board": _match(x.get("board"), _BOARD),
         "agentId": _match(x.get("agentId"), TR.UUID_RE),   # only an address is matched by it (routes_reads.moved_to)
+        **({"permissionMode": mode} if isinstance(mode, str) and mode in TR.PERMISSION_MODES else {}),
     }
+
+
+def _mode(r: dict) -> dict:
+    """The permission mode of a checked row, where that machine says it."""
+    return {"permissionMode": r["permissionMode"]} if "permissionMode" in r else {}
 
 
 def _facts(r: dict) -> dict:
     """What a row of the Agents table says about a session, from its checked row: as that machine has it."""
     return {"role": r["role"], "model": r["model"], "effort": r["effort"], "modelSource": r["modelSource"],
-            "effortSource": r["effortSource"], "modelAlias": None, "board": r["board"] or "none"}
+            "effortSource": r["effortSource"], "modelAlias": None, "board": r["board"] or "none", **_mode(r)}
 
 
 def clean_rows(doc: dict) -> list[dict]:
@@ -519,8 +526,8 @@ class Collector:
 
     def session_rows(self, local: Local) -> list[dict]:
         """Every host's kept sessions in the shape of this machine's own rows, each with `host`."""
-        return [{**self._session(r).to_json(), "role": r["role"], "host": peer.label, **_tag(peer), **_reach(r)}
-                for peer, r in self._far(local)]
+        return [{**self._session(r).to_json(), "role": r["role"], "host": peer.label, **_tag(peer), **_reach(r),
+                 **_mode(r)} for peer, r in self._far(local)]
 
     def overview_rows(self, local: Local) -> list[dict]:
         """The kept sessions in the shape of the Agents table's rows (GET /api/overview), each with `host`."""
