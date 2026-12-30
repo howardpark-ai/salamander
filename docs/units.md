@@ -374,6 +374,24 @@ What installs the applier makes these copies and clones, gives root what it need
 - **Switching:** `sala job on|off` and the web switch write the record; the applier applies it within two minutes. An off job's timer stays enabled and is stopped, and an off file (`/var/lib/sala-jobs/off/<job>`) keeps a reboot from starting it. `sala job run` does not start a walled job.
 - **By hand:** `jobwall.py apply --dry-run` prints what would be built. `jobwall.py remove` takes the units, the users, their code and state, and the firewall rule away, and leaves `/etc/sala-jobs/removed`: while that file is there `apply` builds nothing and exits 1, and what installs the applier does not install it again. A run it cannot stop keeps its unit, switched off; the users, code and firewall rule then stay and `remove` exits 1, so run it again.
 
+### The model's key
+
+`contrib/job-walls/model-user.py` makes and removes the IAM user behind the model's key, through the `aws iam` CLI with the caller's own AWS sign-in:
+
+```
+model-user.py add --member M --board B [--board B ...] [--delete-key older|newer] -- STORE CMD...
+model-user.py remove --member M
+```
+
+- **User:** `sala-jobs-<member>`. A member who is no plain lower-case name of at most 54 characters gets `sala-jobs--` and the first 12 characters of the sha256 of the member.
+- **Policy:** one inline policy, `sala-job-model`: `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on `global.anthropic.claude-*` inference profiles and `anthropic.claude-*` models.
+- **Refused by `add`:** a user in a group or with any other policy, a user with two access keys unless `--delete-key` names the one to delete, and an AWS CLI with `cli_history = enabled` (it would save the key).
+- **The store:** for each board the script runs `STORE CMD --board B --member M bedrock`, without a shell, with an AWS shared credentials file on stdin. The command puts it where that wall's `bedrock` sign-in is read from (`jobwall.py signin set <wall> bedrock` on the job's machine) and exits 0 only when it is stored. Its output is dropped.
+- **The old key** is deleted only when every board's store took the new one. When none did, the new key is deleted. When only some did, or a store was killed or ran past 60 seconds (it may have stored the key), no key is deleted: run `add` again for every board with `--delete-key` (the boards that did not take the new key still use the older one).
+- **`remove`** deletes the user's access keys, its policy and the user.
+
+No key is printed, logged or saved by the script. Exit 0 done, 1 refused or failed, 2 usage.
+
 ## A failed run reaches stackshot
 
 A scheduled job that fails is run once more. If it fails again, stackshot is told, and the job's next success closes the report. systemd does the telling: no poll watches the jobs. `sala watch` only picks up a retry that got lost.
