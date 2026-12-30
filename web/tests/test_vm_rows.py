@@ -165,7 +165,8 @@ def static_jobs(app, *names) -> None:
     """The app's Schedules reading is these user timers and is never read again: no real systemctl."""
     cache = app.state.schedules
     cache._swr.state = {**FAKE, "cron": [], "groups": [], "fetchedAt": 1,
-                        "timers": [{**FAKE["timers"][0], "name": f"{n}.timer", "service": f"{n}.service"} for n in names]}
+                        "timers": [{**FAKE["timers"][0], "name": f"{n}.timer", "service": f"{n}.service"}
+                                   for n in names]}
     cache._swr._next = float("inf")
 
 

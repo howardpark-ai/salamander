@@ -37,13 +37,16 @@ def routes(st, settings, owned, owners, read_json_post, collector=None) -> list[
         # each linked VM's jobs came with its session list (peers.py): the same read, key and guard
         lists = await collector.job_lists() if collector else []
         theirs = await run_in_threadpool(peers.get, fresh) if lists else {}
-        taken = {JB.short(m) for m in (JB.machine_name(), theirs.get("machine"), peers.host().rsplit("@", 1)[-1]) if m} if lists else set()
-        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh and not lists, sources, JS.vm_listing(lists, taken))
+        taken = {JB.short(m) for m in (JB.machine_name(), theirs.get("machine"), peers.host().rsplit("@", 1)[-1])
+                 if m} if lists else set()
+        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir,
+                                      peers, fresh and not lists, sources, JS.vm_listing(lists, taken))
         # one row a job name, each with its board; the page shows the boards of the signed-in user (jobs.py `boards_of`), whatever machine runs a job
         table = SCH.job_boards()
         who = await run_in_threadpool(owners.email_of, request) or ""
         allowed = JB.boards_of(who, table)
-        # the job records on the board server, read behind the answer (jobrecords.py): where a VM's job belongs, and each row's view and tab
+        # the job records on the board server, read behind the answer (jobrecords.py):
+        # where a VM's job belongs, and each row's view and tab
         got = records.get(fresh)
         rows = JB.arrange(await run_in_threadpool(JR.stand_ins, out, got[1]), table, allowed, got[1])
         return JSONResponse(await run_in_threadpool(JR.place, rows, got, table, allowed, reading, settings.sala_state_dir), headers=HEAD)

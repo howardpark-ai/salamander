@@ -837,17 +837,20 @@ def test_a_finished_job_of_this_machine_shows_its_last_run(tmp_path, monkeypatch
 
 
 def vm_copy(name="job-a", **kw):
-    return row("team-vm", name, **{"vm": True, "aliases": ["team-vm", "vm-a"], "readonly": True, "switchable": False, **kw})
+    return row("team-vm", name, **{"vm": True, "aliases": ["team-vm", "vm-a"], "readonly": True,
+                                   "switchable": False, **kw})
 
 
 def test_a_vm_s_copy_takes_over_a_row_only_where_the_records_place_the_job_on_that_vm(here):
     leftover = row(MINE, state="off", next=None)
-    rows = JB.arrange({"machines": [], "jobs": [leftover, vm_copy()], "groups": []}, {}, None, [record("job-a", machine="vm-a")])["jobs"]
+    rows = JB.arrange({"machines": [], "jobs": [leftover, vm_copy()], "groups": []}, {}, None,
+                      [record("job-a", machine="vm-a")])["jobs"]
     assert [(r["name"], r["machines"], r["state"]) for r in rows] == [("job-a", ["team-vm"], "on")]
     # with no record the VM's word hides, renames and takes over nothing: two rows, this machine's as it was
     for records in ([], [record("job-a", machine=PEER)], [record("other", machine="vm-a")]):
         rows = JB.arrange({"machines": [], "jobs": [leftover, vm_copy()], "groups": []}, {}, None, records)["jobs"]
-        assert [(r["machine"], r["state"], r["switchable"]) for r in rows] == [(MINE, "off", True), ("team-vm", "on", False)], records
+        assert [(r["machine"], r["state"], r["switchable"]) for r in rows] == [(MINE, "off", True),
+            ("team-vm", "on", False)], records
 
 
 def test_with_nothing_running_the_vm_s_copy_names_the_row(here):
@@ -858,7 +861,8 @@ def test_with_nothing_running_the_vm_s_copy_names_the_row(here):
 
 def test_a_recurring_job_recorded_on_a_vm_whose_list_was_not_read_is_a_view_only_row(here):
     unread = [{"machine": "team-vm", "aliases": ["team-vm", "vm-a"]}]
-    out = {"machines": [], "groups": [], "unread": unread, "jobs": [row(MINE, "job-a", state="off"), row(MINE, "job-b")]}
+    out = {"machines": [], "groups": [], "unread": unread,
+           "jobs": [row(MINE, "job-a", state="off"), row(MINE, "job-b")]}
     records = [record("job-a", machine="vm-a"), record("job-b", machine="vm-a"), record("job-c", machine="vm-a"),
                record("job-d", machine="vm-a", state="disabled"), record("job-e", machine="another-box")]
     got = JR.stand_ins(out, records)
@@ -868,7 +872,8 @@ def test_a_recurring_job_recorded_on_a_vm_whose_list_was_not_read_is_a_view_only
     assert (rows["job-a"]["machine"], rows["job-a"]["state"], rows["job-a"]["readonly"]) == ("team-vm", "on", True)
     assert rows["job-b"]["machines"] == [MINE], "a list that runs it is the word"
     assert rows["job-c"]["machines"] == ["team-vm"]
-    placed_rows = JR.place(JB.arrange(got, {}, None, records), ("ok", records, False), {}, None, {"timers": []}, Path("/nonexistent"))["jobs"]
+    placed_rows = JR.place(JB.arrange(got, {}, None, records), ("ok", records, False),
+                           {}, None, {"timers": []}, Path("/nonexistent"))["jobs"]
     assert not any("aliases" in r or any("aliases" in c for c in r["copies"]) for r in placed_rows)
 
 

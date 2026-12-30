@@ -308,7 +308,8 @@ class Collector:
         self._awake = awake  # the ids of the sessions awake here
         self._moved = moved  # of those, the ids the host `label` may claim: a session released or living there
         self._kept: dict[Peer, tuple[float, list[dict]]] = {}  # the last good list and when
-        self._jobs: dict[Peer, list] = {}  # the job list that came with it, unchecked: jobsources.vm_listing builds the rows
+        # the job list that came with it, unchecked: jobsources.vm_listing builds the rows
+        self._jobs: dict[Peer, list] = {}
         self._jobs_later: set[Peer] = set()  # hosts that have not read their jobs yet
         self._tried: dict[Peer, float] = {}
         self._failed: dict[Peer, str] = {}
@@ -413,7 +414,8 @@ class Collector:
             await asyncio.wait(first, timeout=2.0)
 
     async def job_lists(self) -> list[tuple[Peer, str, list | None]]:
-        """(host, state, its job list as sent) of every linked machine, from the same read as its sessions. `state`: ok, pending (not read
+        """(host, state, its job list as sent) of every linked machine,
+        from the same read as its sessions. `state`: ok, pending (not read
         yet), unreachable, unreadable (it answers and no list can be had). A list from before a failed read stays."""
         peers = configured()
         await self._first_reads(peers)

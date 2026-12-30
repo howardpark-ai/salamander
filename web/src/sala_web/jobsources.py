@@ -1,4 +1,5 @@
-"""Jobs the Jobs page lists that neither machine's own reading holds: Windows scheduled tasks and the jobs of a second user. Also what is
+"""Jobs the Jobs page lists that neither machine's own reading holds:
+Windows scheduled tasks and the jobs of a second user. Also what is
 taken of a linked VM's job list (`vm_listing`; peers.py reads it).
 
 Both are off unless set (the way SALA_JOBS_PEER is), both are read here, and nothing is stored: the last good answer lives in memory.
@@ -397,9 +398,11 @@ def read_command(path: str) -> str:
 # ---- a linked VM's job list -------------------------------------------------------------------------------------------
 
 def _vm_row(j: object, machine: str, aliases: list[str], stale: bool, now: float) -> dict | None:
-    """One job of a VM's list as a row under `machine`, the name this side has for that VM: nothing it says about which machine, a switch or
+    """One job of a VM's list as a row under `machine`, the name this side has for that VM:
+    nothing it says about which machine, a switch or
     a second user is taken. None for what is no job."""
-    if not (isinstance(j, dict) and isinstance(j.get("name"), str) and JB.NAME_RE.fullmatch(j["name"]) and j.get("state") in ("on", "off")):
+    if not (isinstance(j, dict) and isinstance(j.get("name"), str) and JB.NAME_RE.fullmatch(j["name"])
+            and j.get("state") in ("on", "off")):
         return None
     try:
         if len(json.dumps(j, ensure_ascii=False)) > VM_ROW_MAX:   # characters, not escapes: capped Korean text fits
@@ -415,9 +418,13 @@ def _vm_row(j: object, machine: str, aliases: list[str], stale: bool, now: float
     return JB.reword(row, now)
 
 
-def vm_listing(lists: list[tuple[VM.Peer, str, list | None]], taken: set[str], now: float | None = None) -> tuple[list[dict], list[dict], list[dict], bool]:
-    """(a machine entry a VM, their rows, the VMs with no list, whether one is still awaited) from peers.Collector.job_lists. `taken`: the
-    short names of the machines read another way (this one, the ssh peer); a VM of such a name is not read twice. A VM is named by the
+def vm_listing(lists: list[tuple[VM.Peer, str, list | None]], taken: set[str],
+               now: float | None = None) -> tuple[list[dict], list[dict], list[dict], bool]:
+    """(a machine entry a VM, their rows, the VMs with no list, whether one is still awaited)
+    from peers.Collector.job_lists.
+    `taken`: the
+    short names of the machines read another way (this one, the ssh peer); a VM of such a name is not read twice.
+    A VM is named by the
     peers file, by its label when no other machine or VM has it."""
     now = time.time() if now is None else now
     words = [w.lower() for peer, _state, _jobs in lists for w in {peer.label, peer.tag} if w]
@@ -489,10 +496,13 @@ class Sources:
             return "unreadable", None
 
     def _configured(self) -> list[tuple[tuple, Callable[[], tuple[str, object]]]]:
-        # the other machine and the linked VMs run sala and are read their own way: never asked as Windows, though the setting names them
-        ours = {w.rsplit("@", 1)[-1].lower() for w in (JB.peer_host(), *(n for p in VM.hosts() for n in (p.label, p.tag))) if w}
+        # the other machine and the linked VMs run sala and are read their own way:
+        # never asked as Windows, though the setting names them
+        ours = {w.rsplit("@", 1)[-1].lower() for w in (JB.peer_host(), *(n
+            for p in VM.hosts() for n in (p.label, p.tag))) if w}
         got = [(("windows", h), lambda h=h: self._ask(windows_argv(h), parse_windows))
-               for h in sala_setting("SALA_JOBS_WINDOWS_HOSTS").split() if JB.HOST_RE.match(h) and h.rsplit("@", 1)[-1].lower() not in ours]
+               for h in sala_setting("SALA_JOBS_WINDOWS_HOSTS").split()
+                   if JB.HOST_RE.match(h) and h.rsplit("@", 1)[-1].lower() not in ours]
         path, peer = sala_setting("SALA_JOBS_STATUS_FILE").strip(), JB.peer_host()
         if path.startswith("/") and JB.HOST_RE.match(peer):
             got.append((("status", peer, path), lambda: self._ask(_ssh(peer, read_command(path)), parse_status)))
