@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # contrib/member/install.sh — unattended install of sala for one person inside their own VM (contrib/member/README.md).
 # Usage: install.sh --email ADDR --proxy-key-file FILE --tls-cert FILE --tls-key FILE --board NAME [--front NAME] [--back NAME]
-#                   [--peer-key-file FILE]
+#                   [--peer-key-file FILE] [--session-state LETTER]
 #                   [--listen ADDR] [--port N] [--origin https://HOST] [--mcp-url URL] [--node [--home-jobs] [--agent NAME]... [--github-app-slug SLUG --github-app-dir DIR]]
 #                   [--daily-model-usd USD|off --model-day-start HH:MM+HH:MM] [--check]
 # --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
 # --peer-key-file: a second key that only reads the session list and chats (docs/web-proxy.md, The peer key). Without it there is none.
 #   An empty or missing file is accepted here and refuses every peer request, so emptying it keeps it off across updates.
+# --session-state: off unless given. The heartbeat reports each session's mode, activity, since and window kind, with a placed agent key
+#   (it needs --mcp-url), once a minute at most. LETTER names this machine's folder in the heartbeat's store. Left out on a later run: off again.
 # It asks nothing, needs no `gh` and no private file (--home-jobs needs both), and may be run again (same arguments: same result).
 # It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
 # merges sala's hooks into ~/.claude/settings.json, builds the web app, and enables the web units, the HTTPS listener and the update timer.
@@ -23,16 +25,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 die() { echo "member install: $1" >&2; exit 2; }
 
-EMAIL=""; PEER=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0; AGENTS=(); SLUG=""; SLUGGED=0; STACKSHOT=""; APPDIR=""; USD=""; DAYSTART=""; CAPPED=0
+EMAIL=""; PEER=""; KEY=""; CERT=""; TLSKEY=""; BOARD=""; FRONT=""; BACK=""; LISTEN=0.0.0.0; PORT=8443; ORIGIN=""; MCP=""; NODE=0; HOMEJOBS=0; CHECK=0; AGENTS=(); SLUG=""; SLUGGED=0; STACKSHOT=""; APPDIR=""; USD=""; DAYSTART=""; CAPPED=0; LETTER=""; REPORT=0
 ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    --email|--proxy-key-file|--peer-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url|--github-app-slug|--github-app-dir|--daily-model-usd|--model-day-start)
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --email|--proxy-key-file|--peer-key-file|--tls-cert|--tls-key|--board|--front|--back|--listen|--port|--origin|--mcp-url|--github-app-slug|--github-app-dir|--daily-model-usd|--model-day-start|--session-state)
       [ $# -ge 2 ] || die "$1 takes a value"
       case "$1" in
         --email) EMAIL=$2 ;; --proxy-key-file) KEY=$2 ;; --peer-key-file) PEER=$2 ;; --tls-cert) CERT=$2 ;; --tls-key) TLSKEY=$2 ;; --board) BOARD=$2 ;;
-        --front) FRONT=$2 ;; --back) BACK=$2 ;; --listen) LISTEN=$2 ;; --port) PORT=$2 ;; --origin) ORIGIN=$2 ;; --mcp-url) MCP=$2 ;; --github-app-slug) SLUG=$2; SLUGGED=1 ;; --github-app-dir) APPDIR=$2; SLUGGED=1 ;; --daily-model-usd) USD=$2; CAPPED=1 ;; --model-day-start) DAYSTART=$2; CAPPED=1 ;;
+        --front) FRONT=$2 ;; --back) BACK=$2 ;; --listen) LISTEN=$2 ;; --port) PORT=$2 ;; --origin) ORIGIN=$2 ;; --mcp-url) MCP=$2 ;; --github-app-slug) SLUG=$2; SLUGGED=1 ;; --github-app-dir) APPDIR=$2; SLUGGED=1 ;; --daily-model-usd) USD=$2; CAPPED=1 ;; --model-day-start) DAYSTART=$2; CAPPED=1 ;; --session-state) LETTER=$2; REPORT=1 ;;
       esac
       shift 2 ;;
     --node) NODE=1; shift ;;
@@ -89,6 +91,11 @@ if [ "$CAPPED" = 1 ]; then
     shape --model-day-start "$DAYSTART" '^([01][0-9]|2[0-3]):[0-5][0-9][+-](0[0-9]|1[0-4]):[0-5][0-9]$' "when the day begins, a time and its offset from UTC, such as 00:00+09:00"
   fi
 fi
+if [ "$REPORT" = 1 ]; then
+  shape --session-state "$LETTER" '^[a-z0-9]{1,16}$' "lowercase letters and digits, 16 at most"
+  # without placed keys the heartbeat ignores the setting and posts its fuller reports instead
+  [ -n "$MCP" ] || die "--session-state reports with a placed agent key: give --mcp-url too"
+fi
 if [ "$NODE" = 1 ]; then
   [ -z "$MCP" ] || [ ${#AGENTS[@]} -gt 0 ] || die "--mcp-url on a --node install needs --agent NAME for each session whose key is placed here"
   # the unit files name %h/salamander and are linked as they are; a session also keeps its paths when it moves to the other machine
@@ -125,6 +132,15 @@ if [ "$NODE" = 1 ] && [ "$HOMEJOBS" = 0 ]; then
       die "$f turns the merge queue on: it merges from one machine only, so turn it off here or give this run --home-jobs"
     fi
   done
+fi
+
+if [ "$REPORT" = 1 ]; then
+  # an older heartbeat does not know the setting and would post its fuller reports on the timer this turns on
+  grep -q SALA_SESSION_STATE "$ROOT/lib/heartbeat.sh" || die "--session-state: the heartbeat of this checkout has no session report: update the checkout"
+  # the client the timer's run will find: from the config file, not from this shell
+  client=$(env -u SALA_STACKSHOT_CLIENT -u SALA_STACKSHOT_DIR bash -c '[ ! -r "$1" ] || . "$1" >/dev/null 2>&1; . "$2"
+    c=${SALA_STACKSHOT_CLIENT:-}; [ -n "$c" ] || stackshot_prog_r c "${SALA_STACKSHOT_DIR-$HOME/stackshot}" client; echo "$c"' _ "$CFG" "$ROOT/lib/stackshot-path.sh") || client=""
+  grep -qF '"session-state"' "$client" 2>/dev/null || die "--session-state: stackshot's client.py (${client:-none found}) has no session-state verb: update stackshot"
 fi
 
 # The install trusts a node's work folder for Claude Code by its resolved path: a link there would hand that trust to its target.
@@ -208,6 +224,11 @@ sed '/^# >>> member install >>>$/,/^# <<< member install <<<$/d' "$CFG" >"$tmp"
     echo "SALA_AGENT_KEY_MCP_URL=$MCP"
     echo "SALA_AGENT_KEY_PANES=\"${KEYED[*]}\""
   fi
+  if [ "$REPORT" = 1 ]; then
+    echo "SALA_SESSION_STATE=on"
+    echo "SALA_HEARTBEAT_STATE_DIR=$STATE/fleet"
+    echo "SALA_HEARTBEAT_LETTER=$LETTER"
+  fi
   echo "# <<< member install <<<"
 } >>"$tmp"
 mv "$tmp" "$CFG"
@@ -268,6 +289,18 @@ else
   for u in sala-member-update.service sala-member-update.timer; do render "$HERE/systemd/$u" "$UNITS/$u"; done
   for u in sala-watch.service sala-watch.timer sala-job-failed@.service; do render "$ROOT/systemd/$u" "$UNITS/$u"; done   # this checkout in place of %h/salamander
   ENABLE+=(sala-member-update.timer)
+fi
+# The session report's timer. Its drop-in marks a timer this file turned on, so a run without the option turns only that one off.
+DROPIN="$UNITS/sala-heartbeat.timer.d/session-state.conf"
+if [ "$REPORT" = 1 ]; then
+  for u in sala-heartbeat.service sala-heartbeat.timer; do
+    if [ "$NODE" = 1 ]; then link "$u"; else render "$ROOT/systemd/$u" "$UNITS/$u"; fi
+  done
+  mkdir -p "${DROPIN%/*}"; printf '[Timer]\nOnUnitActiveSec=1min\n' >"$DROPIN"
+  ENABLE+=(sala-heartbeat.timer)
+elif [ -e "$DROPIN" ]; then
+  "$SYSTEMCTL" --user disable --now sala-heartbeat.timer
+  rm -f "$DROPIN"
 fi
 printf '%s\n' "${ARGS[@]}" >"$CONF/sala-member/install-args"   # update.sh runs this file again with them
 

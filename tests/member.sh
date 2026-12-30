@@ -19,6 +19,8 @@
 #   the way back   way-back-test.sh on stubs: it retires what it started, and touches nothing but a throwaway's name
 #   builder tools  builder-tools.sh on stubbed apt and snap: what it installs and writes, and that a second run changes nothing
 #   the listener   its config is one a Caddy without fallback_sni takes (2.6.2); a proxy that does not stay up fails the install with its log
+#   session report --session-state is off unless given; it writes its three settings and the 1-minute timer, keeps the placed keys, needs --mcp-url,
+#                  a heartbeat and a client.py that know the report, and a run without it turns the timer off again
 #   placed keys    `sala agent-key ensure` keeps a key that was put there, issues nothing over ssh, and revoke keeps it
 # Usage: bash tests/member.sh   (exit 0 = pass; seconds)
 set -u
@@ -494,6 +496,42 @@ is "way back: a pushed checkout passes" 'back scratch-test-1 --pushed "$W/co"'
 is "way back: a commit on another branch is not pushed" '! back scratch-test-1 --pushed "$W/co" && grep -q "not pushed" "$W/out" && [ ! -s "$W/calls" ]'
 wg branch -q -D side; echo a >"$W/co/f"; wg add f; wg stash -q
 is "way back: a stash is not pushed" '! back scratch-test-1 --pushed "$W/co" && grep -q "stashed" "$W/out" && [ ! -s "$W/calls" ]'
+
+# the session report, run from a tree of links to this checkout whose heartbeat knows the setting (or, for the refusal, does not)
+CO="$T/report-co"; RH="$T/rh"; mkdir -p "$CO/lib" "$RH/stackshot/stackshot/fleet"
+for f in "$ROOT"/* "$ROOT"/lib/*; do
+  n=${f#"$ROOT"/}; [ "$n" = lib ] || [ "$n" = lib/heartbeat.sh ] || ln -s "$f" "$CO/$n"
+done
+{ cat "$ROOT/lib/heartbeat.sh"; echo '# SALA_SESSION_STATE'; } >"$CO/lib/heartbeat.sh"
+OWN=(--email person@example.test --proxy-key-file "$T/secret/proxy.key" --tls-cert "$T/secret/tls.crt" --tls-key "$T/secret/tls.key" --board acme)
+MCPA=(--mcp-url https://board.example.test/mcp)
+report() { env -i HOME="$RH" PATH="$T/bin" SALA_JOB_SYSTEMCTL="$T/bin/systemctl" LANG=C.UTF-8 "$CO/contrib/member/install.sh" "${OWN[@]}" "${MCPA[@]}" "$@" </dev/null >"$T/report" 2>&1; }
+RCFG="$RH/.config/salamander/config"; RU="$RH/.config/systemd/user"; DROP="$RU/sala-heartbeat.timer.d/session-state.conf"
+client="$RH/stackshot/stackshot/fleet/client.py"
+K="$RH/.local/state/salamander/agent-keys"; mkdir -p "$K"; printf 'agent-key-for-tests\n' >"$K/acme-cos.key"
+: >"$T/calls"; report; rc=$?
+is "without --session-state: no report setting, no heartbeat timer" '[ $rc = 0 ] && ! grep -qE "^SALA_(SESSION_STATE|HEARTBEAT)" "$RCFG" && [ ! -e "$RU/sala-heartbeat.timer" ] && ! grep -q sala-heartbeat "$T/calls"'
+cp "$RCFG" "$T/rcfg"
+printf 'if what == "agent-state": pass\n' >"$client"
+is "--session-state is refused with a client.py that lacks the verb, before any change" '! report --session-state a && grep -q "no session-state verb" "$T/report" && cmp -s "$T/rcfg" "$RCFG"'
+printf 'if what == "session-state": pass\n' >"$client"
+cp "$CO/lib/heartbeat.sh" "$T/hb"; grep -v SALA_SESSION_STATE "$T/hb" >"$CO/lib/heartbeat.sh"
+is "and with a heartbeat that has no session report" '! report --session-state a && grep -q "has no session report" "$T/report" && cmp -s "$T/rcfg" "$RCFG"'
+cp "$T/hb" "$CO/lib/heartbeat.sh"
+for l in "" "A" "../x" "a b"; do is "and with the letter '$l'" '! report --session-state "$l" && cmp -s "$T/rcfg" "$RCFG"'; done
+MCPA=()
+is "and without --mcp-url" '! report --session-state a && grep -q "give --mcp-url too" "$T/report" && cmp -s "$T/rcfg" "$RCFG"'
+MCPA=(--mcp-url https://board.example.test/mcp)
+: >"$T/calls"; report --session-state a; rc=$?
+is "--session-state ends 0" '[ $rc = 0 ]'
+[ $rc = 0 ] || sed 's/^/    /' "$T/report"
+for line in SALA_SESSION_STATE=on "SALA_HEARTBEAT_STATE_DIR=$RH/.local/state/salamander/fleet" SALA_HEARTBEAT_LETTER=a SALA_AGENT_KEY_PLACED=on; do
+  is "report config: $line" 'grep -qxF "$line" "$RCFG"'
+done
+is "the heartbeat units are there, every minute, and enabled" '[ -s "$RU/sala-heartbeat.service" ] && [ -s "$RU/sala-heartbeat.timer" ] && ! grep -q "%h/salamander" "$RU/sala-heartbeat.service" && grep -qxF OnUnitActiveSec=1min "$DROP" && grep -q "^systemctl --user enable --now .*sala-heartbeat.timer" "$T/calls"'
+is "the placed key is kept" '[ "$(cat "$K/acme-cos.key")" = agent-key-for-tests ]'
+: >"$T/calls"; report; rc=$?
+is "a run without it turns the setting and the timer off and keeps the key" '[ $rc = 0 ] && ! grep -qE "^SALA_(SESSION_STATE|HEARTBEAT)" "$RCFG" && [ ! -e "$DROP" ] && grep -qxF "systemctl --user disable --now sala-heartbeat.timer" "$T/calls" && [ -s "$K/acme-cos.key" ]'
 
 [ $FAILED = 0 ] && echo "member: all checks passed"
 exit $FAILED
