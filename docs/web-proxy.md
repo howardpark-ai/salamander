@@ -73,6 +73,12 @@ curl -H @<(sala web-identity --headers) --unix-socket "$XDG_RUNTIME_DIR/sala-web
 curl --unix-socket "$XDG_RUNTIME_DIR/sala-web-ttyd/ttyd.sock" -o /dev/null -w '%{http_code}\n' http://x/tty/    # 200
 ```
 
+## Idle connections
+
+sala-web closes an idle connection after 3 minutes. A proxy in front of it has to give one up sooner, or it can send a request down a
+connection that sala-web is just closing: a POST then fails with a 502 and is not retried. Caddy's default (2 minutes) and cloudflared's (90 s)
+do; do not set a proxy's upstream keep-alive to 3 minutes or more.
+
 ## A proxy with a login: Caddy
 
 [Caddy](https://caddyserver.com/) gets a certificate (Let's Encrypt) by itself, passes websockets through, reaches unix sockets, and has
