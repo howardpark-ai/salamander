@@ -58,7 +58,8 @@ LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from t
 LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
 TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
 # a message that opens with one of these is a command of the program and not words to the session: a shell command, a
-# settings command, a memory write, a task sent elsewhere. On a later line it is plain text, so the start alone is judged
+# settings command, a memory write, a task sent elsewhere. On a later line it is plain text, so the start alone is
+# judged
 _COMMAND_MARKS = ("!", "/", "#", "&")
 _SIGNS = ("!", "/", "#")  # of those, what the admin types on a session's page as on this machine's own (commands_ok)
 # alone at the prompt, the program takes these as its exit command
