@@ -1,7 +1,8 @@
 """Phone notifications for sessions on another machine (the repository's docs/web-proxy.md, *The events key*).
 Both ends of one read.
 
-THE FAR END (Reader): GET /api/push/events says that a reply came, in which session and when, for each reply there that
+THE FAR END (Reader): GET /api/push/events says that a reply came, in which session, when, whether it is urgent and
+whether it was opened there since, for each reply there of a session that is no throwaway (throwaway.py) that
 rings under the notifier's own rule (notify.Notifier._reply_events), the newest of each conversation. No word of a
 reply is in it, and no title but the session's name. Only the events key opens it (peer_guard.py). What is remembered
 between asks is in memory: the read writes nothing, and after a restart it answers the last MAX_AGE_S again, which the
@@ -12,8 +13,9 @@ THIS END (Watch): SALA_PUSH_VMS_FILE names a JSON file, read at every tick:
     {"vms": [{"name": "vm-a", "url": "http://127.0.0.1:18443", "key_file": "/path/vm-a.key"}]}
 
 The url is the local end of a forward to that machine's sala-web, on loopback only (the key goes over plain HTTP);
-key_file holds that machine's events key. Each machine is asked by its own task, so one that is slow or gone holds
-nothing else back. The push key and the subscriptions stay here, and the notification's words are composed here.
+key_file holds that machine's events key, its own: a machine with no key, or with another's, is not asked.
+Each machine is asked by its own task, so one that is slow or gone holds nothing else back.
+The push key and the subscriptions stay here, and the notification's words are composed here.
 
 What a machine answers is not trusted: size, count and length are limited, only the fields below are copied, and no
 address of its is used."""
@@ -36,6 +38,7 @@ from urllib.parse import urlsplit
 from starlette.concurrency import run_in_threadpool
 
 from . import notify as NF
+from . import throwaway as TW
 from . import webpush as WP
 from .config import sala_setting
 from .peer_guard import EVENTS_HEADER
@@ -57,8 +60,9 @@ _TITLE = re.compile(r"[\w -]{1,64}")
 
 # ── the far end ──────────────────────────────────────────────────────────────
 class Reader:
-    def __init__(self, settings, now=time.time):
+    def __init__(self, settings, now=time.time, opened_upto=None):
         self.settings, self.now = settings, now
+        self.opened_upto = opened_upto or (lambda name, agent_id: 0)      # unread.ReadState.opened_upto
         self._lock = threading.Lock()
         self._kept: dict[
             str, tuple[NF.Notifier, dict, dict]
@@ -74,8 +78,10 @@ class Reader:
             notifier, state, newest = self._kept[mode]
             prefs = NF.Prefs(yourmove=False, replies=mode, scheduled=True, preview="line", quiet=None)
             for e in notifier._reply_events(state, prefs):
+                name, agent_id, ts = e["read"] if "read" in e else ("", None, int(now * 1000))
+                if name and TW.check(name)[0]:     # a test session rings no phone
+                    continue
                 newest.pop(e["tag"], None)
-                name, ts = (e["read"][0], e["read"][2]) if "read" in e else (e["who"], int(now * 1000))
                 newest[e["tag"]] = {
                     "id": e["key"],
                     "kind": e["kind"],
@@ -83,11 +89,18 @@ class Reader:
                     "chat": e["url"].partition("#")[0] == "chat",
                     "who": name,
                     "ts": ts,
+                    "urgent": e.get("urgent", False),
+                    "read": (name, agent_id),
                 }
             for tag, e in list(newest.items()):
                 if e["ts"] < (now - NF.MAX_AGE_S) * 1000:
                     del newest[tag]
-            return list(newest.values())[-MAX_EVENTS:]
+            out = []
+            for e in list(newest.values())[-MAX_EVENTS:]:
+                name, agent_id = e["read"]
+                seen = bool(name) and self.opened_upto(name, agent_id) >= e["ts"]     # asked at each read
+                out.append({**{k: v for k, v in e.items() if k != "read"}, "seen": seen})
+            return out
 
 
 # ── this end ─────────────────────────────────────────────────────────────────
@@ -145,6 +158,28 @@ def configured() -> list[VM]:
     return list(found.values())
 
 
+_unusable: list[str] = []  # the machines last said to have no key of their own
+
+
+def own_key(vms: list[VM]) -> list[VM]:
+    """The machines whose key file holds a secret that no other machine's does: with none nothing is asked, and one
+    machine's secret is never sent to another."""
+    keys = {}
+    for v in vms:
+        try:
+            keys[v.label] = Path(v.key_file).expanduser().read_text().strip()
+        except (OSError, ValueError):
+            keys[v.label] = ""
+    held = list(keys.values())
+    out = [v for v in vms if keys[v.label] and held.count(keys[v.label]) == 1]
+    skipped = sorted(set(keys) - {v.label for v in out})
+    if skipped != _unusable:
+        _unusable[:] = skipped
+        if skipped:
+            log.warning("push: not asked, no key of its own: %s", ", ".join(skipped))
+    return out
+
+
 def clean(doc: object) -> list[dict]:
     got = doc.get("events") if isinstance(doc, dict) else None
     if not isinstance(got, list):
@@ -171,6 +206,8 @@ def clean(doc: object) -> list[dict]:
                 "chat": x.get("chat") is True,
                 "kind": kind,
                 "ts": ts,
+                "urgent": x.get("urgent") is True,
+                "seen": x.get("seen") is True,
                 "who": who if isinstance(who := x.get("who"), str) and _TITLE.fullmatch(who) else "",
                 # for the address alone, percent-encoded there: a name with a dot is no title and still a session
                 "name": who if isinstance(who, str) and len(who) <= 128 and who.isprintable() else "",
@@ -232,7 +269,7 @@ class Watch:
     def poll(self, mode: str) -> dict[str, list[dict]]:
         """Starts an ask of every machine that has none out, and gives each one's last answer without waiting: {name:
         events}."""
-        vms = configured()
+        vms = own_key(configured())
         for vm in vms:
             task = self._tasks.get(vm.label)
             if task is None or task.done():

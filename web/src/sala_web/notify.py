@@ -286,6 +286,11 @@ def rings_for_owner(turn, text: str, owner: str) -> bool:
     return RA.urgent_mark(CT.unlabeled(text), owner)
 
 
+def _urgent(text: str, owner: str) -> bool:
+    from . import readyauto as RA
+    return RA.urgent_mark(CT.unlabeled(text), owner)
+
+
 def shell_address(board: str, item: str) -> str:
     """The shell's address of a board item's page (static/address.js `#board=`), relative to the app's scope or the root: the item opens inside the page, with its
     rail and tab bar, and no chat is read. "" with no board set, or for a board that is not under the board's address."""
@@ -637,6 +642,11 @@ class Notifier:
             newest = {e["agent"]: e for e in sorted(timely, key=lambda e: e["ts"])}
             for e in sorted(newest.values(), key=lambda e: e["ts"]):
                 key, at = f"vm:{machine}:{e['id']}", e["ts"] / 1000
+                if e.get("seen"):     # opened there: no ring, and none for one that quiet hours hold
+                    state["held"] = [h for h in state["held"] if h.get("key") != key]
+                    if at >= floor:
+                        state["done"][key] = at
+                    continue
                 if at < floor or key in state["done"]:
                     continue
                 if len(recent) >= VM_RINGS or any(a == e["agent"] and now - t < VM_SESSION_GAP_S for t, a in recent):
@@ -715,7 +725,8 @@ class Notifier:
             if line and not rings_for_owner(turn, reply["text"], owner):
                 line = ""
             if line:
-                out.append(self._reply_event(s, kind, reply["uuid"], line, reply["uuid"], ts=reply["ts"]))
+                out.append(self._reply_event(s, kind, reply["uuid"], line, reply["uuid"], ts=reply["ts"],
+                                             urgent=_urgent(reply["text"], owner)))
         return waiting
 
     @staticmethod
@@ -756,7 +767,9 @@ class Notifier:
                     continue
                 marks[r["id"]] = at
                 if line and r["id"] not in released and r["send"] in ("answer", "urgent") and (prefs.scheduled or not r["scheduled"]):
-                    found.append({**self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"], ts=r["ts"]), "send": [s.name, r["id"]]})
+                    kind, urgent = "scheduled" if r["scheduled"] else "reply", r["send"] == "urgent"
+                    event = self._reply_event(s, kind, r["id"], line, r["id"], ts=r["ts"], urgent=urgent)
+                    found.append({**event, "send": [s.name, r["id"]]})
                 continue
             if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
                 marks[r["id"]] = at
@@ -779,7 +792,8 @@ class Notifier:
                 marks[got] = at              # and the transcript path must not ring this thread message when the store cannot be read next tick
             else:
                 marks[r["id"]] = at
-            found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, message, ts=r["ts"]))
+            kind, urgent = "scheduled" if r["scheduled"] else "reply", _urgent(r["body"], owner)
+            found.append(self._reply_event(s, kind, r["id"], line, message, ts=r["ts"], urgent=urgent))
         state["done"].update(marks)
         out.extend(found)
         return pending
@@ -854,7 +868,8 @@ class Notifier:
             line = message_line(message, owner)
             turn, text = replies.get(uuid, (None, ""))
             if line and rings_for_owner(turn, text, owner):
-                out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line, uuid, ts=round(at * 1000)))
+                kind, urgent = "scheduled" if uuid in scheduled else "reply", _urgent(text, owner)
+                out.append(self._reply_event(s, kind, uuid, line, uuid, ts=round(at * 1000), urgent=urgent))
         if cards_only:
             return False
         # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
@@ -871,7 +886,8 @@ class Notifier:
                 state["done"][reply["uuid"]] = at
         return waiting
 
-    def _reply_event(self, s, kind: str, uuid: str, line: str, message: str | None = None, ts: int = 0) -> dict:
+    def _reply_event(self, s, kind: str, uuid: str, line: str, message: str | None = None, ts: int = 0,
+                     urgent: bool = False) -> dict:
         """`message`: the id of the reply in the chat's thread (the transcript's uuid), when it is known; the tap opens the chat at it (`<view>#m=<id>`). `ts`: the reply's time (epoch ms),
         with which the notice is withdrawn once the owner has opened the conversation that far."""
         chat = SR.is_ref(s, chat_session())
@@ -880,6 +896,8 @@ class Notifier:
                  "who": chat_name(self.settings.sala_state_dir / "sessions.json") if chat else s.name, "line": line}
         if ts:
             event["read"] = [s.name, getattr(s, "agent_id", None), ts]
+        if urgent:
+            event["urgent"] = True
         if message:
             event["id"] = message
             event["url"] = f"{url}#m={quote(message, safe='')}"

@@ -41,7 +41,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 def routes(notifier, owned, read_json_post, owners=None) -> list[Route]:
     store, presence = notifier.store, notifier.presence
-    reader = VP.Reader(notifier.settings, notifier.now)
+    reader = VP.Reader(notifier.settings, notifier.now, notifier.opened_upto)
 
     async def body_of(request: Request) -> dict | Response:
         body = await read_json_post(request)
@@ -112,7 +112,7 @@ def routes(notifier, owned, read_json_post, owners=None) -> list[Route]:
 
     async def events(request: Request) -> Response:
         if not is_events(request.scope):
-            return _err(403, "the events key only")
+            return Response(status_code=404)     # without the events key there is no such route
         mode = request.query_params.get("replies", "chat")
         if mode not in VP.MODES:
             return _err(400, "replies is chat, mine, all or off")

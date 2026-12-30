@@ -22,7 +22,8 @@ its whole identity, and no owner address is asked. A request without either head
 THE EVENTS KEY is a second, narrower one, for another machine's notifier (vmpush.py): the header `X-Sala-Events-Key`
 and the file SALA_PUSH_EVENTS_KEY_FILE names. It opens EVENTS alone: no list, no conversation, nothing that types,
 whatever SALA_PEER_SEND says. It is refused (401) while the setting is unset, when it holds either peer key's or the
-relay key's secret, and when the request carries the peer key's header too. SALA_PEER_LOCAL_ONLY holds for it.
+relay key's secret, and when the request carries the peer key's header too. It is served to a request from this machine
+alone, whatever SALA_PEER_LOCAL_ONLY says: the asking machine opens a forward.
 """
 
 from __future__ import annotations
@@ -235,6 +236,13 @@ def events_key_matches(headers: Headers) -> bool:
     return hmac.compare_digest(sent[0].strip().encode("latin-1", "replace"), secret)
 
 
+def events_from_here(scope: Scope, headers: Headers) -> bool:
+    """from_this_machine, and a unix socket with no listener in front, which only this machine reaches."""
+    if not scope.get("client") and not headers.getlist(VM.FROM_HEADER):
+        return True
+    return from_this_machine(scope, headers)
+
+
 def peer_owner(headers: Headers) -> bool:
     """The account signed in at the asking machine is an owner here. No list set here: nobody is."""
     listed = frozenset(x for x in re.split(r"[,\s]+", sala_setting(OWNERS_ENV).strip().lower()) if x)
@@ -342,8 +350,7 @@ class PeerGuard:
         extra: list[tuple[bytes, bytes]] = []
         if EVENTS_HEADER in headers:
             if events_key_matches(headers):
-                if (kind == "http" and self.asked(scope) == EVENTS
-                        and (not local_only() or from_this_machine(scope, headers))):
+                if kind == "http" and self.asked(scope) == EVENTS and events_from_here(scope, headers):
                     scope[SCOPE_MARK] = scope[EVENTS_MARK] = True
                     self.log_accepted(scope, headers, EVENTS_KEY_FILE_ENV)
                     await self.app(scope, receive, send)

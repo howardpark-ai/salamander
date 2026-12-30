@@ -506,8 +506,10 @@ key narrower than the peer key.
 On each **session machine**, `SALA_PUSH_EVENTS_KEY_FILE` names a file with a secret of its own, not either peer key's and not the
 relay key's; the caller sends it in `X-Sala-Events-Key`. It serves `GET /api/push/events?replies=chat|mine|all|off` and nothing
 else: every other route and method gets 403, and the peer key does not serve that route. The answer says that a reply came, in
-which session and when: ids, the kind (reply or scheduled), the session's name and the time, no word of the reply. Unset the
-setting and the read is refused. `SALA_PEER_LOCAL_ONLY` holds for this key too, and an accepted read is logged as the peer
+which session and when: ids, the kind (reply or scheduled), the session's name, the time, whether it is urgent and
+whether it was opened there since, no word of the reply. A throwaway session's reply is not listed. Unset the
+setting and the read is refused. It is served to a request from that machine alone: keep its listener on loopback,
+and open the forward to it from the page machine. And an accepted read is logged as the peer
 key's are, at most once per source in 5 minutes. A front proxy that asks sala-web first must pass this header's requests to sala-web alone, as
 for the peer key.
 
@@ -516,7 +518,7 @@ On the **page machine**, `SALA_PUSH_VMS_FILE` names a JSON file, read at every t
     {"vms": [{"name": "vm-a", "url": "http://127.0.0.1:18443", "key_file": "/path/vm-a.key"}]}
 
 - `url` is the local end of a forward to that machine's sala-web; only a loopback address is taken. `key_file` holds that
-  machine's events key.
+  machine's events key, one per machine: a machine with no key, or with the same secret as another, is not asked.
 - Which replies ring is that machine's rule, the same as here, under this side's `SALA_PUSH_REPLIES`; scheduled replies,
   preview, quiet hours and visible pages are judged here. The notification's words are written here: the title is this
   machine's name for that one, then the session's name, and the text "New reply". The push key and the subscriptions never
@@ -536,6 +538,9 @@ On the **page machine**, `SALA_PUSH_VMS_FILE` names a JSON file, read at every t
 - Not covered: Your move items of that machine, and withdrawing its notice once the conversation was opened. A notice of
   other machines' replies alone takes no collapse slot.
 - An entry of `SALA_PUSH_VMS_FILE` that cannot be used is logged by its position, never its values.
+- A page server moved into a server VM of its own would need each session machine's events key and a forward to it
+  there.
+  Those are new keys on that server, so this is not set up, and how such a server rings the phone is not decided.
 
 ## The request log
 

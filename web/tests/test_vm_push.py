@@ -100,10 +100,12 @@ class FakeVM:
 
 
 def configure(rig, tmp_path, monkeypatch, **urls):
-    (tmp_path / "vm.key").write_text(KEY + "\n")
-    doc = {
-        "vms": [{"name": n.replace("_", "-"), "url": u, "key_file": str(tmp_path / "vm.key")} for n, u in urls.items()]
-    }
+    vms = []
+    for i, (n, u) in enumerate(urls.items()):
+        key = tmp_path / f"vm{i}.key"
+        key.write_text((f"{KEY}-{i}" if i else KEY) + "\n")
+        vms.append({"name": n.replace("_", "-"), "url": u, "key_file": str(key)})
+    doc = {"vms": vms}
     (tmp_path / "vms.json").write_text(json.dumps(doc))
     monkeypatch.setenv(VP.FILE_ENV, str(tmp_path / "vms.json"))
 
@@ -169,7 +171,8 @@ def test_only_the_listed_fields_are_taken_and_no_text_of_theirs():
         "url": "https://evil.example",
     }
     (got,) = VP.clean({"events": [ok]})
-    assert set(got) == {"id", "agent", "chat", "kind", "ts", "who", "name"} and got["who"] == got["name"] == "quay-main"
+    assert set(got) == {"id", "agent", "chat", "kind", "ts", "urgent", "seen", "who", "name"}
+    assert got["who"] == got["name"] == "quay-main"
     (dotted,) = VP.clean({"events": [{**ok, "who": "quay.v2"}]})
     assert (dotted["who"], dotted["name"]) == ("", "quay.v2")    # no title, still an address
     for unusable in ("x" * 129, "a\nb", "\ud800", 7):
@@ -237,7 +240,7 @@ def test_a_slow_machine_and_a_dead_one_hold_nothing_back(tmp_path, monkeypatch, 
 
         got = asyncio.run(run())
         assert [e["id"] for e in got["vm-good"]] == ["r-1"]
-        assert good.asked[0] == ("/api/push/events?replies=chat", KEY)
+        assert good.asked[0] == ("/api/push/events?replies=chat", f"{KEY}-2")
     finally:
         good.close()
         slow.close()
@@ -253,7 +256,8 @@ def far(tmp_path, monkeypatch, service):
     monkeypatch.setenv("SALA_PUSH_EVENTS_KEY_FILE", str(tmp_path / "peer-key"))
     rig.app = create_app(rig.settings)
     rig.app.state.shutting_down.set()
-    rig.client = TestClient(rig.app)
+    rig.client = TestClient(rig.app, client=("127.0.0.1", 1))
+    monkeypatch.setattr(VP.TW, "check", lambda name: ("", "not a throwaway"))   # no test runs the script
     return rig
 
 
@@ -314,7 +318,8 @@ def test_the_peer_key_and_no_key_do_not_open_the_read_and_unsetting_switches_it_
     (tmp_path / "send-key").write_text(PEER)
     monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "send-key"))
     assert far.client.get("/api/push/events", headers=peer).status_code == 403
-    assert far.client.get("/api/push/events").status_code == 403
+    got = far.client.get("/api/push/events")
+    assert got.status_code == 404 and not got.content
     assert far.client.get("/api/push/events", headers={**HEAD, **peer}).status_code == 401
     assert far.client.get("/api/sessions", headers={"X-Sala-Peer-Key": KEY}).status_code == 401
     monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "peer-key"))  # one secret for both opens nothing narrow
@@ -338,14 +343,13 @@ def test_the_events_key_is_neither_peer_key(far, tmp_path, monkeypatch, second):
     assert ask("/api/push/events", headers={"X-Sala-Events-Key": KEY}).status_code == 401
 
 
-def test_local_only_holds_for_the_events_key_and_its_reads_are_logged_once(far, tmp_path, monkeypatch, caplog):
+def test_the_events_key_is_served_to_this_machine_alone_and_logged_once(far, tmp_path, monkeypatch, caplog):
     (tmp_path / "events.key").write_text(KEY)
     monkeypatch.setenv("SALA_PUSH_EVENTS_KEY_FILE", str(tmp_path / "events.key"))
     key = {"X-Sala-Events-Key": KEY}
     near = TestClient(far.app, client=("127.0.0.1", 1))
     away = TestClient(far.app, client=("192.0.2.7", 1))
-    assert away.get("/api/push/events", headers=key).status_code == 200   # off: from anywhere, as the peer key
-    monkeypatch.setenv("SALA_PEER_LOCAL_ONLY", "on")
+    monkeypatch.delenv("SALA_PEER_LOCAL_ONLY", raising=False)
     assert away.get("/api/push/events", headers=key).status_code == 403
     with caplog.at_level("INFO", logger="sala_web.peer_guard"):
         assert [near.get("/api/push/events", headers=key).status_code for _ in range(3)] == [200] * 3
@@ -363,7 +367,7 @@ def test_the_far_read_says_that_a_reply_came_and_none_of_its_words(far):
     far.hooks_passed()
     first = far.client.get("/api/push/events", headers=HEAD).json()["events"]
     (event,) = first
-    assert set(event) == {"id", "kind", "agent", "chat", "who", "ts"}
+    assert set(event) == {"id", "kind", "agent", "chat", "who", "ts", "urgent", "seen"}
     assert (event["id"], event["agent"], event["who"], event["kind"]) == (message, NAME, NAME, "reply")
     assert far.client.get("/api/push/events", headers=HEAD).json()["events"] == first  # asked again, it still says it
     assert far.client.get("/api/push/events", headers={"X-Sala-Events-Key": "wrong"}).status_code == 401
@@ -416,6 +420,7 @@ def test_an_urgent_message_of_the_chat_there_reaches_the_push_service_once(tmp_p
     with served(far.app) as url:
         vm = VP.VM("vm-a", "127.0.0.1", int(url.rsplit(":", 1)[1]), str(tmp_path / "vm.key"))
         events = VP.fetch(vm, "chat")
+        assert events[0]["urgent"] and not events[0]["seen"]
         (got,) = tick(here, {"vm-a": events}, later=5)
         assert tick(here, {"vm-a": VP.fetch(vm, "chat")}, later=60) == []
     assert (got["body"], got["url"].partition("#")[0]) == ("New reply", "chat")
@@ -586,3 +591,44 @@ def test_an_entry_that_is_no_machine_is_said_once_without_its_values(tmp_path, m
         assert [v.label for v in VP.configured() + VP.configured()] == ["vm-a", "vm-a"]
     (line,) = [r.getMessage() for r in caplog.records]
     assert "2, 3" in line and not any(word in line for word in ("vm-b", "192.0.2.9", "secret-name"))
+
+
+def test_one_machine_s_secret_is_never_sent_to_another_and_with_none_nothing_is_asked(tmp_path, monkeypatch, here):
+    fake = FakeVM()
+    try:
+        (tmp_path / "shared.key").write_text(KEY)
+        (tmp_path / "vms.json").write_text(json.dumps({"vms": [
+            {"name": name, "url": fake.url, "key_file": str(tmp_path / file)}
+            for name, file in (("vm-a", "shared.key"), ("vm-b", "shared.key"), ("vm-c", "missing.key"))]}))
+        monkeypatch.setenv(VP.FILE_ENV, str(tmp_path / "vms.json"))
+
+        async def run():
+            return VP.Watch().poll("chat")
+
+        assert asyncio.run(run()) == {} and fake.asked == []
+    finally:
+        fake.close()
+
+
+def test_with_no_secret_there_the_read_answers_nothing(far, monkeypatch):
+    monkeypatch.delenv("SALA_PUSH_EVENTS_KEY_FILE")
+    for headers, status in (({}, 404), (HEAD, 401)):
+        got = far.client.get("/api/push/events", headers=headers)
+        assert (got.status_code, got.content) == (status, b"")
+
+
+def test_a_reply_already_opened_there_rings_no_phone(here):
+    tick(here, {"vm-a": []})
+    assert tick(here, {"vm-a": [far_event(here, seen=True)]}) == []
+    assert tick(here, {"vm-a": [far_event(here)]}) == []
+
+
+def test_the_far_read_marks_an_opened_reply_and_lists_no_throwaway(far, monkeypatch):
+    far.clock = time.time()
+    far.typed("is it done?")
+    far.reply("[answer] It is done.")
+    far.hooks_passed()
+    reader = VP.Reader(far.settings, opened_upto=lambda name, agent_id: 1 << 52)
+    assert [e["seen"] for e in reader.events("chat")] == [True]
+    monkeypatch.setattr(VP.TW, "check", lambda name: ("row-1", ""))
+    assert VP.Reader(far.settings).events("chat") == []
