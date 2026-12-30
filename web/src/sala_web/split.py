@@ -25,6 +25,7 @@ import ipaddress
 import re
 from dataclasses import dataclass
 
+from . import server_status as SS
 from . import sides as SD
 from .config import sala_setting
 
@@ -177,6 +178,14 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
     asks = [f"forward_auth @terminal unix/{_file(door.socket)} {{", f"\turi {OWNER_ASK}", "\theader_up X-Sala-Door key",
             "\theader_up -Upgrade", "\theader_up -Connection", "}"]
     routes.append("".join(f"\t\t{line}\n" for line in asks))
+    status = ""
+    if SS.enabled():
+        # the watch from another machine holds the status read's own key and not the proxy's: this one path goes to
+        # this machine's sala-web before the proxy key is asked, with no door header, so the app's key is its whole gate
+        # a plain read only: an upgrade is a websocket, which the status read is not
+        matchers.append(f"\t@status {{\n\t\tmethod {' '.join(READS)}\n\t\theader !Upgrade\n"
+                        f"\t\tvars_regexp status {{http.request.uri.path}} `^{SS.PATH}$`\n\t}}\n")
+        status = f"\t\treverse_proxy @status unix/{_file(door.socket)}\n"
     signout = SIGNOUT in screens
     if signout:
         matchers.append(matcher("signout", "GET", [SIGNOUT]))
@@ -220,6 +229,7 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
         + "".join(matchers)
         + "\troute {\n"
         "\t\trequest_header -X-Sala-Door\n"
+        + status +
         "\t\trespond @emptykey 401\n"
         "\t\trespond @nokey 401\n"
         + "".join(routes)

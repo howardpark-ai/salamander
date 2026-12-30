@@ -526,7 +526,8 @@ Two things stay as they are:
 `install.sh` does not set this up, and setting it up sends nothing to it: that takes pointing an address at it.
 
 The routes that only draw the screens can be answered by a sala-web on a second machine, while the sessions, their routes and the terminal
-stay where they are. `web/src/sala_web/sides.py` says which side each route is. The Caddy configuration for the second machine is made from
+stay where they are. `web/src/sala_web/sides.py` says which side each route is. A server that follows releases and is watched
+from outside, with its one path that takes no proxy key: [web-server.md](web-server.md). The Caddy configuration for the second machine is made from
 it, in `web/`:
 
 ```sh
