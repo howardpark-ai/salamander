@@ -20,9 +20,12 @@ import pytest
 from conftest import NAME
 from helpers_board_items_ui import wait_for
 from helpers_chat_held import call
+from helpers_chat_onit_ui import old_list  # noqa: F401 - the fixture below
 from helpers_chat_session_view_ui import SIZES, open_page
 from sala_web import chatstore as CS
 from test_chat_open import live, no_capture      # noqa: F401 - the route's server fixture
+
+pytestmark = pytest.mark.usefixtures("old_list")
 
 OWNER = "Rowan"
 STALE, FRESH = "The build is red and nobody is on it.", "The build went green ten minutes ago."

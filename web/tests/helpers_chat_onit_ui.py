@@ -3,10 +3,20 @@
 import json
 import time
 
+import pytest
+
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import URL, WORD, api_chat, open_page
+from sala_web import chatmatters as CM
 
 DAY = 86400
+
+
+@pytest.fixture
+def old_list(monkeypatch):
+    """The server sends no `matters`, so the band draws the list of promised answers: a test against the real
+    server that reads that list asks for this. The list of matters is test_chat_matters_ui.py's."""
+    monkeypatch.setattr(CM.Matters, "doc", lambda self, **kw: None)
 
 PIN = "document.querySelector('#chat-strip-wait')"
 

@@ -15,11 +15,14 @@ import pytest
 
 from conftest import NAME, SID, register_session, transcript_file
 from helpers_board_items_ui import wait_for
+from helpers_chat_onit_ui import old_list  # noqa: F401 - the fixture below
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import open_at
 from sala_web import chatstore as CS
 from test_chatkeep import assistant
 from test_chatturns import human
+
+pytestmark = pytest.mark.usefixtures("old_list")
 
 OWNER = "Rowan"
 ASKED = "Where does the release stand?"

@@ -585,6 +585,39 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-wait-band .wait-band-fold:hover { background: var(--hover); }
 #chat-wait-band .wait-band-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 600px), (pointer: coarse) { #chat-wait-band .wait-band-fold { min-height: 44px; } #chat-wait-band .wait-help { min-width: 44px; min-height: 44px; } #chat-wait-band .wait-band-fold .wait-band-line { padding-block: 0; } }
+/* The matters (app.js chatDrawMatters): the same band, closed to its one line until opened, then at most 400px high and scrolling inside itself; its (?) box opens
+   upwards, the band being at the foot of the page. One card for one matter: the row's press unfolds it, the state at its right end is its own element. */
+#chat-wait-band.has-matters { max-height: min(400px, calc(var(--app-h, 100dvh) * 0.5)); }
+#chat-wait-band.has-matters .wait-pop { top: auto; bottom: 100%; margin: 0 0 4px; }
+#chat-wait-band .matter-box { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#chat-wait-band .matter-box[hidden] { display: none; }
+#chat-wait-band .matter-list { display: flex; flex-direction: column; gap: 4px; }
+#chat-wait-band .matter-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; }
+#chat-wait-band .matter-line { display: flex; align-items: center; gap: 8px; min-width: 0; padding-right: 8px; background: var(--strip-row); border-radius: 8px; }
+#chat-wait-band .matter-line:hover { background: var(--strip-row-hover); }
+#chat-wait-band .matter-row { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0 0 0 8px; background: none; border: 0; border-radius: 8px; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }
+#chat-wait-band .matter-row b { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+#chat-wait-band :is(.matter-row, .matter-fold) .chev { flex: none; width: 7px; height: 7px; margin: 0; color: inherit; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateX(-2px) rotate(-45deg); }
+#chat-wait-band :is(.matter-row, .matter-fold)[aria-expanded="true"] .chev { transform: translateY(-2px) rotate(45deg); }
+#chat-wait-band .matter-st { flex: none; font-size: 12px; line-height: 20px; white-space: nowrap; color: var(--strip-muted); }
+#chat-wait-band .matter-card.done .matter-st { color: var(--state-active); }
+#chat-wait-band .matter-st a { display: inline-block; margin: -12px 0; padding: 12px 0; color: var(--strip-link); }
+#chat-wait-band button.matter-st.ready { position: relative; padding: 0 8px; border: 0; border-radius: 999px; font-weight: 600; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); cursor: pointer; }
+#chat-wait-band button.matter-st.ready::after { content: ""; position: absolute; inset: -12px -4px; }   /* a 44 px tall tap area round the 20 px pill */
+#chat-wait-band .matter-more { padding: 0 8px 8px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+#chat-wait-band .matter-msg { padding: 8px 0; white-space: pre-wrap; }
+#chat-wait-band .matter-more dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; margin: 0; padding-top: 8px; border-top: 1px solid var(--border); }
+#chat-wait-band .matter-more dt { color: var(--strip-muted); }
+#chat-wait-band .matter-more dd { margin: 0; min-width: 0; }
+#chat-wait-band .matter-more a { color: var(--strip-link); }
+#chat-wait-band .matter-later { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+#chat-wait-band .matter-l { display: flex; gap: 8px; min-width: 0; }
+#chat-wait-band .matter-l time { flex: none; color: var(--strip-muted); }
+#chat-wait-band .matter-l span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#chat-wait-band .matter-fold { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 8px; background: none; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600; line-height: 20px; text-align: left; cursor: pointer; }
+#chat-wait-band .matter-fold:hover { background: var(--hover); }
+#chat-wait-band :is(.matter-row, .matter-fold, button.matter-st):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#chat-wait-band .matter-partial { font-size: 12px; color: var(--muted); }
 #chat-wait-band .back-n { display: inline-block; min-width: 18px; margin-right: 4px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 #chat-wait-band button.back-n { position: relative; border: 0; font-family: inherit; cursor: pointer; }
 #chat-wait-band button.back-n::after { content: ""; position: absolute; inset: -13px -6px; }   /* a 44 px tall tap area round the 18 px badge */

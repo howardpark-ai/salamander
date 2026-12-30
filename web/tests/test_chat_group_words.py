@@ -74,6 +74,7 @@ const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move
   ["wait", "onit", "onitList", "moveNone", "moveTab", "moveLine", "band", "bandLine", "bandFold", "bandPop", "help", "pop"].map((k) => [k, mkEl()])) };
 chatView.ui.bandOpen = () => {};
 const chatLoadFold = () => false;   // the fold is kept in the browser: not under test here (test_chat_wait_fold_ui.py)
+const CHAT_MATTERS_KEY = "", chatMatters = () => null;   // the list of matters: test_chat_matters_ui.py's
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
 %(view)s
 %(group_word)s
