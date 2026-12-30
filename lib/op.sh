@@ -1966,10 +1966,10 @@ op_absorb() {  # <id of the recycle about to start> — every queued recycle, an
         op_add "$id" absorbed "op $o ($(op_line "$o")) from $(op_val "$o" from)"
         op_put "$o" state absorbed; op_put "$o" into "$id"; op_put "$o" ended "$(date +%s)"; op_put "$o" result "folded into op $id ($(op_line "$id"))"
         op_log "op $o absorbed into op $id: $(op_line "$o") (from $(op_val "$o" from))"
-        op_tell --no-reply "$(op_val "$o" from)" "[sala op $o] $(op_line "$o") was folded into op $id "\
-"($(op_line "$id")),"\
-" which runs now and covers it; the result comes as op $id's. (Automatic salamander message from the operation queue;"\
-" nothing to reply to.)"
+        op_tell --no-reply "$(op_val "$o" from)" "[sala op $o] $(op_line "$o") was folded into op $id \
+($(op_line "$id")), \
+which runs now and covers it; the result comes as op $id's. (Automatic salamander message from the operation queue; \
+nothing to reply to.)"
         op_archive "$o"
     done
 }
