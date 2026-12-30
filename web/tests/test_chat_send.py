@@ -34,6 +34,7 @@ from sala_web import readyauto as RA
 from sala_web import transcript as TR
 from test_chat_thread import said, write
 from test_chatturns import assistant, human
+from test_sent_images import png
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME, OTHER = "demo-chat", "demo-back"
@@ -802,3 +803,20 @@ def test_two_promises_that_hand_nothing_on_stay_two_rows(box):
     interim(box, "Looking at the disk.")
     interim(box, "Looking at the cert.")
     assert len(PR.compute(PM.all_records(box[0]))) == 2
+
+
+def test_a_picture_the_chat_could_not_show_is_refused_with_why(box, tmp_path):
+    home, outside = tmp_path / "home", tmp_path / "out"
+    for p in (home / "shots" / "mock.png", home / ".private" / "pic.png", outside / "elsewhere.png"):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(png())
+    roots = {"SALA_WEB_IMAGE_ROOTS": str(home)}
+    for dest, why in ((outside / "elsewhere.png", "outside the folders that can be shown"),
+                      (home / ".private" / "pic.png", "hidden or secret-named"),
+                      (home / "shots" / "gone.png", "file not found"), ("shots/mock.png", "not an absolute path")):
+        r = send(box, f"Look:\n\n![x]({dest})", "--kind", "answer", **roots)
+        assert r.returncode == 1 and "nothing stored" in r.stderr and why in r.stderr, (dest, r.stderr)
+    assert sent(box) == []
+    words = "![ok](~/shots/mock.png) ![web](https://example.test/a.png)\n\n```\n![code](/no/such.png)\n```"
+    ok(send(box, words, "--kind", "answer", **roots))
+    assert len(sent(box)) == 1

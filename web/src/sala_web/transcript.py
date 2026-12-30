@@ -153,6 +153,17 @@ def _sent_image_blocks(b: dict, session_id: str, uuid: str, i: int) -> list[dict
     return out
 
 
+def reply_text_block(body: str, cut: bool, images: str) -> dict:
+    """The block of a reply's text, with a URL, `images`/<n>, for each markdown image in it of a file on this machine, n
+    counted by md_image_paths. The one place a reply's picture is offered: a transcript reply and a stored chat line
+    (chatview.py) both come here."""
+    blk: dict = {"kind": "text", "text": body, "truncated": cut}
+    refs = SI.md_image_paths(body)
+    if refs:
+        blk["localImages"] = [{"src": r, "url": f"{images}/{n}"} for n, r in enumerate(refs)]
+    return blk
+
+
 PEER_PREFIX = "Another Claude session sent a message:"
 
 
@@ -406,12 +417,7 @@ def _content_blocks(t: str, content: object, session_id: str, uuid: str) -> list
                 txt = (b.get("text") or "").strip()
                 if txt:
                     body, cut = _clip(txt, TEXT_LIMIT * 5)
-                    blk = {"kind": "text", "text": body, "truncated": cut}
-                    refs = SI.md_image_paths(body)
-                    if refs:  # markdown images of files on this machine: each is served by its place in this block
-                        blk["localImages"] = [{"src": r, "url": f"api/md-image/{session_id}/{uuid}/{i}/{n}"}
-                                              for n, r in enumerate(refs)]
-                    blocks.append(blk)
+                    blocks.append(reply_text_block(body, cut, f"api/md-image/{session_id}/{uuid}/{i}"))
         elif bt == "thinking":
             txt = (b.get("thinking") or "").strip()
             if txt and t == "assistant" and signature_kind(b.get("signature")) == NARRATION:

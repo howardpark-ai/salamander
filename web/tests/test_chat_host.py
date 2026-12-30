@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import time
 
 import httpx2
@@ -17,6 +18,7 @@ from sala_web import chatstore as CS
 from sala_web import tmuxio as T
 from test_front import configure, serving
 from test_peers import ADDRESS, CWD, KEYED, OTHER, SID, certificate, clean, make_app  # noqa: F401  (fixtures)
+from test_sent_images import png
 from test_signin_gate import HEADER
 
 NAME, AGENT = "ada", "agent-ada"
@@ -211,3 +213,44 @@ def test_a_write_needs_the_switch(page, monkeypatch):
     for path in ("/api/chat/open", "/api/chat/rendered"):
         r = page.post(path, json={}, headers={"Origin": "https://testserver"})
         assert r.status_code == 403, (path, r.text)
+
+
+@pytest.fixture
+def pictures(tmp_path, monkeypatch):
+    """(the only root a picture is served from, a folder outside it), one picture in each, and a board with a web
+    address. Listed before `apps`, which reads them."""
+    home, out = tmp_path / "pictures", tmp_path / "out"
+    try:
+        for p in (home / "mock.png", out / "elsewhere.png"):
+            p.parent.mkdir(parents=True)
+            p.write_bytes(png())
+        monkeypatch.setenv("SALA_WEB_IMAGE_ROOTS", str(home))
+        monkeypatch.setenv("SALA_WEB_HOME_BOARD", "demo")
+        monkeypatch.setenv("SALA_WEB_STACKSHOT_WEB", "https://board.example.test/demo")
+        monkeypatch.setenv("SALA_WEB_BOARDS", str(tmp_path / "no-boards.toml"))
+        yield home, out
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def test_a_sent_line_keeps_its_picture_and_item_ids_through_the_peer_path(pictures, apps, page):
+    home, out = pictures
+    there, url = apps[1:3]
+    words = f"Filed demo#12.\n\n![mock]({home}/mock.png)\n\n![out]({out}/elsewhere.png)"
+    CS.write_send(there.state.settings.sala_state_dir, NAME, words, send="answer", owner="", soon=True)
+    messages = page.get("/api/chat/thread?replies=1").json()["messages"]
+    blk = next(b for m in messages for b in m["blocks"] if "Filed" in b.get("text", ""))
+    assert "[demo#12](https://board.example.test/demo/items/12)" in blk["text"]
+    shown, refused = [f"/{o['url']}?host=vm-a" for o in blk["localImages"]]      # the page adds the host (localImage)
+    r = page.get(shown)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png", r.text
+    r = page.get(refused)
+    assert r.status_code == 404 and r.json()["code"] == "imgOutside", r.text
+    # another member of this machine
+    assert [page.get(u, headers={HEADER: OTHER}).status_code for u in (shown, refused)] == [403, 403]
+    with httpx2.Client(base_url=url, verify=False) as vm:       # the asked machine's own guard; the key alone gets none
+        for u in (shown, refused):
+            path = u.split("?")[0]
+            assert vm.get(path, headers={**KEYED, "X-Sala-Peer-User": OTHER}).status_code == 403
+            assert vm.get(path, headers={"X-Sala-Peer-Key": KEYED["X-Sala-Peer-Key"]}).status_code == 403

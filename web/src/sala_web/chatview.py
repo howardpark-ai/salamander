@@ -17,7 +17,8 @@ THE MESSAGES, in time order.
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
      and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
      too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
-     the line's id.
+     the line's id. Such a reply gets what a transcript reply gets: its board ids linked, cards for its links, and a URL
+     for each picture it names (`api/md-image/STORE_ID/STORE_ID/<seq>/<n>`, read back from the store by stored_image).
   3. The rest of what the thread shows is not in the store: the words a turn writes on the way to a tool call (a transcript block of type `thinking` the API
      labels narration, drawn as text), the files and questions of a reply, an interrupt, a command's output. The store holds final replies and inputs only, so these
      still come from the transcript (chatthread's selector over the page's time window), and the board ids in them are linked here: the reply-links mod
@@ -29,9 +30,10 @@ line of the page; `after`: its last). A page covers the time from its first stor
 the Stop hooks have passed, so nothing waits). A page looks for its lines' copies (and a message's line) by time, SLACK_S either side, never by a count of lines, so a message queued long before it was
 delivered is drawn once whatever the page size. `around` and `entry` (a Search result's transcript position) are the old path's.
 
-LINKING. `<board>#N` (or `<board>#sN`) for each board that has a web address (the boards file's, and the home board's own), by shape, in text outside code and
-links, the same shapes the reply-links mod links, with the run `<board>#1, #2 and #3` continuing its board. The address is never a fixed host; a board with no
-address is left as written."""
+LINKING. In a mid-turn line and in a reply built from a store line: `<board>#N` (or `<board>#sN`) for each board that has a
+web address (the boards file's, and the home board's own), by shape, in text outside code and links, the same shapes the
+reply-links mod links, with the run `<board>#1, #2 and #3` continuing its board. The address is never a fixed host; a
+board with no address is left as written."""
 
 from __future__ import annotations
 
@@ -64,6 +66,8 @@ DUP_MS = 5000                  # two store lines of one role with the same words
 MATCH_MS = CS.JOIN_MS          # a store line and a transcript message with the same words are one when they meet within this
 PROBE = 64 << 10               # the binary search for a time stops this close, then reads on line by line
 CACHE_MAX = CTH.CACHE_MAX
+# the sid and the uuid in the URL of a picture a store line names: no transcript and no line has them
+STORE_ID = "00000000-0000-0000-0000-000000000000"
 TBASE = 1 << 44                # a page cursor from here up is a transcript byte position (TBASE + position), below it a store line's `seq`
 
 
@@ -72,7 +76,7 @@ def from_transcript() -> bool:
     return os.environ.get(FLAG, "").strip().lower() == "transcript"
 
 
-# ── board ids in a mid-turn line ───────────────────────────────────────────────
+# ── board ids in a reply's text ────────────────────────────────────────────────
 _PROTECT = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`|\[[^\]\n]*\]\([^)\n]*\)|https?://\S+", re.S)
 _RUN = re.compile(r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+|\s*/\s*)#([1-9][0-9]{0,8})(?![A-Za-z0-9_])")
 
@@ -262,6 +266,8 @@ def _built(r: dict, role: str, mark) -> dict | None:
     m = {"uuid": r["id"], "role": role, "ts": _iso(int(r["ts"])), "blocks": [{"kind": "text", "text": body, "truncated": False}]}
     if role == "assistant":
         m = CK._strip_mark(m, mark)
+        images = f"api/md-image/{STORE_ID}/{STORE_ID}/{int(r.get('seq') or 0)}"
+        m["blocks"] = [TR.reply_text_block(b["text"], b["truncated"], images) for b in m["blocks"]]
         if r.get("recovered"):
             m["recovered"] = True
     return m if m["blocks"] else None
@@ -329,6 +335,20 @@ def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
             ln.shown = False
         out.append(ln)
     return out
+
+
+def stored_image(state_dir: Path, session: str, seq: int, n: int, owner: str) -> str | None:
+    """The path, as written, of the n-th picture `_built` offers for the store line numbered `seq` of `session`; None
+    when there is none. Only a reply the session wrote to the owner names a picture: never an input, a delivered
+    message, a reply to sessions only or a refused one."""
+    mark = CT._mark_re(owner)
+    for ln in _lines(CS.lines(Path(state_dir), session), mark):
+        if ln.seq != seq or ln.role != "assistant" or not ln.shown:
+            continue
+        m = _built(ln.r, ln.role, mark)
+        offered = [o for b in (m["blocks"] if m else []) for o in b.get("localImages", [])]
+        return offered[n]["src"] if 0 <= n < len(offered) else None
+    return None
 
 
 def sent_lines(state_dir: Path, session: str, owner: str) -> list[tuple[str, int, str]]:
@@ -612,6 +632,8 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         m = _built(ln.r, ln.role, mark)
         if m is None:
             continue
+        if webs:
+            m = _linked(m, webs)
         at = len(kept)
         while at > 0 and stamps[at - 1] > ln.ts:
             at -= 1
