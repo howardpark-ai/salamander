@@ -152,16 +152,16 @@ n=$(took); OUT=$("$SALA" revive --only "$N-b" --take-over --dry-run 2>&1)
 OUT=$("$SALA" revive --only "$N-b" --take-over 2>&1)
 waitfor 'hasclaude b' 40 && [ "$(owner_of $N-b)" = box-one ] && ok "its machine is off: revive takes it over and starts it" || bad "revive --take-over: $OUT"
 grep "^post owner takeover $N-b " "$FAKE_OWNER_DIR/calls" | tail -1 | grep -q "a direct call with --take-over" && ok "the takeover names its reason" || bad "no reason: $(grep takeover "$FAKE_OWNER_DIR/calls")"
-python3 - "$FAKE_OWNER_DIR/owners.json" "$N-b" <<'EOF'
-import json, sys
-path, name = sys.argv[1:]
-owners = json.load(open(path))
-owners["renamed-since"] = {"machine": "box-two", "epoch": 4, "state": "owned", "by": "takeover", "from": "box-one", "was": name}
-owners.pop(name, None)
-json.dump(owners, open(path, "w"))
-EOF
+fake_as() { FAKE_OWNER_ME=$1 python3 "$ROOT/tests/fake-owner-client.py" post owner "${@:2}" >/dev/null 2>&1 || bad "as $1: owner $2 was refused"; }
+epoch_of() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["epoch"])' "$FAKE_OWNER_DIR/owners.json" "$1"; }
+# this machine loses b, then the taker does too, and the third renames it: this machine is still to end its claude
+touch "$FAKE_OWNER_DIR/silent-box-one"
+fake_as box-two takeover "$N-b" "$(epoch_of "$N-b")" "box-one is off"
+fake_as box-three takeover "$N-b" "$(epoch_of "$N-b")" "box-two is off"
+fake_as box-three rename "$N-b" "$(epoch_of "$N-b")" renamed-since
 "$SALA" watch >/dev/null 2>&1
-waitfor '! hasclaude b' 40 && ok "taken over and renamed since: the watch ends the claude under the earlier name" || bad "renamed takeover: $(cat "$WLOG")"
+waitfor '! hasclaude b' 40 && ok "taken twice and renamed since: the watch ends the claude under the name it knew" || bad "second takeover: $(cat "$WLOG")"
+rm -f "$FAKE_OWNER_DIR/silent-box-one"
 python3 -c 'import json,sys; p=sys.argv[1]; o=json.load(open(p)); o.pop("renamed-since", None); json.dump(o, open(p, "w"))' "$FAKE_OWNER_DIR/owners.json"
 killfake b; record b box-two owned; sleeping_mark "$(uuid 2)" "$N-b"
 OUT=$("$SALA" wake "$N-b" --take-over 2>&1)

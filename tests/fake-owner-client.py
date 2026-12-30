@@ -86,7 +86,8 @@ def main(argv):
         if not rec or rec["epoch"] != int(rest[1]) or not os.path.exists(os.path.join(DIR, "silent-" + rec["machine"])):
             print("stackshot: owner record not written [409] its machine has not been silent", file=sys.stderr)
             return 3
-        owners[name] = {"machine": ME, "epoch": rec["epoch"] + 1, "state": "owned", "by": "takeover", "from": rec["machine"]}
+        lost = [e for e in rec.get("lost", []) if e["machine"] not in (ME, rec["machine"])] + [{"machine": rec["machine"], "name": name}]
+        owners[name] = {"machine": ME, "epoch": rec["epoch"] + 1, "state": "owned", "by": "takeover", "from": rec["machine"], "lost": lost}
         with open(STORE, "w") as f:
             json.dump(owners, f)
         return 0
@@ -106,14 +107,14 @@ def main(argv):
             print(f"stackshot: owner record not written [409] '{name}' cannot be renamed", file=sys.stderr)
             return 3
         owners[new] = {**owners.pop(name), "epoch": epoch + 1}
-        if owners[new].get("by") == "takeover":
-            owners[new].setdefault("was", name)
     elif op == "set":
         epoch, to, state = int(rest[1]), rest[2], rest[3]
         if not rec or rec["machine"] != ME or rec["epoch"] != epoch or state not in ("owned", "moving"):
             print(f"stackshot: owner record not written [409] '{name}' cannot be set", file=sys.stderr)
             return 3
-        marks = {} if to == rec.get("from") else {k: rec[k] for k in ("by", "from", "was") if k in rec}
+        marks = {} if to == rec.get("from") else {k: rec[k] for k in ("by", "from") if k in rec}
+        if lost := [e for e in rec.get("lost", []) if e["machine"] != to]:
+            marks["lost"] = lost
         owners[name] = {**marks, "machine": to, "epoch": epoch + 1, "state": state}
     else:
         return 2

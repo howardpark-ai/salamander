@@ -274,12 +274,11 @@ def takeover(name: str, why: str) -> None:
 
 def taken() -> None:
     a = now()
-    for name, rec in sorted(a["owners"].items()):
-        if rec.get("by") == "takeover" and rec.get("machine") != a["machine"]:
-            print(name)
-            was = rec.get("was")      # renamed since: this machine knows it by the earlier name, unless that name is its own session again
-            if was and not ((other := a["owners"].get(was)) and mine(a, other)):
-                print(was)
+    for _, rec in sorted(a["owners"].items()):
+        for lost in rec.get("lost") or []:      # kept by the server until the record is this machine's again
+            name = lost.get("name")      # the name this machine knows it by; it may have been renamed since
+            if lost.get("machine") == a["machine"] and name and (a["owners"].get(name) or {}).get("machine") != a["machine"]:
+                print(name)
 
 
 def listing() -> None:
