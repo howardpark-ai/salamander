@@ -282,8 +282,8 @@ def test_a_secret_across_the_cut_of_a_listed_text_is_starred_before_the_cut(tmp_
         return "a" * (cap - 20) + " https://user:" + "zz" * 20 + "@example.test/x"
 
     record = {"result": "failed", "summary": across(300), "start": {"when": "today 09:00", "epoch": NOW}}
-    reading = {"timers": [{"name": "a.timer", "scope": "user", "summary": across(JB.LIST_TEXT["use"]), "record": record}]}
-    out = json.dumps(JB.peer_listing(reading, tmp_path))
+    timer = {"name": "a.timer", "scope": "user", "summary": across(JB.LIST_TEXT["use"]), "record": record}
+    out = json.dumps(JB.peer_listing({"timers": [timer]}, tmp_path))
     assert "zz" not in out and out.count("***") == 2, out
 
 
