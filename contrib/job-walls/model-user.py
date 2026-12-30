@@ -233,6 +233,8 @@ def parse(argv):
     args.store = argv[cut + 1:]
     if not re.fullmatch(MEMBER, args.member) or not args.member.isprintable():
         ap.error("--member is not a member's name")
+    if args.member == "ops":
+        ap.error("`ops` is no member: it names a board's operations wall")
     if args.verb == "add":
         if not all(re.fullmatch(PLAIN, b) for b in args.board):
             ap.error("--board is not a board's name")

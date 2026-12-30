@@ -1511,6 +1511,13 @@ for name, user in (("a group", {"groups": [{"GroupName": "g"}]}), ("another inli
                    ("an attached policy", {"attached": [{"PolicyName": "x"}]})):
     reset(1, **user); had = state(); q = run("remove", "--member", "ann")
     check("remove of a user with %s deletes nothing and says so" % name, q.returncode == 1 and state() == had, q.stderr)
+reset(2, inline={"sala-job-model": {}})
+put("state.json", {"sala-jobs-ops": state()["sala-jobs-ann"]}); had = state()
+q = [add("--delete-key", "older", member="ops"), run("remove", "--member", "ops")]
+check("`ops` is refused before any key is touched", [x.returncode for x in q] == [2, 2] and state() == had and not stored(), q[0].stderr + q[1].stderr)
+odd = "O'Neil; $x @Example.invalid"
+reset(); q = add(member=odd)
+check("the store gets the member exactly as given, as one argument", q.returncode == 0 and stored()[0][0][3:5] == ["--member", odd], q.stderr)
 reset()
 check("usage errors exit 2 and change nothing",
       [run(*a).returncode for a in (("add", "--member", "ann", "--board", "demo"), ("add", "--member", "ann", "--", "true"),
