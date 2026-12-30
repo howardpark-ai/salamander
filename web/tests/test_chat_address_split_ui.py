@@ -113,7 +113,7 @@ def launch(browser, url: str, path: str, app: bool = False, saved: str = "") -> 
 def stayed_on_chat(browser) -> None:
     """The page has opened the chat session, and every address it wrote, also after the chat and the sessions were read
     again, is /chat (or the root it was launched on)."""
-    until(browser, "!!state.current || location.pathname.startsWith('/s/') || "
+    until(browser, "(typeof state !== 'undefined' && !!state.current) || location.pathname.startsWith('/s/') || "
                    "document.body.classList.contains('overview-open')")
     browser.evaluate("loadChatMarks().then(() => refreshSessions()).then(() => '')")
     time.sleep(2)   # what a late answer, or the app's Back stack (300 ms after the load), would still write
@@ -165,7 +165,8 @@ def test_a_tap_on_the_chat_tab_opens_chat(page, apps, monkeypatch, tmp_path, dat
         data_server_not_told(apps, monkeypatch, tmp_path)
     advanced(here, False)
     launch(browser, url, "/overview")
-    until(browser, f"state.byName.has({json.dumps(AWAY)}) && !!document.querySelector('#v3-tab-chat')")
+    until(browser, f"typeof state !== 'undefined' && state.byName.has({json.dumps(AWAY)}) && "
+                   "!!document.querySelector('#v3-tab-chat')")
     browser.evaluate("window.__addresses = []; document.querySelector('#v3-tab-chat').click(); ''")
     stayed_on_chat(browser)
     drawn(browser, FAR if data_told else TYPED)
@@ -197,7 +198,7 @@ def test_the_chat_session_s_own_address_is_still_its_plain_view_with_advanced_on
     browser, url, here = page
     advanced(here, True)
     launch(browser, url, f"/s/{NAME}%40vm-a")
-    until(browser, f"!!state.current && state.current.name === {json.dumps(AWAY)}")
+    until(browser, f"typeof state !== 'undefined' && !!state.current && state.current.name === {json.dumps(AWAY)}")
     time.sleep(2)
     assert browser.evaluate("location.pathname") == f"/s/{NAME}%40vm-a"
     assert browser.evaluate("!document.body.classList.contains('chat-session')")
