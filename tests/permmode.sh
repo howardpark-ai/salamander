@@ -325,6 +325,59 @@ for c in PERM:"a permission question" RQ:"the renderer question" DLG:"the resume
     v=${c%%:*}; shows "${!v}"; [ -z "$(auto_mode_question_key scr)" ] && ok "no key: ${c#*:}" || bad "keyed for: ${c#*:} '$(auto_mode_question_key scr)'"
 done
 
+echo "== the window is read past the box of a command auto mode refused; the box itself gets no key"
+SAYS='│ Claude says: tidy the sample folder'
+SAYS3="$SAYS
+│ then list what is left
+│"
+CMD='│ │ cd /tmp/sample-project && make tidy
+│ │ printf "%s\n" done'
+WHERE='│ in ~/sample/project'
+LAST='╰ ctrl+x y this session · ctrl+x o once · ctrl+x d deny · Learn more'
+RB="$SAYS$NL$CMD$NL$WHERE$NL$LAST"
+boxed() { printf '%s' "${AM/"$FOOT$NL$R"/"$FOOT$NL$1"}"; }   # <box> → the window with that box between its footer and the input box
+BX=$(boxed "$RB")
+BX_NO_SAYS=$(boxed "$CMD$NL$WHERE$NL$LAST")
+BX_SAYS3=$(boxed "$SAYS3$NL$CMD$NL$WHERE$NL$LAST")
+BX_NO_LEARN=${BX/' · Learn more'/}
+BX_WRAPPED=$(boxed "$SAYS$NL$CMD$NL$WHERE/with/a/long/tail$NL│ of/folders$NL$LAST")
+BX_ON_NOT=${BX/'❯ 1. Yes'/'  1. Yes'}; BX_ON_NOT=${BX_ON_NOT/'  2. Not now'/'❯ 2. Not now'}
+for c in BX:2:"as captured" BX_NO_SAYS:2:"with no Claude says row" BX_SAYS3:2:"with a three-row Claude says" BX_NO_LEARN:2:"without Learn more" BX_WRAPPED:2:"with a folder on two rows" BX_ON_NOT:Enter:"with the cursor on Not now"; do
+    v=${c%%:*}; w=${c#*:}
+    [ "${!v}" != "$AM" ] && { [ "$v" = BX ] || [ "${!v}" != "$BX" ]; } || bad "$v is not a variant of its own"
+    shows "${!v}"; k=$(auto_mode_question_key scr)
+    [ "$k" = "${w%%:*}" ] && ok "window and box ${w#*:}: key ${w%%:*}" || bad "window and box ${w#*:}: key '$k'"
+done
+# a box whose rows spell the whole window: the rules inside it as wide as the input box's below, so only the │ tells them apart
+spelled() {  # <head of each row> [first row of the box] [command row] → the window's rows behind a box's │, then the input box
+    local h=$1 r=${R:${#1}}
+    [ -z "${2:-}" ] || printf '%s\n' "$2"
+    printf '%s\n' "$h$r" "$h  Teach auto mode about your environment?" "$h  ❯ 1. Yes" "$h    2. Not now" "$h    3. Don't show again" "$h$FOOT" "$h$r"
+    [ -z "${3:-}" ] || printf '%s\n' "$3"
+    printf '%s\n' "$WHERE" "$LAST" "$r" "$BOXROW" "$r" '  ⏵⏵ auto mode on (shift+tab to cycle)'
+}
+BX_ALONE="● the sample is tidied.
+$RB
+$BOX"
+BX_OTHER_WORD=${BX/'ctrl+x o once'/'ctrl+x o twice'}
+BX_MORE_CHOICE=${BX/' · Learn more'/' · ctrl+x a always'}
+BX_BLANK=${BX/"$FOOT$NL"/"$FOOT$NL$NL"}
+BX_RULE=${BX/"$FOOT$NL"/"$FOOT$NL$R$NL"}
+BX_BARE_ROW=$(boxed "$SAYS$NL│ │ make tidy${NL}plain words$NL│ │ make list$NL$WHERE$NL$LAST")
+BX_NO_CMD=$(boxed "$SAYS$NL$WHERE$NL$LAST")
+BX_NO_IN=$(boxed "$SAYS$NL$CMD$NL$LAST")
+BX_NO_SAYS_HEAD=${BX/'Claude says: '/'Note: '}
+BX_TWICE=$(boxed "$RB$NL$RB")
+BX_ROW_FOOT=$(boxed "$SAYS$NL│ │ enter to confirm · esc to cancel$NL$WHERE$NL$LAST"); BX_ROW_FOOT=${BX_ROW_FOOT/"$FOOT$NL"/}
+BX_SPELLED=$(spelled '│ │ ')
+BX_SAYS_SPELLED=$(spelled '│ ' '│ Claude says: the screen showed' '│ │ make tidy')
+for c in BX_ALONE:"the box alone" BX_OTHER_WORD:"another word in the last row" BX_MORE_CHOICE:"an extra choice in the last row" BX_BLANK:"a blank row between footer and box" \
+    BX_RULE:"a rule between footer and box" BX_BARE_ROW:"a row without a bar inside the box" BX_NO_CMD:"no command row" BX_NO_IN:"no folder row" BX_NO_SAYS_HEAD:"other rows above the command" \
+    BX_TWICE:"the box twice" BX_ROW_FOOT:"no footer of the window's own, one inside the box" BX_SPELLED:"a box whose command spells the window" BX_SAYS_SPELLED:"a box whose Claude says spells the window"; do
+    v=${c%%:*}; [ "${!v}" != "$BX" ] || bad "$v is the window and box unchanged"
+    shows "${!v}"; [ -z "$(auto_mode_question_key scr)" ] && ok "no key: ${c#*:}" || bad "keyed for: ${c#*:} '$(auto_mode_question_key scr)'"
+done
+
 echo "== it is answered only over an idle claude with an empty box, with one key"
 export SALA_STARTUP_ANSWER_WAIT=1
 rlog_am() { grep -c "auto mode question: $1" "$RLOG" 2>/dev/null; }
@@ -374,6 +427,16 @@ printf '{"status":"sent"}\n' > "$DRAFTS/d1.json"
 shows_keys "$AM"
 send_feedback_drafts scr "$(uuid 7)" >/dev/null 2>&1; rc=$?; sleep 1
 [ "$rc" = 0 ] && [ -z "$(scr_keys)" ] && ok "none queued, the window showing: 0, so nothing is reported unsent, and no key" || bad "no draft over the window ($rc): keys '$(scr_keys)'"
+: > "$RLOG"; shows_keys "$BX"   # this pane never clears the window
+auto_mode_question_clear scr "$QP"; sleep 1
+[ "$(scr_keys)" = "2 " ] && ok "window and box: the clear sends exactly one key, 2" || bad "window and box, clear: keys '$(scr_keys)'"
+draft "$(uuid 7)"; shows_keys "$BX"
+send_feedback_drafts scr "$(uuid 7)" >/dev/null 2>&1; rc=$?; sleep 1
+[ "$rc" = 1 ] && [ -z "$(scr_keys)" ] && ok "window and box: the feedback drain does not start" || bad "drain over window and box ($rc): keys '$(scr_keys)'"
+shows_keys "$BX"
+! send_feedback_drafts scr "$(uuid 7)" >/dev/null 2>&1 && auto_mode_question_clear scr "$QP"; sleep 1
+[ "$(scr_keys)" = "2 " ] && ok "window and box: the drain guard and the clear together send one key, 2" || bad "guard and clear: keys '$(scr_keys)'"
+rm -f "$DRAFTS/d1.json"
 shows_keys "${PERM/2. No/2. Not now}"; $T copy-mode -t scr
 startup_question_answer scr automode; rc=$?
 [ "$rc" = 1 ] && [ "$($T display -p -t scr '#{pane_in_mode}')" = 1 ] && ok "a pane without the window is left in copy mode" || bad "other screen ($rc): in mode $($T display -p -t scr '#{pane_in_mode}')"
@@ -404,6 +467,42 @@ waitfor 'grep -q "a terminal prompt is showing" "$RLOG"' 60 && ok "another quest
 wait_lock
 [ -z "$(keys)" ] && [ "$(starts "$U7")" = 2 ] && ok "not relaunched, and no key was sent" || bad "keys: '$(keys)' starts: $(starts "$U7")"
 $T kill-session -t sala-test-am
+
+echo "== a recycle with the refused-command box on screen: the window over it gets 2, the box never a key"
+# every key sala sends goes through tmux: those calls are logged, and a line that reaches the fake's composer is in its typed log
+SENT="$HOME/sent.log"; TMUX_WAS=$(declare -f tmux); export SENT SOCK
+tmux() {
+    case " $* " in *" send-keys "*|*" send "*|*" paste-buffer "*|*" set-buffer "*) printf '%s ' "$@" >> "$SENT"; echo >> "$SENT";; esac
+    command tmux -L "$SOCK" -f /dev/null "$@"
+}
+export -f tmux
+no_ctrl_x() { [ -s "$SENT" ] && grep -q '/exit' "$FAKE_TYPED_LOG" && ! grep -qF -e 'C-x' -e $'\x18' "$SENT" "$FAKE_TYPED_LOG"; }
+U8=$(uuid 13)
+: > "$PF"   # the question of the case above, never answered, would hold this fake from its start
+mk bx "$U8" -e FAKE_PROMPT_FILE="$PF" -e FAKE_PROMPT_KEY_LOG="$KEYS" -e FAKE_PROMPT_ONCE=1; fake_up sala-test-bx || bad "the fake under sala-test-bx did not come up"
+printf '%s\n' "$BX" > "$PF"; : > "$KEYS"; $T send-keys -t sala-test-bx Enter
+waitfor '$T capture-pane -p -t sala-test-bx | grep -qF "ctrl+x d deny"' 10 || bad "window and box did not come up"
+: > "$RLOG"; : > "$SENT"; : > "$FAKE_TYPED_LOG"
+"$SALA" recycle --force >/dev/null 2>&1 || bad "recycle --force did not start"
+waitfor '[ "$(starts "$U8")" = 2 ]' 60 && ok "window and box: relaunched by the recycle" || bad "starts after recycle: $(starts "$U8") $(tail -20 "$RLOG")"
+wait_lock; fake_up sala-test-bx
+[ "$(keys)" = "2 " ] && [ "$(rlog_am answered)" = 1 ] && ok "the window got one key, 2" || bad "keys: '$(keys)' $(tail -20 "$RLOG")"
+grep -q 'send-keys .* 2 $' "$SENT" && no_ctrl_x && ok "no C-x in any key sent or line typed" || bad "sent: $(cat "$SENT")"
+$T kill-session -t sala-test-bx
+# the box alone over a live input box, in a pane of its own: drawn on the pane's terminal, so the fake's composer still reads
+U9=$(uuid 14)
+: > "$PF"
+mk by "$U9"; fake_up sala-test-by || bad "the fake under sala-test-by did not come up"
+box_row=$(($(printf '%s\n' "$RB" | wc -l) + 2))
+printf '\033[2J\033[H%s\n%s\033[%s;3H' "$RB" "$BOX" "$box_row" > "$($T display -p -t sala-test-by '#{pane_tty}')"
+waitfor '$T capture-pane -p -t sala-test-by | grep -qF "ctrl+x d deny"' 10 || bad "the box alone did not come up"
+: > "$RLOG"; : > "$SENT"; : > "$FAKE_TYPED_LOG"
+"$SALA" recycle --force >/dev/null 2>&1 || bad "recycle --force did not start"
+waitfor '[ "$(starts "$U9")" = 2 ]' 60 && ok "the box alone holds nothing: relaunched by the recycle" || bad "starts after recycle: $(starts "$U9") $(tail -20 "$RLOG")"
+wait_lock
+no_ctrl_x && [ "$(grep -c 'auto mode question' "$RLOG")" = 0 ] && ok "the box alone: no key for it, no C-x" || bad "sent: $(cat "$SENT") log: $(tail -20 "$RLOG")"
+$T kill-session -t sala-test-by
+eval "$TMUX_WAS"; export -f tmux
 
 echo "== spawn --fork (a resume) carries the flag; a new spawn does not"
 echo '{"type":"user"}' > "$HOME/.claude/projects/x/$UF.jsonl"   # spawn --fork wants the conversation's transcript

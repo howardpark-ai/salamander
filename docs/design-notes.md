@@ -103,7 +103,8 @@ The failure modes that shaped sala, and what each design choice answers.
   feedback step and their prompt check: only for an idle claude with an empty box, it sends "Not now"
   (`auto_mode_question_key`; the window is told from a quote of it by the frame's rule at column 0, as wide as the box's). It
   sends one key, never a second, which would be typed into the box, and it does not log "answered" when the box holds text
-  after the key. While the window still shows, `send_feedback_drafts` does not start the drain, whose Enter could pick "Yes".
+  after the key. Claude Code's box for a command auto mode refused can stand between the window and the input box: the reader
+  steps over it, only in its exact shape, and sends it no key, so the command stays unapproved. While the window still shows, `send_feedback_drafts` does not start the drain, whose Enter could pick "Yes".
   `sleep` still refuses a window that was already up, as `sleep_ready` reads it as a dialog first, and `retire` and `reboot`
   do not answer it.
   A pane sala did not just resume (a claude slower to register than `SALA_RESUME_WAIT`, or a resume typed by hand) is covered by the stuck
