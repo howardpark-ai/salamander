@@ -438,7 +438,7 @@ def test_the_page_is_this_machine_s_ttyd_page(front, vm):
         assert c.get("/static/remote-terminal.html").status_code == 404
 
 
-@pytest.mark.parametrize("word,line", [("refused", b"same version of sala"), ("version", b"same version of sala"),
+@pytest.mark.parametrize("word,line", [("refused", b"version of sala"), ("version", b"version of sala"),
                                        ("unreachable", b"does not answer")])
 def test_a_machine_that_refuses_gets_a_line_and_no_blank_page(front, vm, monkeypatch, word, line):
     port, _app = front

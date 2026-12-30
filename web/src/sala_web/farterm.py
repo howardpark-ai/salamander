@@ -12,7 +12,7 @@ Frames are JSON text. From the other machine: {"size": [columns, rows], "prefix"
 and {"keys": base64, "more": bool} while SALA_PEER_SEND is on ("more": the input goes on in the next frame). To it:
 {"data": base64} of what the client drew, which that machine filters, and {"end": word} before closing.
 
-Only a peer's request is served (peer_guard.py checked its key, the owner and the version): this machine's own pages use
+Only a peer's request is served (peer_guard.py checked its key, the owner and the exchange number): this machine's own pages use
 ttyd as before."""
 
 from __future__ import annotations

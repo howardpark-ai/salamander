@@ -46,6 +46,7 @@ from .peer_guard import WS_POLICY_CLOSE, is_peer, send_on
 log = logging.getLogger("sala_web.fartty")
 
 BASE = "/api/vmtty/{host}/{pid:int}/{sid}"
+FAR = ("WS", "/api/s/{pid:int}/tty")      # the call made there (peer_guard.CHAT)
 TTY_BYTES = 1 << 18            # one frame of the other machine
 PAGE_MAX = 4 << 20
 HELLO_S = 10.0
@@ -61,8 +62,8 @@ ENDS = {
     "rate": "Too much was typed at once: the terminal was closed.",
     "lost": "Disconnected.",
 }
-REFUSED = ("The other machine refused the terminal. Update it to the same version of sala as this one, and check that "
-           "it serves your account.")
+REFUSED = ("The other machine refused the terminal. Its version of sala may be too far from this one (update the older "
+           "one), or it does not serve your account.")
 SILENT = "The other machine does not answer."
 NO_PAGE = "This machine's ttyd does not answer, so no terminal can be drawn."
 
@@ -106,7 +107,7 @@ async def ttyd_page(settings) -> bytes | None:
     return None
 
 
-def routes(settings, owners) -> list[Route | WebSocketRoute]:
+def routes(settings, owners, collector: PR.Collector) -> list[Route | WebSocketRoute]:
     async def admitted(conn: HTTPConnection) -> tuple[VM.Peer | None, str, str]:
         """(the host, the signed-in user, why not)."""
         peer = VM.chat_host(conn.path_params["host"])
@@ -150,7 +151,7 @@ def routes(settings, owners) -> list[Route | WebSocketRoute]:
         log.info("forward time=%s host=%s session=%s pid=%d route=WS /api/vmtty status=open",
                  FT.now(), peer.label, sid, pid)
         try:
-            await _relay(ws, owners, peer, user, pid, sid, await tmux_prefix(settings))
+            await _relay(ws, owners, collector, peer, user, pid, sid, await tmux_prefix(settings))
         finally:
             log.info("forward time=%s host=%s session=%s pid=%d route=WS /api/vmtty status=closed",
                      FT.now(), peer.label, sid, pid)
@@ -185,7 +186,8 @@ def _size(body: bytes) -> tuple[int, int] | None:
         return None
 
 
-async def _relay(ws: WebSocket, owners, peer: VM.Peer, user: str, pid: int, sid: str, prefix: str) -> None:
+async def _relay(ws: WebSocket, owners, collector: PR.Collector, peer: VM.Peer, user: str, pid: int, sid: str,
+                 prefix: str) -> None:
     try:
         hello = await asyncio.wait_for(_incoming(ws), HELLO_S)
     except (TimeoutError, WebSocketDisconnect):
@@ -196,7 +198,11 @@ async def _relay(ws: WebSocket, owners, peer: VM.Peer, user: str, pid: int, sid:
     await ws.send_bytes(b"2" + json.dumps(PREFERENCES).encode())
     far = None
     try:
-        far = await VM.websocket(peer, f"/api/s/{pid}/tty?sid={quote(sid)}", user=user)
+        version = await collector.read_version(peer)
+        if not collector.may_ask(peer, FAR):      # the check every forwarded call passes (front.py)
+            collector.recheck(peer)
+            raise VM.Failed("version")
+        far = await VM.websocket(peer, f"/api/s/{pid}/tty?sid={quote(sid)}", user=user, version=version)
         await far.send(json.dumps({"size": size, "prefix": prefix}))
     except VM.Failed as e:
         log.info("forward host=%s route=WS /api/vmtty failed=%s", peer.label, e)

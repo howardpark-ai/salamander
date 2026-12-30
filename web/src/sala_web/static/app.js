@@ -121,12 +121,14 @@ const state = {
 };
 
 /* ---------- fetch with brief retries (a restart of the server, a Cloudflare origin error) ---------- */
-// Only for requests that are safe to repeat (GETs, the prefs PUT, an upload under a new random name); a send is
-// never repeated on its own: its pending bubble offers Retry.
+// Only for requests that are safe to repeat (GETs, the prefs PUT, an upload under a new random name); a send to this
+// machine is never repeated on its own: its pending bubble offers Retry. A request for another machine is kept and
+// repeated by address.js alone, so it gets one try here.
 const RETRY_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 async function apiFetch(url, opts = {}, { tries = 5 } = {}) {
   let delay = 400;
+  if (!opts.poll && window.SalaHost?.far?.(url)) tries = 1;
   for (let i = 1; ; i++) {
     try {
       const r = await fetch(url, opts);
@@ -561,6 +563,15 @@ async function writeList(key, compute, n) {
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
 const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map(), reqOpen: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them; reqOpen: the merged rows opened into their entries (chatReqKey)
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
+// a tap on another machine's session that meets a restart is kept and asked again (address.js): the status line says so meanwhile
+const openingWords = () => tl("app.st.opening");
+let keptTaps = 0;
+SalaHost.chatFar = () => !!(chatView.data && SalaHost.hostOf(chatView.data.session));
+SalaHost.opening = (on) => {
+  keptTaps += on ? 1 : -1;
+  if (on) setStatus(openingWords, "");
+  else if (!keptTaps && statusFn === openingWords) clearStatus();
+};
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On the page only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
 // the query a transcript read or stream of a chat session in its plain view carries: every turn is asked for (the server keeps turns back for the chat view only); "" for every other read
@@ -616,7 +627,7 @@ async function loadChatMarks(sent) {
   let ok = false;
   const done = window.SalaLive?.reading?.("chat");
   try {
-    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store" });
+    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store", poll: true });
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
@@ -1030,7 +1041,8 @@ function pressHeld(m) {
   if (!d.session || !m.answer || chatView.confirming.has(key)) return;
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
-  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }) })
+  const waiting = (on) => { u.onitNote.textContent = on ? openingWords() : ""; };   // the other machine restarts: said by the row
+  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }), waiting })
     .then((r) => r.json().catch(() => null).then((doc) => {
       if (r.status === 409) { u.onitNote.textContent = tl("chat.onit.openOlder"); return; }
       if (r.status === 429) { u.onitNote.textContent = tl("chat.onit.openMany"); return; }
@@ -1248,7 +1260,7 @@ async function loadSessionRows(first) {
   const done = window.SalaLive?.reading?.("rows");
   try {
     let r = await first;
-    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", SalaHost.bare(n)])), { cache: "no-store" });
+    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", SalaHost.bare(n)])), { cache: "no-store", poll: true });
     if (!r.ok) throw new Error("HTTP " + r.status);
     rows = (await r.json()).sessions;
     if (!Array.isArray(rows)) throw new Error("not the rows");
@@ -4151,6 +4163,19 @@ function holdForWake(p) {
 // The first "reset" on a reconnected stream replaces the chat with the same tail, so it keeps the scroll state:
 // pinned stays at the bottom, a reader scrolled up keeps the message they were reading in place.
 const reopen = { timer: null, delay: 1000 };
+// another machine's stream that is down: "Opening" for as long as a tap is kept (address.js), asked again often meanwhile
+const farStream = { down: false, timer: null };
+const farStreamQuiet = () => {
+  if (!farStream.timer) return;
+  clearTimeout(farStream.timer); farStream.timer = null; SalaHost.opening(false);
+};
+const farStreamDown = () => {
+  if (farStream.down) return;
+  farStream.down = true;
+  SalaHost.opening(true);
+  farStream.timer = setTimeout(farStreamQuiet, SalaHost.KEEP_MS);
+};
+const farStreamUp = () => { farStreamQuiet(); farStream.down = false; };
 /* A page reads the sessions, the chat's marks, the board and the config on its stream's word, not on a timer (live.js, /api/stream): an open
    session's stream carries the topics too, and with none to stream (a list page, a session that sleeps or is gone) they come on a stream of
    their own. */
@@ -4202,7 +4227,8 @@ function openStream(s, { resume = false } = {}) {
   es.addEventListener("error", () => {
     if (state.es !== es) return;
     perfMark("stream:error", { state: es.readyState });
-    setConn("sse", true);
+    setConn("sse", true, es.remote ? SalaHost.KEEP_MS : undefined);
+    if (es.remote) farStreamDown();   // a restart there first: "Opening", and the pill only if it lasts
     if (es.readyState === EventSource.CLOSED) { window.SalaSignin?.check(); scheduleReopen(s.name); }   // no status here: an ended sign-in?
   });
   es.remote = !!s.host;
@@ -4376,7 +4402,7 @@ function scheduleReopen(name) {
   reopen.timer = setTimeout(async () => {
     reopen.timer = null;
     if (!stillDown()) return;
-    reopen.delay = Math.min(reopen.delay * 2, 15000);
+    reopen.delay = Math.min(reopen.delay * 2, farStream.timer ? 4000 : 15000);
     await refreshSessions();  // a relaunched session has a new pid: the read reselects it
     if (!stillDown()) return;
     const s = state.byName.get(name);
@@ -5903,15 +5929,16 @@ function restoreFromSignIn(kept) {
 }
 
 // "Reconnecting…" in the header while the stream or the API is unreachable; shown only if it lasts past 800 ms,
-// so a quick restart does not flash it
+// so a quick restart does not flash it (another machine's stream gives it the time a tap is kept: `after`)
 const connDown = new Set();
 let connTimer = null;
-function setConn(key, down) {
+function setConn(key, down, after = 800) {
   if (down) connDown.add(key); else connDown.delete(key);
+  if (key === "sse" && !down) farStreamUp();
   const pill = $("#shell-conn");
   if (!connDown.size) { clearTimeout(connTimer); connTimer = null; if (!pill.hidden) { pill.hidden = true; layoutHeader(); } return; }
   if (pill.hidden && !connTimer) {
-    connTimer = setTimeout(() => { connTimer = null; if (connDown.size) { pill.hidden = false; layoutHeader(); } }, 800);  // it takes room beside the name
+    connTimer = setTimeout(() => { connTimer = null; if (connDown.size) { pill.hidden = false; layoutHeader(); } }, after);  // it takes room beside the name
   }
 }
 

@@ -983,7 +983,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # other machines' sessions (peers.py; off unless SALA_PEERS_FILE)
         *PR.routes(collector, owners),
         *FT.routes(settings),   # a session's terminal for another machine's page (farterm.py)
-        *FTT.routes(settings, owners),   # another machine's terminal on this page, as ttyd serves one (fartty.py)
+        *FTT.routes(settings, owners, collector),   # another machine's terminal on this page, as ttyd serves one (fartty.py)
         *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),

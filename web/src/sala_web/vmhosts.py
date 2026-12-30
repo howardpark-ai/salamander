@@ -17,7 +17,6 @@ and never again: Failed.sent says whether any of it may have reached the host.""
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import ipaddress
 import json
 import logging
@@ -48,19 +47,40 @@ VERSION_HEADER = "x-sala-version"
 FROM_HEADER = "x-sala-peer-from"  # set by the listener in front of the asked machine: the address that reached it
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 VERSION_WORD = re.compile(r"[A-Za-z0-9._-]{1,64}")  # another machine's version, fit to say back to it
+# The number of the exchange format: what two machines say to each other (the routes of peer_guard, their fields and
+# headers). Raised only when that changes, never for other code, so two releases talk across a deploy. A side serves its
+# own number and the one before; a call that needs a newer format than the other side has is refused (Route.since).
+EXCHANGE = 2
+VERSION = str(EXCHANGE)  # what VERSION_HEADER says
+# a release from before the numbers said one hash of its own code; its format is number 0
+_CODE_HASH = re.compile(r"[0-9a-f]{16}")
 
 
-def _code_version() -> str:
-    """One hash of this package's own code and page files: two machines run the same version when they match."""
-    top = Path(__file__).parent
-    h = hashlib.sha256()
-    for p in sorted(top.rglob("*")):
-        if p.suffix in (".py", ".js", ".css", ".html") and p.is_file():
-            h.update(p.relative_to(top).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
-    return h.hexdigest()[:16]
+def number(word: str | None) -> int | None:
+    """The exchange number a header says; None for no header or one that says no number."""
+    if word is None:
+        return None
+    if _CODE_HASH.fullmatch(word):
+        return 0
+    return int(word) if re.fullmatch(r"[0-9]{1,9}", word) else None
 
 
-VERSION = _code_version()
+def serves(word: str | None, since: int = 0) -> bool:
+    """Whether a request that says `word` is answered: this side's number or the one before, and at least `since`."""
+    n = number(word)
+    return n is not None and EXCHANGE - 1 <= n <= EXCHANGE and n >= since
+
+
+def speak(theirs: str | None) -> str | None:
+    """What to say to a machine last heard saying `theirs` (None: it says what this side says, or was not heard): this
+    side's number, or the other's word when that is the one before (a code hash is said back, its release takes no
+    other). None: the two are further apart, and nothing is written."""
+    if theirs is None:
+        return VERSION
+    n = number(theirs)
+    if n is None or not EXCHANGE - 1 <= n <= EXCHANGE + 1:
+        return None
+    return theirs if n < EXCHANGE else VERSION
 
 
 class Peer(NamedTuple):
@@ -260,7 +280,7 @@ async def request(
     user: str | None = None,
     body: bytes | None = None,
     content_type: str | None = None,
-    version: str = VERSION,  # said as this side's: the host's own for a read of a host that runs other code
+    version: str = VERSION,  # said as this side's: speak(), or the host's own word for a read of one further off
     seconds: float = 20.0,
     connect_seconds: float = 5.0,
 ) -> Answer:
@@ -372,8 +392,9 @@ class Socket:
         self._writer.transport.abort()
 
 
-async def websocket(peer: Peer, target: str, *, user: str, seconds: float = 10.0) -> Socket:
-    """A websocket to `peer`, pinned as a request is. Failed("version") for other code, "refused" when it says no."""
+async def websocket(peer: Peer, target: str, *, user: str, version: str = VERSION, seconds: float = 10.0) -> Socket:
+    """A websocket to `peer`, pinned as a request is. Failed("version") when it answers in another number, "refused"
+    when it says no."""
     key, pin = credentials(peer)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
@@ -384,7 +405,7 @@ async def websocket(peer: Peer, target: str, *, user: str, seconds: float = 10.0
         if writer.get_extra_info("ssl_object").getpeercert(binary_form=True) != pin:
             raise Failed("certificate")
         conn = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
-        headers = [(KEY_HEADER.encode(), key.encode()), (VERSION_HEADER.encode(), VERSION.encode()),
+        headers = [(KEY_HEADER.encode(), key.encode()), (VERSION_HEADER.encode(), version.encode()),
                    (USER_HEADER.encode(), user.encode())]
         writer.write(conn.send(WE.Request(host=f"{peer.host}:{peer.port}", target=target, extra_headers=headers)))
         sock = Socket(reader, writer, conn)
@@ -392,7 +413,7 @@ async def websocket(peer: Peer, target: str, *, user: str, seconds: float = 10.0
         if not isinstance(event, WE.AcceptConnection):
             raise Failed("refused", True)
         got = {bytes(k).decode("latin-1").lower(): bytes(v).decode("latin-1") for k, v in event.extra_headers}
-        if got.get(VERSION_HEADER) != VERSION:
+        if got.get(VERSION_HEADER) != version:
             raise Failed("version", True)
         writer = None
         return sock
