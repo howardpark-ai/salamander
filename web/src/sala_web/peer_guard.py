@@ -119,7 +119,7 @@ CHAT: dict[tuple[str, str], Route] = {
     ("POST", "/api/outbox/{name}/{mid}/cancel"): Route("json", True),  # take a held or queued message back
     ("POST", "/api/outbox/{name}/{mid}/edit"): Route("json", True),  # replace a held or queued message's words
     ("POST", "/api/wake"): Route("json", True),  # wake a sleeping session whose chat was opened or written to
-    # a tmux client of that session (farterm.py); type into it while SEND_ENV is on. Its frames are number 2's
+    # a tmux client of that session (farterm.py); type into it while SEND_ENV is on. Its frames are number 2's (TOLD)
     ("WS", "/api/s/{pid:int}/tty"): Route("tty", False, since=2),
     # type plain words into the session's prompt; Retry submits, and Replace clears, its box's text, once per send id
     ("POST", "/api/s/{pid:int}/send"): Route("json", True),
@@ -130,6 +130,9 @@ CHAT: dict[tuple[str, str], Route] = {
 # A body field that a side of an older number would pass over, doing part of what was asked: a call that carries it
 # needs that number (Route.since, for one field of a route). The asking side checks it, before anything is sent
 FIELD_SINCE: dict[tuple[str, str], dict[str, int]] = {("POST", "/api/s/{pid:int}/dialog"): {"text": 2}}
+# Routes the asked machine still takes from a number below their `since`, to say there that it is being updated and do
+# nothing else (farterm.py). The asking side refuses them by `since` as any other
+TOLD = {("WS", "/api/s/{pid:int}/tty")}
 
 
 def field_since(asked: tuple[str, str], body: bytes | None) -> int:
@@ -312,7 +315,7 @@ class PeerGuard:
                     query = parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
                     if any(k not in CHAT_VIEW[asked] for k, _ in query):
                         return 403
-                return None if VM.serves(version, entry.since) else 409
+                return None if VM.serves(version, 0 if asked in TOLD else entry.since) else 409
         return 403
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

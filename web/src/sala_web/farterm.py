@@ -13,7 +13,9 @@ and {"keys": base64, "more": bool} while SALA_PEER_SEND is on ("more": the input
 {"data": base64} of what the client drew, which that machine filters, and {"end": word} before closing.
 
 Only a peer's request is served (peer_guard.py checked its key, the owner and the exchange number): this machine's
-own pages use ttyd as before."""
+own pages use ttyd as before. A machine of an older number than these frames (its page server is updated after this one)
+is sent the one frame its terminal page reads, {"screen": UPDATING in Korean, "input": false}, and closed: no pane is
+read and nothing it sends is taken."""
 
 from __future__ import annotations
 
@@ -38,10 +40,19 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from . import sessions as S
 from . import termkeys as TK
 from . import tmuxio as T
+from . import vmhosts as VM
 from .config import SHELL_SESSION, sala_setting
-from .peer_guard import WS_POLICY_CLOSE, is_peer, key_matches, peer_owner, send_on
+from .peer_guard import CHAT, WS_POLICY_CLOSE, is_peer, key_matches, peer_owner, send_on
 
 log = logging.getLogger("sala_web.farterm")
+
+# the line of a terminal that is off while one of the two machines has the newer frames and the other not yet (Korean as
+# escapes: static/i18n-ko.js is the only file that holds Hangul)
+UPDATING = {
+    "ko": "\uc774 VM\uc740 \uc5c5\ub370\uc774\ud2b8 \uc911\uc774\ub77c \ud130\ubbf8\ub110\uc744 \uc7a0\uc2dc "
+          "\uc4f8 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4.",
+    "en": "This VM is being updated, so its terminal is off for a moment.",
+}
 
 LOOK_S = 0.3
 GUARD_S = 5.0
@@ -424,6 +435,11 @@ def routes(settings) -> list[WebSocketRoute]:
     async def terminal(ws: WebSocket) -> None:
         if not is_peer(ws.scope):
             await ws.close(WS_POLICY_CLOSE)
+            return
+        if (VM.number(ws.headers.get(VM.VERSION_HEADER)) or 0) < CHAT["WS", "/api/s/{pid:int}/tty"].since:
+            await ws.accept()
+            await ws.send_text(json.dumps({"screen": UPDATING["ko"], "input": False}))
+            await ws.close()
             return
         pid = ws.path_params["pid"]
         s = await run_in_threadpool(S.find_session, settings, pid)

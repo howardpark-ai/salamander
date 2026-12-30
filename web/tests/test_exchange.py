@@ -3,14 +3,22 @@ All values are invented."""
 
 from __future__ import annotations
 
+import json
+import os
+
 import httpx2
 import pytest
+from starlette.datastructures import Headers
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
+from sala_web import farterm as FT
 from sala_web import fartty as FTT
 from sala_web import peer_guard as PG
+from sala_web import peers as PR
 from sala_web import routes_send as RS
 from sala_web import vmhosts as VM
-from test_front import PID, SEND, configure, hostile, serving  # noqa: F401  (fixtures)
+from test_front import PID, SEND, configure, example, hostile, serving  # noqa: F401  (fixtures)
 from test_peers import KEYED, SID, certificate, clean, here, make_app  # noqa: F401  (fixtures)
 
 # what a release from before the numbers says: one hash of its own code, another at each of its commits
@@ -85,6 +93,9 @@ EXCHANGED = {
 TTY_1 = "WS /api/s/{pid:int}/tty tty"
 EXCHANGED[2] = {**EXCHANGED[1], "chat": EXCHANGED[1]["chat"] - {TTY_1} | {f"{TTY_1} since 2"},
                 "field since": {"POST /api/s/{pid:int}/dialog text 2"}}
+# The one thing of number 1 that a machine of number 2 does not keep, by name: VMs are updated first and the page server
+# last, and until both are, the terminal says that the VM is being updated. Everything else of number 1 stays.
+EXEMPT = {TTY_1}
 
 
 def exchanged() -> dict:
@@ -148,7 +159,7 @@ def test_a_machine_one_number_behind_is_spoken_to_in_its_number(hostile, here, m
     assert hostile.asked(SEND)[0][2]["x-sala-version"] == "1"
 
 
-def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here):
+def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here, monkeypatch):
     at_number(monkeypatch, 1)
     hostile.version, hostile.strict = OLD, True
     assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200   # its word is heard
@@ -176,7 +187,9 @@ def test_a_call_that_needs_a_newer_format_is_refused_by_number(hostile, here, mo
     assert VM.serves("1") and not VM.serves("1", since=2)   # the asked machine's own check
 
 
-def test_a_terminal_that_needs_a_newer_format_is_not_opened(hostile, here, monkeypatch):
+@pytest.mark.parametrize("word,lang", [("1", "en"), ("1", "ko"), (OLD, "en")], ids=["older", "korean", "two-behind"])
+def test_a_terminal_that_needs_a_newer_format_is_not_opened(hostile, here, monkeypatch, word, lang):
+    assert here.put("/api/prefs", json={"lang": lang}).json()["ok"]
     opened = []
 
     async def websocket(*args, **kwargs):
@@ -188,13 +201,31 @@ def test_a_terminal_that_needs_a_newer_format_is_not_opened(hostile, here, monke
 
     monkeypatch.setattr(VM, "websocket", websocket)
     monkeypatch.setattr(FTT, "tmux_prefix", prefix)
-    hostile.version = "1"
+    hostile.version = word
+    said = FTT.REFUSED if word == OLD else FT.UPDATING[lang]   # only the number before is "being updated"
     at = f"/api/vmtty/vm-a/{PID}/{SID}/ws"
     with here.websocket_connect(at, headers={"origin": "https://testserver"}, subprotocols=["tty"]) as ws:
         ws.send_bytes(b'{"AuthToken": "", "columns": 80, "rows": 24}')
         assert ws.receive_bytes()[:1] == b"2"      # the preferences
-        assert FTT.REFUSED.encode() in ws.receive_bytes()
+        assert said.encode() in ws.receive_bytes()
     assert not opened
+
+
+def test_a_page_server_of_the_older_number_gets_the_line_and_nothing_else(tmp_path, monkeypatch, certificate):
+    """The VMs are updated first: the page server still reads {"screen", "input"} and is told why it has no pane."""
+    configure(tmp_path, monkeypatch, certificate)
+    app = make_app(tmp_path / "a", [(SID, "words on a")])
+
+    async def pane_of(*args):
+        raise AssertionError("no pane is read for it")
+
+    monkeypatch.setattr(FT, "_pane_of", pane_of)
+    app.state.shutting_down.set()
+    with TestClient(app, base_url="https://testserver") as peer:
+        with peer.websocket_connect(f"/api/s/{PID}/tty?sid={SID}", headers={**KEYED, "X-Sala-Version": "1"}) as ws:
+            assert ws.receive_json() == {"screen": FT.UPDATING["ko"], "input": False}
+            with pytest.raises(WebSocketDisconnect):   # closed: nothing typed is taken
+                ws.receive_json()
 
 
 # a chat host, then a host that is not one: that one is told no number, so what needs one is not asked of it either
@@ -233,3 +264,172 @@ def test_a_typed_answer_goes_to_a_machine_of_the_number_that_reads_it(hostile, h
     hostile.strict = True
     assert here.post(f"/api/s/{PID}/dialog?host=vm-a", json={"expect": "Which?", "text": "teal"}).status_code == 200
     assert len(hostile.asked(f"/api/s/{PID}/dialog")) == 1
+
+
+# A raise of the number always works with the one before. What follows holds it for whatever the number is: it reads
+# the table above at N = vmhosts.EXCHANGE and at N-1, so a raise fails here until both are true of the code.
+
+UP = "0" * 32 + ".png"   # an upload's name; no such file is stored
+ANSWER = {"expect": "Which?"}
+SEND_BODY = {"text": "hello", "sessionId": SID}
+CHAT_REPORT = {"items": [{"id": "a1", "kind": "assistant", "text": "hi"}]}
+# What a release of each number sends in the body of each write (uploads, whose bodies are bytes, aside): the least it
+# sends first, then the other shapes. A new field goes under the new number; what an older number has is not edited.
+BODIES: dict[int, dict[str, list[dict]]] = {
+    1: {
+        "POST /api/s/{pid:int}/send": [
+            SEND_BODY, {**SEND_BODY, "uploads": [UP], "retry": True, "replace": "", "sendId": "0123456789"}],
+        "POST /api/s/{pid:int}/dialog": [{**ANSWER, "key": "1"}, {**ANSWER, "picks": [1]}],
+        "POST /api/s/{pid:int}/stop": [{}],
+        "POST /api/s/{pid:int}/send-now": [{}],
+        "POST /api/read": [{"name": "nobody"}],
+        "POST /api/wake": [{"name": "nobody"}, {"name": "nobody", "how": "send"}],
+        "POST /api/outbox/{name}": [{"text": "hello", "uploads": [UP]}],
+        "POST /api/outbox/{name}/{mid}/cancel": [{}],
+        "POST /api/outbox/{name}/{mid}/edit": [{"text": "hello"}, {"text": "hello", "uploads": [UP]}],
+        "POST /api/chat/rendered": [CHAT_REPORT],
+        "POST /api/chat/open": [{"uuid": SID}],
+    },
+}
+BODIES[2] = {**BODIES[1], "POST /api/s/{pid:int}/dialog": [
+    *BODIES[1]["POST /api/s/{pid:int}/dialog"], {**ANSWER, "text": "teal"}, {**ANSWER, "text": "teal", "picks": [1]}]}
+
+# What the asked machine says to a body it has read and understood, with a session that has no pane (nothing is typed)
+UNDERSTOOD = {
+    "POST /api/s/{pid:int}/send": ("noPane", "fileMissing"),
+    "POST /api/s/{pid:int}/dialog": ("noPane",),
+    "POST /api/s/{pid:int}/stop": ("noPane",),
+    "POST /api/s/{pid:int}/send-now": ("noPane",),
+    "POST /api/read": ("no live session with that name",),
+    "POST /api/wake": ("awake",),
+    "POST /api/outbox/{name}": ("fileMissing",),
+    "POST /api/outbox/{name}/{mid}/cancel": ("no such message",),
+    "POST /api/outbox/{name}/{mid}/edit": ("no such message", "fileMissing"),
+    "POST /api/chat/rendered": ("no chat session is set",),
+    "POST /api/chat/open": ("no chat session is set",),
+}
+
+
+def before() -> tuple[str, dict]:
+    """The number before this side's: the word its release says, and its table."""
+    return str(VM.EXCHANGE - 1), EXCHANGED[VM.EXCHANGE - 1]
+
+
+def routes_of(table: dict) -> list[tuple[str, str]]:
+    return [(e.split()[0], e.split()[1]) for e in sorted(table["chat"])]
+
+
+def address(route: str) -> str:
+    return example(route.replace("{mid}", "m1"))
+
+
+def views(table: dict) -> dict[tuple[str, str], set[str]]:
+    return {(e.split()[0], e.split()[1]): set(e.split()[2:]) for e in table["view params"]}
+
+
+def test_each_number_is_recorded_with_the_bodies_it_sends():
+    assert sorted(EXCHANGED) == sorted(BODIES) == list(range(1, VM.EXCHANGE + 1))
+    for number, table in EXCHANGED.items():
+        writes = {f"{e.split()[0]} {e.split()[1]}" for e in table["chat"]
+                  if "write" in e.split() and not e.split()[1].startswith("/api/upload")}
+        assert set(BODIES[number]) == writes, number
+        assert {k for b in BODIES[number]["POST /api/s/{pid:int}/send"] for k in b} == table["send keys"], number
+
+
+def test_a_raise_keeps_everything_the_number_before_had():
+    _, old = before()
+    new = exchanged()
+    assert set(old["headers"]) <= set(new["headers"])
+    # a whole entry, so a route that is gone, answers another kind or has another `since` is missed
+    for part in ("key alone", "chat", "send keys", "field since"):
+        assert old[part] - EXEMPT <= new[part], part
+    for asked, params in views(old).items():
+        assert params <= views(new)[asked], asked
+    # the number before refuses a send key it does not know, so a new one is held back from it
+    for key in new["send keys"] - old["send keys"]:
+        assert PG.FIELD_SINCE[PG.SEND][key] == VM.EXCHANGE, key
+
+
+@pytest.mark.parametrize("chat", ["on", ""], ids=["chat", "key-alone"])
+def test_every_route_of_the_number_before_is_taken_from_it(tmp_path, monkeypatch, certificate, chat):
+    word, old = before()
+    configure(tmp_path, monkeypatch, certificate)
+    monkeypatch.setenv("SALA_PEER_CHAT", chat)
+    app = make_app(tmp_path / "a", [(SID, "words on a")])
+    guard = PG.PeerGuard(app, app.routes)
+    headers = Headers({**KEYED, "X-Sala-Version": word})
+    params = views(old)
+    asked = [tuple(e.split()) for e in old["key alone"]] + (routes_of(old) if chat else [])
+    for method, route in asked:
+        scope = {
+            "type": "websocket" if method == "WS" else "http",
+            "path": address(route),
+            "root_path": "",
+            "headers": [],
+            "query_string": "&".join(f"{p}=1" for p in params.get((method, route), ())).encode(),
+            "client": ("127.0.0.1", 1),
+            **({} if method == "WS" else {"method": method}),
+        }
+        assert guard.refused(scope, headers) is None, (method, route)
+
+
+def test_every_body_of_the_number_before_is_read(tmp_path, monkeypatch, certificate):
+    word, _ = before()
+    configure(tmp_path, monkeypatch, certificate)
+    app = make_app(tmp_path / "a", [(SID, "words on a")])
+    record = tmp_path / "a" / "claude" / "sessions" / f"{os.getpid()}.json"
+    row = json.loads(record.read_text())
+    del row["tmux"]   # no pane: an understood write stops here, and no tmux is asked
+    record.write_text(json.dumps(row))
+    app.state.shutting_down.set()
+    with TestClient(app, base_url="https://testserver") as peer:
+        for name, bodies in BODIES[int(word)].items():
+            method, route = name.split()
+            for body in bodies:
+                r = peer.request(method, address(route), headers={**KEYED, "X-Sala-Version": word}, json=body)
+                assert any(said in r.text for said in UNDERSTOOD[name]), (name, body, r.status_code, r.text)
+                assert r.headers["x-sala-version"] == word
+
+
+def test_every_route_and_field_of_the_number_before_is_still_sent_to_it(hostile, here, monkeypatch):
+    word, old = before()
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")   # the chat lives there, so the chat view's routes are forwarded
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+
+    async def asleep(self, peer, name):
+        return True
+
+    monkeypatch.setattr(PR.Collector, "sleeps_at", asleep)
+    hostile.version, hostile.strict = word, True
+    params = views(old)
+    for method, route in routes_of(old):
+        if method == "WS":
+            continue
+        path = address(route)
+        asked = {"host": "vm-a", **{p: "1" for p in params.get((method, route), ())}}
+        if route == "/api/stream":
+            asked["pid"] = str(PID)
+        for body in BODIES[int(word)].get(f"{method} {route}", [None if method == "GET" else {}]):
+            hostile.got.clear()
+            r = here.request(method, path, params=asked, json=body)
+            got = [g for g in hostile.got if g[0] == method and g[1].split("?")[0] == path]
+            assert got, (method, route, body, r.status_code, r.text)
+            assert got[0][2]["x-sala-version"] == word
+            assert all(f"{p}=1" in got[0][1] for p in params.get((method, route), ())), got[0][1]
+            if body:
+                sent = json.loads(got[0][3])
+                assert {k: sent.get(k) for k in body} == body, (method, route)
+
+
+def test_the_one_terminal_of_the_number_before_is_the_exempt_one():
+    """What the two sides do with it is above: a line that the VM is being updated. Another terminal has to open."""
+    _, old = before()
+    assert {e for e in old["chat"] if e.startswith("WS ")} == EXEMPT
+
+
+def test_send_answers_upload_wake_and_stop_are_held_to_the_number_before():
+    """What a VM keeps while it waits for its update: the checks above send and take each at the older number."""
+    _, old = before()
+    held = {" ".join(e.split()[:2]) for e in old["chat"] - EXEMPT}
+    assert {f"POST {r}" for r in ("/api/s/{pid:int}/send", "/api/s/{pid:int}/dialog", "/api/s/{pid:int}/stop",
+                                  "/api/upload", "/api/wake")} <= held

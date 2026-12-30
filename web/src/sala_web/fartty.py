@@ -12,7 +12,10 @@ pause, "3" resume. It is sent "0" output and "2" preferences (JSON), never "1", 
 
 Only an admin signed in here (peers.may_see), and only for a host of SALA_VM_CHAT_HOSTS. The other machine is trusted
 less than this one: what it draws goes through termfilter.py. Logs name the opening and the closing, never a key or a
-word of the screen."""
+word of the screen.
+
+A machine one exchange number behind has no terminal here until it is updated: the line is farterm.UPDATING, in the
+page's language."""
 
 from __future__ import annotations
 
@@ -39,7 +42,7 @@ from . import termkeys as TK
 from . import tmuxio as T
 from . import vmhosts as VM
 from .appconst import PAGE_CSP
-from .apphelpers import _cross_origin, _err
+from .apphelpers import _cross_origin, _err, ui_lang
 from .config import path_prefix
 from .peer_guard import WS_POLICY_CLOSE, is_peer, send_on
 
@@ -107,7 +110,7 @@ async def ttyd_page(settings) -> bytes | None:
     return None
 
 
-def routes(settings, owners, collector: PR.Collector) -> list[Route | WebSocketRoute]:
+def routes(settings, owners, collector: PR.Collector, prefs_path: Path) -> list[Route | WebSocketRoute]:
     async def admitted(conn: HTTPConnection) -> tuple[VM.Peer | None, str, str]:
         """(the host, the signed-in user, why not)."""
         peer = VM.chat_host(conn.path_params["host"])
@@ -151,7 +154,8 @@ def routes(settings, owners, collector: PR.Collector) -> list[Route | WebSocketR
         log.info("forward time=%s host=%s session=%s pid=%d route=WS /api/vmtty status=open",
                  FT.now(), peer.label, sid, pid)
         try:
-            await _relay(ws, owners, collector, peer, user, pid, sid, await tmux_prefix(settings))
+            updating = FT.UPDATING[await run_in_threadpool(ui_lang, prefs_path)]
+            await _relay(ws, owners, collector, peer, user, pid, sid, await tmux_prefix(settings), updating)
         finally:
             log.info("forward time=%s host=%s session=%s pid=%d route=WS /api/vmtty status=closed",
                      FT.now(), peer.label, sid, pid)
@@ -187,7 +191,7 @@ def _size(body: bytes) -> tuple[int, int] | None:
 
 
 async def _relay(ws: WebSocket, owners, collector: PR.Collector, peer: VM.Peer, user: str, pid: int, sid: str,
-                 prefix: str) -> None:
+                 prefix: str, updating: str) -> None:
     try:
         hello = await asyncio.wait_for(_incoming(ws), HELLO_S)
     except (TimeoutError, WebSocketDisconnect):
@@ -201,7 +205,7 @@ async def _relay(ws: WebSocket, owners, collector: PR.Collector, peer: VM.Peer, 
         version = await collector.read_version(peer)
         if not collector.may_ask(peer, FAR):      # the check every forwarded call passes (front.py)
             collector.recheck(peer)
-            raise VM.Failed("version")
+            raise VM.Failed("updating" if VM.number(version) == VM.EXCHANGE - 1 else "version")
         far = await VM.websocket(peer, f"/api/s/{pid}/tty?sid={quote(sid)}", user=user, version=version)
         await far.send(json.dumps({"size": size, "prefix": prefix}))
     except VM.Failed as e:
@@ -209,7 +213,8 @@ async def _relay(ws: WebSocket, owners, collector: PR.Collector, peer: VM.Peer, 
         if far is not None:
             far.close()
         with contextlib.suppress(RuntimeError, WebSocketDisconnect):
-            await ws.send_bytes(_line(REFUSED if str(e) in ("version", "refused") else SILENT))
+            said = updating if str(e) == "updating" else REFUSED if str(e) in ("version", "refused") else SILENT
+            await ws.send_bytes(_line(said))
         return
 
     screen, gestures = TF.Screen(), TF.Gestures(TK.prefix_byte(prefix))

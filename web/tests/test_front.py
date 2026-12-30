@@ -131,7 +131,7 @@ class Hostile:
                 self.end_headers()
                 self.wfile.write(body)
 
-            do_GET = do_POST = answer
+            do_GET = do_POST = do_PUT = do_DELETE = answer
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
         ctx = SSLContext(PROTOCOL_TLS_SERVER)
