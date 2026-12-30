@@ -124,7 +124,7 @@ def routes(st, settings, session, own_pane) -> list[Route]:
         Text never travels with "key" or "picks": a machine of a release that does not know `text` then finds neither
         and refuses, rather than submit the marks without the words.
         A window with no numbered options takes "esc" alone: one Escape, then the screen is read until it is gone,
-        else 409 windowStays.
+        else 409 windowStays; {"other": true} when another window or dialog shows after it.
         A choice is one keypress. A multi-select question gets the digit of each option whose mark differs from the one asked for, then the screen is
         read to see the marks are exactly the picks (else nothing more is sent), Down is pressed until the focus is on the row under the options, Submit or Next (read from the screen
         each time, at most one press per row and a few more), and Enter. The review Claude Code then draws is a numbered dialog, the next card."""
@@ -175,10 +175,12 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                 if got["kind"] == "window":
                     if key is None or key.strip().lower() != "esc":
                         return _err(409, "this window can only be closed; nothing sent", code="windowOnlyClose")
-                    if not await T.close_window(settings, pane, got["text"]):
+                    closing = await T.close_window(settings, pane, got)
+                    if closing == "stays":
                         why = "Esc was pressed and the window is still open"
                         return _err(409, why, code="windowStays", sent=["Escape"])
-                    return JSONResponse({"ok": True, "sent": ["Escape"]})
+                    other = {"other": True} if closing == "other" else {}
+                    return JSONResponse({"ok": True, "sent": ["Escape"], **other})
                 numbers = [str(o["n"]) for o in got["options"]]
                 if words is not None:
                     if not got.get("free"):

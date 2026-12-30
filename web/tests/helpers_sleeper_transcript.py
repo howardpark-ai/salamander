@@ -28,7 +28,7 @@ def write_transcript(claude_dir, uuid: str = SLEEP_UUID, cwd: str = CWD, texts: 
 # ── the browser ─────────────────────────────────────────────────────────────────────────────────────────────
 SPY = """(() => { window.__sent = []; window.__mode = "ok"; const real = window.fetch;
   window.fetch = (u, o) => { if (String(u).includes("/send")) { __sent.push({ url: String(u), body: JSON.parse(o.body) });
-    if (window.__mode === "notready") return Promise.resolve(new Response(JSON.stringify({ ok: false, error: "no input box in the pane (a dialog or menu may be open); nothing sent", noInputBox: true }),
+    if (window.__mode === "notready") return Promise.resolve(new Response(JSON.stringify({ ok: false, error: "no input box in the pane (a window may be open; the Terminal tab shows it); nothing sent", noInputBox: true }),
                                                                           { status: 409, headers: { "Content-Type": "application/json" } }));
     return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } })); }
     return real(u, o); }; return true; })()"""

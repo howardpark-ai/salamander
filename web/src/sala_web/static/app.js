@@ -5523,7 +5523,9 @@ async function deliver(p, retry = false, replace = null) {
     if (!r.ok || !d.ok) throw refusal(r, d);
     if (d.dialogAnswer) {  // a keypress answering a dialog: it never shows in the transcript, so no bubble waits for it
       dropPending(p);
-      setStatus(() => (d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
+      setStatus(() => (d.otherWindow ? tl("app.st.windowOther")
+        : d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
+      if (d.otherWindow) window.SalaQuestionCard?.poll();
       return;
     }
     if (d.imagesPasted && d.imagesAttached < d.imagesPasted) {

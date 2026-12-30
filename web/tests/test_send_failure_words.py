@@ -32,8 +32,8 @@ NOTE = """new Promise((res) => { const t0 = Date.now(); (function poll() {
     ('{status: 502, body: "<html>Bad gateway</html>"}',
      "Not sent: the server answered 502 and gave no reason. Press Retry."),
     ('{status: 409, json: true, body: JSON.stringify({ ok: false, why: "noInput", '
-     'error: "no input box in the pane (a dialog or menu may be open); nothing sent" })}',
-     "Not sent: the session is not ready for input yet. Press Retry in a moment."),
+     'error: "no input box in the pane (a window may be open; the Terminal tab shows it); nothing sent" })}',
+     "Not sent: the session is not ready for input. A window may be open; check the Terminal tab, then press Retry."),
     ('{reject: true}', "Not sent: the connection to the server was lost before it answered. Press Retry."),
 ])
 def test_a_failed_send_says_why(served, browser, mode, words):

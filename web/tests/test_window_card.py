@@ -7,6 +7,7 @@ import pytest
 
 from helpers_outbox_send import env, settled, until  # noqa: F401  (fixture)
 from helpers_window_screens import AUTO_MODE, AUTO_MODE_PLAIN, AUTO_TITLE, FIX, IDLE, RULE, window
+from sala_web import modbox as MB
 from sala_web import tmuxio as T
 
 FOOT = "  ↑/↓ to navigate · enter to select · esc to close"
@@ -36,7 +37,8 @@ def test_a_window_with_no_numbers_is_a_card_with_no_options(screen):
 def test_the_captured_window_reads_as_drawn():
     got = T.card(AUTO_MODE)
     assert got["title"] == AUTO_TITLE
-    assert got["text"] == AUTO_TITLE + "\n↑/↓ to navigate · space to toggle · esc to cancel"
+    keys = "↑/↓ to navigate · space to toggle · esc to cancel"
+    assert got["text"] == "\n".join((AUTO_TITLE, got["body"], keys)) and got["same"] == AUTO_TITLE + "\n" + keys
     assert got["body"].startswith("Claude Code reads this project") and "Also scan shell history" in got["body"]
     assert "esc to cancel" not in got["body"]
 
@@ -175,3 +177,122 @@ def test_a_window_that_stays_is_said_so_and_the_key_is_not_repeated(shut, path):
     assert shut.pane.keys == ["Escape"] and shut.pane.submitted == []
     assert [m["text"] for m in shut.msgs()] == []              # the esc is not kept to be typed later
 
+
+
+FIELD = "  ╭────────────────────────────╮\n  │ ⌕ type to search           │\n  ╰────────────────────────────╯"
+SEPARATOR = "─" * 40
+INSIDE = {
+    "a boxed search field": window("Permissions", f"  Allowed tools\n{FIELD}\n\n  ❯ Add a new rule", FOOT),
+    "a rule of its own": window("Permissions", f"  Allowed tools\n{SEPARATOR}\n  ❯ Add a new rule", FOOT),
+}
+
+
+@pytest.mark.parametrize("screen", INSIDE.values(), ids=INSIDE)
+def test_a_box_or_rule_inside_a_window_is_not_its_top(screen):
+    got = T.card(screen)
+    assert got["kind"] == "window" and got["title"] == "Permissions" and "Allowed tools" in got["body"]
+
+
+ASKS = ["Do you trust this folder?", "Sign in to go on", "Log in to go on", "Use this API key?",
+        "Do you want to go on?", "enter to confirm"]
+
+
+@pytest.mark.parametrize("words", ASKS)
+@pytest.mark.parametrize("inner", [FIELD, SEPARATOR], ids=["field", "rule"])
+def test_consent_words_above_a_box_or_rule_inside_the_window_refuse_it(words, inner):
+    assert T.window_card(window("Setup", f"  {words}\n{inner}\n\n  ❯ Next", FOOT)) is None
+
+
+def test_two_plain_rules_leave_the_top_uncertain():
+    assert T.window_card(window("Export", f"  words\n{SEPARATOR}\n  more", FOOT, rule=RULE)) is None
+
+
+@pytest.mark.parametrize("screen", [
+    window(FIELD.strip(), "  ❯ Add a new rule", FOOT),                       # the first line is a box
+    window("Export", MENU, FOOT, above="", rule=RULE),                       # a plain rule, no conversation above it
+], ids=["a box first", "a plain rule alone"])
+def test_a_title_that_can_not_be_told_is_not_guessed(screen):
+    got = T.card(screen)
+    assert got["kind"] == "window" and got["title"] == "" and got["body"]
+
+
+def test_a_card_drawn_before_the_window_changed_presses_nothing(shut):
+    shut.window.screen = window("Export", MENU, FOOT)
+    old = shut.card()
+    shut.window.screen = window("Export", "  ❯ Delete everything\n    Keep it", FOOT)
+    r = shut.dialog(expect=old["text"], key="esc")
+    assert r.status_code == 409 and r.json()["changed"] is True and shut.pane.keys == []
+    assert "Delete everything" in shut.card()["body"]
+
+
+def after_escape(shut, monkeypatch, screen):
+    async def send_key(_settings, _pane, key):
+        shut.pane.keys.append(key)
+        shut.window.screen = screen
+
+    monkeypatch.setattr(T, "send_key", send_key)
+
+
+@pytest.mark.parametrize("then", [window("Export", MENU, FOOT), (FIX / "capture-dialog.txt").read_text()],
+                         ids=["another window", "a numbered dialog"])
+@pytest.mark.parametrize("path", ["button", "send"])
+def test_what_opens_after_the_escape_is_not_called_closed(shut, monkeypatch, path, then):
+    mark = shut.card()["text"]
+    after_escape(shut, monkeypatch, then)
+    if path == "button":
+        r = shut.dialog(expect=mark, key="esc")
+        assert r.json() == {"ok": True, "sent": ["Escape"], "other": True}, r.text
+    else:
+        r = shut.client.post(f"/api/s/{shut.pid}/send", json={"text": "esc"})
+        assert r.json()["dialogAnswer"] == "Escape" and r.json()["otherWindow"] is True, r.text
+    assert shut.pane.keys == ["Escape"] and shut.card() is not None
+
+
+def test_a_window_whose_body_alone_changes_after_the_escape_has_stayed(shut, monkeypatch):
+    shut.window.screen = window("Export", MENU, FOOT)
+    mark = shut.card()["text"]
+    after_escape(shut, monkeypatch, window("Export", "  ❯ Saving", FOOT))
+    r = shut.dialog(expect=mark, key="esc")
+    assert r.status_code == 409 and r.json()["code"] == "windowStays", r.text
+
+
+@pytest.mark.parametrize("screen", ["Press Enter to continue…\n", window("Notes", "  words", "  Escape to dismiss")],
+                         ids=["no rule", "an unknown hint"])
+def test_a_window_the_rule_does_not_know_is_said_to_be_perhaps_open(shut, screen):
+    shut.window.screen = screen
+    r = shut.client.post(f"/api/s/{shut.pid}/send", json={"text": "hello"})
+    assert r.status_code == 409 and "a window may be open" in r.json()["error"] and "Terminal tab" in r.json()["error"]
+
+
+# ---- each guard on its own: the test fails when the guard is taken out ----------------------------------------------
+
+def test_a_readable_input_box_means_no_window():
+    assert T.window_card(window("Export", MENU, FOOT, above=IDLE)) is None
+
+
+def test_a_numbered_option_in_the_window_means_no_window_card():
+    assert T.window_card(window("Pick", "  1. Alpha\n  2. Beta", FOOT)) is None
+
+
+def test_a_numbered_dialog_over_a_plain_rule_keeps_the_screen():
+    above = "● Ask\n  ❯ 1. Yes\n    2. No"
+    assert T.window_card(window("Chat about this", "  words", FOOT, above=above, rule=RULE)) is None
+
+
+def test_the_same_esc_sent_twice_presses_one_key(shut):
+    url = f"/api/s/{shut.pid}/send"
+    assert shut.client.post(url, json={"text": "esc"}).status_code == 200
+    shut.window.screen = AUTO_MODE      # the same window is read again, before the pane has drawn what the key did
+    r = shut.client.post(url, json={"text": "esc"})
+    assert r.status_code == 409 and r.json()["duplicate"] is True, r.text
+    assert shut.pane.keys == ["Escape"]
+
+
+def test_the_mods_text_presses_no_enter_into_a_window(shut, monkeypatch):
+    async def draft(_settings, _pid):
+        return "hello"
+
+    monkeypatch.setattr(MB, "draft", draft)
+    r = shut.client.post(f"/api/s/{shut.pid}/send", json={"text": "hello", "retry": True})
+    assert r.status_code == 409 and r.json()["why"] == "window", r.text
+    assert shut.pane.enters == 0 and shut.pane.keys == []

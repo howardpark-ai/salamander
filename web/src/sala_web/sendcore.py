@@ -252,7 +252,7 @@ def send_core(st, settings):
         if not options:
             # nothing was typed. noInputBox lets the page tell a pane that is not ready yet (a session just woken, still loading its conversation)
             # from every other refusal, and ask again for a few seconds before it gives up
-            return JSONResponse({"ok": False, "error": "no input box in the pane (a dialog or menu may be open); nothing sent",
+            return JSONResponse({"ok": False, "error": "no input box in the pane (a window may be open; the Terminal tab shows it); nothing sent",
                                  "noInputBox": True, "why": "noInput"}, status_code=409), None
         if answered_before == dialog_text:
             return _duplicate(), None
@@ -271,13 +271,18 @@ def send_core(st, settings):
                             answered_before: str | None) -> tuple[Response, str | None]:
         if answered_before == window["text"]:
             return _duplicate(), None
+        title = window["title"]
+        named = f" ({title})" if title else ""
         if paths or text.strip().lower() != "esc":
-            error = f"a window is open in the pane ({window['title']}); close it first (esc); nothing sent"
-            return _err(409, error, why="window", window=window["title"]), None
-        if not await T.close_window(settings, pane, window["text"]):
-            error = f"Esc was pressed and the window ({window['title']}) is still open"
+            error = f"a window is open in the pane{named}; close it first (esc); nothing sent"
+            return _err(409, error, why="window", window=title), None
+        left = await T.close_window(settings, pane, window)
+        if left == "stays":
+            error = f"Esc was pressed and the window{named} is still open"
             return _err(409, error, why="windowStays", code="windowStays"), None
         done = {"ok": True, "dialogAnswer": "Escape", "imagesPasted": 0, "imagesAttached": 0}
+        if left == "other":
+            done["otherWindow"] = True
         return JSONResponse(done), window["text"]
 
     async def _enter_and_watch(pane: str, sent: str) -> Response | None:

@@ -49,7 +49,8 @@
     let res;
     try { res = await post({ expect: cur.card.text, ...body }); } catch { res = { ok: false, status: 0 }; }
     cur.busy = false;
-    if (res.ok) setStatus(() => tl(shut ? "app.st.windowClosed" : "app.st.cardSent"), "ok");
+    const said = !shut ? "app.st.cardSent" : res.d && res.d.other ? "app.st.windowOther" : "app.st.windowClosed";
+    if (res.ok) setStatus(() => tl(said), "ok");
     else if (res.d && res.d.code === "windowStays") setStatus(() => tl("app.st.windowStays"), "error");
     else if (res.d && res.d.changed) setStatus(() => tl("app.st.cardChanged"), "error");
     else setStatus(() => tl("app.st.cardFail", { why: whyNot(res.status, res.d) }), "error");
@@ -98,8 +99,9 @@
   function drawWindow(card) {
     const node = mk("div", "q-card q-window");
     node.setAttribute("role", "group");
-    node.setAttribute("aria-label", card.title);
-    node.append(mk("div", "q-title", card.title));
+    const title = card.title || tl("app.st.windowTitle");   // the server names none when it can not tell the window's own
+    node.setAttribute("aria-label", title);
+    node.append(mk("div", "q-title", title));
     if (card.body) node.append(mk("div", "q-body", card.body));
     node.append(mk("div", "q-hint", tl("app.st.windowHint")));
     const close = mk("button", "q-send q-close", tl("app.st.windowClose")); close.type = "button";
@@ -168,7 +170,7 @@
   function show(card) {
     const chat = document.getElementById("chat"), box = boxOf ? boxOf() : null;
     if (!card || !chat) { if (cur.node) { cur.node.remove(); cur.node = null; } cur.card = null; cur.sig = ""; return; }
-    const sig = card.kind + "\n" + card.text + "\n" + (card.body || "");
+    const sig = card.kind + "\n" + card.text;
     if (sig !== cur.sig || !cur.node) {
       cur.sig = sig; cur.card = card;
       cur.picks = new Set(card.options.filter((o) => o.checked).map((o) => o.n));

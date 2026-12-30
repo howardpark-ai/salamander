@@ -80,12 +80,13 @@
     const out = { words: tl(p.back === "back" ? "app.wait.back" : p.back === "again" ? "app.wait.again" : "app.wait.state"), reason: "", buttons: [] };
     if (p.back || p.taken) return out;   // being asked about; or the server said Claude has read it, and its line is on the way
     const shut = inWindow(p.session);
-    if (shut) out.reason = tl("app.wait.window", { title: shut.detail });
+    if (shut) out.reason = tl(shut.detail ? "app.wait.window" : "app.wait.windowPlain", { title: shut.detail });
     else if (asking(p.session)) out.reason = tl("app.wait.dialog");
     if (!p.ob || !p.mid || !p.state || p.state === "delivered") return out;   // the server has not answered yet, or Claude has read it
     if (p.state === "held" && p.tries >= STUCK_TRIES && Object.hasOwn(STUCK_WHY, p.reason)) {
       out.words = tl("app.wait.notSent");
-      out.reason = tl(STUCK_WHY[p.reason], { title: p.detail }) + (p.passed ? " " + tl("app.wait.passed") : "");
+      const why = p.reason === "window" && !p.detail ? "app.wait.why.windowPlain" : STUCK_WHY[p.reason];
+      out.reason = tl(why, { title: p.detail }) + (p.passed ? " " + tl("app.wait.passed") : "");
       out.stuck = true;
     }
     // a message in the pane (the terminal's queue) is sent now, unless a dialog is open (the line above says why); the server refuses
@@ -276,7 +277,9 @@
       if (d.renamedTo) followRename(p.session, d.renamedTo);
       if (r.ok && d.ok && d.dialogAnswer) {   // a key that answered a dialog: it never shows in the transcript, so no bubble waits for it
         dropPending(p);
-        setStatus(() => (d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
+        setStatus(() => (d.otherWindow ? tl("app.st.windowOther")
+          : d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
+        if (d.otherWindow) window.SalaQuestionCard?.poll();
         return;
       }
       if (!r.ok || !d.ok || !d.message) throw refusal(r, d);
