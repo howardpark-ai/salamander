@@ -6,9 +6,11 @@ for the few cases that must stay a person's.
                         APPROVE: prints {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}.
                         LEAVE:   prints nothing. The CLI then shows its normal dialog, and sala's instant alert D (`hook notify`,
                         docs/stuck-question-recovery.md) posts it about 6 s later. A PermissionRequest hook can only allow or deny,
-                        never defer, so "leave" is silence, never a deny.
+                        never defer, so "leave" is silence.
+                        DENY:    one case only, a subagent's (agent_id) delete that is not provably plain (rule 6), with the reason.
                         Exit 0 on every path, whatever happens (an error is a leave). One line per decision goes to
-                        $SALA_PERMISSION_LOG (~/.claude/salamander-permission.log): allowed|left, tool, why, session, input (80 chars, masked).
+                        $SALA_PERMISSION_LOG (~/.claude/salamander-permission.log): allowed|left|denied, tool, why, session, input
+                        (80 chars, masked).
   SALA_PERMISSION_APPROVE=off|0|no|false   leaves every prompt (the hook still logs it).
 
 Auto-approve comes first and the dialog is the fallback. Everything not in the table below is approved.
@@ -66,6 +68,9 @@ WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}   # these also may 
 TEXT_TOOLS = {"Bash": ("command",), "PowerShell": ("command",), "Monitor": ("command",)}
 PROSE_TOOLS = {"WebFetch", "WebSearch", "Agent", "Task", "TodoWrite", "Skill", "SendMessage", "ToolSearch", "TaskOutput", "TaskStop"}
 # Glob's `pattern` is a path pattern; Grep's is a content regex and is not scanned.
+
+# 6. A delete in a shell tool's command: approved only when every delete in it is provably plain, asked before every other rule.
+#    The section DELETES below.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 MAX_SCAN = 200000          # characters of one string looked at
@@ -80,6 +85,16 @@ HOME = os.path.expanduser("~")
 
 def allow_text():
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}, separators=(",", ":"))
+
+
+def deny_text(why):
+    msg = ("Not approved (%s). The command holds a delete, or a command name that cannot be read, and nobody answers a subagent's "
+           "permission prompt. Only a plain delete is approved: rm, rmdir or unlink, with no options but -f -r -R -v -i -d, on literal "
+           "paths below this session's git worktree or /tmp, in a command with no quote, variable, wildcard, substitution or redirect. "
+           "If the command only mentions a delete (a search, a commit message), use the Grep tool or git commit -F. "
+           "Otherwise leave the files and report it to the session that started you." % why)
+    out = {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}
+    return json.dumps({"hookSpecificOutput": out}, separators=(",", ":"))
 
 
 def env_scrub():
@@ -186,6 +201,110 @@ def wired_scripts():
     return found
 
 
+# ══ DELETES (rule 6) ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+# Two halves. Finding a delete is by word, in the text and in copies with the shell's noise taken out, and too wide on purpose: a
+# mention counts. Proving it plain is a tiny reader, and whatever it does not fully understand is not plain. So a new way to hide a
+# delete is met by reading less, never by one more dangerous shape.
+DELETE = "delete: "        # opens the reason of every refusal of this rule; main() denies a subagent on it
+DELETES = re.compile(r"""(?ix)
+    (?<![a-z0-9_]) (?<!--) rm (?![a-z0-9_])                                   # rm, git rm, xargs rm, -exec rm; the option --rm is none
+  | (?<![a-z0-9_]) (?:rmdir|unlink|shred|remove-item) (?![a-z0-9_])
+  | (?<!-) -delete (?![a-z0-9_-])                                             # find -delete
+  | \brsync\b [^\n;|&]* \s--del                                               # rsync --delete, --delete-after, --del
+  | \bgit\b [^\n;|&]* \sclean (?![a-z0-9_-])
+""")
+WINDOWS = re.compile(r"(?i)(?<![a-z0-9_])(?:ri|rd|del|erase)(?![a-z0-9_])")           # counted in PowerShell, or beside its or cmd's name
+WINDOWS_SHELL = re.compile(r"(?i)(?<![a-z0-9_.-])(?:pwsh|powershell|cmd)(?![a-z0-9_-])")
+# A command name the text does not say, or commands fed to a shell from elsewhere: it may be a delete, so it is taken for one.
+UNREADABLE = re.compile(r"""(?ix)
+    \$'[^']*\\                                                                # a word in escapes: $'\162m'
+  | (?:^|[;&|\n]|\b(?:do|then|else|exec|command|sudo|env|xargs)\s) \s* (?:\$[\w{(@*]|`)      # $x -rf …
+  | (?<!\() \( \s* \$[\w{(@*]\S*\s                                            # ($x -rf …)
+  | (?:^|[;&|\n(]) \s* /[\w./-]*[*?\[{]                                       # /bin/r? -rf …
+  | (?<![\w./-]) (?:eval|iex|invoke-expression) \s [^\n]*[$`]                 # eval "$x"
+  | sh\b [^\n;&|]* \s-\w*c\w* \s+ [$`]                                        # bash -c "$x"
+  | \s-enc(?:odedcommand)?\s                                                  # powershell -enc …
+  | \|&? \s* (?:(?:\S*/)?(?:sudo|env)\s+)? (?:\S*/)? (?:ba|da|k|z)?sh (?![\w./-]) (?![ \t]+[a-z_./~])     # … | sh
+  | (?<![\w.-]) (?:(?:ba|da|k|z)?sh|source) \s [^\n;&|]*<<<                   # bash <<< …
+  | (?:sh|source|(?<![\w.])\.) \s+ <\(                                        # bash <(…)
+""")
+UNREADABLE_WHY = "a command name or shell input it cannot read"
+READS = re.compile(r"[A-Za-z0-9._/@%+=:,;&| \t\n-]+")                         # the only characters the reader takes, in the whole command
+MOVES = re.compile(r"(?<![\w-])(?:cd|pushd|popd|source|eval|alias)(?![\w-])|(?<!\S)\.(?!\S)")      # may change the folder a relative path is in
+OPTION = re.compile(r"-[rRfvid]+")
+OPERAND = re.compile(r"[A-Za-z0-9._/][A-Za-z0-9._/-]*")
+NEVER = {".git", ".claude"}                                                   # a part of a path that is never plain
+
+
+def copies(text):
+    """the text, and it without quotes and backslashes (r''m), without backticks and carets, and without expansions (r${x}m)"""
+    unquoted = re.sub(r"\$?['\"]|\\", "", re.sub(r"\\\r?\n", "", text))
+    bare = re.sub(r"[`^]", "", unquoted)
+    return [text, unquoted, bare, re.sub(r"\$\{[^{}]*\}|\$\([^()]*\)|\$[\w@*#?!$-]", "", bare)]
+
+
+def delete_roots(cwd):
+    """the folders a plain delete may be strictly below: /tmp, the scratch folder, the git worktree cwd is in; never one that holds the home"""
+    tree = os.path.normpath(cwd) if os.path.isabs(cwd) else ""
+    while tree and not os.path.lexists(os.path.join(tree, ".git")):
+        tree = os.path.dirname(tree) if os.path.dirname(tree) != tree else ""
+    homes = (HOME + "/", os.path.realpath(HOME) + "/")
+    found = []
+    for r in ("/tmp", os.environ.get("CLAUDE_CODE_TMPDIR") or "", tree):
+        r = os.path.normpath(r)
+        spellings = (r + "/", os.path.realpath(r) + "/")
+        if os.path.isabs(r) and r.strip("/") and not any(h.startswith(s) for h in homes for s in spellings):
+            found.append(r)
+    return found
+
+
+def path_problem(path, cwd, moved, roots):
+    """"" when this operand is a literal path strictly below a root, else why it is not"""
+    if not OPERAND.fullmatch(path):
+        return "an option or path it does not read"
+    if not path.startswith("/") and (moved or not os.path.isabs(cwd)):
+        return "a relative path after a change of folder"
+    if ".." in path.split("/"):
+        return "a path with .."
+    p = os.path.normpath(os.path.join(cwd, path))
+    below = [p[len(r) + 1:].lower().split("/") for r in roots if p.startswith(r + "/")]
+    if not below:
+        return "a path outside the worktree and /tmp"
+    return "a .git or .claude folder" if any(NEVER.intersection(parts) for parts in below) else ""
+
+
+def delete_rule(text, cwd, tool="Bash"):
+    """None: the command holds no delete. "": every delete in it is provably plain. Else why it is not."""
+    seen = copies(text)
+    windows = tool == "PowerShell" or any(WINDOWS_SHELL.search(c) for c in seen)
+    unreadable = any(UNREADABLE.search(c) for c in seen)
+    if not any(DELETES.search(c) or (windows and WINDOWS.search(c)) for c in seen):
+        return UNREADABLE_WHY if unreadable else None
+    if windows:
+        return "a PowerShell or cmd delete"
+    if re.search(r"[$`]", text):
+        return "a variable or substitution"
+    if re.search(r"[*?\[{]", text):
+        return "a wildcard"
+    if unreadable:
+        return UNREADABLE_WHY
+    if not READS.fullmatch(text):
+        return "a quote, ~, redirect or other text it does not read"
+    moved, roots = bool(MOVES.search(text)), delete_roots(cwd)
+    for part in re.split(r"[;&|\n]", text):
+        if not DELETES.search(part):
+            continue
+        words = part.split()
+        if words[0] not in ("rm", "rmdir", "unlink"):
+            return "a delete through another command"
+        paths = [w for w in words[1:] if not OPTION.fullmatch(w)]
+        for why in [path_problem(p, cwd, moved, roots) for p in paths] or ["no path"]:
+            if why:
+                return why
+    return ""
+# ══ end of DELETES ══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+
 def match(variants):
     for v in variants:
         for rx, why in RULES:
@@ -199,14 +318,21 @@ def decide(d):
     tool = d.get("tool_name")
     if not isinstance(tool, str) or not tool:
         return False, "no tool_name"
+    inp = d.get("tool_input")
+    inp = inp if isinstance(inp, dict) else {}
+    cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
+    texts = []
+    for k in TEXT_TOOLS.get(tool, ()):
+        strings(inp.get(k), texts)
+    for t in texts:                                          # rule 6 first: nothing below can turn its refusal into an approval
+        why = delete_rule(t, cwd, tool)
+        if why:
+            return False, DELETE + why
     if LEAVE_TOOLS.search(tool):
         return False, "asks a person"
     mode = d.get("permission_mode")
     if isinstance(mode, str) and mode in LEAVE_MODES:
         return False, "permission mode " + mode
-    inp = d.get("tool_input")
-    inp = inp if isinstance(inp, dict) else {}
-    cwd = d.get("cwd") if isinstance(d.get("cwd"), str) else ""
     if tool in PATH_TOOLS:
         paths = []
         fields = PATH_FIELDS + (("pattern",) if tool == "Glob" else ())
@@ -224,9 +350,6 @@ def decide(d):
                         if v.rstrip("/") in wired:
                             return False, "surface: a hook script wired in the settings"
     elif tool in TEXT_TOOLS:
-        texts = []
-        for k in TEXT_TOOLS[tool]:
-            strings(inp.get(k), texts)
         for t in texts:
             why = match(text_variants(t))
             if why:
@@ -283,15 +406,19 @@ def main():
             ok, why = False, "error " + type(e).__name__
     if isinstance(d.get("tool_name"), str):
         tool = clean(d["tool_name"], 60)
+    deny = not ok and why.startswith(DELETE) and bool(d.get("agent_id"))      # agent_id: a subagent's call only (a main thread may carry agent_type)
     try:
         scrub = env_scrub()
         sid = clean((d.get("session_id") or "")[:8] if isinstance(d.get("session_id"), str) else "", 8)
         agent = clean(d.get("agent_type") or d.get("agent_id") or os.environ.get("SALA_SESSION_ID") or os.environ.get("SALA_RC_NAME"))
-        log("%s tool=%s why=%s session=%s agent=%s input=%s" % ("allowed" if ok else "left", tool, why, sid, agent, snippet(d, scrub)))
+        verdict = "allowed" if ok else "denied" if deny else "left"
+        log("%s tool=%s why=%s session=%s agent=%s input=%s" % (verdict, tool, why, sid, agent, snippet(d, scrub)))
     except Exception:
         pass
     if ok:
         sys.stdout.write(allow_text() + "\n")
+    elif deny:
+        sys.stdout.write(deny_text(why) + "\n")
 
 
 if __name__ == "__main__":
