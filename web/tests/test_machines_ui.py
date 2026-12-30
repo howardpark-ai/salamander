@@ -16,6 +16,7 @@ import base64
 import contextlib
 import json
 import os
+import time
 
 import pytest
 
@@ -264,3 +265,112 @@ def test_a_korean_page_has_no_english_of_the_apps_own_in_a_card(served, browser,
         text = text.replace(reason, "")
     english = ("latest", "offline", "online", "updates itself", "the machine the others follow", "follows", "not reported", "last ", "setup", "update", "failed", "step", " ago", "no record")
     assert [w for w in english if w in text] == [], text
+
+
+# ── the owner's order of the cards ──────────
+
+NAMES_NOW = 'JSON.stringify([...document.querySelectorAll("#mc-grid .mc-card")].map((c) => c.dataset.machine))'
+FIRST = ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"]
+SWAPPED = ["beta-box", "alpha-box", *FIRST[2:]]
+
+
+def shown(browser) -> list[str]:
+    return json.loads(browser.evaluate(NAMES_NOW))
+
+
+def saved(served, want: list[str]) -> None:
+    path = served["settings"].state_dir / "prefs.json"
+    for _ in range(100):
+        with contextlib.suppress(OSError, ValueError):
+            if json.loads(path.read_text()).get("machineOrder") == want:
+                return
+        time.sleep(0.1)
+    raise AssertionError(f"not saved: {path.read_text()}")
+
+
+def at(browser, selector: str) -> tuple[float, float]:
+    return tuple(browser.evaluate(f"""(() => {{ const r = document.querySelector('{selector}').getBoundingClientRect();
+      return [r.left + Math.min(20, r.width / 2), r.top + r.height / 2]; }})()"""))
+
+
+def head(name: str) -> str:
+    return f'#mc-grid .mc-card[data-machine="{name}"] .mc-head'
+
+
+def mouse_drag(browser, start: str, dy: float) -> None:
+    x, y = at(browser, start)
+    browser.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1})
+    for k in range(1, 6):
+        browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y + dy * k / 5, "button": "left", "buttons": 1})
+    browser.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y + dy, "button": "left", "buttons": 0, "clickCount": 1})
+
+
+def past(browser, name: str) -> float:
+    """How far down from the middle of the first card's title row the pointer is past the middle of `name`'s card."""
+    return browser.evaluate(f"""(() => {{ const c = document.querySelector('#mc-grid .mc-card[data-machine="{name}"]').getBoundingClientRect(),
+      h = document.querySelector('#mc-grid .mc-head').getBoundingClientRect(); return c.top + c.height / 2 + 4 - (h.top + h.height / 2); }})()""")
+
+
+def test_the_title_row_drags_a_card_by_mouse_the_order_outlives_a_reload_and_text_drags_nothing(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, DESKTOP)
+        for elsewhere in (".mc-vr", ".mc-fl", ".mc-hl"):
+            mouse_drag(browser, f'#mc-grid .mc-card {elsewhere}', 300)
+        assert shown(browser) == FIRST
+        mouse_drag(browser, head("alpha-box"), past(browser, "beta-box"))
+        assert shown(browser) == SWAPPED
+        saved(served, SWAPPED)
+        browser.reload()
+        wait(browser, f'document.querySelectorAll("{CARD}").length === 6', "the cards after a reload", 60000)
+        assert shown(browser) == SWAPPED
+
+
+def test_the_arrow_keys_on_the_title_row_move_a_card_up_and_down(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, DESKTOP)
+        browser.evaluate(f"document.querySelector('{head('beta-box')}').focus(); ''")
+        for key in ("ArrowUp", "ArrowDown", "ArrowUp"):
+            for kind in ("keyDown", "keyUp"):
+                browser.send("Input.dispatchKeyEvent", {"type": kind, "key": key, "code": key})
+        assert shown(browser) == SWAPPED
+        assert browser.evaluate("document.activeElement.textContent").startswith("beta-box")
+        saved(served, SWAPPED)
+
+
+def test_a_phone_drags_a_card_after_a_long_press_and_a_swipe_drags_nothing(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, PHONE)
+        browser.touch()
+
+        def touch(start: str, dy: float, hold: float) -> None:
+            x, y = at(browser, start)
+            browser.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+            time.sleep(hold)
+            for k in range(1, 6):
+                browser.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y + dy * k / 5}]})
+            browser.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+        # zeta-host has nothing recorded: two short cards fit a phone's height
+        browser.evaluate(f"document.querySelector('{head('gamma-box')}').scrollIntoView(); ''")
+        touch(head("gamma-box"), -60, 0.0)
+        time.sleep(0.8)
+        assert shown(browser) == FIRST
+        browser.evaluate(f"document.querySelector('{head('beta-box')}').scrollIntoView(); ''")
+        # the card above is taller than the screen: the finger held at the top edge scrolls the page under the drag
+        x, y = at(browser, head("beta-box"))
+        browser.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        time.sleep(0.8)
+        browser.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": 60}]})
+        wait(browser, f'{NAMES_NOW} !== JSON.stringify({json.dumps(FIRST)})', "beta-box moved up")
+        browser.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        assert shown(browser)[:2] == ["beta-box", "alpha-box"], shown(browser)
+        saved(served, shown(browser))
+
+
+def test_another_open_tab_redraws_in_the_saved_order(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, DESKTOP)
+        # the other tab's part: it saves an order and says so, as saveOrder does
+        browser.evaluate("""(async () => { await fetch("api/prefs", { method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ machineOrder: ["beta-box", "alpha-box"] }) }); new BroadcastChannel("sala-machine-order").postMessage("saved"); return ""; })()""")
+        wait(browser, f'{NAMES_NOW} === JSON.stringify({json.dumps(SWAPPED)})', "the other tab's order")

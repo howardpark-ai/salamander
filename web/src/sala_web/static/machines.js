@@ -1,11 +1,11 @@
 "use strict";
 /* The Overview's Machines tab (/machines): the machines with the versions each runs and how it stays current, as api/machines reports
    them (machines.py). It shows stackshot's LAST reading: nothing here asks GitHub or a machine, and the footer says how old the reading
-   is ("updated 4 min ago"). The tab reads when it opens (app.js calls machines.start()) and when Reload is pressed, never by itself;
-   the one timer only re-words the footer's age (no request). When the source is missing the tab says "No reading yet".
+   is ("updated 4 min ago"). The tab reads when it opens (app.js calls machines.start()), when Reload is pressed, and, while it is open,
+   when the window is shown again or another tab of this browser saved a new order; the one timer only re-words the footer's age (no request). When the source is missing the tab says "No reading yet".
    `el` and `apiFetch` come from app.js (used at call time). Everything else stays in this closure. */
 const machines = (() => {
-const mc = { data: null, error: null, active: false, seq: 0, readAt: 0, timer: 0 };
+const mc = { data: null, error: null, active: false, seq: 0, readAt: 0, timer: 0, drag: false, redraw: false };
 const $in = (sel) => document.querySelector("#ov-machines " + sel);
 
 /* how long ago, for the footer: at least 1 min, then hours, then days */
@@ -122,15 +122,102 @@ function healthBlock(h) {
       el("span", { class: "mc-k-over", text: tl("mc.hl.keyOver") })),
     el("div", { class: "mc-ms" }, metric(h, "cpu"), metric(h, "mem")));
 }
+/* ---------- the owner's order of the cards (api/prefs machineOrder, card names; the server answers the cards in it) ---------- */
+/* A card moves by its title row: a mouse or pen press, a long press on a phone, or the up and down arrow keys with the row focused.
+   Nothing else on the card starts a drag. */
+const HOLD_MS = 450, HOLD_SLOP = 10, EDGE = 96;   // a long press; how far the finger may wander during it; how near an edge (the page's head included) scrolls
+const others = "BroadcastChannel" in window ? new BroadcastChannel("sala-machine-order") : null;
+
+function saveOrder(box) {
+  const shown = [...box.children].map((c) => c.dataset.machine);
+  mc.seq++;   // a read under way was asked before this order: its answer would undo it
+  mc.data.machines.cards.sort((a, b) => shown.indexOf(a.name) - shown.indexOf(b.name));   // a later redraw (the language) keeps the order
+  saveList("machineOrder", (cur) => mergeOrder(shown, shown, cur, 20)).then(() => others && others.postMessage("saved"));
+}
+function scrollerOf(node) {
+  for (let n = node; n; n = n.parentElement) if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
+  return document.scrollingElement;
+}
+function startDrag(card, id) {
+  const box = card.parentElement, scroller = scrollerOf(box);
+  let x = null, y = null;
+  const place = (px, py) => {
+    x = px; y = py;
+    const rest = [...box.children].filter((c) => c !== card);
+    const before = rest.find((c) => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; }) || null;
+    if (before !== card.nextElementSibling) box.insertBefore(card, before);
+  };
+  const tick = () => {   // the cards are tall: the page scrolls while the pointer is near its top or bottom
+    if (!mc.drag) return;
+    if (y !== null) {
+      const r = scroller.getBoundingClientRect(), top = Math.max(0, r.top), bottom = Math.min(window.innerHeight, scroller === document.scrollingElement ? window.innerHeight : r.bottom);
+      const v = y < top + EDGE ? -Math.ceil((top + EDGE - y) / 4) : y > bottom - EDGE ? Math.ceil((y - bottom + EDGE) / 4) : 0;
+      if (v) { scroller.scrollTop += v; place(x, y); }
+    }
+    requestAnimationFrame(tick);
+  };
+  mc.drag = true;
+  card.classList.add("mc-dragging");
+  requestAnimationFrame(tick);
+  dragCard(card, id, place, (moved) => {
+    mc.drag = false;
+    card.classList.remove("mc-dragging");
+    if (moved) saveOrder(box);
+    if (mc.redraw) { mc.redraw = false; render(); }   // an answer landed during the drag: draw it now
+  });
+}
+function headDown(e, card) {
+  if (mc.drag || e.button) return;
+  const id = e.pointerId;
+  if (e.pointerType !== "touch") {
+    e.preventDefault();   // no text selection under the drag
+    e.currentTarget.focus({ preventScroll: true });
+    startDrag(card, id);
+    return;
+  }
+  const x0 = e.clientX, y0 = e.clientY;   // a finger that moves before the hold is up is scrolling the page
+  const off = () => {
+    clearTimeout(timer);
+    window.removeEventListener("pointermove", moved);
+    window.removeEventListener("pointerup", ended);
+    window.removeEventListener("pointercancel", ended);
+  };
+  const moved = (ev) => { if (ev.pointerId === id && Math.hypot(ev.clientX - x0, ev.clientY - y0) > HOLD_SLOP) off(); };
+  const ended = (ev) => { if (ev.pointerId === id) off(); };
+  const timer = setTimeout(() => { off(); if (card.isConnected && !mc.drag) startDrag(card, id); }, HOLD_MS);
+  window.addEventListener("pointermove", moved);
+  window.addEventListener("pointerup", ended);
+  window.addEventListener("pointercancel", ended);
+}
+function headKey(e, card) {
+  const back = e.key === "ArrowUp", fwd = e.key === "ArrowDown";
+  if ((!back && !fwd) || mc.drag) return;
+  e.preventDefault();
+  if (!stepCard(card, back)) return;
+  saveOrder(card.parentElement);
+  e.currentTarget.focus();
+}
+function headRow(c, card) {
+  const head = el("div", { class: "mc-head", tabindex: "0", role: "button", title: tl("mc.move.tip"),
+    "aria-label": tl("mc.move.label", { name: c.name }), "aria-keyshortcuts": "ArrowUp ArrowDown" },
+    el("b", { class: "mc-name", text: c.name }), statusLine(c));
+  head.addEventListener("pointerdown", (e) => headDown(e, card));
+  head.addEventListener("keydown", (e) => headKey(e, card));
+  // once the card is held the finger drags it: the page neither scrolls nor pulls to refresh, and no menu opens
+  head.addEventListener("touchmove", (e) => { if (mc.drag) { e.preventDefault(); e.stopPropagation(); } }, { passive: false });
+  head.addEventListener("contextmenu", (e) => e.preventDefault());
+  return head;
+}
+
 function machineCard(c) {
   const follow = followWords(c.follow);
   const short = !c.rows.length && !c.alerts.length && !c.health;   // nothing recorded: the card is one short row
   const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : "") + (short ? " mc-short" : ""), "data-machine": c.name },
-    el("div", { class: "mc-head" }, el("b", { class: "mc-name", text: c.name }), statusLine(c)),
     ...(c.rows.length ? c.rows.map(versionRow) : [el("div", { class: "mc-nr", text: tl("mc.row.none") })]),
     ...c.alerts.map(failLine),
     el("div", { class: "mc-fl", title: follow.tip || null, text: follow.text }),
     healthBlock(c.health));
+  card.prepend(headRow(c, card));
   return card;
 }
 
@@ -150,6 +237,7 @@ function showAge() {
 function render() {
   const grid = $in("#mc-grid");
   if (!grid) return;
+  if (mc.drag) { mc.redraw = true; return; }   // never swap the cards under a drag
   const note = $in("#mc-note");
   note.textContent = errText(mc.error);
   note.classList.toggle("error", !!mc.error);
@@ -188,6 +276,9 @@ function bind() {
   if (bound || !$in("#mc-grid")) return;
   bound = true;
   document.getElementById("mc-reload").addEventListener("click", () => { mc.error = null; load(); });
+  const again = () => { if (mc.active && document.visibilityState === "visible") load(); };   // the order may have changed on another device
+  document.addEventListener("visibilitychange", again);
+  if (others) others.onmessage = () => { if (mc.active) load(); };
 }
 /* the tab opened: read once (no timer for the reading; Reload reads again), and re-word the footer's age twice a minute */
 function start() {
