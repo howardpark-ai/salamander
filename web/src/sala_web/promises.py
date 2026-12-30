@@ -398,7 +398,7 @@ def answered(rows: list[dict], records: list[dict]) -> dict[str, list[dict]]:
     from . import chatstore as CS
     want = {r["id"] for r in records}
     out: dict[str, list[dict]] = {}
-    stood: dict[str, set] = {}      # a send's id -> the ids of the lines it stands in the place of
+    stood: dict[str | None, set] = {}      #a send's id -> the ids of the lines it stands in the place of
     for d in rows:
         named = set(d.get("kept") or [])
         if d.get("src") == "send":
