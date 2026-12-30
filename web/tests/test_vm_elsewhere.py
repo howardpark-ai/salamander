@@ -56,7 +56,7 @@ def test_the_row_does_not_say_asleep(front, browser, width):
         browser.send("Network.enable")
         browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: ADDRESS}})
         browser.width = width
-        browser.open(f"http://127.0.0.1:{port}/overview")
+        browser.open(f"http://127.0.0.1:{port}/agents")
         browser.wait_ready()
         row = "document.querySelector('#sp-table .sp-status')?.textContent"
         until(browser, f"({row} || '').includes('in its own VM')")
