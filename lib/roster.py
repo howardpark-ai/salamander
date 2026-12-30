@@ -190,6 +190,22 @@ class Seats:
             self.fell_back(key, why or "no-board-front")
         return got
 
+    def stand_in(self, name):
+        """The back session that stands in for NAME (`fields.back` of its board's roster) when NAME is that board's
+        front agent (`fields.front`, else its board front), else ""."""
+        try:
+            d, _why = self._read("")
+            own = d["agents"].get(name, {}).get("board") if d is not None else None
+            if own and own != d["board"]:
+                d, _why = self._read(own)
+            fields = d.get("fields") if d is not None else None
+            back = fields.get("back") if isinstance(fields, dict) else None
+            if not isinstance(back, str) or not back or back == name or self._session(back).get("retired"):
+                return ""
+            return back if (fields.get("front") or self._board_front(d)) == name else ""
+        except Exception:  # noqa: BLE001 - a roster that cannot say names nobody
+            return ""
+
     def agent_board(self, name):
         """The board the roster places agent NAME on -> (board, "") or ("", why): the default board's roster lists every agent with its board."""
         try:

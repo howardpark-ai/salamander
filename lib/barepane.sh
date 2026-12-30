@@ -135,7 +135,7 @@ bare_tick() {
         IFS='|' read -r pp _ <<< "$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_pid}|' 2>/dev/null | head -1)"
         _key_r key "$sess"
         if [ -n "$pp" ] && claude_pid_under "$pp" >/dev/null 2>&1; then
-            back+=("$sess"); st_del "bare.$key"; wlog "bare panes: '$sess' has its claude back"
+            back+=("$sess"); st_del "bare.$key"; alert_ended pane-not-revived "$sess"; wlog "bare panes: '$sess' has its claude back"
         else
             failed+=("$sess"); wlog "bare panes: '$sess' is still without a claude after try $(( ${btries[$sess]} + 1 )) of $SALA_BARE_TRIES"
         fi
@@ -150,7 +150,7 @@ bare_tick() {
     local giveup=()
     for sess in ${failed[@]+"${failed[@]}"}; do [ $(( ${btries[$sess]} + 1 )) -ge "$SALA_BARE_TRIES" ] && giveup+=("$sess"); done
     if [ ${#giveup[@]} -gt 0 ]; then
-        notify "🚨 *watch could not revive ${#giveup[@]} pane$([ ${#giveup[@]} = 1 ] || echo s): $(printf '%s, ' "${giveup[@]}" | sed 's/, $//')*" \
+        ALERT_KIND=pane-not-revived ALERT_CAUSE=$(printf '%s\n' "${giveup[@]}") notify "🚨 *watch could not revive ${#giveup[@]} pane$([ ${#giveup[@]} = 1 ] || echo s): $(printf '%s, ' "${giveup[@]}" | sed 's/, $//')*" \
             "revive --only ran $SALA_BARE_TRIES times and left each without a claude; watch leaves it now" \
             "look at its pane, or run: sala revive --only <name>" "Details: $WLOG (revive's own reason lines)"
     fi
@@ -222,12 +222,12 @@ gone_tick() {
         fresh+=("$sess"); st_set "$key" "$first $now"
     done < <(ledger_missing)
     # an incident ends when the session exists again, leaves the map, sleeps, is retired or is no longer eligible
-    for k in $(grep -o '^gone\.[^=]*' "$WSTATE" 2>/dev/null); do [ -n "${seen[$k]+x}" ] || { st_del "$k"; wlog "gone sessions: ${k#gone.} is back (or no longer eligible) — incident closed"; }; done
+    for k in $(grep -o '^gone\.[^=]*' "$WSTATE" 2>/dev/null); do [ -n "${seen[$k]+x}" ] || { st_del "$k"; alert_ended session-gone "${k#gone.}"; wlog "gone sessions: ${k#gone.} is back (or no longer eligible) — incident closed"; }; done
     [ ${#fresh[@]} -gt 0 ] || return 0
     n=${#fresh[@]}
     names=$(printf '%s, ' "${fresh[@]:0:$SALA_MISSING_LIST}" | sed 's/, $//'); [ "$n" -gt "$SALA_MISSING_LIST" ] && names="$names, and $((n - SALA_MISSING_LIST)) more"
     wlog "gone sessions: $n session(s) have been without a tmux session for ${SALA_MISSING_GRACE}s or more — posting: ${fresh[*]}"
-    notify "⚠️ *watch: $n mapped session$([ "$n" = 1 ] || echo s) lost $([ "$n" = 1 ] && echo its || echo their) tmux session: $names*" \
+    ALERT_KIND=session-gone ALERT_CAUSE=$(printf '%s\n' "${fresh[@]}") notify "⚠️ *watch: $n mapped session$([ "$n" = 1 ] || echo s) lost $([ "$n" = 1 ] && echo its || echo their) tmux session: $names*" \
         "each is in the pane map but has no tmux session (the conversation is not lost: its row keeps the id and the directory)" \
         "\`sala restore --missing\` recreates $([ "$n" = 1 ] && echo it || echo them) in the same directories and resumes the conversations (\`--dry-run\` lists what it would do); watch does not do it by itself" \
         "$([ ${#waiting[@]} -gt 0 ] && echo "${#waiting[@]} more are gone for less than ${SALA_MISSING_GRACE}s and are said when they pass it")" \

@@ -450,6 +450,23 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
   `job-ok` are stackshot's verbs; a client without them is one log line.)
 - **What happens next.** stackshot keeps one open item per unit and host, moved by the project's builder, and the next success closes it. It may hold a first failure for a grace
   period before the item exists; the template unit's journal says which (`stackshot answered: …`, the item's id or "no item yet"). Interface 36 has the rule.
+- **A refused post is listed for a watcher.** While stackshot refuses a unit's post, the unit is also an entry of kind
+  `job` in `undelivered-alarms.json` in sala's state folder (a hash, no unit name;
+  `web/src/sala_web/undelivered.py`). A post that goes, or a success that removes the marker, takes it off.
+
+**A long-running service** (not `Type=oneshot`) has no run that ends well, so a user unit that carries the lines is
+handled differently:
+
+- It is posted at once, and then not again for 10 minutes (a crash loop fails every few seconds).
+- `sala watch` closes the report once the service has been up for 10 minutes, and posts it once more when it is still
+  failed 10 minutes after the post.
+- With `Restart=`, systemd may bring it back without the unit ever counting as failed, so `OnFailure=` alone can miss a
+  bad run: such a unit needs an `ExecStopPost=` of its own that starts the template when `SERVICE_RESULT` is not
+  `success`.
+
+The long-running units sala ships (`sala-follow`, `sala-cipoll`, `sala-web`, `sala-web-ttyd`, `sala-peer-forward`,
+`sala-member-proxy`, `tmux`) do not carry these lines yet, so their failures are not reported. The system units of the
+screen server (`sala-screen-web`, `sala-screen-proxy`) run as their own account and have no failure alert either.
 
 **Where the lines come from.** `sala job add` writes both lines into every new service file. `sala job set-alert NAME [--checkout DIR] [--quiet]` writes them into an existing job's
 service file in git, as `set-project` does (a flow-pr repo needs the worktree as `--checkout`; a unit rendered from a template is refused: its template gets the lines), and prints what to

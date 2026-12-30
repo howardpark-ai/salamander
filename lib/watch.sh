@@ -92,7 +92,7 @@ wlog() { local _wt; _iso_now_r _wt; echo "[$_wt] $*" >> "$WLOG"; }
 st_get() { _kv_first "$WSTATE" "$1"; }
 st_set() { _kv_set "$WSTATE" "$1" "$2"; }   # per-process tmp: the timer run and a --check may overlap
 st_del() { _kv_without "$WSTATE" "$1" > "$WSTATE.tmp.$$" 2>/dev/null; mv -f "$WSTATE.tmp.$$" "$WSTATE"; }
-notify() { wlog "NOTIFY $*"; [ -n "${SALA_WATCH_NOTIFY_CMD:-}${SALA_NOTIFY_CMD:-}" ] && sala_post "$@"; return 0; }   # <headline> [bullet…] (sala_post's shape)
+notify() { wlog "NOTIFY $*"; [ -n "${SALA_WATCH_NOTIFY_CMD:-}${SALA_NOTIFY_CMD:-}${SALA_ALERT_MESSAGE_TO:-}" ] && sala_post "$@"; return 0; }   # <headline> [bullet…] (sala_post's shape)
 report_bullets() { boot_report | sed 's/^\[sala boot\] //; s/^  - //; s/^  ⤷ //'; }   # the post-boot report, one bullet per line
 # wd_launch [--fixed] <unit tag> <log> <sala args…> [-- <systemd-run options…>]: a run that outlives this oneshot, as its own
 # transient unit. KillMode=process: a recycle detaches its driver and exits, and the default control-group kill
@@ -709,6 +709,7 @@ lw_locked() {
         else l="Working again on the $(lw_names "${lanes[@]}") lanes: $(plural "$n" pane) since $(lw_when "$lift_at")"; fi
         local lg="" l1 l2 l3 l4 l5 l6 l7; while read -r l1 l2 l3 l4 l5 l6 l7 _; do [ -n "$l1" ] && lg+="$l2($l7) "; done <<< "$lift_txt"
         wlog "limit: $l: $lg"
+        alert_ended usage-limit "${lanes[@]}"
         [ "$SALA_LIMIT_ALERT" = on ] && notify "✅ *$l*" "${b[@]}"
     fi
     # newly stopped panes: one post for the run, a line per lane, limit and reset; the headless runs on it, or on their own
@@ -744,7 +745,7 @@ lw_locked() {
         wlog "limit: headless runs on the limit: $ws"
         l="⚠️ *A usage limit stops $(plural "${#b[@]}" run) outside the panes*"
     fi
-    [ "$SALA_LIMIT_ALERT" = on ] && notify "$l" "${b[@]}"
+    [ "$SALA_LIMIT_ALERT" = on ] && ALERT_KIND=usage-limit ALERT_CAUSE=$([ "$n" = 0 ] || printf '%s\n' "${lanes[@]}") notify "$l" "${b[@]}"
     return 0
 }
 # NETWORK-STOP WAKE: a reboot with DNS down leaves panes whose first turn ended on "API Error: Can't reach the API server —
@@ -967,7 +968,7 @@ ld_post_tick() {
         # the lane fallback's one alert line when it moves nothing (lane_fallback_auto said why in this process, else the same check now)
         nofb="${LD_NOFB[$l]:-}"; if [ -z "$nofb" ] && [ "${SALA_LANE_FALLBACK_AUTO:-on}" != off ]; then nofb=$(lane_fallback_pick "$l") && nofb=""; fi
         wlog "lanes: posting the dormant $l lane: $(plural "$n" session) still on it"
-        notify "⚠️ *The $label lane is dormant*" \
+        ALERT_KIND=lane-dormant ALERT_CAUSE="$l" notify "⚠️ *The $label lane is dormant*" \
             "${why:+$why }since $since, $(plural "$n" session) $([ "$n" = 1 ] && echo is || echo are) still on it; moving them is your call" \
             ${nofb:+"not moved automatically: $nofb"} \
             "on it: $(lw_names $names)" \
@@ -1192,7 +1193,7 @@ sw_locked() {
         else hl="Sign-in changed on the $(sw_and "${lanes[@]}") lanes"; fi
         [ "$lane" = api ] && [ ${#lanes[@]} = 1 ] || b+=("every pane on a lane runs on what the lane is signed in to: until the lane is signed in again, its panes are on that account")
         wlog "signin: alert: $hl — $(printf '%s\n' "${SW_BROKE[@]}" | awk -F'|' '{printf "%s%s lane: %s", (NR > 1 ? "; " : ""), $1, $3}')"
-        notify "🚨 *$hl*" "${b[@]}"
+        ALERT_KIND=signin ALERT_CAUSE=$(printf '%s\n' "${SW_BROKE[@]%%|*}") notify "🚨 *$hl*" "${b[@]}"
     fi
     if [ ${#SW_FIXED[@]} -gt 0 ]; then
         b=(); lanes=()
@@ -1200,6 +1201,7 @@ sw_locked() {
         if [ ${#lanes[@]} = 1 ]; then [ "$lane" = api ] && hl="The api lane's key works again" || hl="The $(lane_shown "$lane") lane is signed in correctly again"
         else hl="Signed in correctly again: the $(sw_and "${lanes[@]}") lanes"; fi
         wlog "signin: lifted: $hl"
+        alert_ended signin "${SW_FIXED[@]%%|*}"
         notify "✅ *$hl*" "${b[@]}"
     fi
     return 0
@@ -1567,7 +1569,7 @@ unregistered_tick() {
         stackshot_rel_r rel "${SALA_STACKSHOT_DIR:-$HOME/stackshot}" client
         cmd="python3 $SALA_FORM_PY run ~/stackshot/$rel post project-agent $hub $sess --role $role --front|--back --mandate \"<one line>\" --sender ${SALA_SPAWN_SENDER:-sala-spawn}"
         wlog "unregistered: '$sess' is live and on no project's agents map in stackshot's project record (missing for $((UNREG_AGE / 60)) min); $hint"
-        notify "⚠️ *$sess is live but not registered on stackshot*" \
+        ALERT_KIND=unregistered ALERT_CAUSE="$sess" notify "⚠️ *$sess is live but not registered on stackshot*" \
             "stackshot shows it under Unregistered: its name is on no project's agents map in the project record, so no project knows this session" \
             "to register it, a session with stackshot access lists it on its project ($hint): $cmd" \
             "or rename it to a name its project already lists; if it was meant to end, a session retires it" \
@@ -1581,12 +1583,12 @@ unregistered_tick() {
     if [ "$nbad" -gt 0 ]; then   # the record could not answer for the panes it was asked about: one post per back-off, and no pane reported
         if unreg_due unreg_record "$now"; then
             wlog "unregistered: could not check $nbad live agent pane(s): $why"
-            notify "⚠️ *Could not check whether live agents are registered on stackshot*" \
+            ALERT_KIND=unregistered-check ALERT_CAUSE=record notify "⚠️ *Could not check whether live agents are registered on stackshot*" \
                 "$nbad live agent session(s) could not be checked against stackshot's project record and roles list: $why" \
                 "panes this check could not read an answer for were not reported as unregistered, because an answer from this record would not be trustworthy" \
                 "this repeats every $UNREG_NEXT h while the record still cannot answer; it stops when stackshot's project record is readable and fresh again"
         fi
-    elif [ "$rec_down" != 1 ]; then st_del unreg_record; fi   # the outage post's key goes only when the record answers
+    elif [ "$rec_down" != 1 ]; then st_del unreg_record; alert_ended unregistered-check record; fi   # the outage post's key goes only when the record answers
     # when the record could not answer (rec_down: a pane's read or the probe got rc 1, whatever panes the scan holds) nothing is deleted, whether the pane is in this scan or not (tmux down, a pane just gone), so grace and back-off survive an outage
     # A key whose pane is listed or exempt now goes at once. A key whose pane is not in the scan at all goes only after UNREG_ABSENT_TICKS ticks in a row (the count is the key unreg_absent.<name>, which a pane that is back resets).
     if [ "$nbad" -eq 0 ] && [ "$rec_down" != 1 ] && [ -r "$WSTATE" ]; then
@@ -1606,8 +1608,28 @@ unregistered_tick() {
             if [ "$n" -ge "$UNREG_ABSENT_TICKS" ]; then del+=("$k" "$an"); else sets+=("$an=$n"); fi
         done
     fi
-    for k in ${del[@]+"${del[@]}"}; do st_del "$k"; done
+    for k in ${del[@]+"${del[@]}"}; do st_del "$k"; [[ $k != unreg.* ]] || alert_ended unregistered "${k#unreg.}"; done
     for k in ${sets[@]+"${sets[@]}"}; do st_set "${k%%=*}" "${k#*=}"; done
+    return 0
+}
+post_tick() {  # the posts that could not go out (common.sh, alert_unposted): what ended, then the sender
+    local f name due=0
+    [ -d "$SALA_STATE_DIR/alert-post" ] || return 0
+    for f in "$SALA_STATE_DIR"/alert-post/*; do
+        name=${f##*/}
+        case "$name" in
+            lane-dormant.*) [ "$(lane_state_field "${name#*.}" 2)" = dormant ] || alert_ended lane-dormant "${name#*.}" ;;
+            recycle-deferred.*|provision-items.*)
+                { set_has "${name#*.}" && [ "$(set_val "${name#*.}" closed)" != 1 ]; } || alert_ended "${name%%.*}" "${name#*.}" ;;
+        esac
+    done
+    alert_post_expire
+    for f in "$SALA_STATE_DIR"/alert-post/* "$SALA_STATE_DIR"/alert-jobs/*.over; do
+        [ -e "$f" ] || continue
+        [[ $f == *.over ]] || { read -r name _ < "$f" && [ "$name" = queued ]; } || continue
+        due=1; break
+    done
+    [ "$due" = 0 ] || wd_launch --fixed tell "$SALA_LOG_DIR/salamander-watch.log" watch --tell -- -p RuntimeMaxSec=900 2>/dev/null
     return 0
 }
 [ "$STUCK_ONLY" = 1 ] && { stuck_tick; exit 0; }
@@ -1626,6 +1648,7 @@ unregistered_tick() {
 [ "$CHECK_ONLY" = 1 ] || stuck_tick   # the same: tmux down reads as no panes
 [ "$CHECK_ONLY" = 1 ] || unregistered_tick   # the same: a file read per live agent pane (the project record), a post only past its grace and back-off
 unset _TICK_PANES_SET _TICK_PANES   # what follows may relaunch panes: it reads them afresh
+[ "$CHECK_ONLY" = 1 ] || post_tick   # the same: file reads; the sender is its own unit
 [ "$CHECK_ONLY" = 1 ] || question_sweep_tick   # the same: no tmux; the sweep is its own unit
 [ "$CHECK_ONLY" = 1 ] || settings_tick   # the same: no tmux; a run it starts is its own unit, so nothing below waits on it
 [ "$CHECK_ONLY" = 1 ] || job_retry_tick   # the same: no tmux; one grep unless a retry is waiting
@@ -1652,13 +1675,13 @@ for v in SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
     f=${!v}; k="unreadable_$v"; why=""
     [ -z "$f" ] || { name_list_path_r f "$f"; name_list_scan "$f" "" 0; why=$NL_WHY; }
     if [ -z "$why" ]; then
-        [ "$CHECK_ONLY" = 1 ] || [ -z "$(st_get "$k")" ] || st_del "$k"; continue
+        [ "$CHECK_ONLY" = 1 ] || [ -z "$(st_get "$k")" ] || { st_del "$k"; alert_ended name-list "$v"; }; continue
     fi
     if [ "$v" != SALA_NEVER_START_FILE ]; then m="$v ($f) $why: this machine starts no session until it can be read"
     elif [ "$why" = "cannot be read" ]; then m="$v ($f) $why: names on that list are NOT being refused"
     else m="$v ($f) $why: names that could not be read from it are NOT being refused"; fi
     if [ "$CHECK_ONLY" = 1 ]; then echo "⚠ $m"
-    elif [ "$(st_get "$k")" != "$f: $why" ]; then st_set "$k" "$f: $why"; wlog "$m"; notify "⚠️ *A session name list cannot be read*" "$m"; fi
+    elif [ "$(st_get "$k")" != "$f: $why" ]; then st_set "$k" "$f: $why"; wlog "$m"; ALERT_KIND=name-list ALERT_CAUSE="$v" notify "⚠️ *A session name list cannot be read*" "$m"; fi
 done
 finding() { echo "$*"; [ "$CHECK_ONLY" = 1 ] && exit 1; return 0; }
 # heal <kind> <message> <cmd…> — one action per run, cooldown per kind; the run ends after it
@@ -1670,7 +1693,7 @@ heal() {
     fi
     st_set "last_$kind" "$now"; wlog "HEAL ($kind): $msg → $*"
     local what="$kind"; [ "$kind" = server ] && what="the tmux server"
-    if "$@"; then notify "🩹 *Watchdog restored $what*" "$msg"; else notify "🚨 *Watchdog could not restore $what*" "$msg" "Details: $WLOG"; fi
+    if "$@"; then alert_ended watchdog "$kind"; notify "🩹 *Watchdog restored $what*" "$msg"; else ALERT_KIND=watchdog ALERT_CAUSE="$kind" notify "🚨 *Watchdog could not restore $what*" "$msg" "Details: $WLOG"; fi
     exit 0
 }
 export SALA_LOCK_WHO="${SALA_LOCK_WHO:-watch}"   # the holder line of a recycle lock watch's own revive takes
@@ -2025,7 +2048,7 @@ auto_recycle() {
 # for the hook to speak through; past the cap, common.sh THE CAP, the line refuses nothing), at most SALA_LATER_RETELL_MAX (3) times; held for SALA_LATER_LIMIT (3 h), one post names it,
 # its versions, how long, and the commands holding it. Nothing here relaunches or gives up a pane: the relaunch and the
 # 8-day drop are above and below, as they were. The state lives in the row, so a pane that leaves the list clears it.
-later_clear() { hold_ended "$uuid" dropped "$1"; refusal_clear "$uuid"; return 0; }   # <why> — the row is dropped: its hold ends (common.sh, hold_ended: silent after a relaunch; the cap's clock goes with it) and the refusal memory goes
+later_clear() { alert_ended not-relaunched "$sess"; hold_ended "$uuid" dropped "$1"; refusal_clear "$uuid"; return 0; }   # <why> — the row is dropped: its hold ends (common.sh, hold_ended: silent after a relaunch; the cap's clock goes with it) and the refusal memory goes
 # held_say: what holds a pane on the list, in the log ONCE per change (the digits left out of the comparison: an age that ticks up is no change)
 # and never again at every tick; the same words are in the retell and the limit post
 held_say() {
@@ -2060,7 +2083,7 @@ later_held() {  # in deferred_revive: the pane is held now; told again when due,
         while IFS= read -r line; do [ -n "$line" ] && b+=("holding it: $line"); done < <(subagent_holders "$c" "$uuid")
         [ -n "$cmds" ] || case "$held" in "a turn is running"*|"a subagent is running"*|"background work is running"*) ;; *) b+=("no command could be read (the Stop hook's record has none for this stretch and no child process runs)");; esac
         b+=("sala relaunches it once it is free; to free it sooner, end what holds it in the pane")
-        sala_post "⚠️ *$sess not relaunched after $(later_words "$held_for")*" "${b[@]}"
+        ALERT_KIND=not-relaunched ALERT_CAUSE="$sess" sala_post "⚠️ *$sess not relaunched after $(later_words "$held_for")*" "${b[@]}"
         posted_at=$now; wlog "deferred: $sess held $(later_words "$held_for") — limit post sent"
         # THE PARTIAL CLEAR (stackshot's answer): a pane that never goes idle must not hold a flag open for ever. Past this limit
         # (SALA_LATER_LIMIT, the same moment as the post above) it is given up in every flag still waiting for it; a flag with nothing else
@@ -2193,7 +2216,7 @@ unmapped_report() {
         case "$seen" in *" $sess "*) continue;; esac
         _key_r kk "$sess"; k="unmapped.$kk"
         su=""; [ -r "$SALA_SIDECAR" ] && _tsv_col_r su "$SALA_SIDECAR" "$sess" 2
-        if [ -n "$su" ]; then seen="$seen$sess "; _kv_first_r sv "$WSTATE" "$k"; [ -n "$sv" ] && st_del "$k"; continue; fi
+        if [ -n "$su" ]; then seen="$seen$sess "; _kv_first_r sv "$WSTATE" "$k"; [ -n "$sv" ] && { st_del "$k"; alert_ended unmapped "$sess"; }; continue; fi
         registry_field_r tm "$c" tmux; [ -n "$tm" ] || continue; is_rc_child "$c" && continue   # a pane session, not a `claude -p` under it
         registry_conv_r u "$c"; [ -n "$u" ] && [ "$u" != null ] || continue
         seen="$seen$sess "
@@ -2202,7 +2225,7 @@ unmapped_report() {
         su=""; [ -r "$SALA_SIDECAR" ] && _tsv_col_r su "$SALA_SIDECAR" "$sess" 2
         [ -z "$su" ] || continue   # the row landed since the first read: nothing posted, nothing set
         st_set "$k" "$u"; wlog "unmapped: '$sess' runs conversation $u with no pane-map row — sala adopt $sess registers it"
-        notify "⚠️ *$sess is not in the pane map*" "a live session with no pane-map row: a reboot or recycle could not bring it back" "a sala session adopts it if it is meant to stay"
+        ALERT_KIND=unmapped ALERT_CAUSE="$sess" notify "⚠️ *$sess is not in the pane map*" "a live session with no pane-map row: a reboot or recycle could not bring it back" "a sala session adopts it if it is meant to stay"
     done <<< "$pt"
 }
 [ "$CHECK_ONLY" = 1 ] || unmapped_report

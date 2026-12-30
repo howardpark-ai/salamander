@@ -10,7 +10,9 @@ unmarked answer in the chat closes the record by naming it: `sala chat settle <r
 
 OVERDUE. Time closes nothing. A record open for SALA_PROMISE_ALERT_MINUTES (default 60) stays open, and one message naming it goes to the lead of the session's project
 (lib/promise-alert.sh: sala's own inbox push; never to the session itself, never to the owner), whether no answer was written or one was and the chat never showed it.
-The alert is marked sent only when the send said so. A send that failed or was cut off is due again later, so the lead may read one twice and never misses one.
+The alert is marked sent only when the send said so. A send that failed or was cut off is due again later,
+so the lead may read one twice and never misses one, and is
+listed in undelivered-alarms.json until it arrives or its record is settled (undelivered.py).
 Once none of the records it was sent for is open, the script is run with `--over`, which closes the board item where the
 alert had to be filed as one.
 
@@ -41,6 +43,7 @@ from . import promises as PM
 from . import sessionref as SR
 from . import stripsource as SS
 from . import transcript as TR
+from . import undelivered as UD
 from .config import chat_session, owner_name, sala_setting
 
 log = logging.getLogger("sala_web")
@@ -233,6 +236,7 @@ def expire(root: Path, name: str, now_ms: int, limit_ms: float, send=send_alert)
         since = a.get("since", now_ms)
         if now_ms - since > GIVE_UP_MS:
             _mark(root, path, state="failed")
+            UD.given_up(root, rec, now_ms)
             log.warning("promise: alert for %s given up", rec["id"])
         elif _mark(root, path, state="due", since=since, tries=a.get("tries", 0) + 1, next=now_ms + RETRY_MS):
             late.append((path, rec))
@@ -243,12 +247,15 @@ def expire(root: Path, name: str, now_ms: int, limit_ms: float, send=send_alert)
         code = send(name, alert_text([(r, kept[r["id"]][-1]["id"] if r["id"] in kept else "") for _, r in late], name, limit_ms / 60000))
     except Exception as e:      # noqa: BLE001 - a send cut off is not known to have arrived: it stays due
         log.warning("promise: alert for %s not confirmed: %s", name, type(e).__name__)
+        UD.failed(root, [r for _, r in late], now_ms)
         return
     if code:
         log.warning("promise: alert for %s not delivered (exit %d)", name, code)
+        UD.failed(root, [r for _, r in late], now_ms)
         return
     for path, _ in late:
         _mark(root, path, state="sent")
+    UD.clear(root, [r for _, r in late])
 
 
 def _chat(settings, rows):
@@ -278,6 +285,7 @@ def tick(st, settings, rows, now_ms: int, send=send_alert, over=send_over) -> No
     chat = _chat(settings, rows)
     if chat is None:
         settle_all(settings.sala_state_dir, now_ms, over)
+        UD.sync(settings.sala_state_dir)
         return
     PM.void_outside(settings.sala_state_dir, chat[0], now_ms)
     PM.fill_asked(settings.sala_state_dir, chat[0], st.promise_cache.setdefault("asked", set()))      # before reconcile, which notes the request's transcript uuid
@@ -289,6 +297,7 @@ def tick(st, settings, rows, now_ms: int, send=send_alert, over=send_over) -> No
     except Exception as e:      # noqa: BLE001 - a link that fails leaves a row drawn; the alerts still go
         log.warning("promise: link failed: %s", type(e).__name__)
     settle_all(settings.sala_state_dir, now_ms, over)
+    UD.sync(settings.sala_state_dir)
     expire(settings.sala_state_dir, chat[0], now_ms, alert_after_ms(), send)
 
 

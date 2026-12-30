@@ -96,8 +96,10 @@ instead (`client.py message`, this machine's own credential; a name that is the 
   `SALA_STUCK_POST=off` turns the whole stuck watch off, this message included.
 - **Sending:** the tick only writes the message down; `sala watch --tell` sends it in its own unit, outside the stuck lock,
   so a send that hangs holds up neither the next tick nor a post.
-- **A promise:** only when no local lead was reached: the alert's first sentence (session, minutes, record ids; never a
-  message's words), cut to 200 characters, then the link.
+- **A promise:** only when no local inbox took it: the alert's first sentence (session, minutes, record ids; never a
+  message's words), cut to 200 characters, then the link. It goes first to the session `lib/promise_lead.py` names first
+  (the project's lead; for a board's front agent its back session), which may be on another machine, and to
+  `SALA_ALERT_MESSAGE_TO` only when that send is refused or no name is known.
 - **Once or again:** a send is cut at `SALA_ALERT_SEND_TIMEOUT` (180 s, above the client's own 130 s wait). One cut off, or
   answered with no clear yes or no, counts as possibly delivered and is not sent again. A clear refusal (a 4xx, a server
   that could not be connected to) tries the next name and is tried again later: a question
@@ -133,6 +135,26 @@ nothing here.
 - **What sala cannot close:** an item whose end it never sees stays open for the lead to close by hand: the watch is
   off (`SALA_STUCK_POST=off`; questions) or the web app is (promises), or a promise record stays open for good. With
   the watch off, a retired, forgotten or moved session's promise alert also stays open while its record does.
+
+## A post that cannot go out: notices and `sala alert`
+
+Where the notify command is absent or fails **and** `SALA_ALERT_MESSAGE_TO` is set, a warning (a post that opens with
+a warning sign, a fleet provision report with a box not OK, and every `sala alert`) is not lost. A machine whose
+notify command works, or with nobody named, does as before.
+
+- **Read the detail here:** `salamander-unposted.log` in sala's log folder (`SALA_LOG_DIR`, `~/.claude`), on the
+  machine the alert names. It holds each post's whole text. The text stays on that machine.
+- **What is sent:** fixed words with the kind and the machine, as the board message above, by `sala watch --tell`,
+  tried again up to `SALA_ALERT_MESSAGE_TRIES` times. Only for the VM's `[403]` is it filed as a job alert, with the unit
+  `sala-alert-<kind>`: one item per kind and machine.
+- **One per cause:** a repeat is not told again. `sala alert` is one cause for all its calls (`sala-alert-alert`).
+- **A cause with a visible end** closes when it ends: a name list reads again; the watchdog restores it; a dormant lane
+  is moved back; a lane is signed in right; a usage limit lifts; a session is registered, adopted, back in its tmux
+  session, revived or relaunched; a settings change applies; a recycle or provision set closes; a parked question is
+  answered.
+- **Every other alert** closes itself after 24 hours with no repeat.
+- **With the watch off**, nothing queued is sent and nothing expires: the text is in the log, and an item already filed
+  is closed by hand.
 
 ## C: the parked background run
 

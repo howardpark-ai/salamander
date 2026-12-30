@@ -60,6 +60,8 @@ case " $* " in
                 printf 'LoadState=loaded\nType=%s\nExecMainStatus=0\n' "${type:-simple}"
                 printf 'ExecStartPre={ path=/bin/sh ; argv[]=/bin/sh -c check ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=7 ; code=exited ; status=%s }\n' "$(cat "$JA_T/pre")"
             else printf 'LoadState=loaded\nType=%s\nExecMainStatus=%s\n' "${type:-simple}" "$(cat "$JA_T/code")"; fi
+            printf 'ActiveState=%s\nActiveEnterTimestampMonotonic=1\n' \
+                "$(cat "$JA_T/active" 2>/dev/null || echo failed)"
         else printf 'LoadState=not-found\nType=simple\nExecMainStatus=0\n'; fi ;;
     *" show "*"ExecMainStartTimestampMonotonic"*) printf 'ExecMainStartTimestampMonotonic=%s\n' "$(cat "$JA_T/mono" 2>/dev/null || echo 100)" ;;
     *" show "*"ActiveState"*) printf 'ActiveState=%s\nJob=\n' "$(cat "$JA_T/active" 2>/dev/null || echo failed)" ;;
@@ -548,6 +550,33 @@ fresh; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"; m
 [ "$(cat "$M" 2>&1)" = "$(UNSENT_M)" ] && [ "$(stat -c %Y "$M")" = "$before" ] && ok "a good run leaves the marker and its time as they were" || bad "untouched marker: $(cat "$M" 2>&1) / $(cat "$T/err")"
 rm -rf "${SALA_STATE_DIR:?}/job-runs"
 fresh
+
+# ---- a long-running service: the sweep reads its state; a refused post is on the list of undelivered alarms --------
+R=res.service; RM=$(marker $R); UL=$SALA_STATE_DIR/undelivered-alarms.json
+printf '[Unit]\nX-Project=projects/example\n[Service]\nType=simple\nExecStart=/bin/true\n' > "$T/u/$R"
+failed_res() { $S job alert failed $R > /dev/null 2> "$T/err"; }
+posts() { grep -c "^$1	$R	" "$LOG"; }
+old() { touch -d "20 min ago" "$RM"; }
+listed() {   # the kinds on the list
+    python3 -c 'import json, sys
+print(*sorted(a["kind"] for a in json.load(open(sys.argv[1]))["alarms"].values()))' "$UL" 2>/dev/null
+}
+rm -f "$RM" "$UL"; : > "$LOG"; failed_res; failed_res
+seen() { echo "$(cat "$LOG") / $(cat "$T/err") / $(cat "$UL" 2>&1)"; }
+[ "$(posts job-failed)" = 1 ] && said "not posted again yet" \
+    && ok "a service that fails again at once is posted once" || bad "crash loop: $(seen)"
+old; sweep
+[ "$(posts job-failed)" = 2 ] && [ "$(cut -f3 "$RM")" = again ] \
+    && ok "a service still failed ten minutes after the post is posted once more" || bad "dead service: $(seen)"
+old; sweep
+[ "$(posts job-failed)" = 2 ] && ok "and not a third time" || bad "third post: $(seen)"
+echo active > "$T/active"; sweep
+[ "$(posts job-ok)" = 1 ] && [ ! -e "$RM" ] && ok "a service up ten minutes is closed" || bad "recovered: $(seen)"
+rm -f "$T/active"; : > "$LOG"; touch "$T/client.fail"; failed_res
+[ "$(listed)" = job ] && ok "a refused job alarm is on the list of undelivered alarms" || bad "list: $(seen)"
+rm -f "$T/client.fail"; touch -d "2 hours ago" "$RM"; sweep
+[ -z "$(listed)" ] && ok "and comes off it when the post goes" || bad "still listed: $(seen)"
+rm -f "$RM" "$T/u/$R"; fresh
 
 # ---- where a failure is filed: a project page, else the fallback page -----------------------------------------------------------------------------------
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
