@@ -14,7 +14,8 @@ whether or not the chat ever showed the newer promise. Naming only an older one 
 
 CLOSING. Three things close a record, and time is none of them:
   shown               the chat drew the reply that names the record in its `kept` mark (promisewatch.reconcile): an answer, or a `sala chat send --to`
-                      with `--interim`, whose own open record then holds what is still owed
+                      with `--interim`, whose own open record then holds what is still owed. A send that replaces or
+                      corrects the "on it" (`--replaces`), directly or through other sends, names it too (`answered`)
   settled             someone named the drawn reply that answered it, for an answer with no mark (`settle`: sala chat settle)
   purged_on_request   the owner asked for the row to go (`remove`: sala chat remove); it never comes back
 "Drew" is the page's own report, the delivered log (`drawn`). A reply that is stored, held back or unread by the page is not drawn, and closes nothing.
@@ -387,13 +388,26 @@ def open_of(root: Path, name: str) -> list[tuple[Path, dict]]:
 
 
 def answered(rows: list[dict], records: list[dict]) -> dict[str, list[dict]]:
-    """{record id: the store lines (oldest first) of the replies that name it in their `kept` mark}; `rows`: the session's store lines (chatstore.lines). A reply
-    counts when it is an answer (`is_answer`), or a send, interim ones too: its `--to` hands the debt to the promise the interim send opens."""
+    """{record id: the store lines (oldest first) of the replies that name it in their `kept` mark, or that stand in
+    the place of its "on it"}; `rows`: the session's store lines (chatstore.lines). A reply counts when it is an answer
+    (`is_answer`), or a send, interim ones too: its `--to` hands the debt to the promise the interim send opens.
+    IN ITS PLACE. A send that replaces or corrects lines stands for them and for what they stood for. It is read from
+    the stored lines, so a record left open by an earlier replacement closes too. The fresh writing of a tapped draft
+    takes over what its drafts stood for, not a draft's own promise: a tapped "on it" written afresh may still owe the
+    answer."""
+    from . import chatstore as CS
     want = {r["id"] for r in records}
     out: dict[str, list[dict]] = {}
+    stood: dict[str | None, set] = {}      #a send's id -> the ids of the lines it stands in the place of
     for d in rows:
-        if d.get("kept") and is_answer({**d, "label": None} if d.get("src") == "send" else d):
-            for i in d["kept"]:
-                if i in want:
-                    out.setdefault(i, []).append(d)
+        named = set(d.get("kept") or [])
+        if d.get("src") == "send":
+            over = {i for key in ("replaces", "corrects") for i in CS.ids_of(d, key)}
+            earlier = set().union(*(stood.get(i, ()) for i in over))
+            stands = earlier if d.get("tapped") else earlier | over
+            stood[d.get("id")] = stands
+            named |= stands
+        if named and is_answer({**d, "label": None} if d.get("src") == "send" else d):
+            for i in named & want:
+                out.setdefault(i, []).append(d)
     return out
