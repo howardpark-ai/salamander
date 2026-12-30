@@ -42,7 +42,7 @@ from . import transcript as TR
 from .apphelpers import _cross_origin, _err
 from .config import chat_session
 from . import owner as OW
-from .peer_guard import is_peer, send_on, typed_refused
+from .peer_guard import CHAT, SEND, is_peer, send_on, typed_refused
 from . import vmhosts as VM
 from .vmhosts import Failed, Peer
 from .vmhosts import hosts as configured
@@ -84,11 +84,12 @@ _BLOCKS: dict[str, dict[str, int]] = {
 
 
 def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: bytes | None = None,
-        user: str | None = None, seen: list[str] | None = None) -> tuple[int, dict]:
+        user: str | None = None, seen: list[str] | None = None, version: str | None = None) -> tuple[int, dict]:
     """One request to `peer`: (status, the JSON object it answered). Blocking. Failed for anything else.
 
-    With `seen` (the read of the session list, which no version guards) this side says no version, and a host that runs
-    other code is read too: its version is added to `seen`."""
+    With `seen` (the read of the session list, which no version guards) this side says no version, and a host that says
+    another one is read too: its word is added to `seen`. Else `version` is said (VM.speak), and wanted back."""
+    version = version or VM.VERSION
     key, pin = VM.credentials(peer)
     chat = peer.label in VM.chat_names()
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -112,7 +113,7 @@ def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: by
             body,
             {
                 "X-Sala-Peer-Key": key,
-                **({VM.VERSION_HEADER: VM.VERSION} if chat and seen is None else {}),
+                **({VM.VERSION_HEADER: version} if chat and seen is None else {}),
                 **({VM.USER_HEADER: user} if chat and user else {}),
                 "Accept-Encoding": "identity",
                 "Connection": "close",
@@ -122,7 +123,7 @@ def ask(peer: Peer, method: str, path: str, seconds: float, limit: int, body: by
         r = conn.getresponse()
         if r.getheader("content-encoding") not in (None, "identity"):
             raise Failed("encoding")
-        if chat and r.status != 401 and (theirs := r.getheader(VM.VERSION_HEADER)) != VM.VERSION:
+        if chat and r.status != 401 and (theirs := r.getheader(VM.VERSION_HEADER)) != version:
             if seen is None or not theirs or not VM.VERSION_WORD.fullmatch(theirs):
                 raise Failed("version")
             seen.append(theirs)
@@ -486,32 +487,65 @@ class Collector:
 
     def errors(self) -> dict[str, str]:
         """A word for each chat host that cannot be read ("files": the peers file has no usable entry of that name), or
-        "older" for one that is listed but runs other code, so takes no writes."""
+        "older" for one that is listed but too far apart in exchange number (VM.speak), so takes no writes."""
         peers = {p.label: p for p in VM.chat_hosts()}
         out = {name: "files" for name in sorted(VM.chat_names() - set(peers))}
         for name, p in peers.items():
-            if word := self._failed.get(p) or ("older" if p in self._other else None):
+            if word := self._failed.get(p) or ("older" if VM.speak(self._other.get(p)) is None else None):
                 out[name] = word
         return out
 
     def other_version(self, peer: Peer) -> str | None:
-        """The version `peer` answered the last list read with, when it is not this one's."""
+        """The word `peer` last answered with, when it is not this one's."""
         return self._other.get(peer)
 
+    def heard(self, peer: Peer, word: str | None) -> None:
+        """The word a forwarded answer carried: a host that restarted is spoken to as what runs there now, without
+        waiting for its next list read."""
+        if word == VM.VERSION:
+            self._other.pop(peer, None)
+        elif word and VM.VERSION_WORD.fullmatch(word):
+            self._other[peer] = word
+
+    def recheck(self, peer: Peer) -> None:
+        """Read `peer`'s list again behind this answer, when the last read is old."""
+        self._refresh(peer)
+
+    def listed(self, peer: Peer) -> bool:
+        """A list of `peer`'s has been read: an absent session is absent there, not merely unread."""
+        return peer in self._kept
+
     async def read_version(self, peer: Peer) -> str:
-        """The version to say on a read forwarded to `peer`, its list read first if it never was."""
+        """The word to say to `peer` (VM.speak; a host too far apart gets its own back, for a read), its list read first
+        if it never was."""
         task = self._refresh(peer)
         if task and peer not in self._kept and peer not in self._failed:
             await asyncio.wait([task], timeout=5.0)
-        return self._other.get(peer, VM.VERSION)
+        theirs = self._other.get(peer)
+        return VM.speak(theirs) or theirs or VM.VERSION
+
+    def may_ask(self, peer: Peer, asked: tuple[str, str]) -> bool:
+        """The one check before a call on `peer` (`asked`: a key of CHAT): nothing that writes or types to a host too
+        far off, and no call that needs a newer format than it has (Route.since). A host that is not a chat host is told
+        no number and checks none, so it gets no call that needs one."""
+        entry, theirs = CHAT[asked], self._other.get(peer)
+        if (entry.write or entry.kind == "tty") and VM.speak(theirs) is None:
+            return False
+        if not entry.since:
+            return True
+        return peer.label in VM.chat_names() and (VM.number(theirs or VM.VERSION) or 0) >= entry.since
 
     async def transcript(self, key: str, before: int | None, user: str | None) -> dict:
         peer, row = await self.find(key)
-        at = f"/api/sleeping/{row['sessionId']}" if row["sleeping"] is not None else f"/api/s/{row['pid']}"
-        query = f"?n={MAX_MESSAGES}" + (f"&before={before}" if before is not None else "")
+        asleep = row["sleeping"] is not None
+        route = "/api/sleeping/{name}/transcript" if asleep else "/api/s/{pid:int}/transcript"
+        if not self.may_ask(peer, ("GET", route)):
+            raise Failed("version")
+        at = f"/api/sleeping/{row['sessionId']}" if asleep else f"/api/s/{row['pid']}"
+        query =f"?n={MAX_MESSAGES}" + (f"&before={before}" if before is not None else "")
         async with self._reads:
             status, doc = await run_in_threadpool(ask, peer, "GET", f"{at}/transcript{query}", READ_SECONDS, READ_BYTES,
-                                                  None, user)
+                                                  None, user, version=VM.speak(self.other_version(peer)))
         session, msgs = doc.get("session"), doc.get("messages")
         # the id too: a process number can have passed to another session since the list was read
         if (
@@ -533,9 +567,12 @@ class Collector:
         peer, row = await self.find(key)
         if row["sleeping"] is not None:
             return 409, {"ok": False, "why": "notLive"}
+        if not self.may_ask(peer, SEND):
+            return 409, {"ok": False, "why": "version"}   # under 500: nothing was sent, so a held message stays held
         body = json.dumps({"text": text, "sessionId": row["sessionId"]}).encode()
         status, doc = await run_in_threadpool(
-            ask, peer, "POST", f"/api/s/{row['pid']}/send", READ_SECONDS, LIST_BYTES, body, user
+            ask, peer, "POST", f"/api/s/{row['pid']}/send", READ_SECONDS, LIST_BYTES, body, user,
+            version=VM.speak(self.other_version(peer)),
         )
         log.info("peer send peer=%s status=%d", peer.label, status)
         if status == 200 and doc.get("ok") is True:
