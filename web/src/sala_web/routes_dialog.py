@@ -17,7 +17,7 @@ from . import sessions as S
 from . import tmuxio as T
 from .apphelpers import _cross_origin, _err, logged
 from .config import SESSION_NAME_RE
-from .peer_guard import typed_refused
+from .peer_guard import is_peer, typed_refused
 
 # characters of a typed answer: a longer paste may be drawn as a placeholder, which can not be read back
 ANSWER_MAX = 500
@@ -38,7 +38,7 @@ def answer_refused(words: str) -> str | None:
     return typed_refused(words)
 
 
-async def type_answer(settings, pane: str, got: dict, words: str, picks: set[int]) -> Response:
+async def type_answer(settings, pane: str, got: dict, words: str, picks: set[int], vm: bool) -> Response:
     """Type `words` into the "Type something" row of the question of card `got` and submit it. Every Down, the paste
     and Enter each follow a fresh read of the screen that shows that same question (T.question_focus): Down until the
     focus is on the row (a Down chooses nothing), the paste, then Enter only once the row reads as the words. A
@@ -48,7 +48,7 @@ async def type_answer(settings, pane: str, got: dict, words: str, picks: set[int
 
     async def look(row: str, marks: set[int]) -> int | str | None:
         await asyncio.sleep(T.SETTLE_S)
-        return T.question_focus(await T.capture(settings, pane), got, row, marks)
+        return T.question_focus(await T.capture(settings, pane), got, row, marks, vm)
 
     async def down_to(target: int | str, row: str, marks: set[int]) -> bool:
         for _ in range(free + 4):
@@ -110,7 +110,7 @@ def routes(st, settings, session, own_pane) -> list[Route]:
         if not pane:
             return JSONResponse({"card": None}, headers={"Cache-Control": "no-store"})
         try:
-            got = T.card(await T.capture(settings, pane))
+            got = T.card(await T.capture(settings, pane), is_peer(request.scope))
         except T.TmuxError:
             got = None
         return JSONResponse({"card": got}, headers={"Cache-Control": "no-store"})
@@ -153,11 +153,12 @@ def routes(st, settings, session, own_pane) -> list[Route]:
         pane = s.pane_id
         if not pane:
             return _err(409, "session has no tmux pane on record", code="noPane")
+        vm = is_peer(request.scope)
         async with st.send_locks.setdefault(pane, asyncio.Lock()):
             try:
                 if await own_pane(s) != pane:
                     return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent", code="paneMoved")
-                got = T.card(await T.capture(settings, pane))
+                got = T.card(await T.capture(settings, pane), vm)
                 if got is None:
                     return _err(409, "no question is open in the pane; nothing sent", code="noQuestion")
                 if got["text"] != expect:
@@ -173,7 +174,7 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                     elif len(set(picks)) != len(picks) or any(str(n) not in numbers for n in picks):
                         return _err(409, f"picks must be among the options ({', '.join(numbers)}); nothing sent",
                                     code="picksNotOptions")
-                    return await type_answer(settings, pane, got, words, set(picks))
+                    return await type_answer(settings, pane, got, words, set(picks), vm)
                 if key is not None:
                     if got["kind"] != "choice" and key.strip().lower() != "esc":
                         return _err(409, "this question takes several answers; nothing sent", code="severalAnswers")
@@ -188,7 +189,7 @@ def routes(st, settings, session, own_pane) -> list[Route]:
                     # and Enter chooses it. Enter goes only to that same question, still drawn with its preview, with the focus read on
                     # the number: when the screen shows anything else by now, nothing more is sent.
                     await asyncio.sleep(T.SETTLE_S)
-                    left = T.card(await T.capture(settings, pane))
+                    left = T.card(await T.capture(settings, pane), vm)
                     if left is None or not left.get("preview") or left["text"] != got["text"]:
                         return JSONResponse({"ok": True, "sent": [answer]})
                     if left["focus"] != int(answer):

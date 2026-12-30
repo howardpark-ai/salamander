@@ -240,6 +240,20 @@ def test_another_member_is_refused_by_the_vm(screen, vm, body):
     assert untouched(screen)
 
 
+def test_a_lower_case_footer_opens_a_card_for_another_machine_alone(screen, client, vm, monkeypatch):
+    async def capture(_settings, _pane):
+        return screen.draw().replace("Esc to cancel", "esc to cancel")
+
+    monkeypatch.setattr(T, "capture", capture)
+    assert client.get(DIALOG).json()["card"] is None
+    r = client.post(DIALOG, json={"expect": "Which colour?", "key": "1"})
+    assert (r.status_code, r.json()["code"]) == (409, "noQuestion"), r.text
+    assert untouched(screen)
+    r = vm.post(DIALOG, json={"expect": mark(vm), "text": WORDS})
+    assert r.status_code == 200, r.text
+    assert screen.pasted == [WORDS] and screen.pressed == ["Down", "Down", "Enter"]
+
+
 def test_a_digit_with_no_mark_is_still_refused_by_the_vm(screen, vm):
     assert vm.post(DIALOG, json={"key": "1"}).status_code == 400
     assert vm.post(f"/api/s/{PID}/send", json={"text": "1", "sessionId": SID}).status_code == 400
