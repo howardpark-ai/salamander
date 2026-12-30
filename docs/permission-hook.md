@@ -12,7 +12,7 @@ python, one start per prompt). The CLI runs it the moment a dialog is about to s
   dialog never shows.
 - **Leave:** it prints nothing and exits 0. The CLI shows its normal dialog. A PermissionRequest hook can only allow or deny, never defer
   (docs/stuck-question-recovery.md), and a deny would answer for the person, so silence is the only "not mine".
-- **Deny, in one case:** a subagent's delete that is not provably plain (below). Nobody answers a subagent's dialog, so it gets the reason
+- **Deny, in one case:** a subagent's delete (below). Nobody answers a subagent's dialog, so it gets the reason
   and takes another way.
 - **A left prompt is picked up by the existing instant alert D.** About 6 s after the dialog shows, the Notification hook
   (`salamander hook notify`, lib/stuck.sh `sq_instant`) posts it to Slack once, and the stuck watch's 90 s post stays the fallback. Nothing in
@@ -38,7 +38,7 @@ command is also matched with its quotes and backslashes taken out.
 | 4 | plan mode | `permission_mode` = `plan` | A person reads a plan before anything runs. |
 | 5 | input it cannot read | stdin that is empty, not JSON, not an object, or has no string `tool_name` | Without the tool there is nothing to judge: a leave. |
 | 6 | the switch | `SALA_PERMISSION_APPROVE=off` | The owner or an operator turning it off. |
-| 7 | a delete that is not provably plain (Bash, PowerShell, Monitor) | see *Deletes* | A delete cannot be taken back, and the CLI's own "Dangerous rm operation" dialog is one of the prompts this hook would answer. |
+| 7 | a command that holds a delete (Bash, PowerShell, Monitor) | see *Deletes* | A delete cannot be taken back, and the CLI's own "Dangerous rm operation" dialog is one of the prompts this hook would answer. |
 
 **What is scanned, per tool:** a file tool (Read, Edit, Write, MultiEdit, NotebookEdit, Glob, Grep, LS) its path fields only, because the
 content of an Edit is the work and not the target (an Edit that writes the word CLAUDE.md into a notes file is approved); a shell tool
@@ -47,37 +47,28 @@ MCP server's included, every string in its input.
 
 ## Deletes
 
-A command that holds a delete is approved only when every delete in it is provably plain. Any other one is left to the dialog in a main
-session and denied, with the reason, in a subagent. The check runs before every other rule, so nothing approves past it.
+This hook approves no delete, however plain it looks: the session's own guard decides. A command that holds one is left to the dialog in a
+main session. In a subagent it is denied, and the reason says that the hook approves no delete, and to leave it to the session's own guard or
+to remove fixed paths another allowed way. The check runs before every other rule, so nothing approves past it.
 
 **What counts as a delete** is read by word, and too wide on purpose: `rm`, `rmdir`, `unlink`, `shred`, `Remove-Item`, `find -delete`,
-`git clean`, `git rm`, `rsync --delete…`; in PowerShell, or beside `pwsh`, `powershell` or `cmd`, also `ri`, `rd`, `del` and `erase`. It is
-looked for in the text and in copies with the quotes, backslashes and expansions taken out, so `r''m` and `r${x}m` are found, and so is a mere
-mention (a search, a commit message). A command name the text does not say counts too: `$x -rf`, `$'\162m'`, `/bin/r?`, `eval` of a variable,
-and a shell fed by a pipe, a here-string or `<(…)`.
+`git rm`, and the words `git` and `clean`, or `rsync` and `--delete…`, anywhere in one command; in PowerShell, or beside `pwsh`,
+`powershell` or `cmd`, also `ri`, `rd`, `del` and `erase`. It is looked for in the text and in copies with the quotes, backslashes and
+expansions taken out, so `r''m` and `r${x}m` are found, and so is a mere mention (a search, a commit message).
 
-**Plain** means all of this:
-
-- `rm`, `rmdir` or `unlink` by that name, first in its part of the command, with no options but `-f -r -R -v -i -d`. Never a delete through
-  `sudo`, `sh -c`, `eval`, `xargs`, `find`, a heredoc or a substitution.
-- Literal paths strictly below `/tmp`, the scratch folder (`$CLAUDE_CODE_TMPDIR`) or the session's git worktree: the folder holding `.git`
-  found upward from the session's folder, never the home folder, a folder above it, or `/`.
-- No `..`, no `.git` and no `.claude` in the path. A relative path counts only when nothing in the command can change the folder (`cd`,
-  `pushd`, `source`, …).
-- The whole command holds only letters, digits, blanks, new lines and `. _ / @ % + = : , ; & | -`. With a quote, `$`, `~`, a wildcard, a
-  bracket or a redirect anywhere it is not plain, because the reader does not take those apart.
-
-In PowerShell no delete is plain.
+**A command with no delete word** counts as a delete only when the question is Claude Code's own about a dangerous delete; on any other
+question the hook answers as if this section did not exist. The hook knows that question by `decision_reason_code` = `wide_removal`, or a
+`decision_reason` that speaks of a dangerous rm or removal. Those are the names Claude Code (2.1.358) uses when it tells an SDK host why it
+asks. The documented input of a `PermissionRequest` hook has neither field, so today the hook cannot tell which question is asked and this half
+does not act. A delete never depends on it: a command that holds one is refused whatever the question is, or when none is named.
 
 **What is still not caught:**
 
-- A symlink below those roots. `rm -rf /tmp/a/b` is plain, and when `/tmp/a` is a link it deletes somewhere else. The hook reads the text only.
-- What a plain delete is worth. An untracked file or a database in the worktree is as plain as a build folder.
+- **The known gap: an unreadable command that hides a delete.** `$a$b -rf x`, or `… | base64 -d | bash`, has no delete word, and the hook is not
+  told that Claude Code asks about a delete, so it is approved like any other command. A check before the call is the place for it, not this hook.
 - A delete inside something the command runs: a script, a make or package target, a git hook, a shell function or alias.
 - A delete in another language or tool that uses none of the words above: `shutil.rmtree`, `os.remove`, `docker … prune`,
   `git worktree remove`, `git branch -D`, an API call.
-- A name the shell puts together in a way not listed: a brace expansion (`r{,}m`), or a variable behind another program's options
-  (`sudo -u x $y`).
 - A loss that is no delete: `>` over a file, `mv`, `truncate`, `dd`, `git reset --hard`, `git checkout`.
 - A command given to an MCP server's tool.
 
@@ -85,7 +76,7 @@ In PowerShell no delete is plain.
 
 - It is a net for the prompts that mean something to a person, not a sandbox. A command text is matched as text: a path built by a
   variable, a glob, a computed string, or a script that is not named in the command is not seen. Everything not in the table is approved,
-  a plain delete, `sudo`, a force-push and a command with `dangerouslyDisableSandbox` included. Those are the tools' own permission rules'
+  `sudo`, a force-push and a command with `dangerouslyDisableSandbox` included. Those are the tools' own permission rules'
   business (settings.json), and an operator's call whether the table should grow.
 - The over-matches are on purpose: a command that mentions CLAUDE.md, a jq `.token`, a `process.env` or a file called `tokenizer_config.json`
   is left to the dialog. The cost is an alert for a harmless prompt; the other side of the error is worse.
