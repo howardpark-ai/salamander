@@ -337,9 +337,12 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                 seen = [o for o in ops if o["text"] == OB.norm_text(e["text"]) and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]
                 if any(o["op"] == "enqueue" for o in seen):
                     return _too_late(name, e)
-                joined = [o for o in ops if o["op"] == "enqueue" and OB.norm_text(e["text"]) in o["text"]
-                          and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]      # queued together with another: its line holds this text
-                if joined:
+                after = (e.get("sentAt") or 0) - OB.SLACK_MS
+                want = OB.norm_text(e["text"])
+                joined = [o for o in ops if o["op"] == "enqueue" and o["text"] is not None and want in o["text"]
+                          and o["ts"] >= after]      # queued together with another: its line holds this text
+                # a line with no text may be this message's: a session not at rest may still hold it
+                if joined or (s.raw_status != "idle" and OB.blank_queued(ops, after)):
                     return _busy(name, mid, "the pane's queue does not show the message")
                 return await _not_in_queue(name, s, pane, e)
             if foreign:

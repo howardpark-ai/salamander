@@ -166,6 +166,7 @@ TAKE_BACK_LINE_POLL = 0.5     # seconds between two looks for it
 LINE_PATIENCE = 120.0         # seconds a typed message with no line holds a take-back; past it none is expected (a command the CLI runs at once writes none)
 PULLED_BACK = "the message was pulled back into the terminal's input line and not sent; check the terminal"
 OUTBOX_GIVE_UP = 30 * 60      # a held message whose session is not listed, or whose pane is not found, is failed (its text kept) after this long
+OUTBOX_LOST_AFTER = 40.0      # seconds idle before a queued message no transcript line shows is failed, text kept
 STOP_WAIT = 1.0               # seconds between Stop's Escape and its Ctrl-C (sent only if the command still runs)
 
 
@@ -705,7 +706,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
     # ── the outbox: a message sent from a page is kept here until the session has taken it ─────────────────────────────
     _session_named, _view, _readiness, _release, _track, _box_kept, _box_emptied, _pump_name, outbox_loop = OBC.outbox_core(
         st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED,
-        lambda: OUTBOX_TICK, lambda: OUTBOX_GAP, lambda: OUTBOX_GIVE_UP, lambda: PULLED_BACK)   # the outbox core (outboxcore.py)
+        lambda: OUTBOX_TICK, lambda: OUTBOX_GAP, lambda: OUTBOX_GIVE_UP, lambda: PULLED_BACK,
+        lambda: OUTBOX_LOST_AFTER)   # the outbox core (outboxcore.py)
 
     async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None, line: str | None = None,
                        plain: bool = False) -> dict | None:

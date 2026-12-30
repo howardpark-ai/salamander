@@ -14,7 +14,8 @@ folder, 600 for a file). A message is an entry with a state:
 
   held       waiting: `reason` says for what (REASONS); only the oldest held message is tried, the rest wait behind it ("ahead")
   typing     being pasted into the pane right now (a restart in this state leaves it `failed`: it may or may not have gone in)
-  queued     pasted and submitted; the session has it (in its input queue or already taken) and no transcript line shows it yet
+  queued     pasted and submitted; the session has it (in its input queue or already taken) and no transcript line
+             shows it yet. One still not shown after the session has been idle a while is failed (why "unsure")
   delivered  a transcript line shows the session took it
   withdrawn  the owner cancelled or edited it before it was typed
   failed     it could not be sent (`error` says why); the text stays, so Edit takes it back
@@ -821,6 +822,12 @@ def queue_items(ops: list[dict]) -> list[str | None]:
             elif q:
                 del q[next((i for i, t in enumerate(q) if not system_item(t)), 0)]
     return q
+
+
+def blank_queued(ops: list[dict], since_ms: int) -> bool:
+    """Whether an enqueue line with no text, stamped `since_ms` or later, has nothing that took it yet: it may be any
+    message's, so while the session is not at rest a message sent then may still wait in the CLI's queue."""
+    return None in queue_items([o for o in ops if o["ts"] >= since_ms])
 
 
 def upload_in_queue(items: list[str | None], e: dict) -> bool:
