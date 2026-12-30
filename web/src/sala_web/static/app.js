@@ -5378,7 +5378,7 @@ const PEND_WHY = {
   unknownCommand: "app.pend.why.unknownCommand", pulledBack: "app.pend.why.pulledBack", takeBackUnread: "app.pend.why.takeBackUnread",
   takeBackStillThere: "app.pend.why.takeBackStillThere", takeBackUnconfirmed: "app.pend.why.takeBackUnconfirmed",
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
-  movedAway: "app.pend.why.movedAway",
+  movedAway: "app.pend.why.movedAway", tooLong: "app.pend.why.tooLong",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
   noInput: "app.pend.why.noInput", unknown: "app.pend.why.unknown", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
 };
@@ -5395,8 +5395,12 @@ const whyKey = (p) => (p.tried ? (isBang(p.text) ? "app.pend.why.bang" : "app.pe
   : isBang(p.text) ? bangKey(p) : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other");
 const failedLine = (p) => tl(whyKey(p), { status: p.httpStatus || "" }).replace("  ", " ");   // a line that names a status closes up when there is none
 // a send's refusal as an error that carries its code; a request that got no answer (fetch throws a TypeError) is "noNet"
+// Another machine's length limit (peer_guard.typed_refused) comes with no code, only its words
+const uncoded = (error) => (error === "the text is too long" ? "tooLong" : error ? null : "noReason");
 const refusal = (r, d) =>
-  Object.assign(new Error(d.error || ""), { why: d.why || (d.error ? null : "noReason"), httpStatus: `${r.status} ${r.statusText}`.trim() });
+  Object.assign(new Error(d.error || ""),
+                { why: d.why || uncoded(d.error), httpStatus: `${r.status} ${r.statusText}`.trim() });
+const FAR_TEXT_MAX = 200000;   // characters of one message to a session on another machine (appconst.TEXT_MAX)
 const failPend = (p, e) => Object.assign(p, { status: "failed", why: e instanceof TypeError ? "noNet" : e.why || null, httpStatus: e.httpStatus });
 
 function pendingNode(p) {
@@ -5752,6 +5756,12 @@ function send() {
   const ups = attach.getUploads().filter((u) => u.name);
   if (!text.trim() && !ups.length) return;
   if (ups.some((u) => (u.host || "") !== SalaHost.hostOf(s.name))) { setStatus(() => tl("app.up.otherHost"), "error"); return; }
+  // refused here, before the box is emptied: the words and the attachments stay where they are. Counted as the server
+  // counts, by code point
+  if (SalaHost.hostOf(s.name) && [...text].length > FAR_TEXT_MAX) {
+    setStatus(() => tl("app.st.tooLong", { max: FAR_TEXT_MAX.toLocaleString("en-US") }), "error");
+    return;
+  }
   // a question of a session in a VM shown on its card takes the words as its answer (dialogcard.js); they stay in the
   // box until it has gone
   const answered = !asleep && !ups.length && window.SalaQuestionCard?.composed(s, text);
