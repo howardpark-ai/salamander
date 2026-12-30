@@ -13,6 +13,7 @@
 # so the same code runs on Linux and macOS.
 
 SALA_CONFIG="${SALA_CONFIG:-$HOME/.config/salamander/config}"
+unset SALA_NOTICE_VMS SALA_NOTICE_VMS_FROM   # from the config file alone, never the caller's environment
 [ -r "$SALA_CONFIG" ] && . "$SALA_CONFIG"
 : "${SALA_RC_SESSION:=claude-rc}"                 # tmux session hosting `claude remote-control`
 : "${SALA_SHELL_SESSION:=sala-shell}"             # tmux session of the web UI's shell drawer: a plain login bash, never a Claude pane;
@@ -153,7 +154,8 @@ cs_print_config() {
              SALA_LANE_SUBSCRIPTION2_TOKEN_FILE SALA_LANE_SUBSCRIPTION3_TOKEN_FILE \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
-             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
+             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE \
+             SALA_NOTICE_VMS SALA_NOTICE_VMS_FROM; do
         printf '%-20s %s\n' "$v" "${!v}"
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
@@ -411,6 +413,10 @@ SALA_SESSION_URL_DEFAULT=''
 # The board's web address, for the link a side conversation's mandate carries to its item (<this>/items/<n>). Empty (the default): the
 # mandate says how to read the item with the stackshot connector instead. Example: https://board.example.com
 : "${SALA_STACKSHOT_WEB:=}"
+# The VMs that run their own sala and get this machine's `sala notice` lines too (lib/noticerelay.py): space separated `[board:]machine`. Empty: none.
+: "${SALA_NOTICE_VMS:=}"
+# The tmux sessions whose `sala notice add` goes to those VMs, space separated (lib/notice.sh). Empty: nobody's does.
+: "${SALA_NOTICE_VMS_FROM:=}"
 SALA_SESSION_URL_PY='def session_id(name):   # the registry id of the live session called name ("" when there is none): {id} in the template
     import json, os
     p = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "salamander", "sessions.json")
@@ -776,6 +782,7 @@ _set_close_posts() {
     _set_put "$id" closed 1
     [ "$k" = Provision ] || _set_cleared_hook "$id"   # once per cleared flag, the given-up panes as skipped
     [ "$ng" -gt 0 ] || return 0
+    _set_op_posts "$id" && return 0
     mapfile -t g < <(set_vals "$id" gave); it=$([ "$ng" = 1 ] && echo it || echo them)
     mapfile -t g < <(post_group_bullets ${g[@]+"${g[@]}"})
     if [ "$k" = Provision ]; then _set_post "⚠️ *$hd closed at $n/$N*" "${g[@]}"; return 0; fi
@@ -806,6 +813,12 @@ _set_paused() { set_has "$1" || return 0; _set_add "$1" paused "$2"; return 0; }
 # self-worker relaunches next — says "not relaunched yet"; a pane settled before the post drops out), then the retry and
 # deferred notes; nothing left to wait for → that same post headed "closed at n/N", which closes the set.
 set_report() { _set_locked _set_report "$1"; }
+# _set_op_posts <id> → 0 a queued recycle or revive made this set and has not ended: its one post (lib/op.sh, THE OP POST) names the panes given up, so the set's
+# "closed at n/N" would send the same failures a second time
+_set_op_posts() {
+    local o; o=$(set_val "$1" op)
+    [ -n "$o" ] && grep -qxE 'verb=(recycle|revive)' "$SALA_STATE_DIR/ops/$o.op" 2>/dev/null
+}
 _set_report() {
     local id="$1"; set_has "$id" && [ "$(set_val "$id" reported)" != 1 ] || return 0
     _set_put "$id" reported 1
@@ -832,6 +845,7 @@ _set_report() {
     mapfile -t bg < <(post_group_bullets ${bl[@]+"${bl[@]}"})   # panes left behind for one reason: one line with a count (post_group_bullets)
     if [ "$left" = 0 ]; then
         _set_put "$id" closed 1; _set_cleared_hook "$id"; it=$([ ${#bl[@]} = 1 ] && echo it || echo them)
+        _set_op_posts "$id" && return 0
         sala_post "⚠️ *$hd closed at $n/$N*" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")" ${bg[@]+"${bg[@]}"} "open $it on claude.ai and check $it" "Details: ~/.claude/salamander-revive.log"
         return 0
     fi
@@ -1686,22 +1700,25 @@ name_list_scan() {  # <file> <name> <1: whatever the capitals> → NL_HIT=1 when
     [ "$bad" = 0 ] || NL_WHY="has a line that is not a list of names (line $bad)"
 }
 name_start_ok() {  # <session> → 0 this machine may start or take the name · 1 refused, NAME_WHY = which list and why
-    local f; NAME_WHY=""
+    local f; NAME_WHY=""; NAME_LISTED=0   # 1 = a list that was read leaves the name to another machine; 0 on a refusal = the list itself is broken
     [ "$1" != "${SALA_RC_SESSION:-}" ] || return 0   # the Remote Control server is each machine's own, not a session anyone owns
     if [ -n "${SALA_ONLY_START_FILE:-}" ]; then
         name_list_path_r f "$SALA_ONLY_START_FILE"; name_list_scan "$f" "$1" 0
         [ -z "$NL_WHY" ] || { NAME_WHY="this machine's only-these-names list (SALA_ONLY_START_FILE, $f) $NL_WHY, so no name is started until it can be read"; return 1; }
-        [ "$NL_HIT" = 1 ] || { NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1; }
+        [ "$NL_HIT" = 1 ] || { NAME_LISTED=1; NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1; }
     fi
     [ -n "${SALA_NEVER_START_FILE:-}" ] || return 0
     name_list_path_r f "$SALA_NEVER_START_FILE"; name_list_scan "$f" "$1" 1
-    [ "$NL_HIT" != 1 ] || { NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1; }
+    [ "$NL_HIT" != 1 ] || { NAME_LISTED=1; NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1; }
     [ -n "$NL_WHY" ] && [ -z "${_NAME_NEVER_SAID:-}" ] || return 0
     _NAME_NEVER_SAID=1
     if [ "$NL_WHY" = "cannot be read" ]; then echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) cannot be read: no name on it is refused until it can" >&2
     else echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) $NL_WHY: only the names read from it are refused until that line is fixed" >&2; fi
     return 0
 }
+# name_left_out <session> → 0 the lists give the name to another machine, so a sweep, a recycle or the roster compare passes it over in silence: not a target,
+# not counted, no notice. A list that cannot be read is not that: its refusal stays a failure. Naming the session (`revive --only`) still refuses out loud.
+name_left_out() { ! name_start_ok "$1" && [ "$NAME_LISTED" = 1 ]; }
 owner_gate_on() { case "${SALA_OWNER_GATE:-off}" in ''|off|0|no|false) return 1 ;; esac; return 0; }
 owner_py() {  # <lib/owner.py's verb and arguments>
     local c b; c=$(stackshot_client 2>/dev/null) || c=""; b=$(boot_id 2>/dev/null) || b=""
@@ -3198,8 +3215,9 @@ sleeping_clear() {  # <conversation uuid> → removes the marker (none: nothing 
     _sleep_uuid_ok "${1:-}" || return 0
     rm -f "$SALA_SLEEP_DIR/$1" "$SALA_SLEEP_DIR.moving/$1" 2>/dev/null; return 0
 }
-# THE MOVE MARK, $SALA_SLEEP_DIR.moving/<uuid> (the VM's name): a sleeper on its way into a VM, or gone there. The watch never wakes it for a waiting line, so the
-# line waits for the session in the VM, and sala-web sends what it holds for it to that session. A wake by hand takes the mark off with the marker (sleeping_clear).
+# THE MOVE MARK, $SALA_SLEEP_DIR.moving/<uuid> (the VM's name): a sleeper on its way into a VM, or gone there. The watch
+# never wakes it for a waiting line, so the line waits. sala-web sends nothing it holds on to the VM: it keeps the message
+# and shows it as not sent, to be cancelled. A wake by hand takes the mark off with the marker (sleeping_clear).
 sleeping_moving_mark() {  # <conversation uuid> <vm>
     _sleep_uuid_ok "${1:-}" || return 1
     mkdir -p "$SALA_SLEEP_DIR.moving" 2>/dev/null && printf '%s\n' "${2:-}" > "$SALA_SLEEP_DIR.moving/$1"
@@ -5016,6 +5034,7 @@ ledger_compare_restore() {  # <Recycle|Reboot> [roster] — the frozen roster ag
         tmux has-session -t "=$s" 2>/dev/null && continue
         is_sleeping "$s" && { echo "  $(sleeping_line "$s")"; continue; }   # its tmux session is gone (a reboot): a wake resumes it, never a restore
         no_relaunch "$s" && { echo "  $(no_relaunch_line "$s"); not recreated, not counted"; continue; }
+        name_left_out "$s" && continue   # its row stays
         out=$(restore_session "$s" "$line"); rc=$?
         printf '%s\n' "$out" | sed 's/^/  /'; out=$(printf '%s\n' "$out" | tail -1)
         case "$rc" in 0) back+=("$out");; 3) left+=("$out");; *) failed+=("$out");; esac
@@ -8412,7 +8431,7 @@ leave_shell_mode() {
 # one (measured on 2.1.296: the backslash-Enter two-liner needed a second Enter, the one-liner went on the first). A
 # marked line left in a composer is sala's own (SALA_OWN_RESIDUE): cleared and typed over, as a leftover /exit is.
 SALA_MSG_MARK='<!-- sala -->'   # fixed, not a config knob: stackshot matches this exact string at the start of a recorded user message
-SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|compact|rename( .*)?)$)"
+SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|rename( .*)?)$)"
 tui_send() {
     local id dir="$SALA_STATE_DIR/composer-locks"
     command -v flock >/dev/null 2>&1 || { _tui_send "$@"; return; }

@@ -155,8 +155,8 @@ def drop_held(root: Path, name: str, sess, projects_dir: Path, owner: str, cache
            for i in h["ids"]]
     if ids:
         # released, so the send queue counts it as passed and no later send waits behind it; superseded, so it is never drawn
-        SUP.add(root, ids, now_ms / 1000, key="released")
-        SUP.add(root, ids, now_ms / 1000)
+        SUP.add(root, ids, now_ms / 1000, key="released", auto=True)
+        SUP.add(root, ids, now_ms / 1000, auto=True)
 
 
 def send_over(session: str) -> int:
