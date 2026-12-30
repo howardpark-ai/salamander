@@ -542,7 +542,7 @@ class Collector:
         if not self.may_ask(peer, ("GET", route)):
             raise Failed("version")
         at = f"/api/sleeping/{row['sessionId']}" if asleep else f"/api/s/{row['pid']}"
-        query =f"?n={MAX_MESSAGES}" + (f"&before={before}" if before is not None else "")
+        query = f"?n={MAX_MESSAGES}" + (f"&before={before}" if before is not None else "")
         async with self._reads:
             status, doc = await run_in_threadpool(ask, peer, "GET", f"{at}/transcript{query}", READ_SECONDS, READ_BYTES,
                                                   None, user, version=VM.speak(self.other_version(peer)))

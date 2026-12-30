@@ -752,7 +752,7 @@ def overlay(captured: str) -> bool:
     # under a rule: a dialog's focused option has text or other options above it, or is not option 1.
     # A plain rule is never looked past
     row = next((i for i in range(len(lines) - 1, 0, -1) if lines[i].strip(BOX_SIDES).strip().startswith(PROMPT)), None)
-    option = row is not None and OPTION_RE.match(lines[row].strip(BOX_SIDES).strip())
+    option = OPTION_RE.match(lines[row].strip(BOX_SIDES).strip()) if row is not None else None
     boxed = row is not None and (not option or option.group(1) == "1") and bool(
         _is_rule(lines[row - 1]) or TITLED_RULE_RE.fullmatch(lines[row - 1]))
     if lines and TITLED_RULE_RE.fullmatch(lines[-1]) and not boxed:

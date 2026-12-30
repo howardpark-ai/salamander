@@ -627,7 +627,8 @@ async function loadChatMarks(sent) {
   let ok = false;
   const done = window.SalaLive?.reading?.("chat");
   try {
-    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store", poll: true });
+    const r = sent ? await sent
+      : await fetch("api/chat", /** @type {RequestInit} */ ({ cache: "no-store", poll: true }));
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
@@ -1042,7 +1043,9 @@ function pressHeld(m) {
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
   const waiting = (on) => { u.onitNote.textContent = on ? openingWords() : ""; };   // the other machine restarts: said by the row
-  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }), waiting })
+  fetch("api/chat/open", /** @type {RequestInit} */ ({
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ uuid: m.answer }), waiting }))
     .then((r) => r.json().catch(() => null).then((doc) => {
       if (r.status === 409) { u.onitNote.textContent = tl("chat.onit.openOlder"); return; }
       if (r.status === 429) { u.onitNote.textContent = tl("chat.onit.openMany"); return; }
@@ -4239,8 +4242,8 @@ function openStream(s, { resume = false } = {}) {
   es.addEventListener("error", () => {
     if (state.es !== es) return;
     perfMark("stream:error", { state: es.readyState });
-    setConn("sse", true, es.remote ? SalaHost.KEEP_MS : undefined);
-    if (es.remote) farStreamDown();   // a restart there first: "Opening", and the pill only if it lasts
+    setConn("sse", true, s.host ? SalaHost.KEEP_MS : undefined);
+    if (s.host) farStreamDown();   // a restart there first: "Opening", and the pill only if it lasts
     if (es.readyState === EventSource.CLOSED) { window.SalaSignin?.check(); scheduleReopen(s.name); }   // no status here: an ended sign-in?
   });
   es.remote = !!s.host;
@@ -5687,14 +5690,14 @@ function send() {
 }
 
 // the composer's words answered a question card: they leave the box, or the draft of a session left meanwhile, unless written in since
-function answeredFromComposer(name, had) {
+const answeredFromComposer = (name, had) => {
   if (state.selected !== name) {
     try { if (localStorage.getItem(draftKey(name)) === had) localStorage.removeItem(draftKey(name)); } catch { /* storage unavailable */ }
     return;
   }
   if (getText() !== had) return;
   setText(""); quotedText = null; clearDraft(name); refreshSendButton();
-}
+};
 
 // The editor's own handlers run after these (EditorView.domEventHandlers, returning true cancels them): a paste of text,
 // plain or with an HTML flavour, is the editor's, which inserts its plain text as one undo step; images never reach it
