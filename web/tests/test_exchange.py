@@ -3,6 +3,8 @@ All values are invented."""
 
 from __future__ import annotations
 
+import json
+
 import httpx2
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -130,6 +132,20 @@ def test_a_machine_one_number_behind_is_spoken_to_in_its_number(hostile, here, m
     hostile.version, hostile.strict = "1", True
     assert here.post(SEND + "?host=vm-a", json={"text": "hello"}).status_code == 200
     assert hostile.asked(SEND)[0][2]["x-sala-version"] == "1"
+
+
+def test_a_long_message_and_many_attachments_reach_a_machine_one_number_behind(hostile, here, monkeypatch):
+    """No route and no field is new: an older machine refuses what is over its own limit, in words the page shows."""
+    monkeypatch.setattr(VM, "EXCHANGE", 2)
+    monkeypatch.setattr(VM, "VERSION", "2")
+    hostile.version, hostile.strict = "1", True
+    text, names = "\uac00" * 100_000, [f"{'0' * 32}.png"] * 9      # over 256 KB of body
+    assert here.post(SEND + "?host=vm-a", json={"text": text, "uploads": names}).status_code == 200
+    got = json.loads(hostile.asked(SEND)[0][3])
+    assert (got["text"], got["uploads"]) == (text, names)
+    hostile.status, hostile.body = 400, b'{"ok": false, "error": "the text is too long"}'
+    r = here.post(SEND + "?host=vm-a", json={"text": text})
+    assert (r.status_code, r.json()["error"]) == (400, "the text is too long")
 
 
 def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here):

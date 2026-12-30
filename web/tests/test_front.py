@@ -444,9 +444,10 @@ def test_an_attachment_is_stored_there_and_sent_with_the_message(tmp_path, monke
 
 
 def test_a_peer_names_only_uploads_it_could_have_made():
-    for bad in ("x", ["/etc/passwd"], ["../a.png"], [FOLDER + ".png"] * 9):
+    for bad in ("x", ["/etc/passwd"], ["../a.png"], [f"{FOLDER}/../a"]):
         assert PG.attached_refused(bad), bad
     assert PG.attached_refused([FOLDER + ".png", f"{FOLDER}/a.txt"]) is None
+    assert PG.attached_refused([FOLDER + ".png"] * 9) is None   # no count limit, as on this machine's own page
 
 
 def test_a_held_line_from_here_is_held_there_to_an_empty_prompt(tmp_path, monkeypatch, certificate, here):

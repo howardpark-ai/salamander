@@ -36,7 +36,7 @@ from . import sessions as S
 from . import tmuxio as T
 from . import transcript as TR
 from . import tz as TZ
-from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIRMED, TAKE_BACK_UNREAD
+from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIRMED, TAKE_BACK_UNREAD, TEXT_MAX
 from .peer_guard import attached_refused, is_peer, typed_refused
 from .apphelpers import _cross_origin, _err, log, logged
 
@@ -79,7 +79,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(400, "an uploaded file is missing", why="fileMissing")
         if not text.strip() and not paths:
             return _err(400, "nothing to send")
-        if peer and (refused := attached_refused(names) or (typed_refused(text) if text.strip() else None)):
+        if peer and (refused := attached_refused(names) or (typed_refused(text, TEXT_MAX) if text.strip() else None)):
             return _err(400, refused)
         if text.lstrip().startswith(T.SHELL):
             return JSONResponse({"ok": False, "bang": True, "error": "a ! command is never held; it goes to the pane now or not at all (api/s/<pid>/send)"}, status_code=400)

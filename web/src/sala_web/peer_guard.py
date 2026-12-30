@@ -37,7 +37,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import owner as OW
 from . import vmhosts as VM
-from .appconst import UPLOAD_RE
+from .appconst import TEXT_MAX, UPLOAD_RE
 from .apphelpers import valid_file_ref
 from .config import sala_setting
 
@@ -54,8 +54,7 @@ SEND = (
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
 LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
-TYPED_MAX = 4000
-ATTACHED_MAX = 8  # pictures and files together in one message from another machine
+TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
 # a line that opens with one of these is a command of the program and not words to the session: a shell command, a
 # settings command, a memory
 # write, a task sent elsewhere
@@ -161,11 +160,12 @@ def local_only() -> bool:
     return sala_setting(LOCAL_ENV).strip().lower() in ("1", "true", "on", "yes")
 
 
-def typed_refused(text: str) -> str | None:
-    """Why `text` may not be typed into a session from another machine, or None."""
+def typed_refused(text: str, longest: int = TYPED_MAX) -> str | None:
+    """Why `text` may not be typed into a session from another machine, or None. A caller passes TEXT_MAX as `longest`
+    only for a request the guard took with the owner's address (CHAT)."""
     if not text.strip():
         return "nothing to send"
-    if len(text) > TYPED_MAX:
+    if len(text) > longest:
         return "the text is too long"
     if any(not (c.isprintable() or c in "\n\t ") for c in text):  # a control character can press a key in the terminal
         return "the text holds a control character"
@@ -191,8 +191,6 @@ def attached_refused(names: object) -> str | None:
     if not isinstance(names, list) or not all(
             isinstance(n, str) and (UPLOAD_RE.fullmatch(n) or valid_file_ref(n)) for n in names):
         return "bad upload names"
-    if len(names) > ATTACHED_MAX:
-        return f"at most {ATTACHED_MAX} attachments in one message"
     return None
 
 

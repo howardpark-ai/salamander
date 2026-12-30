@@ -22,9 +22,9 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from . import tmuxio as T
-from .appconst import BOX_MAX, DUP_WINDOW
+from .appconst import BOX_MAX, DUP_WINDOW, TEXT_MAX
 from .apphelpers import _cross_origin, _err, logged
-from .peer_guard import attached_refused, chat_on, is_peer, typed_refused
+from .peer_guard import TYPED_MAX, attached_refused, chat_on, is_peer, typed_refused
 
 log = logging.getLogger("sala_web.routes_send")
 
@@ -106,7 +106,7 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
                 return _err(400, refused)
             if attached and not body["text"].strip():
                 body["text"] = ""      # attachments alone: nothing else is typed
-            elif refused := typed_refused(body["text"]):
+            elif refused := typed_refused(body["text"], TEXT_MAX if chat_on() else TYPED_MAX):
                 return _err(400, refused)
             # a send id already seen is answered from its record below, whatever the session does now: the first try's
             # own words may be what opened the dialog, and "nothing typed" would be false

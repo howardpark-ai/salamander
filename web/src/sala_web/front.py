@@ -31,7 +31,7 @@ from . import peers as PR
 from . import schedules as SCH
 from . import search as SRC
 from . import vmhosts as VM
-from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, UPLOAD_PART_MAX
+from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, TEXT_MAX, UPLOAD_PART_MAX
 from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
 from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
 from .request_log import plain_session
@@ -40,6 +40,9 @@ log = logging.getLogger("sala_web.front")
 
 ANSWER_BYTES = 8 << 20
 BODY_BYTES = 256 << 10
+# the routes that carry a message's words, and their body's limit: a character is at most 12 bytes of JSON
+TEXT_ROUTES = {"/api/s/{pid:int}/send", "/api/outbox/{name}", "/api/outbox/{name}/{mid}/edit"}
+TEXT_BODY_BYTES = 12 * TEXT_MAX + BODY_BYTES
 FILE_SECONDS = 120.0
 TTY_BYTES = 1 << 20
 SCREEN_EVERY_S = 0.1
@@ -276,7 +279,7 @@ class Front:
                 body = bytes(got)
         elif request.method != "GET":
             content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-            upload, limit = route == "/api/upload", BODY_BYTES
+            upload, limit = route == "/api/upload", TEXT_BODY_BYTES if route in TEXT_ROUTES else BODY_BYTES
             if upload:   # an image as itself; anything else as bytes with its name
                 limit = PEER_FILE_MAX
                 if content_type in IMAGE_TYPES:
