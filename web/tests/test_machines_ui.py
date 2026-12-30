@@ -363,8 +363,12 @@ def test_a_phone_drags_a_card_after_a_long_press_and_a_swipe_drags_nothing(serve
         browser.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": 60}]})
         wait(browser, f'{NAMES_NOW} !== JSON.stringify({json.dumps(FIRST)})', "beta-box moved up")
         browser.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-        assert shown(browser)[:2] == ["beta-box", "alpha-box"], shown(browser)
-        saved(served, shown(browser))
+        dropped = shown(browser)
+        assert dropped[:2] == ["beta-box", "alpha-box"], dropped
+        saved(served, dropped)
+        browser.reload()
+        wait(browser, f'document.querySelectorAll("{CARD}").length === 6', "the cards after a reload", 60000)
+        assert shown(browser) == dropped
 
 
 def test_another_open_tab_redraws_in_the_saved_order(served, browser, monkeypatch):
