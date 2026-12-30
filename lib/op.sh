@@ -356,7 +356,7 @@ op_verb_flags_r() {
         forget-row)     _op_flags ""  "--dry-run" ;;
         move)           _op_flags "--to="  "--dry-run --settle" ;;
         rename)         _op_flags ""  "--dry-run" ;;
-        lane)           _op_flags "--all"  "--dry-run --rescue --json --write --migrate" ;;
+        lane)           _op_flags "--all --skip-connector-check"  "--dry-run --rescue --json --write --migrate" ;;
         model)          _op_flags "--effort= --clear"  "--dry-run" ;;
         provision)      _op_flags "--only="  "--check --settle --waiting --sets" ;;
         spawn)          _op_flags "--project= --role= --surface= --mandate= --brief= --prompt= --lane= --model= --effort= --cwd= --no-confirm --side --fork-of= --item= --agents="  "--dry-run --fork= --suggest-name --prefix= --new --list" ;;
@@ -1267,7 +1267,7 @@ op_shapes() {
   move NAME --to MACHINE                    carries an idle session to another machine and resumes it there (salamander move). Needs the owner's words
   forget-row NAME                           drops a pane-map row (and its lane and model rows) whose tmux session is gone. Needs the owner's words
   rename OLD NEW                            renames the session and its entry on the project's page, and moves the settings (SALA_CHAT_SESSION, SALA_PSET_TARGET, SALA_HELP_SESSION) and the lane, model and sleep history rows that name it. The plan asks stackshot whether NEW is a name its project takes and refuses at queue time with its reason (an unreachable check is not a refusal; the plan says it was not checked)
-  lane <lane> <session>… | <lane> --all | default <lane> | fallback <lane>
+  lane <lane> <session>… | <lane> --all | default <lane> | fallback <lane>   [--skip-connector-check, last: move without the connector check]
                                             fallback <lane>: the dormant lane's sessions, default and jobs move to its fallback lane (SALA_LANE_FALLBACK), ONE notice with a line per session and any model change; the watch queues it by itself the moment a lane turns dormant (a monthly usage cap included, until the regain time; a pane mid-turn on such a lane gets one Escape first); nothing moves back unless a person says so
   model <model> [--effort <level>] <session>… | --clear <session>… | <session> <model> [--effort <level>] | <session> --clear
                                             the model (opus|sonnet|haiku|fable|claude-…) and effort (low|medium|high|xhigh|max) the sessions run on from now: each switched in place when idle with an empty input box, else relaunched (the relaunches together, in one sweep); ONE result notice for the lot, a line per session; a first word that is a model = the many-session form, else the session comes first (one session); --clear drops the records. Fable (fable|claude-fable-…) runs only on the Ultra lane (subscription-1): refused at queue time, in the plan, for a session on any other lane (a batch: refused whole). A lane move of a Fable session off Ultra puts it on opus first
@@ -1297,6 +1297,7 @@ op_caller_facts() {  # → one line of what the shell can read of this call with
 op_refused_exit() {
     local rc=$? why w v f
     [ "$rc" != 0 ] && [ "$OP_QUEUED" != 1 ] || return 0
+    [ -z "${OP_Q_ID:-}" ] || op_lists_drop "$OP_Q_ID"
     [ -z "${OP_AUTO_NAME:-}" ] || rm -f "$SALA_AUTO_DIR/$OP_AUTO_NAME"   # an auto spawn's reserved place, given back when nothing was queued
     why="${SALA_DIE_MSG:-${OP_REFUSAL:-not queued (exit $rc)}}"; why=$(op_one_line "$(printf '%s\n' "$why" | head -n 1)"); why=${why#refused: }   # one line: no tab, CR or newline reaches the log (a forged second line)
     w=$(op_one_line "$OP_Q_WORDS"); w=${w:0:120}; v=$(op_one_line "$OP_Q_VERB"); f=$(op_one_line "${OP_Q_FROM:-$(op_hearer)}")
@@ -1478,6 +1479,8 @@ op_shape() {
         # PARALLEL: yes, both names are session names, as tmux and the pane map know them (a sleeper whose tmux session is gone has its map row alone)
         OP_PAR=par ;;
     lane)
+        local nocc=()   # --skip-connector-check, taken only as the last word, so the positions of the others stay
+        if [ $# -gt 0 ] && [ "${!#}" = --skip-connector-check ]; then nocc=(--skip-connector-check); set -- "${@:1:$#-1}"; fi
         [ $# -ge 2 ] || { op_bad "lane takes <lane> <session>…, <lane> --all, default <lane>, or fallback <lane>"; return 1; }
         if [ "$1" = fallback ]; then
             # the dormant lane's whole population to its fallback (lib/lane.sh, THE LANE FALLBACK): who moves is read at run time, so no target is named
@@ -1494,6 +1497,10 @@ op_shape() {
             if [ "$1" = --all ]; then [ $# -eq 1 ] || { op_bad "lane <lane> --all takes nothing else"; return 1; }; OP_RUN=(lane "$lane" --all); OP_LOCK=own; OP_SET=1
             else for s in "$@"; do op_session_ok "$s" || return 1; sess+=("$s"); done
                  OP_RUN=(lane "$lane" "${sess[@]}"); OP_LOCK=own; OP_SET=1; OP_TARGETS="${sess[*]}"; fi
+        fi
+        if [ "${#nocc[@]}" -gt 0 ]; then
+            [ "${OP_RUN[1]}" != fallback ] || { op_bad "lane fallback takes no --skip-connector-check: it only warns"; return 1; }
+            OP_RUN+=("${nocc[@]}")
         fi
         OP_PLAN=("${OP_RUN[@]}" --dry-run) ;;
     model)
@@ -1776,7 +1783,7 @@ op_main() {
         if [ -n "$item" ]; then op_item_ok "$item" || { op_bad "'$item' is not a board item id (<board name>#N such as ops#9023 or board#N, digits only after the #)"; return 2; }
         else op_why_ok "$why" || { op_bad "$OP_REASON_WHY"; return 2; }; why=$(op_one_line "$why"); fi
     fi
-    ep=$(date +%s); id="$ep-$$"; OP_MANDATE_FILE=""; OP_AUTO_NAME=""; OP_AUTO_RETIRE=""; OP_AUTO_KIND=""; _ad=0
+    ep=$(date +%s); id="$ep-$$"; OP_Q_ID=$id; OP_MANDATE_FILE=""; OP_AUTO_NAME=""; OP_AUTO_RETIRE=""; OP_AUTO_KIND=""; _ad=0
     if [ "$verb" = spawn ] && [ "$auto" = 1 ]; then   # THE AUTO SPAWN DOOR: --auto on a spawn is this door and nothing older; the call's args become the whole spawn
         OP_AUTO_KIND=spawn; op_auto_prepare "$mode" ${args[@]+"${args[@]}"}; _r=$?; [ "$_r" = 0 ] || return "$_r"
         _ad=1; item=$OP_AUTO_ITEM
@@ -1878,7 +1885,7 @@ op_main() {
         # session is relaunched there by `revive --force --only`, and a rename of it is typed from outside once the pane is idle;
         # the plan shows that verdict, not the direct run's path (model.sh's `revive --self`, rename.sh's "nothing typed")
         # SALA_OP_DOOR: the plan of a shell door's retire is judged as its run is (lib/retire.sh, NO STACKSHOT KEY), or a keyless machine could queue nothing
-        out=$(case "$verb" in model|rename) unset TMUX_PANE;; esac; SALA_OP_DOOR="$([ "$viashell" = 1 ] && echo shell)" SALA_OP_PLAN=1 SALA_OP_FROM="$from" SALA_OP_WORDS="$words" "$SALA_BIN" "${OP_PLAN[@]}" 2>&1 9>&-); rc=$?
+        out=$(case "$verb" in model|rename) unset TMUX_PANE;; esac; SALA_LANE_CONNECTORS_DIR="$([ "$mode" != add ] || echo "$SALA_OP_DIR/$id.lists")" SALA_OP_DOOR="$([ "$viashell" = 1 ] && echo shell)" SALA_OP_PLAN=1 SALA_OP_FROM="$from" SALA_OP_WORDS="$words" "$SALA_BIN" "${OP_PLAN[@]}" 2>&1 9>&-); rc=$?
         printf '%s\n' "$out" | sed 's/^/   /'
         case "$verb:$out" in sleep:*"the asking session sleeps once idle"*) OP_ASKER_SLEEPS=1;; esac   # the sleep's plan says the asker is one of the sleepers (lib/sleep.sh)
         if [ "$rc" != 0 ]; then
@@ -2232,6 +2239,7 @@ op_run() {  # <id> — the unit's main process
     op_say "$id" "running: salamander ${OP_RUN[*]}"
     local vms=0; [ "$vmrun" = 0 ] || [ "$verb" != recycle ] || [ "$(op_val "$id" novms)" = 1 ] || ! op_vms_on || grep -q '^vmasked=' "$(op_file "$id")" || vms=1
     [ "$vms" = 0 ] || { op_add "$id" vmasked "$(date +%s)"; op_vm_start "$id"; }   # before the verb and in the background: a VM neither stops nor delays the local recycle
+    export SALA_LANE_CONNECTORS_DIR="$SALA_OP_DIR/$id.lists"   # the lists the plan read (lib/laneconn.sh)
     export SALA_OP_DOOR="$door" SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
@@ -2248,6 +2256,9 @@ op_run() {  # <id> — the unit's main process
     [ "$rc" = 0 ] || op_auto_release "$id"   # an auto spawn that did not happen gives its place back
     [ "$rc" != 0 ] || op_auto_bind "$id"   # an auto spawn that is done binds its marker to the session it made
     [ "$rc" != 0 ] || [ "$verb" != retire ] || op_auto_retired "$id"   # an auto retire that ended the session gives its place back
+    if [ "$verb" = lane ] && [ "$rc" = 8 ]; then   # the connector check (lib/lane.sh): an owner's call, so no second try
+        op_finish "$id" stuck "refused: $(op_run_words): $(op_out_tail "$id" 3) (no claude -p; to move anyway queue it again with --skip-connector-check, last)"; return 0
+    fi
     local lfb=0; [ "$verb" = lane ] && [ "${OP_ARGS[0]:-}" = fallback ] && lfb=1   # the lane fallback (lib/lane.sh): RESULT lines per session, like the model batch
     if [ "$lfb" = 1 ] && [ "$rc" = 4 ]; then   # no usable fallback (the lane is not dormant, or the fallback is dormant or not ready): a person's call, no claude -p
         op_finish "$id" stuck "$(op_run_words) exited 4: $(op_out_tail "$id" 3) (no claude -p: moving the sessions by hand is salamander lane <lane> <session>)"; return 0
@@ -2502,7 +2513,7 @@ op_sessions_of() {  # <verb> [args…] → the sessions a many-session shape nam
     local verb="${1:-}" a e=""; shift || true
     case "$verb" in
     revive|restore|sleep|wake) while [ $# -gt 0 ]; do [ "$1" = --only ] && [ -n "${2:-}" ] && { echo "$2"; shift; }; shift; done ;;
-    lane) case "${1:-}" in ''|fallback|default) return 0;; esac; [ "${2:-}" = --all ] && return 0; shift; [ $# -gt 0 ] && printf '%s\n' "$@" ;;
+    lane) case "${1:-}" in ''|fallback|default) return 0;; esac; [ "${2:-}" = --all ] && return 0; shift; while [ $# -gt 0 ]; do [ "$1" = --skip-connector-check ] || printf '%s\n' "$1"; shift; done ;;
     model)
         if [ "${1:-}" = --clear ]; then shift; [ $# -gt 0 ] && printf '%s\n' "$@"
         elif [ "${2:-}" != --clear ] && model_batch_shape "$@"; then
@@ -2833,6 +2844,7 @@ op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among the
     for x in ${OP_VM[@]+"${OP_VM[@]}"}; do foot+=$'\n'"• $(op_clip "$x" 240)"; done   # every one of them: no cap
     sala_post "$text"$'\n'"$foot"
 }
+op_lists_drop() { local f; for f in "$SALA_OP_DIR/$1.lists"/*; do [ ! -e "$f" ] || rm -f -- "$f"; done; rmdir -- "$SALA_OP_DIR/$1.lists" 2>/dev/null; return 0; }   # <id> → the plan's connector lists go
 op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing session's line, the archive
     local id="$1" st="$2" res="$3" line from words nowords when x asked verb args=() ss="" n=0 nf=0 cnt="" fb=() ot=() y s set ptot=0 pnf=0
     [ -f "$(op_file "$id")" ] || return 0
@@ -2846,6 +2858,7 @@ op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing 
     done < <(op_vm_lines "$id")
     [ -z "$vmall" ] || res="$res; linked VMs: $vmall"
     op_put "$id" state "$st"; op_put "$id" result "$res"; op_put "$id" ended "$(date +%s)"
+    op_lists_drop "$id"
     [ "$st" != stuck ] || op_auto_release "$id"   # every stuck end (op_stuck's shape, conflict, reboot and lock cases too) gives an auto spawn's place back
     op_say "$id" "$st — $res"; op_log "op $id $st: $line — $res"
     verb=$(op_val "$id" verb); mapfile -t args < <(op_vals "$id" arg)
