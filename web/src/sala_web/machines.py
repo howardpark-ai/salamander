@@ -29,10 +29,10 @@ older than LIST_FRESH_S; an older list counts as unknown, never as online. The f
 The merge is stackshot's own, written again from its code so that the two pages agree and no machine is named here:
 
   order    the list's order, retired machines left out (see above); then the fleet-state letters the list does not know.
-  online   what the machine reports now: a health reading no older than two sampling periods, or a list reading of online no older than
-           900 s. Else the puller's check-in (a package's `machine_state` of the machine in versions.json, else `online` and `checked` of its
-           clients/fleet/<letter>/machine.json, fresh within stackshot.toml [client] online_minutes, default 10); only a machine with no
-           puller takes the list's `online` (resolve_online).
+  online   the puller's check-in first: a package's `machine_state` of the machine in versions.json, else `online` and `checked` of its
+           clients/fleet/<letter>/machine.json, fresh within stackshot.toml [client] online_minutes (default 10). Only a machine with no
+           puller, or one that stopped (below), takes sala's own readings: a health reading no older than two sampling periods is online,
+           else the list's `online` (resolve_online).
   one card names whose health readings carry one install id are one machine (one_per_install). A letter's fleet state under a name of
            another install than the names file's machine is left over from a reuse of the letter and is not read.
   order    the owner's (api/prefs machineOrder, in_saved_order), a card it does not hold after the others.
@@ -48,6 +48,9 @@ The merge is stackshot's own, written again from its code so that the two pages 
            either commit unknown the last attempt decides, as for every other package.
   follow   the card's last line, from data: the coordinator (publisher), a machine listed in machines.toml (follows <run_on>, with its
            record's at_epoch), any other (self).
+
+A puller that stopped does not decide: where it reads offline and its machine.json is past online_minutes and older
+than sala's current reading of the machine (health or list), the card is shown by that reading (puller_outdated).
 
 The answer carries facts, not sentences: the page words them in its own language (static/machines.js). It holds no token, key or file
 path, and a failure reason has a NAME=value secret starred (schedules.redact).
@@ -355,7 +358,7 @@ def in_saved_order(order: list[Entry], saved: list[str]) -> list[Entry]:
     return sorted(order, key=rank)
 
 
-# ---- online: what the machine reports now, else the puller's check-in ------------------------------------------------
+# ---- online: the puller's check-in, else what sala read itself -------------------------------------------------------
 
 TAILNET_TIMEOUT_S = 3.0            # `tailscale status` for one request
 LIST_FRESH_S = 900.0               # the list's reading counts while its `checked` is no older than this (the heartbeat posts every 10 minutes)
@@ -388,13 +391,12 @@ class Signals:
 
 
 def resolve_online(sig: Signals) -> bool | None:
-    """True online, False offline, None unknown. A health reading just taken or a fresh list reading of online is the
-    machine answering now. Without either, the puller's answer wins whenever the machine has a puller; the list's only
-    for a machine without one, and only while it is fresh."""
-    if sig.sampled or (sig.listed is not None and sig.listed.fresh and sig.listed.online):
-        return True
+    """True online, False offline, None unknown. The puller's answer wins whenever the machine has a puller. Without one,
+    a health reading just taken is online, else the list's reading counts while it is fresh."""
     if sig.puller is not None:
         return sig.puller
+    if sig.sampled:
+        return True
     if sig.listed is not None and sig.listed.fresh:
         return sig.listed.online
     return None
@@ -424,6 +426,28 @@ def puller_online(letter: str, packages: list[dict], m: Any, now: float, minutes
     on = m.get("online")
     on = on.get("ok") if isinstance(on, dict) else on
     return on if isinstance(on, bool) else True
+
+
+def puller_says_offline(letter: str, packages: list[dict], m: dict) -> bool:
+    """True when what the puller last wrote is offline: every `machine_state` of the machine in versions.json, else its
+    machine.json's `online`."""
+    states = [_text(p["machine_state"].get(letter)) for p in packages if isinstance(p.get("machine_state"), dict)]
+    states = [x for x in states if x]
+    if states:
+        return all(x.startswith("offline") for x in states)
+    on = m.get("online")
+    return (on.get("ok") if isinstance(on, dict) else on) is False
+
+
+def puller_outdated(letter: str, packages: list[dict], m: Any, age: float | None, now: float, minutes: float) -> bool:
+    """True when the puller of a machine has stopped and sala's current reading of the machine, `age` seconds old, is
+    newer than its record. Stopped: the puller reads offline and its machine.json's `checked` is past `minutes`. An old
+    `checked` alone says nothing, since stackshot leaves the file as it is on a check-in that changes only the time. No
+    reading, or a record with no time, replaces nothing."""
+    if age is None or not isinstance(m, dict) or not puller_says_offline(letter, packages, m):
+        return False
+    at = _fact_epoch(m.get("checked"))
+    return at is not None and now - at > max(minutes * 60, age)
 
 
 def list_readings(s: Settings, now: float) -> dict[str, ListReading]:
@@ -604,8 +628,14 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         # the newest reading under any of its names
         lr = min((listed[n] for n in names if n in listed), key=lambda r: r.age or 0.0, default=None)
         puller = puller_online(e.letter, packages, m, now, minutes)
-        online = resolve_online(Signals(puller, lr, _sampled(last_reading(s, ordered), now)))
-        own = list(fleet_rows(e.letter, publisher, packages, online).values()) if e.letter else []
+        reading = last_reading(s, ordered)
+        sampled = _sampled(reading, now)
+        age = now - reading["t"] if sampled and reading else lr.age if lr and lr.fresh and lr.online is not None else None
+        outdated = puller_outdated(e.letter, packages, m, age, now, minutes)
+        if outdated:   # the puller stopped: sala's newer reading decides
+            puller = None
+        online = resolve_online(Signals(puller, lr, sampled))
+        own = list(fleet_rows(e.letter, publisher, packages, online if outdated else None).values()) if e.letter else []
         heard = puller is not None or isinstance(m, dict) or bool(own)
         line = follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard, names)
         cards.append({"name": e.name, "online": online, "alert": bool(alerts),
