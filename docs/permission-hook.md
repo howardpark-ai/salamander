@@ -15,12 +15,16 @@ python, one start per prompt). The CLI runs it the moment a dialog is about to s
 - **A left prompt is picked up by the existing instant alert D.** About 6 s after the dialog shows, the Notification hook
   (`salamander hook notify`, lib/stuck.sh `sq_instant`) posts it to Slack once, and the stuck watch's 90 s post stays the fallback. Nothing in
   this hook posts anything. A prompt it leaves is exactly a prompt that would have waited before.
-- **Never an error to the turn:** exit 0 on every path, nothing on stdout but the approval line, an error is a leave.
+- **Deny, for a subagent only:** a call that would be left, in a payload with an `agent_id` (a subagent's;
+  `agent_type` alone is a main thread), is denied with the reason, so the helper takes another way and the session
+  does not wait. What is never approved is the same. With the switch off it is left like any other.
+- **Never an error to the turn:** exit 0 on every path, nothing on stdout but the allow or deny line, an error is a leave.
 - **Off switch:** `SALA_PERMISSION_APPROVE=off` (also `0`, `no`, `false`) leaves every prompt. Removing the hook from settings.json has the
   same effect.
-- **Log:** one line per decision in `~/.claude/salamander-permission.log` (`$SALA_LOG_DIR`): time, `allowed` or `left`, tool, reason, the
-  session's first 8 characters, the agent (the payload's `agent_type`, else `SALA_SESSION_ID`), and the first 80 characters of the input
-  with anything that looks like a secret masked (the same scrub as the stuck watch's posts). Cut to its last 2000 lines past 512 KB.
+- **Log:** one line per decision in `~/.claude/salamander-permission.log` (`$SALA_LOG_DIR`): time, `allowed`,
+  `left` or `denied`, tool, reason, the session's first 8 characters, the agent (the payload's `agent_type`, else
+  `SALA_SESSION_ID`), and the first 80 characters of the input with anything that looks like a secret masked (the
+  same scrub as the stuck watch's posts). Cut to its last 2000 lines past 512 KB.
 
 ## What is never approved
 

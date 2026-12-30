@@ -7,8 +7,11 @@ for the few cases that must stay a person's.
                         LEAVE:   prints nothing. The CLI then shows its normal dialog, and sala's instant alert D (`hook notify`,
                         docs/stuck-question-recovery.md) posts it about 6 s later. A PermissionRequest hook can only allow or deny,
                         never defer, so "leave" is silence, never a deny.
+                        DENY:    a subagent's call (the payload has agent_id) that would be left is denied with the
+                        reason, so the session does not wait on a dialog.
                         Exit 0 on every path, whatever happens (an error is a leave). One line per decision goes to
-                        $SALA_PERMISSION_LOG (~/.claude/salamander-permission.log): allowed|left, tool, why, session, input (80 chars, masked).
+                        $SALA_PERMISSION_LOG (~/.claude/salamander-permission.log): allowed|left|denied, tool, why,
+                        session, input (80 chars, masked).
   SALA_PERMISSION_APPROVE=off|0|no|false   leaves every prompt (the hook still logs it).
 
 Auto-approve comes first and the dialog is the fallback. Everything not in the table below is approved.
@@ -80,6 +83,15 @@ HOME = os.path.expanduser("~")
 
 def allow_text():
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}, separators=(",", ":"))
+
+
+def deny_text(why):
+    msg = ("Not approved (%s), and nobody answers a subagent's permission prompt. "
+           "Do it another way that needs no approval, "
+           "or report it to the session that started you." % why)
+    decision = {"behavior": "deny", "message": msg}
+    out = {"hookEventName": "PermissionRequest", "decision": decision}
+    return json.dumps({"hookSpecificOutput": out}, separators=(",", ":"))
 
 
 def env_scrub():
@@ -283,15 +295,21 @@ def main():
             ok, why = False, "error " + type(e).__name__
     if isinstance(d.get("tool_name"), str):
         tool = clean(d["tool_name"], 60)
+    # agent_id is in a subagent's payload only (agent_type alone is a main thread run with --agent):
+    # nobody answers its dialog
+    deny = not ok and bool(d.get("agent_id")) and why != "SALA_PERMISSION_APPROVE=off"
     try:
         scrub = env_scrub()
         sid = clean((d.get("session_id") or "")[:8] if isinstance(d.get("session_id"), str) else "", 8)
         agent = clean(d.get("agent_type") or d.get("agent_id") or os.environ.get("SALA_SESSION_ID") or os.environ.get("SALA_RC_NAME"))
-        log("%s tool=%s why=%s session=%s agent=%s input=%s" % ("allowed" if ok else "left", tool, why, sid, agent, snippet(d, scrub)))
+        verdict = "allowed" if ok else "denied" if deny else "left"
+        log("%s tool=%s why=%s session=%s agent=%s input=%s" % (verdict, tool, why, sid, agent, snippet(d, scrub)))
     except Exception:
         pass
     if ok:
         sys.stdout.write(allow_text() + "\n")
+    elif deny:
+        sys.stdout.write(deny_text(why) + "\n")
 
 
 if __name__ == "__main__":
