@@ -313,18 +313,18 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         block = TR._user_text_block(text.replace("\t", "    "))
         return block is None or (block["kind"] == "text" and not block["truncated"])
 
-    async def _missing(name: str, s: S.Session | None) -> None:
+    async def _missing(key: str, s: S.Session | None) -> None:
         """A queued message the transcript still does not show after the session has been idle `lost_after` s is failed
         with its text (why "unsure"), and never typed again by sala: nothing proves it did not arrive. `_track` goes on
         looking for it (OB.unsettled). Left alone: a slash command, for many write no line, and a message whose line
         can not be read back (_reads_back). "shell" is idle too: the turn is over and a background shell runs."""
-        queued = sorted((e for e in st.outbox.entries(name) if e["state"] == OB.QUEUED and e.get("sentAt")),
+        queued = sorted((e for e in st.outbox.entries(key) if e["state"] == OB.QUEUED and e.get("sentAt")),
                         key=lambda e: e["sentAt"])
         if not queued or s is None or s.sleeping or s.status not in ("idle", "shell"):
-            idle_since.pop(name, None)
+            idle_since.pop(key, None)
             return
         now = time.monotonic()
-        if now - idle_since.setdefault(name, now) < lost_after():
+        if now - idle_since.setdefault(key, now) < lost_after():
             return
         sent_by = int((time.time() - lost_after()) * 1000)
         chat = SR.is_ref(s, chat_session())      # there a slash is typed as words (slashesc), so it has its line
@@ -332,7 +332,7 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                and _reads_back(e["text"])]
         if not due:
             return
-        idle_since[name] = now - max(lost_after() - 10.0, 0.0)      # one left waiting: looked at again in 10 s
+        idle_since[key] = now - max(lost_after() - 10.0, 0.0)      # one left waiting: looked at again in 10 s
         since = due[0]["sentAt"] - OB.SLACK_MS
         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
         if path is None:
@@ -348,21 +348,21 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         if s.raw_status != "idle":
             ops = await run_in_threadpool(OB.read_ops, path, since, OB.TAKE_BACK_MAX_BYTES)
         for e in due:
-            cur = st.outbox.get(name, e["id"])
+            cur = st.outbox.get(key, e["id"])
             if cur is None or cur["state"] != OB.QUEUED:
                 continue
             if e["id"] in took:
-                st.outbox.update(name, e["id"], state=OB.DELIVERED, error="", why=None)
+                st.outbox.update(key, e["id"], state=OB.DELIVERED, error="", why=None)
                 continue
             after = e["sentAt"] - OB.SLACK_MS
             held = OB.queue_items([o for o in ops if o["ts"] >= after])      # empty for a session at rest
             if OB.blank_queued(ops, after) or OB.norm_text(e["text"]) in held:
                 continue
-            st.outbox.update(name, e["id"], state=OB.FAILED, reason=None, detail="", pasted=False, why="unsure",
+            st.outbox.update(key, e["id"], state=OB.FAILED, reason=None, detail="", pasted=False, why="unsure",
                              error="the session went idle and its transcript does not show this message; "
                                    "it may or may not have arrived")
             log.info("outbox: %s: a queued message missing from an idle session's transcript is failed, text kept",
-                     name)
+                     key)
 
     async def _pump_name(name: str, s: S.Session | None) -> None:
         async with st.pump_locks.setdefault(name, asyncio.Lock()):

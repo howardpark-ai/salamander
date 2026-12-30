@@ -343,6 +343,7 @@ def _typed_while_busy(env, monkeypatch, text="water the demo plants") -> dict:
     """A message typed while the session works, whose line the CLI never writes."""
     monkeypatch.setattr(AP, "OUTBOX_LOST_AFTER", 0.5, raising=False)
     env.register(status="busy")
+    transcript(env).touch()      # a working session has one; with none the sender can not say a line is missing
     m = env.post(text).json()["message"]
     assert m["state"] == "queued"
     return m
