@@ -117,6 +117,11 @@
                                  #   signs in from, in place of its directory's login; empty = that login.
                                  #   subscription-2: SALA_LANE_SUBSCRIPTION2_TOKEN_FILE
                                  #   (docs/lanes.md "A token file")
+#SALA_LANE_SUBSCRIPTION1_TOKEN_FILE=~/.claude/oauth-token-subscription-1   # subscription-1: the same, counted only while a file
+                                 #   is there (no file = the login in ~/.claude); set it empty to never use one
+#SALA_LANE_CONNECTOR_CHECK=on    # `lane <lane> …` and `lane default` compare what `claude mcp list` names under both lanes first, and do not
+                                 #   move onto a lane that lacks one (docs/lanes.md "The connector check"); off = no check
+#SALA_LANE_CONNECTORS_TIMEOUT=90 # seconds one `claude mcp list` of that check gets
 #API_CREDIT_RETRY_S=21600                                    # (environment, not this file) how long after the API key's credit refused a call (the shared record
                                  #   ${XDG_STATE_HOME:-~/.local/state}/api-credit/state.json, docs/lanes.md "The sdk lane") the key is not tried again; the briefings and the sdk lane share it
                                  #   sdk (an alias of api with client claude-agent-sdk, and the next two settings are that client's): the api lane's key through the Agent SDK, which the API credit pays for while
