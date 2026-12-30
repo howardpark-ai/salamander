@@ -353,7 +353,7 @@ Q="$HOME/.local/state/salamander/quiet"; R="$XDG_RUNTIME_DIR/sala-web"; mkdir -p
 web_change() { commit "$1" "web/src/$1.py"; : > "$FAKE_LOG"; }
 ago() { touch -d "@$(( $(date +%s) - $2 ))" "$1"; }   # <file> <seconds ago>
 idle() { rm -f "$R/typed" "$R/answering" "$Q/since" "$Q/urgent" "$HOME/tmux-activity"; }
-timed() { local t0=$SECONDS; deploy "$@"; took=$((SECONDS - t0)); }
+timed() { local t0=$SECONDS; deploy; took=$((SECONDS - t0)); }
 waited() { [ "$rc" = 0 ] && landed && [ "$took" -ge 1 ] && [ "$took" -lt 20 ] && [[ $out == *"$1: waiting for quiet"*"for quiet"*"sala-web.service restarted"* ]]; }
 went() { [ "$rc" = 0 ] && landed && [[ $out != *"waiting for quiet"* ]]; }
 
