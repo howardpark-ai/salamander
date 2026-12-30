@@ -55,7 +55,8 @@ A PROJECT IT CANNOT START NEVER STAYS SILENT, AND IS NOT PUT TO THE OWNER. A fai
 attempts (the words the failed step gave, kept in the ledger's `last_error`, cut to 300 characters, never a guessed cause) and what to do (`sala bg-agents --reset KEY` once the cause is
 fixed). Everything below that says "board item" or "raised" holds for the report as well, with the report in its place (the ledger's `raised` and `raised_at` record that it went out,
 `raised_item` the session it went to, `raise_token` the id a retry reuses and the message carries as "Report id"; the logs say `report needed: <project>` and `reported to <session>`);
-no prefix, ask line or option is made for it. SALA_BGAGENTS_RAISE=ask keeps the old route, a decision item for the owner, described below.
+no prefix, ask line or option is made for it. Where that message is refused because this machine's board token may send none (a VM), the report is filed as a job alert instead
+(lib/bgagents-alert.sh: the unit, the machine, the time and the project key, no text), closed by `--reset` or once the project is off the want list and nothing is pending for it. SALA_BGAGENTS_RAISE=ask keeps the old route, a decision item for the owner, described below.
 When a project reaches the attempt cap ("given up") or the ledger sets retire_needed (an agent this job listed
 whose pane did not start) or `unplaced` (a pane that is live but not placed in its project by the record, roles.json and sala's row), the job raises ONE board item for the owner through stackshot's client (`client.py post question`: a decision item with a short
 ask and three options; the want list's project is its page), once per project: the ledger's `raised` is set with the item's id and the time, and it is set
@@ -105,6 +106,9 @@ NAME_MAX = 48
 KEY_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$")
 PREFIX_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ASK_SENDER = "sala-bg-agents"       # the job's own label on the board item and on the report (a script's label, never a session's name)
+ALERT_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bgagents-alert.sh")
+VM_REFUSAL = "not open to a VM's board token"     # the server's [403] to `message` from a VM (lib/common.sh alert_message)
+JOB, JOB_CLOSED = "job alert ", "job alert closed"     # raised_item where the report went as a job alert: `job alert <unit>`
 ERROR_MAX = 300                     # the longest real error a report carries; an owner's board item carries 160
 SUBJECT_MAX = 80
 BRACKET_RE = re.compile(r"^\[[A-Za-z0-9._-]+\] $")
@@ -691,6 +695,28 @@ def attempt(cfg, key, prefix, e, now, log, led):
     return False
 
 
+# ---- the job alert: the report of a machine that may send no message -------------------------------------------------------------
+
+def vm_refused(text):
+    return any(l.startswith("[403]") and VM_REFUSAL in l for l in text.splitlines())
+
+
+def job_alert(verb, key, timeout):
+    """lib/bgagents-alert.sh `file|over KEY` -> (rc, stdout, stderr)."""
+    return run_split(["bash", ALERT_SH, verb, key], timeout)
+
+
+def job_open(e):
+    return e["raised_item"].startswith(JOB) and e["raised_item"] != JOB_CLOSED
+
+
+def cause_cleared(cfg, key, e):
+    """Of a project off the want list: nothing is pending for it, or its agent is live and placed (a pending one is off the list because its agent is on the map)."""
+    if not pending(e):
+        return True
+    return alive_state(cfg, e["agent"]) is True and read_back(dict(cfg, place_wait=0), e["agent"], key)[0] == 0
+
+
 # ---- the board item for a project it cannot start --------------------------------------------------------------------------------
 
 def needs_item(e, cfg):
@@ -905,15 +931,31 @@ def raise_item(cfg, key, e, now, log, led, dry, lock=None, known=True):
             item = cfg["report_to"]
             if rc != 0:
                 why = "exit %d: %s" % (rc, last_line(err or out, 120))
+                if vm_refused(out + "\n" + err):
+                    if lock:
+                        lock.release()
+                    try:
+                        jrc, jout, _ = job_alert("file", key, cfg["raise_timeout"])
+                    finally:
+                        held = lock.retake() if lock else True
+                    if not held:
+                        log.say("raise", "%s needed: %s (the ledger is locked by another process; the job alert may be filed and the next try joins it)" % (noun, key))
+                        return False
+                    if jrc == 0:
+                        item, why = JOB + last_line(jout, 120), ""
     cur = Ledger(led.path, False)       # the entry as it is on disk now: a reset (or another run) may have changed it during the call
     ce = cur.projects.get(key)
     if ce is None or ce["raise_token"] != token:
+        if item.startswith(JOB):
+            job_alert("over", key, cfg["raise_timeout"])      # no entry holds it any more: closed here
         log.say("raise", "%s: the record was reset while the %s was being %s%s; the result is not recorded" % (key, noun, "filed" if ask_mode else "sent", " (%s %s)" % ("item" if ask_mode else "sent to", item) if not why else ""))
         return None
     if ce["raising_by"] != by:
         log.say("raise", "%s: another %s of this %s took over while this one was in flight (its window ran out); this result is not recorded%s" % (key, "filing" if ask_mode else "sending", noun, "" if why else " (%s %s)" % ("item" if ask_mode else "sent to", item)))
         return None
     if not ce["raised"] and (not needs_item(ce, cfg) or ce["started_at"] != snap["started_at"]):
+        if item.startswith(JOB):
+            job_alert("over", key, cfg["raise_timeout"])
         ce["raising_at"], ce["raising_by"] = 0, ""      # recovered while the item was filed (another run started the agent): no failure, no back-off, no item for a project that is running
         cur.save()
         log.say("raise", "%s: the project is no longer stuck (it started while the %s %s); nothing is recorded" % (key, noun, ("was being filed" if not why else "was being filed and the filing failed") if ask_mode else ("was being sent" if not why else "was being sent and the sending failed")))
@@ -1167,6 +1209,10 @@ def one_run(cfg, dry, now, log, lock=None):
             log.say("reset", "%s: off the list for %s: its ledger entry is cleared" % (key, dur_text(now - e["absent_since"])))
             del led.projects[key]
             changed = True
+        elif not dry and job_open(e) and now - e["absent_since"] >= cfg["cooldown"] and cause_cleared(cfg, key, e):
+            if job_alert("over", key, cfg["raise_timeout"])[0] == 0:     # not closed: tried again at the next run
+                e["raised_item"], changed = JOB_CLOSED, True
+                log.say("reset", "%s: its cause has cleared: the job alert is closed" % key)
     if changed:
         led.save()
     if not candidates(rows, led, listed):
@@ -1265,6 +1311,8 @@ def reset_project(cfg, key, dry, now, log):
         return 1
     state = "given up" if given_up(e, cfg) else "retire needed" if e["retire_needed"] else "backing off" if e["next_try"] > now else "not stuck"
     was = "attempts %d, failures %d, %s%s" % (e["attempts"], e["failures"], state, (", board item raised" if cfg["raise_mode"] == "ask" else ", report sent") if e["raised"] else "")
+    if job_open(e) and not dry:
+        job_alert("over", key, cfg["raise_timeout"])      # one that fails is left for `sala watch --tell`
     for f in RESET_FIELDS:
         e[f] = BLANK[f]
     log.say("reset", "%s: %s the ledger entry (was: %s); the next run tries it afresh, the agent's entry on the project is left as it is" % (key, "would clear" if dry else "cleared", was))

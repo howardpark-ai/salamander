@@ -1254,8 +1254,8 @@ _alert_job_call() {  # <job-failed|job-ok> <args…> → the client's exit code,
     local c; c=$(stackshot_client) || { ALERT_OUT="no stackshot client on this machine"; return 1; }
     ALERT_OUT=$(timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" "$@" </dev/null 2>&1)
 }
-alert_job() {  # <question|promise> <session> → 0 filed (ALERT_UNIT), 1 not (logged)
-    local key f unit="" now at host project rc
+alert_job() {  # <kind> <session or name> [<project>] → 0 filed (ALERT_UNIT), 1 not (logged)
+    local key f unit="" now at host project="${3:-}" rc
     _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
     { IFS= read -r unit < "$f"; } 2>/dev/null || :
     _now_r now; [ -n "$unit" ] || unit="sala-$1.${key:0:60}.$now"
@@ -1263,7 +1263,7 @@ alert_job() {  # <question|promise> <session> → 0 filed (ALERT_UNIT), 1 not (l
     # written before the call: one that is cut off may have arrived, and must still be closed
     mkdir -p "${f%/*}" && printf '%s\n' "$unit" > "$f" ||
         { _alert_log "job alert about $2 not filed: ${f%/*} cannot be written"; return 1; }
-    retire_project_of "$2"; project=$RETIRE_PROJ
+    [ -n "$project" ] || { retire_project_of "$2"; project=$RETIRE_PROJ; }
     local word='[A-Za-z0-9][A-Za-z0-9._-]{0,59}'   # the server's own shape of a project
     [[ $project =~ ^$word(/$word){0,2}$ ]] || project=${SALA_JOB_ALERT_FALLBACK:--}
     _hostname_r host
@@ -1273,7 +1273,7 @@ alert_job() {  # <question|promise> <session> → 0 filed (ALERT_UNIT), 1 not (l
         { _alert_log "job alert about $2 not filed (exit $rc): $(_lastline "${ALERT_OUT:0:300}")"; return 1; }
     _alert_log "job alert about $2 filed as $unit (project $project): $(_lastline "${ALERT_OUT:0:200}")"
 }
-alert_job_over() {  # <question|promise> <session> — what the alert was about has ended; nothing when none was filed
+alert_job_over() {  # <kind> <session or name> — what the alert was about has ended; nothing when none was filed
     local key f now; _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
     [ -e "$f" ] || return 0; _now_r now; mv -f "$f" "$f.$now.over"
 }
@@ -1296,7 +1296,7 @@ _alert_waits() {  # <session key, 60 characters at most> → 0 when the stuck wa
 alert_job_drop() {  # <session> — retired or gone from this machine: nothing here will see its question or promise end
     alert_job_over question "$1"; alert_job_over promise "$1"
 }
-alert_job_flush() {  # [<question|promise> <session>] → job-ok for what is over (all, or that one's); 1: not all sent
+alert_job_flush() {  # [<kind> <session or name>] → job-ok for what is over (all, or that one's); 1: not all sent
     local f unit at host now iso rc=0 key="" glob="*"
     if [ $# = 2 ]; then _key_r key "$2"; glob="$1.${key:0:60}.*"; fi
     for f in "$SALA_STATE_DIR"/alert-jobs/$glob.over; do

@@ -29,6 +29,7 @@
 #   dry       --dry-run decides and writes, lists and starts nothing
 #   status    the ledger, one line a project, times in SALA_TZ
 #   ledger    mode 600, a crash between the temporary file and the rename leaves the old whole file, a crash mid-attempt leaves the attempt counted
+#   vm        a refused report (a VM's board token may send no message) is filed as a job alert and closed when its cause clears
 #   mandate   the default line (the owner's name from SALA_OWNER_NAME), an override, a bad override refused
 # Usage: bash tests/bgagents.sh   (exit 0 = pass; a few seconds)
 set -u
@@ -1141,6 +1142,85 @@ reset; printf '%s\n' "$KEY example example-main" > "$T/list.txt"; export SALA_BG
 unset SALA_BGAGENTS_SENDER
 reset; printf '%s\n' "$KEY example example-main" > "$T/list.txt"; export SALA_BGAGENTS_LEDGER=$T/elsewhere/ledger.json; run; [ -f "$T/elsewhere/ledger.json" ] && [ "$(stat -c %a "$T/elsewhere/ledger.json")" = 600 ] && [ ! -e "$L" ] && ok "SALA_BGAGENTS_LEDGER moves the ledger (mode 600)" || bad "ledger path"
 unset SALA_BGAGENTS_LEDGER
+
+# -- a VM's board token may send no message: the report is filed as a job alert -------------------------------------------------------------
+# A stub server answers 403 to `message`, as the server does to a VM's board token; job-failed and job-ok are accepted. The server ends by itself
+# when $T/srv.stop appears (or after two minutes), so nothing is signalled.
+cat > "$T/srv.py" <<'PYSRV'
+import http.server, json, os, sys, time
+T = sys.argv[1]
+def read(name, other):
+    try:
+        return open(os.path.join(T, name)).read().strip()
+    except OSError:
+        return other
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        argv = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        with open(os.path.join(T, "srv.calls"), "a") as f:
+            f.write(json.dumps(argv) + "\n")
+        msg = argv[0] == "message"
+        code = int(read("msg.code" if msg else "job.code", "403" if msg else "200"))
+        body = read("msg.why", "Refused: this call is not open to a VM's board token.") if code != 200 else "ok"
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(body.encode())
+    def log_message(self, *a):
+        pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+s.timeout = 0.2
+with open(os.path.join(T, "srv.port.tmp"), "w") as f:
+    f.write(str(s.server_port))
+os.replace(os.path.join(T, "srv.port.tmp"), os.path.join(T, "srv.port"))
+end = time.time() + 120
+while time.time() < end and os.path.isdir(T) and not os.path.exists(os.path.join(T, "srv.stop")):
+    s.handle_request()
+PYSRV
+cat > "$T/vmclient.py" <<'PYCLI'
+import json, os, sys, urllib.error, urllib.request
+port = open(os.path.join(os.path.dirname(__file__), "srv.port")).read()
+op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+try:
+    print(op.open("http://127.0.0.1:%s/" % port, json.dumps(sys.argv[1:]).encode(), 10).read().decode())
+except urllib.error.HTTPError as e:
+    sys.exit("[%d] %s" % (e.code, e.read().decode()))
+PYCLI
+python3 -I "$T/srv.py" "$T" & SRV=$!
+await_file "$T/srv.port" 100 || bad "the stub server did not start"
+export SALA_BGAGENTS_RAISE=report SALA_BGAGENTS_REPORT_TO=alpha-builder SALA_BGAGENTS_REPORT_CMD="python3 $T/vmclient.py message" SALA_STACKSHOT_CLIENT=$T/vmclient.py
+export SALA_BGAGENTS_MAX_ATTEMPTS=1
+jobs_of() { python3 -c 'import json,sys
+for l in open(sys.argv[1]):
+    a = json.loads(l)
+    if a[0] == sys.argv[2]: print(" ".join(a[1:]))' "$T/srv.calls" "$1" 2>/dev/null; }
+njobs() { jobs_of "$1" | grep -c .; }
+vreset() { reset; rm -f "$T/srv.calls" "$T/msg.code" "$T/msg.why" "$T/job.code"; printf '%s\n' "$KEY example example-main" > "$T/list.txt"; echo 403 > "$T/post.mode"; }
+vreset; run
+read -r unit host at project < <(jobs_of job-failed)
+[ "$RC" = 0 ] && [ "$(njobs message)" = 1 ] && [ "$(njobs job-failed)" = 1 ] && [[ $unit == sala-bgagent.projects_example.[0-9]* ]] && [ "$host" = "$(cat /proc/sys/kernel/hostname)" ] && [ "$project" = "$KEY" ] &&
+    ok "VM: a refused report is filed as one job alert: unit, machine, time and project, no text" || bad "vm report: rc=$RC [$OUT] $(cat "$T/srv.calls")"
+[ "$(led $KEY raised)" = True ] && [ "$(led $KEY raised_item)" = "job alert $unit" ] && ok "VM: the ledger keeps the report as out" || bad "vm ledger: $(cat "$L")"
+NOW=$((N0+100)) run
+[ "$(njobs job-failed)" = 1 ] && [ "$(njobs message)" = 1 ] && [ "$(njobs job-ok)" = 0 ] && ok "VM: the same cause is not told again, and stays open" || bad "vm repeat: $(cat "$T/srv.calls")"
+run --reset "$KEY"
+[ -n "$unit" ] && [ "$(jobs_of job-ok | cut -d' ' -f1)" = "$unit" ] && ok "VM: --reset closes the job alert" || bad "vm reset: [$OUT] $(cat "$T/srv.calls")"
+# the project leaving the list closes it, once, and a close that fails is tried again
+vreset; run; : > "$T/list.txt"; NOW=$((N0+100)) run
+[ "$(njobs job-ok)" = 0 ] && ok "VM: off the list for less than the cooldown: still open" || bad "vm early close"
+echo 500 > "$T/job.code"; NOW=$((N0+1000)) run; rm -f "$T/job.code"; NOW=$((N0+1100)) run; NOW=$((N0+1200)) run
+[ "$(njobs job-ok)" = 2 ] && [ "$(led $KEY raised_item)" = "job alert closed" ] && ok "VM: off the list for the cooldown: closed; a failed close is tried again, then no more calls" || bad "vm clear: $(cat "$T/srv.calls") $(cat "$L")"
+# an agent this job listed is off the list because it is on the map: open until its session is live and placed
+vreset; echo ok > "$T/post.mode"; echo fail > "$T/spawn.mode"; run; : > "$T/list.txt"; NOW=$((N0+100)) run; NOW=$((N0+1000)) run
+[ "$(njobs job-failed)" = 1 ] && [ "$(njobs job-ok)" = 0 ] && ok "VM: a listed agent whose pane never started stays open off the list" || bad "vm pending: $(cat "$T/srv.calls") $(cat "$L")"
+echo "$NAME" > "$T/alive.txt"; NOW=$((N0+1100)); SALA_BGAGENTS_NOW=$NOW python3 "$T/place.py" "$NAME" --project "$KEY"; run
+[ "$(njobs job-ok)" = 1 ] && ok "VM: closed once the agent is live and placed" || bad "vm started: [$OUT] $(cat "$T/srv.calls")"
+# any other refusal files nothing: the report is retried as before
+vreset; echo "Refused: the project is hidden" > "$T/msg.why"; run
+[ "$RC" = 1 ] && [ "$(njobs job-failed)" = 0 ] && [ "$(led $KEY raised)" = False ] && ok "another 403 files no job alert" || bad "vm other 403: rc=$RC [$OUT]"
+vreset; echo 200 > "$T/msg.code"; run
+[ "$RC" = 0 ] && [ "$(njobs job-failed)" = 0 ] && [ "$(led $KEY raised_item)" = alpha-builder ] && ok "a machine that may message: the message alone" || bad "vm permitted: rc=$RC [$OUT]"
+: > "$T/srv.stop"; wait "$SRV"
+unset SALA_STACKSHOT_CLIENT; export SALA_BGAGENTS_REPORT_CMD=$T/bin/report SALA_BGAGENTS_MAX_ATTEMPTS=5
 
 # -- the help and the entry ----------------------------------------------------------------------------------------------------------------------
 $S --help > "$T/h" 2>&1; rc=$?; [ "$rc" = 0 ] && grep -q '^usage: sala bg-agents' "$T/h" && grep -q 'SALA_BGAGENTS_MAX_LOAD' "$T/h" && ok "--help prints the usage (exit 0)" || bad "help rc=$rc"

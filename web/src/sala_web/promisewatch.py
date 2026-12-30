@@ -176,7 +176,7 @@ def settle_alerts(root: Path, name: str, now_ms: int, over=send_over) -> None:
         return
     try:
         code = over(name)
-    except Exception as e:      # noqa: BLE001 - tried again, as a failed exit is
+    except Exception as e:      # tried again, as a failed exit is
         log.warning("promise: alert of %s not closed: %s", name, type(e).__name__)
         code = -1
     if code:
@@ -194,7 +194,7 @@ def settle_all(root: Path, now_ms: int, over=send_over) -> None:
     for _, r in PM.entries(root):
         alert = r.get("alert") or {}
         if alert.get("state") and not alert.get("over") and r.get("state") != PM.OPEN:
-            names.add((SR.find(rows, r.get("sid")) or {}).get("name") or r.get("session"))
+            names.add((SR.find(rows, r.get("sid") or "") or {}).get("name") or r.get("session"))
     for name in sorted(n for n in names if n):
         settle_alerts(root, name, now_ms, over)
 

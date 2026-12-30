@@ -131,6 +131,7 @@ check "neither: '-'; a name is cut to safe characters" \
 # when a job-ok is held, and what follows a session (lib/common.sh _alert_job_held, alert_job_rename, alert_job_drop)
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 left() {  # <state lines…> -- <alert-jobs file=unit…> → the files left, then the units a job-ok was sent for
+    # shellcheck source=/dev/null
     ( . "$LIB_COMMON"; SALA_STATE_DIR=$T/held; rm -rf "$T/held"; mkdir -p "$T/held/alert-jobs"; : > "$T/jobs"
       while [ "$1" != -- ]; do echo "$1" >> "$T/held/stuck.state"; shift; done; shift
       for kv in "$@"; do echo "${kv#*=}" > "$T/held/alert-jobs/${kv%%=*}"; done

@@ -110,6 +110,19 @@ session runs `sala bg-agents --reset <key>`, which clears all of it (attempts, f
 exits 1, and is tried again after the project's own back-off with the same report id; the client's `message` verb has no request id of its own, so a report that was delivered although its answer was lost can arrive twice,
 and the shared id shows it is the same report. `--dry-run` sends nothing: it says `would report to <session>`. No subject prefix is read and no question is filed.
 
+### A VM's board token: the report is filed as a job alert
+
+The server lets a VM's board token send no message. Only for that answer (`[403] ... not open to a VM's board token`) the
+report goes as `client.py job-failed` for the unit `sala-bgagent.<project key>.<epoch>` (every byte but `A-Za-z0-9_-`
+turned to `_`), with this machine's name, the time and the project key; none of the report's text. The ledger keeps
+`raised_item` as `job alert <unit>`, and the project is then left alone like a reported one. A server that knows no such
+unit treats it as a failed job and opens its item after its grace period.
+
+`client.py job-ok` closes it: on `--reset`, or once the project has been off the want list for the cooldown with nothing
+pending for it (for an agent still pending: its session is live and placed). A close that fails is tried again at the next
+run; after a `--reset`, only by `sala watch --tell`, so with the stuck watch off that item is closed by hand.
+What to do about it is this page: read `sala bg-agents --status` on the machine named, fix the cause, `--reset` the key.
+
 ### The old route: `SALA_BGAGENTS_RAISE=ask`
 
 With `SALA_BGAGENTS_RAISE=ask` (the default is `report`) the job raises ONE board item for the owner instead, as before the report existed, and the rest of this section describes that route. Everything in it that
