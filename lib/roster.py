@@ -24,7 +24,7 @@ A roster that cannot be read therefore never refuses what the record allows. The
 gives as the board's own front or back agent (own_side): such a name is on no project, and is not listed on one while the roster cannot confirm it.
 
 Command line: `python3 -I roster.py board-front [PAGE KEY]` prints the board front's name, or nothing; `board-of SESSION` prints the board that
-session is on when it is not the default one, or nothing. Standard library only."""
+session is on when it is not the default one, or nothing; `board-back SESSION` prints "<that board>|<its back agent>". Standard library only."""
 import json
 import os
 import re
@@ -209,6 +209,15 @@ class Seats:
         fields = d.get("fields")
         return next((side for side in ("front", "back") if isinstance(fields, dict) and fields.get(side) == name), ""), ""
 
+    def board_back(self, name):
+        """The back agent of session NAME's own board -> (board, agent, why). BOARD is "" for the default board; AGENT is "" when that
+        board's record names none, or when the roster cannot be read (WHY)."""
+        board = self.board_of(name)
+        d, why = self._read(board)
+        fields = d.get("fields") if d is not None else None
+        got = fields.get("back") if isinstance(fields, dict) else None
+        return board, got if isinstance(got, str) else "", why
+
     def kept_side(self, name):
         """The side the last roster kept on this machine gives NAME, whatever its age: stackshot's last live answer or the file copy, the newer one. "" when it names others, or none is kept."""
         paths = [p for p in (os.path.join(SR.default_state_dir(), "record-live", "roster.json"), SR.default_fallback("roster")) if os.access(p, os.R_OK)]
@@ -283,13 +292,18 @@ def _main(argv):
     if len(argv) == 2 and argv[0] == "board-of":
         print(Seats("board_of").board_of(argv[1]))
         return 0
+    if len(argv) == 2 and argv[0] == "board-back":   # 0 "BOARD|AGENT" on stdout, 3 none named, 1 cannot answer
+        board, agent, why = Seats("board_back").board_back(argv[1])
+        if agent:
+            print("%s|%s" % (board, agent))
+        return 0 if agent else 1 if why else 3
     if len(argv) == 2 and argv[0] in ("board-side", "board-own"):   # 0 the side on stdout, 3 not named, 1 cannot answer (why)
         seats = Seats("board_side")
         side, why = (seats.own_side if argv[0] == "board-own" else seats.board_side)(argv[1])
         print(side or why)
         return 0 if side else 1 if why else 3
     if not argv or argv[0] != "board-front" or len(argv) > 2:
-        print("usage: roster.py board-front [PAGE KEY] | board-of SESSION | board-side SESSION | board-own SESSION", file=sys.stderr)
+        print("usage: roster.py board-front [PAGE KEY] | board-of SESSION | board-back SESSION | board-side SESSION | board-own SESSION", file=sys.stderr)
         return 2
     print(Seats("one_front").board_front(argv[1] if len(argv) > 1 else ""))
     return 0
