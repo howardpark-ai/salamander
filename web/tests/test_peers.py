@@ -587,11 +587,9 @@ def test_words_that_are_not_plain_text_are_refused_on_both_ends(tmp_path, monkey
     assert r.status_code == 400, r.text
 
 
-# each of / ! # first, behind spaces, opening a longer message and opening a later line: only the request of the admin
-# the VM's own setting names may send these, and not to the chat session
-SIGN_LINES = [
-    line for s in "/!#" for line in (f"{s}go", f"   {s}go", f"{s}go\nand then this", f"words first\n  {s}go")
-]
+# each of / ! # first, behind spaces and opening a longer message: a session that is not the chat takes these from the
+# request of the admin the VM's own setting names, and from nobody else. The chat session takes them as words
+SIGN_LINES = [line for s in "/!#" for line in (f"{s}go", f"   {s}go", f"{s}go\nand then this")]
 NOT_THERE = "99999999-0000-0000-0000-000000000000"  # passes the words' check, then types nothing
 
 
@@ -609,7 +607,7 @@ def signed_in(monkeypatch, who: str) -> dict:
 @pytest.mark.parametrize("text", SIGN_LINES)
 @pytest.mark.parametrize("who, status", [
     ("admin", 409), ("second-owner", 400), ("no-admin-set", 400), ("admin-empty", 400), ("key-alone", 400),
-    ("another-account", 403), ("chat-session", 400),
+    ("another-account", 403), ("chat-session", 409),
 ])
 def test_a_sign_line_is_taken_from_the_signed_in_admin_alone(tmp_path, monkeypatch, text, who, status):
     monkeypatch.setenv("SALA_PEER_SEND", "on")
@@ -639,12 +637,44 @@ def test_a_held_sign_line_is_taken_as_on_this_machine_from_the_admin_alone(tmp_p
     r = vm.post("/api/outbox/ada", headers=headers, json={"text": text})
     if who == "another-account":
         assert r.status_code == 403, r.text
+    elif who == "chat-session":
+        assert r.status_code == 409, r.text
     elif who != "admin":
-        assert (r.status_code, r.json()["error"]) == (400, "a line may not start with ! / # or &")
+        assert (r.status_code, r.json()["error"]) == (400, "the text may not start with ! / # or &")
     elif text.lstrip().startswith("!"):   # never held, on this machine either: the page sends it at once
         assert (r.status_code, r.json()["bang"]) == (400, True)
     else:
         assert r.status_code == 409, r.text
+
+
+# a sign that is not the first thing of the message is plain text to the program: alone on a later line, opening one,
+# and in the middle of one
+LATER = [
+    text for s in "!/#&"
+    for text in (f"words first\n{s}go", f"words first\n\n  {s}go\nlast", f"words first\n{s}", f"say {s}go here")
+]
+
+
+@pytest.mark.parametrize("text", LATER)
+def test_a_sign_past_the_start_refuses_nothing(text):
+    assert PG.typed_refused(text) is None
+
+
+@pytest.mark.parametrize("text", [t for s in "!/#&" for t in (s, f"{s}go", f"  {s}go", f"\n\t{s}go", f"{s}go\nmore")])
+def test_a_message_that_starts_with_a_sign_is_refused_unless_this_machine_types_it_as_words(text):
+    assert PG.typed_refused(text) == "the text may not start with ! / # or &"
+    assert PG.typed_refused(text, chat=True) is None
+
+
+@pytest.mark.parametrize("text", LATER)
+def test_another_machine_s_message_with_a_later_sign_is_taken(tmp_path, monkeypatch, text):
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    (tmp_path / "k").write_text(PEER_KEY)
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "k"))
+    r = TestClient(make_app(tmp_path / "vm", [(SID, "x")])).post(
+        f"/api/s/{os.getpid()}/send", headers=KEYED, json={"text": text, "sessionId": NOT_THERE}
+    )
+    assert r.status_code == 409, r.text    # past the words' check: that session is not there
 
 
 def test_an_owner_who_is_not_the_admin_still_sends_words(tmp_path, monkeypatch):

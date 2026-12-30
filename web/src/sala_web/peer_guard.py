@@ -57,9 +57,8 @@ CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for anothe
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
 LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
 TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
-# a line that opens with one of these is a command of the program and not words to the session: a shell command, a
-# settings command, a memory
-# write, a task sent elsewhere
+# a message that opens with one of these is a command of the program and not words to the session: a shell command, a
+# settings command, a memory write, a task sent elsewhere. On a later line it is plain text, so the start alone is judged
 _COMMAND_MARKS = ("!", "/", "#", "&")
 _SIGNS = ("!", "/", "#")  # of those, what the admin types on a session's page as on this machine's own (commands_ok)
 # alone at the prompt, the program takes these as its exit command
@@ -141,7 +140,7 @@ CHAT_VIEW: dict[tuple[str, str], tuple[str, ...]] = {
 }
 CHAT.update({asked: Route("json", asked[0] == "POST") for asked in CHAT_VIEW})
 OWNERS_ENV = "SALA_PEER_OWNER_EMAILS"  # who the asking machine's signed-in account must be; else SALA_OWNER_EMAILS
-# the one address whose ! / # lines are taken, of those OWNERS_ENV lets in; unset or empty: nobody's
+# the one address whose ! / # commands are taken, of those OWNERS_ENV lets in; unset or empty: nobody's
 ADMIN_ENV = "SALA_PEER_ADMIN_EMAIL"
 
 log = logging.getLogger("sala_web.peer_guard")
@@ -166,14 +165,16 @@ def local_only() -> bool:
 
 
 def commands_ok(scope: Scope, session) -> bool:
-    """Whether a peer's message to `session` may open a line with ! / or #, as one typed on this machine may: only the
+    """Whether a peer's message to `session` may start with ! / or #, as one typed on this machine may: only the
     signed-in admin's request (peer_admin), and never to the chat session."""
     return scope.get(ADMIN_MARK) is True and not SR.may_be_chat(session, chat_session())
 
 
-def typed_refused(text: str, longest: int = TYPED_MAX, commands: bool = False) -> str | None:
+def typed_refused(text: str, longest: int = TYPED_MAX, commands: bool = False, chat: bool = False) -> str | None:
     """Why `text` may not be typed into a session from another machine, or None. A caller passes TEXT_MAX as `longest`
-    only for a request the guard took with the owner's address (CHAT). `commands`: commands_ok's answer."""
+    only for a request the guard took with the owner's address (CHAT). `commands`: commands_ok's answer. `chat`:
+    SR.may_be_chat as this machine judges it, never as the asker says: sendcore.py asks the same and types such a
+    message behind its mark (slashesc.py), so no sign refuses it."""
     if not text.strip():
         return "nothing to send"
     if len(text) > longest:
@@ -191,8 +192,8 @@ def typed_refused(text: str, longest: int = TYPED_MAX, commands: bool = False) -
     if text.strip().isdigit():  # a lone number can answer a prompt that appears as it is typed
         return "a number alone is not sent"
     marks = tuple(m for m in _COMMAND_MARKS if not (commands and m in _SIGNS))
-    if any(line.lstrip().startswith(marks) for line in text.split("\n")):
-        return "a line may not start with ! / # or &"
+    if not chat and text.lstrip().startswith(marks):
+        return "the text may not start with ! / # or &"
     if text.strip().lower() in _EXIT_WORDS:
         return "that word ends the session"
     return None

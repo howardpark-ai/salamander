@@ -469,10 +469,12 @@ A second machine of the same person can read this one's session list and chats w
 
 With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain text (`web/docs/spec/peers.md`, *Typing*); off by default.
 
-Where this machine also serves another one its chats and terminal (`SALA_PEER_CHAT=on`), a message from that page may open a line with
-`!`, `/` or `#` only when the account signed in there is the one address `SALA_PEER_ADMIN_EMAIL` names here, and never to the chat session.
-Unset or empty, such a line is refused for everyone, the other owners this machine lets in included. Set it in this machine's sala config
-(on a member install: by hand, outside the member install block).
+A message from another machine may not start with `!`, `/`, `#` or `&`; on a later line those are plain text and refuse nothing. A message
+to the chat session is taken whatever it starts with, and typed so that it is words: this machine decides which session that is. Where this
+machine also serves another one its chats and terminal (`SALA_PEER_CHAT=on`), a message from that page to any other session may start with
+`!`, `/` or `#` only when the account signed in there is the one address `SALA_PEER_ADMIN_EMAIL` names here. Unset or empty, such a message
+is refused for everyone, the other owners this machine lets in included. Set it in this machine's sala config (on a member install: by
+hand, outside the member install block).
 
 With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
 `GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in

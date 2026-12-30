@@ -110,7 +110,7 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
             if attached and not body["text"].strip():
                 body["text"] = ""      # attachments alone: nothing else is typed
             elif refused := typed_refused(body["text"], TEXT_MAX if chat_on() else TYPED_MAX,
-                                          commands_ok(request.scope, s)):
+                                          commands_ok(request.scope, s), SR.may_be_chat(s, chat_session())):
                 return _err(400, refused)
             # a send id already seen is answered from its record below, whatever the session does now: the first try's
             # own words may be what opened the dialog, and "nothing typed" would be false
@@ -119,7 +119,7 @@ def routes(st, state_dir, session, upload_path, duplicate, send_locked, line_pat
                 return stopped
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
         if peer and SR.may_be_chat(s, chat_session()):
-            text = slashesc.unescape(text)    # marked by the asker to pass the guard; send_locked marks it again
+            text = slashesc.unescape(text)    # an asker may have marked it (front.py); send_locked marks it again
         names = body.get("uploads") or []
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             return _err(400, "bad upload names")

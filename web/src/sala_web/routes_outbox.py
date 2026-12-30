@@ -82,12 +82,13 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(400, "an uploaded file is missing", why="fileMissing")
         if not text.strip() and not paths:
             return _err(400, "nothing to send")
-        words = typed_refused(text, TEXT_MAX, commands) if peer and text.strip() else None
+        chat = SR.may_be_chat(s, chat_session())
+        words = typed_refused(text, TEXT_MAX, commands, chat) if peer and text.strip() else None
         if peer and (refused := attached_refused(names) or words):
             return _err(400, refused)
-        if SR.may_be_chat(s, chat_session()):
-            # every line of it is words (sendcore.py marks them as they are typed). An asking machine marked it to pass
-            # the guard above: what is held, stored and shown is the text without the marks
+        if chat:
+            # every line of it is words (sendcore.py marks them as they are typed). An asking machine may have marked
+            # it (front.py): what is held, stored and shown is the text without the marks
             text = slashesc.unescape(text)
         elif text.lstrip().startswith(T.SHELL):
             return JSONResponse({"ok": False, "bang": True, "error": "a ! command is never held; it goes to the pane now or not at all (api/s/<pid>/send)"}, status_code=400)

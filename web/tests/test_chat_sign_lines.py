@@ -12,16 +12,24 @@ from helpers_outbox_send import NAME, env, until  # noqa: F401  (env is a fixtur
 from sala_web import outbox as OB
 from sala_web import peer_guard as PG
 from sala_web import slashesc
+from sala_web import transcript as TR
 
 MARK = chr(0x2800)
 SID = "11111111-2222-3333-4444-555555555555"
 SIGNS = ("!", "/", "#", "&")
-SHAPES = ("  {}demo", "{}demo alpha\nmore words", "some words\n  {}demo beta\nlast words")
+SHAPES = ("  {}demo", "{}demo alpha\nmore words", "some words\n  {}demo beta\nlast words",     # start, later line
+          "{}", "some words {} demo gamma")                                                     # alone, in the middle
 TEXTS = [shape.format(sign) for sign in SIGNS for shape in SHAPES]
 
 
 def marked(text: str) -> str:
     return "\n".join(MARK + line if line.lstrip().startswith(SIGNS) else line for line in text.split("\n"))
+
+
+def taken_as_commands(prompts: list[str]) -> list[str]:
+    """The prompts Claude Code would run rather than read: those that begin with a sign, blanks aside. It judges the
+    start of a prompt alone (seen on 2.1.358)."""
+    return [p for p in prompts if p.lstrip().startswith(SIGNS)]
 
 
 @pytest.fixture
@@ -38,6 +46,8 @@ def test_the_marked_text_passes_the_guard_and_reads_back_word_for_word(text):
     assert slashesc.unescape(typed) == text
     assert slashesc.escape(typed) == typed
     assert OB.norm_text(typed) == OB.norm_text(text)
+    shown = TR._user_text_block(typed)     # what the page shows of it
+    assert (shown["kind"], shown["text"]) == ("text", text.strip())
 
 
 def test_every_line_break_starts_a_line():
@@ -60,6 +70,7 @@ def test_a_chat_line_from_the_outbox_is_typed_as_words(chat, text):
     assert r.status_code == 200, r.text
     assert until(lambda: chat.pane.submitted), chat.states()
     assert chat.pane.submitted == [marked(text)]
+    assert taken_as_commands(chat.pane.submitted) == []
     assert [m["text"] for m in chat.msgs()] in ([text], [text.strip()])
 
 
@@ -68,6 +79,7 @@ def test_a_direct_send_to_the_chat_session_is_typed_as_words(chat, text):
     r = chat.client.post(f"/api/s/{chat.pid}/send", json={"text": text})
     assert r.status_code == 200, r.text
     assert chat.pane.submitted == [marked(text)]
+    assert taken_as_commands(chat.pane.submitted) == []
 
 
 @pytest.mark.parametrize("text", TEXTS)
@@ -76,6 +88,7 @@ def test_another_session_takes_the_line_as_typed(env, monkeypatch, text):
     r = env.client.post(f"/api/s/{env.pid}/send", json={"text": text})
     assert r.status_code == 200, r.text
     assert env.pane.submitted == [text]
+    assert taken_as_commands(env.pane.submitted) == ([text] if text.lstrip().startswith(SIGNS) else [])
 
 
 def test_another_session_s_bang_is_still_never_held(env, monkeypatch):
