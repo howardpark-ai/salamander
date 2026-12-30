@@ -1,4 +1,4 @@
-"""A session moved into a linked VM keeps on the page what it had: its saved place, its unread count, its picture,
+"""A session moved into a linked VM keeps on the page what it had: its saved place, its unread count,
 its draft and held words, and its project group. Never another session's under the same name. All values invented."""
 
 from __future__ import annotations
@@ -142,8 +142,8 @@ def test_a_peer_s_read_keeps_the_first_read_marker_so_a_later_reply_counts(tmp_p
 NODE = r"""
 const src = require('fs').readFileSync(process.argv[1], 'utf8');
 const words = src.split('// <moved-words>')[1].split('// </moved-words>')[0];
-const { orderKey, pictureName, carryMoved } =
-  new Function(words + 'return { orderKey, pictureName, carryMoved };')();
+const { orderKey, carryMoved } =
+  new Function(words + 'return { orderKey, carryMoved };')();
 const data = { 'd.ada': 'typed', 'd.old-ada': 'older',
   held: JSON.stringify({ bea: { msgs: [] },
     ada: { op: '1', msgs: [{ text: 'held one', images: [{ name: '/u/1.png', fileName: 'a.png' }] }] } }) };
@@ -157,13 +157,11 @@ const open = run('ada');
 const afterOpen = { ...data };
 const got = run(null);
 console.log(JSON.stringify({ open, afterOpen, got, data,
-  keys: [orderKey(moved), orderKey({ name: 'bea@vm', agentId: 'id2@vm' }), orderKey({ name: 'cy' })],
-  pics: [pictureName({ ada: 1 }, 'ada@vm', moved), pictureName({ ada: 1 }, 'ada@vm', { name: 'ada@vm' }),
-         pictureName({ ada: 1, 'ada@vm': 2 }, 'ada@vm', moved)] }));
+  keys: [orderKey(moved), orderKey({ name: 'bea@vm', agentId: 'id2@vm' }), orderKey({ name: 'cy' })] }));
 """
 
 
-def test_the_page_s_saved_place_picture_and_words_follow_a_moved_row():
+def test_the_page_s_saved_place_and_words_follow_a_moved_row():
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
@@ -171,7 +169,6 @@ def test_the_page_s_saved_place_picture_and_words_follow_a_moved_row():
     out = subprocess.run(run, capture_output=True, text=True, check=True).stdout
     got = json.loads(out)
     assert got["keys"] == ["id1", "id2@vm", "cy"]
-    assert got["pics"] == ["ada", "ada@vm", "ada@vm"]
     # the composer still belongs to the old name: its draft stays, its held words become a draft of the new one
     assert got["afterOpen"]["d.ada"] == "typed" and got["afterOpen"]["d.ada@vm"] == "held one\n[gone: a.png]\nolder"
     assert got["data"]["d.ada@vm"] == "held one\n[gone: a.png]\nolder\ntyped"

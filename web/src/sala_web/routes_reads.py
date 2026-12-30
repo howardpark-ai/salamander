@@ -190,15 +190,15 @@ def with_projects(scopes: list[dict], rows: list[dict]) -> tuple[list[dict], lis
         key = r["project"]
         group = by_key.get(key)
         if group is None:
-            name = S.session_scope(r["name"])
-            sc = next((x for x in scopes if x["key"] == name), None)
+            scope = S.session_scope(r["name"])
+            sc = next((x for x in scopes if x["key"] == scope), None)
             if sc is None:
-                sc = {"key": name, "title": name, "groups": []}
+                sc = {"key": scope, "title": scope, "groups": []}
                 order = [*SC.names(), S.OTHER_SCOPE]
                 at = next((i for i, x in enumerate(scopes)
-                           if x["key"] not in order or order.index(x["key"]) > order.index(name)), len(scopes))
+                           if x["key"] not in order or order.index(x["key"]) > order.index(scope)), len(scopes))
                 scopes.insert(at, sc)
-            group = by_key[key] = {"key": key, "title": S.project_title(key, name), "scope": name, "sessions": []}
+            group = by_key[key] = {"key": key, "title": S.project_title(key, scope), "scope": scope, "sessions": []}
             sc["groups"].append(group)
             sc["groups"].sort(key=lambda g: (g["title"].lower(), g["key"]))
         group["sessions"].append(r)

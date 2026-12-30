@@ -108,7 +108,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue, remote_rows) -> l
         await run_in_threadpool(st.read_state.annotate, scopes)
         # a VM's row too, asked by the bare name the page holds: its own, or the one it had here before it moved
         far, _ = await remote_rows(request) if refs else ([], {})
-        there = [r for r in far if r["name"] in refs or set(r.get("movedFrom") or ()) & set(refs)]
+        there = [r for r in far if SR.name_in(r["name"], refs) or set(r.get("movedFrom") or ()) & set(refs)]
         here = [r for sc in scopes for g in sc["groups"] for r in g["sessions"]]
         return JSONResponse({"sessions": here + there}, headers={"Cache-Control": "no-store"})
 

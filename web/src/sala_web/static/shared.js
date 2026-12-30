@@ -99,11 +99,9 @@ function applyLaneNames(doc) {
 const viewHref = (view, plain) => { const p = globalThis.SalaAddress && SalaAddress.path(view); return p === "/" ? "./" : typeof p === "string" ? p : plain; };   // "/" (data-pages, a session with no address of its own): the front server's own, so the app's root
 // <moved-words>
 // A row of a VM with `movedFrom` (movedaway.mark_moved) is a session that was here: its saved place is under the bare
-// registry id, and its picture and unsent words may be under the bare names the server lists. No other row has
+// registry id, and its unsent words may be under the bare names the server lists. No other row has
 // `movedFrom`, so a session that shares a name takes nothing.
 const orderKey = (s) => (s.movedFrom ? String(s.agentId).replace(/@[^@]*$/, "") : s.agentId || s.name);
-const pictureName = (pictures, session, row) =>
-  [session, ...((row && row.movedFrom) || [])].find((n) => Object.hasOwn(pictures, n)) || session;
 const keptOf = (store, held) => { try { return JSON.parse(store.getItem(held) || "{}") || {}; } catch { return {}; } };
 // Unsent words kept under an old bare name go to the row's own draft, the held messages among them: a draft is never
 // sent by itself. The draft of `selected` stays where it is (the composer still writes it). Answers the rows that got
