@@ -97,10 +97,60 @@ const SalaHost = (() => {
     return host ? on(seg.join("/") + query, host) : url;
   }
   const tag = (host) => tags.get(host) || host;
-  const api = { bare, hostOf, on, row, path, tag, now: "", here: (url) => on(url, api.now) };
+
+  /* A tap on a session of another machine that meets a restart, here or there, is kept and asked again for KEEP_MS; then its answer stands.
+     Nothing is carried out twice: a write is asked again only when it certainly never arrived, or when its receiver remembers it across a
+     restart. A request marked `poll` comes round by itself and is not held. */
+  const KEEP_MS = 20000, GAPS_MS = [500, 1000, 2000, 3000];
+  const GATEWAY = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
+  // whether a request goes to another machine: it names a host, or it is the chat's and the chat session lives there (the server forwards those)
+  const far = (url) => { const to = path(url); return /[?&]host=/.test(to) || (to.startsWith("api/chat") && api.chatFar()); };
+  // what the receiver answers a second time as it did the first: a read, a read marker, a rendered report, a reply's open (by the reply), a
+  // held message (by its cid), a send (by its sendId, kept on disk there). Not an upload: each one that arrives is stored
+  function repeatable(url, init) {
+    const method = String(init?.method || "GET").toUpperCase(), route = url.split("?")[0];
+    if (method === "GET" || method === "HEAD" || /^api\/(read|chat\/(open|rendered))$/.test(route)) return true;
+    let body;
+    try { body = JSON.parse(String(init.body)); } catch { return false; }
+    return (/^api\/outbox\/[^/]+$/.test(route) && !!body?.cid) || (/^api\/s\/\d+\/send$/.test(route) && !!body?.sendId);
+  }
+  // what a failed answer says of its request: "" it is the answer, "never" nothing of it was carried out, "maybe"
+  async function lost(r) {
+    if (!GATEWAY.has(r.status)) return "";
+    const why = await r.clone().json().then((d) => d?.why, () => undefined);
+    if (why === "unreachable" || why === "version") return "never";
+    return !why || why === "unknown" || why === "refused" ? "maybe" : "";
+  }
+  async function kept(real, url, init) {
+    const until = Date.now() + KEEP_MS, say = init?.waiting || api.opening;
+    let waiting = false, unsure = null;   // a try that may have arrived: its answer is the one to give up with, not a later "nothing was done"
+    try {
+      for (let i = 0; ; i++) {
+        let r, failed = null;
+        try { r = await real.call(window, url, init); } catch (e) { failed = e; }
+        const how = failed ? "maybe" : await lost(r);
+        const gap = GAPS_MS[Math.min(i, GAPS_MS.length - 1)];
+        if (how === "maybe") unsure = unsure || { r, failed };
+        if (!how || (how === "maybe" && !repeatable(url, init)) || Date.now() + gap >= until || init?.signal?.aborted) {
+          const last = how && unsure ? unsure : { r, failed };
+          if (last.failed) throw last.failed;
+          return last.r;
+        }
+        if (!waiting) { waiting = true; say(true); }
+        await new Promise((res) => setTimeout(res, gap));
+      }
+    } finally { if (waiting) say(false); }
+  }
+
+  // chatFar and opening are the page's to say (app.js)
+  const api = { bare, hostOf, on, row, path, tag, far, KEEP_MS, now: "", here: (url) => on(url, api.now), chatFar: () => false,
+    opening: /** @type {(on: boolean) => void} */ (() => {}) };
   if (window.fetch) {
     const real = window.fetch;
-    window.fetch = (input, init) => real.call(window, typeof input === "string" ? path(input) : input, init);
+    window.fetch = (input, /** @type {(RequestInit & { poll?: boolean }) | undefined} */ init) => {
+      const to = typeof input === "string" ? path(input) : input;
+      return typeof to === "string" && !init?.poll && far(to) ? kept(real, to, init) : real.call(window, to, init);
+    };
   }
   return api;
 })();
