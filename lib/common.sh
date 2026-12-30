@@ -1581,6 +1581,11 @@ owner_take() {  # <session> → 0 this machine may start it, its record taken ov
     out=$(owner_py takeover "$1" 2>&1) || { OWNER_WHY=${out##*$'\n'}; return 3; }
     owner_start_ok "$1"
 }
+owner_take_plan() {  # <session> → a dry run of --take-over: 0 when a real run would start it, or would ask stackshot for the record · else as owner_start_ok. Asks for nothing
+    local rc=0
+    owner_start_ok "$1" || rc=$?
+    [ "$rc" = 3 ] && ! move_in_unready "$1" >/dev/null || return "$rc"
+}
 stackshot_client() {  # → the path of stackshot's client (SALA_STACKSHOT_CLIENT, else stackshot/fleet/client.py under SALA_STACKSHOT_DIR, or client.py there on an older checkout), or 1 with nothing
     local c="${SALA_STACKSHOT_CLIENT:-}"
     [ -n "$c" ] || stackshot_prog_r c "${SALA_STACKSHOT_DIR:-}" client

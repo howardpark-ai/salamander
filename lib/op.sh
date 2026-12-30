@@ -15,6 +15,7 @@ unset SALA_MOVE   # a move's own stop (lib/move.sh): never taken from the caller
 #   salamander op sleep --project KEY --from YOU --words "<the owner's words>"   a whole project asleep NOW, front agents with it, with no quiet rule; YOU may be one of its sessions (it sleeps once its turn has ended)
 #   salamander op spawn --auto --item BOARD#N --project KEY --lead NAME --from stackshot-auto   NO words: THE AUTO SPAWN DOOR (below): the stackshot server's scoped engineer for a stalled item; off unless SALA_OP_AUTOSPAWN=on, ssh from SALA_OP_AUTOSPAWN_FROM only
 #   salamander op wake --only NAME… --item NAME#N (or board#N) --from YOU             NO words: a reason on the record (as for revive): resume sleeping sessions by their conversation id
+#   salamander op revive|wake --only NAME --take-over …                              ONE session whose machine stackshot no longer hears from: its owner record is taken to this one first; words or a reason as above
 #   salamander op revive|wake --only NAME --cwd DIR [--force] --from YOU --words "<the owner's words>"   ONE session moved: relaunched in DIR, which is written into its pane-map row once the claude is up (common.sh, THE FOLDER OF A RELAUNCH); the owner's words only, never --item or --why (--force: revive only)
 #   salamander op --plan <verb> [args…]                                   the plan alone: the verb's dry run, nothing queued
 #   salamander op --list                                                  the queue (and what it is doing)
@@ -215,6 +216,7 @@ unset SALA_MOVE   # a move's own stop (lib/move.sh): never taken from the caller
 # `nowords=words: none (board#N: revive of one session)` / `words: none (reason: …)`; the log, the post, the hearer's line and `op --list`/`--status` show it. With --words,
 # --item/--why are only recorded. op_run asks again before it relaunches anything (op_reason_run_ok): the marker's reason, only --only and --force, a row id per name, the sender still
 # allowed, every row still the live one it was queued for, not the sender; a mismatch is stuck at once with nothing run and no claude -p helper (as for retire).
+# A TAKEOVER (common.sh, THE TAKEOVER): a revive or a wake of exactly one --only may also carry --take-over, under the same words or the same reason. No timer or sweep queues it, and --auto refuses it.
 # THE SAME DOOR FOR restore: `restore --only NAME [--only NAME]… (--item NAME#N (or board#N) | --why "<reason>") --from YOU`, with the same reason, the same placement of YOU by process ancestry and the same
 # SALA_OP_REASON_FROM; it differs in the arguments (--only NAME only: no --force, no --missing) and in the target. A NAME is a row of the pane map whose tmux session
 # does not exist and whose conversation is live nowhere else (restore_check, common.sh: also the verb's own --dry-run, which is the plan), not the Remote Control session, not one sala leaves alone
@@ -346,10 +348,10 @@ op_verb_flags_r() {
     case "$1" in
         recycle)        _op_flags "--update --force"  "--when-idle --from= --change= --list --cancel" ;;
         update)         _op_flags "--fleet"  "--check" ;;
-        revive)         _op_flags "--only= --force --cwd="  "--dry-run --lane-default --rescue --save-map --map-history --self" ;;
+        revive)         _op_flags "--only= --force --cwd= --take-over"  "--dry-run --lane-default --rescue --save-map --map-history --self" ;;
         restore)        _op_flags "--only="  "--missing --dry-run" ;;
         sleep)          _op_flags "--only= --project= --for-move="  "--dry-run --list --json --candidates --pin= --why= --unpin= --pins" ;;
-        wake)           _op_flags "--only= --cwd="  "--dry-run" ;;
+        wake)           _op_flags "--only= --cwd= --take-over"  "--dry-run" ;;
         retire)         _op_flags "--id= --keep-web --busy --skip-writeup --self --leave-items"  "--dry-run" ;;
         retire-machine) _op_flags "--also="  "--dry-run" ;;
         close-shell)    _op_flags "--busy"  "--dry-run" ;;
@@ -636,17 +638,19 @@ op_reason_from_ok() {  # <from> → 0 when <from> may use the reason door: any s
     return 1
 }
 op_reason_args_ok() {  # <revive|restore|sleep|wake> <the verb's args…> → 0 when they are one or more `--only NAME` and, for a revive, at most `--force`, nothing else; the names in OP_REASON_NAMES; else 1, the reason in OP_REASON_WHY
-    local v=$1; shift; OP_REASON_NAMES=(); OP_REASON_WHY=""
+    local v=$1 take=0; shift; OP_REASON_NAMES=(); OP_REASON_WHY=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --only) { [ $# -ge 2 ] && [ -n "$2" ]; } || { OP_REASON_WHY="--only needs a session name"; return 1; }; OP_REASON_NAMES+=("$2"); shift ;;
             --force) [ "$v" = revive ] || { OP_REASON_WHY="a $v with no words takes --only NAME (one or more), nothing else ('$1' is ${SALA_OWNER_NAME}'s call: add --words \"…\")"; return 1; } ;;
+            --take-over) case "$v" in revive|wake) take=1 ;; *) OP_REASON_WHY="a $v takes no --take-over"; return 1 ;; esac ;;
             *) if [ "$v" = revive ]; then OP_REASON_WHY="a revive with no words takes --only NAME (one or more) and --force, nothing else ('$1' is ${SALA_OWNER_NAME}'s call: add --words \"…\")"
                else OP_REASON_WHY="a $v with no words takes --only NAME (one or more), nothing else ('$1' is ${SALA_OWNER_NAME}'s call: add --words \"…\")"; fi
                return 1 ;;
         esac; shift
     done
     [ ${#OP_REASON_NAMES[@]} -ge 1 ] || { OP_REASON_WHY="a $v with no words names its sessions with --only NAME: a sweep of every $(case "$v" in revive) echo pane;; restore) echo missing session;; *) echo session;; esac) is ${SALA_OWNER_NAME}'s call (add --words \"…\")"; return 1; }
+    [ "$take" = 0 ] || [ ${#OP_REASON_NAMES[@]} = 1 ] || { OP_REASON_WHY="--take-over takes exactly one --only session"; return 1; }
     return 0
 }
 op_reason_target_ok() {  # <name> <from> <row id, or "" to take the row's own> → 0 when <from> may revive <name> with no words; else 1, the reason in OP_REASON_WHY; the row's id in OP_REASON_ROWID
@@ -786,7 +790,7 @@ op_words_policy() {  # <verb> <args…> → OP_POLICY: what a marker with NO wor
             while [ $# -gt 0 ]; do
                 case "$1" in
                     --only) [ $# -ge 2 ] || return 0; only=$((only + 1)); shift ;;
-                    --force) ;;
+                    --force|--take-over) ;;
                     *) return 0 ;;
                 esac; shift
             done
@@ -806,10 +810,11 @@ op_words_policy() {  # <verb> <args…> → OP_POLICY: what a marker with NO wor
                 elif [ $# -eq 2 ] && [ "$1" = --effort ]; then OP_POLICY=auto
                 elif [ $# -eq 0 ]; then OP_POLICY=auto; fi
             fi ;;
-        sleep|wake)   # only `--only NAME`, one or more: no other flag
+        sleep|wake)   # only `--only NAME`, one or more: no other flag but a wake's --take-over
             while [ $# -gt 0 ]; do
                 case "$1" in
                     --only) [ $# -ge 2 ] || return 0; only=$((only + 1)); shift ;;
+                    --take-over) [ "$v" = wake ] || return 0 ;;
                     *) return 0 ;;
                 esac; shift
             done
@@ -1238,6 +1243,7 @@ op_shapes() {
                                             The runner checks it all again before it relaunches, recreates or ends anything
   revive [--only NAME]… [--force]           bring a session back (--only), or every pane on an older CLI. Needs the owner's words, EXCEPT the reason path above: every NAME is a live Claude session of the registry;
                                             never a sweep (no --only), --rescue, --lane-default or any other flag; --force is allowed
+  revive --only NAME --take-over            a session whose machine stackshot no longer hears from: its owner record is taken to this one first; words or reason as for revive
   revive --only NAME --cwd DIR [--force]    that one session relaunched in DIR (absolute, existing, readable; a missing tmux session is created there), and DIR written into its pane-map row once the claude is up, so a later restore
                                             starts there (a back agent's starts in SALA_BACK_CWD when that names a directory). The owner's words only, never the reason path. A live claude on the current version needs --force; a pane that is busy is not retried: nothing is written and the operation says so
   restore --only NAME [--only NAME]…        recreate a session whose tmux session is gone from its pane-map row (its tmux session in the row's directory, a back agent's in SALA_BACK_CWD when that names one, then its conversation resumed by revive: lane, model and effort kept; docs/subcommands.md `restore`). Needs the owner's words, EXCEPT the reason path above:
@@ -1250,6 +1256,7 @@ op_shapes() {
                                             the asking session sleeps once idle: the runner waits for its turn to end (SALA_SLEEP_ASKER_WAIT, 90 s), then puts the whole project to sleep with it last; the post carries the result
   wake --only NAME [--only NAME]…           resume a sleeping session by its conversation id (the marker off, then revive --only resumes it in its pane: lane, model and effort kept). Needs the owner's words, EXCEPT the reason path above:
                                             every NAME is a sleeping session of the pane map; never a flag or a sweep. The plan is `wake --dry-run`; a name that is not asleep queues nothing
+  wake --only NAME --take-over              the same for a sleeping session; words or reason as for wake
   wake --only NAME --cwd DIR                one sleeper resumed in DIR (as for revive --cwd), and DIR written into its pane-map row. The owner's words only, never the reason path
   retire NAME|--id ID [--keep-web] [--busy] [--skip-writeup] [--self] [--leave-items]
                                             ends a Claude session for good: NAME is the exact tmux session name, --id names it by conversation id; a side session only after `side done` (--skip-writeup the bypass); --busy retires a pane that is not idle; --self the session this call runs in; --leave-items a session that moves open board items (asked of stackshot first); --force is refused. Needs the owner's words, EXCEPT
@@ -1325,6 +1332,7 @@ op_host_ok() {  # <host> → 0 when it is this box or a SALA_FLEET_HOSTS name
     op_bad "'$1' is not a fleet host (SALA_FLEET_HOSTS: ${SALA_FLEET_HOSTS:-none}; this box: $_SALA_HN)"; return 1
 }
 op_session_ok() { case "$1" in ''|-*|*[[:space:]:]*) op_bad "'${1:-}' is not a session name"; return 1;; esac; return 0; }
+OP_TAKE_NOTE="--take-over: stackshot is asked for the owner record when it runs, and gives it only while the recorded machine is not reporting"
 # op_shape <verb> [args…] → 0 with OP_RUN (the verb's argv), OP_PLAN (its dry run's argv, or none), OP_PLAN_NOTE, OP_LOCK
 # (own: the verb takes the recycle lock itself · hold: the runner keeps it), OP_SET (a relaunch's set follows), OP_KIND
 # (SALA_RELAUNCH_KIND for the waiting line) and OP_TARGETS (the sessions it names, for conflicts); 1 with OP_BAD said. THE PARALLEL RULE'S
@@ -1332,7 +1340,7 @@ op_session_ok() { case "$1" in ''|-*|*[[:space:]:]*) op_bad "'${1:-}' is not a s
 # touches (OP_TARGETS when it names none of its own). The default is solo, and the end of this function turns a par verb back
 # into solo when it touches no name, and gives a par verb OP_LOCK=share.
 op_shape() {
-    local verb="${1:-}"; shift || true; local a s flags=() hosts=() only=() sess=() lane="" name="" steps="" me cwd="" ncwd=0
+    local verb="${1:-}"; shift || true; local a s flags=() hosts=() only=() sess=() lane="" name="" steps="" me cwd="" ncwd=0 take=()
     OP_RUN=(); OP_PLAN=(); OP_PLAN_NOTE=""; OP_LOCK=hold; OP_SET=""; OP_KIND=""; OP_TARGETS=""; OP_BAD=""; OP_PAR=solo; OP_KEYS=""; me=$_SALA_HN
     case "$verb" in
     recycle)
@@ -1356,14 +1364,17 @@ op_shape() {
         while [ $# -gt 0 ]; do case "$1" in
             --only) op_session_ok "${2:-}" || return 1; only+=("$2"); shift ;;
             --force) flags=(--force) ;;
+            --take-over) take=(--take-over) ;;
             --cwd) [ $# -ge 2 ] || { op_bad "--cwd needs a folder"; return 1; }; cwd=$2; ncwd=$((ncwd + 1)); shift ;;
-            *) op_bad "revive takes --only NAME and --force only (and --cwd DIR with one name), not '$1'"; return 1 ;;
+            *) op_bad "revive takes --only NAME, --force and --take-over only (and --cwd DIR with one name), not '$1'"; return 1 ;;
         esac; shift; done
         OP_TARGETS="${only[*]-}"   # before the folder check: a marker whose folder is gone still names its session (op_targets)
         for s in ${only[@]+"${only[@]}"}; do OP_RUN+=(--only "$s"); done
-        OP_RUN=(revive ${OP_RUN[@]+"${OP_RUN[@]}"} ${flags[@]+"${flags[@]}"})
+        [ ${#take[@]} = 0 ] || [ ${#only[@]} -eq 1 ] || { op_bad "--take-over takes exactly one --only NAME"; return 1; }
+        OP_RUN=(revive ${OP_RUN[@]+"${OP_RUN[@]}"} ${flags[@]+"${flags[@]}"} ${take[@]+"${take[@]}"})
         if [ "$ncwd" -gt 0 ]; then op_cwd_ok "$ncwd" "${#only[@]}" "$cwd" || return 1; OP_RUN+=(--cwd "$cwd"); OP_PLAN_NOTE="would relaunch ${only[0]} in $cwd and write that folder into its pane-map row once the claude is up; the plan below is revive --dry-run"; fi
-        OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_LOCK=own; OP_SET=1 ;;
+        OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_LOCK=own; OP_SET=1
+        [ ${#take[@]} = 0 ] || OP_PLAN_NOTE="${OP_PLAN_NOTE:+$OP_PLAN_NOTE; }$OP_TAKE_NOTE" ;;
     restore)
         # a session whose tmux session is gone, from its pane-map row (lib/restore.sh): `restore NAME…` is the verb's own form, the queue's marker keeps `--only NAME` like revive's.
         # No sweep (--missing) and no flag: the plan is the verb's --dry-run; the runner's unit passes ops_guard like every queued verb (common.sh op_unit_caller).
@@ -1387,6 +1398,7 @@ op_shape() {
                     only+=("$2"); shift ;;
             --cwd) [ "$verb" = wake ] || { op_bad "sleep takes --only NAME only, or --project KEY, not '$1'"; return 1; }
                     [ $# -ge 2 ] || { op_bad "--cwd needs a folder"; return 1; }; cwd=$2; ncwd=$((ncwd + 1)); shift ;;
+            --take-over) [ "$verb" = wake ] || { op_bad "sleep takes no --take-over"; return 1; }; take=(--take-over) ;;
             --for-move) [ "$verb" = sleep ] && [ -z "$formove" ] && [[ ${2:-} =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { op_bad "sleep takes --for-move VM once, with a VM name"; return 1; }
                     formove=$2; shift ;;
             --project) [ "$verb" = sleep ] || { op_bad "$verb takes --only NAME only (and --cwd DIR with one name), not '$1'"; return 1; }
@@ -1408,6 +1420,8 @@ op_shape() {
         [ ${#only[@]} -ge 1 ] || { op_bad "$verb needs at least one --only NAME$([ "$verb" = sleep ] && echo " (or --project KEY)")"; return 1; }
         OP_RUN=("$verb" "${only[@]}"); [ "$ncwd" = 0 ] || OP_RUN=(wake --only "${only[0]}" --cwd "$cwd")
         [ -z "$formove" ] || OP_RUN=(sleep "${only[0]}" --for-move "$formove")
+        [ ${#take[@]} = 0 ] || [ ${#only[@]} -eq 1 ] || { op_bad "--take-over takes exactly one --only NAME"; return 1; }
+        OP_RUN+=(${take[@]+"${take[@]}"})
         OP_PLAN=("${OP_RUN[@]}" --dry-run)
         if [ "$verb" = sleep ]; then
             OP_PAR=par; for s in "${only[@]}"; do tmux has-session -t "=$s" 2>/dev/null || OP_PAR=solo; done
@@ -1417,6 +1431,7 @@ op_shape() {
             OP_LOCK=own; OP_SET=1
             OP_PLAN_NOTE="would take each sleeping session's marker off and resume its conversation by its id in its pane (revive --only: lane, model and effort rows, inbox hold and duplicate-conversation guard are revive's own); the plan below is wake --dry-run"
             [ "$ncwd" = 0 ] || OP_PLAN_NOTE="would take the sleeping marker off ${only[0]} and resume its conversation in $cwd, then write that folder into its pane-map row once the claude is up; the plan below is wake --dry-run"
+            [ ${#take[@]} = 0 ] || OP_PLAN_NOTE="$OP_PLAN_NOTE; $OP_TAKE_NOTE"
         fi ;;
     retire)
         local byid=""
@@ -1831,6 +1846,7 @@ op_main() {
         [ "$stdin" = 1 ] && words=$(cat)
         words=$(op_one_line "$words"); OP_Q_WORDS="$words"
         [ -n "$from" ] || from=$(op_hearer); from=$(op_one_line "$from"); OP_Q_FROM="$from"
+        if [ "$auto" = 1 ]; then case " ${args[*]-} " in *" --take-over "*) die "--take-over is asked for by a session or a person, never by a marker sala writes itself (--auto); nothing queued" ;; esac; fi
         if [ -z "$words" ] && [ -n "$_cwd" ]; then
             die "--cwd moves a session to another folder: the queue takes it only with ${SALA_OWNER_NAME}'s words on the operation (--words \"…\", or --stdin), never on a reason (--item or --why) in their place; nothing queued"
         fi
@@ -2430,7 +2446,7 @@ op_verify() {  # <id> → 0 when the operation's effect can be seen (or cannot b
                    for _sm in ${SP_MEM[${a[1]:-}]:-}; do _sn=${_sm%:*}; is_sleeping "$_sn" || { OP_VERIFY_WHY="'$_sn' of project ${a[1]:-} has no sleeping marker"; return 1; }; done
                else for _sn in "${a[@]}"; do [ "$_sn" = --only ] && continue; is_sleeping "$_sn" || { OP_VERIFY_WHY="'$_sn' has no sleeping marker"; return 1; }; done; fi ;;
         revive) op_verify_cwd ${a[@]+"${a[@]}"} || return 1 ;;
-        wake) local _wn _wd=""; for _wn in "${a[@]}"; do [ -z "$_wd" ] || { _wd=""; continue; }; case "$_wn" in --only) continue ;; --cwd) _wd=1; continue ;; esac; ! is_sleeping "$_wn" || { OP_VERIFY_WHY="'$_wn' is still marked sleeping"; return 1; }; tmux has-session -t "=$_wn" 2>/dev/null || { OP_VERIFY_WHY="no tmux session '$_wn'"; return 1; }; done
+        wake) local _wn _wd=""; for _wn in "${a[@]}"; do [ -z "$_wd" ] || { _wd=""; continue; }; case "$_wn" in --only|--take-over) continue ;; --cwd) _wd=1; continue ;; esac; ! is_sleeping "$_wn" || { OP_VERIFY_WHY="'$_wn' is still marked sleeping"; return 1; }; tmux has-session -t "=$_wn" 2>/dev/null || { OP_VERIFY_WHY="no tmux session '$_wn'"; return 1; }; done
               op_verify_cwd "${a[@]}" || return 1 ;;
     esac
     return 0

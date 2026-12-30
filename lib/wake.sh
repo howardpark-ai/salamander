@@ -96,7 +96,7 @@ wake_one() {
         echo "✅ $n: awake — its claude (pid $lpid) was already running; the sleeping marker is off"; return 0
     fi
     rc=0
-    if [ "$TAKE_OVER" = 1 ] && [ "$DRY" = 0 ]; then owner_take "$n" || rc=$?; else owner_start_ok "$n" || rc=$?; fi
+    if [ "$TAKE_OVER" = 0 ]; then owner_start_ok "$n" || rc=$?; elif [ "$DRY" = 0 ]; then owner_take "$n" || rc=$?; else owner_take_plan "$n" || rc=$?; fi
     if [ "$rc" != 0 ]; then   # the marker stays: nothing here may start it (common.sh, THE OWNER RECORD)
         if [ "$DRY" = 1 ]; then dry "would refuse: $n: $OWNER_WHY"; else echo "✗ $n: left asleep — $OWNER_WHY"; fi
         return 1

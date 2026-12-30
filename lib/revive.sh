@@ -375,7 +375,7 @@ write_sidecar() {  # OBSERVE ONLY: the live registry against the pane map; the o
 revive_owner_ok() {  # <session> → the owner record lets this machine start it, taking it over under --take-over; a dry run asks only
     [ "$TAKE_OVER" = 1 ] || { owner_start_ok "$1"; return; }
     [ ${#ONLY_LIST[@]} = 1 ] || { OWNER_WHY="--take-over takes exactly one --only session"; return 1; }
-    [ "$DRY" = 0 ] || { owner_start_ok "$1" || { OWNER_WHY="$OWNER_WHY (a real run asks stackshot for the record)"; return 3; }; return 0; }
+    [ "$DRY" = 0 ] || { owner_take_plan "$1"; return; }
     owner_take "$1"
 }
 
@@ -1471,5 +1471,9 @@ if [ -n "$RELAUNCH_CWD" ] && [ "$CWD_END" != set ]; then
     if [ "$DRY" = 1 ]; then [ "$nwould" -gt 0 ] || { echo "[dry-run] would refuse: ${ONLY_LIST[0]}: nothing would be relaunched now, so the pane map would stay as it is (the reason is above; a live claude on the current version is relaunched only with --force)"; exit 1; }
     elif [ "$CWD_END" = unwritten ]; then echo "✗ ${ONLY_LIST[0]}: relaunched in $RELAUNCH_CWD, but the pane-map folder was not written (the line above says why)"; exit 1
     else echo "✗ ${ONLY_LIST[0]}: not relaunched, so the pane-map folder is unchanged (the reason is above; a live claude on the current version is relaunched only with --force): run it again"; exit 1; fi
+fi
+# --take-over that did not end with the record here says so and fails: a queued operation is then stuck, never done
+if [ "$TAKE_OVER" = 1 ] && [ "$DRY" = 0 ] && [ ${#ONLY_LIST[@]} = 1 ] && ! owner_start_ok "${ONLY_LIST[0]}"; then
+    echo "✗ ${ONLY_LIST[0]}: not taken over — $OWNER_WHY (the reason is above)"; exit 1
 fi
 exit 0
