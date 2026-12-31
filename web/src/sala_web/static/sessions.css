@@ -284,8 +284,10 @@
 #overview-pane .lane-chip-pending { visibility: hidden; }   /* the stand-in before the first answer: the same room, nothing to see */
 
 /* the temporary Bedrock key card (sessions.js bedrockCard): the spend card's rows with a line of tokens under each, today's tokens on a bar with the
-   daily line marked, the settings it reads shown as rows, and the "temporary" tag; "can't read" is the error colour the page's other errors use */
-#overview-pane .lane-chip-error { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); background: color-mix(in srgb, var(--error) 12%, transparent); }
+   daily line marked, the settings it reads shown as rows, and the "temporary" tag; a reading problem is a plain word under the state chip (the head has
+   no room for it at a phone's width), "can't read" in the error colour the page's other errors use */
+#overview-pane .bk-read { margin-top: 4px; text-align: right; font-size: 12px; color: color-mix(in srgb, var(--muted) 75%, var(--text)); }
+#overview-pane .bk-read-error { color: var(--error); }
 #overview-pane .tmp-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 1;
   color: var(--busy); background: color-mix(in srgb, var(--busy) 12%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--busy) 40%, transparent); }
 #overview-pane .bk-card .q-dormant-line { margin-top: 8px; }

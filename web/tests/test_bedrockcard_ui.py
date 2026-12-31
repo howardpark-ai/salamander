@@ -28,7 +28,7 @@ SHOT = """(() => { const c = document.querySelector('%s'); if (!c) return null;
     for (let n = w.nextNode(); n; n = w.nextNode()) { if (!n.textContent.trim() || (n.parentElement && n.parentElement.closest('.exp-pop'))) continue; const r = document.createRange(); r.selectNodeContents(n);
       rects.push(...[...r.getClientRects()].filter((x) => x.width > 0)); }
     return rects.every((x) => Math.abs(x.top - rects[0].top) < 3); };
-  for (const el of c.querySelectorAll('.sp-pill, .tmp-tag, .s-h, .s-usd, .s-share, .s-in, .s-est, .s-est-row, .q-name, .q-pct, .line-lbl > span, .c-updated, .aw-cost, .aw-title, .aw-range, .aw-sub, .aw-tok, .aw-subrow .s-in, .aw-name')) {
+  for (const el of c.querySelectorAll('.sp-pill, .tmp-tag, .bk-read, .s-h, .s-usd, .s-share, .s-in, .s-est, .s-est-row, .q-name, .q-pct, .line-lbl > span, .c-updated, .aw-cost, .aw-title, .aw-range, .aw-sub, .aw-tok, .aw-subrow .s-in, .aw-name')) {
     if (!oneLine(el)) bad.push('wraps: ' + el.textContent.trim());
     const r = el.getBoundingClientRect();
     if (r.right > cr.right - 0.5 || r.left < cr.left - 0.5) bad.push('leaves the card: ' + el.textContent.trim());
@@ -44,7 +44,7 @@ SHOT = """(() => { const c = document.querySelector('%s'); if (!c) return null;
   const q = (s) => [...c.querySelectorAll(s)].map((x) => x.textContent.trim());
   const fill = c.querySelector('.q-fill'), mark = c.querySelector('.line-mark'), bar = c.querySelector('.line-bar');
   return { cls: c.className, bad, right: cr.right, docScroll: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth,
-    pills: q('.q-head .sp-pill:not(.lane-chip)'), chips: q('.q-head .lane-chip'), chipCls: (c.querySelector('.q-head .lane-chip') || {}).className || '',
+    pills: q('.q-head .sp-pill:not(.lane-chip)'), reads: q('.bk-read'), chips: q('.q-head .lane-chip'), chipCls: (c.querySelector('.q-head .lane-chip') || {}).className || '',
     tag: q('.tmp-tag'), heads: q('.s-h'), names: q('.s-name'), usd: q('.s-usd'), inout: q('.s-in'), est: q('.s-est'), notice: q('.q-dormant-line'),
     sets: q('.set-row'), warn: q('.c-warn'), strip: q('.l-strip'), text: c.textContent, warning: !!c.querySelector('.line-row.warning'),
     markLeft: mark ? parseFloat(mark.style.left) : null, fillWidth: fill ? parseFloat(fill.style.width) : null,
@@ -128,6 +128,7 @@ def test_connected_shows_this_week_per_model_and_one_total_each_for_the_other_pe
     clean(got)
     assert "bk-card" in got["cls"] and "s-card" not in got["cls"] and "lane-bedrock-key" in got["cls"]
     assert got["pills"] == ["Bedrock key"] and got["tag"] == ["temporary"] and got["chips"] == ["active"]
+    assert got["reads"] == []
     # this week: a row for each model (In, Out, Cost); the CloudWatch hour is in the week whatever day it is run
     assert got["awTitle"] == ["This week"] and got["awRange"][0].endswith(" to now")
     assert [r[:2] for r in got["awModels"]] == [["Opus 5.5", "in 3M · out 500K"], ["Sonnet 5.5", "in 1.2M · out 100K"], ["Haiku 5.5", "in 2M · out 300K"]]
@@ -187,7 +188,7 @@ def test_not_connected_says_which_setting_is_empty_and_asks_nobody(world, page, 
     browser.fallback_face()   # the wider face a user gets with the font's server unreachable: the head still fits
     got = drawn(browser, page(), dark)
     clean(got)
-    assert got["chips"] == ["not connected"] and "lane-chip-unconfigured" in got["chipCls"]
+    assert got["chips"] == ["active"] and got["reads"] == ["not connected"]   # the chip is the key's state
     assert got["notice"] and "not connected" in got["notice"][0].lower()
     assert any("Credential file" in s and "(empty)" in s for s in got["sets"]) and any("Profile name" in s and "(set)" in s for s in got["sets"])
     assert key_calls(fake) == [] and got["heads"] == []
@@ -198,7 +199,7 @@ def test_cant_read_gives_one_plain_sentence_and_never_the_raw_error(world, page,
     fake.fail = (254, f"An error occurred (AccessDenied): User arn:aws:iam::{ACCOUNT}:user/x is not authorized on arn:aws:bedrock:ap-northeast-2:{ACCOUNT}:application-inference-profile/abc111 {KEY_ID}")
     got = drawn(browser, page(), dark)
     clean(got)
-    assert got["chips"] == ["can't read"] and "lane-chip-error" in got["chipCls"]
+    assert got["chips"] == ["active"] and got["reads"] == ["can't read"]
     assert got["notice"] == ["Can't read CloudWatch: access denied. The key is set, but it may not read the AWS/Bedrock metrics."]
     assert got["heads"] == []
 
