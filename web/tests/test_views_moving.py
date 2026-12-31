@@ -448,6 +448,26 @@ def old_readings(tmp_path, monkeypatch):
     put(state / "spend-aws.json", spend)
 
 
+@pytest.mark.usefixtures("brought", "advanced")
+@pytest.mark.parametrize("path, place", [("/#overview", "#q-cards"), ("/#usage", "#ov-usage"),
+                                         ("/#lane=subscription-1", "#ld")])
+def test_no_sentence_says_there_is_no_figure_before_the_answer_is_in(served, browser, path, place):
+    """The answers are held back: nothing is said about a figure; let go, the saved one shows with its own sentence."""
+    said = f"[...document.querySelectorAll('{place} .moving-note')].filter((e) => e.getClientRects().length)"
+    held = [{"urlPattern": f"*/api/{name}*"} for name in ("quota", "credit", "spend", "usage?")]
+    browser.send("Fetch.enable", patterns=held)
+    try:
+        words = ("quota", "spend", "usage")
+        watch(browser, served, "desktop", words, path)
+        assert wait_for(browser, "document.readyState === 'complete' && !!window.SalaMoving", 60)
+        time.sleep(1)
+        assert browser.evaluate(f"{said}.length") == 0
+    finally:
+        browser.send("Fetch.disable")   # the held requests go on
+    assert wait_for(browser, f"{said}.length > 0", 30)
+    assert EN["moving.again"] in browser.evaluate(text_of(f"{place} .moving-note"))
+
+
 @pytest.mark.usefixtures("old_readings", "advanced")
 def test_an_old_figure_never_reads_as_current_or_being_retried(served, browser):
     watch(browser, served, "desktop", ("quota", "spend"), "/#overview")

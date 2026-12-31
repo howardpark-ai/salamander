@@ -48,16 +48,20 @@ window.SalaMoving = (() => {
     return [...month("api", credit && credit.monthUsd, credit && credit.fetchedAt),
       ...((spend && spend.lanes) || []).flatMap((l) => month(laneNorm(l.lane), l.monthUsd, spend.fetchedAt))];
   }
-  const orOnly = (cards) => (cards.length ? cards : [only()]);
+  // "no saved figure" is said only once the answer is in, or has failed: before that nothing is drawn
+  const quotaIn = (sp) => !!(sp.quota || sp.qerr), spendIn = (sp) => !!(sp.credit && sp.spend);
+  const orOnly = (cards, answered) => (cards.length || !answered ? cards : [only()]);
 
   // usage.js render: the Usage tab shows its last saved count under the sentence and that count's time; with none, the sentence alone
-  function usage(d, when) {
+  function usage(d, when, answered) {
     const box = has("usage") && document.getElementById("ov-usage");
-    if (!box) return;
+    // nothing before the first answer; a week still being read leaves the count's lines as they are
+    if (!box || (!d && (!answered || box.hasAttribute("data-saved")))) return;
     const line = /** @type {HTMLElement} */ (box.querySelector(".mv-asof")), at = d && d.generated;
     box.toggleAttribute("data-saved", !!at);
     line.hidden = !at;
     const said = /** @type {HTMLElement} */ (box.querySelector(".mv-usage")), key = at ? "moving.again" : "moving.note";   // with a figure, or with none
+    said.hidden = false;
     said.dataset.i18n = key;
     said.textContent = SalaI18n.t(key);
     if (!at) return;
@@ -65,16 +69,17 @@ window.SalaMoving = (() => {
   }
   // sessions.js drawCards: the cards of a moving view are replaced before they are drawn
   function cards(sp, kit) {
-    if (has("quota")) sp.qcards = orOnly(usageCards(kit, sp.quota));
-    if (has("spend")) { sp.ccard = null; sp.bcard = null; sp.scards = orOnly(spendCards(kit, sp.credit, sp.spend)); }
+    const answered = (!has("quota") || quotaIn(sp)) && (!has("spend") || spendIn(sp));
+    if (has("quota")) sp.qcards = orOnly(usageCards(kit, sp.quota), answered);
+    if (has("spend")) { sp.ccard = null; sp.bcard = null; sp.scards = orOnly(spendCards(kit, sp.credit, sp.spend), answered); }
     const alone = (list) => list.length === 1 && list[0].classList.contains("mv-only");
     if (has("quota") && has("spend") && alone(sp.qcards) && alone(sp.scards)) sp.scards = [];   // one sentence, not two in a row
   }
   // a lane's page draws the same cards; null: this lane's usage is not moving, sessions.js draws it
   function laneUsage(id, sp, kit) {
-    const of = (list) => orOnly(list.filter((c) => c.classList.contains("lane-" + id)));
-    if (has("spend") && (id === "api" || kit.spendLanes.includes(id))) return of(spendCards(kit, sp.credit, sp.spend));
-    if (has("quota") && kit.quotaLanes.includes(id)) return of(usageCards(kit, sp.quota));
+    const of = (list, answered) => orOnly(list.filter((c) => c.classList.contains("lane-" + id)), answered);
+    if (has("spend") && (id === "api" || kit.spendLanes.includes(id))) return of(spendCards(kit, sp.credit, sp.spend), spendIn(sp));
+    if (has("quota") && kit.quotaLanes.includes(id)) return of(usageCards(kit, sp.quota), quotaIn(sp));
     return null;
   }
 
@@ -88,7 +93,7 @@ window.SalaMoving = (() => {
   place("jobs", "#jb-main", "mv-jobs", ".jb-head");
   place("lanes", "#ld", "mv-lanes");
   if (has("usage")) {   // at the head of the tab: the sentence, then the saved count's time when there is one
-    document.getElementById("ov-usage")?.prepend(note("mv-usage"), Object.assign(node("p", "c-line mv-asof"), { hidden: true }));
+    document.getElementById("ov-usage")?.prepend(Object.assign(note("mv-usage"), { hidden: true }), Object.assign(node("p", "c-line mv-asof"), { hidden: true }));
   }
   place("graphs", "#ov-machines", "mv-graphs", "#mc-none");
   if (has("quota") || has("spend")) {   // a phone folds the cards into a strip of chips: the sentence must be seen without a press

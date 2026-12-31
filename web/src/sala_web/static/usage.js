@@ -42,7 +42,7 @@ const TOP = 6;          // the stack names this many groups and the rest is "Oth
 const POLL_MS = 3000, POLL_MAX = 40;
 
 const views = {};   // view id -> { show(), hide() }, registered by the file that builds that view
-const uc = { data: {}, week: 0, group: "lane", f: {}, sort: "cost", dir: -1, view: "report", active: false, seq: 0, timer: 0, tries: 0, error: "", pending: false, noCount: false, ago: 0, resize: 0, bound: false };
+const uc = { data: {}, week: 0, group: "lane", f: {}, sort: "cost", dir: -1, view: "report", active: false, seq: 0, timer: 0, tries: 0, error: "", pending: false, noCount: false, ago: 0, resize: 0, bound: false, answered: false };
 const $u = (sel) => document.querySelector("#ov-usage " + sel);
 
 /* ---------- formatting ---------- */
@@ -327,7 +327,7 @@ function render() {
   const note = $u("#us-note");
   if (!note) return;
   const d = D();
-  window.SalaMoving?.usage(d, d && d.generated ? fmtDay(kstDay(d.generated)) + " " + kstClock(d.generated) + " KST" : "");   // the tab's days are KST
+  window.SalaMoving?.usage(d, d && d.generated ? fmtDay(kstDay(d.generated)) + " " + kstClock(d.generated) + " KST" : "", uc.answered);   // the tab's days are KST
   note.textContent = errStr(uc.error) || (d && d.error) || (uc.pending && !d ? WORDS.pending : uc.noCount && !d ? WORDS.noCount : "");
   note.classList.toggle("error", !!(uc.error || (d && d.error)));
   renderViews();
@@ -379,6 +379,7 @@ async function load({ fresh = false } = {}) {
     if (seq !== uc.seq) return;
     uc.error = errOf("us.err.read", e);   // the last answer stays on screen
   }
+  uc.answered = true;
   if (uc.active) render();
   // with Advanced off /overview shows this tab, so its figures are when the Overview is shown (app.js, the open record)
   // (only once render has drawn them: an answer with no count yet, or only an error, has no figures)
