@@ -127,13 +127,13 @@ def test_screen_routes_answer_as_with_the_role_unset(machine):
             return got
 
     screen = answers("screen")
-    assert screen[("GET", "/overview")][0] == 200 and screen[("GET", "/static")][0] == 200
+    assert screen[("GET", "/usage")][0] == 200 and screen[("GET", "/static")][0] == 200
     assert screen == answers(None)
 
 
 def test_no_loop_runs_and_tmux_is_never_asked(machine):
     with machine("screen") as client:
-        assert client.get("/overview").status_code == 200
+        assert client.get("/usage").status_code == 200
         assert running_loops(client) == set()
     assert not machine.ran.exists(), machine.ran.read_text()
 
@@ -188,7 +188,7 @@ def test_a_screen_server_with_the_board_check_admits_only_who_the_board_says(tmp
     door = {"X-Sala-Door": "key", "X-Stackshot-Proxy-Key": "fake-key-for-tests-0042"}
     with TestClient(app, base_url="https://testserver", follow_redirects=False) as client:
         def ask(address: str, headers: dict = door):
-            return client.get("/overview", headers={**headers, "X-Test-Identity": address})
+            return client.get("/usage", headers={**headers, "X-Test-Identity": address})
 
         assert client.get("/manifest.webmanifest").status_code == 200
         assert ask("owner@example.test").status_code == 200

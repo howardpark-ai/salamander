@@ -1,6 +1,6 @@
 "use strict";
 /* sala-web frontend: session sidebar, chat transcript over SSE, terminal iframe, composer, and the sessions overview
-   (/overview) in the same main area. No build step. laneLabel and modelLabel come from shared.js, overview from
+   (the Agents, Machines and Usage pages) in the same main area. No build step. laneLabel and modelLabel come from shared.js, overview from
    sessions.js. */
 
 /* ---------- timing (temporary, Wed Oct 14th 2026; web/docs/spec/composer.md "Timing"; remove with static/timing-debug.js) ----------
@@ -48,7 +48,7 @@ let openedView = "";
   if (document.documentElement.dataset.owner === "0") return;
   try { if (localStorage.getItem("sala.debug.timing") === "1") return; } catch { /* no storage: recorded */ }   // the recorder above has it all
   const STEPS = ["app.js start", "init", "sessions:request", "sessions:response", "sessions:rendered", "sessions:painted", "stream:open",
-    "stream:opened", "stream:reset", "history:rendered", "history:painted", "overview:rows", "overview:painted", "jobs:rows", "jobs:painted"];
+    "stream:opened", "stream:reset", "history:rendered", "history:painted", "overview:rows", "overview:painted", "usage:painted", "jobs:rows", "jobs:painted"];
   const load = Math.random().toString(36).slice(2, 8);
   const controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   const ms = (x) => Math.round(x || 0);
@@ -56,7 +56,7 @@ let openedView = "";
   const device = window.matchMedia("(max-width: 760px)").matches ? "phone" : "desktop";
   const headless = !!navigator.webdriver || /HeadlessChrome/.test(navigator.userAgent);   // a check's or a lab's browser, not a person's
   // a view's route by a fixed list of names: nothing of its query, id or title can come through
-  const ROUTES = { s: "session", sessions: "agents", overview: "overview", chat: "chat", board: "board", side: "side", search: "search", lane: "lane", jobs: "jobs", job: "job", machines: "machines", usage: "usage", new: "new", harness: "harness" };
+  const ROUTES = { s: "session", sessions: "agents", chat: "chat", board: "board", side: "side", search: "search", lane: "lane", jobs: "jobs", job: "job", machines: "machines", usage: "usage", new: "new", harness: "harness" };
   const route = (view) => (view === "" ? "home" : ROUTES[(/^#([a-z]+)/.exec(view) || [])[1]] || "other");
   let long = 0, longMs = 0, sent = false;
   try {
@@ -3059,14 +3059,14 @@ nsEl.summary.addEventListener("click", () => nsFold(!ns.folded));   // the arrow
 nsEl.form.addEventListener("submit", nsSubmit);
 
 /* ---------- selection, address, history ----------
-   /s/<name> opens a session, /overview the overview; the bare root opens the overview in a wide browser (the address
-   is rewritten to /overview in place), a phone or the installed app opens on the view it was last on (below). Every view's address
+   /s/<name> opens a session, /usage the Usage page; the bare root opens the default view in a wide browser (the address
+   is rewritten to it in place), a phone or the installed app opens on the view it was last on (below). Every view's address
    is a path (static/address.js, which also reads the addresses of before, /#s=<name>); the code below names a view by its short
    "#..." form (#s=<name>, #sessions), reads the shown one with here() and writes the address in one place, navWrite.
 
    What Back does. One rule, on every screen and width: Back closes the open panel, menu or dialog first; else it goes to
    the page shown before; it leaves sala only from the first screen (the one the app or the tab opened on).
-   - A page: every view go() opens is an entry (a tab, a session, the Overview's tabs, a board page, a link, a search
+   - A page: every view go() opens is an entry (a tab, a session, a list page, a board page, a link, a search
      result), so Back and Forward walk the pages seen. A redirect, a filter and the launch rewrite the entry in place.
    - A layer is something laid over the view. Each open layer is one pushed entry, with the same URL and the layers named
      in history.state, so one Back closes one layer. A layer closed another way (its button, the scrim, Escape) has its
@@ -3083,10 +3083,10 @@ nsEl.form.addEventListener("submit", nsSubmit);
    Layers are a registry (defineLayer): the history primitives and the handlers know no kind by name, so another is one
    more defineLayer.
    A phone or the installed app opens on the view it was last on (localStorage salaweb.lastView3, written on every view),
-   with the sidebar closed: a session still live, else the Overview. The result is written to the launch entry, so a
-   reload keeps it. A wide browser has no last view to keep: on the bare root it opens on the Overview, /overview
-   written over the launch entry with replaceState (no entry added, so the nav base is the Overview and Back from it leaves
-   sala, as for an /overview deep link). A deep link (/s/<name>, /overview) wins over it. A reload with layers recorded leaves them (the
+   with the sidebar closed: a session still live, else the default view (address.js fallback). The result is written to the
+   launch entry, so a reload keeps it. A wide browser has no last view to keep: on the bare root it opens on the default,
+   written over the launch entry with replaceState (no entry added, so the nav base is that view and Back from it leaves
+   sala, as for a /usage deep link). A deep link (/s/<name>, /usage) wins over it. A reload with layers recorded leaves them (the
    entries under the page are walked back over at once): Back then leaves, with no dead entry under it.
    An address change sala did not make (an old "#..." address typed into the open page, a script; every link in the page goes through go) arrives as the
    browser's own pushed entry with no state. It is taken as it is and recorded. history.state is {sala: {layers, idx, under}},
@@ -3124,7 +3124,7 @@ const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.boar
 const machinesHash = (h = here()) => h === "#machines";            // the Machines page
 const usageHash = (h = here()) => h === "#usage";                    // the Usage analysis page
 const agentsHash = (h = here()) => h === "#sessions";                // the Agents page
-const PAGE_HASHES = ["#overview", "#sessions", "#machines", "#usage"];   // the four pages of the one pane (#overview-pane)
+const PAGE_HASHES = ["#sessions", "#machines", "#usage"];   // the three pages of the one pane (#overview-pane)
 const overviewHash = () => PAGE_HASHES.includes(here());
 // /lane/<id>: a lane's details page, a view of the Overview's pane; null for any other view
 function laneHashId(h = here()) {
@@ -3169,7 +3169,7 @@ function route() {
   else if (overviewFamily()) {
     if (!document.body.classList.contains("overview-open")) showOverview();
     overview.showLane(laneHashId());  // a lane's details page, or (null) the Overview itself
-    // a lane's page is drawn over the Agents list; the Overview draws the Usage analysis
+    // a lane's page is drawn over the Agents list
     if (laneHashId() === null) overviewView = here();
     setOverviewTab(laneHashId() !== null || agentsHash() ? "sessions" : machinesHash() ? "machines" : "usage");
     setOverviewTitle();
@@ -3242,7 +3242,7 @@ function go(hash) {
    Each entry's record holds the views under it (`stack`). A browser keeps its own history: none of this runs there. */
 const IN_APP = /\bsalaapp\//.test(navigator.userAgent);
 const samePlace = (a, b) => SalaAddress.path(a) === SalaAddress.path(b);
-const PANE_VIEWS = ["#overview", "#sessions", "#machines", "#usage"];   // the views that list sessions and lanes
+const PANE_VIEWS = ["#sessions", "#machines", "#usage"];   // the views that list sessions and lanes
 const passingView = (v) => newPageHash(v) || searchHash(v) || harnessHash(v);
 // the list a detail belongs to; null for a view that is no detail
 const parentOf = (v) => {
@@ -3830,18 +3830,21 @@ SalaI18n.onChange(() => {
   if (asleep) paintSleeping(asleep);
   for (const p of state.pending) redrawPending(p);
 });
-const PAGE_TITLES = { "#overview": "common.overview", "#sessions": "ui.ov.agents", "#machines": "common.machines", "#usage": "v3.menu.usage" };
+const PAGE_TITLES = { "#sessions": "ui.ov.agents", "#machines": "common.machines", "#usage": "v3.menu.usage" };
 function setOverviewTitle() {
   const id = overview.laneId(), t = id === null ? tl(PAGE_TITLES[overviewView]) : tl("app.laneTitle", { name: laneLabel(id) });
   setTitle(t);
   $("#title .name").textContent = t;
+  const pane = $("#overview-pane"), name = PAGE_TITLES[overviewView];   // the pane is named by the page it draws
+  pane.setAttribute("data-i18n-aria-label", name);
+  pane.setAttribute("aria-label", tl(name));
 }
-/* one pane, four pages: its data-tab names the one panel drawn (sessions.css), "sessions" (Agents, /agents), "machines" (/machines) or "usage" (Usage
-   analysis, /usage, and the Overview, /overview). The Machines and Usage panels read their api when their page opens, and again on their Reload, never by
+/* one pane, three pages: its data-tab names the one panel drawn (sessions.css), "sessions" (Agents, /agents), "machines" (/machines) or "usage" (Usage,
+   /usage). The Machines and Usage panels read their api when their page opens, and again on their Reload, never by
    themselves, so machines.start() / usage.start() run on the change to it only and .stop() on any change away (the pane closing included).
-   The lane cards are the Overview's and Usage analysis's (data-cards).
+   The lane cards are the Usage page's (data-cards).
    Search is not one of them: it is the sidebar's box and a page of its own (search.js) */
-let overviewTab = "sessions", overviewView = "#overview";
+let overviewTab = "sessions", overviewView = "#usage";
 function setOverviewTab(tab) {
   const was = overviewTab;
   overviewTab = tab;
@@ -4025,7 +4028,9 @@ const showRetired = async (ref, d) => {
   else await far(null, want ? want.conv : 0);
 };
 function refPage(d) {
-  const overview = el("a", { href: viewHref("#overview", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
+  // the Usage page is an admin's (data-admin="0": access.py); any other account is offered the Agents page
+  const admin = document.documentElement.dataset.admin !== "0", word = admin ? "app.openUsage" : "app.openAgents";
+  const overview = el("a", { href: viewHref(admin ? "#usage" : "#sessions", admin ? "usage" : "agents"), text: tl(word), "data-i18n": word });
   if (d.found === false) return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line", text: tl("app.ref.none"), "data-i18n": "app.ref.none" }), el("div", { class: "ref-line" }, overview));
   const notLive = [el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", overview];
   if (d.failed) {   // the server was not heard: asked again on a press, not held until a reload
@@ -6786,15 +6791,16 @@ paintShellTip();
   applyShowTools();
   loadChatMarks();   // the sidebar's chat entry: its name and marks, whichever view opens first
   // a page that reads nothing of the session list is drawn now, not after it; one Advanced keeps back is left for below, where its redirect knows the chat
-  const listless = (jobsHash() || harnessHash() || termHash() || machinesHash() || usageHash() || here() === "#overview" || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
+  const listless = (jobsHash() || harnessHash() || termHash() || machinesHash() || usageHash() || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
   const drawnAt = listless ? here() : null;
   if (listless) route();
   // the view the page opens on decides what is read: the address's, or for a launch with none the one it is rewritten to below (one Advanced keeps back is the chat's)
   const bare = hashName() === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !termHash() && !jobsHash() && !boardShown();
   // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents
-  // tab), else the default. A wide browser: the default. With a chat session, address.js `reopened` says what counts
+  // tab, a saved Overview the Usage page), else the default. A wide browser: the default. With a chat session,
+  // address.js `reopened` says what counts
   const saved = bare && phoneOrApp() ? SalaAddress.reopened(rememberedView(), chatSessionName()) : "";
-  const last = saved === "#list" ? "#sessions" : saved;
+  const last = saved === "#list" ? "#sessions" : saved === "#overview" ? "#usage" : saved;
   const opening = !bare ? here() : PAGE_HASHES.includes(last) || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
   openedView = opening;
   const wholeList = listWanted((window.SalaV3Advanced && SalaV3Advanced.route(opening)) || opening);
@@ -6805,7 +6811,7 @@ paintShellTip();
   const name = hashName();
   if (name) perfMark("restore", { session: name });
   if (bare) {
-    // the launch entry is rewritten (replaceState), so Back is what it is for an /overview deep link; a saved view wins over the default while its session is live
+    // the launch entry is rewritten (replaceState), so Back is what it is for a /usage deep link; a saved view wins over the default while its session is live
     const lastName = hashName(last);
     navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || PAGE_HASHES.includes(last) ? last : SalaAddress.fallback(!!chatSessionName()), false);
   }

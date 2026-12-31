@@ -39,7 +39,7 @@ def test_the_rows_above_the_thread_wait_for_it_on_a_load_and_a_reload(served, br
         check_rows_above_a_long_thread(browser)
 
 
-@pytest.mark.parametrize("start, head", [("#s=demo-other", "demo-other"), ("#sessions", EN_T["common.overview"])], ids=["from-a-session", "from-the-overview"])
+@pytest.mark.parametrize("start, head", [("#s=demo-other", "demo-other"), ("#sessions", EN_T["v3.menu.usage"])], ids=["from-a-session", "from-the-overview"])
 @pytest.mark.parametrize("size", SIZES)
 def test_the_rows_above_the_thread_wait_for_it_on_a_switch_inside_the_page(served, browser, monkeypatch, size, start, head):
     transcript_file(served).write_text(long_thread())

@@ -97,7 +97,7 @@ def on_runners(page, address: str = "/runners") -> None:
 def test_the_entry_follows_jobs_and_opens_the_page_at_runners_which_a_reload_keeps(shell, board, size):
     page = shell(size)
     assert wait_for(page, f"!!{ENTRY}"), page.evaluate(ROWS)
-    assert page.evaluate(ROWS)[:3] == ["v3-go-overview", "v3-go-jobs", "v3-go-runners"]
+    assert page.evaluate(ROWS)[:3] == ["v3-go-jobs", "v3-go-runners", "v3-go-usage"]
     assert page.evaluate(f"{ENTRY}.textContent") == EN["v3.menu.runners"]
     assert page.evaluate(f"{ENTRY}.pathname + {ENTRY}.search") == "/runners"
     open_runners(page, size)
@@ -117,7 +117,7 @@ def test_the_entry_follows_jobs_and_opens_the_page_at_runners_which_a_reload_kee
 @pytest.mark.parametrize("old", ["/board?/runners", "/sessions/board?/runners"])
 def test_the_old_address_becomes_runners_in_place(shell, served, old):
     page = shell()
-    page.send("Page.navigate", {"url": served["url"] + "/overview"})
+    page.send("Page.navigate", {"url": served["url"] + "/usage"})
     page.wait_ready("document.body.classList.contains('overview-open')")
     before = page.evaluate("history.length")
     page.send("Page.navigate", {"url": served["url"] + old})
@@ -129,7 +129,7 @@ def test_the_old_address_becomes_runners_in_place(shell, served, old):
 def test_the_android_app_shows_the_entry_and_keeps_the_address_form_it_uses(shell, served):
     page = shell(PHONE)
     page.send("Emulation.setUserAgentOverride", {"userAgent": APP})
-    page.send("Page.navigate", {"url": served["url"] + "/overview"})
+    page.send("Page.navigate", {"url": served["url"] + "/usage"})
     page.wait_ready("document.body.classList.contains('overview-open')")
     open_runners(page, PHONE)
     on_runners(page, "/board?/runners")

@@ -36,7 +36,7 @@ needs_node = pytest.mark.skipif(not NODE, reason="node is not installed")
 ADDRESS_JS = A.STATIC / "address.js"
 
 # a view's path -> the <base> its page carries: the way back to the app's root
-PLAIN = {"/overview": "./", "/machines": "./", "/usage": "./", "/new": "./", "/side": "./", "/search": "./", "/harness": "./",
+PLAIN = {"/usage": "./", "/machines": "./", "/new": "./", "/side": "./", "/search": "./", "/harness": "./",
          "/s/demo-main": "../", "/s/a%2Fb": "../", "/s/item%2338%3F": "../", "/s/a/b": "../../", "/lane/api": "../",
          "/lane/subscription-1": "../", "/jobs": "./", "/jobs/nightly-sync": "../", "/jobs/nightly-sync/on/box-b": "../../../"}
 QUERIED = {"/side?item%2338": "./", "/side?from:demo-main": "./", "/search?q=zebra&hours=24": "./", "/s/demo-main?debug=timing": "../"}
@@ -184,16 +184,16 @@ def test_the_old_sessions_page_leads_to_the_agents_path(client, visits):
 # ── the served page ──────────────────────────────────────────────────────────
 def test_the_help_link_is_the_help_session_s_path_and_is_absent_with_none_set(client, visits, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", "help-session")
-    for path in ("/", "/overview", "/s/demo-main"):
+    for path in ("/", "/usage", "/s/demo-main"):
         assert re.search(r'<a id="sp-help"[^>]* href="s/' + HELP_ID + '"', client.get(path).text), path
     monkeypatch.delenv("SALA_HELP_SESSION")
-    assert 'id="sp-help"' not in client.get("/overview").text
+    assert 'id="sp-help"' not in client.get("/usage").text
 
 
 def test_every_page_link_in_the_served_page_is_a_path_the_server_answers(client, visits, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", "help-session")
     links = [h for h in re.findall(r'<a\s[^>]*?href="([^"]*)"', client.get("/").text) if not h.startswith(("http:", "https:"))]
-    assert {"overview", "new", "side", f"s/{HELP_ID}"} <= set(links), links
+    assert {"usage", "new", "side", f"s/{HELP_ID}"} <= set(links), links
     for href in links:
         assert not href.startswith(("#", "/", "v3", "old")), href
         r = client.get("/" + href, follow_redirects=False)   # no redirect: a link that bounces through one is not a path of the page
@@ -229,7 +229,7 @@ const load = (href, base = "./") => {
 
 ROOTS = ["https://sala.example.test/", "https://sala.example.test/some/prefix/"]
 # a view form -> its path under the app's root
-FORMS = [("#sessions", "agents"), ("#overview", "overview"),
+FORMS = [("#sessions", "agents"),
          ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
          ("#s=demo-main", "s/demo-main"), ("#s=a%2Fb", "s/a%2Fb"), ("#s=item%2338%3F", "s/item%2338%3F"),
          ("#lane=subscription-1", "lane/subscription-1"), ("#jobs", "jobs"), ("#job=nightly-sync", "jobs/nightly-sync"), ("#job=nightly-sync&on=box-b", "jobs/nightly-sync/on/box-b"), ("#search", "search"), ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"),
@@ -288,7 +288,7 @@ def test_the_less_usual_addresses():
         ("s/demo#sessions", "../", "agents", "#sessions"),
         # what names no view is left alone
         ("#top", "./", "#top", ""),
-        ("overview#top", "./", "overview#top", "#overview"),
+        ("overview#top", "./", "overview#top", "#usage"),
     ]
     got = run_node(f"""const root = {json.dumps(root)};
       console.log(JSON.stringify({json.dumps(cases)}.map(([from, base]) => {{ const at = load(root + from, base); return [at.location.href, at.A.here()]; }})));""")
@@ -303,7 +303,7 @@ def test_the_query_of_a_reply_notice_is_no_part_of_the_address():
     got = run_node(f"""console.log(JSON.stringify({json.dumps([root + "overview", root + "overview?notice=a"])}.map((from) => {{
       const page = load(from);
       return {json.dumps(links)}.map((u) => page.A.read(new URL(u))); }})));""")
-    assert got == [["#s=main", "#s=demo", "#overview"]] * 2
+    assert got == [["#s=main", "#s=demo", "#usage"]] * 2
 
 
 @needs_node

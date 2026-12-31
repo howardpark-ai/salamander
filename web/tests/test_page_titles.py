@@ -26,7 +26,7 @@ AS_OTHER = {HEADER: "guest@example.test"}
 # address -> the page's name, for the owner with Advanced on
 PAGES = {
     "/": "Zed", "/chat": "Zed",
-    "/overview": "Overview", "/machines": "Machines", "/usage": "Usage", "/lane/api": "Lane metered",
+    "/machines": "Machines", "/usage": "Usage", "/lane/api": "Lane metered",
     "/jobs": "Scheduled jobs", "/jobs/nightly-sync": "nightly-sync", "/jobs/nightly-sync/on/box-b": "nightly-sync",
     "/new": "New session", "/side": "Quick session", "/search": "Search", "/harness": "Harness",
     f"/s/{OTHER_ID}": "demo-other", "/s/demo-other": "demo-other", f"/s/{GONE_ID}": "demo-gone", f"/s/{NOBODY}": "Session", "/s/nobody-here": "nobody-here",
@@ -40,7 +40,7 @@ PAGES = {
 }
 # what an account that is not the owner's is told: the job names are the owner's, and the views Advanced keeps are drawn as the chat
 NOT_OWNER = {"/jobs": "Scheduled jobs", "/jobs/nightly-sync": "Scheduled jobs", "/jobs/nightly-sync/on/box-b": "Scheduled jobs",
-             "/usage": "Zed", "/machines": "Zed", "/lane/api": "Zed", "/new": "Zed", "/side": "Zed", "/overview": "Overview"}
+             "/usage": "Zed", "/machines": "Zed", "/lane/api": "Zed", "/new": "Zed", "/side": "Zed"}
 
 
 def row(sid: str, name: str, state: str = "live") -> dict:
@@ -105,7 +105,7 @@ def test_no_page_route_is_served_the_bare_app_name(env):
                 served.append(route.path)
                 name = re.search(r"<title>(.*?)</title>", r.text, re.S).group(1)
                 assert name.endswith(" \u00b7 sala") and "{" not in name, (route.path, name)
-    assert {"/", "/chat", "/board", "/overview", "/search", "/terminal"} <= set(served), served
+    assert {"/", "/chat", "/board", "/usage", "/search", "/terminal"} <= set(served), served
 
 
 def test_an_account_that_is_not_the_owner_s_is_given_no_page_and_so_no_name(env, monkeypatch):
@@ -144,7 +144,7 @@ def test_the_title_is_in_the_saved_language(env):
     form = ko["app.tab.title"]
     save(env, lang="ko", v3Advanced=True)
     with TestClient(A.create_app(env)) as client:
-        for address, key in (("/overview", "common.overview"), ("/jobs", "jobs.title"), (f"/s/{NOBODY}", "app.tab.session"), ("/board?/quay/closed", "v3.board.done"), ("/board?/quay/canvas", "v3.board.canvas")):
+        for address, key in (("/usage", "v3.menu.usage"), ("/jobs", "jobs.title"), (f"/s/{NOBODY}", "app.tab.session"), ("/board?/quay/closed", "v3.board.done"), ("/board?/quay/canvas", "v3.board.canvas")):
             assert title(client, address) == form.replace("{page}", ko[key]) != form.replace("{page}", table("en")[key]), address
         assert title(client, "/lane/api") == form.replace("{page}", ko["app.laneTitle"].replace("{name}", "metered"))
 

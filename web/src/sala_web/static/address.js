@@ -3,11 +3,11 @@
 
      view form                  address
      #sessions                  agents
-     #overview                  overview
      #machines, #usage,         machines, usage,
      #new, #harness             new, harness
      #jobs                      jobs
      #job=<name>[&on=<machine>] jobs/<name>[/on/<machine>]         (a job's own page: its run history)
+     (#overview, overview       read as #usage: the Overview of before is the Usage page)
      (#list, list               read as #sessions: the Session list of before is the Agents page)
      (#schedules, schedules     read as #jobs: the Overview's Schedules tab of before is the Jobs page)
      #s=<name>                  s/<name> in Advanced; outside it chat or s/<the session's id> (`named` below)
@@ -39,7 +39,7 @@
    On the page (<html data-ui="v3">) a view's path has no prefix (s/<name>, overview, and the root itself); a path with the "v3/" it had before is
    read as the same view.
 
-   A launch with no view opens `fallback(chat)`: on the page the chat view when a chat session is set, else the Overview (an address or a saved view wins).
+   A launch with no view opens `fallback(chat)`: on the page the chat view when a chat session is set, else the Usage page (an address or a saved view wins).
 
    Loaded in the head, before signin.js, chatboot.js and app.js read the address. */
 /* A session of another machine is a row with `host`. The page knows a session by one id (its name, agent id, pid), so such a row's ids carry the host
@@ -164,7 +164,7 @@ window.SalaHost = SalaHost;
   const html = document.documentElement;
   const UI = html && html.dataset ? html.dataset.ui : "";
   const V3 = UI === "v3";
-  const PLAIN = new Map([["#sessions", "agents"], ["#overview", "overview"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
+  const PLAIN = new Map([["#sessions", "agents"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
   const SHELL_PAGE = ROOT_PAGES && !!(html && html.dataset) && html.dataset.shell !== undefined;   // the terminal page is a view at /shell?arg=
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
@@ -183,6 +183,7 @@ window.SalaHost = SalaHost;
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
     if (view === "#list") return "agents";
+    if (view === "#overview") return "usage";
     if (view === "#schedules") return "jobs";
     if (view === "#chat") return V3 ? "chat" : null;   // the chat view is a view of the page: the session's own address is its plain view
     const own = (t) => t.replace(/#/g, "%23");
@@ -213,6 +214,7 @@ window.SalaHost = SalaHost;
     if (rest === "") return "";
     for (const [view, p] of PLAIN) if (rest === p) return view;
     if (rest === "list") return "#sessions";
+    if (rest === "overview") return "#usage";
     if (rest === "schedules") return "#jobs";
     if (rest === "chat") return V3 ? "#chat" : null;
     if (rest === "search" || (ROOT_PAGES && rest === "find")) return "#search" + at.search;
@@ -247,7 +249,7 @@ window.SalaHost = SalaHost;
     const own = ofPath(rest, at);
     if (own === null) return null;
     const view = at.hash && path(at.hash) !== null ? at.hash : own;
-    return !hasPayload(view) && ownQuery(at.search) && ownQuery(at.search) !== ownQuery(location.search) ? null : view === "#list" ? "#sessions" : view === "#schedules" ? "#jobs" : view;
+    return !hasPayload(view) && ownQuery(at.search) && ownQuery(at.search) !== ownQuery(location.search) ? null : view === "#list" ? "#sessions" : view === "#overview" ? "#usage" : view === "#schedules" ? "#jobs" : view;
   }
 
   const here = () => read(location) || boardHere() || "";
@@ -283,8 +285,8 @@ window.SalaHost = SalaHost;
   const watch = () => window[boardHere() ? "addEventListener" : "removeEventListener"]("beforeunload", leaving);
 
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat
-     view when a chat session is configured (`chat`), else the Overview. */
-  const fallback = (chat) => (V3 && chat === true ? "#chat" : "#overview");
+     view when a chat session is configured (`chat`), else the Usage page. */
+  const fallback = (chat) => (V3 && chat === true ? "#chat" : "#usage");
 
   /* The saved view `last` (salaweb.lastView3) as a launch with none of its own reopens it, "" for none (it opens
      fallback()); app.js and chatboot.js ask here. With a chat session `chat` ("name" or "name@host"): the Android app

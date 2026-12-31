@@ -363,7 +363,7 @@ def test_a_conversation_is_asked_for_by_its_id_here_and_on_a_vm(tmp_path, monkey
 
 
 def page_head(client) -> str:
-    return client.get("/overview").text.split("<head", 1)[0]
+    return client.get("/agents").text.split("<head", 1)[0]
 
 
 def test_the_page_is_told_when_this_account_may_not_ask_the_other_machines(tmp_path, monkeypatch, certificate, here):
@@ -373,7 +373,7 @@ def test_the_page_is_told_when_this_account_may_not_ask_the_other_machines(tmp_p
     from sala_web import owner as OW
 
     monkeypatch.setattr(OW.Owner, "is_admin", lambda self, request: False)
-    assert 'data-peers-denied="1"' in here.get("/overview").text and 'data-peers="1"' not in page_head(here)
+    assert 'data-peers-denied="1"' in here.get("/agents").text and 'data-peers="1"' not in page_head(here)
 
 
 # ── a conversation the page never shows ──────────────────────────────────────────────────────────────────────

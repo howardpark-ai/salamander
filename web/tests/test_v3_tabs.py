@@ -48,9 +48,9 @@ def test_the_script_builds_the_bar_in_the_main_column_with_the_screens_addresses
     js = code(RAIL_JS)
     assert 'id: "v3-tabs"' in js and '$("#main")' in js and "mainCol.append(tabs)" in js
     assert re.search(r'tabOf\("ui\.hdr\.chat", "chat", L\.chat\.getAttribute\("href"\)\)', js)
-    assert re.search(r'L\.overview \? tabOf\("common\.overview", "overview", L\.overview\.getAttribute\("href"\)\)'
+    assert re.search(r'L\.usage \? tabOf\("v3\.menu\.usage", "usage", L\.usage\.getAttribute\("href"\)\)'
                      r' : tabOf\("ui\.ov\.agents", "agents", L\.agents\.getAttribute\("href"\)\)', js), \
-        "an account with no Overview has the Agents tab in its place"
+        "an account with no Usage page has the Agents tab in its place"
     assert 'tabChat.setAttribute("href", chatHref)' in js, "Chat follows the chat session's own view like the Screens' entry"
 
 
@@ -64,16 +64,16 @@ def test_the_board_tab_has_the_bars_link_address_and_exists_only_with_that_link(
 def test_the_jobs_page_has_its_own_tab_between_overview_and_the_board_and_pages_have_none():
     js = code(RAIL_JS)
     tabs = re.findall(r"tabOf\(\"([^\"]+)\"", js)
-    assert tabs == ["ui.hdr.chat", "common.overview", "ui.ov.agents", "jobs.tab", "v3.bar.board"], tabs
+    assert tabs == ["ui.hdr.chat", "v3.menu.usage", "ui.ov.agents", "jobs.tab", "v3.bar.board"], tabs
     assert re.search(r'tabOf\("jobs\.tab", "jobs", L\.jobs\.getAttribute\("href"\)\)', js), "the Jobs row's own address"
     assert re.search(r"L\.jobs \?", js), "an account with no Jobs row has no Jobs tab"
-    assert js.index('tabOf("common.overview"') < js.index('tabOf("jobs.tab"') < js.index('tabOf("v3.bar.board"'), "Chat, Overview, Jobs, Board"
+    assert js.index('tabOf("v3.menu.usage"') < js.index('tabOf("jobs.tab"') < js.index('tabOf("v3.bar.board"'), "Chat, Overview, Jobs, Board"
     assert not re.search(r"tabOf\([^)]*(pages|schedules)", js, flags=re.I)
 
 
-def test_the_open_tab_is_marked_for_chat_overview_and_jobs_and_the_board_only_while_its_page_is_in_the_shell():
+def test_the_open_tab_is_marked_for_chat_usage_and_jobs_and_the_board_only_while_its_page_is_in_the_shell():
     js = code(RAIL_JS)
-    assert re.search(r'for \(const a of \[tabChat, tabOvw, tabJobs\]\.filter\(Boolean\)\) \{ if \(a\.id === "v3-tab-" \+ on\) a\.setAttribute\("aria-current", "page"\)', js)
+    assert re.search(r'for \(const a of \[tabChat, tabUse, tabJobs\]\.filter\(Boolean\)\) \{ if \(a\.id === "v3-tab-" \+ on\) a\.setAttribute\("aria-current", "page"\)', js)
     assert 'if (here.startsWith("#board=") && !atRunners) tabBoard.setAttribute("aria-current", "page")' in js, "marked only for the board's page shown in the shell's frame, never for a board on another origin; the runners page marks its own entry"
 
 
@@ -85,7 +85,7 @@ def test_the_bar_is_drawn_in_the_phone_rule_only():
     assert not re.search(r"#v3-tabs[^{]*\{[^}]*display:\s*flex", outside)
     assert re.search(r'#v3-tabs \{[^}]*display: flex', phone)
     assert "v3-bar-search" not in css and "v3-bar-search" not in RAIL_JS.read_text(), "the bar has no search icon: the drawer's box is the way to Search"
-    for kept in ("#sidebar #v3-go-chat", "#sidebar #v3-go-overview", "#sidebar #v3-screens"):
+    for kept in ("#sidebar #v3-go-chat", "#sidebar #v3-go-usage", "#sidebar #v3-screens"):
         assert kept not in phone, f"the drawer holds both groups whole: {kept} is not taken out"
 
 
@@ -109,7 +109,7 @@ def test_the_bar_is_in_no_at_rule_of_the_bar_sheet():
     assert "@" not in code(A.STATIC / "v3-bar.css")
 
 
-@pytest.mark.parametrize("key", ["v3.rail.tabs", "ui.hdr.chat", "common.overview", "jobs.tab", "v3.bar.board", "common.search"])
+@pytest.mark.parametrize("key", ["v3.rail.tabs", "ui.hdr.chat", "v3.menu.usage", "jobs.tab", "v3.bar.board", "common.search"])
 def test_every_word_is_in_both_tables_and_the_korean_is_escaped(key):
     assert EN[key].strip() and KO[key].strip() and EN[key] != KO[key]
     assert re.search(r"[^\x00-\x7f]", (A.STATIC / "i18n-ko.js").read_text()) is None

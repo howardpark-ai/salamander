@@ -156,7 +156,7 @@ def test_with_no_list_advanced_saves_for_everyone(env):
 
 
 # -- the page ----------------------------------------------------------------------------
-@pytest.mark.parametrize("path", ["/", "/overview", f"/s/{ADA_ID}"])
+@pytest.mark.parametrize("path", ["/", "/usage", f"/s/{ADA_ID}"])
 def test_the_page_is_the_owner_s_alone_and_carries_no_owner_mark(env, path):
     configure(env)
     c = env["client"]

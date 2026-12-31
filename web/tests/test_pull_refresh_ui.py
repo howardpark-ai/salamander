@@ -57,7 +57,6 @@ WALK = {
     "#sessions": ["api/overview", "api/quota"],
     "#machines": ["api/machines"],
     "#usage": ["api/usage?", "api/quota"],
-    "#overview": ["api/usage?", "api/quota"],
     "#lane=api": ["api/lanes/api", "api/overview"],
     "#jobs": ["api/jobs"],
     "#job=nightly": ["api/jobs"],
@@ -72,7 +71,7 @@ BOARD_VIEWS = ["#board=/items/a1", "#board=/closed"]
 EXEMPT = {"chat-pane", "terminal-pane", "termpage-pane"}
 # addresses with no pane of their own to walk: the chat and a session (chat-pane), the terminal page (termpage-pane, exempt above), older spellings, and
 # search's name at the root
-OTHER_ADDRESSES = {"chat", "s", "shell", "list", "schedules", "find", "v3"}
+OTHER_ADDRESSES = {"chat", "s", "shell", "list", "overview", "schedules", "find", "v3"}
 ADDRESS_JS = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static" / "address.js"
 FIRST_PANE = "(() => { const p = [...document.querySelectorAll('#main > .pane')].find((e) => e.offsetParent && e.getBoundingClientRect().height > 100); return p && p.id; })()"
 # a point near the top of `el` that is in it and is not a field (a drag that starts on a field is the field's)
@@ -91,7 +90,7 @@ def pull(browser, selector: str) -> None:
 
 
 def test_every_view_with_the_bottom_bar_reads_its_own_data_on_a_pull(served, browser, monkeypatch):
-    at(browser, served, monkeypatch, "/overview", advanced=True)   # the Machines page, a lane's page and the new-session page are Advanced's
+    at(browser, served, monkeypatch, "/usage", advanced=True)   # the Machines page, a lane's page and the new-session page are Advanced's
     browser.evaluate("document.documentElement.setAttribute('data-test', ''); window.__marker = 'same page'; " + COUNT_FETCHES)
     walked_panes, missing = set(), []
     for view, reads in WALK.items():
@@ -117,7 +116,7 @@ def test_every_view_with_the_bottom_bar_reads_its_own_data_on_a_pull(served, bro
     of_path = source[source.index("function ofPath("):source.index("// with data-pages: the path of one")]
     plain = re.findall(r'\["#\w+", "(\w+)"\]', source)
     named = plain + re.findall(r'rest === "(\w+)"', of_path) + re.findall(r"/\^(\w+)\\/", of_path)
-    assert {"overview", "jobs", "lane", "board"} <= set(named), "address.js is not read as expected"
+    assert {"usage", "jobs", "lane", "board"} <= set(named), "address.js is not read as expected"
     assert set(named) - OTHER_ADDRESSES <= known, f"an address with no walk here: {set(named) - OTHER_ADDRESSES - known}"
 
 

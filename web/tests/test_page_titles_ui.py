@@ -89,7 +89,7 @@ def moves(page, view: str, want: str, home: str) -> None:
 
 def views(live: str) -> list[tuple[str, str, str]]:
     """(view form, address, the page's name)."""
-    return [("#sessions", "/agents", "Agents"), ("#overview", "/overview", "Overview"), ("#machines", "/machines", "Machines"), ("#usage", "/usage", "Usage"),
+    return [("#sessions", "/agents", "Agents"), ("#machines", "/machines", "Machines"), ("#usage", "/usage", "Usage"),
             ("#lane=api", "/lane/api", "Lane metered"), ("#jobs", "/jobs", "Scheduled jobs"), ("#job=nightly-sync", "/jobs/nightly-sync", "nightly-sync"),
             ("#new", "/new", "New session"), ("#side=", "/side", "Quick session"), ("#search", "/find", "Search"), ("#harness", "/harness", "Harness"),
             (f"#s={NAME}", f"/s/{live}", NAME), ("#s=demo-other", "/s/demo-other", "demo-other"), (f"#s={GONE}", f"/s/{GONE}", "demo-gone"),
@@ -176,8 +176,8 @@ def test_a_move_inside_the_page_titles_it_in_the_saved_language(page, served):
     (served["settings"].state_dir).mkdir(parents=True, exist_ok=True)
     (served["settings"].state_dir / "prefs.json").write_text(json.dumps({"lang": "ko"}))
     page.send("Page.addScriptToEvaluateOnNewDocument", {"source": RECORD})
-    load(page, served, "/overview", words("common.overview"))
-    moves(page, "#jobs", words("jobs.title"), words("common.overview"))
+    load(page, served, "/usage", words("v3.menu.usage"))
+    moves(page, "#jobs", words("jobs.title"), words("v3.menu.usage"))
 
 
 def test_on_sala_s_own_address_the_titles_and_icon_stay_sala_s_also_after_a_move(served, browser, monkeypatch):
@@ -189,7 +189,7 @@ def test_on_sala_s_own_address_the_titles_and_icon_stay_sala_s_also_after_a_move
     browser.wait_ready(CHAT_VIEW)
     settle(browser, "Zed \u00b7 sala", "/chat")
     for view, want in (("#jobs", "Scheduled jobs \u00b7 sala"), ("#harness", "Harness \u00b7 sala"), ("#sessions",
-        "Overview \u00b7 sala")):
+        "Usage \u00b7 sala")):
         browser.evaluate(f"go({json.dumps(view)}); ''")
         settle(browser, want, view)
     assert not browser.evaluate(

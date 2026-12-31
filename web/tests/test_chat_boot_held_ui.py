@@ -138,7 +138,7 @@ def test_a_script_error_shows_the_page_as_it_is(served, browser, monkeypatch):
     assert seen[-1]["head"] == EN_T["ui.hdr.selectSession"] and seen[-1]["chat"] == "", seen[-1]
 
 
-@pytest.mark.parametrize("start, head", [("#s=demo-other", "demo-other"), ("#sessions", EN_T["common.overview"])], ids=["from-a-session", "from-the-overview"])
+@pytest.mark.parametrize("start, head", [("#s=demo-other", "demo-other"), ("#sessions", EN_T["v3.menu.usage"])], ids=["from-a-session", "from-the-overview"])
 @pytest.mark.parametrize("size", SIZES)
 def test_going_to_the_chat_session_inside_the_page_shows_no_other_view_on_the_way(served, browser, monkeypatch, size, start, head):
     second_session(served)

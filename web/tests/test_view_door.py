@@ -249,7 +249,7 @@ def test_the_forwarded_target_is_the_judged_string(env):
         assert [x["path"] for x in env["up"].seen] == [target]
 
 
-@pytest.mark.parametrize("path", ["/", "/chat", "/board", "/overview", "/s/agent-one", "/s/agent%20two", "/static/app.js", "/static/fonts/a.woff2",
+@pytest.mark.parametrize("path", ["/", "/chat", "/board", "/usage", "/s/agent-one", "/s/agent%20two", "/static/app.js", "/static/fonts/a.woff2",
                                   "/api/s/42/transcript", "/api/sleeping/agent-one/transcript", "/api/v3/item/proj%3A7", "/api/v3/canvas/9", "/api/resolve/abc",
                                   "/api/chat/session?also=agent-one", "/api/chat/thread?n=5", "/api/lane-names", "/api/board-items", "/api/image/0a1b2c3d-0000-4000-8000-00000000abcd/1f2e3d4c-0000-4000-8000-00000000dcba/0/-1",
                                   "/api/image/aaaa1111/bbbb2222/2/3", "/api/quota", "/api/credit", "/api/spend", "/api/sessions",
@@ -821,11 +821,11 @@ def test_a_refused_picture_is_a_drawing_that_says_sample(env, path):
 @pytest.mark.parametrize("path, base", [("/machines", "./"), ("/harness", "./"), ("/new", "./"), ("/side", "./"), ("/search", "./"), ("/find", "./"),
                                         ("/lane/ultra", "../"), ("/jobs/nightly", "../"), ("/jobs/nightly/on/box", "../../../")])
 def test_a_refused_page_is_the_listed_shell_drawn_at_its_address(env, path, base):
-    env["up"].answers["/overview"] = (SHELL_HTML, "text/html; charset=utf-8")
+    env["up"].answers["/usage"] = (SHELL_HTML, "text/html; charset=utf-8")
     status, _, body = ask_logged(env, env["make"](samples=True), path=path + "?q=" + QUERY_VALUE, headers={"If-None-Match": '"x"'})
     assert status == 200 and f'<base href="{base}">'.encode() in body and b'id="view-door-sample"' in body
     (seen,) = env["up"].seen
-    assert seen["path"] == "/overview" and "if-none-match" not in seen["headers"]
+    assert seen["path"] == "/usage" and "if-none-match" not in seen["headers"]
     row = log_lines(env)[-1]
     assert (row["decision"], row["reason"], row["path"]) == ("sample", "page", path)
 
@@ -890,13 +890,13 @@ def test_without_samples_the_terminal_and_the_drawer_page_are_refused(env, path)
 
 
 def test_the_drawer_page_is_the_listed_shell_with_its_opener(env):
-    env["up"].answers["/overview"] = (b'<!DOCTYPE html>\n<html lang="en"><head><base href="./"></head><body><script src="static/app.js"></script></body></html>',
+    env["up"].answers["/usage"] = (b'<!DOCTYPE html>\n<html lang="en"><head><base href="./"></head><body><script src="static/app.js"></script></body></html>',
                                       "text/html; charset=utf-8")
     door = env["make"](samples=True)
     status, _, body = ask(door, path="/sample-shell")
     assert status == 200 and b'id="view-door-drawer"' in body
-    assert [x["path"] for x in env["up"].seen] == ["/overview"]
-    assert b'id="view-door-drawer"' not in ask(door, path="/overview")[2]   # no other page opens it
+    assert [x["path"] for x in env["up"].seen] == ["/usage"]
+    assert b'id="view-door-drawer"' not in ask(door, path="/usage")[2]   # no other page opens it
 
 
 REAL = b"https://terminal.example.test/?arg="
@@ -925,9 +925,9 @@ def test_no_payload_names_the_machines_terminal(env, samples, with_board):
 @pytest.mark.parametrize("location", ["https://new.example.test/sessions/overview", "//new.example.test/x", "/\\new.example.test/x", "HTTP://127.0.0.1:9/x"])
 @pytest.mark.parametrize("samples", [True, False], ids=["samples", "no-samples"])
 def test_a_redirect_off_the_door_is_refused(env, samples, location):
-    env["up"].redirects = {"/overview": location}
+    env["up"].redirects = {"/usage": location}
     door = env["make"](samples=samples)
-    for path in ("/overview",) + (("/machines",) if samples else ()):   # a sample page is drawn from /overview
+    for path in ("/usage",) + (("/machines",) if samples else ()):   # a sample page is drawn from /overview
         status, headers, body = ask_logged(env, door, path=path)
         assert status == 403 and "Location" not in headers and body == b"refused: redirect-off-door\n"
 
@@ -941,7 +941,7 @@ def test_a_redirect_that_stays_on_the_door_is_relayed(env, location):
 
 @pytest.mark.parametrize("path", ["/machines", "/harness", "/new", "/side", "/search", "/find", "/lane/demo", "/jobs/demo"])
 def test_no_other_page_the_door_draws_opens_the_drawer(env, path):
-    env["up"].answers["/overview"] = (b'<!DOCTYPE html>\n<html lang="en"><head><base href="./"></head><body><script src="static/app.js"></script></body></html>',
+    env["up"].answers["/usage"] = (b'<!DOCTYPE html>\n<html lang="en"><head><base href="./"></head><body><script src="static/app.js"></script></body></html>',
                                       "text/html; charset=utf-8")
     status, _, body = ask(env["make"](samples=True), path=path)
     assert status == 200 and b'id="view-door-drawer"' not in body

@@ -298,7 +298,7 @@ def test_a_permission_mode_goes_into_an_admin_s_rows(tmp_path, monkeypatch, cert
 
 def test_the_page_asks_for_peers_only_where_there_are_some_to_see(tmp_path, monkeypatch, certificate, fake, here):
     def says() -> bool:
-        return 'data-peers="1"' in here.get("/overview").text.split("<head", 1)[0]
+        return 'data-peers="1"' in here.get("/usage").text.split("<head", 1)[0]
 
     assert not says()
     peers_file(tmp_path, monkeypatch, fake.url, certificate[0])

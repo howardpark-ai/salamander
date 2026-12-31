@@ -229,7 +229,7 @@ console.log(JSON.stringify({ steps, clean: p.clean(), answeredFirst: [first, q.h
 @pytest.mark.parametrize("patch", [
     {"first": None, "name": "demo-chat (not running)"},
     {"first": "app.loadingTranscript", "asleep": True},
-    {"first": "app.pickSession", "elsewhere": True, "name": "Overview"},
+    {"first": "app.pickSession", "elsewhere": True, "name": "Usage"},
     {"first": "app.loadingTranscript", "name": "demo-other"},
 ], ids=["not-running", "asleep", "overview", "another-session"])
 def test_anything_else_the_page_draws_lets_go(patch):

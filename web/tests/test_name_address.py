@@ -136,9 +136,9 @@ def test_a_push_for_another_session_opens_its_id_and_one_for_the_chat_session_op
 
 def test_the_help_link_names_the_id_and_is_absent_when_the_registry_has_no_such_session(app, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", HELP)
-    assert re.search(r'<a id="sp-help"[^>]* href="s/' + IDS[HELP] + '"', app.client.get("/overview").text)
+    assert re.search(r'<a id="sp-help"[^>]* href="s/' + IDS[HELP] + '"', app.client.get("/usage").text)
     monkeypatch.setenv("SALA_HELP_SESSION", "demo-nobody")
-    assert 'id="sp-help"' not in app.client.get("/overview").text
+    assert 'id="sp-help"' not in app.client.get("/usage").text
 
 
 # ── the script ───────────────────────────────────────────────────────────────

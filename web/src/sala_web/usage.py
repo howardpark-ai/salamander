@@ -1,4 +1,4 @@
-"""The Overview's Usage analysis tab: what the Claude Code replies on this machine cost, AT LIST PRICES, by week, day, lane, model, project,
+"""The Usage page's analysis: what the Claude Code replies on this machine cost, AT LIST PRICES, by week, day, lane, model, project,
 agent and folder. One data layer under three views of the tab (Report, Explorer, Digest); `GET /api/usage?week=<0|1|2>` serves it.
 
 WHERE THE FIGURES COME FROM. The count asks nothing of Anthropic or AWS (only the scheduled job asks Anthropic's read-only usage check, for a due live lane's percent): every assistant reply in a Claude Code transcript carries

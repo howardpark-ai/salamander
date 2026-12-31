@@ -1,4 +1,4 @@
-"""The Digest view of the Overview's Usage analysis tab: the week in a few plain sentences, written by code from the rows usage.py counts.
+"""The Digest view of the Usage page's analysis: the week in a few plain sentences, written by code from the rows usage.py counts.
 
 `digest(answer)` is a pure function: it takes one week's answer of `UsageCache.get(week)` (the same dict `GET /api/usage?week=<n>` serves: `weeks`,
 `lanes`, `rows`, `sameHours`, `resetKnown`) and returns a list of 1 to 7 sentences. Templates over the rows, no model call, no clock and no file

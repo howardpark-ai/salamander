@@ -446,7 +446,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = (html.replace("{{chatSession}}", htmllib.escape(told)) if chat
                 else re.sub(r"<!--chatboot-->.*?<!--/chatboot-->\n", "", html, flags=re.S))
         # the sala logo at the left of the bar on every page but the chat (static/v3-bar.css, #v3-home) goes to the chat view; with no chat session set
-        # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
+        # there is no chat to go back to, so the link is not in the page (the Usage page is what a launch opens then)
         html = (html.replace("{{home}}", "chat").replace("<!--home-->", "").replace("<!--/home-->", "") if chat
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
         html = routes_pages.late_scripts(html, late, lang)

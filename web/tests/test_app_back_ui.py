@@ -22,7 +22,7 @@ READY = ("typeof nav !== 'undefined' && !!nav.cur && !nav.busy && state.listRead
          " && !window.SalaLate?.waiting() && document.readyState === 'complete'")
 CHAT = ("!['board-open', 'overview-open', 'jobs-open'].some((c) => document.body.classList.contains(c))"
         " && location.pathname.endsWith('/chat')")
-OVERVIEW = "document.body.classList.contains('overview-open') && location.pathname.endsWith('/overview')"
+OVERVIEW = "document.body.classList.contains('overview-open') && location.pathname.endsWith('/usage')"
 AGENTS = "document.body.classList.contains('overview-open') && location.pathname.endsWith('/agents')"
 JOBS = "document.body.classList.contains('jobs-open') && location.pathname.endsWith('/jobs')"
 SESSION = f"state.selected === '{PEER}' && !document.body.classList.contains('overview-open')"
@@ -116,7 +116,7 @@ def session_link() -> str:
 
 # 1. what lies on top closes first
 def test_back_closes_the_drawer_and_a_menu_before_it_goes_anywhere(app):
-    tap(app.b, "#v3-tab-overview")
+    tap(app.b, "#v3-tab-usage")
     app.until(OVERVIEW, 1)
     open_drawer(app.b)
     settle(app.b)
@@ -133,7 +133,7 @@ def test_back_closes_the_drawer_and_a_menu_before_it_goes_anywhere(app):
 
 # 3 and 4. a tab goes to the chat however many were visited; the chat leaves
 def test_tabs_replace_each_other_and_back_goes_to_the_chat_then_leaves(app):
-    overview, jobs = ("#v3-tab-overview", OVERVIEW), ("#v3-tab-jobs", JOBS)
+    overview, jobs = ("#v3-tab-usage", OVERVIEW), ("#v3-tab-jobs", JOBS)
     for sel, js in (overview, jobs, ("#v3-tab-board", board("/")), overview, jobs):
         tap(app.b, sel)
         app.until(js, 1)
@@ -142,7 +142,7 @@ def test_tabs_replace_each_other_and_back_goes_to_the_chat_then_leaves(app):
 
 
 def test_the_chat_tab_goes_down_to_the_chat_and_back_leaves_from_it(app):
-    tap(app.b, "#v3-tab-overview")
+    tap(app.b, "#v3-tab-usage")
     app.until(OVERVIEW, 1)
     tap(app.b, "#v3-tab-chat")
     app.until(CHAT, 0)
@@ -151,7 +151,7 @@ def test_the_chat_tab_goes_down_to_the_chat_and_back_leaves_from_it(app):
 
 # 2. a detail goes up to its list, the list where it was left
 def test_back_from_a_session_returns_to_the_list_at_the_same_place(app):
-    tap(app.b, "#v3-tab-overview")
+    tap(app.b, "#v3-tab-usage")
     app.until(OVERVIEW, 1)
     app.b.evaluate("go('#sessions'); ''")   # the Agents page holds the session list; it takes the tab's place
     app.until(AGENTS + f" && !!document.querySelector(\"{session_link()}\")", 1)
@@ -304,7 +304,7 @@ def test_a_tab_tap_is_not_lost_to_an_entry_of_the_frames(app, move):
     app.open(FRAMED)
     app.until(framed("/other/items/3"), 2)
     move(app)
-    tap(app.b, "#v3-tab-overview")
+    tap(app.b, "#v3-tab-usage")
     app.until(OVERVIEW, 1)
     app.back_to(CHAT, 0)
     app.back_leaves()
@@ -355,7 +355,7 @@ def test_a_browser_keeps_its_own_history(served, browser, monkeypatch):
     web = start(browser, served, monkeypatch, "")
     web.open("/chat")
     web.until(CHAT)
-    for sel, js in (("#v3-tab-overview", OVERVIEW), ("#v3-tab-jobs", JOBS), ("#v3-tab-overview", OVERVIEW)):
+    for sel, js in (("#v3-tab-usage", OVERVIEW), ("#v3-tab-jobs", JOBS), ("#v3-tab-usage", OVERVIEW)):
         tap(web.b, sel)
         web.until(js)
     assert web.depth() == 3
