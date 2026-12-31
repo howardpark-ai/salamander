@@ -662,10 +662,16 @@ uuid_for_title() {  # FALLBACK only: title → transcript grep; multiple hits �
     local title="$1" cwd="$2" proj hits
     [ -n "$title" ] || return 1
     proj="$SALA_PROJECTS/$(slug_for_cwd "$cwd")"; [ -d "$proj" ] || return 1
-    hits=$(grep -l -F "\"$title\"" "$proj"/*.jsonl 2>/dev/null); [ -z "$hits" ] && return 1
+    # (movebundle.py names the files that may be read, in one process: a conversation that is never read is not opened)
+    hits=$(python3 -I -S -B "$SALA_ROOT/lib/movebundle.py" shown-files "$proj" | xargs -0 -r grep -l -F "\"$title\"" 2>/dev/null) || :; [ -z "$hits" ] && return 1
     if [ "$(echo "$hits" | wc -l)" -gt 1 ]; then
         echo "  ⚠ title \"$title\" matched multiple transcripts; using newest (title fallback is unreliable — sidecar missing?)" >&2
         hits=$(ls -t $hits | head -1)
+    fi
+    # an older conversation is never resumed in the place of a newer one that cannot be read
+    if ! python3 -I -S -B "$SALA_ROOT/lib/movebundle.py" none-newer "$proj" "$hits"; then
+        echo "  ⚠ title \"$title\": a newer conversation in this folder cannot be read; nothing is resumed by title" >&2
+        return 1
     fi
     basename "$hits" .jsonl
 }

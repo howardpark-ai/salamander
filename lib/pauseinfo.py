@@ -16,7 +16,7 @@ Reads the END of one session transcript (the last 4 MB) and prints, one per line
 Descriptions only. A tool call's `description` field is the session's own one-line label for it ("Build page-creation PR for copy
 switch"); the call's command, prompt and every tool RESULT stay unread and unprinted. A call with no description is named by its tool
 alone. The turn is everything after the last human line, so a call an earlier turn left unanswered is not listed. Read-only; any
-failure prints nothing and exits 0 (a note without detail is still a note). SALA_SCRUB_PY (lib/common.sh) masks anything that looks
+failure prints nothing and exits 0 (a note without detail is still a note). A conversation that is never read (lib/movebundle.py HIDDEN) prints nothing. SALA_SCRUB_PY (lib/common.sh) masks anything that looks
 like a secret in the printed text, the way lib/holders.py does.
 """
 import json
@@ -66,6 +66,10 @@ def human_text(msg):
 
 
 def main(path):
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # run with -I: the folder is not on the path by itself
+    from movebundle import hidden
+    if hidden(os.path.splitext(os.path.basename(path))[0]):
+        return   # a conversation that is never read: nothing of it goes into the note
     try:
         size = os.path.getsize(path)
         with open(path, "rb") as f:

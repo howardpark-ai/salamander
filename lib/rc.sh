@@ -122,13 +122,15 @@ case "$cmd" in
     for f in "$SALA_REG_DIR"/*.json; do
         [ -r "$f" ] || continue
         p=${f##*/}; p=${p%.json}; kill -0 "$p" 2>/dev/null || continue
-        PROJ="$SALA_PROJECTS" python3 - "$f" "$SESSION" <<'PY' && found=1
+        PROJ="$SALA_PROJECTS" LIB="$SALA_ROOT/lib" python3 - "$f" "$SESSION" <<'PY' && found=1
 import json, sys, os, glob
+sys.dont_write_bytecode = True; sys.path.append(os.environ["LIB"])
+from movebundle import hidden
 d = json.load(open(sys.argv[1]))
 if not str(d.get('tmux', '')).startswith(sys.argv[2] + ':'): sys.exit(1)
 sid = d.get('sessionId', ''); first = ''
 try:
-    hits = glob.glob(os.path.join(os.environ["PROJ"], "*", sid + ".jsonl"))
+    hits = [] if hidden(sid) else glob.glob(os.path.join(os.environ["PROJ"], "*", sid + ".jsonl"))
     for line in open(max(hits, key=os.path.getmtime)):
         r = json.loads(line)
         if r.get('type') == 'user' and not r.get('isMeta'):

@@ -141,6 +141,8 @@ def _iso_epoch(v) -> int | None:
 def build(rows: list, panes: list, now: float, prev: dict | None, tie, roots: list) -> dict:
     """The snapshot: one entry for the name of every live row (a sleeping one too; a retired row is no agent). `rows` are the session registry's published rows (lib/sessions.py export_doc),
     `panes` the CLI registry's live panes of this box, `prev` the last file (for `since`), `tie` stackshot's subagent_tie module."""
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+    from movebundle import hidden
     now_i = int(now)
     pw = prev.get("written") if isinstance(prev, dict) and isinstance(prev.get("written"), int) else 0
     pa = prev.get("agents") if isinstance(prev, dict) and isinstance(prev.get("agents"), dict) else {}
@@ -178,7 +180,8 @@ def build(rows: list, panes: list, now: float, prev: dict | None, tie, roots: li
             else:
                 try:
                     raw = tie.running(sid, roots, now)
-                    subs = [shape(s) for s in raw if applies(s, pane, now, float(tie.RUNNING_S))]
+                    wordless = {"description": "", "brief": ""} if hidden(sid) else {}   # a conversation that is never read sends none of its words
+                    subs = [shape({**s, **wordless}) for s in raw if applies(s, pane, now, float(tie.RUNNING_S))]
                     read = True
                 except Exception as e:       # Unreadable (no transcript here, a folder that cannot be listed) or anything else: nothing can be said, and nothing is guessed
                     subs, read = [], False
