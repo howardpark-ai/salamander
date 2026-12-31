@@ -10,6 +10,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import anyio
 import pytest
@@ -19,11 +20,23 @@ from starlette.websockets import WebSocketDisconnect
 
 from sala_web import farterm as FT
 from sala_web import sessions as S
+from sala_web import tmuxio as T
 from sala_web import vmhosts as VM
 from sala_web.app import create_app
 from sala_web.config import Settings
 from test_front import configure, serving
-from test_peers import ADDRESS, HEADER, OTHER, SID, certificate, clean, here  # noqa: F401  (fixtures)
+from test_peers import (  # noqa: F401  (fixtures)
+    ADDRESS,
+    HEADER,
+    KEYED,
+    OTHER,
+    PEER_KEY,
+    SID,
+    certificate,
+    clean,
+    here,
+    make_app,
+)
 
 ORIGIN = {"origin": "https://testserver"}
 
@@ -270,3 +283,112 @@ def test_a_scope_that_cancels_a_closing_socket_still_knows_its_own_cancel():
         return scope.cancelled_caught
 
     assert asyncio.run(run()) is True
+
+
+SHELL = "/api/shell/tty"
+
+
+@pytest.fixture
+def shell_vm(tmp_path, monkeypatch):
+    """A VM that serves its shell to the linked page's admin, with no tmux: one pane, what is typed into it kept, and
+    how often the session was asked for. Its client and that stand-in."""
+    (tmp_path / "vm-peer.key").write_text(PEER_KEY + "\n")
+    monkeypatch.setenv("SALA_PEER_KEY_FILE", str(tmp_path / "vm-peer.key"))
+    for name in ("SALA_PEER_CHAT", "SALA_PEER_SHELL", "SALA_PEER_SEND"):
+        monkeypatch.setenv(name, "on")
+    monkeypatch.setenv("SALA_PEER_ADMIN_EMAIL", ADDRESS)
+    fake = SimpleNamespace(typed=b"", made=0)
+
+    async def ensure(settings):
+        fake.made += 1
+        return True
+
+    async def run_tmux(settings, *args, **kwargs):
+        if args[0] == "list-panes":
+            return "%7\n"
+        if args[0] == "capture-pane":
+            return "$ "
+        if args[0] == "send-keys":
+            fake.typed += bytes(int(h, 16) for h in args[4:])
+        return ""
+
+    monkeypatch.setattr(T, "ensure_shell_session", ensure)
+    monkeypatch.setattr(T, "run_tmux", run_tmux)
+    return TestClient(make_app(tmp_path / "vm", [])), fake
+
+
+def test_the_shell_is_made_seen_and_typed_into_and_the_log_holds_no_key(shell_vm, caplog):
+    client, fake = shell_vm
+    with caplog.at_level("INFO", logger="sala_web"):
+        with client.websocket_connect(SHELL, headers=KEYED) as ws:
+            assert ws.receive_json() == {"screen": "$ ", "input": True}
+            ws.send_json({"keys": "quiet words\r"})
+            for _ in range(100):
+                if fake.typed:
+                    break
+                time.sleep(0.05)
+    assert fake.typed == b"quiet words\r" and fake.made == 1
+    for word in ("peer terminal opened: time=", "peer terminal closed: time="):
+        [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith(word)]
+        assert " shell host=" in line
+    assert "quiet words" not in caplog.text
+
+
+def test_with_sending_off_the_shell_is_read_only(shell_vm, monkeypatch):
+    client, fake = shell_vm
+    monkeypatch.delenv("SALA_PEER_SEND")
+    with client.websocket_connect(SHELL, headers=KEYED) as ws:
+        assert ws.receive_json()["input"] is False
+        ws.send_json({"keys": "not typed"})
+        time.sleep(0.5)
+    assert fake.typed == b""
+
+
+@pytest.mark.parametrize("setting,value", [
+    ("SALA_PEER_SHELL", None), ("SALA_PEER_CHAT", None), ("SALA_PEER_ADMIN_EMAIL", None),
+    ("SALA_PEER_ADMIN_EMAIL", OTHER), ("SALA_PEER_KEY_FILE", None),
+])
+def test_a_switch_or_the_key_missing_refuses_the_shell_and_makes_none(shell_vm, monkeypatch, setting, value):
+    client, fake = shell_vm
+    if value is None:
+        monkeypatch.delenv(setting)
+    else:
+        monkeypatch.setenv(setting, value)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(SHELL, headers=KEYED) as ws:
+            ws.receive_json()
+    assert fake.made == 0
+
+
+def test_the_read_only_key_and_a_request_with_no_key_get_no_shell(shell_vm, monkeypatch, tmp_path):
+    client, fake = shell_vm
+    for headers in ({}, {k: v for k, v in KEYED.items() if k != "X-Sala-Peer-Key"}):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(SHELL, headers=headers) as ws:
+                ws.receive_json()
+    monkeypatch.setenv("SALA_PEER_READ_KEY_FILE", str(tmp_path / "vm-peer.key"))  # one secret, both files
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(SHELL, headers=KEYED) as ws:
+            ws.receive_json()
+    assert fake.made == 0
+
+
+@pytest.mark.parametrize("setting", ["SALA_PEER_SHELL", "SALA_PEER_CHAT", "SALA_PEER_ADMIN_EMAIL",
+                                     "SALA_PEER_KEY_FILE"])
+def test_an_open_shell_closes_once_a_switch_or_the_key_is_gone(shell_vm, monkeypatch, setting):
+    client, _fake = shell_vm
+    monkeypatch.setattr(FT, "GUARD_S", 0.0)
+    with client.websocket_connect(SHELL, headers=KEYED) as ws:
+        ws.receive_json()
+        monkeypatch.delenv(setting)
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+
+
+def test_a_shell_session_named_like_one_that_runs_sala_is_not_served(shell_vm, monkeypatch):
+    client, fake = shell_vm
+    monkeypatch.setattr(FT, "SHELL_SESSION", "sala-server")
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(SHELL, headers=KEYED) as ws:
+            ws.receive_json()
+    assert fake.made == 0

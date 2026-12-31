@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 import pytest
+from starlette.datastructures import Headers
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -557,3 +558,20 @@ def test_with_no_read_only_key_set_nothing_changes(env, switches_on, caplog):
     assert r.status_code != 403      # typing is served as before, to an owner's page
     c.get("/api/shell/keylog", headers=HEAD)
     assert "peer refused 'GET' '/api/shell/keylog', answered 403" in caplog.text
+
+
+def test_the_shell_route_is_on_no_other_list_and_asks_every_switch_and_the_admin_s_address(env, monkeypatch):
+    assert PG.SHELL[1] in {r.path for r in env["app"].routes}
+    assert PG.SHELL not in PG.ALLOWED and PG.SHELL not in PG.CHAT and PG.SHELL not in PG.READ_ONLY
+    admin = Headers({VM.USER_HEADER: OWNER})
+    settings = {"SALA_PEER_SHELL": "on", "SALA_PEER_CHAT": "on", "SALA_PEER_OWNER_EMAILS": OWNER,
+                "SALA_PEER_ADMIN_EMAIL": OWNER}
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    assert PG.shell_allowed(admin)
+    assert not PG.shell_allowed(Headers({VM.USER_HEADER: "second@example.test"}))
+    for name, value in settings.items():
+        monkeypatch.delenv(name)
+        if name != "SALA_PEER_OWNER_EMAILS":      # with no list of its own, SALA_OWNER_EMAILS stands for it
+            assert not PG.shell_allowed(admin), name
+        monkeypatch.setenv(name, value)

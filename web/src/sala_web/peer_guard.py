@@ -14,6 +14,8 @@ alone:
   - While SALA_PEER_LOCAL_ONLY is on, a request that does not come from this machine (from_this_machine) gets 403.
   - With either of the first two keys, only the (method, route) pairs of ALLOWED are served, SEND while SALA_PEER_SEND
     is on, and CHAT while SALA_PEER_CHAT is on. Everything else gets a bare 403 (a websocket is closed).
+  - SHELL, this machine's shell session, needs more (shell_allowed): SALA_PEER_SHELL on, CHAT's checks, and the
+    signed-in address being the one SALA_PEER_ADMIN_EMAIL names.
 
 Each served request is logged (method, path, source address, the key's setting name); the session list at most once per
 source and key in LIST_LOG_EVERY_S. With the read-only key every request is logged, served or refused, with the status
@@ -61,6 +63,7 @@ SEND = (
 )  # the one write, allowed only while SEND_ENV is on (routes_send.py: plain text but from the admin, commands_ok)
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
+SHELL_ENV = "SALA_PEER_SHELL"  # this machine's shell session for another one's admin (SHELL); off unless set
 LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
 TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
 # a message that opens with one of these is a command of the program and not words to the session: a shell command, a
@@ -143,6 +146,9 @@ CHAT: dict[tuple[str, str], Route] = {
     ("POST", "/api/s/{pid:int}/stop"): Route("json", True),  # stop the session's running ! command
     ("POST", "/api/s/{pid:int}/send-now"): Route("json", True),  # interrupt the turn so a queued message goes in
 }
+# This machine's shell session (farterm.py). Not in CHAT: it asks more (shell_allowed), and no older release on either
+# side knows it, so one that is asked refuses it and one that asks never does. The exchange number stays.
+SHELL = ("WS", "/api/shell/tty")
 # The chat view's own routes, about the session SALA_CHAT_SESSION names on the machine asked and no other, with the only
 # query parameters each takes from another machine (none may select a session). front.py forwards them to
 # SALA_CHAT_HOST alone.
@@ -180,6 +186,15 @@ def send_on() -> bool:
 def chat_on() -> bool:
     """Whether this machine serves another one its chats and terminal (CHAT), with the identity and version checks."""
     return sala_setting(CHAT_ENV).strip().lower() in ("1", "true", "on", "yes")
+
+
+def shell_on() -> bool:
+    return sala_setting(SHELL_ENV).strip().lower() in ("1", "true", "on", "yes")
+
+
+def shell_allowed(headers: Headers) -> bool:
+    """What SHELL asks beyond one of KEY_FILE_ENVS, at the connect and while the shell is open."""
+    return shell_on() and chat_on() and peer_owner(headers) and peer_admin(headers)
 
 
 def local_only() -> bool:
@@ -299,6 +314,16 @@ def _named(scope: Scope, headers: Headers, key: str) -> tuple[str, str, str, str
     return str(scope.get("method", "WS"))[:20], str(scope.get("path", ""))[:200], _source(scope, headers), key
 
 
+def _shell_refused(scope: Scope, headers: Headers, version: str | None) -> int | None:
+    """refused() for SHELL with a full key."""
+    if not (shell_allowed(headers) and from_this_machine(scope, headers)):
+        return 403
+    if not VM.serves(version):
+        return 409
+    scope[ADMIN_MARK] = True
+    return None
+
+
 class PeerGuard:
     def __init__(self, app: ASGIApp, routes: list):
         self.app = app
@@ -337,6 +362,8 @@ class PeerGuard:
         for route in self.routes:
             if route.matches(scope)[0] is Match.FULL:
                 asked = (scope.get("method", "WS"), getattr(route, "path", ""))
+                if asked == SHELL:
+                    return _shell_refused(scope, headers, version)
                 entry = CHAT.get(asked) if on else None
                 if version is None and asked == ("GET", "/api/chat/thread"):
                     entry = None      # a reader with the key alone (the chat's thread): as with SALA_PEER_CHAT off

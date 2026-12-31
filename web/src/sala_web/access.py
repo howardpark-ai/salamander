@@ -45,6 +45,7 @@ LEVELS: dict[str, str] = {
     **dict.fromkeys(("/machines", "/usage", "/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies",
                     "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send",
                     "/api/moved-unsent",
+                    "/api/shell/tty",   # a shell on a linked VM (front.py)
                     "/lane/{id}", "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/{lane}"), ADMIN),
     **dict.fromkeys((
         "/", "/agents", "/overview", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board",

@@ -63,7 +63,7 @@ SIDES: dict[str, str] = {
         "/api/upload", "/api/upload/chunked", "/api/upload/chunked/{folder}", "/api/upload/{folder}/{name}", "/api/upload-image/{name}",
         "/api/profile", "/api/profile/picture", "/api/profile/picture/back", "/api/profile/name",
         "/api/call-record", "/api/app-error",
-        "/api/shell/open", "/api/shell/keys", "/api/shell/keylog",
+        "/api/shell/open", "/api/shell/keys", "/api/shell/keylog", "/api/shell/tty",
         "/api/push", "/api/push/gone", "/api/push/key", "/api/push/subscribe", "/api/push/unsubscribe", "/api/push/presence",
         "/api/read",
         "/api/spawn", "/api/spawn/options", "/api/spawn/suggest", "/api/spawn/status", "/api/spawn/item", "/api/spawn/projects",
