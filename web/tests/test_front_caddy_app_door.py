@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -71,7 +72,7 @@ def front(tmp_path, monkeypatch, certificate):
                 text = text.replace(f"@{k}@", str(v))
             (tmp_path / "Caddyfile").write_text(text)
             env = {**os.environ, "XDG_RUNTIME_DIR": run, "HOME": str(tmp_path),
-                   "XDG_DATA_HOME": str(tmp_path / "data"), "XDG_CONFIG_HOME": str(tmp_path / "config")}
+                   "SALA_TEST_UPDATE": "latest", "XDG_DATA_HOME": str(tmp_path / "data"), "XDG_CONFIG_HOME": str(tmp_path / "config")}
             caddy = subprocess.Popen([CADDY, "run", "--config", str(tmp_path / "Caddyfile"), "--adapter", "caddyfile"],
                                      env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for _ in range(200):
@@ -130,3 +131,21 @@ def test_nothing_else_is_passed_without_an_identity(front):
         assert r.status_code >= 300, (method, path, r.status_code)
         # sala saw only the proxy's question, never the request itself
         assert [p for _m, p, _d in seen[before:]] == ["/api/tty-auth"], (method, path, seen[before:])
+
+
+def test_a_path_that_only_becomes_an_update_path_is_still_asked(front):
+    """Braces and dots sent percent-encoded: a matcher that expands or cleans the decoded path would pass these unasked."""
+    c, seen = front
+    paths = ["/app-update/latest%7Bx%7D", "/app-update/apk%7Bx%7D", "/app-update/%7Benv.HOME%7D", "/app-update/%7Benv.SALA_TEST_UPDATE%7D",
+             "/app-update/%2e%2e/app-update/latest", "/app-update/x/%2e%2e/apk"]
+    tls = ssl.create_default_context()
+    tls.check_hostname, tls.verify_mode = False, ssl.CERT_NONE
+    for path in paths:
+        before = len(seen)
+        head = f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n" + "".join(f"{k}: {v}\r\n" for k, v in KEY.items())
+        # a raw socket: a client would rewrite the path
+        with socket.create_connection((c.base_url.host, c.base_url.port), 20) as raw, tls.wrap_socket(raw) as s:
+            s.sendall((head + "\r\n").encode())
+            status = int(s.makefile("rb").readline().split()[1])
+        assert status >= 300, (path, status)
+        assert [p for _m, p, _d in seen[before:]] == ["/api/tty-auth"], (path, seen[before:])
