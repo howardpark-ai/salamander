@@ -1,12 +1,16 @@
-"""A linked machine's full terminal in this page's own view: ttyd's front, with the connection relayed (ttyd.py). It is
-the Shell drawer's shell, switched on by SALA_SHELL_HOST on the page server and SALA_PEER_SHELL on that machine.
+"""A linked machine's full terminals in this page's own view: ttyd's front, with the connection relayed (ttyd.py).
 
-Its two sides:
-  there  WS /api/shell/tty, for the linked page's admin (peer_guard.shell_allowed): that machine's own ttyd, attached to
-         its shell session (shell_session).
-  here   GET /vm-shell/ (this server's own ttyd page, never one of the other machine's), GET /vm-shell/token (a one-use
-         token, which ttyd's page sends as AuthToken) and WS /vm-shell/ws (the relay). The signed-in admin only, asked at
-         each of the three.
+There are two, each switched on by its own settings, on the page server and on that machine:
+  the Shell drawer's shell    SALA_SHELL_HOST          SALA_PEER_SHELL
+  one session's terminal      SALA_VM_TERMINAL_HOSTS   SALA_PEER_TERMINAL
+
+Their two sides:
+  there  WS /api/shell/tty and WS /api/session/tty/{sid}, for the linked page's admin (peer_guard.shell_allowed,
+         terminal_allowed): that machine's own ttyd, attached to its shell session (shell_session), or to the tmux
+         session its own list has that session in (session_terminal).
+  here   for the shell GET /vm-shell/ (this server's own ttyd page, never one of the other machine's), GET
+         /vm-shell/token (a one-use token, which ttyd's page sends as AuthToken) and WS /vm-shell/ws (the relay); for a
+         session the same three under /vm-term/{host}/{sid}/. The signed-in admin only, asked at each of them.
 
 None of these is a route of the app's. Door answers them only while they are switched on and asked by the right caller;
 anything else goes on into the app, which answers it as it answers any address it does not know."""
@@ -19,7 +23,7 @@ import re
 import secrets
 import socket
 import time
-from typing import cast
+from typing import NamedTuple, cast
 from urllib.parse import parse_qsl
 
 from starlette.concurrency import run_in_threadpool
@@ -30,21 +34,35 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import farterm as FT
 from . import peers as PR
+from . import sessions as S
 from . import shelllink as SL
 from . import tmuxio as T
 from . import ttyd as TY
 from . import vmhosts as VM
 from .apphelpers import _cross_origin
 from .config import SHELL_SESSION, chat_session
-from .peer_guard import ADMIN_MARK, KEY_FILE_ENVS, SHELL, WS_POLICY_CLOSE, is_peer, key_matches, shell_allowed
+from .peer_guard import (
+    ADMIN_MARK,
+    KEY_FILE_ENVS,
+    SESSION_ID,
+    SESSION_TTY,
+    SHELL,
+    WS_POLICY_CLOSE,
+    is_peer,
+    key_matches,
+    linked_terminal,
+)
 
 log = logging.getLogger("sala_web.vmtty")
 
-PAGE = "/vm-shell/"       # not under /tty, which a proxy hands to ttyd itself
+SHELL_PAGE = "/vm-shell/"       # not under /tty, which a proxy hands to ttyd itself
+SESSION_PAGE = "/vm-term/"      # then {host}/{sid}/
 OPEN_S = 10.0             # for the opening message of a socket just accepted
 TICKET_S = 60.0
 TICKETS_MAX = 64
 _TMUX_NAME = re.compile(r"[A-Za-z0-9_-]+")   # what sala-web-ttyd-attach takes and tmux keeps as written
+_ATTACH_NAME = re.compile(r"[A-Za-z0-9._-]+")   # what sala-web-ttyd-attach takes
+LEAVE_S, LEAVE_STEP_S = 5.0, 0.25               # for a closed terminal's tmux client to be gone
 
 PAGE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                 "Content-Security-Policy": "frame-ancestors 'self'", "Permissions-Policy": "clipboard-read=()"}
@@ -111,14 +129,108 @@ async def shell_session(settings) -> str | None:
     return name
 
 
-def _leaf(scope: Scope, path: str) -> str | None:
-    """Which of the page server's three addresses this asks for: "" the page, "token", "ws"; None for no such one."""
-    if not path.startswith(PAGE):
+async def session_terminal(settings, sid: str) -> str | None:
+    """The tmux session a linked page's terminal of session `sid` attaches, as this machine's own Terminal view would:
+    the one the pane of that very session is in, found in this machine's own list. None for an id the list does not
+    have, or a session that runs sala itself."""
+    try:
+        live = await run_in_threadpool(S.read_live_sessions, settings)
+        found = next((x for x in live if x.session_id == sid), None)
+        if found is None or (pane := await FT._pane_of(settings, found.pid, sid)) is None:
+            return None
+        name = (await T.run_tmux(settings, "display-message", "-p", "-t", pane, "#{session_name}")).strip()
+    except (T.TmuxError, OSError, TimeoutError):
         return None
-    leaf = path[len(PAGE):]
+    return name if _ATTACH_NAME.fullmatch(name) else None
+
+
+async def _windows(settings, name: str) -> list[tuple[str, int, int, str]]:
+    """(window, columns, rows, its own window-size option or "") of each window of a tmux session."""
+    form = "#{window_id} #{window_width} #{window_height}"
+    out = await T.run_tmux(settings, "list-windows", "-t", "=" + name, "-F", form)
+    got = []
+    for line in out.splitlines():
+        window, width, height = line.split()
+        mode = await T.run_tmux(settings, "show-options", "-w", "-q", "-v", "-t", window, "window-size")
+        got.append((window, int(width), int(height), mode.strip()))
+    return got
+
+
+async def _restore(settings, name: str, noted: list) -> None:
+    """Once no client is on the session, each window that is no longer the size it was gets that size, and then the
+    window-size option it had: resize-window leaves it on "manual". A client that stays decides the size itself."""
+    for _ in range(int(LEAVE_S / LEAVE_STEP_S)):
+        await asyncio.sleep(LEAVE_STEP_S)      # first: a client closed this moment may not be gone, or not yet there
+        if not (await T.run_tmux(settings, "list-clients", "-t", "=" + name, "-F", "#{client_pid}")).strip():
+            break
+    else:
+        return
+    now = {window: (width, height) for window, width, height, _ in await _windows(settings, name)}
+    for window, width, height, mode in noted:
+        if now.get(window) in (None, (width, height)):
+            continue
+        await T.run_tmux(settings, "resize-window", "-t", window, "-x", str(width), "-y", str(height))
+        put = ["-t", window, "window-size", mode] if mode else ["-u", "-t", window, "window-size"]
+        await T.run_tmux(settings, "set-option", "-w", *put)
+
+
+class Sizes:
+    """The window sizes of the tmux sessions this server's linked terminals are on. With no client left on a session,
+    tmux keeps its windows at the last client's size, so each is noted before the first such terminal attaches and put
+    back when the last one has gone."""
+
+    def __init__(self):
+        self._open: dict[str, int] = {}
+        self._noted: dict[str, list] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    async def note(self, settings, name: str) -> None:
+        """Before a terminal attaches; TmuxError, OSError, TimeoutError or ValueError when the sizes cannot be had."""
+        async with self._locks.setdefault(name, asyncio.Lock()):
+            if not self._open.get(name):
+                self._noted[name] = await _windows(settings, name)
+            self._open[name] = self._open.get(name, 0) + 1
+
+    async def put_back(self, settings, name: str) -> None:
+        """After it has gone, however it went."""
+        async with self._locks.setdefault(name, asyncio.Lock()):
+            self._open[name] -= 1
+            if self._open[name]:
+                return
+            del self._open[name]
+            try:
+                await _restore(settings, name, self._noted.pop(name))
+            except (T.TmuxError, OSError, TimeoutError, ValueError) as e:
+                log.warning("linked terminal: the window size of %r was not put back: %s", name, type(e).__name__)
+
+
+class Asked(NamedTuple):
+    leaf: str      # "" the page, "token", "ws"
+    host: str      # the linked machine it names, or the shell's (SALA_SHELL_HOST)
+    sid: str       # the session; "" for the shell
+
+
+def _named(asked: Asked) -> bool:
+    """This server's own switch still names that machine for that terminal."""
+    return asked.host in SL.terminal_hosts() if asked.sid else asked.host == SL.shell_host()
+
+
+def _asked(scope: Scope, path: str) -> Asked | None:
+    """Which of the page server's addresses this asks for; None for no such one."""
+    if path.startswith(SHELL_PAGE):
+        asked = Asked(path[len(SHELL_PAGE):], SL.shell_host(), "")
+    elif path.startswith(SESSION_PAGE):
+        parts = path[len(SESSION_PAGE):].split("/")
+        if len(parts) != 3 or not SESSION_ID.fullmatch(parts[1]):
+            return None
+        asked = Asked(parts[2], parts[0], parts[1])
+    else:
+        return None
+    if not (asked.host and _named(asked)):
+        return None
     if scope["type"] == "websocket":
-        return leaf if leaf == "ws" else None
-    return leaf if leaf in ("", "token") and scope["method"] == "GET" else None
+        return asked if asked.leaf == "ws" else None
+    return asked if asked.leaf in ("", "token") and scope["method"] == "GET" else None
 
 
 class Door:
@@ -127,31 +239,33 @@ class Door:
     def __init__(self, app: ASGIApp, settings, owners, collector, tickets: Tickets):
         self.app, self.settings, self.owners = app, settings, owners
         self.collector, self.tickets = collector, tickets
+        self.sizes = Sizes()
+        self._putting: set[asyncio.Task] = set()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in ("http", "websocket"):
             path = scope["path"].removeprefix(scope.get("root_path", ""))
-            if (scope["type"] == "websocket" and path == SHELL[1] and is_peer(scope)
-                    and scope.get(ADMIN_MARK) is True):     # PeerGuard marks it once it has checked shell_allowed
-                await self._from_peer(WebSocket(scope, receive, send))
+            # PeerGuard marks a peer's request here once it has checked shell_allowed or terminal_allowed
+            if (scope["type"] == "websocket" and is_peer(scope) and scope.get(ADMIN_MARK) is True
+                    and (theirs := linked_terminal(path))):
+                await self._from_peer(WebSocket(scope, receive, send), *theirs)
                 return
-            leaf = _leaf(scope, path)
-            if leaf is not None:
+            if (asked := _asked(scope, path)) is not None:
                 conn = HTTPConnection(scope)
-                who = await run_in_threadpool(self._who, conn, SL.shell_host())
+                who = await run_in_threadpool(self._who, conn, asked.host)
                 if who is not None:
                     peer, user = who
-                    whom = (user, peer.label, "shell")
-                    if leaf == "ws":
-                        await self._browser(WebSocket(scope, receive, send), peer, user, whom)
+                    whom = (user, peer.label, asked.sid)
+                    if asked.leaf == "ws":
+                        await self._browser(WebSocket(scope, receive, send), peer, user, asked)
                         return
-                    response = self._token(whom) if leaf == "token" else await self._page(conn)
+                    response = self._token(whom) if asked.leaf == "token" else await self._page(conn)
                     await response(scope, receive, send)
                     return
         await self.app(scope, receive, send)
 
     def _who(self, conn: HTTPConnection, host: str) -> tuple[VM.Peer, str] | None:
-        """(the machine, the admin's address) when this connection may have a terminal there; None otherwise. Blocking."""
+        """(the machine, the admin's address) when this connection may have a terminal there, else None. Blocking."""
         peer = VM.chat_host(host) if host else None
         asking = cast(Request, conn)      # the sign-in rules read headers and cookies alone
         if peer is None or not peer.loopback or is_peer(conn.scope) or _cross_origin(asking):
@@ -172,8 +286,8 @@ class Door:
             html = await TY.page(self.settings)
         except VM.Failed:
             return PlainTextResponse(
-                "No terminal: this page is drawn by this server's own terminal service (sala-web-ttyd.service), and its "
-                f"socket {self.settings.ttyd_socket} is absent or does not answer.", 503, headers=PAGE_HEADERS)
+                "No terminal: this page is drawn by this server's own terminal service (sala-web-ttyd.service), "
+                f"and its socket {self.settings.ttyd_socket} is absent or does not answer.", 503, headers=PAGE_HEADERS)
         if b"<head>" not in html:
             return PlainTextResponse("No terminal: this server's ttyd gave a page sala-web does not know.", 502,
                                      headers=PAGE_HEADERS)
@@ -186,31 +300,34 @@ class Door:
             return JSONResponse({}, status_code=429, headers={"Cache-Control": "no-store"})
         return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
 
-    async def _browser(self, ws: WebSocket, peer: VM.Peer, user: str, whom: tuple) -> None:
+    async def _browser(self, ws: WebSocket, peer: VM.Peer, user: str, asked: Asked) -> None:
         """The page's socket: its token first, and only then is the other machine asked."""
+        target = SESSION_TTY[1].format(sid=asked.sid) if asked.sid else SHELL[1]
+        said = f"host={peer.label} user={user!r}" + (f" session={asked.sid}" if asked.sid else "")
+        kind = "vm session terminal" if asked.sid else "vm shell"
 
         async def may() -> bool:
-            return await run_in_threadpool(self._who, ws, SL.shell_host()) == (peer, user)
+            return await run_in_threadpool(lambda: _named(asked) and self._who(ws, peer.label) == (peer, user))
 
         await ws.accept(subprotocol="tty" if "tty" in ws.scope.get("subprotocols", ()) else None)
         far = None
         try:
             opened = TY.parse_opening(await asyncio.wait_for(TY.received(ws), OPEN_S))
-            if opened is None or not self.tickets.take(opened[1], whom) or not await may():
-                log.info("vm shell refused: time=%s host=%s user=%r: no good token", FT.now(), peer.label, user)
+            if opened is None or not self.tickets.take(opened[1], (user, peer.label, asked.sid)) or not await may():
+                log.info("%s refused: time=%s %s: no good token", kind, FT.now(), said)
                 return
             version = await self.collector.read_version(peer)
             if VM.speak(self.collector.other_version(peer)) is None:
                 raise VM.Failed("version")
-            far = await VM.websocket(peer, SHELL[1], user=user, version=version)
+            far = await VM.websocket(peer, target, user=user, version=version)
             await far.send_bytes(TY.opening(opened[0]))
-            log.info("vm shell opened: time=%s host=%s user=%r", FT.now(), peer.label, user)
+            log.info("%s opened: time=%s %s", kind, FT.now(), said)
             try:
                 await TY.relay(ws, far, may, TY.from_far)
             finally:
-                log.info("vm shell closed: time=%s host=%s user=%r", FT.now(), peer.label, user)
+                log.info("%s closed: time=%s %s", kind, FT.now(), said)
         except VM.Failed as e:
-            log.info("vm shell refused: time=%s host=%s user=%r: %s", FT.now(), peer.label, user, e)
+            log.info("%s refused: time=%s %s: %s", kind, FT.now(), said, e)
         except (TimeoutError, WebSocketDisconnect):
             pass
         finally:
@@ -218,44 +335,65 @@ class Door:
                 far.close()
             await TY.close(ws)      # nothing but Enter opens it again
 
-    async def _from_peer(self, ws: WebSocket) -> None:
+    async def _from_peer(self, ws: WebSocket, allows, sid: str) -> None:
         """The linked page server's socket, with this machine's own ttyd on the other end."""
         user = ws.headers.get(VM.USER_HEADER, "").strip().lower()
         here = socket.gethostname().split(".")[0]
+        said = f"host={here} user={user!r}" + (f" session={sid}" if sid else "")
+        kind = "peer session terminal" if sid else "peer shell"
 
         def allowed() -> bool:
-            return key_matches(ws.headers) in KEY_FILE_ENVS and shell_allowed(ws.headers)   # nor read-only now
+            return key_matches(ws.headers) in KEY_FILE_ENVS and allows(ws.headers)   # nor read-only now
 
         async def may() -> bool:
             return allowed()
 
-        session = await shell_session(self.settings)
-        if session is None:
-            log.warning("peer shell refused: host=%s: no shell session to give", here)
-            await TY.close(ws, WS_POLICY_CLOSE)
-            return
-        try:
-            far = await TY.connect(self.settings, session)
-        except VM.Failed:
-            log.warning("peer shell refused: host=%s: the terminal service does not answer at %s", here,
-                        self.settings.ttyd_socket)
-            await TY.close(ws, WS_POLICY_CLOSE)
-            return
-        try:
-            await ws.accept()
-            log.info("peer shell opened: time=%s host=%s user=%r", FT.now(), here, user)
+        async def tmux_session() -> str | None:
+            return await (session_terminal(self.settings, sid) if sid else shell_session(self.settings))
+
+        async def serve(name: str) -> None:
             try:
-                opened = TY.parse_opening(await asyncio.wait_for(TY.received(ws), OPEN_S))
-                # ttyd starts the command with this message: the session is asked for again, so that a shell which has
-                # exited since is made anew and the attach never ends up at its "type a session name" prompt
-                if opened is None or not allowed() or await shell_session(self.settings) != session:
-                    return
-                await far.send_bytes(TY.opening(opened[0]))
-                await TY.relay(ws, far, may)
-            except (TimeoutError, VM.Failed, WebSocketDisconnect):
-                pass
+                far = await TY.connect(self.settings, name)
+            except VM.Failed:
+                log.warning("%s refused: %s: the terminal service does not answer at %s", kind, said,
+                            self.settings.ttyd_socket)
+                return
+            try:
+                await ws.accept()
+                log.info("%s opened: time=%s %s", kind, FT.now(), said)
+                try:
+                    opened = TY.parse_opening(await asyncio.wait_for(TY.received(ws), OPEN_S))
+                    # ttyd starts the command with this message: the session is asked for again, so that one which has
+                    # ended since never leaves the attach at its "type a session name" prompt (the shell is made anew)
+                    if opened is None or not allowed() or await tmux_session() != name:
+                        return
+                    await far.send_bytes(TY.opening(opened[0]))
+                    await TY.relay(ws, far, may)
+                except (TimeoutError, VM.Failed, WebSocketDisconnect):
+                    pass
+                finally:
+                    log.info("%s closed: time=%s %s", kind, FT.now(), said)
             finally:
-                log.info("peer shell closed: time=%s host=%s user=%r", FT.now(), here, user)
+                far.close()
+
+        name = await tmux_session()
+        if name is None:
+            log.warning("%s refused: %s: no tmux session to give", kind, said)
+            await TY.close(ws, WS_POLICY_CLOSE)
+            return
+        if sid:      # a session's windows keep their size through this; the shell's session is the drawer's own
+            try:
+                await self.sizes.note(self.settings, name)
+            except (T.TmuxError, OSError, TimeoutError, ValueError):
+                log.warning("%s refused: %s: the window sizes cannot be read", kind, said)
+                await TY.close(ws, WS_POLICY_CLOSE)
+                return
+        try:
+            await serve(name)
         finally:
-            far.close()
+            if sid:      # shielded: it is finished even when this request is cancelled under it
+                task = asyncio.ensure_future(self.sizes.put_back(self.settings, name))
+                self._putting.add(task)
+                task.add_done_callback(self._putting.discard)
+                await asyncio.shield(task)
             await TY.close(ws)

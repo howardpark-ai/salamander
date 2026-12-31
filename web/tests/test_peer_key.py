@@ -560,18 +560,31 @@ def test_with_no_read_only_key_set_nothing_changes(env, switches_on, caplog):
     assert "peer refused 'GET' '/api/shell/keylog', answered 403" in caplog.text
 
 
-def test_the_shell_route_is_on_no_other_list_and_asks_every_switch_and_the_admin_s_address(env, monkeypatch):
-    assert PG.SHELL[1] not in {r.path for r in env["app"].routes}      # switched off, nothing knows it (vmtty.py)
-    assert PG.SHELL not in PG.ALLOWED and PG.SHELL not in PG.CHAT and PG.SHELL not in PG.READ_ONLY
+@pytest.mark.parametrize("route,switch,allowed", [
+    (PG.SHELL, "SALA_PEER_SHELL", PG.shell_allowed), (PG.SESSION_TTY, "SALA_PEER_TERMINAL", PG.terminal_allowed),
+], ids=["shell", "session"])
+def test_a_terminal_route_is_on_no_other_list_and_asks_every_switch_and_the_admin_s_address(env, monkeypatch, route,
+                                                                                            switch, allowed):
+    assert route[1] not in {r.path for r in env["app"].routes}      # switched off, nothing knows it (vmtty.py)
+    assert route not in PG.ALLOWED and route not in PG.CHAT and route not in PG.READ_ONLY
     admin = Headers({VM.USER_HEADER: OWNER})
-    settings = {"SALA_PEER_SHELL": "on", "SALA_PEER_CHAT": "on", "SALA_PEER_OWNER_EMAILS": OWNER,
-                "SALA_PEER_ADMIN_EMAIL": OWNER}
+    settings = {switch: "on", "SALA_PEER_CHAT": "on", "SALA_PEER_OWNER_EMAILS": OWNER, "SALA_PEER_ADMIN_EMAIL": OWNER}
+    for name in ("SALA_PEER_SHELL", "SALA_PEER_TERMINAL"):
+        monkeypatch.delenv(name, raising=False)
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
-    assert PG.shell_allowed(admin)
-    assert not PG.shell_allowed(Headers({VM.USER_HEADER: "second@example.test"}))
+    assert allowed(admin)
+    assert not allowed(Headers({VM.USER_HEADER: "second@example.test"}))
     for name, value in settings.items():
         monkeypatch.delenv(name)
         if name != "SALA_PEER_OWNER_EMAILS":      # with no list of its own, SALA_OWNER_EMAILS stands for it
-            assert not PG.shell_allowed(admin), name
+            assert not allowed(admin), name
         monkeypatch.setenv(name, value)
+
+
+def test_only_a_session_id_names_a_session_s_terminal():
+    assert PG.linked_terminal(PG.SHELL[1]) == (PG.shell_allowed, "")
+    assert PG.linked_terminal("/api/session/tty/ab-1_2") == (PG.terminal_allowed, "ab-1_2")
+    for path in ("/api/session/tty/", "/api/session/tty/a/b", "/api/session/tty/..", "/api/session/tty/a%20b",
+                 "/api/session/tty/=work", "/api/shell/tty/x"):
+        assert PG.linked_terminal(path) is None, path

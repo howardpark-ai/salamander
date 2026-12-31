@@ -519,6 +519,31 @@ drawer open. The server replaces the other machine's terminal preferences with i
 bytes, so a longer paste ends the connection. Scrolling back with the wheel or a finger is tmux's: it works where that account's
 `~/.tmux.conf` has `set -g mouse on`, which sala does not set.
 
+### A session's terminal from the linked page
+
+The Terminal view of a linked machine's session is text alone. Switched on for that machine, it is the full terminal a local session has
+(ttyd's page, attached to the session's tmux session as a local one is, no key or mouse setting changed); only the connection differs.
+These switches are separate from the drawer's, and either feature can be on alone.
+
+- **On the session machine:** `SALA_PEER_TERMINAL=on` serves the peer socket `WS /api/session/tty/{sid}`. The caller names a session id and
+  nothing else: the machine looks it up in its own session list and finds the tmux session itself; an id it does not have is refused before
+  anything connects. It asks what `SALA_PEER_SHELL` asks (above), and `sala-web-ttyd.service` has to run.
+- **On the page server:** `SALA_VM_TERMINAL_HOSTS=<peer name>[,<peer name>]` names the machines it applies to, each also one of
+  `SALA_VM_CHAT_HOSTS`, over a loopback peer; a machine added later is not included by itself. `sala-web-ttyd.service` has to run. The
+  addresses are `GET /vm-term/{host}/{sid}/`, `GET /vm-term/{host}/{sid}/token` and `WS /vm-term/{host}/{sid}/ws`, for the signed-in admin
+  alone; anyone else keeps the text view. A token is for one admin, one machine and one session.
+
+A terminal attached to a session is a terminal of that account: tmux's own keys reach other windows and sessions, and can start a shell, as
+they can in the local Terminal view. So this switch gives that reach whether or not `SALA_PEER_SHELL` is on.
+
+What is said above of typing (`SALA_PEER_SEND`), the checks while open, the log (which also names the session id), the clipboard, long
+pastes and scrolling back holds here too.
+
+Closing the terminal, or losing the connection, leaves the session running. tmux keeps a window at the size of the last client that was on
+it, so the session machine notes each window's size before the terminal attaches and puts it back, with the window's own `window-size`
+setting, once no client is left on the session. It cannot do so if sala-web itself is stopped while a terminal is open, and it does not for
+a window made, or another session switched to, from inside the terminal.
+
 `SALA_NO_OWN_SESSIONS=1` on the page server says it has no sessions of its own. The cards that would count only that machine are hidden: the
 `aws-platform` spend card, the `bedrock` spend card until AWS's own counts are on it, and the Usage analysis, which says why in one line.
 The subscription lanes' limits, the API key's spend and the Bedrock key card are account figures and stay. Unset, nothing is hidden.

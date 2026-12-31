@@ -100,9 +100,8 @@ function offerTerminalCopy(frame, text) {
 }
 // A frame of a linked machine's terminal (data-vm, its name) sets the clipboard only while it is the one in front of the reader: the page
 // is seen and focused, the focus is in this frame, and the frame is drawn (a closed drawer and a tab not shown are not).
-function terminalInFront(frame) {
-  return document.visibilityState === "visible" && document.hasFocus() && document.activeElement === frame && frame.getClientRects().length > 0;
-}
+const terminalInFront = (frame) =>
+  document.visibilityState === "visible" && document.hasFocus() && document.activeElement === frame && frame.getClientRects().length > 0;
 function hookTerminalClipboard(frame) {
   let timer = null;
   const tryHook = (t0) => {
@@ -284,10 +283,10 @@ const vmShellBase = () => new URL("vm-shell/?arg=", document.baseURI).href;
 
 // The key row's keys, typed into the terminal itself: api/shell/keys types on this machine only.
 const SHELL_KEY_BYTES = { Escape: "\x1b", Tab: "\t", Enter: "\r", BSpace: "\x7f", Up: "\x1b[A", Down: "\x1b[B", Right: "\x1b[C", Left: "\x1b[D" };
-function typeShellKey(frame, note, key) {
+const typeShellKey = (frame, note, key) => {
   const data = /^C-[a-z]$/.test(key) ? String.fromCharCode(key.charCodeAt(2) - 96) : SHELL_KEY_BYTES[key];
   if (data) useTerminal(frame, note, (term) => term.input(data));
-}
+};
 
 // ---- The phone's key row (the Shell drawer and the Shell's full-size page) ----
 

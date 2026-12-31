@@ -14,9 +14,10 @@ alone:
   - While SALA_PEER_LOCAL_ONLY is on, a request that does not come from this machine (from_this_machine) gets 403.
   - With either of the first two keys, only the (method, route) pairs of ALLOWED are served, SEND while SALA_PEER_SEND
     is on, and CHAT while SALA_PEER_CHAT is on. Everything else gets a bare 403 (a websocket is closed).
-  - SHELL, a full terminal on this machine's shell session, needs more (shell_allowed): SALA_PEER_SHELL on, CHAT's
-    checks, and the signed-in address being the one SALA_PEER_ADMIN_EMAIL names. Refused, it is answered as an address
-    this server does not know.
+  - SHELL and SESSION_TTY, a full terminal on this machine's shell session or on one of its sessions, need more
+    (shell_allowed, terminal_allowed): a switch each (SALA_PEER_SHELL, SALA_PEER_TERMINAL), CHAT's checks, and the
+    signed-in address being the one SALA_PEER_ADMIN_EMAIL names. Refused, each is answered as an address this server
+    does not know.
 
 Each served request is logged (method, path, source address, the key's setting name); the session list at most once per
 source and key in LIST_LOG_EVERY_S. With the read-only key every request is logged, served or refused, with the status
@@ -34,6 +35,7 @@ import ipaddress
 import logging
 import re
 
+from collections.abc import Callable
 from time import monotonic
 from typing import NamedTuple
 from urllib.parse import parse_qsl
@@ -65,6 +67,7 @@ SEND = (
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
 SHELL_ENV = "SALA_PEER_SHELL"  # the Shell drawer of another machine's page, for its admin (SHELL); off unless set
+TERMINAL_ENV = "SALA_PEER_TERMINAL"  # a full terminal on a session for that admin (SESSION_TTY); off unless set
 LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
 TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
 # a message that opens with one of these is a command of the program and not words to the session: a shell command, a
@@ -147,10 +150,14 @@ CHAT: dict[tuple[str, str], Route] = {
     ("POST", "/api/s/{pid:int}/stop"): Route("json", True),  # stop the session's running ! command
     ("POST", "/api/s/{pid:int}/send-now"): Route("json", True),  # interrupt the turn so a queued message goes in
 }
-# This machine's shell session (vmtty.py). Not in CHAT: it asks more (shell_allowed), and no older release on either
-# side knows it, so one that is asked refuses it and one that asks never does. The exchange number stays. It is no route
-# of the app's: switched off, nothing there knows the address.
+# This machine's shell session, and the full terminal of one session by its id (vmtty.py). Not in CHAT: they ask more
+# (shell_allowed, terminal_allowed), and no older release on either side knows them, so one that is asked refuses and
+# one that asks never does. The exchange number stays. Neither is a route of the app's: switched off, nothing there
+# knows the address.
 SHELL = ("WS", "/api/shell/tty")
+SESSION_TTY = ("WS", "/api/session/tty/{sid}")
+_SESSION_TTY = SESSION_TTY[1].removesuffix("{sid}")
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 # The chat view's own routes, about the session SALA_CHAT_SESSION names on the machine asked and no other, with the only
 # query parameters each takes from another machine (none may select a session). front.py forwards them to
 # SALA_CHAT_HOST alone.
@@ -197,6 +204,25 @@ def shell_on() -> bool:
 def shell_allowed(headers: Headers) -> bool:
     """What SHELL asks beyond one of KEY_FILE_ENVS, at the connect and while the shell is open."""
     return shell_on() and chat_on() and peer_owner(headers) and peer_admin(headers)
+
+
+def terminal_on() -> bool:
+    return sala_setting(TERMINAL_ENV).strip().lower() in ("1", "true", "on", "yes")
+
+
+def terminal_allowed(headers: Headers) -> bool:
+    """The same for SESSION_TTY, under its own switch."""
+    return terminal_on() and chat_on() and peer_owner(headers) and peer_admin(headers)
+
+
+def linked_terminal(path: str) -> tuple[Callable[[Headers], bool], str] | None:
+    """(what allows it, the session id it names or "") for a linked terminal's address; None for any other path."""
+    if path == SHELL[1]:
+        return shell_allowed, ""
+    sid = path.removeprefix(_SESSION_TTY)
+    if path.startswith(_SESSION_TTY) and SESSION_ID.fullmatch(sid):
+        return terminal_allowed, sid
+    return None
 
 
 def local_only() -> bool:
@@ -316,9 +342,9 @@ def _named(scope: Scope, headers: Headers, key: str) -> tuple[str, str, str, str
     return str(scope.get("method", "WS"))[:20], str(scope.get("path", ""))[:200], _source(scope, headers), key
 
 
-def _shell_refused(scope: Scope, headers: Headers, version: str | None) -> int | None:
-    """refused() for SHELL with a full key."""
-    if not (shell_allowed(headers) and from_this_machine(scope, headers)):
+def _terminal_refused(scope: Scope, headers: Headers, version: str | None, allowed: Callable) -> int | None:
+    """refused() for SHELL and SESSION_TTY with a full key."""
+    if not (allowed(headers) and from_this_machine(scope, headers)):
         return 403
     if not VM.serves(version):
         return 409
@@ -361,8 +387,9 @@ class PeerGuard:
             return self.read_refused(scope)
         on = chat_on()      # off: the reach is ALLOWED, and SEND while SEND_ENV is on, with no other check
         version = headers.get(VM.VERSION_HEADER) if on else None
-        if scope["type"] == "websocket" and scope["path"].removeprefix(scope.get("root_path", "")) == SHELL[1]:
-            return _shell_refused(scope, headers, version)
+        path = scope["path"].removeprefix(scope.get("root_path", ""))
+        if scope["type"] == "websocket" and (asked := linked_terminal(path)):
+            return _terminal_refused(scope, headers, version, asked[0])
         for route in self.routes:
             if route.matches(scope)[0] is Match.FULL:
                 asked = (scope.get("method", "WS"), getattr(route, "path", ""))

@@ -116,6 +116,7 @@ const state = {
   shellSession: "sala-shell",   // the Shell drawer's tmux session, from api/config (sala's SALA_SHELL_SESSION)
   host: "",             // this machine's short name, from api/config
   shellHost: "",        // the linked machine whose shell the drawer opens (api/config, SALA_SHELL_HOST); "" = this machine's
+  vmTerminalHosts: [],  // the linked machines whose sessions get the full terminal (api/config, SALA_VM_TERMINAL_HOSTS)
   termLoadedFor: null,
   sending: false,
   pending: [],          // sent from this page, not yet seen in the transcript: {id, session, text, images, status, ...}
@@ -5645,14 +5646,25 @@ const loadRemoteTerminal = (s, host) => {
   host.replaceChildren(el("iframe", { src, title: tl("term.frameTitleFor", { name: SalaHost.bare(s.name) }) }));
 };
 
+// The full terminal of another machine's session (SALA_VM_TERMINAL_HOSTS, the admin's alone): this server's own copy of ttyd's page, whose
+// connection names the machine and the session id. "" where it is switched off or there is nothing to attach: the text view then, as before.
+const vmTerminalUrl = (s) => {
+  if (!state.vmTerminalHosts.includes(s.host) || document.documentElement.dataset.admin === "0" || isSleeping(s) || !(s.pid % 2 ** 32 > 0)) return "";
+  const sid = SalaHost.bare(s.sessionId || "");
+  return sid ? new URL(`vm-term/${encodeURIComponent(s.host)}/${encodeURIComponent(sid)}/`, document.baseURI).href : "";
+};
+
 function loadTerminal() {
   const s = state.current;
   const host = $("#terminal-pane");
   if (!s) { host.replaceChildren(el("div", { class: "empty", ...tx("app.pickFirst") })); return; }
-  if (s.host) return loadRemoteTerminal(s, host);
-  if (state.termLoadedFor === s.tmuxSession && host.querySelector("iframe")) return;
-  state.termLoadedFor = s.tmuxSession;
-  const frame = el("iframe", { src: state.terminalUrl + encodeURIComponent(s.tmuxSession), title: tl("term.frameTitleFor", { name: s.name }), allow: "clipboard-read; clipboard-write" });
+  const far = s.host ? vmTerminalUrl(s) : "";
+  if (s.host && !far) return loadRemoteTerminal(s, host);
+  const held = /** @type {any} */ (host.querySelector("iframe"));
+  if (state.termLoadedFor === (far || s.tmuxSession) && held && (!far || held.contentWindow?.term)) return;   // a linked machine's page that drew no terminal is asked for again
+  state.termLoadedFor = far || s.tmuxSession;
+  const frame = el("iframe", { src: far || state.terminalUrl + encodeURIComponent(s.tmuxSession), title: tl("term.frameTitleFor", { name: far ? SalaHost.bare(s.name) : s.name }), allow: far ? "clipboard-write" : "clipboard-read; clipboard-write" });
+  if (far) frame.dataset.vm = s.host;
   host.replaceChildren(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);   // D2Coding 14px, as in the Shell; the key log is the Shell's alone
@@ -5991,6 +6003,10 @@ function applyConfig(c) {
   if (c.shellSession) state.shellSession = c.shellSession;
   if (typeof c.host === "string") state.host = c.host;
   state.shellHost = typeof c.shellHost === "string" ? c.shellHost : "";
+  const terminals = Array.isArray(c.vmTerminalHosts) ? c.vmTerminalHosts : [];
+  const switched = String(terminals) !== String(state.vmTerminalHosts);
+  state.vmTerminalHosts = terminals;
+  if (switched && state.tab === "terminal" && state.current?.host) loadTerminal();   // drawn before the config said
   document.documentElement.toggleAttribute("data-shell-host", !!state.shellHost);
   document.documentElement.toggleAttribute("data-no-own-sessions", !!c.noOwnSessions);   // style sheets hide what counts this server alone
   const cardsChanged = state.loginCard !== c.loginCard || state.usageCard !== c.usageCard;

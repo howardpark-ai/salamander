@@ -1,8 +1,9 @@
-"""A linked machine's full terminal (vmtty.py, ttyd.py): the page server's page, token and socket, and the session
-machine's peer socket.
+"""A linked machine's full terminals (vmtty.py, ttyd.py), the Shell drawer's and one session's: the page server's page,
+token and socket, and the session machine's peer socket.
 
 No tmux, no ttyd and no browser: tmux is a stand-in that records what it was asked, ttyd a small server on a unix socket
-in a temp folder of its own, held under flock and removed when the test ends. What the page's scripts do is run in node."""
+in a temp folder of its own, held under flock and removed when the test ends. What the page's scripts do is run in
+node."""
 
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ from test_peers import (  # noqa: F401  (fixtures)
     KEYED,
     OTHER,
     PEER_KEY,
+    SID,
     certificate,
     clean,
     here,
@@ -42,6 +44,8 @@ from test_peers import (  # noqa: F401  (fixtures)
 )
 
 SHELL = "/api/shell/tty"
+THEIRS = f"/api/session/tty/{SID}"
+OURS = f"/vm-term/vm-a/{SID}/"
 ORIGIN = {"origin": "https://testserver"}
 NOWHERE = "https://127.0.0.1:1"
 PAGE = b"<!DOCTYPE html><html><head><title>ttyd - Terminal</title></head><body><script>page()</script></body></html>"
@@ -109,10 +113,30 @@ def ttyd(monkeypatch):
             os.close(held)
 
 
+class Tmux(list):
+    """Every call, in order. It knows one pane, %0, of this very process, in the session `session`, whose one window has
+    the size and window-size option a test sets."""
+
+    session, size, mode, clients = "work", (200, 50), "", ""
+
+    def answer(self, args) -> str:
+        if args[0] == "display-message":
+            return f"%0 {os.getpid()}\n" if "pane_pid" in args[-1] else self.session + "\n"
+        if args[0] == "list-windows":
+            return "@0 %d %d\n" % self.size
+        if args[0] == "show-options":
+            return self.mode
+        if args[0] == "list-clients":
+            return self.clients
+        if args[0] == "resize-window":
+            self.size = (int(args[4]), int(args[6]))
+        return ""
+
+
 @pytest.fixture
 def tmux(monkeypatch):
     """Every tmux call, in order; nothing runs."""
-    asked: list[tuple] = []
+    asked = Tmux()
 
     async def ensure(settings):
         asked.append(("ensure",))
@@ -120,7 +144,7 @@ def tmux(monkeypatch):
 
     async def run_tmux(settings, *args, **kwargs):
         asked.append(args)
-        return ""
+        return asked.answer(args)
 
     monkeypatch.setattr(T, "ensure_shell_session", ensure)
     monkeypatch.setattr(T, "run_tmux", run_tmux)
@@ -129,7 +153,8 @@ def tmux(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def unset(monkeypatch):
-    for name in ("SALA_PEER_SHELL", "SALA_SHELL_HOST", "SALA_NO_OWN_SESSIONS", "SALA_SHELL_SESSION"):
+    for name in ("SALA_PEER_SHELL", "SALA_SHELL_HOST", "SALA_NO_OWN_SESSIONS", "SALA_SHELL_SESSION",
+                 "SALA_PEER_TERMINAL", "SALA_VM_TERMINAL_HOSTS"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -155,7 +180,7 @@ def opening(token: str = "theirs") -> bytes:
 def closed(client, path: str, headers: dict) -> int:
     """The code a socket that is not to be had is closed with."""
     with pytest.raises(WebSocketDisconnect) as caught:
-        with client.websocket_connect(path, headers=headers) as ws:
+        with client.websocket_connect(path, headers=dict(headers)) as ws:     # the test client writes into the dict
             ws.receive_bytes()
     return caught.value.code
 
@@ -169,7 +194,7 @@ def lines(caplog, start: str) -> list[str]:
 
 def test_the_peer_socket_is_relayed_to_this_machine_s_own_ttyd(vm_side, ttyd, tmux, caplog):
     with caplog.at_level("INFO", logger="sala_web"):
-        with vm_side.websocket_connect(SHELL + "?arg=theirs", headers=KEYED) as ws:
+        with vm_side.websocket_connect(SHELL + "?arg=theirs", headers=dict(KEYED)) as ws:
             ws.send_bytes(opening())
             assert [ws.receive_bytes() for _ in ttyd.greeting] == ttyd.greeting
             for message in (b"0quiet words\r", b'1{"columns":100,"rows":30}', b"2", b"3"):
@@ -192,7 +217,7 @@ def test_the_peer_socket_is_relayed_to_this_machine_s_own_ttyd(vm_side, ttyd, tm
 
 def test_with_sending_off_nothing_typed_goes_on_and_the_rest_does(vm_side, ttyd, monkeypatch):
     monkeypatch.delenv("SALA_PEER_SEND")
-    with vm_side.websocket_connect(SHELL, headers=KEYED) as ws:
+    with vm_side.websocket_connect(SHELL, headers=dict(KEYED)) as ws:
         ws.send_bytes(opening())
         ws.receive_bytes()
         for message in (b"0not typed", b'1{"columns":90,"rows":20}', b"2", b"3"):
@@ -202,7 +227,7 @@ def test_with_sending_off_nothing_typed_goes_on_and_the_rest_does(vm_side, ttyd,
 
 
 def test_the_shell_s_end_closes_the_socket_for_good(vm_side):
-    with vm_side.websocket_connect(SHELL, headers=KEYED) as ws:
+    with vm_side.websocket_connect(SHELL, headers=dict(KEYED)) as ws:
         ws.send_bytes(opening())
         for _ in Ttyd.greeting:
             ws.receive_bytes()
@@ -215,7 +240,7 @@ def test_the_shell_s_end_closes_the_socket_for_good(vm_side):
 @pytest.mark.parametrize("first", [b"0typed before the command is there", b'1{"columns":1,"rows":1}', b"{}",
                                    b'{"columns":"80","rows":24}'])
 def test_only_an_opening_message_starts_a_terminal(vm_side, ttyd, first):
-    with vm_side.websocket_connect(SHELL, headers=KEYED) as ws:
+    with vm_side.websocket_connect(SHELL, headers=dict(KEYED)) as ws:
         ws.send_bytes(first)
         with pytest.raises(WebSocketDisconnect):
             ws.receive_bytes()
@@ -224,7 +249,7 @@ def test_only_an_opening_message_starts_a_terminal(vm_side, ttyd, first):
 
 @pytest.mark.parametrize("message", [b"{}", b"4", b"1not json", b"2more"])
 def test_a_message_that_is_none_of_ttyd_s_ends_the_terminal(vm_side, ttyd, message):
-    with vm_side.websocket_connect(SHELL, headers=KEYED) as ws:
+    with vm_side.websocket_connect(SHELL, headers=dict(KEYED)) as ws:
         ws.send_bytes(opening())
         for _ in ttyd.greeting:
             ws.receive_bytes()
@@ -286,7 +311,7 @@ def test_a_shell_session_that_runs_sala_or_that_ttyd_would_not_attach_is_not_ser
                                      "SALA_PEER_KEY_FILE"])
 def test_an_open_shell_closes_once_a_switch_or_the_key_is_gone(vm_side, monkeypatch, setting):
     monkeypatch.setattr(TY, "GUARD_S", 0.05)
-    with vm_side.websocket_connect(SHELL, headers=KEYED) as ws:
+    with vm_side.websocket_connect(SHELL, headers=dict(KEYED)) as ws:
         ws.send_bytes(opening())
         for _ in Ttyd.greeting:
             ws.receive_bytes()
@@ -299,7 +324,7 @@ def test_an_open_shell_closes_once_a_switch_or_the_key_is_gone(vm_side, monkeypa
 def test_nothing_is_typed_after_a_switch_or_the_key_is_gone_before_the_next_guard(vm_side, ttyd, monkeypatch,
                                                                                   setting):
     monkeypatch.setattr(TY, "GUARD_S", 3600.0)
-    with vm_side.websocket_connect(SHELL, headers=KEYED) as ws:
+    with vm_side.websocket_connect(SHELL, headers=dict(KEYED)) as ws:
         ws.send_bytes(opening())
         for _ in ttyd.greeting:
             ws.receive_bytes()
@@ -369,7 +394,7 @@ def token_of(client) -> str:
 
 
 def socket_of(client):
-    return client.websocket_connect("/vm-shell/ws?arg=", headers=ORIGIN, subprotocols=["tty"])
+    return client.websocket_connect("/vm-shell/ws?arg=", headers=dict(ORIGIN), subprotocols=["tty"])
 
 
 def test_the_page_is_this_server_s_own_ttyd_s_with_the_clipboard_held_first(server, ttyd, tmux):
@@ -456,7 +481,7 @@ def test_only_the_named_host_is_asked(tmp_path, monkeypatch, certificate, here):
 
     monkeypatch.setattr(VM, "websocket", refused)
     token = token_of(here)
-    with here.websocket_connect("/vm-shell/ws?host=vm-b&arg=vm-b", headers=ORIGIN) as ws:
+    with here.websocket_connect("/vm-shell/ws?host=vm-b&arg=vm-b", headers=dict(ORIGIN)) as ws:
         ws.send_bytes(opening(token))
         with pytest.raises(WebSocketDisconnect) as caught:
             ws.receive_bytes()
@@ -543,6 +568,253 @@ def test_the_page_is_told_of_the_shell_s_host_only_when_one_is_set(here, monkeyp
     assert told["shellHost"] == "vm-a" and told["noOwnSessions"] is True
 
 
+# ---------------------------------------------------------------- one session's terminal, on its own machine
+
+
+@pytest.fixture
+def session_side(tmp_path, ttyd, tmux, switched_on, monkeypatch):
+    """A machine that serves its sessions' terminals and not its shell."""
+    monkeypatch.delenv("SALA_PEER_SHELL")
+    monkeypatch.setenv("SALA_PEER_TERMINAL", "on")
+    monkeypatch.setattr(VT, "LEAVE_STEP_S", 0.01)
+    monkeypatch.setattr(VT, "LEAVE_S", 0.2)
+    return TestClient(make_app(tmp_path / "vm", [(SID, "words")]))
+
+
+def window_calls(tmux) -> list[tuple]:
+    return [a for a in tmux if a[0] == "resize-window" or (a[0] == "set-option" and "window-size" in a)]
+
+
+def test_a_session_is_attached_by_its_id_alone(session_side, ttyd, tmux, caplog):
+    with caplog.at_level("INFO", logger="sala_web"):
+        with session_side.websocket_connect(THEIRS + "?arg=theirs", headers=dict(KEYED)) as ws:
+            ws.send_bytes(opening())
+            assert [ws.receive_bytes() for _ in ttyd.greeting] == ttyd.greeting
+            ws.send_bytes(b"0quiet words\r")
+            until(lambda: len(ttyd.sockets[0]["got"]) == 2)
+    [seen] = ttyd.sockets
+    assert seen["query"] == b"arg=work"      # the session the list has that id's pane in
+    assert not any("detach-on-destroy" in a for a in tmux)      # as a local terminal of it: nothing is switched off
+    for word in ("peer session terminal opened: time=", "peer session terminal closed: time="):
+        [line] = lines(caplog, word)
+        assert " host=" in line and ADDRESS in line and SID in line
+    assert "quiet words" not in caplog.text
+    closed(session_side, SHELL, KEYED)      # its own switch is off
+
+
+@pytest.mark.parametrize("sid", ["99999999-2222-3333-4444-555555555555", "work", "%0"])
+def test_an_id_the_machine_s_own_list_does_not_have_connects_nothing(session_side, ttyd, tmux, sid):
+    closed(session_side, "/api/session/tty/" + sid, KEYED)
+    assert ttyd.sockets == [] and not any(a[0] == "list-windows" for a in tmux)
+
+
+@pytest.mark.parametrize("name", ["sala-server", "claude-rc", "two words"])
+def test_a_session_that_runs_sala_or_that_ttyd_would_not_attach_is_not_served(session_side, ttyd, tmux, name):
+    tmux.session = name
+    closed(session_side, THEIRS, KEYED)
+    assert ttyd.sockets == []
+
+
+@pytest.mark.parametrize("change", [
+    {"X-Sala-Peer-Key": "not-the-key"}, {"X-Sala-Peer-User": OTHER}, {"X-Sala-Peer-From": "203.0.113.7"},
+], ids=["wrong-key", "not-the-admin", "not-loopback"])
+def test_anyone_but_the_admin_on_this_machine_gets_no_session_terminal(session_side, ttyd, tmux, change):
+    closed(session_side, THEIRS, {**KEYED, **change})
+    assert ttyd.sockets == [] and tmux == []
+
+
+def test_the_read_only_key_gets_no_session_terminal(session_side, ttyd, tmux, monkeypatch, tmp_path):
+    monkeypatch.setenv("SALA_PEER_READ_KEY_FILE", str(tmp_path / "vm-peer.key"))
+    closed(session_side, THEIRS, KEYED)
+    assert ttyd.sockets == [] and tmux == []
+
+
+@pytest.mark.parametrize("setting", ["SALA_PEER_TERMINAL", "SALA_PEER_CHAT", "SALA_PEER_ADMIN_EMAIL",
+                                     "SALA_PEER_KEY_FILE"])
+def test_a_session_terminal_needs_every_switch_and_closes_when_one_goes(session_side, ttyd, tmux, monkeypatch,
+                                                                        setting):
+    monkeypatch.setattr(TY, "GUARD_S", 0.05)
+    with session_side.websocket_connect(THEIRS, headers=dict(KEYED)) as ws:
+        ws.send_bytes(opening())
+        for _ in ttyd.greeting:
+            ws.receive_bytes()
+        monkeypatch.delenv(setting)
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_bytes()
+    tmux.clear()
+    closed(session_side, THEIRS, KEYED)
+    assert len(ttyd.sockets) == 1 and tmux == []
+
+
+@pytest.mark.parametrize("switch,headers", [
+    ("off", KEYED), ("off", {}), ("on", {**KEYED, "X-Sala-Peer-User": OTHER}), ("on", {}),
+], ids=["off-peer", "off-no-key", "on-another-user", "on-no-key"])
+def test_refused_a_session_s_address_is_answered_as_an_unknown_one(session_side, monkeypatch, switch, headers):
+    if switch == "off":
+        monkeypatch.delenv("SALA_PEER_TERMINAL")
+    assert closed(session_side, THEIRS, headers) == closed(session_side, f"/api/no-such/tty/{SID}", headers)
+    ours, none = session_side.get(THEIRS, headers=headers), session_side.get(f"/api/no-such/tty/{SID}", headers=headers)
+    assert (ours.status_code, ours.content) == (none.status_code, none.content)
+
+
+def test_a_session_that_ended_before_the_command_started_is_not_attached(session_side, ttyd, tmp_path):
+    with session_side.websocket_connect(THEIRS, headers=dict(KEYED)) as ws:
+        for f in (tmp_path / "vm" / "claude" / "sessions").glob("*.json"):
+            f.unlink()
+        ws.send_bytes(opening())
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_bytes()
+    assert ttyd.sockets[0]["got"] == []
+
+
+@pytest.mark.parametrize("mode,back", [
+    ("", ("set-option", "-w", "-u", "-t", "@0", "window-size")),
+    ("manual", ("set-option", "-w", "-t", "@0", "window-size", "manual")),
+], ids=["unset", "its-own"])
+@pytest.mark.parametrize("code", [1000, 1006], ids=["closed", "dropped"])
+def test_the_window_gets_its_size_back_however_the_terminal_ends(session_side, ttyd, tmux, mode, back, code):
+    tmux.mode = mode
+    with session_side.websocket_connect(THEIRS, headers=dict(KEYED)) as ws:
+        ws.send_bytes(opening())
+        ws.receive_bytes()
+        tmux.size = (80, 24)      # what the terminal's tmux client made of it
+        ws.close(code)
+        until(lambda: len(window_calls(tmux)) == 2)
+    assert window_calls(tmux) == [("resize-window", "-t", "@0", "-x", "200", "-y", "50"), back]
+    assert tmux.size == (200, 50)
+    assert not any(a[0] in ("kill-session", "kill-window", "kill-pane", "send-keys") for a in tmux)
+
+
+def test_the_size_is_left_to_a_client_that_stays_and_to_a_window_that_kept_it(tmux, monkeypatch):
+    monkeypatch.setattr(VT, "LEAVE_STEP_S", 0.001)
+    monkeypatch.setattr(VT, "LEAVE_S", 0.01)
+
+    async def two_terminals():
+        sizes = VT.Sizes()
+        await sizes.note(None, "work")
+        tmux.size = (80, 24)
+        await sizes.note(None, "work")       # the first size is the one kept
+        await sizes.put_back(None, "work")
+        assert window_calls(tmux) == []      # one terminal is still on it
+        tmux.clients = "4321\n"
+        await sizes.put_back(None, "work")
+        assert window_calls(tmux) == []      # someone else's client decides the size
+        tmux.clients = ""
+        await sizes.note(None, "work")
+        await sizes.put_back(None, "work")
+        assert window_calls(tmux) == []      # the size is the one noted
+
+    asyncio.run(two_terminals())
+
+
+def test_a_terminal_whose_window_sizes_cannot_be_read_is_not_opened(session_side, ttyd, monkeypatch, tmux):
+    real = tmux.answer
+
+    def answer(args):
+        if args[0] == "list-windows":
+            raise T.TmuxError("no")
+        return real(args)
+
+    monkeypatch.setattr(tmux, "answer", answer)
+    closed(session_side, THEIRS, KEYED)
+    assert ttyd.sockets == []
+
+
+# ---------------------------------------------------------------- one session's terminal, on the page server
+
+
+@pytest.fixture
+def linked_sessions(tmp_path, monkeypatch, certificate, ttyd, tmux, switched_on):
+    monkeypatch.delenv("SALA_PEER_SHELL")
+    monkeypatch.setenv("SALA_PEER_TERMINAL", "on")
+    with serving(make_app(tmp_path / "vm", [(SID, "words")]), certificate) as url:
+        configure(tmp_path, monkeypatch, certificate, vm_a=url)
+        monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-a")
+        yield url
+
+
+def test_a_session_s_terminal_goes_through_both(linked_sessions, here, ttyd, caplog):
+    page = here.get(OURS)
+    assert page.status_code == 200 and VT.CLIPBOARD_GUARD in page.content
+    assert page.headers["content-security-policy"] == "frame-ancestors 'self'"
+    with caplog.at_level("INFO", logger="sala_web"):
+        token = here.get(OURS + "token").json()["token"]
+        with here.websocket_connect(OURS + "ws", headers=dict(ORIGIN), subprotocols=["tty"]) as ws:
+            ws.send_bytes(opening(token))
+            assert [ws.receive_bytes() for _ in range(3)] == [b"1bash (vm)", TY.OWN_PREFERENCES, b"0$ "]
+            ws.send_bytes(b"0quiet words\r")
+            until(lambda: ttyd.sockets[0]["got"][-1] == b"0quiet words\r")
+        until(lambda: all(lines(caplog, f"{side} session terminal closed: time=") for side in ("vm", "peer")))
+    assert ttyd.sockets[0]["query"] == b"arg=work"
+    for side in ("vm", "peer"):
+        [line] = lines(caplog, f"{side} session terminal opened: time=")
+        assert " host=" in line and ADDRESS in line and SID in line
+    assert "quiet words" not in caplog.text
+    assert here.get("/vm-shell/").content == here.get("/no-such/").content      # the drawer is a switch of its own
+
+
+def test_a_token_is_for_one_host_and_one_session(tmp_path, monkeypatch, certificate, here):
+    configure(tmp_path, monkeypatch, certificate, vm_a=NOWHERE, vm_b=NOWHERE)
+    monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-a,vm-b")
+    monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
+    asked = []
+
+    async def refused(peer, target, **kwargs):
+        asked.append((peer.label, target))
+        raise VM.Failed("refused")
+
+    monkeypatch.setattr(VM, "websocket", refused)
+    other = "99999999-2222-3333-4444-555555555555"
+    pages = [OURS, f"/vm-term/vm-b/{SID}/", f"/vm-term/vm-a/{other}/", "/vm-shell/"]
+    for of in pages:
+        for on in pages:
+            token = here.get(of + "token").json()["token"]
+            asked.clear()
+            with here.websocket_connect(on + "ws", headers=dict(ORIGIN)) as ws:
+                ws.send_bytes(opening(token))
+                with pytest.raises(WebSocketDisconnect):
+                    ws.receive_bytes()
+            assert bool(asked) == (of == on), (of, on)
+    assert here.get(OURS + "token").status_code == 200
+    token = here.get(OURS + "token").json()["token"]
+    asked.clear()
+    for _ in range(2):
+        with here.websocket_connect(OURS + "ws", headers=dict(ORIGIN)) as ws:
+            ws.send_bytes(opening(token))
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_bytes()
+    assert asked == [("vm-a", THEIRS)]      # once
+
+
+@pytest.mark.parametrize("case", ["unset", "host-not-listed", "not-a-chat-host", "not-loopback", "not-admin",
+                                  "another-member", "another-machine", "another-site", "only-the-drawer"])
+def test_off_or_not_the_admin_a_session_s_addresses_are_unknown_ones(tmp_path, monkeypatch, certificate, here, case):
+    far = "https://192.0.2.1:1" if case == "not-loopback" else NOWHERE
+    configure(tmp_path, monkeypatch, certificate, vm_a=far, vm_b=NOWHERE, vm_z=NOWHERE)
+    host = {"host-not-listed": "vm-b", "not-a-chat-host": "vm-z"}.get(case, "vm-a")
+    if case == "only-the-drawer":
+        monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
+    elif case != "unset":
+        monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-a,vm-z")
+    if case == "not-admin":
+        monkeypatch.setattr(OW.Owner, "is_admin", lambda self, request: False)
+    headers = {"another-member": {HEADER: OTHER}, "another-machine": {"X-Sala-Peer-Key": PEER_KEY},
+               "another-site": {"origin": "https://evil.test"}}.get(case, {})
+    for leaf in ("/", "/token", ""):
+        ours, none = f"/vm-term/{host}/{SID}{leaf}", f"/no-such/{host}/{SID}{leaf}"
+        assert answers(here, ours, headers) == answers(here, none, headers), ours
+    asked = {**ORIGIN, **headers}
+    assert closed(here, f"/vm-term/{host}/{SID}/ws", asked) == closed(here, f"/no-such/{host}/{SID}/ws", asked)
+
+
+def test_the_page_is_told_of_the_listed_hosts_that_are_chat_hosts(here, monkeypatch):
+    assert "vmTerminalHosts" not in here.get("/api/config").json()
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a,vm-b")
+    monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-b, vm-z")
+    told = here.get("/api/config").json()
+    assert told["vmTerminalHosts"] == ["vm-b"] and "shellHost" not in told
+
+
 # ---------------------------------------------------------------- the page's scripts, in node
 
 
@@ -560,7 +832,8 @@ const clipboard = { writeText: async (t) => { wrote.push(t); }, write: async (d)
   readText: async () => { reads++; return "secret"; }, read: async () => { reads++; return ["secret"]; } };
 Object.defineProperty(globalThis, "navigator", { value: { clipboard, platform: "Linux" }, configurable: true });
 const front = () => { focused = true; visible = "visible"; rects = 1; };
-const away = { unfocused: () => { focused = false; }, hidden: () => { visible = "hidden"; }, closed: () => { rects = 0; } };
+const away = { unfocused: () => { focused = false; }, hidden: () => { visible = "hidden"; },
+  closed: () => { rects = 0; } };
 """
 
 
@@ -579,7 +852,8 @@ globalThis.document = { get visibilityState() { return visible; }, hasFocus: () 
   out.front = [document.execCommand("copy"), document.execCommand("paste")];
   for (const [name, leave] of Object.entries(away)) {
     front(); leave();
-    out[name] = [await navigator.clipboard.writeText(name).then(() => "wrote", () => "refused"), document.execCommand("copy")];
+    const said = await navigator.clipboard.writeText(name).then(() => "wrote", () => "refused");
+    out[name] = [said, document.execCommand("copy")];
   }
   console.log(JSON.stringify({ ...out, wrote, ran, reads }));
 })();
@@ -595,7 +869,8 @@ def test_a_linked_terminal_sets_the_clipboard_only_in_front_and_takes_the_key_ro
 const typed = [];
 globalThis.window = globalThis;
 window.isSecureContext = true;
-globalThis.document = { baseURI: "https://page.test/", querySelector: () => null, get activeElement() { return active; },
+globalThis.document = { baseURI: "https://page.test/", querySelector: () => null,
+  get activeElement() { return active; },
   get visibilityState() { return visible; }, hasFocus: () => focused };
 """ + (STATIC / "termclip.js").read_text() + """
 const make = (data) => {
@@ -622,6 +897,30 @@ setTimeout(() => console.log(JSON.stringify({ wrote, reads, typed })), 20);
 
 
 def test_a_linked_terminal_s_frame_is_never_let_read_the_clipboard():
-    for name in ("app.js", "terminal.js"):
+    for name, frames in (("app.js", 2), ("terminal.js", 1)):      # the Terminal tab and the drawer; the full-size page
         src = (STATIC / name).read_text()
-        assert 'far ? "clipboard-write" : "clipboard-read; clipboard-write"' in src, name
+        assert src.count('far ? "clipboard-write" : "clipboard-read; clipboard-write"') == frames, name
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_terminal_tab_takes_the_full_terminal_only_where_it_is_switched_on_for_the_admin():
+    src = (STATIC / "app.js").read_text()
+    start = src.index("const vmTerminalUrl = (s) => {")
+    fn = src[start:src.index("\n};\n", start) + 4]
+    got = node("""
+const state = { vmTerminalHosts: ["vm-a"] };
+const root = { dataset: {} };
+const document = { baseURI: "https://page.test/sessions/", documentElement: root };
+const SalaHost = { bare: (s) => s.split("@")[0] };
+const isSleeping = (s) => s.sleeping !== undefined;
+""" + fn + """
+const s = { host: "vm-a", pid: 2 ** 32 + 7, sessionId: "ab-1@vm-a" };
+const out = { on: vmTerminalUrl(s), other: vmTerminalUrl({ ...s, host: "vm-b" }),
+  asleep: vmTerminalUrl({ ...s, sleeping: "x" }), gone: vmTerminalUrl({ ...s, pid: 2 ** 32 }),
+  unnamed: vmTerminalUrl({ ...s, sessionId: "" }) };
+root.dataset.admin = "0";
+out.member = vmTerminalUrl(s);
+console.log(JSON.stringify(out));
+""")
+    assert got == {"on": "https://page.test/sessions/vm-term/vm-a/ab-1/", "other": "", "asleep": "", "gone": "",
+                   "unnamed": "", "member": ""}

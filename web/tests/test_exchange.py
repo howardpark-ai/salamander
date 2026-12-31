@@ -81,6 +81,7 @@ EXCHANGED = {
         "send keys": {"text", "sessionId", "uploads", "retry", "replace", "sendId"},
         # added under number 1: a release without it refuses it, and one that does not know it never asks for it
         "shell": "WS /api/shell/tty",
+        "session terminal": "WS /api/session/tty/{sid}",     # added the same way
     },
 }
 
@@ -96,6 +97,7 @@ def exchanged() -> dict:
         "view params": {" ".join((m, p, *q)) for (m, p), q in PG.CHAT_VIEW.items()},
         "send keys": set(RS._PEER_KEYS),
         "shell": " ".join(PG.SHELL),
+        "session terminal": " ".join(PG.SESSION_TTY),
     }
 
 

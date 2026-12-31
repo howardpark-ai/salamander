@@ -101,7 +101,7 @@ async def _open(settings) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
 
 
 async def page(settings) -> bytes:
-    """ttyd's page, as this machine's ttyd serves it; VM.Failed when its socket is absent or it does not answer with it."""
+    """ttyd's page, as this machine's ttyd serves it; VM.Failed when its socket is absent or does not answer with it."""
     reader, writer = await _open(settings)
     try:
         conn = h11.Connection(h11.CLIENT, max_incomplete_event_size=65536)
