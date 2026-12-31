@@ -519,3 +519,11 @@ that opens it also closes it (there is no close X). Escape, a tap outside it, an
 
 
 The full-size terminal page (`/terminal`) has no sidebar of its own, so it carries the same icon rail as fixed links at its left (`#term-rail` in `static/terminal.html`, 48 px: Search, Chat, Overview, Jobs, Machines, Usage; a press follows the link), and its frame starts right of it (`tests/test_terminal_rail_ui.py`). The board's own pages are served by the board and carry the sidebar only when the board draws it (the one-shell stage).
+
+**Figures with no source on this server.** With `SALA_USAGE_LIMITS_PEERS` set (a page server with no sign-in) the limit cards show what those
+machines last read (`/api/quota` in [*API*](../api.md)). Such a figure stays until its window resets, never `stale`, and the card's last line
+says when it was read; past its reset the week reads `unknown` until a new reading and the five hour row goes; a figure over
+an hour old carries its age in the phone's chip strip and is left out of the Usage analysis tab's lane card; a lane with no reading at all says `No reading since the move to this server` in
+one line. While `SALA_VIEWS_MOVING` holds `spend`, the API card, the two AWS lanes' cards and the temporary Bedrock key card each speak for
+themselves: the lane's name and its last saved month with that figure's time, else one line (`Not measured on this server` for an AWS lane,
+`No reading since the move to this server` for the other two). An AWS month of $0 was counted from no session and is no figure.

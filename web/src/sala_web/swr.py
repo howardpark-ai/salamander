@@ -174,6 +174,19 @@ class Revalidating:
         if not self.running:
             self._load(self._valid)
 
+    def saved(self) -> dict | None:
+        """The answer file as it is now (another process may have written it since), or None."""
+        try:
+            got = json.loads(self.path.read_text()) if self.path else None
+        except (OSError, ValueError):
+            return None
+        return got if isinstance(got, dict) and self._valid(got) else None
+
+    async def put(self, state: dict) -> None:
+        """An answer made elsewhere (usagelimits.py, from a peer's), kept and saved as a refresh's own would be."""
+        self.state = state
+        await self._save()
+
     def expire(self) -> None:
         """Make the answer due now: the next `serve` starts a refresh (a refresh already running is left to finish)."""
         self._next = 0.0

@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import apicredit as AC
+from . import bedrockcard as BR
 from . import harness as HX
 from . import jobruns as JR
 from . import lanedays as LD
@@ -354,7 +355,12 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
 
     async def bedrock() -> object:
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
-        return {"on": False} if "spend" in settings.moving else st.bedrock_key.get(weekly_reset())
+        if "spend" in settings.moving:   # nothing is asked of AWS; a card that is on still has its place, with no reading (views-moving.js)
+            cfg = BR.settings()
+            if not cfg["on"]:
+                return {"on": False}
+            return {"on": True, "label": cfg["label"], "state": "dormant" if cfg.get("dormant") else "moving"}
+        return st.bedrock_key.get(weekly_reset())
 
     return {"overview": overview, "kept_overview": kept_overview, "peer_overview": peer_overview, "quota": quota,
             "credit": credit, "spend": spend, "bedrock": bedrock}

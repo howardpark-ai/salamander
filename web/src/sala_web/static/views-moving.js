@@ -38,15 +38,30 @@ window.SalaMoving = (() => {
     card.append(note());
     return card;
   }
+  // a card of one lane with one line and no figure; `label`: the key card's own name, else the lane's
+  function bare(lane, key, label) {
+    const card = node("div", "q-card mv-card lane-" + lane), head = node("div", "q-head");
+    const pill = node("span", "sp-pill lane-" + (label ? "bedrock" : lane));
+    pill.textContent = label || laneLabel(lane);
+    head.append(pill);
+    card.append(head, note("", key));
+    return card;
+  }
   function usageCards(kit, quota) {
     return (quota || []).filter((q) => saved(q.fetchedAt) && (q.limits || []).some((l) => typeof l.percent === "number"))
       .map((q) => figures(kit, laneNorm(q.lane), q.limits.filter((l) => typeof l.percent === "number")
         .map((l) => [kit.limitLabel(l.label), tl("ov.q.used", { pct: Math.round(l.percent) })]), q.fetchedAt));
   }
+  // each lane's card: its last saved month with that count's time, else one line. An AWS lane's month of 0 was counted from no
+  // session, so it is no figure
   function spendCards(kit, credit, spend) {
-    const month = (lane, usd, at) => (saved(at) && typeof usd === "number" ? [figures(kit, lane, [[tl("moving.month"), kit.usd(usd)]], at)] : []);
-    return [...month("api", credit && credit.monthUsd, credit && credit.fetchedAt),
-      ...((spend && spend.lanes) || []).flatMap((l) => month(laneNorm(l.lane), l.monthUsd, spend.fetchedAt))];
+    const month = (lane, usd, at) => figures(kit, lane, [[tl("moving.month"), kit.usd(usd)]], at);
+    const api = credit && saved(credit.fetchedAt) && typeof credit.monthUsd === "number"
+      ? month("api", credit.monthUsd, credit.fetchedAt) : bare("api", "ov.noReading");
+    return [api, ...kit.spendLanes.map((lane) => {
+      const got = ((spend && spend.lanes) || []).find((l) => laneNorm(l.lane) === lane);
+      return got && got.monthUsd > 0 && saved(spend.fetchedAt) ? month(lane, got.monthUsd, spend.fetchedAt) : bare(lane, "ov.notMeasured");
+    })];
   }
   // "no saved figure" is said only once the answer is in, or has failed: before that nothing is drawn
   const quotaIn = (sp) => !!(sp.quota || sp.qerr), spendIn = (sp) => !!(sp.credit && sp.spend);
@@ -71,14 +86,17 @@ window.SalaMoving = (() => {
   function cards(sp, kit) {
     const answered = (!has("quota") || quotaIn(sp)) && (!has("spend") || spendIn(sp));
     if (has("quota")) sp.qcards = orOnly(usageCards(kit, sp.quota), answered);
-    if (has("spend")) { sp.ccard = null; sp.bcard = null; sp.scards = orOnly(spendCards(kit, sp.credit, sp.spend), answered); }
-    const alone = (list) => list.length === 1 && list[0].classList.contains("mv-only");
-    if (has("quota") && has("spend") && alone(sp.qcards) && alone(sp.scards)) sp.scards = [];   // one sentence, not two in a row
+    if (has("spend")) {
+      sp.ccard = null;
+      // the key card keeps its place: a dormant one as ever, else no reading (its figures are kept nowhere)
+      if (sp.bcard && sp.bedrock.state !== "dormant") sp.bcard = bare(kit.keyLane, "ov.noReading", sp.bedrock.label);
+      sp.scards = spendIn(sp) ? spendCards(kit, sp.credit, sp.spend) : [];
+    }
   }
   // a lane's page draws the same cards; null: this lane's usage is not moving, sessions.js draws it
   function laneUsage(id, sp, kit) {
     const of = (list, answered) => orOnly(list.filter((c) => c.classList.contains("lane-" + id)), answered);
-    if (has("spend") && (id === "api" || kit.spendLanes.includes(id))) return of(spendCards(kit, sp.credit, sp.spend), spendIn(sp));
+    if (has("spend") && (id === "api" || kit.spendLanes.includes(id))) return spendIn(sp) ? of(spendCards(kit, sp.credit, sp.spend), true) : [];
     if (has("quota") && kit.quotaLanes.includes(id)) return of(usageCards(kit, sp.quota), quotaIn(sp));
     return null;
   }

@@ -480,8 +480,8 @@ machine also serves another one its chats and terminal (`SALA_PEER_CHAT=on`), a 
 is refused for everyone, the other owners this machine lets in included. Set it in this machine's sala config (on a member install: by
 hand, outside the member install block).
 
-With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
-`GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
+With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript`,
+`GET /api/chat/thread` and `GET /api/usage-limits` (the subscription lanes' limits as last read here). Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
 `web/src/sala_web/peer_guard.py`. A peer's read of the session list leaves the unread marks as they were.
 The list also holds `GET /api/retired/<ref>/transcript` (a retired session's conversation); the read-only key below does not reach it.
 
@@ -601,6 +601,7 @@ loopback origin (`SALA_PEER_LOCAL_ONLY` still applies). sala-web serves it these
 | `/api/s/<pid>/transcript` | `n`, `before`, `after` |
 | `/api/sleeping/<name>/transcript` | `n`, `before`, `after` |
 | `/api/s/<pid>/dialog` | none |
+| `/api/usage-limits` | none |
 
 Everything else gets 403, the chat thread and every websocket included. The list is `READ_ONLY` in `web/src/sala_web/peer_guard.py`.
 

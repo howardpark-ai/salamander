@@ -776,6 +776,8 @@ window.SALA_I18N_EN = {
   "ov.q.nextTry": "{text} · next try {when}",
   "ov.q.noLimits": "No limits reported.",
   "ov.q.refused": "Anthropic refused the usage check",
+  "ov.noReading": "No reading since the move to this server",
+  "ov.notMeasured": "Not measured on this server",
   "ov.q.stale": "stale",
   "ov.q.used": "{pct}% used",
   "ov.reason.creditUsedUp": "No credit on the API key",

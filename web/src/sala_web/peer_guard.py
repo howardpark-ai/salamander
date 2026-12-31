@@ -20,8 +20,8 @@ alone:
     does not know.
 
 Each served request is logged (method, path, source address, the key's setting name); the session list at most once per
-source and key in LIST_LOG_EVERY_S, and the events read the same. With the read-only key every request is logged,
-served or refused, with the status it was answered.
+source and key in LIST_LOG_EVERY_S, and the events read and the usage limits the same. With the read-only key every
+request is logged, served or refused, with the status it was answered.
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
 this one let it through: the key is its whole identity, and no owner address is asked. A request without the header is
@@ -81,6 +81,8 @@ LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from t
 SHELL_ENV = "SALA_PEER_SHELL"  # the Shell drawer of another machine's page, for its admin (SHELL); off unless set
 TERMINAL_ENV = "SALA_PEER_TERMINAL"  # a full terminal on a session for that admin (SESSION_TTY); off unless set
 LIST_LOG_EVERY_S = 300  # the session list and the events are polled: one line per source and key in this long
+# logged once per LIST_LOG_EVERY_S
+POLLED = (("GET", "/api/sessions"), EVENTS, ("GET", "/api/usage-limits"))
 TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
 # a message that opens with one of these is a command of the program and not words to the session: a shell command, a
 # settings command, a memory write, a task sent elsewhere. On a later line it is plain text, so the start alone is
@@ -106,6 +108,7 @@ ALLOWED = frozenset(
         ("GET", "/api/sleeping/{name}/transcript"),  # a sleeping session's
         ("GET", "/api/retired/{ref}/transcript"),  # a retired session's
         ("GET", "/api/chat/thread"),  # the chat session's thread
+        ("GET", "/api/usage-limits"),  # the subscription lanes' limits as last read here (usagelimits.py)
     }
 )
 
@@ -118,6 +121,7 @@ READ_ONLY: dict[tuple[str, str], tuple[str, ...]] = {
     ("GET", "/api/s/{pid:int}/transcript"): _PAGE,
     ("GET", "/api/sleeping/{name}/transcript"): _PAGE,
     ("GET", "/api/s/{pid:int}/dialog"): (),  # the question a session waits on
+    ("GET", "/api/usage-limits"): (),
 }
 
 
@@ -415,16 +419,16 @@ class PeerGuard:
     def __init__(self, app: ASGIApp, routes: list):
         self.app = app
         self.routes = routes
-        self.listed: dict[tuple[str, str], float] = {}  # (source, key) -> when its session list read was last logged
+        self.listed: dict[tuple[str, str, str], float] = {}  # (source, key, path) -> when a polled read was last logged
 
     def log_accepted(self, scope: Scope, headers: Headers, key: str) -> None:
         method, path, source, _ = _named(scope, headers, key)
-        if (method, path) in (("GET", "/api/sessions"), EVENTS):   # both are polled
+        if (method, path) in POLLED:
             now = monotonic()
             self.listed = {k: t for k, t in self.listed.items() if now - t < LIST_LOG_EVERY_S}
-            if (source, key) in self.listed:
+            if (source, key, path) in self.listed:
                 return
-            self.listed[source, key] = now
+            self.listed[source, key, path] = now
         log.info("peer accepted %r %r from %s with %s", method, path, source, key)
 
     def asked(self, scope: Scope) -> tuple[str, str] | None:

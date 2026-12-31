@@ -132,6 +132,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
+from . import usagelimits as UL
 from . import viewsmoving as VMV
 from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, on_stackshot, owner_name, prefix_or, sala_setting
 from .appconst import PAGE_CSP
@@ -1090,6 +1091,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
+        *UL.routes(st.quota.lanes),   # this machine's readings, for a peer alone (usagelimits.py)
         *routes_item.routes(st, _live_and_sleeping, read_json_post, owned, owners.verified_address),   # the board items, v3 item and canvas, color combos (routes_item.py)
         *routes_transcript.routes(st, settings, _session, _own_pane, page_versions, still=lambda request: routes_stream.admitted(owners, request)),   # the transcript and stream routes (routes_transcript.py)
         *routes_stream.routes(st, settings, owners, notifier, _own_pane, page_versions, remote_rows=remote_rows, live_and_sleeping=_live_and_sleeping, chat_doc=_chat_doc,
