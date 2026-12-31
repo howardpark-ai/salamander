@@ -428,7 +428,9 @@ def test_quota_and_usage_each_move_their_own_place(served, browser, words_set):
     watch(browser, served, "desktop", words_set, "/#overview")
     assert wait_for(browser, shown("#q-cards .q-card"))
     assert wait_for(browser, shown("#ov-usage .mv-usage" if "usage" in words_set else "#us-views"))
-    assert browser.evaluate(shown("#q-cards .mv-asof")) == ("quota" in words_set)   # the limit card's saved figure
+    # the limit card's saved figure; other lanes' cards can be drawn before the answer that brings it
+    assert ("quota" not in words_set) or wait_for(browser, shown("#q-cards .mv-asof"))
+    assert browser.evaluate(shown("#q-cards .mv-asof")) == ("quota" in words_set)
     assert browser.evaluate(shown("#q-cards .q-row")) == ("quota" not in words_set)
     assert browser.evaluate(shown("#ov-usage .mv-usage")) == ("usage" in words_set)
     assert browser.evaluate(shown("#us-reload")) == ("usage" not in words_set)

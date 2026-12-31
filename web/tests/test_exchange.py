@@ -30,6 +30,7 @@ EXCHANGED = {
             "GET /api/s/{pid:int}/transcript",
             "GET /api/sleeping/{name}/transcript",
             "GET /api/retired/{ref}/transcript",   # a new read: an older side refuses it whole, nothing is ignored
+            "GET /api/usage-limits",   # a new read of the same kind
             "GET /api/chat/thread",
             "POST /api/s/{pid:int}/send",
         },
