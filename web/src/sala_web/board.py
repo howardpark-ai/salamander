@@ -2,11 +2,13 @@
 New session page's board item picker; the title bar's item count button, the items sheet and the Agents table's count
 that used to show them were removed).
 
-One read, GET <server>/client/items?key=<session name> with this machine's token as a bearer, scans the whole board
-store on the server and takes one session only, so the answers are cached here (swr.py): one round of reads per period
-for every live session, at most CONCURRENCY reads unanswered at a time, served at once from the last good answer and
-kept under the state dir as text only (ids, subjects, needs, urls; never the token). A page view never causes a request of
-its own.
+Read ONLY when the New session page asks (GET api/board-items); nothing here or on the page runs on a timer. One ask,
+GET <server>/client/items-batch?key=<names> with this machine's token as a bearer, takes every live session (at most
+BATCH_MAX names a request); a server without that route (404) is asked GET <server>/client/items?key=<name> once per
+session instead. Either way one request is unanswered at a time, and the answer is cached (swr.py): the last good one is
+served at once, one round of reads runs at a time (a second asker waits on it or reuses it), a new round starts only
+when asked and the last is `period` old, and it is kept under the state dir as text only (ids, subjects, needs, urls;
+never the token).
 
 "Waiting on the owner" is an item whose needs lists "decision" and which is not held: stackshot parks a held item (on
 hold, or after another item) out of his queue ("an item waiting on him is never held", its server.py). "external" in
@@ -37,14 +39,15 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from . import accesstoken as AT
 from . import swr as SWR
 
-TTL = 300.0          # seconds from the end of a round of reads to the next, failed or not (SALA_WEB_BOARD_ITEMS_PERIOD)
+TTL = 300.0          # an answer this old is read again by the next asker, failed or not (SALA_WEB_BOARD_ITEMS_PERIOD)
 ASK_TIMEOUT = 240.0  # longer than the server has taken for one read (170 s): an ask stays open while it works
-CONCURRENCY = 4      # reads unanswered at once against the board server
+BATCH_MAX = 100      # session names in one batch request
+WAIT_MAX = 90.0      # how long a page's request is held for a running round; under a proxy's 100 s
 REFUSED = "stackshot refused this machine's token (HTTP 401)"
 SUBJECT_MAX = 300
 WHO_MAX = 200
@@ -66,7 +69,17 @@ class Unauthorized(Exception):
     pass
 
 
-class StillWorking(RuntimeError):
+class HttpError(RuntimeError):
+    """A read the server answered with an HTTP error; `code` is its status, 0 where there is none."""
+
+    code = 0
+
+
+class NoBatch(RuntimeError):
+    """The server has no batch route (HTTP 404)."""
+
+
+class StillWorking(HttpError):
     """A read given up unanswered (a timeout, a gateway's 504 or 524): the server is likely still at it."""
 
 
@@ -189,21 +202,20 @@ def lang_path(path: Path | None, lang: object) -> Path | None:
     return path.with_name(f"{path.stem}-ko{path.suffix}") if path is not None and lang == "ko" else path
 
 
-def fetch_items(url: str, token: str, key: str, locale: str = "en") -> dict:
-    """GET /client/items?key=<session> (blocking; run it in a thread). `locale` "ko" asks for the stored Korean text. Raises Unauthorized on 401, RuntimeError
-    otherwise, with a message that carries neither the token nor the URL."""
-    req = urllib.request.Request(f"{url}/client/items?{urllib.parse.urlencode({'key': key, **locale_query(locale)})}",
-                                 headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
+def _get(url: str, token: str, path: str) -> Any:
+    """One GET of a client route (blocking). Raises Unauthorized on 401 and 403, RuntimeError otherwise, with a message
+    that carries neither the token nor the URL; an HTTP status is raised as HttpError."""
+    req = urllib.request.Request(f"{url}{path}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
     AT.add(req)
     try:
         with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
-            raise Unauthorized() from None
-        if e.code in (504, 524):
-            raise StillWorking(f"stackshot answered HTTP {e.code}") from None
-        raise RuntimeError(f"stackshot answered HTTP {e.code}") from None
+            raise Unauthorized(e.code) from None
+        error = (StillWorking if e.code in (504, 524) else HttpError)(f"stackshot answered HTTP {e.code}")
+        error.code = e.code
+        raise error from None
     except urllib.error.URLError as e:  # the reason names the network fault (refused, reset, a timeout); no token or URL in it
         kind = StillWorking if isinstance(e.reason, TimeoutError) else RuntimeError
         raise kind(f"stackshot unreachable ({str(e.reason)[:80]})") from None
@@ -213,6 +225,33 @@ def fetch_items(url: str, token: str, key: str, locale: str = "en") -> dict:
         raise RuntimeError(f"stackshot unreachable ({type(e).__name__})") from None
     except ValueError:
         raise RuntimeError("stackshot sent an unreadable answer") from None
+
+
+def fetch_items(url: str, token: str, key: str, locale: str = "en") -> dict:
+    """GET /client/items?key=<session> (blocking; run it in a thread). `locale` "ko" asks for the stored Korean text."""
+    return _get(url, token, f"/client/items?{urllib.parse.urlencode({'key': key, **locale_query(locale)})}")
+
+
+def fetch_batch(url: str, token: str, names: list[str], locale: str = "en") -> dict:
+    """GET /client/items-batch?key=<a>,<b> (blocking): {"items": {name: what fetch_items answers for it}, "taken": epoch}.
+    Each name is percent-encoded on its own, so a comma in one cannot split it. NoBatch when the server has no such
+    route: 404, or 403 to a token it keeps to a list of routes (a token refused everywhere gets its 403 from
+    fetch_items)."""
+    query = "key=" + ",".join(urllib.parse.quote(n, safe="") for n in names)
+    if locale == "ko":
+        query += "&" + urllib.parse.urlencode(locale_query(locale))
+    try:
+        return _get(url, token, f"/client/items-batch?{query}")
+    except Unauthorized as e:
+        if e.args == (403,):
+            raise NoBatch("stackshot has no batch read for this token") from None
+        raise
+    except HttpError as e:
+        if e.code == 404:
+            raise NoBatch("stackshot has no batch read") from None
+        if e.code == 503:
+            raise RuntimeError("stackshot has no items kept yet (HTTP 503)") from None
+        raise
 
 
 def item_href(shown: str) -> str:
@@ -357,14 +396,32 @@ async def _in_daemon_thread(fn, *args):
     return await done
 
 
+async def _ask(fetch, lang: object, *args):
+    """One read in a thread. A read the server has not answered (StillWorking) is waited out until ASK_TIMEOUT after it
+    was sent, so the next one does not pile on it; any unexpected error becomes a RuntimeError naming its type only."""
+    sent = asyncio.get_running_loop().time()
+    try:
+        return await _in_daemon_thread(read_in, fetch, lang, *args)
+    except StillWorking:
+        await asyncio.sleep(max(0.0, sent + ASK_TIMEOUT - asyncio.get_running_loop().time()))
+        raise
+    except (Unauthorized, RuntimeError):
+        raise
+    except Exception as e:  # never str(e): an unexpected error could carry anything
+        raise RuntimeError(f"board could not be read ({type(e).__name__})") from None
+
+
 class BoardCache:
-    """Every live session's items, served at once from the last good answer (kept in memory and in a file under the
-    state dir, so a restart has it too) and refreshed in the background once it is `period` old: however many
-    pages poll, the board is asked one round per period, CONCURRENCY sessions at a time, and one round runs at
-    a time, whatever the language. A read the server has not answered (StillWorking) keeps its slot until
-    ASK_TIMEOUT after it was sent. A session whose read fails keeps its last answer while the others are
-    refreshed; a round in which nothing could be read keeps everything, adds an error and is retried a period
-    later. The file holds the items as text (ids, subjects, needs, urls), never the token.
+    """Every live session's items, read only when `get` is called: served at once from the last good answer (kept in
+    memory and in a file under the state dir, so a restart has it too) and, once that is `period` old, read again in one
+    round. One round runs at a time, whatever the language, with one request unanswered at a time; a caller that asks
+    while it runs shares it. A read the server has not answered (StillWorking) is waited out until ASK_TIMEOUT after it
+    was sent. A session whose read fails keeps its last answer while the others are refreshed; a round in which nothing
+    could be read keeps everything, adds an error and is retried after a period. The file holds the items as text (ids,
+    subjects, needs, urls), never the token. `peek` gives the kept answer and reads nothing.
+
+    A round asks `batch` for all the names; a server without that route is asked `fetch` once per session. A caller that
+    gives its own `fetch` and no `batch` gets `fetch` alone.
 
     More than one board (`sources`: this machine's own and every one of the boards file, `sources()` above) are each asked, one after
     the other failing alone: every item carries its `board` and an id that names it (`name#7`), and the answer says per board
@@ -372,13 +429,13 @@ class BoardCache:
     A board not reached keeps its last answer's items; its status is the word. No round of several boards is a failure: the statuses are the answer."""
 
     def __init__(self, token_path: Path, url_path: Path, web_base: str, state_path: Path | None = None,
-                 fetch=fetch_items, concurrency: int = CONCURRENCY, sources: Callable[[], list[Source]] | None = None,
-                 period: float = TTL):
+                 fetch=fetch_items, sources: Callable[[], list[Source]] | None = None,
+                 period: float = TTL, batch=None):
         self.token_path = token_path
         self.url_path = url_path
         self.web_base = web_base
         self.fetch = fetch
-        self.concurrency = max(1, concurrency)
+        self.batch = batch
         self.period = period
         self._round = asyncio.Lock()        # English and Korean are kept apart but never read at once
         self._sources = sources or (lambda: [Source("", web_base, lambda: (read_token(token_path), read_url(url_path)))])
@@ -398,34 +455,57 @@ class BoardCache:
             self._swr_ko = self._new_swr("ko")
         return self._swr_ko
 
-    async def get(self, names: list[str], lang: str = "en") -> dict:
+    async def get(self, names: list[str], lang: str = "en", wait: bool = False) -> dict:
+        """The kept answer, a round started when one is due and none runs. `wait`: a running round is waited for,
+        WAIT_MAX at most."""
         names = list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
         swr = self._for(lang)
-        return swr.serve(lambda: self._refresh(names, lang, swr))
+        out = swr.serve(lambda: self._refresh(names, lang, swr))
+        if wait and swr.running:
+            await swr.settled(WAIT_MAX)
+            out = swr.peek()
+        return out
+
+    def peek(self, lang: str = "en") -> dict:
+        """The kept answer; nothing is read."""
+        return self._for(lang).peek()
 
     async def _read(self, src: Source, names: list[str], multi: bool, lang: str = "en") -> _Read:
+        """One board's items for `names`: the one place the board is asked."""
         try:
             token, url = src.target()
         except ConfigError as e:
             return _Read({}, {}, e)
-        sem = asyncio.Semaphore(self.concurrency)
 
-        async def one(name: str) -> tuple[str, list[dict] | None, BaseException | None]:
-            async with sem:
-                sent = asyncio.get_running_loop().time()
+        def answered(asked: str, body: object) -> tuple[str, list[dict] | None, BaseException | None]:
+            try:
+                return asked, parse_items(body, src.web, src.name, multi), None
+            except Exception as e:
+                if not isinstance(e, RuntimeError):
+                    e = RuntimeError(f"board could not be read ({type(e).__name__})")
+                return asked, None, e
+
+        rows: list[tuple[str, list[dict] | None, BaseException | None]] = []   # one per name asked, in `names` order
+        batch = self.batch or (fetch_batch if self.fetch is fetch_items else None)
+        if batch:
+            for at in range(0, len(names), BATCH_MAX):
+                chunk = names[at:at + BATCH_MAX]
                 try:
-                    body = await _in_daemon_thread(read_in, self.fetch, lang, url, token, name)
-                    return name, parse_items(body, src.web, src.name, multi), None
-                except StillWorking as e:
-                    await asyncio.sleep(max(0.0, sent + ASK_TIMEOUT - asyncio.get_running_loop().time()))
-                    return name, None, e
+                    body = await _ask(batch, lang, url, token, chunk)
+                except NoBatch:
+                    break
                 except (Unauthorized, RuntimeError) as e:
-                    return name, None, e
-                except Exception as e:  # never str(e): an unexpected error could carry anything
-                    return name, None, RuntimeError(f"board could not be read ({type(e).__name__})")
-
-        rows = await asyncio.gather(*(one(n) for n in names))
-        return _Read({n: items for n, items, _ in rows}, {n: e for n, items, e in rows if e is not None})
+                    rows += [(n, None, e) for n in chunk]
+                    continue
+                kept = body.get("items") if isinstance(body, dict) else None
+                kept = kept if isinstance(kept, dict) else {}
+                rows += [answered(n, kept.get(n)) for n in chunk]   # keyed by the board's names
+        for n in names[len(rows):]:   # all of them without a batch read, the rest after a 404 or 403
+            try:
+                rows.append(answered(n, await _ask(self.fetch, lang, url, token, n)))
+            except (Unauthorized, RuntimeError) as e:
+                rows.append((n, None, e))
+        return _Read({n: items for n, items, _ in rows}, {n: e for n, _, e in rows if e is not None})
 
     @staticmethod
     def _message(e: BaseException) -> str:
@@ -435,7 +515,7 @@ class BoardCache:
         async with self._round:
             srcs = self._sources()
             multi = len(srcs) > 1
-            reads = await asyncio.gather(*(self._read(src, names, multi, lang) for src in srcs))
+            reads = [await self._read(src, names, multi, lang) for src in srcs]
         prev = (swr or self._swr).state.get("sessions") or {}
         if not multi:
             r = reads[0]

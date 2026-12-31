@@ -84,7 +84,7 @@
 
   async function refreshPanel() {
     if (window.SalaBoardOpen) SalaBoardOpen.fresh();   // the open count is kept 30 s: asked for again
-    await Promise.allSettled([loadSessions(), loadBoard(), loadChatMarks(), checkVersion()]);
+    await Promise.allSettled([loadSessions(), loadChatMarks(), checkVersion()]);
     return "done";
   }
   async function refreshFragment() {

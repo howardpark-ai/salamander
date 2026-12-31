@@ -25,7 +25,7 @@ PHONE = (390, 844)
 WHERE = "(document.querySelector('#board-fragment #where') || {}).textContent"
 INITS = "window.__ssi"
 COUNT_FETCHES = ("window.__f = []; const real = window.fetch; window.fetch = (u, ...a) => { window.__f.push(String((u && u.url) || u)); return real(u, ...a); }; ''")
-PANEL_READS = "['api/sessions', 'api/board-items', 'api/config'].every((p) => window.__f.some((u) => u.includes(p)))"
+PANEL_READS = "['api/sessions', 'api/config'].every((p) => window.__f.some((u) => u.includes(p)))"
 
 
 def at(browser, served, monkeypatch, path: str, advanced: bool = False) -> None:
