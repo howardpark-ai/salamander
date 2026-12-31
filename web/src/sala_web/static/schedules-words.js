@@ -10,6 +10,7 @@ const korean = () => SalaI18n.lang === "ko";
 const SHIPPED = {
   "machine-follow": "sch.job.machineFollow",
   "machine-health": "sch.job.machineHealth",
+  "machine-readings": "sch.job.machineReadings",
   "release-daily": "sch.job.releaseDaily",
   "sala-bg-agents": "sch.job.bgAgents",
   "sala-briefing-aws-limit": "sch.job.briefingAwsLimit",
