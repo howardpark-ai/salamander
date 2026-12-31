@@ -835,7 +835,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def tty_auth(request: Request) -> Response:
-        if await run_in_threadpool(SL.no_local_shell, settings):    # the proxy's ttyd is this machine's shell
+        # A member's proxy asks this before every request (contrib/member/Caddyfile). The ttyd behind it is this
+        # machine's shell; a screen server's proxy passes the terminal on to the sessions' machine instead.
+        if (settings.role != SCREEN_ROLE and await run_in_threadpool(SL.no_local_shell, settings)
+                and SL.may_reach_terminal(request.headers.getlist("x-forwarded-uri"))):
             return _err(403, "this server has no shell of its own", code="noShell")
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
@@ -990,7 +993,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/page-version", page_version),
         Route("/api/avatar/{name}", avatar),
         Route("/api/account", api_account),
-        Route("/api/tty-auth", owned(tty_auth)),   # what the proxy asks before it hands /tty/ to ttyd (docs/web-proxy.md)
+        Route("/api/tty-auth", owned(tty_auth)),   # the proxy's question, before ttyd at least (docs/web-proxy.md)
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
         *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads, remote_rows, address_rows, owners),   # the read-only JSON APIs (routes_reads.py)

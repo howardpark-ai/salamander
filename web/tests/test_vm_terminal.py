@@ -1253,7 +1253,43 @@ def local_shell(client) -> list[int]:
     return [client.post("/api/shell/open", json={}).status_code,
             client.post("/api/shell/keys", json={"key": "Enter"}).status_code,
             client.post("/api/shell/keylog", json=[]).status_code,
-            client.get("/api/tty-auth").status_code]
+            client.get("/api/tty-auth", headers={"x-forwarded-uri": "/tty/"}).status_code]
+
+
+def proxy_asks(client, uri: str | None, **headers: str) -> int:
+    """The proxy's question about the request for `uri`; None: it does not say."""
+    said = {} if uri is None else {"x-forwarded-uri": uri}
+    return client.get("/api/tty-auth", headers={**headers, **said}).status_code
+
+
+PAGES = ["/", "/chat", "/api/sessions?host=x", OURS, "/vm-shell/ws", "/api/shell/tty", THEIRS, "/api/s/1/tty?sid=a",
+         "/static/app.js", "/s/ada%40vm-a", "//chat", "/chat?next=/tty/", "/.well-known/assetlinks.json"]
+TERMINALS = ["/tty", "/tty/", "/tty/ws", "/tty/?arg=shell", "/tty?arg=shell", "/TTY", "/Tty/ws", "/%74ty", "/t%54%79/",
+             "/%2Ftty", "/%2ftty%2Fws", "/tty%2F", "//tty", "///tty//ws", "/./tty", "/chat/../tty", "/chat/%2e%2E/tty",
+             "/tty/.", "/tty/..", "/tty.", "/tty%20", "/tty%3F", "/tty;x", "/ttyd", "/%2574ty", "/%00tty", "/%5Ctty",
+             "\\tty", "tty", "*", "", "https://testserver/tty", "https://testserver/chat"]
+
+
+@pytest.mark.parametrize("case", ["no-own-sessions", *LINKED_ONLY])
+def test_a_page_server_refuses_the_proxy_only_its_terminal(tmp_path, monkeypatch, certificate, tmux, request, case):
+    """A member's proxy asks before every request: a refusal of them all would shut the whole page."""
+    page_server(tmp_path, monkeypatch, certificate, case, "no-such-sala-anywhere")
+    here = request.getfixturevalue("here")
+    assert {uri: proxy_asks(here, uri) for uri in PAGES} == dict.fromkeys(PAGES, 204)
+    assert {uri: proxy_asks(here, uri, **{HEADER: OTHER}) for uri in PAGES} == dict.fromkeys(PAGES, 403)
+    assert {uri: proxy_asks(here, uri) for uri in TERMINALS} == dict.fromkeys(TERMINALS, 403)
+    assert proxy_asks(here, None) == 403
+    twice = [("x-forwarded-uri", "/chat"), ("x-forwarded-uri", "/chat")]
+    assert here.get("/api/tty-auth", headers=twice).status_code == 403
+
+
+def test_a_screen_server_answers_for_the_sessions_machine_s_terminal(tmp_path, monkeypatch, tmux, request):
+    """Its proxy asks before it passes /tty to the other machine: no ttyd of its own is reached."""
+    monkeypatch.setenv("SALA_WEB_ROLE", "screen")
+    monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
+    here = request.getfixturevalue("here")
+    assert proxy_asks(here, "/tty/") == 204
+    assert proxy_asks(here, "/tty/", **{HEADER: OTHER}) == 403
 
 
 @pytest.mark.parametrize("case", ["no-own-sessions", "shell-host", *LINKED_ONLY])
@@ -1279,6 +1315,7 @@ def test_a_machine_with_a_sala_keeps_its_own_shell(tmp_path, monkeypatch, certif
         monkeypatch.setattr(SL, "has_sala", HAS_SALA)
     here = request.getfixturevalue("here")
     assert local_shell(here) == [200, 200, 200, 204]
+    assert proxy_asks(here, None) == 204
     # each reaches its handler: an empty form, an empty start, an awake name
     assert sessions_here(here) == [(400, None), (400, "refused"), (200, "awake")]
     assert "noLocalShell" not in here.get("/api/config").json()

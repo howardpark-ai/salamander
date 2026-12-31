@@ -435,7 +435,9 @@ none itself):
   GET  /api/spawn/status          ?op=<id> -> the queued operation's state from sala's own marker (queued, running, waiting,
                                   done, stuck, …) and its result line; while it is queued, also what it waits behind
                                   ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …");
-  GET  /api/tty-auth              204 for the owner, 403 for anyone else: the proxy's question before /tty/ (with SALA_OWNER_EMAILS set, or a
+  GET  /api/tty-auth              204 for the owner, 403 for anyone else: the proxy's question before /tty/ (with no shell of its own, a server not in
+                                  the screen role also answers 403 unless X-Forwarded-Uri names an address that cannot reach /tty:
+                                  docs/web-proxy.md, *No shell on the page server*; with SALA_OWNER_EMAILS set, or a
                                   board server named in SALA_SIGNIN_CHECK_URL, every route but the sign-in's doors and the public
                                   files is the owner's: access.py); 401 first for a request naming the emergency cookie with no live session or identity
                                   (signin_guard.py)
