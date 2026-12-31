@@ -261,6 +261,8 @@ class RevalidatedStatic(StaticFiles):
         if kept and MF.applies(path):   # what a served page asks for goes minified (minify.py)
             resp = await run_in_threadpool(MF.MINIFIED.response, Path(self.lookup_path(path)[0]), Headers(scope=scope)) or resp
         resp.headers["Cache-Control"] = "private, max-age=31536000, immutable" if kept else "no-cache"
+        if path == "remote-terminal.html":   # keys are typed into it: no other site may show it in a frame
+            resp.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
         return resp
 
 

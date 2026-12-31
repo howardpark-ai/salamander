@@ -529,7 +529,7 @@ class Front:
                 screen = doc.get("screen") if isinstance(doc, dict) else None
                 if not isinstance(screen, str) or len(screen) > FT.SCREEN_MAX:
                     return
-                await ws.send_text(json.dumps({"screen": screen, "input": doc.get("input") is True}))
+                await ws.send_text(json.dumps({"screen": screen, "input": doc.get("input") is True and send_on()}))
                 await asyncio.sleep(SCREEN_EVERY_S)      # unread frames wait at the other machine
 
         async def up() -> None:

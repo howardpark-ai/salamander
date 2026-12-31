@@ -6410,7 +6410,7 @@ const ensureVmShellFrame = () => {
   shell.seq++;   // an api/shell/open still unanswered builds nothing over this
   shellNote("");
   const held = /** @type {any} */ (shellHost.querySelector("iframe"));
-  if (held?.dataset.vm === state.shellHost && !held.contentWindow?.term?.gone) return;
+  if (held?.dataset.vm === state.shellHost && held.contentWindow?.term && !held.contentWindow.term.gone) return;
   const frame = el("iframe", { src: vmShellUrl(), title: shellTitle(), allow: "clipboard-read; clipboard-write" });
   frame.dataset.vm = state.shellHost;
   shellHost.replaceChildren(frame);

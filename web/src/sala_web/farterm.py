@@ -93,7 +93,7 @@ async def stop(tasks: list[asyncio.Task]) -> None:
 
 class Terminal(NamedTuple):
     pane: Callable[[], Awaitable[str | None]]  # the pane to show and type into now; None closes the socket
-    may: Callable[[], bool]  # what must still hold while it is open, asked every GUARD_S
+    may: Callable[[], bool]  # what must still hold while it is open, asked every GUARD_S and before typing
     what: str  # what the log calls it
 
 
@@ -156,6 +156,8 @@ async def _type(ws: WebSocket, settings, term: Terminal) -> None:
             return
         if not send_on():
             continue
+        if not term.may():     # _look can be held in a send the page does not read
+            return
         pane = await term.pane()
         if pane is None:
             return

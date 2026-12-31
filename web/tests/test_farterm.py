@@ -179,6 +179,7 @@ def test_only_the_two_known_fields_come_back(tmp_path, monkeypatch, certificate,
 def test_the_terminal_page_is_this_machine_s_own(here):
     page = here.get("/static/remote-terminal.html")
     assert page.status_code == 200 and "remote-terminal.js" in page.text
+    assert page.headers["content-security-policy"] == "frame-ancestors 'self'"
     assert "innerHTML" not in here.get("/static/remote-terminal.js").text
 
 
@@ -383,6 +384,18 @@ def test_an_open_shell_closes_once_a_switch_or_the_key_is_gone(shell_vm, monkeyp
         monkeypatch.delenv(setting)
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
+
+
+@pytest.mark.parametrize("setting", ["SALA_PEER_SHELL", "SALA_PEER_KEY_FILE"])
+def test_nothing_is_typed_after_a_switch_or_the_key_is_gone_before_the_next_guard(shell_vm, monkeypatch, setting):
+    client, fake = shell_vm
+    monkeypatch.setattr(FT, "GUARD_S", 3600.0)
+    with client.websocket_connect(SHELL, headers=KEYED) as ws:
+        ws.receive_json()
+        monkeypatch.delenv(setting)
+        ws.send_json({"keys": "not typed"})
+        time.sleep(0.5)
+    assert fake.typed == b""
 
 
 def test_a_shell_session_named_like_one_that_runs_sala_is_not_served(shell_vm, monkeypatch):

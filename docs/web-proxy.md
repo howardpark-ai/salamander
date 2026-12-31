@@ -494,8 +494,9 @@ each machine's sala config:
   `sala-shell`; made when it is missing) and typing into it. It is a full shell of that account, so it asks for all of these: a key of
   `SALA_PEER_KEY_FILE` or `SALA_PEER_KEY_FILE_2` (never the read-only one), `SALA_PEER_CHAT=on`, a signed-in address that is in the owner
   list and is the one `SALA_PEER_ADMIN_EMAIL` names, a request from loopback, and a served exchange number. Typing also needs
-  `SALA_PEER_SEND=on`; without it the shell is read only. The key, the address and the switches are asked again every few seconds while it
-  is open. Each open and close is logged with the time and the machine, never a key pressed or the screen.
+  `SALA_PEER_SEND=on` on both machines (this one and the page server); without it the shell is read only. The key, the address and the
+  switches are asked again before anything typed reaches the shell, and every few seconds while it is open. Each open and close is logged
+  with the time and the machine, never a key pressed or the screen.
 - On the page server, `SALA_SHELL_HOST=<peer name>` makes the Shell drawer open that machine's shell instead of the local ttyd one. The name
   is one of `SALA_VM_CHAT_HOSTS`. Only its signed-in owner and admin, from the page's own origin, get the socket, and only over a loopback
   peer. Open full size goes to the same view. Unset, the drawer is the local one.
