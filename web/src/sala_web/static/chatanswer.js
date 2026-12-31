@@ -463,9 +463,9 @@ window.SalaAnswerFrame = (() => {
   }
   /* ---------- a tap on a card ---------- */
   // Behind the flag SALA_CHAT_TAP_ANSWER: the server marks the page data-tap="1" only then, for the owner. A tap posts to api/v3/item/<id>/answer with the ask's reference
-  // (the question the card was drawn from). The server answers 200 (taken), 409 (the question changed or the item closed: nothing was written) or 502 (the board did not take it)
+  // (the question the card was drawn from). The server answers 200 (taken), 409 (the question changed or the item closed: nothing was written) or 502 (the board did not take it; code "refused": this server may not answer it)
   const tapOn = () => document.documentElement.dataset.tap === "1";
-  const TAP_NOTES = { stale: "chat.answer.tapStale", failed: "chat.answer.tapFailed" };
+  const TAP_NOTES = { stale: "chat.answer.tapStale", refused: "chat.answer.tapRefused", failed: "chat.answer.tapFailed" };
   async function tapSend(c, it, e, kind, value) {
     const body = tapBody(kind, value, e.ref);
     if (!body || c.tapBusy || c.tapDone) return;
@@ -479,6 +479,7 @@ window.SalaAnswerFrame = (() => {
       try { d = await res.json(); } catch { /* no words */ }
       if (res.ok && d && d.ok) code = "";
       else if (res.status === 409) code = "stale";
+      else if (d && d.code === "refused") code = "refused";   // no pass for that board, or the board does not take sala's key: trying again changes nothing
     } catch { /* the network: failed */ }
     c.tapBusy = false;
     if (!code) { c.tapDone = true; refresh(it); }
