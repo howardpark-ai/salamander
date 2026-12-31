@@ -538,9 +538,7 @@ class Settings:
     # the places an image a session sends (SendUserFile) may be read from, and its size cap (sentimages.py): the home
     # directory and Claude Code's scratch directory /tmp/claude-<uid>; SALA_WEB_IMAGE_ROOTS overrides with a
     # colon-separated list (the tests point it at a temporary directory)
-    image_roots: list[Path] = field(default_factory=lambda: (
-        [Path(p) for p in os.environ["SALA_WEB_IMAGE_ROOTS"].split(":") if p] if os.environ.get("SALA_WEB_IMAGE_ROOTS")
-        else SI.default_roots()))
+    image_roots: list[Path] = field(default_factory=SI.served_roots)
     max_sent_image_bytes: int = SI.MAX_BYTES
     # the API spend card (metered and sdk lanes) reads the Admin API with this key. The promotional credit's anchor
     # file (sala-web/credit.json, SALA_WEB_CREDIT_CONFIG) is no longer read
