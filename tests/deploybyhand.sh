@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # contrib/deploy-by-hand.sh: one commit to several hosts, rolled back when a host fails. Fake `ssh`, `sudo`, `gh` and `curl` on
-# PATH; each "host" is a folder with its own checkout of a throwaway origin and a fake deploy.sh. Checks: what is refused before
+# PATH (and a `gh` that must never be called, and `systemctl`); each "host" is a folder with its own checkout of a throwaway origin and a fake deploy.sh. Checks: what is refused before
 # any host is reached (arguments, CI not green, CI not checkable), a good run, a failing host (that host and those already moved
 # rolled back, the rest not tried), a web app that does not answer, a failure that moved nothing, a failed rollback, and a lost
 # connection (never rolled back, and deploy.sh runs to its end there).
@@ -33,11 +33,26 @@ HOME="$HOSTS/$FAKE_HOST" exec "$@"
 FAKE
 cat > "$T/bin/gh" <<'FAKE'
 #!/bin/bash
-[ -z "${FAKE_GH_FAIL:-}" ] || exit 1
-echo "${FAKE_CI-completed success}"
+echo "gh $*" >> "$HOSTS/../gh-calls"
+exit 4
 FAKE
+cat > "$T/bin/systemctl" <<'FAKE'
+#!/bin/bash
+[ "$*" = "--user is-active sala-web.service" ] || exit 1
+if [ -e "$HOME/noweb" ]; then echo inactive; exit 3; fi
+echo active
+FAKE
+# GitHub's API for the CI question (FAKE_CI: "status conclusion", "" for no run), and a host's web app
 cat > "$T/bin/curl" <<'FAKE'
 #!/bin/bash
+url="${!#}"
+if [[ $url == https://api.github.com/* ]]; then
+    [ -z "${FAKE_OFFLINE:-}" ] || exit 6
+    sha=${url#*head_sha=}; sha=${sha%%&*}; ci="${FAKE_CI-completed success}"; run=""
+    [ -z "$ci" ] || run="{\"head_sha\": \"$sha\", \"status\": \"${ci% *}\", \"conclusion\": \"${ci#* }\"}"
+    printf '%s\n%s' "${FAKE_BODY-{\"workflow_runs\": [$run]\}}" "${FAKE_HTTP:-200}"; exit
+fi
+[ ! -e "$HOME/noweb" ] || { printf 000; exit 7; }
 # sala-web with sign-in required: no identity gets 401 on every path asked here but /sw.js
 if [ -e "$HOME/salamander/WEB_BROKEN" ]; then printf 500
 elif [ "${!#}" = http://localhost/sw.js ]; then printf 200
@@ -56,6 +71,8 @@ if [ "${1:-}" = --rollback ]; then
     git reset -q --hard "$DEPLOY_TO"; exit 0
 fi
 [ ! -e "$HOME/refuses" ] || { echo "deploy refused: not today"; exit 1; }
+dirty="$(git status --porcelain --untracked-files=no)"
+[ -z "$dirty" ] || { echo "deploy refused: the production checkout has drifted: uncommitted changes to tracked files: ${dirty##* }"; exit 1; }
 git reset -q --hard "$DEPLOY_TO"
 [ ! -e "$HOME/fails" ] || { echo "a step failed"; exit 1; }
 echo "changed: something"
@@ -80,7 +97,10 @@ run appuser "$NEW" -oProxyCommand=x; [ "$rc" = 1 ] && [[ $out == *"is not a host
 FAKE_CI="completed failure" run appuser "$NEW" hosta; [ "$rc" = 1 ] && [[ $out == *"CI on main is not green"* ]] && ok "CI failed" || bad "red: $out"
 FAKE_CI="in_progress " run appuser "$NEW" hosta; [ "$rc" = 1 ] && [[ $out == *"CI on main is not green"* ]] && ok "CI running" || bad "running: $out"
 FAKE_CI="" run appuser "$NEW" hosta; [ "$rc" = 1 ] && [[ $out == *"could not check CI"* ]] && ok "no CI run" || bad "no run: $out"
-FAKE_GH_FAIL=1 run appuser "$NEW" hosta; [ "$rc" = 1 ] && [[ $out == *"could not check CI"* ]] && ok "gh fails" || bad "gh: $out"
+FAKE_HTTP=403 run appuser "$NEW" hosta; [ "$rc" = 1 ] && [[ $out == *"could not check CI: GitHub answered 403"* ]] && ok "GitHub's rate limit" || bad "limit: $out"
+FAKE_BODY="<html>" run appuser "$NEW" hosta; [ "$rc" = 1 ] && [[ $out == *"GitHub's answer cannot be read"* ]] && ok "an unreadable answer" || bad "body: $out"
+FAKE_OFFLINE=1 run appuser "$NEW" hosta; [ "$rc" = 1 ] && [[ $out == *"GitHub was not reached"* ]] && ok "GitHub not reached" || bad "offline: $out"
+[ ! -e "$T/gh-calls" ] && ok "gh is never called" || bad "gh: $(cat "$T/gh-calls")"
 [ -z "$(calls hosta)" ] && ok "no deploy.sh ran" || bad "ran: $(calls hosta)"
 
 echo "== a good run"
@@ -100,8 +120,22 @@ fresh; run appuser "$BROKEN" hosta hostb
 
 echo "== a refusal moves nothing"
 fresh; touch "$HOSTS/hostb/refuses"; run appuser "$NEW" hosta hostb
-[ "$rc" = 1 ] && at hosta "$OLD" && [ "$(calls hostb)" = "deploy $NEW" ] && [[ $(line hostb) == *"checkout not moved; live $OLD" ]] \
+[ "$rc" = 1 ] && at hosta "$OLD" && [ "$(calls hostb)" = "deploy $NEW" ] && [[ $(line hostb) == *"checkout not moved: not today; live $OLD" ]] \
     && ok "only the host already moved is rolled back" || bad "refusal: rc=$rc $out"
+
+echo "== sala-web inactive"
+fresh; touch "$HOSTS/hosta/noweb"; run appuser "$NEW" hosta hostb
+[ "$rc" = 0 ] && at hosta "$NEW" && [[ $(line hosta) == *"deployed, web check skipped, sala-web is inactive; live $NEW" ]] && [[ $(line hostb) == *": deployed; live $NEW" ]] \
+    && ok "deployed, and the line says the check was skipped" || bad "noweb: rc=$rc $out"
+fresh; touch "$HOSTS/hosta/noweb" "$HOSTS/hostb/fails"; run appuser "$NEW" hosta hostb
+[ "$rc" = 1 ] && at hosta "$OLD" && [[ $(line hosta) == *"rolled back; live $OLD" ]] && ok "such a host rolls back without the check too" || bad "noweb back: rc=$rc $out"
+
+echo "== local changes on a host"
+fresh; echo edit >> "$HOSTS/hostb/salamander/deploy.sh"
+run appuser "$NEW" hosta hostb
+[ "$rc" = 1 ] && [[ $(line hostb) == *"checkout not moved: the production checkout has drifted: uncommitted changes to tracked files: deploy.sh; live "* ]] \
+    && grep -qx edit "$HOSTS/hostb/salamander/deploy.sh" && [ -z "$(git -C "$HOSTS/hostb/salamander" stash list)" ] \
+    && ok "refused, the line says which and why, the change is left as it was" || bad "dirty: rc=$rc $out"
 
 echo "== a failed rollback is said"
 fresh; touch "$HOSTS/hosta/fails" "$HOSTS/hosta/norollback"; run appuser "$NEW" hosta
@@ -114,7 +148,7 @@ fresh; touch "$HOSTS/hostb/nosudo"; run appuser "$NEW" hosta hostb
 echo "== a lost connection"
 fresh; touch "$HOSTS/hostb/drop"; run appuser "$NEW" hosta hostb hostc
 for ((n = 0; n < 50; n++)); do at hostb "$NEW" && break; sleep 0.1; done
-[ "$rc" = 1 ] && at hostb "$NEW" && [ "$(calls hostb)" = "deploy $NEW" ] && [[ $(line hostb) == *"connection lost, not rolled back"*"live unknown" ]] \
+[ "$rc" = 1 ] && at hostb "$NEW" && [ "$(calls hostb)" = "deploy $NEW" ] && [[ $(line hostb) == *"connection lost or never made, not rolled back: hostb may be on $NEW, check it by hand; live unknown" ]] \
     && at hosta "$OLD" && [ -z "$(calls hostc)" ] && ok "that host finishes and is left there; the one before rolled back" || bad "drop: rc=$rc calls=$(calls hostb) $out"
 grep -q "changed: something" "$HOSTS/hostb/.local/state/salamander/deploy-by-hand.out" 2>/dev/null && ok "deploy.sh wrote its output on the host" || bad "no output file"
 

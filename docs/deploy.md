@@ -72,10 +72,12 @@ It never restarts the tmux server, a session or a unit of sala's (sala-web.servi
 
 `contrib/deploy-by-hand.sh <app-user> <40-hex commit> <host>...` deploys one commit to several hosts, one after another, each with
 `~<app-user>/salamander/deploy.sh` run over `ssh <host> sudo -n -u <app-user>`. It refuses unless the `tests` run of the commit's
-push to `main` is green. A push to `main` runs no suites (only the `changes` job does any work), so "tests green on main" rests
+push to `main` is green (asked of GitHub's API with no sign-in; no readable answer is a refusal). A push to `main` runs no suites (only the `changes` job does any work), so "tests green on main" rests
 on the merge queue. When a host fails, or `GET /sw.js` on its web app's socket (served without a sign-in; `GET /` can answer 401)
 does not answer 200, that host and those already
-moved are rolled back and the rest are not tried. A host whose connection was lost is left as it is and reported.
+moved are rolled back and the rest are not tried. Where `sala-web.service` is inactive, the web check is skipped and the line says
+so. A host with local changes is refused by its `deploy.sh`, and the line says why; nothing there is cleaned or stashed. A host
+whose connection was lost is left as it is, and its line names it and the commit it may be on.
 
 ## web/: the web app (sala; package and units sala-web)
 
