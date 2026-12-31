@@ -16,6 +16,7 @@
 # failed or refused read is a loud notice, never a digest.
 . "$(_s=${BASH_SOURCE[0]}; [ -L "$_s" ] && _s=$(readlink -f "$_s"); [[ $_s == */* ]] || _s=./$_s; cd -P "${_s%/*}" && pwd -P)/lib.sh"   # sets BRIEFING_DIR (no dirname/readlink process unless the script is a symlink)
 BRIEFING_CHANNEL="${BRIEFING_CHANNEL:-reports}"   # this job posts as the `reports` channel key (BRIEFING_BOT_APP_REPORTS); BRIEFING_CHANNEL in the unit environment names another (README.md, Slack channels)
+BRIEFING_JOB="${BRIEFING_JOB:-summary-lean}"   # the name a machine with no Slack key posts under (lib.sh, _job_dm)
 
 POST=0
 [ "${BRIEFING_LEAN_POST-}" = 1 ] && POST=1
@@ -157,5 +158,5 @@ printf '%s' "$RESULT" | grep -qF "Good morning$BRIEFING_GREETING" || lean_fail "
 
 # --- 4. deliver: a file by default, Slack with --post ---
 cp -f "$WORK/usage" "$USAGE"
-lean_emit "$RESULT"
+lean_emit "$RESULT" || { cron_log "summary-lean: the digest was not posted (bot-post.log)"; exit 1; }
 echo "summary-lean: $(cat "$USAGE")"

@@ -278,6 +278,17 @@ it is read by the posting process itself, so it is in no argument list and no en
 post but its answer is lost on the way, the retry or the sala-admin copy sends the post a second time. `BRIEFING_NO_POST` still sends
 nothing and reads no token.
 
+**A machine with no Slack key** (`_job_dm`, `jobdm.py`). A job may run where no Slack token may be, such as inside a VM. When neither the
+post's app nor the sala-admin app has a token file at all (or neither is mapped) and `BRIEFING_JOB` names the job, `post_slack` sends the
+text to the board's server instead, `POST /client/job-dm` with `{job, text}` and this machine's client token (`client.url` and
+`client.token`, as `holds.py` finds them). The server picks the recipient, the direct message of the member the token names, and takes
+only the job names its `[job_dm]` table lists for that token (stackshot's configuration). The digests and the release alert set
+`BRIEFING_JOB` to `summary-lean`, `summary`, `defunct` and `release-watch`. The text goes as plain text with no thread. The links made
+are the mail's (`[gmail:…]`) and the board's, which the server keeps when its `link_hosts` lists those hosts; no session, commit or
+GitHub link is added, and the server shows any other link as its full address. A token file that is there but unusable is a broken key and stays an error, and so does a refusal of the
+server, with a `job_dm_…` line in `bot-post.log`; a job whose post did not go through ends non-zero, so sala's job record shows it. With
+no client token on the machine nothing is sent.
+
 **Threads.** With `BRIEFING_THREAD_TS` set (`reply.sh`) the post is a reply in that thread of the app's DM: the ts is sent as `thread_ts`
 on the same `chat.postMessage`. The ts must be the ts of a message in that DM (what `sala dm` prints); a thread of a channel message is
 not reachable any more, because the channel webhooks are gone. A ts that is not `digits.digits` is refused before anything is sent.
