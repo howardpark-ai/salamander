@@ -20,6 +20,12 @@ it) lists each agent's Claude session ids (`transcripts`), so a transcript file 
 shown. A transcript with no row (a headless run, a session from before the registry) is its own agent, keyed `session:<claude session
 id>` and named after it. Subagents belong to the agent that started them, and are marked as subagents.
 
+The archive of retired sessions' chats (retired.py) is asked for on its own (?archive=1), after the rest, with a
+deadline of its own: only what the read-only view serves and the rest did not read, newest retired first. A match there,
+or in a transcript that view serves, is marked `retired`: it opens in that view, at its conversation's end. A
+conversation an archive row lists goes by that row's session, and one of no known role counts as a front agent's (the
+archive records no role). The ordinary answer says `archived` when there is an archive to ask.
+
 Where a result opens: each carries `pos`, the byte offset of a line's start in the session's own transcript (the cursor
 GET /api/s/<pid>/transcript?around= takes), and `target`, the uuid to light there. For an entry of the session's own transcript
 that is the entry's line; for a subagent's, the Agent/Task tool call in the session's transcript that started the subagent, found
@@ -53,6 +59,7 @@ from types import SimpleNamespace
 
 from . import chatstore as CS
 from . import outbox as OB
+from . import retired as RT
 from . import schedules as SCH
 from . import sessionref as SREF
 from . import slashesc
@@ -168,7 +175,7 @@ def role_of(row: dict, roles: dict[str, dict]) -> str:
 class Directory:
     """Claude session id -> the Agent it belongs to, built once per search from the registry and the roles."""
 
-    def __init__(self, registry: dict[str, dict], roles: dict[str, dict]):
+    def __init__(self, registry: dict[str, dict], roles: dict[str, dict], retired: tuple = ((), frozenset())):
         self.by_sid: dict[str, Agent] = {}
         for rid, row in registry.items():
             agent = Agent(key=str(row.get("id") or rid), name=str(row.get("name") or rid), role=role_of(row, roles),
@@ -179,6 +186,13 @@ class Directory:
                     # a live row wins a Claude session id two rows list (a name re-added after its retire)
                     if sid not in self.by_sid or (agent.live and not self.by_sid[sid].live):
                         self.by_sid[sid] = agent
+        # a conversation an archive row lists (retired.catalog) goes by that row's session, registry row or none
+        served, listed = retired
+        for row, cid in served:
+            if cid in listed:
+                rid, role = str(row["id"]), role_of(row, roles)
+                self.by_sid[cid] = Agent(rid, str(row.get("name") or rid), "front" if role == "unknown" else role,
+                                         live=False, registered=True)
         self._loose: dict[str, Agent] = {}
 
     def agent(self, sid: str) -> Agent:
@@ -537,12 +551,14 @@ def _sends(params: Params, directory: Directory, sent) -> tuple[Agent | None, li
 
 def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str, dict],
         deadline_s: float = DEADLINE_S, cap: int = CAP, now: float | None = None, clock=time.monotonic, quiet: tuple[str, int] | None = None,
-        sent: tuple[str, list] | None = None) -> dict:
+        sent: tuple[str, list] | None = None, archive: bool = False, cancelled=lambda: False) -> dict:
     """The answer to one search (see the module's docstring and GET /api/search for its shape)."""
     t0 = clock()
     deadline = t0 + deadline_s
     now_s = now if now is not None else time.time()
-    directory = Directory(load_registry(registry_path), roles)
+    state = registry_path.parent
+    readable, listed = RT.catalog(state)
+    directory = Directory(load_registry(registry_path), roles, (readable, listed))
     files, total_files = find_files(projects_dir, params.since)
     pre = _prefilter_words(params.words)
     rx = re.compile("|".join(re.escape(w) for w in sorted(set(params.words), key=len, reverse=True)), re.I)
@@ -553,6 +569,9 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
     timed_out = False
     scanned = 0
 
+    def over() -> bool:
+        return cancelled() or clock() > deadline
+
     def keep(ts: float, hit: dict) -> None:
         nonlocal seq
         seq += 1
@@ -562,7 +581,7 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
         elif item[:2] > heap[0][:2]:
             heapq.heapreplace(heap, item)
 
-    chat, said = _sends(params, directory, sent)
+    chat, said = _sends(params, directory, None if archive else sent)
     for ts, rid, text in said:
         agg[(chat.role, "messages")] += 1
         if chat.role in params.agents and "messages" in params.content:
@@ -586,11 +605,8 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
         if not mine:
             add(ts, cat, "tools", hit)
 
-    for tf in files:
-        if clock() > deadline:
-            timed_out = True
-            break
-        agent = directory.agent(tf.sid)
+    def scan(tf: TFile, agent: Agent) -> None:
+        nonlocal scanned, timed_out
         cat = "sub" if tf.sub else agent.role
         cut = None                  # chatstore.sends_only_since (epoch ms): the rule under which this file's assistant text is not quoted
         if quiet and not tf.sub and SREF.is_ref(SimpleNamespace(name=agent.name, agent_id=agent.key), quiet[0]):
@@ -598,7 +614,7 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
         try:
             f = open(tf.path, "rb")
         except OSError:
-            continue
+            return
         scanned += 1
         with f:
             pos = start_offset(f, tf.size, start_prefix)
@@ -610,7 +626,7 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
                 at = pos                    # this line's start: where its chat opens (GET transcript?around=)
                 pos += len(line)
                 n += 1
-                if n % CHECK_EVERY == 0 and clock() > deadline:
+                if n % CHECK_EVERY == 0 and over():
                     timed_out = True
                     break
                 if calls and b'"tool_result"' in line:
@@ -655,16 +671,47 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
                     add(ts, cat, kind, hit)
         for tid in list(calls):      # no result yet: the call still runs, and is listed
             add(calls[tid][0], calls[tid][1], "tools", calls.pop(tid)[2])
-        if timed_out:
+
+    for tf in [] if archive else files:
+        if timed_out or over():
+            timed_out = True
             break
+        scan(tf, directory.agent(tf.sid))
+    searched = {tf.sid for tf in files if not tf.sub}   # the archive's part: what the rest does not read
+    for row, cid in readable if archive else []:
+        if cid in searched:
+            continue
+        if timed_out or over():
+            timed_out = True
+            break
+        retired_at = _epoch(row.get("retired_at"))
+        if retired_at is not None and retired_at < params.since:      # everything in it is older
+            continue
+        path = RT.archived(state, cid)
+        if not path:
+            continue
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if st.st_mtime >= params.since:
+            rid, role = str(row["id"]), role_of(row, roles)
+            agent = directory.by_sid.get(cid) if cid in listed else None
+            agent = agent or Agent(rid, str(row.get("name") or rid), "front" if role == "unknown" else role,
+                                   live=False, registered=True)
+            scan(TFile(str(path), cid, False, st.st_mtime, st.st_size), agent)
     matches = sum(n for (c, k), n in agg.items() if c in params.agents and k in params.content)
     results = [h for _ts, _s, h in sorted(heap, reverse=True)]
     place_subagents(results, deadline + SPAWN_GRACE_S, clock)
+    served = {cid for _row, cid in readable}
     for h in results:
+        if h["session"] in served and not h["sub"]:
+            h["retired"] = True
         z = SCH.zone_time(h["ts"] / 1000, now_s)
         h["when"] = z["when"] if z else ""
         h["at"] = z["text"] if z else ""
     return {
+        **({"archive": True} if archive else {"archived": (state / RT.FOLDER).is_dir()}),
         "words": params.words,
         "from": int(params.since), "to": int(params.until),
         "fromText": (SCH.zone_time(params.since, now_s) or {}).get("text", ""),

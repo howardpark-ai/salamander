@@ -54,6 +54,7 @@ SIDES: dict[str, str] = {
         "/api/search", "/api/lanes/{lane}", "/api/cards",
         "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send",
         "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/s/{pid:int}/stream", "/api/stream",
+        "/api/retired/{ref}/transcript", "/api/peers/retired/{ref}/transcript",
         "/api/s/{pid:int}/send", "/api/s/{pid:int}/stop", "/api/s/{pid:int}/send-now", "/api/s/{pid:int}/dialog",
         "/api/s/{pid:int}/logincard", "/api/s/{pid:int}/logincard/open", "/api/s/{pid:int}/logincard/code", "/api/s/{pid:int}/logincard/rearm",
         "/api/s/{pid:int}/usagecard", "/api/s/{pid:int}/tty",
@@ -78,7 +79,7 @@ SIDES: dict[str, str] = {
 # peers' keys and collects, so moving the collecting there is a setting and a new proxy configuration (split.py), not a
 # change here
 PEER_SEND = "/api/peers/{key}/send"   # the one of them that takes a POST
-PEERS = ("/api/peers", "/api/peers/{key}/transcript", PEER_SEND)
+PEERS = ("/api/peers", "/api/peers/{key}/transcript", "/api/peers/retired/{ref}/transcript", PEER_SEND)
 
 
 def placed(peers_here: bool) -> dict[str, str]:

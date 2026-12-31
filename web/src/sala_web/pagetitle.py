@@ -24,8 +24,8 @@ from urllib.parse import unquote
 
 from . import lanestate as LS
 from . import profile as PF
+from . import retired as RT
 from . import sessionref as SR
-from . import sessions as S
 from .config import board_url, chat_session, on_stackshot
 
 Name = str | tuple[str, dict]
@@ -163,7 +163,7 @@ def page(path: str, query: str, *, owner: bool, advanced: bool, registry: Path, 
 
 
 def _session(ref: str, registry: Path) -> Name:
-    row = SR.find(S.load_registry_rows(registry), ref)
+    row = SR.find(RT.rows(registry.parent), ref)
     if row:
         return row.get("name") or ("app.tab.session", {})
     return ("app.tab.session", {}) if SR.HEX_PREFIX.fullmatch(ref) else ref

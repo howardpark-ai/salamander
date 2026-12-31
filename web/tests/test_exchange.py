@@ -30,6 +30,7 @@ EXCHANGED = {
             "GET /api/sessions",
             "GET /api/s/{pid:int}/transcript",
             "GET /api/sleeping/{name}/transcript",
+            "GET /api/retired/{ref}/transcript",   # a new read: an older side refuses it whole, nothing is ignored
             "GET /api/chat/thread",
             "POST /api/s/{pid:int}/send",
             "GET /api/cards",
@@ -42,6 +43,7 @@ EXCHANGED = {
         "chat": {
             "GET /api/s/{pid:int}/transcript json",
             "GET /api/sleeping/{name}/transcript json",
+            "GET /api/retired/{ref}/transcript json",
             "GET /api/s/{pid:int}/stream sse",
             "GET /api/search json",
             "GET /api/s/{pid:int}/dialog json",

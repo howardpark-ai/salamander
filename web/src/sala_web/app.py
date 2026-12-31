@@ -118,6 +118,7 @@ from . import sendcore as SND
 from .vouchloop import vouch_loop
 from . import pageversion as PV
 from . import search as SRC
+from . import retired as RT
 from . import sessionref as SR
 from . import scopes as SC
 from . import spend as SPD
@@ -593,15 +594,32 @@ def create_app(settings: Settings | None = None) -> Starlette:
             words=words, since=since, until=until,
             agents={c for c in SRC.AGENT_CATS if on(c, SRC.agent_default(qp.get("scope"), c))},
             content={k for k, d in (("messages", True), ("tools", True), ("output", False), ("thinking", False)) if on(k, d)})
-        if st.search_gate.locked():
+        archive = on("archive", False)   # the retired chats' part alone: asked for after the rest, and it takes no slot of it
+        if not archive and st.search_gate.locked():
             return _err(429, "Two searches are already running; try again in a moment.")
-        async with st.search_gate:
+        async with st.archive_gate if archive else st.search_gate:
             r = await st.roles.get()
             chat = chat_session()
             since_sent = CS.sends_only_since(settings.sala_state_dir, chat) if chat else None
-            out = await run_in_threadpool(SRC.run, params, settings.projects_dir, settings.sala_state_dir / "sessions.json", r,
-                                          quiet=None if since_sent is None else (chat, since_sent),
-                                          sent=(chat, await run_in_threadpool(CV.sent_lines, settings.sala_state_dir, chat, owner_name())) if chat and CS.enabled() else None)
+            stop = threading.Event()
+
+            async def watch() -> None:   # a page that left stops the archive's part, so the next one does not wait for it
+                while not await request.is_disconnected():  # noqa: ASYNC110 -- a disconnect has no event to wait on
+                    await asyncio.sleep(0.2)
+                stop.set()
+
+            watching = asyncio.create_task(watch()) if archive else None
+            try:
+                sent = None
+                if chat and CS.enabled() and not archive:
+                    sent = (chat, await run_in_threadpool(CV.sent_lines, settings.sala_state_dir, chat, owner_name()))
+                out = await run_in_threadpool(SRC.run, params, settings.projects_dir,
+                                              settings.sala_state_dir / "sessions.json", r,
+                                              quiet=None if since_sent is None else (chat, since_sent),
+                                              sent=sent, archive=archive, cancelled=stop.is_set)
+            finally:
+                if watching:
+                    watching.cancel()
         out["timezone"], out["tzLabel"] = TZ.setting(), TZ.label()
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
@@ -670,12 +688,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return None
         return T.bang_of(captured, bang)
 
+    def _transcript_of(sid: str) -> Path | None:
+        """A picture's conversation file: in the projects folder, else its copy in the archive of retired chats (retired.py)."""
+        return TR.transcript_path(settings.projects_dir, "", sid) or RT.archived(settings.sala_state_dir, sid)
+
     async def image(request: Request) -> Response:
         sid = request.path_params["sid"]
         uuid = request.path_params["uuid"]
         if not (TR.UUID_RE.match(sid) and TR.UUID_RE.match(uuid)):
             return _err(400, "bad id")
-        path = await run_in_threadpool(TR.transcript_path, settings.projects_dir, "", sid)
+        path = await run_in_threadpool(_transcript_of, sid)
         if not path:
             return _err(404, "no transcript")
         got = await run_in_threadpool(TR.find_image, path, uuid, int(request.path_params["i"]),
@@ -691,7 +713,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         uuid = request.path_params["uuid"]
         if not (TR.UUID_RE.match(sid) and TR.UUID_RE.match(uuid)):
             return _err(400, "bad id")
-        path = await run_in_threadpool(TR.transcript_path, settings.projects_dir, "", sid)
+        path = await run_in_threadpool(_transcript_of, sid)
         if not path:
             return _err(404, "no transcript")
         named = await run_in_threadpool(TR.find_sent_file, path, uuid, request.path_params["i"], request.path_params["k"])
@@ -709,7 +731,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         uuid = request.path_params["uuid"]
         if not (TR.UUID_RE.match(sid) and TR.UUID_RE.match(uuid)):
             return _err(400, "bad id")
-        path = await run_in_threadpool(TR.transcript_path, settings.projects_dir, "", sid)
+        path = await run_in_threadpool(_transcript_of, sid)
         if not path:
             return _err(404, "no transcript")
         named = await run_in_threadpool(TR.find_md_image, path, uuid, request.path_params["i"], request.path_params["n"])

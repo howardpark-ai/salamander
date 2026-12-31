@@ -108,6 +108,7 @@ ALLOWED = frozenset(
         ("GET", "/api/sessions"),  # the session list, each row with its state
         ("GET", "/api/s/{pid:int}/transcript"),  # a live session's conversation
         ("GET", "/api/sleeping/{name}/transcript"),  # a sleeping session's
+        ("GET", "/api/retired/{ref}/transcript"),  # a retired session's
         ("GET", "/api/chat/thread"),  # the chat session's thread
         ("GET", "/api/cards"),  # the fleet cards' numbers and states, a fixed list of fields (cardfields.py)
     }
@@ -139,6 +140,7 @@ class Route(NamedTuple):
 CHAT: dict[tuple[str, str], Route] = {
     ("GET", "/api/s/{pid:int}/transcript"): Route("json", False),  # read a live session's conversation
     ("GET", "/api/sleeping/{name}/transcript"): Route("json", False),  # read a sleeping session's conversation
+    ("GET", "/api/retired/{ref}/transcript"): Route("json", False),  # read a retired session's conversation
     ("GET", "/api/s/{pid:int}/stream"): Route("sse", False),  # follow a live session's new turns and state
     ("GET", "/api/search"): Route("json", False),  # search its transcripts (front.py keeps known fields)
     ("GET", "/api/s/{pid:int}/dialog"): Route("json", False),  # read the question the session is waiting on
