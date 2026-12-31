@@ -154,11 +154,18 @@ def _passed(limit: dict, now: float) -> bool:
     return reset is None or reset <= now
 
 
+def _read_at(limits: list[dict], now: float) -> int | None:
+    """An answer's time: the oldest reading among the figures shown, else the newest reading."""
+    shown = [x["readAt"] for x in limits if not _passed(x, now) and x.get("percent") is not None]
+    return min(shown) if shown else max((x["readAt"] for x in limits), default=None)
+
+
 def _newest(*answers: dict | None, now: float) -> list[dict]:
     """One limit per label out of saved answers: the one read last (a limit's "readAt", else its answer's "fetchedAt";
-    both ms), and one that says its reset over one that does not. A saved limit of another label (from the sign-in's
+    both ms), at one read time the one that resets later,
+    and one that says its reset over one that does not. A saved limit of another label (from the sign-in's
     answer: a model's week) stays only until it resets."""
-    best: dict[str, tuple[tuple[bool, int], dict]] = {}
+    best: dict[str, tuple[tuple[bool, int, float], dict]] = {}
     for a in answers:
         for lim in (a or {}).get("limits") or []:
             if not isinstance(lim, dict) or not isinstance(label := lim.get("label"), str):
@@ -166,7 +173,8 @@ def _newest(*answers: dict | None, now: float) -> list[dict]:
             read = lim.get("readAt", (a or {}).get("fetchedAt"))
             if not isinstance(read, int) or (label not in LABELS.values() and _passed(lim, now)):
                 continue
-            rank = (_reset(lim) is not None, read)
+            reset = _reset(lim)
+            rank = (reset is not None, read, reset or 0.0)
             if label not in best or rank > best[label][0]:
                 best[label] = (rank, {**lim, "readAt": read})
     order = list(LABELS.values())
@@ -246,7 +254,7 @@ class PeerReadings:
                         {
                             "lane": lane,
                             "limits": merged,
-                            "fetchedAt": min(x["readAt"] for x in merged),
+                            "fetchedAt": _read_at(merged, time.time()),
                             **({"plan": plan} if plan else {}),
                         }
                     )
@@ -256,21 +264,18 @@ class PeerReadings:
         figure, and the five hour window's row goes with it; "fetchedAt" is the oldest reading among the figures shown;
         a lane nobody has given a reading of has no limits and no time."""
         state = self.stores[lane].state
-        limits, shown, every = [], [], []
+        limits = []
         for lim in _newest(state, now=now):
             passed = _passed(lim, now)
             if passed and lim["label"] == LABELS["five_hour"]:
                 continue
-            every.append(lim["readAt"])
             if passed:
                 lim["percent"] = None
-            elif lim.get("percent") is not None:
-                shown.append(lim["readAt"])
             limits.append({**lim, "severity": "normal"})
         out = {
             "lane": lane,
             "limits": limits,
-            "fetchedAt": min(shown) if shown else max(every, default=None),
+            "fetchedAt": _read_at(limits, now),
             "peer": True,
         }
         if state.get("plan"):

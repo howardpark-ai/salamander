@@ -224,3 +224,58 @@ def test_the_phones_chip_keeps_a_fresh_figure_beside_an_old_one(served, browser,
     assert wait_for(browser, f"({text_of('#q-chips .q-chip')}).includes('87%')", 30)
     hours = browser.evaluate("SalaI18n.t('time.hour', { n: 4 })")
     assert f"subscription-1 5% ({hours}) · 87%" in browser.evaluate(text_of("#q-chips .q-chip"))
+
+
+@pytest.fixture
+def model_week(tmp_path):
+    """A saved answer of the sign-in days with a model's week, a day old, written before the app reads it."""
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    put(
+        state / "quota-subscription-1.json",
+        {
+            "lane": "subscription-1",
+            "fetchedAt": int((time.time() - 86400) * 1000),
+            "limits": [
+                {
+                    "label": "Model A this week",
+                    "percent": 4,
+                    "severity": "normal",
+                    "resetsAt": datetime.fromtimestamp(time.time() + 200_000, UTC).isoformat(),
+                }
+            ],
+        },
+    )
+
+
+@pytest.mark.usefixtures("model_week", "advanced")
+@pytest.mark.parametrize(
+    ("given", "chip"),
+    [
+        ((("seven_day", 90, 86400, 200_000),), "subscription-1 90% ({day})"),
+        ((("five_hour", 5, 60, 9000), ("seven_day", 90, 86400, 200_000)), "subscription-1 5% · 90% ({day})"),
+        ((("seven_day", 90, 86400, -60),), "subscription-1"),
+    ],
+    ids=["aged-week", "fresh-five", "passed-week"],
+)
+def test_the_phones_chip_never_shows_a_models_week(served, browser, monkeypatch, tmp_path, given, chip):
+    now = int(time.time())
+    lanes = [
+        {
+            "lane": "subscription-1",
+            "readAt": now - age,
+            "limits": [{"kind": kind, "percent": pct, "resetsAt": now + resets}],
+        }
+        for kind, pct, age, resets in given
+    ]
+    peer_says(monkeypatch, tmp_path, {"lanes": lanes})
+    words = open_cards(browser, served, "phone", ("spend",))
+    model = words["ov.q.limitScoped"].replace("{model}", "Model A")
+    week = words["ov.q.limitWeek"]
+    drawn = text_of(card("subscription-1"))
+    assert wait_for(browser, f"({drawn}).includes({json.dumps(model)}) && ({drawn}).includes({json.dumps(week)})", 30)
+    day = browser.evaluate("SalaI18n.t('time.day', { n: 1 })")
+    first = f"({text_of('#q-chips .q-chip')}).split('|')[0]"
+    assert wait_for(browser, f"{first} === {json.dumps(chip.format(day=day))}", 10), (
+        browser.evaluate(text_of("#q-chips .q-chip"))
+    )

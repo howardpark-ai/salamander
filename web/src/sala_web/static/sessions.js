@@ -705,6 +705,7 @@ function quotaCardBody(q, known, opts = {}) {
     bar.setAttribute("aria-label", shown);
     if (pct != null) bar.setAttribute("aria-valuenow", String(Math.round(pct)));
     row.append(name, bar, div("q-pct", q.stale ? tl("ov.q.stale") : pct == null ? tl("ov.common.unknown") : tl("ov.q.used", { pct: Math.round(pct) })));
+    if (q.peer) /** @type {HTMLElement} */ (row.lastChild).dataset.window = l.label === "Current session" ? "five" : l.label === "This week" ? "week" : "model";   // what the phone's strip chooses by
     if (pct != null) {   // the phone's chip strip shows the figure alone, and a peer's reading over an hour old with its age
       const age = q.peer && Date.now() - l.readAt > 3600000 ? " (" + relTime(l.readAt) + ")" : "";
       const fig = /** @type {HTMLElement} */ (row.lastChild);
@@ -1253,8 +1254,9 @@ function stripChips(cards) {
     const label = (card.querySelector(".q-head .sp-pill") || {}).textContent;
     if (!label) continue;
     if (card.classList.contains("lane-" + BK_LANE)) { chips.push(label); continue; }   // the key card's figure is against a marker, not a limit: its chip is the name alone
-    const pcts = [...card.querySelectorAll(".q-pct")], aged = pcts.filter((n) => n.dataset.aged);
-    if (aged.length > 1) pcts.splice(pcts.indexOf(aged[0]), 1);   // two ages do not fit a phone's chip: the five hour figure goes
+    // a peer's card: the five hour figure and the account's week, never a model's week; two ages do not fit a phone's chip: the week stays
+    let pcts = [...card.querySelectorAll(".q-pct")].filter((n) => n.dataset.window !== "model");
+    if (pcts.filter((n) => n.dataset.aged).length > 1) pcts = pcts.filter((n) => n.dataset.window === "week");
     const figs = pcts.map((n) => n.dataset.short || n.textContent.replace(/ used$/, "")).filter((t) => /\d/.test(t)).slice(0, 2);
     const money = card.querySelector(".c-v");
     const rest = figs.length ? figs.join(" \u00b7 ") : money ? money.textContent : "";

@@ -521,3 +521,29 @@ def test_the_usage_tab_leaves_out_a_peers_percent_older_than_an_hour(tmp_path, m
     assert shown(old) == old and shown(before) == before  # no peer set: as ever
     monkeypatch.setenv(UL.PEERS_ENV, "vm-a")
     assert (shown(old), shown(before), shown(fresh)) == (None, None, fresh)
+
+
+def test_a_dormant_lanes_time_is_not_an_old_limit_without_a_reset(tmp_path, monkeypatch):
+    peers = Peers(tmp_path, monkeypatch, "vm-a")
+    now = int(time.time())
+    peers.answers["vm-a"] = [lane(read=now - 100, week=(40, now + 9000))]
+    sign_in_answer(tmp_path / "state", ("Current session", 0, None))
+    (tmp_path / "sala").mkdir()
+    with TestClient(make(tmp_path, monkeypatch)) as c:
+        cards(c)
+        (tmp_path / "sala" / "lane-state.tsv").write_text(
+            "subscription-1\tdormant\tno seat\t2026-01-05T00:00:00Z\t1\tsomeone\n"
+        )
+        got = cards(c)["subscription-1"]
+    assert got["dormant"] and got["fetchedAt"] == (now - 100) * 1000
+
+
+@pytest.mark.parametrize("later_first", [True, False])
+def test_at_one_read_time_the_later_reset_is_taken(later_first):
+    now = int(time.time())
+    a, b = (
+        {"fetchedAt": 1000, "limits": [{"label": "This week", "percent": pct, "resetsAt": iso(now + reset)}]}
+        for pct, reset in ((10, 9000), (20, 50))
+    )
+    got = UL._newest(*((a, b) if later_first else (b, a)), now=now)
+    assert [x["percent"] for x in got] == [10]
