@@ -9,15 +9,18 @@ Both terminals are for one reader, this server's signed-in admin whose address S
 and nobody else is told of them.
 no_local_shell() says whether this server has no shell of its own: it draws the page for other machines
 (SALA_SHELL_HOST or SALA_NO_OWN_SESSIONS is set, or linked machines are configured and it has no sala).
-Then no route here opens, types into or attaches a terminal of this machine, and none starts or wakes a session
-on it. The linked machines' terminals and wakes are not touched by it.
+Then no route here opens, types into or attaches a terminal of this machine, none starts or wakes a session
+on it, and the proxy's question (GET /api/tty-auth) is refused for the addresses it hands to ttyd
+(may_reach_terminal()). The linked machines' terminals and wakes are not touched by it.
 All are off unless set, and then nothing changes."""
 
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 from typing import cast
+from urllib.parse import unquote
 
 from starlette.requests import HTTPConnection, Request
 
@@ -88,6 +91,20 @@ def no_local_shell(settings) -> bool:
     if no_own or sala_setting(HOST_ENV).strip():
         return True
     return _linked() and not has_sala(settings.sala_cmd)
+
+
+def may_reach_terminal(uris: list[str]) -> bool:
+    """True when the request a proxy asks about could be one it hands to this machine's ttyd (/tty and /tty/*, matched
+    with no regard to case on the decoded, cleaned path), and in any doubt. `uris` is every X-Forwarded-Uri of the
+    question. False only for one path from the root, with no dot step, whose first name is of plain characters and does
+    not start with "tty": cleaning such a path leaves that name first, so it cannot become /tty."""
+    if len(uris) != 1 or not uris[0].startswith("/"):
+        return True
+    names = unquote(uris[0].partition("?")[0]).split("/")
+    if "." in names or ".." in names:
+        return True
+    first = next((name for name in names if name), "")
+    return not re.fullmatch(r"[A-Za-z0-9._~-]*", first) or first.lower().startswith("tty")
 
 
 def page_config() -> dict:

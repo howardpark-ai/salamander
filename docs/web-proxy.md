@@ -567,12 +567,19 @@ With linked machines configured and `SALA_NO_OWN_SESSIONS` unset, sala-web logs 
 with sessions of its own to say so.
 
 It then refuses `POST /api/spawn`, `POST /api/start` and `POST /api/wake` for itself (a start or a wake for a linked machine is forwarded),
-`POST /api/shell/open`, `/api/shell/keys` and `/api/shell/keylog`, `GET /api/tty-auth`, and the peer sockets
+`POST /api/shell/open`, `/api/shell/keys` and `/api/shell/keylog`, `GET /api/tty-auth` for the terminal (below), and the peer sockets
 `/api/shell/tty`, `/api/session/tty/{sid}` and `/api/s/{pid}/tty`, and makes no shell session when it starts. The page says that no
 terminal was opened. The linked machines' terminals are not touched.
 
 `sala-web-ttyd.service` still has to run there for them (above): it is a local ttyd behind a unix socket. Do not give it a `/tty` route in
 the proxy. A proxy that does not ask `/api/tty-auth` would hand that ttyd to whoever passes the login.
+
+A proxy may ask `/api/tty-auth` before every request (`contrib/member/Caddyfile` does), so on such a server its answer goes by the address
+the proxy says it is asking about, in `X-Forwarded-Uri` (Caddy's `forward_auth` sets it). The owner gets `204` for a path that cannot be
+`/tty` or below it. It is `403` for `/tty` in any spelling, for any path whose first name starts with `tty` or has a character other than
+ASCII letters, digits and `._~-`, for a path with a `.` or `..` step or not starting with `/`, and for a question with no such header or
+more than one. A proxy other than Caddy has to set the header itself, over anything the client sent, to the address it routes by. A screen
+server (*Screens on one machine, sessions on another*) is not judged this way: the terminal behind its proxy is the sessions' machine's.
 
 ### Two keys
 
@@ -746,7 +753,7 @@ Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What
   machine's name, in `Origin`.
 - **The terminal asks the owner first.** ttyd behind the sessions' listener asks for the key alone, so before `/tty` or `/tty/*` (page,
   assets, websocket) is passed on, this proxy asks the screens' sala-web `GET /api/tty-auth` with the caller's headers, as *Only the owner*,
-  above. Any answer but a yes is what the caller gets (`403` not the owner, `503` no answer from the board server, `401` no identity, or a
+  above. That terminal is not the second machine's own, so a second machine with no shell of its own still says yes. Any answer but a yes is what the caller gets (`403` not the owner, `503` no answer from the board server, `401` no identity, or a
   redirect to the board's sign-in for a page load), and `502` while that sala-web is down.
 - **Sign-out runs on both**, since each holds part of what it ends. The browser's cookies are cleared even when the sessions' side does not
   answer; the call then returns that error.
