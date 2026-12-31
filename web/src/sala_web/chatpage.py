@@ -27,7 +27,11 @@ from . import transcript as TR
 
 CARDS_MAX = 6
 TITLE_MAX = 90
-_LINK = re.compile(r"\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)[^)\n]*\)|https?://[^\s<>\"'\]\)]+|(?<![\w/.:-])/mockup/[1-9][0-9]{0,9}\b")
+# Every repeat of a markdown link is bounded, and a bare address is taken whole (the lookahead) before the rest is
+# tried: the match time grows with the text's length, never with its square, whatever a reply holds.
+_LINK = re.compile(r"\[([^\]\n]{0,300})\]"
+                   r"\(\s{0,100}(<[^>\n]{1,2000}>|[^\s)]{1,2000}(?![^\s)]))[^)\n]{0,300}\)"
+                   r"|https?://[^\s<>\"'\]\)]+|(?<![\w/.:-])/mockup/[1-9][0-9]{0,9}\b")
 _MOCKUP_PATH = re.compile(r"^/mockup/([1-9][0-9]{0,9})$")
 _ARTIFACT = re.compile(r"^https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9_-]{1,80}/?$")
 

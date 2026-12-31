@@ -58,7 +58,7 @@ DOWNLOAD_BYTES, DOWNLOAD_SECONDS = 1 << 30, 900.0
 _IMAGE = re.compile(r"api/(?:image|file-image|md-image|upload-image|upload)/[A-Za-z0-9._/-]+")
 _ID_KEYS = ("id", "renamedTo", "sessionId", "agentId", "session")
 _SSE_EVENT = re.compile(r"(?:event|id): ?[A-Za-z0-9_.:-]{0,128}|retry: ?[0-9]{1,9}")
-CARD_TEXT_MAX = 32000   # of a reply's words read for links: the pattern is slow on a very long run of brackets
+CARD_TEXT_MAX = 32000   # of a reply's words read for links, so one reply costs the event loop a bounded time
 _CHAT_READS = {"/api/s/{pid:int}/transcript", "/api/s/{pid:int}/stream"}   # carry cards for the chat session alone
 
 
@@ -459,7 +459,8 @@ class Front:
                 if cards_for is not None:
                     doc = carded(doc, cards_for)
                     if route == "/api/chat/thread":
-                        doc["cards"] = {m["uuid"]: m["cards"] for m in doc.get("messages", [])
+                        msgs = doc.get("messages")
+                        doc["cards"] = {m["uuid"]: m["cards"] for m in (msgs if isinstance(msgs, list) else [])
                                         if isinstance(m, dict) and "cards" in m and isinstance(m.get("uuid"), str)}
             return JSONResponse(doc, status_code=answer.status, headers=_HEADERS)
         except (VM.Failed, ValueError, RecursionError):
@@ -492,7 +493,9 @@ class Front:
             got = doc.get("sessions")
             far = [r for r in got if isinstance(r, dict) and r.get("chat") is True and isinstance(r.get("name"), str)
                    and "@" not in r["name"]] if isinstance(got, list) else []
-            ours = ("opensIn", "movedTo")   # where a row opens is this machine's to say
+            ours: tuple[str, ...] = ("opensIn", "movedTo")   # where a row opens is this machine's to say
+            if not send_on():   # no count: the page could not mark it read (POST api/read is a write)
+                ours += ("unread_count", "unread")
             rows = [{**{k: v for k, v in r.items() if k not in ours},
                      "host": peer.label, "tag": peer.tag or peer.label, "chatHere": True} for r in far[:1]]
             if "also" in request.query_params:

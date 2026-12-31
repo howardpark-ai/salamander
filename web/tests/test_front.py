@@ -935,3 +935,30 @@ def test_the_vm_chat_s_link_cards_are_made_here_from_its_words(hostile, here, mo
             {"kind": "artifact", "url": "https://claude.ai/code/artifact/abc", "title": ""}]
     assert got["cards"] == {"u1": mine}
     assert [m.get("cards") for m in got["messages"]] == [mine, None]
+
+
+@pytest.mark.parametrize("send", ["on", ""], ids=["send-on", "send-off"])
+def test_a_vm_row_shows_an_unread_count_only_where_it_can_be_cleared(hostile, here, monkeypatch, send):
+    monkeypatch.setenv("SALA_PEER_SEND", send)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    hostile.row = {"unread_count": 3}
+    end = time.monotonic() + 10
+    rows: list = []
+    while not rows:
+        assert time.monotonic() < end
+        rows = [s for g in here.get("/api/sessions").json()["groups"] for s in g["sessions"]]
+        time.sleep(0.05)
+    hostile.body = json.dumps({"sessions": [{"name": "ada", "chat": True, "unread_count": 3, "unread": True}]}).encode()
+    rows += here.get("/api/chat/session").json()["sessions"]
+    want = (3, True) if send else (0, False)
+    assert [(r.get("unread_count", 0), r.get("unread", False)) for r in rows] == [want, want]
+
+
+@pytest.mark.parametrize("messages", [None, 5, "words", {"u1": 1}], ids=["null", "number", "string", "object"])
+def test_a_vm_thread_with_no_list_of_messages_is_still_answered(hostile, here, monkeypatch, messages):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    hostile.body = json.dumps({"session": "ada", "messages": messages}).encode()
+    r = here.get("/api/chat/thread")
+    assert (r.status_code, r.json()["cards"]) == (200, {})

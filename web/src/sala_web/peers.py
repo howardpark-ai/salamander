@@ -529,9 +529,11 @@ class Collector:
                          project=r["project"])
 
     def session_rows(self, local: Local) -> list[dict]:
-        """Every host's kept sessions in the shape of this machine's own rows, each with `host`."""
-        return [{**self._session(r).to_json(), "role": r["role"], "unread_count": r["unread_count"],
-                 "unread": r["unread_count"] > 0, "host": peer.label, **_tag(peer), **_reach(r), **_mode(r)}
+        """Every host's kept sessions in the shape of this machine's own rows, each with `host`. No unread count while
+        typing there is off: marking it read is a write, so it could never be cleared."""
+        counts = send_on()
+        return [{**self._session(r).to_json(), "role": r["role"], "unread_count": r["unread_count"] if counts else 0,
+                 "unread": counts and r["unread_count"] > 0, "host": peer.label, **_tag(peer), **_reach(r), **_mode(r)}
                 for peer, r in self._far(local)]
 
     def overview_rows(self, local: Local) -> list[dict]:
