@@ -1296,8 +1296,6 @@ body.shell-dragging .shell-term iframe { pointer-events: none; }
 .top-tools .shell-btn[aria-expanded="true"] { background: none; color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
 .top-tools .shell-label { display: inline; }
 
-/* a session of another machine: the machine's name in the one tag's pill (above), on its row and in the header;
-   no Shell (it is this machine's) */
+/* a session of another machine: the machine's name in the one tag's pill (above), on its row and in the header */
 .hosttag { margin-left: 8px; white-space: nowrap; }
-:where(html:not([data-shell-host])) body.remote-session #shell-btn { display: none; }
 html[data-shell-host][data-admin="0"] #shell-btn { display: none; }   /* a linked machine's shell is the admin's */
