@@ -6,6 +6,7 @@
 #   GATE_FAST_CHECK   the `result` of the fast-lane job `fast-check`
 #   GATE_LINT   the `result` of `lint`
 #   GATE_SALA GATE_WEB_NEEDED GATE_FAST   the `sala`, `web` and `fast` outputs of `changes`
+#   GATE_DRAFT   `true` on a draft pull request: no suite, web test or fast-check runs, so those jobs must be skipped
 #   GATE_REGEN GATE_REGEN_NEEDED   the `result` of `regen-check`, and `true` when its condition held (a bot/regen-* pull request from this repository)
 # Mirrors the `if:` of each job: suites-shard and suites run only when `sala` is 'true', web-shard and web only when `web` is 'true',
 # regen-check only when GATE_REGEN_NEEDED is 'true'.
@@ -32,13 +33,14 @@ web=skipped; [ "${GATE_WEB_NEEDED:-}" = true ] && web=success
 if [ "$fast" = true ] && { [ "$sala" = success ] || [ "$web" = success ]; }; then
     echo "NOT OK  fast=true but changes says sala=${GATE_SALA:-} web=${GATE_WEB_NEEDED:-}: the fast lane and the full path both claimed the change"; bad=1
 fi
+fastwant=skipped; [ "$fast" = true ] && fastwant=success
+if [ "${GATE_DRAFT:-}" = true ]; then sala=skipped; web=skipped; fastwant=skipped; fi
 judge changes "${GATE_CHANGES:-}" success
 judge lint "${GATE_LINT:-}" success
 judge suites-shard "${GATE_SUITES_SHARD:-}" "$sala"
 judge suites "${GATE_SUITES:-}" "$sala"
 judge web-shard "${GATE_WEB_SHARD:-}" "$web"
 judge web "${GATE_WEB:-}" "$web"
-fastwant=skipped; [ "$fast" = true ] && fastwant=success
 judge fast-check "${GATE_FAST_CHECK:-}" "$fastwant"
 regen=skipped; [ "${GATE_REGEN_NEEDED:-}" = true ] && regen=success
 judge regen-check "${GATE_REGEN:-}" "$regen"
