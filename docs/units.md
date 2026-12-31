@@ -174,7 +174,8 @@ The path unit does not watch the record: the 10 min timer picks up a new one. Un
 `MACHINE_FOLLOW_FROM_*` (what the machine last followed, empty when unknown) and `MACHINE_FOLLOW_RUN_ID`. A step installs exactly the `TO` versions, never the latest.
 
 **Stages.** An entry's `stage` is `trial`, `first`, `rest` (the default) or `server`. There is exactly one `trial` and exactly one `first`, and both list all four
-things in `follows`. A machine is due as before, and waits until every machine of an earlier stage (in that order) runs the recorded versions of what it follows. A
+things in `follows`. A machine is due as before, and also while its last started run has not succeeded (whatever it exited with, 75
+included), and waits until every machine of an earlier stage (in that order) runs the recorded versions of what it follows. A
 server also waits for the servers above it in the file, and only one server is updated at a time.
 
 **Health checks.** An entry may have a `health_command` (5 min), run after a step that exits 0. A failed `trial`, `server` or health-checked entry is not tried again
@@ -183,17 +184,20 @@ until the versions it follows change in the record, or with `--force`. `--force`
 **The server script contract.** A `server` needs `health_command` and `rollback_command` (30 min), takes no `before_command`, and its `timeout_minutes` is at most 180.
 
 - The step snapshots what it is about to change under `MACHINE_FOLLOW_RUN_ID`. Exit 0: updated. Exit 75: nothing changed. Anything else, or a failed health check,
-  runs the rollback and then the health check again.
+  runs the rollback and then the health check again. That check gets `MACHINE_FOLLOW_ROLLED_BACK=1` and the `TO` variables set to the `FROM` ones (empty when the
+  earlier version is unknown).
 - The rollback restores only the snapshot of that run id; with none it changes nothing and exits 0. It waits for, or stops, an update still running, and exits 75
   when one still runs or the machine is unreachable.
 - A marker is written before the update. A run that finds one never updates again: it calls the rollback with `MACHINE_FOLLOW_INTERRUPTED=1` and the marker's run id,
-  `TO` and `FROM`. Exit 75 keeps the marker; a rollback that leaves the machine healthy records a failed update.
-- A failed rollback (or an unhealthy machine after it) blocks every server until `machine-follow.py --clear <hostname>`, run after the machine is repaired.
+  `TO` and `FROM`. Exit 75 keeps the marker; a rollback that leaves the machine healthy records a failed update. No other server is updated while a marker exists.
+  A marker that cannot be read blocks the servers.
+- A failed rollback (or an unhealthy machine after it) blocks every server until `machine-follow.py --clear <hostname>`, run after the machine is repaired. `--clear` also drops an unfinished update that stays
+  stuck (the same versions are then not tried again without `--force`).
 
-**Alerts** go through `salamander alert`, once each: a failed trial, server update or rollback (`URGENT`), an update that did not finish, and a machine behind the
+**Alerts** (a behind one says why; the alarm repeats each day) go through `salamander alert`, once each: a failed trial, server update or rollback (`URGENT`), an update that did not finish, and a machine behind the
 record for a day. A post gets 30 s and a run's posts 60 s together. An alert that cannot be posted stays queued, and the dispatcher exits 1 without a beat.
 
-**Top-level commands** of the data file, both optional. `takeover_command` exits 0 once the follower this one replaces has no enabled or running unit; nothing is
+**Top-level commands** of the data file, both required with a record. `takeover_command` exits 0 once the follower this one replaces has no enabled or running unit; nothing is
 started until it has, and it is asked until its first success writes `takeover.done` in the state folder. `beat_command` runs after every good dispatch (60 s); it
 writes the alarm's file, `~/.local/state/machine-follow-beat`, on the alarm host.
 

@@ -25,7 +25,7 @@ several things with independent steps (the Claude Code CLI, then gbrain). Both r
 
   --dry-run   say which machines are due and why; start and run nothing, write nothing, touch no machine
   --force     with --host: treat the machine as due
-  --clear HOST        with a version record: lift the block a failed rollback on HOST left on the servers
+  --clear HOST        with a version record: lift the block a failed rollback on HOST left on the servers, or drop its unfinished update
   --check-alive FILE  alert, and exit 1, when FILE (the dispatcher's beat) is missing or a day old; needs no data file
 
 With SALA_MACHINE_FOLLOW_VERSIONS (same lookup) the machines follow a version record, a TOML file, instead of what this host runs: stages,
@@ -226,9 +226,9 @@ def load_machines(path: Path, record: bool = False) -> tuple[str, list[Machine]]
 
 
 def load_hooks(path: Path) -> dict[str, list[str]]:
-    """The top-level takeover_command and beat_command, read only with a version record."""
+    """The top-level takeover_command and beat_command: both required with a version record, not read without one."""
     data = read_toml(path)
-    return {k: command_list(str(path), k, data[k]) for k in ("takeover_command", "beat_command") if k in data}
+    return {k: command_list(str(path), k, data.get(k)) for k in ("takeover_command", "beat_command")}
 
 
 def versions_file() -> Path | None:
@@ -378,7 +378,7 @@ def record_attempt(m: Machine, seen: dict[str, str], result: str) -> None:
 
 
 # ---- who is due ---------------------------------------------------------------------------------------------------------------------
-def due_reasons(m: Machine, cur: dict[str, str], now: float, force: bool = False) -> tuple[list[str], str | None]:
+def due_reasons(m: Machine, cur: dict[str, str], now: float, force: bool = False, dirty: bool = False) -> tuple[list[str], str | None]:
     """-> (why the machine is due, [] if it is not; why it is held back although due, else None)."""
     state, reasons = read_json(state_path(m.host)), []
     if force:
@@ -389,6 +389,8 @@ def due_reasons(m: Machine, cur: dict[str, str], now: float, force: bool = False
         reasons += [f"{t} changed" for t in m.follows if state["followed"].get(t) != cur[t] and not failed_probe(t, cur[t])]
         if m.catch_up_minutes and now - state.get("at_epoch", 0) >= m.catch_up_minutes * 60:
             reasons.append(f"last followed more than {m.catch_up_minutes} min ago")
+    if dirty and not reasons:
+        reasons.append("the last run did not succeed")
     if reasons and not force:
         a = read_json(attempt_path(m.host))
         if m.retry_minutes and a and a.get("seen") == {t: cur[t] for t in m.follows} and now - a.get("at_epoch", 0) < m.retry_minutes * 60:
@@ -483,12 +485,27 @@ def failed_path(host: str) -> Path:
     return state_dir() / f"{host}.failed.json"      # what it failed to update to: not tried again until the record changes
 
 
+def dirty_path(host: str) -> Path:
+    return state_dir() / f"{host}.dirty.json"       # a run started and has not succeeded: what it runs is not known
+
+
 def behind_path(host: str) -> Path:
     return state_dir() / f"{host}.behind.json"
 
 
 def blocked_hosts() -> list[str]:
     return sorted(p.name.removesuffix(".blocked.json") for p in state_dir().glob("*.blocked.json"))
+
+
+def unfinished_hosts() -> list[str]:
+    return sorted(p.name.removesuffix(".marker.json") for p in state_dir().glob("*.marker.json"))
+
+
+def read_marker(host: str) -> dict | None:
+    """The marker, or None when it does not hold what a rollback needs."""
+    d = read_json(marker_path(host))
+    ok = d and isinstance(d.get("run_id"), str) and d["run_id"] and isinstance(d.get("from"), dict)
+    return d if ok and isinstance(d.get("to"), dict) and all(isinstance(d["to"].get(t), str) for t in THINGS) else None
 
 
 def followed(host: str) -> dict:
@@ -499,7 +516,7 @@ def followed(host: str) -> dict:
 def level(m: Machine, record: dict[str, str]) -> bool:
     """The machine runs the recorded versions of what it follows, and nothing about its last update is open."""
     old = followed(m.host)
-    return all(old.get(t) == record[t] for t in m.follows) and not any(p(m.host).exists() for p in (failed_path, marker_path, blocked_path))
+    return all(old.get(t) == record[t] for t in m.follows) and not any(p(m.host).exists() for p in (dirty_path, failed_path, marker_path, blocked_path))
 
 
 def waiting_for(m: Machine, machines: list[Machine], record: dict[str, str]) -> list[str]:
@@ -511,11 +528,9 @@ def waiting_for(m: Machine, machines: list[Machine], record: dict[str, str]) -> 
 
 def record_due(m: Machine, machines: list[Machine], record: dict[str, str], now: float, force: bool = False) -> tuple[list[str], str | None]:
     """due_reasons, plus what a version record adds: an interrupted update, a block, a failed update and the stage order."""
-    reasons, held = due_reasons(m, record, now, force)
+    reasons, held = due_reasons(m, record, now, force, dirty_path(m.host).exists())     # also a record that went back after a failed run
     failed = read_json(failed_path(m.host))
     same = bool(failed) and failed.get("seen") == {t: record[t] for t in m.follows}
-    if failed and not same and not reasons:
-        reasons = ["the record changed since the failed update"]     # also a record that went back to what was last followed
     interrupted = m.stage == "server" and marker_path(m.host).exists()
     if interrupted:
         reasons, held = ["an update was interrupted"], None
@@ -525,6 +540,8 @@ def record_due(m: Machine, machines: list[Machine], record: dict[str, str], now:
         return reasons, f"server updates are blocked by a failed rollback on {', '.join(blocked_hosts())} (--clear <host>)"
     if interrupted:
         return reasons, None
+    if m.stage == "server" and unfinished_hosts():
+        return reasons, f"waits for the unfinished update of {', '.join(unfinished_hosts())}"
     if same and not force:
         return reasons, "the update to these versions failed: waits for a new record or --force"
     waiting = waiting_for(m, machines, record)
@@ -533,10 +550,14 @@ def record_due(m: Machine, machines: list[Machine], record: dict[str, str], now:
     return reasons, held
 
 
+def env_name(thing: str) -> str:
+    return thing.upper().replace("-", "_")
+
+
 def step_env(to: dict[str, str], old: dict[str, str], run_id: str) -> dict[str, str]:
     env = {"MACHINE_FOLLOW_RUN_ID": run_id}
     for t in THINGS:
-        name = t.upper().replace("-", "_")
+        name = env_name(t)
         env[f"MACHINE_FOLLOW_TO_{name}"] = to[t]
         env[f"MACHINE_FOLLOW_FROM_{name}"] = old.get(t, "")
     return env
@@ -589,7 +610,7 @@ def healthy(m: Machine, env: dict[str, str]) -> bool:
 
 def settle_success(m: Machine, record: dict[str, str]) -> str:
     record_success(m, record)
-    for p in (marker_path(m.host), failed_path(m.host)):
+    for p in (marker_path(m.host), failed_path(m.host), dirty_path(m.host)):
         p.unlink(missing_ok=True)
     say(f"{m.host}: followed")
     return "followed"
@@ -604,12 +625,14 @@ def roll_back(m: Machine, record: dict[str, str], mark: dict, interrupted: bool)
         env["MACHINE_FOLLOW_INTERRUPTED"] = "1"
     rc = run_command(m.rollback_command, ROLLBACK_TIMEOUT, env=env)
     if rc == EX_TEMPFAIL:
+        alert_unfinished(m.host, run_id)
         record_attempt(m, record, "skipped")
         say(f"{m.host}: the rollback is not ready: the next run tries again")
         return "skipped" if interrupted else "failed"
     write_json(failed_path(m.host), {"seen": {t: to[t] for t in m.follows}, "at_epoch": int(time.time())})
     record_attempt(m, record, "failed")
-    if rc == 0 and healthy(m, env):
+    after = {**env, **{f"MACHINE_FOLLOW_TO_{k}": env[f"MACHINE_FOLLOW_FROM_{k}"] for k in map(env_name, THINGS)}, "MACHINE_FOLLOW_ROLLED_BACK": "1"}
+    if rc == 0 and healthy(m, after):
         marker_path(m.host).unlink(missing_ok=True)
         queue_alert(f"failed-{m.host}-{run_id}", f"The update of {m.host} failed and was rolled back", ["It is tried again when the version record changes"])
         say(f"{m.host}: FAILED, rolled back")
@@ -622,20 +645,34 @@ def roll_back(m: Machine, record: dict[str, str], mark: dict, interrupted: bool)
     return "failed"
 
 
+def alert_unfinished(host: str, run_id: str) -> None:
+    queue_alert(f"interrupted-{host}-{run_id}", f"The update of {host} did not finish",
+                ["It is rolled back, not run again", f"If it stays stuck, repair it, then: machine-follow.py --clear {host}"])
+
+
 def follow_record(m: Machine, reasons: list[str], record: dict[str, str]) -> str:
     """follow_one with a version record. -> 'followed' | 'skipped' | 'failed'."""
+    unfinished = m.stage == "server" and marker_path(m.host).exists()
+    mark = read_marker(m.host) if unfinished else None
+    if unfinished and not mark:
+        write_json(blocked_path(m.host), {"at_epoch": int(time.time()), "why": "unreadable marker"})
+        queue_alert(f"marker-{m.host}-{int(marker_path(m.host).stat().st_mtime)}", f"URGENT: an update of {m.host} left an unreadable marker",
+                    ["No server is updated until the block is cleared", f"After repairing it: machine-follow.py --clear {m.host}"])
+        say(f"{m.host}: FAILED, its update marker is unreadable: servers are blocked until --clear {m.host}")
+        return "failed"
+    if mark:
+        alert_unfinished(m.host, mark["run_id"])
     if m.reach and not reachable(m.reach):
         say(f"{m.host}: not reachable (stopped?): nothing done, the next run tries again")
         record_attempt(m, record, "skipped")
         return "skipped"
-    mark = read_json(marker_path(m.host)) if m.stage == "server" else None
     if mark:
-        queue_alert(f"interrupted-{m.host}-{mark['run_id']}", f"The update of {m.host} did not finish", ["It is rolled back, not run again"])
         return roll_back(m, record, mark, True)
     run_id = f"{datetime.now():%Y%m%dT%H%M%S}-{secrets.token_hex(3)}"
     old = {t: v.split(":")[0] for t, v in followed(m.host).items() if isinstance(v, str) and v != "unreadable"}
     env = step_env(record, old, run_id)
     mark = {"run_id": run_id, "to": record, "from": old}
+    write_json(dirty_path(m.host), {"run_id": run_id})
     if m.stage == "server":
         write_json(marker_path(m.host), mark)
     say(f"{m.host}: following ({', '.join(reasons)}), run {run_id}")
@@ -669,13 +706,17 @@ def note_behind(machines: list[Machine], record: dict[str, str], now: float) -> 
             since = int(now)
             write_json(p, {"since": since})
         if now - since >= DAY:
-            queue_alert(f"behind-{m.host}-{since}", f"{m.host} has been behind the version record for a day", ["Details: the journal of machine-follow"])
+            reasons, held = record_due(m, machines, record, now)
+            last = (read_json(attempt_path(m.host)) or {}).get("result")
+            why = held or (f"its last run {'was not ready' if last == 'skipped' else 'failed'}" if last else ", ".join(reasons))
+            queue_alert(f"behind-{m.host}-{since}", f"{m.host} has been behind the version record for a day",
+                        [f"Why: {why}", "Details: the journal of machine-follow"])
 
 
 def taken_over(hooks: dict[str, list[str]]) -> bool:
     """Whether the follower this one replaces is out of the way: takeover_command is asked until its first success."""
     done = state_dir() / "takeover.done"
-    if "takeover_command" not in hooks or done.exists():
+    if done.exists():
         return True
     if run_command(hooks["takeover_command"], HOOK_TIMEOUT) != 0:
         return False
@@ -689,17 +730,17 @@ def check_alive(beat: Path, dry_run: bool) -> int:
         mtime = beat.stat().st_mtime
     except OSError:
         mtime = None
-    missing = state_dir() / "alerts" / "alarm-missing.json"
     if mtime is not None:
         if not dry_run:
-            missing.unlink(missing_ok=True)
+            for p in (state_dir() / "alerts").glob("alarm-missing-*.json"):
+                p.unlink(missing_ok=True)
         if time.time() - mtime < DAY:
             say("the beat is current")
             return 0
     what = "there is no beat" if mtime is None else "the beat is more than a day old"
     say(f"{beat}: {what}")
     if not dry_run:
-        queue_alert("alarm-missing" if mtime is None else f"alarm-{int(mtime)}", "machine-follow is not running well: " + what,
+        queue_alert(f"alarm-{'missing' if mtime is None else int(mtime)}-{int(time.time() // DAY)}", "machine-follow is not running well: " + what,
                     ["Look at its units on the host that runs it", f"Details: {beat} on {this_host()}"])
         flush_alerts()
     return 1
@@ -725,7 +766,7 @@ def start_instance(host: str) -> bool:
 def dispatch(machines: list[Machine], dry_run: bool, record: dict[str, str] | None = None, hooks: dict | None = None) -> int:
     """machine-follow.service: start the instance of every due machine that has none running. Settles nothing, runs no step."""
     hooks = hooks or {}
-    if record and dry_run and "takeover_command" in hooks and not (state_dir() / "takeover.done").exists():
+    if record and dry_run and not (state_dir() / "takeover.done").exists():
         say("would ask takeover_command before starting anything")
     elif record and not dry_run and not taken_over(hooks):
         say("takeover_command says the old follower is not out of the way: nothing started")
@@ -751,7 +792,7 @@ def dispatch(machines: list[Machine], dry_run: bool, record: dict[str, str] | No
         note_behind(machines, record, now)
         if not flush_alerts():
             rc = 1
-        if rc == 0 and "beat_command" in hooks and run_command(hooks["beat_command"], HOOK_TIMEOUT) != 0:
+        if rc == 0 and run_command(hooks["beat_command"], HOOK_TIMEOUT) != 0:
             say("beat_command failed")
             rc = 1
     return rc
@@ -811,14 +852,27 @@ def follow_host(m: Machine, force: bool, dry_run: bool, machines: list[Machine] 
             lock.close()
 
 
-def clear_block(host: str, dry_run: bool) -> int:
-    if host not in blocked_hosts():
-        print(f"machine-follow: {host} blocks nothing (blocked: {', '.join(blocked_hosts()) or 'none'})", file=sys.stderr)
+def clear_block(host: str, machines: list[Machine], dry_run: bool) -> int:
+    """Lifts the block of a failed rollback, or drops an unfinished update: that one is not tried again for the same record."""
+    stuck = sorted(set(blocked_hosts()) | set(unfinished_hosts()))
+    if host not in stuck:
+        print(f"machine-follow: {host} has nothing to clear (blocked or unfinished: {', '.join(stuck) or 'none'})", file=sys.stderr)
         return 2
-    if not dry_run:
+    if dry_run:
+        say(f"{host}: would be cleared")
+        return 0
+    lock = try_lock(f"{host}.lock")
+    if lock is None:
+        print(f"machine-follow: {host}: a run is in progress: nothing cleared", file=sys.stderr)
+        return 1
+    with lock:
+        mark = read_marker(host)
+        m = next((m for m in machines if m.host == host), None)
+        if mark and m:
+            write_json(failed_path(host), {"seen": {t: mark["to"][t] for t in m.follows}, "at_epoch": int(time.time())})
         marker_path(host).unlink(missing_ok=True)
-        blocked_path(host).unlink()
-    say(f"{host}: " + ("would clear its block" if dry_run else "block cleared"))
+        blocked_path(host).unlink(missing_ok=True)
+    say(f"{host}: cleared")
     return 0
 
 
@@ -827,7 +881,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", help="follow this one machine now (full hostname): what machine-follow@<host>.service runs")
     ap.add_argument("--dry-run", action="store_true", help="say which machines are due and why; start and run nothing, write nothing")
     ap.add_argument("--force", action="store_true", help="with --host: treat the machine as due")
-    ap.add_argument("--clear", metavar="HOST", help="lift the block a failed rollback on HOST left on the servers")
+    ap.add_argument("--clear", metavar="HOST", help="lift the block of a failed rollback on HOST, or drop its unfinished update")
     ap.add_argument("--check-alive", metavar="FILE", help="alert and exit 1 when the dispatcher's beat FILE is missing or a day old")
     args = ap.parse_args(argv)
     if args.check_alive:
@@ -846,7 +900,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"machine-follow: run this on {run_on}, not on {this_host()}", file=sys.stderr)
             return 64
         if args.clear:
-            return clear_block(args.clear, args.dry_run)      # before the record is read: a broken record must not keep a block
+            return clear_block(args.clear, machines, args.dry_run)      # before the record is read: a broken record must not keep a block
         record = load_record(versions) if versions else None
     except ConfigError as e:
         print(f"machine-follow: {e}", file=sys.stderr)

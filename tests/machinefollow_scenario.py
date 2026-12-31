@@ -997,6 +997,8 @@ WRONG_STAGED = [
     (lambda t: t.replace("timeout_minutes = 180", "timeout_minutes = 181"), "at most 180"),
     (lambda t: t.replace('command = ["up-rest"]', 'command = ["up-rest"]\nrollback_command = ["x"]'), "rollback_command is for a server"),
     (lambda t: t.replace('beat_command = ["beat"]', 'beat_command = "beat"'), "beat_command must be"),
+    (lambda t: t.replace('beat_command = ["beat"]\n', ""), "beat_command must be"),
+    (lambda t: t.replace('takeover_command = ["takeover"]\n', ""), "takeover_command must be"),
 ]
 
 
@@ -1206,6 +1208,114 @@ def test_the_alarm_fires_on_a_missing_or_old_beat_once(rec, capsys):
 def test_a_dry_run_with_a_record_runs_and_writes_nothing(rec, capsys):
     rc, out = run(capsys, rec, "--dry-run")
     assert rc == 0 and "would ask takeover_command" in out and "trial-box: would start" in out and rec.calls == [] and rec.posts == [] and not rec.state.exists()
+
+
+def to_v2_servers(capsys, rec):
+    """Everything level on V1, then V2 up to the point where the first server is next."""
+    rec.level(capsys)
+    rec.record(V2)
+    passes(capsys, rec), passes(capsys, rec), passes(capsys, rec)
+    rec.posts.clear()
+
+
+@case(params=["partly failed", "not ready after the first step"])
+def test_a_run_that_did_not_succeed_leaves_the_machine_not_current(rec, capsys, _param):
+    rec.data.write_text(STAGED.replace('command = ["up-rest"]', 'before_command = ["pre-rest"]\ncommand = ["up-rest"]\nretry_minutes = 60'))
+    rec.level(capsys)
+    rec.record(V2)
+    rec.rc["up-rest"] = 1 if _param == "partly failed" else 75
+    passes(capsys, rec), passes(capsys, rec), passes(capsys, rec)
+    rec.record(V1)                                                            # the record goes back
+    for _ in range(5):
+        rc, out, ran = passes(capsys, rec)
+    assert not mf.level(mf.load_machines(rec.data, record=True)[1][0], V1)
+    assert "rest-box: current" not in out and mf.dirty_path("rest-box").exists()
+    assert "rest-box: due (the last run did not succeed) but tried" in out     # held by its retry like any other run
+    rec.rc.clear()
+    run_host(capsys, "--host", "rest-box", "--force")
+    assert not mf.dirty_path("rest-box").exists()
+
+
+@case
+def test_no_server_is_updated_while_any_update_is_unfinished(rec, capsys):
+    to_v2_servers(capsys, rec)
+    mf.write_json(mf.marker_path("web-box"), {"run_id": "run-1", "to": V2, "from": V1})      # web-box is below db-box
+    rc, out = run_host(capsys, "--host", "db-box", "--force")
+    assert "up-db" not in rec.names() and "waits for the unfinished update of web-box" in out
+
+
+@case(params=["rollback not ready", "not reachable"])
+def test_an_unfinished_update_alerts_even_when_nothing_can_be_done(rec, capsys, _param):
+    to_v2_servers(capsys, rec)
+    if _param == "rollback not ready":
+        rec.rc.update({"up-db": 1, "back-db": 75})
+    else:
+        rec.data.write_text(STAGED.replace('command = ["up-db"]', 'command = ["up-db"]\nreach = "ops@db-box"'))
+        rec.reach_ok["ops@db-box"] = False
+        mf.write_json(mf.marker_path("db-box"), {"run_id": "run-2", "to": V2, "from": V1})
+    for _ in range(2):                                                        # on the first run already, and only once
+        run_host(capsys, "--host", "db-box")
+        assert sum("did not finish" in p for p in rec.posts) == 1 and mf.marker_path("db-box").exists()
+
+
+@case(params=["", "{", '{"run_id": "r"}'])
+def test_an_unreadable_marker_blocks_and_alerts(rec, capsys, _param):
+    to_v2_servers(capsys, rec)
+    mf.marker_path("db-box").write_text(_param)
+    rc, out = run_host(capsys, "--host", "db-box")
+    assert rc == 1 and rec.names()[-1:] != ["up-db"] and "up-db" not in rec.names()
+    assert mf.blocked_hosts() == ["db-box"] and len(rec.posts) == 1 and rec.posts[0].startswith("URGENT")
+    assert mf.main(["--clear", "db-box"]) == 0 and mf.blocked_hosts() == [] and mf.unfinished_hosts() == []
+
+
+@case
+def test_the_check_after_a_rollback_expects_the_earlier_versions(rec, capsys):
+    to_v2_servers(capsys, rec)
+    rec.rc["health-db"] = [1, 0]
+    passes(capsys, rec)
+    first, after = [c[2] for c in rec.calls if c[0] == "health-db"]
+    assert first["MACHINE_FOLLOW_TO_GBRAIN"] == "0.60.2" and "MACHINE_FOLLOW_ROLLED_BACK" not in first
+    assert after["MACHINE_FOLLOW_TO_GBRAIN"] == "0.60.1" and after["MACHINE_FOLLOW_ROLLED_BACK"] == "1"
+
+
+@case
+def test_a_dead_follower_is_alerted_again_each_day(rec, capsys):
+    beat = rec.home / "beat"
+    beat.write_text("")
+    os.utime(beat, (time.time() - mf.DAY - 5,) * 2)
+    now = time.time()
+    for day, want in ((0, 1), (0, 1), (1, 2), (2, 3)):
+        with mock.patch.object(mf.time, "time", lambda: now + day * mf.DAY):
+            assert mf.main(["--check-alive", str(beat)]) == 1
+        assert len(rec.posts) == want, (day, rec.posts)
+
+
+@case
+def test_clear_drops_a_stuck_unfinished_update_without_trying_it_again(rec, capsys):
+    to_v2_servers(capsys, rec)
+    mf.write_json(mf.marker_path("db-box"), {"run_id": "run-3", "to": V2, "from": V1})
+    held = mf.try_lock("db-box.lock")
+    try:
+        assert mf.main(["--clear", "db-box"]) == 1 and mf.marker_path("db-box").exists()     # not under a running update
+    finally:
+        held.close()
+    assert mf.main(["--clear", "db-box"]) == 0 and not mf.marker_path("db-box").exists()
+    rc, out, ran = passes(capsys, rec)
+    assert "up-db" not in ran and "waits for a new record or --force" in out
+
+
+@case
+def test_the_behind_alert_says_why(rec, capsys):
+    said = []
+    rec.rc["up-trial"] = 1
+    with mock.patch.object(mf, "post_alert", lambda head, lines, t: said.append((head, lines)) or True):
+        passes(capsys, rec)
+        for p in rec.state.glob("*.behind.json"):
+            p.write_text(json.dumps({"since": int(time.time()) - mf.DAY - 5}))
+        passes(capsys, rec)
+    why = {h.split()[0]: lines[0] for h, lines in said if "behind" in h}
+    assert why["trial-box"] == "Why: the update to these versions failed: waits for a new record or --force"
+    assert why["first-box"] == "Why: waits for trial-box"
 
 
 @case
