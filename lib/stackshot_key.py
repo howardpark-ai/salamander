@@ -28,7 +28,9 @@ are the tables of boards.toml, the file stackshot's client and sala-web read ($S
 address the board is reached at from this machine (the tunnel, for a board on another box) and `web` is the board's public address. The trade for such a board (`/keys/pass`, never enroll)
 carries that board's own `token_file` token as `Authorization: Bearer` when the file holds one, and the Cloudflare Access service token where sala-web's accesstoken.py says so; it follows no redirect. A board's server takes a claim only when its
 audience is its public address (or that address's bare origin), so for such a board the claim's `aud` is `web` while the trade is POSTed to `url`. A board with no `web` is skipped:
-sala does not guess its public address. Each board's pass is cached in its own file beside the home one (stackshot-pass-<board>) and goes to the client in a per-board environment variable
+sala does not guess its public address. A board reached at its own name (the path of `url` ends in `/<name>`) takes, for a trade there, only the audience of the answer call:
+`aud` is then `web` (with `/<name>` added when its path does not end in it) plus `/client/answer`. That pass opens `POST /<name>/client/answer` and nothing else, so it serves the web app's tap
+(`form-pass --board`) and is not handed to the client's calls (get_board_passes leaves such a board out, and they keep the machine token). Each board's pass is cached in its own file beside the home one (stackshot-pass-<board>) and goes to the client in a per-board environment variable
 (lib/stackshot_form.py names it). A board that does not trust the key yet (not enrolled or approved: `enroll --board NAME`) costs the call one line on standard error and nothing else.
 
 Where things are:
@@ -59,6 +61,7 @@ import stat
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 LABEL = "sala"            # what the key is for, as the server shows it on the board item
@@ -261,9 +264,18 @@ def server_url() -> str:
 
 class Board:
     """One other board of boards.toml: its name, the address it is reached at from here (`post_to`), the audience its server takes in a claim (`aud`, its public address; "" when the file
-    gives none) and the file of this machine's token for it (`token_file`; "" when the file gives none)."""
-    def __init__(self, name: str, post_to: str, aud: str, token_file: str = ""):
-        self.name, self.post_to, self.aud, self.token_file = name, post_to, aud, token_file
+    gives none) and the file of this machine's token for it (`token_file`; "" when the file gives none). `answer_only`: its pass opens the answer call alone (claim_audience)."""
+    def __init__(self, name: str, post_to: str, aud: str, token_file: str = "", answer_only: bool = False):
+        self.name, self.post_to, self.aud, self.token_file, self.answer_only = name, post_to, aud, token_file, answer_only
+
+
+def claim_audience(name: str, url: str, web: str) -> tuple[str, bool]:
+    """(the audience of a claim for a listed board, whether the pass it buys opens `POST /client/answer` alone). `url` and `web` come without a trailing slash; `web` "" gives no audience.
+    A trade at the board's own name (the path of `url` ends in `/<name>`) takes only `<public address with the name>/client/answer`; any other trade takes `web`."""
+    own = "/" + name
+    if not web or not urllib.parse.urlsplit(url).path.endswith(own):
+        return web, False
+    return web + ("" if urllib.parse.urlsplit(web).path.endswith(own) else own) + "/client/answer", True
 
 
 def boards_file() -> str:
@@ -302,8 +314,8 @@ def other_boards() -> list[Board]:
             continue
         web = str(t.get("web") or "").strip().rstrip("/")
         token_file = t.get("token_file")
-        out.append(Board(name, url, web if web.startswith(("http://", "https://")) else "",
-                         os.path.expanduser(token_file) if isinstance(token_file, str) and token_file.strip() else ""))
+        aud, answer_only = claim_audience(name, url, web if web.startswith(("http://", "https://")) else "")
+        out.append(Board(name, url, aud, os.path.expanduser(token_file) if isinstance(token_file, str) and token_file.strip() else "", answer_only))
     return out
 
 
@@ -532,12 +544,13 @@ def get_board_pass(name: str) -> str | None:
 
 
 def get_board_passes() -> list[tuple[str, str | None]]:
-    """A pass for each other board of boards.toml -> [(board name, pass or None)], in file order; [] with the pass step off, no key or no boards file. None: that board gave no pass (no public
+    """A pass for each other board of boards.toml, for the client's calls -> [(board name, pass or None)], in file order; [] with the pass step off, no key or no boards file. A board whose pass would open the answer
+    call alone is not listed. None: that board gave no pass (no public
     address, key not enrolled or approved there, not reached): one log line per five minutes for that board says why. Never raises."""
     if pass_off():
         return []
     try:
-        boards = other_boards()
+        boards = [b for b in other_boards() if not b.answer_only]      # such a pass is refused on the client's calls, which work with the machine token
         if not boards:
             return []
         priv = load_private()

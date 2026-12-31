@@ -13,6 +13,7 @@
                      FIRST (a signature that is not the named key's is 403 state unknown for every fingerprint), then aud (this stub's own address, no trailing slash needed),
                      iat/exp numbers, life over 0 and at most 60 s, iat within 60 s of the clock, not expired, jti of 8 to 128 printable characters and not seen before
                      (401 with `error` for these), then the key's state (403 `pending`); 200 {pass: "ssp_...", expires_in: 600, fingerprint, sender}.
+  POST /<name>/keys/pass  (a board with a <public url> only) the trade at the board's own name: the same checks, but the one aud taken is `<public url, with /<name>>/client/answer`.
   Test-only controls (not in the contract):  POST /_admin {"approve": true | "<fingerprint prefix>", "fail": <status or 0>, "reset_log": true}   GET /_admin/log   GET /_admin/passes
   `fail` makes every /keys/pass answer that status with a JSON error (with "echo": true the error repeats the Authorization header); "redirect": <url> makes it a 302 there ("" stops), and a GET
   of /_redirected is logged. Every pass entry holds `auth`, the first 12 hex of the SHA-256 of its Authorization header ("" with none). /_admin/log is the list of what was asked and answered (claim fields, never a pass); /_admin/passes the passes
@@ -113,6 +114,9 @@ class H(BaseHTTPRequestHandler):
                 return self._enroll()
             if self.path == "/keys/pass":
                 return self._pass()
+            named = re.fullmatch(r"/([a-z][a-z0-9_-]*)/keys/pass", self.path)
+            if named and PUBLIC:
+                return self._pass(named.group(1))
         self._send(404, {"error": "no such route"})
 
     def _enroll(self):
@@ -137,8 +141,8 @@ class H(BaseHTTPRequestHandler):
         LOG.append({"op": "enroll", "status": 200, "new": new, "fp": fp, "label": d["label"], "sender": d["sender"], "state": k["state"], "public_key_len": len(pk)})
         self._send(200, {"state": k["state"], "fingerprint": fp, "short": fp[:16], "item": k["item"] if k["state"] == "pending" else ""})
 
-    def _pass(self):
-        entry = {"op": "pass", "origin": self._origin(), "auth": self._auth_sha()}
+    def _pass(self, name: str = ""):
+        entry = {"op": "pass", "path": self.path, "origin": self._origin(), "auth": self._auth_sha()}
         LOG.append(entry)
         if MODE["redirect"]:
             self._body(8192)
@@ -183,7 +187,7 @@ class H(BaseHTTPRequestHandler):
         now = time.time()
         iat, exp, jti = pay.get("iat"), pay.get("exp"), pay.get("jti")
         aud = pay.get("aud")
-        if str(aud).rstrip("/") not in self._auds():
+        if (aud not in self._named_auds(name)) if name else (str(aud).rstrip("/") not in self._auds()):
             entry["status"] = 401
             return self._send(401, {"error": "aud is not this board"})
         if not (is_num(iat) and is_num(exp)) or not (isinstance(jti, str) and 8 <= len(jti) <= 128 and jti.isprintable()):
@@ -212,6 +216,10 @@ class H(BaseHTTPRequestHandler):
             return [self._origin()]
         origin = "/".join(PUBLIC[0].split("/")[:3])
         return [PUBLIC[0], origin]       # a board with a public address accepts that and its bare origin, as the server does, and nothing else
+
+    def _named_auds(self, name: str) -> list[str]:
+        base = PUBLIC[0] if PUBLIC[0].endswith("/" + name) else PUBLIC[0] + "/" + name
+        return [base + "/client/answer"]
 
     def _origin(self) -> str:
         return "http://127.0.0.1:%d" % self.server.server_address[1]

@@ -8,6 +8,7 @@
 #   --web         a second key of the web server's own (label and sender `sala-web`): its own folder, pass file and state, the first key untouched
 #   status        none | unknown (not enrolled) | pending | approved, from a signed claim
 #   the claim     header {"alg":"EdDSA"}, iss = the SHA-256 of the public bytes, aud = the address without a trailing slash, exp = iat + 55, a jti of 32 or more characters that is new each time, at most 2048 characters
+#   other boards  each its own pass for its public address; one reached at its own name signs `<public address>/client/answer`, and that pass never reaches the client's calls
 #   the pass      reused until 60 s before it ends (one trade for several calls; a cache that is 30 s from its end trades again), the cache folder 0700 and its file 0600
 #   the wrapper   the variable is set for the form's call only; arguments, standard input, exit code, standard output and standard error are the client's own, byte for byte
 #   fallbacks     no key, a key still waiting, an unreachable server, a 429 / 500 / 401 answer, the cryptography package missing (simulated), a key file open to others, a stale-looking cache:
@@ -453,6 +454,29 @@ reset_fallback; mv "$BOARDS" "$BOARDS.off"
 cap python3 "$FORM" run "$CLIENT" post project-agent projects/x a --sender sala-spawn
 [ "$RC" = 0 ] && rec 'R[0]["credential"] == "pass" and R[0]["board_passes"] == {}' && ! grep -qF "$BLINE" <<< "$OUT" && ok "no boards file: as before, no board line" || bad "no boards file: $OUT"
 mv "$BOARDS.off" "$BOARDS"
+echo "== a board reached at its own name: the claim is for the answer call, and its pass is not the client's"
+admin2 '{"fail": 0}'
+cp "$BOARDS" "$BOARDS.keep"
+PUB="https://boards.example.test"; BC="$XDG_RUNTIME_DIR/salamander/stackshot-pass-other-board"
+board_at() { printf '[boards.other-board]\nurl = "%s"\nweb = "%s"\n' "$1" "$2" > "$BOARDS"; python3 "$KEY" forget-pass --board other-board </dev/null; admin2 '{"reset_log": true}'; reset_fallback; }
+named() {  # <url> <web> <what>
+    board_at "$1" "$2"
+    python3 "$KEY" form-pass --board other-board >/dev/null 2>"$T/out/named.err" </dev/null; local rc=$?
+    [ "$rc" = 0 ] && chk2 'len(L)==1 and L[0]["path"]=="/other-board/keys/pass" and L[0]["payload"]["aud"]=="'"$PUB"'/other-board/client/answer" and L[0]["status"]==200' && grep -qF "\"aud\": \"$PUB/other-board/client/answer\"" "$BC" && ok "$3: the /client/answer audience, posted to /<name>/keys/pass, and the cache holds that audience" || bad "$3: rc=$rc $(cat "$T/out/named.err")"
+}
+named "http://127.0.0.1:$PORT2/other-board" "$PUB/other-board" "url under the name"
+named "http://127.0.0.1:$PORT2/other-board/" "$PUB/other-board/" "trailing slashes"
+named "http://127.0.0.1:$PORT2/other-board" "$PUB" "a web without the name"
+cap python3 "$KEY" status --board other-board
+grep -q '^server: approved$' <<< "$OUT" && ok "status --board signs the same audience" || bad "status under the name: $OUT"
+admin2 '{"reset_log": true}'; reset_fallback
+cap env STACKSHOT_CLIENT_PASS_OTHER_BOARD=forged python3 "$FORM" run "$CLIENT" post project-agent-rename projects/x agent --sender sala-rename
+[ "$RC" = 0 ] && rec 'R[0]["board_passes"] == {}' && chk2 'len(L)==0' && ! grep -qF "$BLINE" <<< "$OUT" && ok "the client's calls get no pass of such a board (no trade, no line): they keep the machine token" || bad "wrapper under the name: $OUT $(cat "$FAKE_OUT" 2>/dev/null)"
+board_at "http://127.0.0.1:$PORT2" "$PUB/other-board"
+python3 "$KEY" form-pass --board other-board >/dev/null 2>&1 </dev/null
+chk2 'len(L)==1 and L[0]["path"]=="/keys/pass" and L[0]["payload"]["aud"]=="'"$PUB"'/other-board" and L[0]["status"]==200' && ok "a root url signs web as before" || bad "root url audience"
+mv "$BOARDS.keep" "$BOARDS"; python3 "$KEY" forget-pass --board other-board </dev/null
+python3 "$KEY" form-pass >/dev/null 2>&1 </dev/null     # the home pass again: the cache check at the end reads it
 for i in $(python3 "$T/h.py" "$PORT2" passes); do PASSES2="${PASSES2:-}$i"$'\n'; done
 admin2 '{"fail": 0}'
 
