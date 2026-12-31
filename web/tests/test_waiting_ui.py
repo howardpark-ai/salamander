@@ -344,7 +344,8 @@ def test_after_four_failed_tries_the_bubble_says_why_and_a_tap_explains(served, 
     show(browser, {**msg(2, "still trying", "held", "noInput"), "tries": 3}, stuck)
     got = {b["text"]: b for b in bubbles(browser)}
     assert got["still trying"]["line"] == "Waiting", got
-    why = "Not sent yet \u00b7 The terminal's input box could not be found. Later messages go ahead of it."
+    why = ("Not sent yet \u00b7 The terminal's input box could not be found. "
+           "A window may be open; the Terminal tab shows it. Later messages go ahead of it.")
     assert got["with a picture"]["line"] == why, got
     assert got["with a picture"]["buttons"] == ["Edit", "Cancel"], got
     pop = "document.querySelector('.stuck-help + .send-now-pop')"

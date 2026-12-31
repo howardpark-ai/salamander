@@ -51,7 +51,7 @@ WRITING = f"the transcript is being written; {NOTHING}"
 NOT_READY = {
     "dialog": f"a dialog is open in the pane; {NOTHING}",
     "draft": f"the terminal's input line holds text, which sending now would submit; {NOTHING}",
-    "noInput": f"the terminal shows no input line; {NOTHING}",
+    "noInput": f"the terminal shows no input line (a window may be open; the Terminal tab shows it); {NOTHING}",
 }
 UNREADABLE = f"the session's pane cannot be read; {NOTHING}"
 # the route's own

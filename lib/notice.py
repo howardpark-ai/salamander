@@ -7,19 +7,28 @@
   notice.py prune                                    drop expired notices, notices every live session has had or skipped (a day old), and the delivery state of sessions that are gone
   notice.py deliver SESSION_ID EVENT                 the hooks' slow path: print the hook JSON for what is due to this session (and for
                                                      $SALA_NOTICE_PRE, a line the hook already has), record it as delivered
+  notice.py hold SESSION_ID TEXT                     keep a line that needs no reply for that conversation alone;
+                                                     its next deliver adds it (lib/op.sh `op_tell --no-reply`), so it
+                                                     starts no turn of its own
 
 State, all under $SALA_STATE_DIR (default ~/.local/state/salamander):
   notices.tsv        id, created epoch, sender, until epoch, text: one notice a line, text one line with no tab
   notices.seq        the last id given; never pruned, so an id is never reused
   notices-seen/<id>  per session (the hook's session_id): the last notice id handled for it (delivered or skipped); its mtime is
                      the mtime notices.tsv had when it was read, so the hooks' `[ notices.tsv -nt seen ]` is the whole fast path
+  held-lines/<id>    per conversation: the lines held for it, {"dropped": n, "rows": [[epoch, text], ...]};
+                     the file goes when delivered
   notices.lock       flock for every read-modify-write of the above
 
-A notice is removed when it expires (--until, default 7 days) or when no live session is still due for it and it is a day old (the
-day covers a session that resumes an older conversation or comes live late). A session whose conversation started after a notice was created skips it (it loaded the current rules at its start): the start is
-the later of the CLI's registry row (startedAt of the process holding the conversation) and sala's session registry (the first record
-of that conversation). Unknown start: the notice is delivered. A delivery never fails the caller: deliver prints nothing and exits 0
-on any error.
+Held lines are bounded: HELD_MAX a conversation and HELD_CHARS characters in all (the oldest go, and the block says how
+many), one line's text cut at HELD_TEXT, and none older than HELD_TTL (prune removes the file of a conversation that
+never came back). The start-time skip below does not apply to them: a relaunched conversation still gets what was held
+for it. A notice is removed when it expires (--until, default 7 days) or when no live session is still due for it and it
+is a day old (the day covers a session that resumes an older conversation or comes live late). A session whose
+conversation started after a notice was created skips it (it loaded the current rules at its start): the start is the
+later of the CLI's registry row (startedAt of the process holding the conversation) and sala's session registry (the
+first record of that conversation). Unknown start: the notice is delivered. A delivery never fails the caller: deliver
+prints nothing and exits 0 on any error.
 """
 import contextlib, fcntl, json, os, re, sys, time
 
@@ -30,6 +39,12 @@ NOTICES = os.path.join(STATE, "notices.tsv")
 SEQ = os.path.join(STATE, "notices.seq")
 SEEN = os.path.join(STATE, "notices-seen")
 LOCK = os.path.join(STATE, "notices.lock")
+HELD = os.path.join(STATE, "held-lines")
+HELD_MAX = 20
+HELD_TEXT = 2000
+HELD_CHARS = 8000          # the CLI caps one hook's context at 10,000 characters
+HELD_TTL = 7 * 86400
+HELD_MARK = "[sala held, no reply needed] "
 MAXLEN = 400
 DEFAULT_TTL = 7 * 86400
 SETTLED_AFTER = 86400      # a notice every live session has had or skipped is dropped once it is this old
@@ -177,9 +192,65 @@ def write_seen(sid, value, mtime_ns):
     os.replace(tmp, p)
 
 
+def read_held(sid):
+    """-> (how many were dropped over the caps, [[epoch, text], ...] oldest first); (0, []) when none or unreadable"""
+    try:
+        with open(os.path.join(HELD, sid), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return int(d["dropped"]), [[int(at), str(text)] for at, text in d["rows"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0, []
+
+
+def cmd_hold(args):
+    if len(args) != 2 or not SID_RE.match(args[0]) or not args[1].strip():
+        raise Refuse("usage: notice.py hold <session id> <text>")
+    sid, text = args
+    if len(text) > HELD_TEXT:
+        text = text[:HELD_TEXT - 1] + "\u2026"
+    now = int(time.time())
+    with locked():
+        dropped, rows = read_held(sid)
+        rows = [r for r in rows if now - r[0] < HELD_TTL] + [[now, text]]
+        while len(rows) > HELD_MAX or sum(len(HELD_MARK) + len(r[1]) + 1 for r in rows) > HELD_CHARS:
+            rows.pop(0)
+            dropped += 1
+        os.makedirs(HELD, exist_ok=True)
+        atomic_write(os.path.join(HELD, sid), json.dumps({"dropped": dropped, "rows": rows}))
+
+
+def take_held(sid, now):
+    """under the lock: the held lines of this conversation, removed (before the print: never shown twice)"""
+    dropped, rows = read_held(sid)
+    try:
+        os.unlink(os.path.join(HELD, sid))
+    except OSError:
+        return []
+    lines = [HELD_MARK + text for at, text in rows if now - at < HELD_TTL]
+    if lines and dropped:
+        lines.insert(0, "[sala] %d older held notices were dropped (only the newest are kept)." % dropped)
+    return lines
+
+
+def prune_held(now):
+    """the file of a conversation that held nothing new for HELD_TTL goes: every line in it has expired"""
+    try:
+        names = os.listdir(HELD)
+    except OSError:
+        return
+    for n in names:
+        p = os.path.join(HELD, n)
+        try:
+            if now - os.stat(p).st_mtime >= HELD_TTL:
+                os.unlink(p)
+        except OSError:
+            pass
+
+
 def prune_locked(now):
     """expired notices out, and a notice no live session is still due for once it is a day old; with none left, every delivery file out;
     else the files of sessions that are gone and a day idle"""
+    prune_held(now)
     rows = read_notices()
     keep = [r for r in rows if r[3] > now]
     old = [r for r in keep if now - r[1] >= SETTLED_AFTER]
@@ -326,23 +397,24 @@ def cmd_deliver(args):
         with locked():
             try:
                 st = os.stat(NOTICES)
-            except OSError as e:
-                raise ValueError from e
-            rows = [r for r in read_notices() if r[3] > now]
-            prev = seen_id(sid)
-            new = [r for r in rows if r[0] > prev]
-            top = prev
+            except OSError:
+                st = None
             lines = []
-            if new:
-                live = live_sessions()
-                start = start_of(sid, live, registry_starts())
-                for (nid, created, sender, _u, body) in sorted(new, key=lambda r: (r[1], r[0])):
-                    top = max(top, nid)
-                    if start and start > created:
-                        continue
-                    lines.append("[sala notice %d from %s] %s" % (nid, sender, body))
-            write_seen(sid, top, st.st_mtime_ns)   # written before the print: a notice is never shown twice
-            text = "\n".join(lines)
+            if st:
+                rows = [r for r in read_notices() if r[3] > now]
+                prev = seen_id(sid)
+                new = [r for r in rows if r[0] > prev]
+                top = prev
+                if new:
+                    live = live_sessions()
+                    start = start_of(sid, live, registry_starts())
+                    for (nid, created, sender, _u, body) in sorted(new, key=lambda r: (r[1], r[0])):
+                        top = max(top, nid)
+                        if start and start > created:
+                            continue
+                        lines.append("[sala notice %d from %s] %s" % (nid, sender, body))
+                write_seen(sid, top, st.st_mtime_ns)   # written before the print: a notice is never shown twice
+            text = "\n".join(lines + take_held(sid, now))
     except Exception:
         text = ""
     out = "\n\n".join(x for x in (pre, text) if x)
@@ -364,7 +436,7 @@ def main(argv):
             pass
         return 0
     try:
-        {"add": cmd_add, "list": cmd_list, "drop": cmd_drop, "prune": cmd_prune}[verb](rest)
+        {"add": cmd_add, "list": cmd_list, "drop": cmd_drop, "prune": cmd_prune, "hold": cmd_hold}[verb](rest)
     except Help:
         return 0
     except Refuse as e:

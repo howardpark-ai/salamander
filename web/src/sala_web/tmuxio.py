@@ -20,6 +20,8 @@ import os
 import re
 import secrets
 import string
+import textwrap
+import time
 import unicodedata
 import weakref
 
@@ -598,15 +600,125 @@ def multi_dialog(captured: str) -> dict | None:
             "text": "\n".join(ln.replace(PROMPT, " ").strip() for ln in lines[top:submit + 1] if ln)}
 
 
+# A window with no numbered options, such as /auto-mode-setup, /config or /permissions (read from panes of Claude Code
+# 2.1.358): drawn under a rule where the input box was, its words indented, and a last paragraph of key hints apart by
+# "·", one of them "Esc to ...".
+ESC_HINT_RE = re.compile(r"esc to (?:cancel|close|exit|go back)", re.I)
+# Windows that ask for consent or an account keep their own handling, since Esc there quits Claude Code or refuses
+# something. Claude Code's yes/no questions (folder trust, a new API key) say "enter to confirm"; the other words cover
+# one that draws another footer. They are looked for in all of the window, not in its title alone.
+CONSENT_RE = re.compile(r"\btrust\b|\b(?:sign|log)(?:ing|ging)?[ -]?in\b|\bAPI key\b|\bdo you want to\b|enter to confirm",
+                        re.I)
+BOX_DRAWING = "\u256d\u256e\u2570\u256f\u250c\u2510\u2514\u2518\u251c\u2524\u2502\u2503"   # a line that starts so is part of a box
+# the prompt history search (Ctrl+R) is told by this hint and keeps what it had: overlay() holds the keys, and no card
+HISTORY_SEARCH_HINT = "ctrl+s to change scope"
+CLOSE_WAIT_S = 3.0   # how long the window has to leave the screen after its one Escape
+
+
+def _drawn(line: str) -> bool:
+    """A line of a window that is a rule or part of a box, not words."""
+    s = plain(line).strip()
+    return _is_rule(line) or (bool(s) and s[0] in BOX_DRAWING)
+
+
+def _window_top(raw: list[str]) -> tuple[int, bool] | None:
+    """(the window's outer top line, whether it is the upper-block line), or None when it can not be told for certain.
+    Claude Code 2.1.358 draws a line of U+2594 over a command's window, and the last one is it, whatever rules or boxes
+    the window draws under it. Without one, only a screen with a single plain rule says where the window starts."""
+    block = next((i for i in range(len(raw) - 1, -1, -1)
+                  if (s := plain(raw[i]).strip()) and len(s) >= 3 and not s.strip("\u2594")), None)
+    if block is not None:
+        return block, True
+    rules = [i for i, ln in enumerate(raw) if _is_rule(ln) and plain(ln).strip()[0] not in BOX_DRAWING]
+    return (rules[0], False) if len(rules) == 1 else None
+
+
+def window_card(captured: str) -> dict | None:
+    """The card of a window with no numbered options that says how to leave it, or None: {"kind": "window", "title",
+    "body", "text", "same", "options": [], "focus": None}. "text" is the title, the body and the key hints: what an
+    answer names the window by, so a card drawn before the window changed closes nothing. "same" is the first line and
+    the key hints: whether this window is still the one on screen (its body changes as it is used). "title" is "" when
+    the first line can not be told to be the window's title: it is a rule or a box, or the top is a plain rule with no
+    turn of the conversation above it (the window's own top may have scrolled away); the page then says a neutral one.
+
+    All of these hold, or it is None: no input box can be read; the window's top is certain (_window_top); under it
+    there is text, and then, as the screen's last paragraph of at most two lines, key hints one of which is "Esc to
+    cancel/close/exit/go back"; every line there but a rule is indented (a turn of the conversation starts in the first
+    column) and none is a numbered option or says "esc to interrupt"; no line says anything of consent or an account
+    (CONSENT_RE; under a plain rule the whole screen is looked through). Under a plain rule it gives way to a numbered
+    dialog read higher up; under the upper-block line a numbered line higher up is the conversation's."""
+    if input_box(captured)[0] != "missing":
+        return None
+    raw = captured.split("\n")
+    found = _window_top(raw)
+    if found is None:
+        return None
+    top, block = found
+    lines = [plain(ln).replace("\u00a0", " ").rstrip() for ln in raw]
+    area = lines[top + 1:]
+    while area and not area[-1]:
+        area.pop()
+    start = next((i + 1 for i in range(len(area) - 1, -1, -1) if not area[i]), 0)
+    head, foot = area[:start], area[start:]
+    while head and not head[0]:
+        head.pop(0)
+    while head and not head[-1]:
+        head.pop()
+    if not head or not 1 <= len(foot) <= 2 or any(ln and ln[0] != " " and not _is_rule(ln) for ln in area):
+        return None
+    hints = [h.strip() for h in " ".join(" ".join(foot).split()).split("\u00b7")]
+    if HISTORY_SEARCH_HINT in hints or not any(ESC_HINT_RE.fullmatch(h) for h in hints):
+        return None
+    searched = area if block else lines
+    words = " ".join(" ".join(ln.strip().strip(BOX_SIDES) for ln in searched).split())
+    if CONSENT_RE.search(words) or INTERRUPT_RE.search(" ".join(area)):
+        return None
+    if any(OPTION_RE.match(ln.strip().strip(BOX_SIDES).strip()) for ln in area):
+        return None
+    if not block and (preview_dialog(captured) or multi_dialog(captured) or dialog(captured)[0]):
+        return None
+    first = " ".join(head[0].split())
+    titled = not _drawn(head[0]) and (block or any(ln and ln[0] != " " for ln in lines[:top]))
+    body = textwrap.dedent("\n".join(head[1:] if titled else head)).strip("\n")
+    title, keys = first if titled else "", " \u00b7 ".join(hints)
+    return {"kind": "window", "text": "\n".join((title, body, keys)), "same": first + "\n" + keys, "title": title,
+            "body": body, "options": [], "focus": None}
+
+
+async def close_window(settings: Settings, pane: str, window: dict) -> str:
+    """One Escape into the window `window` (window_card's answer), then the screen is read until it has left. "closed":
+    the input box is back and neither a window nor a numbered dialog shows. "other": another window or a numbered dialog
+    shows, or no input box came back within CLOSE_WAIT_S. "stays": the same window is still there then. The key is never
+    pressed again. The caller holds the pane's send lock."""
+    await send_key(settings, pane, "Escape")
+    deadline = time.monotonic() + CLOSE_WAIT_S
+    while True:
+        await asyncio.sleep(SETTLE_S)
+        shot = await capture(settings, pane)
+        now = window_card(shot)
+        same = now is not None and now["same"] == window["same"]
+        if not same:
+            if card(shot, True) is not None:
+                return "other"
+            if input_box(shot)[0] != "missing":
+                return "closed"
+        if time.monotonic() >= deadline:
+            return "stays" if same else "other"
+
+
 def card(captured: str, vm: bool = False) -> dict | None:
-    """What the page draws as a card with buttons for the question or dialog the pane shows, or None (nothing is drawn
-    then). {"kind": "choice" | "multi", "text": the dialog's words (an answer names them to say which dialog it is for),
+    """What the page draws as a card with buttons for the question, dialog or window the pane shows, or None (nothing
+    is drawn then). {"kind": "choice" | "multi", "text": the dialog's words (an answer names them to say which dialog
+    it is for),
     "title": the words above the options, "options": [{"n", "label", "description", "checked"}], "focus"}, and "free",
     the number of the "Type something" row, on a question that has one. Only a screen where overlay() says something
     sits over the prompt box counts, so a numbered line of the conversation is never a card. The free-text row of a
     multi-select question is left out of the options: a button cannot type. `vm` as in overlay()."""
     if not overlay(captured, vm):
         return None
+    w = window_card(captured)
+    if w is not None:
+        return w
     p = preview_dialog(captured)   # first: a preview may draw anything, numbered rows and a "Submit" included
     if p is not None:
         return p
@@ -778,7 +890,7 @@ def overlay(captured: str, vm: bool = False) -> bool:
     tail = [ln for ln in lines if ln][-2:]
     if (VM_OVERLAY_FOOTER_RE if vm else OVERLAY_FOOTER_RE).search(" ".join(tail)):
         return True
-    if multi_dialog(captured) is not None:
+    if multi_dialog(captured) is not None or window_card(captured) is not None:
         return True
     if not dialog(captured)[0]:
         return False

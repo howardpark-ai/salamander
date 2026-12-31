@@ -14,6 +14,7 @@ import time
 import pytest
 
 from conftest import advanced_on
+from helpers_window_screens import AUTO_MODE_PLAIN, AUTO_TITLE
 from helpers_serve import serve_app
 from sala_web import sessions as S
 from sala_web import transcript as TR
@@ -191,3 +192,20 @@ def test_only_the_owner_reads_or_answers(vm_question, who):
         assert status == 403, got
     time.sleep(1)
     assert pane.typed() == b""
+
+
+@pytest.mark.parametrize("how", ["button", "composer"])
+def test_a_window_with_no_numbers_is_closed_in_the_vm(vm_question, how):
+    browser, url, pane = vm_question
+    pane.show(AUTO_MODE_PLAIN)
+    open_card(browser, url, AUTO_TITLE)
+    assert browser.evaluate(BUTTONS) == ["Close window (Esc)"]
+    assert pane.typed() == b""
+    if how == "button":
+        browser.evaluate(f"{CARD}.querySelector('button').click()")
+    else:
+        browser.evaluate("document.querySelector('#input').focus(); ''")
+        browser.send("Input.insertText", {"text": "esc"})
+        browser.evaluate("send(); ''")
+    wait_typed(pane, b"\x1b")
+    until(browser, f"!{CARD}")

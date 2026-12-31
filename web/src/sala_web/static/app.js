@@ -5678,10 +5678,11 @@ const PEND_WHY = {
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
   movedAway: "app.pend.why.movedAway", tooLong: "app.pend.why.tooLong",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
+  window: "app.pend.why.window", windowStays: "app.pend.why.windowStays",
   noInput: "app.pend.why.noInput", unknown: "app.pend.why.unknown", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
 };
 const BANG_WHY = {
-  notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog",
+  notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog", window: "app.pend.why.bang.window",
   noInput: "app.pend.why.bang.noInput", inputBox: "app.pend.why.bang.inputBox", notTaken: "app.pend.why.bang.notTaken",
   fileMissing: "app.pend.why.bang.fileMissing", behind: "app.pend.why.bang.behind",
   tooLong: "app.pend.why.bang.tooLong",
@@ -5825,7 +5826,9 @@ async function deliver(p, retry = false, replace = null) {
     if (!r.ok || !d.ok) throw refusal(r, d);
     if (d.dialogAnswer) {  // a keypress answering a dialog: it never shows in the transcript, so no bubble waits for it
       dropPending(p);
-      setStatus(() => (d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
+      setStatus(() => (d.otherWindow ? tl("app.st.windowOther")
+        : d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
+      if (d.otherWindow) window.SalaQuestionCard?.poll();
       return;
     }
     if (d.imagesPasted && d.imagesAttached < d.imagesPasted) {
