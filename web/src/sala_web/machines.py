@@ -17,6 +17,7 @@ Sources (all read-only; a missing or unreadable one makes the tab say "no readin
   machine-follow/machines.toml    the machines that follow the coordinator (run_on; one [machines.<host>] table each).
   machine-follow/<host>.json      when each one last followed (at_epoch), written by machine-follow.
   machine-health/<name>.json      each machine's CPU and memory readings (lib/machinehealth.py, docs/machine-health.md).
+  machine-readings.json           SALA_WEB_MACHINE_READINGS, when set: what a collector asked each machine.
 
 The list is compared with this box's tailnet reading: a device no machine file names is listed as new (`new`, phones and tablets included; a
 retired machine never), and a machine or new device offline for FOLD_DAYS carries `unseen`, which the page folds away.
@@ -55,6 +56,11 @@ The merge is stackshot's own, written again from its code so that the two pages 
 A puller that stopped does not decide: where it reads offline and its machine.json is past online_minutes and older
 than sala's current reading of the machine (health or list), the card is shown by that reading (puller_outdated).
 
+A readings entry matches a card by any of its names. While it is fresh (the file and the entry's read_at no older than
+READINGS_FRESH_S) its online or offline beats every other source; an older one claims neither. Its versions replace
+the row of the same name (an older entry only where no live puller has one), and its points join the graph, never
+one_per_install.
+
 The answer carries facts, not sentences: the page words them in its own language (static/machines.js). It holds no token, key or file
 path, and a failure reason has a NAME=value secret starred (schedules.redact).
 """
@@ -63,7 +69,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import stat
 import sys
 import tomllib
 from dataclasses import dataclass, replace
@@ -83,6 +91,7 @@ TEXT_MAX = 300
 CHECKOUT_WHAT = "stackshot checkout"   # the `what` of a box's attempt to update its own stackshot checkout (stackshot's puller)
 ADVERTISED_COMMIT = ("clients", "advertised-commit")
 _SHA = re.compile(r"[0-9a-f]{40}")
+_NUMBERS = re.compile(r"\d+(\.\d+)*")
 
 
 # ---- reading ---------------------------------------------------------------------------------------------------------
@@ -190,22 +199,28 @@ def last_reading(s: Settings, names: list[str]) -> dict | None:
     return max((d["last"] for d in _health_docs(s, names) if "last" in d), key=lambda r: r["t"], default=None)
 
 
-def health(s: Settings, names: list[str], now: float) -> dict | None:
+def health(s: Settings, names: list[str], now: float, extra: list | None = None) -> dict | None:
     """One machine's last 24 hours of CPU and memory (lib/machinehealth.py `view`); None with no reading. `names` are its
     names. The file read last is the base (a rename leaves the card under either name); the others add what is older
-    than its points, unless they are of another install."""
+    than its points, unless they are of another install. `extra` are the readings file's points: of the two series the
+    one with the newer point is kept whole and the other adds what is older."""
     docs = sorted((d for d in _health_docs(s, names) if d.get("points")),
                   key=lambda d: d.get("last", {}).get("t", 0), reverse=True)
-    if not docs:
+    lib = _health_lib()
+    if lib is None or not (docs or extra):
         return None
-    base = docs[0]
+    base = docs[0] if docs else {}
     mid = base.get("last", {}).get("mid")
-    points = list(base["points"])
+    points = list(base.get("points", []))
     for d in docs[1:]:
         if d.get("last", {}).get("mid") in (mid, None):
             first = min(p[0] for p in points)
             points += [p for p in d["points"] if p[0] < first]
-    return _health_lib().view(dict(base, points=sorted(points, key=lambda p: p[0])), now)
+    if extra:
+        older, newer = sorted((points, extra), key=lambda ps: max((p[0] for p in ps), default=0))
+        first = min(p[0] for p in newer)
+        points = newer + [p for p in older if p[0] < first]
+    return lib.view(dict(base, points=sorted(points, key=lambda p: p[0])), now)
 
 
 def tailnet() -> dict | None:
@@ -491,6 +506,82 @@ def list_readings(s: Settings, now: float) -> dict[str, ListReading]:
     return out
 
 
+# ---- the collector's readings file -----------------------------------------------------------------------------------
+
+READINGS_FRESH_S = 600     # the file and an entry's read_at this old at most: its online or offline counts
+READINGS_POINTS = 2000     # points of one machine that are read (24 h of 5-minute samples is 288)
+MAX_STAMP = 1e11           # an epoch past this is no time
+
+
+@dataclass(frozen=True)
+class Reading:
+    read_at: float
+    last_seen: float | None
+    online: bool | None
+    versions: dict[str, str]
+    points: list
+    fresh: bool
+
+
+@dataclass(frozen=True)
+class Readings:
+    written: float
+    fresh: bool
+    by_name: dict[str, Reading]   # name (case folded) -> its entry
+
+    def of(self, names: set[str]) -> Reading | None:
+        """The entry read last under any of a card's names."""
+        return max((self.by_name[n] for n in names if n in self.by_name), key=lambda r: r.read_at, default=None)
+
+
+def _within(v: Any, top: float) -> float | None:
+    """`v` when it is a number from 0 to `top`; None for anything else (NaN, infinity, a number too big to be one)."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= top else None
+
+
+def _point(p: Any) -> list | None:
+    """[t, cpu, cpu_wait, mem, mem_wait, seconds] checked; None when it is not one."""
+    if not isinstance(p, list) or len(p) != 6:
+        return None
+    out = [_within(v, MAX_STAMP if i in (0, 5) else 100) for i, v in enumerate(p)]
+    ok = all(out[i] is not None for i in (0, 1, 3, 5)) and all(p[i] is None or out[i] is not None for i in (2, 4))
+    return out if ok else None
+
+
+def read_readings(path: Path, now: float) -> Readings | None:
+    """The readings file; None when it is no regular file, too big or not one of schema 1. What is malformed inside it
+    is left out."""
+    try:
+        # O_NONBLOCK: a pipe under this name must not hang the read
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
+            raw = f.read(MAX_BYTES + 1)
+        doc = json.loads(raw) if len(raw) <= MAX_BYTES else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != 1 or not isinstance(doc.get("machines"), dict):
+        return None
+    written = _within(doc.get("written"), MAX_STAMP)
+    if written is None:
+        return None
+    file_fresh = abs(now - written) <= READINGS_FRESH_S
+    by_name: dict[str, Reading] = {}
+    for name, e in doc["machines"].items():
+        read_at = _within(e.get("read_at"), MAX_STAMP) if isinstance(e, dict) else None
+        if read_at is None:
+            continue
+        v = e.get("versions") if isinstance(e.get("versions"), dict) else {}
+        points = e.get("points") if isinstance(e.get("points"), list) else []
+        by_name[name.casefold()] = Reading(
+            read_at, _within(e.get("last_seen"), MAX_STAMP),
+            e["online"] if isinstance(e.get("online"), bool) else None,
+            {k: _text(v[k]) for k in ("claude", "sala") if isinstance(v.get(k), str) and _text(v[k])},
+            sorted((q for q in map(_point, points[-READINGS_POINTS:]) if q), key=lambda q: q[0]),
+            file_fresh and abs(now - read_at) <= READINGS_FRESH_S)
+    return Readings(written, file_fresh, by_name)
+
+
 # ---- the list against the tailnet --------------------------------------------------------------------------------------
 
 FOLD_DAYS = 30   # a machine or device offline this long goes under the page's folded line
@@ -518,6 +609,12 @@ def card_unseen(names: set[str], online: bool | None, seen: Seen, now: float) ->
     if any(on for on, _ in got):
         return None
     return _unseen(online, max((at for _, at in got if at), default=None), now)
+
+
+def reading_unseen(names: set[str], entry: Reading, seen: Seen, now: float) -> float | None:
+    """card_unseen for a machine a fresh reading says is offline: the later of the file's and tailnet's last_seen."""
+    at = [entry.last_seen, *(seen[n][1] for n in names if n in seen)]
+    return _unseen(False, max((t for t in at if t), default=None), now)
 
 
 def new_devices(s: Settings, status: dict | None, listed: list[dict], also: dict, known: set[str],
@@ -568,6 +665,40 @@ def fleet_rows(letter: str, publisher: str, packages: list[dict], online: bool |
                 continue                                 # a package of the publisher alone
             inst, state = _text(p.get("installed")), _text(p.get("state"))
         out[name] = _row(name, inst, state, p.get("latest"))
+    return out
+
+
+# a readings version -> the package versions.json names it, where the two differ
+VERSION_PACKAGES = {"claude": "claude code"}
+
+
+def _state(version: str, latest: str) -> str:
+    """A version against the latest: update when older, latest when it is that one, unknown if they do not compare."""
+    if not latest or not version:
+        return "unknown"
+    if _behind(version, latest):
+        return "update"
+    numbers = all(_NUMBERS.fullmatch(v) for v in (version, latest))
+    return "latest" if numbers or version == latest else "unknown"
+
+
+def reading_rows(rows: list[dict], versions: dict[str, str], packages: list[dict], replace_all: bool) -> list[dict]:
+    """The rows with a reading's versions in them: the row of the same name takes the version (a row that has one only
+    when `replace_all`), and a version with no row is added."""
+    out = list(rows)
+    for key, version in versions.items():
+        names = {key, VERSION_PACKAGES.get(key, key)}
+        package = next((p for p in packages if _text(p["name"]).casefold() in names), {})
+        i = next((i for i, r in enumerate(out) if r["package"].casefold() in names), None)
+        if i is not None and out[i]["version"] and not replace_all:
+            continue
+        latest = _row("", "", "", package.get("latest"))["latest"]
+        name = out[i]["package"] if i is not None else _text(package.get("name")) or key
+        row = _row(name, version, _state(version, latest), latest)
+        if i is None:
+            out.append(row)
+        else:
+            out[i] = row
     return out
 
 
@@ -657,8 +788,15 @@ def _list_rows(rows: list[dict], listed: ListReading | None) -> list[dict]:
 def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], publisher: str, publisher_name: str,
                      listed_machines: list[dict], also: dict, status: dict | None = None) -> dict:
     doc = _json(s.stackshot_state / "site" / "versions.json")
+    readings, said = None, {}
+    if s.machine_readings_file is not None:
+        readings = read_readings(s.machine_readings_file, now)
+        state = "broken" if readings is None else "ok" if readings.fresh else "stale"
+        said = {"readings": {"state": state, "at": readings.written if readings else None}}
     if not isinstance(doc, dict):
-        return {"ok": False, "ts": None, "cards": []}   # stackshot has not written the machines' versions
+        if not (readings and readings.by_name):
+            return {"ok": False, "ts": None, "cards": [], **said}   # stackshot has not written the machines' versions
+        doc = {}   # the readings fill the cards without it
     packages = _packages(doc)
     follow = _toml(s.follow_machines_file)
     server = server_commit(s.stackshot_state)
@@ -689,16 +827,28 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         if outdated:   # the puller stopped: sala's newer reading decides
             puller = None
         online = resolve_online(Signals(puller, lr, sampled))
+        entry = readings.of(names) if readings else None
+        claim = entry.online if entry and entry.fresh else None
+        if claim is not None:
+            online = claim
         own = list(fleet_rows(e.letter, publisher, packages, online if outdated else None).values()) if e.letter else []
         heard = puller is not None or isinstance(m, dict) or bool(own)
         line = follow_line(e.name, publisher_name, follow, s.follow_state_dir, heard, names)
         known |= names
+        rows = _list_rows(own, lr)
+        if entry:
+            rows = reading_rows(rows, entry.versions, packages, entry.fresh or puller is not True)
+        if claim is True:   # a stopped puller's "offline" does not stay on a row of a machine that answers
+            rows = [{**r, "state": _state(r["version"], r["latest"])} if r["state"] == "offline" else r for r in rows]
+        unseen = card_unseen(names, online, seen, now)
+        if entry and claim is not None:
+            unseen = None if claim else reading_unseen(names, entry, seen, now)
         cards.append({"name": e.name, "online": online, "alert": bool(alerts),
-                      "unseen": card_unseen(names, online, seen, now),
-                      "rows": _list_rows(own, lr), "alerts": alerts, "follow": line,
-                      "health": health(s, ordered, now)})
+                      "unseen": unseen,
+                      "rows": rows, "alerts": alerts, "follow": line,
+                      "health": health(s, ordered, now, entry.points if entry else None)})
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards,
-            "foldDays": FOLD_DAYS, "new": new_devices(s, status, listed_machines, also, known, now)}
+            "foldDays": FOLD_DAYS, "new": new_devices(s, status, listed_machines, also, known, now), **said}
 
 
 # ---- the answer ------------------------------------------------------------------------------------------------------

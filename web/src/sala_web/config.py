@@ -455,6 +455,12 @@ def _machine_health_dir() -> Path:
     return Path(v).expanduser() if v else _state_home() / "machine-health"
 
 
+def _machine_readings_file() -> Path | None:
+    """The machine readings file (lib/machinereadings.py): SALA_WEB_MACHINE_READINGS; None when unset."""
+    v = _web_setting("SALA_WEB_MACHINE_READINGS")
+    return Path(v).expanduser() if v else None
+
+
 def _web_setting(name: str) -> str:
     """A path setting of the web UI's own: `name` in the environment, else `name` in sala's config file (sala_setting),
     else empty."""
@@ -577,6 +583,8 @@ class Settings:
     # sala's live heartbeat store (SALA_HEARTBEAT_STATE_DIR): <dir>/<letter>/machines.json is the list's online and versions readings. None when unset.
     heartbeat_state_dir: Path | None = field(default_factory=lambda: _heartbeat_state_dir())
     machine_health_dir: Path = field(default_factory=lambda: _machine_health_dir())
+    # a collector's readings of the machines, a JSON file of schema 1 (machines.py). None when unset.
+    machine_readings_file: Path | None = field(default_factory=lambda: _machine_readings_file())
 
     @property
     def uploads_dir(self) -> Path:

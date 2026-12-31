@@ -642,6 +642,8 @@ window.SALA_I18N_EN = {
   "mc.kind.setup": "setup",
   "mc.kind.update": "update",
   "mc.noReading": "No reading yet. stackshot has not written the machines' versions yet.",
+  "mc.readings.stale": "Machine readings are old. Last reading: {when}.",
+  "mc.readings.unread": "Could not read the machine readings.",
   "mc.row.latest": "latest ✓",
   "mc.row.none": "versions not reported",
   "mc.row.unknown": "latest unknown",

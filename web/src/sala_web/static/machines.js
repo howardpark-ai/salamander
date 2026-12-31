@@ -263,6 +263,9 @@ function render() {
   note.textContent = errText(mc.error);
   note.classList.toggle("error", !!mc.error);
   const d = mc.data;
+  const read = d && d.machines.readings;   // the collector's file (machines.py): said only when old or unread
+  $in("#mc-read").textContent = !read || read.state === "ok" ? ""
+    : read.state === "stale" ? tl("mc.readings.stale", { when: whenText(read.at) }) : tl("mc.readings.unread");
   if (!d) {
     grid.replaceChildren();
     $in("#mc-new").replaceChildren();
