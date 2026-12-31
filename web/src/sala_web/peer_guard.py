@@ -19,13 +19,20 @@ alone:
     percent-encoded spelling. routes_jobs.py then takes only a job of this machine's own list.
 
 Each served request is logged (method, path, source address, the key's setting name); the session list at most once per
-source and key in LIST_LOG_EVERY_S. With the read-only key every request is logged, served or refused, with the status
-it was answered.
+source and key in LIST_LOG_EVERY_S, and the events read the same. With the read-only key every request is logged,
+served or refused, with the status it was answered.
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
-this one let it through: the key is
-its whole identity, and no owner address is asked but by CHAT and JOBS. A request without the header is passed on
-untouched.
+this one let it through: the key is its whole identity, and no owner address is asked but by CHAT and JOBS. A request
+without the header is passed on untouched.
+
+THE EVENTS KEY is a second, narrower one, for another machine's notifier (vmpush.py): the file SALA_PUSH_EVENTS_KEY_FILE
+names it, and it is sent in `X-Sala-Peer-Key`, the one header a member's web server passes on unasked. It opens EVENTS
+alone: no list, no conversation, nothing that types, whatever SALA_PEER_SEND says. It is refused (401) while the setting
+is unset, when its file is open to another account and when it holds the relay key's secret; a secret that a peer key's
+file also holds is that peer key and opens no events. It is served to a request from this machine alone, whatever
+SALA_PEER_LOCAL_ONLY says: the asking machine opens a forward. On a unix socket a listener in front must say the source
+address (FROM_HEADER): with none said, it is refused.
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import logging
+import os
 import re
 
 from time import monotonic
@@ -55,6 +63,9 @@ HEADER = "x-sala-peer-key"
 KEY_FILE_ENVS = ("SALA_PEER_KEY_FILE", "SALA_PEER_KEY_FILE_2")
 READ_KEY_ENV = "SALA_PEER_READ_KEY_FILE"  # the key that only reads (READ_ONLY)
 SCOPE_MARK = "sala.peer"
+EVENTS_KEY_FILE_ENV = "SALA_PUSH_EVENTS_KEY_FILE"
+EVENTS = ("GET", "/api/push/events")  # all that the events key opens
+EVENTS_MARK = "sala.events"
 READ_MARK = "sala.peer.read"  # served with the read-only key
 ADMIN_MARK = "sala.peer.admin"  # served (CHAT) for the signed-in address ADMIN_ENV names
 WS_POLICY_CLOSE = 1008
@@ -66,7 +77,7 @@ SEND = (
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
 JOBS_ENV = "SALA_PEER_JOBS"  # another machine switches and runs this one's jobs and reads their runs; off unless set
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
-LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
+LIST_LOG_EVERY_S = 300  # the session list and the events are polled: one line per source and key in this long
 TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
 # a message that opens with one of these is a command of the program and not words to the session: a shell command, a
 # settings command, a memory write, a task sent elsewhere. On a later line it is plain text, so the start alone is
@@ -176,8 +187,13 @@ ADMIN_ENV = "SALA_PEER_ADMIN_EMAIL"
 log = logging.getLogger("sala_web.peer_guard")
 
 
+def is_events(scope: Scope) -> bool:
+    """This request passed the guard with the events key."""
+    return scope.get(EVENTS_MARK) is True
+
+
 def is_peer(scope: Scope) -> bool:
-    """This request passed the guard with the peer key."""
+    """This request passed the guard with a peer key or the events key: the sign-in guards let it through."""
     return scope.get(SCOPE_MARK) is True
 
 
@@ -266,6 +282,37 @@ def key_matches(headers: Headers) -> str | None:
     return used
 
 
+_open_to_others: set[str] = set()  # the key files last said to be readable by others: the read is polled
+
+
+def private_file(path: str) -> bool:
+    """No group or other account may read or write the file. An events key in any other file is not used."""
+    try:
+        return not os.stat(path).st_mode & 0o077
+    except OSError:
+        return False
+
+
+def events_key_matches(headers: Headers) -> bool:
+    path = sala_setting(EVENTS_KEY_FILE_ENV).strip()
+    if not path:
+        return False
+    if not private_file(path):
+        if path not in _open_to_others:
+            _open_to_others.add(path)
+            log.warning("%s is missing or open to other accounts (chmod 600): the events key is refused",
+                        EVENTS_KEY_FILE_ENV)
+        return False
+    _open_to_others.discard(path)
+    secret = OW.file_key(EVENTS_KEY_FILE_ENV, "the events key is refused")
+    sent = headers.getlist(HEADER)
+    if not secret or len(sent) != 1 or secret == OW._proxy_key():
+        return False
+    if any(secret == OW.file_key(env, "that peer key is refused") for env in (READ_KEY_ENV, *KEY_FILE_ENVS)):
+        return False
+    return hmac.compare_digest(sent[0].strip().encode("latin-1", "replace"), secret)
+
+
 def peer_owner(headers: Headers) -> bool:
     """The account signed in at the asking machine is an owner here. No list set here: nobody is."""
     sent = headers.getlist(VM.USER_HEADER)
@@ -329,13 +376,20 @@ class PeerGuard:
 
     def log_accepted(self, scope: Scope, headers: Headers, key: str) -> None:
         method, path, source, _ = _named(scope, headers, key)
-        if (method, path) == ("GET", "/api/sessions"):
+        if (method, path) in (("GET", "/api/sessions"), EVENTS):   # both are polled
             now = monotonic()
             self.listed = {k: t for k, t in self.listed.items() if now - t < LIST_LOG_EVERY_S}
             if (source, key) in self.listed:
                 return
             self.listed[source, key] = now
         log.info("peer accepted %r %r from %s with %s", method, path, source, key)
+
+    def asked(self, scope: Scope) -> tuple[str, str] | None:
+        """The router's own choice of route, so what is checked here is what would run."""
+        for route in self.routes:
+            if route.matches(scope)[0] is Match.FULL:
+                return (scope.get("method", "WS"), getattr(route, "path", ""))
+        return None
 
     def read_refused(self, scope: Scope) -> int | None:
         """refused() for the read-only key: READ_ONLY and its parameters, whatever other settings and headers say."""
@@ -400,6 +454,7 @@ class PeerGuard:
             await self.app(scope, receive, send)
             return
         scope.pop(SCOPE_MARK, None)
+        scope.pop(EVENTS_MARK, None)
         scope.pop(ADMIN_MARK, None)
         scope.pop(READ_MARK, None)
         headers = Headers(scope=scope)
@@ -408,8 +463,7 @@ class PeerGuard:
             return
         status: int | None = 401
         extra: list[tuple[bytes, bytes]] = []
-        used = key_matches(headers)
-        if used:
+        if used := key_matches(headers):
             # answered in the asker's number when it is served, since the asker checks for its own word back; else in
             # this side's, which is how the asker learns what to say
             said = headers.get(VM.VERSION_HEADER)
@@ -440,6 +494,13 @@ class PeerGuard:
                         log.info("peer accepted %r %r from %s with %s, answered %d",
                                  *_named(scope, headers, used), answered)
                 return
+        elif events_key_matches(headers):
+            if kind == "http" and self.asked(scope) == EVENTS and from_this_machine(scope, headers):
+                scope[SCOPE_MARK] = scope[EVENTS_MARK] = True
+                self.log_accepted(scope, headers, EVENTS_KEY_FILE_ENV)
+                await self.app(scope, receive, send)
+                return
+            status = 403
         # never the key; the path is the caller's, so repr() and cut short
         if used == READ_KEY_ENV:
             log.warning("peer refused %r %r from %s with %s, answered %d", *_named(scope, headers, used), status)
