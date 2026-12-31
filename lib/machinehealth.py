@@ -271,7 +271,7 @@ def run_limited(argv: list[str], script: str, timeout: float, cap: int = OUT_MAX
                 if any(len(b) > cap for b in got.values()):
                     rc = OVER
                     break
-                # an ssh master left behind may hold stderr open: exited and quiet is the end
+                # an ssh shared connection process left behind may hold stderr open: exited and quiet is the end
                 if p.stdout not in open_pipes and p.poll() is not None and (not ready or not open_pipes):
                     rc = p.returncode
                     break
