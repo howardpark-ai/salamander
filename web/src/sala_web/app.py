@@ -75,6 +75,7 @@ from . import routes_jobs
 from . import routes_reads
 from . import routes_send
 from . import routes_shell
+from . import shelllink as SL
 from . import routes_spawn
 from . import routes_stop
 from . import routes_stream
@@ -502,7 +503,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
                 "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
                 "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
-                **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})}
+                **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {}),
+                **SL.page_config()}
 
     async def page_version(request: Request) -> Response:
         # the versions of the files THIS server draws the page from: an open page compares them with what it loaded (a SCREEN route, sides.py)

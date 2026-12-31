@@ -919,3 +919,74 @@ def test_a_vm_s_chat_row_cannot_send_the_page_to_another_machine():
     got = asyncio.run(Front._as_here(None, request, "/api/chat/session", peer, {"sessions": [far]}))
     assert got["sessions"] == [
         {"name": "ada", "chat": True, "pid": PID, "host": "vm-a", "tag": "vm-a", "chatHere": True}]
+
+
+SHELL = "/api/shell/tty"
+OWN_PAGE = {"origin": "https://testserver"}
+
+
+class FarShell:
+    """A shell socket there: one screen, then closed; `asked` is every (host, path, user) it was opened with."""
+
+    def __init__(self, monkeypatch):
+        self.asked: list[tuple[str, str, str]] = []
+        self.frames = [json.dumps({"screen": "$ ", "input": True})]
+
+        async def opened(peer, target, *, user, **kwargs):
+            self.asked.append((peer.label, target, user))
+            return self
+
+        monkeypatch.setattr(VM, "websocket", opened)
+
+    async def receive(self, limit):
+        return self.frames.pop(0) if self.frames else None
+
+    async def send(self, text):
+        pass
+
+    def close(self):
+        pass
+
+
+def test_the_shell_socket_goes_to_the_named_host_alone_and_is_logged(tmp_path, monkeypatch, certificate, here,
+                                                                     caplog):
+    configure(tmp_path, monkeypatch, certificate, vm_a="https://127.0.0.1:1", vm_b="https://127.0.0.1:1")
+    monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
+    far = FarShell(monkeypatch)
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        with here.websocket_connect(SHELL + "?host=vm-a", headers=OWN_PAGE) as ws:
+            assert ws.receive_json() == {"screen": "$ ", "input": True}
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_json()
+    assert far.asked == [("vm-a", SHELL, ADDRESS)]
+    assert "host=vm-a session=shell" in caplog.text and "status=open" in caplog.text
+
+
+@pytest.mark.parametrize("host,query,headers", [
+    ("vm-a", "?host=vm-b", OWN_PAGE),
+    ("vm-a", "?host=vm-a&sid=" + SID, OWN_PAGE),
+    ("vm-a", "", OWN_PAGE),
+    ("", "?host=vm-a", OWN_PAGE),
+    ("vm-a", "?host=vm-a", {}),
+    ("vm-a", "?host=vm-a", {"origin": "https://evil.test"}),
+    ("vm-a", "?host=vm-a", {**OWN_PAGE, HEADER: OTHER}),
+], ids=["another-host", "a-parameter", "no-host", "unset", "no-origin", "another-site", "another-member"])
+def test_no_other_shell_socket_is_opened(tmp_path, monkeypatch, certificate, here, host, query, headers):
+    configure(tmp_path, monkeypatch, certificate, vm_a="https://127.0.0.1:1", vm_b="https://127.0.0.1:1")
+    monkeypatch.setenv("SALA_SHELL_HOST", host)
+    far = FarShell(monkeypatch)
+    with pytest.raises(WebSocketDisconnect):
+        with here.websocket_connect(SHELL + query, headers=headers) as ws:
+            ws.receive_json()
+    assert not far.asked
+
+
+def test_the_page_is_told_of_the_shell_s_host_only_when_one_is_set(here, monkeypatch):
+    monkeypatch.delenv("SALA_SHELL_HOST", raising=False)
+    monkeypatch.delenv("SALA_NO_OWN_SESSIONS", raising=False)
+    plain = here.get("/api/config").json()
+    assert "shellHost" not in plain and "noOwnSessions" not in plain
+    monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
+    monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
+    told = here.get("/api/config").json()
+    assert told["shellHost"] == "vm-a" and told["noOwnSessions"] is True
