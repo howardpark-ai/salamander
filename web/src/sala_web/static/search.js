@@ -23,7 +23,7 @@
    address; none is All: the newest 3 of each, the filters hidden). Elsewhere the page is the conversation search alone, with one link
    to the board's own search when a board is set. The board's titles and lines are someone else's text: text nodes only, and a result
    links only to a full https:// href or a relative href on the board's origin.
-   `el`, `apiFetch`, `state`, `openAt`, `zone`, `zoneFormat`, `go` and `replaceHash` come from app.js and shared.js, `SalaAddress` from
+   `el`, `apiFetch`, `state`, `openAt`, `openRetired`, `zone`, `zoneFormat`, `go` and `replaceHash` come from app.js and shared.js, `SalaAddress` from
    address.js (used at call time). Everything else stays in this closure. */
 const search = (() => {
 const PAGE = 25;                      // results shown at first, and each "Show more"
@@ -38,6 +38,8 @@ const PRESET_WORD = { 1: "ui.se.h1", 6: "ui.se.h6", 24: "ui.se.h24", 72: "ui.se.
 /* error: what failed, as { status, detail } (an HTTP status the page words itself, or a text from the server or the browser, shown as it is);
    msg: the page's own line while there is no answer ({ key, cls }). Both are worded when drawn, so a language change words them again. */
 const se = { in: "all", hours: DEFAULT_HOURS, ran: null, hash: "", data: null, shown: PAGE, seq: 0, ctl: null, error: null, msg: null };
+/* the retired chats are asked for on their own, after the rest, here and on each machine that says it has some: se.arch holds the answers by
+   host ("" is this machine), null for one that failed; se.pending counts those still out */
 /* the board's answer for the query q: data { results, total, missing, building, problem }, or error { status }; while neither, the request is out */
 const bd = { q: null, data: null, error: null, ctl: null, shown: PAGE };
 const TOP = 3;                        // results of each group under All
@@ -100,6 +102,7 @@ async function run(f) {
   if (se.ctl) { se.ctl.abort(); se.ctl = null; }
   const seq = ++se.seq;
   se.data = null; se.error = null; se.local = null; se.far = new Map();
+  se.arch = new Map(); se.pending = 0;   // the retired chats' answers by host ("": this machine; null: it failed), and how many are out
   if (!f.q) { se.msg = { key: "srch.msg.type", cls: "error" }; render(); return; }
   if (f.hours === "dates" && !f.from) { se.msg = { key: "srch.msg.pickFrom", cls: "error" }; render(); return; }
   const ctl = se.ctl = new AbortController();
@@ -111,14 +114,32 @@ async function run(f) {
     const d = await r.json().catch(() => ({}));
     if (seq !== se.seq) return;
     if (!r.ok) throw d.error ? new Error(d.error) : Object.assign(new Error("the server answered " + r.status), { status: r.status });
-    se.local = d; se.data = merged(); se.shown = PAGE; se.msg = null;
+    se.local = d;
+    if (d.archived) askArchive("", f, ctl, seq);
+    se.data = merged(); se.shown = PAGE; se.msg = null;
   } catch (e) {
     if (seq !== se.seq || (e && e.name === "AbortError")) return;
     se.error = { status: e && e.status, detail: e && e.message ? e.message : String(e) };
     se.msg = null;
   }
-  if (!se.farLeft) se.ctl = null;
+  if (!se.farLeft && !se.pending) se.ctl = null;
   render();
+}
+
+/* the retired chats' part of the search f, on `host` ("": this machine): asked once that machine's own results are in, so it delays none */
+async function askArchive(host, f, ctl, seq) {
+  se.pending++;
+  const url = "api/search?" + params(f) + "&archive=1", opts = /** @type {RequestInit} */ ({ cache: "no-store", signal: ctl.signal });
+  let got = null;
+  try {
+    const r = await (host ? fetch(SalaHost.on(url, host), opts) : apiFetch(url, opts, { tries: 1 }));
+    if (r.ok) got = await r.json();
+  } catch { /* said below */ }
+  if (seq !== se.seq || ctl.signal.aborted) return;
+  se.pending--;
+  se.arch.set(host, got && got.archive === true ? got : null);
+  if (se.local) { se.data = merged(); render(); }
+  if (se.local && !se.farLeft && !se.pending && se.ctl === ctl) se.ctl = null;
 }
 
 /* other machines' chats, each asked through this server (?host=) and drawn as it answers; one that is slow or down is named
@@ -140,25 +161,47 @@ async function runFar(f, ctl, seq) {
     } catch { /* named below */ }
     if (seq !== se.seq || ctl.signal.aborted) return;
     se.far.set(host, got);
+    if (got && got.archived) askArchive(host, f, ctl, seq);
     if (se.local) { se.data = merged(); render(); }
   }));
   if (seq !== se.seq) return;
   se.farLeft = 0;
-  if (se.local && se.ctl === ctl) se.ctl = null;
+  if (se.local && !se.pending && se.ctl === ctl) se.ctl = null;
 }
 
-/* this machine's answer with the others' results in it, newest first */
+/* this machine's answer with the others' results and the retired chats' in it, newest first. A message two machines hold (the same
+   conversation id and entry) is listed once: this machine's */
 function merged() {
   const d = structuredClone(se.local);
-  d.failed = [];
-  if (!se.far.size) return d;
+  Object.assign(d, { failed: [], archivePending: se.pending > 0, archiveTimedOut: false, archiveFailed: false });
+  const key = (h) => (h.session && h.uuid ? h.session + "\n" + h.uuid : "");
+  const seen = new Set(d.results.map(key));
+  const add = (got) => {
+    for (const h of got.results) {
+      if (!key(h) || !seen.has(key(h))) { d.results.push(h); continue; }
+      got.matches--;
+      const agents = h.sub ? "sub" : h.role;
+      if (got.counts.agents[agents]) got.counts.agents[agents]--;
+      if (got.counts.content[h.kind]) got.counts.content[h.kind]--;
+    }
+    for (const h of got.results) seen.add(key(h));
+    d.matches += got.matches;
+    d.capped = d.capped || got.capped;
+    for (const g of ["agents", "content"]) for (const k of Object.keys(d.counts[g])) d.counts[g][k] += got.counts[g][k] || 0;
+  };
+  const archive = (host) => {
+    const got = se.arch.get(host);
+    if (got === undefined) return;
+    if (!got) { d.archiveFailed = true; return; }
+    d.archiveTimedOut = d.archiveTimedOut || got.timedOut;
+    add(structuredClone(got));
+  };
+  archive("");
   for (const [host, far] of se.far) {
     if (!far || !Array.isArray(far.results)) { d.failed.push(host); continue; }
-    d.results.push(...far.results);
-    d.matches += far.matches;
-    d.capped = d.capped || far.capped;
     d.timedOut = d.timedOut || far.timedOut;
-    for (const g of ["agents", "content"]) for (const k of Object.keys(d.counts[g])) d.counts[g][k] += far.counts[g][k] || 0;
+    add(structuredClone(far));
+    archive(host);
   }
   d.results.sort((a, b) => b.ts - a.ts);
   d.results.length = Math.min(d.results.length, d.cap);
@@ -331,18 +374,30 @@ function snippetNodes(parts) {
 
 function hitRow(h) {
   const name = h.host ? `${h.name}@${h.host}` : h.name;   // the id a row of another machine goes by (address.js)
-  const live = state.byName.has(name);
+  const retired = h.retired === true;   // a retired session's chat: its read-only view, at the conversation it was found in
+  const live = !retired && state.byName.has(name);
   const kind = (h.kind === "tools" && h.tool ? tl(KIND_WORD.tools) + " · " + h.tool : KIND_WORD[h.kind] ? tl(KIND_WORD[h.kind]) : h.kind);
   const meta = el("div", { class: "se-meta" },
     el("span", { class: "se-t", title: h.at || null, text: h.when || "" }),
     el("span", { class: "se-name", text: h.name }),
     h.host ? el("span", { class: "hosttag", text: SalaHost.tag(h.host) }) : null,
-    el("span", { class: "se-role " + h.role, text: ROLE_WORD[h.role] ? tl(ROLE_WORD[h.role]) : h.role }),
+    retired ? el("span", { class: "se-gone", text: tl("srch.hit.retired") }) : el("span", { class: "se-role " + h.role, text: ROLE_WORD[h.role] ? tl(ROLE_WORD[h.role]) : h.role }),
     h.sub ? el("span", { class: "se-sub", text: tl("srch.hit.sub") }) : null,
-    live ? null : el("span", { class: "se-gone", text: tl("srch.hit.gone") }),
+    live || retired ? null : el("span", { class: "se-gone", text: tl("srch.hit.gone") }),
     el("span", { class: "se-kind", text: kind }));
   const body = el("div", { class: "se-x" + (h.kind === "tools" ? " code" : "") }, ...snippetNodes(h.snippet));
-  const li = el("li", { class: "se-hit" + (live ? " open" : ""), "data-agent": h.host ? `${h.agent}@${h.host}` : h.agent });
+  const li = el("li", { class: "se-hit" + (live || retired ? " open" : ""), "data-agent": h.host ? `${h.agent}@${h.host}` : h.agent });
+  if (retired) {
+    const to = encodeURIComponent(h.agent);
+    const a = el("a", { class: "se-link", href: viewHref("#s=" + to, "s/" + to), title: tl("srch.hit.openRetired", { name }) }, meta, body);
+    a.addEventListener("click", (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      openRetired(h.agent, h.session, h.host);
+    });
+    li.append(a);
+    return li;
+  }
   if (!live) { li.append(meta, body); return li; }
   const a = el("a", { class: "se-link", href: viewHref("#s=" + encodeURIComponent(name), "s/" + encodeURIComponent(name)), title: tl("srch.hit.open", { name }) }, meta, body);
   a.addEventListener("click", (e) => {
@@ -409,11 +464,14 @@ function renderChat(scope) {
   }
   sum.className = "se-summary";
   sum.replaceChildren(summaryLine(d));
-  if (!d.matches) sum.append(" " + tl("srch.none") + (scope === "all" ? "" : emptyHint(d)));
+  if (!d.matches && !d.archivePending) sum.append(" " + tl("srch.none") + (scope === "all" ? "" : emptyHint(d)));
   if (d.capped) sum.append(el("div", { class: "se-warn", text: tl("srch.capped", { shown: num(d.shown), matches: num(d.matches) }) }));
   if (d.timedOut) sum.append(el("div", { class: "se-warn", text: tl("srch.timedOut", { secs: num(d.deadlineS) }) }));
   if (d.failed.length) sum.append(el("div", { class: "se-warn", text: tl("srch.host.failed", { list: d.failed.join(", ") }) }));
-  sum.hidden = scope === "all" && d.matches > 0 && !d.timedOut && !d.failed.length;   // All: the heading says the range; the count line is the Chat scope's
+  if (d.archivePending) sum.append(el("div", { class: "se-note", text: tl("srch.archive.pending") }));
+  if (d.archiveTimedOut) sum.append(el("div", { class: "se-warn", text: tl("srch.archive.timedOut", { secs: num(d.deadlineS) }) }));
+  if (d.archiveFailed) sum.append(el("div", { class: "se-warn", text: tl("srch.archive.failed") }));
+  sum.hidden = scope === "all" && d.matches > 0 && !d.timedOut && !d.failed.length && !d.archivePending && !d.archiveTimedOut && !d.archiveFailed;   // All: the heading says the range; the count line is the Chat scope's
   const rows = d.results.slice(0, scope === "all" ? TOP : se.shown).map(hitRow);
   list.replaceChildren(...rows);
   drawMore(more, d.results.length, rows.length, scope);

@@ -117,6 +117,7 @@ class AppState:
         self.open_rate = RN.Rate()
         self.schedules = SCH.SchedulesCache(runs_dir=settings.sala_state_dir / "job-runs")
         self.search_gate = asyncio.Semaphore(search_parallel)
+        self.archive_gate = asyncio.Semaphore(1)   # the retired chats' part of a search, beside those slots
         self.keylog = KL.KeyLog(settings.state_dir / KL.FILE_NAME)
         self.debug_logs = {"timing": DL.DebugLog(settings.state_dir / TD.LOG_NAME)}
         self.debug_lock = asyncio.Lock()

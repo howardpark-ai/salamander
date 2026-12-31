@@ -106,7 +106,7 @@ def clean_answer(x: object, label: str, foreign: set[str], dropped: list[str]) -
         out[k] = clean_answer(v, label, foreign, dropped)
     return out
 SEARCH_ROUTE = "/api/search"
-SEARCH_PARAMS = frozenset(("q", "hours", "from", "to", "scope", *SRC.AGENT_CATS, *SRC.KINDS))
+SEARCH_PARAMS = frozenset(("q", "hours", "from", "to", "scope", "archive", *SRC.AGENT_CATS, *SRC.KINDS))
 SEARCH_SECONDS = 30.0   # past search.py's own deadline there
 SEARCH_ROWS = 200
 _WORD = re.compile(r"[A-Za-z0-9_.:-]{0,128}")
@@ -137,6 +137,7 @@ def clean_search(doc: dict, label: str, foreign: set[str], now: float) -> dict:
                 "tool": word(h.get("tool")), "session": sid, "uuid": word(h.get("uuid")),
                 "target": word(h.get("target")), "pos": PR._int(h.get("pos"), 0, 10 ** 12), "ts": ts,
                 "when": when["when"] if when else "", "at": when["text"] if when else "",
+                **({"retired": True} if h.get("retired") is True else {}),
                 "snippet": [[PR._str(p[0], 500), 1 if p[1] == 1 else 0] for p in parts[:2 * SRC.MAX_MARKS + 3]
                             if isinstance(p, list) and len(p) == 2]}
 
@@ -151,6 +152,7 @@ def clean_search(doc: dict, label: str, foreign: set[str], now: float) -> dict:
 
     return {"matches": count(doc.get("matches")), "capped": doc.get("capped") is True,
             "timedOut": doc.get("timedOut") is True,
+            **{k: True for k in ("archive", "archived") if doc.get(k) is True},
             "counts": {"agents": group("agents", SRC.AGENT_CATS), "content": group("content", SRC.KINDS)},
             "results": results}
 

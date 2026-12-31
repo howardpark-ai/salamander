@@ -201,6 +201,11 @@ none itself):
                                   newest first}. pos: the byte offset (a line's start) to open the agent's chat at (GET transcript?around=)
                                   and target: the uuid to light there: the entry's own, or for a subagent's entry the Agent/Task call in
                                   the session's transcript that started it (pos null when that call was not found).
+                                  The retired sessions' chats that /api/retired/<ref>/transcript serves are searched too; such a result
+                                  has "retired": true, "agent" the session's registry id and "session" the conversation's id. The archive
+                                  (retired-chats/) is asked for on its own, ?archive=1: its files alone, with its own deadline, one at a
+                                  time and outside the two searches' slots, stopped when the asker leaves; "archive": true in that answer,
+                                  and "archived" in the ordinary one says there is an archive to ask.
                                   400 with a sentence for a bad query or range, 429 when two searches already run
   GET  /api/lanes/<id>            a lane's details page: {"lane", "record", "state", "error"}. record = the lane's
                                   row of sala's lane table (`sala lane --json`, read each time; provider, client, org,
@@ -429,6 +434,9 @@ none itself):
   GET  /api/sleeping/<name>/transcript
                                   a sleeping session's conversation from its file on disk, as /api/s/<pid>/transcript gives a live one's
                                   (?n, ?before, ?around, ?after); 404 for a name that is not asleep, no messages and "path": null when its file is not found
+  GET  /api/retired/<ref>/transcript
+                                  a retired session's conversation, read only (?n, ?before, ?conv: 0 the newest, or a conversation's id; "chats" says how many
+                                  have a file); 404 for an unknown, live or sleeping one, no messages and "path": null with no file
   POST /api/wake                  {"name", "how"?: "send"|"button"} -> `sala op wake --only NAME --from sala-web --words "<owner>, via the sala web page: …"`
                                   for a sleeping session (a message sent to one wakes it, and so does its Wake button; opening one does not); 202 {"op"} when
                                   queued, 200 "awake" when the name is not asleep (nothing queued), 409 with the queue's reason, 502 when sala cannot be run, 400 for no name

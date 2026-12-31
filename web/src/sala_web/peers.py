@@ -30,12 +30,14 @@ import time
 
 from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import retired as RT
 from . import sessionref as SR
 from . import sessions as S
 from . import transcript as TR
@@ -58,6 +60,7 @@ READ_BYTES = 8 << 20
 SEND_BYTES = 16 << 10
 MAX_ROWS = 200
 MAX_MESSAGES = 200
+NOT_OFFERED = "not offered"   # a machine that answered and does not serve a read (Collector.retired)
 MAX_BLOCKS = 100
 MAX_PID = 1 << 22
 _LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -612,6 +615,55 @@ class Collector:
             "start": doc.get("start") is not False or cursor is None,
         }
 
+    async def retired(
+        self, ref: str, before: int | None, conv: int | str, machine: str | None, user: str | None
+    ) -> dict:
+        """The retired session `ref` as the machines have it (`machine`: that one alone, for its older pages and
+        earlier conversations). "found": one of them has its row; of several, one with a conversation, then the one
+        retired last. "unreached": the machines that did not answer, which is not "no chat". "unsupported": those that
+        answered but do not serve this yet. Both by the name the page shows."""
+        peers = [p for p in configured() if machine in (None, p.label)]
+        got = await asyncio.gather(*(self._retired_at(p, ref, before, conv, user) for p in peers))
+        found = [d for d in got if isinstance(d, dict) and d]
+        best = max([d for d in found if d["chats"]] or found, key=lambda d: d["retired_at"] or "", default={})
+        silent = [p.tag or p.label for p, d in zip(peers, got, strict=True) if d is None]
+        older = [p.tag or p.label for p, d in zip(peers, got, strict=True) if d == NOT_OFFERED]
+        return {**best, "found": bool(best), "unreached": silent, "unsupported": older}
+
+    async def _retired_at(
+        self, peer: Peer, ref: str, before: int | None, conv: int | str, user: str | None
+    ) -> dict | str | None:
+        """One machine's answer, checked: {} when it has no such retired session, None when it did not answer,
+        NOT_OFFERED when it answered that it does not serve this (an older version refuses a route it does not know
+        with 403)."""
+        route = "/api/retired/{ref}/transcript"
+        if not self.may_ask(peer, ("GET", route)):
+            return NOT_OFFERED
+        query = f"?n={MAX_MESSAGES}&conv={conv}" + (f"&before={before}" if before is not None else "")
+        try:
+            async with self._reads:
+                status, doc = await run_in_threadpool(ask, peer, "GET", route.format(ref=quote(ref, safe="")) + query,
+                                                      READ_SECONDS, READ_BYTES, None, user,
+                                                      version=VM.speak(self.other_version(peer)))
+        except Failed:
+            return None
+        if status == 404:
+            return {}
+        if status == 403:
+            return NOT_OFFERED
+        session, msgs = doc.get("session"), doc.get("messages")
+        chats = _int(doc.get("chats"), 0, 1000)
+        if status != 200 or not isinstance(session, dict) or not isinstance(msgs, list) or chats is None:
+            return None
+        # a conversation the page never shows, from a machine that still sends it
+        if TR.hidden(_str(session.get("sessionId"), 80)):
+            return {}
+        cursor = _int(doc.get("before"), 0, 1 << 53)
+        return {"machine": peer.label, **_tag(peer), "name": _str(session.get("name"), 80),
+                "project": _str(session.get("project"), 200), "retired_at": _match(session.get("retired_at"), _TIME),
+                "chats": chats, "conv": _int(doc.get("conv"), 0, 1000) or 0, "messages": clean_messages(msgs),
+                "before": cursor, "start": doc.get("start") is not False or cursor is None}
+
     async def send(self, key: str, text: str, user: str | None) -> tuple[int, dict]:
         peer, row = await self.find(key)
         if row["sleeping"] is not None:
@@ -672,6 +724,20 @@ def routes(collector: Collector, owners) -> list[Route]:
             return _refusal(e)
         return JSONResponse(got, headers=_NO_STORE)
 
+    async def get_retired(request: Request) -> Response:
+        ref, machine = request.path_params["ref"], request.query_params.get("machine")
+        before, conv = request.query_params.get("before"), request.query_params.get("conv", "0")
+
+        def number(v: str) -> bool:
+            return v.isascii() and v.isdigit() and len(v) <= 18
+
+        one = bool(RT.CONVERSATION_ID.fullmatch(conv))   # a conversation's id, else its place in the list
+        if len(ref) > 80 or not (before is None or number(before)) or not (one or number(conv)):
+            return _err(400, "bad query")
+        got = await collector.retired(ref, None if before is None else int(before), conv if one else int(conv),
+                                      machine, await run_in_threadpool(owners.email_of, request))
+        return JSONResponse(got, headers=_NO_STORE)
+
     async def post_send(request: Request) -> Response:
         if not send_on():
             return _err(403, "typing into another machine's session is off")
@@ -703,5 +769,6 @@ def routes(collector: Collector, owners) -> list[Route]:
     return [
         Route("/api/peers", admin(get_peers)),
         Route("/api/peers/{key}/transcript", admin(get_transcript)),
+        Route("/api/peers/retired/{ref}/transcript", admin(get_retired)),
         Route("/api/peers/{key}/send", admin(post_send), methods=["POST"]),
     ]
