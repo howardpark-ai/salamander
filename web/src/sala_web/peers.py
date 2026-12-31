@@ -68,6 +68,7 @@ _ROLE = re.compile(r"[a-z][a-z0-9_-]{0,23}")
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,119}")
 _EFFORT = re.compile(r"[A-Za-z]{1,12}")
 _BOARD = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}(?:/[a-z0-9][a-z0-9_.-]{0,63}){0,3}")   # a page's key
 _SOURCES = {"launch", "record", "reply", "default", "alias"}
 _NO_STORE = {"Cache-Control": "no-store"}
 # a block's kind -> its text fields and how long each may be; every other kind (a picture, a file) and field is left
@@ -193,6 +194,8 @@ def clean_row(x: object) -> dict | None:
         "modelSource": _source(x.get("modelSource")),
         "effortSource": _source(x.get("effortSource")),
         "board": _match(x.get("board"), _BOARD),
+        "project": _match(x.get("project"), _PROJECT),
+        "unread_count": _int(x.get("unread_count"), 0, TR.REPLY_COUNT_MAX) or 0,   # counted there (unread.py)
         "agentId": _match(x.get("agentId"), TR.UUID_RE),   # only an address is matched by it (routes_reads.moved_to)
         **({"permissionMode": mode} if isinstance(mode, str) and mode in TR.PERMISSION_MODES else {}),
     }
@@ -396,9 +399,10 @@ class Collector:
             return rows
         ids, names = {r["sessionId"] for r in rows} | awake, {r["name"].lower() for r in rows}
         rows = [{**r, "status": "unreachable", "unreachable": True} for r in rows]
-        unknown = dict.fromkeys(("lane", "sleeping", "role", "model", "effort", "modelSource", "effortSource", "board"))
-        return rows + [{**unknown, "sessionId": sid, "name": s.name, "pid": 0, "status": "unreachable",
-                        "unreachable": True}
+        unknown = dict.fromkeys(("lane", "sleeping", "role", "model", "effort", "modelSource", "effortSource", "board",
+                                 "project"))
+        return rows + [{**unknown, "unread_count": 0, "sessionId": sid, "name": s.name, "pid": 0,
+                        "status": "unreachable", "unreachable": True}
                        for sid, (label, s) in gone.items()
                        if label == peer.label and sid not in ids and s.name.lower() not in names]
 
@@ -522,12 +526,16 @@ class Collector:
     @staticmethod
     def _session(r: dict) -> S.Session:
         return S.Session(pid=r["pid"], session_id=r["sessionId"], name=r["name"], cwd="", status=r["status"],
-                         tmux="", lane=r["lane"], sleeping=r["sleeping"])
+                         tmux="", lane=r["lane"], sleeping=r["sleeping"],
+                         project=r["project"])
 
     def session_rows(self, local: Local) -> list[dict]:
-        """Every host's kept sessions in the shape of this machine's own rows, each with `host`."""
-        return [{**self._session(r).to_json(), "role": r["role"], "host": peer.label, **_tag(peer), **_reach(r),
-                 **_mode(r)} for peer, r in self._far(local)]
+        """Every host's kept sessions in the shape of this machine's own rows, each with `host`. No unread count while
+        typing there is off: marking it read is a write, so it could never be cleared."""
+        counts = send_on()
+        return [{**self._session(r).to_json(), "role": r["role"], "unread_count": r["unread_count"] if counts else 0,
+                 "unread": counts and r["unread_count"] > 0, "host": peer.label, **_tag(peer), **_reach(r), **_mode(r)}
+                for peer, r in self._far(local)]
 
     def overview_rows(self, local: Local) -> list[dict]:
         """The kept sessions in the shape of the Agents table's rows (GET /api/overview), each with `host`."""
