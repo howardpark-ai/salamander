@@ -32,6 +32,7 @@ from sala_web import front as FR
 from sala_web import peer_guard as PG
 from sala_web import peers as PR
 from sala_web import sessions as S
+from sala_web import shelllink as SL
 from sala_web import slashesc
 from sala_web import vmhosts as VM
 from sala_web.front import Front
@@ -84,6 +85,7 @@ def configure(tmp_path, monkeypatch, certificate, **urls):
     monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a,vm-b")
     monkeypatch.setenv("SALA_PEER_CHAT", "on")
     monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setattr(SL, "has_sala", lambda cmd: True)   # these have their own sessions
 
 
 @pytest.fixture

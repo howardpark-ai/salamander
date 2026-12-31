@@ -115,6 +115,9 @@ const state = {
   terminalUrl: ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)),   // "/tty/?arg=" at the root, under a path prefix the prefix first (the page's <base>); api/config's terminalUrl replaces it
   shellSession: "sala-shell",   // the Shell drawer's tmux session, from api/config (sala's SALA_SHELL_SESSION)
   host: "",             // this machine's short name, from api/config
+  shellHost: "",        // the linked machine whose shell the drawer opens (api/config, SALA_SHELL_HOST); "" = this machine's
+  noLocalShell: false,  // this server has no shell of its own (api/config): the drawer says so unless a linked machine's is set
+  vmTerminalHosts: [],  // the linked machines whose sessions get the full terminal (api/config, SALA_VM_TERMINAL_HOSTS)
   termLoadedFor: null,
   sending: false,
   pending: [],          // sent from this page, not yet seen in the transcript: {id, session, text, images, status, ...}
@@ -2007,7 +2010,7 @@ const NS_ALL = "all";                                     // the last chip: ever
 const ns = { dups: new Set(), options: null, optionsAt: 0, scopes: [], scope: null, listed: {}, listedAt: {}, hiddenRows: [], hiddenScope: "",
              listError: null, loading: false, listSeq: 0, qTimer: null, picked: null, pickedNew: false, nameEdited: false, suggestSeq: 0,
              pending: false, result: null, track: null, tick: null, open: false, from: null, done: new Set(), refs: new Map(), folded: false,
-             afterCreate: false };   // afterCreate: the name was emptied once the created session showed in the list; reading the project list again does not suggest another
+             afterCreate: false, hostOptions: {} };   // hostOptions: the choices each machine a start goes to sent (nsLoadHost). afterCreate: the name was emptied once the created session showed in the list; reading the project list again does not suggest another
 const nsEl = {
   pane: $("#new-pane"), btn: $("#side-new"), form: $("#ns-form"),
   scopes: $("#ns-scopes"), filter: $("#ns-filter"), list: $("#ns-projects"), picked: $("#ns-picked"), name: $("#ns-name"),
@@ -2016,6 +2019,32 @@ const nsEl = {
   lane: $("#ns-lane"), model: $("#ns-model"), modelOther: $("#ns-model-other"), effort: $("#ns-effort"), submit: $("#ns-submit"), pending: $("#ns-pending"),
   status: $("#ns-status") };
 const NS_OTHER = "__other";   // the model choice that opens the id box
+// the machines a start goes to instead of this one (options.startHosts, only where the server names them); null: here
+const nsHosts = () => (ns.options && ns.options.startHosts) || null;
+const nsHost = () => { const h = nsHosts(); return !h ? "" : h.length === 1 ? h[0].name : $("#ns-host").value; };
+// there a start takes name, project, lane, model and effort: what else the form offers is hidden, and the role is no
+// agent role
+const nsFillHosts = () => {
+  const hosts = nsHosts(), sel = $("#ns-host"), keep = sel.value;
+  for (const x of [$(".ns-role"), nsEl.mandate.closest(".ns-field")]) x.hidden = !!hosts;
+  $("#ns-host-field").hidden = !hosts || hosts.length === 1;
+  sel.replaceChildren(el("option", { value: "", text: tl(hosts && !hosts.length ? "app.ns.noHost" : "ui.ns.hostPick") }),
+    ...(hosts || []).map((h) => el("option", { value: h.name, text: h.tag })));
+  sel.value = (hosts || []).some((h) => h.name === keep) ? keep : "";
+};
+$("#ns-host").addEventListener("change", () => { nsFillFixed(); nsValidate(); nsLoadHost(); });
+// the picked machine's own lanes, models, efforts and defaults; what was last heard stays until it answers again
+const nsLoadHost = async () => {
+  const host = nsHost();
+  if (!host) return;
+  try {
+    const r = await apiFetch(SalaHost.on("api/start", host), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    ns.hostOptions[host] = await r.json();
+  } catch { return; }
+  nsFillFixed();
+  nsValidate();
+};
 // the model the form sends: the choice, or the id typed under "other…"; "" = use the default
 const nsModelValue = () => (nsEl.model.value === NS_OTHER ? nsEl.modelOther.value.trim() : nsEl.model.value);
 /* The project list's height: six rows by default, dragged taller from its lower right corner (CSS resize: vertical). The
@@ -2046,7 +2075,7 @@ for (const t of ["pointerup", "mouseup", "pointercancel", "touchend"]) {
   document.addEventListener(t, () => { if (nsSizing) { nsSizing = false; nsSaveListHeight(); } }, true);
 }
 nsRestoreListHeight();
-const nsRole = () => (document.querySelector('input[name="ns-role"]:checked') || {}).value || "none";
+const nsRole = () => (!nsHosts() && (document.querySelector('input[name="ns-role"]:checked') || {}).value) || "none";
 const utf8Len = (t) => new TextEncoder().encode(t).length;
 class NsStop extends Error {}   // a step failed and said so; the chain ends
 
@@ -2071,26 +2100,29 @@ async function nsLoadOptions(force = false) {
   }
   nsFillFixed();
   nsValidate();
+  nsLoadHost();
   return ns.options;
 }
 // the lanes, models and efforts, from the options; what was picked stays picked when it is still offered. The first choice of
 // each is "use default (<what it is now>)": the value a session with nothing chosen follows (the options' `defaults`: sala's
-// default lane, settings.json's model and effort), and "use default" alone when the server could not read it.
+// default lane, settings.json's model and effort), and "use default" alone when the server could not read it. A start in
+// another machine takes all of these from that machine (nsLoadHost), never from this one.
 function nsDefaultLabel(value, label) {
   return value ? tl("app.ns.useDefaultOf", { value: label ? label(value) : value }) : tl("ui.ns.useDefault");
 }
 function nsFillFixed() {
-  const o = ns.options, d = o.defaults || {};
+  nsFillHosts();   // first: it says which machine's choices these are
+  const o = nsHosts() ? ns.hostOptions[nsHost()] || {} : ns.options, d = o.defaults || {};
   const fill = (sel, values, dflt, label, extra) => {
     const keep = sel.value;
     sel.replaceChildren(el("option", { value: "", text: nsDefaultLabel(dflt, label) }), ...values.map((v) => el("option", { value: v, text: label ? label(v) : v })), ...(extra || []));
     sel.value = values.includes(keep) || (extra && keep === NS_OTHER) ? keep : "";
   };
   fill(nsEl.lane, o.lanes || [], d.lane, (v) => laneLabel(v));
-  fill(nsEl.model, o.models || [], d.model, null, [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
+  fill(nsEl.model, o.models || [], d.model, null, nsHosts() ? null : [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
   fill(nsEl.effort, o.efforts || [], d.effort);
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
-  nsEl.name.maxLength = o.nameMax || 48;
+  nsEl.name.maxLength = ns.options.nameMax || 48;
 }
 
 // ── the scope and the project box ───────────────────────────────────────────
@@ -2361,10 +2393,10 @@ function nsValidate() {
   const name = nsEl.name.value.trim(), role = nsRole(), mandate = nsEl.mandate.value;
   const nameErr = name && (!NS_NAME_RE.test(name) || name.length > nameMax)
     ? tl("app.ns.nameRule", { max: nameMax })
-    : name && state.byName.has(name) ? tl("app.ns.nameTaken", { name }) : "";
+    : name && state.byName.has(nsHosts() ? `${name}@${nsHost()}` : name) ? tl("app.ns.nameTaken", { name }) : "";
   nsEl.nameErr.textContent = nameErr;
   const bytes = utf8Len(mandate);
-  const mandateErr = bytes > mandateMax ? tl("app.ns.mandateOver", { max: Math.round(mandateMax / 1024), have: Math.round(bytes / 1024) })
+  const mandateErr = nsHosts() ? "" : bytes > mandateMax ? tl("app.ns.mandateOver", { max: Math.round(mandateMax / 1024), have: Math.round(bytes / 1024) })
     : role === "back" && !mandate.trim() ? tl("app.ns.mandateNeeded") : "";
   nsEl.mandateErr.textContent = mandateErr;
   nsEl.mandateHint.textContent = tl(role === "back" ? "app.ns.mandateReq" : role === "none" ? "ui.ns.mandateHintNone" : "ui.ns.mandateHint");
@@ -2372,7 +2404,7 @@ function nsValidate() {
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
   const modelOk = nsEl.model.value !== NS_OTHER || (nsEl.modelOther.value.trim() !== "" && NS_MODEL_RE.test(nsEl.modelOther.value.trim()));
   const busy = nsBusyOf(ns.result);
-  const ok = !!nsSelection() && !!name && !nameErr && !mandateErr && modelOk && !ns.pending && !busy;
+  const ok = !!nsSelection() && !!name && !nameErr && !mandateErr && modelOk && (!nsHosts() || !!nsHost()) && !ns.pending && !busy;
   nsBusyButton(nsEl.submit, busy || ns.pending);
   nsEl.submit.disabled = !ok;
   return ok;
@@ -2410,7 +2442,7 @@ function nsWords(id, d, status, sel, name) {
   if (id === "agent" && code === "not-allowed") return tl("app.ns.w.notAllowed", { key: sel.key });
   if (id === "agent" && code === "exists") return tl("app.ns.w.agentExists", { name, key: sel.key });
   if (id === "spawn" && code === "not-listed") return tl("app.ns.w.notListed", { name });
-  if (id === "spawn" && code === "no-page") return tl("app.ns.w.noPage", { page: d.page || sel.key });
+  if (id === "spawn" && (code === "no-page" || d.why === "noPage")) return tl("app.ns.w.noPage", { page: d.page || sel.key });
   if (id === "spawn" && code === "busy") return tl("app.ns.w.busy");
   if (code === "config" || code === "unreachable" || code === "refused") return d.error || tl("app.ns.w.config");
   return d.error || `HTTP ${status}`;
@@ -2419,8 +2451,9 @@ async function nsSubmit(e) {
   e.preventDefault();
   if (ns.pending || !nsValidate()) return;
   const sel = nsSelection(), role = nsRole(), name = nsEl.name.value.trim(), mandate = nsEl.mandate.value;
-  const body = { role, name };
-  if (mandate.trim()) body.mandate = mandate;
+  const host = nsHost();
+  const body = host ? { name } : { role, name };
+  if (!host && mandate.trim()) body.mandate = mandate;
   for (const [k, v] of [["lane", nsEl.lane.value.trim()], ["model", nsModelValue()], ["effort", nsEl.effort.value.trim()]]) if (v) body[k] = v;
   ns.pending = true;
   nsEl.pending.hidden = false;
@@ -2432,7 +2465,7 @@ async function nsSubmit(e) {
   ns.tick = setInterval(nsRenderStatus, 1000);   // the seconds of a long step
   nsRenderStatus();
   try {
-    await nsRun(sel, body, res);
+    await nsRun(sel, body, res, host);
   } catch (err) {
     if (!(err instanceof NsStop)) ns.result = { kind: "failed", name, steps: res.steps, error: String(err && err.message || err), words: () => tl("app.ns.wentWrong") };
   }
@@ -2442,7 +2475,7 @@ async function nsSubmit(e) {
   nsRenderStatus();
   nsValidate();
 }
-async function nsRun(sel, body, res) {
+async function nsRun(sel, body, res, host) {
   const step = (id) => res.steps.find((s) => s.id === id);
   const stop = (id, d, status) => {
     step(id).state = "failed";
@@ -2495,15 +2528,15 @@ async function nsRun(sel, body, res) {
   // stackshot's record is read by sala within moments of a change: a spawn that does not see the project or the agent yet is asked again
   for (let tries = 0; ; tries++) {
     begin("spawn");
-    const out = await nsPost("api/spawn", { ...body, project: sel.key });
-    if (out.status === 202 && out.d.ok) {
+    const out = await nsPost(host ? SalaHost.on("api/start", host) : "api/spawn", { ...body, project: sel.key });
+    if (out.status === (host ? 200 : 202) && out.d.ok) {   // another machine's start answers 200
       step("spawn").state = "done";
-      ns.result = { kind: "queued", op: out.d.op, name: out.d.name, project: out.d.project, role: out.d.role, since: Date.now(), state: "queued", opState: "", opResult: "",
+      ns.result = { kind: "queued", op: out.d.op, host, name: host ? `${out.d.name}@${host}` : out.d.name, project: out.d.project, role: out.d.role, since: Date.now(), state: "queued", opState: "", opResult: "",
                     steps: res.steps, pageOwed: res.pageOwed };
       nsTrack();
       return;
     }
-    if (["not-listed", "no-page"].includes(out.d.code) && record() && tries < NS_RECORD_WAITS.length) {
+    if (["not-listed", "no-page", "noPage"].includes(out.d.code || out.d.why) && record() && tries < NS_RECORD_WAITS.length) {
       step("spawn").state = "waiting";
       res.wait = () => tl("app.ns.waitAgain");
       nsRenderStatus();
@@ -2520,7 +2553,7 @@ function nsOwnSeen() {
   const res = ns.result;
   if (!res || res.kind !== "queued" || res.ownSeen || !(state.byName.has(res.name) || res.state === "ready")) return;
   res.ownSeen = true;
-  if (nsEl.name.value.trim() !== res.name) return;
+  if (nsEl.name.value.trim() !== SalaHost.bare(res.name)) return;
   ns.suggestSeq++; ns.nameEdited = false; ns.afterCreate = true;
   nsEl.name.value = "";
   nsValidate();
@@ -2536,7 +2569,8 @@ async function nsPollStep(res, render) {
   const verdict = () => nsVerdict(res.opState, state.byName.has(res.name), Date.now() - res.since, res.opDoneAt ? Date.now() - res.opDoneAt : 0);
   if (verdict() === "ready") return end("ready");
   try {
-    const r = await fetch(`api/spawn/status?op=${encodeURIComponent(res.op)}`, { cache: "no-store" });
+    const op = encodeURIComponent(res.op);
+    const r = await fetch(res.host ? SalaHost.on(`api/start?op=${op}`, res.host) : `api/spawn/status?op=${op}`, { cache: "no-store" });
     if (r.ok) {
       const d = await r.json();
       res.opState = d.state || ""; res.opResult = d.result || ""; res.behindLine = d.behind_line || "";
@@ -3896,7 +3930,7 @@ function selectSession(name, { force = false } = {}) {
   state.selected = name;
   SalaHost.now = SalaHost.hostOf(name); SalaHost.nowName = SalaHost.bare(name);   // what is drawn from here on comes from that machine
   document.body.classList.toggle("remote-session", !!SalaHost.now);
-  if (SalaHost.now && shell.open) setShell(false, false);
+  if (SalaHost.now && shell.open && !state.shellHost) setShell(false, false);   // a linked machine's shell stays
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   state.awayView = null;    // and showAway this one
@@ -5644,14 +5678,25 @@ const loadRemoteTerminal = (s, host) => {
   host.replaceChildren(el("iframe", { src, title: tl("term.frameTitleFor", { name: SalaHost.bare(s.name) }) }));
 };
 
+// The full terminal of another machine's session (SALA_VM_TERMINAL_HOSTS, the admin's alone): this server's own copy of ttyd's page, whose
+// connection names the machine and the session id. "" where it is switched off or there is nothing to attach: the text view then, as before.
+const vmTerminalUrl = (s) => {
+  if (!state.vmTerminalHosts.includes(s.host) || document.documentElement.dataset.admin === "0" || isSleeping(s) || !(s.pid % 2 ** 32 > 0)) return "";
+  const sid = SalaHost.bare(s.sessionId || "");
+  return sid ? new URL(`vm-term/${encodeURIComponent(s.host)}/${encodeURIComponent(sid)}/`, document.baseURI).href : "";
+};
+
 function loadTerminal() {
   const s = state.current;
   const host = $("#terminal-pane");
   if (!s) { host.replaceChildren(el("div", { class: "empty", ...tx("app.pickFirst") })); return; }
-  if (s.host) return loadRemoteTerminal(s, host);
-  if (state.termLoadedFor === s.tmuxSession && host.querySelector("iframe")) return;
-  state.termLoadedFor = s.tmuxSession;
-  const frame = el("iframe", { src: state.terminalUrl + encodeURIComponent(s.tmuxSession), title: tl("term.frameTitleFor", { name: s.name }), allow: "clipboard-read; clipboard-write" });
+  const far = s.host ? vmTerminalUrl(s) : "";
+  if (s.host && !far) return loadRemoteTerminal(s, host);
+  const held = /** @type {any} */ (host.querySelector("iframe"));
+  if (state.termLoadedFor === (far || s.tmuxSession) && held && (!far || held.contentWindow?.term)) return;   // a linked machine's page that drew no terminal is asked for again
+  state.termLoadedFor = far || s.tmuxSession;
+  const frame = el("iframe", { src: far || state.terminalUrl + encodeURIComponent(s.tmuxSession), title: tl("term.frameTitleFor", { name: far ? SalaHost.bare(s.name) : s.name }), allow: far ? "clipboard-write" : "clipboard-read; clipboard-write" });
+  if (far) frame.dataset.vm = s.host;
   host.replaceChildren(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);   // D2Coding 14px, as in the Shell; the key log is the Shell's alone
@@ -5989,6 +6034,13 @@ function applyConfig(c) {
   if (c.terminalUrl) state.terminalUrl = c.terminalUrl;
   if (c.shellSession) state.shellSession = c.shellSession;
   if (typeof c.host === "string") state.host = c.host;
+  state.shellHost = typeof c.shellHost === "string" ? c.shellHost : "";
+  state.noLocalShell = c.noLocalShell === true;
+  const terminals = Array.isArray(c.vmTerminalHosts) ? c.vmTerminalHosts : [];
+  const switched = String(terminals) !== String(state.vmTerminalHosts);
+  state.vmTerminalHosts = terminals;
+  if (switched && state.tab === "terminal" && state.current?.host) loadTerminal();   // drawn before the config said
+  document.documentElement.toggleAttribute("data-shell-host", !!state.shellHost);
   const cardsChanged = state.loginCard !== c.loginCard || state.usageCard !== c.usageCard;
   state.loginCard = c.loginCard; state.usageCard = c.usageCard;   // false: the card is off on this server and is never asked for
   if (cardsChanged) updateInflight();   // switched on or off under an open session: no list read is due to say it
@@ -6364,9 +6416,10 @@ function shellNote(text) {
 
 // the frame, as loadTerminal builds the Terminal tab's: same-origin ttyd, the clipboard allowed, OSC 52 hooked; and the Shell's face and key log
 async function ensureShellFrame() {
-  const seq = ++shell.seq;
+  const seq = ++shell.seq, far = state.shellHost;   // SALA_SHELL_HOST: that machine's shell; nothing is opened here
   let created = false, session = "";
-  try {
+  if (!far && state.noLocalShell) { shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.none") })); return; }
+  if (!far) try {
     const r = await apiFetch("api/shell/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.ok) throw new Error(d.error || r.statusText);
@@ -6374,14 +6427,18 @@ async function ensureShellFrame() {
     session = d.session;   // the session the server made or found: the frame attaches to that one
     if (!session) throw new Error(tl("app.shell.noName"));
   } catch (e) {
-    if (!shellHost.querySelector("iframe")) shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.startFail", { msg: e.message }) }));
+    const old = /** @type {any} */ (shellHost.querySelector("iframe"));
+    if (!old || old.dataset.vm) shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.startFail", { msg: e.message }) }));   // a linked machine's frame is not this one's
     else shellNote(tl("app.shell.checkFail", { msg: e.message }));
     return;
   }
   if (!shell.open || seq !== shell.seq) return;   // closed again (or opened again) while the server answered
   shellNote("");
-  if (!created && shellHost.querySelector("iframe")) return;
-  const frame = el("iframe", { src: state.terminalUrl + encodeURIComponent(session), title: shellTitle(), allow: "clipboard-read; clipboard-write" });
+  const held = /** @type {any} */ (shellHost.querySelector("iframe"));
+  // kept only while it is the configured machine's ("" = this one); a linked machine's page that drew no terminal is asked for again
+  if (!created && held && (held.dataset.vm || "") === far && (!far || held.contentWindow?.term)) return;
+  const frame = el("iframe", { src: (far ? vmShellBase() : state.terminalUrl) + encodeURIComponent(session), title: shellTitle(), allow: far ? "clipboard-write" : "clipboard-read; clipboard-write" });
+  if (far) frame.dataset.vm = far;
   shellHost.replaceChildren(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);
@@ -6396,20 +6453,21 @@ async function ensureShellFrame() {
 
 /* the names the server told (api/config: this machine's short hostname and sala's SALA_SHELL_SESSION) on the button, the chip and the
    full-size link; painted when the config arrives and again when the drawer opens */
-const shellOwner = () => document.documentElement.dataset.owner !== "0";
-const shellTitle = () => (state.host ? tl("app.shell.titleOn", { host: state.host }) : tl("common.shell"));
+const shellOwner = () => document.documentElement.dataset.owner !== "0" && !(state.shellHost && document.documentElement.dataset.admin === "0");   // a linked machine's shell is the admin's
+const shellMachine = () => state.shellHost || state.host;   // whose shell the drawer shows
+const shellTitle = () => (shellMachine() ? tl("app.shell.titleOn", { host: shellMachine() }) : tl("common.shell"));
 function paintShellNames() {
   if (!shellDrawer.isConnected) return;   // with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
   $("#shell-full").href = (document.documentElement.dataset.shell ? "/shell?arg=" : "terminal?arg=") + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
-  $("#shell-chip").textContent = (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
+  $("#shell-chip").textContent = state.shellHost || (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
   paintShellTip();
 }
 // the button's tooltip is painted by script (the host arrives with api/config), so its markup carries no data-i18n-title: the
 // first apply of the markup could otherwise put the generic one back over the host's
-function paintShellTip() { shellBtn.title = state.host ? tl("app.shell.titleOn", { host: state.host }) + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
+function paintShellTip() { shellBtn.title = shellMachine() ? shellTitle() + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
-  if (open && (!shellDrawer.isConnected || !shellOwner() || SalaHost.now)) return;   // the Shell is the owner's (the server refuses any other account too)
+  if (open && (!shellDrawer.isConnected || !shellOwner() || (SalaHost.now && !state.shellHost))) return;   // the Shell is the owner's (the server refuses any other account too)
   if (open && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
     if (!remember) return;
     const view = "#shell=arg=" + encodeURIComponent(state.shellSession);
@@ -6490,6 +6548,7 @@ shellHandle.addEventListener("keydown", (e) => {
 // the key row and Paste (a phone), shared with the full-size page: termclip.js
 const shellKeys = wireShellKeys($("#shell-keys"), { frame: () => shellHost.querySelector("iframe"), send: sendShellKey, note: shellNote });
 async function sendShellKey(key) {
+  if (state.shellHost) { typeShellKey(shellHost.querySelector("iframe"), shellNote, key); return; }
   try {
     const r = await apiFetch("api/shell/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) }, { tries: 1 });
     if (!r.ok) {

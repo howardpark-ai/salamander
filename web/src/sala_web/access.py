@@ -71,7 +71,7 @@ LEVELS: dict[str, str] = {
         "/api/prefs",
         "/api/push", "/api/push/events", "/api/push/gone", "/api/push/key", "/api/push/subscribe", "/api/push/unsubscribe", "/api/push/presence",
         "/api/read",
-        "/api/spawn", "/api/spawn/options", "/api/spawn/suggest", "/api/spawn/status", "/api/spawn/item", "/api/spawn/projects",
+        "/api/spawn", "/api/start", "/api/spawn/options", "/api/spawn/suggest", "/api/spawn/status", "/api/spawn/item", "/api/spawn/projects",
         "/api/spawn/project", "/api/spawn/project/job", "/api/spawn/project-list", "/api/spawn/project-agent", "/api/wake",
         "/api/debug/{kind}",
     ), OWNER),
