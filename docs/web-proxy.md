@@ -976,6 +976,14 @@ that entry (lowercase letters, digits, dashes) is shown instead; `name` stays th
 settings. A row shows the role, model, effort, lane and board that machine reports; both machines need the version
 that sends them.
 
+The session list puts a VM's row where this machine's own row would stand: in its project's group, with its unread
+count. A row whose machine reports no project stays in a group of its own under the machine's tag. The count and the
+read marker are the VM's: its list read by a machine that shows its chats (`SALA_PEER_CHAT`, never the read-only key)
+keeps the marker of a session seen for the first time, so a later reply counts before the session was ever opened.
+With `SALA_PEER_SEND` off on the machine that serves the page, a VM's row shows no count: marking it read is a write.
+The chat session's link cards (a `/mockup/<n>` page, a claude.ai artifact) are not taken from the VM: the machine that
+serves the page makes them from the reply's words and its own address.
+
 ## A session moved into a VM
 
 A moved session leaves a sleeping copy on the front machine. For that copy to give way to the VM's row, do both on the
