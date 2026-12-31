@@ -5,7 +5,7 @@
    when the window is shown again or another tab of this browser saved a new order; the one timer only re-words the footer's age (no request). When the source is missing the tab says "No reading yet".
    `el` and `apiFetch` come from app.js (used at call time). Everything else stays in this closure. */
 const machines = (() => {
-const mc = { data: null, error: null, active: false, seq: 0, readAt: 0, timer: 0, drag: false, redraw: false };
+const mc = { data: null, error: null, active: false, seq: 0, readAt: 0, timer: 0, drag: false, redraw: false, again: 0 };
 const $in = (sel) => document.querySelector("#ov-machines " + sel);
 
 /* how long ago, for the footer: at least 1 min, then hours, then days */
@@ -210,6 +210,11 @@ function headRow(c, card) {
 }
 
 function machineCard(c) {
+  if (c.none) {   // a machine that sends its card (SALA_CARD_PEERS) and has not been heard yet
+    const empty = el("div", { class: "mc-card mc-short", "data-machine": c.name }, el("div", { class: "mc-nr", text: tl("fed.none", { machine: c.name }) }));
+    empty.prepend(headRow(c, empty));
+    return empty;
+  }
   const follow = followWords(c.follow);
   const short = !c.rows.length && !c.alerts.length && !c.health;   // nothing recorded: the card is one short row
   const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : "") + (short ? " mc-short" : ""), "data-machine": c.name },
@@ -217,6 +222,7 @@ function machineCard(c) {
     ...c.alerts.map(failLine),
     el("div", { class: "mc-fl", title: follow.tip || null, text: follow.text }),
     healthBlock(c.health));
+  if (c.old) card.append(el("div", { class: "mc-fl mc-fedage", text: c.ts == null ? tl("ov.foot.unknown") : tl("age.updated", { when: agoText(mc.data.generated - c.ts) }) }));
   card.prepend(headRow(c, card));
   return card;
 }
@@ -265,6 +271,8 @@ async function load() {
     const d = await r.json();
     if (seq !== mc.seq) return;
     mc.data = d; mc.error = null; mc.readAt = performance.now();
+    if (d.refreshing && mc.active && mc.again++ < 5) setTimeout(load, 2000);   // a fed card's reading is on its way
+    else if (!d.refreshing) mc.again = 0;
   } catch (e) {
     if (seq !== mc.seq) return;
     mc.error = { status: e && e.status, detail: e && e.message ? e.message : String(e) };   // the last answer stays on screen

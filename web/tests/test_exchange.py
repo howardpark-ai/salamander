@@ -21,7 +21,8 @@ OLD, OLD_RESTARTED = "0123456789abcdef", "fedcba9876543210"
 
 # What passes between two machines, under its exchange number. A change here is a change of the format: raise
 # vmhosts.EXCHANGE, record the new table under the new number, and where the older side would ignore a new protection
-# write that number as the route's `since` (peer_guard.Route), so that both ends refuse the call below it.
+# write that number as the route's `since` (peer_guard.Route), so that both ends refuse the call below it. A new route,
+# which a machine from before it refuses outright, is recorded under the number there is.
 EXCHANGED = {
     1: {
         "headers": ("x-sala-peer-key", "x-sala-peer-user", "x-sala-version", "x-sala-peer-from"),
@@ -31,6 +32,12 @@ EXCHANGED = {
             "GET /api/sleeping/{name}/transcript",
             "GET /api/chat/thread",
             "POST /api/s/{pid:int}/send",
+            "GET /api/cards",
+        },
+        "jobs": {
+            "GET /api/jobs/{job}/runs json",
+            "POST /api/jobs/{job}/switch json write",
+            "POST /api/jobs/{job}/run json write",
         },
         "chat": {
             "GET /api/s/{pid:int}/transcript json",
@@ -91,6 +98,8 @@ def exchanged() -> dict:
             f"{m} {p} {r.kind}{' write' if r.write else ''}{f' since {r.since}' if r.since else ''}"
             for (m, p), r in PG.CHAT.items()
         },
+        "jobs": {f"{m} {p} {r.kind}{' write' if r.write else ''}{f' since {r.since}' if r.since else ''}"
+                 for (m, p), r in PG.JOBS.items()},
         "view params": {" ".join((m, p, *q)) for (m, p), q in PG.CHAT_VIEW.items()},
         "send keys": set(RS._PEER_KEYS),
     }

@@ -300,8 +300,9 @@ class PeerCache:
         return got
 
 
-def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False, sources=None) -> dict:
-    """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?, "refreshing"?}.
+def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False, sources=None, fed=None) -> dict:
+    """`fed` (cardfeed.py `Feed.jobs`): the rows of the machines that send theirs, which then stand where the ssh read of a second machine would.
+    The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?, "refreshing"?}.
     `pending`: this machine has no reading yet. `refreshing`: the rows are the old reading and a new one is being read (the Reload button, or a reading
     gone stale); in both the page asks again shortly. `error` (+ `generated`, the kept reading's time): the last reading failed; with `pending` no
     earlier rows exist, without it the rows are the earlier reading."""
@@ -309,9 +310,11 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False,
         mine = {"machine": machine_name(), "state": "pending", "jobs": []}
     else:
         mine = local_answer(reading, state_dir)
-    theirs = peers.get(fresh)
-    machines = [{k: v for k, v in m.items() if k not in ("jobs", "groups")} for m in (mine, theirs)]
+    theirs = peers.get(fresh) if fed is None else {"jobs": []}
+    machines = [{k: v for k, v in m.items() if k not in ("jobs", "groups")} for m in ((mine, theirs) if fed is None else (mine,))]
     more_machines, more, reading_more = sources.get(fresh) if sources else ([], [], False)   # jobsources.Sources: answers at once
+    if fed is not None:
+        more_machines, more, reading_more = [*more_machines, *fed[0]], [*more, *fed[1]], reading_more or fed[2]
     korean = SCH.ko_descriptions() if more else {}
     more = [{**j, "use_ko": j.get("use_ko") or korean.get(j["name"], "")} for j in more]
     machines += more_machines
@@ -378,7 +381,9 @@ def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -
                      "machine": own["machine"], "state": own["state"], "switchable": bool(own.get("switchable")), "walled": bool(own.get("walled")), "held": bool(on) and not running,
                      "stale": any(c.get("stale") for c in copies), "readonly": all(c.get("readonly") for c in copies),
                      "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held")), "next": c.get("next"), "last": c.get("last"),
-                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable")), "walled": bool(c.get("walled")), "noruns": bool(c.get("noruns"))} for c in copies]})
+                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable")), "walled": bool(c.get("walled")), "noruns": bool(c.get("noruns")),
+                                 # a fed machine's copy: it takes a press (`vm`), or the page says it cannot (`say`)
+                                 **({"vm": True} if c.get("peer") else {}), **({"say": True} if c.get("say") else {})} for c in copies]})
     every = allowed is None or allowed >= {*table.values(), ""}
     return {**out, "jobs": rows, "machines": out["machines"] if every else seen_machines(out["machines"], rows)}
 

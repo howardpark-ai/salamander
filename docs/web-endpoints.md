@@ -177,6 +177,10 @@ none itself):
                                   unknown), seconds, result (ok | failed | skipped | unknown), exit (null from logs), summary, reason (a failure's last line), item ("" when the run names none), source}], newest first. "record": the job's own
                                   file <state folder>/job-runs/<unit>.jsonl, written by lib/jobrun.py (the last 100 are sent); "logs": a job with no record, read from its journal (the last 30 runs, one per systemd
                                   invocation; no exit status); "none": no record and nothing in the journal. Text is clipped and has secrets starred; nothing is written and no notification is sent
+  GET  /api/cards                 the peer key (SALA_PEER_KEY_FILE, _2; not the read-only one) or an admin: this machine's fleet-card numbers for another
+                                  machine's page, {"schema": 1, "written" (epoch s), "cards": {quota, credit, spend, jobs, machines}}, each cut to the
+                                  fixed list of cardfields.py (docs/web-proxy.md, *The fleet cards' numbers*; a card with no reading yet is absent).
+                                  GET alone: a query parameter or a body is a 400, another method a 405 (403 with the peer key). cardfeed.py
   GET  /api/machines              the Overview's Machines tab (machines.py), stackshot's last readings, read from its state folder at each
                                   request (nothing written, nothing asked of GitHub or a machine): {"generated" (epoch s), "tzLabel", "updated"
                                   (epoch s of the versions file, null when there is none), "machines": {"ok", "reason",

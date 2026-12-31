@@ -476,8 +476,8 @@ machine also serves another one its chats and terminal (`SALA_PEER_CHAT=on`), a 
 is refused for everyone, the other owners this machine lets in included. Set it in this machine's sala config (on a member install: by
 hand, outside the member install block).
 
-With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
-`GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
+With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript`,
+`GET /api/chat/thread` and `GET /api/cards` (*The fleet cards' numbers*, below). Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
 `web/src/sala_web/peer_guard.py`. A peer's read of the session list leaves the unread marks as they were.
 
 The header alone makes a request a peer request, so it is refused (401) with no peer key set, with a wrong key, with one whose file is empty
@@ -520,6 +520,29 @@ an empty or missing one.
 
 Every request with this key is logged, served or refused, the session list each time it is asked: method, path without the query, the
 status answered, source address and `SALA_PEER_READ_KEY_FILE`.
+
+### The fleet cards' numbers
+
+The same key also reads `GET /api/cards`: what this machine's cards show, as numbers and states, for a web server on another machine that
+holds no sign-in, key or session of its own. The fields are a fixed list (`web/src/sala_web/cardfields.py`): per lane the percentages,
+reset times, plan name, dormant day and reason (one of sala's own words) and the kind of the last error; the credit and spend amounts,
+counts and model names; each job's name, machine, on/off, schedule words, next run, lane and last result as a word; each machine's
+package versions, failed setup or update (without its reason), how it follows and its CPU and memory readings. No token, key, address,
+session name or id, conversation, path, command, job summary or error text is on the list, and a field that is not on it is not sent. It
+takes no query parameter or body, and `GET` alone. Asking it reads the same caches the cards do.
+
+On the showing machine, `SALA_CARD_PEERS` (environment or sala's config) says which peer of `SALA_PEERS_FILE` feeds which card:
+
+```
+SALA_CARD_PEERS="quota=vm-a quota.subscription-3=vm-b:subscription-1 spend=vm-a jobs=vm-a,vm-b machines=vm-a"
+```
+
+`quota` feeds every subscription lane and `quota.<lane>` one of them, with `:<code>` for the lane's code on the peer where it differs;
+`spend` feeds the credit and AWS spend cards; `jobs` and `machines` take several peers. A card not named, or the setting unset, is this
+machine's own. When a sign-in moves to another machine, change this one line. The peer's answer is cut to the same list again, fetched
+behind a page's ask at most once a minute, and kept in the state folder (`cards-<peer>.json`, mode 600). A fed card shows the age of the
+reading itself; a peer that stops answering leaves its last figures; one never heard reads "No reading yet from <peer>". A fed job is
+read-only here: its switch and "Run now" are refused, and with `jobs` set no second machine is read over ssh.
 
 ### Only from this machine
 

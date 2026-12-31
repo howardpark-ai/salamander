@@ -613,6 +613,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # as api/credit: with no api row in sala's record, a refusal in the shared API-credit record shows the api lane dormant
         refused = AC.refusal() if canonical == "api" and not row else None
         state = LN.state_of(record, row, refused)
+        if source := st.feed.quota_peers(st.quota.lanes).get(canonical):   # a fed lane's state is its peer's
+            fed = st.feed.quota_lane(canonical, *source).get("dormant")
+            state = {"state": "dormant", **fed} if fed else {"state": "active"}
         return {"lane": canonical, "record": record, "state": state, "error": error}
 
     def _session(request: Request) -> S.Session | None:
