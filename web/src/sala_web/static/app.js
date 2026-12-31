@@ -116,6 +116,7 @@ const state = {
   shellSession: "sala-shell",   // the Shell drawer's tmux session, from api/config (sala's SALA_SHELL_SESSION)
   host: "",             // this machine's short name, from api/config
   shellHost: "",        // the linked machine whose shell the drawer opens (api/config, SALA_SHELL_HOST); "" = this machine's
+  noLocalShell: false,  // this server has no shell of its own (api/config): the drawer says so unless a linked machine's is set
   vmTerminalHosts: [],  // the linked machines whose sessions get the full terminal (api/config, SALA_VM_TERMINAL_HOSTS)
   termLoadedFor: null,
   sending: false,
@@ -6003,12 +6004,12 @@ function applyConfig(c) {
   if (c.shellSession) state.shellSession = c.shellSession;
   if (typeof c.host === "string") state.host = c.host;
   state.shellHost = typeof c.shellHost === "string" ? c.shellHost : "";
+  state.noLocalShell = c.noLocalShell === true;
   const terminals = Array.isArray(c.vmTerminalHosts) ? c.vmTerminalHosts : [];
   const switched = String(terminals) !== String(state.vmTerminalHosts);
   state.vmTerminalHosts = terminals;
   if (switched && state.tab === "terminal" && state.current?.host) loadTerminal();   // drawn before the config said
   document.documentElement.toggleAttribute("data-shell-host", !!state.shellHost);
-  document.documentElement.toggleAttribute("data-no-own-sessions", !!c.noOwnSessions);   // style sheets hide what counts this server alone
   const cardsChanged = state.loginCard !== c.loginCard || state.usageCard !== c.usageCard;
   state.loginCard = c.loginCard; state.usageCard = c.usageCard;   // false: the card is off on this server and is never asked for
   if (cardsChanged) updateInflight();   // switched on or off under an open session: no list read is due to say it
@@ -6386,6 +6387,7 @@ function shellNote(text) {
 async function ensureShellFrame() {
   const seq = ++shell.seq, far = state.shellHost;   // SALA_SHELL_HOST: that machine's shell; nothing is opened here
   let created = false, session = "";
+  if (!far && state.noLocalShell) { shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.none") })); return; }
   if (!far) try {
     const r = await apiFetch("api/shell/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const d = await r.json().catch(() => ({}));

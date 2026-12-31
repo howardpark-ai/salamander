@@ -552,9 +552,19 @@ they can in the local Terminal view. So this switch gives that reach whether or 
 What is said above of typing (`SALA_PEER_SEND`), the checks while open, the log (which also names the session id), the clipboard, long
 pastes, scrolling back and the window sizes after closing holds here too; closing leaves the session running.
 
-`SALA_NO_OWN_SESSIONS=1` on the page server says it has no sessions of its own. The cards that would count only that machine are hidden: the
-`aws-platform` spend card, the `bedrock` spend card until AWS's own counts are on it, and the Usage analysis, which says why in one line.
-The subscription lanes' limits, the API key's spend and the Bedrock key card are account figures and stay. Unset, nothing is hidden.
+### No shell on the page server
+
+A server that draws the page for other machines holds the page's sign-in and their peer keys, so it gives no terminal into itself. It has
+no shell of its own when any of these holds: `SALA_SHELL_HOST` is set; `SALA_NO_OWN_SESSIONS` is set (any value but `0`, `false`, `off` or
+`no`); or linked machines are configured (`SALA_VM_CHAT_HOSTS`, `SALA_VM_TERMINAL_HOSTS` or `SALA_PEERS_FILE`) and there is no `sala` to run,
+looked for as sala-web runs it. A checkout at `~/salamander` counts as a `sala`, so set `SALA_NO_OWN_SESSIONS=1` on such a server.
+
+It then refuses `POST /api/shell/open`, `/api/shell/keys` and `/api/shell/keylog`, `GET /api/tty-auth`, and the peer sockets
+`/api/shell/tty`, `/api/session/tty/{sid}` and `/api/s/{pid}/tty`, and makes no shell session when it starts. The page says that no
+terminal was opened. The linked machines' terminals are not touched.
+
+`sala-web-ttyd.service` still has to run there for them (above): it is a local ttyd behind a unix socket. Do not give it a `/tty` route in
+the proxy. A proxy that does not ask `/api/tty-auth` would hand that ttyd to whoever passes the login.
 
 ### Two keys
 

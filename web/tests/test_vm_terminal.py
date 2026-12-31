@@ -24,6 +24,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from sala_web import owner as OW
+from sala_web import shelllink as SL
 from sala_web import tmuxio as T
 from sala_web import ttyd as TY
 from sala_web import vmhosts as VM
@@ -50,6 +51,14 @@ ORIGIN = {"origin": "https://testserver"}
 NOWHERE = "https://127.0.0.1:1"
 PAGE = b"<!DOCTYPE html><html><head><title>ttyd - Terminal</title></head><body><script>page()</script></body></html>"
 NODE = shutil.which("node")
+HAS_SALA = SL.has_sala      # as it is: test_front.configure stands in for it
+
+
+def a_session_machine(monkeypatch, app):
+    """The two machines of a test share one environment, the page server's settings with it: `app` is the other one."""
+    real = SL.no_local_shell
+    monkeypatch.setattr(SL, "no_local_shell", lambda settings: settings is not app.state.settings and real(settings))
+    return app
 
 
 def until(true, seconds: float = 5.0) -> None:
@@ -394,7 +403,7 @@ def test_a_send_nobody_reads_cannot_keep_a_terminal_open(monkeypatch):
 @pytest.fixture
 def linked(tmp_path, monkeypatch, certificate, ttyd, tmux, switched_on):
     """A session machine that serves its shell, and the settings of the page server that opens it."""
-    with serving(make_app(tmp_path / "vm", []), certificate) as url:
+    with serving(a_session_machine(monkeypatch, make_app(tmp_path / "vm", [])), certificate) as url:
         configure(tmp_path, monkeypatch, certificate, vm_a=url)
         monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
         yield url
@@ -620,11 +629,10 @@ def test_the_socket_is_the_page_s_own_origin_s_alone(server, ttyd, headers):
 def test_the_page_is_told_of_the_shell_s_host_only_when_one_is_set(tmp_path, monkeypatch, certificate, here):
     linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE)
     plain = here.get("/api/config").json()
-    assert "shellHost" not in plain and "noOwnSessions" not in plain
+    assert "shellHost" not in plain and "noLocalShell" not in plain
     monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
-    monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
     told = here.get("/api/config").json()
-    assert told["shellHost"] == "vm-a" and told["noOwnSessions"] is True
+    assert told["shellHost"] == "vm-a" and told["noLocalShell"] is True
 
 
 @pytest.mark.parametrize("named", [None, OTHER], ids=["unset", "another-address"])
@@ -807,7 +815,7 @@ def test_a_terminal_whose_window_sizes_cannot_be_read_is_not_opened(session_side
 def linked_sessions(tmp_path, monkeypatch, certificate, ttyd, tmux, switched_on):
     monkeypatch.delenv("SALA_PEER_SHELL")
     monkeypatch.setenv("SALA_PEER_TERMINAL", "on")
-    with serving(make_app(tmp_path / "vm", [(SID, "words")]), certificate) as url:
+    with serving(a_session_machine(monkeypatch, make_app(tmp_path / "vm", [(SID, "words")])), certificate) as url:
         configure(tmp_path, monkeypatch, certificate, vm_a=url)
         monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-a")
         yield url
@@ -1127,6 +1135,47 @@ const shellKeys = { hookCtrl() {} };
     assert got == [[True, local], [True, far], [False, far], [True, local], [True, far], [True, far]]
 
 
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_drawer_opens_nothing_on_a_server_with_no_shell_of_its_own():
+    src = (STATIC / "app.js").read_text()
+    start = src.index("async function ensureShellFrame() {")
+    fn = src[start:src.index("\n}\n", start) + 3]
+    got = node("""
+const state = { shellHost: "", noLocalShell: true };
+const shell = { open: true, seq: 0 };
+const shown = [], asked = [];
+const shellHost = { querySelector: () => null, replaceChildren: (f) => { shown.push(f.text); } };
+const el = (tag, attrs) => attrs;
+const tl = (key) => key;
+const apiFetch = async (url) => { asked.push(url); };
+""" + fn + """
+ensureShellFrame().then(() => console.log(JSON.stringify({ shown, asked })));
+""")
+    assert got == {"shown": ["app.shell.none"], "asked": []}
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.parametrize("answer", ["null", "{ shellSession: 'sala-shell', noLocalShell: true }"],
+                         ids=["no-config", "no-shell"])
+def test_the_full_size_page_opens_nothing_without_a_shell_to_open(answer):
+    src = (STATIC / "terminal.js").read_text()
+    body = src[src.index("(async function () {"):]
+    got = node("""
+const answer = """ + answer + """;
+const shown = [], asked = [];
+const location = { search: "?arg=sala-shell" };
+const document = { baseURI: "https://page.test/", getElementById: () => ({ append: (e) => shown.push(e.textContent) }),
+  createElement: () => ({ style: {} }) };
+const fetch = async (url) => { asked.push(url);
+  if (!answer) throw new Error("no network");
+  return { ok: true, json: async () => answer }; };
+const tl = (key) => key;
+""" + body + """
+setTimeout(() => console.log(JSON.stringify({ shown, asked })), 20);
+""")
+    assert got == {"shown": ["app.shell.none"], "asked": ["api/config"]}
+
+
 def test_a_linked_terminal_s_frame_is_never_let_read_the_clipboard():
     for name, frames in (("app.js", 2), ("terminal.js", 1)):      # the Terminal tab and the drawer; the full-size page
         src = (STATIC / name).read_text()
@@ -1155,3 +1204,66 @@ console.log(JSON.stringify(out));
 """)
     assert got == {"on": "https://page.test/sessions/vm-term/vm-a/ab-1/", "other": "", "asleep": "", "gone": "",
                    "unnamed": "", "member": ""}
+
+
+# ---------------------------------------------------------------- a server with no shell of its own
+
+LINKED_ONLY = ("vm-hosts", "terminal-hosts", "peers-file")
+
+
+def page_server(tmp_path, monkeypatch, certificate, case: str, sala: str) -> None:
+    """The settings of a server whose own sala, when it has one, is at `sala`."""
+    monkeypatch.setenv("HOME", str(tmp_path))      # spawn.resolve_cmd also looks in the home directory
+    monkeypatch.setenv("SALA_WEB_SALA_CMD", sala)
+    if case == "no-own-sessions":
+        monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
+    elif case == "shell-host":
+        monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
+    elif case == "vm-hosts":
+        monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    elif case == "terminal-hosts":
+        monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-a")
+    elif case == "peers-file":
+        monkeypatch.setenv("SALA_PEERS_FILE", str(tmp_path / "peers.json"))
+
+
+def local_shell(client) -> list[int]:
+    return [client.post("/api/shell/open", json={}).status_code,
+            client.post("/api/shell/keys", json={"key": "Enter"}).status_code,
+            client.post("/api/shell/keylog", json=[]).status_code,
+            client.get("/api/tty-auth").status_code]
+
+
+@pytest.mark.parametrize("case", ["no-own-sessions", "shell-host", *LINKED_ONLY])
+def test_a_page_server_gives_no_shell_of_its_own(tmp_path, monkeypatch, certificate, tmux, request, case):
+    page_server(tmp_path, monkeypatch, certificate, case, "no-such-sala-anywhere")
+    here = request.getfixturevalue("here")
+    assert local_shell(here) == [403, 403, 403, 403]
+    assert ("ensure",) not in tmux and not any(a[0] == "send-keys" for a in tmux)   # its start made none
+    assert here.get("/api/config").json()["noLocalShell"] is True
+
+
+@pytest.mark.parametrize("linked_hosts", [True, False], ids=["linked", "alone"])
+def test_a_machine_with_a_sala_keeps_its_own_shell(tmp_path, monkeypatch, certificate, tmux, request, linked_hosts):
+    sala = tmp_path / "sala"
+    sala.write_text("#!/bin/sh\n")
+    sala.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SALA_WEB_SALA_CMD", str(sala))
+    if linked_hosts:
+        linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE)
+        monkeypatch.setattr(SL, "has_sala", HAS_SALA)
+    here = request.getfixturevalue("here")
+    assert local_shell(here) == [200, 200, 200, 204]
+    assert "noLocalShell" not in here.get("/api/config").json()
+
+
+@pytest.mark.parametrize("path", [SHELL, THEIRS, f"/api/s/{os.getpid()}/tty?sid={SID}"],
+                         ids=["shell", "session", "text"])
+def test_a_page_server_serves_no_terminal_of_its_own_to_a_peer(tmp_path, ttyd, tmux, switched_on, monkeypatch, path):
+    monkeypatch.setenv("SALA_PEER_TERMINAL", "on")
+    monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
+    client = TestClient(make_app(tmp_path / "vm", [(SID, "words")]))
+    closed(client, path, KEYED)
+    assert ttyd.sockets == [] and tmux == []
+

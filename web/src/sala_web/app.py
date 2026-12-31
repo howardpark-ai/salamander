@@ -509,7 +509,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
                 "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
                 **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {}),
-                **linked}
+                **linked, **({"noLocalShell": True} if await run_in_threadpool(SL.no_local_shell, settings) else {})}
 
     async def page_version(request: Request) -> Response:
         # the versions of the files THIS server draws the page from: an open page compares them with what it loaded (a SCREEN route, sides.py)
@@ -834,6 +834,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def tty_auth(request: Request) -> Response:
+        if await run_in_threadpool(SL.no_local_shell, settings):    # the proxy's ttyd is this machine's shell
+            return _err(403, "this server has no shell of its own", code="noShell")
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     async def put_account_name(request: Request) -> Response:
@@ -1138,6 +1140,8 @@ async def bring_up_shell(settings: Settings) -> None:
     never stops the app. With no tmux server nothing is made (making the session would start a bare server ahead of sala's
     own restore); the full-size page then asks for the session itself (terminal.js, POST api/shell/open)."""
     try:
+        if SL.no_local_shell(settings):
+            return
         if not await asyncio.wait_for(T.server_running(settings), SHELL_START_WAIT):
             return
         await asyncio.wait_for(T.ensure_shell_session(settings), SHELL_START_WAIT)

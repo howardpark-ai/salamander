@@ -7,16 +7,21 @@ view, in place of the text one. Each must be in SALA_VM_CHAT_HOSTS too; a machin
 A name in either counts only while this server would open a terminal there: a chat host over a loopback peer.
 Both terminals are for one reader, this server's signed-in admin whose address SALA_PEER_ADMIN_EMAIL names (admin()),
 and nobody else is told of them.
-SALA_NO_OWN_SESSIONS hides the cards that count only this server.
+no_local_shell() says whether this server has no shell of its own: it draws the page for other machines
+(SALA_SHELL_HOST or SALA_NO_OWN_SESSIONS is set, or linked machines are configured and it has no sala).
+Then no route here opens, types into or attaches a terminal of this machine. The linked machines' terminals
+are not touched by it.
 All are off unless set, and then nothing changes."""
 
 from __future__ import annotations
 
+import shutil
 from typing import cast
 
 from starlette.requests import HTTPConnection, Request
 
 from . import peers as PR
+from . import spawn as SP
 from . import vmhosts as VM
 from .config import sala_setting
 from .peer_guard import admin_address, is_peer
@@ -55,6 +60,22 @@ def admin(owners, conn: HTTPConnection) -> str | None:
     return user if user and admin_address(user) else None
 
 
+def has_sala(cmd: list[str]) -> bool:
+    """The sala the app would run (spawn.resolve_cmd) is there to run."""
+    found = SP.resolve_cmd(cmd)
+    return bool(found) and shutil.which(found[0]) is not None
+
+
+def no_local_shell(settings) -> bool:
+    """True on a server that has no shell of its own (the module's first lines). Any doubt about a switch's word counts
+    as set. Reads sala's config."""
+    no_own = sala_setting(NO_OWN_ENV).strip().lower() not in ("", "0", "false", "off", "no")
+    if no_own or sala_setting(HOST_ENV).strip():
+        return True
+    linked = any(sala_setting(name).strip() for name in (VM.CHAT_ENV, TERMINALS_ENV, VM.FILE_ENV))
+    return linked and not has_sala(settings.sala_cmd)
+
+
 def page_config() -> dict:
     """What api/config adds, before for_reader(); no key for a setting that is off. Reads the peers file."""
     out: dict = {}
@@ -62,8 +83,6 @@ def page_config() -> dict:
         out["shellHost"] = host
     if hosts := terminal_hosts():
         out["vmTerminalHosts"] = sorted(hosts)
-    if sala_setting(NO_OWN_ENV).strip().lower() in ("1", "true", "on", "yes"):
-        out["noOwnSessions"] = True
     return out
 
 

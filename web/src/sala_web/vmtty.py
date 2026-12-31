@@ -255,7 +255,8 @@ class Door:
             path = scope["path"].removeprefix(scope.get("root_path", ""))
             # PeerGuard marks a peer's request here once it has checked shell_allowed or terminal_allowed
             if (scope["type"] == "websocket" and is_peer(scope) and scope.get(ADMIN_MARK) is True
-                    and (theirs := linked_terminal(path))):
+                    and (theirs := linked_terminal(path))
+                    and not await run_in_threadpool(SL.no_local_shell, self.settings)):
                 await self._from_peer(WebSocket(scope, receive, send), *theirs)
                 return
             if (asked := _asked(scope, path)) is not None:
