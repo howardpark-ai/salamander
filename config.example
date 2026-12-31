@@ -639,7 +639,6 @@
                                  #   haiku, or a model of spend.py's price table) picks the price row, an entry with none is counted and not priced. Empty: "not connected"
 #SALA_BEDROCK_SM_ACCOUNT=        # the account id that completes a bare profile id into its ARN (an entry that is a whole ARN needs none); the metric query itself sends only the bare id, as CloudWatch records it
 #SALA_BEDROCK_SM_REGION=ap-northeast-2   # the region the metrics are in
-#SALA_BEDROCK_SM_DAILY_TOKENS=10000000   # the marker on the card's bar: tokens a day, input plus output, all profiles
 #SALA_BEDROCK_SM_LABEL=Bedrock key   # the name on the card's pill
 #SALA_BEDROCK_SM_AWS_CMD=        # the aws command (the AWS CLI). Empty (the default): the one on PATH, else ~/.local/bin/aws
 #BRIEFING_TZ=UTC                 # the time zone the digests show their times in (an IANA name such as Europe/Paris, or UTC). Unset, empty or not a

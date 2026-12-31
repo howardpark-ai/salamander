@@ -2,7 +2,7 @@
 OutputTokenCount, CacheReadInputTokenCount and CacheWriteInputTokenCount, dimension ModelId = the BARE id of an application inference profile), for
 today, this week, last week, this month and last month, per model and in total, with the dollars as an ESTIMATE at the list prices of spend.py (the
 one price table: nothing here copies a price; CloudWatch has one cache write counter and does not say 5 minutes or 1 hour, so it is priced at the
-5 minute rate) and a marker at a daily token line.
+5 minute rate).
 
 The same read also gives the bedrock LANE card its counts (LaneCounts): the ModelId is then each of the lane's pinned base model ids
 (SALA_LANE_BEDROCK_OPUS_MODEL, _SONNET_MODEL, _HAIKU_MODEL) and every other priced model's global id (lane_profiles), so a model the lane
@@ -22,7 +22,6 @@ ask (sala_setting: the environment, else sala's config file), so a change needs 
                                 sends only the id after the last "/" (CloudWatch records a profile under its bare id, and an ARN reads 0), so the
                                 account no longer reaches CloudWatch (an entry that is already an ARN needs none)
   SALA_BEDROCK_SM_REGION        the region of the metrics, default ap-northeast-2
-  SALA_BEDROCK_SM_DAILY_TOKENS  the marker, tokens a day (input plus output, every profile), default 10000000
   SALA_BEDROCK_SM_LABEL         the name on the card, default "Bedrock key"
   SALA_BEDROCK_SM_AWS_CMD       the aws command, default the one on PATH, else ~/.local/bin/aws
 
@@ -59,7 +58,6 @@ TTL = 300.0              # one read per 5 minutes however many pages ask
 ERROR_RETRY = 60.0       # a read that failed is tried again a minute later
 TIMEOUT = 30             # seconds the aws command may take
 DEFAULT_REGION = "ap-northeast-2"
-DEFAULT_LINE = 10_000_000
 DEFAULT_LABEL = "Bedrock key"
 LANE_MODEL_SETTINGS = {"opus": ("SALA_LANE_BEDROCK_OPUS_MODEL", "global.anthropic.claude-opus-5-5"),
                        "sonnet": ("SALA_LANE_BEDROCK_SONNET_MODEL", "global.anthropic.claude-sonnet-5-5"),
@@ -100,17 +98,12 @@ def settings() -> dict:
     label = sala_setting("SALA_BEDROCK_SM_LABEL").strip() or DEFAULT_LABEL
     if state == "dormant":
         return {"on": True, "dormant": True, "label": label}
-    try:
-        line = int(sala_setting("SALA_BEDROCK_SM_DAILY_TOKENS") or DEFAULT_LINE)
-    except ValueError:
-        line = DEFAULT_LINE
     return {
         "on": True,
         "label": label,
         **connection(),
         "profiles": sala_setting("SALA_BEDROCK_SM_PROFILES"),
         "account": sala_setting("SALA_BEDROCK_SM_ACCOUNT").strip(),
-        "line": line if line > 0 else DEFAULT_LINE,
     }
 
 
