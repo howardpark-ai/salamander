@@ -1119,13 +1119,13 @@ function bedrockCardBody(a) {
   const state = a.state;
   // the chip is the key's state (SALA_BEDROCK_SM_CARD: active or dormant), ranking the card and counting it
   // in the phone strip as for any lane;
-  // a reading problem is its own word beside it, never the chip
+  // a reading problem is its own word on the line under the head, never the chip
   const end = span("q-head-end", "");
-  if (state === "not_connected") end.append(span("bk-read", tl("ov.bk.chip.notConnected")));
-  if (state === "cant_read") end.append(span("bk-read bk-read-error", tl("ov.bk.chip.cantRead")));
   end.append(laneChip(state === "dormant" || state === "pending" ? state : "active"));
   head.append(end);
   card.append(head);
+  if (state === "not_connected") card.append(div("bk-read", tl("ov.bk.chip.notConnected")));
+  if (state === "cant_read") card.append(div("bk-read bk-read-error", tl("ov.bk.chip.cantRead")));
   if (state === "dormant") {   // head only: a setting carries no reason or day for a dormant line, and there is no reading to date
     card.classList.add("q-dormant");
     return card;

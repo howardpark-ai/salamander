@@ -44,7 +44,7 @@ SHOT = """(() => { const c = document.querySelector('%s'); if (!c) return null;
   const q = (s) => [...c.querySelectorAll(s)].map((x) => x.textContent.trim());
   const fill = c.querySelector('.q-fill'), mark = c.querySelector('.line-mark'), bar = c.querySelector('.line-bar');
   return { cls: c.className, bad, right: cr.right, docScroll: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth,
-    pills: q('.q-head .sp-pill:not(.lane-chip)'), reads: q('.q-head .bk-read'), chips: q('.q-head .lane-chip'), chipCls: (c.querySelector('.q-head .lane-chip') || {}).className || '',
+    pills: q('.q-head .sp-pill:not(.lane-chip)'), reads: q('.bk-read'), chips: q('.q-head .lane-chip'), chipCls: (c.querySelector('.q-head .lane-chip') || {}).className || '',
     tag: q('.tmp-tag'), heads: q('.s-h'), names: q('.s-name'), usd: q('.s-usd'), inout: q('.s-in'), est: q('.s-est'), notice: q('.q-dormant-line'),
     sets: q('.set-row'), warn: q('.c-warn'), strip: q('.l-strip'), text: c.textContent, warning: !!c.querySelector('.line-row.warning'),
     markLeft: mark ? parseFloat(mark.style.left) : null, fillWidth: fill ? parseFloat(fill.style.width) : null,
