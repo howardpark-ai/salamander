@@ -962,3 +962,36 @@ def test_a_vm_thread_with_no_list_of_messages_is_still_answered(hostile, here, m
     hostile.body = json.dumps({"session": "ada", "messages": messages}).encode()
     r = here.get("/api/chat/thread")
     assert (r.status_code, r.json()["cards"]) == (200, {})
+
+
+def _reply(words: str) -> dict:
+    return {"role": "assistant", "blocks": [{"kind": "text", "text": words}]}
+
+
+def test_one_answer_is_read_for_links_up_to_a_budget_newest_first(monkeypatch):
+    seen: list[int] = []
+
+    def cards(words, host):
+        seen.append(len(words))
+        return [{"url": "/mockup/1"}] if "/mockup/" in words else []
+
+    monkeypatch.setattr(FR.CP, "cards", cards)
+    msgs = [_reply("/mockup/1 " + "x" * 32000) for _ in range(50)]
+    got = FR.carded({"messages": msgs}, "vm-a")["messages"]
+    assert sum(seen) <= FR.CARD_ANSWER_MAX and len(seen) == 3
+    assert got[-1].get("cards") == [{"url": "/mockup/1"}]
+
+
+def test_a_reply_with_no_address_a_card_comes_from_costs_no_budget(monkeypatch):
+    seen: list[int] = []
+
+    def cards(words, host):
+        seen.append(len(words))
+        return [{"url": "/mockup/2"}] if "/mockup/2" in words else []
+
+    monkeypatch.setattr(FR.CP, "cards", cards)
+    old = _reply("/mockup/2 " + "y" * 100)
+    msgs = [old] + [_reply("z" * 32000) for _ in range(50)]
+    got = FR.carded({"messages": msgs}, "vm-a")["messages"]
+    assert got[0].get("cards") == [{"url": "/mockup/2"}]
+    assert seen == [len("/mockup/2 " + "y" * 100)]

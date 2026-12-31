@@ -59,6 +59,7 @@ _IMAGE = re.compile(r"api/(?:image|file-image|md-image|upload-image|upload)/[A-Z
 _ID_KEYS = ("id", "renamedTo", "sessionId", "agentId", "session")
 _SSE_EVENT = re.compile(r"(?:event|id): ?[A-Za-z0-9_.:-]{0,128}|retry: ?[0-9]{1,9}")
 CARD_TEXT_MAX = 32000   # of a reply's words read for links, so one reply costs the event loop a bounded time
+CARD_ANSWER_MAX = 96000   # and of one answer's replies together: many shaped replies cannot add up to a long stall
 _CHAT_READS = {"/api/s/{pid:int}/transcript", "/api/s/{pid:int}/stream"}   # carry cards for the chat session alone
 
 
@@ -115,14 +116,20 @@ def carded(doc: dict, host: str) -> dict:
     msgs = doc.get("messages")
     if not isinstance(msgs, list):
         return doc
-    out = []
-    for m in msgs:
-        if isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("blocks"), list):
-            words = "\n".join(b["text"] for b in m["blocks"]
-                              if isinstance(b, dict) and b.get("kind") == "text" and isinstance(b.get("text"), str))
-            if found := CP.cards(words[:CARD_TEXT_MAX], host):
-                m = {**m, "cards": found}
-        out.append(m)
+    out, left = list(msgs), CARD_ANSWER_MAX
+    for i in range(len(msgs) - 1, -1, -1):      # newest first: the budget goes to what is read now
+        m = msgs[i]
+        if not (isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("blocks"), list)):
+            continue
+        words = "\n".join(b["text"] for b in m["blocks"]
+                          if isinstance(b, dict) and b.get("kind") == "text"
+                          and isinstance(b.get("text"), str))[:CARD_TEXT_MAX]
+        # a card comes from a mockup path or a claude.ai address only: other replies cost nothing
+        if ("/mockup/" not in words and "claude.ai" not in words) or len(words) > left:
+            continue
+        left -= len(words)
+        if found := CP.cards(words, host):
+            out[i] = {**m, "cards": found}
     return {**doc, "messages": out}
 
 
