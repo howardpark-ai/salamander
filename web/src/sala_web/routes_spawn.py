@@ -229,6 +229,8 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
 
         if _cross_origin(request):
             return no(403, "cross-origin request refused")
+        if here := await refused_here():   # a start for a linked machine never gets here (front.py forwards it)
+            return done(here, "refused")
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
             return no(415, "a start takes application/json")
         raw = bytearray()

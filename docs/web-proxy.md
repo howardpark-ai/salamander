@@ -566,7 +566,7 @@ looked for as sala-web runs it. A checkout at `~/salamander` counts as a `sala`,
 With linked machines configured and `SALA_NO_OWN_SESSIONS` unset, sala-web logs one warning when it starts; set it to `0` on a machine
 with sessions of its own to say so.
 
-It then refuses `POST /api/spawn` and `POST /api/wake` for itself (a wake for a linked machine is forwarded as before),
+It then refuses `POST /api/spawn`, `POST /api/start` and `POST /api/wake` for itself (a start or a wake for a linked machine is forwarded),
 `POST /api/shell/open`, `/api/shell/keys` and `/api/shell/keylog`, `GET /api/tty-auth`, and the peer sockets
 `/api/shell/tty`, `/api/session/tty/{sid}` and `/api/s/{pid}/tty`, and makes no shell session when it starts. The page says that no
 terminal was opened. The linked machines' terminals are not touched.

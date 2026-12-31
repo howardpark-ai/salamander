@@ -1242,10 +1242,11 @@ def ran(monkeypatch) -> list[list[str]]:
 
 
 def sessions_here(client) -> list[tuple[int, str | None]]:
-    """A start and a wake on this server: the status and the refusal's code."""
+    """Both starts and a wake on this server: the status and the refusal's code."""
     spawn = client.post("/api/spawn", json={})
+    start = client.post("/api/start", json={})
     wake = client.post("/api/wake", json={"name": "sleepy", "how": "button"})
-    return [(r.status_code, r.json().get("code")) for r in (spawn, wake)]
+    return [(r.status_code, r.json().get("code")) for r in (spawn, start, wake)]
 
 
 def local_shell(client) -> list[int]:
@@ -1261,7 +1262,7 @@ def test_a_page_server_gives_no_shell_of_its_own(tmp_path, monkeypatch, certific
     here = request.getfixturevalue("here")
     asked = ran(monkeypatch)
     assert local_shell(here) == [403, 403, 403, 403]
-    assert sessions_here(here) == [(403, "noShell"), (403, "noShell")] and asked == []
+    assert sessions_here(here) == [(403, "noShell")] * 3 and asked == []
     assert ("ensure",) not in tmux and not any(a[0] == "send-keys" for a in tmux)   # its start made none
     assert here.get("/api/config").json()["noLocalShell"] is True
 
@@ -1278,7 +1279,8 @@ def test_a_machine_with_a_sala_keeps_its_own_shell(tmp_path, monkeypatch, certif
         monkeypatch.setattr(SL, "has_sala", HAS_SALA)
     here = request.getfixturevalue("here")
     assert local_shell(here) == [200, 200, 200, 204]
-    assert sessions_here(here) == [(400, None), (200, "awake")]     # both reach their handlers: empty form, awake name
+    # each reaches its handler: an empty form, an empty start, an awake name
+    assert sessions_here(here) == [(400, None), (400, "refused"), (200, "awake")]
     assert "noLocalShell" not in here.get("/api/config").json()
 
 

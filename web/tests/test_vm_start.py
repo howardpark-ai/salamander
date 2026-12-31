@@ -16,6 +16,7 @@ from starlette.testclient import TestClient
 
 from helpers_new_session import (  # noqa: F401  (fixtures)
     OP, ROWS_LOADED, click, open_page, pick, sala, set_scope, set_value, wait_for, wait_state)
+from sala_web import shelllink as SL
 from sala_web import vmhosts as VM
 from test_front import configure, serving
 from test_peers import ADDRESS, KEYED, OTHER, SID, certificate, clean, make_app  # noqa: F401  (fixtures)
@@ -205,6 +206,40 @@ def test_a_request_naming_a_host_never_starts_here(two, monkeypatch):
     monkeypatch.delenv("SALA_VM_CHAT_HOSTS")   # nothing is forwarded now
     assert post(client).status_code == 404
     assert not spawns(seen)
+
+
+def pages_only(monkeypatch, tmp_path):
+    """The page's machine has no sessions of its own. The VM shares this process's environment and keeps its own."""
+    monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
+    real = SL.no_local_shell
+    monkeypatch.setattr(SL, "no_local_shell",
+                        lambda settings: not settings.claude_dir.is_relative_to(tmp_path / "vm") and real(settings))
+
+
+def test_a_page_server_starts_in_the_vm_and_never_on_itself(two, tmp_path, monkeypatch):
+    client, _, seen = two
+    pages_only(monkeypatch, tmp_path)
+    r = client.post("/api/start", json=OK)
+    assert (r.status_code, r.json()["code"]) == (403, "noShell"), r.text
+    for host in ("gone", "", "vm-a&host=vm-a"):
+        assert client.post(f"/api/start?host={host}", json=OK).status_code == 404, host
+    assert not calls(seen)
+    assert post(client).status_code == 200
+    assert len(spawns(seen)) == 1
+    monkeypatch.delenv("SALA_VM_CHAT_HOSTS")   # nothing is forwarded now
+    assert post(client).status_code == 404
+    assert len(spawns(seen)) == 1
+
+
+def test_a_machine_with_no_shell_of_its_own_takes_no_start_from_a_peer(two, monkeypatch, caplog):
+    _, url, seen = two
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
+    r = ask_vm(url)
+    assert (r.status_code, r.json()["code"]) == (403, "noShell"), r.text
+    assert not calls(seen)
+    [line] = start_lines(caplog)
+    assert "outcome=refused" in line
 
 
 def test_the_start_s_state_comes_back_from_the_vm(two, tmp_path):
