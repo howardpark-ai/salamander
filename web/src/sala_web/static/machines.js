@@ -118,16 +118,34 @@ function metric(h, kind) {
     m.wait ? el("div", { class: "mc-peak", text: tl("mc.hl.peakWait", { pct: Math.round(m.wait[1]), time: when(m.wait[0]) }) }) : null,
     el("div", { class: "mc-ax" }, el("span", { text: tl("mc.hl.from") }), el("span", { text: tl("mc.hl.now") })));
 }
-function healthBlock(h) {
+/* why a version or a figure is missing (machines.py `why`) */
+const whyText = (what, code) => (code === "none_here" ? tl(what === "figures" ? "mc.why.notMeasured" : "mc.why.notInstalled")
+  : code === "unreachable" ? tl("mc.why.unreachable") : code === "no_login" ? tl("mc.why.noLogin") : code === "error" ? tl("mc.why.error")
+ : tl("mc.why.noReading"));
+/* one line for claude and sala where the reason is the same */
+function whyLines(why) {
+  const keys = ["claude", "sala"].filter((k) => why[k]);
+  const groups = keys.length === 2 && why.claude === why.sala ? [keys] : keys.map((k) => [k]);
+  return groups.map((g) => el("div", { class: "mc-nr", "data-why": g.join(" "), text: tl("mc.why.line", { what: g.join(", "), why: whyText("versions", why[g[0]]) }) }));
+}
+/* the last figure with its time, under a graph whose last reading is older than three samples */
+const OLD_FIGURE_S = 900;
+function lastFigure(h) {
+  const p = h.points[h.points.length - 1];
+  return h.to - p[0] <= OLD_FIGURE_S ? null
+    : el("div", { class: "mc-peak mc-last", text: tl("mc.hl.lastFigure", { cpu: Math.round(p[1]), mem: Math.round(p[3]), when: whenText(p[0]) }) });
+}
+function healthBlock(h, why) {
   if (window.SalaMoving?.has("graphs")) return window.SalaMoving.note("mc-hl");
-  if (!h) return el("div", { class: "mc-hl mc-hl-none", text: tl("mc.hl.none") });
+  if (!h) return el("div", { class: "mc-hl mc-hl-none", "data-why": "figures", text: tl("mc.why.figures", { why: whyText("figures", why) }) });
   return el("div", { class: "mc-hl" },
     el("div", { class: "mc-hlh" }, el("span", { text: tl("mc.hl.title") }),
       h.side === "wsl" ? el("span", { class: "mc-side", text: tl("mc.hl.wsl") }) : null,
       expEl("mc.hl.tipUse", "mc.hl.tipWait", "mc.hl.tipRule", "mc.hl.tipGap", ...(h.side === "wsl" ? ["mc.hl.tipWsl"] : []))),
     el("div", { class: "mc-key" }, el("span", { class: "mc-k-use", text: tl("mc.hl.keyUse") }), el("span", { class: "mc-k-wait", text: tl("mc.hl.keyWait") }),
       el("span", { class: "mc-k-over", text: tl("mc.hl.keyOver") })),
-    el("div", { class: "mc-ms" }, metric(h, "cpu"), metric(h, "mem")));
+    el("div", { class: "mc-ms" }, metric(h, "cpu"), metric(h, "mem")),
+    lastFigure(h));
 }
 /* ---------- the owner's order of the cards (api/prefs machineOrder, card names; the server answers the cards in it) ---------- */
 /* A card moves by its title row: a mouse or pen press, a long press on a phone, or the up and down arrow keys with the row focused.
@@ -221,12 +239,16 @@ function headRow(c, card, fixed) {
 const unseenLine = (at) => el("div", { class: "mc-unseen", text: tl("mc.fold.since", { date: DAY.format(new Date(at * 1000)) }) });
 function machineCard(c) {
   const follow = followWords(c.follow);
-  const short = !c.rows.length && !c.alerts.length && !c.health;   // nothing recorded: the card is one short row
+  const why = c.why || {};
+  const rows = c.rows.filter((r) => r.version || !["claude", "claude code", "sala"].includes(r.package.toLowerCase()));
+  const short = !rows.length && !c.alerts.length && !c.health;   // nothing recorded: the card is one short row
   const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : "") + (short ? " mc-short" : ""), "data-machine": c.name },
-    ...(c.rows.length ? c.rows.map(versionRow) : [el("div", { class: "mc-nr", text: tl("mc.row.none") })]),
+    ...rows.map(versionRow),
+    ...whyLines(why),
+    c.readAt ? el("div", { class: "mc-nr mc-readat", text: tl("mc.why.readAt", { when: whenText(c.readAt) }) }) : null,
     ...c.alerts.map(failLine),
     el("div", { class: "mc-fl", title: follow.tip || null, text: follow.text }),
-    healthBlock(c.health));
+    c.figures === false ? null : healthBlock(c.health, why.figures));
   if (c.unseen != null) card.append(unseenLine(c.unseen));
   card.prepend(headRow(c, card, c.unseen != null));
   return card;
@@ -300,6 +322,7 @@ async function load() {
     const d = await r.json();
     if (seq !== mc.seq) return;
     mc.data = d; mc.error = null; mc.readAt = performance.now();
+    if (d.refreshing) setTimeout(() => { if (mc.active && seq === mc.seq) load(); }, 3000);   // another host's answer is on its way
   } catch (e) {
     if (seq !== mc.seq) return;
     mc.error = { status: e && e.status, detail: e && e.message ? e.message : String(e) };   // the last answer stays on screen

@@ -265,15 +265,9 @@ def test_the_first_ask_is_pending_until_the_read_lands(fake, clock, tmp_path):
     assert first["state"] == "pending" and second["state"] == "ok"
 
 
-# ── the marker ───────────────────────────────────────────────────────────────
-def test_the_threshold_is_a_setting_with_a_default_of_ten_million(fake, clock, monkeypatch, tmp_path):
+# ── the label ────────────────────────────────────────────────────────────────
+def test_the_label_is_a_setting(fake, clock, monkeypatch, tmp_path):
     card, _ = card_at(tmp_path, kst(2026, 12, 15, 10))
-    assert ask(card)["line"] == 10_000_000
-    monkeypatch.setenv("SALA_BEDROCK_SM_DAILY_TOKENS", "2500000")
-    assert ask(card)["line"] == 2_500_000
-    for bad in ("many", "0", "-5"):
-        monkeypatch.setenv("SALA_BEDROCK_SM_DAILY_TOKENS", bad)
-        assert ask(card)["line"] == 10_000_000
     monkeypatch.setenv("SALA_BEDROCK_SM_LABEL", "Key B")
     assert ask(card)["label"] == "Key B"
     monkeypatch.delenv("SALA_BEDROCK_SM_LABEL")

@@ -90,6 +90,8 @@ EXCHANGED = {
 # 2: a session is started from the other machine's page
 EXCHANGED[2] = {**EXCHANGED[1], "chat": EXCHANGED[1]["chat"] | {"POST /api/start json write since 2",
                                                                 "GET /api/start json since 2"}}
+# 3: the machine readings are read with the key alone (since 3; an older side refuses the route whole)
+EXCHANGED[3] = {**EXCHANGED[2], "key alone": EXCHANGED[2]["key alone"] | {"GET /api/machine-readings"}}
 
 
 def exchanged() -> dict:

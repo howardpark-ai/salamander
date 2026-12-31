@@ -101,8 +101,8 @@ def test_the_machines_page_shows_the_cards_and_the_age_and_has_no_control_in_it(
     assert by["beta-box"]["rows"] == [["claude code", "2.1.2", "→ 2.1.5"]] and by["beta-box"]["last"] == "updates itself"
     assert by["eps-host"]["last"] == "follows alpha-box · last 10:43" and by["zeta-host"]["last"] == "follows alpha-box"
     assert by["delta-box"]["rows"] == [["claude code", "2.1.5", "offline"]] and by["gamma-box"]["rows"] == []
-    assert by["gamma-box"]["missing"] == ["versions not reported"] and by["gamma-box"]["last"] == "update method not reported"
-    assert by["beta-box"]["missing"] == []
+    assert by["gamma-box"]["missing"] == ["claude, sala: no reading of this machine"] and by["gamma-box"]["last"] == "update method not reported"
+    assert by["beta-box"]["missing"] == ["sala: no reading of this machine"]
     # a failed update or setup is a line inside its card and marks the card; the others are not marked
     assert by["beta-box"]["bad"] and by["beta-box"]["fails"] == ["setup failed ✗ step 4", "update failed ✗ claude code 2.1.2"]
     assert [c["name"] for c in m["cards"] if c["bad"]] == ["beta-box"]

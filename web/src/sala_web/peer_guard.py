@@ -82,7 +82,7 @@ SHELL_ENV = "SALA_PEER_SHELL"  # the Shell drawer of another machine's page, for
 TERMINAL_ENV = "SALA_PEER_TERMINAL"  # a full terminal on a session for that admin (SESSION_TTY); off unless set
 LIST_LOG_EVERY_S = 300  # the session list and the events are polled: one line per source and key in this long
 # logged once per LIST_LOG_EVERY_S
-POLLED = (("GET", "/api/sessions"), EVENTS, ("GET", "/api/usage-limits"))
+POLLED = (("GET", "/api/sessions"), EVENTS, ("GET", "/api/usage-limits"), ("GET", "/api/machine-readings"))
 TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
 # a message that opens with one of these is a command of the program and not words to the session: a shell command, a
 # settings command, a memory write, a task sent elsewhere. On a later line it is plain text, so the start alone is
@@ -109,6 +109,7 @@ ALLOWED = frozenset(
         ("GET", "/api/retired/{ref}/transcript"),  # a retired session's
         ("GET", "/api/chat/thread"),  # the chat session's thread
         ("GET", "/api/usage-limits"),  # the subscription lanes' limits as last read here (usagelimits.py)
+        ("GET", "/api/machine-readings"),  # this host's machine readings file, cut to fixed fields (machinepeers.py)
     }
 )
 
@@ -122,6 +123,7 @@ READ_ONLY: dict[tuple[str, str], tuple[str, ...]] = {
     ("GET", "/api/sleeping/{name}/transcript"): _PAGE,
     ("GET", "/api/s/{pid:int}/dialog"): (),  # the question a session waits on
     ("GET", "/api/usage-limits"): (),
+    ("GET", "/api/machine-readings"): (),
 }
 
 

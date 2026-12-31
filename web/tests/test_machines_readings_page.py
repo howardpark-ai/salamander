@@ -289,3 +289,97 @@ def test_an_old_or_unread_readings_file_is_one_line_above_the_cards(served, brow
             "the line about unread readings",
         )
         assert browser.evaluate(LINE)["text"] == "Could not read the machine readings."
+
+
+# ---- why a card has no version or figure, and a machine with no CPU or memory part ------------------------------
+
+UNREACHED = dict.fromkeys(("online", "versions", "cpu", "mem"), "unreachable")
+
+
+def test_a_card_says_why_it_has_no_version_or_figure():
+    with world() as w:
+        old = entry(w.now, age=7200, claude="2.1.3")
+        d = collect(
+            put(
+                w,
+                {
+                    "gamma-box": {**entry(w.now), "why": {"versions": "none_here", "cpu": "none_here", "bogus": "x"}},
+                    "eps-host": {**entry(w.now, online=False), "why": {**UNREACHED, "claude": "not a code"}},
+                    "zeta-host": old,
+                },
+            ),
+            w,
+        )
+    assert card(d, "gamma-box")["why"] == {"claude": "none_here", "sala": "none_here", "figures": "none_here"}
+    assert card(d, "eps-host")["why"] == {"sala": "unreachable", "figures": "unreachable"}
+    assert card(d, "alpha-box")["why"] == {"sala": "no_reading", "figures": "no_reading"}
+    assert card(d, "zeta-host")["readAt"] == old["read_at"] and "readAt" not in card(d, "gamma-box")
+
+
+def tag(w, *names: str) -> None:
+    lines = w.names.read_text().splitlines()
+    w.names.write_text(
+        "".join(f"{x}\tactive\tsala-fleet-host,no-figures\n"
+                if x.split("\t")[1:2] in [[n] for n in names] else x + "\n" for x in lines)
+    )
+
+
+def test_a_machine_tagged_no_figures_has_no_cpu_or_memory_and_keeps_the_rest():
+    with world() as w:
+        point = [int(w.now - 60), 5.0, 0.0, 1.0, 0.0, 300]
+        s = put(w, {"gamma-box": entry(w.now, claude="2.1.5", points=[point])})
+        before = card(collect(s, w), "gamma-box")
+        tag(w, "gamma-box")
+        d = collect(s, w)
+    got = card(d, "gamma-box")
+    assert before["health"] and "figures" not in before
+    assert got["health"] is None and got["figures"] is False and "figures" not in got["why"]
+    assert (got["online"], got["rows"]) == (before["online"], before["rows"])
+    assert "figures" not in card(d, "alpha-box")
+
+
+KINDS = """[...document.querySelectorAll("#mc-grid .mc-card, #mc-old-grid .mc-card")].map((c) => ({
+  name: c.dataset.machine,
+  rows: [...c.querySelectorAll(".mc-vr")].map((r) => [...r.children].map((x) => x.textContent)),
+  why: Object.fromEntries([...c.querySelectorAll("[data-why]")].map((n) => [n.dataset.why, n.textContent])),
+  graphs: c.querySelectorAll("svg.mc-graph").length, block: !!c.querySelector(".mc-hl"),
+  last: (c.querySelector(".mc-last") || {}).textContent || "",
+  readAt: (c.querySelector(".mc-readat") || {}).textContent || "" }))"""
+
+
+def test_every_kind_of_card_on_one_page_leaves_no_version_or_figure_blank(served, browser, monkeypatch):
+    with fleet(served, monkeypatch) as w:
+        with w.names.open("a") as f:
+            f.write("phone-os\tphone-one\t-\npc-os\tpc-one\t-\n")
+        tag(w, "phone-one", "pc-one")
+        now, old = w.now, w.now - 3600
+        points = [[int(now - 60), 5.0, 0.0, 40.0, 0.0, 300]]
+        machines = {
+            "alpha-box": entry(now, claude="2.1.5", sala="abc1234", points=points),
+            "beta-box": {**entry(now, points=points), "why": {"versions": "none_here"}},
+            "gamma-box": {**entry(now, claude="2.1.5"), "why": {"sala": "error", "cpu": "none_here"}},
+            "delta-box": {**entry(now, online=False), "why": UNREACHED},
+            "eps-host": entry(now, age=3600, claude="2.1.1", points=[[int(old), 7.0, 0.0, 30.0, 0.0, 300]]),
+            "pc-one": entry(now, claude="2.1.5"),
+        }
+        monkeypatch.setattr(served["settings"], "machine_readings_file", put(w, machines).machine_readings_file)
+        open_tab(served, browser, DESKTOP)
+        cards = {c["name"]: c for c in browser.evaluate(KINDS)}
+        screenshot(browser, "machines-kinds-1280.png")
+    assert set(cards) == {"alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host",
+                          "phone-one", "pc-one"}
+    for name, c in cards.items():
+        shown = {r[0].replace(" code", "") for r in c["rows"] if r[1]}
+        for key in ("claude", "sala"):
+            said = [text for keys, text in c["why"].items() if key in keys.split()]
+            assert key in shown or (said and ": " in said[0]), (name, key, c)
+        if name in ("phone-one", "pc-one"):
+            assert not c["block"] and "figures" not in c["why"], c
+        else:
+            assert c["graphs"] == 2 or c["why"].get("figures", "").startswith("No CPU or memory figure: "), (name, c)
+    assert cards["beta-box"]["why"]["sala"] == "sala: none installed here"
+    assert cards["gamma-box"]["why"]["figures"] == "No CPU or memory figure: none measured here"
+    assert cards["delta-box"]["why"]["sala"] == "sala: machine not reached"
+    assert cards["zeta-host"]["why"]["claude sala"] == "claude, sala: no reading of this machine"
+    assert cards["eps-host"]["last"].startswith("Last figure: CPU 7%, memory 30%, ")
+    assert cards["eps-host"]["readAt"].startswith("Versions as read ") and not cards["alpha-box"]["last"]

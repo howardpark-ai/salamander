@@ -1039,7 +1039,6 @@ function spendOf(lane, answer) {
    colour. Off (the server's answer {on: false}, or no answer): no card at all. States: ok, pending (quiet), not_connected, cant_read. */
 const BK_LANE = "bedrock-key";
 const BK_READ_WORDS = { denied: "ov.bk.read.denied", refused: "ov.bk.read.refused", timeout: "ov.bk.read.timeout", nocli: "ov.bk.read.nocli", failed: "ov.bk.read.failed" };
-const bkTok = (n) => compact.format(n);
 /* THE AWS COUNTS BLOCK (the bedrock lane card and the key card): the tokens AWS itself counted (CloudWatch: bedrockcard.py), cache included, and
    their dollars at list prices. This week has one row for each model (In, Out, Cost); last week, this month and last month are one total each
    (tokens in and out together, and the dollars). In is the input side: input plus cache reads and writes. A model with no price shows "no price",
@@ -1102,19 +1101,6 @@ function awsFoot(t) {
   }
   return f;
 }
-function bkLine(a) {   // today's tokens on a bar that runs past the line, the marker where the line is; amber once today is past it
-  const today = a.total.today.in + a.total.today.out, scale = Math.max(a.line * 1.2, today) || 1;
-  const row = div("line-row" + (today > a.line ? " warning" : ""));
-  const bar = div("line-bar"), q = div("q-bar"), fill = div("q-fill"), mark = div("line-mark");
-  fill.style.width = (100 * today / scale).toFixed(1) + "%";
-  mark.style.left = (100 * a.line / scale).toFixed(1) + "%";
-  q.append(fill);
-  bar.append(q, mark);
-  const lbl = div("line-lbl");
-  lbl.append(span("", "0"), span("", tl("ov.bk.lineLabel", { n: bkTok(a.line) })));
-  row.append(div("q-name", tl("ov.bk.againstLine")), span("q-pct", bkTok(today) + " / " + bkTok(a.line)), bar, lbl);
-  return row;
-}
 function bkSetting(label, value, tip) {
   const row = div("set-row");
   const k = span("", label);
@@ -1152,11 +1138,11 @@ function bedrockCardBody(a) {
     for (const [k, key] of [["ov.bk.set.credentials", "credentials"], ["ov.bk.set.profile", "profile"], ["ov.bk.set.profiles", "profiles"]]) {
       card.append(bkSetting(tl(k), tl(set[key] ? "ov.bk.set.on" : "ov.bk.set.off")));
     }
-    card.append(bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot());
+    card.append(est(), foot());
   } else if (state === "cant_read") {
-    card.append(div("q-dormant-line", tl(BK_READ_WORDS[a.reason] || BK_READ_WORDS.failed)), bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot());
+    card.append(div("q-dormant-line", tl(BK_READ_WORDS[a.reason] || BK_READ_WORDS.failed)), est(), foot());
   } else if (state === "ok") {
-    card.append(bkLine(a), bkSetting(tl("ov.bk.lineSetting"), String(a.line), "ov.bk.lineTip"), awsCounts(a));
+    card.append(awsCounts(a));
     const unpriced = a.models.filter((m) => !m.model).map((m) => m.name);
     if (unpriced.length) card.append(div("c-line c-warn", tl("ov.bk.unpriced", { names: unpriced.join(", ") })));
     card.append(awsFoot(a.fetchedAt));

@@ -92,6 +92,7 @@ none itself):
                                   from `sala lane names --json`, else the lane-names.json sala writes in its state dir, else the
                                   codes alone (display = code); this app holds no display name of its own, and the page reads each
                                   lane's name here (static/shared.js laneLabel)
+  GET  /api/machine-readings      for the peer link alone: this host's machine readings (docs/machine-readings.md)
   GET  /api/usage-limits          for the peer link alone: the subscription lanes' limits as Claude Code last wrote them on this machine
                                   ($XDG_STATE_HOME/usage/<lane>.json; web/docs/api.md)
   GET  /api/quota                 each account lane's (subscription-1, subscription-2) usage limits (a lane sala's dormant record lists, lane-state.tsv

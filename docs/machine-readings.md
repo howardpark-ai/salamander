@@ -13,6 +13,7 @@ named here and no others: one more machine is one more table.
 
 ```toml
 state = "~/.local/state/machine-readings"
+# ssh_config = "~/.config/salamander/readings.ssh"   # optional: `ssh -F` for every login, put and slots read
 
 [machines."alpha-box"]
 ssh = "alpha"            # an ssh target; "" is this box
@@ -29,6 +30,9 @@ dir = "~/slots"                     # on the target
 ssh = "web"              # "" is this box
 path = "/srv/readings/machine-readings.json"
 ```
+
+With `ssh_config` set, that file replaces the login's ssh config for every ssh the collector runs. A named file that is
+missing or not a regular file stops the run as a config error. There are no per-machine ssh options.
 
 ## Install
 
@@ -63,3 +67,34 @@ is false and `hosts` is empty. `hosts` is rebuilt field by field: `{"<host>": {"
 has 35 seconds in all and a put 15; the machines, then the puts, run at once, so a run ends within a minute. A host that
 writes more than 64 KiB (1 MiB for the test slots) is cut. The file stays under 1 MiB: the oldest points are dropped
 first. ssh's own messages, which name addresses, are not kept.
+
+## The Machines tab
+
+A card never leaves a version or a figure blank. With no `claude` or `sala` version it says why, from the entry's `why`
+(`none_here`: none installed here; `unreachable`; `no_login`; `error`), and "no reading of this machine" when the file
+has no entry for it. The same goes for CPU and memory. Versions from an old entry carry its `read_at`, and a graph whose
+last sample is over 15 minutes old says that figure and its time.
+
+The version lookup is the asked login's own: its PATH, `~/.local/bin`, `~/.claude/local`, `/usr/local/bin`, the npm, nvm,
+bun and volta user folders and `~/bin`. An install under another account, or a Windows-native one beside a WSL login, is
+not seen and reads `none_here`.
+
+## A card with no CPU or memory part
+
+Tag the machine `no-figures` in the fleet names file (`SALA_WEB_FLEET_NAMES` / `SALA_FLEET_NAMES`), in its fifth,
+tab-separated column. Its card then has no graph, figure or line about them; online state and versions are unchanged.
+
+```
+<os hostname>	<fleet name>	<letter or ->	active	no-figures
+```
+
+Several tags are a comma list (`sala-fleet-host,no-figures`).
+
+## Another host's readings
+
+A host whose file is set answers `GET /api/machine-readings` to a peer only (a browser gets `owner only`, any query
+string 403, no file 404): `schema`, `written` and per machine `read_at`, `last_seen`, `online`, `versions`, `points`,
+`why`. On the server that shows the tab, `SALA_MACHINE_READINGS_PEERS` (names from the peers file, comma list) merges
+those answers with its own file, the newer `read_at` of each machine winning; it needs no local file. Each peer is asked
+at most once a minute and never waited for; its last good answer stays in memory and ages. An answer over 2 MiB is
+refused. Unset, nothing changes.

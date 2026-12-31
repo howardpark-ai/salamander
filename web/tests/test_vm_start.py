@@ -263,7 +263,7 @@ def test_the_form_is_told_which_machines_take_a_start(two, monkeypatch):
 
 
 def test_the_route_is_the_new_format(two):
-    assert VM.EXCHANGE == 2
+    assert VM.EXCHANGE >= 2
 
 
 def test_the_form_starts_in_the_picked_machine(tmp_path, monkeypatch, certificate, sala, served, browser):

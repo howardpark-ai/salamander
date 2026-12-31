@@ -309,12 +309,7 @@
 #overview-pane .aw-counts .aw-tok { text-align: right; }
 #overview-pane .aw-sums { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
 #overview-pane .aw-note { margin-top: 4px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-#overview-pane .bk-card .line-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding-top: 8px; }
-#overview-pane .bk-card .line-bar { position: relative; grid-column: 1 / -1; }
 #overview-pane .bk-card .q-fill { background: var(--lane-bedrock); }
-#overview-pane .bk-card .line-row.warning .q-fill { background: var(--busy); }   /* past the line: amber, as a quota row past its warning */
-#overview-pane .bk-card .line-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: 1px; }
-#overview-pane .bk-card .line-lbl { display: flex; justify-content: space-between; font-size: 12px; color: var(--faint); grid-column: 1 / -1; }
 #overview-pane .bk-card .set-row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; font-size: 12px; color: var(--muted); padding-top: 4px; }
 #overview-pane .bk-card .set-row code { overflow-wrap: anywhere; font-size: 12px; color: var(--text); background: var(--hover); border-radius: 4px; padding: 1px 4px; }
 

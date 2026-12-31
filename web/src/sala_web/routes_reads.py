@@ -24,6 +24,7 @@ from . import bedrockcard as BR
 from . import harness as HX
 from . import jobruns as JR
 from . import lanedays as LD
+from . import machinepeers as MP
 from . import machines as MCH
 from . import peers as PR
 from . import scopes as SC
@@ -467,10 +468,17 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
         out["job"] = job
         return JSONResponse(out, headers=head)
 
+    machine_peers = MP.PeerReadings()
+
     async def get_machines(request: Request) -> Response:
         # the Machines tab (machines.py): stackshot's last reading of the machines' versions, a few small files read at each request
         # (in a thread), never cached, never a call to GitHub or to a machine; a missing file is "no reading yet"
-        out = await run_in_threadpool(lambda: MCH.collect(settings, saved_order=_read_prefs(st.prefs_path)["machineOrder"]))
+        names = MP.peer_names()  # other hosts' readings: the last answers, never waited for
+        peers = machine_peers.poll(names) if names else None
+        out = await run_in_threadpool(
+            lambda: MCH.collect(settings, saved_order=_read_prefs(st.prefs_path)["machineOrder"], peers=peers))
+        if names and machine_peers.waiting_first:
+            out["refreshing"] = True
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     def chat_in_vm(ref: str, agent_id: str | None) -> str | None:
