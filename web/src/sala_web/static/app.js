@@ -115,6 +115,9 @@ const state = {
   terminalUrl: ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)),   // "/tty/?arg=" at the root, under a path prefix the prefix first (the page's <base>); api/config's terminalUrl replaces it
   shellSession: "sala-shell",   // the Shell drawer's tmux session, from api/config (sala's SALA_SHELL_SESSION)
   host: "",             // this machine's short name, from api/config
+  shellHost: "",        // the linked machine whose shell the drawer opens (api/config, SALA_SHELL_HOST); "" = this machine's
+  noLocalShell: false,  // this server has no shell of its own (api/config): the drawer says so unless a linked machine's is set
+  vmTerminalHosts: [],  // the linked machines whose sessions get the full terminal (api/config, SALA_VM_TERMINAL_HOSTS)
   termLoadedFor: null,
   sending: false,
   pending: [],          // sent from this page, not yet seen in the transcript: {id, session, text, images, status, ...}
@@ -603,7 +606,7 @@ SalaAddress.named((name) => {
   if (advancedOn()) return null;
   const s = state.byName.get(name) || [...state.byName.values()].find((x) => (x.aliases || []).includes(name));   // an old name of a listed session is that session
   if (V3 && (s ? s.chat === true : name === chatSessionName())) return "chat";
-  if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : s.host ? null : "";
+  if (s) return s.host ? null : s.agentId ? "s/" + encodeURIComponent(s.agentId) : "";   // another machine's: name@host, its id resolves nowhere here
   if (/^[0-9a-f-]{8,}$/.test(name)) return "s/" + name;
   return listFresh() ? "" : null;
 });
@@ -1420,7 +1423,10 @@ function sessionsRead(rows, asked) {
     }
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
     else if (s) { renameAsked.delete(s.name); updateHeader(s); }
-    else if (state.current && state.current.name === state.selected) followRename(state.selected);   // it was open and the list lost it: renamed, or gone
+    else if (state.current && state.current.name === state.selected) {   // open, and the list lost it: renamed, or gone
+      state.current.ended = true; window.SalaQuestionCard?.sync(state.current);
+      followRename(state.selected);
+    }
   }
 }
 // The open session vanished from the list. In the chat view api/chat names the chat session's new name (chatMarks rebinds); a plain session is asked once, as a stale address is (askRef),
@@ -2101,7 +2107,7 @@ const NS_ALL = "all";                                     // the last chip: ever
 const ns = { dups: new Set(), options: null, optionsAt: 0, scopes: [], scope: null, listed: {}, listedAt: {}, hiddenRows: [], hiddenScope: "",
              listError: null, loading: false, listSeq: 0, qTimer: null, picked: null, pickedNew: false, nameEdited: false, suggestSeq: 0,
              pending: false, result: null, track: null, tick: null, open: false, from: null, done: new Set(), refs: new Map(), folded: false,
-             afterCreate: false };   // afterCreate: the name was emptied once the created session showed in the list; reading the project list again does not suggest another
+             afterCreate: false, hostOptions: {} };   // hostOptions: the choices each machine a start goes to sent (nsLoadHost). afterCreate: the name was emptied once the created session showed in the list; reading the project list again does not suggest another
 const nsEl = {
   pane: $("#new-pane"), btn: $("#side-new"), form: $("#ns-form"),
   scopes: $("#ns-scopes"), filter: $("#ns-filter"), list: $("#ns-projects"), picked: $("#ns-picked"), name: $("#ns-name"),
@@ -2110,6 +2116,32 @@ const nsEl = {
   lane: $("#ns-lane"), model: $("#ns-model"), modelOther: $("#ns-model-other"), effort: $("#ns-effort"), submit: $("#ns-submit"), pending: $("#ns-pending"),
   status: $("#ns-status") };
 const NS_OTHER = "__other";   // the model choice that opens the id box
+// the machines a start goes to instead of this one (options.startHosts, only where the server names them); null: here
+const nsHosts = () => (ns.options && ns.options.startHosts) || null;
+const nsHost = () => { const h = nsHosts(); return !h ? "" : h.length === 1 ? h[0].name : $("#ns-host").value; };
+// there a start takes name, project, lane, model and effort: what else the form offers is hidden, and the role is no
+// agent role
+const nsFillHosts = () => {
+  const hosts = nsHosts(), sel = $("#ns-host"), keep = sel.value;
+  for (const x of [$(".ns-role"), nsEl.mandate.closest(".ns-field")]) x.hidden = !!hosts;
+  $("#ns-host-field").hidden = !hosts || hosts.length === 1;
+  sel.replaceChildren(el("option", { value: "", text: tl(hosts && !hosts.length ? "app.ns.noHost" : "ui.ns.hostPick") }),
+    ...(hosts || []).map((h) => el("option", { value: h.name, text: h.tag })));
+  sel.value = (hosts || []).some((h) => h.name === keep) ? keep : "";
+};
+$("#ns-host").addEventListener("change", () => { nsFillFixed(); nsValidate(); nsLoadHost(); });
+// the picked machine's own lanes, models, efforts and defaults; what was last heard stays until it answers again
+const nsLoadHost = async () => {
+  const host = nsHost();
+  if (!host) return;
+  try {
+    const r = await apiFetch(SalaHost.on("api/start", host), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    ns.hostOptions[host] = await r.json();
+  } catch { return; }
+  nsFillFixed();
+  nsValidate();
+};
 // the model the form sends: the choice, or the id typed under "other…"; "" = use the default
 const nsModelValue = () => (nsEl.model.value === NS_OTHER ? nsEl.modelOther.value.trim() : nsEl.model.value);
 /* The project list's height: six rows by default, dragged taller from its lower right corner (CSS resize: vertical). The
@@ -2140,7 +2172,7 @@ for (const t of ["pointerup", "mouseup", "pointercancel", "touchend"]) {
   document.addEventListener(t, () => { if (nsSizing) { nsSizing = false; nsSaveListHeight(); } }, true);
 }
 nsRestoreListHeight();
-const nsRole = () => (document.querySelector('input[name="ns-role"]:checked') || {}).value || "none";
+const nsRole = () => (!nsHosts() && (document.querySelector('input[name="ns-role"]:checked') || {}).value) || "none";
 const utf8Len = (t) => new TextEncoder().encode(t).length;
 class NsStop extends Error {}   // a step failed and said so; the chain ends
 
@@ -2165,26 +2197,29 @@ async function nsLoadOptions(force = false) {
   }
   nsFillFixed();
   nsValidate();
+  nsLoadHost();
   return ns.options;
 }
 // the lanes, models and efforts, from the options; what was picked stays picked when it is still offered. The first choice of
 // each is "use default (<what it is now>)": the value a session with nothing chosen follows (the options' `defaults`: sala's
-// default lane, settings.json's model and effort), and "use default" alone when the server could not read it.
+// default lane, settings.json's model and effort), and "use default" alone when the server could not read it. A start in
+// another machine takes all of these from that machine (nsLoadHost), never from this one.
 function nsDefaultLabel(value, label) {
   return value ? tl("app.ns.useDefaultOf", { value: label ? label(value) : value }) : tl("ui.ns.useDefault");
 }
 function nsFillFixed() {
-  const o = ns.options, d = o.defaults || {};
+  nsFillHosts();   // first: it says which machine's choices these are
+  const o = nsHosts() ? ns.hostOptions[nsHost()] || {} : ns.options, d = o.defaults || {};
   const fill = (sel, values, dflt, label, extra) => {
     const keep = sel.value;
     sel.replaceChildren(el("option", { value: "", text: nsDefaultLabel(dflt, label) }), ...values.map((v) => el("option", { value: v, text: label ? label(v) : v })), ...(extra || []));
     sel.value = values.includes(keep) || (extra && keep === NS_OTHER) ? keep : "";
   };
   fill(nsEl.lane, o.lanes || [], d.lane, (v) => laneLabel(v));
-  fill(nsEl.model, o.models || [], d.model, null, [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
+  fill(nsEl.model, o.models || [], d.model, null, nsHosts() ? null : [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
   fill(nsEl.effort, o.efforts || [], d.effort);
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
-  nsEl.name.maxLength = o.nameMax || 48;
+  nsEl.name.maxLength = ns.options.nameMax || 48;
 }
 
 // ── the scope and the project box ───────────────────────────────────────────
@@ -2455,10 +2490,10 @@ function nsValidate() {
   const name = nsEl.name.value.trim(), role = nsRole(), mandate = nsEl.mandate.value;
   const nameErr = name && (!NS_NAME_RE.test(name) || name.length > nameMax)
     ? tl("app.ns.nameRule", { max: nameMax })
-    : name && state.byName.has(name) ? tl("app.ns.nameTaken", { name }) : "";
+    : name && state.byName.has(nsHosts() ? `${name}@${nsHost()}` : name) ? tl("app.ns.nameTaken", { name }) : "";
   nsEl.nameErr.textContent = nameErr;
   const bytes = utf8Len(mandate);
-  const mandateErr = bytes > mandateMax ? tl("app.ns.mandateOver", { max: Math.round(mandateMax / 1024), have: Math.round(bytes / 1024) })
+  const mandateErr = nsHosts() ? "" : bytes > mandateMax ? tl("app.ns.mandateOver", { max: Math.round(mandateMax / 1024), have: Math.round(bytes / 1024) })
     : role === "back" && !mandate.trim() ? tl("app.ns.mandateNeeded") : "";
   nsEl.mandateErr.textContent = mandateErr;
   nsEl.mandateHint.textContent = tl(role === "back" ? "app.ns.mandateReq" : role === "none" ? "ui.ns.mandateHintNone" : "ui.ns.mandateHint");
@@ -2466,7 +2501,7 @@ function nsValidate() {
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
   const modelOk = nsEl.model.value !== NS_OTHER || (nsEl.modelOther.value.trim() !== "" && NS_MODEL_RE.test(nsEl.modelOther.value.trim()));
   const busy = nsBusyOf(ns.result);
-  const ok = !!nsSelection() && !!name && !nameErr && !mandateErr && modelOk && !ns.pending && !busy;
+  const ok = !!nsSelection() && !!name && !nameErr && !mandateErr && modelOk && (!nsHosts() || !!nsHost()) && !ns.pending && !busy;
   nsBusyButton(nsEl.submit, busy || ns.pending);
   nsEl.submit.disabled = !ok;
   return ok;
@@ -2504,7 +2539,7 @@ function nsWords(id, d, status, sel, name) {
   if (id === "agent" && code === "not-allowed") return tl("app.ns.w.notAllowed", { key: sel.key });
   if (id === "agent" && code === "exists") return tl("app.ns.w.agentExists", { name, key: sel.key });
   if (id === "spawn" && code === "not-listed") return tl("app.ns.w.notListed", { name });
-  if (id === "spawn" && code === "no-page") return tl("app.ns.w.noPage", { page: d.page || sel.key });
+  if (id === "spawn" && (code === "no-page" || d.why === "noPage")) return tl("app.ns.w.noPage", { page: d.page || sel.key });
   if (id === "spawn" && code === "busy") return tl("app.ns.w.busy");
   if (code === "config" || code === "unreachable" || code === "refused") return d.error || tl("app.ns.w.config");
   return d.error || `HTTP ${status}`;
@@ -2513,8 +2548,9 @@ async function nsSubmit(e) {
   e.preventDefault();
   if (ns.pending || !nsValidate()) return;
   const sel = nsSelection(), role = nsRole(), name = nsEl.name.value.trim(), mandate = nsEl.mandate.value;
-  const body = { role, name };
-  if (mandate.trim()) body.mandate = mandate;
+  const host = nsHost();
+  const body = host ? { name } : { role, name };
+  if (!host && mandate.trim()) body.mandate = mandate;
   for (const [k, v] of [["lane", nsEl.lane.value.trim()], ["model", nsModelValue()], ["effort", nsEl.effort.value.trim()]]) if (v) body[k] = v;
   ns.pending = true;
   nsEl.pending.hidden = false;
@@ -2526,7 +2562,7 @@ async function nsSubmit(e) {
   ns.tick = setInterval(nsRenderStatus, 1000);   // the seconds of a long step
   nsRenderStatus();
   try {
-    await nsRun(sel, body, res);
+    await nsRun(sel, body, res, host);
   } catch (err) {
     if (!(err instanceof NsStop)) ns.result = { kind: "failed", name, steps: res.steps, error: String(err && err.message || err), words: () => tl("app.ns.wentWrong") };
   }
@@ -2536,7 +2572,7 @@ async function nsSubmit(e) {
   nsRenderStatus();
   nsValidate();
 }
-async function nsRun(sel, body, res) {
+async function nsRun(sel, body, res, host) {
   const step = (id) => res.steps.find((s) => s.id === id);
   const stop = (id, d, status) => {
     step(id).state = "failed";
@@ -2589,15 +2625,15 @@ async function nsRun(sel, body, res) {
   // stackshot's record is read by sala within moments of a change: a spawn that does not see the project or the agent yet is asked again
   for (let tries = 0; ; tries++) {
     begin("spawn");
-    const out = await nsPost("api/spawn", { ...body, project: sel.key });
-    if (out.status === 202 && out.d.ok) {
+    const out = await nsPost(host ? SalaHost.on("api/start", host) : "api/spawn", { ...body, project: sel.key });
+    if (out.status === (host ? 200 : 202) && out.d.ok) {   // another machine's start answers 200
       step("spawn").state = "done";
-      ns.result = { kind: "queued", op: out.d.op, name: out.d.name, project: out.d.project, role: out.d.role, since: Date.now(), state: "queued", opState: "", opResult: "",
+      ns.result = { kind: "queued", op: out.d.op, host, name: host ? `${out.d.name}@${host}` : out.d.name, project: out.d.project, role: out.d.role, since: Date.now(), state: "queued", opState: "", opResult: "",
                     steps: res.steps, pageOwed: res.pageOwed };
       nsTrack();
       return;
     }
-    if (["not-listed", "no-page"].includes(out.d.code) && record() && tries < NS_RECORD_WAITS.length) {
+    if (["not-listed", "no-page", "noPage"].includes(out.d.code || out.d.why) && record() && tries < NS_RECORD_WAITS.length) {
       step("spawn").state = "waiting";
       res.wait = () => tl("app.ns.waitAgain");
       nsRenderStatus();
@@ -2614,7 +2650,7 @@ function nsOwnSeen() {
   const res = ns.result;
   if (!res || res.kind !== "queued" || res.ownSeen || !(state.byName.has(res.name) || res.state === "ready")) return;
   res.ownSeen = true;
-  if (nsEl.name.value.trim() !== res.name) return;
+  if (nsEl.name.value.trim() !== SalaHost.bare(res.name)) return;
   ns.suggestSeq++; ns.nameEdited = false; ns.afterCreate = true;
   nsEl.name.value = "";
   nsValidate();
@@ -2630,7 +2666,8 @@ async function nsPollStep(res, render) {
   const verdict = () => nsVerdict(res.opState, state.byName.has(res.name), Date.now() - res.since, res.opDoneAt ? Date.now() - res.opDoneAt : 0);
   if (verdict() === "ready") return end("ready");
   try {
-    const r = await fetch(`api/spawn/status?op=${encodeURIComponent(res.op)}`, { cache: "no-store" });
+    const op = encodeURIComponent(res.op);
+    const r = await fetch(res.host ? SalaHost.on(`api/start?op=${op}`, res.host) : `api/spawn/status?op=${op}`, { cache: "no-store" });
     if (r.ok) {
       const d = await r.json();
       res.opState = d.state || ""; res.opResult = d.result || ""; res.behindLine = d.behind_line || "";
@@ -3929,8 +3966,8 @@ function setOverview(on) {
 const refAsked = new Map();   // value -> the server's answer, null while asked, {} when it could not answer
 const refDay = zoneFormat(() => SalaI18n.locale(), { year: "numeric", month: "short", day: "numeric" });
 async function askRef(value) {
-  let d = {};
-  try { const r = await apiFetch("api/resolve/" + encodeURIComponent(value), { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* the plain not-live page below */ }
+  let d = { failed: true };
+  try { const r = await apiFetch("api/resolve/" + encodeURIComponent(value), { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* refPage offers the ask again */ }
   refAsked.set(value, d);
   if (state.selected !== value || state.byName.get(value)) return;   // the owner moved on, or the list gained it
   if (d.found && d.state === "live" && d.name && d.name !== value) {
@@ -3954,10 +3991,147 @@ function notLiveTitle(name, answer) {
   const listed = [...state.byName.values()].find((x) => x.agentId === name), called = (answer && answer.name) || (listed && listed.name);
   return called || (/^[0-9a-f-]{8,}$/.test(name) ? tl("app.tab.session") : name);
 }
+/* a retired session's conversation under its lines, read only: no composer, no action but to read. This machine's copy first; with no row or no
+   file here, the VMs are asked (peers.py, admins only), and what comes from one is drawn as peers.js draws it: plain text. Each way of having no
+   chat has its own line: a machine did not answer (with a retry), it does not serve this yet, it has the session and not the chat, this account
+   may not ask, or nobody has it */
+let retiredDraw = 0;
+let retiredWant = null;   // {ref, conv, machine} of a Search result: the conversation it was found in (openRetired)
+const openRetired = (ref, conv, machine) => {
+  retiredWant = { ref, conv, machine: machine || null };
+  go("#s=" + encodeURIComponent(ref));
+};
+const RETIRED_WAIT_MS = 45000;   // past the server's own wait for a machine: a request that never answers gets the retry line too
+const showRetired = async (ref, d) => {
+  const gen = ++retiredDraw, here = () => gen === retiredDraw && state.selected === ref;
+  const gone = d.state === "retired";
+  if (!gone && d.found !== false) return;
+  // nothing to act with on any page of a retired session, one that only another machine may know included: the composer and the tabs go (style.css)
+  const data = document.documentElement.dataset;
+  if (gone || data.peers || data.peersDenied) document.body.classList.add("peer-view");
+  const key = gone && d.agentId ? d.agentId : ref;
+  const want = retiredWant && retiredWant.ref === ref ? retiredWant : null;
+  const get = async (url) => {
+    try {
+      const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(RETIRED_WAIT_MS) });
+      return r.ok ? await r.json() : { status: r.status };
+    } catch { return { status: 0 }; }
+  };
+  const head = () => $("#chat > .ref-page");
+  const clear = () => { for (const n of document.querySelectorAll("#chat .ref-trouble, #chat .ref-note")) n.remove(); };
+  const line = (cls, k, vars) => head()?.append(el("div", { class: "ref-line " + cls, ...tx(k, vars) }));
+  const note = (cls, k, vars) => line("ref-note " + cls, k, vars);
+  // what failed, once, with a way to try it again
+  const trouble = (cls, k, vars, again) => {
+    const retry = el("button", { type: "button", class: "ref-retry", ...tx("app.ref.retry") });
+    retry.addEventListener("click", () => { retry.disabled = true; again(); });
+    head()?.append(el("div", { class: "ref-line ref-trouble " + cls }, el("span", tx(k, vars)), " ", retry));
+  };
+  const links = (chats, now, open) => {
+    for (let i = 0; chats > 1 && i < chats; i++) {
+      if (i === now) continue;
+      const a = el("a", { class: "ref-conv", href: location.href, ...tx(i ? "app.ref.chatEarlier" : "app.ref.chatLatest", { n: i }) });
+      a.addEventListener("click", (e) => { e.preventDefault(); open(i); });
+      head()?.append(el("div", { class: "ref-line" }, a));
+    }
+  };
+  const start = (header) => {
+    $("#chat").replaceChildren(refPage(header));
+    olderReset(null);
+    chatScroll.pinned = true; chatScroll.unseen = false;
+    if (want) retiredWant = null;
+  };
+  const local = async (conv) => {
+    const url = `api/retired/${encodeURIComponent(key)}/transcript?conv=${conv}`;
+    const got = await get(url);
+    if (!here()) return;
+    clear();
+    if (got.status !== undefined && got.status !== 404) { trouble("ref-failed", "app.ref.chatFailed", {}, () => local(conv)); return; }
+    if (!got.path) { await far(null, conv); return; }
+    start(d);
+    links(got.chats, got.conv, local);
+    const frag = document.createDocumentFragment(), tools = new Map();
+    for (const m of got.messages) renderMessage(m, { into: frag, tools, older: true });
+    if (!got.messages.length) frag.append(el("div", { class: "empty", ...tx("app.noMessages") }));
+    $("#chat").append(frag);
+    olderReset(got.messages.length ? { url } : null, got);
+    scrollToBottom();
+  };
+  const far = async (machine, conv) => {
+    const denied = () => note("ref-denied", "app.ref.chatDenied");
+    if (!data.peers) {
+      if (data.peersDenied) { head()?.querySelector('[data-i18n="app.ref.none"]')?.remove(); denied(); }
+      else if (gone) note("ref-nochat", "app.ref.chatNone");
+      return;
+    }
+    const url = `api/peers/retired/${encodeURIComponent(key)}/transcript?conv=${conv}` + (machine ? "&machine=" + encodeURIComponent(machine) : "");
+    const again = () => far(machine, conv);
+    // until the machines answered nothing says whether there is such a session
+    const none = head()?.querySelector('[data-i18n="app.ref.none"]');
+    if (none) none.replaceWith(el("div", { class: "ref-line ref-wait", ...tx("app.peer.loading") }));
+    const got = await get(url);
+    if (!here()) return;
+    const asking = head()?.querySelector(".ref-wait");
+    asking?.remove();
+    clear();
+    if (got.status === 403) { denied(); return; }
+    if (got.status !== undefined) { trouble("ref-failed", "app.ref.chatFailed", {}, again); return; }
+    if (!got.found || !got.chats) {
+      if (got.found && !gone && !head()?.querySelector(".ref-retired")) start({ found: true, state: "retired", name: got.name, project: got.project, retired_at: got.retired_at });
+      if (got.unreached.length) trouble("ref-unreached", "app.ref.chatUnreached", { machines: got.unreached.join(", ") }, again);
+      if (got.unsupported.length) note("ref-unsupported", "app.ref.chatNotOffered", { machines: got.unsupported.join(", ") });
+      if (got.found) note("ref-nochat", "app.ref.chatNotKept", { machine: got.tag || got.machine });
+      else if (!got.unreached.length && !got.unsupported.length) {
+        if (gone) note("ref-nochat", "app.ref.chatNone");
+        else if (!head()?.querySelector('[data-i18n="app.ref.none"]')) head()?.prepend(el("div", { class: "ref-line", ...tx("app.ref.none") }));
+      }
+      return;
+    }
+    start(gone ? d : { found: true, state: "retired", name: got.name, project: got.project, retired_at: got.retired_at });
+    if (got.unreached.length) note("ref-quiet", "app.ref.chatQuiet", { machines: got.unreached.join(", ") });
+    links(got.chats, got.conv, (i) => far(got.machine, i));
+    let before = got.before;
+    const more = el("button", { type: "button", class: "peer-older", ...tx("app.peer.older") });
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      const next = await get(`${url}${machine ? "" : "&machine=" + encodeURIComponent(got.machine)}&before=${before}`);
+      if (!here() || !more.isConnected) return;
+      more.disabled = false;
+      for (const n of document.querySelectorAll("#chat .ref-trouble")) n.remove();
+      if (next.status === 403) { clear(); denied(); return; }
+      if (!next.found || !next.messages) {
+        const silent = (next.unreached || []).join(", "), old = (next.unsupported || []).join(", ");
+        if (silent) trouble("ref-unreached", "app.ref.chatUnreached", { machines: silent }, () => more.click());
+        else if (old) trouble("ref-unsupported", "app.ref.chatNotOffered", { machines: old }, () => more.click());
+        else trouble("ref-failed", "app.ref.chatFailed", {}, () => more.click());
+        return;
+      }
+      const p = pane(), from = p.scrollHeight - p.scrollTop;
+      more.after(...next.messages.map(SalaPeers.messageNode));
+      before = next.before;
+      if (next.start) more.remove();
+      p.scrollTop = p.scrollHeight - from;
+    });
+    $("#chat").append(...(got.start ? [] : [more]), ...got.messages.map(SalaPeers.messageNode));
+    if (!got.messages.length) $("#chat").append(el("div", { class: "empty", ...tx("app.noMessages") }));
+    scrollToBottom();
+  };
+  if (state.tab !== "chat") setTab("chat");
+  if (want?.machine) await far(want.machine, want.conv);
+  else if (gone) await local(want ? want.conv : 0);
+  else await far(null, want ? want.conv : 0);
+};
 function refPage(d) {
   const overview = el("a", { href: viewHref("#overview", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
   if (d.found === false) return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line", text: tl("app.ref.none"), "data-i18n": "app.ref.none" }), el("div", { class: "ref-line" }, overview));
-  if (!d.found || d.state !== "retired") return el("div", { class: "empty" }, el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", overview);
+  const notLive = [el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", overview];
+  if (d.failed) {   // the server was not heard: asked again on a press, not held until a reload
+    const retry = el("button", { type: "button", class: "ref-retry", ...tx("app.ref.retry") });
+    retry.addEventListener("click", () => { refAsked.delete(state.selected); selectSession(state.selected, { force: true }); });
+    return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line" }, ...notLive),
+      el("div", { class: "ref-line ref-trouble ref-failed" }, el("span", tx("app.ref.chatFailed")), " ", retry));
+  }
+  if (!d.found || d.state !== "retired") return el("div", { class: "empty" }, ...notLive);
   const when = d.retired_at ? new Date(d.retired_at) : null, day = when && !Number.isNaN(when.getTime()) ? refDay.format(when) : "";
   const lines = [el("div", { class: "ref-line ref-retired", text: day ? tl("app.ref.retired", { name: d.name, when: day }) : tl("app.ref.retiredNoDate", { name: d.name }) })];
   if (d.project) lines.push(el("div", { class: "ref-line ref-project", text: tl("app.ref.project", { project: d.project }) }));
@@ -3981,6 +4155,7 @@ function selectSession(name, { force = false } = {}) {
   const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // the chat view is the address "#chat", whatever the flag says
   if (!force && name === state.selected && state.es && (!V3 || chatOpen === wasChat)) return;   // the same session in the other view is opened again: the server's turns differ
   aheadStop();   // a chat opened far back (a Search result) ends with its stream
+  retiredDraw++;   // and a retired session's draw still waiting for an answer draws nothing into this one (showRetired)
   const switching = name !== state.selected;
   if (switching) {
     if (!early) chatScroll.pinned = true;   // opening a session lands at the bottom; a thread already on screen keeps the reader's place
@@ -3989,8 +4164,6 @@ function selectSession(name, { force = false } = {}) {
   }
   state.selected = name;
   SalaHost.now = SalaHost.hostOf(name); SalaHost.nowName = SalaHost.bare(name);   // what is drawn from here on comes from that machine
-  document.body.classList.toggle("remote-session", !!SalaHost.now);
-  if (SalaHost.now && shell.open) setShell(false, false);
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   state.awayView = null;    // and showAway this one
@@ -4005,6 +4178,8 @@ function selectSession(name, { force = false } = {}) {
   if (!early) { state.modelInfo = null; updateModelLine(); }   // a thread drawn ahead keeps the model line it came with
   const s = state.byName.get(name);
   perfMark("select", { session: name || "", live: !!s, force });
+  // a view with no live session of its own: the card of the one before goes, and nothing keeps it as the open one
+  if (far || !s || isAway(s) || isSleeping(s)) { state.current = null; window.SalaQuestionCard?.sync(null); }
   if (state.es) { state.es.close(); state.es = null; }
   clearTimeout(reopen.timer); reopen.timer = null;
   setConn("sse", false);
@@ -4030,6 +4205,7 @@ function selectSession(name, { force = false } = {}) {
     chat.replaceChildren(name ? refPage(asked || {})   /* until the server answers, the plain not-live page stands: it never waits */
                               : el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
     updateJump();
+    if (asked) showRetired(name, asked);
     return;
   }
   if (isAway(s)) { showAway(s); return; }
@@ -4322,7 +4498,7 @@ const movedAway = (() => {
     const held = state.pending.filter((x) => x.session === name && x.status === "held");
     // a "!" command whose request was out at a reload may have run: it is not said to be unsent for the move
     const moved = held.map((p) => ({ n: SalaWaiting.newCid(), to, text: p.text, uploads: p.images.map((im) => im.name),
-      state: "failed", why: p.tried && isBang(p.text) ? null : "movedAway" }));
+      state: "failed", why: p.tried && isBang(p) ? null : "movedAway" }));
     if (!keep([...page(), ...moved])) { failHeld(name, "movedAway"); return; }   // no storage: they stay as bubbles
     held.forEach((p) => dropPending(p));
     paint();
@@ -4337,11 +4513,11 @@ const movedAway = (() => {
   return { watch, read, listed, unlisted };
 })();
 // the oldest held one is a "!" command whose request was out at a reload: it may have run
-const outBang = (name) => { const p = state.pending.find((x) => x.session === name && x.status === "held"); return !!p && p.tried && isBang(p.text); };
+const outBang = (name) => { const p = state.pending.find((x) => x.session === name && x.status === "held"); return !!p && p.tried && isBang(p); };
 // `behind`: they waited on a refused message. Each shows its reason; a "!" command says it was not run for that
 function failHeld(name, why, httpStatus, behind = false) {
   for (const p of state.pending.filter((x) => x.session === name && x.status === "held")) {
-    Object.assign(p, { status: "failed", why: behind && isBang(p.text) ? "behind" : why, httpStatus, hold: false });
+    Object.assign(p, { status: "failed", why: behind && isBang(p) ? "behind" : why, httpStatus, hold: false });
     redrawPending(p);
   }
   persistHeld();
@@ -4507,6 +4683,9 @@ function openStream(s, { resume = false } = {}) {
     es.close();
     if (state.es === es) { state.es = null; setConn("sse", false); liveSoon(); }
     setStatus(() => tl("app.st.ended"), "error");
+    if (state.current && state.current.pid === s.pid) {
+      state.current.ended = true; window.SalaQuestionCard?.sync(state.current);
+    }
     refreshSessions();
   });
 }
@@ -4845,7 +5024,8 @@ function olderReset(pid, d) {
   older.start = older.before === null || !!d.start;
   if (older.before === null) return;
   const line = el("div", { class: "older", role: "status", "aria-live": "polite" });
-  $("#chat").prepend(line);
+  const head = $("#chat > .ref-page");   // a retired session's lines stay above it
+  if (head) head.after(line); else $("#chat").prepend(line);
   olderLine();
   if (!older.start) olderObs.observe(line);
 }
@@ -4863,7 +5043,8 @@ async function loadOlder() {
   olderLine();
   let d = null;
   try {
-    const r = await fetch(`${typeof pid === "string" ? `api/sleeping/${encodeURIComponent(pid)}` : `api/s/${pid}`}/transcript?before=${older.before}${plainFlag() ? "&" + plainFlag() : ""}`);
+    const r = await fetch(typeof pid === "object" ? `${pid.url}&before=${older.before}`   // a retired session's (showRetired)
+      : `${typeof pid === "string" ? `api/sleeping/${encodeURIComponent(pid)}` : `api/s/${pid}`}/transcript?before=${older.before}${plainFlag() ? "&" + plainFlag() : ""}`);
     if (r.ok) d = await r.json();
   } catch { /* shown below */ }
   if (gen !== older.gen) return;  // a reset (or another session) replaced the chat meanwhile
@@ -5417,23 +5598,26 @@ const QUEUED_AFTER_MS = 60000;
 // Claude Code records a pasted image as "[Image #N]" in the prompt text; whitespace may differ
 // (the server strips Claude Code's <pasted_content id="..."> wrapper too; done here as well so an older server matches)
 const normText = (t) => String(t || "").replace(/<\/?pasted_content(?:\s+id="[^"]*")?\s*>/g, " ")
-  .replace(/\[Image #\d+\]/g, " ").replace(/^[\s\p{Cc}\p{Cf}\p{Co}\p{Cn}]+(?=\/)/u, "").replace(/\s+/g, " ").trim();
+  .replace(/\[Image #\d+\]/g, " ").replace(/^[\s\p{Cc}\p{Cf}\p{Co}\p{Cn}]+(?=[!/#&])/u, "").replace(/\s+/g, " ").trim();
 
 // "! cmd" runs a shell command in the pane (Claude Code's bash mode). Claude Code records it as a <bash-input> entry, which
 // the server turns into a "command" block with the text "! cmd", never a text block: a pending bubble for it merges with
 // that block by the command, and is never offered a resend or shown as queued (a shell command run twice is the danger).
-const isBang = (t) => /^\s*!/.test(String(t || ""));
+// The chat session takes such a line as words (the server marks it), so a message to it is never a shell command here.
+const opensBang = (t) => /^\s*!/.test(String(t || ""));
+// `chat`: the row the message was written to was the chat session's; a bubble brought back (a reload, the outbox) has none and goes by its session
+const isBang = (p) => opensBang(p.text) && !(p.chat || SalaWaiting.isChat(p.session));
 const bangCmd = (t) => String(t || "").replace(/^\s*!\s*/, "").replace(/\s+/g, " ").trim();
 
 // live: m is a new line from the stream (not the replay in a reset), so it may take the fallback below
 const tapShort = (t) => (SalaWaiting.isReadyTapText(t) ? SalaWaiting.readyTapShort(t) : t);
 function matchPending(m, live) {
   const first = SalaWaiting.firstSeen(m.uuid);
-  const bang = m.blocks.find((b) => b.kind === "command" && isBang(b.text));
+  const bang = m.blocks.find((b) => b.kind === "command" && opensBang(b.text));
   if (bang) {
     const bts = Date.parse(m.sentTs || m.ts || "");
     const want = bangCmd(bang.text);
-    return state.pending.find((p) => p.session === state.selected && isBang(p.text) && bangCmd(p.text) === want
+    return state.pending.find((p) => p.session === state.selected && isBang(p) && bangCmd(p.text) === want
       && (Number.isNaN(bts) || bts >= p.sentAt - 120000)) || null;
   }
   const texts = m.blocks.filter((b) => b.kind === "text").map((b) => b.text);
@@ -5457,7 +5641,7 @@ function matchPending(m, live) {
   // (a text block, not a notice) to arrive after a send is that send, so it takes the oldest pending bubble.
   if (!live || !texts.length) return null;
   // not a message the server tracks: it says itself when such a one was delivered
-  return state.pending.find((p) => p.session === state.selected && !p.ob && p.status !== "held" && !isBang(p.text) && (Number.isNaN(ts) || ts >= p.sentAt - 10000)) || null;
+  return state.pending.find((p) => p.session === state.selected && !p.ob && p.status !== "held" && !isBang(p) && (Number.isNaN(ts) || ts >= p.sentAt - 10000)) || null;
 }
 
 // The pictures a message was sent with, by the uuid of its transcript message, for a copy that holds no image block (a prompt read in the
@@ -5492,7 +5676,7 @@ const PEND_WHY = {
   unknownCommand: "app.pend.why.unknownCommand", pulledBack: "app.pend.why.pulledBack", takeBackUnread: "app.pend.why.takeBackUnread",
   takeBackStillThere: "app.pend.why.takeBackStillThere", takeBackUnconfirmed: "app.pend.why.takeBackUnconfirmed",
   takeBackStray: "app.pend.why.takeBackStray", inputBox: "app.pend.why.inputBox", moving: "app.pend.why.moving",
-  movedAway: "app.pend.why.movedAway",
+  movedAway: "app.pend.why.movedAway", tooLong: "app.pend.why.tooLong",
   notLive: "app.pend.why.notLive", noPane: "app.pend.why.noPane", tmux: "app.pend.why.tmux", dialog: "app.pend.why.dialog",
   noInput: "app.pend.why.noInput", unknown: "app.pend.why.unknown", noNet: "app.pend.why.noNet", noReason: "app.pend.why.noReason",
 };
@@ -5500,17 +5684,22 @@ const BANG_WHY = {
   notLive: "app.pend.why.bang.notLive", noPane: "app.pend.why.bang.noPane", dialog: "app.pend.why.bang.dialog",
   noInput: "app.pend.why.bang.noInput", inputBox: "app.pend.why.bang.inputBox", notTaken: "app.pend.why.bang.notTaken",
   fileMissing: "app.pend.why.bang.fileMissing", behind: "app.pend.why.bang.behind",
+  tooLong: "app.pend.why.bang.tooLong",
 };
 // a 4xx is the server turning the request down before it ran anything; a tmux failure, a 5xx or no answer leaves it open
 const bangKey = (p) => (Object.hasOwn(BANG_WHY, p.why) ? BANG_WHY[p.why]
   : String(p.httpStatus || "").startsWith("4") ? "app.pend.why.bang.refused" : "app.pend.why.bang");
 // `tried`: it was being sent when the page was reloaded, so whatever was answered since, it may have gone
-const whyKey = (p) => (p.tried ? (isBang(p.text) ? "app.pend.why.bang" : "app.pend.unsure")
-  : isBang(p.text) ? bangKey(p) : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other");
+const whyKey = (p) => (p.tried ? (isBang(p) ? "app.pend.why.bang" : "app.pend.unsure")
+  : isBang(p) ? bangKey(p) : Object.hasOwn(PEND_WHY, p.why) ? PEND_WHY[p.why] : "app.pend.why.other");
 const failedLine = (p) => tl(whyKey(p), { status: p.httpStatus || "" }).replace("  ", " ");   // a line that names a status closes up when there is none
 // a send's refusal as an error that carries its code; a request that got no answer (fetch throws a TypeError) is "noNet"
+// Another machine's length limit (peer_guard.typed_refused) comes with no code, only its words
+const uncoded = (error) => (error === "the text is too long" ? "tooLong" : error ? null : "noReason");
 const refusal = (r, d) =>
-  Object.assign(new Error(d.error || ""), { why: d.why || (d.error ? null : "noReason"), httpStatus: `${r.status} ${r.statusText}`.trim() });
+  Object.assign(new Error(d.error || ""),
+                { why: d.why || uncoded(d.error), httpStatus: `${r.status} ${r.statusText}`.trim() });
+const FAR_TEXT_MAX = 200000;   // characters of one message to a session on another machine (appconst.TEXT_MAX)
 const failPend = (p, e) => Object.assign(p, { status: "failed", why: e instanceof TypeError ? "noNet" : e.why || null, httpStatus: e.httpStatus });
 
 function pendingNode(p) {
@@ -5556,7 +5745,7 @@ function pendingNode(p) {
         ...(held ? [el("button", { type: "button", class: "replace-btn", text: tl("app.pend.replace"), title: tl("app.pend.replaceTip"),
                                    onclick: () => replacePending(p) })] : []),
         // no Retry for a shell command: the failed request may have reached the pane, and a second send would run it twice
-        ...(isBang(p.text) ? [] : [el("button", { type: "button", text: tl("app.pend.retry"), onclick: () => retryPending(p) })]),
+        ...(isBang(p) ? [] : [el("button", { type: "button", text: tl("app.pend.retry"), onclick: () => retryPending(p) })]),
         ...(SalaWaiting.isReadyTap(p) ? [] : [el("button", { type: "button", text: tl("app.pend.edit"), onclick: () => editPending(p) })]),
         el("button", { type: "button", text: tl("app.pend.dismiss"), onclick: () => (p.ob ? SalaWaiting.dismiss(p) : dropPending(p)) })));
   }
@@ -5646,7 +5835,7 @@ async function deliver(p, retry = false, replace = null) {
     p.status = "sent"; redrawPending(p);
     p.timer = setTimeout(() => {
       if (p.merged || p.status !== "sent") return;
-      if (isBang(p.text)) p.late = true; else p.status = "queued";  // a shell command never reads as "queued"
+      if (isBang(p)) p.late = true; else p.status = "queued";  // a shell command never reads as "queued"
       redrawPending(p);
     }, QUEUED_AFTER_MS);
   } catch (e) {
@@ -5725,14 +5914,25 @@ const loadRemoteTerminal = (s, host) => {
   host.replaceChildren(el("iframe", { src, title: tl("term.frameTitleFor", { name: SalaHost.bare(s.name) }) }));
 };
 
+// The full terminal of another machine's session (SALA_VM_TERMINAL_HOSTS, the admin's alone): this server's own copy of ttyd's page, whose
+// connection names the machine and the session id. "" where it is switched off or there is nothing to attach: the text view then, as before.
+const vmTerminalUrl = (s) => {
+  if (!state.vmTerminalHosts.includes(s.host) || document.documentElement.dataset.admin === "0" || isSleeping(s) || !(s.pid % 2 ** 32 > 0)) return "";
+  const sid = SalaHost.bare(s.sessionId || "");
+  return sid ? new URL(`vm-term/${encodeURIComponent(s.host)}/${encodeURIComponent(sid)}/`, document.baseURI).href : "";
+};
+
 function loadTerminal() {
   const s = state.current;
   const host = $("#terminal-pane");
   if (!s) { host.replaceChildren(el("div", { class: "empty", ...tx("app.pickFirst") })); return; }
-  if (s.host) return loadRemoteTerminal(s, host);
-  if (state.termLoadedFor === s.tmuxSession && host.querySelector("iframe")) return;
-  state.termLoadedFor = s.tmuxSession;
-  const frame = el("iframe", { src: state.terminalUrl + encodeURIComponent(s.tmuxSession), title: tl("term.frameTitleFor", { name: s.name }), allow: "clipboard-read; clipboard-write" });
+  const far = s.host ? vmTerminalUrl(s) : "";
+  if (s.host && !far) return loadRemoteTerminal(s, host);
+  const held = /** @type {any} */ (host.querySelector("iframe"));
+  if (state.termLoadedFor === (far || s.tmuxSession) && held && (!far || held.contentWindow?.term)) return;   // a linked machine's page that drew no terminal is asked for again
+  state.termLoadedFor = far || s.tmuxSession;
+  const frame = el("iframe", { src: far || state.terminalUrl + encodeURIComponent(s.tmuxSession), title: tl("term.frameTitleFor", { name: far ? SalaHost.bare(s.name) : s.name }), allow: far ? "clipboard-write" : "clipboard-read; clipboard-write" });
+  if (far) frame.dataset.vm = s.host;
   host.replaceChildren(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);   // D2Coding 14px, as in the Shell; the key log is the Shell's alone
@@ -5805,7 +6005,10 @@ function mountComposer() {
     // bundle's commands leave the key to the browser then.
     touch: () => touchMode.matches,
     onSend: () => send(),
-    onChange: () => { refreshSendButton(); saveDraftSoon(); },   // a change by typing, a paste or a key; setText makes none (callers refresh)
+    // a change by typing, a paste or a key; setText makes none (callers refresh)
+    onChange: () => {
+      window.SalaQuestionCard?.typing(state.current, getText()); refreshSendButton(); saveDraftSoon();
+    },
     extensions: [composerImageHandlers(),
       cm6Composer.EditorView.updateListener.of((u) => { if (u.docChanged || u.selectionSet || u.focusChanged) syncListKeys(); })],
   });
@@ -5839,7 +6042,10 @@ function selectOffsets(start, end, backward = false) {
 function focusEnd() { if (!composer) return; composer.focus(); const n = getText().length; selectOffsets(n, n); composer.dispatch({ effects: cm6Composer.EditorView.scrollIntoView(n) }); }  // as a textarea's value= leaves the caret
 // a quote from the reply's selection (chatquote.js) goes to the end of the composer, as if typed: its text, the buttons, the draft and the focus
 let quotedText = null;   // the composer's text as the last quote left it: it ends with the newline the quote added
-function quoteInto(block) { setText(SalaQuote.appendTo(getText(), block)); quotedText = getText(); refreshSendButton(); saveDraftSoon(); focusEnd(); }
+function quoteInto(block) {
+  setText(SalaQuote.appendTo(getText(), block)); quotedText = getText();
+  window.SalaQuestionCard?.typing(state.current, getText()); refreshSendButton(); saveDraftSoon(); focusEnd();
+}
 SalaQuote.init({ insert: quoteInto, label: () => tl("chat.quote") });
 let statusFn = null;
 function setStatus(msg, kind) { const n = $("#send-status"); statusFn = typeof msg === "function" ? msg : null; n.textContent = statusFn ? statusFn() : msg; n.className = kind || ""; }
@@ -5860,19 +6066,35 @@ function send() {
   const ups = attach.getUploads().filter((u) => u.name);
   if (!text.trim() && !ups.length) return;
   if (ups.some((u) => (u.host || "") !== SalaHost.hostOf(s.name))) { setStatus(() => tl("app.up.otherHost"), "error"); return; }
+  // refused here, before the box is emptied: the words and the attachments stay where they are. Counted as the server
+  // counts, by code point
+  if (SalaHost.hostOf(s.name) && [...text].length > FAR_TEXT_MAX) {
+    setStatus(() => tl("app.st.tooLong", { max: FAR_TEXT_MAX.toLocaleString("en-US") }), "error");
+    return;
+  }
+  // a question of a session in a VM shown on its card takes the words as its answer (dialogcard.js); they stay in the
+  // box until it has gone
+  const answered = !asleep && !ups.length && window.SalaQuestionCard?.composed(s, text);
+  if (answered) {
+    const had = getText();
+    answered.then((ok) => { if (ok) answeredFromComposer(s.name, had); });
+    return;
+  }
   // show it at once, like claude.ai; the composer empties now and the bubble holds the text if sending fails
   // the server's outbox takes the message, so it can be edited or cancelled while it waits. Not a "!" command; nor, to a live session with
   // nothing waiting ahead of it, a slash command (the chat session takes its slash text as words, so it goes as any message does); nor what
   // follows a message this page holds itself (the order is kept)
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
-  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isCommand(s.name, s, text) || SalaWaiting.active(s.name));
+  const bang = isBang({ text, session: s.name, chat: s.chat === true });
+  const ob = !behind && !bang && (!!asleep || !SalaWaiting.isCommand(s.name, s, text) || SalaWaiting.active(s.name));
   const hold = !ob && (!!asleep || behind);
-  const p = { id: ++pendingSeq, session: s.name, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
+  const p = { id: ++pendingSeq, session: s.name, chat: s.chat === true, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
               status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}) };
   state.pending.push(p);
   setText("");
   quotedText = null;
   clearDraft(s.name);   // sent: nothing to come back to
+  window.SalaQuestionCard?.typing(s, "");   // and no question it was begun under
   attach.clear();
   clearStatus();
   redrawPending(p);
@@ -5885,6 +6107,18 @@ function send() {
   else if (hold) releaseHeld(s.name);
   else deliver(p);
 }
+
+// the composer's words answered a question card: they leave the box, or the draft of a session left meanwhile, unless
+// written in since
+const answeredFromComposer = (name, had) => {
+  if (state.selected !== name) {
+    try { if (localStorage.getItem(draftKey(name)) === had) localStorage.removeItem(draftKey(name)); }
+    catch { /* storage unavailable */ }
+    return;
+  }
+  if (getText() !== had) return;
+  setText(""); quotedText = null; clearDraft(name); refreshSendButton();
+};
 
 // The editor's own handlers run after these (EditorView.domEventHandlers, returning true cancels them): a paste of text,
 // plain or with an HTML flavour, is the editor's, which inserts its plain text as one undo step; images never reach it
@@ -6036,6 +6270,13 @@ function applyConfig(c) {
   if (c.terminalUrl) state.terminalUrl = c.terminalUrl;
   if (c.shellSession) state.shellSession = c.shellSession;
   if (typeof c.host === "string") state.host = c.host;
+  state.shellHost = typeof c.shellHost === "string" ? c.shellHost : "";
+  state.noLocalShell = c.noLocalShell === true;
+  const terminals = Array.isArray(c.vmTerminalHosts) ? c.vmTerminalHosts : [];
+  const switched = String(terminals) !== String(state.vmTerminalHosts);
+  state.vmTerminalHosts = terminals;
+  if (switched && state.tab === "terminal" && state.current?.host) loadTerminal();   // drawn before the config said
+  document.documentElement.toggleAttribute("data-shell-host", !!state.shellHost);
   const cardsChanged = state.loginCard !== c.loginCard || state.usageCard !== c.usageCard;
   state.loginCard = c.loginCard; state.usageCard = c.usageCard;   // false: the card is off on this server and is never asked for
   if (cardsChanged) updateInflight();   // switched on or off under an open session: no list read is due to say it
@@ -6411,9 +6652,10 @@ function shellNote(text) {
 
 // the frame, as loadTerminal builds the Terminal tab's: same-origin ttyd, the clipboard allowed, OSC 52 hooked; and the Shell's face and key log
 async function ensureShellFrame() {
-  const seq = ++shell.seq;
+  const seq = ++shell.seq, far = state.shellHost;   // SALA_SHELL_HOST: that machine's shell; nothing is opened here
   let created = false, session = "";
-  try {
+  if (!far && state.noLocalShell) { shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.none") })); return; }
+  if (!far) try {
     const r = await apiFetch("api/shell/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.ok) throw new Error(d.error || r.statusText);
@@ -6421,14 +6663,18 @@ async function ensureShellFrame() {
     session = d.session;   // the session the server made or found: the frame attaches to that one
     if (!session) throw new Error(tl("app.shell.noName"));
   } catch (e) {
-    if (!shellHost.querySelector("iframe")) shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.startFail", { msg: e.message }) }));
+    const old = /** @type {any} */ (shellHost.querySelector("iframe"));
+    if (!old || old.dataset.vm) shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.startFail", { msg: e.message }) }));   // a linked machine's frame is not this one's
     else shellNote(tl("app.shell.checkFail", { msg: e.message }));
     return;
   }
   if (!shell.open || seq !== shell.seq) return;   // closed again (or opened again) while the server answered
   shellNote("");
-  if (!created && shellHost.querySelector("iframe")) return;
-  const frame = el("iframe", { src: state.terminalUrl + encodeURIComponent(session), title: shellTitle(), allow: "clipboard-read; clipboard-write" });
+  const held = /** @type {any} */ (shellHost.querySelector("iframe"));
+  // kept only while it is the configured machine's ("" = this one); a linked machine's page that drew no terminal is asked for again
+  if (!created && held && (held.dataset.vm || "") === far && (!far || held.contentWindow?.term)) return;
+  const frame = el("iframe", { src: (far ? vmShellBase() : state.terminalUrl) + encodeURIComponent(session), title: shellTitle(), allow: far ? "clipboard-write" : "clipboard-read; clipboard-write" });
+  if (far) frame.dataset.vm = far;
   shellHost.replaceChildren(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);
@@ -6443,20 +6689,21 @@ async function ensureShellFrame() {
 
 /* the names the server told (api/config: this machine's short hostname and sala's SALA_SHELL_SESSION) on the button, the chip and the
    full-size link; painted when the config arrives and again when the drawer opens */
-const shellOwner = () => document.documentElement.dataset.owner !== "0";
-const shellTitle = () => (state.host ? tl("app.shell.titleOn", { host: state.host }) : tl("common.shell"));
+const shellOwner = () => document.documentElement.dataset.owner !== "0" && !(state.shellHost && document.documentElement.dataset.admin === "0");   // a linked machine's shell is the admin's
+const shellMachine = () => state.shellHost || state.host;   // whose shell the drawer shows
+const shellTitle = () => (shellMachine() ? tl("app.shell.titleOn", { host: shellMachine() }) : tl("common.shell"));
 function paintShellNames() {
   if (!shellDrawer.isConnected) return;   // with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
   $("#shell-full").href = (document.documentElement.dataset.shell ? "/shell?arg=" : "terminal?arg=") + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
-  $("#shell-chip").textContent = (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
+  $("#shell-chip").textContent = state.shellHost || (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
   paintShellTip();
 }
 // the button's tooltip is painted by script (the host arrives with api/config), so its markup carries no data-i18n-title: the
 // first apply of the markup could otherwise put the generic one back over the host's
-function paintShellTip() { shellBtn.title = state.host ? tl("app.shell.titleOn", { host: state.host }) + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
+function paintShellTip() { shellBtn.title = shellMachine() ? shellTitle() + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
-  if (open && (!shellDrawer.isConnected || !shellOwner() || SalaHost.now)) return;   // the Shell is the owner's (the server refuses any other account too)
+  if (open && (!shellDrawer.isConnected || !shellOwner())) return;   // the Shell is the owner's (the server refuses any other account too), whatever session is open
   if (open && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
     if (!remember) return;
     const view = "#shell=arg=" + encodeURIComponent(state.shellSession);
@@ -6537,6 +6784,7 @@ shellHandle.addEventListener("keydown", (e) => {
 // the key row and Paste (a phone), shared with the full-size page: termclip.js
 const shellKeys = wireShellKeys($("#shell-keys"), { frame: () => shellHost.querySelector("iframe"), send: sendShellKey, note: shellNote });
 async function sendShellKey(key) {
+  if (state.shellHost) { typeShellKey(shellHost.querySelector("iframe"), shellNote, key); return; }
   try {
     const r = await apiFetch("api/shell/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) }, { tries: 1 });
     if (!r.ok) {

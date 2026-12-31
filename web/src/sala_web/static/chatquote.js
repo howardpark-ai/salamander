@@ -21,7 +21,7 @@ window.SalaQuote = (() => {
 
   function replyOf(node) {
     const el = node && node.nodeType === 1 ? node : node && node.parentElement;
-    return el ? el.closest(".msg.assistant .md") : null;
+    return el && !document.body.classList.contains("peer-view") ? el.closest(".msg.assistant .md") : null;   // no composer to quote into there
   }
 
   /* only a selection that starts and ends inside one reply counts; one that runs on past the reply's end counts up to it,

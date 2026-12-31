@@ -5,6 +5,7 @@
   verify --bundle F [--max-bytes N] HERE             0 when every member is the one its manifest names, and nothing it would write is another session's
   install --bundle F HERE                            verify, then write every file in place, each one atomically
   free --name N --uuid U HERE                        0 when a session of that name and conversation may arrive here
+  stays --name N --uuid U --sessions F               1 when the session cannot move without a conversation that stays; one line when an older one is left
   departed --uuid U --sessions F [--bundle F]        the names of the rows of sessions that left here by a move and may be this one, one a line
   held --name N --sessions F --outbox D              how many messages the web outbox still holds for the session
   get --bundle F KEY                 one value of the bundle's meta
@@ -47,8 +48,25 @@ TAIL_MAX = 64 << 10  # the zeros a tar ends in
 RECORD = 512         # tar: a header, and what a member is padded to
 
 
+# Conversations the page never shows, kept as hashes (SHA-256 of the lower-case id) so that the id is not published; a move leaves their files
+# where they are. The same set as web/src/sala_web/transcript.py HIDDEN (not imported: this file runs on its own).
+HIDDEN = {"b19ec1d38c6d66d4989a4e0ffb5500d1a9d50d3b7851ec54357acdbc7c9b65b7"}
+
+
 def refuse(why: str) -> None:
     raise SystemExit(why)
+
+
+def hidden(conversation: str) -> bool:
+    return hashlib.sha256(conversation.lower().encode()).hexdigest() in HIDDEN
+
+
+def stays(a) -> None:
+    """Asked before a move changes anything (and again by `pack`)."""
+    if hidden(a.uuid):
+        refuse("its current conversation stays on this machine, and a session can't be resumed elsewhere without it")
+    if any(hidden(i) for i in listed(registry_row(a.sessions, a.name))):
+        print("one conversation was left out and stays on this machine")
 
 
 def files_under(root: str, path: str) -> list[str]:
@@ -142,8 +160,10 @@ def held(a) -> None:
 
 # ── the bundle ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 def collect(a) -> tuple[dict, list[tuple[str, str]]]:
+    if hidden(a.uuid):
+        stays(a)
     row = registry_row(a.sessions, a.name)
-    ids = [a.uuid] + [i for i in listed(row) if i != a.uuid]
+    ids = [a.uuid] + [i for i in listed(row) if i != a.uuid and not hidden(i)]
     found: list[tuple[str, str]] = []
     for i in ids:
         for path in glob.glob(os.path.join(glob.escape(a.projects), "*", glob.escape(i) + ".jsonl")) + glob.glob(os.path.join(glob.escape(a.projects), "*", glob.escape(i))):
@@ -524,7 +544,7 @@ def shift(src: str, dst: str) -> None:
 def aside(a) -> None:
     moved = []
     for entry in load(a.bundle)[0]["files"]:
-        if entry["root"] == "projects":
+        if entry["root"] == "projects" and not hidden(conversation_of(entry)):
             src, dst = os.path.join(a.projects, entry["path"]), os.path.join(a.into, entry["path"])
             shift(src, dst)
             moved += [dst, src]
@@ -544,7 +564,7 @@ def restore(a) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="movebundle.py")
-    verbs = {"pack": pack, "verify": verify, "free": free, "departed": departed, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held,
+    verbs = {"pack": pack, "verify": verify, "free": free, "stays": stays, "departed": departed, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held,
              "flush": lambda a: flush(*a.paths)}
     p.add_argument("cmd", choices=verbs)
     p.add_argument("paths", nargs="*")   # get: the key; flush: the paths

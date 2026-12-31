@@ -216,6 +216,8 @@ mv_run() {  # <name> <machine> <dry>
     row=$(ledger_row "$name"); [ -n "$row" ] || refuse "not in the pane map"
     IFS=$'\t' read -r _ uuid _ cwd <<< "$row"
     [ -n "$uuid" ] && [ -d "$cwd" ] || refuse "its pane-map row has no conversation or its folder '$cwd' is gone"
+    why=$(mv_py stays --name "$name" --uuid "$uuid" --sessions "$SALA_SESSIONS_FILE" 2>&1) || refuse "${why##*$'\n'}"
+    [ -z "$why" ] || echo "ℹ $why"
     why=$(mv_busy_why "$name" "$uuid") && refuse "$why"
     why=$(mv_held_why "$name") && refuse "$why"
     mv_record "$name" || refuse "$R_WHY"

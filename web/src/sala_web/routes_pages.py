@@ -19,10 +19,12 @@ from starlette.routing import Match, Route
 
 from . import applinks as AL
 from . import first_rows
+from . import owner as OW
 from . import pagetitle as PT
 from . import peers as PR
+from . import retired as RT
 from . import sessionref as SR
-from . import sessions as S
+from . import vmhosts as VM
 from . import wheresight as WS
 from .apphelpers import _read_prefs
 from .config import chat_session, on_stackshot, prefix_or
@@ -125,8 +127,11 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         admin = await run_in_threadpool(owners.is_admin, request)   # data-admin="0": no Machines, Usage or Runners entry (access.ADMIN is the refusal)
         attrs = AL.boards_attr(request.headers.get("user-agent", ""), settings.home_board, settings.stackshot_web) if owner else ""
         # peers.js asks for other machines' rows only on a page that says there are some and this account may see them
-        if await run_in_threadpool(lambda: bool(PR.configured()) and PR.may_see(owners, request)):
-            attrs += ' data-peers="1"'
+        if await run_in_threadpool(lambda: bool(PR.configured())):
+            if await run_in_threadpool(PR.may_see, owners, request):
+                attrs += ' data-peers="1"'
+            elif owners.gated() or OW.owners() is not None:   # it is this account that may not: a retired chat's page says so (app.js showRetired)
+                attrs += ' data-peers-denied="1"'
         pfx = chat_root_prefix(request)
         if shell_prefix(request):   # app.js shows the terminal page as a view of this page, at /shell?arg=
             attrs += ' data-shell="1"'
@@ -175,10 +180,12 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names, static) -> li
         # another machine's session (peers.py): its key is the address, there is no id here to send it to
         if name.startswith("peer:"):
             return None
-        rows = S.load_registry_rows(settings.sala_state_dir / "sessions.json")
+        rows = RT.rows(settings.sala_state_dir)
         row = SR.find(rows, name)
         if row is None:
-            return "chat"
+            # a session of a machine whose sessions this list holds, as name@host: the page knows it by that alone
+            _, at, host = name.rpartition("@")
+            return None if at and host in VM.chat_names() else "chat"
         if SR.names_id(row["id"], name):
             return None
         mine = SR.find(rows, chat_session()) if chat_session() else None

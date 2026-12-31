@@ -107,9 +107,10 @@ def test_a_slash_message_gets_no_sent_from_line(chat_env):
     assert chat_env.pane.submitted == [slashesc.escape("/compact")]     # the chat session takes it as words
 
 
-def test_a_bang_command_is_refused_here_as_before_and_nothing_is_typed(chat_env):
-    assert post(chat_env, APP, text="!ls").status_code == 400
-    assert chat_env.pane.submitted == []
+def test_a_bang_line_is_words_to_the_chat_session_and_gets_no_sent_from_line(chat_env):
+    assert post(chat_env, APP, text="!ls").status_code == 200
+    assert until(lambda: chat_env.pane.submitted)
+    assert chat_env.pane.submitted == [slashesc.escape("!ls")]
 
 
 def test_an_edit_types_the_new_text_with_the_line_of_the_edit(chat_env):

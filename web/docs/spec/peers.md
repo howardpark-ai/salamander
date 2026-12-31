@@ -5,6 +5,7 @@ Tests: `test_peers.py`, `test_peers_ui.py`, `test_peer_key.py`, `test_send.py`
 
 One machine shows the sessions of others: their rows in the Agents table and each conversation on its own page. Off unless `SALA_PEERS_FILE` is set
 there; the file is read at each request, so unsetting the setting or emptying the file switches all of it off.
+An admin's page also asks them for a retired session this machine has no conversation of (`addresses.md`).
 
 ## On each other machine
 

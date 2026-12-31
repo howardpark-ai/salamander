@@ -8753,7 +8753,11 @@ scrub_text() {   # text that holds none of the words or shapes the patterns need
 # (no transcript) BEFORE /exit; see lib/feedback.sh. Fails when that conversation still has a queued draft afterwards:
 # the caller says so and goes on (the draft is a file that outlives the relaunch), and its /exit stops at the drafts gate,
 # which drafts_gate_pass passes.
-send_feedback_drafts() { "$SALA_BIN" feedback drain "$1" ${2:+"$2"}; }
+# Not while the auto mode window is up (it could not be answered): the drain's Enter could pick "Yes" there. 1 then only with a draft queued.
+send_feedback_drafts() {
+    if auto_mode_question_key "$1" >/dev/null; then ! drafts_queued "${2:-}"; return; fi
+    "$SALA_BIN" feedback drain "$1" ${2:+"$2"}
+}
 # THE DRAIN'S OWN STAMP. The /feedback panel moves the registry row's statusUpdatedAt, so right after sala's own send an idle pane
 # reads "idle for only 2s", and the Stop hook's record, filed under the old stamp, is no longer read. drain_mark before the
 # drain, drain_settle after it and before the idle check. A turn can end with no Stop hook (an interrupt, an API error) and leave
@@ -9079,27 +9083,85 @@ renderer_question_key() {
         { last = $0 }
         END { if (key != "" && last ~ /[Ee]nter to /) { print key; exit 0 } exit 1 }'
 }
-# startup_question_key <pane> <resume|renderer> → the key that answers that question when the pane shows it (0), else nothing (1)
+# THE AUTO MODE QUESTION: the window "Teach auto mode about your environment?" that the CLI draws over an IDLE session, its input box
+# left under it. pane_prompt reads it as a prompt, so a relaunch refused: it is answered "Not now" first (auto_mode_question_clear).
+# auto_mode_question_key <pane> → prints the key that picks "Not now" (0), else nothing and 1. Read from the bottom of the visible screen:
+# the input box (a rule, ONE ❯ row, a full rule; the status rows under it are free), maybe the frame's bottom rule, the footer, the rows
+# Yes / Not now / Don't show again in any order with one cursor, a few description rows, the title, and the frame's top rule, at column 0
+# and as wide as the box's: text quoted in the chat is indented, its rules too. The box for a command auto mode refused may stand
+# between the footer and the input box: it is stepped over, told by its │ at column 0 (its text is a model's), and never sent a key.
+auto_mode_question_key() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | sed 's/\xc2\xa0/ /g; s/[[:space:]]*$//' | awk '
+        function full(s) { if (s !~ /^───/) return 0; gsub(/─/, "", s); return s == "" }
+        function up() { do i--; while (i > 0 && L[i] == "") }
+        { L[NR] = $0 }
+        END {
+            for (i = NR; i > 0 && !full(L[i]); i--) ;
+            if (i < 3 || L[i-1] !~ /^❯/ || L[i-2] !~ /^───.*─$/) exit 1
+            w = length(L[i]); i -= 2; up()
+            if (L[i] ~ /^╰ ctrl\+x y this session · ctrl\+x o once · ctrl\+x d deny( · Learn more)?$/) {
+                i--
+                for (t = ""; L[i] ~ /^│ / && L[i] !~ /^│ │/; i--) t = L[i]
+                if (t !~ /^│ in /) exit 1
+                for (t = ""; L[i] ~ /^│ │/; i--) t = L[i]
+                if (t == "") exit 1
+                for (t = ""; L[i] ~ /^│/; i--) t = L[i]
+                if (t != "" && t !~ /^│ Claude says: /) exit 1
+            } else if (full(L[i])) { if (length(L[i]) != w) exit 1; up() }
+            if (L[i] !~ /^ *[Ee]nter to confirm · [Ee]sc to cancel$/) exit 1
+            up()
+            for (n = 3; n; n--) {
+                t = L[i--]; sub(/^ */, "", t); c = sub(/^❯ +/, "", t)
+                if (substr(t, 1, 3) != n ". ") exit 1
+                sub(/^[1-3]\. +/, "", t)
+                if (t == "Don\047t show again" || t == "Don\342\200\231t show again") t = "Never"
+                if ((t != "Yes" && t != "Not now" && t != "Never") || seen[t]++) exit 1
+                cur += c
+                if (t == "Not now") key = c ? "Enter" : n
+            }
+            for (d = 0; i > 0; i--) {
+                t = L[i]; sub(/^ */, "", t)
+                if (t == "Teach auto mode about your environment?") break
+                if (t != "" && (++d > 5 || t ~ /^(❯|●|⎿|───)/)) exit 1
+            }
+            if (cur != 1 || i < 1) exit 1
+            up()
+            if (!full(L[i]) || length(L[i]) != w) exit 1
+            print key
+        }'
+}
+# auto_mode_question_clear <pane> <claude pid> → answers that window over an idle session whose input box is empty (0 = a key was sent).
+# 1 and no key otherwise: the caller's own prompt check then refuses as for any prompt. startup_question_answer looks again before the key.
+auto_mode_question_clear() {
+    [ -n "${2:-}" ] && auto_mode_question_key "$1" >/dev/null || return 1
+    [ -z "$(is_idle_reason "$2")" ] && [ -z "$(pane_draft "$1" "$2")" ] || return 1
+    startup_question_answer "$1" automode
+}
+# startup_question_key <pane> <resume|renderer|automode> → the key that answers that question when the pane shows it (0), else nothing (1)
 startup_question_key() {
     case "$2" in
         resume)   resume_dialog_up "$1" && echo Enter ;;
         renderer) renderer_question_key "$1" ;;
+        automode) auto_mode_question_key "$1" ;;
     esac
 }
-# startup_question_answer <pane> <resume|renderer> → sends the key that answers the question and logs it. At most two keys, each after a
+# startup_question_answer <pane> <resume|renderer|automode> → sends the key that answers the question and logs it. At most two keys, each after a
 # look at the screen, and the second only when the question is still showing SALA_STARTUP_ANSWER_WAIT seconds (3) after the first: a
 # slow repaint is not a refusal, and a second key would land on the next screen (the question after the resume dialog is one whose
 # default is the switch). A pane in copy mode takes its keys itself: it is taken out of the mode first, and looked at again. 1 when
-# the question is not showing at all (nothing sent, nothing logged).
+# the question is not showing at all (nothing sent, nothing logged). automode gets ONE key only, as an input box sits behind its
+# window and a late second key would be typed into it, and a pane not showing it is not even taken out of copy mode.
 startup_question_answer() {
-    local pane="$1" kind="$2" key i j t said what wait=${SALA_STARTUP_ANSWER_WAIT:-3} cleared=0 log
+    local pane="$1" kind="$2" key i j t said what wait=${SALA_STARTUP_ANSWER_WAIT:-3} cleared=0 log keys=2 sent="2 keys"
     case "$kind" in
         resume)   what="\"Resume this conversation?\" with Resume"; log="resume dialog" ;;
         renderer) what="\"Try the new fullscreen renderer?\" with Not now"; log="renderer question" ;;
+        automode) what="\"Teach auto mode about your environment?\" with Not now"; log="auto mode question"; keys=1; sent="1 key"
+                  startup_question_key "$pane" "$kind" >/dev/null || return 1 ;;
         *) return 1 ;;
     esac
-    said="still showing in pane $pane after 2 keys — answer it there"
-    for i in 1 2; do
+    said="still showing in pane $pane after $sent — answer it there"
+    for ((i=1; i<=keys; i++)); do
         if [ "$(tmux display -p -t "$pane" '#{pane_in_mode}' 2>/dev/null)" = 1 ]; then tmux send-keys -t "$pane" -X cancel 2>/dev/null; sleep 0.3; fi
         key=$(startup_question_key "$pane" "$kind") || { [ "$i" = 1 ] && return 1; cleared=1; break; }
         tmux send-keys -t "$pane" "$key"
@@ -9110,6 +9172,8 @@ startup_question_answer() {
         [ "$cleared" = 1 ] && break
     done
     [ "$cleared" = 0 ] || said="answered $what in pane $pane"
+    # the key can land in the box behind the window, the window still up or redrawn past the matcher: never "answered" then
+    [ "$kind" != automode ] || [ -z "$(pane_draft_screen "$pane")" ] || said="text is in the input box of pane $pane after the key — look there"
     _iso_now_r t; mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$t] $log: $said" >> "$SALA_LOG_DIR/salamander-revive.log"
 }
 # THE ACCOUNT MOVE DIALOG ("This session belongs to another account", then "Copy this session to <account>?"): a conversation resumed

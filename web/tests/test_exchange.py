@@ -3,8 +3,11 @@ All values are invented."""
 
 from __future__ import annotations
 
+import json
+
 import httpx2
 import pytest
+from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from sala_web import peer_guard as PG
@@ -26,12 +29,14 @@ EXCHANGED = {
             "GET /api/sessions",
             "GET /api/s/{pid:int}/transcript",
             "GET /api/sleeping/{name}/transcript",
+            "GET /api/retired/{ref}/transcript",   # a new read: an older side refuses it whole, nothing is ignored
             "GET /api/chat/thread",
             "POST /api/s/{pid:int}/send",
         },
         "chat": {
             "GET /api/s/{pid:int}/transcript json",
             "GET /api/sleeping/{name}/transcript json",
+            "GET /api/retired/{ref}/transcript json",
             "GET /api/s/{pid:int}/stream sse",
             "GET /api/search json",
             "GET /api/s/{pid:int}/dialog json",
@@ -76,8 +81,14 @@ EXCHANGED = {
             "POST /api/chat/open",
         },
         "send keys": {"text", "sessionId", "uploads", "retry", "replace", "sendId"},
+        # added under number 1: a release without it refuses it, and one that does not know it never asks for it
+        "shell": "WS /api/shell/tty",
+        "session terminal": "WS /api/session/tty/{sid}",     # added the same way
     },
 }
+# 2: a session is started from the other machine's page
+EXCHANGED[2] = {**EXCHANGED[1], "chat": EXCHANGED[1]["chat"] | {"POST /api/start json write since 2",
+                                                                "GET /api/start json since 2"}}
 
 
 def exchanged() -> dict:
@@ -90,6 +101,8 @@ def exchanged() -> dict:
         },
         "view params": {" ".join((m, p, *q)) for (m, p), q in PG.CHAT_VIEW.items()},
         "send keys": set(RS._PEER_KEYS),
+        "shell": " ".join(PG.SHELL),
+        "session terminal": " ".join(PG.SESSION_TTY),
     }
 
 
@@ -98,7 +111,14 @@ def test_the_exchange_format_does_not_change_under_its_number():
     assert exchanged() == EXCHANGED[VM.EXCHANGE], "the format changed: raise vmhosts.EXCHANGE (see EXCHANGED above)"
 
 
-def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, monkeypatch, certificate):
+@pytest.fixture
+def first_number(monkeypatch):
+    """This side at exchange number 1, the one the releases that said a hash (number 0) are one behind of."""
+    monkeypatch.setattr(VM, "EXCHANGE", 1)
+    monkeypatch.setattr(VM, "VERSION", "1")
+
+
+def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, monkeypatch, certificate, first_number):
     with serving(make_app(tmp_path / "a", [(SID, "words on a")]), certificate) as url:
         configure(tmp_path, monkeypatch, certificate, vm_a=url)
         with httpx2.Client(base_url=url, verify=False) as vm:
@@ -116,7 +136,7 @@ def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, mo
             assert ask(OLD) == (409, "2")   # two behind
 
 
-def test_a_machine_a_release_behind_takes_writes(hostile, here, monkeypatch):
+def test_a_machine_a_release_behind_takes_writes(hostile, here, monkeypatch, first_number):
     monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
     hostile.version, hostile.strict = OLD, True
     assert here.post(SEND + "?host=vm-a", json={"text": "hello"}).status_code == 200
@@ -132,7 +152,21 @@ def test_a_machine_one_number_behind_is_spoken_to_in_its_number(hostile, here, m
     assert hostile.asked(SEND)[0][2]["x-sala-version"] == "1"
 
 
-def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here):
+def test_a_long_message_and_many_attachments_reach_a_machine_one_number_behind(hostile, here, monkeypatch):
+    """No route and no field is new: an older machine refuses what is over its own limit, in words the page shows."""
+    monkeypatch.setattr(VM, "EXCHANGE", 2)
+    monkeypatch.setattr(VM, "VERSION", "2")
+    hostile.version, hostile.strict = "1", True
+    text, names = "\uac00" * 100_000, [f"{'0' * 32}.png"] * 9      # over 256 KB of body
+    assert here.post(SEND + "?host=vm-a", json={"text": text, "uploads": names}).status_code == 200
+    got = json.loads(hostile.asked(SEND)[0][3])
+    assert (got["text"], got["uploads"]) == (text, names)
+    hostile.status, hostile.body = 400, b'{"ok": false, "error": "the text is too long"}'
+    r = here.post(SEND + "?host=vm-a", json={"text": text})
+    assert (r.status_code, r.json()["error"]) == (400, "the text is too long")
+
+
+def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here, first_number):
     hostile.version, hostile.strict = OLD, True
     assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200   # its word is heard
     hostile.version = OLD_RESTARTED
@@ -194,3 +228,22 @@ def test_a_peers_page_call_that_needs_a_newer_format_is_refused_by_number(
     hostile.version, hostile.strict = "1", True
     r = here.request(method, f"/api/peers/vm-a:{SID}/{action}", json=body)
     assert r.status_code >= 400 and not hostile.asked(f"/api/s/{PID}/{action}")
+
+
+# a command line needs no new field or route: the page server of the number before sends it as today's does
+@pytest.mark.parametrize("number", [VM.EXCHANGE - 1, VM.EXCHANGE], ids=["older", "this"])
+@pytest.mark.parametrize("chat, status", [(True, 409), (False, 400)], ids=["owner", "key-alone"])
+def test_a_command_line_from_either_number_is_the_owner_s_alone(tmp_path, monkeypatch, certificate, number, chat,
+                                                                status):
+    configure(tmp_path, monkeypatch, certificate)
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_PEER_ADMIN_EMAIL", KEYED["X-Sala-Peer-User"])
+    if chat:
+        monkeypatch.setenv("SALA_PEER_CHAT", "on")
+    else:
+        monkeypatch.delenv("SALA_PEER_CHAT", raising=False)
+    r = TestClient(make_app(tmp_path / "a", [(SID, "x")])).post(
+        SEND, headers={**KEYED, "X-Sala-Version": str(number)},
+        json={"text": "!ls", "sessionId": "99999999-0000-0000-0000-000000000000"},
+    )
+    assert r.status_code == status, r.text

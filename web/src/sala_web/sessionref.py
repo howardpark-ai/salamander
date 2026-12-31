@@ -2,7 +2,7 @@
 
 `ref` is a session's permanent registry id, a unique id prefix of 8 or more hex characters, a name, or an alias (a name the session had). The kinds are
 tried in that order, as `resolve()` in lib/sessions.py does, and the first that matches anything decides. Several rows matching: the live one wins,
-else the one retired last. Read-only: the registry file and the project record are only read, and only the fields of `answer` leave the server.
+else the one retired last. Read-only: the registry file, the archive of copied chats (retired.py) and the project record are only read, and only the fields of `answer` leave the server.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import retired as RT
 from . import sessions as S
 
 HEX_PREFIX = re.compile(r"[0-9a-f-]{8,}")   # as lib/sessions.py `_hex_prefix`: a prefix may reach past the first dash
@@ -30,6 +31,15 @@ def _pick(found: list[dict]) -> dict:
 
 
 def find(rows: list[dict], ref: str) -> dict | None:
+    """The row `ref` names. A row of the archive of copied chats (`archived`, retired.py) gives way to a row that is not
+    retired: it neither wins over that one's former name nor makes its id prefix name two."""
+    found = _find(rows, ref)
+    if (found is None or found.get("archived")) and any(r.get("archived") for r in rows):
+        return _find([r for r in rows if r.get("state") != "retired"], ref) or found
+    return found
+
+
+def _find(rows: list[dict], ref: str) -> dict | None:
     ref = (ref or "").strip()
     if not ref:
         return None
@@ -64,6 +74,13 @@ def is_ref(s, ref: str) -> bool:
     """Whether the session `s` (an object with `name` and `agent_id`) is the one `ref` names: by its id first (`names_id`), else by its name. An empty `ref` names none.
     The test for a setting that holds a session's id or its name (SALA_CHAT_SESSION)."""
     return bool(ref) and (names_id(getattr(s, "agent_id", None) or "", ref) or bool(s.name) and s.name == ref)
+
+
+def may_be_chat(s, ref: str) -> bool:
+    """is_ref, and also `ref` as a former name or the conversation id of `s`. For whether a ! / # & line of `s` may run:
+    in doubt the session is the chat."""
+    return is_ref(s, ref) or bool(ref) and (ref in (getattr(s, "aliases", None) or ())
+                                            or ref == getattr(s, "session_id", None))
 
 
 def name_in(name: str, refs) -> bool:
@@ -101,7 +118,7 @@ def board_lead(roles: dict, rows: list[dict], agent_id: str) -> str | None:
 
 
 def answer(registry: Path, record: Path, ref: str, roles: dict | None = None) -> dict:
-    rows = S.load_registry_rows(registry)
+    rows = RT.rows(registry.parent)   # the registry's, and the archive of copied chats' beside it
     row = find(rows, ref)
     if row is None:
         return {"found": False}
