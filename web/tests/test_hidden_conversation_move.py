@@ -1,5 +1,5 @@
-"""`salamander move` (lib/movebundle.py) leaves a conversation the page never shows where it is. Every id is made up; its hash is put
-into the set for the test, and everything is in pytest's temporary folder."""
+"""`salamander move` (lib/movebundle.py) leaves a conversation the page never shows where it is. Every id is made up;
+its hash is put into the set for the test, and everything is in pytest's temporary folder."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 from sala_web import transcript as TR
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-import movebundle as MB  # noqa: E402
+import movebundle as MB
 
 GONE = "abcdef00-0000-4000-8000-0000000000aa"       # made up: the conversation left out
 NEAR = "abcdef00-0000-4000-8000-0000000000bb"
@@ -34,12 +34,15 @@ def box(tmp_path, monkeypatch):
         (projects / "-w" / f"{sid}.jsonl").write_text(f"words of {sid}\n")
         (projects / "-w" / sid / "subagents" / "agent-a.jsonl").write_text("made up\n")
     sessions = tmp_path / "sessions.json"
-    sessions.write_text(json.dumps({"sessions": {"r1": {"id": "r1", "name": "demo", "state": "live", "transcripts": [{"id": GONE}, {"id": NEAR}]}}}))
+    row = {"id": "r1", "name": "demo", "state": "live", "transcripts": [{"id": GONE}, {"id": NEAR}]}
+    sessions.write_text(json.dumps({"sessions": {"r1": row}}))
 
     def args(current: str) -> argparse.Namespace:
-        return argparse.Namespace(name="demo", uuid=current, cwd="/w", awake="0", lane="", model="", effort="", xfer=NEAR, sessions=str(sessions),
-                                  projects=str(projects), chat=str(tmp_path / "chat"), uploads=str(tmp_path / "uploads"),
-                                  out=str(tmp_path / "bundle"), bundle=str(tmp_path / "bundle"), into=str(tmp_path / "aside"))
+        return argparse.Namespace(
+            name="demo", uuid=current, cwd="/w", awake="0", lane="", model="", effort="", xfer=NEAR,
+            sessions=str(sessions), projects=str(projects), chat=str(tmp_path / "chat"),
+            uploads=str(tmp_path / "uploads"), out=str(tmp_path / "bundle"), bundle=str(tmp_path / "bundle"),
+            into=str(tmp_path / "aside"))
 
     return args
 
@@ -81,4 +84,5 @@ def test_aside_leaves_it_even_when_a_bundle_names_it(box, monkeypatch):
         MB.pack(a)
     MB.aside(a)
     assert set(tree(a.into)) == {f"-w/{NEAR}.jsonl", f"-w/{NEAR}/subagents/agent-a.jsonl"}
-    assert (Path(a.projects) / "-w" / f"{GONE}.jsonl").is_file() and (Path(a.projects) / "-w" / GONE / "subagents" / "agent-a.jsonl").is_file()
+    assert (Path(a.projects) / "-w" / f"{GONE}.jsonl").is_file()
+    assert (Path(a.projects) / "-w" / GONE / "subagents" / "agent-a.jsonl").is_file()

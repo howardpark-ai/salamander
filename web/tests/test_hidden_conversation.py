@@ -1,12 +1,13 @@
-"""The conversations the page never shows (transcript.HIDDEN): not searched, and opened by id they answer as a transcript that is not there.
+"""The conversations the page never shows (transcript.HIDDEN): not searched, and opened by id they answer as a
+transcript that is not there.
 
-Every id here is made up; its hash is put into the set for the test, beside a neighbour conversation that must read as before."""
+Every id here is made up; its hash is put into the set for the test, beside a neighbour conversation that must read
+as before."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import os
 
 import pytest
@@ -38,7 +39,8 @@ def left_out(monkeypatch):
 def write(projects, sid: str, cwd: str = CWD):
     d = projects / TR.project_slug(cwd)
     d.mkdir(parents=True, exist_ok=True)
-    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(PNG).decode()}}
+    image = {"type": "image",
+             "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(PNG).decode()}}
     f = d / f"{sid}.jsonl"
     f.write_text(transcript_line("user", [{"type": "text", "text": "a made up question"}, image], LINE_ID))
     return f
@@ -49,7 +51,7 @@ def test_the_set_in_the_code_holds_exactly_the_one_value(monkeypatch):
     assert TR.HIDDEN == {"b19ec1d38c6d66d4989a4e0ffb5500d1a9d50d3b7851ec54357acdbc7c9b65b7"}
 
 
-def test_search_finds_the_neighbour_and_neither_its_file_nor_its_subagents(tree):  # noqa: F811
+def test_search_finds_the_neighbour_and_neither_its_file_nor_its_subagents(tree):
     for sid in (GONE, GONE.upper(), NEAR):
         tree.write(sid, T.text("user", "needle", 1, "own-" + sid))
         tree.write(sid, T.text("assistant", "needle", 1, "sub-" + sid), sub="a" + sid[-2:])
@@ -69,7 +71,7 @@ def test_no_path_is_given_for_it(tmp_path, asked, cwd):
 
 @pytest.mark.parametrize("asked", [GONE, GONE.upper()])
 @pytest.mark.parametrize("route", ["/api/image/{}/%s/1/-1", "/api/file-image/{}/%s/0/0", "/api/md-image/{}/%s/0/0"])
-def test_an_image_of_it_is_answered_as_one_of_no_transcript(tmp_path, wake, asked, route):  # noqa: F811
+def test_an_image_of_it_is_answered_as_one_of_no_transcript(tmp_path, wake, asked, route):
     s = settings_for(tmp_path, wake)
     write(s.projects_dir, asked)
     write(s.projects_dir, NEAR)
@@ -84,7 +86,7 @@ def test_an_image_of_it_is_answered_as_one_of_no_transcript(tmp_path, wake, aske
 @pytest.mark.parametrize("asked", [GONE, GONE.upper()])
 @pytest.mark.parametrize("query", [{}, {"around": "0"}])
 @pytest.mark.parametrize("live", [False, True])      # a running session's route, else a sleeping one's
-def test_the_transcript_routes_answer_as_for_a_missing_file(tmp_path, wake, asked, query, live):  # noqa: F811
+def test_the_transcript_routes_answer_as_for_a_missing_file(tmp_path, wake, asked, query, live):
     if not live:
         wake.sleeper(uuid=asked, cwd=CWD)
     s = settings_for(tmp_path, wake, live=[live_row(os.getpid(), "live-a", asked)] if live else None)
@@ -104,7 +106,9 @@ def session(sid: str) -> S.Session:
 def test_the_chat_views_answer_as_for_a_missing_file(tmp_path, asked):
     write(tmp_path, asked)
     kw = dict(name="chat-a", projects_dir=tmp_path, owner="Rowan", n=50, before=None, after=None, host="", cache={})
-    for read in (lambda s: CTH.answer(sess=s, around=None, **kw), lambda s: CTH.answer(sess=s, around="0", **kw), lambda s: CV.answer(sess=s, **kw)):
+    for read in (lambda s: CTH.answer(sess=s, around=None, **kw),
+                 lambda s: CTH.answer(sess=s, around="0", **kw),
+                 lambda s: CV.answer(sess=s, **kw)):
         assert read(session(asked)) == read(session(ABSENT))
 
 

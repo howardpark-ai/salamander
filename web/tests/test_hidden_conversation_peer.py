@@ -1,5 +1,5 @@
-"""The conversations the page never shows (transcript.HIDDEN), asked for by another machine with a peer key, and the far answer
-this machine builds anew. Every id and word is made up; the hash is put into the set for the test."""
+"""The conversations the page never shows (transcript.HIDDEN), asked for by another machine with a peer key,
+and the far answer this machine builds anew. Every id and word is made up; the hash is put into the set for the test."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def left_out(monkeypatch):
 
 
 @pytest.mark.parametrize("gone", [GONE, GONE.upper()])
-def test_a_peer_neither_finds_nor_opens_it(tmp_path, monkeypatch, certificate, here, gone):  # noqa: F811
+def test_a_peer_neither_finds_nor_opens_it(tmp_path, monkeypatch, certificate, here, gone):
     # the last session written is the one live at PID on the other machine
     app = make_app(tmp_path / "a", [(NEAR, "secretword near"), (gone, "secretword gone")])
     with serving(app, certificate) as url:
@@ -43,5 +43,7 @@ def test_a_peer_neither_finds_nor_opens_it(tmp_path, monkeypatch, certificate, h
 
 def test_a_far_answer_that_still_names_it_is_cut():
     hit = {"name": "bob", "kind": "messages", "role": "front", "ts": 1767225600000, "snippet": [["made up", 0]]}
-    doc = {"results": [{**hit, "session": GONE}, {**hit, "session": GONE.upper(), "sub": True}, {**hit, "session": NEAR}]}
+    doc = {"results": [{**hit, "session": GONE},
+                       {**hit, "session": GONE.upper(), "sub": True},
+                       {**hit, "session": NEAR}]}
     assert [h["session"] for h in FR.clean_search(doc, "vm-a", set(), time.time())["results"]] == [NEAR]
