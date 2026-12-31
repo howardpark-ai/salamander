@@ -63,3 +63,25 @@ is false and `hosts` is empty. `hosts` is rebuilt field by field: `{"<host>": {"
 has 35 seconds in all and a put 15; the machines, then the puts, run at once, so a run ends within a minute. A host that
 writes more than 64 KiB (1 MiB for the test slots) is cut. The file stays under 1 MiB: the oldest points are dropped
 first. ssh's own messages, which name addresses, are not kept.
+
+## The Machines tab
+
+A card never leaves a version or a figure blank. With no `claude` or `sala` version it says why, from the entry's `why`
+(`none_here`: none installed here; `unreachable`; `no_login`; `error`), and "no reading of this machine" when the file
+has no entry for it. The same goes for CPU and memory. Versions from an old entry carry its `read_at`, and a graph whose
+last sample is over 15 minutes old says that figure and its time.
+
+The version lookup is the asked login's own: its PATH, `~/.local/bin`, `~/.claude/local`, `/usr/local/bin`, the npm, nvm,
+bun and volta user folders and `~/bin`. An install under another account, or a Windows-native one beside a WSL login, is
+not seen and reads `none_here`.
+
+## A card with no CPU or memory part
+
+Tag the machine `no-figures` in the fleet names file (`SALA_WEB_FLEET_NAMES` / `SALA_FLEET_NAMES`), in its fifth,
+tab-separated column. Its card then has no graph, figure or line about them; online state and versions are unchanged.
+
+```
+<os hostname>	<fleet name>	<letter or ->	active	no-figures
+```
+
+Several tags are a comma list (`sala-fleet-host,no-figures`).

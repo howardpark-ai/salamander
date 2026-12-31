@@ -68,7 +68,7 @@ def test_the_last_day_of_each_machine(served, browser, monkeypatch, size, tag):
         assert "not overloaded" in m["aMem"] and "busy, keeping up" in m["bCpu"] , m
         peaks = browser.evaluate("[...document.querySelectorAll('#mc-grid .mc-peak')].map((p) => p.textContent)")
         assert peaks and not [p for p in peaks if "\u00b7" in p or " then" in p], peaks   # the verdict says it
-        assert m["none"] == "No CPU or memory history yet" and m["graphs"] == 0, m
+        assert m["none"] == "No CPU or memory figure: no reading of this machine" and m["graphs"] == 0, m
         assert m["wsl"] == [False, True] and m["segments"] == 2 and m["shaded"] == 6, m
         assert m["pops"] and all(m["pops"]) and m["wide"] <= 0 and m["spill"] == [], m
         if tag == "phone":

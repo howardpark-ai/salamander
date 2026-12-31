@@ -4,7 +4,7 @@
 The machines are spread over a few files the owner keeps by hand, in one data folder (the one that holds the fleet names file, SALA_FLEET_NAMES):
 
   fleet-names.tsv                        <os hostname> TAB <fleet name> TAB <board letter> [TAB <status> [TAB <tags>]]; the letter is `-` (or empty) for a machine
-                                         with no board letter, the status `active` (or absent) or `retired`, the tags a comma list (`-` for none); further columns are ignored.
+                                         with no board letter, the status `active` (or absent) or `retired`, the tags a comma list (`-` for none; `no-figures`: the Machines tab shows no CPU or memory for it); further columns are ignored.
                                          A comment line `# <letter> = <fleet name>, retired ...` also marks a machine retired and reserves its letter
   claude/tailnet-route/candidates.conf   `host <hostname> <ipv4> <ipv6>` lines (the tailnet's hosts and their addresses)
   ssh/fleet.conf                         ssh `Host <alias>` blocks
@@ -662,6 +662,7 @@ def cmd_retired(argv: list[str]) -> int:
     return 0
 
 
+NO_FIGURES_TAG = "no-figures"   # the names file's tag for a machine whose Machines card has no CPU or memory part
 FLEET_HOST_TAG = "sala-fleet-host"   # the names file's tag for a machine `update --fleet`, the heartbeat sweep and `sala op` reach over ssh
 
 

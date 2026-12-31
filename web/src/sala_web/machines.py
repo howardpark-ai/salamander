@@ -61,6 +61,9 @@ READINGS_FRESH_S) its online or offline beats every other source; an older one c
 the row of the same name (an older entry only fills a row that is missing or has no version), and its points join the
 graph, never one_per_install.
 
+A card's `why` says why it has no `claude` or `sala` version or no `figures` (the entry's own word, else `no_reading`), and `readAt` when its versions are from an
+old entry. A machine the names file tags `no-figures` has `figures` false and no health: its card has no CPU or memory part.
+
 The answer carries facts, not sentences: the page words them in its own language (static/machines.js). It holds no token, key or file
 path, and a failure reason has a NAME=value secret starred (schedules.redact).
 """
@@ -511,6 +514,8 @@ def list_readings(s: Settings, now: float) -> dict[str, ListReading]:
 READINGS_FRESH_S = 600     # the file and an entry's read_at this old at most: its online or offline counts
 READINGS_POINTS = 2000     # points of one machine that are read (24 h of 5-minute samples is 288)
 MAX_STAMP = 1e11           # an epoch past this is no time
+WHY_FIELDS = ("online", "versions", "claude", "sala", "cpu", "mem")
+WHY_CODES = ("unreachable", "no_login", "none_here", "error")   # why the collector left a field empty
 
 
 @dataclass(frozen=True)
@@ -521,6 +526,7 @@ class Reading:
     versions: dict[str, str]
     points: list
     fresh: bool
+    why: dict[str, str]   # field -> a WHY_CODES word
 
 
 @dataclass(frozen=True)
@@ -573,6 +579,7 @@ def read_readings(path: Path, now: float) -> Readings | None:
             continue
         v = e.get("versions") if isinstance(e.get("versions"), dict) else {}
         points = e.get("points") if isinstance(e.get("points"), list) else []
+        why = e.get("why") if isinstance(e.get("why"), dict) else {}
         by_name[name.casefold()] = Reading(
             read_at, _within(e.get("last_seen"), MAX_STAMP),
             e["online"] if isinstance(e.get("online"), bool) else None,
@@ -580,7 +587,8 @@ def read_readings(path: Path, now: float) -> Readings | None:
             {k: t for k in ("claude", "sala")
              if isinstance(v.get(k), str) and (t := _text(v[k])) and t.encode("utf-8", "ignore").decode() == t},
             sorted((q for q in map(_point, points[-READINGS_POINTS:]) if q), key=lambda q: q[0]),
-            file_fresh and abs(now - read_at) <= READINGS_FRESH_S)
+            file_fresh and abs(now - read_at) <= READINGS_FRESH_S,
+            {k: why[k] for k in WHY_FIELDS if why.get(k) in WHY_CODES})
     return Readings(written, file_fresh, by_name)
 
 
@@ -710,6 +718,18 @@ def reading_rows(rows: list[dict], versions: dict[str, str], packages: list[dict
     return out
 
 
+def missing_why(rows: list[dict], figures: bool, entry: Reading | None) -> dict[str, str]:
+    """What a card cannot show -> why, from the readings entry: `claude` and `sala` with no version, `figures` with no
+    CPU or memory reading. `no_reading` where the entry says nothing or there is none."""
+    why = entry.why if entry else {}
+    has = {r["package"].casefold() for r in rows if r["version"]}
+    out = {key: why.get(key) or why.get("versions") or "no_reading"
+           for key in ("claude", "sala") if not has & {key, VERSION_PACKAGES.get(key, key)}}
+    if not figures:
+        out["figures"] = why.get("cpu") or why.get("mem") or "no_reading"
+    return out
+
+
 def server_commit(state: Path | None) -> str:
     """The commit stackshot's server tells the boxes to follow, from `clients/advertised-commit` in its state folder; "" when the file is
     missing, unreadable or does not hold one commit (then a card's checkout is judged by its last attempt alone, as before)."""
@@ -813,6 +833,8 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
     minutes = online_minutes(toml)
     lib = _machines_lib()
     shown = lib.shown(listed_machines, s.fleet_names_file) if lib else []
+    unmeasured = {n for x in listed_machines if lib and lib.NO_FIGURES_TAG in x["tags"]
+                  for n in also.get(x["name"].casefold(), set()) | {x["name"].casefold()}}
     listed_names = {x["letter"]: x["name"] for x in shown if x.get("letter")}
     retired = {x.get("letter") for x in listed_machines if x.get("retired")} - set(listed_names)
     # the names no new device may go by: what a retired letter's fleet state still says, and below every card's own
@@ -851,10 +873,17 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         unseen = card_unseen(names, online, seen, now)
         if entry and claim is not None:
             unseen = None if claim else reading_unseen(names, entry, seen, now)
-        cards.append({"name": e.name, "online": online, "alert": bool(alerts),
+        seen_health = health(s, ordered, now, entry.points if entry else None)
+        card = {"name": e.name, "online": online, "alert": bool(alerts),
                       "unseen": unseen,
                       "rows": rows, "alerts": alerts, "follow": line,
-                      "health": health(s, ordered, now, entry.points if entry else None)})
+                      "health": seen_health, "why": missing_why(rows, seen_health is not None, entry)}
+        if entry and entry.versions and not entry.fresh:
+            card["readAt"] = entry.read_at   # an old reading's versions are shown with their time
+        if names & unmeasured:   # the list's tag: the card has no CPU or memory part at all
+            card.update(health=None, figures=False)
+            card["why"].pop("figures", None)
+        cards.append(card)
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards,
             "foldDays": FOLD_DAYS, "new": new_devices(s, status, listed_machines, also, known, now), **said}
 

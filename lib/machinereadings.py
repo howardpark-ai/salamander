@@ -44,7 +44,10 @@ ADDRESS_RE = re.compile(r"@|:|\d+\.\d+\.\d+\.\d+")  # a target that is more than
 
 # POSIX sh on the asked machine's stdin: it only reads. `</dev/null`: the script itself is on stdin.
 # sala's commit is the checkout the `sala` command links into, read as lib/machines.py `sala_commit` reads it.
-VERSIONS = """PATH="$HOME/.local/bin:$HOME/.claude/local:$PATH"
+# The usual places of an install a login without the user's shell profile does not have on PATH come last.
+VERSIONS = """PATH="$HOME/.local/bin:$HOME/.claude/local:$PATH:/usr/local/bin:$HOME/.npm-global/bin:$HOME/.npm/bin:$HOME/.bun/bin:$HOME/.volta/bin:$HOME/bin"
+for d in "$HOME"/.nvm/versions/node/*/bin; do [ -d "$d" ] && nvm="$d:$nvm"; done
+PATH="$PATH:$nvm"; PATH=${PATH%:}
 limit=; command -v timeout >/dev/null 2>&1 && limit="timeout 10"
 echo answered
 command -v claude >/dev/null 2>&1 && echo "claude $($limit claude --version </dev/null 2>/dev/null | head -n 1)"

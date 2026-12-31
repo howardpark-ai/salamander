@@ -197,6 +197,14 @@ def test_a_machine_with_no_claude_and_no_sala_says_none_here(box):
     assert a["online"] is True and a["versions"] is None and a["why"]["versions"] == "none_here"
 
 
+@pytest.mark.parametrize("place", [".npm-global/bin", ".nvm/versions/node/v22.1.0/bin", ".bun/bin", ".volta/bin"])
+def test_a_claude_installed_outside_the_logins_path_is_found(box, place):
+    box.home("alpha", claude=None, sala=False)
+    script(box.root / "homes" / "alpha" / place / "claude", "#!/bin/sh\necho '3.2.1 (Claude Code)'\n")
+    box.run(box.config({"alpha-box": "alpha"}))
+    assert box.doc()["machines"]["alpha-box"]["versions"] == {"claude": "3.2.1", "sala": ""}
+
+
 def test_this_box_is_asked_without_ssh(box):
     box.home("here")
     r = box.run(box.config({"here-box": ""}, puts=[("", box.out)]))
