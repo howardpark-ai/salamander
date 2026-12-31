@@ -71,6 +71,7 @@ from . import routes_profile
 from . import pagetitle as PT
 from . import profile as PF
 from . import routes_push
+from . import vmpush as VP
 from . import routes_jobs
 from . import routes_reads
 from . import routes_send
@@ -1006,7 +1007,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
-        *routes_item.routes(st, _live_and_sleeping, read_json_post, owned),   # the board items, v3 item and canvas, color combos (routes_item.py)
+        *routes_item.routes(st, _live_and_sleeping, read_json_post, owned, owners.verified_address),   # the board items, v3 item and canvas, color combos (routes_item.py)
         *routes_transcript.routes(st, settings, _session, _own_pane, page_versions, still=lambda request: routes_stream.admitted(owners, request)),   # the transcript and stream routes (routes_transcript.py)
         *routes_stream.routes(st, settings, owners, notifier, _own_pane, page_versions, remote_rows=remote_rows, live_and_sleeping=_live_and_sleeping, chat_doc=_chat_doc,
                               config_doc=config_doc, session_named=_session_named,
@@ -1064,7 +1065,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
         vouch_task = asyncio.create_task(vouch_loop(st, settings))   # the said-vouch loop (vouchloop.py)
-        notify_task = asyncio.create_task(NF.notify_loop(st, notifier))   # sends the notifications (notify.py); with no subscription it does nothing
+        notify_task = asyncio.create_task(NF.notify_loop(st, notifier, VP.Watch()))   # sends the notifications (notify.py); with no subscription it does nothing
         handoff_task = asyncio.create_task(HO.handoff_loop(st, settings, _handoff_rows, sala_setting, lambda: PF.chat_name(settings.sala_state_dir / "sessions.json"),
                                                            lambda project: HO.client_post(_stackshot_get_cmd(), project)))   # the move-list handoff (handoff.py)
         capture_task = asyncio.create_task(CCAP.capture_loop(st, settings))   # received information into the chat record as it arrives (chatcapture.py)
