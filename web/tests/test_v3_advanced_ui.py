@@ -85,7 +85,7 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
     got = browser.evaluate("""[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname + new URL(a.href).hash)""")
     assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
-    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][4:] == ["machines", "usage"], got
+    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][3:] == ["machines", "usage"], got
 
 
 OVERVIEW_OFF_ABSENT = ["#v3-go-agents", "#mc-reload", "#ov-agents", "#sp-table", "#ov-machines"]
@@ -137,11 +137,11 @@ def test_switching_advanced_off_on_the_agents_page_lands_on_the_overview(served,
 
 # ── the views ────────────────────────────────────────────────────────────────
 GATED = ["/v3/machines", "/v3/lane/api", "/v3/new", "/v3/side", "/v3/list"]
-LEFT = "!/^\\/(machines|usage|lane|new|side|list)(\\/|$)/.test(location.pathname)"
+LEFT = "!/^\\/(machines|agents|lane|new|side|list)(\\/|$)/.test(location.pathname)"
 
 
 @pytest.mark.parametrize("path", GATED)
-def test_a_gated_view_asked_for_with_advanced_off_is_replaced_in_place_by_the_chat_or_the_overview(served, browser, monkeypatch, path):
+def test_a_gated_view_asked_for_with_advanced_off_is_replaced_in_place_by_the_chat_or_the_usage_page(served, browser, monkeypatch, path):
     page_at(browser, served, monkeypatch, path, False, ready="")
     assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
     assert wait_for(browser, "document.body.classList.contains('overview-open') || document.getElementById('chat-pane').getClientRects().length > 0", 20.0)

@@ -140,7 +140,7 @@ def test_the_trailing_slash_of_chat_answers_as_its_neighbours_do(client, monkeyp
         monkeypatch.setenv("SALA_CHAT_SESSION", session)
     else:
         monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    want = client.get("/overview/", follow_redirects=False)
+    want = client.get("/usage/", follow_redirects=False)
     got = client.get("/chat/", follow_redirects=False)
     assert got.status_code == want.status_code
     assert got.headers.get("location", "").rstrip("/").endswith("/chat") == want.headers.get("location", "").rstrip("/").endswith("/usage")

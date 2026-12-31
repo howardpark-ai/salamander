@@ -19,7 +19,7 @@ LIBRARY = "*static/vendor/cm6-composer.min.js*"
 LATE = (LIBRARY, "*static/vendor/marked.min.js*", "*static/vendor/purify.min.js*", "*static/i18n-ko.js*")
 ROW = "#sp-table tbody tr td:first-child a"
 # rows that app.js has drawn: the first ones are up before it (test_first_rows_ui.py)
-ROWS = "performance.getEntriesByName('usage:painted').length > 0 && document.querySelectorAll('#sp-table tbody tr td:first-child a').length > 0"
+ROWS = "performance.getEntriesByName('overview:painted').length > 0 && document.querySelectorAll('#sp-table tbody tr td:first-child a').length > 0"
 EDITOR = "!!document.querySelector('#composer-editor .cm-editor')"
 LANE = "subscription-2"
 # where the session rows show: the address, the rows, the count over them and the line that says a read failed
