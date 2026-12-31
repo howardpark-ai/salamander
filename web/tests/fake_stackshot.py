@@ -96,6 +96,7 @@ class FakeStackshot:
         self.answer_reply: tuple[int, object] | None = None
         # like the real board, the answer verb takes a pass of sala's key and nothing else: the machine token is 403, any other bearer 401
         self.answer_pass = "ssp_standin-answer-pass"
+        self.answer_headers: list[dict] = []   # the headers of every POST /client/answer, names in lower case
         # one board item (`GET /client/items/<key>`, bodies keyed by the number as text), a forced answer and a delay; an unknown key is a 404
         self.items: dict[str, object] = {}
         self.item_reply: tuple[int, object] | None = None
@@ -190,6 +191,7 @@ class FakeStackshot:
             def do_POST(self):
                 u = urlsplit(self.path)
                 if u.path == "/client/answer":
+                    outer.answer_headers.append({k.lower(): v for k, v in self.headers.items()})
                     bearer = self.headers.get("Authorization")
                     if bearer != f"Bearer {outer.answer_pass}":
                         outer.refused.append("machine token" if bearer == f"Bearer {outer.token}" else "other")

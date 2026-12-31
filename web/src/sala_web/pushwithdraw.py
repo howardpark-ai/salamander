@@ -6,7 +6,8 @@ In the notifier's state (push-state.json):
            device that missed a withdrawal closes the notice at its next push or start.
 
 A notice is handled when all its parts are (one notice can hold several things: the message sent when quiet hours end): an item when it is
-off the Your move list, a reply when the owner has opened its conversation that far.
+off the Your move list, a reply when the owner has opened its conversation that far. What was read on another
+machine is not known here, so a notice of such replies alone is not kept.
 
 A push service keeps a message with a `Topic` header only until a newer one of the same topic comes, so a withdrawal sent under its
 notice's topic replaces a notice not yet delivered. Google's service holds no more than four such topics for a device that is off and says
@@ -33,12 +34,14 @@ def note_shown(state: dict, tag: str, events: list[dict], now: float, ttl: float
     """Records a notice about to be sent and gives its slot. One sent longer than `ttl` ago has left the push service, and its slot is free."""
     shown = state.setdefault("shown", {})
     before = shown.pop(tag, {}).get("slot")
+    state["gone"] = [t for t in state.get("gone", ()) if t != tag]
+    if events and all("vm" in e for e in events):
+        return None      # another machine's alone: never taken back, so it holds no slot and no place among those out
     taken = {e["slot"] for e in shown.values() if now - e["at"] < ttl}
     slot = before if before is not None and before not in taken else next((n for n in range(SLOTS) if n not in taken), None)
     shown[tag] = {"at": now, "slot": slot, "parts": [part_of(e) for e in events]}
     while len(shown) > SHOWN_MAX:
         del shown[next(iter(shown))]
-    state["gone"] = [t for t in state.get("gone", ()) if t != tag]
     return slot
 
 
