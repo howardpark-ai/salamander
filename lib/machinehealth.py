@@ -229,11 +229,15 @@ def targets(setting) -> list[tuple[str, str | None]]:
     return out
 
 
+SSH_CONFIG = ""   # a file for `ssh -F`; "" the login's own. lib/machinereadings.py sets it from its config
+
+
 def ssh_argv(target: str, command: str, opts: tuple[str, ...] = ()) -> list[str]:
     """What runs `command` on `target` ("" = `sh -s` here), the script on its stdin."""
     if not target:
         return ["sh", "-s"]
-    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *opts, "--", target, command]
+    config = ["-F", SSH_CONFIG] if SSH_CONFIG else []
+    return ["ssh", *config, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *opts, "--", target, command]
 
 
 def run_limited(argv: list[str], script: str, timeout: float, cap: int = OUT_MAX,

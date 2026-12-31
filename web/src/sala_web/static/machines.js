@@ -322,6 +322,7 @@ async function load() {
     const d = await r.json();
     if (seq !== mc.seq) return;
     mc.data = d; mc.error = null; mc.readAt = performance.now();
+    if (d.refreshing) setTimeout(() => { if (mc.active && seq === mc.seq) load(); }, 3000);   // another host's answer is on its way
   } catch (e) {
     if (seq !== mc.seq) return;
     mc.error = { status: e && e.status, detail: e && e.message ? e.message : String(e) };   // the last answer stays on screen

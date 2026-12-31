@@ -87,11 +87,16 @@ def _need(ok: bool, what: str) -> None:
 
 
 def load_config(path: Path) -> dict:
-    """{state: Path, machines: {name: target}, puts: [(target, path)], slots: {ssh, module, dir} | None}.
+    """{state: Path, ssh_config: path or "", machines: {name: target}, puts: [(target, path)], slots: {ssh, module, dir} | None}.
     ValueError names the key that is wrong, never its value."""
     with open(path, "rb") as f:
         d = tomllib.load(f)
     _need(isinstance(d.get("state"), str) and d["state"] != "", "state must be a folder")
+    ssh_config = d.get("ssh_config")
+    if ssh_config is not None:
+        ok = isinstance(ssh_config, str) and ssh_config != "" and Path(ssh_config).expanduser().is_file()
+        _need(ok, "ssh_config must name a regular file")
+        ssh_config = str(Path(ssh_config).expanduser())
     machines = d.get("machines", {})
     _need(isinstance(machines, dict), "machines must be tables")
     for m in machines.values():
@@ -114,6 +119,7 @@ def load_config(path: Path) -> dict:
     )
     return {
         "state": Path(d["state"]).expanduser(),
+        "ssh_config": ssh_config or "",
         "machines": {n: m["ssh"] for n, m in machines.items()},
         "puts": [(p["ssh"], p["path"]) for p in puts],
         "slots": slots,
@@ -144,6 +150,7 @@ def dry_run(cfg: dict) -> None:
         return shlex.join("<target>" if a == target and ADDRESS_RE.search(a) else a for a in argv)
 
     mh = _health()
+    mh.SSH_CONFIG = cfg.get("ssh_config", "")
     for name, target in cfg["machines"].items():
         opts = ("-M", "-o", "ControlPath=<tmp>/c", "-o", f"ControlPersist={mh.SSH_TIMEOUT}")
         line = shown(mh.ssh_argv(target, "sh -s", opts), target)
@@ -335,7 +342,7 @@ def collect(cfg: dict) -> int:
         except BlockingIOError:
             print("machine-readings: another run holds the lock")
             return 0
-        _health()  # loaded before the threads: two loading it at once would see it half made
+        _health().SSH_CONFIG = cfg.get("ssh_config", "")  # loaded before the threads: two loading it at once would see it half made
         listed = {n.lower() for n in cfg["machines"]}
 
         def one(item: tuple[str, str]) -> dict:

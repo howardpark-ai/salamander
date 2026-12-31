@@ -205,6 +205,26 @@ def test_a_claude_installed_outside_the_logins_path_is_found(box, place):
     assert box.doc()["machines"]["alpha-box"]["versions"] == {"claude": "3.2.1", "sala": ""}
 
 
+def test_a_named_ssh_config_goes_to_every_ssh(box):
+    box.home("alpha")
+    conf = box.root / "ssh.conf"
+    conf.write_text("")
+    f = box.config({"alpha-box": "alpha"})
+    f.write_text(f"ssh_config = {json.dumps(str(conf))}\n" + f.read_text())
+    r = box.run(f)
+    assert r.returncode == 0, r.stderr
+    calls = box.calls().splitlines()
+    assert calls and all(line.startswith(f"-F {conf} ") for line in calls), calls
+
+
+@pytest.mark.parametrize("name", ["absent.conf", "."])
+def test_a_missing_ssh_config_is_a_config_error(box, name):
+    f = box.config({"alpha-box": "alpha"})
+    f.write_text(f"ssh_config = {json.dumps(str(box.root / name))}\n" + f.read_text())
+    r = box.run(f)
+    assert r.returncode == 2 and "ssh_config must name a regular file" in r.stderr and not box.calls()
+
+
 def test_this_box_is_asked_without_ssh(box):
     box.home("here")
     r = box.run(box.config({"here-box": ""}, puts=[("", box.out)]))

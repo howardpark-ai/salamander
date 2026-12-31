@@ -13,6 +13,7 @@ named here and no others: one more machine is one more table.
 
 ```toml
 state = "~/.local/state/machine-readings"
+# ssh_config = "~/.config/salamander/readings.ssh"   # optional: `ssh -F` for every login, put and slots read
 
 [machines."alpha-box"]
 ssh = "alpha"            # an ssh target; "" is this box
@@ -29,6 +30,9 @@ dir = "~/slots"                     # on the target
 ssh = "web"              # "" is this box
 path = "/srv/readings/machine-readings.json"
 ```
+
+With `ssh_config` set, that file replaces the login's ssh config for every ssh the collector runs. A named file that is
+missing or not a regular file stops the run as a config error. There are no per-machine ssh options.
 
 ## Install
 
@@ -85,3 +89,12 @@ tab-separated column. Its card then has no graph, figure or line about them; onl
 ```
 
 Several tags are a comma list (`sala-fleet-host,no-figures`).
+
+## Another host's readings
+
+A host whose file is set answers `GET /api/machine-readings` to a peer only (a browser gets `owner only`, any query
+string 403, no file 404): `schema`, `written` and per machine `read_at`, `last_seen`, `online`, `versions`, `points`,
+`why`. On the server that shows the tab, `SALA_MACHINE_READINGS_PEERS` (names from the peers file, comma list) merges
+those answers with its own file, the newer `read_at` of each machine winning; it needs no local file. Each peer is asked
+at most once a minute and never waited for; its last good answer stays in memory and ages. An answer over 2 MiB is
+refused. Unset, nothing changes.
