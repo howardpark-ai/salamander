@@ -11,7 +11,9 @@ A reply can also show an image by writing a markdown image of a file on this mac
 block a URL, GET /api/md-image/<sid>/<uuid>/<i>/<n> (the line, the block, the n-th local image of that text, counted by
 md_image_paths, code blocks and spans left out); the route re-reads the text from the transcript and serves the n-th
 path under the rules below, so a crafted URL reaches no file a reply did not name. There a refusal carries its reason
-(check_image), which the page shows in place of the image.
+(check_image), which the page shows in place of the image. A reply the chat draws from its store alone (a line of
+`sala chat send` among them) is offered its pictures the same way and read back from the store (chatview.stored_image);
+`sala chat send` refuses a picture the page could not show (unshowable).
 
 What is served is decided here, from the path the transcript names:
 
@@ -39,6 +41,12 @@ SECRET_NAME_RE = re.compile(r"token|secret|credential|passw|private|apikey|api-k
 
 def default_roots() -> list[Path]:
     return [Path.home(), Path(f"/tmp/claude-{os.getuid()}")]
+
+
+def served_roots() -> list[Path]:
+    """The roots in use: SALA_WEB_IMAGE_ROOTS (colon-separated) when it is set, else default_roots()."""
+    named = os.environ.get("SALA_WEB_IMAGE_ROOTS")
+    return [Path(p) for p in named.split(":") if p] if named else default_roots()
 
 
 def media_type(head: bytes) -> str | None:
@@ -195,15 +203,37 @@ def is_local_ref(dest: str) -> bool:
     return (dest.startswith("/") and not dest.startswith("//")) or dest.startswith("~/")
 
 
-def md_image_paths(text: str) -> list[str]:
-    """The local-file destinations of the markdown images in a reply's text, in order, as written (outside code).
-    The route and the transcript parser both count them with this function, so the n-th one means the same thing."""
+def _md_destinations(text: str) -> list[str]:
+    """The destinations of the markdown images in a reply's text, local or not, in order, as written (outside code)."""
     out = []
     for m in _MD_IMAGE_RE.finditer(_outside_code(text)):
         dest = m.group(1)
         if dest.startswith("<") and dest.endswith(">"):
             dest = dest[1:-1]
-        dest = dest.strip()
-        if is_local_ref(dest):
-            out.append(dest)
+        out.append(dest.strip())
     return out
+
+
+def md_image_paths(text: str) -> list[str]:
+    """The local-file destinations of the markdown images in a reply's text, in order, as written (outside code).
+    The route and the parser both count them with this function, so the n-th one means the same thing."""
+    return [d for d in _md_destinations(text) if is_local_ref(d)]
+
+
+_REMOTE_RE = re.compile(r"(?:https?:|data:|//)", re.I)     # the page loads these from where they are
+
+
+def unshowable(text: str, roots: list[Path]) -> tuple[str, str] | None:
+    """(destination, why) of the first markdown image in `text` the chat page could not draw; None when it can draw
+    every one."""
+    for dest in _md_destinations(text):
+        if _REMOTE_RE.match(dest):
+            continue
+        if not is_local_ref(dest):
+            return dest, "not an absolute path"
+        if "\\" in dest or "\t" in dest:      # the page asks for no such path (app.js isLocalSrc)
+            return dest, "not a file path"
+        got = check_image(dest, "", roots)
+        if isinstance(got, str):
+            return dest, got
+    return None

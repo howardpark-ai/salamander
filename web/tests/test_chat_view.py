@@ -770,3 +770,16 @@ def test_an_api_error_line_read_on_its_own_stays(tmp_path, monkeypatch):
     CS.write_reply(root, NAME, "Hi.", ts_ms=ms(2))
     assert CS.sends_only_since(root, NAME) == ms(2)
     assert said(entry(root, projects, "API Error: the request failed.")) == [("assistant", "API Error: the request failed.")]
+
+
+# ── a reply built from its store line gets what a transcript reply gets ────────────────────────────────────
+def test_a_sent_line_has_its_item_ids_linked_and_its_cards(tmp_path):
+    root, projects = home(tmp_path, [peer(RELAY + "ping", 5)])
+    words = "Filed demo#12 and #13, not `demo#14`. See [the mock](https://site.test/mockup/3)."
+    CS.write_send(root, NAME, words, send="answer", owner=OWNER, soon=True, ts_ms=ms(6))
+    page = ask(root, projects, webs={"demo": "https://board.example.test/demo"}, host="site.test")
+    (m,) = [m for m in page["messages"] if m["role"] == "assistant"]
+    items = "https://board.example.test/demo/items"
+    assert m["blocks"][0]["text"] == (f"Filed [demo#12]({items}/12) and [#13]({items}/13), "
+                                      "not `demo#14`. See [the mock](https://site.test/mockup/3).")
+    assert [c["url"] for c in page["cards"][m["uuid"]]] == ["/mockup/3"]

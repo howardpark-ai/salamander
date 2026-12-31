@@ -320,7 +320,10 @@ none itself):
   GET  /api/md-image/<sid>/<uuid>/<i>/<n>   the n-th local image (![caption](/abs/path.png) or ![caption](~/path.png)) in
                                   the markdown of the assistant text block i of a transcript line, with the rules of
                                   file-image; a refusal is a 404 whose "error" says why (the page shows it where the image
-                                  would be); the URL names a place in the transcript, never a path
+                                  would be); the URL names a place in the transcript, never a path. With
+                                  00000000-0000-0000-0000-000000000000 as both <sid> and <uuid>, <i> is instead the number
+                                  of a reply in the configured chat session's store (a `sala chat send` line, say) and the
+                                  n-th local image of that reply is served, by the same rules (chatview.stored_image)
   POST /api/upload                raw body -> stored under uploads/: an image (Content-Type image/png|jpeg|gif|webp) under a
                                   random name; any other file (?name=<its name>) streamed to disk, 500 MB at most, as
                                   uploads/<random folder>/<its name made safe> -> {"ok", "name", "path", ...}
