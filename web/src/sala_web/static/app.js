@@ -1234,7 +1234,7 @@ const chatMatterMore = (r, now) => {
   const more = el("div", { class: "matter-more" }, el("p", { class: "matter-msg", text: r.message || r.text }), dl);
   if (r.later && r.later.length) {
     more.append(el("div", { class: "matter-later" }, el("p", { text: tl("chat.matters.later") }),
-      ...r.later.map((l) => el("div", { class: "matter-l" }, el("time", { text: chatExactText(l.at, now) }), el("span", { text: cleanRowText(l.text) })))));
+      ...r.later.map((l) => el("div", { class: "matter-l" }, el("time", { text: chatExactText(l.at, now) }), el("span", { text: l.text })))));
   }
   return more;
 };

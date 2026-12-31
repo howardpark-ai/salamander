@@ -14,6 +14,7 @@ from helpers_v3_bar_ui import open_at, steady
 
 LOOKS = [pytest.param(PHONE, "light", id="phone-light"), pytest.param(DESKTOP, "dark", id="desktop-dark")]
 ITEM = {"id": "quay#12", "label": "#12", "url": "https://example.com/12"}
+LATER = "Is it wired yet?\n" + "and if not, say when it will be. " * 6
 
 STATE = """(() => {
   const q = (s) => document.querySelector(s), shown = (e) => !!e && e.getClientRects().length > 0;
@@ -37,7 +38,7 @@ def matters() -> dict:
     worked = matter("m-3", "working", "Fix the harbor lamp", item=ITEM,
                     items=[{**ITEM, "subject": "Harbor lamp", "who": "quay-lead", "next": "quay-lead: wire it"}],
                     answer={"id": "a-3", "at": now - 300, "head": "Filed it.", "interim": False},
-                    later=[{"id": "m-9", "at": now - 60, "text": "Is it wired yet?"}])
+                    later=[{"id": "m-9", "at": now - 60, "text": LATER}])
     ready = matter("m-2", "ready", "Order the lamp glass", open={"answer": "a-2", "pressable": True, "mid": "p-2"})
     return {"open": [matter("m-1", "preparing", "Check the pier light"), ready, worked,
                      matter("m-4", "undelivered", "Buy a new bulb")],
@@ -62,8 +63,14 @@ def press(browser, selector: str) -> None:
 def test_the_band_is_one_line_until_opened_and_then_lists_each_matter_and_its_state(served, browser,
     monkeypatch, size, scheme):
     s = open_band(browser, served, monkeypatch, size, scheme)
-    head = "Answer in preparation 1 \u00b7 Working 1 \u00b7 Reply ready 1 \u00b7 Not delivered 1"
+    head = "Preparing 1 \u00b7 Working 1 \u00b7 Ready 1 \u00b7 Unsent 1"
     assert s["head"] == head and s["open"] == "false" and not s["rows"] and s["h"] < 100, s
+    line = "document.querySelector('#chat-wait-band .wait-band-line')"
+    tall = f"{line}.clientHeight - parseFloat(getComputedStyle({line}).paddingTop) * 2"
+    for lang in ("ko", "en"):
+        browser.evaluate(f"SalaI18n.setLang({lang!r}); ''")
+        fits = f"{tall} <= 20 && {line}.scrollWidth <= {line}.clientWidth"
+        assert wait_for(browser, fits, 5.0), (lang, browser.evaluate(STATE))
     press(browser, "#chat-wait-band .wait-band-fold")
     s = browser.evaluate(STATE)
     assert s["open"] == "true" and s["old"] == 0 and s["folds"] == ["Waiting 1", "Finished today 1"], s
@@ -87,7 +94,9 @@ def test_a_row_unfolds_in_place_and_the_folded_groups_open(served, browser, monk
     assert got["msg"] == "Fix the harbor lamp, and the rest of what was asked", got
     assert got["terms"] == ["Sent", "Reply", "Item", "Next"], got
     assert got["defs"] == ["Filed it.", "#12 \u00b7 quay-lead", "quay-lead: wire it"], got
-    assert "Is it wired yet?" in got["later"], got
+    assert LATER in got["later"], got
+    texts = f"[...document.querySelectorAll('{third} :is(.matter-l span, .matter-row b)')]"
+    assert browser.evaluate(texts + ".filter((e) => e.scrollWidth > e.clientWidth).length") == 0
     assert got["expanded"] == "true" and got["focused"], got
     press(browser, "#chat-wait-band .matter-fold")
     assert browser.evaluate(STATE)["rows"][-1] == ["Paint the pier", "Waiting"]
