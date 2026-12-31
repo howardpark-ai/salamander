@@ -921,3 +921,79 @@ def test_a_vm_s_chat_row_cannot_send_the_page_to_another_machine():
     got = asyncio.run(Front._as_here(None, request, "/api/chat/session", peer, {"sessions": [far]}))
     assert got["sessions"] == [
         {"name": "ada", "chat": True, "pid": PID, "host": "vm-a", "tag": "vm-a", "chatHere": True}]
+
+
+def test_the_vm_chat_s_link_cards_are_made_here_from_its_words(hostile, here, monkeypatch):
+    """The other machine's cards are never taken: its reply's links get cards made here, by this page's address."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    words = f"see https://testserver/mockup/7 and https://claude.ai/code/artifact/abc, not {BAD}"
+    theirs = [{"kind": "artifact", "url": "javascript:alert(1)", "title": "theirs"}]
+    hostile.body = json.dumps({"session": "ada", "cards": {"u1": theirs}, "messages": [
+        {"uuid": "u1", "role": "assistant", "cards": theirs, "blocks": [{"kind": "text", "text": words}]},
+        {"uuid": "u2", "role": "user", "cards": theirs, "blocks": [{"kind": "text", "text": words}]}]}).encode()
+    got = here.get("/api/chat/thread").json()
+    mine = [{"kind": "mockup", "url": "/mockup/7", "n": 7, "title": ""},
+            {"kind": "artifact", "url": "https://claude.ai/code/artifact/abc", "title": ""}]
+    assert got["cards"] == {"u1": mine}
+    assert [m.get("cards") for m in got["messages"]] == [mine, None]
+
+
+@pytest.mark.parametrize("send", ["on", ""], ids=["send-on", "send-off"])
+def test_a_vm_row_shows_an_unread_count_only_where_it_can_be_cleared(hostile, here, monkeypatch, send):
+    monkeypatch.setenv("SALA_PEER_SEND", send)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    hostile.row = {"unread_count": 3}
+    end = time.monotonic() + 10
+    rows: list = []
+    while not rows:
+        assert time.monotonic() < end
+        rows = [s for g in here.get("/api/sessions").json()["groups"] for s in g["sessions"]]
+        time.sleep(0.05)
+    hostile.body = json.dumps({"sessions": [{"name": "ada", "chat": True, "unread_count": 3, "unread": True}]}).encode()
+    rows += here.get("/api/chat/session").json()["sessions"]
+    want = (3, True) if send else (0, False)
+    assert [(r.get("unread_count", 0), r.get("unread", False)) for r in rows] == [want, want]
+
+
+@pytest.mark.parametrize("messages", [None, 5, "words", {"u1": 1}], ids=["null", "number", "string", "object"])
+def test_a_vm_thread_with_no_list_of_messages_is_still_answered(hostile, here, monkeypatch, messages):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    hostile.body = json.dumps({"session": "ada", "messages": messages}).encode()
+    r = here.get("/api/chat/thread")
+    assert (r.status_code, r.json()["cards"]) == (200, {})
+
+
+def _reply(words: str) -> dict:
+    return {"role": "assistant", "blocks": [{"kind": "text", "text": words}]}
+
+
+def test_one_answer_is_read_for_links_up_to_a_budget_newest_first(monkeypatch):
+    seen: list[int] = []
+
+    def cards(words, host):
+        seen.append(len(words))
+        return [{"url": "/mockup/1"}] if "/mockup/" in words else []
+
+    monkeypatch.setattr(FR.CP, "cards", cards)
+    msgs = [_reply("/mockup/1 " + "x" * 32000) for _ in range(50)]
+    got = FR.carded({"messages": msgs}, "vm-a")["messages"]
+    assert sum(seen) <= FR.CARD_ANSWER_MAX and len(seen) == 3
+    assert got[-1].get("cards") == [{"url": "/mockup/1"}]
+
+
+def test_a_reply_with_no_address_a_card_comes_from_costs_no_budget(monkeypatch):
+    seen: list[int] = []
+
+    def cards(words, host):
+        seen.append(len(words))
+        return [{"url": "/mockup/2"}] if "/mockup/2" in words else []
+
+    monkeypatch.setattr(FR.CP, "cards", cards)
+    old = _reply("/mockup/2 " + "y" * 100)
+    msgs = [old] + [_reply("z" * 32000) for _ in range(50)]
+    got = FR.carded({"messages": msgs}, "vm-a")["messages"]
+    assert got[0].get("cards") == [{"url": "/mockup/2"}]
+    assert seen == [len("/mockup/2 " + "y" * 100)]
