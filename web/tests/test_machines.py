@@ -15,6 +15,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from starlette.testclient import TestClient
 
 from machines_world import FOLLOWED_AT, TOML, list_file, machine_json, settings, update, world
@@ -489,6 +490,32 @@ def test_a_state_file_over_the_size_cap_is_not_read(tmp_path):
     big = tmp_path / "big.json"
     big.write_text(json.dumps({"x": "y" * (M.MAX_BYTES + 10)}))
     assert M._json(big) is None and M._json(None) is None and M._json(tmp_path / "missing.json") is None
+
+
+@pytest.mark.parametrize("how", ["not named", "missing", "unreadable", "no rows"])
+def test_a_names_file_that_gives_no_rows_is_said_and_the_cards_of_the_fleet_state_stay(how):
+    with world() as w:
+        over = {}
+        if how == "not named":
+            over["fleet_names_file"] = None
+        elif how == "missing":
+            w.names.unlink()
+        elif how == "unreadable":
+            w.names.write_bytes(b"\xff\xfe not text\n")
+        else:
+            w.names.write_text("# os hostname, fleet name, board letter\n")
+        d = collect(w, **over)
+        (w.state / "site" / "versions.json").unlink()
+        unwritten = collect(w, **over)
+    assert d["machines"]["listUnread"] is True and unwritten["machines"]["listUnread"] is True
+    assert {"alpha-box", "beta-box", "delta-box"} <= {c["name"] for c in d["machines"]["cards"]}
+    assert str(w.root) not in json.dumps(d)
+
+
+def test_a_names_file_with_rows_is_not_said_to_be_unread():
+    with world() as w:
+        d = collect(w)
+    assert d["machines"]["listUnread"] is False
 
 
 # ── what the answer carries ──────────────────────────────────────────────────

@@ -619,6 +619,12 @@ def reading_unseen(names: set[str], entry: Reading, seen: Seen, now: float) -> f
     return _unseen(False, max((t for t in at if t), default=None), now)
 
 
+def list_unread(s: Settings) -> bool:
+    """True when the names file gives no row (not named, missing, unreadable, empty), so the cards may miss machines."""
+    lib = _machines_lib()
+    return lib is None or not lib.names_rows(s.fleet_names_file)
+
+
 def new_devices(s: Settings, status: dict | None, listed: list[dict], also: dict, known: set[str],
                 now: float) -> list[dict]:
     """The tailnet's devices that are no listed machine and go by none of the `known` names. None while the names file
@@ -869,4 +875,5 @@ def collect(s: Settings, toml: dict | None = None, now: float | None = None,
     order = in_saved_order(one_per_install(s, card_order(s, listed, also), listed, now), saved_order or [])
     publisher_name = next((e.name for e in order if e.letter == publisher), "")
     machines = machines_section(s, toml, now, order, publisher, publisher_name, listed, also, status)
+    machines["listUnread"] = list_unread(s)
     return {"generated": now, "tzLabel": TZ.label(), "updated": machines.get("ts"), "machines": machines}   # the footer's reading: the versions file's time

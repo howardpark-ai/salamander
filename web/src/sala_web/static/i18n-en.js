@@ -612,6 +612,7 @@ window.SALA_I18N_EN = {
   "mc.follow.unreported": "update method not reported",
   "mc.fold.since": "not seen since {date}",
   "mc.fold.title": "Not seen for {days} days or more ({n})",
+  "mc.listUnread": "Could not read the machine list file. Machines may be missing.",
   "mc.new.line": "new, not set up",
   "mc.new.shared": "shared from outside this tailnet",
   "mc.hl.title": "Last 24 hours",

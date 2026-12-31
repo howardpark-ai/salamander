@@ -205,6 +205,25 @@ def test_a_missing_versions_file_is_a_line_in_the_tab_never_an_error_and_the_foo
         screenshot(browser, "machines-no-reading.png")
 
 
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_an_unread_machine_list_is_an_error_line_above_the_cards(served, browser, monkeypatch, size):
+    line = """(() => { const n = document.querySelector("#mc-list"); if (!n) return null;
+      const r = n.getBoundingClientRect(), c = document.querySelector("#mc-grid .mc-card").getBoundingClientRect();
+      return { text: n.textContent, shown: n.getClientRects().length > 0, above: r.bottom <= c.top, right: r.right,
+               vw: document.documentElement.clientWidth, doc: document.documentElement.scrollWidth }; })()"""
+    with fleet(served, monkeypatch) as w:
+        open_tab(served, browser, size)
+        m = browser.evaluate(line)
+        assert m and m["text"] == "" and not m["shown"], m
+        w.names.unlink()
+        browser.evaluate("document.querySelector('#mc-reload').click(); ''")
+        wait(browser, 'document.querySelector("#mc-list").textContent', "the line about the list file")
+        m = browser.evaluate(line)
+        screenshot(browser, f"machines-list-unread-{size['width']}.png")
+    assert m["text"] == "Could not read the machine list file. Machines may be missing.", m
+    assert m["shown"] and m["above"] and m["right"] <= m["vw"] and m["doc"] <= m["vw"], m
+
+
 def test_a_failed_read_keeps_the_last_answer_and_says_so(served, browser, monkeypatch):
     with fleet(served, monkeypatch):
         open_tab(served, browser, DESKTOP)

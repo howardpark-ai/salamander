@@ -266,6 +266,7 @@ function render() {
   const read = d && d.machines.readings;   // the collector's file (machines.py): said only when old or unread
   $in("#mc-read").textContent = !read || read.state === "ok" ? ""
     : read.state === "stale" ? tl("mc.readings.stale", { when: whenText(read.at) }) : tl("mc.readings.unread");
+  $in("#mc-list").textContent = d && d.machines.listUnread ? tl("mc.listUnread") : "";
   if (!d) {
     grid.replaceChildren();
     $in("#mc-new").replaceChildren();
