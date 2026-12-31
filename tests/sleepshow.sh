@@ -24,6 +24,9 @@ sandbox_init
 unset SALA_AUTO_RECYCLE SALA_AGENT_CHECK   # not set by this suite: the code under test runs at its defaults
 export SALA_TZ=Asia/Seoul
 export PYTHONDONTWRITEBYTECODE=1
+# a private socket with no server: a machine's own tmux server would mark these rows no-pane
+SOCK="sala-sleepshow-$$"; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
+eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
 lib_r common.sh; COMMON=$LIB_FILE; lib_r heartbeat.sh; HEARTBEAT=$LIB_FILE
 # shellcheck source=/dev/null
 . "$COMMON"

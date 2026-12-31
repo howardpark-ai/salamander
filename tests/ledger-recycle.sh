@@ -88,6 +88,42 @@ grep -q "	freeze	-	open → recycle" "$LOG" && grep -q "	unfreeze	-	.*recycle do
 ledger_freeze recycle $$ >/dev/null; out=$(ledger_compare_restore Recycle); ledger_unfreeze test >/dev/null
 echo "$out" | grep -q 'every session of the frozen roster (3) exists' && ok "nothing missing → nothing recreated, no post" || bad "compare with nothing missing: $out"
 
+echo "== tagged throwaways and a recycle: one that was down stays down; one whose pane sala's own /exit closed comes back"
+TREG="$SALA_SESSIONS_FILE"; mkdir -p "${TREG%/*}"; UT=11111111-0000-4000-8000-000000000001 UD=22222222-0000-4000-8000-000000000002
+cp "$TREG" "$HOME/reg.keep" 2>/dev/null   # the case writes a registry of its own; the suite's comes back after it
+python3 - "$TREG" "$UT" "$UD" <<'PY'
+import json, sys
+path, ut, ud = sys.argv[1:]
+rows = [{"id": i, "name": n, "state": "live", "transcripts": [{"id": c}], "throwaway": "1"} for i, n, c in (("a1", "sala-test-tbusy", ut), ("a2", "sala-test-tdown", ud))]
+json.dump({"schema": 1, "sessions": {r["id"]: r for r in rows}}, open(path, "w"))
+PY
+cp "$MAP" "$HOME/map.keep"
+ledger_write add sala-test-tdown "$UD" sala-test-tdown "$HOME/work-c" >/dev/null
+# `claude; exit`: the /exit of the sweep's relaunch takes the shell, and with it the tmux session
+$T new-session -d -s sala-test-tbusy -c "$HOME/work-c" -e FAKE_SESSION_ID="$UT" -e FAKE_NAME=sala-test-tbusy -e FAKE_LOG="$FAKE_LOG"
+$T send-keys -t sala-test-tbusy 'claude; exit' Enter; fake_up sala-test-tbusy
+ledger_write add sala-test-tbusy "$UT" sala-test-tbusy "$HOME/work-c" >/dev/null
+UW=33333333-0000-4000-8000-000000000003   # a throwaway by its name, up the same way
+$T new-session -d -s sala-throwaway-busy -c "$HOME/work-c" -e FAKE_SESSION_ID="$UW" -e FAKE_NAME=sala-throwaway-busy -e FAKE_LOG="$FAKE_LOG"
+$T send-keys -t sala-throwaway-busy 'claude; exit' Enter; fake_up sala-throwaway-busy
+ledger_write add sala-throwaway-busy "$UW" sala-throwaway-busy "$HOME/work-c" >/dev/null
+nw=$(grep -c "^start $UW" "$FAKE_LOG")
+n0=$(grep -c "^start $UT" "$FAKE_LOG"); LOCK="$HOME/.claude/salamander-recycle.lock"
+out=$(SALA_SESSIONS=write SALA_LOCK_WHO=test-driver "$SALA" recycle --force 2>&1)
+waitfor '[ -s "$SALA_LEDGER_FREEZE" ] && [ -n "$(cut -f1 "$LOCK" 2>/dev/null)" ]' 20; DRIVER=$(cut -f1 "$LOCK" 2>/dev/null)
+for ((i=0; i<150; i++)); do flock -n "$LOCK" true 2>/dev/null && break; sleep 1; done; DRIVER=""
+[ -n "$(pane_claude sala-test-tbusy)" ] && [ "$(grep -c "^start $UT" "$FAKE_LOG")" -gt "$n0" ] && ok "the tagged throwaway the recycle stopped is back" || bad "busy throwaway: $(tail -15 "$HOME/.claude/salamander-revive.log")"
+[ -n "$(pane_claude sala-throwaway-busy)" ] && [ "$(grep -c "^start $UW" "$FAKE_LOG")" -gt "$nw" ] && ok "a throwaway by name that was up when the recycle began is recreated" || bad "busy throwaway by name: $(tail -15 "$HOME/.claude/salamander-revive.log")"
+tmux has-session -t =sala-test-tdown 2>/dev/null && bad "the recycle brought back a throwaway that was down" || ok "the tagged throwaway that was down stays down"
+echo "== …and the boot half leaves it down"
+ledger_freeze reboot $$ >/dev/null
+printf 'boot_id=not-this-boot\nwritten=%s\npaused_at=%s\npanes=%s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$HOME/.claude/salamander-reboot-panes.tsv" > "$HOME/.claude/salamander-reboot.marker"
+out=$(SALA_SESSIONS=write "$SALA" reboot --resume 2>&1)
+! tmux has-session -t =sala-test-tdown 2>/dev/null && has "$out" "sala-test-tdown: not restored — a throwaway" && ok "reboot --resume: left down, and said" || bad "reboot, tagged: $out"
+has "$out" "sessions, 1 left down as throwaways" && ! has "$out" "every session of the frozen roster" && ok "...and counted apart, not among the sessions that exist" || bad "count line: $out"
+for s in sala-test-tbusy sala-test-tdown sala-throwaway-busy; do tmux has-session -t "=$s" 2>/dev/null && kill_wait "$s"; done
+rm -f "$HOME/.claude/salamander-reboot.marker.done-"* "$TREG"; cp "$HOME/map.keep" "$MAP"; cp "$HOME/reg.keep" "$TREG" 2>/dev/null
+
 echo "== a pane that is slow to reach its shell: restore waits for it (a new pane reads 'tmux', then the launcher shell's name, then the starter's, before 'bash')"
 # the server's default-command stands in for a loaded machine. tmux runs it through `<shell> -c`, so until that shell has
 # exec'd the starter the pane already reads as a shell; `sleep 1` holds it there. Then python3 holds the pane, then bash.
@@ -133,6 +169,18 @@ printf 'mode=--go\npaused_at=2026-01-02T03:04:05Z\nstep=booted\n' > "$RS"   # a 
 [ "$(status_line)" = "last run: --go · paused at 2026-01-02T03:04:05Z · step booted" ] && ok "no booted_at: the old line, no finish time" || bad "status without booted_at: $(status_line)"
 printf 'mode=--go\npaused_at=2026-01-02T03:04:05Z\nbooted_at=2026-01-02T03:09:05Z\nstep=resumed\n' > "$RS"   # a --resume after a boot half: the old line, the stale time not shown
 [ "$(status_line)" = "last run: --go · paused at 2026-01-02T03:04:05Z · step resumed" ] && ok "step resumed keeps the old line" || bad "status after --resume: $(status_line)"
+echo "== reboot --after-boot: only a throwaway that is not back on its conversation is said to be left down"
+UL=ffffffff-0000-4000-8000-000000000041 UG=ffffffff-0000-4000-8000-000000000042
+hand sala-throwaway-live "$UL" "$HOME"; fake_up sala-throwaway-live
+printf 'sala-throwaway-live\t%s\t\nsala-throwaway-gone\t%s\t\n' "$UL" "$UG" > "$HOME/.claude/salamander-reboot-panes.tsv"
+printf 'boot_id=not-this-boot\nwritten=%s\npaused_at=2026-01-02T03:04:05Z\npanes=%s\n' "$(date +%s)" "$HOME/.claude/salamander-reboot-panes.tsv" > "$RM"
+cp "$MAP" "$HOME/map.keep"; ledger_write add sala-throwaway-gone "$UG" sala-throwaway-gone "$HOME" >/dev/null   # in the frozen roster too, so the compare names it
+ledger_freeze reboot $$ >/dev/null
+out=$(SALA_BOOT_ID=boot-now SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --after-boot 2>&1)
+has "$out" "sala-throwaway-gone: not restored — a throwaway" && ! has "$out" "sala-throwaway-live: not restored" && has "$out" "panes: 1 back on their conversation" \
+    && ok "the live one counts as back, the gone one is named" || bad "after-boot, throwaways: $out"
+[ "$(grep -c 'sala-throwaway-gone: not restored' <<< "$out")" = 1 ] && ok "...and named once, though the roster and the pane list both hold it" || bad "named: $out"
+kill_wait sala-throwaway-live; : > "$HOME/.claude/salamander-reboot-panes.tsv"; cp "$HOME/map.keep" "$MAP"
 # the give-up path: a hook that never comes up (status stopped, start does nothing). BOOT_WAIT -29 puts the first window (BOOT_WAIT + 30 s) at 1 s, BOOT_GIVEUP 1
 cat > "$HOME/hook-dead" <<'EOF2'
 #!/usr/bin/env bash

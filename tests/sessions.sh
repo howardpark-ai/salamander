@@ -1307,4 +1307,13 @@ for m in "" "--apply"; do
     [ "$rc" != 0 ] && echo "$out" | grep -q "not readable JSON" && [ "$(<"$R3")" = 'this is not json {' ] && [ -z "$(find "$H3" -name 'sessions.*.aliases.json')" ] && ok "${m:-dry run}: refused, the file left as it is, no backup" || bad "malformed ${m:-dry run}: rc=$rc $out"
 done
 
+echo "== a live row with no tmux session reads no-pane, not live"
+tmux new-session -d -s np-here 2>/dev/null
+ledger_write add np-here "$U1" np-here /w/np >/dev/null 2>&1
+ledger_write add np-gone "$U2" np-gone /w/np >/dev/null 2>&1
+out=$("$SALA" sessions --full 2>&1)
+grep -qE '^[0-9a-f]{8} +np-gone +no-pane ' <<< "$out" && grep -qE '^[0-9a-f]{8} +np-here +live ' <<< "$out" \
+    && ok "np-gone reads no-pane, np-here live" || bad "no-pane: $out"
+tmux kill-server 2>/dev/null
+
 [ "$fail" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }

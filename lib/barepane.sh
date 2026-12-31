@@ -83,6 +83,7 @@ bare_tick() {
         IFS='|' read -r pp cmd <<< "${pfirst[$sess]}"
         case "$cmd" in bash|sh|zsh|fish|dash) ;; *) continue;; esac              # running something else: not a bare shell
         kids=$(pgrep -P "$pp" 2>/dev/null); [ -z "$kids" ] || continue           # busy with a child process
+        no_restore_bare_p "$sess" "$uuid" && continue  # or a restart's bare throwaway pane would be resumed a few ticks later
         _key_r key "$sess"; key="bare.$key"
         if [ "${pcount[$sess]}" != 1 ]; then
             [ -n "$(st_get "$key.multi")" ] || { st_set "$key.multi" 1; wlog "bare panes: '$sess' has ${pcount[$sess]} panes and no claude — left alone (revive would treat every pane as a shell to resume into); sala revive --only $sess by hand"; }

@@ -227,7 +227,13 @@ if [ "$MODE" = --after-boot ]; then
     # revive did not bring back is recreated in its directory and resumed by uuid (common.sh, ledger_compare_restore), one
     # post says what came back; then the freeze is lifted and the follows deferred under it apply
     if owner_gate_on; then w=0; until owner_py list >/dev/null 2>&1 || [ "$w" -ge 900 ]; do sleep 10; w=$((w+10)); done; fi
-    if [ -s "$SALA_LEDGER_FROZEN" ]; then while IFS= read -r l; do say "  $l"; done < <(ledger_compare_restore Reboot); fi
+    thrown=""   # the throwaways the compare named, so the pane check below does not name them again
+    if [ -s "$SALA_LEDGER_FROZEN" ]; then
+        while IFS= read -r l; do
+            say "  $l"
+            case "$l" in *": not restored — a throwaway") l=${l#"  "}; thrown+="${l%%:*}"$'\n' ;; esac
+        done < <(ledger_compare_restore Reboot)
+    fi
     ledger_unfreeze "boot half" && say "  pane map unfrozen"
     live=$(claude_panes --bridge); ok=(); bad=(); excl=(); norc=(); vf="$SALA_LOG_DIR/salamander-reboot-verified.txt"; : > "$vf"
     while IFS=$'\t' read -r sess uuid br; do
@@ -237,7 +243,10 @@ if [ "$MODE" = --after-boot ]; then
         no_relaunch "$sess" && { excl+=("$sess"); continue; }
         row=$(printf '%s\n' "$live" | awk -F'|' -v s="$sess" '$2==s' | head -1)
         IFS='|' read -r pane _ cpid luuid lbr <<< "$row"
-        if [ -z "$row" ] || [ "$luuid" != "$uuid" ]; then bad+=("$sess: not back on its conversation"); continue; fi
+        if [ -z "$row" ] || [ "$luuid" != "$uuid" ]; then
+            no_restore_p "$sess" "$uuid" && { grep -qxF -- "$sess" <<< "$thrown" || say "  $sess: not restored — a throwaway"; continue; }
+            bad+=("$sess: not back on its conversation"); continue
+        fi
         # THE API LANE (Tue Oct 13th 2026; common.sh, lanes): no claude.ai login behind it, so no claude.ai id to be
         # back on — back on its conversation is back, and no /remote-control is typed into it
         if ! lane_rc "$(lane_running "$cpid" "$sess")"; then norc+=("$sess"); ok+=("$sess"); echo "$uuid" >> "$vf"; continue; fi
