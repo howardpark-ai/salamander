@@ -22,12 +22,15 @@ https://docs.kernel.org/accounting/psi.html); the two limits are sala's own choi
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import importlib.util
 import json
 import os
 import re
+import selectors
+import signal
 import subprocess
 import sys
 import tempfile
@@ -42,9 +45,12 @@ KEEP_S = 48 * 3600
 CPU_LIMIT = 50.0
 MEM_LIMIT = 10.0
 SSH_TIMEOUT = 30
+OUT_MAX = 64 * 1024         # bytes a command may write before it is cut
+OVER = -1000                # its exit code then
 HOLD_S = 1800               # how long a login that gave no reading is left alone
 MAX_BYTES = 1024 * 1024
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+REFUSED_RE = re.compile(rb"Permission denied|Too many authentication failures|Host key verification failed")
 
 # POSIX sh, run as is on this box and on another over ssh's stdin; it only reads /proc
 PROBE = """cat /proc/sys/kernel/random/boot_id || exit 1
@@ -223,26 +229,91 @@ def targets(setting) -> list[tuple[str, str | None]]:
     return out
 
 
-def _ask(target: str, command: str, opts: tuple[str, ...] = ()) -> tuple[int | None, str]:
-    """`command` on `target` ("" = `sh -s` here) with the PROBE on stdin: (exit code, stdout); (None, "") when it could not run."""
-    argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *opts, "--", target, command] if target else ["sh", "-s"]
-    try:
-        r = subprocess.run(argv, input=PROBE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace",
-                           timeout=SSH_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired):
+def ssh_argv(target: str, command: str, opts: tuple[str, ...] = ()) -> list[str]:
+    """What runs `command` on `target` ("" = `sh -s` here), the script on its stdin."""
+    if not target:
+        return ["sh", "-s"]
+    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *opts, "--", target, command]
+
+
+def run_limited(argv: list[str], script: str, timeout: float, cap: int = OUT_MAX,
+                err: bytearray | None = None) -> tuple[int | None, str]:
+    """`argv` with `script` on stdin: (exit code, stdout); (None, "") when it could not run or took longer than
+    `timeout`, (OVER, "") when it wrote more than `cap` bytes on stdout or stderr. Its whole process group is killed
+    then: a child left holding a pipe would keep the wait going. `err` gets what came on stderr."""
+    if timeout <= 0:
         return None, ""
-    return r.returncode, r.stdout if r.returncode == 0 else ""
+    end = time.monotonic() + timeout
+    with tempfile.TemporaryFile() as inp:   # stdin from a file: writing to a child that does not read cannot block
+        inp.write(script.encode())
+        inp.seek(0)
+        try:
+            p = subprocess.Popen(argv, stdin=inp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 start_new_session=True)
+        except OSError:
+            return None, ""
+    got = {p.stdout: bytearray(), p.stderr: bytearray()}
+    rc = None
+    try:
+        with selectors.DefaultSelector() as sel:
+            open_pipes = set(got)
+            for pipe in got:
+                sel.register(pipe, selectors.EVENT_READ)
+            while time.monotonic() < end:
+                ready = sel.select(0.05)
+                for key, _ in ready:
+                    data = os.read(key.fd, 65536)
+                    if data:
+                        got[key.fileobj] += data
+                    else:
+                        sel.unregister(key.fileobj)
+                        open_pipes.discard(key.fileobj)
+                if any(len(b) > cap for b in got.values()):
+                    rc = OVER
+                    break
+                # an ssh master left behind may hold stderr open: exited and quiet is the end
+                if p.stdout not in open_pipes and p.poll() is not None and (not ready or not open_pipes):
+                    rc = p.returncode
+                    break
+    finally:
+        if rc is None or rc == OVER:
+            with contextlib.suppress(OSError):
+                os.killpg(p.pid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.wait(timeout=5)
+        p.stdout.close()
+        p.stderr.close()
+    if err is not None:
+        err += got[p.stderr][:cap]
+    return rc, "" if rc is None or rc == OVER else got[p.stdout].decode("utf-8", "replace")
 
 
-def probe(target: str, hold: Path | None = None) -> str:
+def _ask(target: str, command: str, opts: tuple[str, ...] = (), script: str = PROBE,
+         report: dict | None = None, deadline: float | None = None) -> tuple[int | None, str]:
+    """`command` on `target` with `script` on stdin: (exit code, stdout); (None, "") when it could not run.
+    `report` gets the exit code and `refused` (ssh said the login was refused): ssh's own words are looked at and
+    dropped. `deadline` (time.monotonic) cuts the call short of SSH_TIMEOUT."""
+    timeout = SSH_TIMEOUT if deadline is None else min(SSH_TIMEOUT, deadline - time.monotonic())
+    err = bytearray()
+    rc, out = run_limited(ssh_argv(target, command, opts), script, timeout, err=err)
+    if rc is None:
+        return None, ""
+    if report is not None:
+        report.update(rc=rc, refused=rc == 255 and bool(REFUSED_RE.search(err)))
+    return rc, out if rc == 0 else ""
+
+
+def probe(target: str, hold: Path | None = None, script: str = PROBE, report: dict | None = None,
+          deadline: float | None = None) -> str:
     """The PROBE's output from `target` ("" = here); "" when it did not answer. ssh's own messages are not kept: they name addresses.
     A Windows machine's ssh login answers with a Windows command interpreter, where `sh` fails: when the other side was reached and the
     command failed (ssh's own failure is 255), the probe is asked of a WSL distribution that is already running. A stopped WSL is left
     stopped (no reading): started for each sample it would boot and shut down again between two, and no two readings would share a boot.
     Every login is a logon on the other machine, so the commands share one connection, and a login that gave no reading writes
-    `hold`, which keeps the machine from being asked again for HOLD_S."""
+    `hold`, which keeps the machine from being asked again for HOLD_S. `script` is what is run, the PROBE by default;
+    `report` is filled as _ask says, from the first login; all of it ends by `deadline`."""
     if not target:
-        return _ask("", "sh -s")[1]
+        return _ask("", "sh -s", script=script, report=report, deadline=deadline)[1]
     try:
         if hold and time.time() - hold.stat().st_mtime < HOLD_S:
             return ""
@@ -252,12 +323,14 @@ def probe(target: str, hold: Path | None = None) -> str:
         sock = os.path.join(tmp, "c")
         opts = ("-o", f"ControlPath={sock}", "-o", f"ControlPersist={SSH_TIMEOUT}")
         try:
-            rc, out = _ask(target, "sh -s", ("-M", *opts))  # -M: this login opens the shared connection
-            if rc in (None, 0, 255):
+            # -M: this login opens the shared connection
+            rc, out = _ask(target, "sh -s", ("-M", *opts), script, report, deadline)
+            if rc in (None, 0, 255, OVER):
                 return out
-            running = _ask(target, "wsl.exe --list --running --quiet", opts)[1].replace("\0", "").splitlines()  # wsl.exe writes UTF-16
+            listed = _ask(target, "wsl.exe --list --running --quiet", opts, deadline=deadline)[1]
+            running = listed.replace("\0", "").splitlines()  # wsl.exe writes UTF-16
             distro = next((ln.strip() for ln in running if NAME_RE.fullmatch(ln.strip())), None)
-            out = _ask(target, f"wsl.exe -d {distro} -e sh -s", opts)[1] if distro else ""
+            out = _ask(target, f"wsl.exe -d {distro} -e sh -s", opts, script, deadline=deadline)[1] if distro else ""
             if hold:
                 if out:
                     hold.unlink(missing_ok=True)
@@ -266,7 +339,8 @@ def probe(target: str, hold: Path | None = None) -> str:
             return out
         finally:
             if os.path.exists(sock):
-                _ask(target, "", ("-o", f"ControlPath={sock}", "-O", "exit"))
+                last = None if deadline is None else max(deadline, time.monotonic() + 2)
+                _ask(target, "", ("-o", f"ControlPath={sock}", "-O", "exit"), deadline=last)
 
 
 def sample(dry: bool = False) -> int:

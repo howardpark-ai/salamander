@@ -1,0 +1,10 @@
+[Unit]
+Description=Asks each machine whether it answers and what it runs, for the Machines tab (timer)
+
+[Timer]
+OnCalendar=*:0/1
+AccuracySec=5s
+Unit=machine-readings.service
+
+[Install]
+WantedBy=timers.target
