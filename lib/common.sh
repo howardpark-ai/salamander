@@ -8222,12 +8222,15 @@ pane_name_reassert() {
     [ "$rc" = 0 ] && { mod_log "rename $(_mod_who "$1") via mod (ok)"; return 0; }
     mod_log "rename $(_mod_who "$1") not done ($MOD_WHY; never typed)"; return 1
 }
+# branch_title <name> → 0 when <name> is exactly the CLI's own title for a copied conversation: "Branched session", "... (Branch)", "... (Branch N)". A name
+# that only starts with those words is a name someone chose. stackshot's puller matches the same forms (docs/stackshot-contracts.md, interface 51).
+branch_title() { local re='^Branched session( \(Branch( [0-9]+)?\))?$'; [[ ${1:-} =~ $re ]]; }
 # pane_name_restore <pane> <claude-pid> <session> → after a relaunch. A lane move to another account copies the conversation, and the
 # copy starts as "Branched session (Branch N)": such a claude takes its session's name again. NAME_NOTE: the words for the pane's row.
 pane_name_restore() {
     local have=""; NAME_NOTE=""
     registry_field_r have "$2" name
-    case "$have" in "Branched session"*) ;; *) return 0;; esac
+    branch_title "$have" || return 0
     if pane_name_reassert "$1" "$2" "$3"; then NAME_NOTE=" · name restored"
     else NAME_NOTE=" · ⚠ still named '$have' ($MOD_WHY): sala op rename $3 $3"; fi
 }
