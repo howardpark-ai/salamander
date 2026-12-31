@@ -591,11 +591,18 @@ def test_more_than_a_hundred_sessions_are_asked_in_chunks(tmp_path, monkeypatch)
     assert [u.count(",") + 1 for u in seen] == [B.BATCH_MAX, 1] and set(got["sessions"]) == set(names)
 
 
-def test_a_server_without_the_batch_route_is_asked_once_per_session(tmp_path, monkeypatch):
-    seen = _server(monkeypatch, {"code": 404})
+@pytest.mark.parametrize("code", [404, 403])   # 403: a token the server keeps to a list of routes
+def test_a_server_without_the_batch_route_is_asked_once_per_session(tmp_path, monkeypatch, code):
+    seen = _server(monkeypatch, {"code": code})
     got, = asyncio.run(_landed(_cache(tmp_path), ["demo", "demo-web"], "en"))
     assert seen == ["/client/items-batch?key=demo,demo-web", "/client/items?key=demo", "/client/items?key=demo-web"]
     assert got["sessions"]["demo"]["waiting"] == 1 and "error" not in got
+
+
+def test_a_batch_read_refused_with_401_asks_nothing_more(tmp_path, monkeypatch):
+    seen = _server(monkeypatch, {"code": 401})
+    got, = asyncio.run(_landed(_cache(tmp_path), ["demo", "demo-web"], "en"))
+    assert seen == ["/client/items-batch?key=demo,demo-web"] and got["error"] == B.REFUSED
 
 
 def test_a_batch_read_with_nothing_kept_yet_keeps_the_last_rows(tmp_path, monkeypatch):

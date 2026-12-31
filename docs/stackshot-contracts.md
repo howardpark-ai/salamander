@@ -384,7 +384,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **112** — Thu Dec 31st 2026. Interfaces 37 and 47: the pass trade with a listed board (`POST /keys/pass`) carries that board's own `token_file` token as `Authorization: Bearer`, and the Cloudflare Access service token where interface 47's rule allows it, and follows no redirect; a tapped answer to a listed board (`POST /client/answer`) carries `X-Sala-Signed-In`. When a listed board's `url` path ends in `/<name>` (its own name), the claim's `aud` is `<web, with /<name>>/client/answer`, that pass opens `POST /<name>/client/answer` alone, and `lib/stackshot_form.py` sets no `STACKSHOT_CLIENT_PASS_<BOARD>` for that board (its calls keep the machine token); any other `url` signs `web`, as before. The home board's calls are unchanged.
 - **113** — Thu Dec 31st 2026. New interface 51: the pane map. stackshot's puller (version 18) reads the file to name a
   running claude that is registered under the CLI's branch title; sala writes nothing new.
-- **114** — Thu Dec 31st 2026. Interface 10 (sala-web board items): sala's web app reads `GET /client/items-batch?key=<a>,<b>[&locale=en|ko]` (at most 100 names, each percent-encoded), falling back to one `GET /client/items?key=` per session on a 404, and reads either only when the New session page is opened: no background rounds, one request unanswered at a time. A 503 keeps the last rows.
+- **114** — Thu Dec 31st 2026. Interface 10 (sala-web board items): sala's web app reads `GET /client/items-batch?key=<a>,<b>[&locale=en|ko]` (at most 100 names, each percent-encoded), falling back to one `GET /client/items?key=` per session on a 404 or a 403, and reads either only when the New session page is opened: no background rounds, one request unanswered at a time. A 503 keeps the last rows.
 
 ## How each entry reads
 
@@ -647,7 +647,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **Direction**: sala's web app → stackshot (HTTP).
 - **Mechanism**: `GET <url>/client/items-batch?key=<name>,<name>[&locale=en|ko]` (at most 100 names, each percent-encoded), header
   `Authorization: Bearer <token>`, `User-Agent: sala-web`, 240 s timeout; answer `{"items": {<name>: <what items?key=<name> answers>}, "taken": <epoch>}`,
-  503 = nothing kept yet (the last rows stay). A server without the route (404) is asked `GET <url>/client/items?key=<session name>` once per
+  503 = nothing kept yet (the last rows stay). A server without the route (404, or 403 to a token it keeps to a list of routes) is asked `GET <url>/client/items?key=<session name>` once per
   session. Either is read only when the New session page asks, one request unanswered at a time. Token from `$XDG_CONFIG_HOME/stackshot/client.token`, URL from `client.url` (`STACKSHOT_URL` in the
   environment wins), web base `SALA_WEB_STACKSHOT_WEB`, else stackshot's `[instance] board_url`, else none (`SALA_WEB_STACKSHOT_*`, `web/src/sala_web/config.py:71-76`).
   Answer: `{"items": [{"gid", "shown", "subject", "needs": [], "held", "updated", …}]}`; sala-web keeps

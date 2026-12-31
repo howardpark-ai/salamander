@@ -212,7 +212,7 @@ def _get(url: str, token: str, path: str) -> Any:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
-            raise Unauthorized() from None
+            raise Unauthorized(e.code) from None
         error = (StillWorking if e.code in (504, 524) else HttpError)(f"stackshot answered HTTP {e.code}")
         error.code = e.code
         raise error from None
@@ -234,12 +234,18 @@ def fetch_items(url: str, token: str, key: str, locale: str = "en") -> dict:
 
 def fetch_batch(url: str, token: str, names: list[str], locale: str = "en") -> dict:
     """GET /client/items-batch?key=<a>,<b> (blocking): {"items": {name: what fetch_items answers for it}, "taken": epoch}.
-    Each name is percent-encoded on its own, so a comma in one cannot split it. NoBatch when the server has no such route."""
+    Each name is percent-encoded on its own, so a comma in one cannot split it. NoBatch when the server has no such
+    route: 404, or 403 to a token it keeps to a list of routes (a token refused everywhere gets its 403 from
+    fetch_items)."""
     query = "key=" + ",".join(urllib.parse.quote(n, safe="") for n in names)
     if locale == "ko":
         query += "&" + urllib.parse.urlencode(locale_query(locale))
     try:
         return _get(url, token, f"/client/items-batch?{query}")
+    except Unauthorized as e:
+        if e.args == (403,):
+            raise NoBatch("stackshot has no batch read for this token") from None
+        raise
     except HttpError as e:
         if e.code == 404:
             raise NoBatch("stackshot has no batch read") from None
@@ -494,7 +500,7 @@ class BoardCache:
                 kept = body.get("items") if isinstance(body, dict) else None
                 kept = kept if isinstance(kept, dict) else {}
                 rows += [answered(n, kept.get(n)) for n in chunk]   # keyed by the board's names
-        for n in names[len(rows):]:   # all of them without a batch read, the rest after a 404
+        for n in names[len(rows):]:   # all of them without a batch read, the rest after a 404 or 403
             try:
                 rows.append(answered(n, await _ask(self.fetch, lang, url, token, n)))
             except (Unauthorized, RuntimeError) as e:
