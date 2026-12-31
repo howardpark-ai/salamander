@@ -325,6 +325,11 @@ if [ "$SLEEPING" = 0 ] && [ "$asker" = 1 ] && [ "$SELF" = 1 ] && [ "$BUSY" = 0 ]
         sleep 2; w=$((w + 2))
     done
 fi
+# a queued --self retire ends the conversation that asked (SALA_OP_FROM_CONV), never another session that has its name by now
+if [ "$asker" = 1 ] && [ "$SELF" = 1 ] && [ -n "${SALA_OP_ID:-}" ] && [ -n "${SALA_OP_FROM_CONV:-}" ]; then
+    now_conv=$uuid; [ "$SLEEPING" = 1 ] || registry_conv_r now_conv "$(claude_pid_registered "$panepid" || true)"
+    [ "$now_conv" = "$SALA_OP_FROM_CONV" ] || die "'$name' is not the session that asked to be retired (it asked from conversation $SALA_OP_FROM_CONV, the name now holds ${now_conv:-no conversation that can be read}); nothing was touched"
+fi
 why=""; [ "$SLEEPING" = 1 ] || why=$(SALA_IDLE_OWN_TURN=$OWN_TURN is_idle_reason "$cpid")
 if [ -n "$why" ] && [ "$BUSY" = 0 ] && [ "$asker" = 1 ] && [ "$SELF" = 1 ] && [ -n "${SALA_OP_ID:-}" ]; then echo "✗ '$name' is not retired yet — it is not idle: $why; nothing was touched, the queue tries it again"; exit 76; fi
 if [ -n "$why" ] && [ "$BUSY" = 0 ]; then die "'$name' is not idle: $why — wait, or pass --busy to retire it anyway"; fi

@@ -228,7 +228,13 @@ if [ -n "$PROJ" ]; then
             esac
         fi
     fi
-    sleep_project_check "$pkey" || pref "$SP_WHY"
+    if ! sleep_project_check "$pkey"; then
+        # the asker can stop being ready between its wait and this check (a message, a new turn): that is its wait too, not a refusal
+        if [ "$DRY" = 0 ] && [ -n "$ASKER" ] && [ "$SP_WHO" = "$ASKER" ] && sleep_ready "$ASKER" project asker >/dev/null; then
+            echo "✗ project $pkey: not put to sleep yet — the asking session $SP_WHY; nothing was touched, the queue tries it again"; exit 76
+        fi
+        pref "$SP_WHY"
+    fi
     NAMES=()
     for m in "${SP_LIVE[@]}"; do [ "$m" = "$ASKER" ] || NAMES+=("$m"); done
     [ -z "$ASKER" ] || NAMES+=("$ASKER")   # the asking session last: the others' results are in before its pane ends
@@ -257,7 +263,7 @@ fi
 
 # not_slept <name> <why> → the refusal line; 76 for the asking session (what holds it ends by itself or by its own hand: the queue runs the sleep again), else 1
 not_slept() {
-    if [ "$1" = "$ASKER" ]; then echo "✗ $1: not put to sleep yet — $2"; return 76; fi
+    if [ "$1" = "$ASKER" ]; then LATER_WHY=$2; echo "✗ $1: not put to sleep yet — $2"; return 76; fi
     echo "✗ $1: not put to sleep — $2"; return 1
 }
 # sleep_one <name> → 0 asleep (or, in a dry run, could be) · 1 refused or not done · 76 the asking session, not yet; its one line on stdout, the refusal on stderr in a dry run's form
@@ -335,17 +341,17 @@ sleep_one() {
     echo "✅ $n: asleep — its claude (pid $pid) ended, the pane and the pane-map row stay, conversation $uuid; wake it with: sala wake $n${SLEEP_NOTES_KEPT:+ (its note(s) $SLEEP_NOTES_KEPT stay and are handed back once it is awake)}"
     return 0
 }
-bad=0; later=0
+bad=0; later=0; LATER_WHY=""   # what held the asker: said again on the last line, the one the queue keeps (lib/op.sh, op_asker_later)
 for n in "${NAMES[@]}"; do sleep_one "$n"; rc=$?; [ "$rc" = 0 ] || bad=$((bad + 1)); [ "$rc" != 76 ] || later=1; done
 if [ -n "$pkey" ]; then
     if [ "$DRY" = 1 ]; then
         [ "$ASKED" = 0 ] || dry "project $pkey: asked in ${SALA_OWNER_NAME}'s words: the quiet rule (SALA_SLEEP_QUIET) and the settle time (SALA_SLEEP_AFTER) do not apply; the activity reading, the pin and every in-flight check still do"
         [ "$bad" = 0 ] && dry "project $pkey: would put ${#NAMES[@]} session(s) to sleep together: ${NAMES[*]}"
-    elif [ "$later" = 1 ] && [ "$bad" = 1 ]; then echo "… project $pkey: $((${#NAMES[@]} - bad)) of ${#NAMES[@]} sessions asleep, the asking session not yet: the queue tries it again"
+    elif [ "$later" = 1 ] && [ "$bad" = 1 ]; then echo "… project $pkey: $((${#NAMES[@]} - bad)) of ${#NAMES[@]} sessions asleep, the asking session not yet: $LATER_WHY"
     elif [ "$bad" = 0 ]; then echo "✅ project $pkey: asleep — ${#NAMES[@]} session(s): ${NAMES[*]}"
     else echo "✗ project $pkey: only $((${#NAMES[@]} - bad)) of ${#NAMES[@]} sessions asleep — the others are left as they are and $([ "$ASKED" = 1 ] && echo "stay so until it is asked again" || echo "are asked again after the retry time")"; fi
 fi
 [ "$DRY" = 1 ] && dry "nothing was changed"
-[ ${#NAMES[@]} -gt 1 ] && [ -z "$pkey" ] && echo "$((${#NAMES[@]} - bad)) of ${#NAMES[@]} asleep"
+[ ${#NAMES[@]} -gt 1 ] && [ -z "$pkey" ] && echo "$((${#NAMES[@]} - bad)) of ${#NAMES[@]} asleep${LATER_WHY:+, the asking session not yet: $LATER_WHY}"
 [ "$later" = 1 ] && [ "$bad" = 1 ] && exit 76   # only the asking session is left: the queue runs it again
 [ "$bad" = 0 ]

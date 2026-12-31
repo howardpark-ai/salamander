@@ -569,7 +569,7 @@ sleep_projects_load() {
 # For a candidate SP_LIVE holds the names to put to sleep. Needs sleep_projects_load; sleep_activity_load sets SLEEP_ACT (a failed one leaves SLEEP_ACT_WHY set).
 sleep_project_check() {
     local key=$1 m n a h now q pin t uuid w ck
-    SP_STATE=awake; SP_WHY=""; SP_AAGE=-2; SP_OAGE=-2; SP_LIVE=(); SP_NMEM=0; SP_NSLEEP=0; _now_r now; q=$(sleep_quiet)
+    SP_STATE=awake; SP_WHY=""; SP_WHO=""; SP_AAGE=-2; SP_OAGE=-2; SP_LIVE=(); SP_NMEM=0; SP_NSLEEP=0; _now_r now; q=$(sleep_quiet)
     for m in ${SP_MEM[$key]:-}; do
         n=${m%:*}; SP_NMEM=$((SP_NMEM + 1))
         if is_sleeping "$n"; then SP_NSLEEP=$((SP_NSLEEP + 1)); else SP_LIVE+=("$n"); fi
@@ -597,10 +597,10 @@ sleep_project_check() {
     fi
     for n in "${SP_LIVE[@]}"; do
         if [ -n "${SLEEP_ASKER_LATER:-}" ] && [ "$n" = "$SLEEP_ASKER_LATER" ]; then   # the asking session, still in its turn (the plan): only what is true of it now
-            sleep_ready "$n" project asker >/dev/null || { SP_WHY="$n: $SLEEP_WHY"; return 1; }
+            sleep_ready "$n" project asker >/dev/null || { SP_WHY="$n: $SLEEP_WHY"; SP_WHO=$n; return 1; }
             continue
         fi
-        sleep_ready "$n" project >/dev/null || { SP_WHY="$n: $SLEEP_WHY"; return 1; }
+        sleep_ready "$n" project >/dev/null || { SP_WHY="$n: $SLEEP_WHY"; SP_WHO=$n; return 1; }
         if [ "${SLEEP_SETTLE_WAIVE:-}" != all ] && sleeping_uuid_r uuid "$n" && sleeping_woke_age_r w "$uuid" && [ "$w" -lt "${SALA_SLEEP_AFTER:-3600}" ]; then SP_WHY="$n: woken $((w / 60)) min ago, left alone for $((${SALA_SLEEP_AFTER:-3600} / 60)) min"; return 1; fi
     done
     [ "${#SP_LIVE[@]}" -gt 0 ] || { SP_WHY="no session of it runs a claude"; return 1; }

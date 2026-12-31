@@ -15,6 +15,7 @@
 #    the whole project untouched (exit 76: the queue runs it again);
 #  - the queued self-asked sleep through a turn longer than one run's wait: queued again with no post and no attempt counted, done once the turn ends; past SALA_OP_ASKER_WINDOW it ends
 #    stuck naming the blocker; the asker's own note does not hold it, and a wake hands that note back; a note not yet handed to it is waited for; retire --self waits the same way; a member asking without the queue's runner (no SALA_OP_ID) is refused as before;
+#    a reason the asker is deferred for, or one that appears between its wait and the check, is named; a retire --self ends only the conversation that asked;
 #  - `--only YOU` with the words: a background agent that asks about itself sleeps once idle; a front agent alone is still refused (a front agent sleeps only with its project);
 #  - the queue: `op sleep --project KEY` with no words, with --item or --why, with --only beside it, with a bad key, or twice is refused and queues nothing; the plan names the
 #    asker; with the words it queues one marker (verb sleep, arg --project KEY, the words verbatim, no reason fields), the runner puts the project to sleep, the operation ends
@@ -383,6 +384,45 @@ oprun SALA_OP_ASKER_WINDOW=0
 echo "== retire --self asked through the queue waits the same way"
 OUT=$(SALA_OP_ID=1760000000-13 SALA_OP_FROM=sala-test-ovr SALA_RETIRE_SELF_WAIT=2 "$SALA" retire sala-test-ovr --self --leave-items 2>&1); RC=$?
 [ "$RC" = 76 ] && has "$OUT" "not retired yet" && hasclaude ovr && $T has-session -t "=sala-test-ovr" 2>/dev/null && ok "busy past its wait: exit 76, nothing ended" || bad "retire self: rc=$RC $OUT"
+
+echo "== the asker deferred in a project's run: the reason is on the last line, so the queued and the stuck texts carry it"
+# hooked CMD… runs it with a tmux that sources $HOME/shim.hook before each call: the only way to change a session in the middle of one run
+hooked() { ( eval "tmux() { [ ! -f '$HOME/shim.hook' ] || . '$HOME/shim.hook'; command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux; "$@" ); }
+mkpair() {  # <key suffix> <main uuid n> <eng uuid n> → a project p-<suffix> of a front and a background agent
+    local n
+    mk "$1-main" "$2" -e FAKE_IDLE_AGE=$IDLE -e FAKE_SOCK_LOG="$SOCKLOG"; mk "$1-eng" "$3" -e FAKE_IDLE_AGE=$IDLE -e FAKE_SOCK_LOG="$SOCKLOG"
+    fake_up "sala-test-$1-main" "sala-test-$1-eng" || exit 1
+    for n in "$1-main" "$1-eng"; do "$SALA" adopt "sala-test-$n" >/dev/null 2>&1 || bad "adopt sala-test-$n failed"; done
+    "$SALA" sessions tag "sala-test-$1-main" --project "projects/p-$1" --role front >/dev/null 2>&1; "$SALA" sessions tag "sala-test-$1-eng" --project "projects/p-$1" --role back >/dev/null 2>&1
+    stoprec "$2"; stoprec "$3"; setact "p-$1" - 2340
+}
+notehook() {  # <trigger shell test> <suffix> <uuid n> → once the test holds, a note not handed over yet lands for sala-test-<suffix>
+    printf 'if %s; then rm -f "%s"; printf '\''bb%s\\t%s\\t%s\\t1\\t1\\t0\\t0\\ta message just in\\n'\'' >> "%s"; fi\n' "$1" "$HOME/shim.hook" "$3" "sala-test-$2" "$(uuid "$3")" "$NOTES" > "$HOME/shim.hook"
+}
+mkpair dfr 87 88
+enq sleep --project p-dfr --from sala-test-dfr-eng --words "owner: sleep this project"
+[ "$RC" = 0 ] && [ -n "$ID" ] || bad "queue p-dfr: $OUT"
+notehook "[ -f '$SALA_SLEEP_DIR/$(uuid 87)' ]" dfr-eng 88   # once the other session is being put to sleep
+hooked oprun
+M="$OPS/$ID.op"
+[ "$(mval "$M" state)" = queued ] && asleep 87 && ! asleep 88 && grep -q "queued again: .*note bb88 waits for it" "$HOME/op-$ID.log" && ok "the other session asleep, the asker deferred, and the queued line names what held it" || bad "deferred: state=$(mval "$M" state) $(grep 'queued again' "$HOME/op-$ID.log")"
+oprun SALA_OP_ASKER_WINDOW=0
+has "$(mval "$DONE/$ID.op" result)" "still not ready" && has "$(mval "$DONE/$ID.op" result)" "note bb88 waits for it" && ok "past the window: the stuck result names it too" || bad "stuck: $(mval "$DONE/$ID.op" result)"
+
+echo "== the asker stops being ready between its wait and the project's check: a wait, not a refusal"
+mkpair gap 89 90
+notehook '[[ " ${FUNCNAME[*]} " == *" sleep_project_check "* ]]' gap-eng 90   # at the check's first look at a pane, after the asker's wait
+OUT=$(hooked env SALA_OP_ID=1760000000-15 SALA_OP_FROM=sala-test-gap-eng SALA_SLEEP_ASKER_WAIT=20 "$SALA" sleep --project p-gap --asked 2>&1); RC=$?
+[ "$RC" = 76 ] && has "$OUT" "the asking session sala-test-gap-eng: note bb90 waits for it" && ! asleep 89 && ! asleep 90 && ok "exit 76, the note named, nothing touched" || bad "gap: rc=$RC $OUT"
+rm -f "$HOME/shim.hook"
+
+echo "== retire --self is for the conversation that asked, never another session of that name"
+mkself pin 91
+enq retire sala-test-pin --self --leave-items --keep-web --from sala-test-pin --words "owner: retire yourself"
+[ "$RC" = 0 ] && [ "$(mval "$OPS/$ID.op" fromconv)" = "$(uuid 91)" ] && ok "queued, the asker's conversation on the record" || bad "queue retire: rc=$RC $OUT $(cat "$OPS/$ID.op" 2>/dev/null)"
+$T kill-session -t "=sala-test-pin"; mk pin 92 -e FAKE_IDLE_AGE=$IDLE; fake_up sala-test-pin || exit 1; stoprec 92   # a same-named session made outside the queue
+oprun SALA_OP_STUCK=on SALA_RETIRE_SELF_WAIT=2
+$T has-session -t "=sala-test-pin" 2>/dev/null && hasclaude pin && has "$(mval "$DONE/$ID.op" result)" "not the session that asked" && [ -z "$(mval "$DONE/$ID.op" helper)" ] && ok "the replacement is left alone: stuck, saying why, and no helper run" || bad "replacement: $(cat "$DONE/$ID.op" "$OPS/$ID.op" 2>/dev/null) $(tail -5 "$HOME/op-$ID.log" 2>/dev/null)"
 
 echo "== the teaching text names the verb"
 run sleep --help

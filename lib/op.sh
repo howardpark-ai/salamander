@@ -502,6 +502,14 @@ op_shell_note() {  # the shell door's note: --from is only what was typed, so th
     u=$(id -un 2>/dev/null) || u="uid $EUID"; a=${a%% *}
     printf 'words: none (throwaway, retired from a shell on a builder machine: user %s%s)' "${u//[^A-Za-z0-9._ -]/?}" "${a:+, ssh from ${a//[^A-Za-z0-9.:%]/?}}"
 }
+op_conv_of() {  # <session> → the conversation id of the claude in its panes, the one `retire` would pick; nothing when it cannot be read
+    local pp p u=""
+    while read -r pp; do
+        p=$(claude_pid_registered "$pp" 2>/dev/null) || p=""
+        [ -z "$p" ] || { registry_conv_r u "$p"; break; }
+    done < <(tmux list-panes -s -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null)
+    [ "$u" = null ] || printf '%s' "$u"
+}
 op_self_retire_ok() {  # <name> <retire's flags…> → 0 unless <name> is the session this call runs in and --self is not among the flags; else 1, the reason in OP_SELF_WHY
     # A retire of the asker's own session ends the very call that queued it. retire's own dry run (the plan) refuses it too, when it runs in that pane; this
     # is the same rule asked first and in one plain sentence. The caller is placed by process ancestry (common.sh ancestry_session), as op_own_retire_ok does,
@@ -1253,7 +1261,7 @@ op_shapes() {
                                             every NAME is a sleeping session of the pane map; never a flag or a sweep. The plan is `wake --dry-run`; a name that is not asleep queues nothing
   wake --only NAME --cwd DIR                one sleeper resumed in DIR (as for revive --cwd), and DIR written into its pane-map row. The owner's words only, never the reason path
   retire NAME|--id ID [--keep-web] [--busy] [--skip-writeup] [--self] [--leave-items]
-                                            ends a Claude session for good: NAME is the exact tmux session name, --id names it by conversation id; a side session only after `side done` (--skip-writeup the bypass); --busy retires a pane that is not idle; --self the session this call runs in; --leave-items a session that moves open board items (asked of stackshot first); --force is refused. Needs the owner's words, EXCEPT
+                                            ends a Claude session for good: NAME is the exact tmux session name, --id names it by conversation id; a side session only after `side done` (--skip-writeup the bypass); --busy retires a pane that is not idle; --self the session this call runs in (queued: the queue runs it again while that session is not idle, up to SALA_OP_ASKER_WINDOW, 2 h, then stuck naming what held it; only the conversation that asked is retired); --leave-items a session that moves open board items (asked of stackshot first); --force is refused. Needs the owner's words, EXCEPT
                                             a throwaway: `retire NAME --from YOU` with no --words, accepted only when NAME's registry row has no project, no role,
                                             no side flag, NAME is on no project's agents map and is not YOU, and the row carries the throwaway tag (a bare
                                             `sala spawn` writes it): then any session may end it, between turns (a pane mid-turn is refused: retire's own idle check, never --busy).
@@ -1911,6 +1919,8 @@ op_main() {
     { printf 'id=%s\ntime=%s\nfrom=%s\nwords=%s\nverb=%s\n' "$id" "$ep" "$from" "$words" "$verb"
       for c in ${args[@]+"${args[@]}"}; do printf 'arg=%s\n' "$c"; done
       [ "$auto" = 1 ] && printf 'auto=1\n'; [ "$viashell" = 1 ] && printf 'shell=1\n'; [ -n "$OP_AUTO_NAME" ] && { printf 'autospawn=%s\n' "$OP_AUTO_NAME"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$OP_AUTO_RETIRE" ] && { printf 'autoretire=%s\n' "$OP_AUTO_RETIRE"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$nowords" ] && printf 'nowords=%s\n' "$nowords"; [ -n "$ownrow" ] && while IFS= read -r _r; do printf 'ownrow=%s\n' "$_r"; done <<< "$ownrow"   # one per row id (a no-words revive of several sessions: in the order of its --only)
+      # THE ASKER IS PINNED: a retire --self may run hours later, when its name can be another session's (lib/retire.sh)
+      if [ "$verb" = retire ]; then case " ${args[*]-} " in *" --self "*) c=$(op_conv_of "$from"); [ -z "$c" ] || printf 'fromconv=%s\n' "$c" ;; esac; fi
       [ -n "$item" ] && printf 'item=%s\n' "$item"; [ -n "$why" ] && printf 'reason=%s\n' "$why"   # (reason=, not why=: the runner's own why= is the stuck handler's)
       [ "$verb" = recycle ] && [ -n "${SALA_OP_NO_VMS:-}" ] && printf 'novms=1\n'   # another machine's fan-out: it goes no further
       printf 'state=queued\n'; } > "$f.tmp" && mv -f "$f.tmp" "$f" || die "could not write $f"
@@ -2255,6 +2265,7 @@ op_run() {  # <id> — the unit's main process
     [ "$vms" = 0 ] || { op_add "$id" vmasked "$(date +%s)"; op_vm_start "$id"; }   # before the verb and in the background: a VM neither stops nor delays the local recycle
     export SALA_LANE_CONNECTORS_DIR="$SALA_OP_DIR/$id.lists"   # the lists the plan read (lib/laneconn.sh)
     export SALA_OP_DOOR="$door" SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
+    export SALA_OP_FROM_CONV="$(op_val "$id" fromconv)"   # the conversation a retire --self was asked from (lib/retire.sh)
     [ -z "$(op_val "$id" askerwaits)" ] || export SALA_OP_AGAIN=1   # this operation ran before and waited for its asker
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
@@ -2391,8 +2402,8 @@ op_rename_wait() {  # <id> <worker pid> — the waiter: the worker ended → don
 op_stuck() {  # <id> <failure> — the one claude -p, then the result
     local id="$1" why="$2" verdict
     op_say "$id" "stuck — $why"
-    # A no-words retire is never handed to the helper: it runs salamander retire with none of the throwaway checks.
-    if [ "$SALA_OP_STUCK" = on ] && [ -z "$(op_val "$id" helper)" ] && [ -z "$(op_val "$id" nowords)" ]; then
+    # A no-words retire is never handed to the helper: it runs salamander retire with none of the throwaway checks. Nor is a pinned retire --self: the helper's run has no pin.
+    if [ "$SALA_OP_STUCK" = on ] && [ -z "$(op_val "$id" helper)" ] && [ -z "$(op_val "$id" nowords)$(op_val "$id" fromconv)" ]; then
         op_put "$id" helper "$(date +%s)"
         if verdict=$(op_helper "$id" "$why"); then op_finish "$id" done "$verdict (the automatic second try finished it; the first try: $why)"; return 0; fi
         why="$why — $verdict"
