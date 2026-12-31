@@ -564,6 +564,33 @@ bot_destination() {
   _bot_resolve; a=${_BOT_APP:-$_BOT_SA}
   if [[ $a =~ ^[A-Za-z0-9-]{1,64}$ ]]; then printf "Slack: the %s app's DM\n" "$a"; else printf 'Slack: not configured\n'; fi
 }
+# _bot_no_key  — 0 when this machine holds no Slack key at all for the post: neither the channel's app nor the sala-admin app has a token file
+# (or no app is mapped). A token file that is there but unusable, or an app name that is no name, is a key that is broken: 1.
+_bot_no_key() {
+  local a tokdir
+  _bot_resolve; _bcfg_load SALA_DM_TOKEN_DIR
+  tokdir=$(SALA_DM_TOKEN_DIR=$(_bhome "$(_bcfg SALA_DM_TOKEN_DIR)") dm_token_dir)
+  for a in "$_BOT_APP" "$_BOT_SA"; do
+    [ -n "$a" ] || continue
+    [[ $a =~ ^[A-Za-z0-9-]+$ ]] || return 1
+    [ ! -e "$tokdir/slack-bot-token-$a" ] && [ ! -L "$tokdir/slack-bot-token-$a" ] || return 1
+  done
+  return 0
+}
+
+# _job_dm <text>  — the post of a job on a machine with no Slack key (_bot_no_key): jobdm.py beside this file sends it to the board's server,
+# which posts it to the owner's direct message under the job name BRIEFING_JOB. Returns 0 and prints "ok" when posted; 3 when this machine has
+# no server address or token (the caller goes on as with no key); 1 on any other failure, with a line in bot-post.log. No threads.
+_job_dm() {
+  local r rc
+  r=$(printf '%s' "$1" | python3 -I "$BRIEFING_DIR/jobdm.py" "$BRIEFING_JOB" 2>&1); rc=$?
+  case $rc in
+    0) echo ok; return 0 ;;
+    3) return 3 ;;
+    *) _bot_log "${_BOT_CH:--}" - "job_dm_$(printf '%s' "$r" | tail -1 | tr -cd 'A-Za-z0-9_' | cut -c1-60)"; return 1 ;;
+  esac
+}
+
 # _bot_post <text>  — delivers <text> as a Slack app's direct message to the owner. There is no webhook: a post is delivered by an app or
 # it is not delivered. The post's channel is BRIEFING_CHANNEL, else SALA_NOTIFY_CHANNEL, else sala-admin (where sala's own notices go).
 # The channel names its app: BRIEFING_BOT_APP_<NAME> (NAME = the channel in capitals, dashes as underscores; the environment, else the
@@ -612,8 +639,16 @@ _bot_post() {
 # BRIEFING_THREAD_TS set (reply.sh) the post is a reply in that thread of the app's DM. With BRIEFING_NO_POST set and non-empty (a test run
 # by hand) the finished text goes to $LOGDIR/would-post.log instead and no token is read.
 post_slack() {
-  local text linked
+  local text linked rc
   text=$(slack_text "$1") && [ -n "$text" ] || text=$1   # a formatter failure never costs the post
+  # A job (BRIEFING_JOB) on a machine with no Slack key posts through the board's server: no thread. The server keeps a link only to the hosts
+  # it lists (the mail and the board), so of slack_links only those are made here: no session, commit or GitHub link.
+  if [ -n "${BRIEFING_JOB-}" ] && [ -z "${BRIEFING_THREAD_TS-}" ] && [ -z "${BRIEFING_NO_POST-}" ] && _bot_no_key; then
+    linked=$(BRIEFING_SESSIONS_CMD=true BRIEFING_GITHUB_BASE= slack_links "$text") && [ -n "$linked" ] && text=$linked
+    linked=$(printf '%s\n' "$text" | sala_board_links "$(briefing_setting SALA_STACKSHOT_WEB)") && [ -n "$linked" ] && text=$linked
+    _job_dm "$text"; rc=$?
+    [ "$rc" -eq 3 ] || return "$rc"
+  fi
   linked=$(slack_links "$text") && [ -n "$linked" ] && text=$linked   # nor a linker failure: the unlinked text goes
   linked=$(printf '%s\n' "$text" | sala_board_links "$(briefing_setting SALA_STACKSHOT_WEB)") && [ -n "$linked" ] && text=$linked   # each bare board#N: a link to its item
   linked=$(printf '%s\n' "$text" | sala_slack_safe) && [ -n "$linked" ] && text=$linked   # last, on the final text: no digit run between colons for Slack to read as an emoji code
@@ -875,7 +910,7 @@ deliver() {
   fi
   if [ "$RESULT" = "$AUTH_SENTINEL" ]; then
     post_slack "🚨 *$title didn't run*
-    • the Google Workspace server rejected the Gmail account$(_acct=$(briefing_setting BRIEFING_GMAIL_ACCOUNT); [ -n "$_acct" ] && printf ' %s' "$_acct") twice: its login needs renewing
+    • the Google Workspace server rejected the Gmail account$(_acct=$(briefing_setting BRIEFING_GMAIL_ACCOUNT); [ -n "$_acct" ] && printf ' %s' "$_acct") twice
     • Details: $LOGDIR/$name.$_ymd.jsonl on $(briefing_box)" >/dev/null
     return 1
   fi
