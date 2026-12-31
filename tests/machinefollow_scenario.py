@@ -7,6 +7,8 @@ over, an ssh every 10 minutes), a slow machine holding up a fast one, a state fi
 retried loudly) or a skip read as a failure.
 
 What is checked:
+- with a version record (SALA_MACHINE_FOLLOW_VERSIONS): the record and the staged data file, the stage order, the variables a step gets, health, rollback,
+  the marker of an interrupted update, the block and --clear, alerts once and kept while unpostable, takeover, beat and --check-alive.
 - the data file: a wrong entry is refused by name, a before_command that is not a list of strings too; the setting that names the file (the environment, else the
   line in sala's config, a leading ~ expanded; the old test variable wins over both; the default under the config folder); a missing file is one line and exit 2.
 - the units: the path unit watches exactly what the machines follow, the timer is every 10 minutes, the dispatcher runs the script in lib/ and no instance,
@@ -50,7 +52,7 @@ _lock = os.open(str(T), os.O_RDONLY)
 fcntl.flock(_lock, fcntl.LOCK_EX)
 
 # nothing of the caller's environment may steer the script: the test sets what it needs itself
-for _k in [k for k in os.environ if k.startswith("MACHINE_FOLLOW_") or k in ("SALA_MACHINE_FOLLOW_MACHINES", "SALA_CONFIG", "XDG_CONFIG_HOME", "XDG_STATE_HOME")]:
+for _k in [k for k in os.environ if k.startswith("MACHINE_FOLLOW_") or k in ("SALA_MACHINE_FOLLOW_MACHINES", "SALA_MACHINE_FOLLOW_VERSIONS", "SALA_CONFIG", "XDG_CONFIG_HOME", "XDG_STATE_HOME")]:
     del os.environ[_k]
 os.environ["SALA_CONFIG"] = str(T / "no-such-config")
 
@@ -236,6 +238,8 @@ def run_case(name, fn, extra):
                     args[p] = cache.setdefault("env", make_env(tmp, mk))
                 elif p == "real_things":
                     args[p] = make_real_things(tmp, mk)
+                elif p == "rec":
+                    args[p] = make_record(cache.setdefault("env", make_env(tmp, mk)), tmp, mk)
                 elif p == "steps":
                     args[p] = make_steps(mk)
                 else:
@@ -373,7 +377,14 @@ def test_the_dispatcher_is_quick_and_the_template_runs_one_machine_within_its_li
     assert "Type=oneshot" in tmpl and "ExecStart=/usr/bin/python3 %h/salamander/lib/machine-follow.py --host %i\n" in tmpl and not re.search(r"^\[Install\]", tmpl, re.M)
     # one machine's settle wait plus its step, the largest of them (the 150 min machine), with margin
     assert secs(tmpl) > max(m.timeout_minutes for m in machines) * 60 + mf.SETTLE_MAX
-    assert "TimeoutStartSec=3h\n" in tmpl
+    assert "TimeoutStartSec=4h\n" in tmpl
+    # with a version record: a server's longest step, then its health check, its rollback and the check again, and the posts
+    assert secs(tmpl) > mf.SERVER_MAX_MINUTES * 60 + 2 * mf.HEALTH_TIMEOUT + mf.ROLLBACK_TIMEOUT + mf.QUEUE_TIMEOUT
+    alarm = (UNITS / "machine-follow-alarm.service").read_text()
+    assert "Type=oneshot" in alarm and "lib/jobrun.py run %n -- /usr/bin/python3 %h/salamander/lib/machine-follow.py --check-alive %h/.local/state/machine-follow-beat\n" in alarm
+    assert "OnFailure=sala-job-failed@%n.service" in alarm and secs(alarm) == 300
+    timer = (UNITS / "machine-follow-alarm.timer").read_text()
+    assert "OnBootSec=10min" in timer and "OnUnitActiveSec=1h" in timer
 
 
 # ---- who runs on a trigger -----------------------------------------------------------------------------------------------------------
@@ -893,6 +904,322 @@ def test_the_script_as_a_command_with_an_isolated_home(tmp_path):
     assert r.returncode == 0 and "alpha-box: would follow (never followed)" in r.stdout and not (home / ".local/state").exists(), (r.stdout, r.stderr)
     r = cmd("--help")
     assert r.returncode == 0 and "--host" in r.stdout and "--dry-run" in r.stdout and "--force" in r.stdout
+
+
+# ---- the version record ---------------------------------------------------------------------------------------------------------------
+STAGED = """
+run_on = "coord-box"
+takeover_command = ["takeover"]
+beat_command = ["beat"]
+
+[machines.rest-box]
+follows = ["gbrain"]
+command = ["up-rest"]
+timeout_minutes = 15
+
+[machines.db-box]
+follows = ["gbrain"]
+stage = "server"
+command = ["up-db"]
+health_command = ["health-db"]
+rollback_command = ["back-db"]
+timeout_minutes = 180
+
+[machines.web-box]
+follows = ["stackshot"]
+stage = "server"
+command = ["up-web"]
+health_command = ["health-web"]
+rollback_command = ["back-web"]
+timeout_minutes = 30
+
+[machines.first-box]
+follows = ["stackshot", "salamander", "claude-cli", "gbrain"]
+stage = "first"
+command = ["up-first"]
+timeout_minutes = 15
+
+[machines.trial-box]
+follows = ["stackshot", "salamander", "claude-cli", "gbrain"]
+stage = "trial"
+command = ["up-trial"]
+timeout_minutes = 15
+"""
+V1 = {"stackshot": "a" * 40, "salamander": "b" * 40, "claude-cli": "2.1.1", "gbrain": "0.60.1"}
+V2 = {"stackshot": "c" * 40, "salamander": "d" * 40, "claude-cli": "2.1.2", "gbrain": "0.60.2"}
+
+
+def make_record(env, tmp_path, monkeypatch):
+    env.record_file = tmp_path / "versions.toml"
+    env.record = lambda v: env.record_file.write_text("".join(f'{k} = "{x}"\n' for k, x in v.items()))
+    env.record(V1)
+    env.data.write_text(STAGED)
+    monkeypatch.setenv("SALA_MACHINE_FOLLOW_VERSIONS", str(env.record_file))
+    env.calls, env.posts, env.post_ok = [], [], True
+
+    def run_command(argv, timeout_s, env_=None, **kw):
+        env.calls.append((argv[0], timeout_s, kw.get("env", env_) or {}))
+        rc = env.rc.get(argv[0], 0)
+        return rc.pop(0) if isinstance(rc, list) else rc
+    monkeypatch.setattr(mf, "run_command", run_command)
+    monkeypatch.setattr(mf, "post_alert", lambda head, lines, t: env.posts.append(head) or env.post_ok)
+    monkeypatch.setattr(mf, "fingerprint", lambda thing: (_ for _ in ()).throw(AssertionError("this host is not read")))
+    env.names = lambda: [c[0] for c in env.calls if c[0] not in ("takeover", "beat")]
+    env.level = lambda capsys, n=6: [run(capsys, env) for _ in range(n)]
+    return env
+
+
+def passes(capsys, env):
+    """One dispatch and its instances -> (rc, output, the steps that ran)."""
+    env.calls.clear()
+    rc, out = run(capsys, env)
+    return rc, out, env.names()
+
+
+@case
+def test_without_a_record_a_stage_is_refused_and_the_new_fields_are_unknown(env, capsys):
+    env.data.write_text(STAGED)
+    assert mf.main([]) == 2 and "stage needs a version record" in capsys.readouterr().err
+    env.data.write_text(DATA.replace("retry_minutes = 60", 'health_command = ["x"]'))
+    assert mf.main([]) == 2 and "unknown field ['health_command']" in capsys.readouterr().err
+    env.data.write_text('takeover_command = ["no"]\nbeat_command = ["no"]\n' + DATA)      # top level: ignored, as ever
+    assert run(capsys, env)[0] == 0 and env.hosts_run() == ["alpha-box", "beta-box"]
+
+
+WRONG_STAGED = [
+    (lambda t: t.replace('stage = "trial"', 'stage = "rest"'), 'stage = "trial"'),
+    (lambda t: t.replace('stage = "first"', 'stage = "trial"'), "exactly one"),
+    (lambda t: t.replace('stage = "server"', 'stage = "canary"', 1), "stage must be one of"),
+    (lambda t: t.replace('follows = ["stackshot", "salamander", "claude-cli", "gbrain"]', 'follows = ["gbrain"]'), "follows everything"),
+    (lambda t: t.replace('health_command = ["health-db"]\n', ""), "a server needs"),
+    (lambda t: t.replace('rollback_command = ["back-db"]\n', ""), "a server needs"),
+    (lambda t: t.replace('command = ["up-db"]', 'command = ["up-db"]\nbefore_command = ["pre"]'), "no before_command"),
+    (lambda t: t.replace("timeout_minutes = 180", "timeout_minutes = 181"), "at most 180"),
+    (lambda t: t.replace('command = ["up-rest"]', 'command = ["up-rest"]\nrollback_command = ["x"]'), "rollback_command is for a server"),
+    (lambda t: t.replace('beat_command = ["beat"]', 'beat_command = "beat"'), "beat_command must be"),
+]
+
+
+@case(params=WRONG_STAGED)
+def test_a_wrong_staged_entry_is_refused(rec, capsys, _param):
+    edit, complaint = _param
+    rec.data.write_text(edit(STAGED))
+    assert mf.main([]) == 2 and complaint in capsys.readouterr().err and rec.calls == []
+
+
+@case(params=[{**V1, "stackshot": "abc123"}, {**V1, "gbrain": "latest"}, {k: V1[k] for k in ("stackshot", "gbrain")}, {**V1, "extra": "1.0"}])
+def test_a_wrong_record_is_refused_and_starts_nothing(rec, capsys, _param):
+    rec.record(_param)
+    assert mf.main([]) == 2 and "versions.toml" in capsys.readouterr().err and rec.calls == [] and rec.started == []
+
+
+@case
+def test_stages_follow_in_order_and_steps_get_the_versions(rec, capsys):
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 0 and ran == ["up-trial"], (ran, out)
+    assert "waits for trial-box" in out
+    assert passes(capsys, rec)[2] == ["up-first"]
+    rc, out, ran = passes(capsys, rec)
+    assert ran == ["up-rest"] and "db-box: due (never followed) but waits for rest-box" in out
+    assert passes(capsys, rec)[2] == ["up-db", "health-db"]                      # one server at a time, in file order
+    assert passes(capsys, rec)[2] == ["up-web", "health-web"]
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 0 and ran == [] and [c[0] for c in rec.calls] == ["beat"]
+    rec.record(V2)
+    rec.calls.clear()
+    rc, out = run(capsys, rec)
+    name, limit, got = next(c for c in rec.calls if c[0] == "up-trial")
+    assert limit == 15 * 60
+    assert got["MACHINE_FOLLOW_TO_STACKSHOT"] == V2["stackshot"] and got["MACHINE_FOLLOW_FROM_STACKSHOT"] == V1["stackshot"]
+    assert got["MACHINE_FOLLOW_TO_CLAUDE_CLI"] == "2.1.2" and got["MACHINE_FOLLOW_FROM_CLAUDE_CLI"] == "2.1.1"
+    assert got["MACHINE_FOLLOW_TO_SALAMANDER"] == V2["salamander"] and got["MACHINE_FOLLOW_TO_GBRAIN"] == "0.60.2"
+    assert got["MACHINE_FOLLOW_RUN_ID"] and "MACHINE_FOLLOW_INTERRUPTED" not in got
+    assert rec.saved("trial-box")["followed"] == V2 and rec.sleeps == []
+
+
+@case
+def test_takeover_is_asked_until_its_first_success(rec, capsys):
+    rec.rc["takeover"] = 1
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 1 and ran == [] and rec.started == [] and [c[0] for c in rec.calls] == ["takeover"]
+    assert mf.main(["--host", "trial-box"]) == 1 and rec.names() == []
+    rec.rc["takeover"] = 0
+    assert passes(capsys, rec)[2] == ["up-trial"] and (rec.state / "takeover.done").exists()
+    rec.rc["takeover"] = 1
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 0 and "takeover" not in [c[0] for c in rec.calls]
+
+
+@case
+def test_a_failed_trial_holds_everything_until_a_new_record_or_force_and_alerts_once(rec, capsys):
+    rec.rc["up-trial"] = 1
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 1 and ran == ["up-trial"] and len(rec.posts) == 1 and "trial" in rec.posts[0]
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 0 and ran == [] and "waits for a new record or --force" in out and len(rec.posts) == 1
+    assert run_host(capsys, "--host", "first-box", "--force")[0] == 0 and rec.names() == []     # --force skips no stage
+    rec.rc["up-trial"] = 0
+    rec.calls.clear()
+    run_host(capsys, "--host", "trial-box", "--force")
+    assert rec.names() == ["up-trial"] and not (rec.state / "trial-box.failed.json").exists()
+
+
+@case
+def test_a_health_checked_entry_that_fails_waits_and_a_record_that_goes_back_runs_it(rec, capsys):
+    rec.data.write_text(STAGED.replace('command = ["up-rest"]', 'command = ["up-rest"]\nhealth_command = ["health-rest"]'))
+    rec.level(capsys)
+    rec.record(V2)
+    rec.rc["health-rest"] = 1
+    passes(capsys, rec), passes(capsys, rec)
+    assert passes(capsys, rec)[2] == ["up-rest", "health-rest"]
+    assert passes(capsys, rec)[2] == []
+    rec.rc["health-rest"] = 0
+    rec.record(V1)
+    seen = [n for _ in range(3) for n in passes(capsys, rec)[2]]
+    assert "up-rest" in seen
+
+
+@case
+def test_a_server_that_fails_is_rolled_back_checked_again_and_not_retried(rec, capsys):
+    rec.level(capsys)
+    rec.record(V2)
+    passes(capsys, rec), passes(capsys, rec), passes(capsys, rec)
+    rec.rc["health-db"] = [1, 0]
+    rec.posts.clear()
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 1 and ran == ["up-db", "health-db", "back-db", "health-db"], ran
+    back = next(c for c in rec.calls if c[0] == "back-db")
+    up = next(c for c in rec.calls if c[0] == "up-db")
+    assert back[1] == 30 * 60 and back[2]["MACHINE_FOLLOW_RUN_ID"] == up[2]["MACHINE_FOLLOW_RUN_ID"] and "MACHINE_FOLLOW_INTERRUPTED" not in back[2]
+    assert rec.saved("db-box")["followed"]["gbrain"] == "0.60.1" and not list(rec.state.glob("db-box.marker.json"))
+    assert len(rec.posts) == 1 and "rolled back" in rec.posts[0]
+    rc, out, ran = passes(capsys, rec)
+    assert ran == [] and "web-box: due (stackshot changed) but waits for db-box" in out and len(rec.posts) == 1
+
+
+@case
+def test_a_failed_rollback_blocks_every_server_until_clear(rec, capsys):
+    rec.level(capsys)
+    rec.record(V2)
+    passes(capsys, rec), passes(capsys, rec), passes(capsys, rec)
+    rec.rc.update({"up-db": 2, "back-db": 1})
+    rec.posts.clear()
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 1 and ran == ["up-db", "back-db"] and rec.posts[0].startswith("URGENT") and len(rec.posts) == 1
+    rec.record({**V2, "gbrain": "0.60.3"})
+    for _ in range(4):
+        rc, out, ran = passes(capsys, rec)
+        assert not {"up-db", "up-web", "back-db"} & set(ran)
+    assert "blocked by a failed rollback on db-box" in out
+    assert run_host(capsys, "--host", "web-box", "--force")[0] == 0 and "up-web" not in rec.names()
+    assert mf.main(["--clear", "web-box"]) == 2
+    rec.record_file.write_text("broken")                                       # a broken record does not keep a block
+    assert mf.main(["--clear", "db-box"]) == 0 and mf.blocked_hosts() == []
+    rec.record({**V2, "gbrain": "0.60.3"})
+    rec.rc.clear()
+    assert passes(capsys, rec)[2] == ["up-db", "health-db"]
+
+
+@case
+def test_an_interrupted_server_update_is_rolled_back_never_run_again(rec, capsys):
+    rec.level(capsys)
+    old = {**V1}
+    mf.write_json(mf.marker_path("db-box"), {"run_id": "run-7", "to": V2, "from": old})
+    rec.record(V2)
+    rec.rc["back-db"] = 75
+    rec.posts.clear()
+    rc, out = run_host(capsys, "--host", "db-box")
+    assert rc == 0 and rec.names()[-1] == "back-db" and mf.marker_path("db-box").exists()
+    got = rec.calls[-1][2]
+    assert got["MACHINE_FOLLOW_INTERRUPTED"] == "1" and got["MACHINE_FOLLOW_RUN_ID"] == "run-7" and got["MACHINE_FOLLOW_TO_GBRAIN"] == "0.60.2"
+    rec.rc["back-db"] = 0
+    rec.calls.clear()
+    rc, out = run_host(capsys, "--host", "db-box")
+    assert rc == 1 and rec.names() == ["back-db", "health-db"] and not mf.marker_path("db-box").exists()
+    assert mf.failed_path("db-box").exists() and mf.blocked_hosts() == []
+    assert sum("did not finish" in p for p in rec.posts) == 1
+    mf.write_json(mf.marker_path("db-box"), {"run_id": "run-8", "to": V2, "from": old})
+    rec.rc["back-db"] = 3
+    assert run_host(capsys, "--host", "db-box")[0] == 1 and mf.blocked_hosts() == ["db-box"]
+
+
+@case
+def test_the_marker_is_there_while_a_server_updates_and_a_not_ready_step_leaves_none(rec, capsys):
+    rec.level(capsys)
+    rec.record(V2)
+    passes(capsys, rec), passes(capsys, rec), passes(capsys, rec)
+    seen = []
+    real = mf.run_command
+
+    def spy(argv, timeout_s, **kw):
+        if argv[0] == "up-db":
+            seen.append(mf.marker_path("db-box").exists())
+        return real(argv, timeout_s, **kw)
+    rec.rc["up-db"] = 75
+    with mock.patch.object(mf, "run_command", spy):
+        rc, out, ran = passes(capsys, rec)
+    assert rc == 0 and seen == [True] and ran == ["up-db"] and not mf.marker_path("db-box").exists()
+
+
+@case
+def test_an_alert_that_cannot_be_posted_stays_queued_and_there_is_no_beat(rec, capsys):
+    rec.rc["up-trial"] = 1
+    rec.post_ok = False
+    passes(capsys, rec)
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 1 and "beat" not in [c[0] for c in rec.calls] and "stays queued" in out
+    rec.post_ok, rec.posts[:] = True, []
+    rc, out, ran = passes(capsys, rec)
+    assert rc == 0 and len(rec.posts) == 1 and "beat" in [c[0] for c in rec.calls]
+    passes(capsys, rec)
+    assert len(rec.posts) == 1
+
+
+@case
+def test_a_machine_behind_for_a_day_is_alerted_once(rec, capsys):
+    rec.rc["up-trial"] = 75
+    passes(capsys, rec)
+    assert rec.posts == []
+    for p in rec.state.glob("*.behind.json"):
+        p.write_text(json.dumps({"since": int(time.time()) - mf.DAY - 5}))
+    passes(capsys, rec)
+    assert len(rec.posts) == 5 and all("behind" in p for p in rec.posts)
+    passes(capsys, rec)
+    assert len(rec.posts) == 5
+
+
+@case
+def test_the_alarm_fires_on_a_missing_or_old_beat_once(rec, capsys):
+    beat = rec.home / "beat"
+    args = ["--check-alive", str(beat)]
+    rec.data.unlink()                                                          # it needs no data file
+    assert mf.main(args) == 1 and mf.main(args) == 1 and len(rec.posts) == 1
+    beat.write_text("")
+    assert mf.main(args) == 0 and len(rec.posts) == 1
+    os.utime(beat, (time.time() - mf.DAY - 5,) * 2)
+    assert mf.main(args) == 1 and mf.main(args) == 1 and len(rec.posts) == 2
+    beat.unlink()
+    assert mf.main(args) == 1 and len(rec.posts) == 3
+
+
+@case
+def test_a_dry_run_with_a_record_runs_and_writes_nothing(rec, capsys):
+    rc, out = run(capsys, rec, "--dry-run")
+    assert rc == 0 and "would ask takeover_command" in out and "trial-box: would start" in out and rec.calls == [] and rec.posts == [] and not rec.state.exists()
+
+
+@case
+def test_the_real_post_and_the_real_runner_pass_the_text_and_the_variables(tmp_path, monkeypatch):
+    home, got = tmp_path / "home", tmp_path / "got"
+    (home / ".config/salamander").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SALA_CONFIG", str(home / ".config/salamander/config"))
+    (home / ".config/salamander/config").write_text(f"SALA_NOTIFY_CMD='cat >> {got}'\n")
+    assert mf.post_alert("the trial failed", ["second line"], 30) is True
+    assert "the trial failed" in got.read_text() and "second line" in got.read_text()
+    (home / ".config/salamander/config").write_text("SALA_NOTIFY_CMD='exit 1'\n")
+    assert mf.post_alert("again", [], 30) is False
+    assert mf.run_command(["sh", "-c", '[ "$MACHINE_FOLLOW_RUN_ID" = r1 ] && [ -n "$HOME" ]'], 30, env={"MACHINE_FOLLOW_RUN_ID": "r1"}) == 0
 
 
 def main():

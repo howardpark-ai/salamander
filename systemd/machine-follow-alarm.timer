@@ -1,0 +1,10 @@
+# Runs machine-follow-alarm.service (see there).
+[Unit]
+Description=Hourly: has the machine-follow dispatcher had a good run in the last day
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target
