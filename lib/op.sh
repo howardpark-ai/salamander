@@ -2265,7 +2265,7 @@ op_run() {  # <id> — the unit's main process
     [ "$vms" = 0 ] || { op_add "$id" vmasked "$(date +%s)"; op_vm_start "$id"; }   # before the verb and in the background: a VM neither stops nor delays the local recycle
     export SALA_LANE_CONNECTORS_DIR="$SALA_OP_DIR/$id.lists"   # the lists the plan read (lib/laneconn.sh)
     export SALA_OP_DOOR="$door" SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
-    export SALA_OP_FROM_CONV="$(op_val "$id" fromconv)"   # the conversation a retire --self was asked from (lib/retire.sh)
+    SALA_OP_FROM_CONV=$(op_val "$id" fromconv); export SALA_OP_FROM_CONV   # the conversation a retire --self was asked from (lib/retire.sh)
     [ -z "$(op_val "$id" askerwaits)" ] || export SALA_OP_AGAIN=1   # this operation ran before and waited for its asker
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
