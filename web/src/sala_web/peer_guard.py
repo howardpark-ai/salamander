@@ -388,8 +388,8 @@ class PeerGuard:
         on = chat_on()      # off: the reach is ALLOWED, and SEND while SEND_ENV is on, with no other check
         version = headers.get(VM.VERSION_HEADER) if on else None
         path = scope["path"].removeprefix(scope.get("root_path", ""))
-        if scope["type"] == "websocket" and (asked := linked_terminal(path)):
-            return _terminal_refused(scope, headers, version, asked[0])
+        if scope["type"] == "websocket" and (linked := linked_terminal(path)):
+            return _terminal_refused(scope, headers, version, linked[0])
         for route in self.routes:
             if route.matches(scope)[0] is Match.FULL:
                 asked = (scope.get("method", "WS"), getattr(route, "path", ""))
