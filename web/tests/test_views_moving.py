@@ -454,8 +454,8 @@ def old_readings(tmp_path, monkeypatch):
 def test_no_sentence_says_there_is_no_figure_before_the_answer_is_in(served, browser, path, place):
     """The answers are held back: nothing is said about a figure; let go, the saved one shows with its own sentence."""
     said = f"[...document.querySelectorAll('{place} .moving-note')].filter((e) => e.getClientRects().length)"
-    held = [{"urlPattern": f"*/api/{name}*"} for name in ("quota", "credit", "spend", "usage?")]
-    browser.send("Fetch.enable", patterns=held)
+    held = [{"urlPattern": f"*/api/{name}*"} for name in ("stream", "quota", "credit", "spend", "usage?")]
+    browser.send("Fetch.enable", {"patterns": held})
     try:
         words = ("quota", "spend", "usage")
         watch(browser, served, "desktop", words, path)
