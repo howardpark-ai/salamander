@@ -31,6 +31,16 @@ https://:@PORT@ {
 			header_up X-Sala-Peer-From {remote_host}
 		}
 		# <<< peer <<<
+		# the Android app's update check, which the board's relay sends with the proxy key and no identity: passed unasked, marked as the
+		# key door (over any value sent), where sala-web refuses it without that key. Exact path: `path` folds case and slashes, and
+		# `vars_regexp` on some Caddy versions expands `{...}` sent in the path
+		@appupdate {
+			method GET
+			expression {http.request.uri.path} == '/app-update/latest' || {http.request.uri.path} == '/app-update/apk'
+		}
+		reverse_proxy @appupdate unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock {
+			header_up X-Sala-Door key
+		}
 		# every request, the pages and the terminal alike, is asked of sala-web first: 204 only for the owner's address sent with the proxy key, else 403
 		@remote {
 			query host=*
