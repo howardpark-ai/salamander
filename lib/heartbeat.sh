@@ -72,7 +72,7 @@
 #                  salamander-machines.log and never a failed heartbeat. A list with no machine in it is neither written nor posted. SALA_MACHINES_POST=off skips both. docs/stackshot-contracts.md interface 39: tell the board's main session BEFORE changing it.
 #
 #   session-state.json  (interface 50; only with SALA_SESSION_STATE=on, off by default, on a VM with placed agent keys, SALA_AGENT_KEY_PLACED) {"schema":1,"written":<epoch s>,
-#                  "sessions":{"<name>":{"mode","activity":"working|idle|asleep|unknown","since":<epoch s>|null,"window":"none|permission|question|other|startup|unknown"}}}: lib/agentstate.py
+#                  "sessions":{"<name>":{"mode","activity":"working|idle|asleep|unknown","since":<epoch s>|null,"window":"none|permission|question|other|startup|unknown","helpers"?:{"count","items"}}}}: lib/agentstate.py
 #                  `session_report`. Posted with `post session-state --file` (SALA_SESSION_STATE_POST_CMD), a placed agent key as the client's STACKSHOT_CLIENT_PASS, at most
 #                  once a minute when the sessions change, else every five minutes; with no key file nothing is sent. With it on, agent-state.json and machines.json are
 #                  still written and NEITHER is posted. docs/stackshot-contracts.md interface 50.

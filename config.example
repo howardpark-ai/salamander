@@ -514,8 +514,8 @@
 #SALA_AGENT_STATE_MAX_BODY=900000      # stackshot refuses a body over 1 MB: over this many bytes the subagent briefs are shortened (longest first, to 512 bytes, then none)
 #SALA_MACHINES_POST=on           # the heartbeat also writes <live store>/<letter>/machines.json (sala's machine list, as `sala machines --json` prints it, and the machine files named and not read; never into git) and hands it to
                                  #   stackshot when the list changed, else every 10 minutes. off = neither. Needs SALA_FLEET_NAMES (the files are read from beside it); docs/stackshot-contracts.md, interface 39
-#SALA_SESSION_STATE=off          # on, for a user VM whose maker placed its agent keys (SALA_AGENT_KEY_PLACED): the heartbeat posts, with one of those keys, each session's mode, activity, since
-                                 #   and window kind (client.py post session-state) at most once a minute on a change and every five minutes, and posts neither agent-state.json nor machines.json;
+#SALA_SESSION_STATE=off          # on, for a user VM whose maker placed its agent keys (SALA_AGENT_KEY_PLACED): the heartbeat posts, with one of those keys, each session's mode, activity, since,
+                                 #   window kind, and number of running subagents with the board item ids they name (client.py post session-state) at most once a minute on a change and every five minutes, and posts neither agent-state.json nor machines.json;
                                  #   SALA_SESSION_STATE_POST_CMD replaces the command
 #SALA_MACHINES_POST_CMD=         # the command that gets the file's path as its LAST argument. Unset: `env -u STACKSHOT_CLIENT_PASS python3 <stackshot client.py> post machines --file` (the machine token, never a pass); empty = write the file,
                                  #   post nothing. A failure (an unknown verb, a 404 while stackshot's route is not live, no network, a non-zero exit) is one line per five minutes in $SALA_LOG_DIR/salamander-machines.log and never fails the heartbeat

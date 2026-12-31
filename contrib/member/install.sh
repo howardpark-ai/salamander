@@ -7,8 +7,9 @@
 # --board names the two agents NAME-cos (the chat session) and NAME-cos-back; without it, give both --front and --back.
 # --peer-key-file: a second key that only reads the session list and chats (docs/web-proxy.md, The peer key). Without it there is none.
 #   An empty or missing file is accepted here and refuses every peer request, so emptying it keeps it off across updates.
-# --session-state: off unless given. The heartbeat reports each session's mode, activity, since and window kind, with a placed agent key
-#   (it needs --mcp-url), once a minute at most. LETTER names this machine's folder in the heartbeat's store. Left out on a later run: off again.
+# --session-state: off unless given. The heartbeat reports each session's mode, activity, since, window kind and running helpers (their
+#   count and item ids), with a placed agent key (it needs --mcp-url), once a minute at most.
+#   LETTER names this machine's folder in the heartbeat's store. Left out on a later run: off again.
 # It asks nothing, needs no `gh` and no private file (--home-jobs needs both), and may be run again (same arguments: same result).
 # It runs ../../install.sh --web, writes the member block of sala's config, renders the two role files (~/cos/front, ~/cos/back),
 # merges sala's hooks into ~/.claude/settings.json, builds the web app, and enables the web units, the HTTPS listener and the update timer.

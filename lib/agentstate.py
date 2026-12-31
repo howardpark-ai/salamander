@@ -29,7 +29,9 @@ $SALA_LOG_DIR/salamander-agent-state.log and never fails the heartbeat.
 THE SESSION REPORT (interface 50; SALA_SESSION_STATE=on, off by default) is for a user VM, which posts with an agent key its maker placed (SALA_AGENT_KEY_PLACED),
 and is all such a machine's heartbeat sends: `session_report` and `publish_sessions` below, with `post session-state --file`, the key as the client's
 STACKSHOT_CLIENT_PASS and nowhere else. Every value is one of a fixed list or a time, the session's registry name apart,
-which is taken only in a name's shape; the server refuses a body with any other field or value."""
+which is taken only in a name's shape, and `helpers`: how many subagents run (`running_now`, the snapshot's own rule) and the
+board item ids their words name, in an id's shape and nothing else. The server refuses a body with any other field or value; one
+that does not know `helpers` refuses it too, and then the report goes without it for HELPERS_RETRY seconds."""
 from __future__ import annotations
 
 import calendar
@@ -74,6 +76,11 @@ REPORT_SLACK = 30              # an unchanged report this close to REPORT_ALIVE 
 REPORT_LOG = "salamander-session-state.log"
 REPORT_SENT = "salamander-session-state.sent"
 AGENT_KEY = re.compile(r"ssk_[A-Za-z0-9_-]{43}")      # an agent key as the board issues it
+REPORT_MAX_BODY = 64000        # the client refuses a bigger report before sending it: over this it goes without `helpers`
+HELPERS_MAX = 100              # the most helpers a session's `count` says
+ITEMS_MAX = 20                 # the most item ids sent for one session
+HELPERS_RETRY = 3600           # after a server refused `helpers`, the report goes without it this long
+ITEM_ID = re.compile(r"(?<![A-Za-z0-9_#./-])[a-z][a-z0-9-]{0,39}#[1-9][0-9]{0,8}(?![A-Za-z0-9_#-])")     # a board item's full id
 MODE_TAILS = (256 << 10, 4 << 20)     # how much of a transcript's end is read for the running process's permission mode
 FOOTER_ROWS = 20               # the most non-blank lines taken for a footer under the input box
 
@@ -111,6 +118,11 @@ def applies(s: dict, pane: str, now: float, running_s: float) -> bool:
     if s.get("quiet"):
         return False
     return not (s.get("unreadable") and s.get("meta_at") is not None and now - float(s["meta_at"]) > running_s)
+
+
+def running_now(tie, sid: str, pane: str, now: float, roots: list) -> list:
+    """The entries of stackshot's running() that count for this pane (`applies`). Raises as running() does."""
+    return [s for s in tie.running(sid, roots, now) if applies(s, pane, now, float(tie.RUNNING_S))]
 
 
 def _plural(n: int) -> str:
@@ -177,8 +189,7 @@ def build(rows: list, panes: list, now: float, prev: dict | None, tie, roots: li
                 state, why = "unknown", "the session has no transcript yet"
             else:
                 try:
-                    raw = tie.running(sid, roots, now)
-                    subs = [shape(s) for s in raw if applies(s, pane, now, float(tie.RUNNING_S))]
+                    subs = [shape(s) for s in running_now(tie, sid, pane, now, roots)]
                     read = True
                 except Exception as e:       # Unreadable (no transcript here, a folder that cannot be listed) or anything else: nothing can be said, and nothing is guessed
                     subs, read = [], False
@@ -297,7 +308,8 @@ def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_
     log line per five minutes and nothing else: exit status other than 0, a timeout, a command that cannot start, or an answer on stdout that is JSON and says ok is not true (stackshot answers
     200 {ok, agents}). Returns True only when the command ran and answered cleanly, False for no command or any failure. Never raises. `log_name` and `tag` as in `note`.
     `key`: sent in place of the machine token, in the command's environment alone (STACKSHOT_CLIENT_PASS); it is taken out of whatever is logged.
-    `refused`: gets one entry when the command says the server refused who asked (the client's `[401]` or `[403]`), so a caller with another key can try it."""
+    `refused`: gets the status when the command says the server refused who asked (the client's `[401]` or `[403]`), so a caller with another key can try it,
+    or what was sent (`[400]`)."""
     def say(msg: str) -> None:
         note(log_dir, "post", msg, log_name=log_name, tag=tag)
     try:
@@ -329,8 +341,9 @@ def post(cmd: str, path: str, timeout: float, log_dir: str, log_name: str = LOG_
         out, err = (out or "").replace(key, "***"), (err or "").replace(key, "***")
     tail = " ".join((err or out or "").split())[-160:]
     if p.returncode != 0:
-        if refused is not None and re.search(r"\[40[13]\]", (err or "") + (out or "")):
-            refused.append(p.returncode)
+        status = re.search(r"\[(40[013])\]", (err or "") + (out or ""))
+        if refused is not None and status:
+            refused.append(int(status.group(1)))
         say("not handed to stackshot: the post command exited %d%s" % (p.returncode, (": " + tail) if tail else ""))
         return False
     try:
@@ -592,12 +605,28 @@ def unrecorded(socket: str):
     return find
 
 
-def session_report(rows: list, panes: list, now: float, roots: list, read, moving: str = "", find=lambda name: None, facts=process_facts) -> dict:
-    """The report: {"schema", "written", "sessions": {name: {"mode", "activity", "since", "window"}}} for this machine's own registered sessions, running or asleep.
+def helpers_of(tie, sid: str, pane: str, now: float, roots: list) -> dict | None:
+    """A session's `helpers`: {"count", "items"}, the running subagents and the item ids their description and brief name. None when that cannot be
+    said (no `tie`, a pane or transcript that cannot be read, a subagent listed as unreadable): never a count of 0 on doubt."""
+    if tie is None or pane == "unknown" or not sid:
+        return None
+    try:
+        subs = running_now(tie, sid, pane, now, roots)
+        if any(s.get("unreadable") for s in subs):
+            return None
+        ids = [i for s in subs for key in ("description", "brief") for i in ITEM_ID.findall(str(s.get(key) or ""))]
+    except Exception:      # noqa: BLE001  — Unreadable or anything else: not known
+        return None
+    return {"count": min(len(subs), HELPERS_MAX), "items": list(dict.fromkeys(ids))[:ITEMS_MAX]}
+
+
+def session_report(rows: list, panes: list, now: float, roots: list, read, moving: str = "", find=lambda name: None, facts=process_facts, tie=None) -> dict:
+    """The report: {"schema", "written", "sessions": {name: {"mode", "activity", "since", "window"[, "helpers"]}}} for this machine's own registered sessions, running or asleep.
     A running session has a row whether or not the CLI registry lists it (`find`, `unrecorded`); one it has no record of that stands at a window is at "startup". `mode` is the running process's: the footer's words, else a
     transcript record written since it started, else its command line (`facts`, `process_facts`). Left out: a name two rows hold or that is no name, a session
     that neither runs nor sleeps, and a sleeper moved to a VM (`moving`, the move marks: that machine reports it). `since` is when the pane's status last
-    changed, when it went to sleep, or for a startup window when the process started: null when none is recorded."""
+    changed, when it went to sleep, or for a startup window when the process started: null when none is recorded. `helpers` (`helpers_of`, with
+    stackshot's `tie` module) is left out where it is not known."""
     live = [r for r in rows if isinstance(r, dict) and r.get("state") == "live" and isinstance(r.get("name"), str)]
     names = [r["name"] for r in live]
     sessions: dict = {}
@@ -629,11 +658,16 @@ def session_report(rows: list, panes: list, now: float, roots: list, read, movin
                 mode = "unknown"
                 since = since if since is not None or started is None else int(started)
             activity = ACTIVITY.get(status, "unknown")
+            state_pane = STATUS_PANE.get(status, "unknown")
         elif r.get("sleeping") and not (moving and any(os.path.exists(os.path.join(moving, str(i))) for i in tr)):
             activity, since, window, mode = "asleep", _iso_epoch(r["sleeping"]), "unknown", "unknown"
+            state_pane = "sleeping"
         else:
             continue
         sessions[name] = {"mode": mode, "activity": activity, "since": since, "window": window}
+        helpers = helpers_of(tie, (p.get("sessionId") if p else None) or (tr[-1] if tr else ""), state_pane, now, roots)
+        if helpers is not None:
+            sessions[name]["helpers"] = helpers
     return {"schema": SCHEMA, "written": int(now), "sessions": sessions}
 
 
@@ -666,33 +700,58 @@ def publish_sessions(E: dict, letter: str, rows: list, panes: list, mode: str, n
         now = time.time() if now is None else now
         roots = [os.path.expanduser(x) for x in str(E.get("HB_AS_ROOTS", "")).split(":") if x] or [os.path.expanduser("~/.claude/projects")]
         sock = E.get("HB_SS_TMUX", "")
-        doc = session_report(rows, panes, now, roots, screens(sock), E.get("HB_SS_MOVING", ""), find=unrecorded(sock))
+        tie = None
+        if E.get("HB_AS_CHECKOUT"):
+            try:
+                tie = load_tie(E["HB_AS_CHECKOUT"])
+            except Exception as e:      # noqa: BLE001  — the report goes without `helpers`
+                if mode != "dry":
+                    note(log_dir, "import", "helpers left out: stackshot's subagent_tie cannot be imported (%s)" % e.__class__.__name__, log_name=REPORT_LOG, tag="session-state")
+        doc = session_report(rows, panes, now, roots, screens(sock), E.get("HB_SS_MOVING", ""), find=unrecorded(sock), tie=tie)
         if mode == "dry":
             return "session-state: %d sessions" % len(doc["sessions"])
         sent = os.path.join(log_dir, REPORT_SENT)
+        plain = {**doc, "sessions": {n: {k: v for k, v in s.items() if k != "helpers"} for n, s in doc["sessions"].items()}}
+        helpers_from = 0.0      # when `helpers` is sent again, after a server refused it
+        if len(dump(doc).encode("utf-8")) > REPORT_MAX_BODY:
+            doc = plain
         try:
             with open(sent, encoding="utf-8") as f:
                 last = json.load(f)
+            helpers_from = float(last.get("helpers_from") or 0)
+            if now < helpers_from <= now + HELPERS_RETRY:
+                doc = plain
             age = now - float(last["at"])
             changed = bool(last["ok"]) and last["sessions"] != doc["sessions"]
             wait = REPORT_GAP if changed else REPORT_ALIVE - (REPORT_SLACK if last["ok"] else 0)
             if 0 <= age < wait:
                 return ""
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         path = os.path.join(state, letter, "session-state.json")
         write_atomic(path, dump(doc))
-        mark = {"at": now, "ok": False, "sessions": doc["sessions"]}
+        mark = {"at": now, "ok": False, "sessions": doc["sessions"], "helpers_from": helpers_from}
         write_atomic(sent, dump(mark))       # before the post: a run that is killed in it still counts as a try
         try:
             timeout = float(E.get("HB_AS_TIMEOUT") or 30)
         except ValueError:
             timeout = 30.0
+        def send(key: str, refused: list) -> bool:
+            return post(E.get("HB_SS_CMD", ""), path, timeout, log_dir, log_name=REPORT_LOG, tag="session-state", key=key, refused=refused)
+
         for key in keys:
             refused: list = []
-            if post(E.get("HB_SS_CMD", ""), path, timeout, log_dir, log_name=REPORT_LOG, tag="session-state", key=key, refused=refused):
+            ok = send(key, refused)
+            if 400 in refused and doc != plain:      # a server that does not know `helpers` refuses the whole body: busy and idle still go
+                refused = []
+                write_atomic(path, dump(plain))
+                ok = send(key, refused)
+                if ok:
+                    mark = {**mark, "sessions": plain["sessions"], "helpers_from": now + HELPERS_RETRY}
+                    note(log_dir, "helpers", "the server refused the report with helpers, so it goes without them for %d s" % HELPERS_RETRY, log_name=REPORT_LOG, tag="session-state")
+            if ok:
                 write_atomic(sent, dump({**mark, "ok": True}))
-            if not refused:      # sent, or a failure another key would meet too
+            if not {401, 403} & set(refused):      # sent, or a failure another key would meet too
                 break
     except Exception as e:      # noqa: BLE001  — nothing here may fail the heartbeat
         note(log_dir, "error", "not published (%s)" % e.__class__.__name__, log_name=REPORT_LOG, tag="session-state")

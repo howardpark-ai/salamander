@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 114
+contract-version: 115
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -390,6 +390,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   (`created|updated|completed <board>#<n>`) and of a message (`request item <board>#<n> filed for this request`, or
   `already records this request`), and `state`, `title`, `mover` and `updated` of `GET /client/items/<key>`. All of it
   is sent today; nothing changes on stackshot's side.
+- **115** — Thu Dec 31st 2026. Interface 50: a session may carry `helpers` (the number of its running subagents and the board item
+  ids they name). A server that refuses it with a `[400]` is sent the report without it.
 
 ## How each entry reads
 
@@ -1451,7 +1453,8 @@ With it on, this is all the heartbeat posts: interfaces 38 and 39 are written on
   at each post and given to the client in its environment (`STACKSHOT_CLIENT_PASS`), never on a command line or in a log. With no key file nothing
   is sent. The server takes the machine from the key; the body names none. It refuses the machine token, a body with any
   other field or value, and a board whose entry does not set `session_state = true`.
-- **The body.** `{"schema": 1, "written": <epoch s>, "sessions": {"<name>": {"mode", "activity", "since", "window"}}}`.
+- **The body.** `{"schema": 1, "written": <epoch s>, "sessions": {"<name>": {"mode", "activity", "since", "window", "helpers"}}}`,
+  `helpers` optional.
   `mode`: `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`, `dontAsk` or `unknown`, the running process's: the
   mode words in the footer under the input box; else the last one in a transcript record written since the process
   started; else the one its command line names (`--permission-mode`, `--dangerously-skip-permissions`); else `unknown`, as
@@ -1461,10 +1464,18 @@ With it on, this is all the heartbeat posts: interfaces 38 and 39 are written on
   when the process started. `window`: `none`, `permission`, `question`, `other`, `startup` (the folder-trust question, asked
   before a session starts, and any other window a session the CLI has not recorded stands at) or `unknown` (read from the pane; `unknown` for a screen that cannot be read or is not
   recognised, a parked pane and a sleeper).
+- **`helpers`.** `{"count": 0..100, "items": ["<board>#<n>", ...]}`: the session's running subagents, decided as interface 38
+  decides them, and at most 20 item ids their descriptions and briefs name in full (`[a-z][a-z0-9-]{0,39}#[1-9][0-9]{0,8}`, not preceded by a letter, digit, `_` or `/`);
+  no other key and no words. `{"count": 0, "items": []}` when none runs. Left out when it is not known: stackshot's module cannot
+  be imported, the pane's status is not one sala reads (`waiting` included), there is no readable transcript, or a running
+  subagent is unreadable. The server reads a missing `helpers` as unknown.
+- **A server that does not take `helpers`** answers `[400]`: the same report goes again without it, two lines are logged (the refused post
+  and the fallback), and `helpers` is left out for the next hour.
+- **The size.** The client refuses a body over 64,000 bytes before sending it: a report over that goes without `helpers`.
 - **Which sessions.** This box's live registry rows, one row for every one that runs (a pane the CLI registry lists, else
   a `claude` under the tmux session of that name, never a `-p` / `--print` one) or sleeps. Left out: a name two rows hold, a name outside
   `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a session that neither runs nor sleeps, and a sleeper moved to a VM.
-- **When.** At most once a minute when `sessions` changed, else every five minutes (from 270 s, so a 5-minute timer does
+- **When.** At most once a minute when `sessions` changed (`helpers` included), else every five minutes (from 270 s, so a 5-minute timer does
   not miss a beat). A post that failed, an unknown verb or a refusal included, is not tried again for five minutes and
   costs one line in `salamander-session-state.log`. It goes with a heartbeat run: something has to run one each minute for
   a change to arrive within a minute.

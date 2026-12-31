@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -292,6 +293,88 @@ def test_a_screen_is_read_only_from_the_session_s_own_pane(tmp_path):
     assert read({"tmux": "x:@0.%0", "pid": os.getpid()}) is None
 
 
+# --- helpers ----------------------------------------------------------------------------------------------------------
+
+
+def tie(*subs: dict, error: Exception | None = None):
+    """stackshot's subagent_tie, as far as the report uses it."""
+    def running(sid, roots, now):
+        if error:
+            raise error
+        return list(subs)
+    return SimpleNamespace(running=running, RUNNING_S=5400.0)
+
+
+def sub(description: str = "", brief: str = "", **more) -> dict:
+    return {"id": "x", "description": description, "brief": brief, "at": NOW, **more}
+
+
+def helpers(tmp_path, module, status: str = "busy"):
+    got = AS.session_report([row("a")], [pane("a", status)], NOW, [str(tmp_path)], lambda p: None,
+                            facts=lambda pid: (STARTED, ""), tie=module)
+    assert WORDS not in AS.dump(got)
+    return got["sessions"]["a"].get("helpers")
+
+
+def test_helpers_are_a_count_and_item_ids_and_no_words(tmp_path):
+    subs = (sub(f"{WORDS} sample#1", f"{WORDS} (sample#2), sample#1. owner/repo#3 x#0 #4 sample#5x"
+                                  " PR#12 C#9 Sample#8 9sample#9"),
+            sub(WORDS, "x" * 3000 + " other#7"))
+    assert helpers(tmp_path, tie(*subs)) == {"count": 2, "items": ["sample#1", "sample#2", "other#7"]}
+    assert helpers(tmp_path, tie()) == {"count": 0, "items": []}
+
+
+def test_helpers_are_bounded(tmp_path):
+    many = [sub(f"sample#{n}") for n in range(1, 131)]
+    assert helpers(tmp_path, tie(*many)) == {"count": 100, "items": [f"sample#{n}" for n in range(1, 21)]}
+
+
+def test_a_quiet_helper_counts_in_a_turn_only(tmp_path):
+    quiet = tie(sub("sample#1", quiet=True))
+    assert helpers(tmp_path, quiet) == {"count": 1, "items": ["sample#1"]}
+    assert helpers(tmp_path, quiet, "idle") == {"count": 0, "items": []}
+
+
+@pytest.mark.parametrize("module,status", [
+    (None, "busy"), (tie(error=ValueError(WORDS)), "busy"), (tie(sub(unreadable=True)), "busy"),
+    (tie(), "waiting"), (tie(), WORDS),
+])
+def test_helpers_that_are_not_known_are_left_out(tmp_path, module, status):
+    assert helpers(tmp_path, module, status) is None
+
+
+def test_a_server_that_refuses_helpers_gets_the_report_without_them(send, tmp_path, monkeypatch):
+    subs = [sub("sample#1")]
+    monkeypatch.setattr(AS, "load_tie", lambda checkout: tie(*subs))
+    send.env["HB_AS_CHECKOUT"] = str(tmp_path)
+    (tmp_path / "old").write_text("")
+    assert send(0) == 2
+    assert ["helpers" in p["sessions"]["a"] for p in posts(tmp_path)] == [True, False]
+    subs.append(sub("sample#2"))
+    assert send(60) == 2                      # helpers are not sent, so their change is none
+    assert send(120, "idle") == 3 and "helpers" not in posts(tmp_path)[-1]["sessions"]["a"]
+    (tmp_path / "old").unlink()
+    assert send(3600, "idle") == 4
+    assert posts(tmp_path)[-1]["sessions"]["a"]["helpers"] == {"count": 2, "items": ["sample#1", "sample#2"]}
+
+
+def test_a_body_over_the_limit_goes_without_helpers(send, tmp_path, monkeypatch):
+    monkeypatch.setattr(AS, "load_tie", lambda checkout: tie(sub("sample#1")))
+    monkeypatch.setattr(AS, "REPORT_MAX_BODY", 1)
+    send.env["HB_AS_CHECKOUT"] = str(tmp_path)
+    assert send(0) == 1
+    assert "helpers" not in posts(tmp_path)[0]["sessions"]["a"]
+
+
+def test_a_change_in_helpers_is_a_change(send, tmp_path, monkeypatch):
+    subs: list = []
+    monkeypatch.setattr(AS, "load_tie", lambda checkout: tie(*subs))
+    send.env["HB_AS_CHECKOUT"] = str(tmp_path)
+    assert send(0) == 1
+    subs.append(sub("sample#1"))
+    assert send(60) == 2
+
+
 # --- when it is sent --------------------------------------------------------------------------------------------------
 
 
@@ -301,6 +384,8 @@ def poster(tmp_path) -> Path:
     script.write_text('#!/bin/sh\nd=$(dirname "$0"); cat "$2" >>"$d/$1.posts"\n'
                       'echo "$STACKSHOT_CLIENT_PASS" >>"$d/$1.bearer"; echo "$*" >>"$d/$1.args"\n'
                       'if grep -qsxF "$STACKSHOT_CLIENT_PASS" "$d/refused"; then echo "[401] no" >&2; exit 1; fi\n'
+                      'if [ -e "$d/old" ] && grep -q helpers "$2"; then '
+                      'echo "not sent [400] unknown field" >&2; exit 1; fi\n'
                       'if [ -e "$d/fail" ]; then echo "usage: client.py $STACKSHOT_CLIENT_PASS" >&2; exit 1; fi\n'
                       'echo \'{"ok":true}\'\n')
     script.chmod(0o755)
@@ -366,6 +451,7 @@ def send(tmp_path):
         AS.publish_sessions(env, "q", [row("a")], [pane("a", status)], mode, NOW + t)
         return len(posts(tmp_path))
 
+    at.env = env
     return at
 
 
@@ -445,7 +531,8 @@ def test_the_heartbeat_posts_the_report_alone_when_it_is_on(tmp_path, asked, pla
     assert (tmp_path / "state" / "q" / "agent-state.json").exists()       # written here whether or not it is sent
     if sent["session"]:
         assert posts(tmp_path)[0]["sessions"] == {
-            "d1": {"mode": "unknown", "activity": "idle", "since": NOW - 60, "window": "unknown"}}
+            "d1": {"mode": "unknown", "activity": "idle", "since": NOW - 60, "window": "unknown",
+                   "helpers": {"count": 0, "items": []}}}
         assert (tmp_path / "session.bearer").read_text() == KEY + "\n"
     else:
         assert not (tmp_path / "state" / "q" / "session-state.json").exists()
