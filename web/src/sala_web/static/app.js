@@ -3869,8 +3869,8 @@ function setOverview(on) {
 const refAsked = new Map();   // value -> the server's answer, null while asked, {} when it could not answer
 const refDay = zoneFormat(() => SalaI18n.locale(), { year: "numeric", month: "short", day: "numeric" });
 async function askRef(value) {
-  let d = {};
-  try { const r = await apiFetch("api/resolve/" + encodeURIComponent(value), { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* the plain not-live page below */ }
+  let d = { failed: true };
+  try { const r = await apiFetch("api/resolve/" + encodeURIComponent(value), { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* refPage offers the ask again */ }
   refAsked.set(value, d);
   if (state.selected !== value || state.byName.get(value)) return;   // the owner moved on, or the list gained it
   if (d.found && d.state === "live" && d.name && d.name !== value) {
@@ -3894,10 +3894,147 @@ function notLiveTitle(name, answer) {
   const listed = [...state.byName.values()].find((x) => x.agentId === name), called = (answer && answer.name) || (listed && listed.name);
   return called || (/^[0-9a-f-]{8,}$/.test(name) ? tl("app.tab.session") : name);
 }
+/* a retired session's conversation under its lines, read only: no composer, no action but to read. This machine's copy first; with no row or no
+   file here, the VMs are asked (peers.py, admins only), and what comes from one is drawn as peers.js draws it: plain text. Each way of having no
+   chat has its own line: a machine did not answer (with a retry), it does not serve this yet, it has the session and not the chat, this account
+   may not ask, or nobody has it */
+let retiredDraw = 0;
+let retiredWant = null;   // {ref, conv, machine} of a Search result: the conversation it was found in (openRetired)
+const openRetired = (ref, conv, machine) => {
+  retiredWant = { ref, conv, machine: machine || null };
+  go("#s=" + encodeURIComponent(ref));
+};
+const RETIRED_WAIT_MS = 45000;   // past the server's own wait for a machine: a request that never answers gets the retry line too
+const showRetired = async (ref, d) => {
+  const gen = ++retiredDraw, here = () => gen === retiredDraw && state.selected === ref;
+  const gone = d.state === "retired";
+  if (!gone && d.found !== false) return;
+  // nothing to act with on any page of a retired session, one that only another machine may know included: the composer and the tabs go (style.css)
+  const data = document.documentElement.dataset;
+  if (gone || data.peers || data.peersDenied) document.body.classList.add("peer-view");
+  const key = gone && d.agentId ? d.agentId : ref;
+  const want = retiredWant && retiredWant.ref === ref ? retiredWant : null;
+  const get = async (url) => {
+    try {
+      const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(RETIRED_WAIT_MS) });
+      return r.ok ? await r.json() : { status: r.status };
+    } catch { return { status: 0 }; }
+  };
+  const head = () => $("#chat > .ref-page");
+  const clear = () => { for (const n of document.querySelectorAll("#chat .ref-trouble, #chat .ref-note")) n.remove(); };
+  const line = (cls, k, vars) => head()?.append(el("div", { class: "ref-line " + cls, ...tx(k, vars) }));
+  const note = (cls, k, vars) => line("ref-note " + cls, k, vars);
+  // what failed, once, with a way to try it again
+  const trouble = (cls, k, vars, again) => {
+    const retry = el("button", { type: "button", class: "ref-retry", ...tx("app.ref.retry") });
+    retry.addEventListener("click", () => { retry.disabled = true; again(); });
+    head()?.append(el("div", { class: "ref-line ref-trouble " + cls }, el("span", tx(k, vars)), " ", retry));
+  };
+  const links = (chats, now, open) => {
+    for (let i = 0; chats > 1 && i < chats; i++) {
+      if (i === now) continue;
+      const a = el("a", { class: "ref-conv", href: location.href, ...tx(i ? "app.ref.chatEarlier" : "app.ref.chatLatest", { n: i }) });
+      a.addEventListener("click", (e) => { e.preventDefault(); open(i); });
+      head()?.append(el("div", { class: "ref-line" }, a));
+    }
+  };
+  const start = (header) => {
+    $("#chat").replaceChildren(refPage(header));
+    olderReset(null);
+    chatScroll.pinned = true; chatScroll.unseen = false;
+    if (want) retiredWant = null;
+  };
+  const local = async (conv) => {
+    const url = `api/retired/${encodeURIComponent(key)}/transcript?conv=${conv}`;
+    const got = await get(url);
+    if (!here()) return;
+    clear();
+    if (got.status !== undefined && got.status !== 404) { trouble("ref-failed", "app.ref.chatFailed", {}, () => local(conv)); return; }
+    if (!got.path) { await far(null, conv); return; }
+    start(d);
+    links(got.chats, got.conv, local);
+    const frag = document.createDocumentFragment(), tools = new Map();
+    for (const m of got.messages) renderMessage(m, { into: frag, tools, older: true });
+    if (!got.messages.length) frag.append(el("div", { class: "empty", ...tx("app.noMessages") }));
+    $("#chat").append(frag);
+    olderReset(got.messages.length ? { url } : null, got);
+    scrollToBottom();
+  };
+  const far = async (machine, conv) => {
+    const denied = () => note("ref-denied", "app.ref.chatDenied");
+    if (!data.peers) {
+      if (data.peersDenied) { head()?.querySelector('[data-i18n="app.ref.none"]')?.remove(); denied(); }
+      else if (gone) note("ref-nochat", "app.ref.chatNone");
+      return;
+    }
+    const url = `api/peers/retired/${encodeURIComponent(key)}/transcript?conv=${conv}` + (machine ? "&machine=" + encodeURIComponent(machine) : "");
+    const again = () => far(machine, conv);
+    // until the machines answered nothing says whether there is such a session
+    const none = head()?.querySelector('[data-i18n="app.ref.none"]');
+    if (none) none.replaceWith(el("div", { class: "ref-line ref-wait", ...tx("app.peer.loading") }));
+    const got = await get(url);
+    if (!here()) return;
+    const asking = head()?.querySelector(".ref-wait");
+    asking?.remove();
+    clear();
+    if (got.status === 403) { denied(); return; }
+    if (got.status !== undefined) { trouble("ref-failed", "app.ref.chatFailed", {}, again); return; }
+    if (!got.found || !got.chats) {
+      if (got.found && !gone && !head()?.querySelector(".ref-retired")) start({ found: true, state: "retired", name: got.name, project: got.project, retired_at: got.retired_at });
+      if (got.unreached.length) trouble("ref-unreached", "app.ref.chatUnreached", { machines: got.unreached.join(", ") }, again);
+      if (got.unsupported.length) note("ref-unsupported", "app.ref.chatNotOffered", { machines: got.unsupported.join(", ") });
+      if (got.found) note("ref-nochat", "app.ref.chatNotKept", { machine: got.tag || got.machine });
+      else if (!got.unreached.length && !got.unsupported.length) {
+        if (gone) note("ref-nochat", "app.ref.chatNone");
+        else if (!head()?.querySelector('[data-i18n="app.ref.none"]')) head()?.prepend(el("div", { class: "ref-line", ...tx("app.ref.none") }));
+      }
+      return;
+    }
+    start(gone ? d : { found: true, state: "retired", name: got.name, project: got.project, retired_at: got.retired_at });
+    if (got.unreached.length) note("ref-quiet", "app.ref.chatQuiet", { machines: got.unreached.join(", ") });
+    links(got.chats, got.conv, (i) => far(got.machine, i));
+    let before = got.before;
+    const more = el("button", { type: "button", class: "peer-older", ...tx("app.peer.older") });
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      const next = await get(`${url}${machine ? "" : "&machine=" + encodeURIComponent(got.machine)}&before=${before}`);
+      if (!here() || !more.isConnected) return;
+      more.disabled = false;
+      for (const n of document.querySelectorAll("#chat .ref-trouble")) n.remove();
+      if (next.status === 403) { clear(); denied(); return; }
+      if (!next.found || !next.messages) {
+        const silent = (next.unreached || []).join(", "), old = (next.unsupported || []).join(", ");
+        if (silent) trouble("ref-unreached", "app.ref.chatUnreached", { machines: silent }, () => more.click());
+        else if (old) trouble("ref-unsupported", "app.ref.chatNotOffered", { machines: old }, () => more.click());
+        else trouble("ref-failed", "app.ref.chatFailed", {}, () => more.click());
+        return;
+      }
+      const p = pane(), from = p.scrollHeight - p.scrollTop;
+      more.after(...next.messages.map(SalaPeers.messageNode));
+      before = next.before;
+      if (next.start) more.remove();
+      p.scrollTop = p.scrollHeight - from;
+    });
+    $("#chat").append(...(got.start ? [] : [more]), ...got.messages.map(SalaPeers.messageNode));
+    if (!got.messages.length) $("#chat").append(el("div", { class: "empty", ...tx("app.noMessages") }));
+    scrollToBottom();
+  };
+  if (state.tab !== "chat") setTab("chat");
+  if (want?.machine) await far(want.machine, want.conv);
+  else if (gone) await local(want ? want.conv : 0);
+  else await far(null, want ? want.conv : 0);
+};
 function refPage(d) {
   const overview = el("a", { href: viewHref("#overview", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
   if (d.found === false) return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line", text: tl("app.ref.none"), "data-i18n": "app.ref.none" }), el("div", { class: "ref-line" }, overview));
-  if (!d.found || d.state !== "retired") return el("div", { class: "empty" }, el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", overview);
+  const notLive = [el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", overview];
+  if (d.failed) {   // the server was not heard: asked again on a press, not held until a reload
+    const retry = el("button", { type: "button", class: "ref-retry", ...tx("app.ref.retry") });
+    retry.addEventListener("click", () => { refAsked.delete(state.selected); selectSession(state.selected, { force: true }); });
+    return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line" }, ...notLive),
+      el("div", { class: "ref-line ref-trouble ref-failed" }, el("span", tx("app.ref.chatFailed")), " ", retry));
+  }
+  if (!d.found || d.state !== "retired") return el("div", { class: "empty" }, ...notLive);
   const when = d.retired_at ? new Date(d.retired_at) : null, day = when && !Number.isNaN(when.getTime()) ? refDay.format(when) : "";
   const lines = [el("div", { class: "ref-line ref-retired", text: day ? tl("app.ref.retired", { name: d.name, when: day }) : tl("app.ref.retiredNoDate", { name: d.name }) })];
   if (d.project) lines.push(el("div", { class: "ref-line ref-project", text: tl("app.ref.project", { project: d.project }) }));
@@ -3921,6 +4058,7 @@ function selectSession(name, { force = false } = {}) {
   const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // the chat view is the address "#chat", whatever the flag says
   if (!force && name === state.selected && state.es && (!V3 || chatOpen === wasChat)) return;   // the same session in the other view is opened again: the server's turns differ
   aheadStop();   // a chat opened far back (a Search result) ends with its stream
+  retiredDraw++;   // and a retired session's draw still waiting for an answer draws nothing into this one (showRetired)
   const switching = name !== state.selected;
   if (switching) {
     if (!early) chatScroll.pinned = true;   // opening a session lands at the bottom; a thread already on screen keeps the reader's place
@@ -3929,8 +4067,6 @@ function selectSession(name, { force = false } = {}) {
   }
   state.selected = name;
   SalaHost.now = SalaHost.hostOf(name); SalaHost.nowName = SalaHost.bare(name);   // what is drawn from here on comes from that machine
-  document.body.classList.toggle("remote-session", !!SalaHost.now);
-  if (SalaHost.now && shell.open && !state.shellHost) setShell(false, false);   // a linked machine's shell stays
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   state.awayView = null;    // and showAway this one
@@ -3972,6 +4108,7 @@ function selectSession(name, { force = false } = {}) {
     chat.replaceChildren(name ? refPage(asked || {})   /* until the server answers, the plain not-live page stands: it never waits */
                               : el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
     updateJump();
+    if (asked) showRetired(name, asked);
     return;
   }
   if (isAway(s)) { showAway(s); return; }
@@ -4790,7 +4927,8 @@ function olderReset(pid, d) {
   older.start = older.before === null || !!d.start;
   if (older.before === null) return;
   const line = el("div", { class: "older", role: "status", "aria-live": "polite" });
-  $("#chat").prepend(line);
+  const head = $("#chat > .ref-page");   // a retired session's lines stay above it
+  if (head) head.after(line); else $("#chat").prepend(line);
   olderLine();
   if (!older.start) olderObs.observe(line);
 }
@@ -4808,7 +4946,8 @@ async function loadOlder() {
   olderLine();
   let d = null;
   try {
-    const r = await fetch(`${typeof pid === "string" ? `api/sleeping/${encodeURIComponent(pid)}` : `api/s/${pid}`}/transcript?before=${older.before}${plainFlag() ? "&" + plainFlag() : ""}`);
+    const r = await fetch(typeof pid === "object" ? `${pid.url}&before=${older.before}`   // a retired session's (showRetired)
+      : `${typeof pid === "string" ? `api/sleeping/${encodeURIComponent(pid)}` : `api/s/${pid}`}/transcript?before=${older.before}${plainFlag() ? "&" + plainFlag() : ""}`);
     if (r.ok) d = await r.json();
   } catch { /* shown below */ }
   if (gen !== older.gen) return;  // a reset (or another session) replaced the chat meanwhile
@@ -6467,7 +6606,7 @@ function paintShellNames() {
 function paintShellTip() { shellBtn.title = shellMachine() ? shellTitle() + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
-  if (open && (!shellDrawer.isConnected || !shellOwner() || (SalaHost.now && !state.shellHost))) return;   // the Shell is the owner's (the server refuses any other account too)
+  if (open && (!shellDrawer.isConnected || !shellOwner())) return;   // the Shell is the owner's (the server refuses any other account too), whatever session is open
   if (open && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
     if (!remember) return;
     const view = "#shell=arg=" + encodeURIComponent(state.shellSession);

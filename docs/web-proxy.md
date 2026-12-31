@@ -483,6 +483,7 @@ hand, outside the member install block).
 With the key, sala-web serves `GET /api/sessions`, `GET /api/s/<pid>/transcript`, `GET /api/sleeping/<name>/transcript` and
 `GET /api/chat/thread`. Every other route and method, the terminal and every websocket included, gets 403. The list is `ALLOWED` in
 `web/src/sala_web/peer_guard.py`. A peer's read of the session list leaves the unread marks as they were.
+The list also holds `GET /api/retired/<ref>/transcript` (a retired session's conversation); the read-only key below does not reach it.
 
 The header alone makes a request a peer request, so it is refused (401) with no peer key set, with a wrong key, with one whose file is empty
 or unreadable, and with one that equals the relay's key. A key file is read again when its modification time changes: emptying it switches

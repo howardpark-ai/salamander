@@ -43,7 +43,7 @@ LEVELS: dict[str, str] = {
     ), OPEN),
     **dict.fromkeys(("/app-update/latest", "/app-update/apk"), APP_DOOR),
     **dict.fromkeys(("/machines", "/usage", "/api/machines", "/api/usage", "/api/usage/digest", "/api/usage/replies",
-                    "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send",
+                    "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send", "/api/peers/retired/{ref}/transcript",
                     "/api/moved-unsent",
                     "/lane/{id}", "/api/quota", "/api/credit", "/api/spend", "/api/bedrock-key", "/api/lanes/{lane}"), ADMIN),
     **dict.fromkeys((
@@ -58,7 +58,7 @@ LEVELS: dict[str, str] = {
         "/api/search",
         "/api/board-items", "/api/v3/item/{key}/answer", "/api/v3/item/{key:path}", "/api/v3/canvas/{n}", "/api/colors/combos",
         "/api/colors/combos/delete",
-        "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/s/{pid:int}/stream", "/api/stream",
+        "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/retired/{ref}/transcript", "/api/s/{pid:int}/stream", "/api/stream",
         "/api/s/{pid:int}/send", "/api/s/{pid:int}/stop", "/api/s/{pid:int}/send-now", "/api/s/{pid:int}/dialog",
         "/api/s/{pid:int}/logincard", "/api/s/{pid:int}/logincard/open", "/api/s/{pid:int}/logincard/code", "/api/s/{pid:int}/logincard/rearm",
         "/api/s/{pid:int}/usagecard", "/api/s/{pid:int}/tty",
