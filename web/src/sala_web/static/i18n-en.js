@@ -494,6 +494,7 @@ window.SALA_I18N_EN = {
   "chat.answer.tapFailed": "That did not go through. Nothing was sent. Try again.",
   "chat.answer.tapOther": "Something else",
   "chat.answer.tapRec": "recommended",
+  "chat.answer.tapRefused": "This card can't be answered here, so nothing was sent. Answer it on the board with the link below.",
   "chat.answer.tapSend": "Send",
   "chat.answer.tapStale": "The question changed, so nothing was sent. The current one is below.",
   "chat.ask.how": "To answer, send an option's number here or use the Terminal tab. To answer in your own words, send esc first, then your message.",

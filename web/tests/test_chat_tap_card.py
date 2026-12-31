@@ -27,7 +27,7 @@ NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(not NODE, reason="node is not installed")
 JS = STATIC / "chatanswer.js"
 SOURCE = JS.read_text(encoding="utf-8")
-KEYS = ["tapFailed", "tapOther", "tapRec", "tapSend", "tapStale"]
+KEYS = ["tapFailed", "tapOther", "tapRec", "tapRefused", "tapSend", "tapStale"]
 
 PROGRAM = r"""
 const fs = require('fs');
@@ -84,6 +84,31 @@ def test_the_cards_class_toggles_are_given_a_boolean_never_a_missing_value():
 
 def test_a_refused_tap_reads_the_ask_again_from_the_board_not_the_copy():
     assert '"fresh=1"' in SOURCE and 'code === "stale"' in SOURCE and "e.fresh = true; e.at = 0;" in SOURCE
+
+
+# tapSend as the module has it, run over one stubbed answer of the server: what the card holds afterwards
+SEND = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const from = src.indexOf('const TAP_NOTES'), to = src.indexOf('function tapControls');
+const [status, doc] = JSON.parse(fs.readFileSync(0, 'utf8'));
+const it = { id: 'pier#7' }, c = { tapView: { note: '' } };
+const send = new Function('fetch', 'tapBody', 'repaint', 'refresh', 'items', src.slice(from, to) + '; return { tapSend, TAP_NOTES };')(
+  async () => ({ ok: status === 200, status, json: async () => doc }), () => '{}', () => {}, () => {}, new Map());
+send.tapSend(c, it, { ref: 'r1' }, 'choice', 'Glass').then(() => console.log(JSON.stringify({ done: !!c.tapDone, busy: !!c.tapBusy, key: send.TAP_NOTES[c.tapView.note] || '' })));
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("status,doc,done,key", [
+    (502, {"ok": False, "code": "refused"}, False, "chat.answer.tapRefused"),
+    (502, {"ok": False, "code": "unreachable"}, False, "chat.answer.tapFailed"),
+    (409, {"ok": False, "code": "stale"}, False, "chat.answer.tapStale"),
+    (200, {"ok": True, "code": "sent"}, True, ""),
+])
+def test_a_refused_tap_never_looks_sent_and_says_where_to_answer(status, doc, done, key):
+    out = subprocess.run([NODE, "-e", SEND, str(JS)], input=json.dumps([status, doc]), capture_output=True, text=True, check=True, timeout=60).stdout
+    assert json.loads(out) == {"done": done, "busy": False, "key": key}
 
 
 def test_the_strings_are_in_both_tables_and_the_korean_ones_are_escapes():
