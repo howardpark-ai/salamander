@@ -354,6 +354,15 @@ class Outbox:
         ids.update(line for key, line in self._posting.values() if key == name and line and line not in held)
         return ids
 
+    def line_states(self, name: str) -> tuple[set[str], set[str]]:
+        """(the chat-store lines of `name`'s messages still on their way, of those that did not get through).
+        On the way: held, typing or queued. Not through: failed, or dropped from the list without having been
+        delivered (chatmatters.py; a cancelled one is voided in the store as well)."""
+        box = self._load(name)
+        way = {e["line"] for e in box if e.get("line") and e["state"] in (HELD, TYPING, QUEUED)}
+        lost = {e["line"] for e in box if e.get("line") and e["state"] == FAILED}
+        return way, lost | set(self._unread.get(name, ()))
+
     def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, line: str | None = None,
             plain: bool = False) -> tuple[dict, bool]:
         """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False."""

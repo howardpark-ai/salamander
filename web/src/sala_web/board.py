@@ -49,6 +49,8 @@ REFUSED = "stackshot refused this machine's token (HTTP 401)"
 SUBJECT_MAX = 300
 WHO_MAX = 200
 STATE_MAX = 40
+NEXT_MAX = 300
+_BULLET = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
 LISTS = ("your-move", "agents", "waiting")   # stackshot's home page lists (home.list_of), in its order
 WAIT_KINDS = ("after", "failed", "hold", "wake", "recycle", "due", "check", "needs", "end", "idle")   # "end": a verifying item's end date
 _SHOWN_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)#(\d+)$")
@@ -290,6 +292,12 @@ def list_fields(it: dict) -> dict:
     return out
 
 
+def next_step(text: object) -> str:
+    """The first line of an item's `next` (its open checklist, one step a line), its list mark off; "" for none."""
+    first = next((ln for ln in str(text or "").split("\n") if ln.strip()), "")
+    return _BULLET.sub("", first).strip()[:NEXT_MAX]
+
+
 def parse_items(body: object, web_base: str, board: str = "", multi: bool = False) -> list[dict]:
     """The items of one session's answer, in the page's shape: waiting ones first, then the rest, held ones last (the page
     groups them by `state` or `list`). With more than one board (`multi`) each item carries its `board` and its id names it (`qualify`)."""
@@ -308,6 +316,8 @@ def parse_items(body: object, web_base: str, board: str = "", multi: bool = Fals
         needs = [n for n in raw if isinstance(n, str)] if isinstance(raw, list) else []
         held = bool(it.get("held"))
         fields = {**wait_fields(it), **list_fields(it)}
+        if step := next_step(it.get("next")):
+            fields["next"] = step
         waiting = waits_on_owner_by_mover(fields["mover"]) if "mover" in fields else waits_on_owner(needs, held)
         out.append({"id": shown, "subject": str(it.get("subject") or "").strip()[:SUBJECT_MAX], "needs": needs,
                     "waiting": waiting, "held": held, "url": item_url(web_base, shown), **({"board": board} if multi else {}), **fields})

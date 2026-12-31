@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import board as B
+from . import chatmatters as CM
 from . import chatrendered as RN
 from . import colors as CLR
 from . import credit as CR
@@ -89,6 +90,7 @@ class AppState:
         self.your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json", home_name=settings.home_board or "board")
         # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
         self.item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
+        self.matters = CM.Matters()      # the chat's matters (chatmatters.py): the list above the input box
         self.canvas_reader = CVP.CanvasReader(self.item_reader)       # the item sheet's inline canvas (previewpanel.py): 3 s, kept 5 s
         # the color tool's saved combinations (colors.py): stackshot's one list on the account, not cached, sala's pass or else the same token
         self.color_calls = CLR.Calls(settings.stackshot_token, settings.stackshot_url)
