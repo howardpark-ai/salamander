@@ -469,6 +469,10 @@ A second machine of the same person can read this one's session list and chats w
 
 With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain text (`web/docs/spec/peers.md`, *Typing*); off by default.
 
+With `SALA_PEER_CHAT=on` and `SALA_PEER_SEND=on` the chat key also serves `POST /api/start`: an owner signed in at the asking machine
+starts a session with no agent role here, by name, project and model alone, each checked on this machine; `GET /api/start` gives that
+start's state (`web/docs/spec/peers.md`, *Starting a session there*).
+
 A message from another machine may not start with `!`, `/`, `#` or `&`; on a later line those are plain text and refuse nothing. A message
 to the chat session is taken whatever it starts with, and typed so that it is words: this machine decides which session that is. Where this
 machine also serves another one its chats and terminal (`SALA_PEER_CHAT=on`), a message from that page to any other session may start with

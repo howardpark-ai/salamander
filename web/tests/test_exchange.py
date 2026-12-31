@@ -81,6 +81,9 @@ EXCHANGED = {
         "send keys": {"text", "sessionId", "uploads", "retry", "replace", "sendId"},
     },
 }
+# 2: a session is started from the other machine's page
+EXCHANGED[2] = {**EXCHANGED[1], "chat": EXCHANGED[1]["chat"] | {"POST /api/start json write since 2",
+                                                                "GET /api/start json since 2"}}
 
 
 def exchanged() -> dict:
@@ -101,7 +104,14 @@ def test_the_exchange_format_does_not_change_under_its_number():
     assert exchanged() == EXCHANGED[VM.EXCHANGE], "the format changed: raise vmhosts.EXCHANGE (see EXCHANGED above)"
 
 
-def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, monkeypatch, certificate):
+@pytest.fixture
+def first_number(monkeypatch):
+    """This side at exchange number 1, the one the releases that said a hash (number 0) are one behind of."""
+    monkeypatch.setattr(VM, "EXCHANGE", 1)
+    monkeypatch.setattr(VM, "VERSION", "1")
+
+
+def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, monkeypatch, certificate, first_number):
     with serving(make_app(tmp_path / "a", [(SID, "words on a")]), certificate) as url:
         configure(tmp_path, monkeypatch, certificate, vm_a=url)
         with httpx2.Client(base_url=url, verify=False) as vm:
@@ -119,7 +129,7 @@ def test_the_asked_machine_serves_its_own_number_and_the_one_before(tmp_path, mo
             assert ask(OLD) == (409, "2")   # two behind
 
 
-def test_a_machine_a_release_behind_takes_writes(hostile, here, monkeypatch):
+def test_a_machine_a_release_behind_takes_writes(hostile, here, monkeypatch, first_number):
     monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
     hostile.version, hostile.strict = OLD, True
     assert here.post(SEND + "?host=vm-a", json={"text": "hello"}).status_code == 200
@@ -149,7 +159,7 @@ def test_a_long_message_and_many_attachments_reach_a_machine_one_number_behind(h
     assert (r.status_code, r.json()["error"]) == (400, "the text is too long")
 
 
-def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here):
+def test_a_restart_under_a_tap_is_answered_not_done_and_the_next_try_goes(hostile, here, first_number):
     hostile.version, hostile.strict = OLD, True
     assert here.get(f"/api/s/{PID}/transcript?host=vm-a").status_code == 200   # its word is heard
     hostile.version = OLD_RESTARTED

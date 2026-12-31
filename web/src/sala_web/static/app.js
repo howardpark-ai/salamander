@@ -2016,6 +2016,19 @@ const nsEl = {
   lane: $("#ns-lane"), model: $("#ns-model"), modelOther: $("#ns-model-other"), effort: $("#ns-effort"), submit: $("#ns-submit"), pending: $("#ns-pending"),
   status: $("#ns-status") };
 const NS_OTHER = "__other";   // the model choice that opens the id box
+// the machines a start goes to instead of this one (options.startHosts, only where the server names them); null: here
+const nsHosts = () => (ns.options && ns.options.startHosts) || null;
+const nsHost = () => { const h = nsHosts(); return !h ? "" : h.length === 1 ? h[0].name : $("#ns-host").value; };
+// there a start takes name, project and model alone: what else the form offers is hidden, and the role is no agent role
+const nsFillHosts = () => {
+  const hosts = nsHosts(), sel = $("#ns-host"), keep = sel.value;
+  for (const x of [$(".ns-role"), nsEl.mandate.closest(".ns-field"), nsEl.lane.closest("label"), nsEl.effort.closest("label")]) x.hidden = !!hosts;
+  $("#ns-host-field").hidden = !hosts || hosts.length === 1;
+  sel.replaceChildren(el("option", { value: "", text: tl(hosts && !hosts.length ? "app.ns.noHost" : "ui.ns.hostPick") }),
+    ...(hosts || []).map((h) => el("option", { value: h.name, text: h.tag })));
+  sel.value = (hosts || []).some((h) => h.name === keep) ? keep : "";
+};
+$("#ns-host").addEventListener("change", () => nsValidate());
 // the model the form sends: the choice, or the id typed under "other…"; "" = use the default
 const nsModelValue = () => (nsEl.model.value === NS_OTHER ? nsEl.modelOther.value.trim() : nsEl.model.value);
 /* The project list's height: six rows by default, dragged taller from its lower right corner (CSS resize: vertical). The
@@ -2046,7 +2059,7 @@ for (const t of ["pointerup", "mouseup", "pointercancel", "touchend"]) {
   document.addEventListener(t, () => { if (nsSizing) { nsSizing = false; nsSaveListHeight(); } }, true);
 }
 nsRestoreListHeight();
-const nsRole = () => (document.querySelector('input[name="ns-role"]:checked') || {}).value || "none";
+const nsRole = () => (!nsHosts() && (document.querySelector('input[name="ns-role"]:checked') || {}).value) || "none";
 const utf8Len = (t) => new TextEncoder().encode(t).length;
 class NsStop extends Error {}   // a step failed and said so; the chain ends
 
@@ -2080,17 +2093,18 @@ function nsDefaultLabel(value, label) {
   return value ? tl("app.ns.useDefaultOf", { value: label ? label(value) : value }) : tl("ui.ns.useDefault");
 }
 function nsFillFixed() {
-  const o = ns.options, d = o.defaults || {};
+  const o = ns.options, d = o.startHosts ? {} : o.defaults || {};   // this machine's defaults say nothing of another's
   const fill = (sel, values, dflt, label, extra) => {
     const keep = sel.value;
     sel.replaceChildren(el("option", { value: "", text: nsDefaultLabel(dflt, label) }), ...values.map((v) => el("option", { value: v, text: label ? label(v) : v })), ...(extra || []));
     sel.value = values.includes(keep) || (extra && keep === NS_OTHER) ? keep : "";
   };
   fill(nsEl.lane, o.lanes || [], d.lane, (v) => laneLabel(v));
-  fill(nsEl.model, o.models || [], d.model, null, [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
+  fill(nsEl.model, o.models || [], d.model, null, o.startHosts ? null : [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
   fill(nsEl.effort, o.efforts || [], d.effort);
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
   nsEl.name.maxLength = o.nameMax || 48;
+  nsFillHosts();
 }
 
 // ── the scope and the project box ───────────────────────────────────────────
@@ -2361,10 +2375,10 @@ function nsValidate() {
   const name = nsEl.name.value.trim(), role = nsRole(), mandate = nsEl.mandate.value;
   const nameErr = name && (!NS_NAME_RE.test(name) || name.length > nameMax)
     ? tl("app.ns.nameRule", { max: nameMax })
-    : name && state.byName.has(name) ? tl("app.ns.nameTaken", { name }) : "";
+    : name && state.byName.has(nsHosts() ? `${name}@${nsHost()}` : name) ? tl("app.ns.nameTaken", { name }) : "";
   nsEl.nameErr.textContent = nameErr;
   const bytes = utf8Len(mandate);
-  const mandateErr = bytes > mandateMax ? tl("app.ns.mandateOver", { max: Math.round(mandateMax / 1024), have: Math.round(bytes / 1024) })
+  const mandateErr = nsHosts() ? "" : bytes > mandateMax ? tl("app.ns.mandateOver", { max: Math.round(mandateMax / 1024), have: Math.round(bytes / 1024) })
     : role === "back" && !mandate.trim() ? tl("app.ns.mandateNeeded") : "";
   nsEl.mandateErr.textContent = mandateErr;
   nsEl.mandateHint.textContent = tl(role === "back" ? "app.ns.mandateReq" : role === "none" ? "ui.ns.mandateHintNone" : "ui.ns.mandateHint");
@@ -2372,7 +2386,7 @@ function nsValidate() {
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
   const modelOk = nsEl.model.value !== NS_OTHER || (nsEl.modelOther.value.trim() !== "" && NS_MODEL_RE.test(nsEl.modelOther.value.trim()));
   const busy = nsBusyOf(ns.result);
-  const ok = !!nsSelection() && !!name && !nameErr && !mandateErr && modelOk && !ns.pending && !busy;
+  const ok = !!nsSelection() && !!name && !nameErr && !mandateErr && modelOk && (!nsHosts() || !!nsHost()) && !ns.pending && !busy;
   nsBusyButton(nsEl.submit, busy || ns.pending);
   nsEl.submit.disabled = !ok;
   return ok;
@@ -2410,7 +2424,7 @@ function nsWords(id, d, status, sel, name) {
   if (id === "agent" && code === "not-allowed") return tl("app.ns.w.notAllowed", { key: sel.key });
   if (id === "agent" && code === "exists") return tl("app.ns.w.agentExists", { name, key: sel.key });
   if (id === "spawn" && code === "not-listed") return tl("app.ns.w.notListed", { name });
-  if (id === "spawn" && code === "no-page") return tl("app.ns.w.noPage", { page: d.page || sel.key });
+  if (id === "spawn" && (code === "no-page" || d.why === "noPage")) return tl("app.ns.w.noPage", { page: d.page || sel.key });
   if (id === "spawn" && code === "busy") return tl("app.ns.w.busy");
   if (code === "config" || code === "unreachable" || code === "refused") return d.error || tl("app.ns.w.config");
   return d.error || `HTTP ${status}`;
@@ -2419,9 +2433,10 @@ async function nsSubmit(e) {
   e.preventDefault();
   if (ns.pending || !nsValidate()) return;
   const sel = nsSelection(), role = nsRole(), name = nsEl.name.value.trim(), mandate = nsEl.mandate.value;
-  const body = { role, name };
-  if (mandate.trim()) body.mandate = mandate;
-  for (const [k, v] of [["lane", nsEl.lane.value.trim()], ["model", nsModelValue()], ["effort", nsEl.effort.value.trim()]]) if (v) body[k] = v;
+  const host = nsHost();
+  const body = host ? { name } : { role, name };
+  if (!host && mandate.trim()) body.mandate = mandate;
+  for (const [k, v] of [["lane", host ? "" : nsEl.lane.value.trim()], ["model", nsModelValue()], ["effort", host ? "" : nsEl.effort.value.trim()]]) if (v) body[k] = v;
   ns.pending = true;
   nsEl.pending.hidden = false;
   nsValidate();
@@ -2432,7 +2447,7 @@ async function nsSubmit(e) {
   ns.tick = setInterval(nsRenderStatus, 1000);   // the seconds of a long step
   nsRenderStatus();
   try {
-    await nsRun(sel, body, res);
+    await nsRun(sel, body, res, host);
   } catch (err) {
     if (!(err instanceof NsStop)) ns.result = { kind: "failed", name, steps: res.steps, error: String(err && err.message || err), words: () => tl("app.ns.wentWrong") };
   }
@@ -2442,7 +2457,7 @@ async function nsSubmit(e) {
   nsRenderStatus();
   nsValidate();
 }
-async function nsRun(sel, body, res) {
+async function nsRun(sel, body, res, host) {
   const step = (id) => res.steps.find((s) => s.id === id);
   const stop = (id, d, status) => {
     step(id).state = "failed";
@@ -2495,15 +2510,15 @@ async function nsRun(sel, body, res) {
   // stackshot's record is read by sala within moments of a change: a spawn that does not see the project or the agent yet is asked again
   for (let tries = 0; ; tries++) {
     begin("spawn");
-    const out = await nsPost("api/spawn", { ...body, project: sel.key });
-    if (out.status === 202 && out.d.ok) {
+    const out = await nsPost(host ? SalaHost.on("api/start", host) : "api/spawn", { ...body, project: sel.key });
+    if (out.status === (host ? 200 : 202) && out.d.ok) {   // another machine's start answers 200
       step("spawn").state = "done";
-      ns.result = { kind: "queued", op: out.d.op, name: out.d.name, project: out.d.project, role: out.d.role, since: Date.now(), state: "queued", opState: "", opResult: "",
+      ns.result = { kind: "queued", op: out.d.op, host, name: host ? `${out.d.name}@${host}` : out.d.name, project: out.d.project, role: out.d.role, since: Date.now(), state: "queued", opState: "", opResult: "",
                     steps: res.steps, pageOwed: res.pageOwed };
       nsTrack();
       return;
     }
-    if (["not-listed", "no-page"].includes(out.d.code) && record() && tries < NS_RECORD_WAITS.length) {
+    if (["not-listed", "no-page", "noPage"].includes(out.d.code || out.d.why) && record() && tries < NS_RECORD_WAITS.length) {
       step("spawn").state = "waiting";
       res.wait = () => tl("app.ns.waitAgain");
       nsRenderStatus();
@@ -2520,7 +2535,7 @@ function nsOwnSeen() {
   const res = ns.result;
   if (!res || res.kind !== "queued" || res.ownSeen || !(state.byName.has(res.name) || res.state === "ready")) return;
   res.ownSeen = true;
-  if (nsEl.name.value.trim() !== res.name) return;
+  if (nsEl.name.value.trim() !== SalaHost.bare(res.name)) return;
   ns.suggestSeq++; ns.nameEdited = false; ns.afterCreate = true;
   nsEl.name.value = "";
   nsValidate();
@@ -2536,7 +2551,8 @@ async function nsPollStep(res, render) {
   const verdict = () => nsVerdict(res.opState, state.byName.has(res.name), Date.now() - res.since, res.opDoneAt ? Date.now() - res.opDoneAt : 0);
   if (verdict() === "ready") return end("ready");
   try {
-    const r = await fetch(`api/spawn/status?op=${encodeURIComponent(res.op)}`, { cache: "no-store" });
+    const op = encodeURIComponent(res.op);
+    const r = await fetch(res.host ? SalaHost.on(`api/start?op=${op}`, res.host) : `api/spawn/status?op=${op}`, { cache: "no-store" });
     if (r.ok) {
       const d = await r.json();
       res.opState = d.state || ""; res.opResult = d.result || ""; res.behindLine = d.behind_line || "";

@@ -142,6 +142,9 @@ CHAT: dict[tuple[str, str], Route] = {
     ("POST", "/api/s/{pid:int}/dialog"): Route("json", True),  # answer that question (this can grant a permission)
     ("POST", "/api/s/{pid:int}/stop"): Route("json", True),  # stop the session's running ! command
     ("POST", "/api/s/{pid:int}/send-now"): Route("json", True),  # interrupt the turn so a queued message goes in
+    # start a session with no agent role (name, project, model: checked in routes_spawn.py), and that start's state
+    ("POST", "/api/start"): Route("json", True, since=2),
+    ("GET", "/api/start"): Route("json", False, since=2),
 }
 # The chat view's own routes, about the session SALA_CHAT_SESSION names on the machine asked and no other, with the only
 # query parameters each takes from another machine (none may select a session). front.py forwards them to

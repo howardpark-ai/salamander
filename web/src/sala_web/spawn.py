@@ -92,7 +92,7 @@ def prefix_ok(prefix: str) -> bool:
 
 
 def name_ok(name: str) -> bool:
-    return isinstance(name, str) and 0 < len(name) <= NAME_MAX and bool(NAME_RE.match(name))
+    return isinstance(name, str) and 0 < len(name) <= NAME_MAX and bool(NAME_RE.fullmatch(name))
 
 
 def store_id(shown: str) -> str:
@@ -476,6 +476,39 @@ def _validate_side(s: dict, project: str, name: str, item: str, fork_of: str, ag
     if effort and effort not in EFFORTS:
         return 400, f"effort must be one of {', '.join(EFFORTS)}"
     return SpawnRequest(project, "", name, mandate if mandate.strip() else "", lane, model, effort, True, item, fork_of, agents)
+
+
+# ── a start asked by another machine's page (routes_spawn.py, POST /api/start) ──
+START_BODY_MAX = 1024
+START_FIELDS = ("name", "project", "model")
+
+
+def start_shown(body: object, dirs: list[str]) -> dict[str, str]:
+    """Each START_FIELDS value that has its own shape, else "-": the only words of a request that go into the log."""
+    got = body if isinstance(body, dict) else {}
+    name, project, model = (v if isinstance(v := got.get(k), str) else "" for k in START_FIELDS)
+    return {"name": name if name_ok(name) else "-",
+            "project": project if project == project.strip() and page_key_ok(project, dirs) else "-",
+            "model": model if model in MODELS else "-"}
+
+
+def validate_start(body: object, dirs: list[str]) -> SpawnRequest | tuple[int, str]:
+    """The fixed verb's three fields, each exactly as sent: a session with no agent role, and nothing else can be asked
+    (no mandate, lane, effort, folder or flag). Whether the project exists is the caller's check."""
+    fields = f"a start takes {', '.join(START_FIELDS)} and nothing else, each a string"
+    if not isinstance(body, dict) or set(body) - set(START_FIELDS):
+        return 400, fields
+    if not all(isinstance(v, str) for v in body.values()):
+        return 400, fields
+    shown = start_shown(body, dirs)
+    if shown["name"] == "-":
+        rule = "lowercase letters, digits and dashes, no dash at either end"
+        return 400, f"name must be {rule}, at most {NAME_MAX} characters"
+    if shown["project"] == "-":
+        return 400, "project must be a page key"
+    if body.get("model") and shown["model"] == "-":
+        return 400, f"model must be one of {', '.join(MODELS)}"
+    return SpawnRequest(body["project"], "none", body["name"], model=body.get("model", ""))
 
 
 # ── sala ─────────────────────────────────────────────────────────────────────
