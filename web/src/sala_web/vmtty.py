@@ -118,15 +118,15 @@ async def shell_session(settings) -> str | None:
     """The tmux session the Shell drawer of a linked page attaches, made when it is missing and set so that a client on
     it ends with it and never moves on to another session. None when there is none to give. The one place this choice is
     made."""
-    name = SHELL_SESSION
-    if not _TMUX_NAME.fullmatch(name) or FT._serves(name) or name == chat_session():
+    tmux_name = SHELL_SESSION
+    if not _TMUX_NAME.fullmatch(tmux_name) or FT._serves(tmux_name) or tmux_name == chat_session():
         return None
     try:
         await T.ensure_shell_session(settings)
-        await T.run_tmux(settings, "set-option", "-t", "=" + name + ":", "detach-on-destroy", "on")
+        await T.run_tmux(settings, "set-option", "-t", "=" + tmux_name + ":", "detach-on-destroy", "on")
     except (T.TmuxError, OSError, TimeoutError):
         return None
-    return name
+    return tmux_name
 
 
 async def session_terminal(settings, sid: str) -> str | None:
@@ -327,7 +327,8 @@ class Door:
             finally:
                 log.info("%s closed: time=%s %s", kind, FT.now(), said)
         except VM.Failed as e:
-            log.info("%s refused: time=%s %s: %s", kind, FT.now(), said, e)
+            word = str(e)      # a fixed word, never the other side's text
+            log.info("%s refused: time=%s %s: %s", kind, FT.now(), said, word)
         except (TimeoutError, WebSocketDisconnect):
             pass
         finally:
@@ -351,9 +352,9 @@ class Door:
         async def tmux_session() -> str | None:
             return await (session_terminal(self.settings, sid) if sid else shell_session(self.settings))
 
-        async def serve(name: str) -> None:
+        async def serve(tmux_name: str) -> None:
             try:
-                far = await TY.connect(self.settings, name)
+                far = await TY.connect(self.settings, tmux_name)
             except VM.Failed:
                 log.warning("%s refused: %s: the terminal service does not answer at %s", kind, said,
                             self.settings.ttyd_socket)
@@ -365,7 +366,7 @@ class Door:
                     opened = TY.parse_opening(await asyncio.wait_for(TY.received(ws), OPEN_S))
                     # ttyd starts the command with this message: the session is asked for again, so that one which has
                     # ended since never leaves the attach at its "type a session name" prompt (the shell is made anew)
-                    if opened is None or not allowed() or await tmux_session() != name:
+                    if opened is None or not allowed() or await tmux_session() != tmux_name:
                         return
                     await far.send_bytes(TY.opening(opened[0]))
                     await TY.relay(ws, far, may)
@@ -376,23 +377,23 @@ class Door:
             finally:
                 far.close()
 
-        name = await tmux_session()
-        if name is None:
+        tmux_name = await tmux_session()
+        if tmux_name is None:
             log.warning("%s refused: %s: no tmux session to give", kind, said)
             await TY.close(ws, WS_POLICY_CLOSE)
             return
         if sid:      # a session's windows keep their size through this; the shell's session is the drawer's own
             try:
-                await self.sizes.note(self.settings, name)
+                await self.sizes.note(self.settings, tmux_name)
             except (T.TmuxError, OSError, TimeoutError, ValueError):
                 log.warning("%s refused: %s: the window sizes cannot be read", kind, said)
                 await TY.close(ws, WS_POLICY_CLOSE)
                 return
         try:
-            await serve(name)
+            await serve(tmux_name)
         finally:
             if sid:      # shielded: it is finished even when this request is cancelled under it
-                task = asyncio.ensure_future(self.sizes.put_back(self.settings, name))
+                task = asyncio.ensure_future(self.sizes.put_back(self.settings, tmux_name))
                 self._putting.add(task)
                 task.add_done_callback(self._putting.discard)
                 await asyncio.shield(task)

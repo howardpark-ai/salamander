@@ -123,7 +123,7 @@ class Tmux(list):
         if args[0] == "display-message":
             return f"%0 {os.getpid()}\n" if "pane_pid" in args[-1] else self.session + "\n"
         if args[0] == "list-windows":
-            return "@0 %d %d\n" % self.size
+            return f"@0 {self.size[0]} {self.size[1]}\n"
         if args[0] == "show-options":
             return self.mode
         if args[0] == "list-clients":
