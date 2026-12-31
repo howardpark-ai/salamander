@@ -1,11 +1,12 @@
 ## Data sources
 
 Status: moved from the README as it was; not re-checked against the code.
-Tests: `test_transcript.py`, `test_transcript_index.py`, `test_sessions.py`, `test_turn_state.py`, `test_quota.py`
+Tests: `test_transcript.py`, `test_transcript_index.py`, `test_sessions.py`, `test_turn_state.py`, `test_quota.py`, `test_usage_limits.py`, `test_usage_limits_peers.py`
 
 | What | Where |
 |---|---|
 | Live sessions | `~/.claude/sessions/<pid>.json`; entries whose pid is gone (or reused, by `procStart`) are skipped. **One row per session, also for a conversation moved into a background job** (the CLI's "← for agents" view): the pane's claude stays as a viewer (`status` always `shell`, `parkedJobId` = the job's short id) and a second row, `kind` `bg` with that `jobId`, holds the live conversation under the same name. They are folded (`sessions.py` `read_live_sessions`, `job_row`): the pane's row carries the identity (name, tmux, pid), its status is the job's (working / idle / needs input), its `sessionId` is the job's (the transcript, the model and the spend are read from the live conversation), and the job's row is not listed. `/api/sessions` and the Overview carry `parkedJob` (the job id) on such a row only; the Overview's status cell shows the job's status and, beside it, `in background job eeeeeeee`, and the sidebar row's tooltip says the same. A job with no viewer row (the pane's claude gone) stays listed as its own session. `tests/test_parked_sessions.py`. A `busy` status means a turn in progress (*The wheel: a turn in progress*) |
+| Weekly limits with no sign-in here | `$XDG_STATE_HOME/usage/<lane>.json` (`SALA_USAGE_READINGS_DIR`) on the machine the sessions run on, written by Claude Code and served to peers at `/api/usage-limits`; a server with `SALA_USAGE_LIMITS_PEERS` set shows those (`usagelimits.py`) |
 | Sleeping sessions | `$SALA_SLEEP_DIR/<conversation id>` (default `<sala state>/sleeping/`; one line, `<ISO-Z time> <name>`) with the pane-map row (`SALA_SIDECAR`, default `<sala state>/pane-map.tsv`) of the same conversation id, read at each list (*Sleeping sessions*); read-only |
 | Roles, projects | `python3 $SALA_STACKSHOT_DIR/stackshot/fleet/client.py get roles` (`~/stackshot` when unset; empty = no stackshot: no command, `rolesError` says so), cached 30 s; on failure the last good answer is kept |
 | Board items | stackshot's client API, `GET <client.url>/client/items?key=<session name>` with the bearer token from `$XDG_CONFIG_HOME/stackshot/client.token`, one read per live session a minute, the last good answer kept per session (*Board items*) |

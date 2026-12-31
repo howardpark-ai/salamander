@@ -48,7 +48,7 @@ SIDES: dict[str, str] = {
         "/api/v3/item/{key}/answer", "/api/colors/combos", "/api/colors/combos/delete", "/api/board-items",
         "/api/account/name", "/api/prefs",
         "/api/chat", "/api/chat/open", "/api/chat/ready", "/api/chat/rendered", "/api/chat/replies", "/api/chat/session", "/api/chat/thread",
-        "/api/avatar/{name}", "/api/sessions", "/api/resolve/{ref:path}", "/api/overview", "/api/lane-names", "/api/quota", "/api/credit",
+        "/api/avatar/{name}", "/api/sessions", "/api/resolve/{ref:path}", "/api/overview", "/api/lane-names", "/api/quota", "/api/usage-limits", "/api/credit",
         "/api/spend", "/api/bedrock-key", "/api/schedules", "/api/schedules/{job}/runs", "/api/machines", "/api/harness", "/api/usage",
         "/api/usage/digest", "/api/usage/replies", "/api/jobs", "/api/jobs/{job}/runs", "/api/jobs/{job}/switch", "/api/jobs/{job}/run",
         "/api/search", "/api/lanes/{lane}",

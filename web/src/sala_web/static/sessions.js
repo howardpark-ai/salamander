@@ -669,6 +669,11 @@ function quotaCardBody(q, known, opts = {}) {
   if (opts.plan && q.plan) head.append(span("q-plan", q.plan));
   headWith(head, q.lane, chipState(q, known), opts.page);
   card.append(head);
+  // a peer's readings (quota.py, "peer"), and none yet for this lane: one line, no figures and no time
+  if (q.peer && !q.pending && !(q.limits || []).length) {
+    card.append(div("q-reset", tl("ov.noReading")));
+    return card;
+  }
   // no answer yet (a first start): the rows a lane usually has, drawn quietly, so the grid keeps its size
   if (q.pending && !q.error) {
     card.classList.add("q-pending");
@@ -691,7 +696,7 @@ function quotaCardBody(q, known, opts = {}) {
     const row = div("q-row" + sev);
     const name = div("");
     const shown = limitLabel(l.label);
-    name.append(div("q-name", shown), div("q-reset", resetsText(l.resetsAt)));
+    name.append(div("q-name", shown), div("q-reset", q.peer && pct == null ? "" : resetsText(l.resetsAt)));   // a peer's reading past its reset: no past time
     const bar = div("q-bar");
     const fill = div("q-fill");
     fill.style.width = (pct ?? 0) + "%";
@@ -700,7 +705,13 @@ function quotaCardBody(q, known, opts = {}) {
     bar.setAttribute("aria-label", shown);
     if (pct != null) bar.setAttribute("aria-valuenow", String(Math.round(pct)));
     row.append(name, bar, div("q-pct", q.stale ? tl("ov.q.stale") : pct == null ? tl("ov.common.unknown") : tl("ov.q.used", { pct: Math.round(pct) })));
-    if (pct != null) row.lastChild.dataset.short = Math.round(pct) + "%";   // the phone's chip strip shows the figure alone
+    if (q.peer) /** @type {HTMLElement} */ (row.lastChild).dataset.window = l.label === "Current session" ? "five" : l.label === "This week" ? "week" : "model";   // what the phone's strip chooses by
+    if (pct != null) {   // the phone's chip strip shows the figure alone, and a peer's reading over an hour old with its age
+      const age = q.peer && Date.now() - l.readAt > 3600000 ? " (" + relTime(l.readAt) + ")" : "";
+      const fig = /** @type {HTMLElement} */ (row.lastChild);
+      fig.dataset.short = Math.round(pct) + "%" + age;
+      if (age) fig.dataset.aged = "1";
+    }
     card.append(row);
   }
   if (!q.error && !(q.limits || []).length) card.append(div("q-reset", tl("ov.q.noLimits")));
@@ -1243,7 +1254,10 @@ function stripChips(cards) {
     const label = (card.querySelector(".q-head .sp-pill") || {}).textContent;
     if (!label) continue;
     if (card.classList.contains("lane-" + BK_LANE)) { chips.push(label); continue; }   // the key card's figure is against a marker, not a limit: its chip is the name alone
-    const figs = [...card.querySelectorAll(".q-pct")].map((n) => n.dataset.short || n.textContent.replace(/ used$/, "")).filter((t) => /\d/.test(t)).slice(0, 2);
+    // a peer's card: the five hour figure and the account's week, never a model's week; two ages do not fit a phone's chip: the week stays
+    let pcts = [...card.querySelectorAll(".q-pct")].filter((n) => n.dataset.window !== "model");
+    if (pcts.filter((n) => n.dataset.aged).length > 1) pcts = pcts.filter((n) => n.dataset.window === "week");
+    const figs = pcts.map((n) => n.dataset.short || n.textContent.replace(/ used$/, "")).filter((t) => /\d/.test(t)).slice(0, 2);
     const money = card.querySelector(".c-v");
     const rest = figs.length ? figs.join(" \u00b7 ") : money ? money.textContent : "";
     chips.push(rest ? `${label} ${rest}` : label);
@@ -1267,7 +1281,7 @@ function stripTitle() {
   b.title = tl(b.getAttribute("aria-expanded") === "true" ? "ov.strip.hide" : "ov.strip.show");
 }
 // what views-moving.js takes from this file for a moving view's cards
-const movingKit = { when: (d) => dayWords(d.toISOString()) + " " + zoneTime.format(d) + " " + zoneLabel(d), limitLabel, usd: usdEst, spendLanes: SPEND_LANES, quotaLanes: PLACEHOLDER_LANES };
+const movingKit = { when: (d) => dayWords(d.toISOString()) + " " + zoneTime.format(d) + " " + zoneLabel(d), limitLabel, usd: usdEst, spendLanes: SPEND_LANES, quotaLanes: PLACEHOLDER_LANES, keyLane: BK_LANE };
 function drawCards() {
   if (sp.laneDrag) { sp.laneRedraw = true; return; }   // never swap the cards under a finger that is dragging one
   window.SalaMoving?.cards(sp, movingKit);

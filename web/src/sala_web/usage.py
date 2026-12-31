@@ -63,6 +63,7 @@ from . import scopes as SC
 from . import sessions as S
 from . import spend as SPD
 from . import swr as SWR
+from . import usagelimits as UL
 
 TTL = 86400.0           # swr.py's bookkeeping only: nothing serves this answer by its age (`peek`), a count is the daily job's or a Reload's
 ERROR_RETRY = 60.0
@@ -71,6 +72,7 @@ REPLIES_VERSION = 1
 SAVE_EVERY = 600.0      # compute() writes the scan cache at most this often (it is tens of MB); the count then saves it at its end (UsageCache._persist)
 MAX_RECORDS = 1_000_000  # replies kept; more is an error on the tab, not a slow crash
 WEEKS = 3
+PEER_QUOTA_MAX_AGE = 3600     # a peer's weekly percent read longer ago than this is not shown on the tab
 READ_MARGIN = 3600.0    # seconds the transcript read reaches back of the oldest week
 WEEK_S = 7 * 86400
 KST = timezone(timedelta(hours=9))
@@ -476,6 +478,8 @@ def compute(settings, live: list, lane_rows: list[dict], lane_names: list[dict],
         # a stale answer (quota.is_stale: an old reading, or a refused check) gives no figure: the lane card then reads without a percent
         if lim and isinstance(lim.get("percent"), (int, float)) and r_at is not None and r_at > now and not Q.is_stale(a, now):
             quotas[lane] = {"percent": lim["percent"], "resetsAt": int(r_at)}
+            if isinstance(lim.get("readAt"), int):   # a peer's reading (usagelimits.py): when it was read
+                quotas[lane]["readAt"] = lim["readAt"] // 1000
     out_lanes = [{"code": c, "label": v["label"], "billing": v["billing"], "flat": c in flat, "known": v["known"], "quota": quotas.get(c)}
                  for c, v in sorted(lanes.items(), key=lambda kv: (kv[0] not in seen, kv[0]))]
     holder["replies"] = {"generated": int(now), "keys": list(key_ids), "recs": recs}   # replaced whole, never changed in place: the endpoint reads it from another thread
@@ -505,6 +509,11 @@ def select_week(state: dict, week: int) -> dict:
     out["week"] = week
     out["now"] = int(time.time())   # the server's clock, for "resets in" and "counted 3 min ago" (the page's own clock is not trusted)
     out["rows"] = [r[1:] for r in state.get("rows") or [] if r[0] == week]
+    if UL.peer_names():   # the lane cards' figures are peers' readings (usagelimits.py): an old one is left out here
+        oldest = out["now"] - PEER_QUOTA_MAX_AGE
+        counted = state.get("generated") or 0   # a count saved before readings carried their time is as old as itself
+        out["lanes"] = [{**x, "quota": None} if x.get("quota") and x["quota"].get("readAt", counted) < oldest else x
+                        for x in out.get("lanes") or []]
     if week == 0:
         out["sameHours"] = state.get("sameHours")
     return out

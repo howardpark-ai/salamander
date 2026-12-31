@@ -182,7 +182,10 @@ def test_a_moving_view_shows_the_sentence_and_nothing_around_it(served, browser,
     watch(browser, served, size, (word,), path)
     words = KO if SIZES[size][2] == "ko" else EN
     assert wait_for(browser, shown(place)), browser.evaluate("document.body.className")
-    assert words["moving.note"] in browser.evaluate(text_of(place))
+    # a spend card speaks for its own lane (test_usage_limits_ui.py holds each to its line)
+    said = ("ov.noReading", "ov.notMeasured") if word == "spend" else ("moving.note",)
+    for key in said:
+        assert words[key] in browser.evaluate(text_of(place))
     time.sleep(2.5)   # a follow-up ask would have gone by now
     assert [s for s in gone if browser.evaluate(shown(s))] == []
     assert faults(browser, served["url"]) == []
@@ -425,7 +428,9 @@ def test_quota_and_usage_each_move_their_own_place(served, browser, words_set):
     watch(browser, served, "desktop", words_set, "/#overview")
     assert wait_for(browser, shown("#q-cards .q-card"))
     assert wait_for(browser, shown("#ov-usage .mv-usage" if "usage" in words_set else "#us-views"))
-    assert browser.evaluate(shown("#q-cards .mv-asof")) == ("quota" in words_set)   # the limit card's saved figure
+    # the limit card's saved figure; other lanes' cards can be drawn before the answer that brings it
+    assert ("quota" not in words_set) or wait_for(browser, shown("#q-cards .mv-asof"))
+    assert browser.evaluate(shown("#q-cards .mv-asof")) == ("quota" in words_set)
     assert browser.evaluate(shown("#q-cards .q-row")) == ("quota" not in words_set)
     assert browser.evaluate(shown("#ov-usage .mv-usage")) == ("usage" in words_set)
     assert browser.evaluate(shown("#us-reload")) == ("usage" not in words_set)
@@ -527,8 +532,8 @@ def test_every_view_moving_on_a_machine_with_no_sala_no_tmux_and_no_session(
             time.sleep(1)
             if path == "/#overview":
                 if saved == "no-file":
-                    assert browser.evaluate("document.querySelectorAll('#q-cards .moving-note').length") == 1
-                    assert not browser.evaluate(shown("#q-strip"))
+                    # the limits' one sentence, then one card each for the API key and the two AWS lanes
+                    assert browser.evaluate("document.querySelectorAll('#q-cards .moving-note').length") == 4
             unread = words["mc.listUnread"] if path == "/#machines" else ""   # this machine names no list file
             assert browser.evaluate(text_of(".error")).strip("| ") in ("", unread), path
             if size == "phone" and setting == "server" and path in ("/#overview", "/#usage", "/jobs"):
@@ -538,7 +543,7 @@ def test_every_view_moving_on_a_machine_with_no_sala_no_tmux_and_no_session(
                 shot(browser, f"server-{saved}-{path.strip('/#')}")
             if saved == "six-files" and path == "/#overview":   # every card with a figure carries its date
                 assert browser.evaluate("[...document.querySelectorAll('#q-cards > *')].every((c) => "
-                                        "c.querySelector('.mv-asof'))")
+                                        "c.querySelector('.mv-asof') || !c.querySelector('.mv-fig'))")
         assert faults(browser, url) == []
         browser.open(url + "/op/1-1")
         assert wait_for(browser, f"document.body && document.body.textContent === {json.dumps(words['moving.note'])}")

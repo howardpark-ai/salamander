@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import lanestate as LS
 from . import swr as SWR
+from . import usagelimits as UL
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 TTL = 300.0          # a good answer is reused for 5 minutes
@@ -38,7 +39,8 @@ def is_stale(answer: dict, now: float | None = None) -> bool:
     was refused (errorKind "refused": the figures are from before the access was withdrawn). A dormant head and an answer with no
     reading yet (pending) carry no figures and are not stale. A restart drops errorKind once nextTry has passed, so the age rule is
     what still catches a lane nobody asks any more."""
-    if answer.get("dormant"):
+    # a peer's reading (usagelimits.py) stays a true lower bound until its window resets
+    if answer.get("dormant") or answer.get("peer"):
         return False
     if answer.get("errorKind") == "refused":
         return True
@@ -186,7 +188,10 @@ class QuotaCache:
     (a minute to 3 hours) or 2, 4, 8, 16, then 30 minutes; any other answer or no answer ("failed") 1, 2, 4, 8, 16, then
     30; a missing or expired sign-in ("sign_in", nothing asked) is looked at again ERROR_RETRY later. Each lane backs
     off on its own, and the wait is saved with the lane's answer so a restart keeps it. While a lane waits its saved
-    answer is served and nothing is sent. The file holds the limits, the plan name and the wait, never the token."""
+    answer is served and nothing is sent. The file holds the limits, the plan name and the wait, never the token.
+
+    With SALA_USAGE_LIMITS_PEERS set the figures are those peers' readings instead (usagelimits.py): no sign-in file is
+    read and nothing is asked of Anthropic."""
 
     def __init__(self, lanes: dict[str, Path], fetch=fetch_usage, state_dir: Path | None = None):
         self.lanes = lanes
@@ -201,14 +206,18 @@ class QuotaCache:
                      for lane in lanes}
         for lane, r in self._swr.items():
             r.state["lane"] = lane   # an answer read from the old file says the old word: the new code, from here on and in what is saved next
+        self.peers = UL.PeerReadings(self._swr)
 
     async def get(self, dormant: dict[str, dict] | None = None) -> list[dict]:
         """Each lane's answer. A lane the dormant record lists (sala's lane-state.tsv, lanestate.py) is a head and one line
         and no check: {"lane", "dormant": {"reason", "since"}, "plan"?, "fetchedAt"?} comes back and its cache is not touched,
-        so nothing is asked. The plan is the sign-in file's word (read_plan); without it the card's head has no plan text.
+        so nothing is asked (a peer's reading of it is still kept: usagelimits.py). The plan is the sign-in file's word (read_plan); without it the card's head has no plan text.
         fetchedAt (epoch ms) is the time of the lane's last good reading kept in its saved answer, absent when it has none.
         An answer whose figures are not live (is_stale) carries "stale": true."""
         dormant = dormant or {}
+        if names := UL.peer_names():
+            self.peers.poll(names)
+            return self._from_peers(dormant)
         out = [self._dormant(lane, dormant[lane]) if lane in dormant
                else self._swr[lane].serve(lambda lane=lane: self._refresh(lane)) for lane in self.lanes]
         for a in out:
@@ -220,6 +229,8 @@ class QuotaCache:
         """Each lane's last saved answer as `get` would serve it, and nothing asked: no sign-in is read and no refresh started (for the
         Usage analysis job, which needs only the weekly reset the lane cards last saw; a dormant lane is its head without the plan)."""
         dormant = dormant or {}
+        if UL.peer_names():
+            return self._from_peers(dormant)
         return [{"lane": lane, "dormant": dormant[lane]} if lane in dormant else dict(self._swr[lane].state) for lane in self.lanes]
 
     async def refresh_due(self, dormant: dict[str, dict] | None = None) -> None:
@@ -227,12 +238,21 @@ class QuotaCache:
         route's own refresh (`swr.refresh_now` on `_refresh`), run for the scheduled job so a lane nobody polled keeps its percent.
         A lane still inside its TTL or its back-off wait asks nothing; a failure stays on the lane's answer as ever."""
         dormant = dormant or {}
+        if names := UL.peer_names():
+            self.peers.poll(names)
+            await self.peers.wait()
+            return
         await asyncio.gather(*(self._swr[lane].refresh_now(lambda lane=lane: self._refresh(lane))
                                for lane in self.lanes if lane not in dormant and self._swr[lane].due))
 
-    def _dormant(self, lane: str, d: dict) -> dict:
+    def _from_peers(self, dormant: dict[str, dict]) -> list[dict]:
+        now = time.time()
+        return [self._dormant(lane, dormant[lane], peer=True) if lane in dormant else self.peers.view(lane, now)
+                for lane in self.lanes]
+
+    def _dormant(self, lane: str, d: dict, peer: bool = False) -> dict:
         out = {"lane": lane, "dormant": d}
-        plan = read_plan(self.lanes[lane])
+        plan = self._swr[lane].state.get("plan") if peer else read_plan(self.lanes[lane])
         if plan:
             out["plan"] = plan
         # the time of the lane's last GOOD reading, from its saved answer (state_dir/quota-<lane>.json, untouched while dormant):
