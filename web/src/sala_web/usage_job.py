@@ -41,7 +41,8 @@ def build_cache(settings: Settings) -> USG.UsageCache:
 
     async def saved_quota() -> list[dict]:
         dormant = LS.dormant(settings.sala_state_dir / "lane-state.tsv")
-        await quota.refresh_due(dormant)   # the quota route's own refresh, for a lane that is due: a live lane keeps its percent; a refused or dormant one stays out
+        if "quota" not in settings.moving:
+            await quota.refresh_due(dormant)   # the quota route's own refresh, for a lane that is due: a live lane keeps its percent; a refused or dormant one stays out
         return quota.saved(dormant)
 
     lane_names = LNM.LaneNames(run_lane_names, settings.sala_state_dir)
@@ -49,11 +50,19 @@ def build_cache(settings: Settings) -> USG.UsageCache:
 
 
 async def run(settings: Settings) -> int:
-    err = await build_cache(settings).count()
+    # a view being moved keeps its saved figures: nothing is counted over them. The limits are the cards' (`quota`), and
+    # are still read when only the count (`usage`) is moving
+    cache = build_cache(settings)
+    if "usage" in settings.moving:
+        err = None
+        await cache.quota()
+    else:
+        err = await cache.count()
     if err:
         print(f"sala-web usage count failed: {err}", file=sys.stderr)
         return 1
-    err = await asyncio.to_thread(LD.job, settings)   # the lane cards' week and month record (lanedays.py), after the count
+    # the lane cards' week and month record (lanedays.py), after the count
+    err = None if "spend" in settings.moving else await asyncio.to_thread(LD.job, settings)
     if err:
         print(f"sala-web lane hours failed: {err}", file=sys.stderr)
         return 1

@@ -1425,5 +1425,9 @@ window.SALA_I18N_EN = {
   "v3.choice.from": "{name} is waiting for your choice",
   "v3.pull.refreshing": "Refreshing",
   "v3.pull.kept": "Not refreshed: unsent input is kept",
-  "v3.pull.failed": "Could not refresh"
+  "v3.pull.failed": "Could not refresh",
+  "moving.note": "This view will be back soon. Until then, please ask in a chat.",
+  "moving.again": "It will be updated again soon.",
+  "moving.asOf": "Last figure: {when}",
+  "moving.month": "Month to date"
 };

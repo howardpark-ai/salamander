@@ -219,7 +219,7 @@ function renderWeeks(d) {
   if (w) {
     r = weekRange(w);
     if (!d.resetKnown) r += ` · ${WORDS.unknownReset}`;
-    else if (w.current) r += ` · ${WORDS.resetsIn(untilText(w.end - serverNow(d)))}`;
+    else if (w.current) r += window.SalaMoving?.has("usage") ? "" : ` · ${WORDS.resetsIn(untilText(w.end - serverNow(d)))}`;
     else r += ` · ${WORDS.closed}`;
   }
   $u("#us-range").textContent = r;
@@ -327,6 +327,7 @@ function render() {
   const note = $u("#us-note");
   if (!note) return;
   const d = D();
+  window.SalaMoving?.usage(d, d && d.generated ? fmtDay(kstDay(d.generated)) + " " + kstClock(d.generated) + " KST" : "");   // the tab's days are KST
   note.textContent = errStr(uc.error) || (d && d.error) || (uc.pending && !d ? WORDS.pending : uc.noCount && !d ? WORDS.noCount : "");
   note.classList.toggle("error", !!(uc.error || (d && d.error)));
   renderViews();
