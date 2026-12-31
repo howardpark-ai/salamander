@@ -10,7 +10,7 @@ check is held at 390 x 844 and 1280 x 800 where it has a width, in the light and
     draws a ring;
   - the number of what waits in chat (the front agent's unread replies; the served chat's one row is among them) is on the Chat entry, with Advanced on or
     off; while the front agent is open nothing is unread and only that row is counted; the folded icon rail draws none;
-  - the Overview's Agents table is the way to another session, on a phone too; the bar and the line over its replies name it, and Chat brings the daily
+  - the Agents page's table is the way to another session, on a phone too; the bar and the line over its replies name it, and Chat brings the daily
     look back;
   - Advanced off: the sidebar is there (docked on a desktop, the drawer on a phone), and the switch in it brings what Advanced gates and takes it away
     again, in place, twice;
@@ -44,7 +44,7 @@ def thread_has(browser, text: str) -> bool:
 
 
 def go_to(browser, size, name: str) -> None:
-    """A tap on Chat or Overview: the bar's tab on a phone (the drawer has no such row), the sidebar's entry on a desktop."""
+    """A tap on Chat or Usage: the bar's tab on a phone (the drawer has no such row), the sidebar's entry on a desktop."""
     press(browser, f"#v3-tab-{name}" if size == PHONE else f"#v3-go-{name}")
 
 
@@ -69,9 +69,9 @@ def test_the_sidebar_lists_no_session(served, browser, monkeypatch, size):
     assert got["blocks"] == ["side-head", "v3-side-scroll", "v3-side-foot"], got
     inner = browser.evaluate(f"[...document.getElementById('v3-side-scroll').children].filter({SHOWN}).map((e) => e.id)")
     assert inner == ["v3-sec-search", "v3-screens-top", "v3-screens", "v3-waits"], inner
-    assert got["entries"] == ["v3-go-chat", "v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"], got
-    if size == PHONE:   # the bar keeps Chat and Overview too: the drawer holds the whole menu
-        assert browser.evaluate(f"[...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((e) => e.id)") == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs"], "the bar holds Chat, Overview and Jobs"
+    assert got["entries"] == ["v3-go-chat", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"], got
+    if size == PHONE:   # the bar keeps Chat and Usage too: the drawer holds the whole menu
+        assert browser.evaluate(f"[...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((e) => e.id)") == ["v3-tab-chat", "v3-tab-usage", "v3-tab-jobs"], "the bar holds Chat, Usage and Jobs"
     assert got["sessionLinks"] == 0 and got["old"] == 0 and "peer-" not in got["text"] and "Ada" not in got["text"], got
 
 
@@ -83,7 +83,7 @@ FIELD = r"""(() => {
   const lum = (s) => rgb(s).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((t, x, i) => t + x * [0.2126, 0.7152, 0.0722][i], 0);
   const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
   const field = q('#v3-sec-search .v3-search'), input = q('#side-q'), style = getComputedStyle(field), ground = style.backgroundColor, side = getComputedStyle(q('#sidebar')).backgroundColor;
-  // on a phone Chat and Overview are the tab bar's: the drawer's entries are Pages (Advanced) or none; with none the field is measured against the entries' column (8 px in from the sidebar's left, 9 from its right, as Pages is) and the head
+  // on a phone Chat and Usage are the tab bar's: the drawer's entries are Pages (Advanced) or none; with none the field is measured against the entries' column (8 px in from the sidebar's left, 9 from its right, as Pages is) and the head
   const entries = [...document.querySelectorAll('#v3-screens-top .v3-nav')].filter(shown), word = document.createRange(), lead = entries[0], lead_ic = lead && lead.querySelector('.v3-ic'), lead_lbl = lead && lead.querySelector('.v3-lbl'), sb = box(q('#sidebar'));
   if (lead_lbl) word.selectNodeContents(lead_lbl);
   const prev = box(q('#sidebar .side-head')).b;
@@ -185,9 +185,11 @@ def test_the_folded_icon_rail_draws_no_count_and_its_icons_stay_in_place(served,
 
 # ── another session ──────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
-def test_the_overview_is_the_way_to_another_session_and_chat_brings_the_daily_look_back(served, browser, monkeypatch, size):
+def test_the_agents_page_is_the_way_to_another_session_and_chat_brings_the_daily_look_back(served, browser, monkeypatch, size):
     rail_at(browser, served, monkeypatch, size)
-    go_to(browser, size, "overview")
+    if size == PHONE:   # the bar has no Agents tab for an admin: the drawer row is the way there
+        open_drawer(browser)
+    press(browser, "#v3-go-agents")
     link = "document.querySelector('#overview-pane #sp-table a[href$=\"s/peer-1\"]')"
     assert wait_for(browser, f"!!{link}", 20.0), browser.evaluate("[location.href, document.body.className]")
     assert browser.evaluate(f"!!document.querySelector('#overview-pane #sp-table a[href$=\"s/{NAME}\"]')"), "the front agent's session is listed too"

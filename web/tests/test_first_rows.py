@@ -52,7 +52,7 @@ def test_the_page_is_asked_for_again_and_answered_304_while_it_is_the_same(env, 
     assert env["client"].get(path, headers={"If-None-Match": 'W/"of-before"'}).status_code == 200
 
 
-@pytest.mark.parametrize("path, advanced", [("/", True), ("/usage", True), ("/jobs/some-job", True), ("/overview", False)])
+@pytest.mark.parametrize("path, advanced", [("/", True), ("/usage", True), ("/jobs/some-job", True), ("/usage", False)])
 def test_a_page_with_no_list_of_rows_is_as_before(env, path, advanced):
     save_prefs(env, v3Advanced=advanced)
     page = env["client"].get(path)

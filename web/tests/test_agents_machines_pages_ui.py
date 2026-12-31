@@ -1,12 +1,14 @@
-"""The Agents page (/agents), the Machines page (/machines) and the Overview (/overview), each a page of its own, in a
+"""The Agents page (/agents), the Machines page (/machines) and the Usage page (/usage), each a page of its own, in a
 headless Chromium (skipped when none is installed; GitHub CI runs it).
 
 What is held, at 1280 and 390 px: each page has its own title and its own menu row, marked as the current one, and no
-tab bar; the Agents page has the table and, for an account with a Usage analysis, no lane cards; the Overview has the
-lane cards and the Usage analysis; an old link (#sessions, /list, /sessions) lands on the Agents page. An account with
-no Usage analysis (not an admin) has no Overview row, /overview sends it to the Agents page, and it has no lane cards
-there (they are an admin's), with Advanced on and off. With Advanced off the owner has no Agents row and /agents
-sends him to the Overview.
+tab bar; the Agents page has the table and, for an account with a Usage analysis, no lane cards; the Usage page has the
+lane cards and the analysis, and is the phone's bottom tab. There is no Overview row or tab: /overview and #overview are
+the Usage page's old addresses, and an old link to the list (#sessions, /list, /sessions) lands on the Agents page. An
+account with no Usage analysis (not an admin) has no Usage row, /overview sends it to the Agents page, and it has
+no lane
+cards there (they are an admin's), with Advanced on and off. With Advanced off the owner has no Agents row and /agents
+sends him to the Usage page.
 
 What a wrong answer costs: a saved link opens another page, or an account loses a page it had or gains one it had
 not. All names are invented."""
@@ -48,6 +50,10 @@ def page_is(browser, **want) -> None:
     assert wait_for(browser, held, 20.0), got()
 
 
+GONE_IDS = ("v3-go-overview", "v3-tab-overview", "term-go-overview")
+GONE = " && ".join(f"!document.getElementById('{i}')" for i in GONE_IDS)
+
+
 @pytest.mark.parametrize("size", SIZES)
 def test_an_admin_has_three_pages_each_with_its_title_and_menu_row(signed, size):
     page = signed(ADMIN, size, path="/sessions/agents", ready=f"!!{PANE}")
@@ -56,10 +62,18 @@ def test_an_admin_has_three_pages_each_with_its_title_and_menu_row(signed, size)
     page.evaluate("go('#machines'); ''")
     page_is(page, path="/machines", title="Machines", current=["v3-go-machines"], tabbar=False, cards=False,
             table=False, machines=True, usage=False, wide=True)
-    page.evaluate("go('#overview'); ''")
-    page_is(page, path="/overview", title="Overview", current=["v3-go-overview"], tabbar=False, cards=True,
-            table=False, machines=False, usage=True, wide=True)
     page.evaluate("go('#usage'); ''")
+    page_is(page, path="/usage", title="Usage", current=["v3-go-usage"], tabbar=False, cards=True, table=False,
+            machines=False, usage=True, wide=True)
+    assert page.evaluate(GONE)
+    assert page.evaluate("document.querySelector('#v3-tab-usage').getAttribute('href').endsWith('usage')")
+    if size == PHONE:
+        assert page.evaluate("document.querySelector('#v3-tab-usage').getAttribute('aria-current')") == "page"
+
+
+@pytest.mark.parametrize("path", ["/sessions/overview", "/sessions/usage#overview", "/sessions/agents#overview"])
+def test_an_old_overview_address_lands_on_the_usage_page(signed, path):
+    page = signed(ADMIN, path=path, ready=f"!!{PANE}")
     page_is(page, path="/usage", title="Usage", current=["v3-go-usage"], cards=True, usage=True)
 
 
@@ -77,14 +91,13 @@ def test_an_account_with_no_usage_analysis_goes_from_overview_to_agents_without_
             machines=False, wide=True)
     rows = ROWS if size == DESKTOP else "[...document.querySelectorAll('#v3-screens .v3-nav')].map((a) => a.id)"
     assert page.evaluate(rows)[:2] == ["v3-go-agents", "v3-go-jobs"]
-    assert page.evaluate("document.getElementById('v3-go-overview') === null")
-    assert page.evaluate("!!document.getElementById('v3-tab-agents')")
-    assert page.evaluate("!document.getElementById('v3-tab-overview')")
+    assert page.evaluate(f"{GONE} && !document.getElementById('v3-go-usage')")
+    assert page.evaluate("!!document.getElementById('v3-tab-agents') && !document.getElementById('v3-tab-usage')")
 
 
-def test_with_advanced_off_the_owner_has_no_agents_row_and_the_address_sends_to_the_overview(signed):
+def test_with_advanced_off_the_owner_has_no_agents_row_and_the_address_sends_to_usage(signed):
     page = signed(ADMIN, path="/sessions/agents", advanced=False, ready=f"!!{PANE}")
-    page_is(page, path="/overview", title="Overview", current=["v3-go-overview"], cards=True, table=False, usage=True)
+    page_is(page, path="/usage", title="Usage", current=["v3-go-usage"], cards=True, table=False, usage=True)
     assert page.evaluate("document.getElementById('v3-go-agents') === null")
 
 
@@ -93,3 +106,4 @@ def test_the_korean_menu_and_title_say_agents(signed):
     page.evaluate("SalaI18n.setLang('ko'); ''")
     page_is(page, title=KO["ui.ov.agents"])
     assert page.evaluate("document.querySelector('#v3-go-agents .v3-lbl').textContent") == KO["ui.ov.agents"]
+    assert page.evaluate("document.querySelector('#v3-go-usage .v3-lbl').textContent") == KO["v3.menu.usage"]

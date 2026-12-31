@@ -232,8 +232,9 @@ the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `ses
 `restore`, `select`, `stream:open`, `stream:opened`, `stream:first-event`, `stream:reset` (count, bytes),
 `history:rendered` (count, bytes, ms), `history:painted`, `overview:rows` and `jobs:rows` (the list's first rows on screen,
 before the scripts that work it when they are drawn early, *The first rows come before the scripts* under *Deploying*),
-`overview:painted` (the Overview's list drawn from an answer by the page's scripts, so its controls work; with Advanced off,
-when its usage figures are), `jobs:painted` (the same of the Jobs table), `stream:append`, `version` (the server's and the page's),
+`overview:painted` (the Agents page's list drawn from an answer by the page's scripts, so its controls work),
+`usage:painted` (the Usage page's figures drawn), `jobs:painted` (the same of the Jobs table), `stream:append`,
+`version` (the server's and the page's),
 `reload` with its cause (`auto`, `banner`, `menu`, `overview`, `late`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
 stays in the page.
@@ -243,8 +244,9 @@ ms of the first of each load step above (`at`), their counts and bytes, the navi
 worker controls the page, the page's resources as totals (count, fetched, bytes, slowest) and its long tasks, the page the launch
 opened (`page`: a route name such as `chat`, `board` or `session`), `device` (`phone` or `desktop`, by the window's width) and
 `headless` (the browser is a headless one, so a check or a lab run). No address, query, session or item name or id, title or page
-text. Sent when the page is shown (`history:painted`; on the Overview and Jobs pages their own `overview:painted` or
-`jobs:painted`), when the page is hidden or left, or after 60 s (`why`). With the flag on, the full recorder runs instead.
+text. Sent when the page is shown (`history:painted`; on the Agents, Usage and Jobs pages their own
+`overview:painted`, `usage:painted` or `jobs:painted`), when the page is hidden or left, or after 60 s (`why`). With
+the flag on, the full recorder runs instead.
 
 A person's loads and check renders: a render through `sala view-door` writes no record at all, because the door forwards GET
 and HEAD only and the record is a POST. A test or a lab server writes to its own state directory. A headless browser pointed at

@@ -55,10 +55,10 @@ OPEN_DRAWER = (b'<script id="view-door-drawer">(() => {\n'
                b'};\n'
                b'})();</script>')
 
-# The pages the door refuses. Each is the same HTML sala-web serves for every view; the door fetches it at /overview (a listed page), never at the refused
+# The pages the door refuses. Each is the same HTML sala-web serves for every view; the door fetches it at /usage (a listed page), never at the refused
 # address, and the page's script draws the view its address names.
 PAGES = tuple(re.compile(p) for p in (r"/(?:machines|harness|new|side|search|find)", r"/lane/" + SEG, r"/jobs/" + SEG, r"/jobs/" + SEG + r"/on/" + SEG, SHELL_DRAWER))
-SHELL = "/overview"
+SHELL = "/usage"
 
 
 def is_page(path: str) -> bool:

@@ -405,12 +405,12 @@ def test_a_tap_on_the_phone_bars_jobs_tab_opens_the_page(served, browser, monkey
     open_at(browser, served, monkeypatch, "/", PHONE, "light", scripts=[stub_for(GAPS)], ready="")
     assert wait_for(browser, "document.getElementById('v3-tab-jobs') !== null", 20.0), "the bar has a Jobs tab"
     ids = browser.evaluate("[...document.querySelectorAll('#v3-tabs > *')].map((e) => e.id)")
-    assert ids[:3] == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs"], ids
+    assert ids[:3] == ["v3-tab-chat", "v3-tab-usage", "v3-tab-jobs"], ids
     assert browser.evaluate("document.getElementById('v3-tab-jobs').getAttribute('aria-current')") is None
     browser.evaluate("document.getElementById('v3-tab-jobs').click(); ''")
     assert wait_for(browser, GAPS_UP, 20.0), browser.evaluate("document.body.className + ' ' + location.href")
     assert browser.evaluate("document.getElementById('v3-tab-jobs').getAttribute('aria-current')") == "page"
-    assert browser.evaluate("document.getElementById('v3-tab-overview').getAttribute('aria-current')") is None
+    assert browser.evaluate("document.getElementById('v3-tab-usage').getAttribute('aria-current')") is None
     assert browser.evaluate(NO_SIDEWAYS)
 
 

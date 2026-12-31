@@ -42,7 +42,7 @@ def test_chat_leads_into_the_session_s_own_view(served, browser, monkeypatch, si
 def test_chat_with_no_session_set_ends_on_the_main_page(served, browser, monkeypatch, size):
     open_page(browser, served, monkeypatch, size, None, chat=None, hash_="chat", ready=False)
     assert wait_for(browser, "typeof loadSessions === 'function' && document.readyState === 'complete'", 15.0)
-    assert browser.evaluate("location.pathname") in ("/", "/overview") and not browser.evaluate("location.hash")
+    assert browser.evaluate("location.pathname") in ("/", "/usage") and not browser.evaluate("location.hash")
     assert browser.evaluate("document.querySelector('#chat-strip').hidden") is True
     assert browser.evaluate("document.body.classList.contains('chat-session')") is False
 

@@ -35,7 +35,7 @@ WORDS = """
   const a = (s, n) => (document.querySelector(s) || { getAttribute: () => null }).getAttribute(n);
   return {
     lang: document.documentElement.lang,
-    machines: t("#v3-go-machines .v3-lbl"), overview: t("#v3-go-overview .v3-lbl"),   // the row's word: its count is another element
+    machines: t("#v3-go-machines .v3-lbl"), overview: t("#v3-go-usage .v3-lbl"),   // the row's word: its count is another element
     searchPh: a("#side-q", "placeholder"), sendLabel: a("#send", "aria-label"),
     composerPh: (document.querySelector("#composer .cm-placeholder") || {}).textContent,
     langLabels: [...document.querySelectorAll(".side-lang [data-lang]")].map((b) => b.textContent),
@@ -64,7 +64,7 @@ def test_the_page_starts_in_english_with_the_control_showing_it(served, browser,
     open_page(served, browser)
     w = browser.evaluate(WORDS)
     assert w["lang"] == "en"
-    assert w["machines"] == "Machines" and w["overview"] == "Overview"
+    assert w["machines"] == "Machines" and w["overview"] == "Usage"
     assert w["langLabels"] == ["EN", "KO"], w
     assert w["searchPh"] == "Search" and w["sendLabel"] == "Send"
     assert w["langPressed"] == ["en:true", "ko:false"], w
@@ -164,7 +164,7 @@ def test_a_choice_saved_on_the_server_is_the_language_from_the_first_paint(serve
     assert langs and langs[0] == "ko", f"the first document the server sent was not in Korean: {langs}"
     assert set(langs) == {"ko"}, f"the page showed another language before it settled: {langs}"
     browser.wait_ready(CHAT_READY)
-    assert wait_until(browser, "document.querySelector('#v3-go-overview') && /[" + chr(0xAC00) + "-" + chr(0xD7A3) + "]/.test(document.querySelector('#v3-go-overview').textContent)")
+    assert wait_until(browser, "document.querySelector('#v3-go-usage') && /[" + chr(0xAC00) + "-" + chr(0xD7A3) + "]/.test(document.querySelector('#v3-go-usage').textContent)")
     assert browser.evaluate("document.querySelector('.side-lang [data-lang=ko]').getAttribute('aria-pressed')") == "true"
 
 

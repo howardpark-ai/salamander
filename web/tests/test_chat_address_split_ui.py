@@ -24,7 +24,7 @@ APP = " salaapp/0.5.2"
 CHAT_DELAY_S = 1.5   # api/chat answers late, as from a far busy machine: the page has opened its address by then
 TOLD = re.compile(rb'data-chat-session="([^"@]*)@[^"]*"')
 HERE_SAVED = f"#s={NAME}%40vm-a"
-PAGES = ("/", "/chat", "/overview")   # pages the page server draws (split.py); /s/ and /api/ are the data server's
+PAGES = ("/", "/chat", "/usage")   # pages the page server draws (split.py); /s/ and /api/ are the data server's
 # every address the page writes, in order
 ADDRESSES = """(() => { window.__addresses = [];
   for (const name of ['pushState', 'replaceState']) {
@@ -164,7 +164,7 @@ def test_a_tap_on_the_chat_tab_opens_chat(page, apps, monkeypatch, tmp_path, dat
     if not data_told:
         data_server_not_told(apps, monkeypatch, tmp_path)
     advanced(here, False)
-    launch(browser, url, "/overview")
+    launch(browser, url, "/usage")
     until(browser, f"typeof state !== 'undefined' && state.byName.has({json.dumps(AWAY)}) && "
                    "!!document.querySelector('#v3-tab-chat')")
     # api/chat may not have answered yet (CHAT_DELAY_S): the tab leads to the chat view in this page all the same
@@ -195,7 +195,7 @@ def test_a_phone_browser_still_reopens_another_saved_view(page):
     browser, url, _ = page
     launch(browser, url, "/", saved="#overview")
     until(browser, "document.body.classList.contains('overview-open')")
-    assert browser.evaluate("location.pathname") == "/overview"
+    assert browser.evaluate("location.pathname") == "/usage"
 
 
 def test_the_chat_session_s_own_address_is_still_its_plain_view_with_advanced_on(page):

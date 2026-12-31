@@ -2,7 +2,7 @@
 test_v3_tabs.py and test_v3_rail.py.
 
 Held, with a board address given (SALA_BOARD_URL), at 1280 x 800 unless said, in the light and the dark scheme:
-  - the menu, top to bottom: Search, Chat, the Board group (Open items, Closed, then Projects and Canvas, greyed for a board that answers nothing), then the Sessions group (Overview,
+  - the menu, top to bottom: Search, Chat, the Board group (Open items, Closed, then Projects and Canvas, greyed for a board that answers nothing), then the Sessions group (Agents,
     Schedules and Machines with Advanced on, Usage), the two groups each under a small heading; the same order open, folded and in the 390 px drawer;
   - a click on a Board row follows the row's address, under the board's own address; Open items opens the board's /open page;
   - the folded rail shows icons only, each with its name as aria-label and no native title; a pointer click on a row follows its link (the name beside an icon: test_v3_rail_tip_ui.py);
@@ -25,7 +25,7 @@ from helpers_v3_rail_ui import SHOWN, open_drawer, press, rail_at, reap  # noqa:
 BOARD = "https://board.example.test"
 # the Board group's two links (with this board Projects and Canvas are greyed spans, not links: test_v3_board_links_ui.py, test_v3_board_menu_ui.py)
 BOARD_ROWS = [("open", "Open items", "/open"), ("done", "Closed", "/closed")]
-SESSION_ROWS = ["v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"]
+SESSION_ROWS = ["v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"]
 # a pointer tap: a click with a detail, as a finger or a mouse gives (a script's .click() and a key press have none)
 TAP = "((s) => { document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); return true; })"
 # what the menu shows, top to bottom: the search box (open) or icon (folded), then every row in the order the page draws them
@@ -101,7 +101,7 @@ def test_a_click_on_a_folded_row_under_the_mouse_follows_its_link(served, browse
     press(browser, "#v3-side-fold")
     assert wait_for(browser, "document.documentElement.getAttribute('data-v3-side') === 'folded'", 5.0)
     center = "((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })"
-    for sel in ("#v3-go-overview", "#v3-go-usage", "#v3-go-machines"):
+    for sel in ("#v3-go-agents", "#v3-go-usage", "#v3-go-machines"):
         want = browser.evaluate(f"(() => {{ const u = new URL(document.querySelector({json.dumps(sel)}).href); return u.pathname + u.search + u.hash; }})()")
         assert want != browser.evaluate("location.pathname + location.search + location.hash"), sel
         x, y = browser.evaluate(f"{center}({json.dumps(sel)})")
@@ -116,7 +116,7 @@ def test_a_click_on_a_folded_row_under_the_mouse_follows_its_link(served, browse
 def test_at_390_the_menu_button_opens_the_drawer_with_all_the_groups(served, browser, monkeypatch, scheme):
     menu_at(browser, served, monkeypatch, PHONE, scheme)
     assert not browser.evaluate(SHOWN + "(document.getElementById('sidebar'))"), "shut at first"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].map((a) => a.id)") == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs", "v3-tab-board"], "the bar keeps its tabs"
+    assert browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].map((a) => a.id)") == ["v3-tab-chat", "v3-tab-usage", "v3-tab-jobs", "v3-tab-board"], "the bar keeps its tabs"
     open_drawer(browser)
     got = browser.evaluate(GROUPS)
     assert got["ids"] == ["v3-screens-top", "v3-board-group", "v3-screens"] and got["heads"] == ["Board", "Sessions"], got
@@ -130,7 +130,7 @@ def test_with_no_board_address_the_board_group_is_not_drawn(served, browser, mon
     got = browser.evaluate(GROUPS)
     assert got["ids"] == ["v3-screens-top", "v3-screens"] and got["heads"] == [] and got["board"] == [], got
     assert browser.evaluate("!document.getElementById('v3-board-group') && !document.querySelector('[id^=v3-board-]')")
-    assert got["sessions"][:1] == ["v3-go-overview"], got
+    assert got["sessions"][:1] == ["v3-go-agents"], got
 
 
 LINKS = """(() => [...document.querySelectorAll('#sidebar a[href], #v3-tabs a[href], #v3-bar a[href]')].map((a) => [a.id, new URL(a.href, location.href).origin, location.origin]))()"""

@@ -126,7 +126,7 @@ def test_under_a_path_prefix_the_addresses_stay_inside_it(prefixed, served, brow
     assert browser.evaluate(AT) == f"{PREFIX}/s/{NAME}"
     browser.reload(CHAT_READY)
     browser.evaluate("document.querySelector('#side-ovw').click(); ''")
-    until(browser, f"location.pathname === '{PREFIX}/overview' && document.body.classList.contains('overview-open')")
+    until(browser, f"location.pathname === '{PREFIX}/usage' && document.body.classList.contains('overview-open')")
     browser.reload("document.body.classList.contains('overview-open')")
     browser.evaluate("window.__stale = true; ''")
     browser.open(f"{root}/#s={NAME}")

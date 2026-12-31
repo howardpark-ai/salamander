@@ -119,7 +119,7 @@ def back_leaves(browser) -> None:
 
 def test_back_walks_the_tabs_and_leaves_from_the_first_screen(phone):
     to_board(phone)
-    tap(phone, "#v3-tab-overview")
+    tap(phone, "#v3-tab-usage")
     until(phone, "document.body.classList.contains('overview-open')")
     back_to(phone, BOARD_SHOWN)
     back_to(phone, CHAT_SHOWN)

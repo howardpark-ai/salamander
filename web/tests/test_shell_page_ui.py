@@ -63,7 +63,7 @@ def test_the_old_address_lands_on_the_terminal_in_the_site_s_own_frame(fronted, 
         1] * 0.6, got
 
     browser.evaluate("go('#sessions'); ''")
-    assert wait_for(browser, "location.pathname === '/overview' && !document.querySelector('#termpage-pane iframe')")
+    assert wait_for(browser, "location.pathname === '/usage' && !document.querySelector('#termpage-pane iframe')")
     browser.evaluate("history.back(); ''")
     assert wait_for(browser, f"location.pathname === '/shell' && ({TTY}).endsWith('?arg=demo%20one')",
         30.0), browser.evaluate(AT)
