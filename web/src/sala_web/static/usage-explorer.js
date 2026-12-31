@@ -132,7 +132,7 @@ function renderControls(d) {
   let range = "";
   if (d && ex.cmp !== "week") {
     const wk = (ex.data[+ex.f.week] || d).weeks[+ex.f.week];
-    if (wk) range = weekRange(d, wk) + (!d.resetKnown ? ` · ${W.unknownReset}` : wk.current ? ` · ${W.resetsIn(K.untilText(wk.end - serverNow(d)))}` : ` · ${W.closed}`);
+    if (wk) range = weekRange(d, wk) + (!d.resetKnown ? ` · ${W.unknownReset}` : wk.current ? (window.SalaMoving?.has("usage") ? "" : ` · ${W.resetsIn(K.untilText(wk.end - serverNow(d)))}`) : ` · ${W.closed}`);
   }
   $x("#ex-ctl").innerHTML = `<div class="ex-row"><span class="us-lbl">${X.compare}</span>${seg("ex-cmp", X.compare, DIMS(), ex.cmp, "c")}</div>`
     + `<div class="ex-ab">${picker("a")}${picker("b")}</div>`
@@ -209,7 +209,8 @@ async function loadReplies() {
       R.status = "loading";
       if (R.tries++ < POLL_MAX && ex.active) R.timer = setTimeout(() => loadReplies(), POLL_MS);
     } else if (d.noCount) {   // no count has been made yet (the replies come from a count's saved records): say so, Reload makes one
-      R.tries = 0; R.data = { local: () => W.noCount }; R.status = "error";
+      const moving = window.SalaMoving?.has("usage");   // no saved replies came here: the sentence, which is no error
+      R.tries = 0; R.data = { local: () => (moving ? tl("moving.note") : W.noCount) }; R.status = moving ? "moving" : "error";
     } else {
       R.tries = 0; R.data = d; R.status = d.error ? "error" : "ok";
     }
@@ -229,7 +230,7 @@ function renderReplies() {
   };
   let body = "";
   if (R.status === "loading" && !R.data) body = `<p class="ex-rmsg">${X.loadingReplies}</p>`;
-  else if (R.status === "error" || (R.data && (R.data.error || R.data.local))) body = `<p class="ex-rmsg error">${esc((R.data && (R.data.local ? R.data.local() : R.data.error)) || tl("usx.err.repliesShort"))}</p>`;
+  else if (R.status === "error" || (R.data && (R.data.error || R.data.local))) body = `<p class="ex-rmsg${R.status === "moving" ? "" : " error"}">${esc((R.data && (R.data.local ? R.data.local() : R.data.error)) || tl("usx.err.repliesShort"))}</p>`;
   else if (R.data) {
     const d = R.data, flat = flatSet();
     const head = `<div class="ex-rsum">${tl("usx.sum", { count: `<b class="us-num">${SalaI18n.number(d.total)}</b>`, amount: `<b class="us-num">${usd(d.usd)}</b>` })}${d.capped ? ` · ${esc(X.showing(d.shown, d.total))}` : ""}</div>`;

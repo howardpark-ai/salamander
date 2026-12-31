@@ -1,11 +1,13 @@
 """The outbox core, moved out of app.py's create_app: what keeps a message sent from a page until the session has taken it (the release, track and tick logic).
 
-`outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back)` returns
+`outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s,
+give_up_s, pulled_back, lost_after)` returns
 `(session_named, view, readiness, release, track, box_kept, box_emptied, pump_name, outbox_loop)`: the nine that create_app's routes, `_enqueue` and the lifespan
 still use (`_session_named`, `_view`, `_readiness`, `_release`, `_track`, `_box_kept`, `_box_emptied`, `_pump_name`, `outbox_loop`). `_outcome`, `_hold` and `_pump_all`
 moved with them and stay inside this function, as they were inside create_app. The helpers of create_app that other routes also use stay there and
 are passed in under their old names: `_live_and_sleeping`, `_own_pane`, `upload_path`, and the send core's `_send_locked` and `NOT_SUBMITTED` (sendcore.py).
-`tick_s`, `gap_s`, `give_up_s` and `pulled_back` are getters that return app.py's OUTBOX_TICK, OUTBOX_GAP, OUTBOX_GIVE_UP and PULLED_BACK at each use, so a test that
+`tick_s`, `gap_s`, `give_up_s`, `pulled_back` and `lost_after` are getters that return app.py's OUTBOX_TICK, OUTBOX_GAP,
+OUTBOX_GIVE_UP, PULLED_BACK and OUTBOX_LOST_AFTER at each use, so a test that
 sets one on `app` still takes effect. `st` is the shared state (outbox, send_locks, pump_locks, last_sent, track_seen, outbox_kick, shutting_down); no lock, cache
 or event is made here. The code moved as it was, except for the constants that are read through the getters.
 """
@@ -33,7 +35,8 @@ from .config import chat_session
 REFUSED_TRIES = 5      # how often a message the pane's box did not take (no Enter pressed) is typed before it is failed
 
 
-def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back):
+def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s,
+                give_up_s, pulled_back, lost_after):
     async def _session_named(ref: str) -> S.Session | None:
         """The session a request names: by its registry id or a unique id prefix (sessionref.find), by its name, or by an old name (the one session
         that had it; two that share an old name match none). The session's list is moved under its id here, once (Outbox.adopt_for)."""
@@ -302,9 +305,69 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 st.outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="", sentAt=None, pid=None, procStart=None, resent=True, pasted=False)
                 log.info("outbox: a message was lost with the session's process; held to be sent again")
 
+    idle_since: dict[str, float] = {}      # a list's key -> when its session, with a queued message, was seen idle
+
+    def _reads_back(text: str) -> bool:
+        """Whether the transcript reader gives a line of these words back as the owner's, whole: it cuts a long one and
+        takes one that opens with a tag for the CLI's own, so their absence says nothing."""
+        block = TR._user_text_block(text.replace("\t", "    "))
+        return block is None or (block["kind"] == "text" and not block["truncated"])
+
+    async def _missing(key: str, s: S.Session | None) -> None:
+        """A queued message the transcript still does not show after the session has been idle `lost_after` s is failed
+        with its text (why "unsure"), and never typed again by sala: nothing proves it did not arrive. `_track` goes on
+        looking for it (OB.unsettled). Left alone: a slash command, for many write no line, and a message whose line
+        can not be read back (_reads_back). "shell" is idle too: the turn is over and a background shell runs."""
+        queued = sorted((e for e in st.outbox.entries(key) if e["state"] == OB.QUEUED and e.get("sentAt")),
+                        key=lambda e: e["sentAt"])
+        if not queued or s is None or s.sleeping or s.status not in ("idle", "shell"):
+            idle_since.pop(key, None)
+            return
+        now = time.monotonic()
+        if now - idle_since.setdefault(key, now) < lost_after():
+            return
+        sent_by = int((time.time() - lost_after()) * 1000)
+        chat = SR.is_ref(s, chat_session())      # there a slash is typed as words (slashesc), so it has its line
+        due = [e for e in queued if e["sentAt"] <= sent_by and (chat or not slashesc.is_slash(e["text"]))
+               and _reads_back(e["text"])]
+        if not due:
+            return
+        idle_since[key] = now - max(lost_after() - 10.0, 0.0)      # one left waiting: looked at again in 10 s
+        since = due[0]["sentAt"] - OB.SLACK_MS
+        path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
+        if path is None:
+            return
+        # read afresh and back to the oldest: `_track` looks further back only once for each message
+        msgs = await run_in_threadpool(OB.read_messages_since, path, s.session_id, since)
+        for sid in {e.get("sessionId") for e in due} - {s.session_id, "", None}:      # typed before a /clear
+            old = TR.transcript_path(settings.projects_dir, s.cwd, sid)
+            if old is not None:
+                msgs += await run_in_threadpool(OB.read_messages_since, old, sid, since)
+        took = set(OB.delivered_ids(queued, OB.rows_from_messages(msgs)))
+        ops = []      # the queue is looked at only while the registry itself does not say idle
+        if s.raw_status != "idle":
+            ops = await run_in_threadpool(OB.read_ops, path, since, OB.TAKE_BACK_MAX_BYTES)
+        for e in due:
+            cur = st.outbox.get(key, e["id"])
+            if cur is None or cur["state"] != OB.QUEUED:
+                continue
+            if e["id"] in took:
+                st.outbox.update(key, e["id"], state=OB.DELIVERED, error="", why=None)
+                continue
+            after = e["sentAt"] - OB.SLACK_MS
+            held = OB.queue_items([o for o in ops if o["ts"] >= after])      # empty for a session at rest
+            if OB.blank_queued(ops, after) or OB.norm_text(e["text"]) in held:
+                continue
+            st.outbox.update(key, e["id"], state=OB.FAILED, reason=None, detail="", pasted=False, why="unsure",
+                             error="the session went idle and its transcript does not show this message; "
+                                   "it may or may not have arrived")
+            log.info("outbox: %s: a queued message missing from an idle session's transcript is failed, text kept",
+                     key)
+
     async def _pump_name(name: str, s: S.Session | None) -> None:
         async with st.pump_locks.setdefault(name, asyncio.Lock()):
             await _track(name, s)
+            await _missing(name, s)
             await _release(name, s)
 
     async def _pump_all() -> None:

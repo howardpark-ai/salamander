@@ -59,6 +59,7 @@ class AppState:
         self.roles = S.RolesCache(settings)
         self.roster = S.RosterCache(settings)
         self.models = TR.ModelCache()
+        self.modes = TR.ModelCache(TR.latest_permission_mode)
         # which front agents have a reply the owner has not opened yet (unread.py): the sidebar's orange count
         self.read_state = UR.ReadState(settings.state_dir / UR.FILE_NAME, settings.projects_dir, store_root=settings.sala_state_dir)
         self.catalogs = S.CatalogCache()  # each claude binary's model catalog, scanned once: resolves a bare --model alias
@@ -72,8 +73,13 @@ class AppState:
         self.bedrock_counts = BK.LaneCounts(settings.state_dir)   # the bedrock lane card's counts as AWS gives them (CloudWatch, the same credential)
         self.bedrock_key = BK.BedrockCard(settings.state_dir)   # the temporary Bedrock key card (bedrockcard.py): off unless SALA_BEDROCK_SM_CARD
         # the Usage analysis tab (usage.py): every reply on this machine at list prices, by week, day, lane, model, project, agent and folder
+        async def limits() -> list:   # a count's limit figures; with `quota` moving the saved ones, nothing asked
+            if "quota" in settings.moving:
+                return self.quota.saved(dormant_lanes())
+            return await self.quota.get(dormant_lanes())
+
         self.usage = USG.UsageCache(settings, lambda: S.read_live_sessions(settings), lane_table, self.lane_names.rows,
-                                    lambda: self.quota.get(dormant_lanes()))
+                                    limits)
         self.lane_hours = LD.Record(settings.state_dir / LD.HOURS_FILE)   # the aws lanes' dollars per hour, written by the daily job (lanedays.py)
         # the board items of every live session: one round of client-API reads per period, served from the cache
         self.board = B.BoardCache(settings.stackshot_token, settings.stackshot_url, settings.stackshot_web,
@@ -116,6 +122,7 @@ class AppState:
         self.open_rate = RN.Rate()
         self.schedules = SCH.SchedulesCache(runs_dir=settings.sala_state_dir / "job-runs")
         self.search_gate = asyncio.Semaphore(search_parallel)
+        self.archive_gate = asyncio.Semaphore(1)   # the retired chats' part of a search, beside those slots
         self.keylog = KL.KeyLog(settings.state_dir / KL.FILE_NAME)
         self.debug_logs = {"timing": DL.DebugLog(settings.state_dir / TD.LOG_NAME)}
         self.debug_lock = asyncio.Lock()

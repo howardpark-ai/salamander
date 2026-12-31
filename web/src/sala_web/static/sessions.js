@@ -1266,8 +1266,11 @@ function stripTitle() {
   if (!b) return;   // none for an account that is no admin (v3-advanced.js)
   b.title = tl(b.getAttribute("aria-expanded") === "true" ? "ov.strip.hide" : "ov.strip.show");
 }
+// what views-moving.js takes from this file for a moving view's cards
+const movingKit = { when: (d) => dayWords(d.toISOString()) + " " + zoneTime.format(d) + " " + zoneLabel(d), limitLabel, usd: usdEst, spendLanes: SPEND_LANES, quotaLanes: PLACEHOLDER_LANES };
 function drawCards() {
   if (sp.laneDrag) { sp.laneRedraw = true; return; }   // never swap the cards under a finger that is dragging one
+  window.SalaMoving?.cards(sp, movingKit);
   const ranked = [...sp.qcards, ...(sp.ccard ? [sp.ccard] : []), ...sp.scards, ...(sp.bcard ? [sp.bcard] : [])].sort((a, b) => cardRank(a) - cardRank(b));
   const saved = laneOrderPref();
   const cards = saved.length ? inOrder(ranked, saved, cardLane) : ranked;
@@ -1400,6 +1403,9 @@ function laneRecord(l) {
 // the lane's usage, drawn by the card's own helpers from the card's own answers
 function laneUsage(l) {
   const id = l.id;
+  if (window.SalaMoving?.has("lanes")) return [];
+  const moving = window.SalaMoving?.laneUsage(isApiLane(id) ? "api" : id, sp, movingKit);
+  if (moving) return moving;
   if (isApiLane(id)) {   // the card, then the table of the usage priced at list prices for want of a rate (when there is any)
     const c = sp.credit || { pending: true };
     return [creditCard(c, { billing: true, known: l.state, plan: true, page: true }), unratedCard(c)].filter(Boolean);

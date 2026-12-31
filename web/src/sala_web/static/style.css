@@ -299,6 +299,10 @@ body.peer-view #composer > :not(#jump):not(#peer-band), body.peer-view .tabs { d
 .peer-text, .peer-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .peer-fold summary { cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
 .peer-cut { color: var(--muted); font-size: 12px; }
+.peer-older { display: block; margin: 0 auto 12px; }
+.ref-conv { color: var(--accent); }
+.se-note { color: var(--muted); }
+.ref-quiet { color: var(--muted); font-size: 12px; }
 #sleep-band { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--hover); color: var(--text); font-size: 13px; }
 #sleep-band[hidden] { display: none; }
@@ -1061,6 +1065,7 @@ a.ns-chip { display: inline-flex; align-items: center; text-decoration: none; }
 .ns-note:empty { display: none; }
 .ns-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
 .ns-grid > label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ns-field[hidden], .ns-role[hidden], .ns-grid > label[hidden] { display: none; }   /* a start in another machine takes fewer fields */
 .ns-more > summary { cursor: pointer; padding: 4px 0; list-style: none; display: flex; align-items: baseline; gap: 8px; }
 .ns-more > summary::-webkit-details-marker { display: none; }
 .ns-more > summary::before { content: "\25B8"; color: var(--faint); flex: none; }
@@ -1295,7 +1300,6 @@ body.shell-dragging .shell-term iframe { pointer-events: none; }
 .top-tools .shell-btn[aria-expanded="true"] { background: none; color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
 .top-tools .shell-label { display: inline; }
 
-/* a session of another machine: the machine's name in the one tag's pill (above), on its row and in the header;
-   no Shell (it is this machine's) */
+/* a session of another machine: the machine's name in the one tag's pill (above), on its row and in the header */
 .hosttag { margin-left: 8px; white-space: nowrap; }
-body.remote-session #shell-btn { display: none; }
+html[data-shell-host][data-admin="0"] #shell-btn { display: none; }   /* a linked machine's shell is the admin's */

@@ -166,6 +166,6 @@ const SalaPeers = (() => {
 
   // once app.js is in (a redraw calls into it), and only where the server says there is something to ask for
   addEventListener("DOMContentLoaded", () => { if (document.documentElement.dataset.peers) list(); });
-  return { isKey, rows, errors, show, leave, paintHead };
+  return { isKey, rows, errors, show, leave, paintHead, messageNode };
 })();
 window.SalaPeers = SalaPeers;
