@@ -184,6 +184,13 @@ class Owner:
         email = self.account.email_of(cookie)
         return email.lower() if email else None
 
+    def verified_address(self, request: Request) -> str:
+        """The address this server verified on `request`, fit for a header; "" for none: no identity, or an emergency session, which stands without one. Blocking."""
+        if self.emergency_session(request):
+            return ""
+        email = self.email_of(request) or ""
+        return email if email.isascii() and EMAIL_RE.fullmatch(email) else ""
+
     def emergency_session(self, request: Request) -> bool:
         if self.emergency is not None and self.emergency(request.headers.get("cookie")):
             return True
