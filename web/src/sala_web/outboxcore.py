@@ -70,6 +70,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         except T.TmuxError:
             return "tmux", ""
         probe = await MB.fill(settings, s.pid, "", "insert")
+        if window := T.window_card(captured):
+            return "window", window["title"]
         if (probe is not None and probe.refusal == "dialog") or T.overlay(captured):
             return "dialog", ""
         state, box_text = T.input_box(captured)
@@ -94,6 +96,8 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             return ("key" if body.get("dialogAnswer") else "ok"), None, "", ""
         if isinstance(body.get("boxText"), str):
             return "hold", "draft", body["boxText"], err
+        if body.get("why") == "window":
+            return "hold", "window", str(body.get("window") or ""), err
         if body.get("noInputBox"):
             return "hold", "noInput", "", err
         if err.startswith("a dialog is open in the pane"):

@@ -16,6 +16,7 @@ Not covered here: every string (test_i18n.py checks the tables against the marku
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -23,6 +24,7 @@ import urllib.request
 
 from conftest import CHAT_READY, NAME
 from helpers_i18n_browser import choose, open_page, settle, wait_until
+from sala_web import tmuxio as T
 
 HANGUL = re.compile("[" + chr(0xAC00) + "-" + chr(0xD7A3) + "]")
 
@@ -175,10 +177,12 @@ VIEWS = {"chat": "0", "shell": "document.querySelector('#shell-btn').click()", "
          "machines": "location.hash = '#machines'", "new": "location.hash = '#new'", "search": "location.hash = '#search'"}
 
 
-def test_the_markup_apply_never_overwrites_a_text_that_script_painted(served, browser, advanced):
+def test_the_markup_apply_never_overwrites_a_text_that_script_painted(served, browser, advanced, monkeypatch):
     """The first apply of the markup runs when the document finishes loading; the header's name, the shell button's tooltip (the host
     arrives with api/config) and the like are painted by script. If such an element carried data-i18n*, whichever ran second would win.
     So an element that script paints has no data-i18n* in the markup, and a fresh apply must change nothing on any view."""
+    # the Shell view posts api/shell/open, which would start a tmux server and a shell that nothing ends
+    monkeypatch.setattr(T, "ensure_shell_session", lambda _settings: asyncio.sleep(0, False))
     open_page(served, browser)
     assert wait_until(browser, "typeof state !== 'undefined' && state.host")
     for lang in ("en", "ko"):

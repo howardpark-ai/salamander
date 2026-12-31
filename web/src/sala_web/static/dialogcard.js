@@ -31,6 +31,7 @@
     notLive: "app.st.card.why.notLive", noPane: "app.st.card.why.noPane", paneMoved: "app.st.card.why.paneMoved",
     noQuestion: "app.st.card.why.noQuestion", severalAnswers: "app.st.card.why.severalAnswers", notAnOption: "app.st.card.why.notAnOption",
     focusStuck: "app.st.card.why.focusStuck", oneAnswer: "app.st.card.why.oneAnswer", picksNotOptions: "app.st.card.why.picksNotOptions",
+    windowOnlyClose: "app.st.card.why.windowOnlyClose",
     questionGone: "app.st.card.why.questionGone", choicesNotSet: "app.st.card.why.choicesNotSet", rowUnreachable: "app.st.card.why.rowUnreachable",
     tmux: "app.st.card.why.tmux", badText: "app.st.card.why.badText", noTextRow: "app.st.card.why.noTextRow",
     notSubmitted: "app.st.card.why.notSubmitted",
@@ -41,13 +42,16 @@
 
   async function answer(body) {
     if (cur.busy || !cur.card) return false;
+    const shut = cur.card.kind === "window";
     cur.busy = true;
     cur.node.classList.add("q-busy");
     for (const b of cur.node.querySelectorAll("button, input")) b.disabled = true;
     let res;
     try { res = await post({ expect: cur.card.text, ...body }); } catch { res = { ok: false, status: 0 }; }
     cur.busy = false;
-    if (res.ok) setStatus(() => tl("app.st.cardSent"), "ok");
+    const said = !shut ? "app.st.cardSent" : res.d && res.d.other ? "app.st.windowOther" : "app.st.windowClosed";
+    if (res.ok) setStatus(() => tl(said), "ok");
+    else if (res.d && res.d.code === "windowStays") setStatus(() => tl("app.st.windowStays"), "error");
     else if (res.d && res.d.changed) setStatus(() => tl("app.st.cardChanged"), "error");
     else setStatus(() => tl("app.st.cardFail", { why: whyNot(res.status, res.d) }), "error");
     cur.sig = "";   // drawn again from what the pane shows now
@@ -75,7 +79,8 @@
     if (!s.host) return null;
     const card = cur.pid === s.pid ? cur.card : null, then = begun.get(s.pid), word = text.trim();
     const key = /^([1-9]|esc)$/i.test(word);
-    const takes = (c) => !!c && (key || !!c.free);
+    // a window with no numbered options takes "esc" alone: other words go the usual way and wait for it to close
+    const takes = (c) => !!c && (c.kind === "window" ? word.toLowerCase() === "esc" : key || !!c.free);
     if (!takes(card) && !takes(then)) return null;
     if (!card || !then || card.text !== then.text) {
       setStatus(() => tl("app.st.cardMoved"), "error");
@@ -90,7 +95,23 @@
     return answer(body).then((ok) => { if (ok) begun.delete(s.pid); return ok; });
   }
 
+  // a window with no numbered options: its words and one button, Escape. Nothing else it offers gets a button (it could start a scan or change settings)
+  function drawWindow(card) {
+    const node = mk("div", "q-card q-window");
+    node.setAttribute("role", "group");
+    const title = card.title || tl("app.st.windowTitle");   // the server names none when it can not tell the window's own
+    node.setAttribute("aria-label", title);
+    node.append(mk("div", "q-title", title));
+    if (card.body) node.append(mk("div", "q-body", card.body));
+    node.append(mk("div", "q-hint", tl("app.st.windowHint")));
+    const close = mk("button", "q-send q-close", tl("app.st.windowClose")); close.type = "button";
+    close.addEventListener("click", () => answer({ key: "esc" }));
+    node.append(kids(mk("div", "q-foot"), close));
+    return node;
+  }
+
   function draw(card) {
+    if (card.kind === "window") return drawWindow(card);
     const multi = card.kind === "multi";
     const node = mk("div", "q-card" + (multi ? " q-multi" : ""));
     node.setAttribute("role", "group");
