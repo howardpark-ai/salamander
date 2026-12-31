@@ -6,9 +6,9 @@ Read ONLY when the New session page asks (GET api/board-items); nothing here or 
 GET <server>/client/items-batch?key=<names> with this machine's token as a bearer, takes every live session (at most
 BATCH_MAX names a request); a server without that route (404) is asked GET <server>/client/items?key=<name> once per
 session instead. Either way one request is unanswered at a time, and the answer is cached (swr.py): the last good one is
-served at once, one round of reads runs at a time (a second asker waits on it or reuses it), a new round starts only when
-asked and the last is `period` old, and it is kept under the state dir as text only (ids, subjects, needs, urls; never
-the token).
+served at once, one round of reads runs at a time (a second asker waits on it or reuses it), a new round starts only
+when asked and the last is `period` old, and it is kept under the state dir as text only (ids, subjects, needs, urls;
+never the token).
 
 "Waiting on the owner" is an item whose needs lists "decision" and which is not held: stackshot parks a held item (on
 hold, or after another item) out of his queue ("an item waiting on him is never held", its server.py). "external" in
@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from . import accesstoken as AT
 from . import swr as SWR
@@ -202,9 +202,9 @@ def lang_path(path: Path | None, lang: object) -> Path | None:
     return path.with_name(f"{path.stem}-ko{path.suffix}") if path is not None and lang == "ko" else path
 
 
-def _get(url: str, token: str, path: str) -> object:
-    """One GET of a client route (blocking). Raises Unauthorized on 401 and 403, RuntimeError otherwise, with a message that
-    carries neither the token nor the URL; an HTTP status is raised as HttpError."""
+def _get(url: str, token: str, path: str) -> Any:
+    """One GET of a client route (blocking). Raises Unauthorized on 401 and 403, RuntimeError otherwise, with a message
+    that carries neither the token nor the URL; an HTTP status is raised as HttpError."""
     req = urllib.request.Request(f"{url}{path}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
     AT.add(req)
     try:
@@ -233,8 +233,8 @@ def fetch_items(url: str, token: str, key: str, locale: str = "en") -> dict:
 
 
 def fetch_batch(url: str, token: str, names: list[str], locale: str = "en") -> dict:
-    """GET /client/items-batch?key=<a>,<b> (blocking): {"items": {name: what fetch_items answers for it}, "taken": epoch}. Each
-    name is percent-encoded on its own, so a comma in one cannot split it. NoBatch when the server has no such route."""
+    """GET /client/items-batch?key=<a>,<b> (blocking): {"items": {name: what fetch_items answers for it}, "taken": epoch}.
+    Each name is percent-encoded on its own, so a comma in one cannot split it. NoBatch when the server has no such route."""
     query = "key=" + ",".join(urllib.parse.quote(n, safe="") for n in names)
     if locale == "ko":
         query += "&" + urllib.parse.urlencode(locale_query(locale))
@@ -391,8 +391,8 @@ async def _in_daemon_thread(fn, *args):
 
 
 async def _ask(fetch, lang: object, *args):
-    """One read in a thread. A read the server has not answered (StillWorking) is waited out until ASK_TIMEOUT after it was
-    sent, so the next one does not pile on it; any unexpected error becomes a RuntimeError naming its type only."""
+    """One read in a thread. A read the server has not answered (StillWorking) is waited out until ASK_TIMEOUT after it
+    was sent, so the next one does not pile on it; any unexpected error becomes a RuntimeError naming its type only."""
     sent = asyncio.get_running_loop().time()
     try:
         return await _in_daemon_thread(read_in, fetch, lang, *args)
@@ -406,13 +406,13 @@ async def _ask(fetch, lang: object, *args):
 
 
 class BoardCache:
-    """Every live session's items, read only when `get` is called: served at once from the last good answer (kept in memory
-    and in a file under the state dir, so a restart has it too) and, once that is `period` old, read again in one round.
-    One round runs at a time, whatever the language, with one request unanswered at a time; a caller that asks while it
-    runs shares it. A read the server has not answered (StillWorking) is waited out until ASK_TIMEOUT after it was sent.
-    A session whose read fails keeps its last answer while the others are refreshed; a round in which nothing could be
-    read keeps everything, adds an error and is retried after a period. The file holds the items as text (ids, subjects,
-    needs, urls), never the token. `peek` gives the kept answer and reads nothing.
+    """Every live session's items, read only when `get` is called: served at once from the last good answer (kept in
+    memory and in a file under the state dir, so a restart has it too) and, once that is `period` old, read again in one
+    round. One round runs at a time, whatever the language, with one request unanswered at a time; a caller that asks
+    while it runs shares it. A read the server has not answered (StillWorking) is waited out until ASK_TIMEOUT after it
+    was sent. A session whose read fails keeps its last answer while the others are refreshed; a round in which nothing
+    could be read keeps everything, adds an error and is retried after a period. The file holds the items as text (ids,
+    subjects, needs, urls), never the token. `peek` gives the kept answer and reads nothing.
 
     A round asks `batch` for all the names; a server without that route is asked `fetch` once per session. A caller that
     gives its own `fetch` and no `batch` gets `fetch` alone.
@@ -450,7 +450,8 @@ class BoardCache:
         return self._swr_ko
 
     async def get(self, names: list[str], lang: str = "en", wait: bool = False) -> dict:
-        """The kept answer, a round started when one is due and none runs. `wait`: a running round is waited for, WAIT_MAX at most."""
+        """The kept answer, a round started when one is due and none runs. `wait`: a running round is waited for,
+        WAIT_MAX at most."""
         names = list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
         swr = self._for(lang)
         out = swr.serve(lambda: self._refresh(names, lang, swr))

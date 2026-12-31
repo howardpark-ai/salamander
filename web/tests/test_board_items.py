@@ -1,7 +1,7 @@
 """GET /api/board-items: each live session's open stackshot items, read from stackshot's client API with this
-machine's token, only when the route is asked: served at once from the last good answer and read again once it is a period
-old (swr.py, one round at a time, one request unanswered at a time: a batch read, else one per session), kept under the
-state dir as text only.
+machine's token, only when the route is asked: served at once from the last good answer and read again once it is a
+period old (swr.py, one round at a time, one request unanswered at a time: a batch read, else one per session),
+kept under the state dir as text only.
 
 What is held here: the parse (waiting = needs lists "decision" and the item is not held; held passed through; the item
 page's address from the shown id), the cache (answered at once, one round per TTL however many pages ask, a restart
@@ -554,7 +554,8 @@ class _Reply:
 
 
 def _server(monkeypatch, batch_status=None):
-    """urlopen answering both reads from ANSWERS; `batch_status["code"]` makes the batch route answer that HTTP status."""
+    """urlopen answering both reads from ANSWERS; `batch_status["code"]` makes the batch route answer that HTTP
+    status."""
     seen = []
 
     def urlopen(req, timeout):

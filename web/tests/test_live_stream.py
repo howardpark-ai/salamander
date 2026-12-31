@@ -531,7 +531,8 @@ def test_a_stream_ends_when_its_reader_stops_being_the_owner(live, monkeypatch, 
 def test_an_answer_the_guard_held_back_is_sent_when_its_topic_is_allowed_again(live, monkeypatch):
     monkeypatch.setattr(RS, "GUARD_S", 3600.0)     # only the check made before an answer goes is left
     on, real = [True], RS.card_on
-    monkeypatch.setattr(RS, "CARD_SWITCH", {**RS.CARD_SWITCH, "config": "DEMO_CONFIG_SWITCH"})   # a switch the test can turn
+    # a switch the test can turn
+    monkeypatch.setattr(RS, "CARD_SWITCH", {**RS.CARD_SWITCH, "config": "DEMO_CONFIG_SWITCH"})
     monkeypatch.setattr(RS, "card_on", lambda name: on[0] if name == "DEMO_CONFIG_SWITCH" else real(name))
     stream = live.open(watch="config")
     opened(stream, "config")

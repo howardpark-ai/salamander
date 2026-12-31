@@ -6,8 +6,8 @@ removed, because open items are read on the board, not on this page. What is hel
 carry no trace of them; with a board that answers items for the open session, the title bar has no such button, the page
 has no sheet and no scrim, the Agents table has no count; the sidebar rows still carry no board count (the
 unread reply count is there); and the one reader of the data that stays, the New session page's board item picker, still lists the
-items of the live sessions. The page asks for the board only when the New session page is opened, one ask at a time, and on no timer. The server side
-(api/board-items, board.py): test_board_items.py.
+items of the live sessions. The page asks for the board only when the New session page is opened, one ask at a time,
+and on no timer. The server side (api/board-items, board.py): test_board_items.py.
 
 This module is also the shared harness of the browser tests: `stub` (api/sessions, api/overview and api/board-items as fixed
 answers installed before the page loads), `open_page`, `wait_for`, `CONTRAST`, and the fake sessions. Runs in a
@@ -187,7 +187,8 @@ def test_the_board_is_asked_only_as_the_new_session_page_opens_and_once_while_an
     browser.wait_ready(CHAT_READY)
     browser.evaluate("SalaLive.serving = () => false; window.__advance(600000); ''")
     time.sleep(0.5)
-    assert browser.evaluate("window.__boardCalls") == 0   # a session's view asks for none: not with the load, not on any timer
+    # a session's view asks for none: not with the load, not on any timer
+    assert browser.evaluate("window.__boardCalls") == 0
     browser.evaluate("go('#side='); ''")
     assert wait_for(browser, "window.__boardCalls === 1")
     click(browser, "#sd-item-pick .ns-sum")

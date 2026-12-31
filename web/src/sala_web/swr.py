@@ -168,10 +168,11 @@ class Revalidating:
         self.start(refresh)
         await asyncio.wait([self._task])
 
-    async def settled(self, timeout: float) -> None:
-        """Wait for the refresh that runs, `timeout` seconds at most; starts none and cancels none."""
-        if self.running:
-            await asyncio.wait([self._task], timeout=timeout)
+    async def settled(self, seconds: float) -> None:
+        """Wait for the refresh that runs, `seconds` seconds at most; starts none and cancels none."""
+        task = self._task
+        if task is not None and not task.done():
+            await asyncio.wait([task], timeout=seconds)
 
     def reload(self) -> None:
         """Read the answer file again, because another process wrote a newer one. A refresh running here is left alone, and a file that
