@@ -919,3 +919,19 @@ def test_a_vm_s_chat_row_cannot_send_the_page_to_another_machine():
     got = asyncio.run(Front._as_here(None, request, "/api/chat/session", peer, {"sessions": [far]}))
     assert got["sessions"] == [
         {"name": "ada", "chat": True, "pid": PID, "host": "vm-a", "tag": "vm-a", "chatHere": True}]
+
+
+def test_the_vm_chat_s_link_cards_are_made_here_from_its_words(hostile, here, monkeypatch):
+    """The other machine's cards are never taken: its reply's links get cards made here, by this page's address."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    words = f"see https://testserver/mockup/7 and https://claude.ai/code/artifact/abc, not {BAD}"
+    theirs = [{"kind": "artifact", "url": "javascript:alert(1)", "title": "theirs"}]
+    hostile.body = json.dumps({"session": "ada", "cards": {"u1": theirs}, "messages": [
+        {"uuid": "u1", "role": "assistant", "cards": theirs, "blocks": [{"kind": "text", "text": words}]},
+        {"uuid": "u2", "role": "user", "cards": theirs, "blocks": [{"kind": "text", "text": words}]}]}).encode()
+    got = here.get("/api/chat/thread").json()
+    mine = [{"kind": "mockup", "url": "/mockup/7", "n": 7, "title": ""},
+            {"kind": "artifact", "url": "https://claude.ai/code/artifact/abc", "title": ""}]
+    assert got["cards"] == {"u1": mine}
+    assert [m.get("cards") for m in got["messages"]] == [mine, None]

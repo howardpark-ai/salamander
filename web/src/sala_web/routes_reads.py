@@ -25,6 +25,7 @@ from . import jobruns as JR
 from . import lanedays as LD
 from . import machines as MCH
 from . import peers as PR
+from . import scopes as SC
 from . import sessionref as SR
 from . import sessions as S
 from . import spawn as SP
@@ -38,7 +39,7 @@ from .config import sala_setting
 from . import movedaway as MA
 from . import moving as MV
 from . import outbox as OB
-from .peer_guard import is_peer, read_only
+from .peer_guard import chat_on, is_peer, read_only
 
 log = logging.getLogger("sala_web.routes_reads")
 
@@ -166,8 +167,8 @@ def add_modes(doc: dict, projects_dir: Path, modes: TR.ModelCache) -> None:
 
 
 def with_remote(doc: dict, rows: list[dict], errors: dict[str, str]) -> dict:
-    """The list with other machines' sessions: one more scope per host, each row with `host`; `hostErrors` names a host
-    whose list cannot be read and the word for why."""
+    """The list with other machines' sessions, each row with `host`: one with a project stands in that project's group,
+    one without in one more scope per host. `hostErrors` names a host whose list cannot be read and the word for why."""
     local, rows = one_of_each([s for g in doc["groups"] for s in g["sessions"]], rows)
     stays = {s["sessionId"] for s in local}
     scopes, groups = [], []
@@ -176,14 +177,45 @@ def with_remote(doc: dict, rows: list[dict], errors: dict[str, str]) -> dict:
                   if (kept := [s for s in g["sessions"] if s["sessionId"] in stays]) or not g["sessions"]]
         if inside or not sc["groups"]:
             scopes.append({**sc, "groups": inside})
-            groups += inside
-    for name in sorted({r["host"] for r in rows}):
-        inside = [r for r in rows if r["host"] == name]
+    scopes = _into_projects(scopes, [r for r in rows if r.get("project")])
+    groups = [g for sc in scopes for g in sc["groups"]]
+    loose = [r for r in rows if not r.get("project")]
+    for name in sorted({r["host"] for r in loose}):
+        inside = [r for r in loose if r["host"] == name]
         title = inside[0].get("tag") or name   # the machine's label; the key keeps its name
         group = {"key": f"host:{name}", "title": title, "scope": f"host:{name}", "sessions": inside}
         scopes.append({"key": f"host:{name}", "title": title, "host": name, "groups": [group]})
         groups.append(group)
     return {**doc, "scopes": scopes, "groups": groups, **({"hostErrors": errors} if errors else {})}
+
+
+def _into_projects(scopes: list[dict], rows: list[dict]) -> list[dict]:
+    """`scopes` with `rows` in their projects' groups, a group or scope made where this machine has none, ordered as
+    sessions.group_sessions orders them. `scopes` itself is not changed: the list behind it is kept and served again."""
+    def order(sessions: list[dict]) -> list[dict]:
+        return sorted(sessions, key=lambda s: (S.ROLE_ORDER.get(s.get("role") or "", 2), s["name"].lower()))
+
+    far: dict[str, list[dict]] = {}
+    for r in rows:
+        far.setdefault(r["project"], []).append(r)
+    out = []
+    for sc in scopes:
+        inside = [{**g, "sessions": order([*g["sessions"], *far.pop(g["key"])])} if g.get("key") in far else g
+                  for g in sc["groups"]]
+        out.append({**sc, "groups": inside})
+    for key, members in far.items():   # a project with no session here
+        members = order(members)
+        counts = [S.session_scope(r["name"]) for r in members]
+        scope = max(counts, key=counts.count)   # the first of the most frequent, as sessions._project_scope
+        group = {"key": key, "title": S.project_title(key, scope), "scope": scope, "sessions": members}
+        found = next((sc for sc in out if sc["key"] == scope), None)
+        if found is None:
+            rank = [*SC.names(), S.OTHER_SCOPE, S.UNREGISTERED]
+            at = next((i for i, sc in enumerate(out) if sc["key"] not in rank[:rank.index(scope) + 1]), len(out))
+            out.insert(at, {"key": scope, "title": scope, "groups": [group]})
+        else:
+            found["groups"] = sorted([*found["groups"], group], key=lambda g: (g["title"].lower(), g["key"]))
+    return out
 
 
 def with_remote_overview(doc: dict, rows: list[dict], errors: dict[str, str] | None = None) -> dict:
@@ -326,7 +358,9 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
 
 def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, address_rows, owners) -> list[Route]:
     async def list_sessions(request: Request) -> Response:
-        doc = await rows_doc(st, settings, _live_and_sleeping, save=not is_peer(request.scope))
+        # a machine that shows this one's chats holds no sessions: its ask is where an unread count gets a first marker
+        save = not is_peer(request.scope) or (chat_on() and not read_only(request.scope))
+        doc = await rows_doc(st, settings, _live_and_sleeping, save=save)
         if is_peer(request.scope):
             add_facts(doc, await reads["peer_overview"]())
         if read_only(request.scope):
