@@ -76,6 +76,7 @@ from . import routes_jobs
 from . import routes_reads
 from . import routes_send
 from . import routes_shell
+from . import shelllink as SL
 from . import routes_spawn
 from . import routes_stop
 from . import routes_stream
@@ -100,6 +101,8 @@ from . import moving as MV
 from . import peers as PR
 from . import vmhosts as VM
 from . import farterm as FT
+from . import ttyd as TY
+from . import vmtty as VT
 from .front import Front, RefusedWrites
 from .peer_guard import is_peer
 from .prefix_header import PrefixHeader, chat_root_prefix
@@ -126,6 +129,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
+from . import viewsmoving as VMV
 from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, on_stackshot, owner_name, prefix_or, sala_setting
 from .appconst import PAGE_CSP
 from .appconst import (
@@ -280,6 +284,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def lane_configured() -> dict[str, bool | None]:
         """Whether sala's lane table says each AWS lane is set up (status other than "not set up"); {} when it cannot be read."""
+        if "lanes" in settings.moving:   # no sala to ask about lanes: nothing is run here or in the two below
+            return {}
         rc, out, _err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "--json"], LN.TIMEOUT)
         if rc != 0:
             return {}
@@ -288,11 +294,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def lane_table() -> list[dict]:
         """sala's lane table rows (`sala lane --json`), [] when it cannot be read: the Usage analysis tab's billed-or-flat flag per lane."""
+        if "lanes" in settings.moving:
+            return []
         rc, out, _err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "--json"], LN.TIMEOUT)
         return LN.parse_table(out) if rc == 0 else []
 
     async def run_lane_names() -> str | None:
         """`sala lane names --json`: its output, None when sala did not print it (no such command yet, a failure, a timeout)."""
+        if "lanes" in settings.moving:
+            return None
         try:
             rc, out, _err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "names", "--json"], LNM.TIMEOUT)
         except (OSError, TimeoutError):
@@ -384,6 +394,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":
             html = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", html, flags=re.S)
+        # views being moved: the page is told by an attribute and loads their script; with none, neither is there
+        if name == "index.html" and settings.moving:
+            told = f'<html data-moving="{" ".join(sorted(settings.moving))}" '
+            html = re.sub(r"<!--/?moving-->", "", html.replace("<html ", told, 1))
+        else:
+            html = re.sub(r"<!--moving-->.*?<!--/moving-->\n", "", html, flags=re.S)
         # the overview's Get Help chip opens the session SALA_HELP_SESSION names; with none set the chip is not in the page
         # the chip's address is the session's id, never its name (a name is not an address outside Advanced); a session the registry has no row for has none, so no chip
         help_ = help_session()
@@ -473,6 +489,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         raw = request.path_params.get("id", "")
         # the folder is resolved inside the worker too: reading sala's config is a file read, never on the event loop
         text = await run_in_threadpool(lambda: OL.read_log(settings.log_dir or log_dir(), raw))
+        if text is None and "oplog" in settings.moving:   # the log is still where the operation ran
+            return PlainTextResponse(await run_in_threadpool(VMV.sentence, st.prefs_path), headers=OL.HEADERS)
         if text is None:
             return Response("no such log", status_code=404, media_type="text/plain", headers=OL.HEADERS)
         return PlainTextResponse(text, headers=OL.HEADERS)   # text/plain; charset=utf-8
@@ -488,6 +506,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     op_log_app = OpLogApp()
 
+    owners: OW.Owner     # made below, with the sign-in's other parts
+
     async def config_doc() -> dict:
         # shellSession and host name the Shell drawer (sala's SALA_SHELL_SESSION and this machine); timezone (SALA_TZ, "" = the
         # viewer's own zone), tzLabel and tzOffsetMin say which zone every time shown is in (tz.py); brand is the suffix of the
@@ -499,11 +519,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         faces = {n: face_address(n, at) for n, (_, at) in (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).items()}
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
+        linked = await run_in_threadpool(SL.page_config)         # a linked machine's terminals: for_reader, below
         return {"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
                 "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
                 "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
                 "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
-                **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})}
+                **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {}),
+                **linked, **({"noLocalShell": True} if await run_in_threadpool(SL.no_local_shell, settings) else {})}
 
     async def page_version(request: Request) -> Response:
         # the versions of the files THIS server draws the page from: an open page compares them with what it loaded (a SCREEN route, sides.py)
@@ -511,7 +533,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"version": page, "styles": styles}, headers={"Cache-Control": "no-store"})
 
     async def config(request: Request) -> Response:
-        return JSONResponse(await config_doc(), headers={"Cache-Control": "no-store"})
+        doc = await run_in_threadpool(SL.for_reader, await config_doc(), owners, request)
+        return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def avatar(request: Request) -> Response:
         got = (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).get(request.path_params["name"])   # only a file the folders list: the name is never a path
@@ -596,6 +619,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # every file path out of it), and its state from lane-state.tsv. A table sala cannot print is {"record": null,
         # "error"}: the page says so and still shows the rest from the answers it already has
         canonical = LS.norm(lane)
+        if "lanes" in settings.moving:   # sala's lane table is not here: nothing is run, and the page says so
+            return {"lane": canonical, "record": None, "state": None, "error": None}
         rows, error = None, None
         try:
             rc, out, err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "--json"], LN.TIMEOUT)
@@ -830,6 +855,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def tty_auth(request: Request) -> Response:
+        # A member's proxy asks this before every request (contrib/member/Caddyfile). The ttyd behind it is this
+        # machine's shell; a screen server's proxy passes the terminal on to the sessions' machine instead.
+        if (settings.role != SCREEN_ROLE and await run_in_threadpool(SL.no_local_shell, settings)
+                and SL.may_reach_terminal(request.headers.getlist("x-forwarded-uri"))):
+            return _err(403, "this server has no shell of its own", code="noShell")
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     async def put_account_name(request: Request) -> Response:
@@ -983,7 +1013,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/page-version", page_version),
         Route("/api/avatar/{name}", avatar),
         Route("/api/account", api_account),
-        Route("/api/tty-auth", owned(tty_auth)),   # what the proxy asks before it hands /tty/ to ttyd (docs/web-proxy.md)
+        Route("/api/tty-auth", owned(tty_auth)),   # the proxy's question, before ttyd at least (docs/web-proxy.md)
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
         *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads, remote_rows, address_rows, owners),   # the read-only JSON APIs (routes_reads.py)
@@ -1041,6 +1071,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
+        await run_in_threadpool(SL.warn_if_unsaid)
         if screen:   # no loop, no tmux: the sessions' server does that work
             warning = asyncio.create_task(signin_gate.warn_at_start())   # beside the start: getting a pass may take a while
             yield
@@ -1099,7 +1130,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
     role_gate = [Middleware(ScreenOnly)] if screen else []   # before any sign-in or handler (screenrole.py)
     # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after
     # it (access.py)
-    app = _LoggedApp(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
+    tickets = VT.Tickets()   # the one-use tokens of a linked machine's terminal (vmtty.py)
+    app = _LoggedApp(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir), Middleware(VT.Door, settings=settings, owners=owners, collector=collector, tickets=tickets, relays=signin_gate.relays)])
+    app.state.shell_tickets = tickets
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
@@ -1132,6 +1165,8 @@ async def bring_up_shell(settings: Settings) -> None:
     never stops the app. With no tmux server nothing is made (making the session would start a bare server ahead of sala's
     own restore); the full-size page then asks for the session itself (terminal.js, POST api/shell/open)."""
     try:
+        if SL.no_local_shell(settings):
+            return
         if not await asyncio.wait_for(T.server_running(settings), SHELL_START_WAIT):
             return
         await asyncio.wait_for(T.ensure_shell_session(settings), SHELL_START_WAIT)
@@ -1179,7 +1214,8 @@ def main() -> None:
             app.state.shutting_down.set()  # SSE generators return on their next tick (under a second)
             super().handle_exit(sig, frame)
 
-    common = dict(log_level="info", access_log=False, ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S,
+    # ws_max_size: a long paste into a linked terminal is one message; the other sockets bound what they read themselves
+    common = dict(log_level="info", access_log=False, ws_max_size=TY.INPUT_MAX, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S,
                   timeout_keep_alive=KEEP_ALIVE_S)
     fd = _systemd_listen_fd()  # set only when systemd started this process; a manual run uses the socket path
     if fd is not None:

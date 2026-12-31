@@ -74,8 +74,13 @@ class AppState:
         self.bedrock_counts = BK.LaneCounts(settings.state_dir)   # the bedrock lane card's counts as AWS gives them (CloudWatch, the same credential)
         self.bedrock_key = BK.BedrockCard(settings.state_dir)   # the temporary Bedrock key card (bedrockcard.py): off unless SALA_BEDROCK_SM_CARD
         # the Usage analysis tab (usage.py): every reply on this machine at list prices, by week, day, lane, model, project, agent and folder
+        async def limits() -> list:   # a count's limit figures; with `quota` moving the saved ones, nothing asked
+            if "quota" in settings.moving:
+                return self.quota.saved(dormant_lanes())
+            return await self.quota.get(dormant_lanes())
+
         self.usage = USG.UsageCache(settings, lambda: S.read_live_sessions(settings), lane_table, self.lane_names.rows,
-                                    lambda: self.quota.get(dormant_lanes()))
+                                    limits)
         self.lane_hours = LD.Record(settings.state_dir / LD.HOURS_FILE)   # the aws lanes' dollars per hour, written by the daily job (lanedays.py)
         # the board items of every live session: one round of client-API reads per period, served from the cache
         self.board = B.BoardCache(settings.stackshot_token, settings.stackshot_url, settings.stackshot_web,

@@ -469,6 +469,10 @@ A second machine of the same person can read this one's session list and chats w
 
 With `SALA_PEER_SEND=on` the key also serves `POST /api/s/<pid>/send` for plain text (`web/docs/spec/peers.md`, *Typing*); off by default.
 
+With `SALA_PEER_CHAT=on` and `SALA_PEER_SEND=on` the chat key also serves `POST /api/start`: an owner signed in at the asking machine
+starts a session with no agent role here, by name, project, model, lane and effort alone, each checked on this machine; `GET
+/api/start` gives this machine's choices and defaults for those, and a start's state (`web/docs/spec/peers.md`, *Starting a session there*).
+
 A message from another machine may not start with `!`, `/`, `#` or `&`; on a later line those are plain text and refuse nothing. A message
 to the chat session is taken whatever it starts with, and typed so that it is words: this machine decides which session that is. Where this
 machine also serves another one its chats and terminal (`SALA_PEER_CHAT=on`), a message from that page to any other session may start with
@@ -484,6 +488,98 @@ The header alone makes a request a peer request, so it is refused (401) with no 
 or unreadable, and with one that equals the relay's key. A key file is read again when its modification time changes: emptying it switches
 that key off.
 On the key door a request needs the relay's key first, so a peer is not served there.
+
+### A shell from the linked page
+
+A page server that has no sessions of its own can open one linked machine's shell in its Shell drawer. It is the same terminal as the local
+drawer's (ttyd's page: colours, cursor, full-screen programs, resizing, the phone's key row, Open full size); only the connection differs.
+Both switches are off unless set, and they are the drawer's alone. Each goes in that machine's sala config.
+
+**On the session machine** (the one whose shell it is):
+
+- `SALA_PEER_SHELL=on` serves the peer socket `WS /api/shell/tty`, which relays to that machine's own `sala-web-ttyd.service`, attached to
+  its shell session (`SALA_SHELL_SESSION`, default `sala-shell`; letters, digits, `-` and `_`). The session is made when it is missing, and
+  `detach-on-destroy` is turned on for it, so that the terminal ends when the shell exits and never moves on to another session.
+- It is a full shell of that account, so it asks for all of these: a key of `SALA_PEER_KEY_FILE` or `SALA_PEER_KEY_FILE_2` (never the
+  read-only one), `SALA_PEER_CHAT=on`, a signed-in address that is in the owner list and is the one `SALA_PEER_ADMIN_EMAIL` names, a request
+  from loopback, and a served exchange number. With the switch off the address is answered as one the server does not know.
+- `sala-web-ttyd.service` has to run there.
+
+**On the page server:**
+
+- `SALA_SHELL_HOST=<peer name>` makes the Shell drawer open that machine's shell. The name is one of `SALA_VM_CHAT_HOSTS`, over a loopback
+  peer.
+- `sala-web-ttyd.service` has to run there too: it draws the terminal's page (`GET /vm-shell/`), and no page or script of the other machine
+  is ever served. The server needs no tmux. The proxy sends `/vm-shell/` to sala-web like any other address; only `/tty` goes to ttyd.
+- `SALA_PEER_ADMIN_EMAIL` has to be set here too, the same setting name as on the session machine. Only a signed-in admin of this server
+  whose address it names reaches `/vm-shell/`, `/vm-shell/token` and `/vm-shell/ws`, asked at each, and the socket only from the page's own
+  origin. Unset, or another address, those addresses are answered as ones the server does not know, and the page is not told that the
+  feature is there (`/api/config`). A server with no owner list and no board server serves it to nobody.
+- The terminal's page asks for a token before every connect; it is good once, for a minute, for that admin.
+
+**Both:** typing needs `SALA_PEER_SEND=on` on both machines; without it the terminal is read only. The key, the address and the switches are
+asked again before every message that reaches the terminal and every few seconds while it is open. Each open and close is logged with the
+time, the machine and the signed-in address, never a key pressed or the screen.
+
+A linked terminal is closed wherever the page server ends its own web terminals: an owner's **Sign out** or **Switch account** on any
+browser or device, the board server's no, and the end of an emergency session. All of them close, whoever opened them, and a token or a
+connection from before that opens nothing. As with a local terminal, a browser that is still signed in can then open a new one.
+
+The terminal can set the reader's clipboard (tmux's copy) and never read it, and sets it only while it is in front: seen, focused, the
+drawer open. The server replaces the other machine's terminal preferences with its own. One message to the terminal, a paste for one,
+carries at most 1 MiB; a longer one ends the connection. Scrolling back with the wheel or a finger is tmux's: it works where that account's
+`~/.tmux.conf` has `set -g mouse on`, which sala does not set.
+
+Closing the terminal, or losing the connection, leaves the shell running. tmux keeps a window at the size of the last client that was on
+it, so the session machine notes each window's size before the terminal attaches and puts it back, with the window's own `window-size`
+setting, once no client is left on the session. It cannot do so if sala-web itself is stopped while a terminal is open, and it does not for
+a window made, or another session switched to, from inside the terminal.
+
+### A session's terminal from the linked page
+
+The Terminal view of a linked machine's session is text alone. Switched on for that machine, it is the full terminal a local session has
+(ttyd's page, attached to the session's tmux session as a local one is, no key or mouse setting changed); only the connection differs.
+These switches are separate from the drawer's, and either feature can be on alone.
+
+- **On the session machine:** `SALA_PEER_TERMINAL=on` serves the peer socket `WS /api/session/tty/{sid}`. The caller names a session id and
+  nothing else: the machine looks it up in its own session list and finds the tmux session itself; an id it does not have is refused before
+  anything connects. It asks what `SALA_PEER_SHELL` asks (above), and `sala-web-ttyd.service` has to run.
+- **On the page server:** `SALA_VM_TERMINAL_HOSTS=<peer name>[,<peer name>]` names the machines it applies to, each also one of
+  `SALA_VM_CHAT_HOSTS`, over a loopback peer; a machine added later is not included by itself. `sala-web-ttyd.service` has to run. The
+  addresses are `GET /vm-term/{host}/{sid}/`, `GET /vm-term/{host}/{sid}/token` and `WS /vm-term/{host}/{sid}/ws`, for the signed-in admin
+  whose address `SALA_PEER_ADMIN_EMAIL` names on this server too (above); anyone else keeps the text view. A token is for one admin, one
+  machine and one session.
+
+A terminal attached to a session is a terminal of that account: tmux's own keys reach other windows and sessions, and can start a shell, as
+they can in the local Terminal view. So this switch gives that reach whether or not `SALA_PEER_SHELL` is on.
+
+What is said above of typing (`SALA_PEER_SEND`), the checks while open, the log (which also names the session id), the clipboard, long
+pastes, scrolling back and the window sizes after closing holds here too; closing leaves the session running.
+
+### No shell on the page server
+
+A server that draws the page for other machines holds the page's sign-in and their peer keys, so it gives no terminal into itself. It has
+no shell of its own when any of these holds: `SALA_SHELL_HOST` is set; `SALA_NO_OWN_SESSIONS` is set (any value but `0`, `false`, `off` or
+`no`); or linked machines are configured (`SALA_VM_CHAT_HOSTS`, `SALA_VM_TERMINAL_HOSTS` or `SALA_PEERS_FILE`) and there is no `sala` to run,
+looked for as sala-web runs it. A checkout at `~/salamander` counts as a `sala`, so set `SALA_NO_OWN_SESSIONS=1` on such a server.
+
+With linked machines configured and `SALA_NO_OWN_SESSIONS` unset, sala-web logs one warning when it starts; set it to `0` on a machine
+with sessions of its own to say so.
+
+It then refuses `POST /api/spawn`, `POST /api/start` and `POST /api/wake` for itself (a start or a wake for a linked machine is forwarded),
+`POST /api/shell/open`, `/api/shell/keys` and `/api/shell/keylog`, `GET /api/tty-auth` for the terminal (below), and the peer sockets
+`/api/shell/tty`, `/api/session/tty/{sid}` and `/api/s/{pid}/tty`, and makes no shell session when it starts. The page says that no
+terminal was opened. The linked machines' terminals are not touched.
+
+`sala-web-ttyd.service` still has to run there for them (above): it is a local ttyd behind a unix socket. Do not give it a `/tty` route in
+the proxy. A proxy that does not ask `/api/tty-auth` would hand that ttyd to whoever passes the login.
+
+A proxy may ask `/api/tty-auth` before every request (`contrib/member/Caddyfile` does), so on such a server its answer goes by the address
+the proxy says it is asking about, in `X-Forwarded-Uri` (Caddy's `forward_auth` sets it). The owner gets `204` for a path that cannot be
+`/tty` or below it. It is `403` for `/tty` in any spelling, for any path whose first name starts with `tty` or has a character other than
+ASCII letters, digits and `._~-`, for a path with a `.` or `..` step or not starting with `/`, and for a question with no such header or
+more than one. A proxy other than Caddy has to set the header itself, over anything the client sent, to the address it routes by. A screen
+server (*Screens on one machine, sessions on another*) is not judged this way: the terminal behind its proxy is the sessions' machine's.
 
 ### Two keys
 
@@ -692,7 +788,7 @@ Make it again after an update; do not edit it. It needs Caddy 2.8 or later. What
   machine's name, in `Origin`.
 - **The terminal asks the owner first.** ttyd behind the sessions' listener asks for the key alone, so before `/tty` or `/tty/*` (page,
   assets, websocket) is passed on, this proxy asks the screens' sala-web `GET /api/tty-auth` with the caller's headers, as *Only the owner*,
-  above. Any answer but a yes is what the caller gets (`403` not the owner, `503` no answer from the board server, `401` no identity, or a
+  above. That terminal is not the second machine's own, so a second machine with no shell of its own still says yes. Any answer but a yes is what the caller gets (`403` not the owner, `503` no answer from the board server, `401` no identity, or a
   redirect to the board's sign-in for a page load), and `502` while that sala-web is down.
 - **Sign-out runs on both**, since each holds part of what it ends. The browser's cookies are cleared even when the sessions' side does not
   answer; the call then returns that error.

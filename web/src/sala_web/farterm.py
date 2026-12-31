@@ -20,6 +20,7 @@ from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import sessions as S
+from . import shelllink as SL
 from . import tmuxio as T
 from .config import sala_setting
 from .peer_guard import KEY_FILE_ENVS, WS_POLICY_CLOSE, is_peer, key_matches, peer_owner, send_on
@@ -87,7 +88,7 @@ async def stop(tasks: list[asyncio.Task]) -> None:
 
 def routes(settings) -> list[WebSocketRoute]:
     async def terminal(ws: WebSocket) -> None:
-        if not is_peer(ws.scope):
+        if not is_peer(ws.scope) or await run_in_threadpool(SL.no_local_shell, settings):
             await ws.close(WS_POLICY_CLOSE)
             return
         pid = ws.path_params["pid"]

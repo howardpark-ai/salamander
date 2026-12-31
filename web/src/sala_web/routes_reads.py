@@ -273,6 +273,8 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         return {**doc, "asOf": int(began * 1000), "stale": time.time() - began > OVERVIEW_STALE_S}
 
     async def quota() -> object:
+        if "quota" in settings.moving:   # the last saved figures: nothing is asked of Anthropic or written
+            return {"lanes": st.quota.saved(dormant_lanes())}
         return {"lanes": await st.quota.get(dormant_lanes())}
 
     async def fed_quota() -> object:
@@ -295,7 +297,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         # the API key's spend is the card's figure whether the lane is active or dormant (a dormant lane still shows its
         # period's spend): the same cache and the same Admin API read, at most every 15 minutes (a read of the org's cost report
         # with the admin key, which is not the inference key whose credit ran out); the dormant record is added beside it
-        out = dict(await st.credit.get())
+        out = dict(st.credit.saved() if "spend" in settings.moving else await st.credit.get())
         # sala's record first; else the shared API-credit record (apicredit.py) that a job's refused key call wrote: the lane's
         # sign that the key has no credit, which the watch's record does not get when no pane stopped on it
         d = dormant_lanes().get("api") or AC.refusal()
@@ -306,7 +308,8 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
     async def spend() -> object:
         # the count is from this machine's own transcripts and asks nobody anything, so a dormant lane keeps its figures;
         # its entry only gains "dormant" (a dormant lane the count has not reached yet is just {lane, dormant}: the card says pending)
-        out = st.spend.get()
+        moving = "spend" in settings.moving
+        out = st.spend.saved() if moving else st.spend.get()
         dormant = dormant_lanes()
         lanes = [{**x, "dormant": dormant[x["lane"]]} if x.get("lane") in dormant else x for x in out.get("lanes") or []]
         have = {x.get("lane") for x in lanes}
@@ -325,7 +328,8 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         out["lanes"] = [{**x, **LD.card_periods(record, x["lane"], now_s, reset, weeks, x.get("monthUsd"), out.get("month"))} if x.get("lane") in SPD.LANES else x for x in lanes]
         # the bedrock lane's counts as AWS gives them (bedrockcard.py LaneCounts): asked only when the lane is set up on this machine; the
         # card shows them in place of the transcripts' figures, and says why when it cannot (never a zero for a failed read)
-        counts = st.bedrock_counts.get(reset) if any(x.get("lane") == "bedrock" and x.get("configured") is not False for x in out["lanes"]) else None
+        set_up = any(x.get("lane") == "bedrock" and x.get("configured") is not False for x in out["lanes"])
+        counts = st.bedrock_counts.get(reset) if set_up and not moving else None
         if counts:
             out["lanes"] = [{**x, "aws": counts} if x.get("lane") == "bedrock" else x for x in out["lanes"]]
             if counts.get("refreshing") or counts.get("state") == "pending":
@@ -334,7 +338,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
 
     async def bedrock() -> object:
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
-        return st.bedrock_key.get(weekly_reset())
+        return {"on": False} if "spend" in settings.moving else st.bedrock_key.get(weekly_reset())
 
     st.feed.local = {"quota": quota, "credit": credit, "spend": spend}
     return {"overview": overview, "kept_overview": kept_overview, "peer_overview": peer_overview, "quota": fed_quota,
@@ -369,6 +373,14 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
     async def get_lane_names(request: Request) -> Response:
         return JSONResponse(await st.lane_names.get(), headers={"Cache-Control": "no-store"})
 
+    def recount(request: Request) -> bool:
+        return "usage" not in settings.moving and request.query_params.get("fresh") == "1"
+
+    def saved_usage(week: int, request: Request) -> dict:
+        """The count's answer for a week; while usage is moving its clock is the saved count's own, never this request's."""
+        out = st.usage.get(week, fresh=recount(request))
+        return {**out, "now": out["generated"]} if "usage" in settings.moving and out.get("generated") else out
+
     async def get_usage(request: Request) -> Response:
         # the Usage analysis tab (usage.py): the last saved count at once, whoever asks and however old it is (the daily job, usage_job.py, counts);
         # only ?fresh=1 (the Reload button) starts a count, in a thread; ?week=0|1|2 picks the range
@@ -378,7 +390,7 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
             week = -1
         if week not in range(USG.WEEKS):
             return JSONResponse({"error": "week must be 0, 1 or 2"}, status_code=400, headers={"Cache-Control": "no-store"})
-        return JSONResponse(st.usage.get(week, fresh=request.query_params.get("fresh") == "1"), headers={"Cache-Control": "no-store"})
+        return JSONResponse(saved_usage(week, request), headers={"Cache-Control": "no-store"})
 
     async def get_usage_digest(request: Request) -> Response:
         # the Usage analysis tab's Digest view (usage_digest.py): the week in a few plain sentences written by code from the same saved count as
@@ -389,7 +401,7 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
             week = -1
         if week not in range(USG.WEEKS):
             return JSONResponse({"error": "week must be 0, 1 or 2"}, status_code=400, headers={"Cache-Control": "no-store"})
-        return JSONResponse(USGD.answer(st.usage.get(week, fresh=request.query_params.get("fresh") == "1")), headers={"Cache-Control": "no-store"})
+        return JSONResponse(USGD.answer(saved_usage(week, request)), headers={"Cache-Control": "no-store"})
 
     async def get_usage_replies(request: Request) -> Response:
         # Explorer's drill-down (usage.py, reply_list): the single replies behind a filter, newest first, capped, from the records the last count left in memory
@@ -495,6 +507,8 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
     async def get_harness(request: Request) -> Response:
         # the Harness page (harness.py): one small JSON file another program writes, parsed at each request (in a thread), never
         # cached and never written; a missing or bad file is "ok": false with a reason, still 200
+        if "harness" in settings.moving:
+            return JSONResponse({"ok": False}, headers={"Cache-Control": "no-store"})
         out = await run_in_threadpool(lambda: HX.collect(settings.harness_catalog))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 

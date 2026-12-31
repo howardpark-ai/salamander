@@ -28,6 +28,7 @@ from . import jobrecords as JR
 from . import jobsources as JS
 from . import peers as PR
 from . import schedules as SCH
+from . import viewsmoving as VMV
 from . import vmhosts as VM
 from .apphelpers import _err
 from .peer_guard import is_peer
@@ -66,6 +67,13 @@ def clean_runs(runs: list) -> list[dict]:
     return out
 
 
+class _NoPeer(JB.PeerCache):
+    """In place of jobs.PeerCache while the other machines' lists are not here (SALA_VIEWS_MOVING `jobs`): no ssh."""
+
+    def get(self, fresh: bool = False) -> dict:
+        return {"machine": "", "state": "ok", "jobs": []}
+
+
 def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     peers = JB.PeerCache()
     peer_runs = JB.PeerRuns()
@@ -75,10 +83,15 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     async def get_jobs(request: Request) -> Response:
         # this machine from the last reading of systemd (schedules.py's, served at once) with the switch state read now; the other machine
         # over ssh, read only, kept 30 s; ?fresh=1 asks both again. Windows tasks and a second user's jobs (jobsources.py) are read behind the answer
+        fed = st.feed.jobs()   # SALA_CARD_PEERS jobs=: those peers' rows, and no ssh to a second machine
+        # the feed wins over SALA_VIEWS_MOVING: the fed rows are data this server does hold
+        if "schedules" in settings.moving and not fed:   # this server's own timers are not the jobs: none is read or listed
+            return JSONResponse({"machines": [], "jobs": [], "groups": []}, headers=HEAD)
         fresh = request.query_params.get("fresh") == "1"
         reading = st.schedules.get(fresh=fresh)
-        fed = st.feed.jobs()   # SALA_CARD_PEERS jobs=: those peers' rows, and no ssh to a second machine
-        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh, sources, fed)
+        away = "jobs" in settings.moving and not fed   # the other machines' lists are not here: none is asked
+        theirs, more = (_NoPeer(), None) if away else (peers, sources)
+        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, theirs, fresh, more, fed)
         # one row a job name, each with its board; the page shows the boards of the signed-in user (jobs.py `boards_of`), whatever machine runs a job
         table = SCH.job_boards()
         who = await run_in_threadpool(owners.email_of, request) or ""
@@ -90,7 +103,7 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         if fed:   # a peer's row is under the view and tab its own machine gave it: this one has no job records of it
             placed["jobs"] = [{**{k: v for k, v in r.items() if k not in ("fed", "peer", "there")}, **r.get("fed", {})}
                               for r in placed["jobs"]]
-        return JSONResponse(placed, headers=HEAD)
+        return JSONResponse(VMV.only_here(placed, JB.machine_name()) if away else placed, headers=HEAD)
 
     async def get_cards(request: Request) -> Response:
         # this machine's card numbers for another one (cardfeed.py, cardfields.py): this one address, a bare GET
@@ -281,8 +294,12 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     async def do(request: Request, name: str, action: str, machine: str | None, confirm: bool = False) -> Response:
         """One action on the copy of `name` on `machine` (None: this machine's)."""
         who = await run_in_threadpool(owners.email_of, request) or "owner"
-        if machine is None or machine == JB.machine_name():
-            machine = JB.machine_name()
+        machine = JB.machine_name() if machine is None else machine
+        away = machine != JB.machine_name()
+        moving = "schedules" in settings.moving or (away and "jobs" in settings.moving)
+        if moving and not st.feed.jobs():   # nothing acts on data that is not here; a fed row is here
+            return _err(409, await run_in_threadpool(VMV.sentence, st.prefs_path), code="moving")
+        if not away:
             rc, words = await run_in_threadpool(JB.switch, settings.sala_cmd, name, action, who)
         elif door := await run_in_threadpool(sources.door, machine, name):
             state, rc, words = await run_in_threadpool(JB.peer_act, door[0], action, name, who, None, door[1])

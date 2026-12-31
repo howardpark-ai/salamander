@@ -138,6 +138,7 @@ window.SALA_I18N_EN = {
   "app.ns.noMatch": "No listed project matches.",
   "app.ns.noResult": "no result line",
   "app.ns.noneInScope": "No listed project in this scope yet.",
+  "app.ns.noHost": "no machine can take a new session",
   "app.ns.notQueued": "not queued",
   "app.ns.notStarted": "The session did not start. Try again; if it fails twice, {tell}.",
   "app.ns.op": "Operation {op}",
@@ -371,6 +372,7 @@ window.SALA_I18N_EN = {
   "app.sleeping.why.movedAway": "it runs in {machine} now",
   "app.shell.checkFail": "Could not check the shell: {msg}",
   "app.shell.keyFail": "Key not sent: {msg}",
+  "app.shell.none": "No terminal was opened: this server has no shell of its own, or its settings could not be read.",
   "app.shell.noName": "the server did not name the shell session",
   "app.shell.startFail": "Could not start the shell: {msg}",
   "app.shell.titleOn": "Shell on {host}",
@@ -494,6 +496,7 @@ window.SALA_I18N_EN = {
   "chat.answer.tapFailed": "That did not go through. Nothing was sent. Try again.",
   "chat.answer.tapOther": "Something else",
   "chat.answer.tapRec": "recommended",
+  "chat.answer.tapRefused": "This card can't be answered here, so nothing was sent. Answer it on the board with the link below.",
   "chat.answer.tapSend": "Send",
   "chat.answer.tapStale": "The question changed, so nothing was sent. The current one is below.",
   "chat.ask.how": "To answer, send an option's number here or use the Terminal tab. To answer in your own words, send esc first, then your message.",
@@ -986,6 +989,8 @@ window.SALA_I18N_EN = {
   "ui.ns.filterPh": "Type to filter, or the name of a new project",
   "ui.ns.sessionHint": "a session {arg} works with: no agent role, starts in the home folder",
   "ui.ns.kind": "Kind of session",
+  "ui.ns.host": "Machine",
+  "ui.ns.hostPick": "choose a machine",
   "ui.ns.mandate": "Mandate",
   "ui.ns.mandateHint": "optional",
   "ui.ns.mandateHintNone": "optional for a session",
@@ -1431,5 +1436,9 @@ window.SALA_I18N_EN = {
   "v3.choice.from": "{name} is waiting for your choice",
   "v3.pull.refreshing": "Refreshing",
   "v3.pull.kept": "Not refreshed: unsent input is kept",
-  "v3.pull.failed": "Could not refresh"
+  "v3.pull.failed": "Could not refresh",
+  "moving.note": "This view will be back soon. Until then, please ask in a chat.",
+  "moving.again": "It will be updated again soon.",
+  "moving.asOf": "Last figure: {when}",
+  "moving.month": "Month to date"
 };

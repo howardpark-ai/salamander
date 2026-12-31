@@ -166,6 +166,33 @@ def test_a_vms_job_is_switched_run_and_its_runs_read(one, caplog):
         assert f"peer job {method} /api/jobs/{{job}}/{route} job='tidy' who='{ADDRESS}' outcome='200'" in said, said
 
 
+def test_a_fed_row_is_listed_and_pressed_while_the_pages_views_are_moving(tmp_path, monkeypatch, certificate):
+    with machine(tmp_path / "vm", certificate) as vm:
+        feed_from(tmp_path, monkeypatch, certificate, vm_a=vm.url)
+        monkeypatch.setenv("SALA_VIEWS_MOVING", "schedules,jobs")      # the page alone: the VM is already built
+        with page(tmp_path / "page") as c:
+            assert fed(c)["machine"] == "vm-a"
+            got = switch(c, "off")
+            assert got.status_code == 200, got.text
+            got = c.post("/api/jobs/tidy/run", json={"machine": "vm-a"})
+            assert got.status_code == 200, got.text
+        assert vm.asked() == [["job", to, "tidy", "--by", ADDRESS] for to in ("off", "run")]
+
+
+def test_a_vm_whose_own_views_are_moving_still_serves_a_peers_press(tmp_path, monkeypatch, certificate):
+    monkeypatch.setenv("SALA_VIEWS_MOVING", "schedules,jobs")
+    with machine(tmp_path / "vm", certificate) as vm:
+        assert call(vm, "GET", "/api/jobs", OWNER).json()["jobs"] == [], "its own page lists nothing"
+        (vm.state / "job-runs").mkdir(parents=True)
+        (vm.state / "job-runs" / "tidy.jsonl").write_text('{"start": 1700000000, "result": "ok"}\n')
+        for path, body in ((SWITCH, OFF), (RUN, {})):
+            r = call(vm, "POST", path, body=body)
+            assert r.status_code == 200, (path, r.text)
+        r = call(vm, "GET", RUNS)
+        assert (r.status_code, [x["result"] for x in r.json()["runs"]]) == (200, ["ok"]), r.text
+        assert vm.asked() == [["job", to, "tidy", "--by", ADDRESS] for to in ("off", "run")]
+
+
 def test_the_feed_says_which_rows_take_a_press(tmp_path, monkeypatch, certificate):
     def takes(vm):
         r = httpx2.get(vm.url + "/api/cards", headers=KEY, verify=False)

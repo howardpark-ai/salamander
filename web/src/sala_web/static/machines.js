@@ -113,6 +113,7 @@ function metric(h, kind) {
     el("div", { class: "mc-ax" }, el("span", { text: tl("mc.hl.from") }), el("span", { text: tl("mc.hl.now") })));
 }
 function healthBlock(h) {
+  if (window.SalaMoving?.has("graphs")) return window.SalaMoving.note("mc-hl");
   if (!h) return el("div", { class: "mc-hl mc-hl-none", text: tl("mc.hl.none") });
   return el("div", { class: "mc-hl" },
     el("div", { class: "mc-hlh" }, el("span", { text: tl("mc.hl.title") }),
