@@ -451,6 +451,9 @@ def subagent_stop():
         log("%s: this hook does not run under a registered claude: nothing stopped" % tag)
         return
     protected = set(ancestors(t, os.getpid()))
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+    from movebundle import hidden
+    unsaid = hidden(os.path.basename(os.path.dirname(os.path.dirname(path))))   # of a conversation that is never read, no command is logged
     kids = {}
     for pid, (ppid, _s, _a) in t.items():
         kids.setdefault(ppid, []).append(pid)
@@ -464,7 +467,7 @@ def subagent_stop():
         procs = [p for p in below if task_of(p) == task and p not in protected]
         tops = [p for p in procs if t[p][0] not in procs]
         if not tops:
-            log("%s: task %s (%s) is listed as running but no process under the pane writes to it: nothing stopped" % (tag, task, cut(cmd, 80)))
+            log("%s: task %s (%s) is listed as running but no process under the pane writes to it: nothing stopped" % (tag, task, "" if unsaid else cut(cmd, 80)))
             continue
         for top in tops:
             args = t[top][2]
@@ -499,7 +502,7 @@ def subagent_stop():
             for p in left:                              # still running after the wait, and still the same process (a pid may be reused)
                 signal_same(p, marks[p], signal.SIGKILL)
             killed = set(left)
-            log("%s: stopped task %s, pid %d (%s), up %s, SIGTERM to %s%s, %d descendant(s), %d outside its tree: %s" % (tag, task, top, how, words(t[top][1]), how, ", SIGKILL after 0.3 s" if top in killed else "", len(desc), len(outside), cut(cmd)))
+            log("%s: stopped task %s, pid %d (%s), up %s, SIGTERM to %s%s, %d descendant(s), %d outside its tree: %s" % (tag, task, top, how, words(t[top][1]), how, ", SIGKILL after 0.3 s" if top in killed else "", len(desc), len(outside), "" if unsaid else cut(cmd)))
             for _d, p in desc:
                 log("%s: stopped task %s, descendant pid %d of %d, up %s, SIGTERM%s: %s" % (tag, task, p, top, words(fresh[p][1]), ", SIGKILL after 0.3 s" if p in killed else "", cut(command_of(fresh[p][2]), 80)))
             for p in outside:

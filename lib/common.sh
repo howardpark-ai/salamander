@@ -2939,8 +2939,10 @@ is_rc_server() { _args_has "$1" ' remote-control'; }
 # `--print --sdk-url` children, not panes; the server re-dispatches them itself when it relaunches (same web id,
 # its new binary) — revive verifies and reports them.
 rc_served() {
-    REG="$SALA_REG_DIR" PROJ="$SALA_PROJECTS" python3 - "$SALA_RC_SESSION" <<'PYRC'
+    REG="$SALA_REG_DIR" PROJ="$SALA_PROJECTS" LIB="$SALA_ROOT/lib" python3 - "$SALA_RC_SESSION" <<'PYRC'
 import json, sys, os, glob
+sys.dont_write_bytecode = True; sys.path.append(os.environ["LIB"])
+from movebundle import hidden   # a conversation that is never read keeps its row, with no first message
 for f in glob.glob(os.path.join(os.environ["REG"], "*.json")):
     try: d = json.load(open(f))
     except Exception: continue
@@ -2952,7 +2954,7 @@ for f in glob.glob(os.path.join(os.environ["REG"], "*.json")):
     sid = d.get("sessionId", ""); first = ""
     if not sid: continue
     try:
-        hits = glob.glob(os.path.join(os.environ["PROJ"], "*", sid + ".jsonl"))
+        hits = [] if hidden(sid) else glob.glob(os.path.join(os.environ["PROJ"], "*", sid + ".jsonl"))
         for line in open(max(hits, key=os.path.getmtime)):
             r = json.loads(line)
             if r.get("type") == "user" and not r.get("isMeta"):
@@ -2970,6 +2972,9 @@ rc_served_snapshot() { local out; out=$(rc_served 2>/dev/null) || return 0; [ -n
 # ── transcripts ───────────────────────────────────────────────────────────────
 # slug_for_cwd <dir> → Claude Code's project-dir slug
 slug_for_cwd() { local _s=$1; printf '%s\n' "${_s//[\/.]/-}"; }
+# conv_shown <uuid> → 0 the conversation's words may be read (lib/movebundle.py HIDDEN: conversations that are never read, kept as hashes so that
+# the id is not published). A check that could not run answers no.
+conv_shown() { python3 -I -S -B "$SALA_ROOT/lib/movebundle.py" shown "$1"; }
 # transcript_for_uuid <uuid> → path of the transcript (newest if several slugs hold one)
 transcript_for_uuid() { local f best=""; for f in "$SALA_PROJECTS"/*/"$1.jsonl"; do [ -e "$f" ] || continue; { [ -z "$best" ] || [ "$f" -nt "$best" ]; } && best=$f; done; [ -z "$best" ] || printf '%s\n' "$best"; }   # the newest by mtime, as ls -t | head -1 (two processes fewer)
 # transcript_dir <uuid> <cwd> → the folder under SALA_PROJECTS that holds the conversation's transcript and its subagents': <cwd>'s own when
@@ -4499,7 +4504,7 @@ subagent_last_final() {
 }
 # subagent_holders <claude-pid> [uuid] → one line per live subagent ("subagent <type>: <description> (last wrote under <n> min ago)"), nothing when none
 subagent_holders() {
-    local sid="${2:-}" cwd d f m body age lim et mt type desc now ws quiet id hl="" hlr=0 ended="" endr=0
+    local sid="${2:-}" cwd d f m body age lim et mt type desc now ws quiet id hl="" hlr=0 ended="" endr=0 words=""
     [ -n "$sid" ] || registry_field_r sid "$1" sessionId; [ -n "$sid" ] || return 0
     cwd=$(proc_cwd "$1") || return 0; [ -n "$cwd" ] || return 0
     d="$(transcript_dir "$sid" "$cwd")/$sid/subagents"; [ -d "$d" ] || return 0
@@ -4524,6 +4529,10 @@ subagent_holders() {
         type=""; desc=""
         [[ $body =~ \"agentType\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] && type=${BASH_REMATCH[1]}
         [[ $body =~ \"description\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]] && desc=${BASH_REMATCH[1]}
+        if [ -n "$desc" ]; then   # asked once, and only when there are words to leave out
+            [ -n "$words" ] || { conv_shown "$sid" && words=1 || words=0; }
+            [ "$words" = 1 ] || desc=""
+        fi
         age="over 6 h"
         for mt in 1 5 15 60 180 360; do [ "$ws" -lt $(( mt * 60 )) ] && { age="under $mt min"; break; }; done
         printf 'subagent %s%s (last wrote %s ago)\n' "${type:-?}" "${desc:+: ${desc:0:80}}" "$age"

@@ -6,6 +6,9 @@
   install --bundle F HERE                            verify, then write every file in place, each one atomically
   free --name N --uuid U HERE                        0 when a session of that name and conversation may arrive here
   stays --name N --uuid U --sessions F               1 when the session cannot move without a conversation that stays; one line when an older one is left
+  shown ID                                           0 when the conversation's words may be read
+  shown-files FOLDER                                 the folder's conversation files whose words may be read, NUL-ended
+  none-newer FOLDER FILE                             1 when the folder holds a left-out conversation written after FILE
   departed --uuid U --sessions F [--bundle F]        the names of the rows of sessions that left here by a move and may be this one, one a line
   held --name N --sessions F --outbox D              how many messages the web outbox still holds for the session
   get --bundle F KEY                 one value of the bundle's meta
@@ -33,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tarfile
 import tempfile
 import zlib
@@ -48,8 +52,8 @@ TAIL_MAX = 64 << 10  # the zeros a tar ends in
 RECORD = 512         # tar: a header, and what a member is padded to
 
 
-# Conversations the page never shows, kept as hashes (SHA-256 of the lower-case id) so that the id is not published; a move leaves their files
-# where they are. The same set as web/src/sala_web/transcript.py HIDDEN (not imported: this file runs on its own).
+# Conversations that are never read, kept as hashes (SHA-256 of the lower-case id) so that the id is not published: the page never shows one, a move
+# leaves its files where they are, and no program here takes words out of them. The same set as web/src/sala_web/transcript.py HIDDEN (not imported: this file runs on its own).
 HIDDEN = {"b19ec1d38c6d66d4989a4e0ffb5500d1a9d50d3b7851ec54357acdbc7c9b65b7"}
 
 
@@ -67,6 +71,28 @@ def stays(a) -> None:
         refuse("its current conversation stays on this machine, and a session can't be resumed elsewhere without it")
     if any(hidden(i) for i in listed(registry_row(a.sessions, a.name))):
         print("one conversation was left out and stays on this machine")
+
+
+def shown(a) -> None:
+    """Asked by a shell before it reads a conversation."""
+    if hidden(a.paths[0]):
+        raise SystemExit(1)
+
+
+def shown_files(a) -> None:
+    """The `.jsonl` files of one folder that may be read; a left-out one is not even opened."""
+    with os.scandir(a.paths[0]) as it:
+        paths = sorted(e.path for e in it if e.name.endswith(".jsonl") and not e.name.startswith(".") and not hidden(e.name[: -len(".jsonl")]))
+    sys.stdout.buffer.write(b"".join(os.fsencode(p) + b"\0" for p in paths))
+
+
+def none_newer(a) -> None:
+    """Asked before a shell takes FILE for the newest conversation of FOLDER: one that is left out is compared by its time, never opened."""
+    folder, taken = a.paths
+    since = os.stat(taken).st_mtime_ns
+    with os.scandir(folder) as it:
+        if any(e.name.endswith(".jsonl") and hidden(e.name[: -len(".jsonl")]) and e.stat().st_mtime_ns > since for e in it):
+            raise SystemExit(1)
 
 
 def files_under(root: str, path: str) -> list[str]:
@@ -565,9 +591,9 @@ def restore(a) -> None:
 def main() -> None:
     p = argparse.ArgumentParser(prog="movebundle.py")
     verbs = {"pack": pack, "verify": verify, "free": free, "stays": stays, "departed": departed, "get": get, "row": row, "install": install, "aside": aside, "restore": restore, "held": held,
-             "flush": lambda a: flush(*a.paths)}
+             "flush": lambda a: flush(*a.paths), "shown": shown, "shown-files": shown_files, "none-newer": none_newer}
     p.add_argument("cmd", choices=verbs)
-    p.add_argument("paths", nargs="*")   # get: the key; flush: the paths
+    p.add_argument("paths", nargs="*")   # get: the key; flush: the paths; shown: the id; shown-files: the folder; none-newer: folder, file
     for opt in (*WORDS, "out", "bundle", "sessions", "projects", "chat", "uploads", "into", "outbox", "map", "left", "accepted", "was-here"):
         p.add_argument("--" + opt, default="")
     p.add_argument("--from", dest="from_", default="")
