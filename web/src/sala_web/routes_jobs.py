@@ -17,9 +17,17 @@ from . import jobs as JB
 from . import jobrecords as JR
 from . import jobsources as JS
 from . import schedules as SCH
+from . import viewsmoving as VMV
 from .apphelpers import _err
 
 HEAD = {"Cache-Control": "no-store"}
+
+
+class _NoPeer(JB.PeerCache):
+    """In place of jobs.PeerCache while the other machines' lists are not here (SALA_VIEWS_MOVING `jobs`): no ssh."""
+
+    def get(self, fresh: bool = False) -> dict:
+        return {"machine": "", "state": "ok", "jobs": []}
 
 
 def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
@@ -31,9 +39,13 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     async def get_jobs(request: Request) -> Response:
         # this machine from the last reading of systemd (schedules.py's, served at once) with the switch state read now; the other machine
         # over ssh, read only, kept 30 s; ?fresh=1 asks both again. Windows tasks and a second user's jobs (jobsources.py) are read behind the answer
+        if "schedules" in settings.moving:   # this server's own timers are not the jobs: none is read or listed
+            return JSONResponse({"machines": [], "jobs": [], "groups": []}, headers=HEAD)
         fresh = request.query_params.get("fresh") == "1"
         reading = st.schedules.get(fresh=fresh)
-        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh, sources)
+        away = "jobs" in settings.moving   # the other machines' lists are not here: none is asked
+        theirs, more = (_NoPeer(), None) if away else (peers, sources)
+        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, theirs, fresh, more)
         # one row a job name, each with its board; the page shows the boards of the signed-in user (jobs.py `boards_of`), whatever machine runs a job
         table = SCH.job_boards()
         who = await run_in_threadpool(owners.email_of, request) or ""
@@ -41,7 +53,8 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         rows = JB.arrange(out, table, allowed)
         # the view and tab of each row come from the job records on the board server, read behind the answer (jobrecords.py)
         got = records.get(fresh)
-        return JSONResponse(await run_in_threadpool(JR.place, rows, got, table, allowed, reading, settings.sala_state_dir), headers=HEAD)
+        placed = await run_in_threadpool(JR.place, rows, got, table, allowed, reading, settings.sala_state_dir)
+        return JSONResponse(VMV.only_here(placed, JB.machine_name()) if away else placed, headers=HEAD)
 
     async def get_runs(request: Request) -> Response:
         # one job's runs as the other machine reads them (jobs.py PeerRuns: ssh, read only, kept 30 s); this machine's own are api/schedules/<job>/runs
@@ -58,8 +71,11 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     async def do(request: Request, name: str, action: str, machine: str | None) -> Response:
         """One action on the copy of `name` on `machine` (None: this machine's)."""
         who = await run_in_threadpool(owners.email_of, request) or "owner"
-        if machine is None or machine == JB.machine_name():
-            machine = JB.machine_name()
+        machine = JB.machine_name() if machine is None else machine
+        away = machine != JB.machine_name()
+        if "schedules" in settings.moving or (away and "jobs" in settings.moving):   # nothing acts on data that is not here
+            return _err(409, await run_in_threadpool(VMV.sentence, st.prefs_path), code="moving")
+        if not away:
             rc, words = await run_in_threadpool(JB.switch, settings.sala_cmd, name, action, who)
         elif door := await run_in_threadpool(sources.door, machine, name):
             state, rc, words = await run_in_threadpool(JB.peer_act, door[0], action, name, who, None, door[1])

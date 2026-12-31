@@ -103,7 +103,7 @@ def _table(path: Path, mtime_ns: int) -> dict[str, str]:
     return json.loads(src[src.index("{", src.index("window.")):src.rindex("}") + 1])
 
 
-def _words(static: Path, lang: str) -> dict[str, str]:
+def words(static: Path, lang: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for name in dict.fromkeys(("i18n-en.js", f"i18n-{lang}.js")):
         try:
@@ -115,13 +115,13 @@ def _words(static: Path, lang: str) -> dict[str, str]:
 
 def tab(static: Path, lang: str, name: Name, board: str = "") -> str:
     """The whole title, as app.js writes it; the app's name alone when there is no page name (or no table)."""
-    words = _words(static, lang)
+    table = words(static, lang)
     if isinstance(name, tuple):
         key, values = name
-        name = words.get(key, "")
+        name = table.get(key, "")
         for k, v in values.items():
             name = name.replace("{" + k + "}", str(v))
-    return whole(name, board, words.get("app.tab.title", ""))
+    return whole(name, board, table.get("app.tab.title", ""))
 
 
 def page(path: str, query: str, *, owner: bool, advanced: bool, registry: Path, lanes: list[dict]) -> Name:

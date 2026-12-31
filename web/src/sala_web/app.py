@@ -129,6 +129,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
+from . import viewsmoving as VMV
 from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, on_stackshot, owner_name, prefix_or, sala_setting
 from .appconst import PAGE_CSP
 from .appconst import (
@@ -283,6 +284,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def lane_configured() -> dict[str, bool | None]:
         """Whether sala's lane table says each AWS lane is set up (status other than "not set up"); {} when it cannot be read."""
+        if "lanes" in settings.moving:   # no sala to ask about lanes: nothing is run here or in the two below
+            return {}
         rc, out, _err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "--json"], LN.TIMEOUT)
         if rc != 0:
             return {}
@@ -291,11 +294,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def lane_table() -> list[dict]:
         """sala's lane table rows (`sala lane --json`), [] when it cannot be read: the Usage analysis tab's billed-or-flat flag per lane."""
+        if "lanes" in settings.moving:
+            return []
         rc, out, _err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "--json"], LN.TIMEOUT)
         return LN.parse_table(out) if rc == 0 else []
 
     async def run_lane_names() -> str | None:
         """`sala lane names --json`: its output, None when sala did not print it (no such command yet, a failure, a timeout)."""
+        if "lanes" in settings.moving:
+            return None
         try:
             rc, out, _err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "names", "--json"], LNM.TIMEOUT)
         except (OSError, TimeoutError):
@@ -387,6 +394,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":
             html = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", html, flags=re.S)
+        # views being moved: the page is told by an attribute and loads their script; with none, neither is there
+        if name == "index.html" and settings.moving:
+            told = f'<html data-moving="{" ".join(sorted(settings.moving))}" '
+            html = re.sub(r"<!--/?moving-->", "", html.replace("<html ", told, 1))
+        else:
+            html = re.sub(r"<!--moving-->.*?<!--/moving-->\n", "", html, flags=re.S)
         # the overview's Get Help chip opens the session SALA_HELP_SESSION names; with none set the chip is not in the page
         # the chip's address is the session's id, never its name (a name is not an address outside Advanced); a session the registry has no row for has none, so no chip
         help_ = help_session()
@@ -476,6 +489,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         raw = request.path_params.get("id", "")
         # the folder is resolved inside the worker too: reading sala's config is a file read, never on the event loop
         text = await run_in_threadpool(lambda: OL.read_log(settings.log_dir or log_dir(), raw))
+        if text is None and "oplog" in settings.moving:   # the log is still where the operation ran
+            return PlainTextResponse(await run_in_threadpool(VMV.sentence, st.prefs_path), headers=OL.HEADERS)
         if text is None:
             return Response("no such log", status_code=404, media_type="text/plain", headers=OL.HEADERS)
         return PlainTextResponse(text, headers=OL.HEADERS)   # text/plain; charset=utf-8
@@ -604,6 +619,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # every file path out of it), and its state from lane-state.tsv. A table sala cannot print is {"record": null,
         # "error"}: the page says so and still shows the rest from the answers it already has
         canonical = LS.norm(lane)
+        if "lanes" in settings.moving:   # sala's lane table is not here: nothing is run, and the page says so
+            return {"lane": canonical, "record": None, "state": None, "error": None}
         rows, error = None, None
         try:
             rc, out, err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "--json"], LN.TIMEOUT)
