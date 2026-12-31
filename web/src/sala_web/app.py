@@ -100,6 +100,7 @@ from . import moving as MV
 from . import peers as PR
 from . import vmhosts as VM
 from . import farterm as FT
+from . import vmtty as VT
 from .front import Front, RefusedWrites
 from .peer_guard import is_peer
 from .prefix_header import PrefixHeader, chat_root_prefix
@@ -261,8 +262,6 @@ class RevalidatedStatic(StaticFiles):
         if kept and MF.applies(path):   # what a served page asks for goes minified (minify.py)
             resp = await run_in_threadpool(MF.MINIFIED.response, Path(self.lookup_path(path)[0]), Headers(scope=scope)) or resp
         resp.headers["Cache-Control"] = "private, max-age=31536000, immutable" if kept else "no-cache"
-        if path == "remote-terminal.html":   # keys are typed into it: no other site may show it in a frame
-            resp.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
         return resp
 
 
@@ -1099,7 +1098,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
     role_gate = [Middleware(ScreenOnly)] if screen else []   # before any sign-in or handler (screenrole.py)
     # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after
     # it (access.py)
-    app = _LoggedApp(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir)])
+    tickets = VT.Tickets()   # the one-use tokens of a linked machine's terminal (vmtty.py)
+    app = _LoggedApp(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir), Middleware(VT.Door, settings=settings, owners=owners, collector=collector, tickets=tickets)])
+    app.state.shell_tickets = tickets
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version

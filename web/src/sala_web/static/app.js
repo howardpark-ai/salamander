@@ -6368,10 +6368,9 @@ function shellNote(text) {
 
 // the frame, as loadTerminal builds the Terminal tab's: same-origin ttyd, the clipboard allowed, OSC 52 hooked; and the Shell's face and key log
 async function ensureShellFrame() {
-  if (state.shellHost) return ensureVmShellFrame();
-  const seq = ++shell.seq;
+  const seq = ++shell.seq, far = state.shellHost;   // SALA_SHELL_HOST: that machine's shell; nothing is opened here
   let created = false, session = "";
-  try {
+  if (!far) try {
     const r = await apiFetch("api/shell/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.ok) throw new Error(d.error || r.statusText);
@@ -6385,48 +6384,30 @@ async function ensureShellFrame() {
   }
   if (!shell.open || seq !== shell.seq) return;   // closed again (or opened again) while the server answered
   shellNote("");
-  if (!created && shellHost.querySelector("iframe")) return;
-  const frame = el("iframe", { src: state.terminalUrl + encodeURIComponent(session), title: shellTitle(), allow: "clipboard-read; clipboard-write" });
+  const held = /** @type {any} */ (shellHost.querySelector("iframe"));
+  if (!created && held && (!far || held.contentWindow?.term)) return;   // a linked machine's page that drew no terminal is asked for again
+  const frame = el("iframe", { src: (far ? vmShellBase() : state.terminalUrl) + encodeURIComponent(session), title: shellTitle(), allow: far ? "clipboard-write" : "clipboard-read; clipboard-write" });
+  if (far) frame.dataset.vm = far;
   shellHost.replaceChildren(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);
   hookShellTerminal(frame);   // the key log is the Shell's alone (the font is every terminal frame's)
   frame.addEventListener("load", () => shellKeys.hookCtrl(frame));
-  focusShellOnLoad(frame);
-}
-// the frame takes the focus when it has loaded, unless the drawer was closed meanwhile or the focus went to the composer or another field
-const focusShellOnLoad = (frame) => {
+  // the frame takes the focus when it has loaded, unless the drawer was closed meanwhile or the focus went to the composer or another field
   if (!narrow()) frame.addEventListener("load", () => {
     if (!shell.open || inTextField()) return;
     try { frame.contentWindow.focus(); } catch { /* cross-origin */ }
   }, { once: true });
-};
-
-/* SALA_SHELL_HOST: the drawer shows that machine's shell in this server's own terminal view (remote-terminal.html), and nothing is opened
-   here. The frame is kept while the drawer is closed, and built again once it has given up on its socket. The key row's keys go to it as
-   messages of this page's origin; Paste reaches its `term` as it does ttyd's. */
-const vmShellUrl = () => `static/remote-terminal.html?${new URLSearchParams({ host: state.shellHost, shell: "1", lang: document.documentElement.lang })}`;
-const ensureVmShellFrame = () => {
-  shell.seq++;   // an api/shell/open still unanswered builds nothing over this
-  shellNote("");
-  const held = /** @type {any} */ (shellHost.querySelector("iframe"));
-  if (held?.dataset.vm === state.shellHost && held.contentWindow?.term && !held.contentWindow.term.gone) return;
-  const frame = el("iframe", { src: vmShellUrl(), title: shellTitle(), allow: "clipboard-read; clipboard-write" });
-  frame.dataset.vm = state.shellHost;
-  shellHost.replaceChildren(frame);
-  frame.addEventListener("load", () => shellKeys.hookCtrl(frame));
-  focusShellOnLoad(frame);
-};
+}
 
 /* the names the server told (api/config: this machine's short hostname and sala's SALA_SHELL_SESSION) on the button, the chip and the
    full-size link; painted when the config arrives and again when the drawer opens */
-const shellOwner = () => document.documentElement.dataset.owner !== "0";
+const shellOwner = () => document.documentElement.dataset.owner !== "0" && !(state.shellHost && document.documentElement.dataset.admin === "0");   // a linked machine's shell is the admin's
 const shellMachine = () => state.shellHost || state.host;   // whose shell the drawer shows
 const shellTitle = () => (shellMachine() ? tl("app.shell.titleOn", { host: shellMachine() }) : tl("common.shell"));
 function paintShellNames() {
   if (!shellDrawer.isConnected) return;   // with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
-  const local = (document.documentElement.dataset.shell ? "/shell?arg=" : "terminal?arg=") + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
-  $("#shell-full").href = state.shellHost ? vmShellUrl() : local;
+  $("#shell-full").href = (document.documentElement.dataset.shell ? "/shell?arg=" : "terminal?arg=") + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
   $("#shell-chip").textContent = state.shellHost || (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
   paintShellTip();
 }
@@ -6436,7 +6417,7 @@ function paintShellTip() { shellBtn.title = shellMachine() ? shellTitle() + " (C
 
 function setShell(open, remember = true) {
   if (open && (!shellDrawer.isConnected || !shellOwner() || (SalaHost.now && !state.shellHost))) return;   // the Shell is the owner's (the server refuses any other account too)
-  if (open && !state.shellHost && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
+  if (open && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
     if (!remember) return;
     const view = "#shell=arg=" + encodeURIComponent(state.shellSession);
     if (state.shellSession && termName(termAt) !== state.shellSession) go(view);
@@ -6516,10 +6497,7 @@ shellHandle.addEventListener("keydown", (e) => {
 // the key row and Paste (a phone), shared with the full-size page: termclip.js
 const shellKeys = wireShellKeys($("#shell-keys"), { frame: () => shellHost.querySelector("iframe"), send: sendShellKey, note: shellNote });
 async function sendShellKey(key) {
-  if (state.shellHost) {
-    /** @type {any} */ (shellHost.querySelector("iframe"))?.contentWindow?.postMessage({ salaShellKey: key }, location.origin);
-    return;
-  }
+  if (state.shellHost) { typeShellKey(shellHost.querySelector("iframe"), shellNote, key); return; }
   try {
     const r = await apiFetch("api/shell/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) }, { tries: 1 });
     if (!r.ok) {

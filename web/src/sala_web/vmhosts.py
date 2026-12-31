@@ -279,6 +279,20 @@ async def _event(reader, conn, seconds: float):
         raise Failed("unreachable", True) from None
 
 
+async def answered(reader, writer, conn, seconds: float) -> Answer:
+    """The status and headers of the answer to a request already written, within `seconds` in all."""
+
+    async def head():   # one deadline for all of it, however slowly it comes
+        while not isinstance(event := await _event(reader, conn, seconds), h11.Response):
+            if not isinstance(event, h11.InformationalResponse):
+                raise Failed("unreachable", True)
+        return event
+
+    event = await asyncio.wait_for(head(), seconds)
+    got = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in event.headers}
+    return Answer(reader, writer, conn, event.status_code, got, seconds)
+
+
 async def request(
     peer: Peer,
     method: str,
@@ -325,16 +339,7 @@ async def request(
         sent = True
         writer.write(data)
         await asyncio.wait_for(writer.drain(), seconds)
-
-        async def head():   # one deadline for all of it, however slowly it comes
-            while not isinstance(event := await _event(reader, conn, seconds), h11.Response):
-                if not isinstance(event, h11.InformationalResponse):
-                    raise Failed("unreachable", True)
-            return event
-
-        event = await asyncio.wait_for(head(), seconds)
-        got = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in event.headers}
-        answer = Answer(reader, writer, conn, event.status_code, got, seconds)
+        answer = await answered(reader, writer, conn, seconds)
         writer = None
         return answer
     except (OSError, TimeoutError, ValueError, h11.ProtocolError):
@@ -345,7 +350,7 @@ async def request(
 
 
 class Socket:
-    """An open websocket to a host: text frames alone."""
+    """An open websocket: text frames between two machines, binary ones where a terminal is relayed (ttyd.py)."""
 
     UNSENT_MAX = 1 << 16     # a host that pings or is typed to and does not read is dropped, not buffered for
 
@@ -355,8 +360,11 @@ class Socket:
         self._writer.write(data)
 
     def __init__(self, reader, writer, conn):
-        self._reader, self._writer, self._conn, self._part = reader, writer, conn, ""
+        self._reader, self._writer, self._conn = reader, writer, conn
+        self._part: list = []   # the frames of the message being read
+        self._size = 0
         self._events: list = []
+        self.close_code: int | None = None  # what the other end closed with, once it has
 
     async def _next(self):
         while not self._events:
@@ -367,21 +375,41 @@ class Socket:
                 raise Failed("unreachable", True)
         return self._events.pop(0)
 
+    async def accepted(self, seconds: float) -> WE.AcceptConnection:
+        """The other end's yes to the handshake; Failed("refused") for any other answer."""
+        event = await asyncio.wait_for(self._next(), seconds)
+        if not isinstance(event, WE.AcceptConnection):
+            raise Failed("refused", True)
+        return event
+
     async def receive(self, limit: int) -> str | None:
         """The next text message, None when the host closed; Failed for anything else."""
+        got = await self._message(limit, WE.TextMessage)
+        return None if got is None else "".join(got)
+
+    async def receive_bytes(self, limit: int) -> bytes | None:
+        """The same for a binary message."""
+        got = await self._message(limit, WE.BytesMessage)
+        return None if got is None else b"".join(got)
+
+    async def _message(self, limit: int, kind: type) -> list | None:
+        """The pieces of the next message of `kind`, at most `limit` long in all. Nothing more is read from the socket
+        than the caller asks for, so a slow reader holds the sender back."""
         try:
             while True:
                 event = await self._next()
-                if isinstance(event, WE.TextMessage):
-                    self._part += event.data
-                    if len(self._part) > limit:
+                if isinstance(event, kind):
+                    self._part.append(event.data)
+                    self._size += len(event.data)
+                    if self._size > limit:
                         raise Failed("size", True)
                     if event.message_finished:
-                        got, self._part = self._part, ""
+                        got, self._part, self._size = self._part, [], 0
                         return got
                 elif isinstance(event, WE.Ping):
                     self._write(self._conn.send(event.response()))
                 elif isinstance(event, WE.CloseConnection):
+                    self.close_code = int(event.code)
                     return None
                 elif not isinstance(event, WE.Pong):
                     raise Failed("shape", True)
@@ -389,8 +417,14 @@ class Socket:
             raise Failed("unreachable", True) from None
 
     async def send(self, text: str) -> None:
+        await self._send(WE.TextMessage(data=text))
+
+    async def send_bytes(self, data: bytes) -> None:
+        await self._send(WE.BytesMessage(data=data))
+
+    async def _send(self, message: WE.Event) -> None:
         try:
-            self._write(self._conn.send(WE.TextMessage(data=text)))
+            self._write(self._conn.send(message))
             await self._writer.drain()
         except (OSError, wsproto.utilities.ProtocolError):
             raise Failed("unreachable", True) from None
@@ -416,9 +450,7 @@ async def websocket(peer: Peer, target: str, *, user: str, version: str = VERSIO
                    (USER_HEADER.encode(), user.encode())]
         writer.write(conn.send(WE.Request(host=f"{peer.host}:{peer.port}", target=target, extra_headers=headers)))
         sock = Socket(reader, writer, conn)
-        event = await asyncio.wait_for(sock._next(), seconds)
-        if not isinstance(event, WE.AcceptConnection):
-            raise Failed("refused", True)
+        event = await sock.accepted(seconds)
         got = {bytes(k).decode("latin-1").lower(): bytes(v).decode("latin-1") for k, v in event.extra_headers}
         if got.get(VERSION_HEADER) != version:
             raise Failed("version", True)

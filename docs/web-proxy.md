@@ -487,22 +487,37 @@ On the key door a request needs the relay's key first, so a peer is not served t
 
 ### A shell from the linked page
 
-A page server that has no sessions of its own can open one linked machine's shell in its Shell drawer. Both settings are off unless set, in
-each machine's sala config:
+A page server that has no sessions of its own can open one linked machine's shell in its Shell drawer. It is the same terminal as the local
+drawer's (ttyd's page: colours, cursor, full-screen programs, resizing, the phone's key row, Open full size); only the connection differs.
+Both switches are off unless set, and they are the drawer's alone. Each goes in that machine's sala config.
 
-- On the session machine, `SALA_PEER_SHELL=on` serves `WS /api/shell/tty`: the text of its shell session (`SALA_SHELL_SESSION`, default
-  `sala-shell`; made when it is missing) and typing into it. It is a full shell of that account, so it asks for all of these: a key of
-  `SALA_PEER_KEY_FILE` or `SALA_PEER_KEY_FILE_2` (never the read-only one), `SALA_PEER_CHAT=on`, a signed-in address that is in the owner
-  list and is the one `SALA_PEER_ADMIN_EMAIL` names, a request from loopback, and a served exchange number. Typing also needs
-  `SALA_PEER_SEND=on` on both machines (this one and the page server); without it the shell is read only. The key, the address and the
-  switches are asked again before anything typed reaches the shell, and every few seconds while it is open. Each open and close is logged
-  with the time and the machine, never a key pressed or the screen.
-- On the page server, `SALA_SHELL_HOST=<peer name>` makes the Shell drawer open that machine's shell instead of the local ttyd one. The name
-  is one of `SALA_VM_CHAT_HOSTS`. Only its signed-in owner and admin, from the page's own origin, get the socket, and only over a loopback
-  peer. Open full size goes to the same view. Unset, the drawer is the local one.
+**On the session machine** (the one whose shell it is):
 
-The view is the one a linked machine's session terminal has: the pane's text, without colours or a cursor, at the pane's own size. The
-drawer does not resize it.
+- `SALA_PEER_SHELL=on` serves the peer socket `WS /api/shell/tty`, which relays to that machine's own `sala-web-ttyd.service`, attached to
+  its shell session (`SALA_SHELL_SESSION`, default `sala-shell`; letters, digits, `-` and `_`). The session is made when it is missing, and
+  `detach-on-destroy` is turned on for it, so that the terminal ends when the shell exits and never moves on to another session.
+- It is a full shell of that account, so it asks for all of these: a key of `SALA_PEER_KEY_FILE` or `SALA_PEER_KEY_FILE_2` (never the
+  read-only one), `SALA_PEER_CHAT=on`, a signed-in address that is in the owner list and is the one `SALA_PEER_ADMIN_EMAIL` names, a request
+  from loopback, and a served exchange number. With the switch off the address is answered as one the server does not know.
+- `sala-web-ttyd.service` has to run there.
+
+**On the page server:**
+
+- `SALA_SHELL_HOST=<peer name>` makes the Shell drawer open that machine's shell. The name is one of `SALA_VM_CHAT_HOSTS`, over a loopback
+  peer.
+- `sala-web-ttyd.service` has to run there too: it draws the terminal's page (`GET /vm-shell/`), and no page or script of the other machine
+  is ever served. The server needs no tmux. The proxy sends `/vm-shell/` to sala-web like any other address; only `/tty` goes to ttyd.
+- Only its signed-in admin reaches `/vm-shell/`, `/vm-shell/token` and `/vm-shell/ws`, asked at each, and the socket only from the page's
+  own origin. The terminal's page asks for a token before every connect; it is good once, for a minute, for that admin.
+
+**Both:** typing needs `SALA_PEER_SEND=on` on both machines; without it the terminal is read only. The key, the address and the switches are
+asked again before every message that reaches the terminal and every few seconds while it is open. Each open and close is logged with the
+time, the machine and the signed-in address, never a key pressed or the screen.
+
+The terminal can set the reader's clipboard (tmux's copy) and never read it, and sets it only while it is in front: seen, focused, the
+drawer open. The server replaces the other machine's terminal preferences with its own. One message to the terminal is at most 60,000
+bytes, so a longer paste ends the connection. Scrolling back with the wheel or a finger is tmux's: it works where that account's
+`~/.tmux.conf` has `set -g mouse on`, which sala does not set.
 
 `SALA_NO_OWN_SESSIONS=1` on the page server says it has no sessions of its own. The cards that would count only that machine are hidden: the
 `aws-platform` spend card, the `bedrock` spend card until AWS's own counts are on it, and the Usage analysis, which says why in one line.

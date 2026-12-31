@@ -3,8 +3,7 @@ that host's session: it is answered here by forwarding it (vmhosts.py), and neve
 Without `host` nothing changes, but for the chat view's own routes (peer_guard.CHAT_VIEW) while the chat session lives
 in a VM (SALA_CHAT_HOST): those are about that VM, with or without `host`.
 
-Forwarded: only the routes of peer_guard.CHAT, which the other machine enforces too, and the Shell's socket
-(peer_guard.SHELL) to SALA_SHELL_HOST alone; only for an admin signed in here
+Forwarded: only the routes of peer_guard.CHAT, which the other machine enforces too; only for an admin signed in here
 (peers.may_see); a write only while SALA_PEER_SEND is on, sent once. What comes back is not trusted: the status, the
 content type and every response header are chosen here, and no HTML or script is passed on."""
 
@@ -31,12 +30,11 @@ from . import farterm as FT
 from . import peers as PR
 from . import schedules as SCH
 from . import search as SRC
-from . import shelllink as SL
 from . import slashesc
 from . import vmhosts as VM
 from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, TEXT_MAX, UPLOAD_PART_MAX
 from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
-from .peer_guard import CHAT, CHAT_VIEW, SHELL, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
+from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
 from .request_log import plain_session
 
 log = logging.getLogger("sala_web.front")
@@ -72,17 +70,6 @@ def _words(raw: bytes) -> str:
 
 def _image(url: object) -> bool:
     return isinstance(url, str) and _IMAGE.fullmatch(url) is not None and ".." not in url
-
-
-def _tty_asked(route: str, peer: VM.Peer, query: list[tuple[str, str]]) -> tuple[str, str] | None:
-    """(the query a terminal's socket is opened with there, the session's name in the log), or None when this page opens
-    no such terminal there. The Shell's socket takes no parameter and goes to SALA_SHELL_HOST alone."""
-    if route == SHELL[1]:
-        return ("", "shell") if peer.label == SL.shell_host() and not query else None
-    sid = query[0][1] if len(query) == 1 and query[0][0] == "sid" else ""
-    if ("WS", route) not in CHAT or not _SID.fullmatch(sid):
-        return None
-    return f"?sid={sid}", plain_session(sid)
 
 
 def names_another(key: str, v: object, label: str, foreign: set[str]) -> bool:
@@ -498,8 +485,8 @@ class Front:
             log.info("forward host=%s route=WS %s refused=%s", peer.label if peer else "-", route or "-", why)
             await ws.close(WS_POLICY_CLOSE, why)
 
-        asked = None if peer is None else _tty_asked(route, peer, query)
-        if peer is None or asked is None:
+        sid = query[0][1] if len(query) == 1 and query[0][0] == "sid" else ""
+        if peer is None or ("WS", route) not in CHAT or not _SID.fullmatch(sid):
             return await refuse("not available")
         asking = cast(Request, ws)      # the sign-in rules read headers and cookies alone
         if is_peer(ws.scope) or not await run_in_threadpool(PR.may_see, self.owners, asking):
@@ -512,13 +499,13 @@ class Front:
             return await refuse("notLoopback")
         try:
             version = await self.collector.read_version(peer)
-            if not self._may_open(peer, route):
+            if not self.collector.may_ask(peer, ("WS", route)):
                 return await refuse(VERSION_ERROR)
-            far = await VM.websocket(peer, quote(ws.scope["path"], safe="/-._~") + asked[0], user=user,
+            far = await VM.websocket(peer, quote(ws.scope["path"], safe="/-._~") + f"?sid={sid}", user=user,
                                      version=version)
         except VM.Failed as e:
             return await refuse(VERSION_ERROR if str(e) == "version" else "the other machine does not answer")
-        session, pid = asked[1], params.get("pid")
+        session, pid = plain_session(sid), params.get("pid")
         await ws.accept()
         log.info("forward time=%s host=%s session=%s pid=%s route=WS %s status=open",
             FT.now(), peer.label, session, pid, route)
@@ -529,7 +516,7 @@ class Front:
                 screen = doc.get("screen") if isinstance(doc, dict) else None
                 if not isinstance(screen, str) or len(screen) > FT.SCREEN_MAX:
                     return
-                await ws.send_text(json.dumps({"screen": screen, "input": doc.get("input") is True and send_on()}))
+                await ws.send_text(json.dumps({"screen": screen, "input": doc.get("input") is True}))
                 await asyncio.sleep(SCREEN_EVERY_S)      # unread frames wait at the other machine
 
         async def up() -> None:
@@ -565,12 +552,6 @@ class Front:
                 await ws.close()
             except (RuntimeError, WebSocketDisconnect):
                 pass
-
-    def _may_open(self, peer: VM.Peer, route: str) -> bool:
-        """Whether the two releases are near enough for this terminal."""
-        if route != SHELL[1]:
-            return self.collector.may_ask(peer, ("WS", route))
-        return VM.speak(self.collector.other_version(peer)) is not None   # not in CHAT: may_ask's rule for a terminal
 
     async def _as_words(self, peer: VM.Peer, ref: int | str, raw: bytes) -> bytes:
         """A message for the chat session, its sign lines marked before it leaves (slashesc.py): the other machine's

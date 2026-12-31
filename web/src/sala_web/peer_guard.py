@@ -14,8 +14,9 @@ alone:
   - While SALA_PEER_LOCAL_ONLY is on, a request that does not come from this machine (from_this_machine) gets 403.
   - With either of the first two keys, only the (method, route) pairs of ALLOWED are served, SEND while SALA_PEER_SEND
     is on, and CHAT while SALA_PEER_CHAT is on. Everything else gets a bare 403 (a websocket is closed).
-  - SHELL, this machine's shell session, needs more (shell_allowed): SALA_PEER_SHELL on, CHAT's checks, and the
-    signed-in address being the one SALA_PEER_ADMIN_EMAIL names.
+  - SHELL, a full terminal on this machine's shell session, needs more (shell_allowed): SALA_PEER_SHELL on, CHAT's
+    checks, and the signed-in address being the one SALA_PEER_ADMIN_EMAIL names. Refused, it is answered as an address
+    this server does not know.
 
 Each served request is logged (method, path, source address, the key's setting name); the session list at most once per
 source and key in LIST_LOG_EVERY_S. With the read-only key every request is logged, served or refused, with the status
@@ -63,7 +64,7 @@ SEND = (
 )  # the one write, allowed only while SEND_ENV is on (routes_send.py: plain text but from the admin, commands_ok)
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
-SHELL_ENV = "SALA_PEER_SHELL"  # this machine's shell session for another one's admin (SHELL); off unless set
+SHELL_ENV = "SALA_PEER_SHELL"  # the Shell drawer of another machine's page, for its admin (SHELL); off unless set
 LIST_LOG_EVERY_S = 300  # the session list is asked about every 10 s: one log line per source and key in this long
 TYPED_MAX = 4000  # with the key alone, and a typed answer to a question; a message of the owner's chat: TEXT_MAX
 # a message that opens with one of these is a command of the program and not words to the session: a shell command, a
@@ -146,8 +147,9 @@ CHAT: dict[tuple[str, str], Route] = {
     ("POST", "/api/s/{pid:int}/stop"): Route("json", True),  # stop the session's running ! command
     ("POST", "/api/s/{pid:int}/send-now"): Route("json", True),  # interrupt the turn so a queued message goes in
 }
-# This machine's shell session (farterm.py). Not in CHAT: it asks more (shell_allowed), and no older release on either
-# side knows it, so one that is asked refuses it and one that asks never does. The exchange number stays.
+# This machine's shell session (vmtty.py). Not in CHAT: it asks more (shell_allowed), and no older release on either
+# side knows it, so one that is asked refuses it and one that asks never does. The exchange number stays. It is no route
+# of the app's: switched off, nothing there knows the address.
 SHELL = ("WS", "/api/shell/tty")
 # The chat view's own routes, about the session SALA_CHAT_SESSION names on the machine asked and no other, with the only
 # query parameters each takes from another machine (none may select a session). front.py forwards them to
@@ -359,11 +361,11 @@ class PeerGuard:
             return self.read_refused(scope)
         on = chat_on()      # off: the reach is ALLOWED, and SEND while SEND_ENV is on, with no other check
         version = headers.get(VM.VERSION_HEADER) if on else None
+        if scope["type"] == "websocket" and scope["path"].removeprefix(scope.get("root_path", "")) == SHELL[1]:
+            return _shell_refused(scope, headers, version)
         for route in self.routes:
             if route.matches(scope)[0] is Match.FULL:
                 asked = (scope.get("method", "WS"), getattr(route, "path", ""))
-                if asked == SHELL:
-                    return _shell_refused(scope, headers, version)
                 entry = CHAT.get(asked) if on else None
                 if version is None and asked == ("GET", "/api/chat/thread"):
                     entry = None      # a reader with the key alone (the chat's thread): as with SALA_PEER_CHAT off

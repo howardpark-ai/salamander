@@ -561,7 +561,7 @@ def test_with_no_read_only_key_set_nothing_changes(env, switches_on, caplog):
 
 
 def test_the_shell_route_is_on_no_other_list_and_asks_every_switch_and_the_admin_s_address(env, monkeypatch):
-    assert PG.SHELL[1] in {r.path for r in env["app"].routes}
+    assert PG.SHELL[1] not in {r.path for r in env["app"].routes}      # switched off, nothing knows it (vmtty.py)
     assert PG.SHELL not in PG.ALLOWED and PG.SHELL not in PG.CHAT and PG.SHELL not in PG.READ_ONLY
     admin = Headers({VM.USER_HEADER: OWNER})
     settings = {"SALA_PEER_SHELL": "on", "SALA_PEER_CHAT": "on", "SALA_PEER_OWNER_EMAILS": OWNER,

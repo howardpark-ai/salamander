@@ -50,10 +50,6 @@ def test_every_route_has_a_declared_side_and_every_side_a_route(bare):
     assert set(SD.SIDES.values()) == {SD.SCREEN, SD.SESSION}
 
 
-def test_a_linked_machine_s_shell_is_on_the_side_of_its_sessions_terminals():
-    assert SD.SIDES["/api/shell/tty"] == SD.SIDES["/api/s/{pid:int}/tty"] == SD.SESSION
-
-
 def test_a_path_nobody_declared_is_the_sessions():
     assert SD.side_of("/brand-new") == SD.SESSION
 
