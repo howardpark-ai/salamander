@@ -11,6 +11,8 @@ Transcripts reach 100+ MB, so the initial load reads backwards from the end.
 from __future__ import annotations
 
 import base64
+import functools
+import hashlib
 import json
 import os
 import re
@@ -65,8 +67,21 @@ def project_slug(cwd: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", cwd)
 
 
+# Conversations the page never shows, kept as hashes (SHA-256 of the lower-case id) so that the id is not published.
+HIDDEN = {"b19ec1d38c6d66d4989a4e0ffb5500d1a9d50d3b7851ec54357acdbc7c9b65b7"}
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _id_hash(session_id: str) -> str:
+    return hashlib.sha256(session_id.lower().encode()).hexdigest()
+
+
+def hidden(session_id: str) -> bool:
+    return _id_hash(session_id) in HIDDEN
+
+
 def transcript_path(projects_dir: Path, cwd: str, session_id: str) -> Path | None:
-    if not session_id or not UUID_RE.match(session_id):
+    if not session_id or not UUID_RE.match(session_id) or hidden(session_id):
         return None
     p = projects_dir / project_slug(cwd) / f"{session_id}.jsonl"
     if p.is_file():

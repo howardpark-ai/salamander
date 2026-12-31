@@ -223,7 +223,7 @@ def find_files(projects_dir: Path, since: float) -> tuple[list[TFile], int]:
                 sid, sub = parts[1], True
             else:
                 continue
-            if not SID_RE.match(sid):
+            if not SID_RE.match(sid) or TR.hidden(sid):
                 continue
             total += 1
             p = os.path.join(dirpath, fn)
