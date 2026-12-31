@@ -989,7 +989,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
-        *routes_item.routes(st, _live_and_sleeping, read_json_post, owned),   # the board items, v3 item and canvas, color combos (routes_item.py)
+        *routes_item.routes(st, _live_and_sleeping, read_json_post, owned, owners.verified_address),   # the board items, v3 item and canvas, color combos (routes_item.py)
         *routes_transcript.routes(st, settings, _session, _own_pane, page_versions, still=lambda request: routes_stream.admitted(owners, request)),   # the transcript and stream routes (routes_transcript.py)
         *routes_stream.routes(st, settings, owners, notifier, _own_pane, page_versions, remote_rows=remote_rows, live_and_sleeping=_live_and_sleeping, chat_doc=_chat_doc,
                               config_doc=config_doc, session_named=_session_named,
