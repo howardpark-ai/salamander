@@ -309,6 +309,22 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
             return {"lanes": st.quota.saved(dormant_lanes())}
         return {"lanes": await st.quota.get(dormant_lanes())}
 
+    async def fed_quota() -> object:
+        fed = st.feed.quota_peers(st.quota.lanes)
+        if not fed:
+            return await quota()
+        # a fed lane counts as dormant here, so this machine asks nothing about it
+        local = await st.quota.get({**dormant_lanes(), **{lane: {} for lane in fed}})
+        return {"lanes": [st.feed.quota_lane(x["lane"], *fed[x["lane"]]) if x["lane"] in fed else x for x in local]}
+
+    async def fed_credit() -> object:
+        got = st.feed.money("credit")
+        return await credit() if got is None else got
+
+    async def fed_spend() -> object:
+        got = st.feed.money("spend")
+        return await spend() if got is None else got
+
     async def credit() -> object:
         # the API key's spend is the card's figure whether the lane is active or dormant (a dormant lane still shows its
         # period's spend): the same cache and the same Admin API read, at most every 15 minutes (a read of the org's cost report
@@ -356,8 +372,9 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
         return {"on": False} if "spend" in settings.moving else st.bedrock_key.get(weekly_reset())
 
-    return {"overview": overview, "kept_overview": kept_overview, "peer_overview": peer_overview, "quota": quota,
-            "credit": credit, "spend": spend, "bedrock": bedrock}
+    st.feed.local = {"quota": quota, "credit": credit, "spend": spend}
+    return {"overview": overview, "kept_overview": kept_overview, "peer_overview": peer_overview, "quota": fed_quota,
+            "credit": fed_credit, "spend": fed_spend, "bedrock": bedrock}
 
 
 def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, address_rows, owners) -> list[Route]:
@@ -464,7 +481,9 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
     async def get_machines(request: Request) -> Response:
         # the Machines tab (machines.py): stackshot's last reading of the machines' versions, a few small files read at each request
         # (in a thread), never cached, never a call to GitHub or to a machine; a missing file is "no reading yet"
-        out = await run_in_threadpool(lambda: MCH.collect(settings, saved_order=_read_prefs(st.prefs_path)["machineOrder"]))
+        out = st.feed.machines(_read_prefs(st.prefs_path)["machineOrder"])   # SALA_CARD_PEERS machines=
+        if out is None:
+            out = await run_in_threadpool(lambda: MCH.collect(settings, saved_order=_read_prefs(st.prefs_path)["machineOrder"]))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     def chat_in_vm(ref: str, agent_id: str | None) -> str | None:

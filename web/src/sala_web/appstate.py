@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import board as B
+from . import cardfeed as CFD
 from . import chatrendered as RN
 from . import colors as CLR
 from . import credit as CR
@@ -112,6 +113,7 @@ class AppState:
         self.stackshot = PP.Stackshot(settings.stackshot_token, settings.stackshot_url)
         self.project_jobs = PP.Jobs()
         self.prefs_path = settings.state_dir / "prefs.json"
+        self.feed = CFD.Feed(settings.state_dir)   # cards filled from and sent to other machines (SALA_CARD_PEERS)
         self.commit = commit
         self.sala_version = sala_version
         # set when the server starts shutting down (a restart): open SSE streams end at once instead of holding the stop

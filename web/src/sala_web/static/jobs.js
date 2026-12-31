@@ -19,6 +19,8 @@
    or focus alone never open it (so the table has no (?) icons). There is a table and a phone's list; jobs.css shows one of them by the page's OWN width
    (a container query on #jobs-pane, never the window's): the tables down to 760 px, under that a list of one line a job (the description; a tap shows
    the name and the All runs link). Only the one shown is built; a width that crosses over builds the other into the same sections. Every text is set as a text node, never as HTML.
+   A row a VM sends (api/jobs: cardfeed.py) has the same switch, run button and runs where that VM takes them (`vm`); where it does not (`say`) it
+   has no button and says in words that it cannot be switched here. A press goes to that VM alone, once.
    A crontab line is a row too (kind "cron"): it has no switch and keeps no run record, so its switch place and its open row say so in words, and the row has no runs.
    An open row and the job's page also hold, only when the job has them, its flags, failure flow and lane note; the reason behind a
    flag or a failure flow opens on a click, like a column's explanation.
@@ -260,7 +262,8 @@ function factsKv(r) {
 }
 const isCron = (r) => r.kind === "cron";
 /* what stands in the switch's place for a job that has none: a finished job (History), a cron line, or a job the page only reads (`readonly`) */
-const noSwitch = (r) => (tabOf(r) === "history" ? "jobs.sw.finished" : isCron(r) ? "jobs.sw.cron" : r.readonly ? "jobs.sw.viewOnly" : null);
+const saidOf = (r) => copiesOf(r).every((c) => c.say);
+const noSwitch = (r) => (saidOf(r) ? "jobs.sw.notHere" : tabOf(r) === "history" ? "jobs.sw.finished" : isCron(r) ? "jobs.sw.cron" : r.readonly ? "jobs.sw.viewOnly" : null);
 /* "view only" is a button: its click says why */
 function viewOnlyNode(cls) {
   const pop = "jb-ro-" + ++popN;
@@ -273,10 +276,12 @@ const noLane = (r) => isCron(r) || (!!r.readonly && !r.lane);
 /* A target is one copy of a row that the page may act on: the row itself when it has one copy, else each copy, under its own machine. A copy that has no
    switch (`switchable` false) keeps it at full weight: a click opens a note (a second click, a press elsewhere or Escape shuts it) that the job is
    switched where it runs; nothing is written. */
-const twin = (r) => copiesOf(r).filter((c) => !c.readonly).length > 1;
+const twin = (r) => copiesOf(r).length > 1 && (copiesOf(r).some((c) => c.say) || copiesOf(r).filter((c) => !c.readonly).length > 1);
 const targetsOf = (r) => (twin(r)
-  ? copiesOf(r).map((c) => ({ r, key: copyKey(r, c), machine: c.machine, state: c.state, held: c.held, switchable: c.switchable, walled: c.walled, readonly: c.readonly }))
-  : [{ r, key: keyOf(r), machine: r.machine, state: r.state, held: copiesOf(r).some((c) => c.machine === r.machine && c.held), switchable: r.switchable, walled: r.walled, readonly: r.readonly }]);
+  ? copiesOf(r).map((c) => ({ r, key: copyKey(r, c), machine: c.machine, state: c.state, held: c.held, switchable: c.switchable, walled: c.walled, readonly: c.readonly, say: c.say }))
+  : [{ r, key: keyOf(r), machine: r.machine, state: r.state, held: copiesOf(r).some((c) => c.machine === r.machine && c.held), switchable: r.switchable, walled: r.walled, readonly: r.readonly, say: saidOf(r) }]);
+/* the sentence a row that can not be pressed here says: words, never a button */
+const notHere = (cls) => el("div", { class: cls, text: tl("jobs.sw.notHere") });
 const tipId = (t) => "jb-swtip-" + t.key.replace(/[^A-Za-z0-9_-]/g, "_");
 function switchEl(t) {
   const open = !t.switchable && jb.swTip.has(t.key);
@@ -314,11 +319,12 @@ const stateText = (s) => el("span", { class: "jb-swstate", text: tl(s === "on" ?
 /* one copy's controls; under its machine's name when the job has more than one */
 function copyControls(t) {
   const name = twin(t.r) ? el("div", { class: "jb-swmach", text: t.machine }) : null;
-  const body = t.readonly ? [stateText(t.state), viewOnlyNode("jb-swnote jb-swcron")]
+  const body = t.say ? [stateText(t.state), notHere("jb-swnote jb-swcron")] : t.readonly ? [stateText(t.state), viewOnlyNode("jb-swnote jb-swcron")]
     : [el("div", { class: "jb-swrow" }, switchEl(t), stateText(t.state)), runButton(t), swTip(t, "jb-swtip"), ...notes(t)];
   return el("div", { class: "jb-swcol", "data-copy": t.key }, name, ...body.filter(Boolean));
 }
 function switchCell(r) {
+  if (noSwitch(r) === "jobs.sw.notHere") return el("div", { class: "jb-swcol" }, stateText(r.state), notHere("jb-swnote jb-swcron"));
   if (noSwitch(r) === "jobs.sw.finished") return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.finished") }));
   if (isCron(r)) return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.cron") }));   // no switch that does nothing
   if (r.readonly) return el("div", { class: "jb-swcol" }, stateText(r.state), viewOnlyNode("jb-swnote jb-swcron"));
@@ -340,7 +346,7 @@ function setState(t, to) {
     cur.next = (run && run.next) || null;
   }
 }
-const ERRORS = { unreachable: "jobs.err.unreachable", older: "jobs.err.older", door: "jobs.err.door" };
+const ERRORS = { unreachable: "jobs.err.unreachable", older: "jobs.err.older", door: "jobs.err.door", refused: "jobs.err.refused" };
 async function send(t, action, confirm = false) {
   const k = t.key;
   if (jb.busy.has(k) || !t.switchable) return;
@@ -441,7 +447,7 @@ async function loadRuns(r, c) {
   try {
     // this machine's copy: its own run records; a copy that runs on another machine: the server reads them there over ssh (read only)
     const mine = c.machine === local();
-    const res = await apiFetch((mine ? "api/schedules/" : "api/jobs/") + encodeURIComponent(r.name) + "/runs", { cache: "no-store" }, { tries: 2 });
+    const res = await apiFetch((mine ? "api/schedules/" : "api/jobs/") + encodeURIComponent(r.name) + "/runs" + (!mine && c.vm ? "?machine=" + encodeURIComponent(c.machine) : ""), { cache: "no-store" }, { tries: 2 });
     if (mine && res.status === 404) { jb.runs.set(k, { state: "ok", runs: [] }); if (jb.active) render(); return; }
     if (!res.ok) throw new Error(tl("common.serverAnswered", { status: res.status }));
     const d = await res.json();
@@ -530,8 +536,9 @@ function listRows(rows) {
     const extra = one ? [runButton(one), ...notes(one)].filter(Boolean) : [];
     return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : "") + failedOnce(r), "data-key": k }, one ? switchEl(one) : el("span", { class: "jb-swgap", "aria-hidden": "true" }), line, el("span", { class: "jb-prs" }, ...[resultNode(r), oldFailureNote(r)].filter(Boolean))),
       shown ? el("div", { class: "jb-pname" }, l.sub ? el("div", { text: tl("jobs.name", { name: r.name }) }) : null,
-        el("div", {}, el("span", { class: "jb-mach", text: machineText(r) })), ...(noSwitch(r) === "jobs.sw.viewOnly" ? [viewOnlyNode("jb-k")] : noSwitch(r) ? [el("div", { class: "jb-k", text: tl(noSwitch(r)) })] : []),
+        el("div", {}, el("span", { class: "jb-mach", text: machineText(r) })), ...(noSwitch(r) === "jobs.sw.viewOnly" ? [viewOnlyNode("jb-k")] : noSwitch(r) && noSwitch(r) !== "jobs.sw.notHere" ? [el("div", { class: "jb-k", text: tl(noSwitch(r)) })] : []),
         el("div", {}, allRunsLink(r))) : null,
+      noSwitch(r) === "jobs.sw.notHere" ? el("div", { class: "jb-pcopies" }, notHere("jb-swnote")) : null,   // on the line itself: no tap needed
       !noSwitch(r) && twin(r) ? el("div", { class: "jb-pcopies" }, ...targetsOf(r).map(copyControls)) : null,
       extra.length ? el("div", { class: "jb-pcopies" }, ...extra) : null, one ? swTip(one, "jb-pname") : null].filter(Boolean);
   });
@@ -579,9 +586,14 @@ function render() {
   const bad = (jb.data.machines || []).filter((m) => Object.hasOwn(NOTE, m.state));
   const noSystem = (jb.data.machines || []).filter((m) => m.state === "ok" && m.system_read === false);   // that machine's system timers could not be read, so they are not in the table
   const unread = jb.data.records === "unreadable" ? tl("jobs.records.unread") : "";   // every job is then listed as a recurring job of mine
-  if (bad.length || noSystem.length || jb.error || failed || unread) {
+  // a machine that sends its jobs (SALA_CARD_PEERS): the age of an old reading, and how many rows its list can not hold, never silently gone. What can not
+  // be switched here its rows say themselves.
+  const fed = (jb.data.machines || []).filter((m) => m.fed).flatMap((m) => (m.fed.none ? [tl("fed.none", { machine: m.machine })] : [
+    m.fed.old ? tl("fed.age", { machine: m.machine, age: m.fed.at == null ? tl("ov.foot.unknown") : tl("age.updated", { when: relTime(m.fed.at * 1000) }) }) : "",
+    m.fed.left ? tl("fed.left", { machine: m.machine, n: m.fed.left }) : ""])).filter(Boolean);
+  if (bad.length || noSystem.length || jb.error || failed || unread || fed.length) {
     note.hidden = false;
-    note.textContent = [...bad.map((m) => tl(noteOf(m), { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : "", failed, unread].filter(Boolean).join(" ");
+    note.textContent = [...fed, ...bad.map((m) => tl(noteOf(m), { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : "", failed, unread].filter(Boolean).join(" ");
   }
   box.replaceChildren(...sections(rows).map((s, i) => sectionEl(s, i, narrow)));
   if (!rows.length && !noRows) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }   // not when the reading failed: the note above says so, an empty list would be a false answer

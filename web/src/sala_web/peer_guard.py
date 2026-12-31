@@ -14,6 +14,9 @@ alone:
   - While SALA_PEER_LOCAL_ONLY is on, a request that does not come from this machine (from_this_machine) gets 403.
   - With either of the first two keys, only the (method, route) pairs of ALLOWED are served, SEND while SALA_PEER_SEND
     is on, and CHAT while SALA_PEER_CHAT is on. Everything else gets a bare 403 (a websocket is closed).
+  - JOBS (the run list of one job of this machine, its switch and run-now) only while SALA_PEER_JOBS is on, whatever
+    SEND and CHAT say: with an owner's address, from this machine as CHAT asks it, with no query and in no
+    percent-encoded spelling. routes_jobs.py then takes only a job of this machine's own list.
   - SHELL and SESSION_TTY, a full terminal on this machine's shell session or on one of its sessions, need more
     (shell_allowed, terminal_allowed): a switch each (SALA_PEER_SHELL, SALA_PEER_TERMINAL), CHAT's checks, and the
     signed-in address being the one SALA_PEER_ADMIN_EMAIL names. Refused, each is answered as an address this server
@@ -24,8 +27,8 @@ source and key in LIST_LOG_EVERY_S, and the events read the same. With the read-
 served or refused, with the status it was answered.
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
-this one let it through: the key is its whole identity, and no owner address is asked. A request without the header is
-passed on untouched.
+this one let it through: the key is its whole identity, and no owner address is asked but by CHAT, JOBS, SHELL and
+SESSION_TTY. A request without the header is passed on untouched.
 
 THE EVENTS KEY is a second, narrower one, for another machine's notifier (vmpush.py): the file SALA_PUSH_EVENTS_KEY_FILE
 names it, and it is sent in `X-Sala-Peer-Key`, the one header a member's web server passes on unasked. It opens EVENTS
@@ -77,6 +80,7 @@ SEND = (
     "/api/s/{pid:int}/send",
 )  # the one write, allowed only while SEND_ENV is on (routes_send.py: plain text but from the admin, commands_ok)
 CHAT_ENV = "SALA_PEER_CHAT"  # the chats and terminal of this machine for another one; off unless set
+JOBS_ENV = "SALA_PEER_JOBS"  # another machine switches and runs this one's jobs and reads their runs; off unless set
 LOCAL_ENV = "SALA_PEER_LOCAL_ONLY"  # the key is served only to a request from this machine; off unless set
 SHELL_ENV = "SALA_PEER_SHELL"  # the Shell drawer of another machine's page, for its admin (SHELL); off unless set
 TERMINAL_ENV = "SALA_PEER_TERMINAL"  # a full terminal on a session for that admin (SESSION_TTY); off unless set
@@ -106,6 +110,7 @@ ALLOWED = frozenset(
         ("GET", "/api/sleeping/{name}/transcript"),  # a sleeping session's
         ("GET", "/api/retired/{ref}/transcript"),  # a retired session's
         ("GET", "/api/chat/thread"),  # the chat session's thread
+        ("GET", "/api/cards"),  # the fleet cards' numbers and states, a fixed list of fields (cardfields.py)
     }
 )
 
@@ -189,6 +194,13 @@ CHAT_VIEW: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/api/chat/open"): (),
 }
 CHAT.update({asked: Route("json", asked[0] == "POST") for asked in CHAT_VIEW})
+# This machine's own jobs, for another one's Jobs page (routes_jobs.py), while JOBS_ENV is on and at no other time.
+# A machine from before them lists none and answers them a bare 403; none needs a number of its own (Route.since).
+JOBS: dict[tuple[str, str], Route] = {
+    ("GET", "/api/jobs/{job}/runs"): Route("json", False),  # one job's run history
+    ("POST", "/api/jobs/{job}/switch"): Route("json", True),  # switch it on or off
+    ("POST", "/api/jobs/{job}/run"): Route("json", True),  # run it now
+}
 OWNERS_ENV = "SALA_PEER_OWNER_EMAILS"  # who the asking machine's signed-in account must be; else SALA_OWNER_EMAILS
 # the one address whose ! / # commands are taken, of those OWNERS_ENV lets in; unset or empty: nobody's
 ADMIN_ENV = "SALA_PEER_ADMIN_EMAIL"
@@ -250,6 +262,17 @@ def linked_terminal(path: str) -> tuple[Callable[[Headers], bool], str] | None:
 
 def local_only() -> bool:
     return sala_setting(LOCAL_ENV).strip().lower() in ("1", "true", "on", "yes")
+
+
+def jobs_on() -> bool:
+    """Whether this machine takes another one's switches and run-now for its own jobs (JOBS)."""
+    return sala_setting(JOBS_ENV).strip().lower() in ("1", "true", "on", "yes")
+
+
+def owners_named() -> frozenset[str]:
+    """The addresses a peer's signed-in account may be (OWNERS_ENV, else this machine's owners); empty: nobody."""
+    listed = frozenset(x for x in re.split(r"[,\s]+", sala_setting(OWNERS_ENV).strip().lower()) if x)
+    return listed or OW.owners() or frozenset()
 
 
 def commands_ok(scope: Scope, session) -> bool:
@@ -341,10 +364,8 @@ def events_key_matches(headers: Headers) -> bool:
 
 def peer_owner(headers: Headers) -> bool:
     """The account signed in at the asking machine is an owner here. No list set here: nobody is."""
-    listed = frozenset(x for x in re.split(r"[,\s]+", sala_setting(OWNERS_ENV).strip().lower()) if x)
-    listed = listed or OW.owners() or frozenset()
     sent = headers.getlist(VM.USER_HEADER)
-    return len(sent) == 1 and sent[0].strip().lower() in listed
+    return len(sent) == 1 and sent[0].strip().lower() in owners_named()
 
 
 def admin_address(address: str) -> bool:
@@ -459,6 +480,8 @@ class PeerGuard:
         for route in self.routes:
             if route.matches(scope)[0] is Match.FULL:
                 asked = (scope.get("method", "WS"), getattr(route, "path", ""))
+                if asked in JOBS and jobs_on():
+                    return self.jobs_refused(scope, headers, JOBS[asked])
                 entry = CHAT.get(asked) if on else None
                 if version is None and asked == ("GET", "/api/chat/thread"):
                     entry = None      # a reader with the key alone (the chat's thread): as with SALA_PEER_CHAT off
@@ -477,6 +500,20 @@ class PeerGuard:
                 scope[ADMIN_MARK] = peer_admin(headers)
                 return None
         return 403
+
+    def jobs_refused(self, scope: Scope, headers: Headers, entry: Route) -> int | None:
+        """refused() for JOBS while JOBS_ENV is on. A refusal here is logged with who asked: the handler never runs."""
+        status = None
+        if not peer_owner(headers) or not from_this_machine(scope, headers):
+            status = 403
+        elif scope.get("query_string") or scope.get("raw_path", b"").split(b"?")[0] != scope["path"].encode():
+            status = 403    # a parameter, or a percent-encoded spelling of the path
+        elif not VM.serves(headers.get(VM.VERSION_HEADER), entry.since):
+            status = 409
+        if status is not None:
+            log.warning("peer job refused %r %r by %r, answered %d", str(scope.get("method"))[:20],
+                        str(scope.get("path", ""))[:200], headers.get(VM.USER_HEADER, "")[:100], status)
+        return status
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]

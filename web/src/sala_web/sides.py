@@ -51,7 +51,7 @@ SIDES: dict[str, str] = {
         "/api/avatar/{name}", "/api/sessions", "/api/resolve/{ref:path}", "/api/overview", "/api/lane-names", "/api/quota", "/api/credit",
         "/api/spend", "/api/bedrock-key", "/api/schedules", "/api/schedules/{job}/runs", "/api/machines", "/api/harness", "/api/usage",
         "/api/usage/digest", "/api/usage/replies", "/api/jobs", "/api/jobs/{job}/runs", "/api/jobs/{job}/switch", "/api/jobs/{job}/run",
-        "/api/search", "/api/lanes/{lane}",
+        "/api/search", "/api/lanes/{lane}", "/api/cards",
         "/api/peers", "/api/peers/{key}/transcript", "/api/peers/{key}/send",
         "/api/s/{pid:int}/transcript", "/api/sleeping/{name}/transcript", "/api/s/{pid:int}/stream", "/api/stream",
         "/api/retired/{ref}/transcript", "/api/peers/retired/{ref}/transcript",
