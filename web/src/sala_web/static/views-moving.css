@@ -1,5 +1,5 @@
 /* the views being moved (views-moving.js): each shows its sentence in place of its content. Linked only while one is set. */
-.moving-note { margin: 8px 0; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.moving-note { margin: 8px 0; font-size: 15px; color: var(--text); overflow-wrap: anywhere; }
 .mv-harness, .mv-schedules { padding: 16px; }
 html[data-moving~="harness"] #hx-page > :not(.moving-note) { display: none !important; }
 html[data-moving~="schedules"] #jobs-pane > :not(.moving-note) { display: none !important; }
@@ -13,5 +13,5 @@ html[data-moving~="usage"] #ov-usage :is(.us-upd, #us-asof .exp-help, #exp-us-as
 /* sentences alone have no figure for a phone's chip strip: the empty strip goes */
 html:is([data-moving~="quota"], [data-moving~="spend"]) #overview-pane .q-strip:has(.q-chips:empty) { display: none; }
 #overview-pane .mv-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 8px 16px; }
-#overview-pane .mv-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 8px; font-size: 14px; }
+#overview-pane .mv-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 8px; font-size: 15px; }
 #overview-pane .mv-fig { font-variant-numeric: tabular-nums; }
