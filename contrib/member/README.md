@@ -80,8 +80,8 @@ A run that is refused says why and stops nothing: see the old home's run end wit
 
 ## Reporting each session's state
 
-`--session-state LETTER` (with `--mcp-url`) is off unless given. The heartbeat then posts each session's mode, activity, since and
-window kind with one of the placed agent keys, at most once a minute on a change and every five minutes, and posts neither
+`--session-state LETTER` (with `--mcp-url`) is off unless given. The heartbeat then posts each session's mode, activity, since,
+window kind, and number of running subagents with the board item ids they name, with one of the placed agent keys, at most once a minute on a change and every five minutes, and posts neither
 `agent-state.json` nor `machines.json`. LETTER names this machine's folder in the heartbeat's store. It needs a checkout whose
 heartbeat has the report and a stackshot `client.py` with `post session-state`. It also sets `SALA_HEARTBEAT_GIT=off`. To turn it
 off, run the install again without it; a heartbeat timer you had enabled before stays on. An update whose install refuses, or does
