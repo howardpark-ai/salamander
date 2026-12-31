@@ -30,6 +30,7 @@ from . import farterm as FT
 from . import peers as PR
 from . import schedules as SCH
 from . import search as SRC
+from . import transcript as TR
 from . import slashesc
 from . import vmhosts as VM
 from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, TEXT_MAX, UPLOAD_PART_MAX
@@ -125,7 +126,7 @@ def clean_search(doc: dict, label: str, foreign: set[str], now: float) -> dict:
             return None
         name, kind, role = PR._str(h.get("name"), 80).strip(), h.get("kind"), h.get("role")
         sid, ts = word(h.get("session")), PR._int(h.get("ts"), 0, 4 * 10 ** 12)
-        if not name or "@" in name or "\n" in name or kind not in SRC.KINDS or ts is None or sid in foreign:
+        if not name or "@" in name or "\n" in name or kind not in SRC.KINDS or ts is None or sid in foreign or TR.hidden(sid):
             return None
         snip = h.get("snippet")
         parts = snip if isinstance(snip, list) else []

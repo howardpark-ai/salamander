@@ -61,6 +61,21 @@ OUT=$(sala 1 move $N-r --to box-2 2>&1); rc=$?
 rm -f "$BASE/at-stage" "$OB/$(rowid 1 $N-r).json"
 [ "$rc" != 0 ] && has "$OUT" "held" && waitfor "[ \"\$(claudes 1 $(uuid 1))\" = 1 ]" 40 && [ "$(record $N-r)" = "box-1 owned" ] && [ -z "$(left)" ] &&
     ok "a message held while it moves undoes the move" || bad "held mid-move (rc=$rc): $OUT $(state r 1)"
+# a current conversation that stays on this machine (movebundle.py HIDDEN, given this made-up one by a stand-in python3 on box-1): refused before the
+# journal, the owner record or the claude is touched, not later by `pack`, which would stop the claude and undo the move
+printf '%s\n' 'import hashlib, importlib.util, sys' 'gone = sys.argv.pop(1); path = sys.argv[1]; del sys.argv[0]' \
+    'spec = importlib.util.spec_from_file_location("movebundle", path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)' \
+    'm.HIDDEN.add(hashlib.sha256(gone.encode()).hexdigest()); m.main()' > "$BASE/leftout.py"
+printf '#!/bin/bash\ncase "$2" in */movebundle.py) exec %s -I "%s" "%s" "${@:2}" ;; esac\nexec %s "$@"\n' \
+    "$(command -v python3)" "$BASE/leftout.py" "$(uuid 1)" "$(command -v python3)" > "$BASE/h1/.local/bin/python3"
+chmod +x "$BASE/h1/.local/bin/python3"
+P=$(on 1 bash -c 'for f in "$HOME/.claude/sessions/"*.json; do grep -q "\"$1\"" "$f" && { f=${f##*/}; echo "${f%.json}"; }; done' _ "$(uuid 1)")
+there() { cat "$BASE/srv/owners.json"; find "$BASE"/h[12]/.claude/projects "$BASE"/h[12]/.local/state/salamander/moves* -type f ! -name '*.lock' -exec cksum {} + 2>/dev/null | sort; }
+WAS=$(there)
+OUT=$(sala 1 move $N-r --to box-2 2>&1); rc=$?
+rm -f "${BASE:?}/h1/.local/bin/python3" "${BASE:?}/leftout.py"
+[ "$rc" != 0 ] && has "$OUT" "resumed elsewhere" && [ "$(there)" = "$WAS" ] && [ -n "$P" ] && [ "$BASE/h1/.local/share/claude/versions/9.9.9" -ef "/proc/$P/exe" ] &&
+    [ "$(claudes 1 "$(uuid 1)")" = 1 ] && [ -z "$(left)" ] && ok "a conversation that stays refuses the move before anything changes" || bad "left-out current (rc=$rc): $OUT $(state r 1)"
 drop r
 
 echo "== there and back"
