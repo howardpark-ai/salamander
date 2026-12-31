@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 113
+contract-version: 114
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -384,6 +384,12 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **112** — Thu Dec 31st 2026. Interfaces 37 and 47: the pass trade with a listed board (`POST /keys/pass`) carries that board's own `token_file` token as `Authorization: Bearer`, and the Cloudflare Access service token where interface 47's rule allows it, and follows no redirect; a tapped answer to a listed board (`POST /client/answer`) carries `X-Sala-Signed-In`. When a listed board's `url` path ends in `/<name>` (its own name), the claim's `aud` is `<web, with /<name>>/client/answer`, that pass opens `POST /<name>/client/answer` alone, and `lib/stackshot_form.py` sets no `STACKSHOT_CLIENT_PASS_<BOARD>` for that board (its calls keep the machine token); any other `url` signs `web`, as before. The home board's calls are unchanged.
 - **113** — Thu Dec 31st 2026. New interface 51: the pane map. stackshot's puller (version 18) reads the file to name a
   running claude that is registered under the CLI's branch title; sala writes nothing new.
+- **114** — Thu Dec 31st 2026. Interface 10: sala's web app now also reads the first line of each item's `next` from
+  `GET /client/items`. For the chat's list of matters (`web/src/sala_web/chatmatters.py`) it also reads, in the chat
+  session's transcript, the first words of the answers to its stackshot create, update and complete calls
+  (`created|updated|completed <board>#<n>`) and of a message (`request item <board>#<n> filed for this request`, or
+  `already records this request`), and `state`, `title`, `mover` and `updated` of `GET /client/items/<key>`. All of it
+  is sent today; nothing changes on stackshot's side.
 
 ## How each entry reads
 
@@ -650,7 +656,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   Answer: `{"items": [{"gid", "shown", "subject", "needs": [], "held", "updated", …}]}`; sala-web keeps
   `shown|gid`, `subject`, `needs`, `held` and, when sent (contract 2; stackshot's `_wait_fields`), `mover` {kind
   session|owner|outside, who, via?}, `wait` (after|failed|hold|wake|recycle|due|check|needs|end|idle; `end` is a verifying item's end date), `expected_by` (epoch
-  seconds, or `null`), `overdue`, `step`, and builds `/items/<id>` (`NAME#N` → `N`, for any board name such as `ops#12` and for the older `board#N`; `board-tmp-box#N` →
+  seconds, or `null`), `overdue`, `step`, the first line of `next` (contract 110), and builds `/items/<id>` (`NAME#N` → `N`, for any board name such as `ops#12` and for the older `board#N`; `board-tmp-box#N` →
   `board-tmp-box-N`, `sN` → `sN`). Served at `/api/board-items` as
   `{"sessions": {<name>: {"items": [...], "waiting": n}}, "error"?, "partial"?}`; TTL 60 s, retry 30 s, 4 reads at a time;
   cache `state_dir/board-items.json` (text, never the token).

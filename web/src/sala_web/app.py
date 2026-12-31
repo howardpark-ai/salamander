@@ -37,6 +37,7 @@ from starlette.types import ASGIApp
 
 from . import board as B
 from . import chatcapture as CCAP
+from . import chatmatters as CM
 from . import chatview as CV
 from . import chatstore as CS
 from . import chatreconcile as CRC
@@ -113,6 +114,7 @@ from . import lanestate as LS
 from . import itemref as IR
 from . import mockup as MK
 from . import oplog as OL
+from . import outbox as OB
 from . import outboxcore as OBC
 from . import sendcore as SND
 from .vouchloop import vouch_loop
@@ -354,12 +356,41 @@ def create_app(settings: Settings | None = None) -> Starlette:
         your_move = st.your_move_cache.items(lang)   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
         statuses = st.your_move_cache.statuses(lang)   # read here, not in the thread below: a list that has fallen due starts its refresh on the event loop
-        return await run_in_threadpool(lambda: CP.assemble(
-            name=name, display=PF.chat_name(settings.sala_state_dir / "sessions.json"), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
-            now_ms=int(time.time() * 1000),
-            board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
-            not_reached=B.not_reached(board_doc, {"boards": statuses}),
-            unseen=st.read_state.unseen_ids(sess.name, sess.agent_id) if sess else None))
+        way, lost = st.outbox.line_states(OB.key_of(sess) if sess else name)
+
+        def read() -> dict:
+            doc = CP.assemble(
+                name=name, display=PF.chat_name(settings.sala_state_dir / "sessions.json"), owner=owner_name(), sess=sess,
+                projects_dir=settings.projects_dir, zone=TZ.zone(), now_ms=int(time.time() * 1000), board_doc=board_doc,
+                cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
+                not_reached=B.not_reached(board_doc, {"boards": statuses}),
+                unseen=st.read_state.unseen_ids(sess.name, sess.agent_id) if sess else None)
+            got = _matters(name, sess, board_doc, doc.get("motion", []), way, lost, lang)
+            return {**doc, "matters": got} if got else doc
+
+        return await run_in_threadpool(read)
+
+    def _matters(name: str, sess, board_doc: dict, panel: list[dict], way: set[str], lost: set[str],
+                 lang: str) -> dict | None:
+        """The chat's matters (chatmatters.py), or None; a failed read is a log line and leaves the rest of the answer."""
+        home = settings.home_board or "board"
+        webs = {home: settings.stackshot_web, **{n: b.web for n, b in IR.other_boards().items() if n != home}}
+
+        def read_item(item: str) -> dict | None:
+            board, _, number = item.rpartition("#")
+            status, body = st.item_reader.read(number, item, lang=lang)
+            return CM.read_fact(body, B.item_url(webs.get(board, ""), item)) if status == 200 else None
+
+        transcript = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess else None
+        running = sess is not None and sess.sleeping is None and sess.status in ("busy", "waiting")
+        try:
+            return st.matters.doc(
+                root=settings.sala_state_dir, name=name, transcript=transcript, board_doc=board_doc, panel=panel,
+                on_the_way=way, lost=lost, running=running, boards=webs, home=home, read_item=read_item,
+                now_ms=int(time.time() * 1000), zone=TZ.zone())
+        except Exception as e:      # the class only: the chat's other data does not wait on this
+            log.warning("chat matters not read: %s", type(e).__name__)
+            return None
 
 
     def face_address(name: str, at: int) -> str:
