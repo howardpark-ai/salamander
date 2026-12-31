@@ -609,6 +609,7 @@ window.SALA_I18N_KO = {
   "mc.follow.unreported": "\uc5c5\ub370\uc774\ud2b8 \uc815\ubcf4 \uc5c6\uc74c",
   "mc.fold.since": "{date} \uc774\ud6c4 \uc548 \ubcf4\uc784",
   "mc.fold.title": "{days}\uc77c \ub118\uac8c \uc548 \ubcf4\uc778 \uba38\uc2e0 ({n})",
+  "mc.listUnread": "\uba38\uc2e0 \ubaa9\ub85d \ud30c\uc77c\uc744 \uc77d\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \uc77c\ubd80 \uba38\uc2e0\uc774 \ube60\uc838 \uc788\uc744 \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
   "mc.new.line": "\uc0c8 \uae30\uae30 \u00b7 \uc124\uc815 \uc804",
   "mc.new.shared": "tailnet \ubc16\uc5d0\uc11c \uacf5\uc720\ub428",
   "mc.hl.title": "\uc9c0\ub09c 24\uc2dc\uac04",
