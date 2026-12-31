@@ -485,6 +485,24 @@ or unreadable, and with one that equals the relay's key. A key file is read agai
 that key off.
 On the key door a request needs the relay's key first, so a peer is not served there.
 
+### A shell from the linked page
+
+A page server that has no sessions of its own can open one linked machine's shell in its Shell drawer. Both settings are off unless set, in
+each machine's sala config:
+
+- On the session machine, `SALA_PEER_SHELL=on` serves `WS /api/shell/tty`: the text of its shell session (`SALA_SHELL_SESSION`, default
+  `sala-shell`; made when it is missing) and typing into it. It is a full shell of that account, so it asks for all of these: a key of
+  `SALA_PEER_KEY_FILE` or `SALA_PEER_KEY_FILE_2` (never the read-only one), `SALA_PEER_CHAT=on`, a signed-in address that is in the owner
+  list and is the one `SALA_PEER_ADMIN_EMAIL` names, a request from loopback, and a served exchange number. Typing also needs
+  `SALA_PEER_SEND=on`; without it the shell is read only. The key, the address and the switches are asked again every few seconds while it
+  is open. Each open and close is logged with the time and the machine, never a key pressed or the screen.
+- On the page server, `SALA_SHELL_HOST=<peer name>` makes the Shell drawer open that machine's shell instead of the local ttyd one. The name
+  is one of `SALA_VM_CHAT_HOSTS`. Only its signed-in owner and admin, from the page's own origin, get the socket, and only over a loopback
+  peer. Open full size goes to the same view. Unset, the drawer is the local one.
+
+The view is the one a linked machine's session terminal has: the pane's text, without colours or a cursor, at the pane's own size. The
+drawer does not resize it.
+
 ### Two keys
 
 `SALA_PEER_KEY_FILE_2` names a second key file, and either key is served with the same reach. Use it to add the key of a new collecting
