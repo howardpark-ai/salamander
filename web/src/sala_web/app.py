@@ -1047,6 +1047,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
+        await run_in_threadpool(SL.warn_if_unsaid)
         if screen:   # no loop, no tmux: the sessions' server does that work
             warning = asyncio.create_task(signin_gate.warn_at_start())   # beside the start: getting a pass may take a while
             yield

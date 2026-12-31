@@ -559,7 +559,11 @@ no shell of its own when any of these holds: `SALA_SHELL_HOST` is set; `SALA_NO_
 `no`); or linked machines are configured (`SALA_VM_CHAT_HOSTS`, `SALA_VM_TERMINAL_HOSTS` or `SALA_PEERS_FILE`) and there is no `sala` to run,
 looked for as sala-web runs it. A checkout at `~/salamander` counts as a `sala`, so set `SALA_NO_OWN_SESSIONS=1` on such a server.
 
-It then refuses `POST /api/shell/open`, `/api/shell/keys` and `/api/shell/keylog`, `GET /api/tty-auth`, and the peer sockets
+With linked machines configured and `SALA_NO_OWN_SESSIONS` unset, sala-web logs one warning when it starts; set it to `0` on a machine
+with sessions of its own to say so.
+
+It then refuses `POST /api/spawn` and `POST /api/wake` for itself (a wake for a linked machine is forwarded as before),
+`POST /api/shell/open`, `/api/shell/keys` and `/api/shell/keylog`, `GET /api/tty-auth`, and the peer sockets
 `/api/shell/tty`, `/api/session/tty/{sid}` and `/api/s/{pid}/tty`, and makes no shell session when it starts. The page says that no
 terminal was opened. The linked machines' terminals are not touched.
 

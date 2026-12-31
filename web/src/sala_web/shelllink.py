@@ -9,12 +9,13 @@ Both terminals are for one reader, this server's signed-in admin whose address S
 and nobody else is told of them.
 no_local_shell() says whether this server has no shell of its own: it draws the page for other machines
 (SALA_SHELL_HOST or SALA_NO_OWN_SESSIONS is set, or linked machines are configured and it has no sala).
-Then no route here opens, types into or attaches a terminal of this machine. The linked machines' terminals
-are not touched by it.
+Then no route here opens, types into or attaches a terminal of this machine, and none starts or wakes a session
+on it. The linked machines' terminals and wakes are not touched by it.
 All are off unless set, and then nothing changes."""
 
 from __future__ import annotations
 
+import logging
 import shutil
 from typing import cast
 
@@ -30,6 +31,8 @@ HOST_ENV = "SALA_SHELL_HOST"
 TERMINALS_ENV = "SALA_VM_TERMINAL_HOSTS"
 NO_OWN_ENV = "SALA_NO_OWN_SESSIONS"
 TERMINAL_KEYS = ("shellHost", "vmTerminalHosts")     # of api/config's answer: admin()'s alone
+
+log = logging.getLogger("sala_web")
 
 
 def _served(name: str) -> bool:
@@ -66,14 +69,25 @@ def has_sala(cmd: list[str]) -> bool:
     return bool(found) and shutil.which(found[0]) is not None
 
 
+def _linked() -> bool:
+    return any(sala_setting(name).strip() for name in (VM.CHAT_ENV, TERMINALS_ENV, VM.FILE_ENV))
+
+
+def warn_if_unsaid() -> None:
+    """One line in the log when linked machines are configured and nobody said whether this one has sessions of its own.
+    Reads sala's config."""
+    if _linked() and not sala_setting(NO_OWN_ENV).strip():
+        log.warning("linked machines are configured and %s is not set: set it to 1 on a server that only draws pages "
+                    "for them, to 0 on a machine with sessions of its own", NO_OWN_ENV)
+
+
 def no_local_shell(settings) -> bool:
     """True on a server that has no shell of its own (the module's first lines). Any doubt about a switch's word counts
     as set. Reads sala's config."""
     no_own = sala_setting(NO_OWN_ENV).strip().lower() not in ("", "0", "false", "off", "no")
     if no_own or sala_setting(HOST_ENV).strip():
         return True
-    linked = any(sala_setting(name).strip() for name in (VM.CHAT_ENV, TERMINALS_ENV, VM.FILE_ENV))
-    return linked and not has_sala(settings.sala_cmd)
+    return _linked() and not has_sala(settings.sala_cmd)
 
 
 def page_config() -> dict:

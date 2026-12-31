@@ -25,12 +25,13 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from sala_web import owner as OW
 from sala_web import shelllink as SL
+from sala_web import spawn as SP
 from sala_web import tmuxio as T
 from sala_web import ttyd as TY
 from sala_web import vmhosts as VM
 from sala_web import vmtty as VT
 from sala_web.app import STATIC
-from test_front import configure, serving
+from test_front import Hostile, configure, serving
 from test_peers import (  # noqa: F401  (fixtures)
     ADDRESS,
     HEADER,
@@ -1227,6 +1228,26 @@ def page_server(tmp_path, monkeypatch, certificate, case: str, sala: str) -> Non
         monkeypatch.setenv("SALA_PEERS_FILE", str(tmp_path / "peers.json"))
 
 
+def ran(monkeypatch) -> list[list[str]]:
+    """Every queued operation asked of sala; nothing runs."""
+    asked: list[list[str]] = []
+
+    async def run(argv, seconds):
+        if "op" in argv:
+            asked.append(argv)
+        return 1, "", "no"
+
+    monkeypatch.setattr(SP, "run", run)
+    return asked
+
+
+def sessions_here(client) -> list[tuple[int, str | None]]:
+    """A start and a wake on this server: the status and the refusal's code."""
+    spawn = client.post("/api/spawn", json={})
+    wake = client.post("/api/wake", json={"name": "sleepy", "how": "button"})
+    return [(r.status_code, r.json().get("code")) for r in (spawn, wake)]
+
+
 def local_shell(client) -> list[int]:
     return [client.post("/api/shell/open", json={}).status_code,
             client.post("/api/shell/keys", json={"key": "Enter"}).status_code,
@@ -1238,7 +1259,9 @@ def local_shell(client) -> list[int]:
 def test_a_page_server_gives_no_shell_of_its_own(tmp_path, monkeypatch, certificate, tmux, request, case):
     page_server(tmp_path, monkeypatch, certificate, case, "no-such-sala-anywhere")
     here = request.getfixturevalue("here")
+    asked = ran(monkeypatch)
     assert local_shell(here) == [403, 403, 403, 403]
+    assert sessions_here(here) == [(403, "noShell"), (403, "noShell")] and asked == []
     assert ("ensure",) not in tmux and not any(a[0] == "send-keys" for a in tmux)   # its start made none
     assert here.get("/api/config").json()["noLocalShell"] is True
 
@@ -1255,6 +1278,7 @@ def test_a_machine_with_a_sala_keeps_its_own_shell(tmp_path, monkeypatch, certif
         monkeypatch.setattr(SL, "has_sala", HAS_SALA)
     here = request.getfixturevalue("here")
     assert local_shell(here) == [200, 200, 200, 204]
+    assert sessions_here(here) == [(400, None), (200, "awake")]     # both reach their handlers: empty form, awake name
     assert "noLocalShell" not in here.get("/api/config").json()
 
 
@@ -1267,3 +1291,33 @@ def test_a_page_server_serves_no_terminal_of_its_own_to_a_peer(tmp_path, ttyd, t
     closed(client, path, KEYED)
     assert ttyd.sockets == [] and tmux == []
 
+
+def test_a_page_server_still_wakes_a_linked_machine_s_session(tmp_path, monkeypatch, certificate, request):
+    hostile = Hostile(certificate)
+    try:
+        hostile.row = {"sleeping": "2026-01-01T00:00:00Z"}
+        hostile.body = b'{"ok": true, "code": "awake", "name": "ada"}'
+        linked_to(tmp_path, monkeypatch, certificate, vm_a=hostile.url)
+        monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
+        here = request.getfixturevalue("here")
+        asked = ran(monkeypatch)
+        r = here.post("/api/wake?host=vm-a", json={"name": "ada", "how": "button"})
+        assert r.status_code == 200 and r.json()["code"] == "awake", r.text
+        assert hostile.asked("/api/wake") and asked == []
+    finally:
+        hostile.srv.shutdown()
+        hostile.srv.server_close()
+
+
+@pytest.mark.parametrize("hosts, said, lines", [("vm-a", None, 1), ("vm-a", "1", 0), ("vm-a", "0", 0), ("", None, 0)],
+                         ids=["forgotten", "page-server", "own-sessions", "no-linked-machine"])
+def test_the_start_warns_when_nobody_said_whose_sessions_it_has(monkeypatch, tmux, request, caplog, hosts, said, lines):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", hosts)
+    if said is None:
+        monkeypatch.delenv("SALA_NO_OWN_SESSIONS", raising=False)
+    else:
+        monkeypatch.setenv("SALA_NO_OWN_SESSIONS", said)
+    request.getfixturevalue("here")
+    told = [r for r in caplog.records
+            if r.levelname == "WARNING" and "SALA_NO_OWN_SESSIONS" in r.getMessage()]
+    assert len(told) == lines

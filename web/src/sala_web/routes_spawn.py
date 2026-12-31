@@ -27,6 +27,7 @@ from . import itemref as IR
 from . import lanes as LN
 from . import projpick as PP
 from . import sessions as S
+from . import shelllink as SL
 from . import spawn as SP
 from .apphelpers import _cross_origin, _err
 
@@ -125,9 +126,18 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
                              "owner": owner if SP.name_ok(owner) else "", "status": str(row.get("status") or "")},
                             headers={"Cache-Control": "no-store"})
 
+    async def refused_here() -> Response | None:
+        """A server with no shell of its own (shelllink.no_local_shell) refuses: a session is a terminal in effect."""
+        if await run_in_threadpool(SL.no_local_shell, settings):
+            why = "this server has no shell of its own: no session is started or woken on it"
+            return _err(403, why, code="noShell")
+        return None
+
     async def spawn_post(request: Request) -> Response:
         if _cross_origin(request):
             return _err(403, "cross-origin request refused")
+        if no := await refused_here():
+            return no
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
             return _err(415, "spawn takes application/json")
         raw = bytearray()
@@ -177,6 +187,8 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         body = await read_json_post(request)
         if isinstance(body, Response):
             return body
+        if no := await refused_here():   # a wake for a linked machine never gets here (front.py forwards it)
+            return no
         name = body.get("name") if isinstance(body, dict) else None
         if not isinstance(name, str) or not S.SLEEP_NAME_RE.match(name):
             return _err(400, "name must be the name of a sleeping session")

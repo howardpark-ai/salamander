@@ -18,6 +18,7 @@ import pytest
 
 from helpers_outbox_send import NAME, SID, env, until  # noqa: F401  (the fixture)
 from sala_web import routes_reads as RR
+from sala_web import shelllink as SL
 from sala_web import vmhosts as VM
 from test_peers import ADDRESS, HEADER, PEER_KEY, certificate, clean  # noqa: F401  (fixtures)
 
@@ -90,6 +91,7 @@ def isolated(tmp_path, monkeypatch, clean):
     monkeypatch.setenv("SALA_NEVER_START_FILE", str(tmp_path / "never-start"))
     monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a,vm-b")
     monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setattr(SL, "has_sala", lambda cmd: True)   # this machine has sessions of its own
     monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
 
