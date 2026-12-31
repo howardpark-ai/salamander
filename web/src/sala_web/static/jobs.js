@@ -586,11 +586,11 @@ function render() {
   const bad = (jb.data.machines || []).filter((m) => Object.hasOwn(NOTE, m.state));
   const noSystem = (jb.data.machines || []).filter((m) => m.state === "ok" && m.system_read === false);   // that machine's system timers could not be read, so they are not in the table
   const unread = jb.data.records === "unreadable" ? tl("jobs.records.unread") : "";   // every job is then listed as a recurring job of mine
-  // a machine that sends its jobs (SALA_CARD_PEERS): that they are read-only here, and their age once old
-  // one that takes switches is not read-only; rows its list can not hold are counted, never silently gone
-  const fed = (jb.data.machines || []).filter((m) => m.fed).flatMap((m) => (m.fed.none ? [tl("fed.none", { machine: m.machine })] : [m.fed.takes ? "" : tl("fed.readonly", { machine: m.machine }),
+  // a machine that sends its jobs (SALA_CARD_PEERS): the age of an old reading, and how many rows its list can not hold, never silently gone. What can not
+  // be switched here its rows say themselves.
+  const fed = (jb.data.machines || []).filter((m) => m.fed).flatMap((m) => (m.fed.none ? [tl("fed.none", { machine: m.machine })] : [
     m.fed.old ? tl("fed.age", { machine: m.machine, age: m.fed.at == null ? tl("ov.foot.unknown") : tl("age.updated", { when: relTime(m.fed.at * 1000) }) }) : "",
-    m.fed.left ? tl("fed.left", { machine: m.machine, n: m.fed.left }) : ""]));
+    m.fed.left ? tl("fed.left", { machine: m.machine, n: m.fed.left }) : ""])).filter(Boolean);
   if (bad.length || noSystem.length || jb.error || failed || unread || fed.length) {
     note.hidden = false;
     note.textContent = [...fed, ...bad.map((m) => tl(noteOf(m), { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : "", failed, unread].filter(Boolean).join(" ");

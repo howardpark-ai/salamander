@@ -20,7 +20,6 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import apicredit as AC
-from . import cardfeed as CFD
 from . import harness as HX
 from . import jobruns as JR
 from . import lanedays as LD
@@ -337,7 +336,6 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
         return st.bedrock_key.get(weekly_reset())
 
-    st.feed = CFD.Feed(settings.state_dir)   # cards filled from other machines (SALA_CARD_PEERS), and what this one sends them
     st.feed.local = {"quota": quota, "credit": credit, "spend": spend}
     return {"overview": overview, "kept_overview": kept_overview, "peer_overview": peer_overview, "quota": fed_quota,
             "credit": fed_credit, "spend": fed_spend, "bedrock": bedrock}

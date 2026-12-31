@@ -541,8 +541,20 @@ SALA_CARD_PEERS="quota=vm-a quota.subscription-3=vm-b:subscription-1 spend=vm-a 
 `spend` feeds the credit and AWS spend cards; `jobs` and `machines` take several peers. A card not named, or the setting unset, is this
 machine's own. When a sign-in moves to another machine, change this one line. The peer's answer is cut to the same list again, fetched
 behind a page's ask at most once a minute, and kept in the state folder (`cards-<peer>.json`, mode 600). A fed card shows the age of the
-reading itself; a peer that stops answering leaves its last figures; one never heard reads "No reading yet from <peer>". A fed job is
-read-only here: its switch and "Run now" are refused, and with `jobs` set no second machine is read over ssh.
+reading itself; a peer that stops answering leaves its last figures; one never heard reads "No reading yet from <peer>". A fed job takes
+a switch and "Run now" only from a peer that says so (below); else its row has no button and says it cannot be switched on this page. With
+`jobs` set no second machine is read over ssh.
+
+### A VM's jobs from the page
+
+`SALA_PEER_JOBS=on` (off by default), on the machine whose jobs they are, lets the same peer key (not the read-only one) do three more
+things for that machine's own jobs: `GET /api/jobs/<job>/runs`, `POST /api/jobs/<job>/switch` and `POST /api/jobs/<job>/run`. Each needs
+the signed-in owner's address in `X-Sala-Peer-User` (one of `SALA_PEER_OWNER_EMAILS`, else `SALA_OWNER_EMAILS`), the exchange number, and
+a request from this machine as *Only from this machine* reads it; none takes a query or a percent-encoded path, and `SALA_PEER_SEND` and
+`SALA_PEER_CHAT` neither open nor are needed for them. Only a timer of this machine's own list is taken, never one of another machine: a
+press is not passed on. A safety job is switched off only with `"confirm": true`, judged on this machine's own list, and each call is
+logged here with the job, the address and what came of it. The page sends a press once; its peers file must reach the machine through a
+forwarded port on the page's own machine (a loopback `url`).
 
 ### Only from this machine
 

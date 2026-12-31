@@ -56,7 +56,7 @@ TIMERS = [timer("tidy"), timer("nightly-backup-x"), timer("root-owned", scope="s
 
 
 @pytest.fixture(autouse=True)
-def switches(monkeypatch, tmp_path, clean):   # noqa: F811
+def switches(monkeypatch, tmp_path, clean):
     """The VM's settings, and no journal read for a run list."""
     for k in ("SALA_PEER_JOBS", "SALA_PEER_CHAT", "SALA_PEER_SEND", "SALA_PEER_LOCAL_ONLY"):
         monkeypatch.delenv(k, raising=False)
@@ -202,14 +202,18 @@ def test_an_older_vm_that_lost_the_routes_answers_that_nothing_changed(one, monk
     assert vm.asked() == []
 
 
-def test_a_press_goes_to_that_vm_only(tmp_path, monkeypatch, certificate):
+def test_one_job_on_two_vms_is_one_row_and_each_copy_is_pressed_alone(tmp_path, monkeypatch, certificate):
     with machine(tmp_path / "a", certificate) as a, machine(tmp_path / "b", certificate) as b:
         feed_from(tmp_path, monkeypatch, certificate, vm_a=a.url, vm_b=b.url)
         with page(tmp_path / "page") as c:
             got = until(c, "/api/jobs", lambda d: d["jobs"] and len(row(d)["copies"]) == 2)
-            assert [x["machine"] for x in row(got)["copies"]] == ["vm-a", "vm-b"]
+            assert [r["name"] for r in got["jobs"]].count("tidy") == 1
+            assert [(x["machine"], x["vm"]) for x in row(got)["copies"]] == [("vm-a", True), ("vm-b", True)]
             assert switch(c, "off", on="vm-b").status_code == 200
             assert a.asked() == [] and b.asked() == [["job", "off", "tidy", "--by", ADDRESS]]
+            assert [x["state"] for x in row(c.get("/api/jobs").json())["copies"]] == ["on", "off"]
+            assert c.post("/api/jobs/tidy/run", json={"machine": "vm-a"}).status_code == 200
+            assert a.asked() == [["job", "run", "tidy", "--by", ADDRESS]] and len(b.asked()) == 1
 
 
 def test_only_the_owner_of_the_page_may_press(tmp_path, monkeypatch, certificate):
@@ -278,6 +282,7 @@ def test_who_is_refused(tmp_path, monkeypatch, certificate, case, headers, statu
     ("POST", "/api/jobs/absent/run", {}, 404),
     ("GET", "/api/jobs/absent/runs", None, 404),
     ("GET", "/api/jobs/Upper/runs", None, 404),                 # a timer of this machine whose name is no job name
+    ("GET", "/api/jobs/gone/runs", None, 404),                  # a run record left behind, and no such job in the list
     ("POST", "/api/jobs/..%2F..%2Fetc/run", {}, 403),
     ("POST", "/api/jobs/%2E%2E/run", {}, 403),
     ("POST", "/api/jobs/%74idy/switch", OFF, 403),              # an encoded spelling of a job that is there
@@ -303,8 +308,9 @@ def test_who_is_refused(tmp_path, monkeypatch, certificate, case, headers, statu
 def test_what_is_refused(tmp_path, certificate, method, path, body, status):
     with machine(tmp_path / "vm", certificate, [*TIMERS, timer("Upper")]) as vm:
         (vm.state / "job-runs").mkdir(parents=True)
-        (vm.state / "job-runs" / "Upper.jsonl").write_text('{"start": 1700000000, "result": "ok"}\n')
-        r = call(vm, method, path, body=body)
+        for name in ("Upper", "gone"):
+            (vm.state / "job-runs" / f"{name}.jsonl").write_text('{"start": 1700000000, "result": "ok"}\n')
+        r =call(vm, method, path, body=body)
         assert r.status_code == status, (path, r.status_code, r.text)
         assert vm.asked() == []
 
@@ -337,7 +343,7 @@ def test_the_vm_judges_a_safety_job_by_its_own_list(tmp_path, certificate, caplo
 class Odd:
     """A VM that sends a feed and then answers a press as the test says; `posts` is every press it got."""
 
-    def __init__(self, certificate):
+    def __init__(self, certificate, job: str = "tidy", takes: bool = True):
         self.posts: list[dict] = []
         self.answer: tuple[int, dict] | None = None      # None: read the press, then hang up
         outer = self
@@ -352,8 +358,8 @@ class Odd:
                 self.wfile.write(json.dumps(doc).encode())
 
             def do_GET(self):
-                job = {"name": "tidy", "machine": "box-a", "state": "on", "takes": True}
-                self.send(200, {"schema": 1, "cards": {"jobs": {"at": time.time(), "rows": [job]}}})
+                row = {"name": job, "machine": "box-a", "state": "on", **({"takes": True} if takes else {})}
+                self.send(200, {"schema": 1, "cards": {"jobs": {"at": time.time(), "rows": [row]}}})
 
             def do_POST(self):
                 outer.posts.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
@@ -423,9 +429,39 @@ def test_a_vm_down_before_the_press_and_back_again(tmp_path, monkeypatch, certif
             r = switch(c, "off")
             assert (r.status_code, r.json()["code"]) == (502, "unreachable")
             assert m.asked() == []
-            (tmp_path / "peers.json").write_text((tmp_path / "peers.json").read_text().replace("https://127.0.0.1:1", url))
+            peers = tmp_path / "peers.json"
+            peers.write_text(peers.read_text().replace("https://127.0.0.1:1", url))
             back = until(c, "/api/jobs", lambda d: d["jobs"] and not row(d)["stale"])
             assert next(x for x in back["machines"] if x["machine"] == "vm-a")["fed"]["old"] is False
+
+
+def unforward(tmp_path: Path, url: str) -> None:
+    """The peers file as if the VM's address were no forwarded port of this machine."""
+    peers = tmp_path / "peers.json"
+    peers.write_text(peers.read_text().replace(url, "https://192.0.2.1:1"))
+
+
+def test_a_press_on_a_peer_that_is_no_forwarded_port_sends_nothing_and_says_so(tmp_path, monkeypatch, certificate):
+    with machine(tmp_path / "vm", certificate) as vm:
+        feed_from(tmp_path, monkeypatch, certificate, vm_a=vm.url)
+        with page(tmp_path / "page") as c:
+            assert fed(c)["switchable"] is True
+            unforward(tmp_path, vm.url)   # after the page was read, so it still has a button to press
+            r = switch(c, "off")
+            assert (r.status_code, r.json()["code"]) == (502, "unsent"), r.text
+            assert "cannot be reached from this page: nothing was changed" in r.json()["error"]
+            assert vm.asked() == []
+
+
+def test_a_row_of_a_peer_that_is_no_forwarded_port_has_no_button(tmp_path, monkeypatch, certificate):
+    with machine(tmp_path / "vm", certificate) as vm:
+        feed_from(tmp_path, monkeypatch, certificate, vm_a=vm.url)
+        with page(tmp_path / "page") as c:
+            fed(c)
+            unforward(tmp_path, vm.url)
+            got = fed(c)
+            assert (got["switchable"], got["readonly"]) == (False, True)
+            assert [(x.get("say"), x.get("vm")) for x in got["copies"]] == [(True, None)]
 
 
 def test_an_old_reading_is_not_drawn_as_now(tmp_path, monkeypatch, certificate):
@@ -459,4 +495,4 @@ def test_a_row_the_list_can_not_hold_is_counted(tmp_path, monkeypatch, certifica
             got = until(c, "/api/jobs", lambda d: d["jobs"])
             assert "Upper" not in {r["name"] for r in got["jobs"]}
             about = next(x["fed"] for x in got["machines"] if x["machine"] == "vm-a")
-            assert (about["left"], about["takes"]) == (2, True)
+            assert about["left"] == 2

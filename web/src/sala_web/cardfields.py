@@ -45,7 +45,8 @@ def left_out(rows: list) -> int:
 
 
 def _num(v):
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) < 1e15 else _DROP
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) < 1e15
+    return v if ok else _DROP
 
 
 def _flag(v):
@@ -86,7 +87,8 @@ def _many(spec, most):
 def _row(*specs):
     """A list of exactly these values in this order (a health reading); anything else drops the whole row."""
     def check(v):
-        ok = isinstance(v, (list, tuple)) and len(v) == len(specs) and all(s(x) is not _DROP for s, x in zip(specs, v))
+        ok = isinstance(v, (list, tuple)) and len(v) == len(specs)
+        ok = ok and all(s(x) is not _DROP for s, x in zip(specs, v, strict=True))
         return list(v) if ok else _DROP
     return check
 

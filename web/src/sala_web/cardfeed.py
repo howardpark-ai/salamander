@@ -6,10 +6,10 @@ cardfields.py. The showing machine names in SALA_CARD_PEERS which peer of SALA_P
     SALA_CARD_PEERS="quota=vm-a quota.subscription-3=vm-b:subscription-1 spend=vm-a jobs=vm-a,vm-b machines=vm-a"
 
 `quota` feeds every subscription lane and `quota.<lane>` one of them; `:<code>` names that lane's code on the peer where
-it differs (one account can have another code there), and the page shows its own code only. `spend` feeds the credit and spend cards; `jobs`
-and `machines` take several peers. A card not named is this machine's own, as with the setting unset. A named card
-reads the peer's last good answer at once; a new one is fetched behind it once that is a minute old (swr.py), and it is
-kept in the state dir, so a restart has it.
+it differs (one account can have another code there), and the page shows its own code only. `spend` feeds the credit and
+spend cards; `jobs` and `machines` take several peers. A card not named is this machine's own, as with the setting
+unset. A named card reads the peer's last good answer at once; a new one is fetched behind it once that is a minute old
+(swr.py), and it is kept in the state dir, so a restart has it.
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from . import jobs as JB
 from . import machines as MCH
 from . import peer_guard as PG
 from . import quota as QT
-from . import spend as SPD
 from . import swr as SWR
 from . import tz as TZ
 from . import vmhosts as VM
@@ -58,8 +57,15 @@ def chosen() -> dict[str, list[tuple[str, str]]]:
 
 def read_time(t: object, per_second: float = 1.0) -> float | None:
     """A reading's own time as it came, or None for one that is missing or ahead of this machine's clock."""
-    ok = isinstance(t, (int, float)) and 0 < t <= (time.time() + SKEW) * per_second
-    return t if ok else None
+    if isinstance(t, (int, float)) and 0 < t <= (time.time() + SKEW) * per_second:
+        return t
+    return None
+
+
+def forwarded(name: str) -> VM.Peer | None:
+    """The peer `name` where a press may go to it: a host is reached through a forwarded port on this machine only."""
+    peer = VM.host(name)
+    return peer if peer and peer.loopback else None
 
 
 def _none_yet(machine: str) -> str:
@@ -98,8 +104,9 @@ def _job(row: dict, records: dict) -> dict:
     last, nxt, lane = row.get("last") or {}, row.get("next") or {}, row.get("lane")
     theirs = records.get(row.get("name"), [])
     result = last.get("result")
-    return {**row, "lane": lane, "schedule": row.get("schedule"), "next": nxt.get("epoch"), "stale": bool(row.get("stale")),
-            "result": (result if result in CF.RESULTS else "unknown") if last else None, "lastRun": last.get("epoch"),
+    return {**row, "lane": lane, "schedule": row.get("schedule"), "next": nxt.get("epoch"),
+            "stale": bool(row.get("stale")),
+            "result":(result if result in CF.RESULTS else "unknown") if last else None, "lastRun": last.get("epoch"),
             "view": JR.view_of(theirs), "tab": JR.tab_of(theirs)}
 
 
@@ -114,7 +121,7 @@ def _jobs(reading, settings, sources, records) -> dict | None:
     mine = JB.job_rows(reading, settings.sala_state_dir, JB.machine_name(), epochs=True)
     takes = PG.jobs_on() and bool(PG.owners_named())   # no address may press: then no button is offered
     rows = [_job(r, by) for r in mine]
-    for row, r in zip(rows, mine):
+    for row, r in zip(rows, mine, strict=True):
         if takes and switches(r):
             row["takes"] = True
     rows += [_job(r, by) for r in sources.get()[1]]
@@ -163,7 +170,7 @@ class Feed:
     async def answer(self, st, settings, sources, records) -> dict:
         """GET /api/cards. It asks what the cards' own addresses ask, through the same caches."""
         quota, credit, spend = [await self.local[k]() for k in ("quota", "credit", "spend")]
-        reading = st.schedules.get()   # here, not in the thread: a reading that is due starts its refresh on the running loop
+        reading = st.schedules.get()   # here, not in the thread: a due reading starts its refresh on the running loop
         jobs = await run_in_threadpool(_jobs, reading, settings, sources, records)
         cards = {"quota": {"lanes": [_plain(x) for x in quota["lanes"]]}, "credit": _plain(credit),
                  "spend": {**_plain(spend), "lanes": [_plain(x) for x in spend.get("lanes") or []]},
@@ -225,7 +232,7 @@ class Feed:
         cards, busy = self.read(name)
         got = cards.get(card)
         more = {"refreshing": True} if busy else {}
-        const = {"consoleUrl": CR.CONSOLE_URL} if card == "credit" else {"lanes": []}
+        const: dict = {"consoleUrl": CR.CONSOLE_URL} if card == "credit" else {"lanes": []}
         if got is None:
             return {**const, "error": _none_yet(name), **more}
         out = {**const, **got, "fetchedAt": read_time(got.get("fetchedAt"), 1000)}
@@ -266,7 +273,8 @@ class Feed:
         that did not answer the last read, or whose reading is old, has its rows marked `stale`."""
         if not (picked := chosen().get("jobs")):
             return None
-        here, machines, rows, busy, got = JB.machine_name(), [], [], False, []
+        machines: list[dict] = []
+        here, rows, busy, got = JB.machine_name(), [], False, []
         for name, _ in picked:
             cards, running = self.read(name)
             busy |= running
@@ -281,15 +289,14 @@ class Feed:
             at = read_time(card.get("at"))
             failed = "error" in self._held[name].state
             old = failed or at is None or time.time() - at > JOBS_OLD
-            mine = []
+            mine, reached = [], forwarded(name) is not None
             for r in card["rows"]:
                 theirs = r["machine"]
                 machine = name if theirs == here or r.get("takes") and hosts.count(theirs) > 1 else theirs
-                mine.append(self._job(self._now(name, r), machine, at, old, name))
+                mine.append(self._job(self._now(name, r), machine, at, old, name, reached))
             left = card.get("left") or 0
             for machine in dict.fromkeys([r["machine"] for r in mine] or [name]):
-                takes = any(r.get("peer") and r["machine"] == machine for r in mine)
-                about = {"at": at, "old": old, **({"takes": True} if takes else {})}
+                about = {"at": at, "old": old}
                 if left:
                     about["left"], left = int(left), 0
                 machines.append({"machine": machine, "state": "unreachable" if failed else "ok", "fed": about,
@@ -304,17 +311,21 @@ class Feed:
         return {**r, "state": to[0], **({"next": None} if to[0] == "off" else {})}
 
     @staticmethod
-    def _job(r: dict, machine: str, at: float | None, old: bool, name: str) -> dict:
+    def _job(r: dict, machine: str, at: float | None, old: bool, name: str, reached: bool) -> dict:
         nxt, ran, takes = r.get("next"), read_time(r.get("lastRun")), r.get("takes") is True
-        last = {"result": r["result"], "summary": "", "when": None, **({"epoch": ran} if ran else {})} if r.get("result") else None
+        pressable = takes and reached   # `peer` and `there` stay without it: an older page's press is answered unsent
+        last = None
+        if r.get("result"):
+            last = {"result": r["result"], "summary": "", "when": None, **({"epoch": ran} if ran else {})}
         return JB.reword({
-            "name": r["name"], "use": "", "use_ko": "", "machine": machine, "state": r["state"], "switchable": takes,
-            "walled": r.get("walled", False), "held": r.get("held", False), "lane": r.get("lane"), "owner": None,
+            "name": r["name"], "use": "", "use_ko": "", "machine": machine, "state": r["state"],
+            "switchable": pressable, "walled": r.get("walled", False), "held": r.get("held", False),
+            "lane": r.get("lane"), "owner": None,
             "group": None, "schedule": r.get("schedule", ""), "plain_parts": None,
             "next": {"epoch": nxt} if nxt and nxt > time.time() else None,   # a time gone by is not drawn as ahead
             "last": last, "kind": r.get("kind", "timer"), "flags": [], "flow": None, "lane_note": None,
-            "readonly": not takes, "noruns": not takes, "stale": old or r.get("stale", False),
-            **({"peer": name, "there": r["machine"]} if takes else {"say": True}),
+            "readonly": not pressable, "noruns": not pressable, "stale": old or r.get("stale", False),
+            **({"peer": name, "there": r["machine"]} if takes else {}), **({} if pressable else {"say": True}),
             "fed": {k: r[k] for k in ("view", "tab") if k in r}})
 
     def machines(self, saved_order: list[str]) -> dict | None:
@@ -340,6 +351,6 @@ class Feed:
                     cards[key] = {"online": None, "alert": False, "health": None, **c, "ts": at, "old": old}
         rank = {n: i for i, n in enumerate(saved_order)}
         ordered = sorted(cards.values(), key=lambda c: rank.get(c["name"], len(rank)))
-        updated = None if None in times else min(times)
+        updated = None if None in times else min(t for t in times if t is not None)
         return {"generated": now, "tzLabel": TZ.label(), "updated": updated, "refreshing": busy,
                 "machines": {"ok": True, "ts": updated, "cards": ordered}}

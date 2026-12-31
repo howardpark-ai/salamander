@@ -1304,7 +1304,6 @@ window.SALA_I18N_KO = {
   "fed.age": "{machine}: {age}.",
   "fed.left.other": "{machine}: \uc791\uc5c5 {n}\uac1c\ub294 \uc774 \ubaa9\ub85d\uc5d0\uc11c \ube60\uc838 \uc788\uc2b5\ub2c8\ub2e4.",
   "fed.none": "{machine}\uc758 \uc815\ubcf4\uac00 \uc544\uc9c1 \uc5c6\uc2b5\ub2c8\ub2e4.",
-  "fed.readonly": "{machine}\uc758 \uc791\uc5c5\uc740 \uc5ec\uae30\uc11c\ub294 \uc77d\uae30\ub9cc \ud560 \uc218 \uc788\uc2b5\ub2c8\ub2e4. \uadf8 \uba38\uc2e0\uc5d0\uc11c \ubc14\uafb8\uc138\uc694.",
   "ui.hx.v.availability": "\uac00\uc6a9\uc131",
   "ui.hx.v.coherence": "\uc77c\uad00\uc131",
   "ui.hx.v.compute": "\uc5f0\uc0b0",

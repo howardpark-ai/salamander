@@ -32,6 +32,11 @@ from . import vmhosts as VM
 from .apphelpers import _err
 from .peer_guard import is_peer
 
+
+class NotSent(VM.Failed):
+    """A press or a read that never left: the peer is no forwarded port of this machine."""
+
+
 log = logging.getLogger("sala_web.routes_jobs")
 HEAD = {"Cache-Control": "no-store"}
 PEER_BODY = 1024            # the most a peer's switch or run-now may send
@@ -51,7 +56,8 @@ def clean_runs(runs: list) -> list[dict]:
             continue
         start, seconds = r.get("start"), r.get("seconds")
         ran = CFD.read_time(start.get("epoch")) if isinstance(start, dict) else None
-        timed = type(seconds) in (int, float) and math.isfinite(seconds) and 0 <= seconds < 1e9
+        timed = (isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+                 and math.isfinite(seconds) and 0 <= seconds < 1e9)
         result = r.get("result")
         out.append({"result": result if isinstance(result, str) and result in CF.RESULTS else "unknown",
                     "start": SCH.zone_time(ran), "seconds": seconds if timed else None,
@@ -82,11 +88,12 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         got = records.get(fresh)
         placed = await run_in_threadpool(JR.place, rows, got, table, allowed, reading, settings.sala_state_dir)
         if fed:   # a peer's row is under the view and tab its own machine gave it: this one has no job records of it
-            placed["jobs"] = [{**{k: v for k, v in r.items() if k not in ("fed", "peer", "there")}, **r.get("fed", {})} for r in placed["jobs"]]
+            placed["jobs"] = [{**{k: v for k, v in r.items() if k not in ("fed", "peer", "there")}, **r.get("fed", {})}
+                              for r in placed["jobs"]]
         return JSONResponse(placed, headers=HEAD)
 
     async def get_cards(request: Request) -> Response:
-        # this machine's card numbers for another one (cardfeed.py, cardfields.py): this one address, a GET with nothing on it
+        # this machine's card numbers for another one (cardfeed.py, cardfields.py): this one address, a bare GET
         length = request.headers.get("content-length", "0")
         if request.method != "GET":
             return _err(405, "GET only")
@@ -110,7 +117,8 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         if st.feed.jobs():
             if target := st.feed.taker(name, request.query_params.get("machine")):
                 return await far_runs(request, name, *target)
-            return JSONResponse({"state": "off", "runs": [], "reason": "no run list comes from a fed machine"}, headers=HEAD)
+            none = {"state": "off", "runs": [], "reason": "no run list comes from a fed machine"}
+            return JSONResponse(none, headers=HEAD)
         out = await run_in_threadpool(peer_runs.get, name, request.query_params.get("fresh") == "1")
         return JSONResponse(out, headers=HEAD)
 
@@ -185,13 +193,14 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         who = (request.headers.get(VM.USER_HEADER) or "").strip().lower()
         outcome = "failed"
         try:
+            response: Response
             if not JB.NAME_RE.fullmatch(name):
                 response = _err(404, "no such job")
             elif what == "runs":
                 response = await peer_job_runs(name)
             else:
                 response = await peer_press(request, name, who, what)
-            said = json.loads(response.body).get("error")
+            said = json.loads(bytes(response.body)).get("error")
             outcome = f"{response.status_code} {said}" if said else str(response.status_code)
             return response
         finally:
@@ -209,9 +218,9 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
                   limit: int) -> tuple[int, dict]:
         """(status, JSON object; {} for the guard's bare refusal) of one request to the peer; VM.Failed or ValueError
         for no usable answer."""
-        peer = VM.host(peer_name)
-        if peer is None or not peer.loopback:   # a host is reached through a forwarded port on this machine only
-            raise VM.Failed("unreachable")
+        peer = CFD.forwarded(peer_name)
+        if peer is None:
+            raise NotSent("unreachable")
         answer = await VM.request(peer, method, path, user=user, seconds=seconds,
                                   body=None if body is None else json.dumps(body).encode(),
                                   content_type=None if body is None else "application/json")
@@ -235,6 +244,8 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         try:
             status, doc = await ask(peer_name, "POST", f"/api/jobs/{name}/{what}", user, body,
                                     JB.SWITCH_TIMEOUT + JB.PEER_TIMEOUT, ANSWER_BYTES)
+        except NotSent:   # its code is none of jobs.js ERRORS, so the page shows these words
+            return _err(502, "that machine cannot be reached from this page: nothing was changed", code="unsent")
         except (VM.Failed, ValueError, RecursionError):
             return _err(502, NO_ANSWER, code="unreachable")
         if status == 200 and doc.get("ok") is True:
@@ -259,7 +270,7 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         try:
             status, doc = await ask(peer_name, "GET", f"/api/jobs/{name}/runs", user, None, RUNS_SECONDS, RUNS_BYTES)
         except (VM.Failed, ValueError, RecursionError):
-            out = {"state": "unreachable", "runs": [], "reason": "that machine does not answer"}
+            out: dict = {"state": "unreachable", "runs": [], "reason": "that machine does not answer"}
         else:
             if status == 200 and isinstance(doc.get("runs"), list):
                 out = {"state": "ok", "runs": clean_runs(doc["runs"])}
@@ -283,7 +294,8 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
                 sources.acted(machine, name, action)
         elif st.feed.jobs():
             if target := st.feed.taker(name, machine):
-                return await far_press(request, *target, name, machine, action, confirm)
+                peer_name, there = target
+                return await far_press(request, peer_name, there, name, machine, action, confirm)
             return _err(409, CFD.read_only_words(machine), code="readonly")
         else:
             theirs = await run_in_threadpool(peers.get)

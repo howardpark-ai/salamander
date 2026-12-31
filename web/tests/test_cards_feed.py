@@ -1,6 +1,6 @@
 """The fleet cards filled from other machines (cardfeed.py, cardfields.py): GET /api/cards sends a fixed list of fields
-and nothing else, and a machine with SALA_CARD_PEERS draws them. All values are invented; the other machines are stand-ins
-on loopback."""
+and nothing else, and a machine with SALA_CARD_PEERS draws them. All values are invented; the other machines are
+stand-ins on loopback."""
 
 from __future__ import annotations
 
@@ -53,7 +53,9 @@ JUNK = {"token": TOKEN, "email": EMAIL, "path": SECRET_PATH, "session": SESSION,
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch, tmp_path):
-    for k in [k for k in os.environ if k.startswith(("SALA_PEER", "SALA_OWNER_E", "SALA_OWNER_I", "SALA_BEDROCK", "SALA_AWS"))]:
+    monkeypatch.setitem(globals(), "NOW_MS", int(time.time() * 1000))   # now, not when the file was loaded
+    ours = ("SALA_PEER", "SALA_OWNER_E", "SALA_OWNER_I", "SALA_BEDROCK", "SALA_AWS")
+    for k in [k for k in os.environ if k.startswith(ours)]:
         monkeypatch.delenv(k)
     for k in ("SALA_CARD_PEERS", "SALA_REQUIRE_SIGNIN", "SALA_TRUSTED_PROXY_KEY_FILE", "SALA_SIGNIN_CHECK_URL",
               "SALA_JOBS_PEER", "SALA_FLEET_HOSTS", "SALA_JOBS_WINDOWS", "SALA_JOBS_STATUS_FILE"):
@@ -68,7 +70,8 @@ def clean(monkeypatch, tmp_path):
 
 def app_at(top: Path):
     app = create_app(Settings(socket=top / "s.sock", state_dir=top / "state", claude_dir=top / "claude",
-                              sala_state_dir=top / "sala", tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"]))
+                              sala_state_dir=top / "sala", tmux_socket_name="salaweb-pytest-unused",
+                              roles_cmd=["false"]))
     # no real sign-in and no real systemd: empty lane folders, a fetch that must not run, an invented job reading
     app.state.quota.lanes = {lane: top / lane for lane in ("subscription-1", "subscription-2")}
     app.state.quota.fetch = lambda token: pytest.fail("the usage endpoint was asked")
@@ -97,7 +100,8 @@ def hold(cache, state: dict) -> None:
 # ── the holding machine's sources, every listed field filled and junk beside each ──
 def fill(app, monkeypatch, top: Path) -> None:
     limit = {"label": "This week", "percent": 40, "severity": "normal", "resetsAt": "2031-01-05T01:00:00Z", **JUNK}
-    one = {"lane": "subscription-1", "plan": "Max (20x)", "limits": [limit], "fetchedAt": NOW_MS - 3_600_000,   # old: "stale"
+    one = {"lane": "subscription-1", "plan": "Max (20x)", "limits": [limit],
+           "fetchedAt": NOW_MS - 3_600_000,   # old: "stale"
            "nextTry": NOW_MS,
            "errorKind": "failed", "error": "upstream said " + TOKEN, "pending": False, **JUNK}
     two = {"lane": "subscription-2", "plan": EMAIL, "limits": [], "fetchedAt": NOW_MS, "error": Q.NO_SIGN_IN, **JUNK}
@@ -118,7 +122,8 @@ def fill(app, monkeypatch, top: Path) -> None:
         "consoleUrl": "https://example.test/billing?org=" + TOKEN, "fetchedAt": NOW_MS, "pending": False,
         "errorKind": "failed", "error": SUMMARY, "configured": True, **JUNK})
     lane = {"configured": True, "monthUsd": 2.0, "calls": 3, "models": [{"model": "claude-test-1", "usd": 1.0, **JUNK}],
-            "unpriced": [{"model": "claude-test-2", "calls": 1, **JUNK}], "sessions": [{"name": SESSION, "usd": 1}], **JUNK}
+            "unpriced": [{"model": "claude-test-2", "calls": 1, **JUNK}], "sessions": [{"name": SESSION, "usd": 1}],
+            **JUNK}
     hold(app.state.spend._swr, {"month": "2031-01", "since": "2031-01-01T00:00:00Z", "fetchedAt": NOW_MS,
                                 "pending": False, "errorKind": "failed", "error": TOKEN, "unmatched": [SESSION],
                                 "lanes": [{**lane, "lane": "aws-platform"}, {**lane, "lane": "bedrock"}], **JUNK})
@@ -132,8 +137,9 @@ def fill(app, monkeypatch, top: Path) -> None:
         "models": [{"model": "m-1", "name": "Model One", "week": row, **JUNK}],
         "total": {"lastWeek": row, "month": row, "lastMonth": row, **JUNK}, **JUNK})
     at = {"epoch": 1900000000, "text": SECRET_PATH}
-    timer = {"name": "backup.timer", "scope": "user", "summary": SUMMARY, "summary_ko": SUMMARY, "lane": "subscription-1",
-             "project": SESSION, "plain": "every day at 09:00", "next": at, "last": at, "held": False,
+    timer = {"name": "backup.timer", "scope": "user", "summary": SUMMARY, "summary_ko": SUMMARY,
+             "lane": "subscription-1", "project": SESSION, "plain": "every day at 09:00", "next": at, "last": at,
+             "held": False,
              "result": {"state": "ok", "text": SUMMARY}, "record": {"result": "failed", "summary": SUMMARY,
              "reason": SUMMARY, "start": at}, "flags": [{"code": "x", "text": SECRET_PATH}], **JUNK}
     hold(app.state.schedules._swr, {**reading([timer]), "fetchedAt": NOW_MS})
@@ -193,12 +199,13 @@ def fixed_list() -> set[str]:
     out |= items("cards.quota.lanes.[].limits", "label percent severity resetsAt")
     money = "today month todayUsd monthUsd todayEstimatedUsd monthEstimatedUsd todayListPriceUsd monthListPriceUsd "
     out |= under("cards.credit", money + "weekUsd lastWeekUsd lastMonthUsd weekStart weekStartKnown estimatedFrom "
-                 "exactThrough usageThrough calibratedOn listPriced unpriced dormant fetchedAt pending configured errorKind")
+                 "exactThrough usageThrough calibratedOn listPriced unpriced dormant fetchedAt pending configured "
+                 "errorKind")
     out |= items("cards.credit.listPriced", "model type count usd") | items("cards.credit.unpriced", "model type count")
     out |= under("cards.credit.dormant", "reason since")
     out |= under("cards.spend", "month since fetchedAt pending errorKind lanes")
-    out |= items("cards.spend.lanes", "lane configured monthUsd weekUsd lastWeekUsd lastMonthUsd weekStart weekStartKnown "
-                 "weekNote calls dormant models unpriced api_limit aws")
+    out |= items("cards.spend.lanes", "lane configured monthUsd weekUsd lastWeekUsd lastMonthUsd weekStart "
+                 "weekStartKnown weekNote calls dormant models unpriced api_limit aws")
     out |= {"cards.spend.lanes.[].dormant.reason", "cards.spend.lanes.[].dormant.since"}
     out |= items("cards.spend.lanes.[].models", "model usd") | items("cards.spend.lanes.[].unpriced", "model calls")
     out |= {f"cards.spend.lanes.[].api_limit.{w}" for w in
@@ -209,7 +216,8 @@ def fixed_list() -> set[str]:
     out |= {f"{aws}.total.{p}" for p in ("lastWeek", "month", "lastMonth")}
     out |= {f"{aws}.total.{p}.{w}" for p in ("lastWeek", "month", "lastMonth") for w in row.split()}
     out |= under("cards.jobs", "at rows")
-    out |= items("cards.jobs.rows", "name machine kind state held walled stale lane schedule next result lastRun view tab")
+    out |= items("cards.jobs.rows",
+                 "name machine kind state held walled stale lane schedule next result lastRun view tab")
     out |= under("cards.machines", "at cards")
     out |= items(cards, "name online alert rows alerts follow health")
     out |= items(f"{cards}.[].rows", "package version state latest")
@@ -617,7 +625,7 @@ def test_a_silent_or_junk_peer_keeps_the_last_figures(shows, monkeypatch):
         for status, body in junk:
             peer.answers["/api/cards"] = (status, {}, body)
             asked = len(peer.seen)
-            until(c, "/api/quota", lambda d: len(peer.seen) > asked + 1)
+            until(c, "/api/quota", lambda d, asked=asked: len(peer.seen) > asked + 1)
             assert lane_of(c.get("/api/quota").json())["limits"][0]["percent"] == 40, (status, body[:40])
             assert lane_of(c.get("/api/quota").json())["fetchedAt"] == NOW_MS
 
@@ -658,7 +666,8 @@ def test_a_peer_that_restarted_keeps_what_it_gave(shows, monkeypatch):
     monkeypatch.setattr(CFD, "TTL", 0.0)
     with client(make()) as c:
         until(c, "/api/quota", lambda d: lane_of(d).get("limits"))
-        pending = {"schema": 1, "cards": {"quota": {"lanes": [{"lane": "subscription-1", "limits": [], "pending": True}]}}}
+        waiting = {"lane": "subscription-1", "limits": [], "pending": True}
+        pending = {"schema": 1, "cards": {"quota": {"lanes": [waiting]}}}
         peer.doc("/api/cards", pending)
         asked = len(peer.seen)
         until(c, "/api/quota", lambda d: len(peer.seen) > asked + 1)
@@ -716,7 +725,8 @@ def test_a_fed_job_is_neither_switched_nor_run_and_no_ssh_is_used(shows, monkeyp
     with client(make()) as c:
         until(c, "/api/jobs", lambda d: d["jobs"])
         # confirm: "backup" is one of the safety jobs whose switch-off is asked about once more
-        for path, body in (("switch", {"state": "off", "machine": "box-a", "confirm": True}), ("run", {"machine": "box-a"})):
+        for path, body in (("switch", {"state": "off", "machine": "box-a", "confirm": True}),
+                           ("run", {"machine": "box-a"})):
             r = c.post(f"/api/jobs/backup/{path}", json=body)
             assert r.status_code == 409 and r.json()["code"] == "readonly", r.text
             assert "read-only here" in r.json()["error"]

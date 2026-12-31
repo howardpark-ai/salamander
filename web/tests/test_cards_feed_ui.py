@@ -3,11 +3,14 @@ card never fed saying so. All values are invented; the other machine is a stand-
 
 from __future__ import annotations
 
+import re
+import time
+
 import pytest
 
 from helpers_lane_dormant import open_overview
 from sala_web import sessions as S
-from test_cards_feed import NOW_MS, feed_doc
+from test_cards_feed import feed_doc
 from test_credit import wait_for
 from test_peers import certificate, fake, peers_file  # noqa: F401  (fixtures)
 
@@ -25,10 +28,11 @@ def no_real_lanes(tmp_path, monkeypatch):
 def test_a_fed_card_shows_its_age_and_a_never_fed_one_says_so(
         no_real_lanes, advanced, served, browser, tmp_path, monkeypatch, certificate, fake):
     peers_file(tmp_path, monkeypatch, fake.url, certificate[0])
-    fake.doc("/api/cards", feed_doc(NOW_MS - 7 * 60 * 1000, plan="Max (20x)"))
+    fake.doc("/api/cards", feed_doc(int(time.time() * 1000) - 7 * 60 * 1000, plan="Max (20x)"))
     monkeypatch.setenv("SALA_CARD_PEERS", "quota.subscription-1=vm-a quota.subscription-2=vm-b")
     open_overview(browser, served["url"], width=1200)
-    assert wait_for(browser, f"({card('subscription-1')}).includes('40% used')", 40), browser.evaluate(card("subscription-1"))
-    assert "updated 7 min ago" in browser.evaluate(card("subscription-1"))
+    assert wait_for(browser, f"({card('subscription-1')}).includes('40% used')", 40), \
+        browser.evaluate(card("subscription-1"))
+    assert re.search(r"updated [78] min ago", browser.evaluate(card("subscription-1")))
     never = browser.evaluate(card("subscription-2"))
     assert "No reading yet from vm-b." in never and "updated unknown" in never

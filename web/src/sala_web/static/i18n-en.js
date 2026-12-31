@@ -1317,7 +1317,6 @@ window.SALA_I18N_EN = {
   "fed.left.one": "{machine}: {n} job is left out of this list.",
   "fed.left.other": "{machine}: {n} jobs are left out of this list.",
   "fed.none": "No reading yet from {machine}.",
-  "fed.readonly": "Jobs of {machine} are read-only here: change them on that machine.",
   "ui.hx.v.availability": "Availability",
   "ui.hx.v.coherence": "Coherence",
   "ui.hx.v.compute": "Compute",

@@ -24,7 +24,8 @@ it was answered.
 
 A served request is marked in the ASGI scope (no client can set it), and the sign-in guard and the owner gate behind
 this one let it through: the key is
-its whole identity, and no owner address is asked but by CHAT and JOBS. A request without the header is passed on untouched.
+its whole identity, and no owner address is asked but by CHAT and JOBS. A request without the header is passed on
+untouched.
 """
 
 from __future__ import annotations
