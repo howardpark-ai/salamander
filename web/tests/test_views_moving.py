@@ -529,7 +529,8 @@ def test_every_view_moving_on_a_machine_with_no_sala_no_tmux_and_no_session(
                 if saved == "no-file":
                     assert browser.evaluate("document.querySelectorAll('#q-cards .moving-note').length") == 1
                     assert not browser.evaluate(shown("#q-strip"))
-            assert browser.evaluate(text_of(".error")) .strip("| ") == "", path
+            unread = words["mc.listUnread"] if path == "/#machines" else ""   # this machine names no list file
+            assert browser.evaluate(text_of(".error")).strip("| ") in ("", unread), path
             if size == "phone" and setting == "server" and path in ("/#overview", "/#usage", "/jobs"):
                 browser.send("Emulation.setDeviceMetricsOverride",
                              {"width": width, "height": 1900, "deviceScaleFactor": 1, "mobile": True})
