@@ -505,16 +505,17 @@ gone() { local x; for x in "$@"; do $T kill-session -t "=$x" 2>/dev/null; ledger
 done_ok() { [ "$(mval "$1" state)" = done ] && [ -f "$DONE/$1.op" ]; }
 
 echo "== the recycle lock: any number of shared holders at once; a relaunch driver (exclusive) is refused while one holds it, and a shared taker while a driver does"
-rm -f "$HOME/lk1" "$HOME/lk2" "$HOME/lk3"
-( recycle_lock_shared lt1 5 >/dev/null 2>&1 && : > "$HOME/lk1"; sleep 6 ) & LP1=$!
-( recycle_lock_shared lt2 5 >/dev/null 2>&1 && : > "$HOME/lk2"; sleep 6 ) & LP2=$!
+rm -f "$HOME/lk1" "$HOME/lk2" "$HOME/lk3" "$HOME/rel12" "$HOME/rel3"
+held() { local end=$((SECONDS + 60)); while [ ! -e "$1" ] && [ "$SECONDS" -lt "$end" ]; do nap 0.1; done; }   # <file> — a holder keeps its lock until the checks under it are done and write <file> (60 s at most)
+( recycle_lock_shared lt1 5 >/dev/null 2>&1 && : > "$HOME/lk1"; held "$HOME/rel12" ) & LP1=$!
+( recycle_lock_shared lt2 5 >/dev/null 2>&1 && : > "$HOME/lk2"; held "$HOME/rel12" ) & LP2=$!
 waitfor '[ -e "$HOME/lk1" ] && [ -e "$HOME/lk2" ]' 40 && ok "two shared holders at once" || bad "shared holders: lk1=$([ -e "$HOME/lk1" ] && echo y || echo n) lk2=$([ -e "$HOME/lk2" ] && echo y || echo n)"
 ( recycle_lock lt3 0 ) >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "an exclusive taker (a relaunch driver) is refused while they hold it" || bad "exclusive taker: rc=$rc"
 recycle_locked && ok "recycle_locked (the watch steps that stand aside for a relaunch) reads locked" || bad "recycle_locked: not locked"
-wait "$LP1" "$LP2"
-( recycle_lock lt4 0 >/dev/null 2>&1 && : > "$HOME/lk3"; sleep 4 ) & LP3=$!
+: > "$HOME/rel12"; wait "$LP1" "$LP2"
+( recycle_lock lt4 0 >/dev/null 2>&1 && : > "$HOME/lk3"; held "$HOME/rel3" ) & LP3=$!
 waitfor '[ -e "$HOME/lk3" ]' 40 && ( recycle_lock_shared lt5 0 ) >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "a shared taker is refused while a relaunch driver holds it" || bad "shared taker beside a driver: rc=$rc"
-wait "$LP3"; ( recycle_lock lt6 0 ) >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok "all released: an exclusive taker gets it" || bad "after release: rc=$rc"
+: > "$HOME/rel3"; wait "$LP3"; ( recycle_lock lt6 0 ) >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok "all released: an exclusive taker gets it" || bad "after release: rc=$rc"
 
 echo "== a solo operation behind running ones, with real runners: it starts after the last of them ended, and the retire queued behind it after it"
 SN="ptest-a-solo"; RN="sala-test-rs"

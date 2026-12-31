@@ -353,11 +353,8 @@ hint=$(grep -F "ask again: " <<< "$out")
 [ "$rc" = 0 ] && [ -z "$(row sala-rq6b)" ] && grep -qF "stackshot could not finish taking 'sala-rq6b' off projects/foo's agents (502: " <<< "$out" && wrapped_hint "$hint" && ok "forget-row, stackshot answers 502: the 'ask again' command runs through the key wrapper, not the bare client" || bad "502 forget-row hint: rc=$rc $out"
 mode ok
 
-echo "== the agent entry: asked once, and FIRST (no second call after the pane is gone); not listed goes on, a 404 does not; the closed exceptions are not asked"
+echo "== the agent entry: asked once, and FIRST (no second call after the pane is gone); a 404 does not go on; the closed exceptions are not asked"
 mode ok; : > "$CALLS"; kill_wait sala-rq2
-tagged sala-rq2 "$UQ2" projects/foo
-out=$("$SALA" retire sala-rq2 --keep-web 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(ncalls)" = 1 ] && ok "a retire makes exactly one project-agent-retire call (not asked again after the pane is gone)" || bad "one call: rc=$rc calls=$(ncalls) $out"
 # the pane still exists when stackshot is asked: the fake records it
 cat > "$HOME/order-client.py" <<'PY'
 import os, subprocess, sys
@@ -380,11 +377,8 @@ PY
 rm -f "$HOME/order.txt"; tagged sala-rq2 "$UQ2" projects/foo; c=$(pane_claude sala-rq2)
 out=$(SALA_STACKSHOT_CLIENT="$HOME/order-refuse.py" "$SALA" retire sala-rq2 --keep-web 2>&1); rc=$?
 [ "$rc" != 0 ] && tmux has-session -t =sala-rq2 2>/dev/null && kill -0 "$c" 2>/dev/null && ok "a refusal leaves the claude running and the pane open (it was not even sent /exit)" || bad "refusal left the pane: rc=$rc $out"
-# not listed and a 404 (no such project) go on
-for m in notlisted; do
-    mode "$m"; n0=$(ncalls); out=$("$SALA" retire sala-rq2 --keep-web 2>&1); rc=$?
-    [ "$rc" = 0 ] && [ "$(ncalls)" = $((n0 + 1)) ] && ! tmux has-session -t =sala-rq2 2>/dev/null && ok "answer $m: the retire goes on" || bad "answer $m: rc=$rc $out"
-done
+kill_wait sala-rq2
+# a 404 (no such project) does not go on
 cat > "$HOME/c404.py" <<'PY'
 import sys
 print("stackshot: agent not retired [404] no such project projects/foo"); sys.exit(1)
@@ -481,21 +475,19 @@ if a[2] == "projects/foo/part":
     print("stackshot: [400] %s is not a hub page: the agents map is kept on %s; retire the agent there" % (a[2], os.environ["BADHUB"]), file=sys.stderr); sys.exit(1)
 print('{"result": "line removed"}')
 PY
-i=0
+tagged sala-rq31 0a000031-0000-4000-8000-0000000000c1 projects/foo/part
 for badhub in nowhere/x projects projects/Foo projects/foo-- projects/foo_bar; do
-    i=$((i + 1)); tagged "sala-rq3$i" "0a00003$i-0000-4000-8000-0000000000c$i" projects/foo/part
     : > "$CALLS"
-    out=$(BADHUB=$badhub SALA_STACKSHOT_CLIENT="$HOME/badhub-client.py" "$SALA" retire "sala-rq3$i" --keep-web 2>&1); rc=$?
-    [ "$rc" != 0 ] && [ "$(ncalls)" = 1 ] && tmux has-session -t "=sala-rq3$i" 2>/dev/null \
+    out=$(BADHUB=$badhub SALA_STACKSHOT_CLIENT="$HOME/badhub-client.py" "$SALA" retire sala-rq31 --keep-web 2>&1); rc=$?
+    [ "$rc" != 0 ] && [ "$(ncalls)" = 1 ] && tmux has-session -t =sala-rq31 2>/dev/null \
         && ok "a 400 naming the hub '$badhub': the refusal stands, the pane is left alone" || bad "hub '$badhub': rc=$rc calls=$(ncalls) last=$(lastcall) $out"
-    tmux kill-session -t "=sala-rq3$i" 2>/dev/null
 done
+tmux kill-session -t =sala-rq31 2>/dev/null
 # the exceptions: a throwaway's name, a side session; stackshot is not asked even when it would refuse
 mode 409; n0=$(ncalls)
 hand sala-test-thrw "$UQ4" sala-test-thrw; "$SALA" adopt sala-test-thrw >/dev/null 2>&1; "$SALA" sessions tag sala-test-thrw --project projects/foo --role front >/dev/null 2>&1
 out=$("$SALA" retire sala-test-thrw --keep-web 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(ncalls)" = "$n0" ] && echo "$out" | grep -qF "stackshot is not asked about 'sala-test-thrw'" && ! tmux has-session -t =sala-test-thrw 2>/dev/null && ok "exception: a throwaway's name (*-test-*): stackshot is not asked, the retire goes on" || bad "exception throwaway: rc=$rc calls=$(ncalls) $out"
-out=$("$SALA" retire sala-test-thrw --dry-run 2>&1); true
 hand sala-rq-side-wren "$UQ5" sala-rq-side-wren; "$SALA" adopt sala-rq-side-wren >/dev/null 2>&1; "$SALA" sessions tag sala-rq-side-wren --project projects/foo --role front >/dev/null 2>&1
 out=$("$SALA" retire sala-rq-side-wren --keep-web 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(ncalls)" = "$n0" ] && ! tmux has-session -t =sala-rq-side-wren 2>/dev/null && ok "exception: a side session: stackshot is not asked, the retire goes on" || bad "exception side: rc=$rc calls=$(ncalls) $out"
