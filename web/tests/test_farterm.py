@@ -93,6 +93,19 @@ def test_with_the_switch_off_it_is_read_only(vm, here, monkeypatch):
     assert "not typed" not in tmux(sock, "capture-pane", "-p", "-t", "=ada:")
 
 
+def test_an_open_terminal_closes_once_its_key_only_reads(vm, here, monkeypatch, tmp_path):
+    url, pid, sock = vm
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setattr(FT, "GUARD_S", 0.0)
+    with here.websocket_connect(path(pid), headers=ORIGIN) as ws:
+        ws.receive_json()
+        monkeypatch.setenv("SALA_PEER_READ_KEY_FILE", os.environ["SALA_PEER_KEY_FILE"])  # one secret, both files
+        with pytest.raises(WebSocketDisconnect):
+            for n in range(200):
+                tmux(sock, "send-keys", "-t", "=ada:", "-l", str(n))
+                ws.receive_json()
+
+
 @pytest.mark.parametrize("headers", [{}, {"origin": "https://evil.test"}, {**ORIGIN, HEADER: OTHER}],
                          ids=["no-origin", "another-site", "another-member"])
 def test_only_the_owner_s_own_page_opens_it(vm, here, headers):

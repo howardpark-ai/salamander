@@ -24,7 +24,7 @@ function rangeText(d) {
   const f = (s) => `${ud.ctx.fmtDay(s.slice(0, 10))} ${s.slice(11, 16)}`;
   let t = `${f(r.startKst)} – ${f(r.endKst)} ${d.tzLabel || "KST"}`;
   if (!d.resetKnown) t += ` · ${w.unknownReset}`;
-  else if (r.current) t += ` · ${w.resetsIn(ud.ctx.untilText(r.end - serverNow(d)))}`;
+  else if (r.current) t += window.SalaMoving?.has("usage") ? "" : ` · ${w.resetsIn(ud.ctx.untilText(r.end - serverNow(d)))}`;
   else t += ` · ${w.closed}`;
   return t;
 }

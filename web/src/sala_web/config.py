@@ -10,12 +10,29 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import sentimages as SI
+
+
+# the views whose data a server may not hold yet: one word a view, so they come back one by one
+MOVING_WORDS = ("schedules", "lanes", "harness", "oplog", "quota", "usage", "spend", "graphs", "jobs")
+_unknown_moving: set[str] = set()
+
+
+def views_moving(value: str) -> frozenset[str]:
+    """SALA_VIEWS_MOVING's words (commas or spaces between them); an unknown one is logged once and ignored."""
+    found = [w for w in re.split(r"[\s,]+", value.lower()) if w]
+    for w in found:
+        if w not in MOVING_WORDS and w not in _unknown_moving:
+            _unknown_moving.add(w)
+            logging.getLogger("sala_web.config").warning(
+                "SALA_VIEWS_MOVING: unknown word %r ignored (known: %s)", w[:40], " ".join(MOVING_WORDS))
+    return frozenset(w for w in found if w in MOVING_WORDS)
 
 
 def card_on(name: str) -> bool:
@@ -498,6 +515,8 @@ class Settings:
     # on each request (log_dir() below), so a folder changed in sala's config is followed by the running service, as the CLI follows it on each
     # post; a path here (tests) fixes it.
     log_dir: Path | None = None
+    # the views that show one sentence in place of data this server does not hold yet (SALA_VIEWS_MOVING)
+    moving: frozenset[str] = field(default_factory=lambda: views_moving(sala_setting("SALA_VIEWS_MOVING")))
     # tmux -L <name>; empty means the default server. Tests point this at a private server.
     tmux_socket_name: str = field(default_factory=lambda: os.environ.get("SALA_WEB_TMUX_SOCKET", ""))
     roles_cmd: list[str] = field(default_factory=_roles_cmd)

@@ -801,7 +801,7 @@ _set_deferred() {
     for b in "$@"; do _set_add "$id" skip "$b"; done   # kept as the pane's bullet: the 🔄 follow-ups name it with the same words
     [ "$(set_val "$id" reported)" != 1 ] && return 0
     local gb=(); mapfile -t gb < <(post_group_bullets "$@")   # the post groups panes held for one reason; the record above keeps each
-    sala_post "⚠️ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
+    ALERT_KIND=recycle-deferred ALERT_CAUSE="$id" sala_post "⚠️ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
 }
 # set_paused <id> <line> — a pane whose turn the relaunch paused (THE PAUSE, below): `paused=<session>: paused at 13:12 …`, which `sala op`'s result
 # (lib/op.sh op_finish) and the set's closure say in words; no set, no line
@@ -1269,16 +1269,16 @@ _alert_job_call() {  # <job-failed|job-ok> <args…> → the client's exit code,
     local c; c=$(stackshot_client) || { ALERT_OUT="no stackshot client on this machine"; return 1; }
     ALERT_OUT=$(timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" "$@" </dev/null 2>&1)
 }
-alert_job() {  # <question|promise> <session> → 0 filed (ALERT_UNIT), 1 not (logged)
-    local key f unit="" now at host project rc
+alert_job() {  # <kind> <session or name> [<project>] → 0 filed (ALERT_UNIT), 1 not (logged)
+    local key f unit="" now at host project="${3:-}" rc
     _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
     { IFS= read -r unit < "$f"; } 2>/dev/null || :
-    _now_r now; [ -n "$unit" ] || unit="sala-$1.${key:0:60}.$now"
+    _now_r now; [ -n "$unit" ] || unit=${ALERT_FIXED:-sala-$1.${key:0:60}.$now}
     ALERT_UNIT=$unit
     # written before the call: one that is cut off may have arrived, and must still be closed
     mkdir -p "${f%/*}" && printf '%s\n' "$unit" > "$f" ||
         { _alert_log "job alert about $2 not filed: ${f%/*} cannot be written"; return 1; }
-    retire_project_of "$2"; project=$RETIRE_PROJ
+    [ -n "$project" ] || { retire_project_of "$2"; project=$RETIRE_PROJ; }
     local word='[A-Za-z0-9][A-Za-z0-9._-]{0,59}'   # the server's own shape of a project
     [[ $project =~ ^$word(/$word){0,2}$ ]] || project=${SALA_JOB_ALERT_FALLBACK:--}
     _hostname_r host
@@ -1288,7 +1288,7 @@ alert_job() {  # <question|promise> <session> → 0 filed (ALERT_UNIT), 1 not (l
         { _alert_log "job alert about $2 not filed (exit $rc): $(_lastline "${ALERT_OUT:0:300}")"; return 1; }
     _alert_log "job alert about $2 filed as $unit (project $project): $(_lastline "${ALERT_OUT:0:200}")"
 }
-alert_job_over() {  # <question|promise> <session> — what the alert was about has ended; nothing when none was filed
+alert_job_over() {  # <kind> <session or name> — what the alert was about has ended; nothing when none was filed
     local key f now; _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
     [ -e "$f" ] || return 0; _now_r now; mv -f "$f" "$f.$now.over"
 }
@@ -1311,7 +1311,7 @@ _alert_waits() {  # <session key, 60 characters at most> → 0 when the stuck wa
 alert_job_drop() {  # <session> — retired or gone from this machine: nothing here will see its question or promise end
     alert_job_over question "$1"; alert_job_over promise "$1"
 }
-alert_job_flush() {  # [<question|promise> <session>] → job-ok for what is over (all, or that one's); 1: not all sent
+alert_job_flush() {  # [<kind> <session or name>] → job-ok for what is over (all, or that one's); 1: not all sent
     local f unit at host now iso rc=0 key="" glob="*"
     if [ $# = 2 ]; then _key_r key "$2"; glob="$1.${key:0:60}.*"; fi
     for f in "$SALA_STATE_DIR"/alert-jobs/$glob.over; do
@@ -1355,6 +1355,67 @@ alert_message() {
     alert_job "$3" "$1" || return 1
     printf 'job alert %s\n' "$ALERT_UNIT"
 }
+# A POST THAT CANNOT GO OUT. Where the notify command is absent or fails and SALA_ALERT_MESSAGE_TO is set, a warning is
+# written to salamander-unposted.log and queued in $SALA_STATE_DIR/alert-post/<kind>.<cause> ("state tries epoch").
+# `sala watch --tell` sends fixed words as the board message (alert_message; a VM's token gets the job alert, unit
+# sala-alert-<kind>); no word of the post leaves the machine. One entry a cause: a repeat only dates it anew. A cause
+# with a visible end is named by ALERT_KIND and ALERT_CAUSE (one a line) and ends at alert_ended; "once", the cause of a
+# post that names none, ends after a day with no repeat (alert_post_expire, the watch's tick).
+alert_unposted() {  # <the post's text>
+    [ -n "$SALA_ALERT_MESSAGE_TO" ] && [ -z "${SALA_ALERT_NO_FALLBACK:-}" ] || return 0
+    local kind="${ALERT_KIND:-}" d="$SALA_STATE_DIR/alert-post" s c key f now state tries
+    if [ -z "$kind" ]; then   # named for the file that posted
+        for s in "${BASH_SOURCE[@]}"; do s=${s##*/}; s=${s%.sh}; [ "$s" = common ] || break; done
+        case "$s" in common|salamander) kind=fleet ;; barepane) kind=panes ;; op) kind=operation ;; *) kind=$s ;; esac
+    fi
+    mkdir -p "$d" "$SALA_LOG_DIR" 2>/dev/null || return 0
+    _now_r now
+    ( umask 077; printf '[%s] %s\n%s\n' "$(date -Is)" "$kind" "$1" >> "$SALA_LOG_DIR/salamander-unposted.log" )
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        _key_r key "$c"; f="$d/$kind.${key:0:60}"; state=queued tries=0
+        [ ! -r "$f" ] || read -r state tries _ < "$f" || :
+        printf '%s %s %s\n' "$state" "$tries" "$now" > "$f"
+    done <<< "${ALERT_CAUSE:-once}"
+}
+alert_ended() {  # <kind> <cause…> — what was posted about has ended
+    local kind=$1 c key f; shift
+    [ -d "$SALA_STATE_DIR/alert-post" ] || return 0
+    for c in "$@"; do
+        _key_r key "$c"; key=${key:0:60}; f="$SALA_STATE_DIR/alert-post/$kind.$key"
+        [ -e "$f" ] || continue
+        rm -f "$f"; alert_job_over "$kind" "$key"
+    done
+}
+alert_post_expire() {  # the one-offs with no repeat for a day are over
+    local f now at
+    _now_r now
+    for f in "$SALA_STATE_DIR"/alert-post/*.once; do
+        [ -r "$f" ] && read -r _ _ at < "$f" || continue
+        [ $(( now - at )) -lt 86400 ] || { f=${f##*/}; alert_ended "${f%.once}" once; }
+    done
+}
+alert_post_send() {  # `sala watch --tell`: what is queued, told once
+    local f name kind key state tries at to host text ALERT_FIXED
+    _hostname_r host
+    for f in "$SALA_STATE_DIR"/alert-post/*; do
+        [ -r "$f" ] && read -r state tries at < "$f" && [ "$state" = queued ] || continue
+        name=${f##*/}; kind=${name%%.*}; key=${name#*.}; ALERT_FIXED="sala-alert-$kind"
+        text="[sala watch] an alert of kind $kind on $host could not be posted there. Read it on $host in "
+        text+="salamander-unposted.log, in sala's log folder, and mend the notify command."
+        if to=$(alert_message "$key" "$text" "$kind"); then
+            state=message; [[ $to != "job alert "* ]] || state=job
+        else tries=$((tries + 1)); fi
+        if [ ! -e "$f" ]; then alert_job_over "$kind" "$key"    # it ended while the send ran
+        elif [ "$state" = queued ] && [ "$tries" -ge "${SALA_ALERT_MESSAGE_TRIES:-12}" ]; then
+            rm -f "$f"; alert_job_over "$kind" "$key"
+            _alert_log "alert of kind $kind told to nobody after $tries tries: see salamander-unposted.log"
+        else
+            read -r _ _ at < "$f" || :   # a repeat during the send dated it anew
+            printf '%s %s %s\n' "$state" "$tries" "$at" > "$f"
+        fi
+    done
+}
 # pset_tell <id> — tell SALA_PSET_TARGET (a session name, unset = none: a front agent) about the set's session/owner items
 # not told yet, `[for <owner>]` on the first line of the text. A target that is not live changes
 # nothing: the items go out as one post to sala's alert destination (config BRIEFING_BOT_*) naming `sala provision --sets`, and count as told (nothing to retry against). A live target whose push fails (exit 4) keeps its items open: the one post, retried each tick.
@@ -1370,11 +1431,11 @@ pset_tell() {
         fi
         pset_log "set $id: $SALA_PSET_TARGET (SALA_PSET_TARGET) could not be told (exit $trc)"
         if [ "$trc" = 4 ]; then   # the session is live but nothing reached it: not told; the Slack post goes out once, the tick retries the push
-            [ "$(set_val "$id" tellfail)" = 1 ] || sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $SALA_PSET_TARGET did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
+            [ "$(set_val "$id" tellfail)" = 1 ] || ALERT_KIND=provision-items ALERT_CAUSE="$id" sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $SALA_PSET_TARGET did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
             _set_locked _set_put "$id" tellfail 1; pset_log "set $id: ${#tells[@]} item(s) NOT delivered, kept open (not counted as told)"; return 0
         fi
     fi
-    sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) with nobody to hand them to*" "no session is set to take them (SALA_PSET_TARGET), so they are posted here instead of a session's inbox" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
+    ALERT_KIND=provision-items ALERT_CAUSE="$id" sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) with nobody to hand them to*" "no session is set to take them (SALA_PSET_TARGET), so they are posted here instead of a session's inbox" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
     _set_locked _pset_told "$id" "${tells[@]}"; pset_log "set $id: ${#tells[@]} item(s) posted to Slack instead"
 }
 # pset_worker <id> — the set's retry worker for its failed items, detached, one per set
@@ -2702,8 +2763,11 @@ sala_send_post() {   # <cmd> [<channel>]  — stdin, board ids linked, digit run
 }
 sala_notify_raw() {   # the message exactly as given (a formatted post that must start with its own header)
     local cmd="${SALA_NOTIFY_CMD:-${SALA_WATCH_NOTIFY_CMD:-}}"
-    [ -n "$cmd" ] || return 0
-    printf '%s\n' "$*" | sala_send_post "$cmd" >/dev/null 2>&1 || true
+    if [ -n "$cmd" ] && printf '%s\n' "$*" | sala_send_post "$cmd" >/dev/null 2>&1; then return 0; fi
+    case "$*" in   # a warning, or the fleet provision report with a box not OK; good news is no alert
+        "⚠"*|"🚨"*|"🛑"*|"*fleet provision*"*$'\n'"❌ "*|"*fleet provision*"*$'\n'"⚠"*) alert_unposted "$*" ;;
+    esac
+    return 0
 }
 # sala_post_destination — where sala's own posts go, in words, resolved from the config now (never a literal channel name): "Slack: the
 # <app> app's DM" from the same BRIEFING_BOT_* mapping the post path reads (bot_destination in contrib/briefing/lib.sh, run in a
@@ -8689,7 +8753,11 @@ scrub_text() {   # text that holds none of the words or shapes the patterns need
 # (no transcript) BEFORE /exit; see lib/feedback.sh. Fails when that conversation still has a queued draft afterwards:
 # the caller says so and goes on (the draft is a file that outlives the relaunch), and its /exit stops at the drafts gate,
 # which drafts_gate_pass passes.
-send_feedback_drafts() { "$SALA_BIN" feedback drain "$1" ${2:+"$2"}; }
+# Not while the auto mode window is up (it could not be answered): the drain's Enter could pick "Yes" there. 1 then only with a draft queued.
+send_feedback_drafts() {
+    if auto_mode_question_key "$1" >/dev/null; then ! drafts_queued "${2:-}"; return; fi
+    "$SALA_BIN" feedback drain "$1" ${2:+"$2"}
+}
 # THE DRAIN'S OWN STAMP. The /feedback panel moves the registry row's statusUpdatedAt, so right after sala's own send an idle pane
 # reads "idle for only 2s", and the Stop hook's record, filed under the old stamp, is no longer read. drain_mark before the
 # drain, drain_settle after it and before the idle check. A turn can end with no Stop hook (an interrupt, an API error) and leave
@@ -9015,27 +9083,85 @@ renderer_question_key() {
         { last = $0 }
         END { if (key != "" && last ~ /[Ee]nter to /) { print key; exit 0 } exit 1 }'
 }
-# startup_question_key <pane> <resume|renderer> → the key that answers that question when the pane shows it (0), else nothing (1)
+# THE AUTO MODE QUESTION: the window "Teach auto mode about your environment?" that the CLI draws over an IDLE session, its input box
+# left under it. pane_prompt reads it as a prompt, so a relaunch refused: it is answered "Not now" first (auto_mode_question_clear).
+# auto_mode_question_key <pane> → prints the key that picks "Not now" (0), else nothing and 1. Read from the bottom of the visible screen:
+# the input box (a rule, ONE ❯ row, a full rule; the status rows under it are free), maybe the frame's bottom rule, the footer, the rows
+# Yes / Not now / Don't show again in any order with one cursor, a few description rows, the title, and the frame's top rule, at column 0
+# and as wide as the box's: text quoted in the chat is indented, its rules too. The box for a command auto mode refused may stand
+# between the footer and the input box: it is stepped over, told by its │ at column 0 (its text is a model's), and never sent a key.
+auto_mode_question_key() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | sed 's/\xc2\xa0/ /g; s/[[:space:]]*$//' | awk '
+        function full(s) { if (s !~ /^───/) return 0; gsub(/─/, "", s); return s == "" }
+        function up() { do i--; while (i > 0 && L[i] == "") }
+        { L[NR] = $0 }
+        END {
+            for (i = NR; i > 0 && !full(L[i]); i--) ;
+            if (i < 3 || L[i-1] !~ /^❯/ || L[i-2] !~ /^───.*─$/) exit 1
+            w = length(L[i]); i -= 2; up()
+            if (L[i] ~ /^╰ ctrl\+x y this session · ctrl\+x o once · ctrl\+x d deny( · Learn more)?$/) {
+                i--
+                for (t = ""; L[i] ~ /^│ / && L[i] !~ /^│ │/; i--) t = L[i]
+                if (t !~ /^│ in /) exit 1
+                for (t = ""; L[i] ~ /^│ │/; i--) t = L[i]
+                if (t == "") exit 1
+                for (t = ""; L[i] ~ /^│/; i--) t = L[i]
+                if (t != "" && t !~ /^│ Claude says: /) exit 1
+            } else if (full(L[i])) { if (length(L[i]) != w) exit 1; up() }
+            if (L[i] !~ /^ *[Ee]nter to confirm · [Ee]sc to cancel$/) exit 1
+            up()
+            for (n = 3; n; n--) {
+                t = L[i--]; sub(/^ */, "", t); c = sub(/^❯ +/, "", t)
+                if (substr(t, 1, 3) != n ". ") exit 1
+                sub(/^[1-3]\. +/, "", t)
+                if (t == "Don\047t show again" || t == "Don\342\200\231t show again") t = "Never"
+                if ((t != "Yes" && t != "Not now" && t != "Never") || seen[t]++) exit 1
+                cur += c
+                if (t == "Not now") key = c ? "Enter" : n
+            }
+            for (d = 0; i > 0; i--) {
+                t = L[i]; sub(/^ */, "", t)
+                if (t == "Teach auto mode about your environment?") break
+                if (t != "" && (++d > 5 || t ~ /^(❯|●|⎿|───)/)) exit 1
+            }
+            if (cur != 1 || i < 1) exit 1
+            up()
+            if (!full(L[i]) || length(L[i]) != w) exit 1
+            print key
+        }'
+}
+# auto_mode_question_clear <pane> <claude pid> → answers that window over an idle session whose input box is empty (0 = a key was sent).
+# 1 and no key otherwise: the caller's own prompt check then refuses as for any prompt. startup_question_answer looks again before the key.
+auto_mode_question_clear() {
+    [ -n "${2:-}" ] && auto_mode_question_key "$1" >/dev/null || return 1
+    [ -z "$(is_idle_reason "$2")" ] && [ -z "$(pane_draft "$1" "$2")" ] || return 1
+    startup_question_answer "$1" automode
+}
+# startup_question_key <pane> <resume|renderer|automode> → the key that answers that question when the pane shows it (0), else nothing (1)
 startup_question_key() {
     case "$2" in
         resume)   resume_dialog_up "$1" && echo Enter ;;
         renderer) renderer_question_key "$1" ;;
+        automode) auto_mode_question_key "$1" ;;
     esac
 }
-# startup_question_answer <pane> <resume|renderer> → sends the key that answers the question and logs it. At most two keys, each after a
+# startup_question_answer <pane> <resume|renderer|automode> → sends the key that answers the question and logs it. At most two keys, each after a
 # look at the screen, and the second only when the question is still showing SALA_STARTUP_ANSWER_WAIT seconds (3) after the first: a
 # slow repaint is not a refusal, and a second key would land on the next screen (the question after the resume dialog is one whose
 # default is the switch). A pane in copy mode takes its keys itself: it is taken out of the mode first, and looked at again. 1 when
-# the question is not showing at all (nothing sent, nothing logged).
+# the question is not showing at all (nothing sent, nothing logged). automode gets ONE key only, as an input box sits behind its
+# window and a late second key would be typed into it, and a pane not showing it is not even taken out of copy mode.
 startup_question_answer() {
-    local pane="$1" kind="$2" key i j t said what wait=${SALA_STARTUP_ANSWER_WAIT:-3} cleared=0 log
+    local pane="$1" kind="$2" key i j t said what wait=${SALA_STARTUP_ANSWER_WAIT:-3} cleared=0 log keys=2 sent="2 keys"
     case "$kind" in
         resume)   what="\"Resume this conversation?\" with Resume"; log="resume dialog" ;;
         renderer) what="\"Try the new fullscreen renderer?\" with Not now"; log="renderer question" ;;
+        automode) what="\"Teach auto mode about your environment?\" with Not now"; log="auto mode question"; keys=1; sent="1 key"
+                  startup_question_key "$pane" "$kind" >/dev/null || return 1 ;;
         *) return 1 ;;
     esac
-    said="still showing in pane $pane after 2 keys — answer it there"
-    for i in 1 2; do
+    said="still showing in pane $pane after $sent — answer it there"
+    for ((i=1; i<=keys; i++)); do
         if [ "$(tmux display -p -t "$pane" '#{pane_in_mode}' 2>/dev/null)" = 1 ]; then tmux send-keys -t "$pane" -X cancel 2>/dev/null; sleep 0.3; fi
         key=$(startup_question_key "$pane" "$kind") || { [ "$i" = 1 ] && return 1; cleared=1; break; }
         tmux send-keys -t "$pane" "$key"
@@ -9046,6 +9172,8 @@ startup_question_answer() {
         [ "$cleared" = 1 ] && break
     done
     [ "$cleared" = 0 ] || said="answered $what in pane $pane"
+    # the key can land in the box behind the window, the window still up or redrawn past the matcher: never "answered" then
+    [ "$kind" != automode ] || [ -z "$(pane_draft_screen "$pane")" ] || said="text is in the input box of pane $pane after the key — look there"
     _iso_now_r t; mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$t] $log: $said" >> "$SALA_LOG_DIR/salamander-revive.log"
 }
 # THE ACCOUNT MOVE DIALOG ("This session belongs to another account", then "Copy this session to <account>?"): a conversation resumed

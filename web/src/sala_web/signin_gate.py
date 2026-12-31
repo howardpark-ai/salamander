@@ -17,6 +17,8 @@ the owner's sign-out from this server (app.py) and the end of an emergency sessi
 Only the server systemd started by its socket ends them (`live`, app.main): another one run beside it leaves the user's terminals alone. The tmux sessions
 stay, and a terminal opened again is judged at its open. Where live terminals go through a relay this is no guarantee (only an identity held here is acted on):
 stackshot's relay gives it.
+The terminals this server relays to a linked machine (Relays, vmtty.py) are its own sockets:
+they are ended at the same moments, `live` or not.
 
 The emergency way in (routes_emergency.py) never waits on an answer: the link asks nothing, and the button opens only while there is none. Each yes or no this
 gate hears is passed on (`on_answer`), a no that came late included (signin_check.ask_late): a no shuts the button and ends its session, and `recheck` asks at
@@ -29,6 +31,7 @@ One log line per change of an identity's answer and one per refusal, with the do
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
@@ -36,7 +39,7 @@ import signal
 import threading
 import time
 from pathlib import Path
-from typing import Callable, NamedTuple
+from typing import Callable, Iterator, NamedTuple
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import PlainTextResponse, Response
@@ -147,6 +150,60 @@ def end_web_terminals() -> None:
         log.warning("sign-in gate: web terminals ended: count=0")
 
 
+class Relayed:
+    """One relayed terminal's hold on Relays, from before it opens."""
+
+    def __init__(self, relays: Relays, since: int):
+        self._relays, self.since = relays, since
+        self._loop = asyncio.get_running_loop()
+        self._told = asyncio.Event()
+
+    def over(self) -> bool:
+        """True as soon as the sign-ins have ended, on whichever thread that was."""
+        return self._relays.ended != self.since
+
+    async def wait(self) -> None:
+        await self._told.wait()
+
+    def tell(self) -> None:
+        with contextlib.suppress(RuntimeError):      # its loop is closed: nothing is relayed on it
+            self._loop.call_soon_threadsafe(self._told.set)
+
+
+class Relays:
+    """The web terminals this process relays itself, a linked machine's (vmtty.py). No signal reaches them, so
+    close_terminals ends them here. `ended` counts those ends: a token or a socket asked for before the latest one
+    opens nothing."""
+
+    def __init__(self):
+        self.ended = 0
+        self._lock = threading.Lock()
+        self._held: set[Relayed] = set()
+
+    def end(self) -> None:
+        with self._lock:
+            self.ended += 1
+            for one in self._held:
+                one.tell()
+
+    def open(self) -> bool:
+        return bool(self._held)
+
+    @contextlib.contextmanager
+    def held(self, since: int) -> Iterator[Relayed]:
+        """`since` is `ended` as it was before the asker's standing was checked. On the loop that relays."""
+        one = Relayed(self, since)
+        with self._lock:
+            self._held.add(one)
+            if one.over():
+                one.tell()
+        try:
+            yield one
+        finally:
+            with self._lock:
+                self._held.discard(one)
+
+
 class SignInGate:
     """The held answers. `url`, `ask`, `clock`, `wait`, `has_pass`, `terminals` and `end_terminals` are what a test hands in."""
 
@@ -157,6 +214,7 @@ class SignInGate:
         self.has_pass: Callable[[str], bool] = web_key_pass
         self.terminals: Callable[[], list[int]] = web_terminals
         self.end_terminals: Callable[[], None] = end_web_terminals
+        self.relays = Relays()
         self._lock = threading.Lock()
         self._held: dict[tuple[str, str], _Held] = {}      # (board server, SHA-256 of the address)
         self._was_on = False
@@ -229,7 +287,9 @@ class SignInGate:
         return held.admitted if held else address in (OW.owners() or ())
 
     def close_terminals(self, why: str) -> None:
-        """A sign-in that could be driving a web terminal has ended: end them all, on the server that may (`live`). Blocking."""
+        """A sign-in that could be driving a web terminal has ended: end them all. Those this process relays are its own,
+        so they end on any server; ttyd's only on the server that may (`live`). Blocking."""
+        self.relays.end()
         if not self.live:
             log.warning("sign-in gate: web terminals left open (%s): systemd did not start this server by its socket", why)
             return
@@ -324,7 +384,7 @@ class SignInGate:
             self._was_on = True
             self.warn_if_closed()
             return
-        if not self.terminals():
+        if not (self.relays.open() or self.terminals()):
             return
         now = self.clock()
         with self._lock:
