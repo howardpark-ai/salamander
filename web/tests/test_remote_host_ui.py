@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from conftest import advanced_on
 from helpers_board_items_ui import wait_for
+from helpers_v3_menu_ui import click as press
+from test_shell_drawer import SESSION, click, fake, until  # noqa: F401  (fake is a fixture)
 
 HOST = "box-b"
 STUB = """
@@ -65,7 +67,6 @@ def test_the_same_session_name_on_two_machines_never_mixes(served, browser):
     assert browser.evaluate("getText()") == ""
     title = browser.evaluate("document.querySelector('#title .name').textContent")
     assert title == name + HOST
-    assert browser.evaluate("getComputedStyle(document.querySelector('#shell-btn')).display") == "none"
     assert browser.evaluate("!document.querySelector('#top-session img') && !window.pwned")
 
     type_("for the other one")
@@ -95,6 +96,37 @@ def test_the_agents_table_opens_the_remote_row_on_its_own_machine(served, browse
     assert browser.evaluate(f"{link}.textContent") == served["name"]
     browser.evaluate(f"{link}.click()")
     assert wait_for(browser, "document.querySelector('#chat').textContent.includes('words from the other machine')")
+
+
+def test_the_shell_opens_with_a_session_of_another_machine_on_screen(served, browser, fake):
+    advanced_on(served)
+    name = served["name"]
+    key = f"{name}@{HOST}"
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
+    browser.width = 1280
+    browser.open(f"{served['url']}/s/{name}%40{HOST}")
+    browser.wait_ready()
+    assert wait_for(browser, "document.querySelector('#chat').textContent.includes('words from the other machine')")
+    assert wait_for(browser, "!!document.querySelector('#v3-go-shell')?.getClientRects().length")
+    shown = "!document.querySelector('#shell-drawer').hidden"
+    press(browser, "#v3-go-shell")
+    assert until(browser, shown), "the Shell did not open"
+    assert until(browser, "document.querySelector('#shell-term iframe')")
+    src = browser.evaluate("document.querySelector('#shell-term iframe').getAttribute('src')")
+    assert src == f"/tty/?arg={SESSION}"
+    assert fake.opens == 1                                                       # this server's own shell was asked for
+    assert not [u for u in browser.evaluate("window.__far") if "shell" in u]     # and never the other machine's
+
+    for other in (name, key):   # switching sessions leaves it open
+        browser.evaluate(f"selectSession({other!r})")
+        assert wait_for(browser, f"state.selected === {other!r}")
+        assert browser.evaluate(shown), other
+
+    click(browser, "#shell-close")
+    assert not browser.evaluate(shown)
+    click(browser, "#shell-btn")   # the title bar's button
+    assert until(browser, shown)
 
 
 NOTES = """

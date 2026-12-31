@@ -3929,8 +3929,6 @@ function selectSession(name, { force = false } = {}) {
   }
   state.selected = name;
   SalaHost.now = SalaHost.hostOf(name); SalaHost.nowName = SalaHost.bare(name);   // what is drawn from here on comes from that machine
-  document.body.classList.toggle("remote-session", !!SalaHost.now);
-  if (SalaHost.now && shell.open && !state.shellHost) setShell(false, false);   // a linked machine's shell stays
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   state.awayView = null;    // and showAway this one
@@ -6467,7 +6465,7 @@ function paintShellNames() {
 function paintShellTip() { shellBtn.title = shellMachine() ? shellTitle() + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
-  if (open && (!shellDrawer.isConnected || !shellOwner() || (SalaHost.now && !state.shellHost))) return;   // the Shell is the owner's (the server refuses any other account too)
+  if (open && (!shellDrawer.isConnected || !shellOwner())) return;   // the Shell is the owner's (the server refuses any other account too), whatever session is open
   if (open && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
     if (!remember) return;
     const view = "#shell=arg=" + encodeURIComponent(state.shellSession);
