@@ -166,6 +166,14 @@ def switched_on(tmp_path, monkeypatch):
     for name in ("SALA_PEER_CHAT", "SALA_PEER_SHELL", "SALA_PEER_SEND"):
         monkeypatch.setenv(name, "on")
     monkeypatch.setenv("SALA_PEER_ADMIN_EMAIL", ADDRESS)
+    monkeypatch.setattr(VT, "LEAVE_STEP_S", 0.01)      # how long a closed terminal's window sizes wait to be put back
+    monkeypatch.setattr(VT, "LEAVE_S", 0.2)
+
+
+def linked_to(tmp_path, monkeypatch, certificate, **urls) -> None:
+    """A page server's settings: its linked machines, and the address of the admin who may have their terminals."""
+    configure(tmp_path, monkeypatch, certificate, **urls)
+    monkeypatch.setenv("SALA_PEER_ADMIN_EMAIL", ADDRESS)
 
 
 @pytest.fixture
@@ -178,10 +186,10 @@ def opening(token: str = "theirs") -> bytes:
 
 
 def closed(client, path: str, headers: dict) -> int:
-    """The code a socket that is not to be had is closed with."""
+    """The code of a refused handshake. A socket that is accepted and closed afterwards does not pass."""
     with pytest.raises(WebSocketDisconnect) as caught:
-        with client.websocket_connect(path, headers=dict(headers)) as ws:     # the test client writes into the dict
-            ws.receive_bytes()
+        with client.websocket_connect(path, headers=dict(headers)):     # the test client writes into the dict
+            pass
     return caught.value.code
 
 
@@ -208,7 +216,7 @@ def test_the_peer_socket_is_relayed_to_this_machine_s_own_ttyd(vm_side, ttyd, tm
     assert seen["got"][1:] == [b"0quiet words\r", b'1{"columns": 100, "rows": 30}', b"2", b"3"]
     # the session is there, and set to take its client with it, before ttyd is reached; asked again for the command
     made = [("ensure",), ("set-option", "-t", "=sala-shell:", "detach-on-destroy", "on")]
-    assert tmux == made * 2
+    assert [a for a in tmux if a[0] in ("ensure", "set-option")] == made * 2
     for word in ("peer shell opened: time=", "peer shell closed: time="):
         [line] = lines(caplog, word)
         assert " host=" in line and ADDRESS in line
@@ -245,6 +253,17 @@ def test_only_an_opening_message_starts_a_terminal(vm_side, ttyd, first):
         with pytest.raises(WebSocketDisconnect):
             ws.receive_bytes()
     assert ttyd.sockets[0]["got"] == []
+
+
+def test_the_shell_s_window_gets_its_size_back(vm_side, tmux):
+    with vm_side.websocket_connect(SHELL, headers=dict(KEYED)) as ws:
+        ws.send_bytes(opening())
+        ws.receive_bytes()
+        tmux.size = (80, 24)      # what the terminal's tmux client made of it
+        ws.close(1000)
+        until(lambda: len(window_calls(tmux)) == 2)
+    assert window_calls(tmux) == [("resize-window", "-t", "@0", "-x", "200", "-y", "50"),
+                                  ("set-option", "-w", "-u", "-t", "@0", "window-size")]
 
 
 @pytest.mark.parametrize("message", [b"{}", b"4", b"1not json", b"2more"])
@@ -413,7 +432,7 @@ def test_a_page_address_with_an_option_of_ttyd_s_is_refused(server):
 
 def test_without_its_own_ttyd_the_page_says_so(tmp_path, monkeypatch, certificate, tmux, request):
     monkeypatch.setenv("SALA_WEB_TTYD_SOCKET", str(tmp_path / "absent.sock"))
-    configure(tmp_path, monkeypatch, certificate, vm_a=NOWHERE)
+    linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE)
     monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
     page = request.getfixturevalue("here").get("/vm-shell/")
     assert page.status_code == 503 and "sala-web-ttyd.service" in page.text
@@ -434,6 +453,45 @@ def test_the_terminal_goes_through_both_and_only_its_open_and_close_are_logged(s
         [line] = lines(caplog, word + ": time=")
         assert " host=" in line and ADDRESS in line
     assert "quiet words" not in caplog.text and token not in caplog.text
+
+
+@pytest.mark.parametrize("size", [200_000, 1 << 20], ids=["200kB", "1MiB"])
+def test_a_long_paste_arrives_whole_and_the_terminal_stays(server, ttyd, size):
+    paste = b"0" + b"x" * size
+    token = token_of(server)
+    with socket_of(server) as ws:
+        ws.send_bytes(opening(token))
+        ws.receive_bytes()
+        ws.send_bytes(paste)
+        ws.send_bytes(b"0after")
+        until(lambda: ttyd.sockets[0]["got"][-1] == b"0after")
+    assert ttyd.sockets[0]["got"][1:] == [paste, b"0after"]
+
+
+def test_more_than_a_mebibyte_at_once_ends_the_terminal(server, ttyd):
+    token = token_of(server)
+    with socket_of(server) as ws:
+        ws.send_bytes(opening(token))
+        for _ in range(3):
+            ws.receive_bytes()
+        ws.send_bytes(b"0" + b"x" * ((1 << 20) + 1))
+        with pytest.raises(WebSocketDisconnect) as caught:
+            ws.receive_bytes()
+    assert caught.value.code == 1009
+    assert len(ttyd.sockets[0]["got"]) == 1
+
+
+def test_a_reader_refused_after_the_handshake_is_logged_as_that(server, ttyd, monkeypatch, caplog):
+    token = token_of(server)
+    with caplog.at_level("INFO", logger="sala_web"):
+        with socket_of(server) as ws:
+            monkeypatch.setenv("SALA_PEER_ADMIN_EMAIL", OTHER)
+            ws.send_bytes(opening(token))
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_bytes()
+    [line] = lines(caplog, "vm shell refused: time=")
+    assert line.endswith(": no longer allowed") and token not in caplog.text
+    assert ttyd.sockets == []
 
 
 def test_a_token_is_good_once_and_not_after_a_minute(server, ttyd):
@@ -471,7 +529,7 @@ def test_a_ticket_is_for_one_admin_and_one_terminal():
 
 
 def test_only_the_named_host_is_asked(tmp_path, monkeypatch, certificate, here):
-    configure(tmp_path, monkeypatch, certificate, vm_a=NOWHERE, vm_b=NOWHERE)
+    linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE, vm_b=NOWHERE)
     monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
     asked = []
 
@@ -499,7 +557,7 @@ def test_a_session_machine_with_the_drawer_off_refuses_the_server(server, ttyd, 
 
 
 def test_the_server_itself_types_nothing_with_sending_off(tmp_path, monkeypatch, certificate, here):
-    configure(tmp_path, monkeypatch, certificate, vm_a=NOWHERE)
+    linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE)
     monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
     monkeypatch.delenv("SALA_PEER_SEND")
     sent: list[bytes] = []
@@ -538,7 +596,7 @@ def answers(client, path: str, headers: dict) -> list:
                                   "another-machine", "another-site"])
 def test_off_or_not_the_admin_each_new_address_is_answered_as_an_unknown_one(tmp_path, monkeypatch, certificate, here,
                                                                              case):
-    configure(tmp_path, monkeypatch, certificate, vm_a="https://192.0.2.1:1" if case == "not-loopback" else NOWHERE)
+    linked_to(tmp_path, monkeypatch, certificate, vm_a="https://192.0.2.1:1" if case == "not-loopback" else NOWHERE)
     if case != "unset":
         monkeypatch.setenv("SALA_SHELL_HOST", "vm-z" if case == "no-such-host" else "vm-a")
     if case == "not-admin":      # an owner whom the board server calls no admin
@@ -559,13 +617,37 @@ def test_the_socket_is_the_page_s_own_origin_s_alone(server, ttyd, headers):
     assert ttyd.sockets == []
 
 
-def test_the_page_is_told_of_the_shell_s_host_only_when_one_is_set(here, monkeypatch):
+def test_the_page_is_told_of_the_shell_s_host_only_when_one_is_set(tmp_path, monkeypatch, certificate, here):
+    linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE)
     plain = here.get("/api/config").json()
     assert "shellHost" not in plain and "noOwnSessions" not in plain
     monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
     monkeypatch.setenv("SALA_NO_OWN_SESSIONS", "1")
     told = here.get("/api/config").json()
     assert told["shellHost"] == "vm-a" and told["noOwnSessions"] is True
+
+
+@pytest.mark.parametrize("named", [None, OTHER], ids=["unset", "another-address"])
+def test_a_server_that_does_not_name_the_reader_has_no_linked_terminal(tmp_path, monkeypatch, certificate, here,
+                                                                       named):
+    linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE)
+    monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
+    monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-a")
+    told = here.get("/api/config").json()
+    assert told["shellHost"] == "vm-a" and told["vmTerminalHosts"] == ["vm-a"]      # the reader it does name
+    assert here.get("/vm-shell/token").status_code == 200 and here.get(OURS + "token").status_code == 200
+    if named is None:
+        monkeypatch.delenv("SALA_PEER_ADMIN_EMAIL")
+    else:
+        monkeypatch.setenv("SALA_PEER_ADMIN_EMAIL", named)
+    told = here.get("/api/config").json()
+    assert "shellHost" not in told and "vmTerminalHosts" not in told
+    for base in ("/vm-shell/", OURS):
+        for leaf in ("", "token"):
+            ours = base + leaf
+            none = ours.replace("/vm-shell", "/no-such").replace("/vm-term", "/no-such")
+            assert answers(here, ours, {}) == answers(here, none, {}), ours
+        assert closed(here, base + "ws", ORIGIN) == closed(here, "/no-such/ws", ORIGIN)
 
 
 # ---------------------------------------------------------------- one session's terminal, on its own machine
@@ -576,8 +658,6 @@ def session_side(tmp_path, ttyd, tmux, switched_on, monkeypatch):
     """A machine that serves its sessions' terminals and not its shell."""
     monkeypatch.delenv("SALA_PEER_SHELL")
     monkeypatch.setenv("SALA_PEER_TERMINAL", "on")
-    monkeypatch.setattr(VT, "LEAVE_STEP_S", 0.01)
-    monkeypatch.setattr(VT, "LEAVE_S", 0.2)
     return TestClient(make_app(tmp_path / "vm", [(SID, "words")]))
 
 
@@ -753,8 +833,15 @@ def test_a_session_s_terminal_goes_through_both(linked_sessions, here, ttyd, cap
     assert here.get("/vm-shell/").content == here.get("/no-such/").content      # the drawer is a switch of its own
 
 
+@pytest.mark.parametrize("headers", [{}, {"origin": "https://evil.test"}, {"origin": "null"}],
+                         ids=["no-origin", "another-site", "opaque"])
+def test_a_session_s_socket_is_the_page_s_own_origin_s_alone(linked_sessions, here, ttyd, headers):
+    closed(here, OURS + "ws", headers)
+    assert ttyd.sockets == []
+
+
 def test_a_token_is_for_one_host_and_one_session(tmp_path, monkeypatch, certificate, here):
-    configure(tmp_path, monkeypatch, certificate, vm_a=NOWHERE, vm_b=NOWHERE)
+    linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE, vm_b=NOWHERE)
     monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-a,vm-b")
     monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
     asked = []
@@ -790,7 +877,7 @@ def test_a_token_is_for_one_host_and_one_session(tmp_path, monkeypatch, certific
                                   "another-member", "another-machine", "another-site", "only-the-drawer"])
 def test_off_or_not_the_admin_a_session_s_addresses_are_unknown_ones(tmp_path, monkeypatch, certificate, here, case):
     far = "https://192.0.2.1:1" if case == "not-loopback" else NOWHERE
-    configure(tmp_path, monkeypatch, certificate, vm_a=far, vm_b=NOWHERE, vm_z=NOWHERE)
+    linked_to(tmp_path, monkeypatch, certificate, vm_a=far, vm_b=NOWHERE, vm_z=NOWHERE)
     host = {"host-not-listed": "vm-b", "not-a-chat-host": "vm-z"}.get(case, "vm-a")
     if case == "only-the-drawer":
         monkeypatch.setenv("SALA_SHELL_HOST", "vm-a")
@@ -807,12 +894,14 @@ def test_off_or_not_the_admin_a_session_s_addresses_are_unknown_ones(tmp_path, m
     assert closed(here, f"/vm-term/{host}/{SID}/ws", asked) == closed(here, f"/no-such/{host}/{SID}/ws", asked)
 
 
-def test_the_page_is_told_of_the_listed_hosts_that_are_chat_hosts(here, monkeypatch):
+def test_the_page_is_told_only_of_the_hosts_this_server_would_serve(tmp_path, monkeypatch, certificate, here):
+    linked_to(tmp_path, monkeypatch, certificate, vm_a=NOWHERE, vm_b="https://192.0.2.1:1", vm_z=NOWHERE)
     assert "vmTerminalHosts" not in here.get("/api/config").json()
-    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a,vm-b")
-    monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-b, vm-z")
-    told = here.get("/api/config").json()
-    assert told["vmTerminalHosts"] == ["vm-b"] and "shellHost" not in told
+    monkeypatch.setenv("SALA_VM_TERMINAL_HOSTS", "vm-a, vm-b, vm-z")
+    for unserved in ("vm-b", "vm-z", "vm-none"):      # not loopback, no chat host, no machine at all
+        monkeypatch.setenv("SALA_SHELL_HOST", unserved)
+        told = here.get("/api/config").json()
+        assert told["vmTerminalHosts"] == ["vm-a"] and "shellHost" not in told, unserved
 
 
 # ---------------------------------------------------------------- the page's scripts, in node
@@ -894,6 +983,38 @@ for (const key of ["Up", "C-c", "Escape", "Tab", "Nothing"]) typeShellKey(far.fr
 setTimeout(() => console.log(JSON.stringify({ wrote, reads, typed })), 20);
 """)
     assert got == {"wrote": ["front", "local"], "reads": 0, "typed": ["\x1b[A", "\x03", "\x1b", "\t"]}
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_drawer_keeps_its_frame_only_for_the_machine_it_was_made_for():
+    src = (STATIC / "app.js").read_text()
+    start = src.index("async function ensureShellFrame() {")
+    fn = src[start:src.index("\n}\n", start) + 3]
+    got = node("""
+const state = { shellHost: "", terminalUrl: "tty/?arg=" };
+const shell = { open: true, seq: 0 };
+let shown = null;
+const shellHost = { querySelector: () => shown, replaceChildren: (f) => { shown = f; } };
+const el = (tag, attrs) => ({ src: attrs.src, dataset: {}, contentWindow: { term: {} }, addEventListener() {} });
+const apiFetch = async () => ({ ok: true, json: async () => ({ ok: true, created: false, session: "sala-shell" }) });
+const vmShellBase = () => "vm-shell/?arg=";
+const shellTitle = () => "", shellNote = () => {}, narrow = () => true, inTextField = () => false;
+const hookTerminalClipboard = () => {}, hookTerminalFont = () => {}, hookShellTerminal = () => {};
+const shellKeys = { hookCtrl() {} };
+""" + fn + """
+(async () => {
+  const out = [];
+  for (const host of ["", "vm-a", "vm-a", "", "vm-a", "vm-b"]) {
+    state.shellHost = host;
+    const before = shown;
+    await ensureShellFrame();
+    out.push([shown !== before, shown.src]);
+  }
+  console.log(JSON.stringify(out));
+})();
+""")
+    local, far = "tty/?arg=sala-shell", "vm-shell/?arg="
+    assert got == [[True, local], [True, far], [False, far], [True, local], [True, far], [True, far]]
 
 
 def test_a_linked_terminal_s_frame_is_never_let_read_the_clipboard():

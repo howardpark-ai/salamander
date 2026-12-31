@@ -6394,14 +6394,16 @@ async function ensureShellFrame() {
     session = d.session;   // the session the server made or found: the frame attaches to that one
     if (!session) throw new Error(tl("app.shell.noName"));
   } catch (e) {
-    if (!shellHost.querySelector("iframe")) shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.startFail", { msg: e.message }) }));
+    const old = /** @type {any} */ (shellHost.querySelector("iframe"));
+    if (!old || old.dataset.vm) shellHost.replaceChildren(el("div", { class: "empty", text: tl("app.shell.startFail", { msg: e.message }) }));   // a linked machine's frame is not this one's
     else shellNote(tl("app.shell.checkFail", { msg: e.message }));
     return;
   }
   if (!shell.open || seq !== shell.seq) return;   // closed again (or opened again) while the server answered
   shellNote("");
   const held = /** @type {any} */ (shellHost.querySelector("iframe"));
-  if (!created && held && (!far || held.contentWindow?.term)) return;   // a linked machine's page that drew no terminal is asked for again
+  // kept only while it is the configured machine's ("" = this one); a linked machine's page that drew no terminal is asked for again
+  if (!created && held && (held.dataset.vm || "") === far && (!far || held.contentWindow?.term)) return;
   const frame = el("iframe", { src: (far ? vmShellBase() : state.terminalUrl) + encodeURIComponent(session), title: shellTitle(), allow: far ? "clipboard-write" : "clipboard-read; clipboard-write" });
   if (far) frame.dataset.vm = far;
   shellHost.replaceChildren(frame);

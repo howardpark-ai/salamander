@@ -10,7 +10,8 @@ Their two sides:
          session its own list has that session in (session_terminal).
   here   for the shell GET /vm-shell/ (this server's own ttyd page, never one of the other machine's), GET
          /vm-shell/token (a one-use token, which ttyd's page sends as AuthToken) and WS /vm-shell/ws (the relay); for a
-         session the same three under /vm-term/{host}/{sid}/. The signed-in admin only, asked at each of them.
+         session the same three under /vm-term/{host}/{sid}/. Only for the signed-in admin whose address
+         SALA_PEER_ADMIN_EMAIL names here too (shelllink.admin), asked at each of them.
 
 None of these is a route of the app's. Door answers them only while they are switched on and asked by the right caller;
 anything else goes on into the app, which answers it as it answers any address it does not know."""
@@ -33,7 +34,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import farterm as FT
-from . import peers as PR
 from . import sessions as S
 from . import shelllink as SL
 from . import tmuxio as T
@@ -161,7 +161,11 @@ async def _restore(settings, name: str, noted: list) -> None:
     window-size option it had: resize-window leaves it on "manual". A client that stays decides the size itself."""
     for _ in range(int(LEAVE_S / LEAVE_STEP_S)):
         await asyncio.sleep(LEAVE_STEP_S)      # first: a client closed this moment may not be gone, or not yet there
-        if not (await T.run_tmux(settings, "list-clients", "-t", "=" + name, "-F", "#{client_pid}")).strip():
+        try:
+            clients = await T.run_tmux(settings, "list-clients", "-t", "=" + name, "-F", "#{client_pid}")
+        except T.TmuxError:
+            return      # the session has ended, as the drawer's does with its shell: no window is left to put back
+        if not clients.strip():
             break
     else:
         return
@@ -267,15 +271,12 @@ class Door:
     def _who(self, conn: HTTPConnection, host: str) -> tuple[VM.Peer, str] | None:
         """(the machine, the admin's address) when this connection may have a terminal there, else None. Blocking."""
         peer = VM.chat_host(host) if host else None
-        asking = cast(Request, conn)      # the sign-in rules read headers and cookies alone
-        if peer is None or not peer.loopback or is_peer(conn.scope) or _cross_origin(asking):
+        if peer is None or not peer.loopback or _cross_origin(cast(Request, conn)):   # which reads headers alone
             return None
         # a browser always names where a websocket comes from, and nothing else stops another site's page opening one
         if conn.scope["type"] == "websocket" and not conn.headers.get("origin"):
             return None
-        if not PR.may_see(self.owners, asking):
-            return None
-        user = self.owners.email_of(asking)
+        user = SL.admin(self.owners, conn)
         return (peer, user) if user else None
 
     async def _page(self, conn: HTTPConnection) -> Response:
@@ -313,8 +314,11 @@ class Door:
         far = None
         try:
             opened = TY.parse_opening(await asyncio.wait_for(TY.received(ws), OPEN_S))
-            if opened is None or not self.tickets.take(opened[1], (user, peer.label, asked.sid)) or not await may():
+            if opened is None or not self.tickets.take(opened[1], (user, peer.label, asked.sid)):
                 log.info("%s refused: time=%s %s: no good token", kind, FT.now(), said)
+                return
+            if not await may():      # a switch or the reader's standing changed since the handshake
+                log.info("%s refused: time=%s %s: no longer allowed", kind, FT.now(), said)
                 return
             version = await self.collector.read_version(peer)
             if VM.speak(self.collector.other_version(peer)) is None:
@@ -382,19 +386,17 @@ class Door:
             log.warning("%s refused: %s: no tmux session to give", kind, said)
             await TY.close(ws, WS_POLICY_CLOSE)
             return
-        if sid:      # a session's windows keep their size through this; the shell's session is the drawer's own
-            try:
-                await self.sizes.note(self.settings, tmux_name)
-            except (T.TmuxError, OSError, TimeoutError, ValueError):
-                log.warning("%s refused: %s: the window sizes cannot be read", kind, said)
-                await TY.close(ws, WS_POLICY_CLOSE)
-                return
+        try:      # the windows keep their size through this, the drawer's shell and a session alike
+            await self.sizes.note(self.settings, tmux_name)
+        except (T.TmuxError, OSError, TimeoutError, ValueError):
+            log.warning("%s refused: %s: the window sizes cannot be read", kind, said)
+            await TY.close(ws, WS_POLICY_CLOSE)
+            return
         try:
             await serve(tmux_name)
-        finally:
-            if sid:      # shielded: it is finished even when this request is cancelled under it
-                task = asyncio.ensure_future(self.sizes.put_back(self.settings, tmux_name))
-                self._putting.add(task)
-                task.add_done_callback(self._putting.discard)
-                await asyncio.shield(task)
+        finally:      # shielded: it is finished even when this request is cancelled under it
+            task = asyncio.ensure_future(self.sizes.put_back(self.settings, tmux_name))
+            self._putting.add(task)
+            task.add_done_callback(self._putting.discard)
+            await asyncio.shield(task)
             await TY.close(ws)

@@ -100,6 +100,7 @@ from . import moving as MV
 from . import peers as PR
 from . import vmhosts as VM
 from . import farterm as FT
+from . import ttyd as TY
 from . import vmtty as VT
 from .front import Front, RefusedWrites
 from .peer_guard import is_peer
@@ -489,6 +490,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     op_log_app = OpLogApp()
 
+    owners: OW.Owner     # made below, with the sign-in's other parts
+
     async def config_doc() -> dict:
         # shellSession and host name the Shell drawer (sala's SALA_SHELL_SESSION and this machine); timezone (SALA_TZ, "" = the
         # viewer's own zone), tzLabel and tzOffsetMin say which zone every time shown is in (tz.py); brand is the suffix of the
@@ -500,12 +503,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         faces = {n: face_address(n, at) for n, (_, at) in (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).items()}
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
+        linked = await run_in_threadpool(SL.page_config)         # a linked machine's terminals: for_reader, below
         return {"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
                 "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
                 "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
                 "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
                 **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {}),
-                **SL.page_config()}
+                **linked}
 
     async def page_version(request: Request) -> Response:
         # the versions of the files THIS server draws the page from: an open page compares them with what it loaded (a SCREEN route, sides.py)
@@ -513,7 +517,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"version": page, "styles": styles}, headers={"Cache-Control": "no-store"})
 
     async def config(request: Request) -> Response:
-        return JSONResponse(await config_doc(), headers={"Cache-Control": "no-store"})
+        doc = await run_in_threadpool(SL.for_reader, await config_doc(), owners, request)
+        return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def avatar(request: Request) -> Response:
         got = (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).get(request.path_params["name"])   # only a file the folders list: the name is never a path
@@ -1180,7 +1185,8 @@ def main() -> None:
             app.state.shutting_down.set()  # SSE generators return on their next tick (under a second)
             super().handle_exit(sig, frame)
 
-    common = dict(log_level="info", access_log=False, ws_max_size=1 << 16, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S,
+    # ws_max_size: a long paste into a linked terminal is one message; the other sockets bound what they read themselves
+    common = dict(log_level="info", access_log=False, ws_max_size=TY.INPUT_MAX, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S,
                   timeout_keep_alive=KEEP_ALIVE_S)
     fd = _systemd_listen_fd()  # set only when systemd started this process; a manual run uses the socket path
     if fd is not None:

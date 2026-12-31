@@ -392,7 +392,7 @@ class Socket:
         got = await self._message(limit, WE.BytesMessage)
         return None if got is None else b"".join(got)
 
-    async def _message(self, limit: int, kind: type) -> list | None:
+    async def _message(self, limit: int, kind: type[WE.TextMessage] | type[WE.BytesMessage]) -> list | None:
         """The pieces of the next message of `kind`, at most `limit` long in all. Nothing more is read from the socket
         than the caller asks for, so a slow reader holds the sender back."""
         try:

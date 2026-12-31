@@ -293,11 +293,16 @@ def peer_owner(headers: Headers) -> bool:
     return len(sent) == 1 and sent[0].strip().lower() in listed
 
 
-def peer_admin(headers: Headers) -> bool:
-    """The account signed in at the asking machine is the address ADMIN_ENV names here. None named: nobody is."""
+def admin_address(address: str) -> bool:
+    """`address` is the one ADMIN_ENV names here. None named: none is."""
     admin = sala_setting(ADMIN_ENV).strip().lower()
+    return bool(admin) and address.strip().lower() == admin
+
+
+def peer_admin(headers: Headers) -> bool:
+    """The account signed in at the asking machine is the address ADMIN_ENV names here."""
     sent = headers.getlist(VM.USER_HEADER)
-    return bool(admin) and len(sent) == 1 and sent[0].strip().lower() == admin
+    return len(sent) == 1 and admin_address(sent[0])
 
 
 def _loopback(host: str) -> bool:

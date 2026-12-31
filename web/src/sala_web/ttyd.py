@@ -32,7 +32,11 @@ OUTPUT, TITLE, PREFERENCES = b"0", b"1", b"2"             # from ttyd
 # what the page is told in place of another machine's preferences, some of which switch features on in the browser
 # (file transfer, images): what sala-web-ttyd.service sets, and nothing else
 OWN_PREFERENCES = PREFERENCES + b'{"titleFixed":"tmux"}'
-INPUT_MAX = 60_000        # one message to ttyd; under the server's own ws_max_size and the link's UNSENT_MAX
+# one message to ttyd: its kind byte and up to 1 MiB typed or pasted. The server's ws_max_size too (app.py).
+INPUT_MAX = 1 + (1 << 20)
+# what a terminal's socket may hold unsent, in place of VM.Socket's own limit: a whole message, and what a TLS link's
+# drain() leaves behind (up to 512 KiB)
+UNSENT_MAX = 2 * INPUT_MAX
 OUTPUT_MAX = 1 << 20      # one message from ttyd
 PAGE_MAX = 4 << 20
 SECONDS = 10.0            # to connect to ttyd and to have its page
@@ -122,6 +126,7 @@ async def page(settings) -> bytes:
 async def connect(settings, session: str) -> VM.Socket:
     """A terminal of this machine's ttyd on the tmux session `session` (sala-web-ttyd-attach); the command starts when
     the opening message is sent. Nothing of another machine's request is in the address or the headers."""
+    writer: asyncio.StreamWriter | None
     reader, writer = await _open(settings)
     try:
         conn = wsproto.WSConnection(wsproto.ConnectionType.CLIENT)
@@ -160,6 +165,8 @@ async def relay(ws: WebSocket, far: VM.Socket, may: Callable[[], Awaitable[bool]
     for it, `far` is nearer the command. `may` is asked before every message that goes to the command, and by a task of
     its own, so that a send nobody reads cannot keep a terminal open. Output is never dropped: each message is sent
     before the next one is read."""
+
+    far.UNSENT_MAX = UNSENT_MAX
 
     async def down() -> int:
         while (data := await far.receive_bytes(OUTPUT_MAX)) is not None:

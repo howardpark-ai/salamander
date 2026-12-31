@@ -1,32 +1,62 @@
-"""A page server's settings about linked machines, and what the page is told of them (api/config).
+"""A page server's settings about linked machines, who may use their terminals, and what the page is told (api/config).
 
 SALA_SHELL_HOST names the linked machine whose shell the Shell drawer opens (vmtty.py, on both machines). It is the
 drawer's switch and no other terminal's.
 SALA_VM_TERMINAL_HOSTS (comma list) names the linked machines whose sessions get the full terminal in their Terminal
 view, in place of the text one. Each must be in SALA_VM_CHAT_HOSTS too; a machine added later is not included by itself.
+A name in either counts only while this server would open a terminal there: a chat host over a loopback peer.
+Both terminals are for one reader, this server's signed-in admin whose address SALA_PEER_ADMIN_EMAIL names (admin()),
+and nobody else is told of them.
 SALA_NO_OWN_SESSIONS hides the cards that count only this server.
 All are off unless set, and then nothing changes."""
 
 from __future__ import annotations
 
+from typing import cast
+
+from starlette.requests import HTTPConnection, Request
+
+from . import peers as PR
 from . import vmhosts as VM
 from .config import sala_setting
+from .peer_guard import admin_address, is_peer
 
 HOST_ENV = "SALA_SHELL_HOST"
 TERMINALS_ENV = "SALA_VM_TERMINAL_HOSTS"
 NO_OWN_ENV = "SALA_NO_OWN_SESSIONS"
+TERMINAL_KEYS = ("shellHost", "vmTerminalHosts")     # of api/config's answer: admin()'s alone
+
+
+def _served(name: str) -> bool:
+    peer = VM.chat_host(name)
+    return peer is not None and peer.loopback
 
 
 def shell_host() -> str:
-    return sala_setting(HOST_ENV).strip()
+    """The machine whose shell the drawer opens, "" for none. Reads the peers file."""
+    name = sala_setting(HOST_ENV).strip()
+    return name if name and _served(name) else ""
 
 
 def terminal_hosts() -> set[str]:
-    return {x.strip() for x in sala_setting(TERMINALS_ENV).split(",") if x.strip()} & VM.chat_names()
+    """The machines whose sessions get the full terminal. Reads the peers file."""
+    listed = (x.strip() for x in sala_setting(TERMINALS_ENV).split(","))
+    return {x for x in listed if x and _served(x)}
+
+
+def admin(owners, conn: HTTPConnection) -> str | None:
+    """The signed-in address of whoever may have a linked machine's terminal here: an admin of this server whose address
+    is the one SALA_PEER_ADMIN_EMAIL names, here as on that machine. None for anyone else, and while none is named.
+    Blocking."""
+    asking = cast(Request, conn)      # the sign-in rules read headers and cookies alone
+    if is_peer(conn.scope) or not PR.may_see(owners, asking):
+        return None
+    user = owners.email_of(asking)
+    return user if user and admin_address(user) else None
 
 
 def page_config() -> dict:
-    """What api/config adds; no key for a setting that is off."""
+    """What api/config adds, before for_reader(); no key for a setting that is off. Reads the peers file."""
     out: dict = {}
     if host := shell_host():
         out["shellHost"] = host
@@ -35,3 +65,11 @@ def page_config() -> dict:
     if sala_setting(NO_OWN_ENV).strip().lower() in ("1", "true", "on", "yes"):
         out["noOwnSessions"] = True
     return out
+
+
+def for_reader(doc: dict, owners, conn: HTTPConnection) -> dict:
+    """api/config's answer as this reader gets it, from the route or a stream: the terminals' keys for admin() alone.
+    `doc` is shared between readers and is not changed. Blocking."""
+    if not any(key in doc for key in TERMINAL_KEYS) or admin(owners, conn):
+        return doc
+    return {k: v for k, v in doc.items() if k not in TERMINAL_KEYS}
