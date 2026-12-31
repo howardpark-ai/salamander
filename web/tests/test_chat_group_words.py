@@ -39,8 +39,10 @@ GROUP = {"en": SERVED_EN, "ko": SERVED_KO}
 
 # the keys that carry the group's name as a parameter: the strip's line, the first list's empty line, the second list's help line (it names the list that holds what waits for the owner), and the
 # entry's tooltip and chip title
-GROUP_KEYS = {"chat.strip.line", "chat.wait.none", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other"}
-KEY_HEADS = ("chat.strip.", "chat.wait.none", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait")
+GROUP_KEYS = {"chat.strip.line", "chat.wait.none", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other",
+              "chat.matters.help"}
+KEY_HEADS = ("chat.strip.", "chat.wait.none", "chat.onit.note", "chat.matters.help", "ui.side.chatTip",
+             "ui.side.chatWait")
 
 
 def piece_of(src: str, pattern: str) -> str:
