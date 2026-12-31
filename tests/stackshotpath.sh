@@ -18,6 +18,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 lib_r side.sh; export LIB_SIDE=$LIB_FILE
 lib_r spawn.sh; export LIB_SPAWN=$LIB_FILE
+lib_r stackshot_form.py; export LIB_STACKSHOT_FORM_PY=$LIB_FILE
+lib_r unitjob.py; export LIB_UNITJOB_PY=$LIB_FILE LIB_UNITJOB_PY_DIR=$LIB_DIR
+lib_r pr_watcher_cleanup.py; export LIB_PR_WATCHER_CLEANUP_PY=$LIB_FILE
 T=""
 trap '[ -n "$T" ] && rm -rf "$T"' EXIT
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-sspath.XXXXXX")
@@ -110,21 +113,21 @@ reg() {  # <dir> → the command register_cmd prints for one agent
         eval "$(sed -n "/^shell_dq() {/,/^}/p; /^register_cmd() {/,/^}/p" "$LIB_SPAWN")"
         register_cmd projects/foo back example-foo-worker "" example-foo-main' 2>&1
 }
-got=$(reg "$T/ss-new"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout new: ~/stackshot/stackshot/fleet/client.py" || bad "register new: '$got'"
-got=$(reg "$T/ss-old"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout old: ~/stackshot/client.py" || bad "register old: '$got'"
-got=$(reg "$T/ss-none"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "no checkout: the package path (what the box will have)" || bad "register none: '$got'"
+got=$(reg "$T/ss-new"); [ "$got" = 'python3 '"$LIB_STACKSHOT_FORM_PY"' run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout new: ~/stackshot/stackshot/fleet/client.py" || bad "register new: '$got'"
+got=$(reg "$T/ss-old"); [ "$got" = 'python3 '"$LIB_STACKSHOT_FORM_PY"' run ~/stackshot/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout old: ~/stackshot/client.py" || bad "register old: '$got'"
+got=$(reg "$T/ss-none"); [ "$got" = 'python3 '"$LIB_STACKSHOT_FORM_PY"' run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "no checkout: the package path (what the box will have)" || bad "register none: '$got'"
 
 echo "== the Python modules: unitjob.py, pr_watcher_cleanup.py and question-board.py"
 cat > "$T/pycheck.py" <<'PY'
 import os, sys, types
 sys.dont_write_bytecode = True   # no __pycache__ in the repo's folders
 root, tree = sys.argv[1], sys.argv[2]
-sys.path.insert(0, os.path.join(root, "lib"))
+sys.path.insert(0, os.environ["LIB_UNITJOB_PY_DIR"])
 def load(name, rel):   # the module's source run as written (read, not imported: no bytecode file stands in for it)
     p = os.path.join(root, rel); m = types.ModuleType(name); m.__file__ = p
     exec(compile(open(p, encoding="utf-8").read(), p, "exec"), m.__dict__); return m
-mods = {"unitjob": (load("unitjob", "lib/unitjob.py"), "client_path"),
-        "pr_watcher_cleanup": (load("pr_watcher_cleanup", "lib/pr_watcher_cleanup.py"), "stackshot_client"),
+mods = {"unitjob": (load("unitjob", os.environ["LIB_UNITJOB_PY"]), "client_path"),   # an absolute path: join keeps it
+        "pr_watcher_cleanup": (load("pr_watcher_cleanup", os.environ["LIB_PR_WATCHER_CLEANUP_PY"]), "stackshot_client"),
         "question-board": (load("question_board", "contrib/question-board.py"), "client_path")}
 for k in ("SALA_STACKSHOT_CLIENT", "SALA_STACKSHOT_DIR"):
     os.environ.pop(k, None)

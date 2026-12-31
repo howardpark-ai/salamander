@@ -12,11 +12,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 lib_r question.sh; export LIB_QUESTION=$LIB_FILE
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-trap 'rm -rf "$HOME"' EXIT
-mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$HOME/.claude-team"
+sandbox_init
+mkdir -p "$HOME/.claude-team"
 printf '#!/bin/sh\nenv | cut -d= -f1\nprintf "arg %%s\\n" "$@"\n' > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"
-export PATH="$HOME/.local/bin:$PATH" SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_LANE_TEAM_DIR="$HOME/.claude-team"
+export SALA_LANE_TEAM_DIR="$HOME/.claude-team"
 export SALA_LANE_BEDROCK_PROFILE=example-bedrock SALA_LANE_BEDROCK_REGION=us-east-1
 export SALA_LANE_BEDROCK_OPUS_MODEL=b-opus SALA_LANE_BEDROCK_SONNET_MODEL=b-sonnet SALA_LANE_BEDROCK_HAIKU_MODEL=b-haiku:0
 export SALA_LANE_AWSPLATFORM_PROFILE=example-bedrock SALA_LANE_AWSPLATFORM_REGION=us-east-1 SALA_LANE_AWSPLATFORM_WORKSPACE_ID=wrkspc_EXAMPLE

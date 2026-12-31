@@ -20,12 +20,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 lib_r hook.sh; export LIB_HOOK=$LIB_FILE
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 8< "$HOME"; flock -n 8 || { rm -rf "$HOME"; exit 1; }          # the temp folder is locked for the run (systemd-tmpfiles ageing honors it)
-trap 'rm -rf "$HOME"' EXIT
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT"
-SALA="$ROOT/bin/salamander"
-mkdir -p "$HOME/.claude"
+sandbox_init
 . "$LIB_COMMON"
 WAITD="$SALA_WAITING_DIR"; LOG="$HOME/.claude/salamander-drain.log"
 U1=$(uuid 1); U2=$(uuid 2)
@@ -190,11 +185,11 @@ quiet "$(pay "$U1" Agent "$FG_AGENT")" && ok "a foreground Agent while a flag st
 waiting_clear_all
 
 echo "== the waiting line says it"
-txt=$(env -u SALA_RELAUNCH_WAITING_TEXT -u SALA_DRAIN bash -c '. "$1/lib/common.sh"; printf "%s" "$SALA_RELAUNCH_WAITING_TEXT"' _ "$ROOT")
+txt=$(env -u SALA_RELAUNCH_WAITING_TEXT -u SALA_DRAIN bash -c '. "$LIB_COMMON"; printf "%s" "$SALA_RELAUNCH_WAITING_TEXT"' _ "$ROOT")
 [[ $txt == *"a new background subagent, monitor or background shell is refused until the relaunch"* ]] && [[ $txt == *"sala ready"* ]] && ok "default: a new background subagent, monitor or background shell is refused until the relaunch" || bad "line: $txt"
-txt=$(env -u SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN=off bash -c '. "$1/lib/common.sh"; printf "%s" "$SALA_RELAUNCH_WAITING_TEXT"' _ "$ROOT")
+txt=$(env -u SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN=off bash -c '. "$LIB_COMMON"; printf "%s" "$SALA_RELAUNCH_WAITING_TEXT"' _ "$ROOT")
 [[ $txt == *"start no new subagent, monitor or background task until you are relaunched"* ]] && [[ $txt != *"is refused"* ]] && ok "SALA_DRAIN=off: the older request, nothing said about a refusal" || bad "line off: $txt"
-txt=$(env -u SALA_RELAUNCH_WAITING_TEXT -u SALA_DRAIN bash -c '. "$1/lib/common.sh"; waiting_raise '"$U1"' recycle s 1; relaunch_text recycle' _ "$ROOT")
+txt=$(env -u SALA_RELAUNCH_WAITING_TEXT -u SALA_DRAIN bash -c '. "$LIB_COMMON"; waiting_raise '"$U1"' recycle s 1; relaunch_text recycle' _ "$ROOT")
 [[ $txt == "[sala] A recycle is waiting for this session."* ]] && ok "relaunch_text puts the kind in" || bad "relaunch_text: $txt"
 out=$(waiting_raise "$U2" recycle s-6 $$; printf '%s' "$(pay "$U2" Agent '{"description":"x","prompt":"y"}')" | "$SALA" hook post-tool)
 [[ $out == *"is refused until the relaunch"* ]] && ok "the PostToolUse hook tells the session once, in these words" || bad "post-tool: $out"

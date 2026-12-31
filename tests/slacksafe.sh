@@ -21,8 +21,7 @@ lib_r common.sh; export LIB_COMMON=$LIB_FILE
 lib_r op.sh; export LIB_OP=$LIB_FILE
 lib_r slacksafe.sh; export LIB_SLACKSAFE=$LIB_FILE
 lib_r stuck.sh; export LIB_STUCK=$LIB_FILE
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
-trap 'rm -rf "$HOME"' EXIT
+sandbox_init
 . "$LIB_SLACKSAFE"
 Z=$(printf '\xe2\x80\x8b')   # U+200B, written as bytes
 POSTS=$HOME/posts.txt

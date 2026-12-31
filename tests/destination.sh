@@ -17,8 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 lib_r op.sh; export LIB_OP=$LIB_FILE
-export HOME=$(mktemp -d)
-trap 'rm -rf "$HOME"' EXIT
+sandbox_init
 unset BRIEFING_CHANNEL SALA_NOTIFY_CHANNEL BRIEFING_BOT_APP_SALA_ADMIN BRIEFING_BOT_APP_REPORTS SALA_NOTIFY_CMD SALA_WATCH_NOTIFY_CMD
 export SALA_CONFIG=$HOME/config
 
