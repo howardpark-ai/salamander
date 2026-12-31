@@ -101,6 +101,7 @@ function render() {
   const d = hx.data;
   if (!d.ok) {
     empty.hidden = false;
+    if (d.noSala) { empty.textContent = tl("ui.hx.noSala"); return; }
     empty.replaceChildren(el("span", { text: tl(d.reason === "no catalog file yet" ? "ui.hx.noFile" : "ui.hx.badFile", { reason: d.reason || "" }) }), " ", el("code", { text: d.path || "" }));
     return;
   }

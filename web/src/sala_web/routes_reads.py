@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import apicredit as AC
+from . import bedrockcard as BK
 from . import harness as HX
 from . import jobruns as JR
 from . import lanedays as LD
@@ -273,13 +274,14 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         return {**doc, "asOf": int(began * 1000), "stale": time.time() - began > OVERVIEW_STALE_S}
 
     async def quota() -> object:
-        return {"lanes": await st.quota.get(dormant_lanes())}
+        dormant = dormant_lanes()
+        return {"lanes": st.quota.last(dormant) if settings.no_local_sala else await st.quota.get(dormant)}
 
     async def credit() -> object:
         # the API key's spend is the card's figure whether the lane is active or dormant (a dormant lane still shows its
         # period's spend): the same cache and the same Admin API read, at most every 15 minutes (a read of the org's cost report
         # with the admin key, which is not the inference key whose credit ran out); the dormant record is added beside it
-        out = dict(await st.credit.get())
+        out = dict(st.credit.last() if settings.no_local_sala else await st.credit.get())
         # sala's record first; else the shared API-credit record (apicredit.py) that a job's refused key call wrote: the lane's
         # sign that the key has no credit, which the watch's record does not get when no pane stopped on it
         d = dormant_lanes().get("api") or AC.refusal()
@@ -290,7 +292,8 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
     async def spend() -> object:
         # the count is from this machine's own transcripts and asks nobody anything, so a dormant lane keeps its figures;
         # its entry only gains "dormant" (a dormant lane the count has not reached yet is just {lane, dormant}: the card says pending)
-        out = st.spend.get()
+        saved_only = settings.no_local_sala
+        out = st.spend.last() if saved_only else st.spend.get()
         dormant = dormant_lanes()
         lanes = [{**x, "dormant": dormant[x["lane"]]} if x.get("lane") in dormant else x for x in out.get("lanes") or []]
         have = {x.get("lane") for x in lanes}
@@ -302,14 +305,19 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         lanes = [{**x, "api_limit": limit} if x.get("lane") == "aws-platform" else x for x in lanes]
         # the week and month figures the cards add (lanedays.py): the daily job's record of dollars per hour and lane, and the week of the ultra card
         # (the subscription lane's weekly reset, else the last one the Usage count used); nothing is read from a transcript or asked of anyone
-        now_s = time.time()
+        if saved_only and out.get("never"):
+            out["lanes"] = lanes
+            return out
+        # saved figures: the week rows are read as of the count they stand beside, not as of now
+        now_s = out["fetchedAt"] / 1000 if saved_only else time.time()
         reset = weekly_reset()
         record = st.lane_hours.get()
         weeks = [st.usage.get(0), st.usage.get(1)]   # the Usage tab's saved count (nothing is counted here): the cards' weeks are the tab's weeks
         out["lanes"] = [{**x, **LD.card_periods(record, x["lane"], now_s, reset, weeks, x.get("monthUsd"), out.get("month"))} if x.get("lane") in SPD.LANES else x for x in lanes]
         # the bedrock lane's counts as AWS gives them (bedrockcard.py LaneCounts): asked only when the lane is set up on this machine; the
         # card shows them in place of the transcripts' figures, and says why when it cannot (never a zero for a failed read)
-        counts = st.bedrock_counts.get(reset) if any(x.get("lane") == "bedrock" and x.get("configured") is not False for x in out["lanes"]) else None
+        set_up = any(x.get("lane") == "bedrock" and x.get("configured") is not False for x in out["lanes"])
+        counts = st.bedrock_counts.get(reset) if set_up and not saved_only else None
         if counts:
             out["lanes"] = [{**x, "aws": counts} if x.get("lane") == "bedrock" else x for x in out["lanes"]]
             if counts.get("refreshing") or counts.get("state") == "pending":
@@ -318,6 +326,10 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
 
     async def bedrock() -> object:
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
+        if settings.no_local_sala:   # its figures are held in memory only: none was brought here, none is asked for
+            cfg = BK.settings()
+            if cfg["on"] and not cfg.get("dormant"):
+                return {"on": True, "label": cfg["label"], "state": "never"}
         return st.bedrock_key.get(weekly_reset())
 
     return {"overview": overview, "kept_overview": kept_overview, "peer_overview": peer_overview, "quota": quota,
@@ -477,6 +489,8 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict, remote_rows, ad
         # the Harness page (harness.py): one small JSON file another program writes, parsed at each request (in a thread), never
         # cached and never written; a missing or bad file is "ok": false with a reason, still 200
         out = await run_in_threadpool(lambda: HX.collect(settings.harness_catalog))
+        if settings.no_local_sala and not out["ok"]:
+            out = {**out, "noSala": True}   # the page says why in one sentence
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     return [

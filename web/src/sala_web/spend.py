@@ -877,6 +877,13 @@ class SpendCache:
     def get(self) -> dict:
         return self._swr.serve(self._refresh)
 
+    def last(self) -> dict:
+        """The last saved count, for a server with no sessions: nothing is counted, and no session in it runs here."""
+        out = self._swr.last()
+        lanes = out.get("lanes") or []
+        out["lanes"] = [{**x, "sessions": [{**s, "live": False} for s in x.get("sessions") or []]} for x in lanes]
+        return out
+
     async def _refresh(self) -> dict:
         try:
             configured: dict = {}

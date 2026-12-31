@@ -547,6 +547,11 @@ class Settings:
     sala_state_dir: Path = field(default_factory=lambda: Path(
         os.environ.get("SALA_WEB_SALA_STATE") or _state_home() / "salamander"))
     brain_dir: Path | None = field(default_factory=_brain_dir)
+    # A SERVER THAT RUNS ONLY THIS APP (SALA_WEB_NO_LOCAL_SALA=on): no sala, no lane state of its own, no sessions; the
+    # sessions are in linked machines. It reads the files brought to it (the lane table and names, the last
+    # usage and spend figures, which it shows with their date) and never counts, asks for or writes those
+    # figures again. What cannot be had says so in one sentence on the page. Off (the default) changes nothing.
+    no_local_sala: bool = field(default_factory=lambda: card_on("SALA_WEB_NO_LOCAL_SALA"))
     # THE HARNESS PAGE (harness.py): the catalog file another program writes, read-only; empty = harness.DEFAULT_PATH
     harness_catalog: str = field(default_factory=lambda: _web_setting("SALA_HARNESS_CATALOG"))
     page_dirs: list[str] = field(default_factory=_page_dirs)

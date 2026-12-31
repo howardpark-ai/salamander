@@ -38,7 +38,7 @@ function render() {
   $d("#us-dg-weeks").innerHTML = w.weeks.map((l, i) => `<button type="button" data-w="${i}" aria-pressed="${i === ud.week}">${esc(l)}</button>`).join("");
   $d("#us-dg-range").textContent = d ? rangeText(d) : "";
   const err = ud.ctx.errStr(ud.error) || (d && d.error) || "";
-  ud.ctx.setNote(err || (ud.pending && !d ? w.pending : ud.noCount && !d ? w.noCount : ""), !!err);
+  ud.ctx.setNote(err || (ud.pending && !d ? w.pending : ud.noCount && !d ? (ud.noCount === "saved" ? w.noSaved : w.noCount) : ""), !!err);
   const body = $d("#us-dg-body");
   body.hidden = !d;
   if (!d) return;
@@ -58,7 +58,7 @@ async function load({ fresh = false } = {}) {
     if (seq !== ud.seq) return;
     ud.error = "";
     ud.pending = !!d.pending;
-    ud.noCount = !!d.noCount;
+    ud.noCount = d.noCount ? (d.saved ? "saved" : true) : false;
     if (!d.pending && Array.isArray(d.sentences)) { ud.data[week] = d; ud.ago = performance.now(); }
     if (d.pending || d.refreshing) {   // a count is running: ask again in a moment (a bounded number of times)
       if (ud.tries++ < POLL_MAX && ud.shown) ud.timer = setTimeout(() => load(), POLL_MS);

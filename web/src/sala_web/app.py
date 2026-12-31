@@ -473,7 +473,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the folder is resolved inside the worker too: reading sala's config is a file read, never on the event loop
         text = await run_in_threadpool(lambda: OL.read_log(settings.log_dir or log_dir(), raw))
         if text is None:
-            return Response("no such log", status_code=404, media_type="text/plain", headers=OL.HEADERS)
+            said = "no such log"
+            if settings.no_local_sala:   # the log stayed where the operation ran: said in the page's language
+                words = await run_in_threadpool(lambda: PT.words(STATIC, ui_lang(st.prefs_path)))
+                said = words.get("ui.op.noSala", said)
+            return Response(said, status_code=404, media_type="text/plain", headers=OL.HEADERS)
         return PlainTextResponse(text, headers=OL.HEADERS)   # text/plain; charset=utf-8
 
     class OpLogApp:
@@ -595,17 +599,24 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # every file path out of it), and its state from lane-state.tsv. A table sala cannot print is {"record": null,
         # "error"}: the page says so and still shows the rest from the answers it already has
         canonical = LS.norm(lane)
-        rows, error = None, None
-        try:
-            rc, out, err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "--json"], LN.TIMEOUT)
-            if rc != 0:
-                error = f"sala exited {rc}"
-            else:
-                rows = LN.parse_table(out)
-        except (OSError, TimeoutError) as e:
-            error = f"could not run sala: {e}"
-        except ValueError as e:
-            error = str(e)
+        rows, error, no_table = None, None, False
+        if settings.no_local_sala:
+            try:
+                saved = settings.sala_state_dir / LN.SAVED_TABLE
+                rows = LN.parse_table(saved.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                no_table = True
+        else:
+            try:
+                rc, out, err = await SP.run([*SP.resolve_cmd(settings.sala_cmd), "lane", "--json"], LN.TIMEOUT)
+                if rc != 0:
+                    error = f"sala exited {rc}"
+                else:
+                    rows = LN.parse_table(out)
+            except (OSError, TimeoutError) as e:
+                error = f"could not run sala: {e}"
+            except ValueError as e:
+                error = str(e)
         record = LN.record_of(rows, lane) if rows is not None else None
         if rows is not None and record is None:
             return None
@@ -613,7 +624,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # as api/credit: with no api row in sala's record, a refusal in the shared API-credit record shows the api lane dormant
         refused = AC.refusal() if canonical == "api" and not row else None
         state = LN.state_of(record, row, refused)
-        return {"lane": canonical, "record": record, "state": state, "error": error}
+        doc = {"lane": canonical, "record": record, "state": state, "error": error}
+        return {**doc, "noTable": True} if no_table else doc
 
     def _session(request: Request) -> S.Session | None:
         try:

@@ -216,6 +216,12 @@ class QuotaCache:
                 a["stale"] = True   # the card draws "stale" where the figure would be (STALE_AFTER, or a refused check)
         return out
 
+    def last(self, dormant: dict[str, dict] | None = None) -> list[dict]:
+        """Each lane's last saved answer for a server with no sala (swr.py `last`): nothing asked, never stale."""
+        dormant = dormant or {}
+        return [{**self._dormant(lane, dormant[lane]), "saved": True} if lane in dormant else self._swr[lane].last()
+                for lane in self.lanes]
+
     def saved(self, dormant: dict[str, dict] | None = None) -> list[dict]:
         """Each lane's last saved answer as `get` would serve it, and nothing asked: no sign-in is read and no refresh started (for the
         Usage analysis job, which needs only the weekly reset the lane cards last saw; a dormant lane is its head without the plan)."""

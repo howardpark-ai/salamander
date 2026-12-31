@@ -357,6 +357,9 @@ class CreditCache:
     async def get(self) -> dict:
         return self._swr.serve(self._refresh)
 
+    def last(self) -> dict:
+        return self._swr.last()
+
     async def _refresh(self) -> dict:
         try:
             key = read_key(self.key_path)

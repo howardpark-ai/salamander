@@ -49,6 +49,8 @@ def build_cache(settings: Settings) -> USG.UsageCache:
 
 
 async def run(settings: Settings) -> int:
+    if settings.no_local_sala:   # nothing to count here: the figures brought to this server stay as they are
+        return 0
     err = await build_cache(settings).count()
     if err:
         print(f"sala-web usage count failed: {err}", file=sys.stderr)

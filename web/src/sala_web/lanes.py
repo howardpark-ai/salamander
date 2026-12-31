@@ -19,6 +19,8 @@ import re
 from . import lanestate as LS
 
 TIMEOUT = 15.0
+# `sala lane --json`'s output, brought into sala's state directory of a server with no sala (config.py no_local_sala)
+SAVED_TABLE = "lane-table.json"
 LANE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 # the fields the page shows, in the order of SALA_LANE_FIELDS; `status` is the table's own word (active, inactive, not set
 # up), which the page does not show: the lane's state is lane-state.tsv's, with "not set up" from the table

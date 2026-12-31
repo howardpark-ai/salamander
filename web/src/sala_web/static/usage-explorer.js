@@ -209,7 +209,7 @@ async function loadReplies() {
       R.status = "loading";
       if (R.tries++ < POLL_MAX && ex.active) R.timer = setTimeout(() => loadReplies(), POLL_MS);
     } else if (d.noCount) {   // no count has been made yet (the replies come from a count's saved records): say so, Reload makes one
-      R.tries = 0; R.data = { local: () => W.noCount }; R.status = "error";
+      R.tries = 0; R.data = { local: () => (d.saved ? W.noSaved : W.noCount) }; R.status = "error";
     } else {
       R.tries = 0; R.data = d; R.status = d.error ? "error" : "ok";
     }
@@ -260,7 +260,7 @@ function showAge() {
 function render() {
   if (!ex.active) return;
   const note = $x("#ex-note"), d = firstData();
-  const msg = K.errStr(ex.error) || (d && d.error) || (ex.pending && !d ? W.pending : ex.noCount && !d ? W.noCount : "");
+  const msg = K.errStr(ex.error) || (d && d.error) || (ex.pending && !d ? W.pending : ex.noCount && !d ? (ex.noCount === "saved" ? W.noSaved : W.noCount) : "");
   note.textContent = msg;
   note.classList.toggle("error", !!(ex.error || (d && d.error)));
   if (d) defaults();
@@ -293,7 +293,7 @@ async function load({ fresh = false } = {}) {
     if (seq !== ex.seq) return;
     ex.error = "";
     ex.pending = got.some(([, d]) => d.pending);
-    ex.noCount = got.some(([, d]) => d.noCount);
+    ex.noCount = got.some(([, d]) => d.noCount) ? (got.some(([, d]) => d.saved) ? "saved" : true) : false;
     if (fresh) ex.data = {};   // a new count: the weeks cached from the old one are asked for again when they are needed
     for (const [w, d] of got) if (!d.pending && Array.isArray(d.weeks) && d.weeks.length) { ex.data[w] = d; ex.ago = performance.now(); }
     rebuildRows();

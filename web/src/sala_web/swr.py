@@ -158,6 +158,15 @@ class Revalidating:
             out["refreshing"] = True
         return out
 
+    def last(self) -> dict:
+        """The last good answer alone, for a server that can read nothing new (config.py no_local_sala):
+        no refresh and no words of a failed one, "saved": true; "never": true when there was none."""
+        out = {k: v for k, v in self.state.items() if k not in (*FLAGS, "errorKind", "nextTry")}
+        out["saved"] = True
+        if not isinstance(out.get("fetchedAt"), int):
+            out["never"] = True
+        return out
+
     def start(self, refresh: Callable[[], Awaitable[dict]]) -> None:
         """A background refresh started now; none when one already runs (never two at once)."""
         if not self.running:

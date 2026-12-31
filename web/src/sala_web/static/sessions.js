@@ -619,13 +619,17 @@ function dormantNote(d) {
 // answer that carries none (a lane that never answered) says "updated unknown", never a time of ours. The words come from
 // agoLine (shared.js: "as of" instead of "updated" past staleMs, when the refreshes are failing); app.js ages them on its
 // 30-second tick (data-t, data-stale); the exact time (with the zone's label) is the tooltip.
-function updatedFoot(t, staleMs) {
+// saved: a server with no sala reads nothing new, so the line says the reading's date, not its age
+function updatedFoot(t, staleMs, saved) {
   const f = div("c-line c-foot c-updated");
   if (typeof t === "number" && isFinite(t) && t > 0) {
-    f.dataset.t = String(t);
-    f.dataset.stale = String(staleMs);
-    f.textContent = agoLine(t, staleMs);
     const d = new Date(t);
+    if (saved) f.textContent = tl("ov.foot.saved", { when: dayWords(d.toISOString()) + " " + zoneTime.format(d) });
+    else {
+      f.dataset.t = String(t);
+      f.dataset.stale = String(staleMs);
+      f.textContent = agoLine(t, staleMs);
+    }
     f.title = dayWords(d.toISOString()) + " " + zoneTime.format(d) + " " + zoneLabel(d);
   } else {
     f.textContent = tl("ov.foot.unknown");
@@ -649,12 +653,12 @@ function pinEnd(card) {
 const quotaCard = (...args) => pinEnd(quotaCardBody(...args));
 const creditCard = (...args) => pinEnd(creditCardBody(...args));
 const spendCard = (...args) => pinEnd(spendCardBody(...args));
-function dormantCard(lane, d, headKids, page, fetchedAt) {  // headKids: the head's spans, as the active card builds them; page: on the details page; fetchedAt: the last good reading, if the server kept one
+function dormantCard(lane, d, headKids, page, fetchedAt, saved) {  // headKids: the head's spans, as the active card builds them; page: on the details page; fetchedAt: the last good reading, if the server kept one
   const card = div("q-card q-dormant lane-" + lane);
   const head = div("q-head");
   head.append(...headKids);
   headWith(head, lane, "dormant", page);
-  card.append(head, div("q-dormant-line", dormantLine(d)), updatedFoot(fetchedAt, QUOTA_STALE_MS));
+  card.append(head, div("q-dormant-line", dormantLine(d)), updatedFoot(fetchedAt, QUOTA_STALE_MS, saved));
   return card;
 }
 
@@ -662,13 +666,17 @@ function dormantCard(lane, d, headKids, page, fetchedAt) {  // headKids: the hea
 // Overview's head is the pill, the chip and "Details ›", which are the same on every card and never wrap.
 function quotaCardBody(q, known, opts = {}) {
   if (q && q.lane !== laneNorm(q.lane)) q = { ...q, lane: laneNorm(q.lane) };
-  if (q.dormant) return dormantCard(q.lane, q.dormant, [span("sp-pill lane-" + q.lane, laneLabel(q.lane)), ...(opts.plan && q.plan ? [span("q-plan", q.plan)] : [])], opts.page, q.fetchedAt);
+  if (q.dormant) return dormantCard(q.lane, q.dormant, [span("sp-pill lane-" + q.lane, laneLabel(q.lane)), ...(opts.plan && q.plan ? [span("q-plan", q.plan)] : [])], opts.page, q.fetchedAt, q.saved);
   const card = div("q-card lane-" + q.lane);
   const head = div("q-head");
   head.append(span("sp-pill lane-" + q.lane, laneLabel(q.lane)));
   if (opts.plan && q.plan) head.append(span("q-plan", q.plan));
   headWith(head, q.lane, chipState(q, known), opts.page);
   card.append(head);
+  if (q.never) {
+    card.append(div("q-dormant-line", tl("ov.saved.none")));
+    return card;
+  }
   // no answer yet (a first start): the rows a lane usually has, drawn quietly, so the grid keeps its size
   if (q.pending && !q.error) {
     card.classList.add("q-pending");
@@ -691,7 +699,8 @@ function quotaCardBody(q, known, opts = {}) {
     const row = div("q-row" + sev);
     const name = div("");
     const shown = limitLabel(l.label);
-    name.append(div("q-name", shown), div("q-reset", resetsText(l.resetsAt)));
+    const passed = q.saved && Date.parse(l.resetsAt) < Date.now();   // a saved reading's reset that has gone by is not announced
+    name.append(div("q-name", shown), div("q-reset", passed ? "" : resetsText(l.resetsAt)));
     const bar = div("q-bar");
     const fill = div("q-fill");
     fill.style.width = (pct ?? 0) + "%";
@@ -705,7 +714,7 @@ function quotaCardBody(q, known, opts = {}) {
   }
   if (!q.error && !(q.limits || []).length) card.append(div("q-reset", tl("ov.q.noLimits")));
   if (q.error) card.append(quotaError(q));   // the note sits under the rows, directly above the last line
-  card.append(updatedFoot(q.fetchedAt, QUOTA_STALE_MS));
+  card.append(updatedFoot(q.fetchedAt, QUOTA_STALE_MS, q.saved));
   return card;
 }
 
@@ -788,10 +797,14 @@ function creditCardBody(c, opts = {}) {  // opts.known: the lane's state from it
   const has = typeof c.todayUsd === "number" && typeof c.monthUsd === "number";
   // the notes come under the figures, directly above the last line: the dormant reason, then the error
   const notes = () => [...(c.dormant ? [dormantNote(c.dormant)] : []), ...(c.error ? [div("q-err", has ? tl("ov.c.refreshFailed", { error: errText(c) }) : errText(c))] : [])];
+  if (c.never) {
+    card.append(...notes(), div("c-line", tl("ov.saved.none")));
+    return card;
+  }
   if (!has && !(c.pending && !c.error)) {
     card.append(...notes());
     if (c.dormant) card.append(div("c-line", tl("ov.c.usageUnavailable")));   // the figures cannot be had: said beside the reason, not left blank
-    card.append(updatedFoot(c.fetchedAt, CREDIT_STALE_MS));
+    card.append(updatedFoot(c.fetchedAt, CREDIT_STALE_MS, c.saved));
     return card;
   }
   if (!has) card.classList.add("q-pending");  // no answer yet: the same rows, quietly, until the first refresh lands
@@ -815,7 +828,7 @@ function creditCardBody(c, opts = {}) {  // opts.known: the lane's state from it
   if (has && (c.listPriced || []).length) card.append(div("c-line c-listest", tl("ov.c.listPriceEst")));
   if ((c.unpriced || []).length) card.append(div("c-line c-warn", tl(opts.page ? "ov.c.notCountedSomeBelow" : "ov.c.notCountedSome")));
   card.append(...notes());
-  card.append(has ? updatedFoot(c.fetchedAt, CREDIT_STALE_MS) : pendingFoot());
+  card.append(has ? updatedFoot(c.fetchedAt, CREDIT_STALE_MS, c.saved) : pendingFoot());
   return card;
 }
 
@@ -935,7 +948,11 @@ function spendCardBody(lane, a, opts = {}) {
   const has = typeof a.monthUsd === "number";
   // the notes come under the figures, directly above the last line: the dormant reason, then the error
   const notes = () => [...(a.dormant ? [dormantNote(a.dormant)] : []), ...(a.error ? [div("q-err", has ? tl("ov.c.refreshFailed", { error: errText(a) }) : errText(a))] : [])];
-  const foot = () => updatedFoot(a.fetchedAt, SPEND_STALE_MS);
+  const foot = () => updatedFoot(a.fetchedAt, SPEND_STALE_MS, a.saved);
+  if (a.never) {
+    card.append(...notes(), div("c-line", tl("ov.saved.none")));
+    return card;
+  }
   const onCard = lane === "bedrock" && !opts.all;
   const aws = onCard ? a.aws : null;   // (the Overview card only; the details page keeps its sessions) the bedrock lane's counts as AWS gives them (bedrockcard.py LaneCounts)
   if (aws && aws.state === "ok") {   // AWS's own counts and their list-price dollars, in place of the transcripts' figures
@@ -954,7 +971,7 @@ function spendCardBody(lane, a, opts = {}) {
     return card;
   }
   card.append(periodFigs(a, usdEst, has));
-  if (onCard) card.append(...awsFallback(aws || { state: "pending" }));   // AWS could not be read (yet): the figures above are the transcripts', and the card says so
+  if (onCard && !a.saved) card.append(...awsFallback(aws || { state: "pending" }));   // AWS could not be read (yet): the figures above are the transcripts', and the card says so
   if (brief && has) card.append(...limitStrip(a.api_limit));   // the limit, tier and pause date, directly under the figures (aws-platform only: no other lane carries api_limit)
   card.append(weeksLine(a));
   const since = a.since ? dayWords(a.since, kstDayParts) : "";   // the month is cut in KST: its first day is the KST day, whatever zone the page shows
@@ -1125,6 +1142,11 @@ function bedrockCardBody(a) {
   end.append(chip);
   head.append(end);
   card.append(head);
+  if (state === "never") {   // a server with no sala: no figure of this card was ever brought to it
+    end.remove();
+    card.append(div("q-dormant-line", tl("ov.saved.none")));
+    return card;
+  }
   if (state === "dormant") {   // head only: a setting carries no reason or day for a dormant line, and there is no reading to date
     card.classList.add("q-dormant");
     return card;
@@ -1372,7 +1394,7 @@ function laneHead(l) {
   const s = l.state;
   if (!l.loaded) return { chip: null, line: "" };
   if (l.notFound) return { chip: null, line: tl("ov.lane.unknown") };
-  if (!s || s.state === "unknown") return { chip: null, line: tl("ov.lane.unavailable") };
+  if (!s || s.state === "unknown") return { chip: null, line: l.noTable ? "" : tl("ov.lane.unavailable") };   // noTable: the record's place says why
   // the reason and the day are on the card's line under its head, just below: not said twice
   // a per-use lane (api, aws-platform, bedrock) keeps its spend while dormant: only the account lanes are asked nothing
   if (s.state === "dormant") return { chip: laneChip("dormant"), line: s.source === "refusal" ? "" : tl(isApiLane(l.id) || SPEND_LANES.includes(l.id) ?"ov.lane.dormantPerUse" : "ov.lane.dormantAccount") };
@@ -1383,6 +1405,7 @@ function laneHead(l) {
 function laneRecord(l) {
   const rec = l.record;
   if (!rec) {
+    if (l.noTable) return div("ld-none", tl("ov.lane.noSala"));
     return div("ld-none", !l.loaded ? tl("common.loading") : l.notFound ? tl("ov.lane.recNone", { id: l.id }) : tl("ov.lane.recUnavailable"));
   }
   const dl = document.createElement("dl");
@@ -1440,7 +1463,7 @@ function laneRender() {
 function takeLane(d) {
   const l = sp.lane;
   if (!l || d.lane !== l.id) return;
-  l.record = d.record || null; l.state = d.state || null; l.error = d.error || null; l.notFound = false;
+  l.record = d.record || null; l.state = d.state || null; l.error = d.error || null; l.notFound = false; l.noTable = !!d.noTable;
   l.loaded = true;
   laneRender();
 }
@@ -1456,7 +1479,7 @@ async function laneLoad() {
     else {
       const d = await r.json();
       if (sp.lane !== l) return;
-      l.record = d.record || null; l.state = d.state || null; l.error = d.error || null; l.notFound = false;
+      l.record = d.record || null; l.state = d.state || null; l.error = d.error || null; l.notFound = false; l.noTable = !!d.noTable;
     }
   } catch (e) {
     if (sp.lane !== l) return;

@@ -28,7 +28,7 @@ const WORDS = {
   get howTo() { return tl("us.howTo"); },
   resetsIn: (when) => tl("us.resetsIn", { when }), get closed() { return tl("us.closed"); }, get unknownReset() { return tl("us.unknownReset"); },
   get pending() { return tl("us.pending"); },
-  get noCount() { return tl("us.noCount"); },
+  get noCount() { return tl("us.noCount"); }, get noSaved() { return tl("us.noSaved"); },
   get tapDay() { return tl("us.tapDay"); }, get clearDay() { return tl("us.clearDay"); },
   get nothing() { return tl("us.nothing"); }, get filtered() { return tl("us.filtered"); }, get allLanes() { return tl("us.allLanes"); },
   get sameHours() { return tl("us.sameHours"); }, get weekBefore() { return tl("us.weekBefore"); },
@@ -327,7 +327,7 @@ function render() {
   const note = $u("#us-note");
   if (!note) return;
   const d = D();
-  note.textContent = errStr(uc.error) || (d && d.error) || (uc.pending && !d ? WORDS.pending : uc.noCount && !d ? WORDS.noCount : "");
+  note.textContent = errStr(uc.error) || (d && d.error) || (uc.pending && !d ? WORDS.pending : uc.noCount && !d ? (uc.noCount === "saved" ? WORDS.noSaved : WORDS.noCount) : "");
   note.classList.toggle("error", !!(uc.error || (d && d.error)));
   renderViews();
   if (uc.view === "digest") usageDigest.show(digestContext()); else usageDigest.hide();   // usage-digest.js: the Digest view
@@ -366,7 +366,7 @@ async function load({ fresh = false } = {}) {
     if (seq !== uc.seq) return;
     uc.error = "";
     uc.pending = !!d.pending;
-    uc.noCount = !!d.noCount;
+    uc.noCount = d.noCount ? (d.saved ? "saved" : true) : false;
     if (!d.pending && Array.isArray(d.weeks) && d.weeks.length) {
       if (fresh) uc.data = {};   // a new count: the other weeks cached from the old one are asked for again when they are opened
       uc.data[week] = d; uc.ago = performance.now();

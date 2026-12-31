@@ -38,6 +38,7 @@ REPO = Path(__file__).resolve().parents[2]
 HANGUL = re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in ((0x1100, 0x11FF), (0x3130, 0x318F), (0xAC00, 0xD7A3), (0xA960, 0xA97F), (0xD7B0, 0xD7FF))) + "]")
 # scripts that are not the page's own text: the color tool is a pinned shared file (English), timing-debug.js a developer tool
 NOT_TEXT = {"colortool.js", "timing-debug.js", "sw.js"}
+SERVER_KEYS = ("ui.op.noSala",)   # named by the server alone
 
 
 def table(name: str) -> dict[str, str]:
@@ -74,6 +75,10 @@ def used_keys() -> dict[str, set[str]]:
             if re.search(r"\.(?:js|css|html|json|png|svg|tsv|txt|sh)$", m.group(1)):
                 continue
             out.setdefault(m.group(1), set()).add(p.name)
+    server = (STATIC.parent / "app.py").read_text()   # a plain-text answer the server words itself from the tables
+    for key in SERVER_KEYS:
+        if f'"{key}"' in server:
+            out.setdefault(key, set()).add("app.py")
     return out
 
 

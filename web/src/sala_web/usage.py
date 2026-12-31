@@ -591,9 +591,12 @@ class UsageCache:
     def get(self, week: int = 0, fresh: bool = False) -> dict:
         """The last count's answer for one week, at once. `fresh` (the tab's Reload) starts a count unless one runs; nothing else does."""
         self._adopt()
-        if fresh:
+        saved_only = self.settings.no_local_sala   # a count here would write empty figures over the saved
+        if fresh and not saved_only:
             self._swr.start(self._refresh)
         out = self._swr.peek()
+        if saved_only:
+            out["saved"] = True
         if not out.get("pending"):
             return select_week(out, week)
         out = {k: v for k, v in out.items() if k != "rows"}
@@ -620,7 +623,8 @@ class UsageCache:
                 return {"pending": True, "week": week, "rows": []}
             if out.get("error"):
                 return {"week": week, "error": out["error"], "rows": []}
-            return {"noCount": True, "week": week, "rows": []}
+            none = {"noCount": True, "week": week, "rows": []}
+            return {**none, "saved": True} if self.settings.no_local_sala else none
         return await asyncio.to_thread(reply_list, store, week, where, limit)
 
     async def _records(self) -> dict | None:

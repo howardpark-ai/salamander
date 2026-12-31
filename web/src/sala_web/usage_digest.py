@@ -256,7 +256,7 @@ def answer(week_answer: dict) -> dict:
            "resetKnown": a.get("resetKnown"), "scope": SCOPE,
            "range": {"startKst": w.get("startKst"), "endKst": w.get("endKst"), "end": w.get("end"), "current": bool(w.get("current"))} if w else None,
            "sentences": [] if a.get("pending") or a.get("noCount") else digest(a)}
-    for k in ("pending", "noCount", "refreshing", "error"):
+    for k in ("pending", "noCount", "refreshing", "error", "saved"):
         if a.get(k):
             out[k] = a[k]
     return out
