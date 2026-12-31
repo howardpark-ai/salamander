@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 112
+contract-version: 113
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -382,6 +382,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **111** — Wed Dec 30th 2026. Interface 50: `window` gains `startup` (a window before a session starts); every running session has a
   row, one the CLI has not recorded included; `mode` is the running process's, never a record from before it started.
 - **112** — Thu Dec 31st 2026. Interfaces 37 and 47: the pass trade with a listed board (`POST /keys/pass`) carries that board's own `token_file` token as `Authorization: Bearer`, and the Cloudflare Access service token where interface 47's rule allows it, and follows no redirect; a tapped answer to a listed board (`POST /client/answer`) carries `X-Sala-Signed-In`. When a listed board's `url` path ends in `/<name>` (its own name), the claim's `aud` is `<web, with /<name>>/client/answer`, that pass opens `POST /<name>/client/answer` alone, and `lib/stackshot_form.py` sets no `STACKSHOT_CLIENT_PASS_<BOARD>` for that board (its calls keep the machine token); any other `url` signs `web`, as before. The home board's calls are unchanged.
+- **113** — Thu Dec 31st 2026. New interface 51: the pane map. stackshot's puller (version 18) reads the file to name a
+  running claude that is registered under the CLI's branch title; sala writes nothing new.
 
 ## How each entry reads
 
@@ -1460,3 +1462,21 @@ With it on, this is all the heartbeat posts: interfaces 38 and 39 are written on
   not miss a beat). A post that failed, an unknown verb or a refusal included, is not tried again for five minutes and
   costs one line in `salamander-session-state.log`. It goes with a heartbeat run: something has to run one each minute for
   a change to arrive within a minute.
+
+## 51. The pane map's session name for a conversation
+
+- **Direction**: sala → stackshot (read only, on the machine that holds the file). Added in version 113.
+- **Mechanism**: `$SALA_STATE_DIR/pane-map.tsv` (`SALA_SIDECAR` moves it; default `~/.local/state/salamander/pane-map.tsv`),
+  one row per session: `<tmux session> TAB <conversation uuid> TAB <name> TAB <folder>`. stackshot reads the first two
+  columns, and only for a registry record whose name is the CLI's branch title ("Branched session (Branch N)"): the record
+  is reported under the row's tmux session. A uuid on no row or on two names nothing.
+- **Live-name rule**: a name another live registry record on that machine carries is not given again; that record keeps its
+  branch title. Two live sessions are never reported under one name by this read.
+- **The title**: exactly `Branched session`, `Branched session (Branch)` or `Branched session (Branch N)`. A name that only
+  starts with those words is one someone chose, and neither repo replaces it.
+- **Owners**: sala `lib/common.sh` (the pane-map ledger, `ledger_write`; `branch_title`), `lib/rename.sh` (`--sync`, which
+  takes the name back). stackshot `stackshot/fleet/puller.py` (`_named_by_fleet_tool`).
+- **Absent or changed**: with no file, an unreadable one or no row for the uuid, stackshot reports the registry's own name,
+  as before this version. A change to the file's path or to its first two columns bumps the version.
+- **Test**: `tests/client_scenario.py` in stackshot (section 6c).
+- **Stable**: the first two columns.
