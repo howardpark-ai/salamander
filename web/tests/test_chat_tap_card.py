@@ -93,9 +93,11 @@ const src = fs.readFileSync(process.argv[1], 'utf8');
 const from = src.indexOf('const TAP_NOTES'), to = src.indexOf('function tapControls');
 const [status, doc] = JSON.parse(fs.readFileSync(0, 'utf8'));
 const it = { id: 'pier#7' }, c = { tapView: { note: '' } };
-const send = new Function('fetch', 'tapBody', 'repaint', 'refresh', 'items', src.slice(from, to) + '; return { tapSend, TAP_NOTES };')(
+const body = src.slice(from, to) + '; return { tapSend, TAP_NOTES };';
+const send = new Function('fetch', 'tapBody', 'repaint', 'refresh', 'items', body)(
   async () => ({ ok: status === 200, status, json: async () => doc }), () => '{}', () => {}, () => {}, new Map());
-send.tapSend(c, it, { ref: 'r1' }, 'choice', 'Glass').then(() => console.log(JSON.stringify({ done: !!c.tapDone, busy: !!c.tapBusy, key: send.TAP_NOTES[c.tapView.note] || '' })));
+const held = () => ({ done: !!c.tapDone, busy: !!c.tapBusy, key: send.TAP_NOTES[c.tapView.note] || '' });
+send.tapSend(c, it, { ref: 'r1' }, 'choice', 'Glass').then(() => console.log(JSON.stringify(held())));
 """
 
 
@@ -107,7 +109,8 @@ send.tapSend(c, it, { ref: 'r1' }, 'choice', 'Glass').then(() => console.log(JSO
     (200, {"ok": True, "code": "sent"}, True, ""),
 ])
 def test_a_refused_tap_never_looks_sent_and_says_where_to_answer(status, doc, done, key):
-    out = subprocess.run([NODE, "-e", SEND, str(JS)], input=json.dumps([status, doc]), capture_output=True, text=True, check=True, timeout=60).stdout
+    argv, answer = [NODE, "-e", SEND, str(JS)], json.dumps([status, doc])
+    out = subprocess.run(argv, input=answer, capture_output=True, text=True, check=True, timeout=60).stdout
     assert json.loads(out) == {"done": done, "busy": False, "key": key}
 
 
