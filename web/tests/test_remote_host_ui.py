@@ -112,7 +112,7 @@ def test_the_shell_opens_with_a_session_of_another_machine_on_screen(served, bro
     shown = "!document.querySelector('#shell-drawer').hidden"
     press(browser, "#v3-go-shell")
     assert until(browser, shown), "the Shell did not open"
-    assert until(browser, "document.querySelector('#shell-term iframe')")
+    assert until(browser, "!!document.querySelector('#shell-term iframe')")
     src = browser.evaluate("document.querySelector('#shell-term iframe').getAttribute('src')")
     assert src == f"/tty/?arg={SESSION}"
     assert fake.opens == 1                                                       # this server's own shell was asked for
@@ -125,7 +125,7 @@ def test_the_shell_opens_with_a_session_of_another_machine_on_screen(served, bro
 
     click(browser, "#shell-close")
     assert not browser.evaluate(shown)
-    click(browser, "#shell-btn")   # the title bar's button
+    click(browser, "#shell-btn")   # the script clicks it; the layout hides it
     assert until(browser, shown)
 
 
