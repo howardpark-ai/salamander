@@ -629,6 +629,58 @@ still answer with an error. A websocket is logged when it opens. The read-only k
 A front proxy that asks sala-web before it passes a request on (`forward_auth`) must pass a request with `X-Sala-Peer-Key` to sala-web
 alone, without asking first and never to the terminal; asked first, sala-web refuses it. `contrib/member/install.sh --peer-key-file` does this.
 
+## The events key: notifications for sessions on another machine
+
+One sala-web notifies for replies of sessions that run on other machines, each with its own sala-web. It asks each of them with a
+key narrower than the peer key, sent in the peer key's header.
+
+On each **session machine**, `SALA_PUSH_EVENTS_KEY_FILE` names a file with a secret of its own, not a peer key's (the read-only one
+included) and not the relay key's; make a new one for each machine, set this only on the machines the page is to notify for, and close the
+file to other accounts (`chmod 600`): a file that another account can read or write is not used. The caller sends it in
+`X-Sala-Peer-Key`. It serves `GET /api/push/events?replies=chat|mine|all|off` and nothing
+else: every other route and method gets 403, and the peer key does not serve that route. The answer says that a reply came, in
+which session and when: ids, the kind (reply or scheduled), the session's name, the time, whether it is urgent and
+whether it was opened there since, no word of the reply. A throwaway session's reply is not listed. Unset the
+setting, or remove or empty the file, and the read is refused: that ends this machine's secret and no other's. It is
+served to a request from that machine alone, so a listener in front must say the source address in `X-Sala-Peer-From`: keep its listener on loopback,
+and open the forward to it from the page machine. And an accepted read is logged as the peer
+key's are, at most once per source in 5 minutes. A front proxy that asks sala-web first already passes this header on for
+the peer key (`contrib/member/install.sh --peer-key-file` sets that up, and keeps the header out of its log), so the read
+goes through it as well, and sala-web holds it to the one route.
+
+On the **page machine**, `SALA_PUSH_VMS_FILE` names a JSON file, read at every tick; unset, nothing is asked:
+
+    {"vms": [{"name": "vm-a", "url": "https://127.0.0.1:18443", "key_file": "/path/vm-a.key",
+              "cert_file": "/path/vm-a.crt"}]}
+
+- `url` is the local end of a forward to that machine's sala-web or to its web server; only a loopback address is taken.
+  The url is `https` and needs `cert_file`, the one certificate accepted, compared before the key is sent (as for the peers file);
+  an `http` url is refused. `key_file` holds that machine's events key, one per machine, in a file only this account can read (`chmod 600`): a machine with no key, a key
+  file open to others, or the same secret as another, is not asked. Removing a machine's entry or its key file stops
+  asking that machine and no other.
+- Which replies ring is that machine's rule, the same as here, under this side's `SALA_PUSH_REPLIES`; scheduled replies,
+  preview, quiet hours and visible pages are judged here. The notification's words are written here: the title is this
+  machine's name for that one, then the session's name, and the text "New reply". The push key and the subscriptions never
+  leave this machine.
+- Each machine is asked on its own. A reply rings once, over a restart of either side, an outage or a move of its session between machines; one older than 6 hours
+  rings no more.
+- A tap opens `s/<session name>@<name>` (encoded), the page's address of another machine's session, or `chat` for the chat
+  session living on that machine (`SALA_CHAT_HOST`). A machine whose sessions the page does not show (not in
+  `SALA_VM_CHAT_HOSTS`) opens the overview. To have the tap open the session, give the machine the same name in
+  `SALA_PUSH_VMS_FILE`, `SALA_PEERS_FILE` and `SALA_VM_CHAT_HOSTS`.
+- A machine rings five times a minute at most and a session there once in 30 seconds; what is over waits. A reply timed
+  more than five minutes ahead is refused. The session's name is in the title when it holds only letters, digits, `_`, `-`
+  and spaces, else the machine's name stands alone. In quiet hours another machine's notices are dropped before this one's.
+- With `SALA_PUSH_PREVIEW=kind` the title is the machine's name, and a tap opens the overview (or `chat`): the session's
+  address holds its name. The one notice for several things names every machine it holds in its title, and lists this
+  machine's lines first.
+- Not covered: Your move items of that machine, and withdrawing its notice once the conversation was opened. A notice of
+  other machines' replies alone takes no collapse slot.
+- An entry of `SALA_PUSH_VMS_FILE` that cannot be used is logged by its position, never its values.
+- A page server in a server VM of its own holds each session machine's events key and certificate, and reaches each over
+  a forward that ends on that machine's web server, port 8443 (`https://127.0.0.1:<local port>`). No other port of the
+  session machine is forwarded.
+
 ## The request log
 
 Every request to sala-web, from a browser or another machine, on a unix socket or a port, is one line in its journal: source address (empty
