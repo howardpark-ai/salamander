@@ -667,7 +667,7 @@ def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None
     if path is not None:
         sid = sess.session_id
         if session and session != sid:
-            other = path.parent / f"{session}.jsonl" if TR.UUID_RE.match(session) else None
+            other = path.parent / f"{session}.jsonl" if TR.UUID_RE.match(session) and not TR.hidden(session) else None
             path, sid = (other, session) if other is not None and other.is_file() else (None, sid)
         m = TR.read_entry(path, sid, at) if path is not None else None
         if m is not None:

@@ -265,6 +265,7 @@ sleep_one() {
     # a hold that was not made (server mode, the stackshot server not answering) is no hold: a sleep with its inbox open would lose the line the puller hands the ended claude, so it is refused (a relaunch may go on after its idle re-check; a sleep may not)
     if ! inbox_hold "$uuid" "$n" 2>/dev/null; then inbox_release "$uuid" "$n" 2>/dev/null; echo "✗ $n: not put to sleep — its stackshot inbox could not be held: $INBOX_WHY"; return 1; fi
     unmode "$pane"
+    auto_mode_question_clear "$pane" "$pid" || :
     send_feedback_drafts "$pane" "$uuid" || echo "• $n: feedback draft(s) not sent — they stay queued while it sleeps"   # a file on disk; the wait below passes the drafts gate
     if ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — a terminal prompt is showing"; return 1; fi
     # THE RE-CHECK, with the hold in place: a line handed out before it started a turn, and an /exit typed by keys would end that turn

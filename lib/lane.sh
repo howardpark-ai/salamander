@@ -32,7 +32,7 @@
 #   salamander lane <lane> <session>… --rescue                      the switch, with a stale background-task row not holding the pane
 #                                                                   (lib/revive.sh, THE RESCUE: the pane flag)
 #
-# Lanes: subscription-1 (displayed Ultra; the old word max still works: the login in ~/.claude, nothing on the launch line), api (the key, read by the pane's own shell from
+# Lanes: subscription-1 (displayed Ultra; the old word max still works: the login in ~/.claude with nothing on the launch line, or its token file, lane_env_prefix), api (the key, read by the pane's own shell from
 # SALA_LANE_API_KEY_FILE), subscription-2 (displayed Team; the old word team still works: a second login, in its own CLAUDE_CONFIG_DIR), sdk (an alias of api with client
 # claude-agent-sdk: the same key through the Agent SDK, the pane runs `salamander sdk-pane` instead of
 # `claude`, while the API credit lasts: the shared record, lib/api_credit.py), bedrock (Claude on Amazon Bedrock through the AWS profile SALA_LANE_BEDROCK_PROFILE; its
@@ -92,6 +92,13 @@ usage_short() {
     usage | awk '/^  lanes: / && !n++ {sub(/  \(.*/, ""); print}'   # the lanes a pick may take, the dormant ones apart, without the explanation
     echo "(sala lane --help --full: every form, the pins, the dormant record, the fallback, Fable, the rescue and the stuck-process end)"
 }
+# sub1_words → where subscription-1's claude signs in from, as its launch line stands now (lane_env_prefix): a token file, or
+# the login in ~/.claude; and the folder it runs in
+sub1_words() {
+    local tf d; _lane_token_file_r tf subscription-1; d=$(lane_config_dir subscription-1)
+    if [ -n "$tf" ]; then echo "the token file $tf, in ${d:-$HOME/.claude}"
+    else echo "the login in $HOME/.claude (no token file at ${SALA_LANE_SUBSCRIPTION1_TOKEN_FILE:-(none: SALA_LANE_SUBSCRIPTION1_TOKEN_FILE is empty)})"; fi
+}
 usage() {
     echo "usage: salamander lane [--full]                                the table (default lane; the lane fields; each session that differs from the default or has something to say: recorded lane, running lane; --full: every session)"
     echo "       salamander lane --list | --json                           the lane fields alone: provider, client, org, billing, plan, account, credential, region, status"
@@ -109,9 +116,10 @@ usage() {
     echo "       salamander lane fallback <lane>   [--dry-run]                  move the sessions, the default and (from then on) the jobs of a DORMANT lane to its fallback ($SALA_LANE_FALLBACK); a pinned session stays and is listed; --dry-run prints the moves; exit 4: no usable fallback"
     echo "       salamander lane active <lane>     [--dry-run]                  mark a lane active again (the only way back for api and sdk)"
     echo "       salamander lane --migrate         [--dry-run]                  rewrite the old name of a renamed lane (awsplatform → aws-platform) in sala's files, once (backups kept)"
+    echo "  a move (<lane> <session>…, --all, default) does not start when the new lane lacks a connector (claude mcp list) the current one has, or either list cannot be read (--skip-connector-check, given last: move anyway); off a lane that is out of use it only warns; --dry-run says the same (SALA_LANE_CONNECTOR_CHECK=off: no check)"
     echo "  Fable runs only on the Ultra lane (${SALA_FABLE_LANES%% *}): a session on Fable moved to any other lane (a switch, --all, or the default it follows) is put on $SALA_FALLBACK_FABLE_MODEL first; the dry run says so"
     echo "  the background agents' lane rule (SALA_BACK_LANE_RULE=on, the front agents too at SALA_BACK_LANE_FRONT_THRESHOLD) moves them by this switch; a dormant target lane is replaced by its fallback; see: salamander watch --back-lanes --dry-run"
-    echo "  lanes: $(lane_choices)$(d=$(for l in $SALA_LANES_KNOWN; do lane_dormant "$l" && echo "$l"; done | paste -sd' ' -); [ -n "$d" ] && echo "; dormant: $d")  (subscription-1, shown as $(lane_label subscription-1): the login in ~/.claude · api: the key file · subscription-2, shown as $(lane_label subscription-2): a second login in its own config directory · sdk: api's key through the Agent SDK (client claude-agent-sdk), while the key has credit (a refusal switches it off for 6 hours; the pane then goes to the lane fallback's pick for sdk, bedrock by default) · bedrock: Claude on Amazon Bedrock through the AWS profile ${SALA_LANE_BEDROCK_PROFILE:-(none named: SALA_LANE_BEDROCK_PROFILE)}$(lane_check bedrock >/dev/null 2>&1 || echo ", not set up yet") · aws-platform: Claude Platform on AWS through the AWS profile ${SALA_LANE_AWSPLATFORM_PROFILE:-(none named: SALA_LANE_AWSPLATFORM_PROFILE)} and a workspace id$(lane_check aws-platform >/dev/null 2>&1 || echo ", not set up yet"))"
+    echo "  lanes: $(lane_choices)$(d=$(for l in $SALA_LANES_KNOWN; do lane_dormant "$l" && echo "$l"; done | paste -sd' ' -); [ -n "$d" ] && echo "; dormant: $d")  (subscription-1, shown as $(lane_label subscription-1): $(sub1_words) · api: the key file · subscription-2, shown as $(lane_label subscription-2): a second login in its own config directory · sdk: api's key through the Agent SDK (client claude-agent-sdk), while the key has credit (a refusal switches it off for 6 hours; the pane then goes to the lane fallback's pick for sdk, bedrock by default) · bedrock: Claude on Amazon Bedrock through the AWS profile ${SALA_LANE_BEDROCK_PROFILE:-(none named: SALA_LANE_BEDROCK_PROFILE)}$(lane_check bedrock >/dev/null 2>&1 || echo ", not set up yet") · aws-platform: Claude Platform on AWS through the AWS profile ${SALA_LANE_AWSPLATFORM_PROFILE:-(none named: SALA_LANE_AWSPLATFORM_PROFILE)} and a workspace id$(lane_check aws-platform >/dev/null 2>&1 || echo ", not set up yet"))"
     echo "  --rescue on a switch: a stale background-task row (the exit dialog, the Stop hook's record, the mod) no longer holds a pane with no child process under its claude"
     echo "  a pane whose claude is still running after the /exit wait (SALA_EXIT_WAIT) is ended by its pid, SIGTERM then SIGKILL (SALA_EXIT_END=0: never), and its session resumed on the new lane; the dry run says \"will end a stuck process\""
 }
@@ -170,11 +178,11 @@ case "${1:-}" in
 esac
 
 export SALA_FLAG_SRC=lane   # the flag a relaunch here raises: one pane or a named few, explicit (common.sh, flag_src)
-DRY=0; ALL=0; LANE=""; SESS=(); MODE=show; args=(); RESCUE=0; LIST=0; JSON=0; REASON=""; HAVE_REASON=0; MIGRATE=0; NOFB=0; FULL=0
+DRY=0; ALL=0; LANE=""; SESS=(); MODE=show; args=(); RESCUE=0; LIST=0; JSON=0; REASON=""; HAVE_REASON=0; MIGRATE=0; NOFB=0; FULL=0; NOCC=0
 while [ $# -gt 0 ]; do
     a="$1"; shift
     case "$a" in
-        --dry-run) DRY=1 ;; --all) ALL=1 ;; --rescue) RESCUE=1 ;; --list) LIST=1 ;; --json) JSON=1 ;; --migrate) MIGRATE=1 ;; --no-fallback) NOFB=1 ;; --full) FULL=1 ;;
+        --dry-run) DRY=1 ;; --all) ALL=1 ;; --rescue) RESCUE=1 ;; --list) LIST=1 ;; --json) JSON=1 ;; --migrate) MIGRATE=1 ;; --no-fallback) NOFB=1 ;; --skip-connector-check) NOCC=1 ;; --full) FULL=1 ;;
         --reason) [ $# -gt 0 ] || die "--reason needs the words: salamander lane dormant <lane> --reason \"...\""; REASON="$1"; HAVE_REASON=1; shift ;;
         --reason=*) REASON="${a#--reason=}"; HAVE_REASON=1 ;;
         -h|--help) case "${1:-}" in --full) usage ;; "") usage_short ;; *) usage_short >&2; exit 2 ;; esac; exit 0 ;;
@@ -320,6 +328,25 @@ lane_known "$LANE" || die "unknown lane '$LANE' (one of: $SALA_LANES_KNOWN)"
 TYPED="$LANE"; _lane_norm_r LANE "$LANE"
 [ "$TYPED" = "$LANE" ] || echo "($TYPED is the old name of the $LANE lane: using $LANE)" >&2   # awsplatform, renamed Mon Oct 26th 2026; accepted everywhere a lane is typed
 
+if [ "$NOCC" = 1 ]; then
+    case "$MODE" in switch|default) ;; *) die "--skip-connector-check goes with a move: salamander lane <lane> <session>…, <lane> --all, or default <lane>" ;; esac
+    SALA_LANE_CONNECTOR_CHECK=off; echo "connector check: skipped (--skip-connector-check)"
+fi
+
+# THE CONNECTOR CHECK (lib/laneconn.sh): before anything is recorded or relaunched, in a dry run too
+. "$SALA_ROOT/lib/laneconn.sh"
+# from_lane <session> → the lane whose connectors the session has now: what its claude runs on, else what it would launch on
+from_lane() { local r; r=$(running_lane "$1"); lane_known "$r" || r=$(lane_for_session "$1"); printf '%s' "$r"; }
+connector_stop() {  # <from lane>:<session>… → prints the warnings; exit 8 on a finding that stops the move (`sala op` ends it there)
+    local kind words stop=""
+    while IFS=$'\t' read -r kind words; do
+        case "$kind" in refuse) stop+="  $words"$'\n' ;; warn) echo "  ⚠ $words" ;; esac
+    done < <(lane_connector_gate "$LANE" "$@")
+    [ -z "$stop" ] && return 0
+    SALA_DIE_MSG="lane $LANE: stopped by the connector check — nothing recorded, nothing relaunched:"$'\n'"${stop}  to move anyway (an owner's call): add --skip-connector-check, last"
+    echo "✗ $SALA_DIE_MSG" >&2; exit 8
+}
+
 # ── the dormant record by hand (the header, THE DORMANT RECORD): `lane dormant <lane> [--reason …]`, `lane active <lane>` ──
 # Only the record is written: no pane is touched, nothing is relaunched, so this is no fleet operation and takes no queue.
 if [ "$MODE" = state ]; then
@@ -390,6 +417,10 @@ if [ "$MODE" = fallback ]; then
     echo "  jobs: a sala job whose lane is $L runs on $fb while $L is dormant (salamander lane exec resolves it at run time; no unit file is rewritten)"
     [ "${SALA_EXIT_END:-1}" = 1 ] && echo "  a claude still running ${SALA_EXIT_WAIT}s after its /exit: will end a stuck process (that one pid, SIGTERM then SIGKILL after ${SALA_EXIT_TERM_WAIT}s; never the session running this) and resume the session on $fb"
     if [ "${#PLAN_ON[@]}" -eq 0 ] && [ "$DFLT" = 0 ]; then echo "nothing is on the $(lane_label "$L") lane and it is not the default$([ "${#PINSK[@]}" -gt 0 ] && echo ", bar the pinned ones above"): nothing to move"; exit 0; fi
+    # the move off a dormant lane only warns (lane_connector_gate): the warning is printed here and in the operation's post
+    FROM=(); for s in ${PLAN_ON[@]+"${PLAN_ON[@]}"}; do FROM+=("$L:$s"); done; [ "$DFLT" = 0 ] || FROM+=("$L:")
+    LOST=(); while IFS=$'\t' read -r _ words; do [ -z "$words" ] || LOST+=("$words"); done < <(lane_connector_gate "$fb" "${FROM[@]}")
+    for words in ${LOST[@]+"${LOST[@]}"}; do echo "  ⚠ $words"; done
     if [ "$DRY" = 1 ]; then echo "[dry-run] would record each one's home ($L) and model change, switch the default if it was $L, then: salamander lane $fb <sessions>…; nothing written"; exit 0; fi
     ops_guard lane "$L"
     if recycle_locked; then recycle_refuse; fi   # the nested switch takes the lock itself: stand aside now rather than half-way
@@ -416,12 +447,14 @@ if [ "$MODE" = fallback ]; then
             else echo "  $s: its turn could not be cut (not busy on its own, a dialog, a draft or a background task): it is relaunched when it is idle" >&2; fi
         done
     fi
-    if [ ${#MV_LIVE[@]} -gt 0 ]; then SALA_CUT_SESSIONS="${cut# }" "$SALA_BIN" lane "$fb" "${MV_LIVE[@]}" || rc=$?; fi
+    # checked above, once: the nested switch does not list the lanes again
+    if [ ${#MV_LIVE[@]} -gt 0 ]; then SALA_LANE_CONNECTOR_CHECK=off SALA_CUT_SESSIONS="${cut# }" "$SALA_BIN" lane "$fb" "${MV_LIVE[@]}" || rc=$?; fi
     for s in ${PLAN_ON[@]+"${PLAN_ON[@]}"}; do
         chg=${CHG[$s]}; got=$(lane_row "$s")
         echo "RESULT $s: $L → $fb$([ -n "$chg" ] && echo ", model ${chg%%$'\t'*} → ${chg#*$'\t'}")$([ "$got" = "$fb" ] || echo " (NOT moved: still recorded on ${got:-the default})")"
     done
     [ "$DFLT" = 1 ] && echo "RESULT default lane: $L → $fb"
+    for words in ${LOST[@]+"${LOST[@]}"}; do echo "RESULT connectors: $words"; done
     for s in ${STAYS[@]+"${STAYS[@]}"}; do echo "RESULT $s: stays on $L (managed outside sala)"; done
     for s in ${PINSK[@]+"${PINSK[@]}"}; do echo "RESULT $s: stays on $L (pinned to $(lane_pin_of "$s"))"; done
     lane_log fallback "$L" "moved ${#PLAN_ON[@]} session(s)$([ "$DFLT" = 1 ] && echo " and the default") to $fb (rc $rc)"
@@ -448,6 +481,8 @@ if [ "$MODE" = default ]; then
         CHG[$s]=$(lane_fallback_model_change "$s" "$LANE"); [ -z "${CHG[$s]}" ] || FABS+=("$s")
     done
     fabnote() { local s; for s in ${FABS[@]+"${FABS[@]}"}; do echo "  $s: model ${CHG[$s]%%$'\t'*} → ${CHG[$s]#*$'\t'} ($(lane_fable_refusal "$LANE"))"; done; }
+    FROM=("$old:"); for s in $(lane_sessions); do [ -n "$(lane_row "$s")" ] || lane_is_pinned "$s" || FROM+=("$(from_lane "$s"):$s"); done
+    connector_stop "${FROM[@]}"
     # --dry-run writes nothing (Wed Oct 14th 2026, a coordinating session: `sala lane default api --dry-run` wrote the default
     # lane — this block never looked at DRY and went straight to lane_set_default)
     if [ "$DRY" = 1 ]; then
@@ -503,7 +538,12 @@ for s in ${SESS[@]+"${SESS[@]}"}; do
 done
 echo "lane $LANE: ${#SESS[@]} session(s)$([ "$ALL" = 1 ] && echo ", and the default for new ones")$([ "$RESCUE" = 1 ] && echo " — --rescue: a stale background-task row will not hold a pane with no child process under its claude")$([ "$DRY" = 1 ] && echo " — DRY RUN: nothing recorded, nothing relaunched")"
 case "$LANE" in
-    subscription-1) echo "  on the launch line: nothing set — the login in ~/.claude; the other lanes' variables are unset first" ;;
+    subscription-1) _lane_token_file_r tf "$LANE"; d=$(lane_config_dir "$LANE")
+        read_by="read by the pane's shell into CLAUDE_CODE_OAUTH_TOKEN; the other lanes' variables are unset first"
+        if [ -z "$tf" ]; then echo "  on the launch line: nothing set — $HOME/.claude and the login in it (no token file at ${SALA_LANE_SUBSCRIPTION1_TOKEN_FILE:-(none: SALA_LANE_SUBSCRIPTION1_TOKEN_FILE is empty)}); the other lanes' variables are unset first"
+        elif [ -n "$d" ]; then echo "  on the launch line: CLAUDE_CONFIG_DIR=$d and SALA_LANE_MARK=$LANE — signed in by the token file $tf, $read_by"
+        else echo "  on the launch line: no CLAUDE_CONFIG_DIR, so $HOME/.claude — signed in by the token file $tf, $read_by"
+        fi ;;
     api) echo "  on the launch line: $(lane_env_names api) — each read by the pane's own shell from $SALA_LANE_API_KEY_FILE$([ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && echo " and $SALA_LANE_API_WORKSPACE_FILE") when the line runs (the value is in that claude's environment and nowhere else)$(lane_args api | sed 's/^ / · /')"
          echo "  no Remote Control and no claude.ai connectors on this lane (watch's bridge heal and the reboot's bridge check stand down)" ;;
     subscription-2|subscription-3) _lane_token_file_r tf "$LANE"; how="that directory's own login"
@@ -527,6 +567,10 @@ done
 for s in ${OUTSIDE[@]+"${OUTSIDE[@]}"}; do echo "  $(no_relaunch_line "$s") — no lane recorded"; done
 for s in ${PINSK[@]+"${PINSK[@]}"}; do echo "  $(pinned_skip_note "$s")"; done
 if [ "$ALL" = 0 ]; then for s in "${SESS[@]}"; do pm=$(pinned_moving_note "$s") && echo "  $pm"; done; fi   # a move that names a pinned session moves it, and says so once
+FROM=(); for s in ${TODO[@]+"${TODO[@]}"} ${SLEEPS[@]+"${SLEEPS[@]}"}; do FROM+=("$(from_lane "$s"):$s"); done
+[ "$SELF" = 0 ] || FROM+=("$(from_lane "$ME"):$ME")
+[ "$ALL" = 0 ] || FROM+=("$(lane_default):")   # new sessions move with the default
+connector_stop ${FROM[@]+"${FROM[@]}"}
 if [ "$DRY" = 1 ]; then
     if [ $((${#TODO[@]} + SELF)) -eq 0 ]; then echo "[dry-run] $([ ${#SLEEPS[@]} -gt 0 ] && echo "only the lane row of ${#SLEEPS[@]} sleeping session(s) would change; the rest already run" || echo "every session already runs") on the $(lane_shown "$LANE") lane — nothing would be relaunched"; exit 0; fi
     if [ "$ALL" = 1 ]; then echo "[dry-run] would record the lane for ${#SESS[@]} session(s) and the default, then: salamander recycle --force (the relaunch verdicts, pane by pane)"; sweep=()

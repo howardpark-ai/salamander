@@ -10,11 +10,12 @@ import importlib.util
 import json
 import socket
 import threading
+import urllib.request
 from pathlib import Path
 
 import pytest
 
-from sala_web import board, emergency_button, projpick, promiselink, signin_check, yourmove
+from sala_web import accesstoken, board, emergency_button, projpick, promiselink, signin_check, yourmove
 
 BOARD = "https://board.example.test/main"
 TOKEN = {"cf-access-client-id": "id-of-the-test", "cf-access-client-secret": "secret-of-the-test"}
@@ -140,6 +141,20 @@ def test_another_board_of_the_same_origin_gets_the_token(seen, tmp_path):
     token_file(tmp_path)
     CALLS["items"]("https://board.example.test/pier")
     assert access(seen[0][1]) == TOKEN
+
+
+@pytest.mark.parametrize("url,carried", [
+    ("https://board.example.test/pier/keys/pass", True),        # a listed board's pass trade (lib/stackshot_key.py)
+    ("https://other.example.test/pier/keys/pass", False),
+    ("http://board.example.test/pier/keys/pass", False),
+    ("https://board.example.test/keys/pass", False),
+    ("https://board.example.test/pier/keys/pass/more", False),
+])
+def test_the_pass_trade_of_a_board_of_the_same_origin_gets_the_token(seen, tmp_path, url, carried):
+    token_file(tmp_path)
+    req = urllib.request.Request(url, data=b"{}", method="POST")
+    accesstoken.add(req)
+    assert access({k.lower(): v for k, v in req.header_items()}) == (TOKEN if carried else {})
 
 
 def test_the_address_file_names_the_board_when_the_environment_does_not(seen, tmp_path, monkeypatch):

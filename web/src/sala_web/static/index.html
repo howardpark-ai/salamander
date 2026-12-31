@@ -181,6 +181,7 @@
 <!--v3--><link rel="stylesheet" href="static/v3-item.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-choice.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-pull.css?v={{sv}}"><!--/v3-->
+<!--moving--><link rel="stylesheet" href="static/views-moving.css?v={{sv}}"><!--/moving-->
 <!-- the views' addresses (address.js): before any script that reads the address or writes it -->
 <script src="static/address.js?v={{v}}"></script>
 <!-- the color tool: stackshot's shared file, pinned byte for byte (colortool.js, with its sha256 beside it), then sala's own wiring, which applies the stored
@@ -198,7 +199,7 @@
 #chat, #overview-pane, #search-pane, #new-pane { scrollbar-gutter: stable; }
 
 /* two buttons. Main: the composer's solid button, in the theme color, one to a form. Secondary: sala's lighter button, firmed up: full text color, an outline at 3:1 */
-#overview-pane .sp-btn, .shell-btn, #shell-se-more, .se-chip, .ns-link, .ns-chip {
+#overview-pane .sp-btn, .shell-btn, #shell-se-more, .se-chip, .ns-link, .ns-chip, .ref-retry {
   box-sizing: border-box; min-height: var(--ctl); height: auto; padding: 4px 12px; border: 1px solid var(--faint); border-radius: 8px; background: transparent;
   color: var(--text); font: inherit; font-size: 13px; line-height: 1.2; font-weight: 400; gap: 8px; }
 .send-btn { width: var(--ctl); height: var(--ctl); border: 0; border-radius: 8px; background: var(--accent-solid, var(--accent)); color: var(--accent-on-solid, var(--accent-text)); }
@@ -673,6 +674,10 @@
             </div>
             <div id="ns-picked" class="ns-note" role="status"></div>
           </div>
+          <div id="ns-host-field" class="ns-field" hidden>
+            <label for="ns-host" data-i18n="ui.ns.host">Machine</label>
+            <select id="ns-host"></select>
+          </div>
           <fieldset class="ns-field ns-role">
             <legend data-i18n="common.role">Role</legend>
             <span class="ns-choice"><label class="ns-radio"><input type="radio" name="ns-role" value="none" checked> <span data-i18n="ui.ns.roleSession">session</span></label><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-ui-ns-sessionHint" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-ui-ns-sessionHint" role="note" hidden data-i18n="ui.ns.sessionHint" data-i18n-arg="{{owner}}">a session {{owner}} works with: no agent role, starts in the home folder</span></span></span>
@@ -821,6 +826,7 @@
 <script src="static/i18n-en.js?v={{v}}" data-late="ko"></script>
 <script src="static/i18n-ko.js?v={{v}}" data-late="en"></script>
 <script src="static/i18n.js?v={{v}}"></script>
+<!--moving--><script src="static/views-moving.js?v={{v}}"></script><!--/moving-->
 <script src="static/shared.js?v={{v}}"></script>
 <script src="static/termclip.js?v={{v}}"></script>
 <script src="static/live.js?v={{v}}"></script>

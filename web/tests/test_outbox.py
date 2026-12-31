@@ -139,6 +139,35 @@ def test_old_ends_leave_the_file_but_nothing_that_is_still_work(box):
     assert [e["id"] for e in box.entries("s1")] == [q["id"], b["id"]]          # the withdrawn one is gone, the queued one stays however old
 
 
+def test_a_failure_of_unknown_outcome_stays_until_the_owner_answers_it(box, tmp_path, monkeypatch):
+    monkeypatch.setattr(OB, "MAX_ENTRIES", 2)
+    e, _ = box.add("s1", "may be lost", [], line="r:s1:0")
+    box.update("s1", e["id"], state=OB.FAILED, why="unsure")
+    box.t["now"] += OB.RETAIN_S * 1000 + 1
+    later = [box.add("s1", f"later {n}", [])[0]["id"] for n in range(3)]
+    assert [x["id"] for x in box.entries("s1")] == [e["id"], *later[1:]]       # neither age nor the cap takes it
+    again = OB.Outbox(tmp_path / "outbox", clock=lambda: box.t["now"])          # a restarted server
+    again.add("s1", "after the restart", [])
+    assert again.get("s1", e["id"])["text"] == "may be lost"
+    again.withdraw("s1", e["id"])                                             # Dismiss, Retry and Edit all do this
+    box.t["now"] += OB.RETAIN_S * 1000 + 1
+    again.add("s1", "last", [])
+    assert again.get("s1", e["id"]) is None
+
+
+def test_a_list_past_32_mb_is_read_whole_after_a_restart(box, tmp_path):
+    box.add("s1", "still here", [])
+    path = tmp_path / "outbox" / "s1.json"
+    d = json.loads(path.read_text(encoding="utf-8"))
+    d["messages"].append({"id": "big", "state": OB.FAILED, "why": "unsure", "text": "x" * (33 << 20), "updated": 0})
+    path.write_text(json.dumps(d), encoding="utf-8")
+    try:
+        got = OB.Outbox(tmp_path / "outbox").entries("s1")
+        assert [e["text"][:10] for e in got] == ["still here", "x" * 10]
+    finally:
+        path.unlink()
+
+
 def test_the_line_of_a_message_never_read_stays_hidden_after_its_entry_is_dropped(box, tmp_path):
     for n, state in enumerate((OB.FAILED, OB.WITHDRAWN, OB.DELIVERED)):
         e, _ = box.add("s1", state, [], line=f"r:s1:{n}")

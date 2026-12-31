@@ -294,6 +294,39 @@ def test_a_kept_reply_stored_and_not_drawn_keeps_the_row_and_drawing_it_closes_o
     assert reconcile(root, tmp_path, T + 2 * MIN) == 0 and by_id(root)[rid] == rec
 
 
+def sent(root, body, at, kind="answer", **kw):
+    return CS.write_send(root, NAME, body, send=kind, owner="Rowan", ts_ms=at, **kw)[0]
+
+
+def seq(rid):
+    return int(rid.rsplit(":", 1)[1])
+
+
+@pytest.mark.parametrize("kind,more", [("answer", {}), ("urgent", {"reason": "needs a press"})], ids=["answer", "step"])
+def test_a_send_that_replaces_the_on_it_closes_its_promise_once_drawn(root, tmp_path, kind, more):
+    ask(root, "check the demo build", T)
+    rid = sent(root, "Looking into the build.", T + 1000, interim=True)
+    step = sent(root, "Press Rebuild, then tell me.", T + 2000, kind, replaces=(seq(rid),), **more)
+    assert reconcile(root, tmp_path) == 0 and by_id(root)[rid]["state"] == PM.OPEN      # stored, not drawn
+    draw(root, step)
+    assert reconcile(root, tmp_path) == 1
+    assert (by_id(root)[rid]["why"], by_id(root)[rid]["closed_by"]) == (PM.SHOWN, step)
+
+
+def test_the_count_drops_the_promise_whose_on_it_was_replaced_through_a_chain(root, tmp_path):
+    ask(root, "check the demo build", T)
+    one = sent(root, "Looking into the build.", T + 1000, interim=True)
+    ask(root, "and the demo docs", T + 2000)
+    two = sent(root, "Reading the docs.", T + 3000, interim=True)
+    first = sent(root, "The build fails on one step.", T + 4000, replaces=(seq(one),))
+    last = sent(root, "The build is fixed now.", T + 5000, replaces=(seq(first),))
+    draw(root, one, two, last)
+    reconcile(root, tmp_path)
+    doc = CP.assemble(name=NAME, display=NAME, owner="Rowan", sess=None, projects_dir=tmp_path / "projects", zone=None,
+                      now_ms=T + MIN, board_doc={}, cache={}, rendered_dir=root)
+    assert doc["count"] == 1 and [r["id"] for r in doc["motion"]] == [two]
+
+
 @pytest.mark.parametrize("tail", ["", "\n" + ADDRESSED], ids=["alone", "then-addressed"])
 @pytest.mark.parametrize("many", [1, 2])
 def test_each_form_of_the_mark_closes_the_records_it_names(root, tmp_path, many, tail):

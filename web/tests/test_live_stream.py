@@ -35,6 +35,7 @@ from sala_web import notify as NF
 from sala_web import routes_logincard as RL
 from sala_web import routes_stream as RS
 from sala_web import sessions as S
+from sala_web import shelllink as SL
 from sala_web import tmuxio as T
 from sala_web import transcript as TR
 from sala_web.app import create_app
@@ -470,6 +471,17 @@ def test_an_answer_goes_to_the_owner_alone_as_its_route_says_it(live, monkeypatc
     assert status_of(live, f"/api/stream?watch={everything}&page=page-other&pid={live.pid}&lane=api", {HEADER: OTHER}) == 403
     for topic, path in (("rows", "/api/sessions"), ("chat", "/api/chat"), ("config", "/api/config"), ("overview", "/api/overview")):
         assert plain(got(owner, topic)) == plain(route(live, path, {HEADER: OWNER})[1]), topic
+
+
+def test_a_stream_brings_the_linked_terminals_to_their_admin_alone(live, monkeypatch):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    monkeypatch.setattr(SL, "page_config", lambda: {"shellHost": "vm-a", "vmTerminalHosts": ["vm-a"]})
+    for named, told in ((OWNER, True), (OTHER, False)):
+        monkeypatch.setenv("SALA_PEER_ADMIN_EMAIL", named)
+        stream = live.open(watch="config", headers={HEADER: OWNER}, page=f"page-{told}")
+        opened(stream, "config")
+        assert ("shellHost" in got(stream, "config")) is told and ("vmTerminalHosts" in got(stream, "config")) is told
 
 
 def test_a_render_through_the_view_door_is_given_no_answer(live):

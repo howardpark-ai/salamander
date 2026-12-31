@@ -53,6 +53,7 @@ from . import routes_outbox
 from . import routes_reads
 from . import sessionref as SR
 from . import sessions as S
+from . import shelllink as SL
 from . import signin_guard as SG
 from . import tmuxio as T
 from . import transcript as TR
@@ -306,7 +307,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         if feed.looks == looks:
                             continue
                         looks = feed.looks
-                        card = T.card(feed.screen) if feed.screen else None
+                        card = T.card(feed.screen, is_peer(request.scope)) if feed.screen else None
                         fp = LH.fingerprint(card)
                         doc = None if feed.screen is None else {"card": card}     # no screen: the page's own read says why
                     elif topic == "outbox":
@@ -357,6 +358,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                             return
                         if topic not in allowed[1]:
                             continue        # nothing was said, so nothing is recorded: it is said when the topic is allowed again
+                        if topic == "config":      # one answer for every stream; what it says of linked terminals is not for all
+                            doc = await run_in_threadpool(SL.for_reader, doc, owners, request)
                         word = _carried(topic, doc, zipped)
                     if topic in sent:
                         told[topic] = now

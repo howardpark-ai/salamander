@@ -357,6 +357,10 @@ class CreditCache:
     async def get(self) -> dict:
         return self._swr.serve(self._refresh)
 
+    def saved(self) -> dict:
+        """The last saved answer as it is: nothing asked, counted or written."""
+        return self._swr.peek()
+
     async def _refresh(self) -> dict:
         try:
             key = read_key(self.key_path)

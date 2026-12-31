@@ -78,6 +78,15 @@ a GitHub token in the units' own environment is refused too.
 To move the home, run the install again on the old home without `--home-jobs` (it stops the jobs there), then on the new one with it.
 A run that is refused says why and stops nothing: see the old home's run end with `done` before you install on the new one.
 
+## Reporting each session's state
+
+`--session-state LETTER` (with `--mcp-url`) is off unless given. The heartbeat then posts each session's mode, activity, since and
+window kind with one of the placed agent keys, at most once a minute on a change and every five minutes, and posts neither
+`agent-state.json` nor `machines.json`. LETTER names this machine's folder in the heartbeat's store. It needs a checkout whose
+heartbeat has the report and a stackshot `client.py` with `post session-state`. It also sets `SALA_HEARTBEAT_GIT=off`. To turn it
+off, run the install again without it; a heartbeat timer you had enabled before stays on. An update whose install refuses, or does
+not know the option, turns the report off until a later update installs it again.
+
 ## A key that only reads
 
 `--peer-key-file /path/peer.key` adds a second key for another machine of the same person: the session list and chats, nothing else

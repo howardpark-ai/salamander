@@ -1,8 +1,8 @@
 """The board-item and color-combination routes, moved out of app.py's create_app: GET /api/board-items, GET /api/v3/item/{key:path},
 GET /api/v3/canvas/{n}, and the saved color combinations (GET and POST /api/colors/combos, POST /api/colors/combos/delete).
 
-`routes(st, _live_and_sleeping, read_json_post)` takes the shared state as `st`, and two helpers of create_app that other groups use too, so they
-stay there: the live-then-sleeping session list, and the JSON POST reader with its origin, type and size guards. The route order in create_app is
+`routes(st, _live_and_sleeping, read_json_post, owned, verified_address)` takes the shared state as `st`, the owner's gate and address rule, and two
+helpers of create_app that other groups use too, so they stay there: the live-then-sleeping session list, and the JSON POST reader with its origin, type and size guards. The route order in create_app is
 unchanged: app.py splats this list where the six Route lines were.
 """
 
@@ -20,7 +20,7 @@ from . import tapanswer as TAP
 from .apphelpers import _err, ui_lang
 
 
-def routes(st, _live_and_sleeping, read_json_post, owned) -> list[Route]:
+def routes(st, _live_and_sleeping, read_json_post, owned, verified_address) -> list[Route]:
     async def get_board_items(request: Request) -> Response:
         # the live sessions' names are the keys the board knows them by (the pane name, as the sidebar lists them)
         live = await run_in_threadpool(_live_and_sleeping)   # a sleeping session still has its items
@@ -39,7 +39,9 @@ def routes(st, _live_and_sleeping, read_json_post, owned) -> list[Route]:
         body = await read_json_post(request)
         if isinstance(body, Response):
             return body
-        status, out = await run_in_threadpool(TAP.answer, request.path_params["key"], body, st.item_reader.url_path)
+        who = await run_in_threadpool(verified_address, request)
+        url_path = st.item_reader.url_path
+        status, out = await run_in_threadpool(TAP.answer, request.path_params["key"], body, url_path, who)
         return JSONResponse(out, status_code=status, headers={"Cache-Control": "no-store"})
 
     async def tap_answer(request: Request) -> Response:

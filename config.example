@@ -117,6 +117,11 @@
                                  #   signs in from, in place of its directory's login; empty = that login.
                                  #   subscription-2: SALA_LANE_SUBSCRIPTION2_TOKEN_FILE
                                  #   (docs/lanes.md "A token file")
+#SALA_LANE_SUBSCRIPTION1_TOKEN_FILE=~/.claude/oauth-token-subscription-1   # subscription-1: the same, counted only while a file
+                                 #   is there (no file = the login in ~/.claude); set it empty to never use one
+#SALA_LANE_CONNECTOR_CHECK=on    # `lane <lane> …` and `lane default` compare what `claude mcp list` names under both lanes first, and do not
+                                 #   move onto a lane that lacks one (docs/lanes.md "The connector check"); off = no check
+#SALA_LANE_CONNECTORS_TIMEOUT=90 # seconds one `claude mcp list` of that check gets
 #API_CREDIT_RETRY_S=21600                                    # (environment, not this file) how long after the API key's credit refused a call (the shared record
                                  #   ${XDG_STATE_HOME:-~/.local/state}/api-credit/state.json, docs/lanes.md "The sdk lane") the key is not tried again; the briefings and the sdk lane share it
                                  #   sdk (an alias of api with client claude-agent-sdk, and the next two settings are that client's): the api lane's key through the Agent SDK, which the API credit pays for while
@@ -509,6 +514,9 @@
 #SALA_AGENT_STATE_MAX_BODY=900000      # stackshot refuses a body over 1 MB: over this many bytes the subagent briefs are shortened (longest first, to 512 bytes, then none)
 #SALA_MACHINES_POST=on           # the heartbeat also writes <live store>/<letter>/machines.json (sala's machine list, as `sala machines --json` prints it, and the machine files named and not read; never into git) and hands it to
                                  #   stackshot when the list changed, else every 10 minutes. off = neither. Needs SALA_FLEET_NAMES (the files are read from beside it); docs/stackshot-contracts.md, interface 39
+#SALA_SESSION_STATE=off          # on, for a user VM whose maker placed its agent keys (SALA_AGENT_KEY_PLACED): the heartbeat posts, with one of those keys, each session's mode, activity, since
+                                 #   and window kind (client.py post session-state) at most once a minute on a change and every five minutes, and posts neither agent-state.json nor machines.json;
+                                 #   SALA_SESSION_STATE_POST_CMD replaces the command
 #SALA_MACHINES_POST_CMD=         # the command that gets the file's path as its LAST argument. Unset: `env -u STACKSHOT_CLIENT_PASS python3 <stackshot client.py> post machines --file` (the machine token, never a pass); empty = write the file,
                                  #   post nothing. A failure (an unknown verb, a 404 while stackshot's route is not live, no network, a non-zero exit) is one line per five minutes in $SALA_LOG_DIR/salamander-machines.log and never fails the heartbeat
 #SALA_MACHINES_POST_TIMEOUT=30   # seconds that command may run before it is stopped
