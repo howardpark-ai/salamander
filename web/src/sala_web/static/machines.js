@@ -263,6 +263,7 @@ function render() {
   note.textContent = errText(mc.error);
   note.classList.toggle("error", !!mc.error);
   const d = mc.data;
+  $in("#mc-list").textContent = d && d.machines.listUnread ? tl("mc.listUnread") : "";
   if (!d) {
     grid.replaceChildren();
     $in("#mc-new").replaceChildren();
