@@ -399,9 +399,10 @@ class Collector:
             return rows
         ids, names = {r["sessionId"] for r in rows} | awake, {r["name"].lower() for r in rows}
         rows = [{**r, "status": "unreachable", "unreachable": True} for r in rows]
-        unknown = dict.fromkeys(("lane", "sleeping", "role", "model", "effort", "modelSource", "effortSource", "board"))
-        return rows + [{**unknown, "sessionId": sid, "name": s.name, "pid": 0, "status": "unreachable",
-                        "unreachable": True}
+        unknown = dict.fromkeys(("lane", "sleeping", "role", "model", "effort", "modelSource", "effortSource", "board",
+                                 "project"))
+        return rows + [{**unknown, "unread_count": 0, "sessionId": sid, "name": s.name, "pid": 0,
+                        "status": "unreachable", "unreachable": True}
                        for sid, (label, s) in gone.items()
                        if label == peer.label and sid not in ids and s.name.lower() not in names]
 
