@@ -115,6 +115,7 @@ const state = {
   terminalUrl: ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)),   // "/tty/?arg=" at the root, under a path prefix the prefix first (the page's <base>); api/config's terminalUrl replaces it
   shellSession: "sala-shell",   // the Shell drawer's tmux session, from api/config (sala's SALA_SHELL_SESSION)
   host: "",             // this machine's short name, from api/config
+  shellHost: "",        // the linked machine whose shell the drawer opens (api/config, SALA_SHELL_HOST); "" = this machine's
   termLoadedFor: null,
   sending: false,
   pending: [],          // sent from this page, not yet seen in the transcript: {id, session, text, images, status, ...}
@@ -3896,7 +3897,7 @@ function selectSession(name, { force = false } = {}) {
   state.selected = name;
   SalaHost.now = SalaHost.hostOf(name); SalaHost.nowName = SalaHost.bare(name);   // what is drawn from here on comes from that machine
   document.body.classList.toggle("remote-session", !!SalaHost.now);
-  if (SalaHost.now && shell.open) setShell(false, false);
+  if (SalaHost.now && shell.open && !state.shellHost) setShell(false, false);   // a linked machine's shell stays
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   state.awayView = null;    // and showAway this one
@@ -5989,6 +5990,8 @@ function applyConfig(c) {
   if (c.terminalUrl) state.terminalUrl = c.terminalUrl;
   if (c.shellSession) state.shellSession = c.shellSession;
   if (typeof c.host === "string") state.host = c.host;
+  state.shellHost = typeof c.shellHost === "string" ? c.shellHost : "";
+  document.documentElement.toggleAttribute("data-shell-host", !!state.shellHost);
   const cardsChanged = state.loginCard !== c.loginCard || state.usageCard !== c.usageCard;
   state.loginCard = c.loginCard; state.usageCard = c.usageCard;   // false: the card is off on this server and is never asked for
   if (cardsChanged) updateInflight();   // switched on or off under an open session: no list read is due to say it
@@ -6364,6 +6367,7 @@ function shellNote(text) {
 
 // the frame, as loadTerminal builds the Terminal tab's: same-origin ttyd, the clipboard allowed, OSC 52 hooked; and the Shell's face and key log
 async function ensureShellFrame() {
+  if (state.shellHost) return ensureVmShellFrame();
   const seq = ++shell.seq;
   let created = false, session = "";
   try {
@@ -6387,30 +6391,51 @@ async function ensureShellFrame() {
   hookTerminalFont(frame);
   hookShellTerminal(frame);   // the key log is the Shell's alone (the font is every terminal frame's)
   frame.addEventListener("load", () => shellKeys.hookCtrl(frame));
-  // the frame takes the focus when it has loaded, unless the drawer was closed meanwhile or the focus went to the composer or another field
+  focusShellOnLoad(frame);
+}
+// the frame takes the focus when it has loaded, unless the drawer was closed meanwhile or the focus went to the composer or another field
+const focusShellOnLoad = (frame) => {
   if (!narrow()) frame.addEventListener("load", () => {
     if (!shell.open || inTextField()) return;
     try { frame.contentWindow.focus(); } catch { /* cross-origin */ }
   }, { once: true });
-}
+};
+
+/* SALA_SHELL_HOST: the drawer shows that machine's shell in this server's own terminal view (remote-terminal.html), and nothing is opened
+   here. The frame is kept while the drawer is closed, and built again once it has given up on its socket. The key row's keys go to it as
+   messages of this page's origin; Paste reaches its `term` as it does ttyd's. */
+const vmShellUrl = () => `static/remote-terminal.html?${new URLSearchParams({ host: state.shellHost, shell: "1", lang: document.documentElement.lang })}`;
+const ensureVmShellFrame = () => {
+  shell.seq++;   // an api/shell/open still unanswered builds nothing over this
+  shellNote("");
+  const held = /** @type {any} */ (shellHost.querySelector("iframe"));
+  if (held?.dataset.vm === state.shellHost && !held.contentWindow?.term?.gone) return;
+  const frame = el("iframe", { src: vmShellUrl(), title: shellTitle(), allow: "clipboard-read; clipboard-write" });
+  frame.dataset.vm = state.shellHost;
+  shellHost.replaceChildren(frame);
+  frame.addEventListener("load", () => shellKeys.hookCtrl(frame));
+  focusShellOnLoad(frame);
+};
 
 /* the names the server told (api/config: this machine's short hostname and sala's SALA_SHELL_SESSION) on the button, the chip and the
    full-size link; painted when the config arrives and again when the drawer opens */
 const shellOwner = () => document.documentElement.dataset.owner !== "0";
-const shellTitle = () => (state.host ? tl("app.shell.titleOn", { host: state.host }) : tl("common.shell"));
+const shellMachine = () => state.shellHost || state.host;   // whose shell the drawer shows
+const shellTitle = () => (shellMachine() ? tl("app.shell.titleOn", { host: shellMachine() }) : tl("common.shell"));
 function paintShellNames() {
   if (!shellDrawer.isConnected) return;   // with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
-  $("#shell-full").href = (document.documentElement.dataset.shell ? "/shell?arg=" : "terminal?arg=") + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
-  $("#shell-chip").textContent = (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
+  const local = (document.documentElement.dataset.shell ? "/shell?arg=" : "terminal?arg=") + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
+  $("#shell-full").href = state.shellHost ? vmShellUrl() : local;
+  $("#shell-chip").textContent = state.shellHost || (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
   paintShellTip();
 }
 // the button's tooltip is painted by script (the host arrives with api/config), so its markup carries no data-i18n-title: the
 // first apply of the markup could otherwise put the generic one back over the host's
-function paintShellTip() { shellBtn.title = state.host ? tl("app.shell.titleOn", { host: state.host }) + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
+function paintShellTip() { shellBtn.title = shellMachine() ? shellTitle() + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
-  if (open && (!shellDrawer.isConnected || !shellOwner() || SalaHost.now)) return;   // the Shell is the owner's (the server refuses any other account too)
-  if (open && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
+  if (open && (!shellDrawer.isConnected || !shellOwner() || (SalaHost.now && !state.shellHost))) return;   // the Shell is the owner's (the server refuses any other account too)
+  if (open && !state.shellHost && document.body.classList.contains("termpage-open")) {   // on the terminal page the Shell is shown there, not in a drawer under it
     if (!remember) return;
     const view = "#shell=arg=" + encodeURIComponent(state.shellSession);
     if (state.shellSession && termName(termAt) !== state.shellSession) go(view);
@@ -6490,6 +6515,10 @@ shellHandle.addEventListener("keydown", (e) => {
 // the key row and Paste (a phone), shared with the full-size page: termclip.js
 const shellKeys = wireShellKeys($("#shell-keys"), { frame: () => shellHost.querySelector("iframe"), send: sendShellKey, note: shellNote });
 async function sendShellKey(key) {
+  if (state.shellHost) {
+    /** @type {any} */ (shellHost.querySelector("iframe"))?.contentWindow?.postMessage({ salaShellKey: key }, location.origin);
+    return;
+  }
   try {
     const r = await apiFetch("api/shell/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) }, { tries: 1 });
     if (!r.ok) {

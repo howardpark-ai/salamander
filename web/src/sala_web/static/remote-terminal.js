@@ -1,38 +1,41 @@
 // The terminal of a session on another machine (remote-terminal.html?host=<name>&pid=<n>&sid=<session id>): its pane's text, and what is
 // typed here sent to that pane. Text only: nothing the other machine says is read as HTML.
+// With ?host=<name>&shell=1 it is that machine's shell (SALA_SHELL_HOST), in the Shell drawer or as its full-size page.
 "use strict";
 
 (() => {
   const q = new URLSearchParams(location.search);
-  const host = q.get("host") || "", pid = q.get("pid") || "", sid = q.get("sid") || "";
+  const host = q.get("host") || "", pid = q.get("pid") || "", sid = q.get("sid") || "", shell = q.get("shell") === "1";
+  const framed = window.parent !== window;
   const screen = document.getElementById("screen"), state = document.getElementById("state");
   const box = /** @type {HTMLTextAreaElement} */ (document.getElementById("keys"));
   SalaI18n.setLang(q.get("lang"));
   state.textContent = tl("term.remote.connecting");
-  if (!host || !/^\d+$/.test(pid) || !sid) { state.textContent = tl("term.remote.none"); return; }
-  const at = new URL(`../api/s/${pid}/tty?host=${encodeURIComponent(host)}&sid=${encodeURIComponent(sid)}`, location.href);
+  if (!host || (!shell && (!/^\d+$/.test(pid) || !sid))) { state.textContent = tl("term.remote.none"); return; }
+  const at = new URL(shell ? `../api/shell/tty?host=${encodeURIComponent(host)}`
+    : `../api/s/${pid}/tty?host=${encodeURIComponent(host)}&sid=${encodeURIComponent(sid)}`, location.href);
   at.protocol = at.protocol === "https:" ? "wss:" : "ws:";
   // A socket a restart closes is opened again for KEEP_MS, as a tap is kept (address.js), before it says it is gone. What
   // was typed and not yet sent is dropped: the pane it was typed at may not be what comes back.
   const KEEP_MS = 20000, AGAIN_MS = 2000;
-  let ws, downAt = 0, queued = "";
+  let ws, downAt = 0, queued = "", gone = false;
   const open = () => {
     ws = new WebSocket(at);
     ws.onmessage = (e) => {
       const d = JSON.parse(e.data);
       const atEnd = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 20;
-      screen.textContent = d.screen;
+      screen.textContent = shell ? d.screen.replace(/\n+$/, "") : d.screen;   // a new shell's prompt is at the top of an empty pane
       if (atEnd) screen.scrollTop = screen.scrollHeight;
       state.textContent = d.input ? host : tl("term.remote.readOnly", { host });
       box.disabled = !d.input;
-      if (downAt) box.focus();   // disabling it took the focus
+      if (downAt && (!shell || document.hasFocus())) box.focus();   // disabling it took the focus
       downAt = 0;
     };
     ws.onclose = (e) => {
       box.disabled = true;
       queued = "";
       downAt = downAt || Date.now();
-      if (Date.now() - downAt + AGAIN_MS >= KEEP_MS) { state.textContent = e.reason || tl("term.remote.gone"); return; }
+      if (Date.now() - downAt + AGAIN_MS >= KEEP_MS) { gone = true; state.textContent = e.reason || tl("term.remote.gone"); return; }
       state.textContent = tl("app.st.opening");
       setTimeout(open, AGAIN_MS);
     };
@@ -80,5 +83,17 @@
   const flush = () => { send(box.value.replace(/\n/g, "\r")); box.value = ""; };
   box.addEventListener("input", (e) => { if (!e.isComposing) flush(); });
   box.addEventListener("compositionend", flush);
-  box.focus();
+  if (!shell || !framed) box.focus();   // in the drawer the page decides whether the frame takes the focus
+  if (!shell) return;
+  // What the Shell drawer (app.js) does to a ttyd frame, it does here too: its key row's keys come as messages of this origin, in tmux's
+  // names, and its Paste reaches `term` (termclip.js useTerminal).
+  const TMUX = { Up: "ArrowUp", Down: "ArrowDown", Left: "ArrowLeft", Right: "ArrowRight", BSpace: "Backspace" };
+  const bytesOf = (key) => /^C-[a-z]$/.test(key) ? String.fromCharCode(key.charCodeAt(2) - 96) : NAMED[TMUX[key] || key] || "";
+  const put = (keys) => { if (!box.disabled && ws.readyState === WebSocket.OPEN) send(keys); };
+  window.addEventListener("message", (e) => {
+    if (e.origin === location.origin && e.source === window.parent) put(bytesOf(String(e.data?.salaShellKey || "")));
+  });
+  window.addEventListener("focus", () => { if (document.activeElement === document.body) box.focus(); });
+  const term = { paste: (text) => put(text.replace(/\r?\n/g, "\r")), input: put, focus: () => box.focus(), get gone() { return gone; } };
+  Object.assign(window, { term });
 })();

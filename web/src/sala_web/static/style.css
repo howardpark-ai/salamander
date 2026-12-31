@@ -1298,4 +1298,4 @@ body.shell-dragging .shell-term iframe { pointer-events: none; }
 /* a session of another machine: the machine's name in the one tag's pill (above), on its row and in the header;
    no Shell (it is this machine's) */
 .hosttag { margin-left: 8px; white-space: nowrap; }
-body.remote-session #shell-btn { display: none; }
+:where(html:not([data-shell-host])) body.remote-session #shell-btn { display: none; }
