@@ -14,7 +14,8 @@
                      iat/exp numbers, life over 0 and at most 60 s, iat within 60 s of the clock, not expired, jti of 8 to 128 printable characters and not seen before
                      (401 with `error` for these), then the key's state (403 `pending`); 200 {pass: "ssp_...", expires_in: 600, fingerprint, sender}.
   Test-only controls (not in the contract):  POST /_admin {"approve": true | "<fingerprint prefix>", "fail": <status or 0>, "reset_log": true}   GET /_admin/log   GET /_admin/passes
-  `fail` makes every /keys/pass answer that status with a JSON error. /_admin/log is the list of what was asked and answered (claim fields, never a pass); /_admin/passes the passes
+  `fail` makes every /keys/pass answer that status with a JSON error (with "echo": true the error repeats the Authorization header); "redirect": <url> makes it a 302 there ("" stops), and a GET
+  of /_redirected is logged. Every pass entry holds `auth`, the first 12 hex of the SHA-256 of its Authorization header ("" with none). /_admin/log is the list of what was asked and answered (claim fields, never a pass); /_admin/passes the passes
   issued (the suite looks for them in every output it keeps: none may be there)."""
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ KEYS: dict[str, dict] = {}        # fingerprint -> {public_key, label, sender, s
 JTIS: set[tuple[str, str]] = set()
 PASSES: dict[str, str] = {}       # pass -> fingerprint
 LOG: list[dict] = []
-MODE = {"fail": 0}
+MODE = {"fail": 0, "echo": False, "redirect": ""}
 DUMMY = bytes(32)
 PUBLIC: list[str] = []            # the public address of this board, when it has one (argv[2])
 
@@ -78,7 +79,14 @@ class H(BaseHTTPRequestHandler):
             return None
         return d if isinstance(d, dict) else None
 
+    def _auth_sha(self) -> str:
+        v = self.headers.get("Authorization") or ""
+        return hashlib.sha256(v.encode()).hexdigest()[:12] if v else ""
+
     def do_GET(self):
+        if self.path == "/_redirected":
+            LOG.append({"op": "redirected", "auth": self._auth_sha()})
+            return self._send(200, {})
         if self.path == "/_admin/log":
             return self._send(200, {"log": LOG})
         if self.path == "/_admin/passes":
@@ -95,6 +103,9 @@ class H(BaseHTTPRequestHandler):
                             k["state"] = "approved"
                 if "fail" in d:
                     MODE["fail"] = int(d["fail"])
+                    MODE["echo"] = bool(d.get("echo"))
+                if "redirect" in d:
+                    MODE["redirect"] = str(d["redirect"])
                 if d.get("reset_log"):
                     LOG.clear()
                 return self._send(200, {"ok": True})
@@ -127,11 +138,19 @@ class H(BaseHTTPRequestHandler):
         self._send(200, {"state": k["state"], "fingerprint": fp, "short": fp[:16], "item": k["item"] if k["state"] == "pending" else ""})
 
     def _pass(self):
-        entry = {"op": "pass", "origin": self._origin()}
+        entry = {"op": "pass", "origin": self._origin(), "auth": self._auth_sha()}
         LOG.append(entry)
+        if MODE["redirect"]:
+            self._body(8192)
+            entry["status"] = 302
+            self.send_response(302)
+            self.send_header("Location", MODE["redirect"])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         if MODE["fail"]:
             entry["status"] = MODE["fail"]
-            return self._send(MODE["fail"], {"error": "the stub was told to fail"})
+            return self._send(MODE["fail"], {"error": "the stub was told to fail" + (": " + (self.headers.get("Authorization") or "") if MODE["echo"] else "")})
         d = self._body(8192)
         claim = d.get("claim") if d else None
         if not isinstance(claim, str) or len(claim) > 2048 or claim.count(".") != 2:

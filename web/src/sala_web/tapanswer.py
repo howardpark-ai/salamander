@@ -5,6 +5,10 @@ checks the shape, adds the item's id as the board names it, and forwards it to t
 key and nothing else (formpass.py; a listed board takes a pass of its own). A machine token is never sent: the board answers it 403. With no pass
 nothing is sent, and a pass the board has ended (401) is traded again once. The answer is the board's own; nothing is recorded here.
 
+A listed board is also told who tapped, in `X-Sala-Signed-In`: the address this server verified on the
+tap request (owner.py, `verified_address`), left out when there is
+none. The home board is sent no such header, and the address is in no log line and no answer.
+
 Answers, as (HTTP status, body), every body `{"ok": bool, "code": str}` and, when the board took the answer, `sent` (the board's own word for what it did):
   - 200 `{"ok": true, "code": "sent", "sent": "decision" | "comment" | ...}`
   - 409 `{"ok": false, "code": "stale"}`: the ask changed after the card was drawn (`closed` and `asksnothing` likewise): nothing was written
@@ -58,26 +62,27 @@ def check(key: object, body: object) -> tuple[IR.Ref, dict] | None:
     return ref, {"choice": choice, "text": text, "ref": asked}
 
 
-def _call(route: IR.Route, url_path, body: dict) -> PP.Reply:
+def _call(route: IR.Route, url_path, body: dict, who: str) -> PP.Reply:
     try:
         base = B.read_url(url_path) if route.board is None else B.board_target(route.board)[1]
     except B.ConfigError as e:
         return PP.Reply(-1, {"error": str(e)})
     name = "" if route.board is None else route.board.name
     data = json.dumps({"key": route.id, **body}, ensure_ascii=False).encode("utf-8")
+    signed = {"X-Sala-Signed-In": who} if who and route.board is not None else None
     pw = FP.form_pass(base, name)
     if not pw:
         return PP.Reply(NO_PASS, None)
-    rep = PP._send(f"{base}/client/answer", "POST", pw, data, TIMEOUT)
+    rep = PP._send(f"{base}/client/answer", "POST", pw, data, TIMEOUT, signed)
     if rep.status == 401:           # a restart of the board ends every pass; a 401 wrote nothing, so the same body goes once more
         FP.forget(base, name)
         pw = FP.form_pass(base, name)
         if pw:
-            rep = PP._send(f"{base}/client/answer", "POST", pw, data, TIMEOUT)
+            rep = PP._send(f"{base}/client/answer", "POST", pw, data, TIMEOUT, signed)
     return rep
 
 
-def answer(key: object, body: object, url_path) -> tuple[int, dict]:
+def answer(key: object, body: object, url_path, who: str = "") -> tuple[int, dict]:
     """Blocking (run it in a thread); never raises and never carries the board's words, address or token."""
     got = check(key, body)
     if got is None:
@@ -85,7 +90,7 @@ def answer(key: object, body: object, url_path) -> tuple[int, dict]:
     route = IR.boards().route(got[0])
     if route is None:
         return _reply(502, False, "gone")
-    rep = _call(route, url_path, got[1])
+    rep = _call(route, url_path, got[1], who)
     data = rep.data if isinstance(rep.data, dict) else {}
     sent = data.get("sent") if isinstance(data.get("sent"), str) else ""
     if rep.status == 200 and sent:

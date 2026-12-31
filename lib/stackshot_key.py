@@ -25,7 +25,8 @@ takes a key approved under the sender `sala-web` and no other; web/src/sala_web/
 
 Other boards: a call the stackshot client routes to another board (a project that lives there) needs a pass of a key enrolled on THAT board; the home pass is never sent there. The boards
 are the tables of boards.toml, the file stackshot's client and sala-web read ($SALA_WEB_BOARDS, else ${XDG_CONFIG_HOME:-~/.config}/stackshot/boards.toml): `url` (or `url_file`) is the
-address the board is reached at from this machine (the tunnel, for a board on another box) and `web` is the board's public address. A board's server takes a claim only when its
+address the board is reached at from this machine (the tunnel, for a board on another box) and `web` is the board's public address. The trade for such a board (`/keys/pass`, never enroll)
+carries that board's own `token_file` token as `Authorization: Bearer` when the file holds one, and the Cloudflare Access service token where sala-web's accesstoken.py says so; it follows no redirect. A board's server takes a claim only when its
 audience is its public address (or that address's bare origin), so for such a board the claim's `aud` is `web` while the trade is POSTed to `url`. A board with no `web` is skipped:
 sala does not guess its public address. Each board's pass is cached in its own file beside the home one (stackshot-pass-<board>) and goes to the client in a per-board environment variable
 (lib/stackshot_form.py names it). A board that does not trust the key yet (not enrolled or approved: `enroll --board NAME`) costs the call one line on standard error and nothing else.
@@ -259,9 +260,10 @@ def server_url() -> str:
 
 
 class Board:
-    """One other board of boards.toml: its name, the address it is reached at from here (`post_to`) and the audience its server takes in a claim (`aud`, its public address; "" when the file gives none)."""
-    def __init__(self, name: str, post_to: str, aud: str):
-        self.name, self.post_to, self.aud = name, post_to, aud
+    """One other board of boards.toml: its name, the address it is reached at from here (`post_to`), the audience its server takes in a claim (`aud`, its public address; "" when the file
+    gives none) and the file of this machine's token for it (`token_file`; "" when the file gives none)."""
+    def __init__(self, name: str, post_to: str, aud: str, token_file: str = ""):
+        self.name, self.post_to, self.aud, self.token_file = name, post_to, aud, token_file
 
 
 def boards_file() -> str:
@@ -299,7 +301,9 @@ def other_boards() -> list[Board]:
         if not url.startswith(("http://", "https://")) or url == home:
             continue
         web = str(t.get("web") or "").strip().rstrip("/")
-        out.append(Board(name, url, web if web.startswith(("http://", "https://")) else ""))
+        token_file = t.get("token_file")
+        out.append(Board(name, url, web if web.startswith(("http://", "https://")) else "",
+                         os.path.expanduser(token_file) if isinstance(token_file, str) and token_file.strip() else ""))
     return out
 
 
@@ -307,19 +311,59 @@ def find_board(name: str) -> Board | None:
     return next((b for b in other_boards() if b.name == name), None)
 
 
-def post_json(base: str, path: str, obj: dict, timeout: float = TIMEOUT) -> tuple[int, dict | None, str]:
-    """One POST without a token -> (HTTP status, JSON object or None, "" or why it failed). Status 0: the server was not reached. Neither the address nor the body is in the why."""
+def _page_token(board: Board) -> str:
+    """The token in that board's token_file; "" when there is none, it cannot be read, or it is not one a header can carry (http.client puts such a value into its error's text)."""
+    if not board.token_file:
+        return ""
+    try:
+        with open(board.token_file, encoding="ascii") as f:
+            token = f.read(4097).strip()
+    except (OSError, UnicodeError):
+        return ""
+    return token if len(token) <= 4096 and re.fullmatch(r"[!-~]+", token) else ""
+
+
+def _access_headers(req: urllib.request.Request) -> None:
+    """The Cloudflare Access service token, by sala-web's rule and from its sources (web/src/sala_web/accesstoken.py, loaded by path as contrib/briefing/holds.py does). Never raises."""
+    try:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "web", "src", "sala_web", "accesstoken.py")
+        spec = importlib.util.spec_from_file_location("accesstoken", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.add(req)
+    except Exception:
+        pass             # without the headers the board refuses the trade, and the trade's own line says so
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None      # the 3xx is then the answer: nothing is sent anywhere else
+
+
+def post_json(base: str, path: str, obj: dict, timeout: float = TIMEOUT, listed: Board | None = None) -> tuple[int, dict | None, str]:
+    """One POST -> (HTTP status, JSON object or None, "" or why it failed). Status 0: the server was not reached. Neither the address nor the body is in the why. With no `listed` board it
+    carries no token; with one (a listed board's pass trade) it carries that board's own token and the Access headers, where there are any, and follows no redirect."""
     req = urllib.request.Request(base + path, data=json.dumps(obj).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "sala-stackshot-key"})
 
+    token, send = "", urllib.request.urlopen
+    if listed is not None:
+        token = _page_token(listed)
+        if token:
+            req.add_unredirected_header("Authorization", "Bearer " + token)
+        _access_headers(req)
+        send = urllib.request.build_opener(_NoRedirect).open
+
     def dec(raw: bytes):
         try:
-            d = json.loads(raw.decode("utf-8", "replace"))
+            text = raw.decode("utf-8", "replace")
+            d = json.loads(text.replace(token, "[token]") if token else text)      # a server's words reach the log: never the token among them
             return d if isinstance(d, dict) else None
         except ValueError:
             return None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with send(req, timeout=timeout) as r:
             return r.status, dec(r.read(65536)), ""
     except urllib.error.HTTPError as e:
         try:
@@ -353,15 +397,15 @@ def make_claim(priv, aud: str, now: float | None = None) -> str:
     return claim
 
 
-def trade(priv, base: str, aud: str | None = None) -> tuple[str, str, float, str]:
+def trade(priv, base: str, aud: str | None = None, listed: Board | None = None) -> tuple[str, str, float, str]:
     """Trade a fresh claim for a pass -> (kind, pass, expires epoch, detail). kind: pass | pending | unknown | refused | unreachable | error. Only kind `pass` has a pass.
-    The claim is POSTed to `base`; its audience is `aud`, which is `base` itself for the home board and a board's public address for another board."""
+    The claim is POSTed to `base`; its audience is `aud`, which is `base` itself for the home board and a board's public address for another board, which is also given as `listed` (post_json)."""
     t0 = time.time()
     try:
         claim = make_claim(priv, base if aud is None else aud, t0)
     except KeyProblem as e:
         return "error", "", 0.0, str(e)
-    st, d, why = post_json(base, "/keys/pass", {"claim": claim})
+    st, d, why = post_json(base, "/keys/pass", {"claim": claim}, listed=listed)
     if st == 0:
         return "unreachable", "", 0.0, "the server was not reached (%s)" % (why or "no answer")
     if st == 200 and isinstance(d, dict) and isinstance(d.get("pass"), str) and d["pass"].startswith(PASS_PREFIX):
@@ -481,7 +525,7 @@ def get_board_pass(name: str) -> str | None:
             note("boards.toml gives no address or no public address (web) for this board, so no claim can be made for it", board=name)
             return None
         priv = load_private()
-        return _traded(priv, fingerprint(priv), b.post_to, b.aud, name)
+        return _traded(priv, fingerprint(priv), b.post_to, b.aud, name, b)
     except Exception as e:
         note(str(e) if isinstance(e, KeyProblem) else "the pass step failed (%s)" % type(e).__name__, board=name)
         return None
@@ -510,7 +554,7 @@ def get_board_passes() -> list[tuple[str, str | None]]:
                 note("boards.toml gives no public address (web) for this board, so no claim can be made for it", board=b.name)
                 got.append((b.name, None))
                 continue
-            got.append((b.name, _traded(priv, fp, b.post_to, b.aud, b.name)))
+            got.append((b.name, _traded(priv, fp, b.post_to, b.aud, b.name, b)))
         except Exception as e:
             note("the pass step failed (%s)" % type(e).__name__, board=b.name)
             got.append((b.name, None))
@@ -531,7 +575,7 @@ def _get_pass() -> str | None:
     return _traded(priv, fp, base, base, "")
 
 
-def _traded(priv, fp: str, base: str, aud: str, board: str) -> str | None:
+def _traded(priv, fp: str, base: str, aud: str, board: str, listed: Board | None = None) -> str | None:
     """A pass for one board, from its cache, else traded: the claim (audience `aud`) is POSTed to `base`. `board` is "" for the home board. None, after a log line, when there is none."""
     paths = _cache_paths(board)
     lock = None
@@ -556,7 +600,7 @@ def _traded(priv, fp: str, base: str, aud: str, board: str) -> str | None:
                     return None      # a trade failed a moment ago and said why: not asked again yet
             except OSError:
                 pass
-        kind, pw, exp, detail = trade(priv, base, aud)
+        kind, pw, exp, detail = trade(priv, base, aud, listed)
         if kind == "pass":
             if paths:
                 _write_cache(paths[1], fp, aud, pw, exp)
@@ -595,17 +639,17 @@ def cmd_init() -> int:
     return 0
 
 
-def _target(board: str) -> tuple[str, str, str] | str:
-    """(address to post to, audience of a claim, cache name) for the home board (board "") or one other board; else the error text."""
+def _target(board: str) -> tuple[str, str, str, Board | None] | str:
+    """(address to post to, audience of a claim, cache name, the listed board) for the home board (board "", no listed board) or one other board; else the error text."""
     if not board:
         base = server_url()
-        return (base, base, "") if base else "no stackshot server address on this machine (STACKSHOT_URL, or client.url beside stackshot's token)"
+        return (base, base, "", None) if base else "no stackshot server address on this machine (STACKSHOT_URL, or client.url beside stackshot's token)"
     b = find_board(board)
     if b is None:
         return "no board named %s in %s (or it has no address)" % (board, boards_file())
     if not b.aud:
         return "board %s has no public address (web) in %s, so no claim can be made for it" % (board, boards_file())
-    return b.post_to, b.aud, board
+    return b.post_to, b.aud, board, b
 
 
 def cmd_enroll(board: str = "") -> int:
@@ -617,7 +661,7 @@ def cmd_enroll(board: str = "") -> int:
     tgt = _target(board)
     if isinstance(tgt, str):
         return _fail(tgt)
-    base, _aud, cache = tgt
+    base, _aud, cache, _listed = tgt
     st, d, why = enroll_key(priv, base)
     fp = short(fingerprint(priv))
     if st == 0:
@@ -653,8 +697,8 @@ def cmd_status(board: str = "") -> int:
     if isinstance(tgt, str):
         print("server: unknown (%s)" % tgt)
         return 0
-    base, aud, cache = tgt
-    kind, pw, exp, detail = trade(priv, base, aud)
+    base, aud, cache, listed = tgt
+    kind, pw, exp, detail = trade(priv, base, aud, listed)
     if kind == "pass":
         paths = _cache_paths(cache)
         if paths:

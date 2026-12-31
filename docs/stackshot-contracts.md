@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 111
+contract-version: 112
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -381,6 +381,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **110** — Wed Dec 30th 2026. New interface 50 (session state): with `SALA_SESSION_STATE=on` (off by default) the heartbeat posts each of this machine's sessions' mode, activity, since and window kind with `client.py post session-state`, and posts neither interface 38 nor interface 39. With the setting off nothing sala sends changes.
 - **111** — Wed Dec 30th 2026. Interface 50: `window` gains `startup` (a window before a session starts); every running session has a
   row, one the CLI has not recorded included; `mode` is the running process's, never a record from before it started.
+- **112** — Thu Dec 31st 2026. Interfaces 37 and 47: the pass trade with a listed board (`POST /keys/pass`) carries that board's own `token_file` token as `Authorization: Bearer`, and the Cloudflare Access service token where interface 47's rule allows it, and follows no redirect; a tapped answer to a listed board (`POST /client/answer`) carries `X-Sala-Signed-In`. The home board's calls are unchanged.
 
 ## How each entry reads
 
@@ -1264,6 +1265,8 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
     (an explicit setting is used as written). sala's web app makes its own HTTP calls: `web/src/sala_web/formpass.py` asks `lib/stackshot_key.py form-pass` for the pass (the web app's environment has no `cryptography`) for `Stackshot.add_agent` (`projpick.py`),
     and the color combos reads and writes (`colors.py`); a 401 or 403 on such a call drops the cached pass and repeats the call once with the machine token. The other reads, `post project` and `post project-list` keep the machine token.
     The web app's tap on a decision card (`POST /client/answer`, `tapanswer.py`, behind `SALA_CHAT_TAP_ANSWER`) goes with a pass or not at all: no pass, nothing is sent; a 401 drops the cached pass and sends once more with a new one. A listed board is sent its own pass (`form-pass --board NAME`).
+  - **A listed board's page token.** The `POST /keys/pass` for a listed board (`form-pass`, `status --board` and the wrapper's trades; never `enroll`, never the home board's) carries `Authorization: Bearer <token>`: the content of that board's own `token_file` in `boards.toml`, sent only to that board's own `url`. A missing or unreadable file, or content no header can carry, sends none. The token is never printed, logged, put in an argv or an environment variable, or kept in the pass cache, and it is taken out of the server's error words before they are logged. The same call carries the Cloudflare Access headers where interface 47 allows, and no redirect on it is followed (a 3xx is a refusal).
+  - **Who tapped.** A tapped answer to a listed board carries `X-Sala-Signed-In: <address>`: the signed-in address sala web itself verified on the tap request (the app's cookie, the identity header it is set to trust, or the sign-in proxy's answer), in lower case. It is not sent to the home board, nor when there is no such address: a request with no identity (an install with no sign-in), an emergency session (which stands without one), or an address outside ASCII. The answer is still sent with the pass, and the board decides. The address is logged and stored nowhere.
   - **Settings.** `SALA_STACKSHOT_PASS=off` skips the pass step (the machine token, as before); `SALA_STACKSHOT_KEY_DIR` and `SALA_STACKSHOT_PASS_DIR` move the two folders; `SALA_STACKSHOT_PASS_BACKOFF` (default 30 s) is how long a failed trade is not tried again.
 - **Owners**: sala `lib/stackshot_key.py`, `lib/stackshot_form.py`, `lib/stackshot-key.sh`, `lib/common.sh` (`SALA_FORM_PY`), `lib/bgagents.sh`, `web/src/sala_web/formpass.py`, `projpick.py`, `colors.py`. stackshot: `POST /keys/enroll`, `POST /keys/pass`, and the routes that accept a pass.
 - **Absent or changed**: never blocking. No key, a key still pending, `cryptography` missing, a key file open to others, no server address, a server that is not reached, or one that answers 401, 403, 429 or 5xx: no pass is used and the call goes with the machine token, as before version 57; one line per five
@@ -1393,8 +1396,8 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 ## 47. The Cloudflare Access service token on the client routes
 
 - **Mechanism**: a request sala builds itself to `<board>/client/...` also carries `CF-Access-Client-Id` and `CF-Access-Client-Secret`. The values are `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: the environment variable of that name, else its `NAME=value` line in `~/.config/stackshot/access-token.env` (mode 0600, the file stackshot's client reads).
-- **Where**: only over `https`, only to the origin of the configured board (`STACKSHOT_URL`, else `client.url`; for the sign-in check, `SALA_SIGNIN_CHECK_URL`), only on a path under `/<board>/client/`, and never across a redirect. A listed board on another origin gets nothing.
-- **Sender**: `web/src/sala_web/accesstoken.py`, used by every client-route call of sala web and by `contrib/briefing/holds.py`. Calls through stackshot's `client.py` are stackshot's own.
+- **Where**: only over `https`, only to the origin of the configured board (`STACKSHOT_URL`, else `client.url`; for the sign-in check, `SALA_SIGNIN_CHECK_URL`), only on a path under `/<board>/client/` (and on `/<board>/keys/pass`, the pass trade with a listed board, interface 37), and never across a redirect. A listed board on another origin gets nothing.
+- **Sender**: `web/src/sala_web/accesstoken.py`, used by every client-route call of sala web, by `contrib/briefing/holds.py` and by `lib/stackshot_key.py` for a listed board's pass trade. Calls through stackshot's `client.py` are stackshot's own.
 - **Absent or changed**: with neither value the request is as before; with one alone neither is sent and one line is logged.
 - **Test**: `web/tests/test_access_token.py`.
 - **Stable / unstable**: unstable (first release).

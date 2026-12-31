@@ -334,7 +334,7 @@ cat > "$BOARDS" <<TOML
 [boards.other-board]
 url = "http://127.0.0.1:$PORT2"
 web = "https://boards.example.test/other-board"
-token_file = "$T/none.token"
+token_file = "$T/page.token"
 [boards.no-web]
 url = "http://127.0.0.1:$PORT2"
 [boards.gone-board]
@@ -405,6 +405,42 @@ one=$(python3 "$KEY" form-pass --board other-board 2>/dev/null </dev/null)    # 
 [ -n "$one" ] && [ "$one" = "$BP" ] && ok "form-pass --board answers that board's cached pass, not the home one" || bad "form-pass --board"
 python3 "$KEY" forget-pass --board other-board </dev/null
 [ ! -e "$XDG_RUNTIME_DIR/salamander/stackshot-pass-other-board" ] && [ -e "$CACHE" ] && ok "forget-pass --board drops that board's pass only" || bad "forget-pass --board"
+
+echo "== a listed board's page token goes on its own trade and nowhere else"
+PAGE="standin-page-token-of-other-board"
+PSHA=$(printf 'Bearer %s' "$PAGE" | sha256sum | cut -c1-12)
+trade_other() { python3 "$KEY" forget-pass --board other-board </dev/null; admin2 '{"reset_log": true}'; reset_fallback; python3 "$KEY" form-pass --board other-board >/dev/null 2>"$T/out/page.err" </dev/null; RC=$?; }
+printf '%s\n' "$PAGE" > "$T/page.token"; chmod 600 "$T/page.token"
+trade_other
+[ "$RC" = 0 ] && chk2 'L[0]["auth"]=="'"$PSHA"'" and L[0]["status"]==200' && ok "the trade for that board carries its token_file's token as Bearer" || bad "page token: rc=$RC"
+admin '{"reset_log": true}'; python3 "$KEY" forget-pass </dev/null; python3 "$KEY" form-pass >/dev/null 2>&1 </dev/null
+chk 'L[0]["auth"]=="" and L[0]["status"]==200' && ok "the home trade carries no token" || bad "home trade authorization"
+printf 'two words\n' > "$T/page.token"; trade_other
+[ "$RC" = 0 ] && chk2 'L[0]["auth"]==""' && ok "a token file that holds no token sends none" || bad "bad token file: rc=$RC"
+rm -f "$T/page.token"; trade_other
+[ "$RC" = 0 ] && chk2 'L[0]["auth"]==""' && ok "a missing token file sends none, and the trade goes on" || bad "missing token file: rc=$RC"
+printf '%s\n' "$PAGE" > "$T/page.token"
+admin2 '{"redirect": "http://127.0.0.1:'"$PORT2"'/_redirected"}'; trade_other
+[ "$RC" = 1 ] && chk2 'len(L)==1 and L[0]["op"]=="pass"' && ok "a redirect on the trade is refused, not followed" || bad "redirect: rc=$RC"
+admin2 '{"redirect": "", "fail": 500, "echo": true}'; rm -f "$SALA_STATE_DIR"/stackshot-key-logged*; trade_other
+cap python3 "$KEY" status --board other-board
+[ "$(python3 "$T/h.py" "$PORT2" check 'all(e["auth"]=="'"$PSHA"'" for e in L)' >/dev/null && echo y)" = y ] && ! grep -rqF -- "$PAGE" "$T/out" "$SALA_LOG_DIR" "$XDG_RUNTIME_DIR" "$SALA_STATE_DIR" && ok "a server that repeats the token in its error: it is in no output, log or cache" || bad "the page token leaked"
+admin2 '{"fail": 0, "reset_log": true}'
+python3 - "$LIB_STACKSHOT_FORM_PY_DIR" "$PAGE" <<'PY' && ok "Cloudflare Access: the service token goes on the trade of a listed board on the home origin, not on another origin or the home trade" || bad "access headers on the trade"
+import os, sys, urllib.request
+sys.path.insert(0, sys.argv[1])
+import stackshot_key as k
+os.environ.update(STACKSHOT_URL="https://site.example.com/home", CF_ACCESS_CLIENT_ID="standin-id", CF_ACCESS_CLIENT_SECRET="standin-secret")
+seen = []
+def open_(self, req, *a, **kw):
+    seen.append({n.lower() for n, _ in req.header_items()})
+    raise OSError("not sent")
+urllib.request.OpenerDirector.open = open_
+for url in ("https://site.example.com/pier", "https://elsewhere.example.com/pier"):
+    k.post_json(url, "/keys/pass", {}, listed=k.Board("pier", url, url))
+k.post_json("https://site.example.com/home", "/keys/pass", {})
+assert [sorted(h for h in s if h.startswith("cf-")) for s in seen] == [["cf-access-client-id", "cf-access-client-secret"], [], []], seen
+PY
 
 echo "== a board that fails never breaks the call; off and no boards file change nothing"
 admin2 '{"fail": 500}'; reset_fallback
