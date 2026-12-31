@@ -1465,12 +1465,13 @@ With it on, this is all the heartbeat posts: interfaces 38 and 39 are written on
   before a session starts, and any other window a session the CLI has not recorded stands at) or `unknown` (read from the pane; `unknown` for a screen that cannot be read or is not
   recognised, a parked pane and a sleeper).
 - **`helpers`.** `{"count": 0..100, "items": ["<board>#<n>", ...]}`: the session's running subagents, decided as interface 38
-  decides them, and at most 20 item ids their descriptions and briefs name in full (`[A-Za-z][A-Za-z0-9_-]{0,39}#[1-9][0-9]{0,8}`);
+  decides them, and at most 20 item ids their descriptions and briefs name in full (`[a-z][a-z0-9-]{0,39}#[1-9][0-9]{0,8}`, not preceded by a letter, digit, `_` or `/`);
   no other key and no words. `{"count": 0, "items": []}` when none runs. Left out when it is not known: stackshot's module cannot
   be imported, the pane's status is not one sala reads (`waiting` included), there is no readable transcript, or a running
   subagent is unreadable. The server reads a missing `helpers` as unknown.
-- **A server that does not take `helpers`** answers `[400]`: the same report goes again without it, one line is logged, and
-  `helpers` is left out for the next hour.
+- **A server that does not take `helpers`** answers `[400]`: the same report goes again without it, two lines are logged (the refused post
+  and the fallback), and `helpers` is left out for the next hour.
+- **The size.** The client refuses a body over 64,000 bytes before sending it: a report over that goes without `helpers`.
 - **Which sessions.** This box's live registry rows, one row for every one that runs (a pane the CLI registry lists, else
   a `claude` under the tmux session of that name, never a `-p` / `--print` one) or sleeps. Left out: a name two rows hold, a name outside
   `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a session that neither runs nor sleeps, and a sleeper moved to a VM.

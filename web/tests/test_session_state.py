@@ -317,7 +317,8 @@ def helpers(tmp_path, module, status: str = "busy"):
 
 
 def test_helpers_are_a_count_and_item_ids_and_no_words(tmp_path):
-    subs = (sub(f"{WORDS} sample#1", f"{WORDS} (sample#2), sample#1. owner/repo#3 x#0 #4 sample#5x"),
+    subs = (sub(f"{WORDS} sample#1", f"{WORDS} (sample#2), sample#1. owner/repo#3 x#0 #4 sample#5x"
+                                  " PR#12 C#9 Sample#8 9sample#9"),
             sub(WORDS, "x" * 3000 + " other#7"))
     assert helpers(tmp_path, tie(*subs)) == {"count": 2, "items": ["sample#1", "sample#2", "other#7"]}
     assert helpers(tmp_path, tie()) == {"count": 0, "items": []}
@@ -357,6 +358,14 @@ def test_a_server_that_refuses_helpers_gets_the_report_without_them(send, tmp_pa
     assert posts(tmp_path)[-1]["sessions"]["a"]["helpers"] == {"count": 2, "items": ["sample#1", "sample#2"]}
 
 
+def test_a_body_over_the_limit_goes_without_helpers(send, tmp_path, monkeypatch):
+    monkeypatch.setattr(AS, "load_tie", lambda checkout: tie(sub("sample#1")))
+    monkeypatch.setattr(AS, "REPORT_MAX_BODY", 1)
+    send.env["HB_AS_CHECKOUT"] = str(tmp_path)
+    assert send(0) == 1
+    assert "helpers" not in posts(tmp_path)[0]["sessions"]["a"]
+
+
 def test_a_change_in_helpers_is_a_change(send, tmp_path, monkeypatch):
     subs: list = []
     monkeypatch.setattr(AS, "load_tie", lambda checkout: tie(*subs))
@@ -375,7 +384,8 @@ def poster(tmp_path) -> Path:
     script.write_text('#!/bin/sh\nd=$(dirname "$0"); cat "$2" >>"$d/$1.posts"\n'
                       'echo "$STACKSHOT_CLIENT_PASS" >>"$d/$1.bearer"; echo "$*" >>"$d/$1.args"\n'
                       'if grep -qsxF "$STACKSHOT_CLIENT_PASS" "$d/refused"; then echo "[401] no" >&2; exit 1; fi\n'
-                      'if [ -e "$d/old" ] && grep -q helpers "$2"; then echo "not sent [400] unknown field" >&2; exit 1; fi\n'
+                      'if [ -e "$d/old" ] && grep -q helpers "$2"; then '
+                      'echo "not sent [400] unknown field" >&2; exit 1; fi\n'
                       'if [ -e "$d/fail" ]; then echo "usage: client.py $STACKSHOT_CLIENT_PASS" >&2; exit 1; fi\n'
                       'echo \'{"ok":true}\'\n')
     script.chmod(0o755)

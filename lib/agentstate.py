@@ -76,10 +76,11 @@ REPORT_SLACK = 30              # an unchanged report this close to REPORT_ALIVE 
 REPORT_LOG = "salamander-session-state.log"
 REPORT_SENT = "salamander-session-state.sent"
 AGENT_KEY = re.compile(r"ssk_[A-Za-z0-9_-]{43}")      # an agent key as the board issues it
+REPORT_MAX_BODY = 64000        # the client refuses a bigger report before sending it: over this it goes without `helpers`
 HELPERS_MAX = 100              # the most helpers a session's `count` says
 ITEMS_MAX = 20                 # the most item ids sent for one session
 HELPERS_RETRY = 3600           # after a server refused `helpers`, the report goes without it this long
-ITEM_ID = re.compile(r"(?<![A-Za-z0-9_#./-])[A-Za-z][A-Za-z0-9_-]{0,39}#[1-9][0-9]{0,8}(?![A-Za-z0-9_#-])")     # a board item's full id
+ITEM_ID = re.compile(r"(?<![A-Za-z0-9_#./-])[a-z][a-z0-9-]{0,39}#[1-9][0-9]{0,8}(?![A-Za-z0-9_#-])")     # a board item's full id
 MODE_TAILS = (256 << 10, 4 << 20)     # how much of a transcript's end is read for the running process's permission mode
 FOOTER_ROWS = 20               # the most non-blank lines taken for a footer under the input box
 
@@ -712,6 +713,8 @@ def publish_sessions(E: dict, letter: str, rows: list, panes: list, mode: str, n
         sent = os.path.join(log_dir, REPORT_SENT)
         plain = {**doc, "sessions": {n: {k: v for k, v in s.items() if k != "helpers"} for n, s in doc["sessions"].items()}}
         helpers_from = 0.0      # when `helpers` is sent again, after a server refused it
+        if len(dump(doc).encode("utf-8")) > REPORT_MAX_BODY:
+            doc = plain
         try:
             with open(sent, encoding="utf-8") as f:
                 last = json.load(f)
