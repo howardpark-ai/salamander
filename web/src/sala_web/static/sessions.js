@@ -938,6 +938,7 @@ function spendCardBody(lane, a, opts = {}) {
   const foot = () => updatedFoot(a.fetchedAt, SPEND_STALE_MS);
   const onCard = lane === "bedrock" && !opts.all;
   const aws = onCard ? a.aws : null;   // (the Overview card only; the details page keeps its sessions) the bedrock lane's counts as AWS gives them (bedrockcard.py LaneCounts)
+  if (!(aws && aws.state === "ok")) card.classList.add("s-own");   // counted from this server's own transcripts: SALA_NO_OWN_SESSIONS hides it
   if (aws && aws.state === "ok") {   // AWS's own counts and their list-price dollars, in place of the transcripts' figures
     card.append(awsCounts(aws), ...notes(), awsFoot(aws.fetchedAt));
     return card;
@@ -1237,7 +1238,9 @@ function laneGrip(card) {
 function stripChips(cards) {
   const chips = [];
   let dormant = 0;
+  const noOwn = document.documentElement?.dataset?.noOwnSessions !== undefined;
   for (const card of cards) {
+    if (noOwn && card.classList.contains("s-own")) continue;
     if (card.querySelector(".lane-chip-dormant")) { dormant++; continue; }
     if (card.classList.contains("q-pending")) continue;
     const label = (card.querySelector(".q-head .sp-pill") || {}).textContent;

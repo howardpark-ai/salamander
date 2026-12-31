@@ -1082,6 +1082,7 @@ window.SALA_I18N_EN = {
   "ui.side.unreadTip": "Show only agents with unread replies",
   "ui.side.views": "Views",
   "ui.us.groupBy": "Group by",
+  "ui.us.noOwn": "This server has no sessions of its own, so there is no usage to count here.",
   "ui.us.views": "Usage analysis views",
   "ui.us.week": "Week",
   "us.allLanes": "all lanes",

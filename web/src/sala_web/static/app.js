@@ -5992,6 +5992,7 @@ function applyConfig(c) {
   if (typeof c.host === "string") state.host = c.host;
   state.shellHost = typeof c.shellHost === "string" ? c.shellHost : "";
   document.documentElement.toggleAttribute("data-shell-host", !!state.shellHost);
+  document.documentElement.toggleAttribute("data-no-own-sessions", !!c.noOwnSessions);   // style sheets hide what counts this server alone
   const cardsChanged = state.loginCard !== c.loginCard || state.usageCard !== c.usageCard;
   state.loginCard = c.loginCard; state.usageCard = c.usageCard;   // false: the card is off on this server and is never asked for
   if (cardsChanged) updateInflight();   // switched on or off under an open session: no list read is due to say it

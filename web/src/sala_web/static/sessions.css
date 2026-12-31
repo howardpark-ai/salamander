@@ -345,6 +345,11 @@ body.lane-open #overview-pane .sp:not(.ld) { display: none; }
 #overview-pane:is([data-tab="machines"], [data-tab="usage"]) #ov-agents { display: none; }
 #overview-pane:not([data-tab="machines"]) #ov-machines { display: none; }
 #overview-pane:not([data-tab="usage"]) #ov-usage { display: none; }
+/* SALA_NO_OWN_SESSIONS (app.js applyConfig): a server with no sessions of its own shows no figure that counts this machine alone: the
+   spend cards counted from its transcripts, and the usage analysis, which is one line instead */
+html[data-no-own-sessions] #overview-pane .s-card.s-own { display: none; }
+html[data-no-own-sessions] #ov-usage > :not(#us-none) { display: none; }
+html:not([data-no-own-sessions]) #us-none { display: none; }
 #overview-pane[data-tab]:not([data-cards]) #quota { display: none; }
 #overview-pane[data-tab="machines"] #v3-fleet { display: none; }
 /* the head's count and Reload speak for the Agents table: the Machines and Usage pages have their own lines and Reload */

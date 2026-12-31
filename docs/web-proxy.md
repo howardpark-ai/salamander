@@ -503,6 +503,10 @@ each machine's sala config:
 The view is the one a linked machine's session terminal has: the pane's text, without colours or a cursor, at the pane's own size. The
 drawer does not resize it.
 
+`SALA_NO_OWN_SESSIONS=1` on the page server says it has no sessions of its own. The cards that would count only that machine are hidden: the
+`aws-platform` spend card, the `bedrock` spend card until AWS's own counts are on it, and the Usage analysis, which says why in one line.
+The subscription lanes' limits, the API key's spend and the Bedrock key card are account figures and stay. Unset, nothing is hidden.
+
 ### Two keys
 
 `SALA_PEER_KEY_FILE_2` names a second key file, and either key is served with the same reach. Use it to add the key of a new collecting
