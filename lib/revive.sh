@@ -771,12 +771,13 @@ if [ "$SELF_WORKER" = 1 ]; then
         exit 0
     }
     SELF_WAIT_WORDS="$((SALA_SELF_WAIT/60)) min"
-    idle=0; t=""; drained=-1000; why=""
+    idle=0; t=""; drained=-1000; why=""; automode=""
     for ((i=0; i<SALA_SELF_WAIT; i++)); do
         pane_exists "$SELF_PANE" || wabort "pane $SELF_PANE disappeared while waiting"
         t=$(tmux display -p -t "$SELF_PANE" '#{pane_title}' 2>/dev/null)
         why=$(is_idle_reason "$cpid")
         if [ -z "$why" ]; then
+            [ -n "$automode" ] || ! auto_mode_question_clear "$SELF_PANE" "$cpid" || automode=1   # answered at most once per worker
             # drain ONCE per idle stretch (re-arm after 5 min), never on every tick: each drain types
             # /feedback into the pane, and a per-second drain once filled a session with them
             if [ $((i - drained)) -ge 300 ]; then send_feedback_drafts "$SELF_PANE"; drained=$i; fi
@@ -1090,7 +1091,8 @@ close_pane() {
     fi
     # a draft the drain cannot send holds nothing up: it stays queued on disk through the relaunch, and exit_wait passes the gate (lib/feedback.sh)
     drain_mark mark "$cpid" "$uuid"
-    unmode "$pane"; send_feedback_drafts "$pane" "$uuid" || emit ECHO "$label: feedback draft(s) not sent (see $SALA_LOG_DIR/salamander-feedback.log) — they stay queued through the relaunch"
+    unmode "$pane"; auto_mode_question_clear "$pane" "$cpid" || :   # before the drain, which would type into that window
+    send_feedback_drafts "$pane" "$uuid" || emit ECHO "$label: feedback draft(s) not sent (see $SALA_LOG_DIR/salamander-feedback.log) — they stay queued through the relaunch"
     if ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$hname"; SKIPPED+=("$label: a terminal prompt is showing — dismiss it (attach) and rerun"); return; fi
     # THE RE-CHECK, just before the /exit: phase 1 read the pane some seconds before its
     # inbox was held. A line the puller handed out in between has started a turn by now (or the registry's idle stamp is fresh), and an
@@ -1101,6 +1103,7 @@ close_pane() {
     # the idle stamp the drain itself moved is not activity (common.sh, THE DRAIN'S OWN STAMP); anything else since the mark holds the pane
     drain_settle "$cpid" "$uuid" "$mark" || drained="work showed during the feedback send"
     # a marked pane may just have waited for the settle: the terminal prompt is looked at again, so that look is no older at the /exit
+    [ -z "$mark" ] || auto_mode_question_clear "$pane" "$cpid" || :
     if [ -n "$mark" ] && ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$hname"; SKIPPED+=("$label: a terminal prompt is showing — dismiss it (attach) and rerun"); return; fi
     why=$(is_idle_reason "$cpid"); why=${why:-$drained}
     if [ -n "$why" ]; then inbox_release "$uuid" "$hname"; skip "$label: $why — it was not idle once its inbox was held, /exit not sent, left on $ver"; return; fi

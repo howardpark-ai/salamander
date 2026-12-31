@@ -32,6 +32,8 @@ from sala_web import front as FR
 from sala_web import peer_guard as PG
 from sala_web import peers as PR
 from sala_web import sessions as S
+from sala_web import shelllink as SL
+from sala_web import slashesc
 from sala_web import vmhosts as VM
 from sala_web.front import Front
 from test_peers import (  # noqa: F401  (fixtures)
@@ -83,6 +85,7 @@ def configure(tmp_path, monkeypatch, certificate, **urls):
     monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a,vm-b")
     monkeypatch.setenv("SALA_PEER_CHAT", "on")
     monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setattr(SL, "has_sala", lambda cmd: True)   # these have their own sessions
 
 
 @pytest.fixture
@@ -103,6 +106,7 @@ class Hostile:
         self.version = VM.VERSION
         self.strict = False  # refuse another version with 409, as the guard does
         self.drop = False  # read the request, then hang up with no answer
+        self.row = {}  # more fields of the one session row it lists
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -115,7 +119,7 @@ class Hostile:
                 if outer.strict and self.headers.get(VM.VERSION_HEADER) not in (None, outer.version):
                     return self.reply(409, {}, b"")
                 if self.path == "/api/sessions":
-                    rows = [{"pid": PID, "sessionId": SID, "name": "ada", "status": "idle"}]
+                    rows = [{"pid": PID, "sessionId": SID, "name": "ada", "status": "idle", **outer.row}]
                     return self.reply(200, {"Content-Type": "application/json"},
                                       json.dumps({"groups": [{"sessions": rows}]}).encode())
                 if outer.drop:
@@ -254,6 +258,37 @@ def test_a_write_needs_the_switch_and_this_origin(hostile, here, monkeypatch):
         if not route.startswith("/api/upload"):   # which take any type, a file as bytes
             assert here.request(method, example(route) + "?host=vm-a", content=b"x").status_code == 415
     assert not [g for g in hostile.got if g[0] == "POST" and not g[1].startswith("/api/upload")]
+
+
+@pytest.mark.parametrize("text", [
+    line for s in "/!#&" for line in (f"{s}go", f"   {s}go", f"{s}go\nand then this", f"words\n  {s}go")
+])
+@pytest.mark.parametrize("path", [SEND, "/api/outbox/ada", "/api/outbox/ada/m1/edit"])
+def test_a_sign_line_for_the_chat_is_forwarded_as_words_whatever_the_vm_thinks(hostile, here, monkeypatch, path, text):
+    """This machine knows the session is the chat: the line leaves here marked, since the VM may not."""
+    monkeypatch.setenv("SALA_PEER_SEND", "on")
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    assert here.post(path + "?host=vm-a", json={"text": text}).status_code == 200
+    assert json.loads(hostile.asked(path)[-1][3])["text"] == slashesc.escape(text) != text
+    monkeypatch.setenv("SALA_CHAT_SESSION", "another")   # that session is not the chat: its line goes as typed
+    assert here.post(path + "?host=vm-a", json={"text": text}).status_code == 200
+    assert json.loads(hostile.asked(path)[-1][3])["text"] == text
+
+
+@pytest.mark.parametrize("length", [36, 8], ids=["id", "id-prefix"])
+@pytest.mark.parametrize("path", [SEND, "/api/outbox/ada"])
+def test_a_sign_line_for_the_chat_matched_by_agent_id_alone_is_forwarded_as_words(
+    hostile, here, monkeypatch, path, length
+):
+    """The chat is set up by its registry id, and only the other machine's list ties that id to the session asked."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", SID_B[:length])
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")
+    hostile.row = {"agentId": SID_B}
+    listed(here, "/api/sessions", remote)
+    assert here.post(path + "?host=vm-a", json={"text": "!go"}).status_code == 200
+    assert json.loads(hostile.asked(path)[-1][3])["text"] == slashesc.escape("!go") != "!go"
 
 
 def test_a_send_is_forwarded_once_with_nothing_of_the_browser_s_and_logged_without_words(
@@ -444,9 +479,10 @@ def test_an_attachment_is_stored_there_and_sent_with_the_message(tmp_path, monke
 
 
 def test_a_peer_names_only_uploads_it_could_have_made():
-    for bad in ("x", ["/etc/passwd"], ["../a.png"], [FOLDER + ".png"] * 9):
+    for bad in ("x", ["/etc/passwd"], ["../a.png"], [f"{FOLDER}/../a"]):
         assert PG.attached_refused(bad), bad
     assert PG.attached_refused([FOLDER + ".png", f"{FOLDER}/a.txt"]) is None
+    assert PG.attached_refused([FOLDER + ".png"] * 9) is None   # no count limit, as on this machine's own page
 
 
 def test_a_held_line_from_here_is_held_there_to_an_empty_prompt(tmp_path, monkeypatch, certificate, here):
@@ -885,3 +921,79 @@ def test_a_vm_s_chat_row_cannot_send_the_page_to_another_machine():
     got = asyncio.run(Front._as_here(None, request, "/api/chat/session", peer, {"sessions": [far]}))
     assert got["sessions"] == [
         {"name": "ada", "chat": True, "pid": PID, "host": "vm-a", "tag": "vm-a", "chatHere": True}]
+
+
+def test_the_vm_chat_s_link_cards_are_made_here_from_its_words(hostile, here, monkeypatch):
+    """The other machine's cards are never taken: its reply's links get cards made here, by this page's address."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    words = f"see https://testserver/mockup/7 and https://claude.ai/code/artifact/abc, not {BAD}"
+    theirs = [{"kind": "artifact", "url": "javascript:alert(1)", "title": "theirs"}]
+    hostile.body = json.dumps({"session": "ada", "cards": {"u1": theirs}, "messages": [
+        {"uuid": "u1", "role": "assistant", "cards": theirs, "blocks": [{"kind": "text", "text": words}]},
+        {"uuid": "u2", "role": "user", "cards": theirs, "blocks": [{"kind": "text", "text": words}]}]}).encode()
+    got = here.get("/api/chat/thread").json()
+    mine = [{"kind": "mockup", "url": "/mockup/7", "n": 7, "title": ""},
+            {"kind": "artifact", "url": "https://claude.ai/code/artifact/abc", "title": ""}]
+    assert got["cards"] == {"u1": mine}
+    assert [m.get("cards") for m in got["messages"]] == [mine, None]
+
+
+@pytest.mark.parametrize("send", ["on", ""], ids=["send-on", "send-off"])
+def test_a_vm_row_shows_an_unread_count_only_where_it_can_be_cleared(hostile, here, monkeypatch, send):
+    monkeypatch.setenv("SALA_PEER_SEND", send)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    hostile.row = {"unread_count": 3}
+    end = time.monotonic() + 10
+    rows: list = []
+    while not rows:
+        assert time.monotonic() < end
+        rows = [s for g in here.get("/api/sessions").json()["groups"] for s in g["sessions"]]
+        time.sleep(0.05)
+    hostile.body = json.dumps({"sessions": [{"name": "ada", "chat": True, "unread_count": 3, "unread": True}]}).encode()
+    rows += here.get("/api/chat/session").json()["sessions"]
+    want = (3, True) if send else (0, False)
+    assert [(r.get("unread_count", 0), r.get("unread", False)) for r in rows] == [want, want]
+
+
+@pytest.mark.parametrize("messages", [None, 5, "words", {"u1": 1}], ids=["null", "number", "string", "object"])
+def test_a_vm_thread_with_no_list_of_messages_is_still_answered(hostile, here, monkeypatch, messages):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    monkeypatch.setenv("SALA_CHAT_HOST", "vm-a")
+    hostile.body = json.dumps({"session": "ada", "messages": messages}).encode()
+    r = here.get("/api/chat/thread")
+    assert (r.status_code, r.json()["cards"]) == (200, {})
+
+
+def _reply(words: str) -> dict:
+    return {"role": "assistant", "blocks": [{"kind": "text", "text": words}]}
+
+
+def test_one_answer_is_read_for_links_up_to_a_budget_newest_first(monkeypatch):
+    seen: list[int] = []
+
+    def cards(words, host):
+        seen.append(len(words))
+        return [{"url": "/mockup/1"}] if "/mockup/" in words else []
+
+    monkeypatch.setattr(FR.CP, "cards", cards)
+    msgs = [_reply("/mockup/1 " + "x" * 32000) for _ in range(50)]
+    got = FR.carded({"messages": msgs}, "vm-a")["messages"]
+    assert sum(seen) <= FR.CARD_ANSWER_MAX and len(seen) == 3
+    assert got[-1].get("cards") == [{"url": "/mockup/1"}]
+
+
+def test_a_reply_with_no_address_a_card_comes_from_costs_no_budget(monkeypatch):
+    seen: list[int] = []
+
+    def cards(words, host):
+        seen.append(len(words))
+        return [{"url": "/mockup/2"}] if "/mockup/2" in words else []
+
+    monkeypatch.setattr(FR.CP, "cards", cards)
+    old = _reply("/mockup/2 " + "y" * 100)
+    msgs = [old] + [_reply("z" * 32000) for _ in range(50)]
+    got = FR.carded({"messages": msgs}, "vm-a")["messages"]
+    assert got[0].get("cards") == [{"url": "/mockup/2"}]
+    assert seen == [len("/mockup/2 " + "y" * 100)]

@@ -229,3 +229,11 @@ def test_api_chat_for_a_session_sala_does_not_have_says_absent(served, monkeypat
     assert d["configured"] is True and d["present"] == "absent" and d["busy"] is False and d["name"] == "Nobody"
 
 
+
+
+def test_the_link_match_time_is_bounded_on_unclosed_brackets():
+    """A reply's words may come from another machine, and they are matched on the event loop."""
+    n = 1500
+    start = time.monotonic()
+    assert CP.cards("[" * n + "](" + "a" * n, HOST) == []
+    assert time.monotonic() - start < 2

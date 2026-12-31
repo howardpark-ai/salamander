@@ -82,9 +82,11 @@ def send_core(st, settings):
         (the owner never writes in the terminal, so it is not his), kept in the cleared-text log, and a box the keys cannot empty is refused with its text, nothing typed, as before. A Retry (`retry`) keeps its own rule: a box
         that holds that very message is submitted, a box with anything else is refused with its text.
         plain_only (another machine's typing): only into an empty prompt, never a dialog's key and never a box in shell
-        mode; a box that holds text is refused with it, and Retry and Replace treat it as they do here."""
+        mode; a box that holds text is refused with it, and Retry and Replace treat it as they do here. The chat session
+        takes nothing into a box in shell mode from here either: that box runs what is typed into it, mark or not."""
         text = MB.enter_safe(text)      # a trailing backslash would turn the Enter into a line break (every path below presses one)
-        if SR.is_ref(s, chat_session()):
+        chat = SR.may_be_chat(s, chat_session())
+        if chat:
             text = slashesc.escape(text)    # the chat page's words never run as a command
         try:
             ppid = await T.pane_pid(settings, pane)
@@ -95,7 +97,7 @@ def send_core(st, settings):
         captured = await T.capture(settings, pane)
         # off: the box is never read back
         at_prompt = T.input_box(captured)[0] in (("empty", "text") if chat_on() else ("empty",))
-        if plain_only and (T.overlay(captured) or T.shell_mode(captured) or not at_prompt):
+        if (plain_only and (T.overlay(captured) or not at_prompt)) or ((plain_only or chat) and T.shell_mode(captured)):
             return _err(409, "the session is not at an empty prompt; nothing typed", why="inputBox"), None
         # the pane's mod, when it answers, says what the prompt box holds and whether a dialog holds the keys: the box is then
         # judged by the box itself and the screen only refuses (_send_by_mod); with no answer, or a send it does not take
@@ -135,6 +137,8 @@ def send_core(st, settings):
             retry, hidden = False, T.box_hidden(captured)
             if state == "missing":
                 return _err(409, "the input box disappeared after it was cleared; nothing typed", why="inputBox"), None
+            if (plain_only or chat) and T.shell_mode(captured):    # a scrolled box shows no "!" until it is emptied
+                return _err(409, "the session is not at an empty prompt; nothing typed", why="inputBox"), None
         if T.shell_mode(captured) and text.lstrip().startswith(T.SHELL):
             # the box is already in shell mode (it starts with "!"): the command's own "!" would be a second one
             text = text.lstrip()[len(T.SHELL):]

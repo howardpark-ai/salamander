@@ -20,9 +20,10 @@ from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import sessions as S
+from . import shelllink as SL
 from . import tmuxio as T
 from .config import sala_setting
-from .peer_guard import WS_POLICY_CLOSE, is_peer, key_matches, peer_owner, send_on
+from .peer_guard import KEY_FILE_ENVS, WS_POLICY_CLOSE, is_peer, key_matches, peer_owner, send_on
 
 log = logging.getLogger("sala_web.farterm")
 
@@ -87,7 +88,7 @@ async def stop(tasks: list[asyncio.Task]) -> None:
 
 def routes(settings) -> list[WebSocketRoute]:
     async def terminal(ws: WebSocket) -> None:
-        if not is_peer(ws.scope):
+        if not is_peer(ws.scope) or await run_in_threadpool(SL.no_local_shell, settings):
             await ws.close(WS_POLICY_CLOSE)
             return
         pid = ws.path_params["pid"]
@@ -108,7 +109,7 @@ def routes(settings) -> list[WebSocketRoute]:
                     return
                 if clock.time() - guard_at >= GUARD_S:      # the key or the owner list can change under an open one
                     guard_at = clock.time()
-                    if not (key_matches(ws.headers) and peer_owner(ws.headers)):
+                    if not (key_matches(ws.headers) in KEY_FILE_ENVS and peer_owner(ws.headers)):  # nor read-only now
                         return
                 screen = await T.run_tmux(settings, "capture-pane", "-p", "-t", pane)     # no -e: text alone
                 doc = {"screen": screen[-SCREEN_MAX:], "input": send_on()}

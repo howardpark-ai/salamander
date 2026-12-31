@@ -25,7 +25,8 @@ Held here, against the real server:
     it stays under the thread, and goes with the command's end, a reconnect or another session;
   - the images a reply sent (drawn as the session view draws them), the questions it asked with their numbered options, an API error and an interrupt are in the
     thread, with no sideways scroll at the four widths; the interrupt line takes no pending bubble;
-  - a "!" or slash command and its output are in the thread, the output taking the live block's place and the command's line its pending bubble's; a command's
+  - a "!" or slash command and its output are in the thread, the output taking the live block's place; a "!" line sent
+    from the page is words, whose pending bubble only their own line's copy takes; a command's
     output leaves the open turn's words where they are;
   - a sent file that is no image shows its name and caption with nothing to tap; a question says whether it takes several answers and, where the page never
     hears of a card, how to answer it until a message of the thread follows; the answers show on the owner's side and take no pending bubble; no sideways
@@ -56,6 +57,7 @@ import pytest
 
 import helpers_chat_boot_ui as boot
 from conftest import CHAT_READY, CWD, NAME, SID, transcript_file
+from sala_web import slashesc
 from send_stub import OUTBOX
 from test_bang_live import LIVE_EVENT
 from test_bang_live import STATE as LIVE_BLOCK
@@ -952,16 +954,27 @@ def test_a_commands_line_and_output_are_in_the_layers_thread_and_the_output_take
     thread_is(browser, [["me", "go on"], ["reply", "Done."]])
     send(browser, "! ls demo")
     assert browser.evaluate(PENDING) == ["! ls demo"]
+    # the chat session takes the page's line as words: it goes to the outbox, never to the shell
+    posted = "window.__sent.map((s) => [s.url.startsWith('api/outbox/'), s.body.text])"
+    assert browser.evaluate(posted) == [[True, "! ls demo"]]
     live(browser, {"running": True, "command": "ls demo", "uuid": "b-1", "text": "a.txt"})
     assert browser.evaluate("!!document.querySelector('#live-bang')")
     # the records alone end the block: no event of the stream says the command is over here
-    command, output = banged("ls demo", 3, "a.txt")
-    command["timestamp"] = now()   # a bubble is taken only by a line recorded around its send
+    command, output = banged("ls demo", 3, "a.txt")   # typed in the pane
+    command["timestamp"] = now()   # recorded around the send, so only its kind keeps it from taking the bubble
     append(served, command, output, assistant("One file.", 4))
     want = [["me", "go on"], ["reply", "Done."], ["me", "! ls demo"], ["me", "a.txt"], ["reply", "One file."]]
     assert wait_for(browser, f"{COMMANDS}.length === {len(want)} && !document.querySelector('#live-bang')", 20.0), browser.evaluate(COMMANDS)
     assert browser.evaluate(COMMANDS) == want
-    assert browser.evaluate(PENDING) == [] and browser.evaluate("state.pending.length") == 0, "the command's line takes its bubble's place"
+    assert browser.evaluate(PENDING) == ["! ls demo"], "a command typed in the pane is not the words the page sent"
+    words = human(slashesc.escape("! ls demo"))   # as the pane was given them
+    words["timestamp"] = now()
+    append(served, words)
+    want += [["me", "! ls demo"]]
+    taken = f"!document.querySelector('#chat > .msg.local') && {COMMANDS}.length === {len(want)}"
+    assert wait_for(browser, taken, 20.0), browser.evaluate(COMMANDS)
+    assert browser.evaluate(COMMANDS) == want
+    assert browser.evaluate("state.pending.length") == 0, "the words' own line takes the bubble's place"
     # a slash command that ran locally
     append(served, *local("/model", 5))
     want += [["me", "/model"], ["me", "done"]]

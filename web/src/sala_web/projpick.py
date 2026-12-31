@@ -214,12 +214,15 @@ def board_get(board: object, path: str, query: dict | None, timeout: float) -> R
     return _send(f"{base}/client/{path}" + ("?" + urllib.parse.urlencode(query) if query else ""), "GET", token, None, timeout)
 
 
-def _send(url: str, method: str, bearer: str, data: bytes | None, timeout: float) -> Reply:
+def _send(url: str, method: str, bearer: str, data: bytes | None, timeout: float,
+          unredirected: dict[str, str] | None = None) -> Reply:
     headers = {"Authorization": f"Bearer {bearer}", "User-Agent": "sala-web"}
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     AT.add(req)
+    for name, value in (unredirected or {}).items():     # no redirect carries these on
+        req.add_unredirected_header(name, value)
 
     def dec(raw: bytes) -> object:
         try:
