@@ -58,8 +58,8 @@ than sala's current reading of the machine (health or list), the card is shown b
 
 A readings entry matches a card by any of its names. While it is fresh (the file and the entry's read_at no older than
 READINGS_FRESH_S) its online or offline beats every other source; an older one claims neither. Its versions replace
-the row of the same name (an older entry only where no live puller has one), and its points join the graph, never
-one_per_install.
+the row of the same name (an older entry only fills a row that is missing or has no version), and its points join the
+graph, never one_per_install.
 
 The answer carries facts, not sentences: the page words them in its own language (static/machines.js). It holds no token, key or file
 path, and a failure reason has a NAME=value secret starred (schedules.redact).
@@ -576,7 +576,9 @@ def read_readings(path: Path, now: float) -> Readings | None:
         by_name[name.casefold()] = Reading(
             read_at, _within(e.get("last_seen"), MAX_STAMP),
             e["online"] if isinstance(e.get("online"), bool) else None,
-            {k: _text(v[k]) for k in ("claude", "sala") if isinstance(v.get(k), str) and _text(v[k])},
+            # a lone surrogate cannot be encoded into the answer: that version is dropped
+            {k: t for k in ("claude", "sala")
+             if isinstance(v.get(k), str) and (t := _text(v[k])) and t.encode("utf-8", "ignore").decode() == t},
             sorted((q for q in map(_point, points[-READINGS_POINTS:]) if q), key=lambda q: q[0]),
             file_fresh and abs(now - read_at) <= READINGS_FRESH_S)
     return Readings(written, file_fresh, by_name)
@@ -837,7 +839,7 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         known |= names
         rows = _list_rows(own, lr)
         if entry:
-            rows = reading_rows(rows, entry.versions, packages, entry.fresh or puller is not True)
+            rows = reading_rows(rows, entry.versions, packages, entry.fresh)
         if claim is True:   # a stopped puller's "offline" does not stay on a row of a machine that answers
             rows = [{**r, "state": _state(r["version"], r["latest"])} if r["state"] == "offline" else r for r in rows]
         unseen = card_unseen(names, online, seen, now)

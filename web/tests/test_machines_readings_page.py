@@ -138,6 +138,22 @@ def test_an_old_reading_does_not_replace_what_a_live_puller_says():
     assert ("sala", "abc1234", "unknown", "") in rows(d, "alpha-box")
 
 
+def test_a_stale_reading_replaces_no_row_that_has_a_version():
+    with world() as w:
+        before = collect(settings(w), w)
+        old = entry(w.now, age=7 * 86400, claude="1.0.0")
+        d = collect(put(w, {"delta-box": old, "eps-host": old}, age=7 * 86400), w)
+    for name in ("delta-box", "eps-host"):
+        assert card(d, name)["rows"] == card(before, name)["rows"]
+
+
+def test_a_version_that_cannot_be_encoded_is_left_out():
+    with world() as w:
+        d = collect(put(w, {"gamma-box": entry(w.now, claude="2.1.\ud800", sala="abc1234")}), w)
+    json.dumps(d, ensure_ascii=False).encode("utf-8")  # as the route sends it
+    assert rows(d, "gamma-box") == [("sala", "abc1234", "unknown", "")]
+
+
 def test_a_machine_offline_for_long_shows_when_it_was_last_seen():
     with world() as w:
         seen = int(w.now - 40 * 86400)
