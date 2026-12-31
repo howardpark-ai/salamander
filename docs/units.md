@@ -77,10 +77,12 @@ relaunched pane included, would inherit the lane; its own model calls take `SALA
 | `sala-timings-refresh.service` | `systemd/` | weekly (`OnCalendar=Mon *-*-* 10:00:00 Asia/Seoul`) | `none` | `.github/scripts/timings-pr.sh` (CONTRIBUTING.md, *Timings*): reads the logs of the last 10 merge-queue runs with `gh` and, only when the refreshed test times would cut a slowest CI shard by more than 10%, opens one bot pull request with them; no model call. It runs on the machine that holds the bot's credential. The unit's `ExecStart` is the script in the production checkout, so it works once a deploy has landed it (*Adding the timer*, below) |
 | `sala-bg-agents.service` | `systemd/` | every 10 min (`OnBootSec=5min`, `OnUnitActiveSec=10min`) | `none` | `salamander bg-agents` ([bg-agents.md](bg-agents.md)): reads the want list and starts the background agent of at most one project a run, then records it; it makes no model call itself (the agent it starts runs on its own lane). Off unless `SALA_BGAGENTS=on` in the config: off prints one line, exits 0 and reads, writes and starts nothing. Installed by `sala job relink sala-bg-agents` after the deploy |
 | `machine-follow.service` | `systemd/` | every 10 min (`machine-follow.timer`) and when `machine-follow.path` fires | `none` | `lib/machine-follow.py` (the dispatcher, no `--host`): fingerprints what the machines follow, starts `machine-follow@<hostname>.service` with `systemctl --user start --no-block` for each machine that is due and has no instance running, then exits (`TimeoutStartSec=5min`); no model call. The unit names have no `sala-` prefix on purpose (*machine-follow*, below); a unit linked by hand like `sala-cipoll.service` |
-| `machine-follow@.service` | `systemd/` | none (a template, started by the dispatcher) | `none` | `lib/machine-follow.py --host %i`: one machine's follow, its step run with its own timeout (the data file); `TimeoutStartSec=3h`, above the largest step plus the settle wait; no `[Install]`, never enabled; no model call |
+| `machine-follow@.service` | `systemd/` | none (a template, started by the dispatcher) | `none` | `lib/machine-follow.py --host %i`: one machine's follow, its step run with its own timeout (the data file); `TimeoutStartSec=4h`, above the largest step plus the settle wait, or a server's step, health checks and rollback; no `[Install]`, never enabled; no model call |
 | `sala-job-failed@.service` | `systemd/` | none (a template: a job's `OnFailure=` starts `sala-job-failed@<the failing unit>.service`) | `none` | `sala job alert failed %i` (`lib/jobalert.py`): at a first failure schedules one more run of the unit; at the second, or at once for a unit that is not run again, drops the marker `failed/<unit>` in the state folder and makes one stackshot call, `client.py job-failed`; no model call, no polling ([below](#a-failed-run-reaches-stackshot)) |
 | `machine-follow.path` | `systemd/` | triggers `machine-follow.service` | `none` | `PathChanged=` on `~/stackshot/.git/refs/heads/main`, `~/salamander/.git/refs/heads/main`, `~/.bun/install/global/bun.lock` and `~/.local/bin/claude`: a deploy, a knowledge-base install or a CLI update on the driving machine |
 | `machine-follow.timer` | `systemd/` | `OnBootSec=5min`, then every 10 min after the last start | `none` | the fallback for a missed path event and the refresh a machine with `catch_up_minutes` gets |
+| `machine-follow-alarm.service` | `systemd/` | hourly (`machine-follow-alarm.timer`) | `none` | `lib/machine-follow.py --check-alive ~/.local/state/machine-follow-beat`: alerts and fails when the dispatcher's beat is missing or a day old (*The version record*, below); linked on a host other than the dispatcher's |
+| `machine-follow-alarm.timer` | `systemd/` | `OnBootSec=10min`, then every hour | `none` | runs the alarm above |
 
 ## PR-watcher cleanup
 
@@ -125,7 +127,7 @@ identifiers only. Every post goes to sala's alert destination, the Slack app's d
 ## machine-follow
 
 `lib/machine-follow.py` keeps the machines one driving machine looks after level with it. One dispatcher, one path unit, one timer and one template unit
-(the four rows above): when something a machine follows changes on the driving machine (the `~/stackshot` or `~/salamander` commit, the Claude CLI
+(their `.service`, `@.service`, `.path` and `.timer` rows above): when something a machine follows changes on the driving machine (the `~/stackshot` or `~/salamander` commit, the Claude CLI
 version, the installed knowledge-base build), the dispatcher starts `machine-follow@<hostname>.service` for each machine that is due, and that instance runs the
 machine's step (a script or command of the owner's, with its own timeout) and records the follow. A slow machine never holds up a quick one: each runs as its
 own instance, and an instance still running is left alone. A step exits 0 (followed; the state is written), 75 (the machine is stopped, unreachable or not
@@ -153,6 +155,62 @@ treats the machine as due.
   (it replaces an existing link in one step, so the unit is never missing), `systemctl --user daemon-reload`, and for a first install
   `systemctl --user enable --now machine-follow.path machine-follow.timer`. An existing install keeps its enabled `.path` and `.timer`: the reload is enough.
   Look: `systemctl --user list-timers machine-follow.timer`, `journalctl --user -u machine-follow -u 'machine-follow@*'`, `python3 ~/salamander/lib/machine-follow.py --dry-run`.
+
+### The version record
+
+With `SALA_MACHINE_FOLLOW_VERSIONS` (the process environment, else sala's config file) the machines follow a record instead of what the dispatcher's host has.
+The record is a TOML file of exactly four keys, written by whoever releases:
+
+```toml
+stackshot = "<full commit id>"
+salamander = "<full commit id>"
+claude-cli = "1.2.3"
+gbrain = "0.1.2"
+```
+
+The path unit does not watch the record: the 10 min timer picks up a new one. Unset, everything above holds as written and the fields below are refused.
+
+**What a step gets.** Every command of an entry runs with `MACHINE_FOLLOW_TO_STACKSHOT`, `_SALAMANDER`, `_CLAUDE_CLI` and `_GBRAIN` (the record), the same four as
+`MACHINE_FOLLOW_FROM_*` (what the machine last followed, empty when unknown) and `MACHINE_FOLLOW_RUN_ID`. A step installs exactly the `TO` versions, never the latest.
+
+**Stages.** An entry's `stage` is `trial`, `first`, `rest` (the default) or `server`. There is exactly one `trial` and exactly one `first`, and both list all four
+things in `follows`. A machine is due as before, and also while its last started run has not succeeded (whatever it exited with, 75
+included), and waits until every machine of an earlier stage (in that order) runs the recorded versions of what it follows. A
+server also waits for the servers above it in the file, and only one server is updated at a time.
+
+**Health checks.** An entry may have a `health_command` (5 min), run after a step that exits 0. A failed `trial`, `server` or health-checked entry is not tried again
+until the versions it follows change in the record, or with `--force`. `--force` does not skip the stage order or a block.
+
+**The server script contract.** A `server` needs `health_command` and `rollback_command` (30 min), takes no `before_command`, and its `timeout_minutes` is at most 180.
+
+- The step snapshots what it is about to change under `MACHINE_FOLLOW_RUN_ID`. Exit 0: updated. Exit 75: nothing changed. Anything else, or a failed health check,
+  runs the rollback and then the health check again. That check gets `MACHINE_FOLLOW_ROLLED_BACK=1` and the `TO` variables set to the `FROM` ones (empty when the
+  earlier version is unknown).
+- The rollback restores only the snapshot of that run id; with none it changes nothing and exits 0. It waits for, or stops, an update still running, and exits 75
+  when one still runs or the machine is unreachable.
+- A marker is written before the update. A run that finds one never updates again: it calls the rollback with `MACHINE_FOLLOW_INTERRUPTED=1` and the marker's run id,
+  `TO` and `FROM`. Exit 75 keeps the marker; a rollback that leaves the machine healthy records a failed update. No other server is updated while a marker exists.
+  A marker that cannot be read blocks the servers.
+- A failed rollback (or an unhealthy machine after it) blocks every server until `machine-follow.py --clear <hostname>`, run after the machine is repaired. `--clear` also drops an unfinished update that stays
+  stuck (the same versions are then not tried again without `--force`).
+
+**Alerts** (a behind one says why; the alarm repeats each day) go through `salamander alert`, once each: a failed trial, server update or rollback (`URGENT`), an update that did not finish, and a machine behind the
+record for a day. A post gets 30 s and a run's posts 60 s together. An alert that cannot be posted stays queued, and the dispatcher exits 1 without a beat.
+
+**Top-level commands** of the data file, both required with a record. `takeover_command` exits 0 once the follower this one replaces has no enabled or running unit; nothing is
+started until it has, and it is asked until its first success writes `takeover.done` in the state folder. `beat_command` runs after every good dispatch (60 s); it
+writes the alarm's file, `~/.local/state/machine-follow-beat`, on the alarm host.
+
+**The alarm** is `machine-follow-alarm.{service,timer}`, on a host other than the dispatcher's, with a salamander checkout, Python 3.11+ and a working
+`salamander alert`. Enable its timer after the first beat.
+
+**Cutover from a follower on another path or host.**
+
+1. Set the variable, write the record and the data file, link the new units and run `machine-follow.py --dry-run`.
+2. `systemctl --user disable --now` the old follower's path and timer, and wait for its instances to end.
+3. `systemctl --user enable --now` the new `machine-follow.timer`.
+
+The way back: disable the new units, delete `takeover.done` from the state folder, enable the old ones.
 
 ## Getting the units onto a box
 

@@ -559,6 +559,10 @@
                                  #   [machines.<hostname>] entry per machine it keeps level with this one. The data is yours, not sala's, so it lives outside this
                                  #   repository. The units carry no sala environment: the script reads this line from this file as text (a leading ~ or $HOME is
                                  #   understood). Unset or empty (the default): ~/.config/salamander/machine-follow.toml; a missing file is one line and exit 2
+#SALA_MACHINE_FOLLOW_VERSIONS=    # a version record for machine-follow (docs/units.md, "The version record"): a TOML file naming stackshot and salamander (full commit
+                                 #   ids), claude-cli and gbrain (versions). Set: the machines follow the record instead of what the host machine-follow runs on has,
+                                 #   in stages, with health checks, rollback of a server and alerts; the gbrain probe below is not used. Unset or empty (the
+                                 #   default): they follow this host, as before, and a data file with a `stage` is refused
 #SALA_MACHINE_FOLLOW_GBRAIN_PROBE=   # when the live gbrain runs on another box: a command (no shell) machine-follow runs to read it. It prints the live version on its
                                  #   first line and, optionally, the whole seconds that install has been still on a second; the gbrain fingerprint is that version and
                                  #   the settle wait uses that age. A command that fails or prints nothing reads as unreadable, like a missing bun.lock. Unset or empty

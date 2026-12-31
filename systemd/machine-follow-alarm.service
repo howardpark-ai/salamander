@@ -1,0 +1,18 @@
+# The dead man's switch of machine-follow with a version record (docs/units.md, "The version record"): the dispatcher's beat_command writes
+# ~/.local/state/machine-follow-beat on this host after every good run, and this alerts when that file is missing or a day old. It needs no data
+# file. Link it on a host other than the one the dispatcher runs on, and enable its timer after the first beat.
+[Unit]
+Description=Alert when the machine-follow dispatcher has not had a good run for a day
+X-Model-Lane=none
+X-Project=sala/salamander
+X-Runs-With=home
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- /usr/bin/python3 %h/salamander/lib/machine-follow.py --check-alive %h/.local/state/machine-follow-beat
+TimeoutStartSec=5min
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
