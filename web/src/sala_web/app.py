@@ -365,7 +365,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
                 not_reached=B.not_reached(board_doc, {"boards": statuses}),
                 unseen=st.read_state.unseen_ids(sess.name, sess.agent_id) if sess else None)
-            got = _matters(name, sess, board_doc, doc["motion"], way, lost, lang)
+            got = _matters(name, sess, board_doc, doc.get("motion", []), way, lost, lang)
             return {**doc, "matters": got} if got else doc
 
         return await run_in_threadpool(read)
