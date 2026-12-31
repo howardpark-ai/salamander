@@ -23,6 +23,11 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--i
 
   Stores one message for the owner's chat. Only the chat session may send (SALA_CHAT_SESSION). The message is read from stdin.
 
+  A picture is written ![caption](/absolute/path.png), or ![caption](~/path.png), and shows in the message. It is a png,
+  jpeg, gif or webp file of at most 15 MB under the home directory or /tmp/claude-<uid>, with no part of its path hidden
+  (a leading dot) or secret-named. A message with a picture the chat could not show is refused. An http(s) picture loads
+  from its address.
+
   An http(s) address in inline backticks is refused unless the message also has it in clickable form: write it as [name](url). Text to paste elsewhere goes in a fenced block.
 
   --kind answer     the answer to what the owner asked
@@ -206,12 +211,16 @@ def send(opts: dict) -> str:
     if not state_dir:
         raise Refused("SALA_STATE_DIR is not set")
     sys.path.insert(0, str(HERE.parent / "web" / "src"))
-    from sala_web import chatstore as CS, config as CFG, promises as PM, readmarker as RM, tz
+    from sala_web import chatstore as CS, config as CFG, promises as PM, readmarker as RM, sentimages as SI, tz
     state = Path(state_dir)
     name = caller(state)
     if not CS.enabled():
         raise Refused("the chat store is off (SALA_CHAT_STORE)")
     body = sys.stdin.buffer.read().decode("utf-8", "replace")
+    if bad := SI.unshowable(body, SI.served_roots()):
+        named = "".join(c for c in bad[0] if c.isprintable())
+        raise Refused(f"the chat cannot show the picture {named}: {bad[1]}. See `sala chat send --help`; "
+                      "put an example that is not meant as a picture in a fenced block")
     to = list(dict.fromkeys(opts["to"] or []))
     ids = [t[2:] for t in to if t]
     command = CFG.sala_setting("SALA_CHAT_SEND_CHECK").strip()

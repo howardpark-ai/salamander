@@ -32,6 +32,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from conftest import NAME, SID, transcript_file
+from sala_web import chatstore as CS
+from sala_web import chatview as CV
 from sala_web import sentimages as SI
 from sala_web import transcript as TR
 from sala_web.app import create_app
@@ -402,3 +404,52 @@ def test_route_gives_each_refusal_a_code_the_page_can_word(client):
     for url, code in ((md_url(0, 1), "imgHidden"), (md_url(0, 2), "imgNotImage"), (md_url(0, 3), "imgNotFound"),
                       (md_url(0, 4), "imgOutside"), (md_url(0, 5), "imgNotNamed")):
         assert client.get(url).json().get("code") == code, url
+
+
+# ---------- a reply the chat draws from its store (a `sala chat send` line) ----------
+
+OWNER, MEMBER, HEADER = "owner@example.test", "member@example.test", "X-Test-Identity"
+
+
+@pytest.fixture
+def chat(root, tmp_path, monkeypatch):
+    """(the app, the chat session's state folder), with an owner list: a request says who it is in HEADER."""
+    for k, v in (("SALA_CHAT_SESSION", NAME), ("SALA_OWNER_EMAILS", OWNER), ("SALA_OWNER_IDENTITY_HEADER", HEADER),
+                 ("SALA_CONFIG", str(tmp_path / "no-config"))):
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)     # conftest reads the transcript; here it is the chat store
+    state = tmp_path / "sala"
+    settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=tmp_path / "claude",
+                        sala_state_dir=state, tmux_socket_name="salaweb-pytest-none", roles_cmd=["false"],
+                        sala_models=tmp_path / "none.tsv", admin_key=tmp_path / "none-key")
+    try:
+        yield TestClient(create_app(settings)), state
+    finally:
+        shutil.rmtree(state, ignore_errors=True)
+
+
+def test_a_sent_line_is_offered_its_pictures_and_they_are_served_to_the_owner_alone(root, chat):
+    client, state = chat
+    words = f"![mock]({root}/shots/mock.png)\n\n![out]({outside_of(root)}/elsewhere.png)"
+    CS.write_send(state, NAME, words, send="answer", owner="", soon=True)
+    (m,) = client.get("/api/chat/thread", headers={HEADER: OWNER}).json()["messages"]
+    shown, refused = [o["url"] for o in m["blocks"][0]["localImages"]]
+    r = client.get("/" + shown, headers={HEADER: OWNER})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    r = client.get("/" + refused, headers={HEADER: OWNER})
+    assert r.status_code == 404 and r.json()["error"] == OUTSIDE
+    assert client.get("/" + shown.rsplit("/", 1)[0] + "/2", headers={HEADER: OWNER}).json()["code"] == "imgNotNamed"
+    for url in (shown, refused):
+        assert client.get("/" + url, headers={HEADER: MEMBER}).status_code == 403
+        assert client.get("/" + url).status_code == 403
+
+
+@pytest.mark.parametrize("line", [{"frm": "other", "to": "user"}, {"frm": "user", "to": "user"},
+                                  {"frm": NAME, "to": "sessions"}, {"frm": NAME, "to": "user", "status": "refused"}],
+                         ids=["delivered", "input", "sessions-only", "refused"])
+def test_a_stored_line_that_is_no_reply_to_the_owner_names_no_picture(root, chat, line):
+    client, state = chat
+    CS.append(state, NAME, body=f"![x]({root}/shots/mock.png)", src="hook-stop", **line)
+    (row,) = CS.lines(state, NAME)
+    r = client.get(f"/api/md-image/{CV.STORE_ID}/{CV.STORE_ID}/{row['seq']}/0", headers={HEADER: OWNER})
+    assert r.status_code == 404 and r.json()["code"] == "imgNotNamed"

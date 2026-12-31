@@ -753,17 +753,32 @@ def create_app(settings: Settings | None = None) -> Starlette:
         mt, data = got
         return Response(data, media_type=mt, headers={"Cache-Control": "private, max-age=300", **IMAGE_HEADERS})
 
+    def stored_md_image(seq: int, n: int) -> tuple[str, str] | None:
+        """(the path as written, no working directory) of a picture a stored reply of the chat session names
+        (chatview.stored_image). The session is the configured one, never named by the request."""
+        chat = chat_session()
+        if not chat:
+            return None
+        sess = SR.pick(_live_and_sleeping(), chat)
+        ref = CV.stored_image(settings.sala_state_dir, sess.name if sess else chat, seq, n, owner_name())
+        return (ref, "") if ref else None
+
     async def md_image(request: Request) -> Response:
         """An image a reply names in its markdown (![caption](/abs/path.png)): served only for the n-th local image of that
-        assistant text block, with the same rules as a sent file; a refusal says why (the page shows it in place of the image)."""
+        assistant text block, or, with CV.STORE_ID as both ids, of the chat's stored reply numbered i; with the same
+        rules as a sent file either way. A refusal says why (the page shows it in place of the image)."""
         sid = request.path_params["sid"]
         uuid = request.path_params["uuid"]
         if not (TR.UUID_RE.match(sid) and TR.UUID_RE.match(uuid)):
             return _err(400, "bad id")
-        path = await run_in_threadpool(_transcript_of, sid)
-        if not path:
-            return _err(404, "no transcript")
-        named = await run_in_threadpool(TR.find_md_image, path, uuid, request.path_params["i"], request.path_params["n"])
+        i, n = request.path_params["i"], request.path_params["n"]
+        if sid == uuid == CV.STORE_ID:
+            named = await run_in_threadpool(stored_md_image, i, n)
+        else:
+            path = await run_in_threadpool(_transcript_of, sid)
+            if not path:
+                return _err(404, "no transcript")
+            named = await run_in_threadpool(TR.find_md_image, path, uuid, i, n)
         if not named:
             return _err(404, "the reply does not name this image", code="imgNotNamed")
         got = await run_in_threadpool(SI.check_image, named[0], named[1], settings.image_roots, settings.max_sent_image_bytes)

@@ -439,7 +439,8 @@ def test_a_machine_only_the_names_list_holds_is_a_card_that_claims_nothing_it_wa
         seen = collect(w)
     assert [c["name"] for c in bare["machines"]["cards"]].count("theta-box") == 1
     assert card(bare, "theta-box") == {"name": "theta-box", "online": None, "alert": False, "rows": [], "alerts": [],
-                                       "follow": {"kind": "unreported", "source": "", "at": None}, "health": None}
+                                       "follow": {"kind": "unreported", "source": "", "at": None}, "health": None,
+                                       "unseen": None}
     got = card(seen, "theta-box")   # the list's reading says the machine is reachable and nothing more
     assert (got["online"], got["rows"], got["follow"]["kind"]) == (True, [], "unreported")
 
@@ -666,6 +667,34 @@ def test_the_saved_order_rules_a_rename_keeps_its_place_and_a_new_machine_goes_t
         saved = ["zeta-host", "delta-box", "alpha-box"]        # saved while the fifth machine went by its old name
         d = M.collect(settings(w), toml=TOML, now=w.now, saved_order=saved)
     assert names(d) == ["eps-host", "delta-box", "alpha-box", "beta-box", "gamma-box"]
+
+
+def test_a_saved_order_from_the_release_before_is_kept_and_new_machines_and_devices_go_to_the_end(monkeypatch):
+    """The prefs file as the earlier page wrote it (card names; one machine under its OS hostname, which the list calls
+    differently), then a machine added in the middle of the names file and a device no file names: the saved cards stay
+    as they are, the new machine comes after them, and reading writes nothing."""
+    saved = ["zeta-host", "eps-os", "beta-box", "alpha-box", "delta-box", "gamma-box"]
+    held = ["zeta-host", "eps-host", "beta-box", "alpha-box", "delta-box", "gamma-box"]
+    nodes: dict = {}
+    monkeypatch.setattr(M._machines_lib(), "tailnet_status", lambda *a, **k: {"Peer": dict(nodes)})
+    with world() as w:
+        s = settings(w, state_dir=w.root / "app", claude_dir=w.root / "claude")
+        s.state_dir.mkdir(exist_ok=True)
+        prefs = s.state_dir / "prefs.json"
+        prefs.write_text(json.dumps({"machineOrder": saved}))
+        with TestClient(create_app(s), base_url="http://localhost") as c:
+            def read() -> dict:
+                return c.get("/api/machines").json()["machines"]
+
+            before = [x["name"] for x in read()["cards"]]
+            w.names.write_text(w.names.read_text().replace("beta-os\t", "new-os\taaa-box\tf\nbeta-os\t"))
+            nodes["1"] = {"HostName": "aaa-device", "DNSName": "aaa-device.example.invalid.", "OS": "linux",
+                          "Online": True}
+            after = read()
+        assert json.loads(prefs.read_text())["machineOrder"] == saved
+    assert before == held
+    assert [x["name"] for x in after["cards"]] == [*held, "aaa-box"]
+    assert [x["name"] for x in after["new"]] == ["aaa-device"]   # the page draws these under the cards
 
 
 def test_api_machines_answers_in_the_order_saved_with_put_api_prefs():
