@@ -59,7 +59,7 @@ many findings of each rule each file had, so those pass and one more fails. CI a
 branch's, so raising a count does not let a finding in (moving findings between files does not change a total). Fix a new finding, or disable it on its line with the reason
 (`# noqa: <rule>`, `# shellcheck disable=<code>`). After removing findings, or moving a file that has some, rewrite the baseline:
 `uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py --update`.
-The web app under `web/` has its own type check and lint with its own baseline, run by the `web-shard` and `fast-check` jobs
+The web app under `web/` has its own type check and lint with its own baseline, run by the `lint` and `fast-check` jobs
 ([`docs/deploy.md`](deploy.md), *web/*).
 
 Several things keep CI small:

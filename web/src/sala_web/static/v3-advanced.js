@@ -6,9 +6,10 @@
 
      when "advanced"   shown with Advanced on, absent with it off
      when "owner"      shown with Advanced on, and with it off too for the owner's own account (any other account's page is marked data-owner="0", and its api answers 403)
+     when "agents"     the Agents page and its menu row: shown with Advanced on, and, whatever the switch, to an account with no Usage analysis
      when "never"      no state shows it (no row uses it today: the New session page and its quick form are Advanced's, the owner's only)
 
-   A row with `admin: true` is a piece of the Machines or Usage analysis pages: absent in every state for an account the server marks data-admin="0" (access.py
+   A row with `admin: true` is a piece of the Machines or Usage analysis pages, the lane cards or a lane's page: absent in every state for an account the server marks data-admin="0" (access.py
    refuses it those pages). Such an account is no "owner" to a `when: "owner"` row either: those are there for Usage analysis.
 
    Absent is not in the page: with Advanced off the element is taken out of the document (`replaceWith` a comment that holds its place) and is put back, the same
@@ -36,33 +37,34 @@
   const GATE = [
     { name: "terminal-tab", kind: "element", at: "#menu-view .tabs", when: "advanced" },
     { name: "session-facts", kind: "element", at: "#menu-session", when: "advanced" },
+    // the Overview's lane cards and API spend: an admin's, with Advanced off or on
+    { name: "lane-cards", kind: "element", at: "#quota", when: "owner", admin: true },
     // the Sessions group's rows (v3-rail.js): Machines is Advanced's, Usage is the owner's
     { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced", admin: true },
     { name: "usage-row", kind: "element", at: "#v3-go-usage", when: "owner", admin: true },
-    // the Overview's tab bar holds the Usage analysis tab and its Reload, so it is shown wherever that is; the other tabs and their Reload buttons are Advanced's
-    { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "owner" },
-    { name: "agents-tab", kind: "element", at: "#ov-tab-sessions", when: "advanced" },
-    { name: "machines-tab", kind: "element", at: "#ov-tab-machines", when: "advanced", admin: true },
+    { name: "agents-row", kind: "element", at: "#v3-go-agents", when: "agents" },
+    // the pages' own Reload buttons, in the pane's head (app.js setOverviewTab shows each on its page)
     { name: "machines-reload", kind: "element", at: "#mc-reload", when: "advanced", admin: true },
-    // an admin's alone, also where the bar itself is shown (Advanced on): the last tab and its Reload
-    { name: "usage-tab", kind: "element", at: "#ov-tab-usage", when: "owner", admin: true },
     { name: "usage-reload", kind: "element", at: "#us-reload", when: "owner", admin: true },
     { name: "agents-table", kind: "element", at: "#ov-agents", when: "advanced" },
     { name: "machines-panel", kind: "element", at: "#ov-machines", when: "advanced", admin: true },
     { name: "usage-panel", kind: "element", at: "#ov-usage", when: "owner", admin: true },
     { name: "machines-view", kind: "view", at: "^#machines$", when: "advanced", admin: true },
     { name: "usage-view", kind: "view", at: "^#usage$", when: "owner", admin: true },
-    { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced" },
+    // the Overview is the lane cards and Usage analysis: an account without the latter is sent to the Agents page; the Agents page
+    // with Advanced off has nothing for an account that has the Overview, and sends it there
+    { name: "overview-view", kind: "view", at: "^#overview$", when: "owner", admin: true, to: "#sessions" },
+    { name: "agents-view", kind: "view", at: "^#sessions$", when: "agents", to: "#overview" },
+    { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced", admin: true },
     { name: "new-view", kind: "view", at: "^#new$", when: "advanced" },
     { name: "side-view", kind: "view", at: "^#side=", when: "advanced" },
   ];
   // is a row shown, given the switch and whether this is the owner's account and an admin's (only a switch that is exactly on, and an owner and an admin that
   // are exactly true, count; admin left out is true, as a page with no mark is)
-  const shown = (row, on, owner, admin = true) => (!row.admin || admin === true) && ((row.when === "advanced" || row.when === "owner") && on === true || row.when === "owner" && owner === true && admin === true);
+  const shown = (row, on, owner, admin = true) => (!row.admin || admin === true) && ((row.when === "advanced" || row.when === "owner" || row.when === "agents") && on === true
+    || row.when === "owner" && owner === true && admin === true || row.when === "agents" && !(owner === true && admin === true));
   // the first view row an address falls under and is not shown: its row, or null
   const closed = (view, on, owner, admin = true) => GATE.find((r) => r.kind === "view" && new RegExp(r.at).test(view) && !shown(r, on, owner, admin)) || null;
-  // the Overview's tab it opens on when its address names none: Agents, or with Advanced off the one tab left, Usage analysis (when this account has it)
-  const home = (on, owner, admin = true) => (shown(GATE.find((r) => r.name === "agents-table"), on, owner, admin) || !shown(GATE.find((r) => r.name === "usage-panel"), on, owner, admin) ? "sessions" : "usage");
   // </gate-table>
 
   // <leave-closed> (the tests run what is between these two markers in node)
@@ -137,15 +139,16 @@
     if (typeof overview !== "undefined") { overview.redraw(); overview.recards(); }   // the table was not drawn while it was out; a lane card has its page's link only with Advanced on
   }
 
-  // the address a closed view is sent to: the chat session's own view, else the Overview (always shown)
+  // the address a closed view with no `to` is sent to: the chat session's own view, else the Overview (which sends on an account that has none)
   function chatAddress() {
     try { if (chatSessionName()) return "#chat"; } catch { /* app.js has not started */ }   // the chat session's chat view: the served page names it before api/chat answers
-    return "#sessions";
+    return "#overview";
   }
   // app.js route(): the pieces of the page in step with the switch, then null to draw `view`, or the address to draw in its place
   function route(view) {
     sync();
-    return closed(view, on(), owner(), admin()) ? chatAddress() : null;
+    const row = closed(view, on(), owner(), admin());
+    return row ? row.to || chatAddress() : null;
   }
 
   // the switch in the menu changed (v3-menu.js saves it with savePrefs, which sets the page's copy at once): the page follows now, and leaves a view that closed
@@ -153,7 +156,7 @@
     if (!e.target || e.target.id !== "v3-advanced") return;
     sync();
     const here = window.SalaAddress.here();
-    if (closed(here, on(), owner(), admin()) || here === "#sessions") window.route();   // app.js: draws what route() above answers; the Overview's own address opens on the tab that is left
+    if (closed(here, on(), owner(), admin())) window.route();   // app.js: draws what route() above answers
   });
 
   // the Search page asks with the scope that holds background agents' messages too (search.py); the page's own request has none until this wrapper adds it
@@ -163,5 +166,5 @@
     return real(input, init);
   };
 
-  window.SalaV3Advanced = { route, fleet, daily: () => !on(), home: () => home(on(), owner(), admin()), gate: GATE };
+  window.SalaV3Advanced = { route, fleet, daily: () => !on(), gate: GATE };
 })();

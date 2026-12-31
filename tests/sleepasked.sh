@@ -284,7 +284,7 @@ SALA_OP_STUCK=off SALA_SLEEP_ASKER_WAIT=5 "$SALA" op --run "$ID" >/dev/null 2>&1
 allasleep $U_SIX && ok "p-six asleep, both sessions" || bad "p-six: $(ls "$SALA_SLEEP_DIR")"
 run sleep --list
 [ "$RC" = 0 ] && has "$OUT" "sala-test-six-main" && has "$OUT" "sala-test-six-eng" && ok "sala sleep --list shows both the front agent (six-main) and the background agent (six-eng)" || bad "list: rc=$RC $OUT"
-[ "$(mval "$DONE/$ID.op" state)" = done ] && ok "state=done" || bad "state: $(mval "$DONE/$ID.op" state)"
+[ "$(mval "$DONE/$ID.op" state)" = "done" ] && ok "state=done" || bad "state: $(mval "$DONE/$ID.op" state)"
 grep -q "put project p-six to sleep" "$POSTS" && ok "the post says it put project p-six to sleep" || bad "post: $(tail -5 "$POSTS")"
 
 echo "== the asker is one of the sleepers: the plan names it, the queue says it sleeps once idle, no line goes into its inbox afterwards"
@@ -330,7 +330,7 @@ oprun
 grep -q "waiting for the asking session, queued again: .*its turn is still running" "$HOME/op-$ID.log" && ok "the operation's log names the turn as what holds it" || bad "log: $(tail -5 "$HOME/op-$ID.log")"
 regstatus lng idle; sleep 4   # past SLEEP_ASKED_SETTLE
 oprun
-[ -f "$DONE/$ID.op" ] && [ "$(mval "$DONE/$ID.op" state)" = done ] && asleep 80 && ! hasclaude lng && ok "the turn ended: the same operation put it to sleep and ended done" || bad "after the turn: $(ls "$OPS" "$DONE" | tr '\n' ' ') $(tail -5 "$HOME/op-$ID.log")"
+[ -f "$DONE/$ID.op" ] && [ "$(mval "$DONE/$ID.op" state)" = "done" ] && asleep 80 && ! hasclaude lng && ok "the turn ended: the same operation put it to sleep and ended done" || bad "after the turn: $(ls "$OPS" "$DONE" | tr '\n' ' ') $(tail -5 "$HOME/op-$ID.log")"
 ! grep "$ID" "$POSTS" | grep -q stuck && ! grep -q "stuck" "$HOME/op-$ID.log" && ok "one success, no stuck anywhere" || bad "stuck: $(grep "$ID" "$POSTS")"
 
 echo "== the asker's own note is kept through the sleep and handed back by the wake"
@@ -371,7 +371,7 @@ oprun
 [ -f "$OPS/$ID.op" ] && [ "$(mval "$OPS/$ID.op" state)" = queued ] && ! asleep 86 && grep -q "scheduled job" "$HOME/op-$ID.log" && ok "the job is still there: queued again, no stuck" || bad "job waits: $(cat "$HOME/op-$ID.log" 2>/dev/null | tail -4)"
 stoprec 86
 oprun
-[ -f "$DONE/$ID.op" ] && [ "$(mval "$DONE/$ID.op" state)" = done ] && asleep 86 && ok "the job is gone (the next turn's record): the same operation put it to sleep" || bad "job gone: $(tail -4 "$HOME/op-$ID.log" 2>/dev/null)"
+[ -f "$DONE/$ID.op" ] && [ "$(mval "$DONE/$ID.op" state)" = "done" ] && asleep 86 && ok "the job is gone (the next turn's record): the same operation put it to sleep" || bad "job gone: $(tail -4 "$HOME/op-$ID.log" 2>/dev/null)"
 
 echo "== still not ready when the window is over: one stuck, naming the blocker"
 mkself ovr 83

@@ -50,7 +50,7 @@ def test_the_manifest_and_the_scripts_name_it_sala(client):
     assert m["name"] == "sala" and m["short_name"] == "sala"
     js = (STATIC / "app.js").read_text()
     # the title starts as the served one, and setTitle, which every view goes through, ends it with the app's name, which is all of it when a view has no name
-    assert "let wantTitle = document.title" in js and 'function setTitle(page) { titled = true; wantTitle = page ? tl("app.tab.title", { page }) : "sala";' in js
+    assert "let wantTitle = document.title" in js and 'if (!TITLE_END) wantTitle = page ? tl("app.tab.title", { page }) : "sala";' in js
     assert 'document.querySelector(\'meta[name="sala-web-version"]\')' in js  # reads the meta the page carries
 
 

@@ -6,7 +6,7 @@
 #   display       a file or label addressed by the tmux name, which is the pane's address (sala rename moves each table)
 #   id now, fix pending    keyed on the name where it should be the id; another change fixes it and deletes the line
 # The page's own map (state.byName) is rebuilt from the sessions on each poll and never stored: a read of it is in-memory, unless it is a typed name (edge) or a label (display).
-sessionref.py:find:edge: the one resolver of a typed ref (id, prefix, name, alias)
+sessionref.py:_find:edge: the one resolver of a typed ref (id, prefix, name, alias)
 sessionref.py:pick:edge: the session a ref names, by id first
 sessionref.py:is_ref:edge: whether a session is the one a ref names, by id first
 outboxcore.py:_session_named:edge: the outbox route's name fallback after the id and the alias
@@ -82,3 +82,4 @@ waiting.js:view:in-memory: reads state.byName for a held message's session
 waiting.js:followRename:edge: the rename the page was told of (old name to new), checked against the rebuilt map
 waiting.js:post:in-memory: reads state.byName for a held message's session
 jobrecords.py:place:in-memory: job names, not sessions: the job records of one answer, grouped by job name
+peers.py:look:edge: the name POST /api/wake of another machine carries, checked against that machine's sleeping sessions

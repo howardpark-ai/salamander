@@ -15,3 +15,10 @@ declare var SalaEarly: any, SalaFont: any;
 
 // The vendored libraries (static/vendor/).
 declare var cm6Composer: any, DOMPurify: any, marked: any, markedCjkFriendly: any;
+
+// What static/address.js reads of a request beside fetch's own fields: `poll` comes round by itself and is never held, `waiting` says
+// where "Opening" is shown while the request is kept.
+interface RequestInit {
+  poll?: boolean;
+  waiting?: (on: boolean) => void;
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""contrib/member/spend-stop.py: the daily model-spend stop of a --node member VM (README.md, "A daily spend stop").
+"""contrib/member/spend-stop.py: the daily model-spend stop of a member VM (README.md, "A daily spend stop").
 
 Claude Code runs it as a hook. It adds up what this user's transcripts say was spent since the day started, at list price (lib/jobwall.py's
 table), and at the limit, or when it cannot tell, refuses the next model use with a reason and logs a line. Under the limit it says nothing.

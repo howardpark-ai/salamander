@@ -62,7 +62,7 @@ if a[:2] == ["post", "job"]:
     open(os.path.join(T, "job.pass"), "a").write("set\n" if os.environ.get("STACKSHOT_CLIENT_PASS") else "none\n")
     open(os.path.join(T, "job.config"), "a").write((os.environ.get("STACKSHOT_CONFIG") or "-") + "\n")
     verb, name, rest = a[2], a[3], a[4:]
-    known = {"--class", "--trigger", "--job-board", "--runs-as", "--schedule", "--description", "--lane", "--project", "--repo", "--script", "--args", "--scope", "--sign-in", "--archived"} if verb == "put" else {"--machine"}
+    known = {"--class", "--trigger", "--job-board", "--runs-as", "--schedule", "--description", "--lane", "--project", "--repo", "--script", "--args", "--scope", "--sign-in", "--archived", "--machine"} if verb == "put" else {"--machine"}
     if verb not in ("put", "remove") or len(rest) % 2 or any(f not in known for f in rest[::2]): die("usage: client.py post job put <name> …")
     opt = dict(zip(rest[::2], rest[1::2]))
     if os.path.exists(os.path.join(T, "job.fail")): die("stackshot: job not %s [0] refused (test)" % ("recorded" if verb == "put" else "removed"))
@@ -323,9 +323,40 @@ out=$(SALA_JOB_SYSTEMCTL=$T/bin/systemctl-disable-unlinks $S job remove unlinker
     && ok "remove survives a disable that already removed the link, deletes the repo copies, runs reset-failed" || bad "remove after a disable that unlinks (exit $rc): $out; ctl: $(cat "$T/ctl.log")"
 $S job remove pyjob > /dev/null 2>&1; rm -rf "$T/hub/units"; rm -f "$T/u"/* "$T/s"/*
 
+# ---- add --existing / --off: the repo already holds the unit files; a timer left off ------------------------------------------------
+argv_of() { grep -P "^post\tjob\t$1\t$2(\t|$)" "$T/client.log" | tr '\t' '|'; }
+export SALA_JOB_RECORD=on   # tests/lib.sh turns records off; these cases read the record calls
+EX=$T/hub/units/moved/systemd; mkdir -p "$EX"
+printf '[Unit]\nDescription=moved job\nX-Model-Lane=none\nX-Project=projects/example\n\n[Service]\nType=oneshot\nExecStart=%s\n' "$T/hub/scripts/job.sh" > "$EX/moved.service"
+printf '[Timer]\nOnCalendar=daily\n\n[Install]\nWantedBy=timers.target\n' > "$EX/moved.timer"
+before=$(cat "$EX/moved.service" "$EX/moved.timer"); ln -s "$EX/moved.timer" "$T/u/moved.timer"
+refused "a taken name whose units the repo holds names --existing" 1 "\`--existing\` installs them" moved "${ADD[@]}" --class server
+refused "--existing with a flag the unit files answer" 2 "leave --lane out" moved --repo hub --existing --lane none
+refused "--existing with no unit files" 1 "nothere.service is not there" nothere --repo hub --existing
+refused "--off for a system job" 2 "for user-scope jobs" sysoff "${ADD[@]}" --scope system --off
+ln -s "$T/hub/scripts/job.sh" "$T/u/moved.service"
+refused "--existing over a link to something else" 1 "is not a link to" moved --repo hub --existing
+rm "$T/u/moved.service"; : > "$T/ctl.log"; : > "$T/client.log"
+printf 'moved\telsewhere\n' >> "$T/job.records"
+out=$($S job add moved --repo hub --existing --off 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(readlink "$T/u/moved.service")" = "$EX/moved.service" ] && [ "$(cat "$EX/moved.service" "$EX/moved.timer")" = "$before" ] && ok "add --existing: links what is missing and rewrites no unit file" || bad "add --existing (exit $rc): $out"
+[ "$(cat "$T/ctl.log")" = "--user daemon-reload
+--user enable moved.timer
+--user stop moved.timer" ] && [ -f "$SALA_STATE_DIR/job-off/moved" ] && [ -f "$T/u/moved.timer.d/sala-job-off.conf" ] && ok "add --off: enabled, never started, held off as \`job off\` does" || bad "add --off: $(cat "$T/ctl.log"); $out"
+[ "$(argv_of put moved)" = "post|job|put|moved|--machine|$(hostname -s)|--archived|no" ] && ok "add --existing without --class only adds this machine to the record" || bad "existing record: $(argv_of put moved)"
+: > "$T/ctl.log"; out=$($S job add moved --repo hub --existing 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q -e '--now' -e ' start ' "$T/ctl.log" && case "$out" in *"left it off"*) true;; *) false;; esac && ok "add --existing again: a job switched off here stays off" || bad "existing while off (exit $rc): $out; $(cat "$T/ctl.log")"
+: > "$T/ctl.log"; $S job on moved >/dev/null 2>&1 && grep -qx -- '--user start moved.timer' "$T/ctl.log" && [ ! -e "$SALA_STATE_DIR/job-off/moved" ] && ok "job on starts a job added with --off" || bad "job on after --off: $(cat "$T/ctl.log")"
+: > "$T/ctl.log"; : > "$T/client.log"; out=$($S job add moved --repo hub --existing --class server 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qx -- '--user enable --now moved.timer' "$T/ctl.log" && case "$(argv_of put moved)" in *"|--trigger|repeating|--description|moved job|--lane|none|--project|projects/example|"*"|--script|$T/hub/scripts/job.sh|--scope|user|--schedule|OnCalendar=daily|--class|server|--archived|no") true;; *) false;; esac \
+    && ok "add --existing --class: enable --now, and the record is read from the unit files" || bad "existing with class (exit $rc): $(argv_of put moved); $out"
+out=$($S job add offnew "${ADD[@]}" --class server --off 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -f "$SALA_STATE_DIR/job-off/offnew" ] && ! grep -q -- '--now offnew' "$T/ctl.log" && case "$out" in *"left it off"*"to commit"*) true;; *) false;; esac && ok "add --off on a new job: written, enabled, left off" || bad "new --off (exit $rc): $out"
+$S job on offnew >/dev/null 2>&1   # leaves no drop-in folder in the user unit folder
+export SALA_JOB_RECORD=off
+
 # ---- the job's record on the board server: add writes it, remove takes it away ------------------------------------------------------
 HOSTN=$(python3 -c 'import socket; print(socket.gethostname().split(".")[0].lower())')
-argv_of() { grep -P "^post\tjob\t$1\t$2(\t|$)" "$T/client.log" | tr '\t' '|'; }
 : > "$T/client.log"
 out=$($S job add quiet "${ADD[@]}" --class server 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$(argv_of put quiet)$(argv_of remove quiet)" ] && $S job remove quiet >/dev/null 2>&1 && [ ! -s "$T/client.log" ] \

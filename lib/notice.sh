@@ -16,7 +16,12 @@ usage: sala notice add "<text>" --from <sender> [--until <when>]     (-h, --help
   list    the active notices, one line each: id, sender, how many live sessions are still due, and the text cut at 60 characters
           (with "…"). --full: two lines each as before, with when it was written and expires, how many sessions had it (or started
           after it) and the whole text. --json: every field, whole.
-  drop    withdraws a notice: a session not yet reached never gets it.
+  drop    withdraws a notice: a session not yet reached never gets it (a line already sent to a VM is not taken back).
+  With SALA_NOTICE_VMS set, add also sends the line as a message to every live session of those VMs, whose own sala does not
+  see this machine's notices; it starts a turn there. Only a call from a Claude session in a tmux session listed in
+  SALA_NOTICE_VMS_FROM sends (--from does not count; empty: nobody); any other posts here only, says so
+  and exits as usual. Both settings are read from the config file, not the environment. A VM or session it could not
+  reach is named, and add exits 3 (the notice stays posted here).
   Delivery needs the hooks `hook post-tool` (PostToolUse, already registered) and `hook prompt` (UserPromptSubmit; docs/notices-and-hooks.md,
   "Telling every session something"). Notices live in $SALA_STATE_DIR/notices.tsv;
   a notice every live session has had or skipped is dropped after a day; otherwise it expires at --until (default 7 days). Pruning runs on add, list, drop and a watch tick.
@@ -30,7 +35,19 @@ case "${1:-}" in
         case "${1:-}" in -h|--help|help) notice_usage; exit 0 ;; esac   # never the text of a notice: "sala notice add --help" once posted "--help" to every session
         _o=$(_notice_py add "$@") || exit $?
         IFS=$'\t' read -r _id _until _reach <<< "$_o"
-        echo "✓ notice $_id added, expires $(local_human "$_until"); it reaches $_reach live session$([ "$_reach" = 1 ] || echo s) at their next turn (sala notice list; sala notice drop $_id)" ;;
+        echo "✓ notice $_id added, expires $(local_human "$_until"); it reaches $_reach live session$([ "$_reach" = 1 ] || echo s) at their next turn (sala notice list; sala notice drop $_id)"
+        if [ -n "$SALA_NOTICE_VMS" ]; then   # the VMs that run their own sala (lib/noticerelay.py); exit 3 = posted here, not sent everywhere
+            _who=$(spawn_caller)   # the calling pane's tmux session, by process ancestry: never --from or TMUX_PANE
+            if [[ -n $_who && $_who != *[[:space:]]* && " ${SALA_NOTICE_VMS_FROM//[$'\t\n']/ } " == *" $_who "* ]]; then
+                SALA_NOTICE_VMS="$SALA_NOTICE_VMS" SALA_NOTICE_CLIENT="$(stackshot_client)" \
+                    SALA_STATE_DIR="$SALA_STATE_DIR" \
+                    python3 -I -S "$SALA_ROOT/lib/noticerelay.py" "$_id" "$(local_human "$_until")" \
+                    || { echo "✗ notice $_id is posted on this machine; do not add it again." \
+                             "Tell the sessions not sent to with a message" >&2; exit 3; }
+            else
+                echo "VM sessions did not get it: only a session listed in SALA_NOTICE_VMS_FROM sends to them"
+            fi
+        fi ;;
     list)
         shift
         _full=0

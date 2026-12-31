@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,9 @@ os.environ["SALA_STACKSHOT_PASS"] = "off"   # the form calls take no pass in the
 os.environ.pop("SALA_SHELL_SESSION", None)
 os.environ["SALA_WEB_SAID_VOUCH"] = "off"   # the app's said-vouch task posts nothing in the tests (vouch.py); test_vouch.py runs the class against a stand-in
 os.environ["SALA_WEB_PROJECTS_CMD"] = "false"   # the New session form's project record is not asked of a real stackshot: it "does not answer" and the pages checkout is scanned; test_pages_record.py gives its own stub
+# No test server or `sala` run asks a real board for its roster: each has a fresh state folder, so nothing is kept.
+os.environ["SALA_WEB_ROSTER_CMD"] = "false"
+os.environ["SALA_RECORD_LIVE"] = "off"
 os.environ["SALA_TZ"] = "Asia/Dubai"
 # The scopes are a setting (scopes.py): stackshot's own file under XDG_CONFIG_HOME first, then SALA_SCOPES. Not this box's stackshot
 # file, so an empty config home that is removed when the run ends; the scope names the older tests were written against ("example
@@ -368,6 +372,36 @@ PROFILE_MARK = "sala-test-profile"   # a file in each folder made here, written 
 PROFILE_YOUNG = 60   # seconds: a folder this new may not be locked yet
 
 
+def group_running(pgid: int) -> bool:
+    """Whether a process of this group still runs (a zombie does not). Reads /proc: False without it."""
+    for stat in glob.iglob("/proc/[0-9]*/stat"):
+        try:
+            state, _, group = Path(stat).read_text(errors="replace").rsplit(")", 1)[1].split()[:3]
+        except OSError:   # it ended while being read
+            continue
+        if int(group) == pgid and state not in "ZX":
+            return True
+    return False
+
+
+def end_group(pgid: int, grace: float) -> None:
+    """Wait up to `grace` seconds for a browser's process group to end, then kill what is left and wait as long again.
+    Chromium's child processes outlive its main one for a moment and go on writing into the profile."""
+    for kill in (False, True):
+        if kill:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                return
+        end = time.time() + grace
+        while group_running(pgid):
+            if time.time() >= end:
+                break
+            time.sleep(0.05)
+        else:
+            return
+
+
 def _sweep_profiles() -> None:
     """Remove the profile folders made here that no live test process holds locked."""
     for d in Path(tempfile.gettempdir()).glob(PROFILE_PREFIX + "*"):
@@ -468,13 +502,18 @@ class CDP:
         # A small python puts the pipe ends on 3 and 4 and execs chromium: pass_fds alone leaves them at whatever
         # numbers the parent had free (under pytest, 8 and 11), a sh redirection cannot name a two-digit fd (dash:
         # "Bad fd number"), and os.dup makes non-inheritable fds (PEP 446), so 3 and 4 are made inheritable by hand.
-        wrap = ("import os, sys; a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2])); os.dup2(a, 3); os.dup2(b, 4); "
+        # Chromium exits when the pipe closes, which a forked child of the run can prevent and a hung browser never
+        # sees: on Linux the kernel also kills it when this process dies (PR_SET_PDEATHSIG; it follows the launching
+        # thread, so launch from one that lasts).
+        wrap = ("import ctypes, os, signal, sys; "
+                "sys.platform == 'linux' and ctypes.CDLL(None).prctl(1, signal.SIGKILL); "
+                "a = os.dup(int(sys.argv[1])); b = os.dup(int(sys.argv[2])); os.dup2(a, 3); os.dup2(b, 4); "
                 "os.set_inheritable(3, True); os.set_inheritable(4, True); os.execv(sys.argv[3], sys.argv[3:])")
         self.w, self.r = os.fdopen(w_in, "wb", 0), os.fdopen(r_out, "rb", 0)
         try:
             self.p = subprocess.Popen([sys.executable, "-c", wrap, str(r_in), str(w_out), *args],
                                       pass_fds=(r_in, w_out), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL)
+                                      stderr=subprocess.DEVNULL, start_new_session=True)   # its own group: end_group
         finally:
             os.close(r_in)
             os.close(w_out)
@@ -685,6 +724,8 @@ class CDP:
         finally:
             self.w.close()
             self.r.close()
+            if self.p is not None:
+                end_group(self.p.pid, self.KILL_WAIT)   # first: a child still writing keeps the folder
             shutil.rmtree(self.profile, ignore_errors=True)
             os.close(self.profile_lock)
             self.profile_lock = None

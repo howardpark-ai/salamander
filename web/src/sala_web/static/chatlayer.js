@@ -149,6 +149,7 @@ window.SalaThreadLayer = (() => {
     if (!first || st.name !== null) return;
     wire();
     st.name = first.session; st.early = true;
+    SalaHost.now = SalaHost.hostOf(first.session); SalaHost.nowName = SalaHost.bare(first.session);   // its pictures come from that machine
     $("#chat").dataset.thread = first.session;   // whose thread this is while no session is selected (v3-names.js names its lines by it)
     document.body.classList.add("chat-layer", "chat-early");
     chatSync();   // the chat view's layout and strip (body.chat-session)

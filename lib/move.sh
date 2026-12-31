@@ -216,6 +216,8 @@ mv_run() {  # <name> <machine> <dry>
     row=$(ledger_row "$name"); [ -n "$row" ] || refuse "not in the pane map"
     IFS=$'\t' read -r _ uuid _ cwd <<< "$row"
     [ -n "$uuid" ] && [ -d "$cwd" ] || refuse "its pane-map row has no conversation or its folder '$cwd' is gone"
+    why=$(mv_py stays --name "$name" --uuid "$uuid" --sessions "$SALA_SESSIONS_FILE" 2>&1) || refuse "${why##*$'\n'}"
+    [ -z "$why" ] || echo "ℹ $why"
     why=$(mv_busy_why "$name" "$uuid") && refuse "$why"
     why=$(mv_held_why "$name") && refuse "$why"
     mv_record "$name" || refuse "$R_WHY"
@@ -296,7 +298,7 @@ mv_forward() {  # <name>: the record names the destination. Finish there, then d
     fi
     if [ -n "$(ledger_row "$name")" ]; then ledger_write retire "$name" || die "'$name': moved, but its pane-map row here stays: salamander move --settle $name"; fi
     mv_marked_other "$MVJ_UUID" "$name" || sleeping_clear "$MVJ_UUID"   # another name's mark: renamed there and moved back before this settle
-    lane_drop "$name" || true; model_drop "$name" || true
+    lane_drop "$name" || true; model_drop "$name" || true; alert_job_drop "$name" || true
     # its registry row stays here, retired; the mark is what lets the session come back under it (movebundle.py, class Here)
     ! sessions_on || ( flock -w 30 6 || exit 1; sessions_py left "$name" "$MVJ_UUID" "$MVJ_XFER" ) 6>>"$SALA_SIDECAR.lock" || die "'$name': moved, but its registry row here could not be marked: salamander move --settle $name"
     if [ -d "$MV_OUT/$name/aside" ]; then   # the only copy left here: the folder is not removed until it is kept

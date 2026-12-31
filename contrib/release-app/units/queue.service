@@ -1,0 +1,12 @@
+[Unit]
+Description=Queue the ready pull requests of @REPO@ for release (dry run while @LIVEVAR@=no)
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=@LIVEVAR@=no
+ExecStartPre=/usr/bin/python3 -E -s -B @ROOT@/contrib/release-app/installation.py check --repo @REPO@
+ExecStart=/usr/bin/python3 -I -S @ROOT@/lib/jobrun.py run %n -- @PICKER@ --only @REPO@
+TimeoutStartSec=110min
+ExecStopPost=-@ROOT@/bin/salamander job alert ok %n

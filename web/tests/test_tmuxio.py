@@ -482,3 +482,89 @@ def test_overlay_ignores_a_numbered_message_above_a_box_and_a_footer_quoted_high
 
 def test_overlay_footer_on_a_narrow_pane_runs_onto_two_lines():
     assert tmuxio.overlay("\n".join(["  Search prompts", "  ctrl+s to change scope · Esc", "  to cancel", ""])) is True
+
+
+LONG_TITLES = [
+    "Invented title: tidy the orchard ledger and recount every basket before the autumn fair opens",
+    "\uac00\uc0c1\uc758 \uc81c\ubaa9 \uacfc\uc218\uc6d0 \uc7a5\ubd80\ub97c \uc815\ub9ac\ud558\uace0 "
+    "\uac00\uc744 \uc7a5\ud130 \uc804\uc5d0 \ubc14\uad6c\ub2c8\ub97c \ub2e4\uc2dc \uc138\uae30 "
+    "\uadf8\ub9ac\uace0 \uacb0\uacfc\ub97c \ubcbd\uc5d0 \ubd99\uc774\uae30 \uae4c\uc9c0",
+]
+
+
+def _titled_box(top: str, bottom: str = "─" * 60, prompt: str = "❯\u00a0") -> str:
+    return "\n".join(["● old output", top, prompt, bottom, "  esc to interrupt"])
+
+
+@pytest.mark.parametrize("title", LONG_TITLES, ids=["english", "korean"])
+@pytest.mark.parametrize("lead", [3, 8, 70])
+def test_a_box_under_a_long_session_title_is_found_at_any_width(title, lead):
+    top = "─" * lead + f" {title} ──"
+    assert tmuxio.input_box(_titled_box(top)) == ("empty", "")
+    assert tmuxio.input_box(_titled_box(top, prompt="❯ typed")) == ("text", "typed")
+    queued = "❯\u00a0\x1b[2mPress up to edit queued messages\x1b[0m"
+    assert tmuxio.input_box(_titled_box(top, prompt=queued))[0] == "empty"
+    assert tmuxio.shell_mode(_titled_box(top, prompt="! ls"))
+    assert tmuxio.count_chips(_titled_box(top, prompt="❯ [Image #1]")) == 1
+
+
+@pytest.mark.parametrize("cap", [
+    "\n".join(["─── " + LONG_TITLES[0] + " ──", "plain output", "─" * 60]),  # no prompt line under it
+    # output, not the box's rows
+    "\n".join(["─── " + LONG_TITLES[0] + " ──", "❯ an earlier prompt", "● a reply", "─" * 60]),
+    "\n".join(["─── " + LONG_TITLES[0] + " ──", "❯ ", "  footer"]),  # nothing closes it
+    "\n".join(["  ─── " + LONG_TITLES[0] + " ──", "❯ ", "─" * 60]),  # an indented output line
+], ids=["no-prompt", "output-inside", "no-bottom", "indented"])
+def test_a_long_labelled_line_anywhere_else_is_not_a_rule(cap):
+    assert tmuxio.input_box(cap) == ("missing", "")
+
+
+@pytest.mark.parametrize("esc", ["Esc to cancel", "esc to cancel"])
+def test_a_question_with_a_rule_under_its_options_is_a_card_by_its_footer(esc):
+    """The last option of a question stands under a rule, so only the footer says a dialog is open; Claude Code 2.1.358
+    writes footers in lower case."""
+    rule = "─" * 60
+    screen = (f"{rule}\n ☐ Pick\n\nWhich one?\n\n❯ 1. Alpha\n  2. Beta\n  3. Type something.\n{rule}\n"
+              f"  4. Chat about this\n\nEnter to select · ↑/↓ to navigate · {esc}\n")
+    got = tmuxio.card(screen, vm=True)
+    assert got and [o["label"] for o in got["options"]][:2] == ["Alpha", "Beta"], got
+    # a session of this machine is read by the capitalised footer alone
+    assert (tmuxio.card(screen) is not None) == esc.startswith("E")
+
+
+@pytest.mark.parametrize("name",["ada", "a session title with many words that leaves a short rule"])
+@pytest.mark.parametrize("footer", ["tab to amend · esc to cancel", "Esc to cancel · Tab to amend · ctrl+e to explain"])
+def test_a_named_session_s_permission_dialog_is_a_card(name, footer):
+    """Claude Code 2.1.358 draws a named session's name in a rule under a permission dialog: no prompt box is there."""
+    rule = "─" * 60
+    screen = (f"● Removing scratch\n\n{rule}\n Bash command\n\n   rm -r ./scratch\n\n Do you want to proceed?\n"
+              f" ❯ 1. Yes\n   2. No\n\n {footer}\n{'─' * 12} {name} ─\n\n")
+    got = tmuxio.card(screen, vm=True)
+    assert got and [o["label"] for o in got["options"]] == ["Yes", "No"], got
+
+
+def test_a_titled_rule_under_a_dialog_is_looked_past_for_a_vm_alone():
+    screen = f"{'─' * 60}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n{'─' * 12} ada ─\n"
+    assert tmuxio.overlay(screen, vm=True)
+    assert not tmuxio.overlay(screen)
+    assert tmuxio.card(screen) is None
+
+
+@pytest.mark.parametrize("top",["─" * 60, "─" * 40 + " ada ──"], ids=["plain-top", "titled-top"])
+@pytest.mark.parametrize("bottom", ["─" * 60, "─" * 40 + " ada ──",
+                                    "──── a session title with many words that leaves a short rule ─"],
+                         ids=["plain-bottom", "named-bottom", "long-title-bottom"])
+@pytest.mark.parametrize("draft", ["❯ 1. fix this", "❯ 1. fix this\n  2. then that"], ids=["one-line", "two-lines"])
+def test_a_numbered_draft_in_a_prompt_box_with_a_blank_footer_is_no_dialog(top, bottom, draft):
+    """A rule that closes the screen is the prompt box's own bottom rule when no dialog footer stands above it: a card
+    here would let a tap type a digit into the session."""
+    screen = f"● Done.\n\n{top}\n{draft}\n{bottom}\n\n\n"
+    assert not tmuxio.overlay(screen, vm=True)
+    assert tmuxio.card(screen, vm=True) is None
+
+
+@pytest.mark.parametrize("footer", ["", "  ? for shortcuts"], ids=["blank", "hint"])
+def test_a_draft_that_ends_in_a_footer_s_words_is_no_overlay(footer):
+    rule = "─" * 60
+    screen = f"● Done.\n\n{rule}\n❯ 1. press esc to cancel\n{'─' * 40} ada ──\n{footer}\n"
+    assert not tmuxio.overlay(screen, vm=True)

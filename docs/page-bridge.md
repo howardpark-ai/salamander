@@ -8,7 +8,7 @@ The app lives in another repository, where a file of the same name for the app's
 
 The app's WebView adds ` salaapp/<version>` to its user agent.
 `static/v3.js` and `clientkind.py` read the version with `\bsalaapp\/([0-9][0-9A-Za-z.\-+]*)` and keep its first 24 characters.
-`static/address.js` looks for `salaapp/` alone, with or without a version.
+`static/address.js` and `static/app.js` look for `salaapp/` alone, with or without a version; `app.js` keeps Android's Back stack for it.
 `clientkind.py` searches only the first 200 characters when it says which client a request came from, which `account.py`, `signin_check.py` and `routes_outbox.py` ask.
 Its `is_app` searches the whole text, and `applinks.py` uses it to give the app's page `data-boards`.
 

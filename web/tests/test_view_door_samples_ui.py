@@ -67,7 +67,7 @@ def sees(browser, selector: str, words: str, timeout: float = 30.0) -> None:
 @ADVANCED
 @pytest.mark.parametrize("size", WIDTHS, ids=IDS)
 def test_the_bedrock_key_card_and_its_chip(door, browser, size):
-    open_at(browser, f"{door}/#sessions", size)
+    open_at(browser, f"{door}/#overview", size)
     if size[0] <= 760:
         sees(browser, "#q-chips .q-chip", "SAMPLE key")
         browser.evaluate("document.getElementById('q-strip').click(); ''")
@@ -78,10 +78,10 @@ def test_the_bedrock_key_card_and_its_chip(door, browser, size):
 @ADVANCED
 @pytest.mark.parametrize("size", WIDTHS, ids=IDS)
 def test_the_cards_of_a_session(door, browser, size):
-    """The choice card, the login card and the usage-limit card. The last two have only the page's own words: the door marks them."""
+    """The login and usage-limit cards have only the page's own words: the door marks them.
+    The question card is not sampled: the door reads it."""
     open_at(browser, f"{door}/#s={NAME}", size)
     browser.wait_ready(CHAT_READY)
-    sees(browser, ".q-card", "SAMPLE question")
     assert wait_for(browser, "[...document.querySelectorAll('.q-card.lc-card')].filter((n) => n.getClientRects().length && getComputedStyle(n, '::after').content === '\"SAMPLE\"').length === 2", 30.0), \
         browser.evaluate("[...document.querySelectorAll('.q-card')].map((n) => n.className + ': ' + n.textContent.slice(0, 80))")
 
@@ -145,7 +145,7 @@ def test_the_profile_sheet(door, browser, size, monkeypatch):
 
 @ADVANCED
 def test_the_saved_color_combinations(door, browser):
-    open_at(browser, f"{door}/#sessions", (1280, 800))
+    open_at(browser, f"{door}/#overview", (1280, 800))
     assert wait_for(browser, "!!document.getElementById('ct-btn')", 30.0)
     browser.evaluate("document.getElementById('ct-btn').click(); ''")
     assert wait_for(browser, "(document.getElementById('ct-saved')?.textContent || '').includes('SAMPLE combo one')", 30.0)

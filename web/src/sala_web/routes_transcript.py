@@ -1,5 +1,6 @@
 """The transcript and stream routes, moved out of app.py's create_app: a session's conversation pages (GET /api/s/{pid}/transcript and the sleeping
-session's /api/sleeping/{name}/transcript) and its live event stream (GET /api/s/{pid}/stream).
+session's /api/sleeping/{name}/transcript, a retired one's /api/retired/{ref}/transcript)
+and its live event stream (GET /api/s/{pid}/stream).
 
 `routes(st, settings, _session, _own_pane, page_versions)` takes the shared state as `st`, the settings, and three helpers of create_app that
 other groups use too, so they stay there: the session named by a request's pid, the own-pane check and the page build versions.
@@ -20,7 +21,9 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from . import chatkeep as CK
+from . import movedaway as MA
 from . import outbox as OB
+from . import retired as RT
 from . import sessions as S
 from . import tmuxio as T
 from . import transcript as TR
@@ -221,9 +224,62 @@ def routes(st, settings, _session, _own_pane, page_versions, still=None) -> list
             return _err(404, "no sleeping session with that name")
         sleepers = await run_in_threadpool(lambda: S.read_sleeping_sessions(settings, S.read_live_sessions(settings)))
         s = next((x for x in sleepers if x.session_id == name), None) or next((x for x in sleepers if x.name == name), None)   # the conversation id first: it outlives a rename
-        if s is None:
+        if s is None or await run_in_threadpool(MA.runs_in, settings, s) is not None:   # one that runs in a VM is read there
             return _err(404, "no sleeping session with that name")
         return await _transcript_reply(request, s)
+
+    def retired_conversations(ref: str) -> tuple[dict, list[tuple[str, Path]]] | None:
+        """The retired session `ref` names and its conversations that have a file, the newest first; None for an
+        unknown ref and for one that names a live or sleeping session, whose conversations are never read here."""
+        rows = RT.rows(settings.sala_state_dir)
+        row = SR.find(rows, ref)
+        if row is None or row.get("state") != "retired":
+            return None
+        live = S.read_live_sessions(settings)
+        running = [*live, *S.read_sleeping_sessions(settings, live)]
+        if SR.pick(running, ref) or SR.pick(running, row["id"]):
+            return None
+        taken = {s.session_id for s in running}
+        taken |= {c for r in rows if r.get("state") != "retired" for c in RT.conversations(r)}
+        cwd = str(row.get("cwd") or "")
+        return row, [(c, path) for c in RT.conversations(row) if c not in taken
+                     and (path := RT.conversation_file(settings.sala_state_dir, settings.projects_dir, cwd, c))]
+
+    async def get_retired_transcript(request: Request) -> Response:
+        """A retired session's conversation, read-only: the sleeper route's JSON with ?n and ?before. ?conv=<i> picks
+        one of its conversations, 0 (the default) the newest, or a conversation's id (a Search hit's); "chats" says
+        how many have a file, and with none: {"messages": [], "path": null}."""
+        got = await run_in_threadpool(retired_conversations, request.path_params["ref"])
+        if got is None:
+            return _err(404, "no retired session with that name")
+        row, talks = got
+        asked = request.query_params.get("conv", "0")
+        try:
+            if RT.CONVERSATION_ID.fullmatch(asked):
+                conv = next((i for i, (c, _) in enumerate(talks) if c == asked), -1)
+            else:
+                conv = int(asked)
+            n = max(1, min(int(request.query_params.get("n", TAIL_N)), 2000))
+        except ValueError:
+            return _err(400, "conv and n are integers")
+        if not 0 <= conv < max(1, len(talks)):
+            return _err(404, "no such conversation")
+        cid, path = talks[conv] if talks else (None, None)
+        session = {"name": row.get("name"), "sessionId": cid, "agentId": row["id"], "project": row.get("project")}
+        head = {"session": {**session, "retired_at": row.get("retired_at")}, "chats": len(talks), "conv": conv}
+        if path is None or cid is None:
+            return JSONResponse({**head, "messages": [], "offset": 0, "path": None, "before": 0, "start": True})
+        before = request.query_params.get("before")
+        if before is None:
+            msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, cid, n)
+            page = {"messages": OB.tap_view(msgs), "offset": off, "path": str(path), "before": cursor}
+            return JSONResponse({**head, **page, "start": cursor == 0})
+        try:
+            msgs, cursor, at_start = await run_in_threadpool(TR.read_before, path, cid, before, n)
+        except TR.BadCursor as e:
+            return _err(400, str(e))
+        page = {"messages": OB.tap_view(msgs), "path": str(path), "before": cursor}
+        return JSONResponse({**head, **page, "start": at_start})
 
     async def _transcript_reply(request: Request, s: S.Session) -> Response:
         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
@@ -328,5 +384,6 @@ def routes(st, settings, _session, _own_pane, page_versions, still=None) -> list
     return [
         Route("/api/s/{pid:int}/transcript", get_transcript),
         Route("/api/sleeping/{name}/transcript", get_sleeper_transcript),
+        Route("/api/retired/{ref}/transcript", get_retired_transcript),
         Route("/api/s/{pid:int}/stream", stream),
     ]

@@ -1,7 +1,7 @@
 ## Install as an app
 
 Status: moved from the README as it was; not re-checked against the code.
-Tests: `test_installable.py`
+Tests: `test_installable.py`, `test_stackshot_titles.py`
 
 The page is an installable web app (on Android Chrome it installs as an app, not as a shortcut). What makes it one:
 
@@ -38,6 +38,8 @@ The page is an installable web app (on Android Chrome it installs as an app, not
   and `#main` padded by `env(safe-area-inset-*)` in `style.css`; `<meta name="color-scheme" content="light dark">`
   and `html, body { background: var(--bg) }`, so nothing light shows behind the dark page before its stylesheet
   lands, behind an overscroll or while the keyboard resizes the view.
+
+**On stackshot's address** ([*Hosts*](hosts.md), *The name of the site*) the manifest's `name` and `short_name` are `stackshot` and its icons are stackshot's, and the `/sw.js` served there puts stackshot's name and icon on notifications. The naming leaves `id`, `start_url` and `scope` as they would otherwise be (with the pages at the root of the address, *Hosts* says what they are).
 
 Chrome's installability criteria it meets: a manifest with a name, icons of 192 and 512 (one maskable), a start URL
 inside the scope, standalone display, and served over https (a proxy in front). (A worker with a fetch handler was once part of

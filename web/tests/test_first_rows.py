@@ -1,4 +1,4 @@
-"""The pages of /overview and /jobs carry the code that draws their first rows, never the rows (first_rows.py): the code reads the same API as the app, so the
+"""The pages of /agents and /jobs carry the code that draws their first rows, never the rows (first_rows.py): the code reads the same API as the app, so the
 rows go to who the API answers. No browser; all names and addresses are invented (example.test)."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from sala_web import first_rows
 from sala_web.app import STATIC
 from test_access import HEADER, OTHER, OWNER, configure, env  # noqa: F401  (env is a fixture)
 
-PAGES = ["/overview", "/jobs"]
+PAGES = ["/agents", "/jobs"]
 READS = ["/api/config", "/api/prefs", "/api/lane-names", "/api/overview?cached=1", "/api/jobs"]   # what first-rows.js draws from
 
 
@@ -29,7 +29,7 @@ def get(env, path, who=OWNER, **headers):
 def test_the_owner_s_page_draws_rows_from_the_api_and_holds_none_and_anyone_else_gets_neither(env, path):
     configure(env)
     save_prefs(env, v3Advanced=True, laneOrder=["marker-lane"])
-    view = path[1:]
+    view = "overview" if path == "/agents" else path[1:]   # the sessions table's rows keep the name "overview"
     page = get(env, path)
     assert page.status_code == 200 and f'data-first-rows="{view}"' in page.text
     for name in first_rows.SCRIPTS[view]:

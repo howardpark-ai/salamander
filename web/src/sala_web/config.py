@@ -10,12 +10,29 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import sentimages as SI
+
+
+# the views whose data a server may not hold yet: one word a view, so they come back one by one
+MOVING_WORDS = ("schedules", "lanes", "harness", "oplog", "quota", "usage", "spend", "graphs", "jobs")
+_unknown_moving: set[str] = set()
+
+
+def views_moving(value: str) -> frozenset[str]:
+    """SALA_VIEWS_MOVING's words (commas or spaces between them); an unknown one is logged once and ignored."""
+    found = [w for w in re.split(r"[\s,]+", value.lower()) if w]
+    for w in found:
+        if w not in MOVING_WORDS and w not in _unknown_moving:
+            _unknown_moving.add(w)
+            logging.getLogger("sala_web.config").warning(
+                "SALA_VIEWS_MOVING: unknown word %r ignored (known: %s)", w[:40], " ".join(MOVING_WORDS))
+    return frozenset(w for w in found if w in MOVING_WORDS)
 
 
 def card_on(name: str) -> bool:
@@ -64,6 +81,14 @@ def path_prefix() -> str:
         return per_request
     v = sala_setting("SALA_WEB_PATH_PREFIX").strip().strip("/")
     return "/" + v if v and PREFIX_RE.fullmatch(v) else ""
+
+
+def on_stackshot() -> bool:
+    """Whether the request is served as part of stackshot's address, which chooses the page's title ending and tab icon,
+    and the installed app's and its notifications' name and icons (pagetitle.py), and nothing else:
+    a trusted proxy sent the prefix with it, or the settings put sala under a path prefix beside a board
+    (web/docs/spec/hosts.md)."""
+    return _request_prefix.get() is not None or bool(path_prefix() and board_url())
 
 
 def prefix_or(default: str) -> str:
@@ -436,6 +461,16 @@ def _web_setting(name: str) -> str:
     return os.environ.get(name) or sala_setting(name)
 
 
+def board_items_period(default: float) -> float:
+    """SALA_WEB_BOARD_ITEMS_PERIOD (environment, else sala's config file): the seconds between two rounds of board item
+    reads (board.py). `default` when it is unset or not a number of at least 60."""
+    try:
+        v = float(_web_setting("SALA_WEB_BOARD_ITEMS_PERIOD"))
+    except ValueError:
+        return default
+    return v if v >= 60 else default
+
+
 def _optional_path(name: str) -> Path | None:
     v = os.environ.get(name, "").strip()
     return Path(v) if v else None
@@ -480,6 +515,8 @@ class Settings:
     # on each request (log_dir() below), so a folder changed in sala's config is followed by the running service, as the CLI follows it on each
     # post; a path here (tests) fixes it.
     log_dir: Path | None = None
+    # the views that show one sentence in place of data this server does not hold yet (SALA_VIEWS_MOVING)
+    moving: frozenset[str] = field(default_factory=lambda: views_moving(sala_setting("SALA_VIEWS_MOVING")))
     # tmux -L <name>; empty means the default server. Tests point this at a private server.
     tmux_socket_name: str = field(default_factory=lambda: os.environ.get("SALA_WEB_TMUX_SOCKET", ""))
     roles_cmd: list[str] = field(default_factory=_roles_cmd)

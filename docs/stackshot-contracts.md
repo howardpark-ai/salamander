@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 107
+contract-version: 112
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -373,6 +373,15 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **106** — Mon Dec 28th 2026. Interfaces 11 and 20: the board's own front and back agent (the roster's `fields.front` and `fields.back`) may be on no project. While the project record lists such a name nowhere and the roster lists it with no project, on any machine: `spawn` accepts it, the unregistered-agent watch passes over it, `tag --auto` gives its row that side as the role with no project (`lib/roster.py board-own`). For those two names, further: a spawn of one, with `--project` or without, never asks stackshot to list it (`post project-agent`), and while the roster cannot answer, a spawn of a name the last roster kept on the machine gives as one of them stops (exit 6, nothing listed, no pane; `--role none` too, and a dry run only says so) and any other name goes on; a rename of one posts nothing, because stackshot follows the session's new name itself (the board's front or back setting moves); the auto spawn door takes the board's back agent as `--lead` for the project its registry row names. Sala web knows the two by the roles list's entries (`"board_agent": true`, `"project": ""`) and matches them by the entry's `id`, never by name: the page keeps the two in one group, the project the back agent's registry row names (else the front's), and `/api/resolve` names the board's front as `lead` for them; a list holding two boards' pairs, or an entry with no `id`, gets neither. Sala reads only; no call is added or changed.
 - **107** — Tue Dec 29th 2026. New interface 47: sala's own requests to the board's client routes carry a Cloudflare Access
   service token's two headers when one is set on the machine.
+- **108** — Tue Dec 29th 2026. New interface 48: the terminal page's address. The sessions proxy sends `X-Forwarded-Shell: 1`
+  and passes `/shell?arg=` to sala-web, which serves it and sends `/terminal` there.
+- **109** — Tue Dec 29th 2026. New interface 49: with `SALA_NOTICE_VMS` set, `sala notice add` from a session listed
+  in `SALA_NOTICE_VMS_FROM` reads a board's `get state-files` and sends the line to each VM session with `client.py
+  message --fyi`. Both verbs exist; nothing changes on stackshot's side.
+- **110** — Wed Dec 30th 2026. New interface 50 (session state): with `SALA_SESSION_STATE=on` (off by default) the heartbeat posts each of this machine's sessions' mode, activity, since and window kind with `client.py post session-state`, and posts neither interface 38 nor interface 39. With the setting off nothing sala sends changes.
+- **111** — Wed Dec 30th 2026. Interface 50: `window` gains `startup` (a window before a session starts); every running session has a
+  row, one the CLI has not recorded included; `mode` is the running process's, never a record from before it started.
+- **112** — Thu Dec 31st 2026. Interfaces 37 and 47: the pass trade with a listed board (`POST /keys/pass`) carries that board's own `token_file` token as `Authorization: Bearer`, and the Cloudflare Access service token where interface 47's rule allows it, and follows no redirect; a tapped answer to a listed board (`POST /client/answer`) carries `X-Sala-Signed-In`. When a listed board's `url` path ends in `/<name>` (its own name), the claim's `aud` is `<web, with /<name>>/client/answer`, that pass opens `POST /<name>/client/answer` alone, and `lib/stackshot_form.py` sets no `STACKSHOT_CLIENT_PASS_<BOARD>` for that board (its calls keep the machine token); any other `url` signs `web`, as before. The home board's calls are unchanged.
 
 ## How each entry reads
 
@@ -438,6 +447,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 44 | Job record (`client.py post job put` / `remove`, from `sala job add` and `remove`) | sala → stackshot | stable from version 90 | `tests/jobs.sh` (a stub client.py) |
 | 45 | May this address sign in? (`POST /client/may-sign-in`, `SALA_SIGNIN_CHECK_URL`; where it is set, the answer decides who may use sala web; the admin pages pass only on `admin`) | sala web → stackshot | unstable (first release) | `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` |
 | 46 | The owner record (`client.py get owners`, `post owner claim` / `rename` / `release` / `set`; which machine may run each session) | sala → stackshot | unstable (first release; off by default) | `tests/owner.sh` (a fake client.py) |
+| 49 | Notices to VMs (`client.py get state-files`, `message --fyi`, from `sala notice add` with `SALA_NOTICE_VMS`) | sala → stackshot | unstable (first release; off by default) | `tests/notice.sh` (a stub client.py) |
+| 50 | Session state (`session-state.json` in the live store, `POST /client/session-state`; `SALA_SESSION_STATE`) | sala → stackshot | unstable (first release; off by default, stackshot's route is being built) | `web/tests/test_session_state.py` (made-up screens, a stub post command) |
 
 ## 1. Heartbeat fleet store
 
@@ -487,7 +498,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 ## 3. Inbox hold
 
 - **Direction**: sala → stackshot (files in stackshot's state dir; on a box that is not the server's, the four client calls below, from version 54).
-- **Mechanism**: **where it is held (version 54): the stackshot client's own setting, `[client] push_mode` (`$ANCHOR_PUSH_MODE` for one process): `local` is files, `server` is server, `auto` is server when the client's URL names another machine.** `SALA_INBOX_MODE=files|server` overrides it for sala alone (the default `auto` means "ask the client's setting"); with no client to ask, the config file's `[client] push_mode`, else the URL rule alone. `files` is everything below this paragraph. `server` replaces it, on a box
+- **Mechanism**: **where it is held (version 54): the stackshot client's own setting, `[client] push_mode` (`$ANCHOR_PUSH_MODE` for one process; a value only the shipped example config holds, on a box with no config file, counts as unset, which is `auto`; `mode` prints a second line saying why when `auto` takes files and that may be wrong): `local` is files, `server` is server, `auto` is server when the client's URL names another machine.** `SALA_INBOX_MODE=files|server` overrides it for sala alone (the default `auto` means "ask the client's setting"); with no client to ask, the config file's `[client] push_mode`, else the URL rule alone. `files` is everything below this paragraph. `server` replaces it, on a box
   whose stackshot state directory is not the server's, with four calls of stackshot's client (`lib/inboxhold.py` runs them, each with a `SALA_INBOX_TIMEOUT` (5) s timeout; the final contract is stackshot's `docs/inbox-holds.md`):
   `client.py post inbox-hold KEY… [--kind msg|hub] [--minutes N]` → `{"held": {"msg": [..], "hub": [..]}, "expires": epoch|null}` (holding again refreshes the time; sala holds both
   sources for `SALA_INBOX_HOLD_MINUTES`, 10, and counts the hold as made only when every key is listed in both; **never `--minutes 0`**: the server refuses it because a hold made by the call always ends, so sala sends 1440, the longest, for a setting of 0, 10 for a negative or non-numeric one, and never more than 1440; at most 20 keys a call and 500 keys a source; the server takes its own hold out when its time is up);
@@ -1107,7 +1118,10 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   the follow list, all read-only; a machine one file names and another does not is listed with the missing parts empty. A machine under two names (a rename in progress) is one entry (the head of `lib/machines.py` says by what). A letter the names file reserves for a machine that is gone (a `# <letter> = <name>, retired` comment)
   is no card and is not counted (the list and `sala machines --json` keep it); a machine with no letter is a card; the cards follow the list's order. The list's own readings (`online`, `versions`, `checked` of each machine) are read from the heartbeat's
   `<live store>/<letter>/machines.json` (interface 39; `SALA_HEARTBEAT_STATE_DIR`), the newest `checked` of each machine over every letter's file, and only while that `checked` is no older than 900 s. The puller's check-in
-  decides online first, the list's reading only for a machine with no puller; the list's `versions` only fill a machine with none from a puller. A file over 4 MB is not read. sala-web reads no runner file (version 36).
+  decides online first, the list's reading only for a machine with no puller or with one that stopped
+  (it reads offline, its `checked` past `online_minutes` and older than sala's current reading; a health reading of
+  two periods or less counts too); the list's `versions` only fill a machine with none from a puller. A file over 4 MB
+  is not read. sala-web reads no runner file (version 36).
 - **Owners**: sala `web/src/sala_web/machines.py` (`collect`), `config.py`, `lib/machines.py` (`machine_list`). stackshot `fleet.py`, `ui/render.py` (`fleet_card`, `machine_alerts`, `server_commit`), `clients.py` (`_advertise`, which writes `advertised-commit`), whose merge
   and alert rules `machines.py` reproduces.
 - **Absent or changed**: a missing, unreadable or oversized `site/versions.json` makes the tab say "No reading yet" (never an error). A missing, unreadable or malformed `clients/advertised-commit` (or a view without `stackshot`)
@@ -1246,11 +1260,13 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
   - **A pass.** `POST /keys/pass` with `{"claim": <the JWS>}` answers `{"pass": "ssp_...", "expires_in": 600, ...}`. A 403 whose `state` is `pending` means the key waits for the owner; a 403 `unknown` means the server does not know or refuses it; a 401 is a fault in the claim.
     sala keeps the pass in `${XDG_RUNTIME_DIR:-/tmp}/salamander/stackshot-pass` (folder 0700, file 0600, written atomically, under a lock) and reuses it until 60 s before it ends, so one command that makes several form calls trades once.
   - **Where the pass goes.** `lib/stackshot_form.py run <client.py> <args...>` sets `STACKSHOT_CLIENT_PASS` for that one child (and removes any value it was given) and `exec`s `python3 <client.py> <args...>`: output and exit code are the client's own.
-  - **Other boards.** A call the client routes to another board (a project that lives there) is refused unless it carries a pass of a key enrolled on that board, and the home pass is never sent there. For each table of `boards.toml` (`$SALA_WEB_BOARDS`, else `$XDG_CONFIG_HOME/stackshot/boards.toml`; `url` or `url_file`: the address the board is reached at from this machine, `web`: its public address) the wrapper trades a pass of its own: the claim's `aud` is `web` (a board's server takes its public address or that address's bare origin, not the tunnel address) and the POST goes to `url`. The pass is set in `STACKSHOT_CLIENT_PASS_<BOARD>` (the board's name upper-cased, every non-alphanumeric character an underscore: `stackshot-dev` is `STACKSHOT_CLIENT_PASS_STACKSHOT_DEV`; two boards whose names give the same variable, such as `a-b` and `a_b`, get no pass at all, one line on standard error each, and keep the machine token), and any value of that name from outside is removed first. Each board has its own cache file (`stackshot-pass-<board>`) and its own failed-trade backoff and log line. A board with no `web`, or that does not trust the key (not enrolled or approved: `sala stackshot-key enroll --board NAME`), or that is not reached, gives no pass: one line on standard error, the call goes on, and its calls keep the machine token. `SALA_STACKSHOT_PASS=off` skips every board too.
+  - **Other boards.** A call the client routes to another board (a project that lives there) is refused unless it carries a pass of a key enrolled on that board, and the home pass is never sent there. For each table of `boards.toml` (`$SALA_WEB_BOARDS`, else `$XDG_CONFIG_HOME/stackshot/boards.toml`; `url` or `url_file`: the address the board is reached at from this machine, `web`: its public address) the wrapper trades a pass of its own: the claim's `aud` is `web` (a board's server takes its public address or that address's bare origin, not the tunnel address) and the POST goes to `url`. A board whose `url` path ends in `/<name>` (a trailing slash ignored) is reached at its own name: the `aud` there is `web`, with `/<name>` added when its path does not end in it, plus `/client/answer`. That pass opens `POST /<name>/client/answer` alone, so only the tapped answer uses it: the wrapper trades none for such a board, sets no variable and prints no line for it. The pass is set in `STACKSHOT_CLIENT_PASS_<BOARD>` (the board's name upper-cased, every non-alphanumeric character an underscore: `stackshot-dev` is `STACKSHOT_CLIENT_PASS_STACKSHOT_DEV`; two boards whose names give the same variable, such as `a-b` and `a_b`, get no pass at all, one line on standard error each, and keep the machine token), and any value of that name from outside is removed first. Each board has its own cache file (`stackshot-pass-<board>`) and its own failed-trade backoff and log line. A board with no `web`, or that does not trust the key (not enrolled or approved: `sala stackshot-key enroll --board NAME`), or that is not reached, gives no pass: one line on standard error, the call goes on, and its calls keep the machine token. `SALA_STACKSHOT_PASS=off` skips every board too.
     The shell call sites use it: `agent_register` and `rename_side_run` (`post project-agent`), `rename_list_run` (`post project-agent-rename`), `_retire_call` (`post project-agent-retire`) in `lib/common.sh`, and the default of `SALA_BGAGENTS_POST_CMD` in `lib/bgagents.sh`
     (an explicit setting is used as written). sala's web app makes its own HTTP calls: `web/src/sala_web/formpass.py` asks `lib/stackshot_key.py form-pass` for the pass (the web app's environment has no `cryptography`) for `Stackshot.add_agent` (`projpick.py`),
     and the color combos reads and writes (`colors.py`); a 401 or 403 on such a call drops the cached pass and repeats the call once with the machine token. The other reads, `post project` and `post project-list` keep the machine token.
     The web app's tap on a decision card (`POST /client/answer`, `tapanswer.py`, behind `SALA_CHAT_TAP_ANSWER`) goes with a pass or not at all: no pass, nothing is sent; a 401 drops the cached pass and sends once more with a new one. A listed board is sent its own pass (`form-pass --board NAME`).
+  - **A listed board's page token.** The `POST /keys/pass` for a listed board (`form-pass`, `status --board` and the wrapper's trades; never `enroll`, never the home board's) carries `Authorization: Bearer <token>`: the content of that board's own `token_file` in `boards.toml`, sent only to that board's own `url`. A missing or unreadable file, or content no header can carry, sends none. The token is never printed, logged, put in an argv or an environment variable, or kept in the pass cache, and it is taken out of the server's error words before they are logged. The same call carries the Cloudflare Access headers where interface 47 allows, and no redirect on it is followed (a 3xx is a refusal).
+  - **Who tapped.** A tapped answer to a listed board carries `X-Sala-Signed-In: <address>`: the signed-in address sala web itself verified on the tap request (the app's cookie, the identity header it is set to trust, or the sign-in proxy's answer), in lower case. It is not sent to the home board, nor when there is no such address: a request with no identity (an install with no sign-in), an emergency session (which stands without one), or an address outside ASCII. The answer is still sent with the pass, and the board decides. The address is logged and stored nowhere.
   - **Settings.** `SALA_STACKSHOT_PASS=off` skips the pass step (the machine token, as before); `SALA_STACKSHOT_KEY_DIR` and `SALA_STACKSHOT_PASS_DIR` move the two folders; `SALA_STACKSHOT_PASS_BACKOFF` (default 30 s) is how long a failed trade is not tried again.
 - **Owners**: sala `lib/stackshot_key.py`, `lib/stackshot_form.py`, `lib/stackshot-key.sh`, `lib/common.sh` (`SALA_FORM_PY`), `lib/bgagents.sh`, `web/src/sala_web/formpass.py`, `projpick.py`, `colors.py`. stackshot: `POST /keys/enroll`, `POST /keys/pass`, and the routes that accept a pass.
 - **Absent or changed**: never blocking. No key, a key still pending, `cryptography` missing, a key file open to others, no server address, a server that is not reached, or one that answers 401, 403, 429 or 5xx: no pass is used and the call goes with the machine token, as before version 57; one line per five
@@ -1380,11 +1396,35 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 ## 47. The Cloudflare Access service token on the client routes
 
 - **Mechanism**: a request sala builds itself to `<board>/client/...` also carries `CF-Access-Client-Id` and `CF-Access-Client-Secret`. The values are `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: the environment variable of that name, else its `NAME=value` line in `~/.config/stackshot/access-token.env` (mode 0600, the file stackshot's client reads).
-- **Where**: only over `https`, only to the origin of the configured board (`STACKSHOT_URL`, else `client.url`; for the sign-in check, `SALA_SIGNIN_CHECK_URL`), only on a path under `/<board>/client/`, and never across a redirect. A listed board on another origin gets nothing.
-- **Sender**: `web/src/sala_web/accesstoken.py`, used by every client-route call of sala web and by `contrib/briefing/holds.py`. Calls through stackshot's `client.py` are stackshot's own.
+- **Where**: only over `https`, only to the origin of the configured board (`STACKSHOT_URL`, else `client.url`; for the sign-in check, `SALA_SIGNIN_CHECK_URL`), only on a path under `/<board>/client/` (and on `/<board>/keys/pass`, the pass trade with a listed board, interface 37), and never across a redirect. A listed board on another origin gets nothing.
+- **Sender**: `web/src/sala_web/accesstoken.py`, used by every client-route call of sala web, by `contrib/briefing/holds.py` and by `lib/stackshot_key.py` for a listed board's pass trade. Calls through stackshot's `client.py` are stackshot's own.
 - **Absent or changed**: with neither value the request is as before; with one alone neither is sent and one line is logged.
 - **Test**: `web/tests/test_access_token.py`.
 - **Stable / unstable**: unstable (first release).
+
+## 48. The terminal page's address
+
+- **stackshot → sala.** With `[sessions_proxy] chat_at_root` on, every request passed on to sala-web carries `X-Forwarded-Chat-Root: 1` and
+  `X-Forwarded-Shell: 1`, and `GET /shell?arg=<tmux session>` on the board's address is passed on as `/shell` with the checks of the other
+  pages (a bare `/shell` stays a person's own machine).
+- **sala → stackshot.** With both headers on a request that passes the trusted-proxy key check, sala-web serves `/shell` (the owner's only),
+  links the terminal page there, and answers `/terminal` with a 301 to `/shell`, the query kept (`web/docs/spec/hosts.md`).
+
+## 49. Notices to VMs
+
+`sala notice add` on a machine whose config file names `SALA_NOTICE_VMS` (`[board:]machine …`) runs, per board named,
+`client.py get state-files [--board <b>]` and reads `fleet.<letter>.machine.fleet` (the machine's name) and
+`fleet.<letter>.sessions.<uuid>`'s `name`, `gone` and `sleeping`; then, per live session of a named machine,
+`client.py message <name> "<line>" --sender sala-notice --fyi [--board <b>]`, with the machine's own token
+(`lib/noticerelay.py`; `docs/notices-and-hooks.md`, *VMs with their own sala*).
+
+- **Who sends.** Only a call from a Claude session whose tmux session name is in `SALA_NOTICE_VMS_FROM` (space
+  separated; empty or unset: nobody). The name comes from process ancestry, never `--from` or `TMUX_PANE`. Any other
+  call, one with no pane (job alerts) included, posts on this machine only, says so in one line and keeps a local
+  post's exit status. A stop is a notice like any other.
+- **Settings.** Both are read from the config file alone, not the caller's environment. This guards against mistakes,
+  not against a process of the same user: it can point `SALA_CONFIG` or `HOME` at its own file, run
+  `lib/noticerelay.py`, or call `client.py` itself.
 
 ## Not an interface, but a name
 
@@ -1392,3 +1432,31 @@ Places that name stackshot without coupling to it (no bump when they change): `l
 "Stackshot" as an example), `mod/hooks/register.ts:91` (a comment; `lib/cue.sh:16` held another until the cue was retired), `web/README.md` (prose),
 `docs/test-coverage.md`, `config.example` comments, and the `web/tests` fixtures that carry board
 URLs on placeholder hosts (`board.example.test` and the like) as sample text.
+
+## 50. Session state
+
+Off unless `SALA_SESSION_STATE=on` and `SALA_AGENT_KEY_PLACED` are both set: a user VM, whose maker placed its agent keys.
+With it on, this is all the heartbeat posts: interfaces 38 and 39 are written on the box and not sent.
+
+- **The post.** `client.py post session-state --file <path>` (`SALA_SESSION_STATE_POST_CMD`) with one of the VM's agent keys
+  (`<sala state>/agent-keys/<name>.key`, by name; on a `[401]` or `[403]` the next one) in place of the machine token: read
+  at each post and given to the client in its environment (`STACKSHOT_CLIENT_PASS`), never on a command line or in a log. With no key file nothing
+  is sent. The server takes the machine from the key; the body names none. It refuses the machine token, a body with any
+  other field or value, and a board whose entry does not set `session_state = true`.
+- **The body.** `{"schema": 1, "written": <epoch s>, "sessions": {"<name>": {"mode", "activity", "since", "window"}}}`.
+  `mode`: `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`, `dontAsk` or `unknown`, the running process's: the
+  mode words in the footer under the input box; else the last one in a transcript record written since the process
+  started; else the one its command line names (`--permission-mode`, `--dangerously-skip-permissions`); else `unknown`, as
+  for a sleeper and a `startup` window. `activity`: `working` (the CLI's `busy`, and `waiting`), `idle` (`idle`,
+  `shell`), `asleep` or `unknown` (any other status, and a session the CLI has not recorded). `since`: epoch seconds or null,
+  when the CLI's status last changed, when the session went to sleep, or for a `startup` window the CLI has not recorded
+  when the process started. `window`: `none`, `permission`, `question`, `other`, `startup` (the folder-trust question, asked
+  before a session starts, and any other window a session the CLI has not recorded stands at) or `unknown` (read from the pane; `unknown` for a screen that cannot be read or is not
+  recognised, a parked pane and a sleeper).
+- **Which sessions.** This box's live registry rows, one row for every one that runs (a pane the CLI registry lists, else
+  a `claude` under the tmux session of that name, never a `-p` / `--print` one) or sleeps. Left out: a name two rows hold, a name outside
+  `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, a session that neither runs nor sleeps, and a sleeper moved to a VM.
+- **When.** At most once a minute when `sessions` changed, else every five minutes (from 270 s, so a 5-minute timer does
+  not miss a beat). A post that failed, an unknown verb or a refusal included, is not tried again for five minutes and
+  costs one line in `salamander-session-state.log`. It goes with a heartbeat run: something has to run one each minute for
+  a change to arrive within a minute.

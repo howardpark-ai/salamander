@@ -23,6 +23,7 @@ from starlette.testclient import TestClient
 
 from sala_web import app as A
 from sala_web import pageversion as PV
+from sala_web import sides as SD
 from sala_web.app import STATIC, create_app
 from sala_web.config import Settings
 
@@ -131,6 +132,14 @@ def test_the_config_the_page_and_the_stream_carry_the_same_pair(tmp_path, monkey
     assert f'href="static/termclip.css?v={PV.file_version(STATIC, "termclip.css")}"' in term and "{{" not in term
 
 
+def test_the_drawing_server_answers_the_versions_the_page_compares(tmp_path, monkeypatch):
+    c = _client(tmp_path, monkeypatch, STATIC, "ccccccc")
+    page, styles = PV.versions(STATIC)
+    got = c.get("/api/page-version")
+    assert got.json() == {"version": page, "styles": styles} and got.headers["cache-control"] == "no-store"
+    assert SD.side_of("/api/page-version") == SD.SCREEN
+
+
 def test_every_local_sheet_link_takes_the_styles_version_and_no_script_does():
     for name in ("index.html", "terminal.html"):
         text = (STATIC / name).read_text()
@@ -153,15 +162,19 @@ def test_the_page_swaps_styles_in_place_and_shows_the_strip_only_for_a_page_chan
 
 
 def test_the_version_check_applies_what_the_config_tells_and_there_is_one_timer():
-    apply = JS[JS.index("function applyConfig(c)"):JS.index("async function checkVersion()")]
+    apply = JS[JS.index("function applyConfig(c)"):JS.index("async function checkPage()")]
     for want in ("state.terminalUrl", "state.shellSession", "state.host", "ns.scopes", "state.defaultScope", "paintBrand(", "applyZone(c)",
-                 "paintShellNames()", "nsRenderScopes()", "noteVersion(c.version, c.styles)"):
+                 "paintShellNames()", "nsRenderScopes()"):
         assert want in apply, want
+    # the sessions' machine may answer api/config: its versions are never compared, the drawing server's are
+    assert "noteVersion" not in apply
+    page = JS[JS.index("async function checkPage()"):JS.index("function heardConfig(c)")]
+    assert JS.count("noteVersion(") == 2 and "noteVersion(d.version, d.styles)" in page
     check = JS[JS.index("async function checkVersion()"):JS.index("const checkSoon")]
-    assert "applyConfig(latestRead(n, await r.json()))" in check
+    assert "applyConfig(await r.json())" in check and "Promise.all([readConfig(), checkPage()])" in check
     # the start and the 60 s check read the config through the same function; no second timer reads it
     assert JS.count("applyConfig(") == 4   # its definition, the start, the check, the answer the stream brings
     assert JS.count("setInterval(() => { if (!document.hidden && !resting()) checkVersion(); }, 60000)") == 1   # a hidden page asks nothing
     assert len(re.findall(r'fetch\("api/config"', JS)) == 1 and len(re.findall(r'apiFetch\("api/config"', JS)) == 1
-    # the stream's first event hands both versions to the same function
-    assert "noteVersion(d.version, d.styles)" in JS
+    # a stream's first event makes the page ask the drawing server
+    assert 'addEventListener("version", () => checkPage())' in JS

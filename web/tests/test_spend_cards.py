@@ -117,7 +117,7 @@ def test_a_lane_with_no_usage_yet_is_active_with_zero_dollars(world, aws, page, 
         assert wait_for(browser, f"document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .s-card.lane-{lane}:not(.q-pending)')")
         d = cards(browser, "'#ld-usage .s-card'")[0]
         assert any("No sessions have used this lane yet." in x for x in d["plain"]), d["plain"]
-        browser.evaluate("location.hash = '#sessions'")
+        browser.evaluate("location.hash = '#overview'")
         assert wait_for(browser, "!document.body.classList.contains('lane-open')")
 
 

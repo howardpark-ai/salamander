@@ -78,6 +78,15 @@ a GitHub token in the units' own environment is refused too.
 To move the home, run the install again on the old home without `--home-jobs` (it stops the jobs there), then on the new one with it.
 A run that is refused says why and stops nothing: see the old home's run end with `done` before you install on the new one.
 
+## Reporting each session's state
+
+`--session-state LETTER` (with `--mcp-url`) is off unless given. The heartbeat then posts each session's mode, activity, since and
+window kind with one of the placed agent keys, at most once a minute on a change and every five minutes, and posts neither
+`agent-state.json` nor `machines.json`. LETTER names this machine's folder in the heartbeat's store. It needs a checkout whose
+heartbeat has the report and a stackshot `client.py` with `post session-state`. It also sets `SALA_HEARTBEAT_GIT=off`. To turn it
+off, run the install again without it; a heartbeat timer you had enabled before stays on. An update whose install refuses, or does
+not know the option, turns the report off until a later update installs it again.
+
 ## A key that only reads
 
 `--peer-key-file /path/peer.key` adds a second key for another machine of the same person: the session list and chats, nothing else
@@ -142,12 +151,12 @@ Then run the install. The recipe's guest already holds the three files it asks f
 - **The way back** is to push, `salamander retire NAME` in the VM, `contrib/member/never-start.sh remove NAME` on the first machine,
   and start a new session there. `way-back-test.sh` tries the retire and the start with a throwaway session.
 
-## A daily spend stop (`--node`)
+## A daily spend stop
 
-The stop is a guard against a session that runs away with the VM's model key. It is off until the install is given both flags, and
-neither has a default:
+The stop is a guard against a session that runs away with the VM's model key. Either kind of install, with `--node` or without,
+takes the two flags. It is off until the install is given both, and neither has a default:
 
-    ~/salamander/contrib/member/install.sh --node ... --daily-model-usd 40 --model-day-start 00:00+09:00
+    ~/salamander/contrib/member/install.sh ... --daily-model-usd 40 --model-day-start 00:00+09:00
 
 `--daily-model-usd` is the limit in US dollars a day, counted at list price. `--model-day-start` is when the day begins, a time
 of day and its offset from UTC. The install adds hooks to `~/.claude/settings.json`; sessions started after it have them.
@@ -169,3 +178,8 @@ It is not a wall, and the AWS account's own budget is still the bill's last word
   dearest one.
 - A reply already under way is finished, so the day can end somewhat past the limit.
 
+## Paid through Amazon Bedrock
+
+On an install without `--node` the key goes in `~/.aws/credentials`, as under "Model access" above. Outside the member block of
+`~/.config/salamander/config` set `SALA_LANE_BEDROCK_PROFILE` and `SALA_LANE_BEDROCK_REGION`, then run `salamander lane default bedrock`
+before the agents start, and give the install the two flags of "A daily spend stop".

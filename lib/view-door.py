@@ -3,14 +3,15 @@
 
 A browser cannot add a header to each request, and sala-web has no sign-in of its own (docs/web-proxy.md, *Require a sign-in*): it reads an identity from a
 trusted-proxy header. So a render cannot open the page by itself. This runs a small HTTP forwarder on 127.0.0.1, ONLY while the wrapped command runs, and
-adds the identity headers `sala web-identity` prints (lib/web-identity.py) on the way to sala-web's unix socket. Nothing is always on, no credential is new,
+adds the identity headers `sala web-identity --headers` prints (lib/web-identity.py) on the way to sala-web's unix socket. Nothing is always on, no credential is new,
 no cookie is made, and the render's own credentials are never forwarded.
 
 Every request is judged by default deny (docs/subcommands/696-view-door.md has the reasons per route):
   1. the request's Host is a loopback name with the door's own port, and none of the proxy headers (Forwarded, X-Forwarded-*, Cf-*, ...) is present: it came
      from the render, not through a tunnel or a proxy; no body and no Upgrade;
   2. the method is GET or HEAD;
-  3. the path is on the allow list below (ALLOW_EXACT, ALLOW_PATTERNS, /static/);
+  3. the path is on the allow list below (ALLOW_EXACT, ALLOW_PATTERNS, /static/),
+     or it is the GET of a session's question card (dialog_read);
   4. what is forwarded is built from a short list of harmless request headers plus the identity headers; Cookie, Authorization and every other header of
      the request are dropped, and a Set-Cookie of the answer is dropped.
   5. with --board, the board's pages the shell shows (BOARD_PAGES and the files they load, BOARD_FILES; GET and HEAD) are answered on the door's own
@@ -60,14 +61,15 @@ DROP_ANSWER = ("connection", "keep-alive", "transfer-encoding", "set-cookie", "u
                "server", "date")
 
 NAME = r"[A-Za-z0-9._~%@:+-]{1,200}"
-# The pages the shell serves that a render needs (routes_pages.py): the root, the chat view, the board page, the overview and its Usage and Schedules
-# tabs, the Jobs page, and a session's page. Not /terminal, not the other owner pages (machines, harness, new, side, search, lane).
+# The pages the shell serves that a render needs (routes_pages.py): the root, the chat view, the board page, the Agents page, the overview, Usage, the old
+# Schedules address, the Jobs page, and a session's page. Not /terminal, not the other owner pages (machines, harness, new, side, search, lane).
 # The GET /api/* routes those pages read on load. Each was read against its handler in the PR (Scope); none returns a key, token or cookie.
 ALLOW_EXACT = frozenset((
-    "/", "/chat", "/board", "/overview", "/usage", "/schedules", "/jobs",
+    "/", "/chat", "/board", "/agents", "/overview", "/usage", "/schedules", "/jobs",
     "/api/config", "/api/account", "/api/prefs", "/api/overview", "/api/sessions", "/api/lane-names", "/api/board-items",
     "/api/chat", "/api/chat/session", "/api/chat/thread", "/api/chat/replies", "/api/chat/ready", "/api/quota", "/api/credit", "/api/spend",
     "/api/usage", "/api/usage/digest", "/api/schedules", "/api/jobs", "/api/stream",   # the page's event stream
+    "/api/page-version",   # the hashes of static/'s files, for the "update available" notice
 ))
 ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/s/" + NAME,                          # a session's page
@@ -79,6 +81,12 @@ ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/api/image/[0-9A-Fa-f-]{8,64}/[0-9A-Fa-f-]{8,64}/\d{1,9}/-?\d{1,9}",   # a chat image the transcript holds (read-only; the route answers only the raster types, read from the transcript by its two ids)
     r"/static/[A-Za-z0-9._~%/-]{1,200}",    # the page's own scripts, styles, fonts and icons
 ))
+# The question card of a session (routes_dialog.py, get_dialog): what its pane shows, read only. Forwarded to sala-web
+# for GET alone, not HEAD, and only with the query key static/address.js adds for a session of a linked VM (`host`).
+# Not the `name` static/dialogcard.js retries with: for a pid with no live session it makes sala-web read any tmux
+# session of that name, one with no page too. The POST that answers the card is refused.
+DIALOG_PATH = re.compile(r"/api/s/[0-9]{1,9}/dialog")
+DIALOG_KEYS = frozenset(("host",))
 # --board: the board paths that are forwarded, below the board's own address. Anything else of the board is refused: no token, sign-in or API route.
 # The route list and the pages the shell draws or frames, under BOARD_MOUNT only.
 BOARD_PAGES = tuple(re.compile(p) for p in (
@@ -122,20 +130,23 @@ HELP = """usage: sala view-door exec [--lang en|ko] [--board | --sample-board] [
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
 another name) for <command>, and it is stopped when <command> ends, on an error or a signal too. The exit code is <command>'s (128+n for a signal n).
-No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview, /usage, /schedules, /jobs or /s/<name>.
+No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /agents, /overview, /usage, /schedules, /jobs or /s/<name>.
 
-The door adds the identity headers `sala web-identity` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
+The door adds the identity headers `sala web-identity --headers` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
   - a request whose Host is not 127.0.0.1, localhost or [::1] with the door's port, or that carries Forwarded, X-Forwarded-*, Cf-Connecting-Ip, Cf-Ray
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
-  - any path off the list: the pages /, /chat, /board, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
+  - any path off the list: the pages /, /chat, /board, /agents, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
     overview, sessions, lane-names, board-items, chat, chat/session, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, stream, s/<pid>/transcript, s/<pid>/stream,
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
-    transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
+    transcript holds). Also GET (not HEAD) of /api/s/<pid>/dialog, the question or permission dialog a session's
+    pane shows, with no query key but host (never name); the POST that answers it is refused. Never
+    /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
 
 Samples. Some of what is refused is what a card or a page is drawn from, so the door answers those GETs itself with invented data that says SAMPLE on screen:
-the temporary Bedrock key card and its chip, the choice, login and usage-limit cards of a session, waiting messages, a lane's details, the Machines and Harness
+the temporary Bedrock key card and its chip, the login and usage-limit cards of a session, waiting messages,
+a lane's details, the Machines and Harness
 tabs, the replies behind a usage figure, a job's runs, search, the name-and-picture sheet, saved colors, the New session and Side session forms, and pictures
 (avatars and attached images), and with --board the sidebar's open count and Runners entry and the Audits link and Audit now button over a board page (the
 board's own pages are not sampled). The pages /machines, /harness, /new, /side, /search, /find, /lane/<id> and /jobs/<name> are served too (the door fetches
@@ -305,6 +316,13 @@ def path_allowed(path: str) -> bool:
     if path in ALLOW_EXACT:
         return True
     return any(p.fullmatch(path) for p in ALLOW_PATTERNS)
+
+
+def dialog_read(method: str, target: str) -> bool:
+    """Whether this is the read of a question card: a GET of DIALOG_PATH as written, no query key but DIALOG_KEYS."""
+    path, _, query = target.partition("?")
+    keys = {k for k, _ in parse_qsl(query, keep_blank_values=True)}
+    return method == "GET" and bool(DIALOG_PATH.fullmatch(path)) and keys <= DIALOG_KEYS
 
 
 def loopback_host(value: str, port: int) -> bool:
@@ -566,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
         path = split_target(self.path)
         if path is None:
             return "target-not-origin-form"
-        if not path_allowed(path) and not self.of_the_board(path):
+        if not path_allowed(path) and not self.of_the_board(path) and not dialog_read(self.command, self.path):
             return "path-not-listed"
         return None
 
@@ -579,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
         lang = self.server.lang
         if lang and "accept-language" not in out:
             out["accept-language"] = LANGS[lang]
-        for name, value in WI.headers():   # read at each request, as sala web-identity reads at each call
+        for name, value in WI.headers():   # read at each request, as sala web-identity --headers reads at each call
             out[name] = value
         out[RENDER_HEADER] = "1"
         return out

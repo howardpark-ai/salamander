@@ -14,14 +14,20 @@ picker still gets its items.
 name>`, `Authorization: Bearer <token>`, the same read stackshot's `client.py` makes, from `$SALA_STACKSHOT_DIR`, `~/stackshot` unset) once per live session,
 at most 4 at a time, through the same serve-stale-while-revalidating cache as `api/quota` and `api/credit`: the page
 is answered at once from the last good answer (`pending` with none yet, `refreshing` while a round runs, `partial`
-when one session's read failed and its last answer is kept), rounds are at most one a minute, and the answer is kept
+when one session's read failed and its last answer is kept), and the answer is kept
 in `state_dir/board-items.json` (ids, subjects, needs and the public link only; never the token or the server
 address). The token and the server address are read from stackshot's own files (`$XDG_CONFIG_HOME/stackshot/client.token`
 and `client.url`, 0600; `STACKSHOT_URL` in the environment wins over the file, as for the client), and the item's page
 is `SALA_WEB_STACKSHOT_WEB` + `/items/<n>` (`client.url` is the loopback address, which a phone cannot open): `<board name>#N`
 (`ops#9023`, or the older `board#N`; the page is the same) → `/items/N`, a temporary id as its dashed form, an older `sN` as it is. A missing file, a 401 and an
 unreachable server each give a plain `error` ("No stackshot token on this machine.", "stackshot refused this machine's
-token (HTTP 401)", "stackshot unreachable (…)") and nothing is retried before 30 s; the page then keeps the items it has.
+token (HTTP 401)", "stackshot unreachable (…)"); the page then keeps the items it has.
+
+**How often the board is asked.** A round starts no sooner than one period after the last one ended, after a failed round too.
+The period is `SALA_WEB_BOARD_ITEMS_PERIOD` seconds (environment, else sala's config file; 300 when unset, not a number or
+under 60; read at start). One round runs at a time, English and Korean alike. A read waits 240 s for its answer, and one
+given up unanswered (a timeout, a 504 or a 524) keeps its place among the 4 until 240 s after it was sent, so the server is
+not handed another while it is likely still working. One read takes one session: the client API has no read for several.
 
 `board.py` passes through each row's `state` (a short string) and `list` (only when it is `your-move`, `agents` or `waiting`), its
 `mover` (`session` | `owner` | `outside`, `who`, and `via` when it waits after another item), the kind of `wait` (`after`, `failed`,

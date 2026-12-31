@@ -25,6 +25,8 @@ session's page is named by the session, a job's by the job for the owner's accou
 page is named by what its address holds (`repo#5 · sala`, `Canvas 3 · sala`) until the board's page is in, then by that page's own title: an item's or a
 canvas's title is the board server's to give, to the accounts that may see it (`tests/test_page_titles.py`, `tests/test_page_titles_ui.py`).
 
+This form is for sala's own address. Under stackshot's address a title ends ` - stackshot` instead (see [*Hosts*](hosts.md), *The name of the site*).
+
 ### The page
 
 The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/jobs`, `/jobs/<name>`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/schedules`, the address of the old Schedules tab, is a relative 302 to `jobs` (the query kept), and `#schedules` is rewritten to `#jobs` by the page. `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
@@ -49,6 +51,24 @@ help chip name the id the same way. With Advanced on the hook answers nothing an
 
 `/s/<value>` also takes a session's permanent id or a name it had: the page asks `GET /api/resolve/<value>` and opens the session under its current name, or for a retired session shows a short page with its retirement date, its project and a link to the project's front session.
 
+Under those lines the page draws the retired session's conversation, read only: no composer, tabs or action, in every state including "no chat". A link leads to each other conversation, newest first. A chat held on this machine loads older messages on scroll; one held by another machine has an "Older messages" button.
+
+- Rows: the registry (`sessions.json`) and `retired-chats/index.json` in sala's state folder, a list of rows with the registry's field names `id`, `name`, `aliases`, `project`, `retired_at` and `transcripts`.
+  - An archive row takes no name or id prefix from a live or sleeping session.
+  - A missing, malformed or over-20-MB index means no archived rows.
+  - sala only reads the folder.
+- File: `retired-chats/<conversation id>.jsonl`, else the one in Claude Code's projects folder.
+  - The id is a UUID.
+  - A file whose real path leaves its folder is not read.
+  - A conversation the page never shows elsewhere is left out.
+- Other machines: with no row or file here, an admin's page asks the machines of `SALA_PEERS_FILE`.
+  - No answer, not allowed to read, a session without its chat and an account that may not ask each get their own line.
+  - The read-only peer key does not reach retired chats.
+- Search: the other results come first, then `?archive=1` asks for the archive with its own deadline.
+  - Archive searches run one at a time, outside the ordinary search slots, and stop when the asker leaves.
+  - A hit is marked retired and opens the read-only view at the end of its conversation.
+  - A message two machines hold is listed once.
+
 `GET /api/config` carries `salaVersion`, the first line `sala --version` prints (for example `sala v0.1.0-39-g30121e9`, at most 40
 characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or else in `~/.local/bin` as for every other sala call) runs once, at the first read of the config after the server starts, and again
 in the background when a read finds the last one older than 10 minutes, never for a request; when it fails, times out (5 s; the command and
@@ -66,7 +86,8 @@ session's name. The avatar's accessible text is `v3.names.avatar`. The look is `
 **Session pictures.** A file `<session name>.svg` (or `.png`, `.webp`, `.jpg`) in the folder `avatars` beside sala's config file
 (`~/.config/salamander/avatars/`) is that session's avatar, on the sender line and on the phone's pill; a new or changed file shows at the next
 load of the page, with no release and no restart. `GET /api/config` lists them as `avatars` (no key when there is none) and
-`GET /api/avatar/<session>` serves one. With no file, or one that does not load, the avatar is the letter.
+`GET /api/avatar/<session>` serves one. A session in a VM, `name@host` on the page, wears the picture filed under `name`.
+With no file, or one that does not load, the avatar is the letter.
 The served page carries the chat session's picture itself (up to 256 KB), so its face is the picture from the first frame,
 before `api/config` answers.
 

@@ -476,6 +476,13 @@ def test_card_off_reads_one_setting_only(fake, monkeypatch, tmp_path):
     assert seen == ["SALA_BEDROCK_SM_CARD"] and fake.calls == []
 
 
+def test_card_dormant_answers_its_head_alone_and_asks_nobody(fake, monkeypatch, tmp_path):
+    monkeypatch.setenv("SALA_BEDROCK_SM_CARD", "dormant")
+    card, _ = card_at(tmp_path, kst(2026, 12, 15, 10))
+    assert card.get() == {"on": True, "label": "Bedrock key", "state": "dormant"}
+    assert fake.calls == []
+
+
 # ── the endpoint ─────────────────────────────────────────────────────────────
 def test_the_endpoint_answers_off_without_a_call_and_on_with_the_card(world, fake, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SALA_BEDROCK_SM_CARD", "")

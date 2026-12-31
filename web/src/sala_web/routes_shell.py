@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import keylog as KL
+from . import shelllink as SL
 from . import tmuxio as T
 from .apphelpers import _cross_origin, _err
 from .config import SHELL_SESSION
@@ -84,8 +85,16 @@ def routes(st, settings, owned) -> list[Route]:
         return JSONResponse({"ok": True, "n": n})
 
 
+    def local(endpoint):
+        """For the owner, and only on a server that has a shell of its own (shelllink.no_local_shell)."""
+        async def guarded(request: Request) -> Response:
+            if await run_in_threadpool(SL.no_local_shell, settings):
+                return _err(403, "this server has no shell of its own", code="noShell")
+            return await endpoint(request)
+        return owned(guarded)
+
     return [
-        Route("/api/shell/open", owned(shell_open), methods=["POST"]),
-        Route("/api/shell/keys", owned(shell_keys), methods=["POST"]),
-        Route("/api/shell/keylog", owned(shell_keylog), methods=["POST"]),
+        Route("/api/shell/open", local(shell_open), methods=["POST"]),
+        Route("/api/shell/keys", local(shell_keys), methods=["POST"]),
+        Route("/api/shell/keylog", local(shell_keylog), methods=["POST"]),
     ]

@@ -4,9 +4,10 @@ machine that holds only a service token can reach them.
 The token is CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET: the environment, else
 ~/.config/stackshot/access-token.env (NAME=value lines). With neither, a request is left as it was; with one alone,
 neither is sent. The headers go only over https to the configured board's origin, only on a path under
-/<board>/client/, and as unredirected headers, so no redirect carries them on.
+/<board>/client/ or on /<board>/keys/pass (lib/stackshot_key.py's pass trade with a listed board), and as
+unredirected headers, so no redirect carries them on.
 
-Standard library only: contrib/briefing/holds.py loads this file by path.
+Standard library only: contrib/briefing/holds.py and lib/stackshot_key.py load this file by path.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pathlib import Path
 
 ID, SECRET = "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"
 HEADERS = {ID: "CF-Access-Client-Id", SECRET: "CF-Access-Client-Secret"}
-CLIENT_PATH = re.compile(r"/[^/]+/client/")
+CLIENT_PATH = re.compile(r"/[^/]+/(?:client/|keys/pass$)")
 
 _said_half = False
 
@@ -66,7 +67,8 @@ def _origin(url: str) -> tuple[str, str | None, int]:
 
 
 def add(req: urllib.request.Request, board: str = "") -> None:
-    """Put the headers on `req` when it goes to a client route of the configured board. `board` is the configured
+    """Put the headers on `req` when it goes to a client route (or the pass trade) of the configured board.
+    `board` is the configured
     address the call was built from, where that is not this machine's own (the sign-in check's); another listed board
     on another origin gets nothing."""
     try:

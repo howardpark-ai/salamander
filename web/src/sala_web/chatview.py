@@ -54,7 +54,7 @@ from . import outbox as OB
 from . import readyauto as RA
 from . import transcript as TR
 from .appconst import VIDEO_TYPES
-from .apphelpers import valid_file_ref
+from .uploadname import valid_file_ref
 
 log = logging.getLogger("sala_web")
 

@@ -103,7 +103,7 @@ def view_of(url: str) -> str:
     for head, form in (("s/", "#s="), ("lane/", "#lane=")):
         if path.startswith(head):
             return form + path[len(head):]
-    return {"": "", "overview": "#sessions"}.get(path, "#" + path)
+    return {"": "", "agents": "#sessions"}.get(path, "#" + path)
 
 
 def hist(browser) -> dict:
@@ -195,4 +195,4 @@ def in_session(h: dict, name: str) -> None:
 
 
 def on_overview(h: dict) -> None:
-    assert h["sala"] and h["hash"] == "#sessions" and h["overview"] and h["selected"] is None, h
+    assert h["sala"] and h["hash"] in ("#overview", "#sessions") and h["overview"] and h["selected"] is None, h

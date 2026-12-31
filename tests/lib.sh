@@ -110,12 +110,14 @@ export SALA_LANE_BEDROCK_REGION=us-east-1 SALA_LANE_AWSPLATFORM_REGION=us-east-1
 export SALA_TZ=Etc/UTC     # with no zone set every time sala shows is the machine's local time (CI's runner is UTC); the suites' expected times and labels
                                # are a fixed zone, as a config line would set it. tests/neutral-defaults.sh checks the unset default with this unset
 export SALA_OWNER_NAME=Rowan     # the name runtime text and the `[for <name>]` marker carry; the suites' expected text says Rowan. tests/neutral-defaults.sh checks the unset default ("the owner")
+export SALA_WAKE_CONFIRM=1   # a wake asks again after this long whether its claude still runs; 5 s on a real box
 export SALA_INBOX_MODE=files   # the inbox holds are files here, whatever stackshot URL the box that runs the suites has (auto would pick the server on a client box); tests/inboxserver.sh, sleeping.sh and sleepverbs.sh set it per case
 unset STACKSHOT_URL
 export SALA_STACKSHOT_PASS=off   # the New session form's calls would ask the real key folder of the box that runs a suite for a pass (lib/stackshot_form.py); tests/stackshotkey.sh, the pass's own suite, turns it on against a stub server
 export SALA_SIGNIN_ALERT=off  # the sign-in step is signin.sh's (the header): a 30 s hang per login lane for the other suites
 export SALA_LANE_FALLBACK_AUTO=off   # a lane that turns dormant (watch, `lane dormant`) would queue a move through `sala op` and kick the real systemd-run;
                                # the other suites keep the older "stays where it is" behaviour. tests/lanefallback.sh turns the switch on, with its own stubs
+export SALA_LANE_CONNECTOR_CHECK=off   # a lane move would run `claude mcp list`, which the fake claude does not answer; tests/laneconnectors.sh turns the check on
 export SALA_MODEL_INPLACE=off  # `sala model` on an idle pane would type /model into the fake claude, which answers nothing; the suites that
                                # check the relaunch (models.sh, op.sh) keep checking it. tests/modelinplace.sh turns the switch back on
 export SALA_MODEL_INPLACE_SETTLE=0.3 SALA_MODEL_INPLACE_WAIT=8   # and shortens its two waits (production: 1 s, 20 s)

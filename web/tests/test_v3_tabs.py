@@ -48,7 +48,9 @@ def test_the_script_builds_the_bar_in_the_main_column_with_the_screens_addresses
     js = code(RAIL_JS)
     assert 'id: "v3-tabs"' in js and '$("#main")' in js and "mainCol.append(tabs)" in js
     assert re.search(r'tabOf\("ui\.hdr\.chat", "chat", L\.chat\.getAttribute\("href"\)\)', js)
-    assert re.search(r'tabOf\("common\.overview", "overview", L\.overview\.getAttribute\("href"\)\)', js)
+    assert re.search(r'L\.overview \? tabOf\("common\.overview", "overview", L\.overview\.getAttribute\("href"\)\)'
+                     r' : tabOf\("ui\.ov\.agents", "agents", L\.agents\.getAttribute\("href"\)\)', js), \
+        "an account with no Overview has the Agents tab in its place"
     assert 'tabChat.setAttribute("href", chatHref)' in js, "Chat follows the chat session's own view like the Screens' entry"
 
 
@@ -62,7 +64,7 @@ def test_the_board_tab_has_the_bars_link_address_and_exists_only_with_that_link(
 def test_the_jobs_page_has_its_own_tab_between_overview_and_the_board_and_pages_have_none():
     js = code(RAIL_JS)
     tabs = re.findall(r"tabOf\(\"([^\"]+)\"", js)
-    assert tabs == ["ui.hdr.chat", "common.overview", "jobs.tab", "v3.bar.board"], tabs
+    assert tabs == ["ui.hdr.chat", "common.overview", "ui.ov.agents", "jobs.tab", "v3.bar.board"], tabs
     assert re.search(r'tabOf\("jobs\.tab", "jobs", L\.jobs\.getAttribute\("href"\)\)', js), "the Jobs row's own address"
     assert re.search(r"L\.jobs \?", js), "an account with no Jobs row has no Jobs tab"
     assert js.index('tabOf("common.overview"') < js.index('tabOf("jobs.tab"') < js.index('tabOf("v3.bar.board"'), "Chat, Overview, Jobs, Board"

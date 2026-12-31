@@ -20,6 +20,11 @@ html[data-ui="v3"] body.board-open #v3-bar #v3-board { display: none; }
   html[data-ui="v3"] body.board-open:not(:has(#v3-bar.v3-has-call)) #main > #board-pane { padding-top: 0; }
   html[data-ui="v3"] body.board-open:not(:has(#v3-bar.v3-has-call)) #v3-bar#v3-bar #top-menu-btn { display: none; }
 }
+/* the terminal page (/shell, app.js showTermPage): the same kind of view, one frame filling the main area */
+#termpage-pane { flex-direction: column; overflow: hidden; background: #000; }
+body.termpage-open :is(#chat-pane, #terminal-pane, #composer, #overview-pane, #menu-reload, #top-tools, #top-menu-btn, #title .dot) { display: none; }
+body.termpage-open #termpage-pane { display: flex; }
+#termpage-pane iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
 #board-pane .board-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
 
 /* the board's fragment (board-fragment.js): in place of the frame while the page is one the board lists as a fragment; it scrolls on its own, under the shell's bar */
@@ -32,6 +37,8 @@ body.board-fragment #board-pane .board-fragment { display: block; flex: 1; min-h
 #board-fragment > [data-ss-fragment] { display: block !important; container: none !important; box-sizing: border-box; min-height: 100%; }
 /* an account page's header holds only its title, which the board takes out of a fragment: with no updated time to show either, what is left is an empty rule and shadow */
 #board-fragment header.top.bare:has(> .hbar:only-child):not(:has(#rendered.old)) { display: none; }
+/* with no header the page would start at the very top: it gets the room over the Overview's first line (sessions.css .sp) */
+#board-fragment header.top.bare:has(> .hbar:only-child):not(:has(#rendered.old)) + * { padding-top: 16px; }
 #board-pane .board-signin:not([hidden]) { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: auto; padding: 24px; text-align: center; }
 /* The board's item sheet (its own `#brief`, with its scrim and toast, all fixed to the window; under 800 px) stays off the shell's navigation. A phone: it ends at the
    tab bar (57 px and the inset, v3-rail.css), keeping its top; the bar pads the gesture inset, so the sheet's footer does not pad it again. From 761 px, where the sidebar

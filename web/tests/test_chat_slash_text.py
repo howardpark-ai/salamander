@@ -2,8 +2,8 @@
 
 Claude Code reads a prompt that begins "/" (whitespace before it too) as a command, and drops one it does not know
 with only a warning line, so the message never shows in the transcript. The chat session's text is therefore typed
-with an invisible mark in front, which no reader of the transcript shows. Every other session, and a "!" command, is
-typed as it always was. All words here are invented."""
+with an invisible mark in front, which no reader of the transcript shows. Every other session is typed as it always
+was. The other signs, and later lines, are in test_chat_sign_lines.py. All words here are invented."""
 
 from __future__ import annotations
 
@@ -57,7 +57,8 @@ def test_the_chat_sessions_slash_message_is_typed_with_the_mark_and_shown_withou
     chat.pane.busy = busy
     assert chat.post(text).status_code == 200
     assert until(lambda: chat.pane.submitted), chat.states()
-    assert chat.pane.submitted == [MARK + text]
+    # the mark stands on the line that opens with the sign
+    assert chat.pane.submitted == ["\n" + MARK + text[1:] if text.startswith("\n") else MARK + text]
     assert [m["text"] for m in chat.msgs()] in ([text], [text.strip()])
 
 
@@ -87,8 +88,8 @@ def test_another_sessions_slash_message_is_typed_as_it_is(env, monkeypatch, text
     assert env.pane.submitted == [text]
 
 
-@pytest.mark.parametrize("text", ["!echo demo", "plain words /demo"])
-def test_what_does_not_begin_with_a_slash_is_typed_as_it_is(chat, text):
+@pytest.mark.parametrize("text", ["plain words !demo", "plain words /demo"])
+def test_a_sign_further_in_a_line_is_typed_as_it_is(chat, text):
     r = chat.client.post(f"/api/s/{chat.pid}/send", json={"text": text})
     assert r.status_code == 200, r.text
     assert chat.pane.submitted == [text]

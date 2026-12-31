@@ -38,7 +38,7 @@ p=$(lane_env_prefix api)
 case "$p" in *"ANTHROPIC_API_KEY=\"\$(cat $KEYF)\" "*"ANTHROPIC_CUSTOM_HEADERS=\"anthropic-workspace-id: \$(cat $WSF)\" "*) ok "api: ANTHROPIC_API_KEY and the workspace header, each \$(cat <file>) for the pane's shell" ;; *) bad "api prefix: '$p'" ;; esac
 ! grep -qF "$DUMMY" <<< "$p" && ! grep -qF "$WSID" <<< "$p" && ok "api: neither value is in the typed text" || bad "a value leaked into the prefix"
 [ "$(lane_env_names api)" = "ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS ENABLE_PROMPT_CACHING_1H" ] && ok "api: the names a dry run shows (the key, the header and the pane's 1-hour cache switch)" || bad "lane_env_names api: $(lane_env_names api)"
-[ "$(lane_env_prefix team)" = "$(lane_env_prefix subscription-1)CLAUDE_CONFIG_DIR=$HOME/.claude-team " ] && ok "team: the other lanes' variables unset, then CLAUDE_CONFIG_DIR=<its directory>" || bad "team prefix: '$(lane_env_prefix team)'"
+[ "$(lane_env_prefix team)" = "env $(lane_unset_args subscription-2) CLAUDE_CONFIG_DIR=$HOME/.claude-team " ] && ok "team: the other lanes' variables unset, then CLAUDE_CONFIG_DIR=<its directory>" || bad "team prefix: '$(lane_env_prefix team)'"
 n=$(eval "$(lane_env_prefix api)env" | grep -c "^ANTHROPIC_API_KEY=$DUMMY\$"); h=$(eval "$(lane_env_prefix api)env" | grep -c "^ANTHROPIC_CUSTOM_HEADERS=anthropic-workspace-id: $WSID\$")
 [ "$n" = 1 ] && [ "$h" = 1 ] && ok "run by a shell, the line hands the process the key and the header from the files (counted, not printed)" || bad "evaluated prefix: key=$n header=$h"
 case "$p" in *"ENABLE_PROMPT_CACHING_1H=1 ") ok "api: the line ends with ENABLE_PROMPT_CACHING_1H=1 (the 1-hour prompt cache, which an API key does not get on its own)" ;; *) bad "api prefix lacks the 1-hour cache switch: '$p'" ;; esac

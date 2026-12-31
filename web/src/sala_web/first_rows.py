@@ -1,4 +1,4 @@
-"""The first rows of /overview and /jobs, drawn before the page's other scripts are in.
+"""The first rows of /agents (its pane is "overview") and /jobs, drawn before the page's other scripts are in.
 
 The rows are drawn by the page's own code, so there is one renderer: the tags of the few files that draw a row are taken out of the end of the body, and
 those same files are written into the page above every script tag that is left, with static/first-rows.js after them. No data is written in: first-rows.js

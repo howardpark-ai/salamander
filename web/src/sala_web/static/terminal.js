@@ -22,6 +22,7 @@ function shellKeyRow(frame, host) {
   const row = document.getElementById("term-keys"), bottom = document.getElementById("term-bottom"), note = document.getElementById("term-note");
   const say = (text) => { note.textContent = text; };
   const keys = wireShellKeys(row, { frame: () => frame, note: say, send: async (key) => {
+    if (frame.dataset.vm) { typeShellKey(frame, say, key); return; }
     try {
       const r = await fetch("api/shell/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) });
       say(r.ok ? "" : tl("app.shell.keyFail", { msg: (await r.json().catch(() => ({}))).error || r.statusText }));
@@ -34,18 +35,30 @@ function shellKeyRow(frame, host) {
 (async function () {
   const arg = new URLSearchParams(location.search).get("arg") || "";
   let base = ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)), shellSession = "";   // the page's own base: a path prefix is in it
+  let shellHost = "", c = null;
   try {
     const r = await fetch("api/config", { cache: "no-store" });
-    const c = r.ok ? await r.json() : {};
+    c = r.ok ? await r.json() : null;
     if (c && typeof c.terminalUrl === "string" && c.terminalUrl) base = c.terminalUrl;
     if (c && typeof c.shellSession === "string") shellSession = c.shellSession;
-  } catch { /* the default address */ }
-  if (arg && arg === shellSession) await openShellSession();   // any other session is attached as it is, never made here
+    if (c && typeof c.shellHost === "string") shellHost = c.shellHost;
+  } catch { /* c stays null: nothing is opened */ }
+  const far = arg && arg === shellSession ? shellHost : "";   // the Shell is that linked machine's (SALA_SHELL_HOST): nothing is opened here
+  const host = document.getElementById("term-full");
+  if (!c || (c.noLocalShell && !far)) {   // the answer is unknown, or this server has no terminal of its own: one sentence, no frame
+    const none = document.createElement("p");
+    none.textContent = tl("app.shell.none");
+    none.style.cssText = "margin:auto;padding:16px;color:#ececea";
+    host.append(none);
+    return;
+  }
+  if (far) base = vmShellBase();
+  else if (arg && arg === shellSession) await openShellSession();   // any other session is attached as it is, never made here
   const frame = document.createElement("iframe");
   frame.src = base + encodeURIComponent(arg);
   frame.title = arg ? tl("term.frameTitleFor", { name: arg }) : tl("ui.hdr.terminal");
-  frame.allow = "clipboard-read; clipboard-write";
-  const host = document.getElementById("term-full");
+  frame.allow = far ? "clipboard-write" : "clipboard-read; clipboard-write";
+  if (far) frame.dataset.vm = far;
   host.append(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);   // D2Coding 14px for any session

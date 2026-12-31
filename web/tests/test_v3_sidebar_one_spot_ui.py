@@ -50,9 +50,9 @@ def near(box, want, tol=0.6):
 
 
 def entries(m: dict, folded: bool) -> None:
-    """The entries every state has: the toggle, and Overview / Jobs / Chat / Schedules at the same y (the icons at x 20 to 40)."""
+    """The entries every state has: the toggle, and Overview / Jobs (under Agents) / Chat / Machines at the same y (the icons at x 20 to 40)."""
     assert near(m["fold"], [8, 0, 52, 44]), ("toggle", m["fold"])
-    for name, top in (("chat", 100), ("overview", 161), ("jobs", 206), ("pages", 251)):
+    for name, top in (("chat", 100), ("overview", 161), ("jobs", 251), ("pages", 296)):
         assert m[name][1] == pytest.approx(top, abs=0.6) and m[name][3] == pytest.approx(top + 44, abs=0.6), (name, m[name])
         assert m[name][0] == pytest.approx(8, abs=0.6) and m[name + "-icon"][0] == pytest.approx(20, abs=0.6) and m[name + "-icon"][2] == pytest.approx(40, abs=0.6), (name, m)
     assert m["bar"][3] == pytest.approx(0, abs=0.6), ("the bar has no height: the controls float", m["bar"])
@@ -95,7 +95,7 @@ def test_wide_the_closed_rail_has_the_toggle_the_screens_and_search_and_keeps_ev
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     fold(browser)
     got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens-top .v3-nav, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
-    assert [g["id"] for g in got] == ["v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"], got
+    assert [g["id"] for g in got] == ["v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"], got
     assert all(g["w"] >= 43.9 and g["h"] >= 43.9 and g["name"] for g in got), got
 
 

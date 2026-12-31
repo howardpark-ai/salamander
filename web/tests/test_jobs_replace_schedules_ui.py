@@ -3,7 +3,7 @@ GitHub CI runs it).
 
 Held, at 390 and 1280 px:
   - an old /schedules address, and the older /#schedules form, and a tap on a link to it, land on the Jobs page;
-  - the Overview has three tabs (Agents, Machines, Usage analysis), no Schedules panel, no Schedules Reload and no Schedules row in the rail;
+  - the Overview has no tab bar, no Schedules panel, no Schedules Reload and no Schedules row in the rail;
   - a crontab line is a row of the one table, with no switch and the plain words that it has no switch and no run history;
   - a job's open row and its own page show its flags, failure flow and lane note, each only when the job has it, as label and value rows;
     the reason behind a flag or a failure flow opens on a click, never inline.
@@ -61,11 +61,10 @@ def test_a_tap_on_a_link_to_schedules_opens_the_jobs_page(served, browser, monke
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_overview_has_three_tabs_and_no_schedules(served, browser, monkeypatch, size):
+def test_the_overview_has_no_tabs_and_no_schedules(served, browser, monkeypatch, size):
     open_at(browser, served, monkeypatch, "/overview", size, "light", scripts=[STUB], ready="", advanced=True)
-    assert wait_for(browser, "document.body.classList.contains('overview-open') && document.querySelectorAll('#overview-pane .ov-tab').length > 0", 25.0)
-    tabs = browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((e) => e.id)")
-    assert tabs == ["ov-tab-sessions", "ov-tab-machines", "ov-tab-usage"], tabs
+    assert wait_for(browser, "document.body.classList.contains('overview-open') && !!document.getElementById('ov-usage')", 25.0)
+    assert browser.evaluate("document.querySelectorAll('#overview-pane [role=tab][href]').length") == 0
     assert browser.evaluate("['ov-schedules', 'sc-reload', 'sc-table', 'ov-n-schedules', 'v3-go-schedules'].filter((i) => document.getElementById(i)).length") == 0
     assert browser.evaluate("document.querySelectorAll('#overview-pane a[href=\"schedules\"]').length") == 0
 

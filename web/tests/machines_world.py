@@ -15,7 +15,7 @@ import json
 import os
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 ZONE = timezone(timedelta(hours=4))   # Asia/Dubai, the zone conftest pins
@@ -87,7 +87,8 @@ def world(now: float | None = None, follow: bool = True):
                 ("d", "delta-box", {}),
             ):
                 (state / "clients" / "fleet" / letter).mkdir(parents=True)
-                (state / "clients" / "fleet" / letter / "machine.json").write_text(json.dumps(machine_json(letter, fleet, **more)))
+                checked = datetime.fromtimestamp(now - 60, UTC).isoformat()   # its puller is running
+                (state / "clients" / "fleet" / letter / "machine.json").write_text(json.dumps(machine_json(letter, fleet, checked=checked, **more)))
             hub.mkdir(parents=True)
             (hub / "fleet-names.tsv").write_text(NAMES)
             (hub / "claude" / "machine-follow").mkdir(parents=True)

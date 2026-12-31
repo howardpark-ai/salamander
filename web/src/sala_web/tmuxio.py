@@ -276,6 +276,8 @@ RULE_LABEL_MAX = 40       # the longest label with spaces in it (a label like "�
 RULE_NAME_MAX = 64        # the longest label that is one word, which is how a session name reads
 RULE_LABELS_MAX = 3       # "↑ N more" and the session name are what Claude Code draws; one spare
 RULE_GAP_RE = re.compile(RULE_CHAR + "{2,}")
+# the input box's top rule with a session title of any length in it (only ever read with the box under it: _rules)
+TITLED_RULE_RE = re.compile(RULE_CHAR + r"{3,} .*\S.* " + RULE_CHAR + "+")
 
 
 def _is_rule(line: str) -> bool:
@@ -326,6 +328,31 @@ def _glyph(line: str) -> str | None:
     return next((g for g in BOX_GLYPHS if t.startswith(g)), None)
 
 
+def _rules(lines: list[str]) -> list[int]:
+    """The rule lines a box is read between: what _is_rule accepts, and the box's top rule with a long title.
+
+    A session title with spaces can be any length and can leave few rule characters in a narrow pane, which reads like
+    prose. So such a line counts only right above a box: the next line starts with the box glyph at column 0 (or the
+    title line says "↑ N more"), the lines after it are blank or indented, and the next rule is a plain one (or
+    "↓ N more")."""
+    rules = [i for i, ln in enumerate(lines) if _is_rule(ln)]
+    titled = []
+    for top, ln in enumerate(lines[:-1]):
+        if top in rules or not TITLED_RULE_RE.fullmatch(plain(ln).rstrip()):
+            continue
+        if not (plain(lines[top + 1]).startswith(BOX_GLYPHS) or MORE_ABOVE_RE.search(plain(ln))):
+            continue
+        bottom = next((i for i in rules if i > top + 1), None)
+        if bottom is None:
+            continue
+        end = plain(lines[bottom]).strip()
+        inside = (plain(x).replace("\u00a0", " ") for x in lines[top + 2:bottom])
+        closes = not end.strip(RULE_CHAR) or MORE_BELOW_RE.search(end)
+        if closes and all(not x.strip() or x[0] == " " for x in inside):
+            titled.append(top)
+    return sorted(rules + titled)
+
+
 def _box(lines: list[str], rule_idx: list[int]):
     """Yield (first, bottom, glyph) for each candidate input box, last one first: a rule, then a line starting with a
     box glyph; bottom is the next rule after it, or None (never for a shell-mode box).
@@ -354,7 +381,7 @@ def _box(lines: list[str], rule_idx: list[int]):
 
 def _used_box(lines: list[str]):
     """(first, bottom, glyph) of the input box input_box reads: the last candidate box that has a bottom rule, or None."""
-    rule_idx = [i for i, ln in enumerate(lines) if _is_rule(ln)]
+    rule_idx = _rules(lines)
     return next(((first, bottom, glyph) for first, bottom, glyph in _box(lines, rule_idx) if bottom is not None), None)
 
 
@@ -432,6 +459,21 @@ def box_hidden(captured: str) -> tuple[bool, bool]:
             bool(MORE_BELOW_RE.search(plain(lines[bottom]))))
 
 
+CURSOR_AT_END_RE = re.compile(r"\x1b\[(?:[0-9;]*;)?7m[ \u00a0](?:\x1b\[[0-9;]*m)*$")
+
+
+def box_trailing_spaces(captured: str) -> int:
+    """The spaces that end the input box's last row, which input_box strips, without the reverse-video cell of a cursor
+    drawn after them. `capture-pane` keeps them only when that cell follows, so with the cursor elsewhere the answer is 0."""
+    lines = captured.split("\n")
+    used = _used_box(lines)
+    if used is None:
+        return 0
+    raw = lines[used[1] - 1]
+    row = plain(raw).replace("\u00a0", " ")
+    return max(len(row) - len(row.rstrip(" ")) - bool(CURSOR_AT_END_RE.search(raw)), 0)
+
+
 def retry_matches(box_text: str, message: str, above: bool = False, below: bool = False) -> bool:
     """True when the input box's visible text is the message being retried. A box that shows all of its text must
     equal the message. A part counts only on the side the box says is hidden (above and below come from box_hidden):
@@ -458,7 +500,7 @@ def retry_matches(box_text: str, message: str, above: bool = False, below: bool 
 def shell_mode(captured: str) -> bool:
     """True when the last input box is in shell mode (its first glyph is !, not ❯)."""
     lines = captured.split("\n")
-    rule_idx = [i for i, ln in enumerate(lines) if _is_rule(ln)]
+    rule_idx = _rules(lines)
     for _first, bottom, glyph in _box(lines, rule_idx):
         if bottom is not None:
             return glyph == SHELL
@@ -467,7 +509,7 @@ def shell_mode(captured: str) -> bool:
 
 def count_chips(captured: str) -> int:
     lines = captured.split("\n")
-    rule_idx = [i for i, ln in enumerate(lines) if _is_rule(ln)]
+    rule_idx = _rules(lines)
     for first, bottom, _glyph_ in _box(lines, rule_idx):
         bottom = len(lines) if bottom is None else bottom
         return len(CHIP_RE.findall("\n".join(plain(ln) for ln in lines[first:bottom])))
@@ -556,13 +598,14 @@ def multi_dialog(captured: str) -> dict | None:
             "text": "\n".join(ln.replace(PROMPT, " ").strip() for ln in lines[top:submit + 1] if ln)}
 
 
-def card(captured: str) -> dict | None:
-    """What the page draws as a card with buttons for the question or dialog the pane shows, or None (nothing is drawn then).
-    {"kind": "choice" | "multi", "text": the dialog's words (an answer names them to say which dialog it is for), "title": the words above
-    the options, "options": [{"n", "label", "description", "checked"}], "focus"}. Only a screen where overlay() says something sits over the
-    prompt box counts, so a numbered line of the conversation is never a card. The free-text row of a multi-select question is left out:
-    a button cannot type."""
-    if not overlay(captured):
+def card(captured: str, vm: bool = False) -> dict | None:
+    """What the page draws as a card with buttons for the question or dialog the pane shows, or None (nothing is drawn
+    then). {"kind": "choice" | "multi", "text": the dialog's words (an answer names them to say which dialog it is for),
+    "title": the words above the options, "options": [{"n", "label", "description", "checked"}], "focus"}, and "free",
+    the number of the "Type something" row, on a question that has one. Only a screen where overlay() says something
+    sits over the prompt box counts, so a numbered line of the conversation is never a card. The free-text row of a
+    multi-select question is left out of the options: a button cannot type. `vm` as in overlay()."""
+    if not overlay(captured, vm):
         return None
     p = preview_dialog(captured)   # first: a preview may draw anything, numbered rows and a "Submit" included
     if p is not None:
@@ -570,8 +613,9 @@ def card(captured: str) -> dict | None:
     m = multi_dialog(captured)
     if m is not None:
         options = [{k: r[k] for k in ("n", "label", "description", "checked")} for r in m["rows"] if r["label"] != FREE_TEXT_LABEL]
+        free = next((r["n"] for r in m["rows"] if r["label"] == FREE_TEXT_LABEL), None)
         return {"kind": "multi", "text": m["text"], "title": m["title"], "options": options, "focus": m["focus"],
-                "button": m["button"]} if options else None
+                "button": m["button"], **({"free": free} if free else {})} if options else None
     numbers, text = dialog(captured)
     if not numbers:
         return None
@@ -587,8 +631,40 @@ def card(captured: str) -> dict | None:
             head.append(ln)
     if len(options) != len(numbers):
         return None
+    free = next((o["n"] for o in options if o["label"].rstrip(".") == FREE_TEXT_LABEL), None)
     return {"kind": "choice", "text": text, "title": "\n".join(head), "options": options, "focus": focused_option(captured),
-            "preview": False}
+            "preview": False, **({"free": free} if free else {})}
+
+
+def _squash(words: str) -> str:
+    """The words without spaces and rule characters: typed words wrap anywhere, and a row's description may take in the
+    rule under it."""
+    return "".join(c for c in words if not c.isspace() and c != RULE_CHAR)
+
+
+def question_focus(captured: str, got: dict, row: str, marks: set[int], vm: bool = False) -> int | str | None:
+    """Where the focus is (a row's number, "submit", or 0 for elsewhere) when the screen still shows the question of
+    card `got`: the same words above the options, every other option as it was, `row` in its "Type something" row and,
+    on a multi-select question, exactly `marks` set. None for any other screen. `vm` as in overlay()."""
+    if not overlay(captured, vm):
+        return None
+    free = got["free"]
+    if got["kind"] == "multi":
+        seen = multi_dialog(captured)
+        if seen is None or {r["n"] for r in seen["rows"] if r["checked"]} != marks:
+            return None
+        rows = seen["rows"]
+    else:
+        seen = card(captured, vm)
+        if seen is None or seen["kind"] != "choice":
+            return None
+        rows = seen["options"]
+    if seen["title"] != got["title"] or len(rows) < free:
+        return None
+    if _squash(rows[free - 1]["label"] + rows[free - 1]["description"]) != _squash(row):
+        return None
+    others = [[(o["label"], o["description"]) for o in side if o["n"] != free] for side in (rows, got["options"])]
+    return (seen["focus"] or 0) if others[0] == others[1] else None
 
 
 def _cells(ch: str) -> int:
@@ -674,18 +750,33 @@ def focused_option(captured: str) -> int | None:
 # The prompt box's own footer never says either, so the last two non-blank lines (a footer wrapped on a narrow pane runs onto two)
 # are the only place looked in: a line quoted higher up the conversation is not an overlay.
 OVERLAY_FOOTER_RE = re.compile(r"Esc\s+to\s+cancel\s*$|Showing\s+detailed\s+transcript\b")
+# Claude Code 2.1.358 writes these footers in lower case ("tab to amend · esc to cancel"; lib/common.sh reads both)
+VM_OVERLAY_FOOTER_RE = re.compile(r"[Ee]sc\s+to\s+cancel\s*$|Showing\s+detailed\s+transcript\b")
 
 
-def overlay(captured: str) -> bool:
+def overlay(captured: str, vm: bool = False) -> bool:
     """True when the screen positively shows something over the prompt box that would take an Enter instead of it: a numbered
     dialog with nothing drawn below it (the model picker is one; a numbered line in the conversation above a prompt box, such
     as the owner's own "1. fix this", has the box's rules below it and is not), or the footer of a picker, the history search
     or the transcript view (OVERLAY_FOOTER_RE). False for everything else, a screen where no prompt box can be found
-    included: the pane's mod says what the box holds, the screen only refuses."""
-    raw = captured.split("\n")
-    lines = [plain(ln).replace("\u00a0", " ").strip() for ln in raw]
+    included: the pane's mod says what the box holds, the screen only refuses.
+    `vm`: the question card another machine's page reads here (routes_dialog.py, routes_stream.py). Only then is a
+    footer read in lower case too, and a titled rule read as a rule."""
+    lines = [plain(ln).replace("\u00a0", " ").strip() for ln in captured.split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    # a named session (claude -n, /rename) closes a permission dialog with a rule holding its name (2.1.358).
+    # A prompt box can end the screen with such a rule too (blank footer), and it is told by its ❯ row standing right
+    # under a rule: a dialog's focused option has text or other options above it, or is not option 1.
+    # A plain rule is never looked past
+    row = next((i for i in range(len(lines) - 1, 0, -1) if lines[i].strip(BOX_SIDES).strip().startswith(PROMPT)), None)
+    option = OPTION_RE.match(lines[row].strip(BOX_SIDES).strip()) if row is not None else None
+    boxed = row is not None and (not option or option.group(1) == "1") and bool(
+        _is_rule(lines[row - 1]) or TITLED_RULE_RE.fullmatch(lines[row - 1]))
+    if vm and lines and TITLED_RULE_RE.fullmatch(lines[-1]) and not boxed:
+        lines.pop()
     tail = [ln for ln in lines if ln][-2:]
-    if OVERLAY_FOOTER_RE.search(" ".join(tail)):
+    if (VM_OVERLAY_FOOTER_RE if vm else OVERLAY_FOOTER_RE).search(" ".join(tail)):
         return True
     if multi_dialog(captured) is not None:
         return True
@@ -693,7 +784,9 @@ def overlay(captured: str) -> bool:
         return False
     focused = next((i for i in range(len(lines) - 1, -1, -1)
                     if lines[i].strip(BOX_SIDES).strip().startswith(PROMPT) and OPTION_RE.match(lines[i].strip(BOX_SIDES).strip())), None)
-    return focused is not None and not any(_is_rule(raw[i]) for i in range(focused + 1, len(raw)))
+    # TITLED_RULE_RE too (`vm`): a long session title leaves too few rule characters for _is_rule
+    return focused is not None and not any(
+        _is_rule(ln) or (vm and TITLED_RULE_RE.fullmatch(ln)) for ln in lines[focused + 1:])
 
 
 def _is_timer(line: str) -> bool:
@@ -790,7 +883,7 @@ def live_text(captured: str, command: str = "", max_lines: int = LIVE_LINES) -> 
 # removes what lies after the cursor. A paste of four lines or more is one "[Pasted text #1 +3 lines]" chip, which one Ctrl+U
 # removes. Ctrl+C would clear the box in one key but also stops a running turn, and on a box already empty it arms "Press Ctrl-C
 # again to exit"; a double Escape did not clear it in the same measurement. So neither is used.
-EDIT_KEYS = frozenset({"C-u", "End", "Delete"})
+EDIT_KEYS = frozenset({"C-u", "End", "Delete", "Left", "BSpace"})
 CLEAR_MAX_KEYS = 120       # the keys one clear may send in all; past it the box is reported as not cleared
 CLEAR_SETTLE = 0.06        # seconds a redraw gets before the box is read after a key
 CLEAR_STALL_SETTLE = 0.15  # the second look at a box that did not change, before the key is judged to have done nothing
@@ -800,8 +893,9 @@ CLEAR_PLAN = (("C-u",), ("End", "C-u"), ("Delete",))
 
 
 async def send_edit_key(settings: Settings, pane: str, key: str) -> None:
-    """One editing key into the pane's input box, from EDIT_KEYS only (Ctrl+U, End, Delete). Only the page's Replace and the outbox's
-    clearing of text in the box send them, and only to clear the box. Nothing else is ever sent this way."""
+    """One editing key into the pane's input box, from EDIT_KEYS only (Ctrl+U, End, Delete, Left, Backspace).
+    The page's Replace and the outbox's clearing send them to clear the box, idle compaction to take its own
+    `/compact` out. Nothing else is ever sent this way."""
     _check_pane(pane)
     if key not in EDIT_KEYS:
         raise TmuxError(f"refusing to send key {key!r}")

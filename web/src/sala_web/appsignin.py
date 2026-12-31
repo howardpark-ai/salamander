@@ -44,8 +44,9 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 from . import owner as OW
+from . import pagetitle as PT
 from . import wheresight
-from .config import path_prefix, sala_setting
+from .config import on_stackshot, path_prefix, sala_setting
 from .door import is_key_door, left_of_hops
 from .owner import proxy_key_matches
 
@@ -67,7 +68,7 @@ PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 FINGERPRINT_RE = re.compile(r"[0-9A-F]{2}(:[0-9A-F]{2}){31}")
 DONE_PAGE = ('<!doctype html><html lang="en"><meta charset="utf-8">'
              '<meta name="viewport" content="width=device-width, initial-scale=1">'
-             '<title>Sign in · sala</title>'
+             '{head}'
              '<p>This page did not open the sala app. Close it and start the sign-in again from the app.</p></html>')
 SCHEME_RE = re.compile(r"^[a-z][a-z0-9.+-]{2,60}$")
 CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -284,7 +285,9 @@ def routes(signin: AppSignin, owners=None, app_google=None) -> list[Route]:
 
     async def done(request: Request) -> Response:
         policy = {"Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'"}
-        return HTMLResponse(DONE_PAGE, headers={**HEADERS, **policy})
+        if on_stackshot():
+            policy["Content-Security-Policy"] += "; img-src data:"   # the tab icon is inline
+        return HTMLResponse(DONE_PAGE.replace("{head}", PT.head("Sign in")), headers={**HEADERS, **policy})
 
     async def assetlinks(request: Request) -> Response:
         body = app_statements()

@@ -65,7 +65,12 @@ def open_held(browser, served, view, size, scripts=BODY_SCRIPTS, stub=None):
     browser.width, browser.height = size
     browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": f"*/static/{name}\\?*"} for name in scripts]})
-    browser.send("Page.navigate", {"url": served["url"] + "/" + view})
+    browser.send("Page.navigate", {"url": served["url"] + "/" + address(view)})
+
+
+def address(view):
+    """The page the rows of `view` are drawn on: the sessions table (the view "overview" in the marks) is on Agents."""
+    return "agents" if view == "overview" else view
 
 
 def release(browser, view):
@@ -230,7 +235,7 @@ def test_a_korean_page_needs_no_request_for_its_words(served, browser, view):
     save(served, lang="ko")
     browser.send("Network.enable")
     browser.send("Network.setBlockedURLs", {"urls": [KO_WORDS]})
-    browser.open(served["url"] + "/" + view)
+    browser.open(served["url"] + "/" + address(view))
     browser.wait_ready(f"performance.getEntriesByName('{view}:painted').length === 1")
     browser.settle()
     assert browser.evaluate("!!window.SALA_I18N_KO") and browser.evaluate(STILL_KOREAN)
@@ -334,7 +339,7 @@ def test_no_rows_are_drawn_for_a_browser_the_api_refuses(served, browser, view):
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": """(() => { const real = window.fetch.bind(window);
       window.fetch = (u, o) => String(u).startsWith('api/') ? Promise.resolve(new Response('owner only', { status: 403 })) : real(u, o); })();"""})
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": f"*/static/{name}\\?*"} for name in BODY_SCRIPTS]})
-    browser.send("Page.navigate", {"url": served["url"] + "/" + view})
+    browser.send("Page.navigate", {"url": served["url"] + "/" + address(view)})
     try:
         assert wait_for(browser, "!!window.SalaFirstRows", 20.0)
         browser.evaluate("new Promise((res) => setTimeout(res, 1500))")
@@ -376,7 +381,7 @@ def test_nothing_is_drawn_ahead_of_an_app_that_has_already_arrived(served, brows
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": """(() => { const real = window.fetch.bind(window);
       window.fetch = (u, o) => String(u).startsWith('api/') ? new Promise((res) => setTimeout(res, 1500)).then(() => real(u, o)) : real(u, o); })();"""})
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": "*/static/v3-rail.js\\?*"}]})
-    browser.send("Page.navigate", {"url": served["url"] + "/" + view})
+    browser.send("Page.navigate", {"url": served["url"] + "/" + address(view)})
     try:
         assert wait_for(browser, "!!window.SalaFirstRows && performance.getEntriesByType('resource').some((e) => e.name.includes('/static/app.js?'))", 20.0)
         browser.evaluate("new Promise((res) => setTimeout(res, 3000))")
@@ -440,7 +445,7 @@ def test_a_web_font_that_comes_late_moves_nothing_on_a_first_visit_and_is_used_o
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": CDN + "*"}]})
     held: list[str] = []
     try:
-        browser.send("Page.navigate", {"url": served["url"] + "/" + view})
+        browser.send("Page.navigate", {"url": served["url"] + "/" + address(view)})
         assert answer_until(browser, held, True, f"performance.getEntriesByName('{view}:painted').length === 1"), ("the font was never asked for", held)
         browser.evaluate("new Promise((res) => setTimeout(res, 1500))")   # the page's own drawing is over
         before = browser.evaluate("window.__shift")

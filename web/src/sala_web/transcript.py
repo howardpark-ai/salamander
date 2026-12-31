@@ -11,11 +11,14 @@ Transcripts reach 100+ MB, so the initial load reads backwards from the end.
 from __future__ import annotations
 
 import base64
+import functools
+import hashlib
 import json
 import os
 import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
@@ -64,8 +67,21 @@ def project_slug(cwd: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", cwd)
 
 
+# Conversations the page never shows, kept as hashes (SHA-256 of the lower-case id) so that the id is not published.
+HIDDEN = {"b19ec1d38c6d66d4989a4e0ffb5500d1a9d50d3b7851ec54357acdbc7c9b65b7"}
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _id_hash(session_id: str) -> str:
+    return hashlib.sha256(session_id.lower().encode()).hexdigest()
+
+
+def hidden(session_id: str) -> bool:
+    return _id_hash(session_id) in HIDDEN
+
+
 def transcript_path(projects_dir: Path, cwd: str, session_id: str) -> Path | None:
-    if not session_id or not UUID_RE.match(session_id):
+    if not session_id or not UUID_RE.match(session_id) or hidden(session_id):
         return None
     p = projects_dir / project_slug(cwd) / f"{session_id}.jsonl"
     if p.is_file():
@@ -878,10 +894,10 @@ MODEL_TAIL = 256 << 10      # the latest reply is nearly always in the last 256 
 MODEL_TAIL_MAX = 16 << 20   # widen 4x at a time up to this; a session with no reply in it shows no model
 
 
-def latest_model(path: Path, first: int = MODEL_TAIL, cap: int = MODEL_TAIL_MAX) -> dict:
-    """{"model", "effort", "ts"} of the transcript's latest main-thread assistant line with a Claude model, read from
-    the tail only ("ts" is the line's timestamp, when it has one: sessions.running_model compares it with the process's
-    start); {} when there is none within cap bytes of the end."""
+def _from_tail(path: Path, marks: tuple[bytes, ...], pick: Callable[[dict], dict | None],
+               first: int, cap: int) -> dict:
+    """What `pick` answers for the newest line it takes (not None), of those that hold every one of `marks`; read from
+    the tail only, {} when there is none within cap bytes of the end."""
     try:
         size = path.stat().st_size
     except OSError:
@@ -895,31 +911,60 @@ def latest_model(path: Path, first: int = MODEL_TAIL, cap: int = MODEL_TAIL_MAX)
             if start > 0:
                 lines = lines[1:]  # cut mid-line
             for line in reversed(lines):
-                if b'"assistant"' not in line or b'"model"' not in line:
+                if not all(m in line for m in marks):
                     continue
                 try:
                     d = json.loads(line)
                 except ValueError:
                     continue  # the line still being written
-                if not isinstance(d, dict) or d.get("type") != "assistant" or d.get("isSidechain"):
-                    continue
-                got = _model_effort(d)
-                if "model" in got:
-                    if isinstance(d.get("timestamp"), str):
-                        got["ts"] = d["timestamp"]
+                if isinstance(d, dict) and (got := pick(d)) is not None:
                     return got
             if start == 0 or window >= cap:
                 return {}
             window = min(window * 4, cap)
 
 
+def latest_model(path: Path, first: int = MODEL_TAIL, cap: int = MODEL_TAIL_MAX) -> dict:
+    """{"model", "effort", "ts"} of the transcript's latest main-thread assistant line with a Claude model, read from
+    the tail only ("ts" is the line's timestamp, when it has one: sessions.running_model compares it with the process's
+    start); {} when there is none within cap bytes of the end."""
+    def pick(d: dict) -> dict | None:
+        if d.get("type") != "assistant" or d.get("isSidechain"):
+            return None
+        got = _model_effort(d)
+        if "model" not in got:
+            return None
+        if isinstance(d.get("timestamp"), str):
+            got["ts"] = d["timestamp"]
+        return got
+
+    return _from_tail(path, (b'"assistant"', b'"model"'), pick, first, cap)
+
+
+# the modes `claude --permission-mode` takes (lib/common.sh, SALA_PERMISSION_MODES)
+PERMISSION_MODES = frozenset({"default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk", "manual"})
+
+
+def latest_permission_mode(path: Path, first: int = MODEL_TAIL, cap: int = MODEL_TAIL_MAX) -> dict:
+    """{"permissionMode"} as the transcript's latest main-thread record of it says (a "permission-mode" line, or a user
+    line); {} when there is none within cap bytes of the end, or it names no mode known here."""
+    def pick(d: dict) -> dict | None:
+        if d.get("type") not in ("permission-mode", "user") or d.get("isSidechain") or "permissionMode" not in d:
+            return None
+        mode = d["permissionMode"]
+        return {"permissionMode": mode} if isinstance(mode, str) and mode in PERMISSION_MODES else {}
+
+    return _from_tail(path, (b'"permissionMode"',), pick, first, cap)
+
+
 class ModelCache:
-    """latest_model per transcript, kept while the file's mtime and size are unchanged: a poll of every session
-    reads only the transcripts that grew since the last one."""
+    """latest_model (or another tail read) per transcript, kept while the file's mtime and size are unchanged: a poll of
+    every session reads only the transcripts that grew since the last one."""
 
     MAX_ENTRIES = 500
 
-    def __init__(self):
+    def __init__(self, read: Callable[[Path], dict] | None = None):
+        self._read = read
         self._entries: dict[Path, tuple[int, int, dict]] = {}
 
     def get(self, path: Path) -> dict:
@@ -931,7 +976,7 @@ class ModelCache:
         hit = self._entries.get(path)
         if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
             return hit[2]
-        got = latest_model(path)
+        got = (self._read or latest_model)(path)  # looked up here, not bound at definition
         if len(self._entries) >= self.MAX_ENTRIES:
             self._entries.clear()  # sessions come and go; dropping all now and then keeps it small
         self._entries[path] = (st.st_mtime_ns, st.st_size, got)

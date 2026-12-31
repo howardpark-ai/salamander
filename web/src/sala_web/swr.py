@@ -94,7 +94,7 @@ class Held:
 
 def _log_failed_read(task: asyncio.Task) -> None:
     if not task.cancelled() and task.exception() is not None:
-        log.warning("a background read failed", exc_info=task.exception())
+        log.warning("a background read failed: %s", type(task.exception()).__name__)
 
 
 class Revalidating:

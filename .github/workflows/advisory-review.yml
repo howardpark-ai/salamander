@@ -86,6 +86,8 @@ jobs:
 
       # Prints only the `result` field of one tiny call, to show why the review failed (an
       # expired token, a refused login). The action installs the CLI to ~/.local/bin.
+      # It runs outside the checkout: the call holds the token, and the CLI would load the pull request's project settings and
+      # hooks from the checkout, which the action replaces with the base branch's only if it got that far.
       - name: Diagnose the failed review
         if: steps.review.outcome == 'failure'
         continue-on-error: true
@@ -95,6 +97,7 @@ jobs:
           out="$(mktemp)"
           trap 'rm -f "$out"' EXIT
           rc=0
+          cd "$RUNNER_TEMP"
           "$HOME/.local/bin/claude" -p "reply ok" --output-format json > "$out" 2>/dev/null || rc=$?
           if [ "$rc" -ne 0 ]; then
             echo "diagnostic call failed (exit $rc)"

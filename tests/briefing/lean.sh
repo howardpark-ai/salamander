@@ -205,6 +205,24 @@ fetch BRIEFING_LEAN_CREDENTIALS="$T/cred-old.json" BRIEFING_LEAN_WARM_CMD="bash 
 [ $rc = 0 ] && [ "$(wc -l < "$T/warm-ran")" = 1 ] && ok "an expired token and a warm command that renews it: the fetch goes on with the renewed login" || bad "warm: rc=$rc $(cat "$T/err")"
 : > "$T/warm-ran"; mkcred "$T/cred-fresh.json" 600
 fetch BRIEFING_LEAN_CREDENTIALS="$T/cred-fresh.json" BRIEFING_LEAN_WARM_CMD="bash $T/warm.sh"; [ ! -s "$T/warm-ran" ] && ok "a token with 10 minutes left: the warm command is not run" || bad "warm ran for a fresh token"
+# the renewal is of the folder the login is read from, not of the caller's lane (a fake claude on PATH, the default warm command)
+cat > "$T/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+echo "${CLAUDE_CONFIG_DIR-<unset>}" >> "$WARM_LOG"
+python3 -I - "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" <<'PY'
+import json, sys, time
+d = json.load(open(sys.argv[1])); d["mcpOAuth"]["mcp-portal|abc"]["expiresAt"] = int((time.time() + 900) * 1000); json.dump(d, open(sys.argv[1], "w"))
+PY
+EOF
+chmod +x "$T/bin/claude"
+renews() { # renews <BRIEFING_CLAUDE_CONFIG_DIR, or empty> <folder read> <CLAUDE_CONFIG_DIR claude must see> <label>
+    mkdir -p "$2"; mkcred "$2/.credentials.json" -30; : > "$T/warm-dir"
+    fetch HOME="$T/home" PATH="$T/bin:$PATH" WARM_LOG="$T/warm-dir" CLAUDE_CONFIG_DIR="$T/lane" BRIEFING_CLAUDE_CONFIG_DIR="$1" BRIEFING_LEAN_CREDENTIALS= BRIEFING_LEAN_WARM_CMD=; rc=$?
+    [ $rc = 0 ] && [ "$(cat "$T/warm-dir")" = "$3" ] && ok "$4" || bad "$4: rc=$rc claude saw '$(cat "$T/warm-dir")' $(cat "$T/err")"
+}
+renews "" "$T/home/.claude" '<unset>' "on a lane, the default login (~/.claude) is renewed with CLAUDE_CONFIG_DIR unset"
+renews "$T/seat" "$T/seat" "$T/seat" "on a lane, the BRIEFING_CLAUDE_CONFIG_DIR login is renewed in that folder"
+rm -f "$T/bin/claude"
 python3 -I - "$D/gmail_fetch.py" <<'PY' && ok "the portal's edge refuses Python's default user agent (edge error 1010): the fake does too, and the fetch sends its own" || bad "user agent"
 import re, sys
 src = open(sys.argv[1]).read()

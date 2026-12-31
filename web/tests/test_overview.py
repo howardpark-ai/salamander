@@ -691,7 +691,7 @@ def test_overview_session_without_a_transcript(env):
 def test_sessions_overview_is_a_view_of_the_main_page(env):
     # the old page's URL lands on the view, without following the redirect off the test host
     r = env["client"].get("/sessions", follow_redirects=False)
-    assert r.status_code == 302 and r.headers["location"] == "./overview"
+    assert r.status_code == 302 and r.headers["location"] == "./agents"
     assert env["client"].get("/static/sessions.html").status_code == 404
     index = env["client"].get("/").text
     assert "{{v}}" not in index and "{{build}}" not in index

@@ -28,15 +28,19 @@ from starlette.routing import Route
 
 from . import chatstore as CST
 from . import clientkind as CK
+from . import movedaway as MA
 from . import moving as MV
 from . import outbox as OB
 from . import sessionref as SR
 from . import sessions as S
+from . import slashesc
 from . import tmuxio as T
 from . import transcript as TR
 from . import tz as TZ
-from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIRMED, TAKE_BACK_UNREAD
+from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIRMED, TAKE_BACK_UNREAD, TEXT_MAX
+from .peer_guard import attached_refused, commands_ok, is_peer, typed_refused
 from .apphelpers import _cross_origin, _err, log, logged
+from .config import chat_session
 
 
 def _renamed(body: dict, asked: str, s: S.Session | None) -> dict:
@@ -63,7 +67,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = request.path_params.get("name", "")
         return name if isinstance(name, str) and 0 < len(name) <= 200 else None
 
-    def _text_and_uploads(body: object) -> tuple[str, list[str], list[Path]] | Response:
+    def _text_and_uploads(body: object, peer: bool, commands: bool,
+                          s: S.Session) -> tuple[str, list[str], list[Path]] | Response:
         if not isinstance(body, dict):
             return _err(400, "body must be a JSON object")
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
@@ -77,7 +82,15 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(400, "an uploaded file is missing", why="fileMissing")
         if not text.strip() and not paths:
             return _err(400, "nothing to send")
-        if text.lstrip().startswith(T.SHELL):
+        chat = SR.may_be_chat(s, chat_session())
+        words = typed_refused(text, TEXT_MAX, commands, chat) if peer and text.strip() else None
+        if peer and (refused := attached_refused(names) or words):
+            return _err(400, refused)
+        if chat:
+            # every line of it is words (sendcore.py marks them as they are typed). An asking machine may have marked
+            # it (front.py): what is held, stored and shown is the text without the marks
+            text = slashesc.unescape(text)
+        elif text.lstrip().startswith(T.SHELL):
             return JSONResponse({"ok": False, "bang": True, "error": "a ! command is never held; it goes to the pane now or not at all (api/s/<pid>/send)"}, status_code=400)
         return text, names, paths
 
@@ -132,7 +145,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
 
     async def outbox_post(request: Request) -> Response:
         """A message from a page. 200 {ok, message, messages}: `message.state` says where it is (held with its reason, queued, delivered or failed);
-        a lone option number or esc that answers a dialog open now is pressed at once and not kept ({ok, dialogAnswer}); a `!` command is refused
+        a lone option number or esc that answers a dialog open now is pressed at once and not kept ({ok, dialogAnswer}); a `!` command (for the chat session it is words) is refused
         here (400, bang: true) and goes through api/s/<pid>/send, which holds nothing. A body with `reply` (the answer to a stored line of an
         older page) is refused: there are no stored lines to answer."""
         if _cross_origin(request):
@@ -148,7 +161,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             body = await request.json()
         except ValueError:
             return _err(400, "body must be JSON")
-        got = _text_and_uploads(body)
+        got = _text_and_uploads(body, is_peer(request.scope), commands_ok(request.scope, s), s)
         if isinstance(got, Response):
             return got
         text, names, paths = got
@@ -158,8 +171,10 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(400, "a reply to a line is no longer taken: the panel keeps no lines to answer; reload the page")
         if why := MV.why(settings.sala_state_dir, s.name):
             return _err(409, why, why="moving")
+        if vm := await run_in_threadpool(MA.runs_in, settings, s):
+            return _err(409, MA.said(s, vm), why="movedAway", machine=vm)
         try:
-            passed = await _dialog_pass(s, text, paths)
+            passed = None if is_peer(request.scope) else await _dialog_pass(s, text, paths)
             if passed is not None:
                 return passed
             # the chat store (chatstore.py): what the owner typed is a line of that session's store, whichever session it is; a failure is a log line and nothing else.
@@ -172,7 +187,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, s.name, text, "web", TZ.zone(), None,
                                                                             [(str(p), p.parent == settings.uploads_dir) for p in paths], noted=noted) if CST.enabled() and not retry else None
                     try:
-                        view = await enqueue(name, s, CK.stamp(text, client, int(stored.rsplit(":", 1)[1]) if stored else None), names, cid, stored)
+                        view = await enqueue(name, s, CK.stamp(text, client, int(stored.rsplit(":", 1)[1]) if stored else None), names, cid, stored,
+                                             plain=is_peer(request.scope))
                     except Exception:
                         if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
                             await _void_line(s.name, stored)
@@ -452,7 +468,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                         try:
                             ok, why = await T.clear_box(settings, pane)
                         except T.TmuxError as ex:
-                            ok, why = False, str(ex)[:200]
+                            ok, why = False, type(ex).__name__
                         if not ok:
                             log.warning("outbox: %s: the input box was not cleared after a take-back (%s); the sender clears it before it sends", name, why)
                 if left:
@@ -529,12 +545,14 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             body = await request.json()
         except ValueError:
             return _err(400, "body must be JSON")
-        got = _text_and_uploads(body)
+        got = _text_and_uploads(body, is_peer(request.scope), commands_ok(request.scope, s), s)
         if isinstance(got, Response):
             return got
         text, names, _paths = got
         if why := MV.why(settings.sala_state_dir, s.name):     # before the old one is withdrawn
             return _err(409, why, why="moving")
+        if vm := await run_in_threadpool(MA.runs_in, settings, s):
+            return _err(409, MA.said(s, vm), why="movedAway", machine=vm)
         old = st.outbox.get(name, request.path_params["mid"])
         if old is None:
             return _err(404, "no such message")
@@ -552,7 +570,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if old.get("line"):     # as a cancel: the old words were never read, so their line is voided
             await _void_line(s.name, old["line"])
         try:
-            view = await enqueue(name, s, CK.stamp(text, _client(request)), names, None)
+            view = await enqueue(name, s, CK.stamp(text, _client(request)), names, None,
+                                 plain=is_peer(request.scope))
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}", why="tmux")
         return JSONResponse(_renamed({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, asked, s),

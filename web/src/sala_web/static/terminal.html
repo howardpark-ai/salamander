@@ -38,6 +38,10 @@
   .term-home:hover { background: #2c2c2f; }
   .term-home:focus-visible { outline: 2px solid #f0a06a; outline-offset: -2px; }
   .term-home img { display: block; width: 20px; height: 20px; border-radius: 4px; }
+  /* inside the /shell view's frame (app.js showTermPage): the site's menu and top are around it, so this page draws neither */
+  html[data-framed] :is(.term-bar, .term-rail) { display: none; }
+  html[data-framed] .term-full { inset: 0; }
+  html[data-framed] .term-bottom { left: 0; }
   .term-full iframe { flex: 1; border: 0; width: 100%; height: 100%; background: #000; }
 </style>
 <link rel="stylesheet" href="static/rail-tip.css?v={{sv}}">

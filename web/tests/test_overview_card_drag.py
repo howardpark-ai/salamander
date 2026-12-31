@@ -50,7 +50,7 @@ def seed(world, order):
 
 def open_cards(browser, url, width=1400, tag=""):
     browser.send("Page.enable")
-    browser.open(f"{url}/?t={tag}#sessions")
+    browser.open(f"{url}/?t={tag}#overview")
     browser.width, browser.height = width, 900
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     assert wait_for(browser, READY)
@@ -224,7 +224,7 @@ def test_a_card_drags_by_its_handle_and_the_drag_opens_nothing(world, page, brow
     assert ids(browser) == ["subscription-2", "api", "subscription-1", "aws-platform", "bedrock"]
     want = ["subscription-2", "api", "subscription-1", "aws-platform", "bedrock"]
     assert saved_order(world, want) == want
-    assert browser.evaluate("SalaAddress.here()") == "#sessions"
+    assert browser.evaluate("SalaAddress.here()") == "#overview"
     assert browser.evaluate("document.querySelectorAll('.q-dragging').length") == 0
     # a drag back to the first place
     drag(browser, centre(browser, "#q-cards > .lane-subscription-1 .q-grip"), centre(browser, "#q-cards > .lane-subscription-2 .q-head"))

@@ -8,10 +8,13 @@ The same read also gives the bedrock LANE card its counts (LaneCounts): the Mode
 (SALA_LANE_BEDROCK_OPUS_MODEL, _SONNET_MODEL, _HAIKU_MODEL) and every other priced model's global id (lane_profiles), so a model the lane
 was pinned to earlier still counts, the credential the one below. That read does not depend on SALA_BEDROCK_SM_CARD.
 
-It is meant to be removed: SALA_BEDROCK_SM_CARD off (the default) means no card, and not one call to CloudWatch. The settings are read at each
+It is meant to be removed: SALA_BEDROCK_SM_CARD off (the default) means no card;
+off or dormant, the card makes not one call to CloudWatch. The settings are read at each
 ask (sala_setting: the environment, else sala's config file), so a change needs no restart:
 
-  SALA_BEDROCK_SM_CARD          on (1, true, yes or on) draws the card; anything else, nothing
+  SALA_BEDROCK_SM_CARD          the card's state: on (1, true, yes or on) draws it with its figures;
+                                dormant draws it as a dormant lane's card (its name and the chip "dormant") and asks
+                                CloudWatch nothing; off (anything else), nothing
   SALA_BEDROCK_SM_CREDENTIALS_FILE  a SEPARATE shared-credentials file (the AWS format) that holds the key; SALA_BEDROCK_SM_PROFILE names the profile in it
   SALA_BEDROCK_SM_PROFILES      the inference profiles, comma separated, each "<family>=<arn or id>": the family (opus, sonnet or haiku, or a
                                 price-table model such as claude-opus-5-5) picks the price row; an entry with no family is counted and not priced
@@ -90,16 +93,20 @@ def connection() -> dict:
 
 
 def settings() -> dict:
-    """The card's settings as they stand now (see the module docstring). Off reads no other setting."""
-    if sala_setting("SALA_BEDROCK_SM_CARD").strip().lower() not in TRUE:
+    """The card's settings as they stand now (see the module docstring). Off reads no other setting, dormant only the label."""
+    state = sala_setting("SALA_BEDROCK_SM_CARD").strip().lower()
+    if state != "dormant" and state not in TRUE:
         return {"on": False}
+    label = sala_setting("SALA_BEDROCK_SM_LABEL").strip() or DEFAULT_LABEL
+    if state == "dormant":
+        return {"on": True, "dormant": True, "label": label}
     try:
         line = int(sala_setting("SALA_BEDROCK_SM_DAILY_TOKENS") or DEFAULT_LINE)
     except ValueError:
         line = DEFAULT_LINE
     return {
         "on": True,
-        "label": sala_setting("SALA_BEDROCK_SM_LABEL").strip() or DEFAULT_LABEL,
+        "label": label,
         **connection(),
         "profiles": sala_setting("SALA_BEDROCK_SM_PROFILES"),
         "account": sala_setting("SALA_BEDROCK_SM_ACCOUNT").strip(),
@@ -309,6 +316,9 @@ class BedrockCard:
         cfg = settings()
         if not cfg["on"]:
             return {"on": False}   # no card, and nothing is asked of anyone
+        if cfg.get("dormant"):
+            # the card's head alone; nothing is asked of anyone
+            return {"on": True, "label": cfg["label"], "state": "dormant"}
         now = self.now()
         head = {"on": True, "label": cfg["label"], "line": cfg["line"], "region": cfg["region"], "pricesAsOf": SPD.PRICES_AS_OF,
                 "today": kst_day(now), "since": SPD.month_start(now).strftime("%Y-%m-%d")}

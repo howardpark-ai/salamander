@@ -22,7 +22,7 @@
   // is this load on its way to the chat session's chat view? By its own address; or with no address at all, where app.js opens the last view again (`reopens`: a phone's width, the
   // installed app) and that view was the chat
   // On the page the chat view is its own address, "#chat"; "#s=<the session>" there is the plain session view, which has no chat to draw ahead of
-  // `fallback`: the view a launch with none opens (address.js fallback(true): "#chat" with a chat session set, else "#sessions")
+  // `fallback`: the view a launch with none opens (address.js fallback(true): "#chat" with a chat session set, else "#overview")
   const chatBootWanted = (session, hash, reopens, last, v3, fallback) => {
     const view = hash || (reopens ? last : "") || fallback || "";
     return v3 ? view === "#chat" : bootSession(view) === session;
@@ -43,6 +43,7 @@
   let last = "";
   try { last = localStorage.getItem("salaweb.lastView3") || ""; } catch { /* storage unavailable */ }
   const v3 = ((document.documentElement || {}).dataset || {}).ui === "v3";
+  if (v3) last = SalaAddress.reopened(last, session);   // as app.js reopens it
   if (!chatBootWanted(session, SalaAddress.here(), media("(max-width: 760px)") || media("(display-mode: standalone)"), last, v3, SalaAddress.fallback(true))) return;
 
   // the thread, asked for now (chatlayer.js's own read, and its time limit), and beside it the rows app.js reads in place of the session list: the chat session's,

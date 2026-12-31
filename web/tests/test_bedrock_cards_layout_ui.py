@@ -78,7 +78,7 @@ def put_prefs(url, **prefs):
 
 def open_overview(browser, url, width, dark):
     browser.width, browser.height = width, 1100
-    browser.open(f"{url}/#sessions", dark=dark)
+    browser.open(f"{url}/#overview", dark=dark)
     assert wait_for(browser, "document.readyState !== 'loading' && !!document.getElementById('quota')")
     browser.evaluate("(() => { const s = document.getElementById('q-strip'); if (s && getComputedStyle(s).display !== 'none' && !document.getElementById('quota').classList.contains('q-open')) s.click(); })(); ''")
     for c in CARDS.values():

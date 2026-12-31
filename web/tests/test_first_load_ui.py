@@ -23,7 +23,7 @@ ROWS = "performance.getEntriesByName('overview:painted').length > 0 && document.
 EDITOR = "!!document.querySelector('#composer-editor .cm-editor')"
 LANE = "subscription-2"
 # where the session rows show: the address, the rows, the count over them and the line that says a read failed
-AGENTS = ("/overview", "#sp-table tbody tr", "sp-count", "sp-note")
+AGENTS = ("/agents", "#sp-table tbody tr", "sp-count", "sp-note")
 LANE_PAGE = (f"/lane/{LANE}", "#ld-table tbody tr", "ld-count", "ld-note")
 # the fresh read fails; the first ask, for what the server kept (?cached=1), goes through
 NO_FRESH_READ = """(() => { const real = window.fetch.bind(window);
@@ -50,7 +50,7 @@ def arrive(browser, url):
 def test_the_overview_draws_while_the_composer_bundle_has_not_arrived(served, browser, advanced):
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": LIBRARY}]})   # held: nothing answers it
     try:
-        arrive(browser, f"{served['url']}/overview")
+        arrive(browser, f"{served['url']}/agents")
         until(browser, ROWS, 30.0)
         assert not browser.evaluate(EDITOR)
     finally:
@@ -61,7 +61,7 @@ def test_the_overview_draws_while_the_composer_bundle_has_not_arrived(served, br
 def test_a_session_pressed_while_the_late_scripts_are_held_is_drawn_in_place_once_they_arrive(served, browser, advanced):
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": pattern} for pattern in LATE]})   # all four held
     try:
-        arrive(browser, f"{served['url']}/overview")
+        arrive(browser, f"{served['url']}/agents")
         until(browser, ROWS, 30.0)
         browser.evaluate("(window.__overviewDocument = true, window.__errors = [], addEventListener('error', (e) => window.__errors.push(String(e.message))), '')")
         href = browser.evaluate(f"document.querySelector('{ROW}').getAttribute('href')")
@@ -83,7 +83,8 @@ def test_the_late_scripts_are_asked_for_after_the_page_is_marked_as_shown(served
     while json.load(urllib.request.urlopen(served["url"] + "/api/jobs", timeout=60)).get("pending"):   # a first reading draws no rows
         assert time.time() < end
         time.sleep(0.2)
-    browser.open(f"{served['url']}/{page}")
+    # the sessions table, and its "overview" marks, are the Agents page's
+    browser.open(f"{served['url']}/{'agents' if page == 'overview' else page}")
     mark = f"performance.getEntriesByName('{page}:painted')[0]"
     until(browser, f"!!{mark} && !window.SalaLate.waiting()", 30.0)
     shown, asked = browser.evaluate(f"[{mark}.startTime, performance.getEntriesByType('resource').find((r) => r.name.includes('cm6-composer')).startTime]")
@@ -96,7 +97,7 @@ def test_english_chosen_before_its_words_arrived_shows_once_they_do(served, brow
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": "*static/i18n-en.js*"}]})   # held
     heading = "document.querySelector('#sp-table thead th').textContent"
     try:
-        arrive(browser, f"{served['url']}/overview")
+        arrive(browser, f"{served['url']}/agents")
         until(browser, ROWS, 30.0)
         korean = browser.evaluate(heading)
         assert browser.evaluate("!window.SALA_I18N_EN && SalaI18n.lang === 'ko' && SalaI18n.t('common.search') !== 'common.search'")
@@ -134,7 +135,7 @@ def press_lang(browser, lang: str) -> None:
 
 def korean_overview(served, browser) -> None:
     put_lang(served, "ko")
-    arrive(browser, f"{served['url']}/overview")
+    arrive(browser, f"{served['url']}/agents")
     until(browser, ROWS, 30.0)
 
 
@@ -191,7 +192,7 @@ def test_a_failed_settings_read_leaves_a_korean_page_korean(served, browser, adv
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": EN_WORDS}]})
     try:
         put_lang(served, "ko")
-        arrive(browser, f"{served['url']}/overview")   # no rows to wait for: the setting that shows them is in the settings that cannot be read
+        arrive(browser, f"{served['url']}/agents")   # no rows to wait for: the setting that shows them is in the settings that cannot be read
         until(browser, "performance.getEntriesByName('fetch:error').filter((m) => m.detail && m.detail.url === 'api/prefs').length >= 5", 30.0)   # every try made
         until(browser, "performance.getEntriesByName('sessions:painted').length > 0", 30.0)
         time.sleep(0.5)
@@ -253,7 +254,7 @@ def test_korean_pressed_on_a_page_whose_korean_words_never_came_asks_again(serve
     put_lang(served, "ko")
     browser.send("Network.enable")
     browser.send("Network.setBlockedURLs", {"urls": [KO_WORDS]})
-    arrive(browser, f"{served['url']}/overview")
+    arrive(browser, f"{served['url']}/agents")
     until(browser, f"{ROWS} && !!window.SALA_I18N_EN", 30.0)
     time.sleep(4.0)   # past the page's own retries of a failed file (index.html)
     browser.send("Network.setBlockedURLs", {"urls": []})
@@ -269,7 +270,7 @@ def test_korean_pressed_on_a_page_whose_korean_words_never_came_asks_again(serve
 def test_a_page_whose_composer_bundle_never_came_loads_the_next_one_whole(served, browser, advanced):
     browser.send("Network.enable")
     browser.send("Network.setBlockedURLs", {"urls": [LIBRARY]})   # never arrives on this page
-    arrive(browser, f"{served['url']}/overview")
+    arrive(browser, f"{served['url']}/agents")
     until(browser, ROWS, 30.0)
     end = time.time() + 30.0
     while not refused(browser, LIBRARY.strip("*")):   # unblocked before it was asked for, it would arrive on this page
@@ -290,7 +291,7 @@ def test_a_late_script_that_failed_once_and_was_asked_again_still_counts(served,
         return answer(path, asked_headers)
 
     monkeypatch.setattr(minify.MINIFIED, "response", fail_once)
-    browser.open(f"{served['url']}/overview")   # index.html's recovery asks for the file again, with a copy of its element
+    browser.open(f"{served['url']}/agents")   # index.html's recovery asks for the file again, with a copy of its element
     until(browser, f"{EDITOR} && !window.SalaLate.waiting()", 30.0)
     assert failed
 

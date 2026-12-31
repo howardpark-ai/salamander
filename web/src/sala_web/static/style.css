@@ -279,7 +279,12 @@ body.reordering .sess:not(.dragging) { pointer-events: none; }
 .dot.waiting { background: var(--waiting); box-shadow: 0 0 0 3px color-mix(in srgb, var(--waiting) 25%, transparent); }
 /* sleeping: sala ended the claude on purpose and kept the pane: a hollow ring in the muted colour, not the idle dot, not a crash */
 .dot.sleeping { background: transparent; box-shadow: inset 0 0 0 2px var(--faint); }
-.sess .slp { flex: none; font-size: 12px; color: var(--faint); border: 1px solid color-mix(in srgb, var(--faint) 60%, transparent); border-radius: 999px; padding: 0 8px; line-height: 16px; }
+.sess .slp, .hosttag {
+  font-size: 12px; font-weight: 400; color: var(--faint); line-height: 16px; padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--faint) 60%, transparent); border-radius: 999px;
+}
+.sess :is(.slp, .hosttag) { flex: none; }
+.sess .hosttag { margin-left: 0; }   /* the row's own gap spaces it */
 #shell-top .pill.sleeping { color: var(--faint); border-color: color-mix(in srgb, var(--faint) 60%, transparent); }
 .sleeping-note { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 .sleeping-note p { margin: 0; }
@@ -294,6 +299,10 @@ body.peer-view #composer > :not(#jump):not(#peer-band), body.peer-view .tabs { d
 .peer-text, .peer-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .peer-fold summary { cursor: pointer; color: var(--muted); overflow-wrap: anywhere; }
 .peer-cut { color: var(--muted); font-size: 12px; }
+.peer-older { display: block; margin: 0 auto 12px; }
+.ref-conv { color: var(--accent); }
+.se-note { color: var(--muted); }
+.ref-quiet { color: var(--muted); font-size: 12px; }
 #sleep-band { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--hover); color: var(--text); font-size: 13px; }
 #sleep-band[hidden] { display: none; }
@@ -857,6 +866,7 @@ details.notice:where(:not([data-ss-fragment] *)) { background: transparent; }
 .msg.local .waiting-line { position: relative; }
 .waiting-line .send-now-help { display: none; min-width: 32px; }
 @media (pointer: coarse) and (hover: none) { .waiting-line .send-now-help { display: block; } }
+.waiting-line .stuck-help { display: block; min-width: 32px; }
 .send-now-pop { position: absolute; z-index: 1; right: 0; bottom: 100%; box-sizing: border-box; width: max-content; max-width: min(280px, 80vw); margin-bottom: 4px; padding: 8px 12px; line-height: 1.5; text-align: left;
   color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; }
 .send-now-pop[hidden] { display: none; }
@@ -1055,6 +1065,7 @@ a.ns-chip { display: inline-flex; align-items: center; text-decoration: none; }
 .ns-note:empty { display: none; }
 .ns-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
 .ns-grid > label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ns-field[hidden], .ns-role[hidden], .ns-grid > label[hidden] { display: none; }   /* a start in another machine takes fewer fields */
 .ns-more > summary { cursor: pointer; padding: 4px 0; list-style: none; display: flex; align-items: baseline; gap: 8px; }
 .ns-more > summary::-webkit-details-marker { display: none; }
 .ns-more > summary::before { content: "\25B8"; color: var(--faint); flex: none; }
@@ -1288,3 +1299,7 @@ body.shell-dragging .shell-term iframe { pointer-events: none; }
 .top-tools .shell-btn:focus-visible { outline-offset: -2px; }
 .top-tools .shell-btn[aria-expanded="true"] { background: none; color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
 .top-tools .shell-label { display: inline; }
+
+/* a session of another machine: the machine's name in the one tag's pill (above), on its row and in the header */
+.hosttag { margin-left: 8px; white-space: nowrap; }
+html[data-shell-host][data-admin="0"] #shell-btn { display: none; }   /* a linked machine's shell is the admin's */

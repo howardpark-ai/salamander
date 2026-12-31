@@ -1,5 +1,5 @@
 "use strict";
-/* The first rows of /overview and /jobs, before the other scripts are in. The server writes this file into the page after the scripts that draw a row
+/* The first rows of /agents (its pane is "overview") and /jobs, before the other scripts are in. The server writes this file into the page after the scripts that draw a row
    (first_rows.py): the same sessions.js or jobs.js, so there is one renderer. No data is in the page: this takes a copy of what the top of the page already
    asked the API for (index.html, SalaEarly), so rows go only to who the API answers. app.js calls SalaFirstRows.hand() as it takes the page over, and draws
    the same rows again from the same answers. */
@@ -49,6 +49,7 @@
     // the view's pane is shown in the task that fills it: shown empty first, the rows and the lane cards' slots would push its parts down
     document.body.classList.add(open);
     held = true;
+    if (view === "overview") document.getElementById("overview-pane").dataset.tab = "sessions";   // the Agents page (the rows' own view), as app.js setOverviewTab sets it
     if (!(view === "overview" ? overview.early(data, prefs) : jobsPage.early(data))) {
       held = false;
       document.body.classList.remove(open);

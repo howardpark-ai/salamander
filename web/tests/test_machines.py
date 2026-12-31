@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from starlette.testclient import TestClient
@@ -161,6 +162,7 @@ def test_the_puller_decides_online_when_it_and_the_list_disagree():
         d = collect(w)
     assert online(d, "alpha-box") is True      # machine_state says live; the list says offline
     assert online(d, "delta-box") is False     # machine_state says offline since 2h; the list says online
+    assert rows(d, "delta-box") == [("claude code", "2.1.5", "offline", "2.1.5")]
     assert online(d, "beta-box") is True       # the list has no reading, the puller does
 
 
@@ -214,7 +216,7 @@ def test_the_lists_reading_is_online_at_exactly_900_s_and_unknown_at_901_s():
 
 def test_resolve_online_is_the_one_rule_for_the_three_readings():
     fresh, stale = M.ListReading(True, {}, 5.0), M.ListReading(True, {}, 901.0)
-    assert M.resolve_online(M.Signals(False, fresh)) is False and M.resolve_online(M.Signals(True, M.ListReading(False, {}, 5.0))) is True
+    assert M.resolve_online(M.Signals(False, fresh, True)) is False and M.resolve_online(M.Signals(None, None, True)) is True and M.resolve_online(M.Signals(True, M.ListReading(False, {}, 5.0))) is True
     assert M.resolve_online(M.Signals(None, fresh)) is True and M.resolve_online(M.Signals(None, M.ListReading(None, {}, 5.0))) is None
     assert M.resolve_online(M.Signals(None, stale)) is None and M.resolve_online(M.Signals(None, M.ListReading(True, {}, None))) is None
     assert M.resolve_online(M.Signals(None, None)) is None and M.resolve_online(M.Signals(None)) is None
@@ -242,6 +244,78 @@ def test_the_tab_reads_online_minutes_from_the_settings_and_a_missing_live_store
         (w.live / "a").mkdir()
         (w.live / "a" / "machines.json").write_text("not json")
         assert M.list_readings(settings(w), w.now) == {}
+
+# ── a puller that stopped, beside sala's own newer reading ──────────
+NOW = 1_800_000_000   # whole seconds, so a record and a reading can be of one instant
+
+
+def puller_record(w, letter: str, fleet: str, age: float | None, ok: bool = True) -> None:
+    """The machine.json of `letter`, its `checked` `age` seconds before now; no `checked` at all for None."""
+    doc = machine_json(letter, fleet, online={"ok": ok})
+    del doc["checked"]
+    if age is not None:
+        doc["checked"] = datetime.fromtimestamp(w.now - age, UTC).isoformat()
+    folder = w.state / "clients" / "fleet" / letter
+    folder.mkdir(exist_ok=True)
+    (folder / "machine.json").write_text(json.dumps(doc))
+
+
+def delta(record_age: float | None, reading_age: float = 30, reading: bool | None = True) -> dict:
+    """The answer for a world where versions.json says delta-box is offline, with its record and sala's reading so old."""
+    with world(now=NOW) as w:
+        puller_record(w, "d", "delta-box", record_age)
+        list_file(w, "a", [listed("delta-box", w.now, age=reading_age, online=reading)])
+        return collect(w)
+
+
+def test_a_puller_that_stopped_does_not_call_a_machine_offline_that_sala_reads_online():
+    d = delta(86400)
+    assert online(d, "delta-box") is True
+    assert rows(d, "delta-box") == [("claude code", "2.1.5", "latest", "2.1.5")]
+
+
+def test_the_same_holds_for_a_machine_whose_only_puller_reading_is_its_machine_json():
+    with world(now=NOW) as w:
+        puller_record(w, "c", "gamma-box", 86400, ok=False)
+        silent = collect(w)
+        list_file(w, "a", [listed("gamma-box", w.now, online=True)])
+        read = collect(w)
+    assert online(silent, "gamma-box") is False and online(read, "gamma-box") is True
+
+
+def test_a_machine_that_sala_reads_offline_stays_offline():
+    assert online(delta(86400, reading=False), "delta-box") is False
+
+
+def test_a_running_puller_is_left_as_it_is_though_salas_reading_is_newer():
+    d = delta(300)
+    assert online(d, "delta-box") is False and rows(d, "delta-box")[0][2] == "offline"
+
+
+def test_a_running_puller_whose_unchanged_record_keeps_an_old_time_is_not_replaced():
+    with world(now=NOW) as w:   # stackshot does not rewrite machine.json for a check-in that changes only the time
+        puller_record(w, "a", "alpha-box", 86400)
+        list_file(w, "a", [listed("alpha-box", w.now, online=False)])
+        d = collect(w)
+    assert online(d, "alpha-box") is True and rows(d, "alpha-box")[0][2] == "latest"
+
+
+def test_a_record_newer_than_salas_reading_or_of_the_same_instant_is_not_replaced():
+    assert online(delta(700, reading_age=800), "delta-box") is False
+    assert online(delta(800, reading_age=800), "delta-box") is False
+    assert online(delta(801, reading_age=800), "delta-box") is True
+
+
+def test_without_a_time_a_record_or_a_current_reading_the_puller_stands():
+    assert online(delta(None), "delta-box") is False
+    assert online(delta(86400, reading_age=901), "delta-box") is False
+    assert online(delta(86400, reading=None), "delta-box") is False
+    with world(now=NOW) as w:
+        (w.state / "clients" / "fleet" / "d" / "machine.json").write_text("{not json")
+        list_file(w, "a", [listed("delta-box", w.now)])
+        unreadable = collect(w)
+    assert online(unreadable, "delta-box") is False
+
 
 # ── a failed update or setup ─────────────────────────────────────────────────
 def test_a_failed_setup_and_a_failed_update_are_lines_in_the_card_and_mark_it_and_only_the_latest_attempt_of_a_package_counts():
@@ -481,15 +555,13 @@ def test_the_settings_find_the_files_from_stackshots_own_settings_file_and_the_e
 STATIC = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static"
 
 
-def test_the_page_has_the_third_tab_its_panel_its_files_and_the_hash_registered_in_app_js():
+def test_the_page_has_the_machines_panel_its_files_and_the_hash_registered_in_app_js():
     import re
     html = (STATIC / "index.html").read_text()
-    assert re.search(r'<a id="ov-tab-machines"[^>]*href="machines"[^>]*aria-selected="false"', html)
-    assert [m for m in re.findall(r'<a id="ov-tab-(\w+)"', html)] == ["sessions", "machines", "usage"]         # Machines after Agents, Usage analysis last
     assert 'id="ov-machines"' in html and 'id="mc-reload"' in html and 'href="static/machines.css?v={{sv}}"' in html and 'src="static/machines.js?v={{v}}"' in html
     js = (STATIC / "app.js").read_text()
-    assert 'const OV_TABS = ["sessions", "machines", "usage"]' in js and "machinesHash" in js and "machines.start()" in js and "machines.stop()" in js
-    assert 'const view = SalaAddress.read(a) ||' in js and 'go(view)' in js                                   # a click on the tab's link is sala's own (go)
+    assert "machinesHash" in js and "machines.start()" in js and "machines.stop()" in js
+    assert 'const view = SalaAddress.read(a) ||' in js and 'go(view)' in js                                   # a click on the menu's link is sala's own (go)
     fixture_names = "alpha-box|beta-box|example-org"   # the fixture machines and organization of this suite: the page's own files carry no machine or organization name
     assert not re.search(fixture_names, (STATIC / "machines.js").read_text() + (STATIC / "machines.css").read_text()), "no machine or owner is named in the page"
 
@@ -512,3 +584,94 @@ def test_every_machines_css_rule_is_scoped_to_its_panel_and_the_page_never_names
     assert len(selectors) > 20 and all(s.startswith("#ov-machines") for s in selectors), [s for s in selectors if not s.startswith("#ov-machines")]
     assert "grid-template-columns: minmax(0, 1fr)" in css   # one card to a row at every width
     assert "overflow-x" not in css and "min-width: 0" in css
+
+
+# ── one card per OS install, and the owner's order ──────────
+
+def sampled(w, name: str, mid: str, ago: float = 60, boot: str = "boot-1", points: list | None = None) -> None:
+    """The machine's health file under `name`, as lib/machinehealth.py writes it, last read `ago` seconds before the world's now."""
+    folder = w.root / "health"
+    folder.mkdir(exist_ok=True)
+    last = {"t": int(w.now - ago), "boot": boot, "mid": mid, "total": 1, "busy": 1, "mem": 1.0}
+    (folder / f"{name}.json").write_text(json.dumps({"schema": 1, "side": "linux", "last": last, "points": points or []}))
+
+
+def names(d: dict) -> list[str]:
+    return [c["name"] for c in d["machines"]["cards"]]
+
+
+def point(at: float, cpu: float) -> list:
+    return [int(at), cpu, 0.0, 1.0, 0.0, 300]
+
+
+def test_two_names_with_one_install_id_are_one_card_under_the_present_name_with_both_histories():
+    with world() as w:
+        old, new = point(w.now - 7200, 5.0), point(w.now - 300, 9.0)
+        sampled(w, "zeta-host", "one", ago=7000, points=[old])   # an old name the follow list still holds
+        sampled(w, "eps-host", "one", points=[new])
+        d = collect(w)
+        kept = (w.root / "health" / "zeta-host.json").is_file()
+    assert names(d) == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host"]
+    assert card(d, "eps-host")["health"]["points"] == [old, new] and card(d, "eps-host")["online"] is True
+    assert kept                                                  # its recorded data stays in the file
+
+
+def test_a_card_named_by_the_name_with_the_older_file_still_draws_the_newer_files_points():
+    with world() as w:
+        old, new = point(w.now - 7200, 5.0), point(w.now - 300, 9.0)
+        sampled(w, "eps-host", "one", ago=7000, points=[old])   # the card's name, not read since the rename
+        sampled(w, "zeta-host", "one", points=[new])
+        d = collect(w)
+    assert card(d, "eps-host")["health"]["points"] == [old, new]
+
+
+def test_two_installs_stay_two_cards_and_so_does_a_copied_install_answering_from_two_boots():
+    with world() as w:
+        sampled(w, "eps-host", "one")
+        sampled(w, "zeta-host", "two")
+        different = collect(w)
+        sampled(w, "zeta-host", "one", boot="boot-2")
+        copied = collect(w)
+    assert "zeta-host" in names(different) and "zeta-host" in names(copied)
+
+
+def test_a_reused_letter_leaves_the_old_name_off_the_page():
+    with world() as w:
+        folder = w.state / "clients" / "fleet" / "c"
+        folder.mkdir()
+        (folder / "machine.json").write_text(json.dumps(machine_json("c", "former-box")))
+        sampled(w, "gamma-box", "new-install")
+        sampled(w, "former-box", "old-install", ago=90000)
+        d = collect(w)
+    assert "former-box" not in names(d) and "gamma-box" in names(d) and len(names(d)) == 6
+
+
+def test_a_health_reading_just_taken_replaces_a_stopped_pullers_record_and_not_a_running_pullers():
+    with world(now=NOW) as w:
+        sampled(w, "delta-box", "d", ago=60)
+        running = collect(w)
+        puller_record(w, "d", "delta-box", 86400)
+        stopped = collect(w)
+        sampled(w, "delta-box", "d", ago=3600)
+        earlier = collect(w)
+    assert online(running, "delta-box") is False and rows(running, "delta-box")[0][2] == "offline"
+    assert online(stopped, "delta-box") is True and rows(stopped, "delta-box")[0][2] == "latest"
+    assert online(earlier, "delta-box") is False
+
+
+def test_the_saved_order_rules_a_rename_keeps_its_place_and_a_new_machine_goes_to_the_bottom():
+    with world() as w:
+        sampled(w, "zeta-host", "one", ago=7000)
+        sampled(w, "eps-host", "one")
+        saved = ["zeta-host", "delta-box", "alpha-box"]        # saved while the fifth machine went by its old name
+        d = M.collect(settings(w), toml=TOML, now=w.now, saved_order=saved)
+    assert names(d) == ["eps-host", "delta-box", "alpha-box", "beta-box", "gamma-box"]
+
+
+def test_api_machines_answers_in_the_order_saved_with_put_api_prefs():
+    with world() as w:
+        s = settings(w, state_dir=w.root / "app", claude_dir=w.root / "claude")
+        with TestClient(create_app(s), base_url="http://localhost") as c:
+            assert c.put("/api/prefs", json={"machineOrder": ["delta-box", "alpha-box"]}).status_code == 200
+            got = [x["name"] for x in c.get("/api/machines").json()["machines"]["cards"]]
+    assert got[:3] == ["delta-box", "alpha-box", "beta-box"]

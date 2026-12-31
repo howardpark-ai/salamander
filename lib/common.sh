@@ -13,6 +13,7 @@
 # so the same code runs on Linux and macOS.
 
 SALA_CONFIG="${SALA_CONFIG:-$HOME/.config/salamander/config}"
+unset SALA_NOTICE_VMS SALA_NOTICE_VMS_FROM   # from the config file alone, never the caller's environment
 [ -r "$SALA_CONFIG" ] && . "$SALA_CONFIG"
 : "${SALA_RC_SESSION:=claude-rc}"                 # tmux session hosting `claude remote-control`
 : "${SALA_SHELL_SESSION:=sala-shell}"             # tmux session of the web UI's shell drawer: a plain login bash, never a Claude pane;
@@ -150,9 +151,12 @@ cs_print_config() {
     for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SPAWN_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_OWNER_NAME SALA_OWNER_LANG SALA_LOG_DIR \
              SALA_RESURRECT_DIR SALA_RESURRECT_SAVE SALA_CLAUDE SALA_SPAWN_PREFIX SALA_SNAPSHOT_CMD SALA_SNAPSHOT_DELAY SALA_FLEET_HOSTS SALA_POST_UPDATE_CMD SALA_POST_RECYCLE_CMD SALA_WATCH_COOLDOWN SALA_WATCH_NOTIFY_CMD SALA_RETRY_EVERY SALA_RETRY_WINDOW SALA_READY_TTL SALA_READY_WAIT SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN SALA_DRAIN_DENY_TEXT SALA_HOLD_MAX SALA_BOOT_GRACE SALA_BOOT_DEADLINE SALA_HEARTBEAT_REPO SALA_HEARTBEAT_DIR SALA_FLEET_NAMES SALA_REG_DIR SALA_PROJECTS SALA_STATE_DIR SALA_SIDECAR SALA_LEDGER_LOG SALA_SESSIONS SALA_SESSIONS_FILE SALA_MOD_DIR SALA_MOD_WAIT \
              SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SUBSCRIPTION3_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
+             SALA_LANE_CONNECTOR_CHECK SALA_LANE_CONNECTORS_TIMEOUT \
+             SALA_LANE_SUBSCRIPTION1_TOKEN_FILE SALA_LANE_SUBSCRIPTION2_TOKEN_FILE SALA_LANE_SUBSCRIPTION3_TOKEN_FILE \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
-             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE; do
+             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD SALA_OWNER_GATE SALA_MOVE_TRANSPORT SALA_NEVER_START_FILE SALA_ONLY_START_FILE \
+             SALA_NOTICE_VMS SALA_NOTICE_VMS_FROM; do
         printf '%-20s %s\n' "$v" "${!v}"
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
@@ -410,6 +414,10 @@ SALA_SESSION_URL_DEFAULT=''
 # The board's web address, for the link a side conversation's mandate carries to its item (<this>/items/<n>). Empty (the default): the
 # mandate says how to read the item with the stackshot connector instead. Example: https://board.example.com
 : "${SALA_STACKSHOT_WEB:=}"
+# The VMs that run their own sala and get this machine's `sala notice` lines too (lib/noticerelay.py): space separated `[board:]machine`. Empty: none.
+: "${SALA_NOTICE_VMS:=}"
+# The tmux sessions whose `sala notice add` goes to those VMs, space separated (lib/notice.sh). Empty: nobody's does.
+: "${SALA_NOTICE_VMS_FROM:=}"
 SALA_SESSION_URL_PY='def session_id(name):   # the registry id of the live session called name ("" when there is none): {id} in the template
     import json, os
     p = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "salamander", "sessions.json")
@@ -452,7 +460,8 @@ SALA_INBOX_LEDGER="$SALA_LOG_DIR/salamander-inbox-holds.tsv"
 # `post inbox-release`, `get inbox-holds`, `get inbox-waiting`), for a box that is not the server's, where those folders are nobody's. `auto` leaves it to the stackshot client's own
 # setting, so there is one setting for a box and not two: `[client] push_mode` of its config ($ANCHOR_PUSH_MODE overrides it): local = files, server = server, auto = server when the
 # client's URL ($STACKSHOT_URL, else <secrets>/client.url, else [client] url) names another machine (a host that is not loopback and not this box's own name), else files (also when
-# no URL is known, or the client's settings cannot be read). `files` and `server` here are an override of that. Resolved once per process. A hold made through the server lasts
+# no URL is known, or the client's settings cannot be read). A push_mode nobody wrote (unset, or only the shipped example's line on a box with no config file, a VM) counts as auto.
+# When auto takes files against a URL that names another machine, or with no URL to judge by, it says why on stderr. `files` and `server` here are an override of that. Resolved once per process. A hold made through the server lasts
 # SALA_INBOX_HOLD_MINUTES (10; the server takes at most 1440 and refuses 0, so sala sends 1440 for a 0) from its last touch, then the server takes it out itself; the ledger and
 # inbox_release_stale work as in files mode.
 # THE FAIL-SAFE: a server that cannot be reached within SALA_INBOX_TIMEOUT (5) s, or that answers an error, is NO ANSWER: never "nothing waits", never "held". inbox_hold then
@@ -480,7 +489,8 @@ inbox_mode_r() {  # <var> → files | server (SALA_INBOX_MODE; auto asks lib/inb
     case $_m in files|server) printf -v "$1" '%s' "$_m"; return 0 ;; esac
     _k="$_m|${STACKSHOT_URL:-}|${ANCHOR_PUSH_MODE:-}|${STACKSHOT_CONFIG:-}|${SALA_STACKSHOT_CLIENT:-}|${SALA_STACKSHOT_DIR-}|${HOME:-}"
     if [ "$_k" != "$_INBOX_MODE_KEY" ]; then
-        _inbox_call mode; _INBOX_MODE_VAL=files; [ "$INBOX_OUT" = server ] && _INBOX_MODE_VAL=server; _INBOX_MODE_KEY=$_k
+        _inbox_call mode; _INBOX_MODE_VAL=files; [ "${INBOX_OUT%%$'\n'*}" = server ] && _INBOX_MODE_VAL=server; _INBOX_MODE_KEY=$_k
+        [[ $INBOX_OUT != *$'\n'* ]] || echo "salamander: ${INBOX_OUT#*$'\n'}" >&2
     fi
     printf -v "$1" '%s' "$_INBOX_MODE_VAL"
 }
@@ -773,6 +783,7 @@ _set_close_posts() {
     _set_put "$id" closed 1
     [ "$k" = Provision ] || _set_cleared_hook "$id"   # once per cleared flag, the given-up panes as skipped
     [ "$ng" -gt 0 ] || return 0
+    _set_op_posts "$id" && return 0
     mapfile -t g < <(set_vals "$id" gave); it=$([ "$ng" = 1 ] && echo it || echo them)
     mapfile -t g < <(post_group_bullets ${g[@]+"${g[@]}"})
     if [ "$k" = Provision ]; then _set_post "⚠️ *$hd closed at $n/$N*" "${g[@]}"; return 0; fi
@@ -790,7 +801,7 @@ _set_deferred() {
     for b in "$@"; do _set_add "$id" skip "$b"; done   # kept as the pane's bullet: the 🔄 follow-ups name it with the same words
     [ "$(set_val "$id" reported)" != 1 ] && return 0
     local gb=(); mapfile -t gb < <(post_group_bullets "$@")   # the post groups panes held for one reason; the record above keeps each
-    sala_post "⚠️ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
+    ALERT_KIND=recycle-deferred ALERT_CAUSE="$id" sala_post "⚠️ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
 }
 # set_paused <id> <line> — a pane whose turn the relaunch paused (THE PAUSE, below): `paused=<session>: paused at 13:12 …`, which `sala op`'s result
 # (lib/op.sh op_finish) and the set's closure say in words; no set, no line
@@ -803,6 +814,12 @@ _set_paused() { set_has "$1" || return 0; _set_add "$1" paused "$2"; return 0; }
 # self-worker relaunches next — says "not relaunched yet"; a pane settled before the post drops out), then the retry and
 # deferred notes; nothing left to wait for → that same post headed "closed at n/N", which closes the set.
 set_report() { _set_locked _set_report "$1"; }
+# _set_op_posts <id> → 0 a queued recycle or revive made this set and has not ended: its one post (lib/op.sh, THE OP POST) names the panes given up, so the set's
+# "closed at n/N" would send the same failures a second time
+_set_op_posts() {
+    local o; o=$(set_val "$1" op)
+    [ -n "$o" ] && grep -qxE 'verb=(recycle|revive)' "$SALA_STATE_DIR/ops/$o.op" 2>/dev/null
+}
 _set_report() {
     local id="$1"; set_has "$id" && [ "$(set_val "$id" reported)" != 1 ] || return 0
     _set_put "$id" reported 1
@@ -829,6 +846,7 @@ _set_report() {
     mapfile -t bg < <(post_group_bullets ${bl[@]+"${bl[@]}"})   # panes left behind for one reason: one line with a count (post_group_bullets)
     if [ "$left" = 0 ]; then
         _set_put "$id" closed 1; _set_cleared_hook "$id"; it=$([ ${#bl[@]} = 1 ] && echo it || echo them)
+        _set_op_posts "$id" && return 0
         sala_post "⚠️ *$hd closed at $n/$N*" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")" ${bg[@]+"${bg[@]}"} "open $it on claude.ai and check $it" "Details: ~/.claude/salamander-revive.log"
         return 0
     fi
@@ -1222,6 +1240,182 @@ _inbox_push() {
     sock=$(session_socket "$mpid"); [ -n "$sock" ] || return 4
     session_push "$sock" "$2" >/dev/null 2>&1 || return 4
 }
+# alert_message <session the alert is about> <text> [question|promise] → sends <text> as a stackshot board message to a
+# session of SALA_ALERT_MESSAGE_TO other than that
+# one, and prints its name. 0 = delivered, or possibly delivered (no answer after the send: it is not sent again, to anyone). 1 = none took it: each
+# clear refusal tries the next name. For a machine whose alerts reach nobody otherwise (a VM with no Slack key and no local lead). It uses this
+# machine's own board credential and types nothing into a pane. Every refusal and unanswered send is in the watch log with the client's reason.
+# Where EVERY name was refused because a VM's board token may send no message, and a kind is given, it is filed as a job
+# alert instead (alert_job).
+: "${SALA_ALERT_MESSAGE_TO:=}"
+: "${SALA_ALERT_SEND_TIMEOUT:=180}"   # above `client.py message`'s own 130 s wait for delivery: a shorter cut would leave a delivered message looking unsent
+_alert_log() { mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$(date -Is)] $*" >> "$SALA_LOG_DIR/salamander-watch.log"; }
+_alert_refused() {  # <exit code> <the client's status line> → 0 when the message certainly did not arrive
+    [ "$1" != 124 ] && [ "$1" -lt 128 ] || return 1   # cut off
+    case "$2" in
+        "[4"[0-9][0-9]"]"*|*"Connection refused"*|*"Name or service not known"*|*"name resolution"*|*"Network is unreachable"*|*"No route to host"*|*"Cloudflare Access refused"*) return 0 ;;
+        "["[0-9]*) return 1 ;;
+    esac
+    return 0   # no status line: the client stopped before it sent
+}
+# THE JOB ALERT. `client.py job-failed <unit> <host> <time> <project>` files a board item for the project; `job-ok`
+# closes it. No text goes into it: the unit says the kind and the session. The server keeps ONE open item per kind,
+# session and host (the epoch is no part of it), and a later alert joins it with nobody told again, so every end of a
+# question or a promise sends its job-ok. $SALA_STATE_DIR/alert-jobs/<kind>.<session> holds the unit while the thing
+# is open; alert_job_over renames it to *.<epoch>.over (no call, so it is safe under a lock) and alert_job_flush
+# sends the job-ok, with the time of the end: the server holds a job-ok older than the item's latest alert.
+_alert_iso_r() { TZ=UTC0 printf -v "$1" '%(%Y-%m-%dT%H:%M:%SZ)T' "$2"; }   # <var> <epoch>
+_alert_job_call() {  # <job-failed|job-ok> <args…> → the client's exit code, ALERT_OUT = what it said
+    local c; c=$(stackshot_client) || { ALERT_OUT="no stackshot client on this machine"; return 1; }
+    ALERT_OUT=$(timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" "$@" </dev/null 2>&1)
+}
+alert_job() {  # <kind> <session or name> [<project>] → 0 filed (ALERT_UNIT), 1 not (logged)
+    local key f unit="" now at host project="${3:-}" rc
+    _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
+    { IFS= read -r unit < "$f"; } 2>/dev/null || :
+    _now_r now; [ -n "$unit" ] || unit=${ALERT_FIXED:-sala-$1.${key:0:60}.$now}
+    ALERT_UNIT=$unit
+    # written before the call: one that is cut off may have arrived, and must still be closed
+    mkdir -p "${f%/*}" && printf '%s\n' "$unit" > "$f" ||
+        { _alert_log "job alert about $2 not filed: ${f%/*} cannot be written"; return 1; }
+    [ -n "$project" ] || { retire_project_of "$2"; project=$RETIRE_PROJ; }
+    local word='[A-Za-z0-9][A-Za-z0-9._-]{0,59}'   # the server's own shape of a project
+    [[ $project =~ ^$word(/$word){0,2}$ ]] || project=${SALA_JOB_ALERT_FALLBACK:--}
+    _hostname_r host
+    _alert_iso_r at "$now"
+    _alert_job_call job-failed "$unit" "$host" "$at" "$project"; rc=$?
+    [ "$rc" = 0 ] ||
+        { _alert_log "job alert about $2 not filed (exit $rc): $(_lastline "${ALERT_OUT:0:300}")"; return 1; }
+    _alert_log "job alert about $2 filed as $unit (project $project): $(_lastline "${ALERT_OUT:0:200}")"
+}
+alert_job_over() {  # <kind> <session or name> — what the alert was about has ended; nothing when none was filed
+    local key f now; _key_r key "$2"; f="$SALA_STATE_DIR/alert-jobs/$1.${key:0:60}"
+    [ -e "$f" ] || return 0; _now_r now; mv -f "$f" "$f.$now.over"
+}
+# A job-ok is not sent while its item still stands for something: a newer alert of the session holds it (the .over
+# file goes), or the session waits at a newer question, not told yet (the alert is open again, and that question's
+# end closes it).
+_alert_job_held() {  # <.over file> <unit> → 0 held
+    local m kind u other
+    m=${1%.over}; m=${m%.*}; kind=${m##*/}; kind=${kind%%.*}
+    for u in "${m%/*}/$kind".*; do
+        [[ $u != *.over ]] && { IFS= read -r other < "$u"; } 2>/dev/null && [ "${other%.*}" = "${2%.*}" ] || continue
+        rm -f "$1"; return 0
+    done
+    [ "$kind" = question ] && _alert_waits "${m##*/question.}" && mv -f "$1" "$m"
+}
+_alert_waits() {  # <session key, 60 characters at most> → 0 when the stuck watch has a question of it up
+    awk -F= -v p="s.$1" 'index($1, p) == 1 && $1 ~ /\.hash$/ && $2 != "" && (length(p) == 62 || $1 == p ".hash") {f = 1}
+        END {exit !f}' "$SALA_STATE_DIR/stuck.state" 2>/dev/null
+}
+alert_job_drop() {  # <session> — retired or gone from this machine: nothing here will see its question or promise end
+    alert_job_over question "$1"; alert_job_over promise "$1"
+}
+alert_job_flush() {  # [<kind> <session or name>] → job-ok for what is over (all, or that one's); 1: not all sent
+    local f unit at host now iso rc=0 key="" glob="*"
+    if [ $# = 2 ]; then _key_r key "$2"; glob="$1.${key:0:60}.*"; fi
+    for f in "$SALA_STATE_DIR"/alert-jobs/$glob.over; do
+        [ -e "$f" ] || continue
+        { IFS= read -r unit < "$f"; } 2>/dev/null || continue
+        ! _alert_job_held "$f" "$unit" || continue
+        at=${f%.over}; at=${at##*.}; _now_r now; _hostname_r host; _alert_iso_r iso "$at"
+        if _alert_job_call job-ok "$unit" "$host" "$iso"; then rm -f "$f"; _alert_log "job alert $unit closed"
+        elif [ $(( now - at )) -gt 86400 ]; then
+            rm -f "$f"
+            _alert_log "job alert $unit not closed in a day: close its item by hand: $(_lastline "${ALERT_OUT:0:300}")"
+        else rc=1; _alert_log "job alert $unit not closed, tried again: $(_lastline "${ALERT_OUT:0:300}")"; fi
+    done
+    return $rc
+}
+alert_job_rename() {  # <old> <new> — an open alert follows its session (its unit keeps the old name)
+    local k d="$SALA_STATE_DIR/alert-jobs" old new f from; _key_r old "$1"; _key_r new "$2"
+    for k in question promise; do
+        from="$d/$k.${old:0:60}"
+        for f in "$from" "$from".*.over; do
+            [ ! -e "$f" ] || mv -f "$f" "$d/$k.${new:0:60}${f#"$from"}"
+        done
+    done
+}
+alert_message() {
+    local to c out rc why tried=0 vm=0; local -a names=()
+    [ -n "$SALA_ALERT_MESSAGE_TO" ] || return 1
+    c=$(stackshot_client) || { _alert_log "message about $1 not sent: no stackshot client on this machine"; return 1; }
+    IFS=$' \t\n,' read -r -d '' -a names <<<"$SALA_ALERT_MESSAGE_TO"   # read, not an unquoted expansion: no filename expansion
+    for to in ${names[@]+"${names[@]}"}; do
+        [ "$to" != "$1" ] || continue
+        out=$(printf '%s\n' "$2" | timeout -k 5 "$SALA_ALERT_SEND_TIMEOUT" python3 -I "$c" message "$to" - --sender sala-watch 2>&1); rc=$?
+        [ "$rc" != 0 ] || { printf '%s\n' "$to"; return 0; }
+        why=$(grep -m1 '^\[[0-9]' <<<"$out" || tail -n 1 <<<"$out"); why=${why:0:200}
+        tried=$((tried + 1)); case "$why" in "[403]"*"not open to a VM's board token"*) vm=$((vm + 1)) ;; esac
+        if _alert_refused "$rc" "$why"; then _alert_log "message to $to about $1 was refused (exit $rc): $why"; continue; fi
+        _alert_log "message to $to about $1 got no answer (exit $rc): possibly delivered, not sent again: $why"
+        printf '%s\n' "$to"; return 0
+    done
+    [ -n "${3:-}" ] && [ "$tried" -gt 0 ] && [ "$vm" = "$tried" ] || return 1
+    alert_job "$3" "$1" || return 1
+    printf 'job alert %s\n' "$ALERT_UNIT"
+}
+# A POST THAT CANNOT GO OUT. Where the notify command is absent or fails and SALA_ALERT_MESSAGE_TO is set, a warning is
+# written to salamander-unposted.log and queued in $SALA_STATE_DIR/alert-post/<kind>.<cause> ("state tries epoch").
+# `sala watch --tell` sends fixed words as the board message (alert_message; a VM's token gets the job alert, unit
+# sala-alert-<kind>); no word of the post leaves the machine. One entry a cause: a repeat only dates it anew. A cause
+# with a visible end is named by ALERT_KIND and ALERT_CAUSE (one a line) and ends at alert_ended; "once", the cause of a
+# post that names none, ends after a day with no repeat (alert_post_expire, the watch's tick).
+alert_unposted() {  # <the post's text>
+    [ -n "$SALA_ALERT_MESSAGE_TO" ] && [ -z "${SALA_ALERT_NO_FALLBACK:-}" ] || return 0
+    local kind="${ALERT_KIND:-}" d="$SALA_STATE_DIR/alert-post" s c key f now state tries
+    if [ -z "$kind" ]; then   # named for the file that posted
+        for s in "${BASH_SOURCE[@]}"; do s=${s##*/}; s=${s%.sh}; [ "$s" = common ] || break; done
+        case "$s" in common|salamander) kind=fleet ;; barepane) kind=panes ;; op) kind=operation ;; *) kind=$s ;; esac
+    fi
+    mkdir -p "$d" "$SALA_LOG_DIR" 2>/dev/null || return 0
+    _now_r now
+    ( umask 077; printf '[%s] %s\n%s\n' "$(date -Is)" "$kind" "$1" >> "$SALA_LOG_DIR/salamander-unposted.log" )
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        _key_r key "$c"; f="$d/$kind.${key:0:60}"; state=queued tries=0
+        [ ! -r "$f" ] || read -r state tries _ < "$f" || :
+        printf '%s %s %s\n' "$state" "$tries" "$now" > "$f"
+    done <<< "${ALERT_CAUSE:-once}"
+}
+alert_ended() {  # <kind> <cause…> — what was posted about has ended
+    local kind=$1 c key f; shift
+    [ -d "$SALA_STATE_DIR/alert-post" ] || return 0
+    for c in "$@"; do
+        _key_r key "$c"; key=${key:0:60}; f="$SALA_STATE_DIR/alert-post/$kind.$key"
+        [ -e "$f" ] || continue
+        rm -f "$f"; alert_job_over "$kind" "$key"
+    done
+}
+alert_post_expire() {  # the one-offs with no repeat for a day are over
+    local f now at
+    _now_r now
+    for f in "$SALA_STATE_DIR"/alert-post/*.once; do
+        [ -r "$f" ] && read -r _ _ at < "$f" || continue
+        [ $(( now - at )) -lt 86400 ] || { f=${f##*/}; alert_ended "${f%.once}" once; }
+    done
+}
+alert_post_send() {  # `sala watch --tell`: what is queued, told once
+    local f name kind key state tries at to host text ALERT_FIXED
+    _hostname_r host
+    for f in "$SALA_STATE_DIR"/alert-post/*; do
+        [ -r "$f" ] && read -r state tries at < "$f" && [ "$state" = queued ] || continue
+        name=${f##*/}; kind=${name%%.*}; key=${name#*.}; ALERT_FIXED="sala-alert-$kind"
+        text="[sala watch] an alert of kind $kind on $host could not be posted there. Read it on $host in "
+        text+="salamander-unposted.log, in sala's log folder, and mend the notify command."
+        if to=$(alert_message "$key" "$text" "$kind"); then
+            state=message; [[ $to != "job alert "* ]] || state=job
+        else tries=$((tries + 1)); fi
+        if [ ! -e "$f" ]; then alert_job_over "$kind" "$key"    # it ended while the send ran
+        elif [ "$state" = queued ] && [ "$tries" -ge "${SALA_ALERT_MESSAGE_TRIES:-12}" ]; then
+            rm -f "$f"; alert_job_over "$kind" "$key"
+            _alert_log "alert of kind $kind told to nobody after $tries tries: see salamander-unposted.log"
+        else
+            read -r _ _ at < "$f" || :   # a repeat during the send dated it anew
+            printf '%s %s %s\n' "$state" "$tries" "$at" > "$f"
+        fi
+    done
+}
 # pset_tell <id> — tell SALA_PSET_TARGET (a session name, unset = none: a front agent) about the set's session/owner items
 # not told yet, `[for <owner>]` on the first line of the text. A target that is not live changes
 # nothing: the items go out as one post to sala's alert destination (config BRIEFING_BOT_*) naming `sala provision --sets`, and count as told (nothing to retry against). A live target whose push fails (exit 4) keeps its items open: the one post, retried each tick.
@@ -1237,11 +1431,11 @@ pset_tell() {
         fi
         pset_log "set $id: $SALA_PSET_TARGET (SALA_PSET_TARGET) could not be told (exit $trc)"
         if [ "$trc" = 4 ]; then   # the session is live but nothing reached it: not told; the Slack post goes out once, the tick retries the push
-            [ "$(set_val "$id" tellfail)" = 1 ] || sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $SALA_PSET_TARGET did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
+            [ "$(set_val "$id" tellfail)" = 1 ] || ALERT_KIND=provision-items ALERT_CAUSE="$id" sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $SALA_PSET_TARGET did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
             _set_locked _set_put "$id" tellfail 1; pset_log "set $id: ${#tells[@]} item(s) NOT delivered, kept open (not counted as told)"; return 0
         fi
     fi
-    sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) with nobody to hand them to*" "no session is set to take them (SALA_PSET_TARGET), so they are posted here instead of a session's inbox" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
+    ALERT_KIND=provision-items ALERT_CAUSE="$id" sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) with nobody to hand them to*" "no session is set to take them (SALA_PSET_TARGET), so they are posted here instead of a session's inbox" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
     _set_locked _pset_told "$id" "${tells[@]}"; pset_log "set $id: ${#tells[@]} item(s) posted to Slack instead"
 }
 # pset_worker <id> — the set's retry worker for its failed items, detached, one per set
@@ -1507,22 +1701,25 @@ name_list_scan() {  # <file> <name> <1: whatever the capitals> → NL_HIT=1 when
     [ "$bad" = 0 ] || NL_WHY="has a line that is not a list of names (line $bad)"
 }
 name_start_ok() {  # <session> → 0 this machine may start or take the name · 1 refused, NAME_WHY = which list and why
-    local f; NAME_WHY=""
+    local f; NAME_WHY=""; NAME_LISTED=0   # 1 = a list that was read leaves the name to another machine; 0 on a refusal = the list itself is broken
     [ "$1" != "${SALA_RC_SESSION:-}" ] || return 0   # the Remote Control server is each machine's own, not a session anyone owns
     if [ -n "${SALA_ONLY_START_FILE:-}" ]; then
         name_list_path_r f "$SALA_ONLY_START_FILE"; name_list_scan "$f" "$1" 0
         [ -z "$NL_WHY" ] || { NAME_WHY="this machine's only-these-names list (SALA_ONLY_START_FILE, $f) $NL_WHY, so no name is started until it can be read"; return 1; }
-        [ "$NL_HIT" = 1 ] || { NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1; }
+        [ "$NL_HIT" = 1 ] || { NAME_LISTED=1; NAME_WHY="'$1' is not on this machine's only-these-names list (SALA_ONLY_START_FILE, $f): this machine starts only the names listed there"; return 1; }
     fi
     [ -n "${SALA_NEVER_START_FILE:-}" ] || return 0
     name_list_path_r f "$SALA_NEVER_START_FILE"; name_list_scan "$f" "$1" 1
-    [ "$NL_HIT" != 1 ] || { NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1; }
+    [ "$NL_HIT" != 1 ] || { NAME_LISTED=1; NAME_WHY="'$1' is on this machine's never-start list (SALA_NEVER_START_FILE, $f): another machine owns the name"; return 1; }
     [ -n "$NL_WHY" ] && [ -z "${_NAME_NEVER_SAID:-}" ] || return 0
     _NAME_NEVER_SAID=1
     if [ "$NL_WHY" = "cannot be read" ]; then echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) cannot be read: no name on it is refused until it can" >&2
     else echo "⚠ the never-start list (SALA_NEVER_START_FILE, $f) $NL_WHY: only the names read from it are refused until that line is fixed" >&2; fi
     return 0
 }
+# name_left_out <session> → 0 the lists give the name to another machine, so a sweep, a recycle or the roster compare passes it over in silence: not a target,
+# not counted, no notice. A list that cannot be read is not that: its refusal stays a failure. Naming the session (`revive --only`) still refuses out loud.
+name_left_out() { ! name_start_ok "$1" && [ "$NAME_LISTED" = 1 ]; }
 owner_gate_on() { case "${SALA_OWNER_GATE:-off}" in ''|off|0|no|false) return 1 ;; esac; return 0; }
 owner_py() {  # <lib/owner.py's verb and arguments>
     local c b; c=$(stackshot_client 2>/dev/null) || c=""; b=$(boot_id 2>/dev/null) || b=""
@@ -2566,8 +2763,11 @@ sala_send_post() {   # <cmd> [<channel>]  — stdin, board ids linked, digit run
 }
 sala_notify_raw() {   # the message exactly as given (a formatted post that must start with its own header)
     local cmd="${SALA_NOTIFY_CMD:-${SALA_WATCH_NOTIFY_CMD:-}}"
-    [ -n "$cmd" ] || return 0
-    printf '%s\n' "$*" | sala_send_post "$cmd" >/dev/null 2>&1 || true
+    if [ -n "$cmd" ] && printf '%s\n' "$*" | sala_send_post "$cmd" >/dev/null 2>&1; then return 0; fi
+    case "$*" in   # a warning, or the fleet provision report with a box not OK; good news is no alert
+        "⚠"*|"🚨"*|"🛑"*|"*fleet provision*"*$'\n'"❌ "*|"*fleet provision*"*$'\n'"⚠"*) alert_unposted "$*" ;;
+    esac
+    return 0
 }
 # sala_post_destination — where sala's own posts go, in words, resolved from the config now (never a literal channel name): "Slack: the
 # <app> app's DM" from the same BRIEFING_BOT_* mapping the post path reads (bot_destination in contrib/briefing/lib.sh, run in a
@@ -3016,8 +3216,16 @@ sleeping_mark() {  # <conversation uuid> <name> → writes the marker (one line,
 }
 sleeping_clear() {  # <conversation uuid> → removes the marker (none: nothing to do)
     _sleep_uuid_ok "${1:-}" || return 0
-    rm -f "$SALA_SLEEP_DIR/$1" 2>/dev/null; return 0
+    rm -f "$SALA_SLEEP_DIR/$1" "$SALA_SLEEP_DIR.moving/$1" 2>/dev/null; return 0
 }
+# THE MOVE MARK, $SALA_SLEEP_DIR.moving/<uuid> (the VM's name): a sleeper on its way into a VM, or gone there. The watch
+# never wakes it for a waiting line, so the line waits. sala-web sends nothing it holds on to the VM: it keeps the message
+# and shows it as not sent, to be cancelled. A wake by hand takes the mark off with the marker (sleeping_clear).
+sleeping_moving_mark() {  # <conversation uuid> <vm>
+    _sleep_uuid_ok "${1:-}" || return 1
+    mkdir -p "$SALA_SLEEP_DIR.moving" 2>/dev/null && printf '%s\n' "${2:-}" > "$SALA_SLEEP_DIR.moving/$1"
+}
+sleeping_moving() { _sleep_uuid_ok "${1:-}" && [ -f "$SALA_SLEEP_DIR.moving/$1" ]; }
 sleeping_rename() {  # <conversation uuid> <new name> → the marker keeps its time and takes the new name (a rename of a sleeping session); no marker: nothing to do
     _sleep_uuid_ok "${1:-}" && [ -f "$SALA_SLEEP_DIR/$1" ] || return 0
     local t="" n tmp; read -r t n < "$SALA_SLEEP_DIR/$1" 2>/dev/null || true
@@ -4664,10 +4872,11 @@ _ledger_unfreeze_locked() {  # <why> — under the lock
     return 0
 }
 # THE FOLDER OF A RELAUNCH (`revive --only NAME --cwd DIR`, `wake --only NAME --cwd DIR`; lib/revive.sh, lib/wake.sh). A session moved into
-# another folder must be restored there. The folder is the caller's word, or the one a back agent's role gives (below), and nothing else: sala
-# never reads it from a pane or a process (a pane tmux-resurrect recreated may stand anywhere: in $HOME because its saved folder is gone, or in a
-# worktree that is removed later). The relaunch is typed as `cd DIR && <the resume line>`, and once the claude is up the session's row is
-# written with the conversation it resumed and DIR (ledger_cwd). With neither, no relaunch writes a folder.
+# another folder must be restored there. The folder sala WRITES is the caller's word, or the one a back agent's role gives (below), and nothing
+# else: sala never reads it from a pane or a process (a pane tmux-resurrect recreated may stand anywhere: in $HOME because its saved folder is
+# gone, or in a worktree that is removed later). The relaunch is typed as `cd DIR && <the resume line>`, and once the claude is up the session's
+# row is written with the conversation it resumed and DIR (ledger_cwd). With neither, the relaunch is typed with the row's own recorded folder
+# (row_cwd_r), by its path, and writes no folder.
 # THE FOLDER OF A BACK AGENT. A session reads the instructions of the folder it runs in, so a front agent tagged back (`sessions tag <name>
 # --role back`) must start in the background brief's folder to work by its rules. Every start of an existing conversation (revive and all that
 # goes through it: wake, recycle, lane and model moves, the boot hook, the retry worker, the self-worker; a recreated session: restore_check;
@@ -4720,6 +4929,17 @@ back_cwd_r() {
     relaunch_dir_ok "$_bd" && _bd=$(cd "$_bd" 2>/dev/null && pwd -P) && relaunch_dir_ok "$_bd" || return 1
     sessions_py back-agent "$2" >/dev/null 2>&1 || return 1
     printf -v "$1" '%s' "$_bd"
+}
+# row_cwd_r <var> <session> <conversation uuid> → the folder the session's row records for this conversation, when it is a directory a relaunch can be put in; 1 (var
+# empty) otherwise. A relaunch is typed as `cd <it> && …`: the pane's shell may stand in a directory that was removed and made again at the same path (a sync), where
+# a claude ends at once, or somewhere else altogether.
+row_cwd_r() {
+    local _r _u="" _d=""
+    printf -v "$1" %s ""
+    _r=$(ledger_row "$2"); [ -n "$_r" ] || return 1
+    IFS=$'\t' read -r _ _u _ _d <<< "$_r"
+    [ "$_u" = "$3" ] && relaunch_dir_ok "$_d" || return 1
+    printf -v "$1" %s "$_d"
 }
 # back_cwd_row <session> <uuid> <dir> → once a back agent's claude is up in <dir>, the row takes it, when the row holds this conversation and
 # another folder. CWD_SAID is the line to show, empty when there was nothing to write. A write that fails fails no relaunch: the next one asks
@@ -4817,6 +5037,7 @@ ledger_compare_restore() {  # <Recycle|Reboot> [roster] — the frozen roster ag
         tmux has-session -t "=$s" 2>/dev/null && continue
         is_sleeping "$s" && { echo "  $(sleeping_line "$s")"; continue; }   # its tmux session is gone (a reboot): a wake resumes it, never a restore
         no_relaunch "$s" && { echo "  $(no_relaunch_line "$s"); not recreated, not counted"; continue; }
+        name_left_out "$s" && continue   # its row stays
         out=$(restore_session "$s" "$line"); rc=$?
         printf '%s\n' "$out" | sed 's/^/  /'; out=$(printf '%s\n' "$out" | tail -1)
         case "$rc" in 0) back+=("$out");; 3) left+=("$out");; *) failed+=("$out");; esac
@@ -5363,7 +5584,7 @@ mod_env_prefix() {
 # ── lanes ─────────────────────────────────────────────────────────────────────
 # THE LANE: which
 # account or key a pane's claude runs on. Four lanes, each one env prefix on the launch line, nothing else:
-#   subscription-1  (displayed Ultra; was `max`) the claude.ai login in ~/.claude (a subscription plan): the line as it always was, no env — the lane of every session nothing
+#   subscription-1  (displayed Ultra; was `max`) the claude.ai login in ~/.claude (a subscription plan), with no token file: the line as it always was, no env — the lane of every session nothing
 #         was recorded for (today's behaviour)
 #   api   the Anthropic API key (prepaid credit): ANTHROPIC_API_KEY from SALA_LANE_API_KEY_FILE and, when
 #         SALA_LANE_API_WORKSPACE_FILE exists, ANTHROPIC_CUSTOM_HEADERS="anthropic-workspace-id: …" (an identity-linked
@@ -5453,6 +5674,17 @@ fi
 : "${SALA_LANE_AWSPLATFORM_HAIKU_MODEL:=claude-haiku-5-5}"
 : "${SALA_LANE_TEAM_DIR:=$HOME/.claude-team}"                               # subscription-2 (team): its CLAUDE_CONFIG_DIR
 : "${SALA_LANE_SUBSCRIPTION3_DIR:=$HOME/.claude-ultra-2}"                 # subscription-3 (Ultra 2): its CLAUDE_CONFIG_DIR
+# A token file a lane signs in from, in place of the login in its directory: empty (the default) = the directory's
+# own login. lib/lane-token.sh reads it into CLAUDE_CODE_OAUTH_TOKEN when the pane's shell runs the launch line;
+# sala never reads the value.
+: "${SALA_LANE_SUBSCRIPTION2_TOKEN_FILE:=}"
+: "${SALA_LANE_SUBSCRIPTION3_TOKEN_FILE:=}"
+# subscription-1's token file has a default path and counts only while a file is there, so a machine
+# with no such file is on the login in ~/.claude; an empty value (set but blank) turns it off. While it counts and
+# subscription-3's directory shares ~/.claude/projects, subscription-1 runs in that directory (lane_config_dir).
+: "${SALA_LANE_SUBSCRIPTION1_TOKEN_FILE=$HOME/.claude/oauth-token-subscription-1}"
+# the connector check before a lane move (lib/laneconn.sh); the time one `claude mcp list` gets (30 s was measured with a token)
+: "${SALA_LANE_CONNECTOR_CHECK:=on}"; : "${SALA_LANE_CONNECTORS_TIMEOUT:=90}"
 : "${SALA_LANE_SDK_PIN:=claude-agent-sdk==0.2.165}"                         # sdk: the SDK `uv run --with` fetches (the version smoke-tested)
 : "${SALA_LANE_SDK_CMD:=}"      # sdk: the driver's interpreter, in place of `uv run --quiet --no-project --with <pin> python -I` (tests: a stub SDK)
 : "${SALA_LANE_SDK_NOW:=}"      # sdk: the clock the credit record is read against (epoch seconds; tests), else now
@@ -5645,6 +5877,40 @@ lane_row() { local _l; _lane_row_r _l "${1:-}"; [ -n "$_l" ] && printf '%s\n' "$
 _lane_for_session_r() { local _fl; _lane_row_r _fl "${2:-}"; lane_known "$_fl" || _lane_pin_lane_r _fl "${2:-}"; if lane_known "$_fl"; then _lane_effective_r "$1" "$_fl"; else _lane_default_r "$1"; fi; }   # <var> <session>: its row, else its pin's lane (THE PINNED SESSIONS), else the default
 lane_for_session() { local l; _lane_for_session_r l "${1:-}"; printf '%s\n' "$l"; }   # <session> → the lane it launches on (its row, else its pin's lane, else the default; no session → the default; an sdk row after the window → its fallback)
 lane_dir() { local _n; _lane_norm_r _n "${1:-}"; case "$_n" in subscription-2) echo "$SALA_LANE_TEAM_DIR";; subscription-3) echo "$SALA_LANE_SUBSCRIPTION3_DIR";; esac; }   # <lane> → its config directory (subscription-2's: SALA_LANE_TEAM_DIR keeps its name)
+# lane_config_dir <lane> → the CLAUDE_CONFIG_DIR the lane's launch line sets, or nothing (it sets none). subscription-1
+# signed in by a token file needs no login in a directory of its own, so it takes subscription-3's directory when that one
+# shares ~/.claude/projects: the connectors and settings there stay with a session that moves between the two.
+_lane_config_dir_r() {  # <var> <lane>
+    local _cn _ct; _lane_norm_r _cn "${2:-}"
+    case "$_cn" in
+        subscription-1) _lane_token_file_r _ct subscription-1
+            if [ -n "$_ct" ] && [ "$SALA_LANE_SUBSCRIPTION3_DIR/projects" -ef "$HOME/.claude/projects" ]; then
+                printf -v "$1" %s "$SALA_LANE_SUBSCRIPTION3_DIR"
+            else printf -v "$1" %s ""; fi ;;
+        subscription-2) printf -v "$1" %s "$SALA_LANE_TEAM_DIR" ;;
+        subscription-3) printf -v "$1" %s "$SALA_LANE_SUBSCRIPTION3_DIR" ;;
+        *) printf -v "$1" %s "" ;;
+    esac
+}
+lane_config_dir() { local _cd; _lane_config_dir_r _cd "${1:-}"; [ -z "$_cd" ] || printf '%s\n' "$_cd"; return 0; }
+_lane_token_file_r() {  # <var> <lane> → the token file the lane signs in from, or nothing
+    local _n; _lane_norm_r _n "${2:-}"
+    case "$_n" in
+        subscription-1) if [ -n "$SALA_LANE_SUBSCRIPTION1_TOKEN_FILE" ] && { [ -e "$SALA_LANE_SUBSCRIPTION1_TOKEN_FILE" ] || [ -L "$SALA_LANE_SUBSCRIPTION1_TOKEN_FILE" ]; }; then
+                printf -v "$1" %s "$SALA_LANE_SUBSCRIPTION1_TOKEN_FILE"
+            else printf -v "$1" %s ""; fi ;;
+        subscription-2) printf -v "$1" %s "$SALA_LANE_SUBSCRIPTION2_TOKEN_FILE" ;;
+        subscription-3) printf -v "$1" %s "$SALA_LANE_SUBSCRIPTION3_TOKEN_FILE" ;;
+        *) printf -v "$1" %s "" ;;
+    esac
+}
+lane_token_ok() { [ -f "$1" ] && [ -r "$1" ] && grep -q '[^[:space:]]' -- "$1" 2>/dev/null; }   # <file> → 0 when it holds more than blanks
+# lane_token_ready <lane> → 0 when the lane's launch line will start claude as far as its token file goes; else why not, 1.
+# Asked before a running session is told to leave: the line itself would refuse (lib/lane-token.sh) and leave a bare shell.
+lane_token_ready() {
+    local _tf; _lane_token_file_r _tf "$1"
+    [ -z "$_tf" ] || lane_token_ok "$_tf" || { echo "the $(lane_shown "$1") lane's token file is missing, unreadable or blank ($_tf)"; return 1; }
+}
 lane_rc() { local _n; _lane_norm_r _n "${1:-subscription-1}"; case "$_n" in api|sdk|bedrock|aws-platform) return 1;; esac; return 0; }   # <lane> → 0 when a claude on it can have a Remote Control bridge (a claude.ai login behind it)
 lane_plain_path() { case "$1" in ''|*[!A-Za-z0-9/._~+-]*) return 1;; esac; return 0; }   # typed into a shell unquoted: mod_env_prefix's test
 lane_plain_word() { case "$1" in ''|*[!A-Za-z0-9._:+-]*) return 1;; esac; return 0; }   # a value typed unquoted after VAR= (a profile name, a region, a model id)
@@ -5665,7 +5931,13 @@ lane_check() {
     local d v _ln
     _lane_norm_r _ln "${1:-}"
     case "$_ln" in
-        subscription-1) return 0 ;;
+        subscription-1) local t1 d1; _lane_token_file_r t1 subscription-1
+             [ -n "$t1" ] || return 0
+             lane_token_ok "$t1" || { echo "$(lane_shown "$_ln") lane: the token file $t1 is unreadable or empty (SALA_LANE_SUBSCRIPTION1_TOKEN_FILE)"; return 1; }
+             lane_plain_path "$t1" || { echo "$_ln lane: the token file's path needs shell quoting: a typed launch line cannot carry $t1"; return 1; }
+             _lane_config_dir_r d1 subscription-1
+             [ -z "$d1" ] || lane_plain_path "$d1" || { echo "$_ln lane: the config directory's path needs shell quoting, which a typed launch line cannot carry: $d1"; return 1; }
+             return 0 ;;
         api) [ -r "$SALA_LANE_API_KEY_FILE" ] || { echo "api lane: the key file $SALA_LANE_API_KEY_FILE is missing or unreadable (SALA_LANE_API_KEY_FILE)"; return 1; }
              [ -s "$SALA_LANE_API_KEY_FILE" ] || { echo "api lane: the key file $SALA_LANE_API_KEY_FILE is empty"; return 1; }
              lane_plain_path "$SALA_LANE_API_KEY_FILE" || { echo "api lane: the key file's path needs shell quoting, which a typed launch line cannot carry: $SALA_LANE_API_KEY_FILE"; return 1; }
@@ -5680,7 +5952,21 @@ lane_check() {
         subscription-2|subscription-3)
              d=$(lane_dir "$_ln"); v=SALA_LANE_TEAM_DIR; [ "$_ln" = subscription-2 ] || v=SALA_LANE_SUBSCRIPTION3_DIR   # the config's name for the directory, as before the rename
              [ -n "$d" ] && [ -d "$d" ] || { echo "$(lane_shown "$_ln") lane: not configured — no config directory at ${d:-?} ($v; make one with: CLAUDE_CONFIG_DIR=${d:-<dir>} claude, and log in there once)"; return 1; }
-             [ -s "$d/.credentials.json" ] || { echo "$(lane_shown "$_ln") lane: $d is not signed in (no .credentials.json there) — log in once with: CLAUDE_CONFIG_DIR=$d claude"; return 1; }
+             local tf; _lane_token_file_r tf "$_ln"
+             # a named token file is the lane's sign-in: the directory's own login does not stand in for it
+             if [ -n "$tf" ]; then
+                 v=SALA_LANE_SUBSCRIPTION${_ln#subscription-}_TOKEN_FILE
+                 lane_token_ok "$tf" ||
+                     { echo "$(lane_shown "$_ln") lane: the token file $tf is missing," \
+                           "unreadable or empty ($v)"; return 1; }
+                 lane_plain_path "$tf" ||
+                     { echo "$_ln lane: the token file's path needs shell quoting:" \
+                           "a typed launch line cannot carry $tf"; return 1; }
+             else
+                 [ -s "$d/.credentials.json" ] ||
+                     { echo "$(lane_shown "$_ln") lane: $d is not signed in (no .credentials.json there)" \
+                           "— log in once with: CLAUDE_CONFIG_DIR=$d claude"; return 1; }
+             fi
              lane_plain_path "$d" || { echo "$_ln lane: the config directory's path needs shell quoting, which a typed launch line cannot carry: $d"; return 1; }
              return 0 ;;
         sdk) # the key and the workspace id as api's (read by the driver, not a shell), then what the pane program needs
@@ -5734,13 +6020,16 @@ lane_check() {
     esac
 }
 # lane_env_names <lane> → the environment variables the lane puts on the launch line, space-separated (what `sala lane
-# --dry-run` shows: names, never values); nothing for subscription-1
+# --dry-run` shows: names, never values); nothing for subscription-1 unless it signs in from a token file
 lane_env_names() {
     local _ln; _lane_norm_r _ln "${1:-subscription-1}"
     case "$_ln" in
         api) printf 'ANTHROPIC_API_KEY'; [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf ' ANTHROPIC_CUSTOM_HEADERS'; echo ' ENABLE_PROMPT_CACHING_1H' ;;   # the last: a long-lived pane's line only, never a job (lane_env_prefix)
         sdk) printf 'ANTHROPIC_API_KEY'; [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf ' ANTHROPIC_CUSTOM_HEADERS'; echo ;;   # handed to the CLI by the driver, nothing on the typed line (no cache switch: the driver's own call)
-        subscription-2|subscription-3) echo CLAUDE_CONFIG_DIR ;;
+        subscription-1) local _tf _d1; _lane_token_file_r _tf "$_ln"; _lane_config_dir_r _d1 "$_ln"
+            [ -z "$_tf" ] || echo CLAUDE_CODE_OAUTH_TOKEN${_d1:+ CLAUDE_CONFIG_DIR SALA_LANE_MARK} ;;
+        subscription-2|subscription-3) local _tf; _lane_token_file_r _tf "$_ln"
+            echo CLAUDE_CONFIG_DIR${_tf:+ CLAUDE_CODE_OAUTH_TOKEN} ;;
         bedrock) echo AWS_PROFILE CLAUDE_CODE_USE_BEDROCK AWS_REGION ANTHROPIC_BEDROCK_REGION_PREFIX ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ENABLE_PROMPT_CACHING_1H_BEDROCK ;;   # no secret among them: the AWS keys are the profile's, read by the CLI; the last is for a long-lived pane only, never a job (lane_env_prefix)
         aws-platform) echo AWS_PROFILE CLAUDE_CODE_USE_ANTHROPIC_AWS ANTHROPIC_AWS_WORKSPACE_ID AWS_REGION ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ENABLE_PROMPT_CACHING_1H ;;   # no secret among them: the AWS keys are the profile's, read by the CLI; the last is for a long-lived pane only, never a job (lane_env_prefix)
     esac
@@ -5754,8 +6043,16 @@ SALA_SUBSCRIPTION_UNSET="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_
 lane_unset_names() {
     local _n; _lane_norm_r _n "${1:-}"
     case "$_n" in
-        subscription-1|subscription-2|subscription-3) echo "$SALA_SUBSCRIPTION_UNSET" ;;
-        aws-platform) echo CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY ;;
+        subscription-1|subscription-2|subscription-3)
+            # once any lane names a token file, a lane without one drops a token the shell still holds, so only its
+            # own lane signs in with it
+            local _tf _t1 _out=$SALA_SUBSCRIPTION_UNSET; _lane_token_file_r _tf "$_n"; _lane_token_file_r _t1 subscription-1
+            [ -n "$_tf" ] || [ -z "$SALA_LANE_SUBSCRIPTION2_TOKEN_FILE$SALA_LANE_SUBSCRIPTION3_TOKEN_FILE$_t1" ] || _out="$_out CLAUDE_CODE_OAUTH_TOKEN"
+            # SALA_LANE_MARK says a process in subscription-3's directory is on subscription-1 (proc_lane), so no line
+            # inherits it; subscription-1's line sets it again when it runs there
+            _out="$_out SALA_LANE_MARK"
+            echo "$_out" ;;
+        aws-platform) echo CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY SALA_LANE_MARK ;;
     esac
 }
 # lane_pin_json <lane> → the lane's model pins as a `--settings` value; nothing for a lane that pins none. The `env` block of the user's own
@@ -5799,7 +6096,8 @@ elif not bad:
 sys.exit(bad)' "$(lane_job_unset)" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$HOME/.claude/settings.json" "$SALA_LANE_TEAM_DIR/settings.json" "$SALA_LANE_SUBSCRIPTION3_DIR/settings.json"
 }
 lane_unset_args() { local n o="" names; names=$(lane_unset_names "${1:-}"); for n in $names; do o="$o -u $n"; done; echo "${o# }"; }   # → "-u A -u B"
-# lane_env_prefix <lane> [job] → "VAR=… " for a claude launch line typed into a pane's shell (spawn, resume_cmd); `env -u …` alone for subscription-1.
+# lane_env_prefix <lane> [job] → "VAR=… " for a claude launch line typed into a pane's shell (spawn, resume_cmd); `env -u …` alone for
+# subscription-1 with no token file.
 # bedrock, a pane only: ENABLE_PROMPT_CACHING_1H_BEDROCK=1 (the CLI writes the 1-hour prompt cache there, as on the subscription-1 lane; without it a
 # long-lived pane on Bedrock writes the 5-minute one and a wake after five idle minutes rewrites its whole context). The second argument
 # `job` (lane_job_env) leaves it off: a one-shot `claude -p` never reuses a cache entry past five minutes, and the 1-hour write costs more.
@@ -5808,16 +6106,42 @@ lane_unset_args() { local n o="" names; names=$(lane_unset_names "${1:-}"); for 
 # subscription-1 and subscription-2 are subscriptions (billing=subscription) and get the 1 hour on their own; sdk's line is no `claude` line. Same `job` rule.
 # POSIX shells (bash, zsh, sh): `$(cat <path>)` inside double quotes is run by the pane's shell, so the value never appears
 # in what sala types or logs; the paths are absolute and unquoted (lane_check refused any that would need quoting).
+# <token file> [job] → the assignment in front of a token lane's line; a job gets no token (its words are printed and
+# passed as arguments, where a value must not be). It goes before `env`, so the value is in no argv.
+_SALA_LANE_TOKEN_SH="${SALA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/lib/lane-token.sh"
+# A token file goes on the line as `sh lane-token.sh <file>` ahead of the command: the pane's shell starts claude only when the
+# file still holds a token at that moment (lib/lane-token.sh).
+_lane_token_prefix() {
+    [ -n "$1" ] && [ "${2:-}" != job ] || return 0
+    local _s=$_SALA_LANE_TOKEN_SH _f=$1
+    lane_plain_path "$_s" || printf -v _s %q "$_s"
+    lane_plain_path "$_f" || printf -v _f %q "$_f"
+    printf 'sh %s %s ' "$_s" "$_f"
+}
 lane_env_prefix() {
     local _ln; _lane_norm_r _ln "${1:-subscription-1}"
     case "$_ln" in
+        # the values stand BEFORE env: the shell puts an assignment in the environment, but a word after `env` is expanded
+        # into env's arguments, which every local user can read
         api)  printf 'ANTHROPIC_API_KEY="$(cat %s)" ' "$SALA_LANE_API_KEY_FILE"
               [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf 'ANTHROPIC_CUSTOM_HEADERS="anthropic-workspace-id: $(cat %s)" ' "$SALA_LANE_API_WORKSPACE_FILE"
+              printf 'env -u SALA_LANE_MARK '
               [ "${2:-}" = job ] || printf 'ENABLE_PROMPT_CACHING_1H=1 ' ;;
-        subscription-1) printf 'env %s ' "$(lane_unset_args subscription-1)" ;;
-        subscription-2) printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-2)" "$SALA_LANE_TEAM_DIR" ;;   # lane_dir subscription-2, without the subshell
-        subscription-3) printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-3)" "$SALA_LANE_SUBSCRIPTION3_DIR" ;;
-        bedrock) local _reg; _lane_field_r _reg bedrock region; printf 'AWS_PROFILE=%s CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=%s ANTHROPIC_BEDROCK_REGION_PREFIX=%s ANTHROPIC_DEFAULT_OPUS_MODEL=%s ANTHROPIC_DEFAULT_SONNET_MODEL=%s ANTHROPIC_DEFAULT_HAIKU_MODEL=%s ' \
+        subscription-1) local _t1 _d1; _lane_token_file_r _t1 subscription-1; _lane_config_dir_r _d1 subscription-1
+              _lane_token_prefix "$_t1" "${2:-}"
+              if [ -z "$_d1" ]; then
+                  # the pane's own shell decides: a directory that came with an inherited mark goes with it
+                  printf 'env %s%s ' "$([ "${2:-}" = job ] || echo '${SALA_LANE_MARK:+-uCLAUDE_CONFIG_DIR} ')" "$(lane_unset_args subscription-1)"
+              else printf 'env %s ' "$(lane_unset_args subscription-1)"; fi
+              # a job is handed neither the token nor the directory: it keeps to the login in ~/.claude
+              [ -z "$_d1" ] || [ "${2:-}" = job ] || printf 'CLAUDE_CONFIG_DIR=%s SALA_LANE_MARK=subscription-1 ' "$_d1" ;;
+        subscription-2) _lane_token_prefix "$SALA_LANE_SUBSCRIPTION2_TOKEN_FILE" "${2:-}"
+              # lane_dir's values, without the subshell
+              printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-2)" "$SALA_LANE_TEAM_DIR" ;;
+        subscription-3) _lane_token_prefix "$SALA_LANE_SUBSCRIPTION3_TOKEN_FILE" "${2:-}"
+              printf 'env %s CLAUDE_CONFIG_DIR=%s ' \
+                  "$(lane_unset_args subscription-3)" "$SALA_LANE_SUBSCRIPTION3_DIR" ;;
+        bedrock) local _reg; _lane_field_r _reg bedrock region; printf 'env -u SALA_LANE_MARK AWS_PROFILE=%s CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=%s ANTHROPIC_BEDROCK_REGION_PREFIX=%s ANTHROPIC_DEFAULT_OPUS_MODEL=%s ANTHROPIC_DEFAULT_SONNET_MODEL=%s ANTHROPIC_DEFAULT_HAIKU_MODEL=%s ' \
                  "$SALA_LANE_BEDROCK_PROFILE" "$_reg" "$SALA_LANE_BEDROCK_PREFIX" "$SALA_LANE_BEDROCK_OPUS_MODEL" "$SALA_LANE_BEDROCK_SONNET_MODEL" "$SALA_LANE_BEDROCK_HAIKU_MODEL"
                  [ "${2:-}" = job ] || printf 'ENABLE_PROMPT_CACHING_1H_BEDROCK=1 ' ;;   # names and ids: lane_check refused any that needs quoting
         aws-platform) local _rap _ru; _lane_field_r _rap aws-platform region; _ru=$(lane_unset_args aws-platform); printf 'env %s AWS_PROFILE=%s CLAUDE_CODE_USE_ANTHROPIC_AWS=1 ANTHROPIC_AWS_WORKSPACE_ID=%s AWS_REGION=%s ANTHROPIC_DEFAULT_OPUS_MODEL=%s ANTHROPIC_DEFAULT_SONNET_MODEL=%s ANTHROPIC_DEFAULT_HAIKU_MODEL=%s ' "$_ru" \
@@ -5830,10 +6154,17 @@ lane_env_prefix() {
 # the hand-made lane-relaunch.sh did: the claude.ai connectors are gone under a key, that file names their stand-ins)
 # bedrock and aws-platform first give their model pins again by --settings (lane_pin_json, above).
 # A second argument, the session, adds the pane's own agent-key file (agent_key_args, below) on every lane that runs the claude CLI.
+# _lane_mcp_config_r <var> <lane> → the file the lane's line adds with --mcp-config, or nothing. Read by lane_args and by the
+# connector check (lib/laneconn.sh), so both count the same servers.
+_lane_mcp_config_r() {
+    local _n; _lane_norm_r _n "${2:-}"; printf -v "$1" %s ""
+    case "$_n" in api|bedrock|aws-platform)
+        [ -z "$SALA_LANE_API_MCP_CONFIG" ] || [ ! -r "$SALA_LANE_API_MCP_CONFIG" ] || printf -v "$1" %s "$SALA_LANE_API_MCP_CONFIG" ;; esac
+}
 lane_args() {
-    local _ln _pj; _lane_norm_r _ln "${1:-subscription-1}"
+    local _ln _pj _mc; _lane_norm_r _ln "${1:-subscription-1}"
     _pj=$(lane_pin_json "$_ln"); [ -z "$_pj" ] || printf " --settings '%s'" "$_pj"   # ids only, no quote among their characters (lane_plain_word)
-    case "$_ln" in api|bedrock|aws-platform) [ -n "$SALA_LANE_API_MCP_CONFIG" ] && [ -r "$SALA_LANE_API_MCP_CONFIG" ] && printf ' --mcp-config %s' "$SALA_LANE_API_MCP_CONFIG" ;; esac
+    _lane_mcp_config_r _mc "$_ln"; [ -z "$_mc" ] || printf ' --mcp-config %s' "$_mc"
     [ "$_ln" = sdk ] || agent_key_args "${2:-}"
     return 0
 }
@@ -5892,7 +6223,7 @@ SALA_PERMISSION_MODES="default acceptEdits plan auto bypassPermissions dontAsk m
 permission_mode_args() {
     local _ln _d _f _m
     _lane_norm_r _ln "${1:-subscription-1}"
-    _d=$(lane_dir "$_ln"); [ -n "$_d" ] || _d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    _d=$(lane_config_dir "$_ln"); [ -n "$_d" ] || _d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
     _f="$_d/settings.json"; [ -r "$_f" ] || return 0
     _m=$(python3 -I -c 'import json,sys
 try:
@@ -5910,14 +6241,20 @@ print(v if isinstance(v,str) else "?")' "$_f" 2>/dev/null) || return 0
 # THE LANE FOR A JOB (scheduled jobs that call a model can run on a lane of their own, bedrock for one). A systemd unit has no launch
 # line to type a prefix on, so `salamander lane env <lane>` and `salamander lane exec <lane> -- CMD…` hand a job the same environment
 # lane_env_prefix builds: ONE source (the lane's own fields: profile, region, prefix, the pinned model ids), nothing pasted into the units.
-# lane_job_env <lane> → NAME=value lines on stdout, one per variable the lane sets (nothing for subscription-1); returns 1, saying why on stdout, for an
+# lane_job_env <lane> [exec] → NAME=value lines on stdout, one per variable the lane sets (nothing for subscription-1); returns 1, saying why on stdout, for an
 # unknown lane, a lane with no environment to hand (api and sdk read a key file in a shell) or one lane_check refuses. Words only:
 # lane_check refused any value a typed line could not carry, so none needs quoting; no secret is among them (the AWS keys are the profile's).
+# exec: the caller hands the job the lane's token itself (lane exec), so a token lane needs no sign-in in its directory.
 lane_job_env() {
     local _ln w skip=0 prefix why; _lane_norm_r _ln "${1:-}"
     lane_known "$_ln" || { echo "unknown lane '${1:-}' (one of: $SALA_LANES_KNOWN)"; return 1; }
     case "$_ln" in api|sdk) echo "the $_ln lane reads its key from a file in a shell and has no environment to hand a job"; return 1;; esac
     why=$(lane_check "$_ln") || { echo "$why"; return 1; }
+    local tf d; _lane_token_file_r tf "$_ln"; d=$(lane_dir "$_ln"); d=${d:-$HOME/.claude}   # subscription-1 has no directory of its own
+    if [ -n "$tf" ] && [ "${2:-}" != exec ] && ! [ -s "$d/.credentials.json" ]; then
+        echo "the $_ln lane signs in from a token file, which a job is not handed," \
+             "and $d holds no sign-in of its own"; return 1
+    fi
     prefix=$(lane_env_prefix "$_ln" job)   # job: without the pane-only 1-hour cache switch
     for w in $prefix; do   # unquoted on purpose: words only, no glob characters (lane_plain_word)
         if [ "$skip" = 1 ]; then skip=0; continue; fi
@@ -5939,13 +6276,21 @@ lane_job_unset() {
     done
     _out=${_out# }; echo "${_out% }"
 }
-# job_env_args <lane> → JOB_ENV (an array: `env`'s own arguments, -u for each lane_job_unset name, then the lane's NAME=value pairs) for
+# job_env_args <lane> [exec] → JOB_ENV (an array: `env`'s own arguments, -u for each lane_job_unset name, then the lane's NAME=value pairs) for
 # `env "${JOB_ENV[@]}" CMD…`; returns 1 with JOB_ENV_WHY when the lane cannot be handed to a job. subscription-1 too: it sets nothing, so its array is
 # the -u words alone (a job on subscription-1 starts clean of the variables another lane's pane passes down to what it starts).
+# exec, on a lane that names a token file: CLAUDE_CODE_OAUTH_TOKEN is exported here from that file and left out of the -u
+# words, so the value reaches the command in its environment and is in no argv. Only for a caller that execs right after.
 job_env_args() {
-    local _ln w l; JOB_ENV=(); JOB_ENV_WHY=""; _lane_norm_r _ln "${1:-}"
-    w=$(lane_job_env "$_ln") || { JOB_ENV_WHY=$w; return 1; }
-    for l in $(lane_job_unset); do JOB_ENV+=(-u "$l"); done
+    local _ln w l tok tf="" keep=""; JOB_ENV=(); JOB_ENV_WHY=""; _lane_norm_r _ln "${1:-}"
+    w=$(lane_job_env "$_ln" "${2:-}") || { JOB_ENV_WHY=$w; return 1; }
+    [ "${2:-}" != exec ] || _lane_token_file_r tf "$_ln"
+    if [ -n "$tf" ]; then
+        tok=$(cat -- "$tf" 2>/dev/null) && [ -n "$tok" ] ||
+            { JOB_ENV_WHY="the token file $tf is unreadable or empty"; return 1; }
+        export CLAUDE_CODE_OAUTH_TOKEN="$tok"; unset tok; keep=CLAUDE_CODE_OAUTH_TOKEN
+    fi
+    for l in $(lane_job_unset); do [ "$l" = "$keep" ] || JOB_ENV+=(-u "$l"); done
     while IFS= read -r l; do [ -n "$l" ] && JOB_ENV+=("$l"); done <<< "$w"
     return 0
 }
@@ -5953,9 +6298,10 @@ lane_note() { local l; l=$(lane_for_session "${1:-}"); [ "$l" = subscription-1 ]
 # proc_lane <claude-pid> → the lane a live claude RUNS on, from its environment (Linux: /proc/<pid>/environ, the one place
 # sala reads a process's env besides pgrep_mine and work_children); "?" where it cannot be read (macOS, another user). The
 # key's presence is tested, never its value; CLAUDE_CONFIG_DIR is a path. A CLI the Agent SDK spawned carries
-# CLAUDE_CODE_ENTRYPOINT=sdk-py (set by the SDK itself) beside the key: the sdk lane, asked first.
+# CLAUDE_CODE_ENTRYPOINT=sdk-py (set by the SDK itself) beside the key: the sdk lane, asked first. SALA_LANE_MARK=subscription-1
+# with subscription-3's directory is subscription-1 running there.
 _proc_lane_r() {  # <var> <claude-pid> → the lane in <var>, no subshell (watch asks for every pane on every tick)
-    local e="/proc/${2:-0}/environ" d t kv sdk=0 bed=0 aws=0 key=0 dir="" gotdir=0 td
+    local e="/proc/${2:-0}/environ" d t kv sdk=0 bed=0 aws=0 key=0 dir="" gotdir=0 td mark=0
     [ -r "$e" ] || { printf -v "$1" %s "?"; return 0; }
     # one read of the NUL-separated environment (it was four greps, a tr, a sed and a head per call); the checks and their order are the same
     _nul_read "$e"
@@ -5965,6 +6311,7 @@ _proc_lane_r() {  # <var> <claude-pid> → the lane in <var>, no subshell (watch
             CLAUDE_CODE_USE_BEDROCK=1) bed=1 ;;
             CLAUDE_CODE_USE_ANTHROPIC_AWS=1) aws=1 ;;
             ANTHROPIC_API_KEY=?*) key=1 ;;
+            SALA_LANE_MARK=subscription-1) mark=1 ;;
             CLAUDE_CONFIG_DIR=*) [ "$gotdir" = 1 ] || { dir=${kv#CLAUDE_CONFIG_DIR=}; gotdir=1; } ;;
         esac
     done
@@ -5974,6 +6321,8 @@ _proc_lane_r() {  # <var> <claude-pid> → the lane in <var>, no subshell (watch
     [ "$key" = 1 ] && { printf -v "$1" %s api; return 0; }
     d=${dir%%$'\n'*}
     [ -n "$d" ] || { printf -v "$1" %s subscription-1; return 0; }
+    # the mark says subscription-1 only in the one directory its launch line sets with it (lane_config_dir)
+    [ "$mark" != 1 ] || [ ! "$d" -ef "$SALA_LANE_SUBSCRIPTION3_DIR" ] || { printf -v "$1" %s subscription-1; return 0; }
     for t in subscription-2 subscription-3; do
         td=$SALA_LANE_TEAM_DIR; [ "$t" = subscription-2 ] || td=$SALA_LANE_SUBSCRIPTION3_DIR   # lane_dir, without the subshell
         [ "$d" = "$td" ] && { printf -v "$1" %s "$t"; return 0; }
@@ -6295,7 +6644,7 @@ except Exception: print("none")' "$SALA_WEB_STATE_DIR/quota-$1.json" 2>/dev/null
 # reads the file again. The token stays in the web app: this makes no call to Anthropic and handles no credential. A failed, slow or refused call changes
 # nothing (the answer stays stale and nobody moves). Asked at most every SALA_BACK_LANE_REFRESH_EVERY seconds.
 # back_lane_refresh_args → BL_CURL, curl's arguments for the GET, rc 1 when the refresh is off or cannot be made (no curl, no socket); BL_SOCK=1 when it goes over sala-web's
-# socket, where the call carries the sign-in identity (`sala web-identity`: no header while SALA_REQUIRE_SIGNIN is off) so the guard, once on, does not answer it 401
+# socket, where the call carries the sign-in identity (`sala web-identity --headers`: no header while SALA_REQUIRE_SIGNIN is off) so the guard, once on, does not answer it 401
 BL_CURL=(); BL_SOCK=0
 back_lane_refresh_args() {
     local v=${SALA_BACK_LANE_REFRESH_URL:-}; BL_CURL=(); BL_SOCK=0
@@ -6322,7 +6671,7 @@ back_lane_refresh() {
     _now_r now; last=$(back_lane_get refresh_at)
     if [ -n "$last" ] && [ "$now" -ge "$last" ] && [ $(( now - last )) -lt "$SALA_BACK_LANE_REFRESH_EVERY" ]; then return 1; fi
     back_lane_put refresh_at "$now"
-    if [ "$BL_SOCK" = 1 ]; then curl -fsS -o /dev/null --max-time 5 -H @<(python3 -I "$SALA_ROOT/lib/web-identity.py" 2>/dev/null) "${BL_CURL[@]}" >/dev/null 2>&1 || return 1
+    if [ "$BL_SOCK" = 1 ]; then curl -fsS -o /dev/null --max-time 5 -H @<(python3 -I "$SALA_ROOT/lib/web-identity.py" --headers 2>/dev/null) "${BL_CURL[@]}" >/dev/null 2>&1 || return 1
     else curl -fsS -o /dev/null --max-time 5 "${BL_CURL[@]}" >/dev/null 2>&1 || return 1; fi
     for (( i = 0; i <= SALA_BACK_LANE_REFRESH_WAIT; i++ )); do
         age=$(back_lane_age "$lane")
@@ -6449,6 +6798,17 @@ back_lane_unread() {
     back_lane_put unread_told 1
     echo "notice: the $(lane_shown "${BL_ORDER[0]}") lane's weekly usage has had no usable reading since $(back_lane_when "$since") ($1), so a reset cannot be seen and the agents stay off it; an expired sign-in renews when a session on that lane runs"
 }
+# back_lane_op <lane> <name>… → `sala op lane` for the rule, its output passed on. A move the connector check stopped is not asked
+# for again for SALA_WATCH_COOLDOWN: every ask lists two lanes' connectors (lib/laneconn.sh).
+back_lane_op() {
+    local lane=$1 what="$*" now at out; shift; _now_r now; at=$(back_lane_get refused_at)
+    if [ "$(back_lane_get refused)" = "$what" ] && [ $(( now - ${at:-0} )) -lt "$SALA_WATCH_COOLDOWN" ]; then
+        echo "stopped by the connector check a moment ago: asked again $(( SALA_WATCH_COOLDOWN - now + at ))s from now"; return 1
+    fi
+    out=$("$SALA_BIN" op lane "$lane" "$@" --from sala-watch --words "$SALA_BACK_LANE_WORDS" 2>&1) && { printf '%s\n' "$out"; return 0; }
+    case "$out" in *"connector check"*) back_lane_put refused "$what"; back_lane_put refused_at "$now" ;; esac
+    printf '%s\n' "$out"; return 1
+}
 back_lane_commit() {  # <step> <target> <window key> <target's place> [<the names queued, space-separated>] — the rule's state after a step; a step home clears the way out
     back_lane_put lane "$2"; back_lane_put moved_at "$(printf '%(%s)T' -1)"; back_lane_put "f$4" "$3"; back_lane_put blocked ""
     [ -z "$(back_lane_get hqueued)" ] || back_lane_put hqueued ""   # the home catch-up's list is per stay at home: any step clears it (a step 3 writes its own right after)
@@ -6510,7 +6870,7 @@ back_lane_catchup() {
     for n in "${late[@]}"; do back_lane_ordered_since "$n" "$mv0" || kept+=("$n"); done
     late=(${kept[@]+"${kept[@]}"}); [ "${#late[@]}" -gt 0 ] || return 0
     if [ "$dry" = 1 ]; then echo "would: catch-up: sala op lane $tgt ${late[*]} --from sala-watch --words \"…\" (the back agent(s) the rule's move has not queued yet$sub; a dry run writes and queues nothing)$(back_lane_sleep_note "$tgt" "${late[@]}")$(back_lane_pinned_note)"; return 0; fi
-    out=$("$SALA_BIN" op lane "$tgt" "${late[@]}" --from sala-watch --words "$SALA_BACK_LANE_WORDS" 2>&1) || { echo "blocked: catch-up not queued: $(printf '%s' "$out" | tail -1)"; return 0; }
+    out=$(back_lane_op "$tgt" "${late[@]}") || { echo "blocked: catch-up not queued: $(printf '%s' "$out" | tail -1)"; return 0; }
     id=$(printf '%s\n' "$out" | sed -n 's/^queued op \([0-9-]*\):.*/\1/p' | head -1)
     back_lane_put queued "$tgt|$w0|${qn:+$qn,}$(IFS=,; echo "${late[*]}")"
     lane_log backlane "$tgt" "catch-up: ${#late[@]} back agent(s) queued onto $tgt (op ${id:-?})"
@@ -6601,7 +6961,7 @@ back_lane_tick_steps() {
         echo "would: step $stp ($why): sala op lane $target ${BL_MOVE[*]}${BL_FMOVE[*]:+${BL_MOVE[*]:+ }${BL_FMOVE[*]}} --from sala-watch --words \"…\"; then the rule's lane is the $(lane_shown "$target") lane (a dry run writes and queues nothing)${BL_FMOVE[*]:+; the front agent(s) among them: ${BL_FMOVE[*]}}${BL_STAY[*]:+; Fable stays (the $(lane_shown "$target") lane cannot run it): ${BL_STAY[*]}}$(back_lane_sleep_note "$target" ${BL_MOVE[@]+"${BL_MOVE[@]}"} ${BL_FMOVE[@]+"${BL_FMOVE[@]}"})$(back_lane_pinned_note)"
         return 0
     fi
-    out=$("$SALA_BIN" op lane "$target" ${BL_MOVE[@]+"${BL_MOVE[@]}"} ${BL_FMOVE[@]+"${BL_FMOVE[@]}"} --from sala-watch --words "$SALA_BACK_LANE_WORDS" 2>&1) || {
+    out=$(back_lane_op "$target" ${BL_MOVE[@]+"${BL_MOVE[@]}"} ${BL_FMOVE[@]+"${BL_FMOVE[@]}"}) || {
         if [ "$(back_lane_get blocked)" != "$stp@$key" ]; then
             back_lane_put blocked "$stp@$key"; echo "notice: the back agents should move to the $(lane_shown "$target") lane ($why) but the move was not queued: $(printf '%s' "$out" | tail -3 | paste -sd' ' -)"
         else echo "blocked: step $stp not queued: $(printf '%s' "$out" | tail -1)"; fi
@@ -6654,7 +7014,7 @@ back_lane_front_send() {
     local t=$1 s; shift; BL_FSENT=(); BL_FFAIL=(); BL_OPID=""; BL_OPOUT=""
     for s in "$@"; do if back_lane_front_swap "$s" "$t"; then BL_FSENT+=("$s"); else BL_FFAIL+=("$s"); fi; done
     [ "${#BL_FSENT[@]}" -gt 0 ] || return 2
-    BL_OPOUT=$("$SALA_BIN" op lane "$t" "${BL_FSENT[@]}" --from sala-watch --words "$SALA_BACK_LANE_WORDS" 2>&1) || return 1
+    BL_OPOUT=$(back_lane_op "$t" "${BL_FSENT[@]}") || return 1
     BL_OPID=$(printf '%s\n' "$BL_OPOUT" | sed -n 's/^queued op \([0-9-]*\):.*/\1/p' | head -1)
 }
 # back_lane_front_swapnote <target lane> <name>… → "; model fable -> opus on the <lane> lane: <names>" for the names in BL_SWAP among those given, nothing when none
@@ -7227,7 +7587,7 @@ watch_state_rename() {  # <old> <new>
 }
 # stuck.state: every field of s.<k> (hash, since, posted, tries, row, pane, sess, …)
 stuck_state_rename() {  # <old> <new>
-    local f="$SALA_STATE_DIR/stuck.state"; [ -r "$f" ] || return 0
+    local f="$SALA_STATE_DIR/stuck.state"; alert_job_rename "$1" "$2"; [ -r "$f" ] || return 0
     _rename_locked "$f.lock" _kv_rekey "$f" "$1" "$2" s
 }
 # salamander-deferred.tsv rows start with the tmux session name; NEW's own row, if any, gives way to OLD's
@@ -7371,7 +7731,7 @@ model_config_dir() {  # <claude-pid> <session> → the config directory that cla
     if [ -r "$e" ]; then local w; _nul_read "$e"; for w in ${_NUL[@]+"${_NUL[@]}"}; do [[ $w == CLAUDE_CONFIG_DIR=* ]] && { d=${w#CLAUDE_CONFIG_DIR=}; break; }; done; fi
     if [ -z "$d" ]; then
         if [ -r "$e" ]; then d="$HOME/.claude"
-        else case "$(lane_for_session "${2:-}")" in subscription-2) d=$(lane_dir subscription-2);; subscription-3) d=$(lane_dir subscription-3);; *) d="$HOME/.claude";; esac; fi
+        else d=$(lane_config_dir "$(lane_for_session "${2:-}")"); d=${d:-$HOME/.claude}; fi
     fi
     printf '%s\n' "$d"
 }
@@ -8155,7 +8515,7 @@ leave_shell_mode() {
 # one (measured on 2.1.296: the backslash-Enter two-liner needed a second Enter, the one-liner went on the first). A
 # marked line left in a composer is sala's own (SALA_OWN_RESIDUE): cleared and typed over, as a leftover /exit is.
 SALA_MSG_MARK='<!-- sala -->'   # fixed, not a config knob: stackshot matches this exact string at the start of a recorded user message
-SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|compact|rename( .*)?)$)"
+SALA_OWN_RESIDUE="^($SALA_MSG_MARK|/(feedback|exit|remote-control|clear|rename( .*)?)$)"
 tui_send() {
     local id dir="$SALA_STATE_DIR/composer-locks"
     command -v flock >/dev/null 2>&1 || { _tui_send "$@"; return; }
@@ -8393,7 +8753,11 @@ scrub_text() {   # text that holds none of the words or shapes the patterns need
 # (no transcript) BEFORE /exit; see lib/feedback.sh. Fails when that conversation still has a queued draft afterwards:
 # the caller says so and goes on (the draft is a file that outlives the relaunch), and its /exit stops at the drafts gate,
 # which drafts_gate_pass passes.
-send_feedback_drafts() { "$SALA_BIN" feedback drain "$1" ${2:+"$2"}; }
+# Not while the auto mode window is up (it could not be answered): the drain's Enter could pick "Yes" there. 1 then only with a draft queued.
+send_feedback_drafts() {
+    if auto_mode_question_key "$1" >/dev/null; then ! drafts_queued "${2:-}"; return; fi
+    "$SALA_BIN" feedback drain "$1" ${2:+"$2"}
+}
 # THE DRAIN'S OWN STAMP. The /feedback panel moves the registry row's statusUpdatedAt, so right after sala's own send an idle pane
 # reads "idle for only 2s", and the Stop hook's record, filed under the old stamp, is no longer read. drain_mark before the
 # drain, drain_settle after it and before the idle check. A turn can end with no Stop hook (an interrupt, an API error) and leave
@@ -8719,27 +9083,85 @@ renderer_question_key() {
         { last = $0 }
         END { if (key != "" && last ~ /[Ee]nter to /) { print key; exit 0 } exit 1 }'
 }
-# startup_question_key <pane> <resume|renderer> → the key that answers that question when the pane shows it (0), else nothing (1)
+# THE AUTO MODE QUESTION: the window "Teach auto mode about your environment?" that the CLI draws over an IDLE session, its input box
+# left under it. pane_prompt reads it as a prompt, so a relaunch refused: it is answered "Not now" first (auto_mode_question_clear).
+# auto_mode_question_key <pane> → prints the key that picks "Not now" (0), else nothing and 1. Read from the bottom of the visible screen:
+# the input box (a rule, ONE ❯ row, a full rule; the status rows under it are free), maybe the frame's bottom rule, the footer, the rows
+# Yes / Not now / Don't show again in any order with one cursor, a few description rows, the title, and the frame's top rule, at column 0
+# and as wide as the box's: text quoted in the chat is indented, its rules too. The box for a command auto mode refused may stand
+# between the footer and the input box: it is stepped over, told by its │ at column 0 (its text is a model's), and never sent a key.
+auto_mode_question_key() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | sed 's/\xc2\xa0/ /g; s/[[:space:]]*$//' | awk '
+        function full(s) { if (s !~ /^───/) return 0; gsub(/─/, "", s); return s == "" }
+        function up() { do i--; while (i > 0 && L[i] == "") }
+        { L[NR] = $0 }
+        END {
+            for (i = NR; i > 0 && !full(L[i]); i--) ;
+            if (i < 3 || L[i-1] !~ /^❯/ || L[i-2] !~ /^───.*─$/) exit 1
+            w = length(L[i]); i -= 2; up()
+            if (L[i] ~ /^╰ ctrl\+x y this session · ctrl\+x o once · ctrl\+x d deny( · Learn more)?$/) {
+                i--
+                for (t = ""; L[i] ~ /^│ / && L[i] !~ /^│ │/; i--) t = L[i]
+                if (t !~ /^│ in /) exit 1
+                for (t = ""; L[i] ~ /^│ │/; i--) t = L[i]
+                if (t == "") exit 1
+                for (t = ""; L[i] ~ /^│/; i--) t = L[i]
+                if (t != "" && t !~ /^│ Claude says: /) exit 1
+            } else if (full(L[i])) { if (length(L[i]) != w) exit 1; up() }
+            if (L[i] !~ /^ *[Ee]nter to confirm · [Ee]sc to cancel$/) exit 1
+            up()
+            for (n = 3; n; n--) {
+                t = L[i--]; sub(/^ */, "", t); c = sub(/^❯ +/, "", t)
+                if (substr(t, 1, 3) != n ". ") exit 1
+                sub(/^[1-3]\. +/, "", t)
+                if (t == "Don\047t show again" || t == "Don\342\200\231t show again") t = "Never"
+                if ((t != "Yes" && t != "Not now" && t != "Never") || seen[t]++) exit 1
+                cur += c
+                if (t == "Not now") key = c ? "Enter" : n
+            }
+            for (d = 0; i > 0; i--) {
+                t = L[i]; sub(/^ */, "", t)
+                if (t == "Teach auto mode about your environment?") break
+                if (t != "" && (++d > 5 || t ~ /^(❯|●|⎿|───)/)) exit 1
+            }
+            if (cur != 1 || i < 1) exit 1
+            up()
+            if (!full(L[i]) || length(L[i]) != w) exit 1
+            print key
+        }'
+}
+# auto_mode_question_clear <pane> <claude pid> → answers that window over an idle session whose input box is empty (0 = a key was sent).
+# 1 and no key otherwise: the caller's own prompt check then refuses as for any prompt. startup_question_answer looks again before the key.
+auto_mode_question_clear() {
+    [ -n "${2:-}" ] && auto_mode_question_key "$1" >/dev/null || return 1
+    [ -z "$(is_idle_reason "$2")" ] && [ -z "$(pane_draft "$1" "$2")" ] || return 1
+    startup_question_answer "$1" automode
+}
+# startup_question_key <pane> <resume|renderer|automode> → the key that answers that question when the pane shows it (0), else nothing (1)
 startup_question_key() {
     case "$2" in
         resume)   resume_dialog_up "$1" && echo Enter ;;
         renderer) renderer_question_key "$1" ;;
+        automode) auto_mode_question_key "$1" ;;
     esac
 }
-# startup_question_answer <pane> <resume|renderer> → sends the key that answers the question and logs it. At most two keys, each after a
+# startup_question_answer <pane> <resume|renderer|automode> → sends the key that answers the question and logs it. At most two keys, each after a
 # look at the screen, and the second only when the question is still showing SALA_STARTUP_ANSWER_WAIT seconds (3) after the first: a
 # slow repaint is not a refusal, and a second key would land on the next screen (the question after the resume dialog is one whose
 # default is the switch). A pane in copy mode takes its keys itself: it is taken out of the mode first, and looked at again. 1 when
-# the question is not showing at all (nothing sent, nothing logged).
+# the question is not showing at all (nothing sent, nothing logged). automode gets ONE key only, as an input box sits behind its
+# window and a late second key would be typed into it, and a pane not showing it is not even taken out of copy mode.
 startup_question_answer() {
-    local pane="$1" kind="$2" key i j t said what wait=${SALA_STARTUP_ANSWER_WAIT:-3} cleared=0 log
+    local pane="$1" kind="$2" key i j t said what wait=${SALA_STARTUP_ANSWER_WAIT:-3} cleared=0 log keys=2 sent="2 keys"
     case "$kind" in
         resume)   what="\"Resume this conversation?\" with Resume"; log="resume dialog" ;;
         renderer) what="\"Try the new fullscreen renderer?\" with Not now"; log="renderer question" ;;
+        automode) what="\"Teach auto mode about your environment?\" with Not now"; log="auto mode question"; keys=1; sent="1 key"
+                  startup_question_key "$pane" "$kind" >/dev/null || return 1 ;;
         *) return 1 ;;
     esac
-    said="still showing in pane $pane after 2 keys — answer it there"
-    for i in 1 2; do
+    said="still showing in pane $pane after $sent — answer it there"
+    for ((i=1; i<=keys; i++)); do
         if [ "$(tmux display -p -t "$pane" '#{pane_in_mode}' 2>/dev/null)" = 1 ]; then tmux send-keys -t "$pane" -X cancel 2>/dev/null; sleep 0.3; fi
         key=$(startup_question_key "$pane" "$kind") || { [ "$i" = 1 ] && return 1; cleared=1; break; }
         tmux send-keys -t "$pane" "$key"
@@ -8750,6 +9172,8 @@ startup_question_answer() {
         [ "$cleared" = 1 ] && break
     done
     [ "$cleared" = 0 ] || said="answered $what in pane $pane"
+    # the key can land in the box behind the window, the window still up or redrawn past the matcher: never "answered" then
+    [ "$kind" != automode ] || [ -z "$(pane_draft_screen "$pane")" ] || said="text is in the input box of pane $pane after the key — look there"
     _iso_now_r t; mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$t] $log: $said" >> "$SALA_LOG_DIR/salamander-revive.log"
 }
 # THE ACCOUNT MOVE DIALOG ("This session belongs to another account", then "Copy this session to <account>?"): a conversation resumed

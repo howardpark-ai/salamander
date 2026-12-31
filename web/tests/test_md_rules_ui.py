@@ -13,6 +13,9 @@ picture in picture.
 from __future__ import annotations
 
 import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from conftest import CHAT_READY, NAME, transcript_file, transcript_line
 from test_md_rules import CORPUS
@@ -643,3 +646,49 @@ def test_a_tool_result_goes_to_the_page_s_own_tool_card(served, browser):
       return {{ own: slot("p-2").textContent, other: document.querySelector('#chat .msg[data-uuid="p-1"] .md').textContent }}; }})()""")
     assert "the real result" in got["own"], got
     assert "untouched" in got["other"] and "the real result" not in got["other"], got
+
+
+def test_another_machine_s_words_load_nothing_but_this_app_s_picture_route(served, browser):
+    staged(browser, served)
+    got = browser.evaluate(r"""(() => {
+      const sid = "11111111-2222-3333-4444-555555555555", route = `api/md-image/${sid}/${sid}/0/0`;
+      const text = '<div style="background:u\\72l(https://x.example/p)">a</div>\n\n<img src="/\\x.example/p.png">\n\n' +
+        '<img src="//x.example/q.png" srcset="https://x.example/s.png 2x"> ![r](https://x.example/r.png)\n\n' +
+        '![l](/a.png) ![o](/b.png) <video poster="https://x.example/v.png"><source src="https://x.example/v.mp4">' +
+        '</video><table background="https://x.example/t.png"></table>';
+      SalaHost.now = "vm-a";
+      try {
+        const d = md(text, [{ src: "/a.png", url: route }, { src: "/b.png", url: "https://x.example/b.png" }]);
+        return { loads: [...d.querySelectorAll("[src], [srcset], [poster], [background], [style]")]
+          .map((e) => e.getAttribute("src") || e.outerHTML), route };
+      } finally { SalaHost.now = ""; }
+    })()""")
+    assert got["loads"] == [got["route"] + "?host=vm-a"], got
+
+
+def test_the_chat_page_makes_no_outside_request_whatever_a_reply_spells(served, browser, monkeypatch):
+    monkeypatch.setenv("SALA_VM_CHAT_HOSTS", "vm-a")   # the policy is sent only where other machines' words are shown
+    hits = []
+
+    class Outside(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(204)
+            self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Outside)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    out = f"http://127.0.0.1:{server.server_address[1]}"
+    reply = (f'<div style="background:u\\72l({out}/css)">a</div>\n\n<img src="{out}/img">\n\n'
+             f'<video controls preload="auto" src="{out}/video"></video>\n\nAfter.')
+    try:
+        open_session(browser, served, reply)
+        browser.evaluate(f"fetch('{out}/fetch').catch(() => 1)")
+        time.sleep(1.5)
+        assert hits == []
+    finally:
+        server.shutdown()
+        server.server_close()

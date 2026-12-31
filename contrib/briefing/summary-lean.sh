@@ -103,7 +103,7 @@ cfg=(); [ -n "$BRIEFING_CLAUDE_CONFIG_DIR" ] && cfg=("CLAUDE_CONFIG_DIR=$BRIEFIN
 briefing_owner_load   # the owner's name (SALA_OWNER_NAME) for the prompt's {{OWNER}} and the greeting check below
 LEAN_PROMPT=$(briefing_prompt "$BRIEFING_DIR/summary-lean.prompt.md")
 lean_model() {
-  timeout "${BRIEFING_LEAN_MODEL_CAP:-300}" env ${cfg[@]+"${cfg[@]}"} "$CLAUDE_BIN" -p --tools "" --strict-mcp-config \
+  timeout "${BRIEFING_LEAN_MODEL_CAP:-300}" env ${cfg[@]+"${cfg[@]}"} CLAUDE_CODE_DISABLE_ATTACHMENTS=1 "$CLAUDE_BIN" -p --tools "" --strict-mcp-config \
       --setting-sources "" --disable-slash-commands --system-prompt "$LEAN_PROMPT" \
       --no-session-persistence --output-format json --model "$MODEL" < "$WORK/prompt" > "$JSON" 2>> "$ERRLOG"
 }

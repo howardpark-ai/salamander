@@ -54,6 +54,7 @@ ALL = [(g, m, p) for g, rows in GROUPS.items() for m, p in rows]
 ALLOWED_OPEN = [("GET", "/manifest.webmanifest"), ("HEAD", "/manifest.webmanifest"), ("GET", "/sw.js"), ("GET", "/api/account"),
                 ("GET", "/static/icons/icon-192.png"), ("GET", "/static/icons/icon-512.png"), ("GET", "/static/icons/icon-512-maskable.png"),
                 ("GET", "/static/icons/apple-touch-icon.png"), ("GET", "/static/vendor/cm6-composer.min.js"),
+                ("GET", "/static/icons/stackshot-apple-touch-icon.png"),
                 ("POST", "/app-signin/pickup"), ("POST", "/app-signin/nonce"), ("POST", "/app-signin/google"), ("GET", "/app-signin/verify"),
                 ("GET", "/app-signin/link"), ("POST", "/app-signin/link"),
                 ("GET", "/app-signin/done"), ("GET", "/.well-known/assetlinks.json"),

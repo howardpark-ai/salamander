@@ -1,0 +1,10 @@
+[Unit]
+Description=Tag the deployed main commit of @REPO@ and publish a GitHub Release
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/usr/bin/python3 -E -s -B @ROOT@/contrib/release-app/installation.py check --repo @REPO@
+ExecStart=/usr/bin/python3 -I -S @ROOT@/lib/jobrun.py run %n -- @ROOT@/lib/release-daily.sh --repo @REPO@
+ExecStopPost=-@ROOT@/bin/salamander job alert ok %n

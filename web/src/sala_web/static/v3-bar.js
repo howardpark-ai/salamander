@@ -25,6 +25,8 @@
   if (!bar || !slot || !end || !strip || !reload || !button || !menu) return;   // a page without them is left as it is
 
   slot.append(strip);
+  // on stackshot's address the logo names that site (pagetitle.py wrote the first paint; this keeps a language change on the same name)
+  if (document.documentElement?.dataset?.titleEnd) $("#v3-home")?.setAttribute("data-i18n-aria-label", "v3.bar.homeSite");
   // the Shell button (the page's own, moved) goes first, next to Reload: an icon button on the bar, shown whatever Advanced says. The page's `common.shell`
   // word stays with the page's own button; the bar's button has its own name (v3.bar.shell)
   const shellBtn = $("#shell-btn");

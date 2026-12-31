@@ -2,6 +2,7 @@
 # sleeping (common.sh, THE SLEEPING SESSIONS). `salamander wake` (lib/wake.sh) resumes it.
 #
 #   salamander sleep NAME… [--dry-run]     the named sessions (exact tmux session names)
+#   salamander sleep NAME --for-move VM [--dry-run]   one session, a front agent too, for a move into VM (below; a session queues it: op sleep --only NAME --for-move VM)
 #   salamander sleep --project KEY [--dry-run]   every session of one project, together: what the watch's tick runs (below)
 #   salamander sleep --list [--json]       the sleeping sessions, with the time each went to sleep; --json adds what a wake would launch each on (lane, model, effort), for the web page's Agents table
 #   salamander sleep --candidates          per project, sleeping / awake / pinned, its two quiet ages and the first reason it is not a candidate, then one line per back agent (the per-agent sleep, below); changes nothing
@@ -58,7 +59,7 @@
 # --dry-run: nothing is typed, marked or changed; the same refusals as the real run, as "[dry-run] would refuse: …" (exit 1), and for a session that may sleep
 # what the run would do. Read-only, so it passes the guard from a Claude session like every verb's dry run.
 
-usage="usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--dry-run] | --list [--json] | --candidates | --pin KEY [--why TEXT] | --unpin KEY | --pins
+usage="usage: salamander sleep NAME… [--dry-run] | NAME --for-move VM [--dry-run] | --project KEY [--asked] [--dry-run] | --list [--json] | --candidates | --pin KEY [--why TEXT] | --unpin KEY | --pins
   puts idle sessions to sleep: their claude ends, their tmux session and pane-map row stay; salamander wake NAME resumes one
   --project KEY: every session of one project, together; the watch's idle sleep tick (SALA_IDLE_SLEEP=on, off by default) sleeps a project only when it has had no external
     anchor notice and no input from its owner for SALA_SLEEP_QUIET (2 days), every one of its sessions is idle with nothing in flight, and it is not pinned
@@ -70,9 +71,10 @@ usage="usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--
     the first reason it would not fall asleep: the per-agent sleep, SALA_AGENT_SLEEP=on, off by default, which puts a back agent to sleep after SALA_AGENT_SLEEP_AFTER (12 h) of rest and, while on, replaces the project tick, which then does nothing and is not listed; a message wakes it into the same conversation); changes nothing
   --pin KEY [--why TEXT] / --unpin KEY / --pins: hold a project off the automatic sleep, lift it, list the pins (kept across a reboot)"
 . "$SALA_ROOT/lib/wrapup.sh"
-NAMES=(); DRY=0; DRYFLAG=""; LIST=0; LJSON=0; CAND=0; PROJ=""; PIN=""; UNPIN=""; PINS=0; WHY=""; HAVE_WHY=0; ASKED=0
+NAMES=(); DRY=0; DRYFLAG=""; LIST=0; LJSON=0; CAND=0; PROJ=""; PIN=""; UNPIN=""; PINS=0; WHY=""; HAVE_WHY=0; ASKED=0; FORMOVE=""
 while [ $# -gt 0 ]; do a="$1"; shift; case "$a" in
-    --dry-run) DRY=1; DRYFLAG=--dry-run ;; --asked) ASKED=1 ;; --list) LIST=1 ;; --json) LJSON=1 ;; --candidates) CAND=1 ;; --pins) PINS=1 ;; -h|--help) echo "$usage"; exit 0 ;;
+    --dry-run) DRY=1; DRYFLAG=--dry-run ;; --asked) ASKED=1 ;; --for-move) [ $# -gt 0 ] && [ -n "$1" ] || die "--for-move takes a VM name
+$usage"; FORMOVE="$1"; shift ;; --list) LIST=1 ;; --json) LJSON=1 ;; --candidates) CAND=1 ;; --pins) PINS=1 ;; -h|--help) echo "$usage"; exit 0 ;;
     --project) [ $# -gt 0 ] || die "--project takes a project key
 $usage"; [ -n "$1" ] || die "an empty text is not a project key (the page key without projects/, like team/alpha)"; PROJ="$1"; shift ;;
     --pin) [ $# -gt 0 ] || die "--pin takes a project key
@@ -93,6 +95,8 @@ $usage"
 [ "$HAVE_WHY" = 0 ] || [ -n "$PIN" ] || die "--why goes with --pin
 $usage"
 [ "$ASKED" = 0 ] || [ -n "$PROJ" ] || die "--asked goes with --project
+$usage"
+[ -z "$FORMOVE" ] || { [ -z "$PROJ" ] && [ "${#NAMES[@]}" = 1 ]; } || die "--for-move goes with one NAME
 $usage"
 if [ "$modes" = 1 ] && [ "${#NAMES[@]}" -gt 0 ]; then die "that option takes no session name
 $usage"; fi
@@ -240,6 +244,17 @@ fi
 # that session's move journal (or as the dry run a move asks before it writes one): the variable alone waives nothing
 if [ "${SALA_MOVE:-}" = 1 ] && [ -z "$PROJ" ] && [ "${#NAMES[@]}" = 1 ] && { [ "$DRY" = 1 ] || [ -e "$SALA_STATE_DIR/moves/${NAMES[0]}/journal" ]; }; then SMODE=move; SLEEP_SETTLE_WAIVE=all; fi
 
+# THE SLEEP FOR A MOVE INTO A VM (`sala op sleep --only NAME --for-move VM`, the owner's words): the front agent alone is let through, and only when VM is one of
+# SALA_PEERS_FILE's and has no session of that name (lib/peernames.py asks it, in the plan and again in the run). Every other check stays, the settle time too.
+if [ -n "$FORMOVE" ]; then
+    if ! why=$(python3 -I "$SALA_ROOT/lib/peernames.py" "${SALA_PEERS_FILE:-}" "$FORMOVE" "${NAMES[0]}"); then
+        if [ "$DRY" = 1 ]; then echo "[dry-run] would refuse: ${NAMES[0]}: ${why:-the VM check failed}"; else echo "✗ ${NAMES[0]}: not put to sleep — ${why:-the VM check failed}"; fi
+        exit 1
+    fi
+    SMODE=move
+fi
+[ "$SMODE" != move ] || SLEEP_NOTE_ASKER=""   # a move carries no note over (into a VM it is never handed back): the asker's own notes hold it too
+
 # not_slept <name> <why> → the refusal line; 76 for the asking session (what holds it ends by itself or by its own hand: the queue runs the sleep again), else 1
 not_slept() {
     if [ "$1" = "$ASKER" ]; then echo "✗ $1: not put to sleep yet — $2"; return 76; fi
@@ -285,6 +300,7 @@ sleep_one() {
     # a hold that was not made (server mode, the stackshot server not answering) is no hold: a sleep with its inbox open would lose the line the puller hands the ended claude, so it is refused (a relaunch may go on after its idle re-check; a sleep may not)
     if ! inbox_hold "$uuid" "$n" 2>/dev/null; then inbox_release "$uuid" "$n" 2>/dev/null; echo "✗ $n: not put to sleep — its stackshot inbox could not be held: $INBOX_WHY"; return 1; fi
     unmode "$pane"
+    auto_mode_question_clear "$pane" "$pid" || :
     send_feedback_drafts "$pane" "$uuid" || echo "• $n: feedback draft(s) not sent — they stay queued while it sleeps"   # a file on disk; the wait below passes the drafts gate
     if ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$n"; not_slept "$n" "a terminal prompt is showing"; return; fi
     # THE RE-CHECK, with the hold in place: a line handed out before it started a turn, and an /exit typed by keys would end that turn
@@ -297,6 +313,7 @@ sleep_one() {
     fi
     if [ "$(claude_pid_registered "$ppid" 2>/dev/null)" != "$pid" ]; then inbox_release "$uuid" "$n"; not_slept "$n" "the claude in its pane changed since the check"; return; fi
     sleeping_mark "$uuid" "$n" || { inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — its sleeping marker could not be written"; return 1; }
+    [ -z "$FORMOVE" ] || sleeping_moving_mark "$uuid" "$FORMOVE" || { sleeping_clear "$uuid"; inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — its move marker could not be written"; return 1; }
     scr=$(pane_exit "$pane" "$pid" 2>/dev/null); rc=$?
     case "$rc" in
         0) ;;

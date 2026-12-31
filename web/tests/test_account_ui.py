@@ -229,6 +229,14 @@ def test_korean_words_come_from_the_table_at_once(served, browser, monkeypatch):
 ROW = """(() => { const a = document.querySelector(__ROW__); if (!a || !a.getClientRects().length) return null;
   a.scrollIntoView({ block: 'center' });
   return document.querySelector('#v3-sec-account').textContent.includes(__WHO__); })()"""
+# true when a press at the row's centre would hit it: the same centre over two frames, with the row on top there
+STILL = """new Promise((done) => { const a = document.querySelector(__ROW__);
+  const at = () => { const b = a.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+  a.scrollIntoView({ block: 'center' });
+  const [x, y] = at();
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const [u, v] = at();
+    done(u === x && v === y && a.contains(document.elementFromPoint(x, y))); })); })"""
 
 
 @pytest.fixture
@@ -258,12 +266,12 @@ def test_with_no_account_source_sala_s_own_session_is_named_and_both_rows_end_it
     browser.send("Page.enable")
     browser.open(served["url"] + "/")
     assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('sidebar')", 30.0)
-    ready = ("document.readyState === 'complete' && !!document.getElementById('v3-rail-open')"
-             " && !!document.getElementById('v3-acc-pop')")
-    assert wait_for(browser, ready, 15.0)
+    # the menu's elements exist before app.js has drawn the view it opens on, which moves what is under a press
+    browser.wait_ready("state.listRead && !!document.getElementById('v3-rail-open') && !!document.getElementById('v3-acc-pop')")
     open_menu(browser)
     named = ROW.replace("__ROW__", json.dumps(row)).replace("__WHO__", json.dumps("user@example.test"))
     assert wait_for(browser, named, 10.0), "the menu names no account or has no such row"
+    assert wait_for(browser, STILL.replace("__ROW__", json.dumps(row)), 10.0), "the row never stays still under a press"
     click(browser, row)
     board = os.environ["SALA_BOARD_URL"] + "/ui/login?next=%2F"
     at, end = None, time.time() + 30.0
@@ -276,7 +284,7 @@ def test_with_no_account_source_sala_s_own_session_is_named_and_both_rows_end_it
             if "Not attached to an active page" not in str(e):
                 raise
         time.sleep(0.1)
-    assert at == board, "the person does not land on the sign-in page"
+    assert at == board, f"the person does not land on the sign-in page: {at}"
     names = [c["name"] for c in browser.send("Network.getAllCookies")["cookies"]]
     assert AG.COOKIE not in names, "the session cookie is still there"
     browser.open(served["url"] + "/manifest.webmanifest")   # a page of this origin that needs no sign-in, to ask from

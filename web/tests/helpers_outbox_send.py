@@ -53,6 +53,7 @@ class Pane:
         self.tall = 0               # rows the box shows at most (0: all): the earlier ones are out of view above
         self.width = 0              # characters a row holds (0: no wrapping)
         self.cut = ""               # which rule says lines are out of view now
+        self.title = ""             # the session title Claude Code draws in the box's top rule
         self.folds = 0              # the pastes drawn folded so far (the number in the chip)
         self.fold_off = 0           # a chip says this many more line breaks than the paste has
         self.after_up = ""          # what is typed or pasted into the box at the terminal just after an Up (no queue line speaks of it)
@@ -98,6 +99,8 @@ class Pane:
         above = out or (3 if self.cut == "above" else 0)
         body = [f"  {x}" for x in rows[out:]] if above else [f"{PROMPT}{NBSP}{rows[0]}"] + [f"  {x}" for x in rows[1:]]
         top = f"{RULE} {chr(0x2191)} {above} more {RULE}" if above else RULE
+        if self.title:
+            top = f"{RULE} {self.title} " + RULE[:2]
         bottom = f"{RULE} {chr(0x2193)} 3 more {RULE}" if self.cut == "below" else RULE
         return "\n".join(["old output", top, *body, bottom]) + "\n"
 

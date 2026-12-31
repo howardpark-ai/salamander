@@ -716,6 +716,7 @@ folder_plan() {
 }
 
 if [ "$SELF_WORKER" = 1 ]; then
+    ! name_left_out "$(tmux display -p -t "$SELF_PANE" '#{session_name}' 2>/dev/null)" || exit 0   # the invoking pane is another machine's: the sweep counted it left out
     [ "$DRY" = 1 ] || echo "[$(date -Is)] self-worker: waiting for pane $SELF_PANE to go idle"
     pane_exists() { tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qxF "$1"; }
     # every abort here is unattended: say it out loud, never only in the log (a background watch-loop in the invoking pane
@@ -770,12 +771,13 @@ if [ "$SELF_WORKER" = 1 ]; then
         exit 0
     }
     SELF_WAIT_WORDS="$((SALA_SELF_WAIT/60)) min"
-    idle=0; t=""; drained=-1000; why=""
+    idle=0; t=""; drained=-1000; why=""; automode=""
     for ((i=0; i<SALA_SELF_WAIT; i++)); do
         pane_exists "$SELF_PANE" || wabort "pane $SELF_PANE disappeared while waiting"
         t=$(tmux display -p -t "$SELF_PANE" '#{pane_title}' 2>/dev/null)
         why=$(is_idle_reason "$cpid")
         if [ -z "$why" ]; then
+            [ -n "$automode" ] || ! auto_mode_question_clear "$SELF_PANE" "$cpid" || automode=1   # answered at most once per worker
             # drain ONCE per idle stretch (re-arm after 5 min), never on every tick: each drain types
             # /feedback into the pane, and a per-second drain once filled a session with them
             if [ $((i - drained)) -ge 300 ]; then send_feedback_drafts "$SELF_PANE"; drained=$i; fi
@@ -807,6 +809,7 @@ if [ "$SELF_WORKER" = 1 ]; then
     why=$(is_idle_reason "$cpid")   # the loop ends on a sleep: one last look, so a pane that went idle in its final seconds is not handed off
     if [ -n "$why" ]; then inbox_release "$uuid" "$hname"; self_handoff "$why — it was not idle once its inbox was held"; fi
     owner_start_ok "$label" || wabort "$OWNER_WHY — /exit not sent, the session stays on its version"   # asked here, after the waits: the record may have changed in them
+    why=$(lane_token_ready "$(lane_for_session "$label")") || wabort "$why — /exit not sent, the session runs on"
     draft=$(pane_exit "$SELF_PANE" "$cpid"); rc=$?   # the mod first, else /exit typed (lib/common.sh)
     for ((i=0; rc==4 && i<SALA_SELF_WAIT; i+=5)); do [ $((i % 60)) -eq 0 ] && inbox_touch "$uuid" "$hname"; sleep 5; draft=$(pane_exit "$SELF_PANE" "$cpid"); rc=$?; done   # a turn started after the idle check: wait it out
     [ "$rc" = 4 ] && wabort "a turn is still running after $((SALA_SELF_WAIT/60)) min${draft:+ (held by $draft)} — /exit not sent, the session stays on its version"
@@ -1076,6 +1079,10 @@ close_pane() {
     # that title again). nameSource "user" is left alone: rename-sync follows a hand rename (lib/rename.sh). Read before the pane is closed.
     local rname rsrc; registry_field_r rname "$cpid" name; registry_field_r rsrc "$cpid" nameSource
     [ -n "$rname" ] && [ "$rname" != null ] && [ "$rname" != "$sess" ] && [ "$rsrc" != user ] && named=1
+    # a token file the resume line would refuse: nothing is typed or stopped, the session runs on (common.sh, lane_token_ready)
+    if ! why=$(lane_token_ready "$(lane_for_session "$sess")"); then
+        inbox_release "$uuid" "$hname"; SKIPPED+=("$label: $why — left running; put the file back and rerun"); return
+    fi
     # A RUNNING TURN THAT IS CUT (THE PAUSE, or lane fallback on a capped lane): claude is stopped by its pid, nothing is typed into the pane
     if pause_cut_mine "$cpid"; then how=pause; elif lane_cut "$pane" "$sess" "$cpid"; then how=lane; fi
     if [ -n "$how" ]; then
@@ -1084,7 +1091,8 @@ close_pane() {
     fi
     # a draft the drain cannot send holds nothing up: it stays queued on disk through the relaunch, and exit_wait passes the gate (lib/feedback.sh)
     drain_mark mark "$cpid" "$uuid"
-    unmode "$pane"; send_feedback_drafts "$pane" "$uuid" || emit ECHO "$label: feedback draft(s) not sent (see $SALA_LOG_DIR/salamander-feedback.log) — they stay queued through the relaunch"
+    unmode "$pane"; auto_mode_question_clear "$pane" "$cpid" || :   # before the drain, which would type into that window
+    send_feedback_drafts "$pane" "$uuid" || emit ECHO "$label: feedback draft(s) not sent (see $SALA_LOG_DIR/salamander-feedback.log) — they stay queued through the relaunch"
     if ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$hname"; SKIPPED+=("$label: a terminal prompt is showing — dismiss it (attach) and rerun"); return; fi
     # THE RE-CHECK, just before the /exit: phase 1 read the pane some seconds before its
     # inbox was held. A line the puller handed out in between has started a turn by now (or the registry's idle stamp is fresh), and an
@@ -1095,6 +1103,7 @@ close_pane() {
     # the idle stamp the drain itself moved is not activity (common.sh, THE DRAIN'S OWN STAMP); anything else since the mark holds the pane
     drain_settle "$cpid" "$uuid" "$mark" || drained="work showed during the feedback send"
     # a marked pane may just have waited for the settle: the terminal prompt is looked at again, so that look is no older at the /exit
+    [ -z "$mark" ] || auto_mode_question_clear "$pane" "$cpid" || :
     if [ -n "$mark" ] && ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$hname"; SKIPPED+=("$label: a terminal prompt is showing — dismiss it (attach) and rerun"); return; fi
     why=$(is_idle_reason "$cpid"); why=${why:-$drained}
     if [ -n "$why" ]; then inbox_release "$uuid" "$hname"; skip "$label: $why — it was not idle once its inbox was held, /exit not sent, left on $ver"; return; fi
@@ -1227,7 +1236,7 @@ verify_pane() {
 
 ROWS=(); NOREL=(); SLEEPING=(); while IFS= read -r line; do [ -n "$line" ] && ROWS+=("$line"); done < <(ordered_panes)
 # phase 1: check
-T0=$(date +%s); D1=0; D2=0; D3=0; N=0; ELIG=(); RESUMED=(); nclaude=0; nshell=0; nwould=0; CWD_END=""
+T0=$(date +%s); D1=0; D2=0; D3=0; N=0; LEFT_OUT=0; ELIG=(); RESUMED=(); nclaude=0; nshell=0; nwould=0; CWD_END=""
 for line in ${ROWS[@]+"${ROWS[@]}"}; do
     IFS='|' read -r pane sess win title cmd panepid cwd <<<"$line"; label="$sess:$win"
     [ -n "$ONLY" ] && ! only_has "$sess" && continue
@@ -1238,6 +1247,7 @@ for line in ${ROWS[@]+"${ROWS[@]}"}; do
     # skipped-failed, not in the set's count. It has its own line in the plan and the summary, `sleeping`, apart from SALA_NO_RELAUNCH's.
     is_sleeping "$sess" && { SLEEPING+=("$(sleeping_line "$label")"); continue; }
     no_relaunch "$sess" && { NOREL+=("$(no_relaunch_line "$label")"); continue; }
+    name_left_out "$sess" && { LEFT_OUT=$((LEFT_OUT+1)); continue; }   # another machine's (common.sh, THE NAMES THIS MACHINE STARTS): no row, no count
     [ -n "${SALA_SKIP_PANE:-}" ] && [ "$pane" = "$SALA_SKIP_PANE" ] && { OK+=("$label: invoking pane — the driver relaunches it once idle"); continue; }
     N=$((N+1)); run_job "$TMPD/1.$N" check_pane "$pane" "$sess" "$win" "$title" "$cmd" "$panepid" "$cwd"
 done
@@ -1248,6 +1258,7 @@ for ((i=1; i<=N; i++)); do
 done
 if [ "$DRY" = 1 ]; then echo "[$(date -Is)] phase 1 (check): $N pane(s) → $nwould would be relaunched, ${#OK[@]} current, ${#SKIPPED[@]} skipped, in $(( $(date +%s) - T0 ))s${SLEEPING[0]:+; ${#SLEEPING[@]} sleeping}"
 else D1=$(( $(date +%s) - T0 )); echo "[$(date -Is)] phase 1 (check): $N pane(s) → $nclaude claude + $nshell shell to relaunch, ${#OK[@]} current, ${#SKIPPED[@]} skipped, in ${D1}s${NOREL[0]:+; ${#NOREL[@]} not relaunched (SALA_NO_RELAUNCH)}${SLEEPING[0]:+; ${#SLEEPING[@]} sleeping}"; fi
+[ "$LEFT_OUT" = 0 ] || echo "left out: $LEFT_OUT session(s) this machine's start lists leave to another machine"
 # phase 2: close
 if [ "$nclaude" -gt 0 ]; then
     T1=$(date +%s); closed=0
@@ -1308,7 +1319,8 @@ if [ $((nclaude + nshell)) -gt 0 ]; then
         esac
         [ "$sent" -gt 0 ] && sleep "$SALA_RESUME_GAP"
         rdir=$RELAUNCH_CWD; [ -n "$rdir" ] || back_cwd_r rdir "$sess" || true   # --cwd, else a back agent's folder
-        [ -z "$rdir" ] || rcmd="cd $(cwd_quote "$rdir") && $rcmd"   # sala puts the relaunch there; a cd that fails starts nothing
+        cdir=$rdir; [ -n "$cdir" ] || row_cwd_r cdir "$sess" "$uuid" || true   # else the row's own folder, typed and never written back
+        [ -z "$cdir" ] || rcmd="cd $(cwd_quote "$cdir") && $rcmd"   # sala puts the relaunch there; a cd that fails starts nothing
         if ! why=$(resume_send "$pane" "$uuid" "$rcmd"); then
             [ "$kind" = claude ] && inbox_release "$uuid" "$hname"
             SKIPPED+=("$label: $why"); continue
@@ -1390,7 +1402,7 @@ if [ -n "$SET" ] && ! set_has "$SET" && { [ "$SET_KIND" = Recycle ] || [ "$START
     nback=0; for l in ${UPDATED[@]+"${UPDATED[@]}"} ${REVIVED[@]+"${REVIVED[@]}"}; do case "$l" in *"⤷ told:"*) ;; *) nback=$((nback+1));; esac; done
     outs=" "; for e in ${RETRY[@]+"${RETRY[@]}"}; do IFS='|' read -r _ s _ <<< "$e"; outs="$outs$s "; done
     for s in ${DEFS[@]+"${DEFS[@]}"}; do outs="$outs$s "; done
-    [ -n "${SALA_SET_SELF:-}" ] && [ "$SET_KIND" = Recycle ] && selfsess=$(tmux display -p -t "$SALA_SET_SELF" '#{session_name}' 2>/dev/null) && outs="$outs$selfsess "
+    [ -n "${SALA_SET_SELF:-}" ] && [ "$SET_KIND" = Recycle ] && selfsess=$(tmux display -p -t "$SALA_SET_SELF" '#{session_name}' 2>/dev/null) && { ! name_left_out "$selfsess" || selfsess=""; } && outs="$outs$selfsess "
     kv=(); for s in $outs; do case " ${kv[*]-} " in *" out=$s "*) ;; *) kv+=("out=$s");; esac; done
     for l in ${SKIPPED[@]+"${SKIPPED[@]}"}; do
         b=$(hold_bullet_sess "${l%%:*}" "${l#*: }") || b=$(set_bullet "$l")   # a held pane in the one short form (common.sh, hold_bullet)
@@ -1400,6 +1412,7 @@ if [ -n "$SET" ] && ! set_has "$SET" && { [ "$SET_KIND" = Recycle ] || [ "$START
     for l in ${UPDATED[@]+"${UPDATED[@]}"}; do case "$l" in *" · paused at "*) kv+=("paused=${l%%:*}: paused at ${l##* · paused at }");; esac; done   # THE PAUSE: the panes this sweep paused (the set did not exist yet when they were)
     kv+=("src=$(flag_src)" "fscope=${ONLY:-all}")   # the flag (common.sh, "recycle sets"): its source, and its scope - every live pane, or the --only list
     [ -n "${SALA_FLAG_ROUTINE:-}" ] && kv+=("routine=1")   # raised by the watchdog (an automatic CLI update): may close one pane short (common.sh, _set_short_pane)
+    [ -z "${SALA_OP_ID:-}" ] || kv+=("op=$SALA_OP_ID")   # the queued operation that made it (common.sh, _set_op_posts)
     kv+=("force=$FORCE")   # what the straggler's deferred row carries when the flag closes one short
     kv+=("why=$(relaunch_kind)" "took=$(( $(date +%s) - T0 ))" "timing=check ${D1}s · close ${D2}s · resume ${D3}s")   # why: which relaunch this is, for the waiting flag
     set_create "$SET" "$SET_KIND" "$SET_SCOPE" $(( nback + ${#SKIPPED[@]} + $([ -n "$selfsess" ] && echo 1 || echo 0) )) "$nback" "$CURRENT_VER" "$([ "$SET_KIND" = Revive ] && echo 1 || echo 0)" "${kv[@]}"

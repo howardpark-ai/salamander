@@ -1,7 +1,7 @@
 /* fake claude for the tests: registers like the CLI (~/.claude/sessions/<pid>.json, with a messaging socket), shows a ❯
  * prompt, leaves on /exit (clearing the screen, as the CLI does) and comes back under `--resume <uuid>` on that uuid.
  * Knobs (env, set on the tmux session): FAKE_SESSION_ID FAKE_NAME · FAKE_IGNORE_EXIT=1 (a /exit that never lands) ·
- * FAKE_STARTED_AT=<epoch s> (the registry row's startedAt; default now) · FAKE_RESUME_FAIL=1 (a --resume that dies at once) · FAKE_RESUME_DELAY=<ms> (a --resume runs that long before it refuses or
+ * FAKE_STARTED_AT=<epoch s> (the registry row's startedAt; default now) · FAKE_RESUME_DIE_AFTER=<ms> (a --resume that registers and ends that long after) · a --resume from a removed folder ends at once, as the CLI does · FAKE_RESUME_FAIL=1 (a --resume that dies at once) · FAKE_RESUME_DELAY=<ms> (a --resume runs that long before it refuses or
  * registers: a CLI's start-up) · FAKE_LOG=<file> (one "start|exit <uuid> <epoch.micros>" line per event) ·
  * FAKE_ENV_LOG=<file> (one "<uuid> <CLAUDE_CODE_PLUGIN_DIRS, or -> " line per start: the mod's folder on the launch line) ·
  * FAKE_SOCK_LOG=<file> (one "<uuid> <what arrived>" line per message pushed to its messaging socket, read by a thread of its
@@ -234,6 +234,7 @@ static void write_row(const char *sid, const char *status, long stamp_s) {   /* 
         (int)getpid(), sid, g_name ? g_name : "fake", g_src, status, g_started_s, stamp_s, g_sess, g_tmux ? g_tmux + 1 : "0", g_tmux ? g_tmux : "%0", g_cwd, g_sock);
     fclose(f); rename(tmp, g_path);
 }
+static void on_die_after(int sig) { (void)sig; static const char m[] = "\r\nfake claude: the session ended at once\r\n"; if (write(1, m, sizeof m - 1) < 0) _exit(1); _exit(1); }
 int main(int argc, char **argv) {
     const char *sid = getenv("FAKE_SESSION_ID"); int resume = 0; const char *argname = NULL;
     for (int i = 1; i < argc; i++) {
@@ -247,6 +248,7 @@ int main(int argc, char **argv) {
     const char *dl = getenv("FAKE_RESUME_DELAY");
     if (resume && dl && atol(dl) > 0) { struct timespec ts = { atol(dl) / 1000, (atol(dl) % 1000) * 1000000L }; nanosleep(&ts, NULL); }
     if (resume && getenv("FAKE_RESUME_FAIL")) { fprintf(stderr, "fake claude: resume refused (FAKE_RESUME_FAIL)\n"); return 1; }
+    { char wd[4096]; if (resume && !getcwd(wd, sizeof wd) && errno == ENOENT) { fprintf(stderr, "The current directory no longer exists\n"); return 1; } }
     const char *home = getenv("HOME"), *tmux = getenv("TMUX_PANE"), *name = getenv("FAKE_NAME");
     /* the name the CLI registers (probed on 2.1.312): `--name X` registers X, a resume without it registers the transcript's stored title (FAKE_RESUME_TITLE),
      * both with "nameSource":"user"; neither keeps FAKE_NAME and writes no nameSource */
@@ -275,6 +277,8 @@ int main(int argc, char **argv) {
     fclose(f);
     g_cur = sid; g_have_tty = tcgetattr(0, &g_tty) == 0;
     { struct sigaction was; if (sigaction(SIGTERM, NULL, &was) == 0 && was.sa_handler != SIG_IGN) signal(SIGTERM, on_term); }
+    { const char *da = getenv("FAKE_RESUME_DIE_AFTER"); if (resume && da && atol(da) > 0) { long ms = atol(da); struct itimerval it = { { 0, 0 }, { ms / 1000, (ms % 1000) * 1000 } };
+        signal(SIGALRM, on_die_after); setitimer(ITIMER_REAL, &it, NULL); } }
     note("start", sid); child_start();
     { const char *el = getenv("FAKE_ENV_LOG"), *pd = getenv("CLAUDE_CODE_PLUGIN_DIRS");
       FILE *e = el ? fopen(el, "a") : NULL; if (e) { fprintf(e, "%s %s\n", sid, pd && *pd ? pd : "-"); fclose(e); } }

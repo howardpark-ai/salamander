@@ -1,7 +1,7 @@
 """The pages at the root of the address, in a headless Chromium (routes_pages.py, static/address.js, app.js, v3-push.js; the server's side: test_chat_at_root.py).
 
 A small front stands where the board server does with its switch on: the app's page addresses at the root go to the app as they are, everything under
-/sessions/ goes to it with the prefix stripped (both with the trusted key, X-Forwarded-Prefix: /sessions and X-Forwarded-Chat-Root: 1), the bare root
+/sessions/ goes to it with the prefix stripped (both with the trusted key, X-Forwarded-Prefix: /sessions, X-Forwarded-Chat-Root: 1 and X-Forwarded-Shell: 1), the bare root
 sends to /chat, the root with a query is the board's home (its count feed is answered too), and any other path is a 404 (and is listed). Loaded at /chat:
   - the chat renders and every asset and fetch it makes is asked for under /sessions/;
   - the Board view frames the board's home, not this app again, and a board page's link to the chat or to the root moves the shell, never the frame;
@@ -28,7 +28,7 @@ FRAME = "document.getElementById('board-frame')"
 # the frame holds the board's home, and no copy of this app
 BOARD_HOME = f"!!{FRAME}.contentDocument.getElementById('board-home') && !{FRAME}.contentDocument.getElementById('sidebar')"
 EMPTIED = f"{FRAME}.contentWindow.location.href === 'about:blank'"
-PAGES = re.compile(r"/(chat|overview|machines|usage|new|harness|side|find|board|jobs(/.*)?|s/.+|lane/.+)")
+PAGES = re.compile(r"/(chat|agents|overview|machines|usage|new|harness|side|find|board|shell|jobs(/.*)?|s/.+|lane/.+)")
 BOARD = b'<!doctype html><title>board</title><h1 id="board-home">Board</h1><a id="to-chat" href="/chat">Chat</a> <a id="to-root" href="/">Home</a>'
 
 
@@ -42,7 +42,7 @@ def fronted(monkeypatch, tmp_path):
 
     def create(settings):
         app = real(settings)
-        extra = [(b"x-stackshot-proxy-key", KEY.encode()), (b"x-forwarded-prefix", b"/sessions"), (b"x-forwarded-chat-root", b"1")]
+        extra = [(b"x-stackshot-proxy-key", KEY.encode()), (b"x-forwarded-prefix", b"/sessions"), (b"x-forwarded-chat-root", b"1"), (b"x-forwarded-shell", b"1")]
 
         async def answer(send, status, headers=(), body=b""):
             await send({"type": "http.response.start", "status": status, "headers": list(headers)})
@@ -74,7 +74,7 @@ def fronted(monkeypatch, tmp_path):
                 if path != "/favicon.ico":
                     seen["outside"].append(path)
                 return await answer(send, 404)
-            inner["headers"] = [h for h in scope["headers"] if h[0] not in (b"x-stackshot-proxy-key", b"x-forwarded-prefix", b"x-forwarded-chat-root")] + extra
+            inner["headers"] = [h for h in scope["headers"] if h[0] not in (b"x-stackshot-proxy-key", b"x-forwarded-prefix", b"x-forwarded-chat-root", b"x-forwarded-shell")] + extra
 
             async def noted(message):
                 if message["type"] == "http.response.start" and message["status"] == 200 and path.startswith("/sessions/"):
@@ -104,7 +104,7 @@ def test_the_chat_at_the_root_takes_its_assets_and_data_from_under_the_prefix(pa
     assert page.evaluate("document.baseURI").endswith("/sessions/")
     assert "/sessions/static/app.js" in fronted["under"] and "/sessions/api/chat" in fronted["under"], fronted["under"]
     assert page.evaluate("document.querySelector('#side-ovw').getAttribute('href')") == "/overview"
-    assert page.evaluate("document.querySelector('#shell-full').pathname") == "/sessions/terminal"
+    assert page.evaluate("document.querySelector('#shell-full').pathname") == "/shell"
     assert fronted["outside"] == [], "every asset and fetch was asked for under /sessions/"
 
     page.evaluate("go('#sessions'); ''")
@@ -193,7 +193,8 @@ def test_the_chat_links_lead_to_the_app_before_the_chat_is_read(page, served):
     page.send("Page.navigate", {"url": served["url"] + "/overview"})
     page.wait_ready("document.body.classList.contains('overview-open') && !!document.getElementById('v3-go-chat')")
     hrefs = "['#v3-go-chat', '#v3-tab-chat', '#v3-wordmark'].map((s) => document.querySelector(s).getAttribute('href'))"
-    assert page.evaluate(hrefs) == ["./", "./", "./"]
+    # the page was served with the chat session's name, so the links are the chat's own address already
+    assert wait_for(page, f"""{hrefs}.join(' ') === '/chat /chat /chat'"""), page.evaluate(hrefs)
     # a session with no address of its own (address.js `named`)
     assert page.evaluate("viewHref('#s=nobody-here', 's/nobody-here')") == "./"
     page.evaluate("document.querySelector('#v3-go-chat').click(); ''")

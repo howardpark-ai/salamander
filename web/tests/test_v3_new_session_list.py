@@ -112,8 +112,8 @@ def test_the_owner_s_status_read_is_unchanged(ops):
     assert ops.get("/api/spawn/status?op=1760000002-333", headers=as_(OWNER)).status_code == 404
 
 
-@pytest.mark.parametrize("path, to", [("/list", "overview"), ("/list?debug=1", "overview?debug=1")])
-def test_the_old_list_address_redirects_to_the_overview(env, path, to):
+@pytest.mark.parametrize("path, to", [("/list", "agents"), ("/list?debug=1", "agents?debug=1")])
+def test_the_old_list_address_redirects_to_the_agents_page(env, path, to):
     r = env["client"].get(path, follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == to, (r.status_code, r.headers)
 
@@ -123,7 +123,7 @@ def test_the_old_list_address_redirects_to_the_overview(env, path, to):
 def test_the_owner_s_sessions_group_has_no_session_list_row_and_no_menu_offers_new_session(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/s/{NAME}", True, size)
     got = browser.evaluate("[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname)")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got
+    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got
     assert not any("/old/" in x for x in got), got
     drawn = browser.evaluate("""[...document.querySelectorAll('a[href]')].filter((a) => !a.closest('#new-pane') && new URL(a.href).pathname === '/new'
       && a.getClientRects().length > 0).map((a) => a.id)""")
@@ -139,7 +139,7 @@ def test_the_old_list_address_opens_the_agents_tab_with_every_session_and_a_name
     want = json.dumps([NAME, *PEERS])
     assert wait_for(browser, f"document.body.classList.contains('overview-open') && {want}.every((n) => ({AGENT_NAMES}).includes(n))", 20.0), browser.evaluate(
         f"[location.href, document.body.className, {AGENT_NAMES}]")
-    assert browser.evaluate("location.pathname.endsWith('/overview') && document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    assert browser.evaluate("location.pathname.endsWith('/agents') && document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     assert browser.evaluate(f"(() => {{ const a = [...document.querySelectorAll('#sp-table tbody td:first-child a')].find((x) => x.textContent === {json.dumps(PEERS[0])}); a.click(); return true; }})()")
     assert wait_for(browser, f"SalaAddress.here() === '#s={PEERS[0]}' && !document.body.classList.contains('overview-open')", 10.0), browser.evaluate("[location.href, document.body.className]")
 

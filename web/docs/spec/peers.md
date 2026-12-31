@@ -5,6 +5,7 @@ Tests: `test_peers.py`, `test_peers_ui.py`, `test_peer_key.py`, `test_send.py`
 
 One machine shows the sessions of others: their rows in the Agents table and each conversation on its own page. Off unless `SALA_PEERS_FILE` is set
 there; the file is read at each request, so unsetting the setting or emptying the file switches all of it off.
+An admin's page also asks them for a retired session this machine has no conversation of (`addresses.md`).
 
 ## On each other machine
 
@@ -65,4 +66,7 @@ set a fresh peer key at that moment.
 ## Not there
 
 A conversation is read, not streamed (again every 10 seconds while it is open). No unread marks, notifications, board column or model for these
-rows. They are in the Agents table only, not in search.
+rows. They are in the Agents table only; `api/search` does not list these rows.
+
+Search is forwarded (`GET /api/search?host=<name>`, read only, owner checked on the other machine); only the fields the page reads are kept
+and the query is not logged.

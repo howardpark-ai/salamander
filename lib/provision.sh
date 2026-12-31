@@ -309,7 +309,7 @@ one_host() {
         line="$h: provisioned — sala: $det$( [ -n "$ONLY" ] && echo " · check after: $(check_line "$cks")")"; mark="$smark"
     else
     extra="Already done by sala before you, deterministically (do not repeat these; skip their spec items and report only the rest): $(printf '%s\n' "$steps" | cut -d'|' -f2-4 | tr '\n' ';' | tr -d '$`"')"
-    if timeout "$SALA_PROVISION_TIMEOUT" "${SALA_SSH[@]}" "$h" "claude --dangerously-skip-permissions -p \"$PROMPT $extra\"" >> "$hlog" 2>&1; then
+    if timeout "$SALA_PROVISION_TIMEOUT" "${SALA_SSH[@]}" "$h" "CLAUDE_CODE_DISABLE_ATTACHMENTS=1 ENABLE_TOOL_SEARCH=false claude --dangerously-skip-permissions -p \"$PROMPT $extra\"" >> "$hlog" 2>&1; then
         sum=$(summary_of "$hlog" "$stamp")
         line="$h: provisioned — sala: $det | session: ${sum:-no summary line, see $hlog}"
         case "$sum" in *[1-9]*" failed"*) mark="❌";; "") mark="❔";; *) mark="✅";; esac

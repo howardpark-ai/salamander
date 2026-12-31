@@ -26,13 +26,14 @@ from starlette.responses import HTMLResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from . import appgoogle, appsignin, emergency, emergency_button, owner, owner_signin
+from . import pagetitle as PT
 from .config import path_prefix
 
 log = logging.getLogger("sala_web")
 
 HEADERS = {**appsignin.HEADERS, "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
 PAGE = """<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · sala</title>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{head}
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:3rem 1rem;text-align:center}button{font:inherit;width:100%;max-width:20rem;min-height:3.5rem}</style>
 <form method="post"><input type="hidden" name="code" id="code"><input type="hidden" name="press" id="press" value="{press}"><button id="go">Sign in</button></form>
 <p id="none" hidden>The link's code is missing from the address. Open the whole link again.</p>
@@ -50,7 +51,7 @@ if (!code && !document.getElementById("press").value) {
 
 CALLBACK = """<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">\
-<title>Sign in · sala</title>
+{head}
 <style>body{font:16px/1.5 system-ui,sans-serif;margin:3rem 1rem;text-align:center}</style>
 <form method="post"><input type="hidden" name="id_token" id="token"></form>
 <p id="none" hidden>Sign-in failed. <a href="{button}">Open the button again</a></p>
@@ -95,7 +96,9 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
         if word not in REFUSALS:              # not the owner, or sent by another site: told nothing
             return PlainTextResponse(appsignin.FAILED, status_code=403, headers=HEADERS)
         status, text = REFUSALS[word]
-        return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · sala</title>'
+        return HTMLResponse(
+            f'<!doctype html><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">{PT.head("Sign in")}'
                             f'<p>{text}</p><p><a href="{path_prefix()}{emergency.ROUTE}">Open the button again</a></p>', status_code=status, headers=HEADERS)
 
     async def view(request: Request) -> Response:
@@ -105,7 +108,8 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
                      if button and request.method == "GET" and not ticket else None)
             to = json.dumps(start[0] if start else "").replace("<", "\\u003c")
             headers = {**HEADERS, "Set-Cookie": start[1]} if start else HEADERS
-            return HTMLResponse(PAGE.replace("{press}", ticket).replace("{signin}", to), headers=headers)
+            return HTMLResponse(PAGE.replace("{head}", PT.head("Sign in")).replace("{press}",
+                ticket).replace("{signin}", to), headers=headers)
         if request.method != "POST":
             return PlainTextResponse("method not allowed", status_code=405, headers={**HEADERS, "Allow": "GET, POST"})
         form = await appsignin.form_of(request)
@@ -134,12 +138,14 @@ def routes(store: emergency.Store, button: emergency_button.Button | None = None
             return PlainTextResponse("not found", status_code=404, headers=HEADERS)
         again = path_prefix() + emergency.ROUTE
         if request.method != "POST":
-            return HTMLResponse(CALLBACK.replace("{button}", again), headers=HEADERS)
+            return HTMLResponse(CALLBACK.replace("{head}", PT.head("Sign in")).replace("{button}", again),
+                headers=HEADERS)
 
         def refused(why: str, status: int = 403) -> Response:
             log.warning("emergency sign-in with Google: refused: %s", why)
             return HTMLResponse(f'<!doctype html><meta charset="utf-8">'
-                                f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · sala</title>'
+                                f'<meta name="viewport" content="width=device-width, initial-scale=1">{PT.head(
+                                    "Sign in")}'
                                 f'<p>{appsignin.FAILED}</p><p><a href="{again}">Open the button again</a></p>',
                                 status_code=status, headers=HEADERS)
 

@@ -156,7 +156,7 @@ def test_the_start_address_of_the_installed_app_opens_the_page(client):
 def test_the_routes_that_stay_stay(client):
     for path in ("/terminal", "/manifest.webmanifest", "/sw.js", "/static/address.js", "/api/config", "/sessions"):
         assert client.get(path, follow_redirects=False).status_code in (200, 302), path
-    assert client.get("/sessions", follow_redirects=False).headers["location"] == "./overview"
+    assert client.get("/sessions", follow_redirects=False).headers["location"] == "./agents"
 
 
 # ── the redirects ────────────────────────────────────────────────────────────
@@ -175,10 +175,10 @@ def test_chat_is_the_chat_view_with_a_chat_session_and_leads_to_the_root_with_no
     assert client.get("/chat").status_code == 200
 
 
-def test_the_old_overview_page_leads_to_the_overview_s_path(client, visits):
+def test_the_old_sessions_page_leads_to_the_agents_path(client, visits):
     r = client.get("/sessions", follow_redirects=False)
-    assert (r.status_code, r.headers["location"]) == (302, "./overview")
-    assert client.get("/sessions").url.path == "/overview"   # the address of before, which leads on to the page
+    assert (r.status_code, r.headers["location"]) == (302, "./agents")
+    assert client.get("/sessions").url.path == "/agents"   # the address of before, which leads on to the page
 
 
 # ── the served page ──────────────────────────────────────────────────────────
@@ -193,7 +193,7 @@ def test_the_help_link_is_the_help_session_s_path_and_is_absent_with_none_set(cl
 def test_every_page_link_in_the_served_page_is_a_path_the_server_answers(client, visits, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", "help-session")
     links = [h for h in re.findall(r'<a\s[^>]*?href="([^"]*)"', client.get("/").text) if not h.startswith(("http:", "https:"))]
-    assert {"overview", "machines", "usage", "new", "side", f"s/{HELP_ID}"} <= set(links), links
+    assert {"overview", "new", "side", f"s/{HELP_ID}"} <= set(links), links
     for href in links:
         assert not href.startswith(("#", "/", "v3", "old")), href
         r = client.get("/" + href, follow_redirects=False)   # no redirect: a link that bounces through one is not a path of the page
@@ -229,7 +229,8 @@ const load = (href, base = "./") => {
 
 ROOTS = ["https://sala.example.test/", "https://sala.example.test/some/prefix/"]
 # a view form -> its path under the app's root
-FORMS = [("#sessions", "overview"), ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
+FORMS = [("#sessions", "agents"), ("#overview", "overview"),
+         ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
          ("#s=demo-main", "s/demo-main"), ("#s=a%2Fb", "s/a%2Fb"), ("#s=item%2338%3F", "s/item%2338%3F"),
          ("#lane=subscription-1", "lane/subscription-1"), ("#jobs", "jobs"), ("#job=nightly-sync", "jobs/nightly-sync"), ("#job=nightly-sync&on=box-b", "jobs/nightly-sync/on/box-b"), ("#search", "search"), ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"),
          ("#side=", "side"), ("#side=from:demo-main", "side?from:demo-main"), ("#side=item%2338", "side?item%2338")]
@@ -284,10 +285,10 @@ def test_the_less_usual_addresses():
         ("?debug=timing#usage", "./", "usage?debug=timing", "#usage"),
         ("?debug=timing#search?q=a", "./", "search?q=a", "#search?q=a"),
         # a "#..." on a view's path wins over the path
-        ("s/demo#sessions", "../", "overview", "#sessions"),
+        ("s/demo#sessions", "../", "agents", "#sessions"),
         # what names no view is left alone
         ("#top", "./", "#top", ""),
-        ("overview#top", "./", "overview#top", "#sessions"),
+        ("overview#top", "./", "overview#top", "#overview"),
     ]
     got = run_node(f"""const root = {json.dumps(root)};
       console.log(JSON.stringify({json.dumps(cases)}.map(([from, base]) => {{ const at = load(root + from, base); return [at.location.href, at.A.here()]; }})));""")
@@ -302,7 +303,7 @@ def test_the_query_of_a_reply_notice_is_no_part_of_the_address():
     got = run_node(f"""console.log(JSON.stringify({json.dumps([root + "overview", root + "overview?notice=a"])}.map((from) => {{
       const page = load(from);
       return {json.dumps(links)}.map((u) => page.A.read(new URL(u))); }})));""")
-    assert got == [["#s=main", "#s=demo", "#sessions"]] * 2
+    assert got == [["#s=main", "#s=demo", "#overview"]] * 2
 
 
 @needs_node

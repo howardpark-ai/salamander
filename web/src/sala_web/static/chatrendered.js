@@ -113,7 +113,7 @@
     sending = true;
     let ok = false;
     try {
-      const r = await fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "application/json" }, body: body(items), keepalive: true });
+      const r = await fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "application/json" }, body: body(items), keepalive: true, poll: true });
       last.status = r.status; last.items = items.length;
       ok = r.ok || (r.status >= 400 && r.status < 500 && r.status !== 429);   // a refusal that repeating cannot change is not repeated
     } catch (e) { ok = false; }

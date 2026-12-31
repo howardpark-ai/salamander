@@ -6,7 +6,8 @@ job_usage() {
 usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description "…" --lane LANE
                     --project PROJECT [--runs-with PLACEMENT] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
                     [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]
-                    [--sign-in NAME …] [--trigger repeating|on-demand|one-off]
+                    [--sign-in NAME …] [--trigger repeating|on-demand|one-off] [--off]
+       sala job add NAME --repo REPO --existing [--off] [--checkout DIR] [--class …] [--job-board BOARD] [--runs-as AGENT] [--sign-in NAME …]
        sala job list [--unplaced]
        sala job on NAME [--by WHO]
        sala job off NAME [--by WHO]
@@ -29,7 +30,12 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           exact commit steps and commits nothing: a repo with flow main commits straight to main; salamander (and any repo with flow pr) goes by branch
           and pull request, from a worktree given as --checkout. A repo with no unit folder (stackshot renders its units from templates)
           is refused with the reason. Refused too: a missing or invalid --description, --lane or --project, an unknown REPO, a --script that is
-          not a file, a taken NAME. LANE: subscription-1 | bedrock | aws-platform | api | subscription-2 | sdk | none (max and team still work) (the model lane the script runs on;
+          not a file, a taken NAME.
+          --off (user scope): links and enables the timer but leaves it off, as `off` does; `on` starts it.
+          --existing (user scope): installs the NAME.service and NAME.timer REPO's unit folder already holds, e.g. on a second machine: it takes the job from
+          those files (no --script, --schedule, --description, --lane, --project), rewrites none, keeps links that already point at them and commits nothing
+          (no --checkout needed). Its record gets this machine added; --class writes a whole record from the unit files. A job switched off here stays off.
+          LANE: subscription-1 | bedrock | aws-platform | api | subscription-2 | sdk | none (max and team still work) (the model lane the script runs on;
           none = no model call; any lane but none, api and sdk runs it as `salamander lane exec LANE -- SCRIPT`, through the lane's login, and the run clears the credentials and lane variables the unit set; api and sdk read a key in a shell, so they run bare). PROJECT: scope/project, written as an agent's name tooltip on the Agents table shows it (team/demo, team/web-app,
           alpha/site, team/docs); a job with none is flagged `no project` in its open row on the Jobs page. SCHEDULE: an OnCalendar expression ("*-*-* 03:00:00 UTC", "daily") or OnBootSec=5min /
           OnUnitActiveSec=1h (repeat --schedule for several). --note: a few words shown beside the lane (X-Model-Note=).

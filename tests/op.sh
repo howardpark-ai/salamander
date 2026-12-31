@@ -122,7 +122,7 @@ echo "== the queue verbs' flag table (op_verb_flags_r) agrees with the queue, th
     # <verb> <flag> → a whole call that uses the flag (a flag with no line here: the base call plus the flag)
     declare -A WITH=(
         [revive --only]="--only a" [revive --cwd]="--only a --cwd $vf" [restore --only]="--only a" [sleep --only]="--only a"
-        [sleep --project]="--project demo" [wake --only]="--only a" [wake --cwd]="--only a --cwd $vf" [retire --id]="--id abc"
+        [sleep --project]="--project demo" [sleep --for-move]="--only a --for-move vm-a" [wake --only]="--only a" [wake --cwd]="--only a --cwd $vf" [retire --id]="--id abc"
         [move --to]="a --to box-two"
         [retire-machine --also]="oldbox --also other" [lane --all]="$lane --all" [model --effort]="opus --effort high a"
         [model --clear]="--clear a" [provision --only]="--only settings"
@@ -377,6 +377,7 @@ R=$(mval "$G" result); has "$R" "given up" && has "$R" "sala-test-b" && has "$R"
 B=$(<"$HOME/helper-brief.txt"); has "$B" "op $G" && has "$B" "revive --only sala-test-b --force" && has "$B" "\"bring b back\"" && has "$B" "its set $(mval "$G" set)" && has "$B" "given up: sala-test-b" && has "$B" "never type /feedback" && has "$B" "revive --only <session> --force --rescue" \
     && ok "the brief: the operation, the words, its set and what it gave up, the rescue allowed" || bad "brief: $B"
 P=$(post " · log ~/.claude/salamander-op-$G.log"); [ -n "$P" ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *revive of sala-test-b is stuck*" ] && has "$P" "• sala-test-b" && plain_post "$P" && [ "$(nops)" = 1 ] && ok "one post: stuck, the pane given up named with its reason" || bad "post: $P / $(<"$POSTS")"
+! grep -q 'closed at' "$POSTS" && ok "...and the set does not post the same failure a second time" || bad "set post too: $(<"$POSTS")"
 waitfor "grep -q 'sala op $G\] salamander revive --only sala-test-b --force .*stuck: Revive' '$SOCKLOG'" 20 && ok "h got it in its inbox" || bad "sock log: $(<"$SOCKLOG")"
 waitfor '[ "$(workers)" = 0 ]' 40; wait_lock
 mk b "$(uuid 3)"; fake_up sala-test-b   # b is back for the sections below
@@ -1342,6 +1343,14 @@ sed -i 's/^echo "RENAME-WORKER.*$//' "$FR/lib/rename.sh"; frunop "$RW3"
 [ "$(runs)" = $((H0 + 1)) ] && ok "a rename that fails otherwise (exit 1) still gets its one claude -p" || bad "exit 1 rename: runs=$(runs) (was $H0) / $(cat "$DONE/$RW4.op" 2>/dev/null)"
 $T kill-session -t sala-test-rn1 2>/dev/null; $T kill-session -t sala-test-rn2 2>/dev/null; $T kill-session -t demo-rn1 2>/dev/null
 rm -f "$HOME/norun"
+
+echo "== a lane move with sleeping sessions: they are recorded only and do not count as not relaunched"
+got=$(bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"
+    op_val() { case "$2" in verb) echo lane ;; esac; }; op_out() { echo /dev/null; }; op_out_tail() { :; }
+    is_sleeping() { [ "$1" = napping ]; }; op_claude_pid() { case "$1" in awake) echo 22 ;; esac; }
+    op_done() { echo "done"; }; op_stuck_plain() { echo "stuck: $2"; }
+    op_no_set x "awake napping" "awake:11 napping:"' _ "$ROOT")
+[ "$got" = "done" ] && ok "one relaunched, one asleep: done" || bad "lane move with a sleeper: $got"
 
 [ "$fail" = 0 ] && echo "op: pass" || echo "op: FAIL"
 exit $fail
