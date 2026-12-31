@@ -56,7 +56,7 @@ def test_the_chat_top_draws_the_avatar_and_no_board_link(served, browser, monkey
 @pytest.mark.parametrize("width", [1152, 1440])
 def test_a_wide_overview_draws_no_pill(served, browser, monkeypatch, width):
     chat_page(browser, served, monkeypatch, width)
-    browser.evaluate("document.getElementById('v3-go-overview').click()")
+    browser.evaluate("document.getElementById('v3-go-usage').click()")
     assert wait_for(browser, "document.body.classList.contains('overview-open')", 10.0)
     assert browser.evaluate("document.getElementById('v3-pill').getClientRects().length") == 0
     assert browser.evaluate("document.getElementById('v3-board').getClientRects().length") == 0

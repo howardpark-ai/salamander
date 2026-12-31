@@ -70,7 +70,7 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
 @needs_node
 def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off():
     rows = {r["name"]: r for r in run("console.log(JSON.stringify(GATE));")}
-    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"usage-reload", "usage-panel", "usage-view", "usage-row", "overview-view",
+    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"usage-reload", "usage-panel", "usage-view", "usage-row",
                                                                         "lane-cards"}   # the lane cards are an admin's, on or off as before
     assert {n for n, r in rows.items() if r["when"] == "agents"} == {"agents-row", "agents-view"}
     for n in ("machines-row", "machines-reload", "agents-table", "machines-panel"):
@@ -87,13 +87,13 @@ def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off()
 
 
 @needs_node
-def test_the_overview_and_the_agents_page_send_on_who_has_nothing_there():
+def test_the_usage_and_agents_pages_send_on_who_has_nothing_there():
     # (on, owner, admin) -> where each of the two addresses goes; None: it is drawn
-    got = run("const r = {}; for (const v of ['#overview', '#sessions'])"
+    got = run("const r = {}; for (const v of ['#usage', '#sessions'])"
               " r[v] = [[false, true, true], [true, true, true], [false, false, true], [true, true, false], [false, true, false]]"
               ".map((a) => { const c = closed(v, ...a); return c && c.to; }); console.log(JSON.stringify(r));")
-    assert got == {"#overview": [None, None, "#sessions", "#sessions", "#sessions"],
-                   "#sessions": ["#overview", None, None, None, None]}, got
+    assert got == {"#usage": [None, None, "#sessions", "#sessions", "#sessions"],
+                   "#sessions": ["#usage", None, None, None, None]}, got
 
 
 @needs_node

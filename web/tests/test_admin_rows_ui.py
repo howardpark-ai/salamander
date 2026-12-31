@@ -107,7 +107,7 @@ def test_an_admin_has_all_three(signed, size):
     page = signed(ADMIN, size)
     if size == PHONE:
         open_drawer(page)
-    want = ["v3-go-overview", "v3-go-agents", "v3-go-jobs",
+    want = ["v3-go-agents", "v3-go-jobs",
             "v3-go-runners", "v3-go-machines", "v3-go-usage", "v3-go-shell"]
     assert wait_for(page, f"JSON.stringify({ROWS}) === JSON.stringify({want})"), page.evaluate(ROWS)
 
@@ -126,7 +126,7 @@ def test_a_member_has_no_machines_or_usage_page_and_their_addresses_close(signed
 
 
 def test_an_admin_s_page_keeps_both_reload_buttons(signed):
-    page = signed(ADMIN, path="/overview")
+    page = signed(ADMIN, path="/usage")
     assert wait_for(page, "!!document.getElementById('us-reload') && !!document.getElementById('mc-reload')"), \
         page.evaluate(EVERY)
 
@@ -137,7 +137,7 @@ def test_the_old_terminal_address_keeps_each_account_s_rows(signed, who, shown):
     ready = ("location.pathname === '/shell' && !!document.getElementById('v3-go-shell')"
              f" && !!{inner}?.getElementById('term-go-jobs')")
     page = signed(who, path="/sessions/terminal", ready=ready)
-    want = [*(["v3-go-overview"] if shown else []), "v3-go-agents", "v3-go-jobs", *(ADMINS if shown else []), "v3-go-shell"]
+    want = ["v3-go-agents", "v3-go-jobs", *(ADMINS if shown else []), "v3-go-shell"]
     assert wait_for(page, f"JSON.stringify({ROWS}) === JSON.stringify({want})"), page.evaluate(ROWS)
     # the terminal page's own rail is hidden inside the frame; without the frame's mark (the page as a front with no
     # /shell serves it) it keeps the account's links
@@ -145,11 +145,12 @@ def test_the_old_terminal_address_keeps_each_account_s_rows(signed, who, shown):
     assert page.evaluate(rail) == [False, False, False]
     page.evaluate(f"{inner}.documentElement.removeAttribute('data-framed'); ''")
     assert page.evaluate(rail) == [True, shown, shown]
+    assert page.evaluate(f"{SHOWN}({inner}.getElementById('term-go-agents'))") is not shown   # every other account has Usage
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["wide", "phone"])
 @pytest.mark.parametrize("advanced", [True, False], ids=["advanced", "daily"])
-def test_a_member_s_overview_has_no_lane_cards_or_api_spend_and_asks_for_none(signed, advanced, size):
+def test_a_member_at_the_old_overview_address_has_no_lane_cards_or_api_spend_and_asks_for_none(signed, advanced, size):
     page = signed(MEMBER, size, path="/overview", advanced=advanced)
     assert wait_for(page, "document.body.classList.contains('overview-open') && !document.getElementById('quota')")
     assert page.evaluate("['quota', 'q-cards', 'q-strip'].filter((i) => document.getElementById(i))") == []
@@ -162,6 +163,6 @@ def test_a_member_s_overview_has_no_lane_cards_or_api_spend_and_asks_for_none(si
     assert not page.evaluate("document.body.classList.contains('lane-open')")
 
 
-def test_an_admin_s_overview_keeps_the_lane_cards(signed):
-    page = signed(ADMIN, path="/overview")
+def test_an_admin_s_usage_page_has_the_lane_cards(signed):
+    page = signed(ADMIN, path="/usage")
     assert wait_for(page, "document.querySelectorAll('#q-cards .q-card').length > 0")

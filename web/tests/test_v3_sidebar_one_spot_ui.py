@@ -3,7 +3,7 @@ when none is installed; GitHub CI runs it). All names are invented.
 
 Positions are measured as boxes, in window pixels, at 1280 x 800 (docked sidebar) and 390 x 844 (a phone), in the light and the dark scheme:
   - wide, open (260 px) and closed (60 px): the toggle is x 8 to 52, y 0 to 44 in both; the search (the icon closed, the box open) is at y 48 to 92 in both, Chat at
-    100 to 144 (8 px under the search), and Overview and Pages at y 161 to 205 and 206 to 250 (a rule and 8 px under Chat), their icons at x 20 to 40; the bar is
+    100 to 144 (8 px under the search), and Agents and Jobs at y 161 to 205 and 206 to 250 (a rule and 8 px under Chat), their icons at x 20 to 40; the bar is
     45 px high, so its rule is under the toggle's row;
   - the logo and the display name are in the head only while the sidebar is open, after the toggle; the closed rail has no logo; the open head holds the name and
     nothing else ("salamander : ..." is gone);
@@ -31,7 +31,7 @@ BOX = """((s) => { const e = document.querySelector(s); if (!e || !e.getClientRe
 POINTS = {
     "fold": "#v3-side-fold",
     "chat": "#v3-go-chat", "chat-icon": "#v3-go-chat .v3-ic",
-    "overview": "#v3-go-overview", "overview-icon": "#v3-go-overview .v3-ic",
+    "agents": "#v3-go-agents", "agents-icon": "#v3-go-agents .v3-ic",
     "jobs": "#v3-go-jobs", "jobs-icon": "#v3-go-jobs .v3-ic",
     "pages": "#v3-go-machines", "pages-icon": "#v3-go-machines .v3-ic",
     "bar": "#v3-bar",
@@ -50,9 +50,9 @@ def near(box, want, tol=0.6):
 
 
 def entries(m: dict, folded: bool) -> None:
-    """The entries every state has: the toggle, and Overview / Jobs (under Agents) / Chat / Machines at the same y (the icons at x 20 to 40)."""
+    """The entries every state has: the toggle, and Chat / Agents / Jobs / Machines at the same y (the icons at x 20 to 40)."""
     assert near(m["fold"], [8, 0, 52, 44]), ("toggle", m["fold"])
-    for name, top in (("chat", 100), ("overview", 161), ("jobs", 251), ("pages", 296)):
+    for name, top in (("chat", 100), ("agents", 161), ("jobs", 206), ("pages", 251)):
         assert m[name][1] == pytest.approx(top, abs=0.6) and m[name][3] == pytest.approx(top + 44, abs=0.6), (name, m[name])
         assert m[name][0] == pytest.approx(8, abs=0.6) and m[name + "-icon"][0] == pytest.approx(20, abs=0.6) and m[name + "-icon"][2] == pytest.approx(40, abs=0.6), (name, m)
     assert m["bar"][3] == pytest.approx(0, abs=0.6), ("the bar has no height: the controls float", m["bar"])
@@ -78,9 +78,9 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
     assert closed["width"] == 60, closed
     entries(closed, folded=True)
     assert closed["mark"] is None, "the closed rail has no logo"
-    for k in ("fold", "chat", "overview", "jobs", "pages", "chat-icon", "overview-icon", "jobs-icon", "pages-icon"):
-        assert near(opened[k], closed[k]) or k in ("chat", "overview", "jobs", "pages"), (k, opened[k], closed[k])
-    for k in ("chat", "overview", "jobs", "pages"):
+    for k in ("fold", "chat", "agents", "jobs", "pages", "chat-icon", "agents-icon", "jobs-icon", "pages-icon"):
+        assert near(opened[k], closed[k]) or k in ("chat", "agents", "jobs", "pages"), (k, opened[k], closed[k])
+    for k in ("chat", "agents", "jobs", "pages"):
         assert opened[k][1] == closed[k][1] and opened[k][3] == closed[k][3], (k, opened[k], closed[k])
     # the search (the box open, the icon closed) is at the same y, the first entry: 48 to 92, with Chat 8 px under it
     for at in (closed["closed-search"], opened["open-search"]):
@@ -95,7 +95,7 @@ def test_wide_the_closed_rail_has_the_toggle_the_screens_and_search_and_keeps_ev
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     fold(browser)
     got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens-top .v3-nav, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
-    assert [g["id"] for g in got] == ["v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"], got
+    assert [g["id"] for g in got] == ["v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"], got
     assert all(g["w"] >= 43.9 and g["h"] >= 43.9 and g["name"] for g in got), got
 
 
@@ -113,10 +113,10 @@ def test_phone_the_bars_button_and_the_drawers_toggle_are_one_spot_and_the_toggl
     assert near(opened["fold"], [8, 0, 52, 44]), ("the drawer's toggle is where the bar's button was", opened["fold"])
     assert opened["close-x"] is None, "the old close X is gone"
     assert opened["mark"] and opened["mark"][0] >= 52 - 0.6, "the logo and the name follow the toggle"
-    # the drawer holds the whole menu: the search box is right under the toggle's row, Chat under it, then Overview and Schedules
+    # the drawer holds the whole menu: the search box is right under the toggle's row, Chat under it, then Agents and Jobs
     assert opened["open-search"] and opened["open-search"][1] == pytest.approx(48, abs=0.6), ("search", opened["open-search"])
     assert opened["chat"][1] == pytest.approx(100, abs=0.6), ("chat", opened["chat"])
-    assert opened["overview"][1] == pytest.approx(161, abs=0.6), ("overview", opened["overview"])
+    assert opened["agents"][1] == pytest.approx(161, abs=0.6), ("agents", opened["agents"])
     assert opened["chat"] and opened["pages"], opened
     assert opened["pages-icon"][0] == pytest.approx(20, abs=0.6) and opened["pages-icon"][2] == pytest.approx(40, abs=0.6), opened
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-expanded')") == "true"

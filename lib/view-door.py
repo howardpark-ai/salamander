@@ -20,7 +20,7 @@ Every request is judged by default deny (docs/subcommands/696-view-door.md has t
      (SampleBoard, SampleServer).
   6. SAMPLES (view_door_samples.py, on unless --no-samples): a GET or HEAD that passes 1 and 2 and is off the list, so would be refused, is answered by the
      door with invented data marked SAMPLE when a page needs it to draw a card, a picture or a page. Nothing of it reaches sala-web (for a refused page the
-     door asks sala-web for /overview, a listed page, and serves that HTML at the address). Every other refusal stands, and no write is ever answered.
+     door asks sala-web for /usage, a listed page, and serves that HTML at the address). Every other refusal stands, and no write is ever answered.
 Every request, allowed, refused or answered with a sample, leaves one JSON line in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's KEYS only,
 the decision, the reason, sala-web's status and the bytes sent. Never a header, a cookie, a body, an identity or a key. A start and a stop line frame each
 run, with the wrapped command's first word only.
@@ -61,7 +61,7 @@ DROP_ANSWER = ("connection", "keep-alive", "transfer-encoding", "set-cookie", "u
                "server", "date")
 
 NAME = r"[A-Za-z0-9._~%@:+-]{1,200}"
-# The pages the shell serves that a render needs (routes_pages.py): the root, the chat view, the board page, the Agents page, the overview, Usage, the old
+# The pages the shell serves that a render needs (routes_pages.py): the root, the chat view, the board page, the Agents page, Usage, the old Overview address, the old
 # Schedules address, the Jobs page, and a session's page. Not /terminal, not the other owner pages (machines, harness, new, side, search, lane).
 # The GET /api/* routes those pages read on load. Each was read against its handler in the PR (Scope); none returns a key, token or cookie.
 ALLOW_EXACT = frozenset((
@@ -150,7 +150,7 @@ a lane's details, the Machines and Harness
 tabs, the replies behind a usage figure, a job's runs, search, the name-and-picture sheet, saved colors, the New session and Side session forms, and pictures
 (avatars and attached images), and with --board the sidebar's open count and Runners entry and the Audits link and Audit now button over a board page (the
 board's own pages are not sampled). The pages /machines, /harness, /new, /side, /search, /find, /lane/<id> and /jobs/<name> are served too (the door fetches
-/overview for them). The login and usage-limit cards are shown on every session, whatever this machine's switches say. sala-web never sees the refused request
+/usage for them). The login and usage-limit cards are shown on every session, whatever this machine's switches say. sala-web never sees the refused request
 and never gets a sample, a write is still refused, and the /terminal page and an operation's log are not sampled (they are only real data). No real
 terminal is drawn: a terminal frame gets the door's own stand-in page of invented text at /tty/, and /sample-shell is the Shell drawer over it with its
 Paste box open (a phone or a desktop width).

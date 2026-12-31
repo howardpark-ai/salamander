@@ -14,9 +14,9 @@ behind one running step, and POST /api/spawn, which queues a new session through
 none itself):
 
   GET  /                          the page (v3; /?arg=<tmux session> redirects to /terminal first; under SALA_WEB_PATH_PREFIX, to <prefix>/terminal)
-  GET  /s/<name>, /overview,      the same page: each view of it has an address of its own (static/address.js): a session, the sessions overview (every live
-       /machines,                 session's role, status, model and lane, with account usage and API spend above them) and its other tabs, a lane's details,
-       /usage, /lane/<id>,        the New session page and its quick form, the search results and the Harness page (/harness). /list is a relative 302 to overview; /schedules is a relative 302 to jobs. /s/ with no name is a 404. An
+  GET  /s/<name>, /usage,         the same page: each view of it has an address of its own (static/address.js): a session, the Usage page (account usage,
+       /agents, /machines,        API spend and the usage analysis; an admin's), the Agents and Machines pages, a lane's details,
+       /lane/<id>,                the New session page and its quick form, the search results and the Harness page (/harness). /list is a relative 302 to agents; /overview is a relative 302 to usage for an admin and to agents for any other account; /schedules is a relative 302 to jobs. /s/ with no name is a 404. An
        /new, /side, /search,      address of before (/#s=<name>, /#sessions) reaches the server as "/" and the page rewrites it to the view's path. The page's
        /harness, /chat            <base> climbs back to the app's root from a deeper path. /chat is its chat view (the strip and panel, the kept-back replies)
                                   with a chat session set (SALA_CHAT_SESSION), and a relative 302 to `./` with none; /s/<chat session> is the same session as a
@@ -72,7 +72,7 @@ none itself):
                                   no-store, nosniff, Referrer-Policy no-referrer and a Content-Security-Policy of default-src 'none'; sandbox
   GET  /api/config                settings the page needs (terminal URL prefix, the title-bar suffix, the scopes, the zone) and the page's
                                   version and its style sheets' (pageversion.py: hashes of the files' content, not of their times)
-  GET  /sessions                  redirects to ./overview (the overview was its own page before it moved into /)
+  GET  /sessions                  redirects to ./agents (the list was its own page before it moved into /)
   GET  /api/sessions              live sessions grouped by project; each carries "unread_count" (the replies a front
                                   agent has written since the owner opened it, at most 10; the sidebar's orange count) and
                                   "unread" (count > 0); unread.py; and "agentId" (sala's permanent id for the agent,
@@ -135,7 +135,7 @@ none itself):
   PUT  /api/account/name          {"name": text}: save the display name of the signed-in account of this request (the sidebar header shows it); one line, at most
                                   40 characters; "" takes the saved name away. Kept in state_dir/prefs.json under the address (displayNames); 403 when not signed in (never 401: signin.js takes that for the proxy's).
                                   PUT /api/prefs does not take displayNames, and GET /api/prefs does not give them
-  GET  /api/usage?week=<0|1|2>    the Overview's Usage analysis tab (usage.py): what the Claude Code replies on THIS machine cost, at list prices, over one weekly
+  GET  /api/usage?week=<0|1|2>    the Usage page's analysis (usage.py): what the Claude Code replies on THIS machine cost, at list prices, over one weekly
                                   range (0 = the running week, 1 and 2 = seven days back each; a week runs from one weekly reset of the subscription lane to the
                                   next), counted from the transcripts under ~/.claude/projects and each second login's folder, subagents included (no AWS or Anthropic
                                   call): {"week", "tz", "tzLabel" (KST), "resetKnown", "generated", "anchor", "weeks": [{id, start, end, startKst, endKst, days, current,
@@ -147,7 +147,7 @@ none itself):
                                   the per-file read cache in usage-scan.json) and read in again here when the job has written a newer one; ?fresh=1 (the Reload
                                   button) starts one more, in a thread. "noCount" when none was made yet, "pending" and "refreshing" while a Reload's count runs,
                                   "error" in plain words when a count failed (the last count stays)
-  GET  /api/usage/digest?week=<0|1|2>   the Usage analysis tab's Digest view (usage_digest.py): the same week in 1 to 7 plain sentences written by code (no model call)
+  GET  /api/usage/digest?week=<0|1|2>   the Usage analysis's Digest view (usage_digest.py): the same week in 1 to 7 plain sentences written by code (no model call)
                                   from the cached count above (no second scan): {"week", "now", "generated", "tz", "tzLabel", "resetKnown", "scope" (only this
                                   machine's sessions are counted), "range" {startKst, endKst, end, current} | null, "sentences": [...]}; "pending" (no sentences) before the
                                   first count, "noCount", "refreshing" and "error" as /api/usage; ?fresh=1 as above; a bad week is a 400
@@ -177,7 +177,7 @@ none itself):
                                   unknown), seconds, result (ok | failed | skipped | unknown), exit (null from logs), summary, reason (a failure's last line), item ("" when the run names none), source}], newest first. "record": the job's own
                                   file <state folder>/job-runs/<unit>.jsonl, written by lib/jobrun.py (the last 100 are sent); "logs": a job with no record, read from its journal (the last 30 runs, one per systemd
                                   invocation; no exit status); "none": no record and nothing in the journal. Text is clipped and has secrets starred; nothing is written and no notification is sent
-  GET  /api/machines              the Overview's Machines tab (machines.py), stackshot's last readings, read from its state folder at each
+  GET  /api/machines              the Machines page (machines.py), stackshot's last readings, read from its state folder at each
                                   request (nothing written, nothing asked of GitHub or a machine): {"generated" (epoch s), "tzLabel", "updated"
                                   (epoch s of the versions file, null when there is none), "machines": {"ok", "reason",
                                   "cards": [{name, alert, rows: [{package, version, state: latest | update | offline | unknown, text}],
@@ -188,7 +188,7 @@ none itself):
                                   folder), parsed at each request, never written: {"ok", "path", "generated_at", "rows": [{harness, rule, kind,
                                   lead (null when none), where, strength}], "skipped" (rows left out for a missing harness or rule), "reason" (when
                                   ok is false: no catalog file yet, not valid JSON, ...)}. Still 200 when the file is missing or bad
-  GET  /api/search                the Overview's Search tab (search.py): ?q=<words, every one must be in the same entry; "quoted" = a phrase>
+  GET  /api/search                the Search page (search.py): ?q=<words, every one must be in the same entry; "quoted" = a phrase>
                                   &hours=<N, default 24> | &from=&to= (epoch s, or 2026-11-01T09:00 in the page's zone; at most a year), switches 1/0: front, back, sub
                                   (subagents), unknown (a role nobody knows) default on; messages, tools default on; output, thinking default off.
                                   Plain case-insensitive substrings over ~/.claude/projects/**/*.jsonl, subagents included, read-only; no

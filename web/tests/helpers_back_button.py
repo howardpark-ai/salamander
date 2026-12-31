@@ -173,7 +173,7 @@ def tap_at(browser, x: float, y: float) -> None:
 def tap(browser, sel: str) -> None:
     """A real click (DevTools Input, user activation) at the element's centre. The sidebar's Overview entry is the tab bar's Overview tab where the bar is drawn (a phone)."""
     if sel == "#sidebar a.v3-nav[href='overview']" and browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display !== 'none'"):
-        sel = "#v3-tab-overview"
+        sel = "#v3-tab-usage"
         if browser.evaluate("document.body.classList.contains('side-open')"):   # the drawer is over the bar: it closes first, as a tap on one of its entries would close it
             browser.evaluate("closeDrawer(); ''")
             settle(browser)
@@ -195,4 +195,4 @@ def in_session(h: dict, name: str) -> None:
 
 
 def on_overview(h: dict) -> None:
-    assert h["sala"] and h["hash"] in ("#overview", "#sessions") and h["overview"] and h["selected"] is None, h
+    assert h["sala"] and h["hash"] in ("#usage", "#sessions") and h["overview"] and h["selected"] is None, h

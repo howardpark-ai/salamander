@@ -74,7 +74,7 @@ def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser,
     page_at(browser, served, monkeypatch, "/v3/chat", False, size)   # Advanced off: the session's name is no address, its page is the chat
     assert found(browser, PIECES) == [], "absent is not in the document"
     assert browser.evaluate("!!document.getElementById('shell-btn') && !!document.getElementById('shell-drawer')"), "the Shell button and its drawer are not gated"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id).filter((i) => i !== 'v3-go-usage')") == ["v3-go-chat", "v3-go-overview", "v3-go-jobs"], "Overview, Jobs and Chat are the daily rows (Usage is the owner's)"
+    assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id).filter((i) => i !== 'v3-go-usage')") == ["v3-go-chat", "v3-go-jobs"], "Jobs and Chat are the daily rows beside Usage (the owner's)"
     assert browser.evaluate("document.getElementById('v3-sec-fleet') === null && document.getElementById('v3-h-fleet') === null"), "there is no Fleet tools group any more"
 
 
@@ -84,7 +84,7 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     assert found(browser, PIECES) == PIECES
     assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
     got = browser.evaluate("""[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname + new URL(a.href).hash)""")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
+    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
     assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][4:] == ["machines", "usage"], got
 
 
@@ -100,13 +100,13 @@ USAGE_UP = """(() => {
 
 @pytest.mark.parametrize("size", SIZES)
 def test_the_overview_is_the_cards_and_usage_analysis_and_advanced_adds_the_agents_page(served, browser, monkeypatch, size):
-    page_at(browser, served, monkeypatch, "/v3/overview", False, size, ready="", scripts=[OVERVIEW_STUB % 0])
+    page_at(browser, served, monkeypatch, "/v3/usage", False, size, ready="", scripts=[OVERVIEW_STUB % 0])
     overview_up(browser)
     assert wait_for(browser, USAGE_UP, 20.0), browser.evaluate("[location.href, document.getElementById('overview-pane').dataset.tab]")
     assert found(browser, OVERVIEW_OFF_ABSENT) == [], "Agents and Machines are not in the page"
     assert found(browser, USAGE_PIECES) == USAGE_PIECES
     assert browser.evaluate("document.querySelectorAll('#overview-pane .sp-head').length") > 0, "the Overview's cards and head stay"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"], "Advanced off adds no row to the Sessions group"
+    assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-jobs", "v3-go-usage"], "Advanced off adds no row to the Sessions group"
     assert browser.evaluate("document.getElementById('v3-go-machines') === null"), "the Machines row of the sidebar stays Advanced's"
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "no sideways scroll"
     page_at(browser, served, monkeypatch, "/v3/agents", True, size, ready="", scripts=[OVERVIEW_STUB % 0], peers=False)
@@ -129,7 +129,7 @@ def test_switching_advanced_off_on_the_agents_page_lands_on_the_overview(served,
     overview_up(browser)
     assert wait_for(browser, "document.getElementById('overview-pane').dataset.tab === 'sessions' && !!document.getElementById('ov-agents')", 20.0)
     flip(browser)
-    assert wait_for(browser, f"SalaAddress.here() === '#overview' && {USAGE_UP}", 20.0), browser.evaluate("location.href")
+    assert wait_for(browser, f"SalaAddress.here() === '#usage' && {USAGE_UP}", 20.0), browser.evaluate("location.href")
     assert found(browser, OVERVIEW_OFF_ABSENT) == []
     flip(browser)
     assert wait_for(browser, "!!document.getElementById('v3-go-agents')", 20.0)
@@ -219,7 +219,7 @@ def test_the_switch_off_with_the_shell_drawer_open_leaves_the_drawer_open(served
 # ── the fleet line ───────────────────────────────────────────────────────────
 @pytest.mark.parametrize("n, text", [(0, "No session is waiting for you."), (1, "1 session is waiting for you."), (3, "3 sessions are waiting for you.")])
 def test_the_fleet_line_says_how_many_sessions_wait_from_the_rows_the_overview_loaded_and_follows_the_language(served, browser, monkeypatch, n, text):
-    page_at(browser, served, monkeypatch, "/v3/overview", False, ready="", scripts=[OVERVIEW_STUB % n])
+    page_at(browser, served, monkeypatch, "/v3/usage", False, ready="", scripts=[OVERVIEW_STUB % n])
     overview_up(browser)
     assert wait_for(browser, f"document.getElementById('v3-fleet').textContent === {json.dumps(text)}", 10.0), browser.evaluate("document.getElementById('v3-fleet').textContent")
     assert browser.evaluate("document.getElementById('v3-fleet').getAttribute('role')") == "status"
@@ -230,7 +230,7 @@ def test_the_fleet_line_says_how_many_sessions_wait_from_the_rows_the_overview_l
 
 
 def test_the_daily_overview_draws_the_fleet_line_and_the_count_with_the_agents_panel_out_of_the_page(served, browser, monkeypatch):
-    page_at(browser, served, monkeypatch, "/v3/overview", False, ready="", scripts=[OVERVIEW_STUB % 2])
+    page_at(browser, served, monkeypatch, "/v3/usage", False, ready="", scripts=[OVERVIEW_STUB % 2])
     overview_up(browser)
     assert browser.evaluate("document.getElementById('ov-agents') === null && document.getElementById('sp-note') === null")
     assert wait_for(browser, "document.getElementById('sp-count').textContent.trim() !== '' && document.getElementById('v3-fleet').textContent === '2 sessions are waiting for you.'", 15.0), browser.evaluate(

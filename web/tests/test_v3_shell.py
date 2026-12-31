@@ -36,7 +36,7 @@ from test_i18n import EN, KO
 from helpers_v3_shell import app_client, needs_node, NODE, visits  # noqa: F401 (visits used only as fixtures)
 
 BASE = re.compile(r'<base href="([^"]*)">')
-VIEWS = {"/": "./", "/overview": "./", "/machines": "./", "/usage": "./", "/new": "./",
+VIEWS = {"/": "./", "/usage": "./", "/machines": "./", "/new": "./",
          "/side": "./", "/search": "./", "/harness": "./", "/lane/api": "../", "/s/x": "../", "/s/a%2Fb": "../",
          "/s/a/b": "../../", "/side?item%2338": "./", "/s/x?debug=timing": "../"}
 # the earlier addresses and where each goes: relative, the query kept
@@ -85,7 +85,7 @@ def test_an_address_serves_the_page_with_the_v3_attribute_script_and_sheet(clien
 def test_no_link_of_the_page_carries_a_v3_prefix_and_none_opens_another_page(client):
     page = client.get("/").text
     hrefs = re.findall(r'<a [^>]*\bhref="([^"]*)"', page)
-    assert "overview" in hrefs and "new" in hrefs and "harness" in hrefs and "side" in hrefs
+    assert "usage" in hrefs and "new" in hrefs and "harness" in hrefs and "side" in hrefs
     assert [h for h in hrefs if h.startswith(("v3", "old", "/v3", "/old"))] == []
     assert "v3-entry" not in page and "v3-go-old" not in page and "v3link" not in page and "{{pre}}" not in page
 
@@ -138,7 +138,7 @@ def test_the_terminal_query_redirects_from_every_earlier_address_as_from_the_roo
 def test_an_earlier_address_takes_the_methods_the_page_takes_and_no_other(client):
     for method in ("POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
         want = client.request(method, "/", follow_redirects=False)
-        for path in ("/v3", "/v3/overview", "/v3/s/x"):
+        for path in ("/v3", "/v3/usage", "/v3/s/x"):
             got = client.request(method, path, follow_redirects=False)
             assert got.status_code == want.status_code and got.headers.get("allow") == want.headers.get("allow"), (method, path)
 
@@ -205,7 +205,7 @@ def test_the_config_carries_the_version_sala_prints_and_runs_the_command_once(tm
     for _ in range(6):
         r = c.get("/api/config")
         assert r.status_code == 200 and r.json()["salaVersion"] == "sala v1.2.3"
-    for path in ("/", "/overview", "/api/sessions"):
+    for path in ("/", "/usage", "/api/sessions"):
         c.get(path)
     assert calls(tmp_path) == 1, "the command is not run for each request"
     assert (tmp_path / "calls").read_text().strip() == "--version"
@@ -346,7 +346,7 @@ const load = (href, base, ui) => {
 };
 """
 ROOTS = ["https://sala.example.test/", "https://sala.example.test/some/prefix/"]
-FORMS = [("#sessions", "agents"), ("#overview", "overview"),
+FORMS = [("#sessions", "agents"),
          ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
          ("#s=demo-main", "s/demo-main"), ("#s=a%2Fb", "s/a%2Fb"), ("#lane=subscription-1", "lane/subscription-1"), ("#search", "search"),
          ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"), ("#side=", "side"), ("#side=item%2338", "side?item%2338")]
@@ -378,7 +378,7 @@ def test_the_chat_view_is_a_view_of_the_page_only_and_the_fallback_is_the_chat_v
       const page = load(root, "./", "v3").A, bare = load(root, "./", "").A;
       console.log(JSON.stringify([page.path("#chat"), page.fallback(true), page.fallback(false), bare.path("#chat"),
         load(root + "chat", "./", "v3").A.here(), page.url("#chat")]));""")
-    assert got == ["chat", "#chat", "#overview", None, "#chat", root + "chat"]
+    assert got == ["chat", "#chat", "#usage", None, "#chat", root + "chat"]
 
 
 @needs_node
@@ -389,7 +389,7 @@ def test_a_v3_prefixed_path_is_still_read_as_the_view_and_no_other_prefix_is(roo
       const at = (p) => page.A.read(new URL(root + p));
       console.log(JSON.stringify([at("s/demo"), at("overview"), at(""), at("v3/s/demo"), at("v3/overview"), at("v3"), at("v3/"), at("v3/chat"),
         at("v3x"), at("v3/v3"), at("old/s/demo"), at("old/"), at("old")]));""")
-    assert got == ["#s=demo", "#overview", "", "#s=demo", "#overview", "", "", "#chat", None, None, None, None, None]
+    assert got == ["#s=demo", "#usage", "", "#s=demo", "#usage", "", "", "#chat", None, None, None, None, None]
 
 
 @needs_node
@@ -401,8 +401,8 @@ def test_a_link_of_before_is_written_to_the_view_s_path_and_a_path_is_left_alone
         run("", "./", "", "#sessions"), run("overview", "./", "v3", ""), run("overview", "./", "", ""), run("v3/overview", "../", "v3", ""),
         run("", "./", "v3", "")]));""")
     assert got == [[[], "#s=demo-main"], [[root + "agents"], "#sessions"],
-                   [[], "#s=demo-main"], [[root + "agents"], "#sessions"], [[], "#overview"], [[], "#overview"],
-                   [[], "#overview"], [[], ""]]
+                   [[], "#s=demo-main"], [[root + "agents"], "#sessions"], [[], "#usage"], [[], "#usage"],
+                   [[], "#usage"], [[], ""]]
 
 
 @needs_node

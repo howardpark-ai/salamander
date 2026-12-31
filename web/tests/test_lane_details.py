@@ -116,7 +116,7 @@ def test_sala_missing_is_the_same_clear_answer(world, monkeypatch, tmp_path):
 def test_the_page_has_the_pieces_once():
     for i in ("ld", "ld-back", "ld-title", "ld-count", "ld-reload", "ld-note", "ld-line", "ld-record", "ld-usage", "ld-table"):
         assert INDEX.count(f'id="{i}"') == 1, i
-    assert '<a id="ld-back" class="sp-btn" href="overview"' in INDEX
+    assert '<a id="ld-back" class="sp-btn" href="usage"' in INDEX
     assert '$("#ld-reload").addEventListener("click", () => reloadPage("overview"));' in APP_JS     # the cause test_timing_debug.py lists
     for secret_word in ("credentials.json", "accessToken", "refreshToken"):
         assert secret_word not in SESSIONS_JS.split("A LANE'S DETAILS PAGE")[1]
@@ -125,7 +125,7 @@ def test_the_page_has_the_pieces_once():
 def test_every_lane_card_has_a_details_link_in_its_head_dormant_ones_too(stub_sala, world, page, browser):
     record(world["rec"], ("subscription-2", "dormant", "no seat", SINCE, "", "signal"))
     browser.width, browser.height = 390, 844
-    browser.open(f"{adv(page())}/#overview")
+    browser.open(f"{adv(page())}/#usage")
     assert wait_for(browser, "document.querySelectorAll('#q-cards > *').length >= 5 && !document.querySelector('#q-cards .q-pending')")
     got = browser.evaluate("""[...document.querySelectorAll("#q-cards > .q-card")].map((c) => { const a = c.querySelector(".q-head a.q-details");
       const h = c.querySelector(".q-head").getBoundingClientRect(), r = a && a.getBoundingClientRect(), cr = c.getBoundingClientRect();
@@ -163,7 +163,7 @@ def test_the_max_page_has_its_record_its_state_its_limits_and_its_own_sessions(s
     assert all("ultra" in s["lane"] for s in p["sessions"])
     # a phone: nothing wider than the screen, the Back chip a full control (32 px here; the look makes it 44 px under a coarse pointer, which a headless page cannot emulate)
     assert p["docScroll"] <= p["vw"] and p["paneScroll"] <= p["paneClient"] and p["right"] <= p["vw"], p
-    assert p["back"] == {"href": "overview", "text": "Back", "h": p["back"]["h"]} and p["back"]["h"] >= 32, p["back"]
+    assert p["back"] == {"href": "usage", "text": "Back", "h": p["back"]["h"]} and p["back"]["h"] >= 32, p["back"]
     assert world["calls"].count(TOKEN) == 2                                           # one usage check per lane, as the Overview makes them: the page asks nothing more
 
 
@@ -247,17 +247,17 @@ def test_an_unknown_lane_says_so(stub_sala, world, page, browser):
 
 # ── Back ─────────────────────────────────────────────────────────────────────
 def test_in_a_browser_the_details_link_pushes_and_the_back_button_is_the_browsers_back(stub_sala, served, browser):
-    open_app(browser, served, "#overview", width=1280)
+    open_app(browser, served, "#usage", width=1280)
     tap(browser, "a.q-details[href='lane/subscription-1']")
     h = hist(browser)
-    assert h["hash"] == "#lane=subscription-1" and h["overview"] and h["entries"] == ["#overview", "#lane=subscription-1"] and h["i"] == 1, h
+    assert h["hash"] == "#lane=subscription-1" and h["overview"] and h["entries"] == ["#usage", "#lane=subscription-1"] and h["i"] == 1, h
     assert wait_for(browser, "document.body.classList.contains('lane-open')")
     tap(browser, "#ld-back")
     h = hist(browser)
-    assert h["hash"] == "#overview" and h["entries"] == ["#overview", "#lane=subscription-1"] and h["i"] == 0, h   # back, not a third entry
-    assert browser.evaluate("!document.body.classList.contains('lane-open')") and h["name"] == "Overview"
+    assert h["hash"] == "#usage" and h["entries"] == ["#usage", "#lane=subscription-1"] and h["i"] == 0, h   # back, not a third entry
+    assert browser.evaluate("!document.body.classList.contains('lane-open')") and h["name"] == "Usage"
     assert forward(browser)["hash"] == "#lane=subscription-1"                                       # Forward re-opens the lane page
-    assert back(browser)["hash"] == "#overview"                                          # and the browser's own Back is the same walk
+    assert back(browser)["hash"] == "#usage"                                          # and the browser's own Back is the same walk
 
 
 def test_a_lane_page_opened_by_its_address_has_no_overview_under_it_so_back_pushes_one(stub_sala, served, browser):
@@ -267,26 +267,26 @@ def test_a_lane_page_opened_by_its_address_has_no_overview_under_it_so_back_push
     assert browser.evaluate("document.querySelector('#title .name').textContent") == "Lane team"
     tap(browser, "#ld-back")
     h = hist(browser)
-    assert h["hash"] == "#overview" and h["entries"] == ["#lane=subscription-2", "#overview"] and h["i"] == 1, h
+    assert h["hash"] == "#usage" and h["entries"] == ["#lane=subscription-2", "#usage"] and h["i"] == 1, h
     assert back(browser)["hash"] == "#lane=subscription-2"
 
 
 def test_on_a_phone_back_from_the_lane_page_is_the_overview_it_was_opened_from(stub_sala, served, browser):
-    open_app(browser, served, "#overview", width=390)
+    open_app(browser, served, "#usage", width=390)
     assert wait_for(browser, "document.readyState !== 'loading' && !!document.getElementById('q-strip') && getComputedStyle(document.getElementById('q-strip')).display !== 'none'")
     tap(browser, "#q-strip")     # a phone folds the lane cards into one chip strip: a tap opens them
     assert wait_for(browser, "document.getElementById('quota').classList.contains('q-open')")
     tap(browser, "a.q-details[href='lane/api']")
     h = hist(browser)
-    assert h["hash"] == "#lane=api" and h["past"] == ["#overview", "#lane=api"] and h["phone"], h
+    assert h["hash"] == "#lane=api" and h["past"] == ["#usage", "#lane=api"] and h["phone"], h
     tap(browser, "#ld-back")   # the Overview is the entry under it: the browser's Back
     h = hist(browser)
-    assert h["hash"] == "#overview" and h["past"] == ["#overview"] and h["name"] == "Overview", h
+    assert h["hash"] == "#usage" and h["past"] == ["#usage"] and h["name"] == "Usage", h
     assert back(browser)["left"]
 
 
 def test_a_session_opened_from_the_lane_page_comes_back_to_it_in_a_browser(stub_sala, served, browser):
-    open_app(browser, served, "#overview", width=1280)
+    open_app(browser, served, "#usage", width=1280)
     tap(browser, "a.q-details[href='lane/subscription-1']")
     # the record arrives on its own and moves the table down: the tap waits for it too
     assert wait_for(browser, "!!document.querySelector('#ld-record dl') && !!document.querySelector('#ld-table a[href^=\"s/\"]')")

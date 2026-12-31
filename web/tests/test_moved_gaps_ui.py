@@ -50,7 +50,7 @@ def test_what_the_page_held_is_still_there_after_a_reload(front, browser):
         browser.send("Network.enable")
         browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: ADDRESS}})
         browser.width = 1280
-        browser.open(f"http://127.0.0.1:{port}/overview")
+        browser.open(f"http://127.0.0.1:{port}/agents")
         browser.wait_ready()
         stored = {NAME: {"op": "", "msgs": [{"text": "!ls", "at": 1, "images": []}]}}
         browser.evaluate(f"localStorage.setItem('salaweb.held', {json.dumps(json.dumps(stored))}); ''")

@@ -123,7 +123,7 @@ def test_the_old_list_address_redirects_to_the_agents_page(env, path, to):
 def test_the_owner_s_sessions_group_has_no_session_list_row_and_no_menu_offers_new_session(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/s/{NAME}", True, size)
     got = browser.evaluate("[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname)")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got
+    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got
     assert not any("/old/" in x for x in got), got
     drawn = browser.evaluate("""[...document.querySelectorAll('a[href]')].filter((a) => !a.closest('#new-pane') && new URL(a.href).pathname === '/new'
       && a.getClientRects().length > 0).map((a) => a.id)""")
@@ -156,7 +156,7 @@ def test_a_phone_whose_saved_view_is_the_old_list_opens_the_agents_tab(served, b
 def test_with_advanced_off_the_old_list_address_shows_no_agents_table(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/list", False, ready="")
     # the redirect lands before the page's scripts have taken the Advanced pieces out, so the wait is for the pieces to be gone
-    gone = "document.readyState === 'complete' && location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents') && !document.querySelector('#v3-go-machines')"
+    gone = "document.readyState === 'complete' && location.pathname.endsWith('/usage') && !document.querySelector('#ov-agents') && !document.querySelector('#v3-go-machines')"
     assert wait_for(browser, gone, 15.0), browser.evaluate("[location.href, document.body.className]")
 
 

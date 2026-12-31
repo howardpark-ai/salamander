@@ -128,16 +128,13 @@ def page(path: str, query: str, *, owner: bool, advanced: bool, registry: Path, 
     """The name of the page at `path` (under the app's root, no leading slash needed) with `query` as sent. `advanced`: the saved switch, the
     owner's only. `lanes`: the lane table as held (lanenames.py)."""
     head, _, rest = path.strip("/").partition("/")
-    fallback: Name = PF.chat_name(registry) if chat_session() else ("common.overview", {})   # address.js `fallback`: what names no view opens this
+    fallback: Name = PF.chat_name(registry) if chat_session() else (("v3.menu.usage", {}) if owner else ("ui.ov.agents", {}))   # address.js `fallback`: what names no view opens this
     if head == "chat":
         return fallback
     if head == "s":
         return _session(rest, registry)
-    if head == "overview":
-        # the page sends an account with no Usage analysis to the Agents page
-        return ("common.overview", {}) if owner else ("ui.ov.agents", {})
     if head == "agents":
-        return ("ui.ov.agents", {}) if advanced or not owner else ("common.overview", {})
+        return ("ui.ov.agents", {}) if advanced or not owner else ("v3.menu.usage", {})
     if head == "machines":
         return ("common.machines", {}) if advanced else fallback
     if head == "usage":

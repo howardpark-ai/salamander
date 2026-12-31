@@ -74,7 +74,7 @@ def test_a_second_answer_is_drawn_while_the_chat_page_is_open(served, browser, m
 @pytest.mark.parametrize("size", SIZES)
 def test_a_second_answer_waits_when_another_page_is_on_screen(served, browser, monkeypatch, size):
     root = asked_and_answered(served, monkeypatch)
-    open_at(browser, served, monkeypatch, "/v3/overview", size, chat=NAME, layer=True, ready="")
+    open_at(browser, served, monkeypatch, "/v3/usage", size, chat=NAME, layer=True, ready="")
     assert wait_for(browser, "document.body.classList.contains('overview-open')", 20.0)
     time.sleep(3.0)      # its stream is open
     answer_again(root)

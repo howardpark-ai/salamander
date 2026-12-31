@@ -17,14 +17,14 @@ from conftest import NAME
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 
-ORDER = [("search", "Search"), ("chat", "Chat"), ("overview", "Overview"), ("jobs", "Scheduled jobs"), ("machines", "Machines"), ("usage", "Usage")]
+ORDER = [("search", "Search"), ("chat", "Chat"), ("jobs", "Scheduled jobs"), ("machines", "Machines"), ("usage", "Usage")]
 
 FACTS = r"""(() => {
   const rail = document.getElementById('term-rail');
   if (!rail) return null;
   const frame = document.getElementById('term-full');
   const rb = rail.getBoundingClientRect(), fb = frame.getBoundingClientRect();
-  const links = [...rail.querySelectorAll('a')].map((a) => {
+  const links = [...rail.querySelectorAll('a')].filter((a) => a.getClientRects().length).map((a) => {
     const r = a.getBoundingClientRect(), over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { id: a.id, name: a.getAttribute('aria-label'), title: a.getAttribute('title'), href: a.getAttribute('href'), reached: !!over && a.contains(over), w: r.width, h: r.height };
   });

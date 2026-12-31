@@ -35,11 +35,11 @@ SIDE = "sala-v3-side"
 WIDTH = "document.getElementById('sidebar').getBoundingClientRect().width"
 OVERFLOW = "document.documentElement.scrollWidth - innerWidth"
 STATE = "document.documentElement.getAttribute('data-v3-side')"
-PAGES = [pytest.param("/chat", id="chat"), pytest.param("/v3/overview", id="overview"), pytest.param("/v3/search?q=needle", id="search")]
+PAGES = [pytest.param("/chat", id="chat"), pytest.param("/v3/usage", id="overview"), pytest.param("/v3/search?q=needle", id="search")]
 
 
 # the Sessions group's rows, by the Advanced switch (the test server's account is the owner's, so Usage is there with it off too)
-ROWS = {False: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage", "v3-go-shell"], True: ["v3-go-chat", "v3-go-overview", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"]}
+ROWS = {False: ["v3-go-chat", "v3-go-jobs", "v3-go-usage", "v3-go-shell"], True: ["v3-go-chat", "v3-go-agents", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"]}
 
 
 def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="light", on=False, scripts=(), peers=False) -> None:
@@ -115,12 +115,12 @@ def test_on_a_phone_the_sidebar_is_the_drawer_the_bars_button_opens_on_the_chat_
     assert got["mark"] and got["fold"] and got["search"] and not got["close"] and got["overflow"] == 0, got
     # the drawer holds the whole menu (the bar's tabs are Chat and Overview too), the search box and the foot
     assert got["label"] is True and got["nav"] == ROWS[on], got
-    assert got["tabs"] == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs"], got
+    assert got["tabs"] == ["v3-tab-chat", "v3-tab-usage", "v3-tab-jobs"], got
 
 
 # ── the wordmark ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])
-@pytest.mark.parametrize("path", [pytest.param("/v3/overview", id="overview"), pytest.param("/v3/search?q=needle", id="search")])
+@pytest.mark.parametrize("path", [pytest.param("/v3/usage", id="overview"), pytest.param("/v3/search?q=needle", id="search")])
 def test_the_wordmark_goes_to_the_chat_from_a_page_that_is_not_the_chat(served, browser, monkeypatch, path, size):
     side_at(browser, served, monkeypatch, path, size)
     assert browser.evaluate("document.getElementById('v3-wordmark').getAttribute('href')") == browser.evaluate("document.getElementById('v3-go-chat').getAttribute('href')")
@@ -247,7 +247,7 @@ def test_the_phone_drawer_opens_from_the_bar_and_closes_on_escape_and_on_a_tap_o
     reload(browser)
     assert browser.evaluate("document.getElementById('v3-rail-open').getAttribute('aria-expanded')") == "false"
     open_drawer(browser)
-    got = browser.evaluate(f"""({{ expanded: document.getElementById('v3-rail-open').getAttribute('aria-expanded'), width: {WIDTH}, label: {SHOWN}(document.querySelector('#v3-go-overview .v3-lbl')),
+    got = browser.evaluate(f"""({{ expanded: document.getElementById('v3-rail-open').getAttribute('aria-expanded'), width: {WIDTH}, label: {SHOWN}(document.querySelector('#v3-go-usage .v3-lbl')),
       search: {SHOWN}(document.getElementById('side-q')), foot: {SHOWN}(document.getElementById('v3-side-foot')), scrim: {SHOWN}(document.getElementById('scrim')), overflow: {OVERFLOW} }})""")
     assert got["expanded"] == "true" and got["label"] and got["search"] and got["foot"] and got["scrim"] and 200 <= got["width"] <= 300 and got["overflow"] == 0, got
     key(browser, "Escape", "Escape", 27)                                            # Escape
@@ -312,12 +312,12 @@ def test_every_target_in_the_sidebar_is_44_px_and_the_toggle_says_whether_it_is_
 def test_a_keyboard_focus_is_drawn_on_every_kind_of_entry_and_the_colours_are_set_for_the_scheme(served, browser, monkeypatch, scheme):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, scheme, on=True, peers=True)
     key(browser, "Shift", "ShiftLeft", 16)                                          # the last input is a key: a script's focus() then draws a keyboard ring
-    for sel in ("#v3-wordmark", "#v3-side-fold", "#v3-go-overview", "#v3-acc-row", "#v3-theme", "#v3-advanced"):
+    for sel in ("#v3-wordmark", "#v3-side-fold", "#v3-go-usage", "#v3-acc-row", "#v3-theme", "#v3-advanced"):
         if sel == "#v3-theme":
             open_account_pop(browser)   # the theme button and the switch are in the popup (focus moving out of the popup shuts it: they come last)
         ring = browser.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(sel)}); e.focus(); const s = getComputedStyle(e); return [e.matches(':focus-visible'), s.outlineStyle, s.outlineWidth, s.outlineColor]; }})()")
         assert ring[0] and ring[1] != "none" and float(ring[2].rstrip("px")) >= 2 and ring[3] not in ("rgba(0, 0, 0, 0)", "transparent"), (sel, ring)
-    pairs = [["#v3-go-overview", "#sidebar"], ["#v3-go-chat", "#v3-go-chat"], ["#v3-wordmark", "#sidebar"], ["#v3-side-fold", "#sidebar"], ["#v3-side-foot .v3-grow", "#sidebar"]]
+    pairs = [["#v3-go-usage", "#sidebar"], ["#v3-go-chat", "#v3-go-chat"], ["#v3-wordmark", "#sidebar"], ["#v3-side-fold", "#sidebar"], ["#v3-side-foot .v3-grow", "#sidebar"]]
     for r in browser.evaluate(f"{CONTRAST}({json.dumps(pairs)})"):
         assert r["ratio"] >= 4.5, r
     palette = browser.evaluate("['--v3r-ring', '--v3r-rule', '--v3r-sel-bg'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())")
