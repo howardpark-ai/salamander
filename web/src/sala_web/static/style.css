@@ -1061,6 +1061,7 @@ a.ns-chip { display: inline-flex; align-items: center; text-decoration: none; }
 .ns-note:empty { display: none; }
 .ns-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
 .ns-grid > label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ns-field[hidden], .ns-role[hidden], .ns-grid > label[hidden] { display: none; }   /* a start in another machine takes fewer fields */
 .ns-more > summary { cursor: pointer; padding: 4px 0; list-style: none; display: flex; align-items: baseline; gap: 8px; }
 .ns-more > summary::-webkit-details-marker { display: none; }
 .ns-more > summary::before { content: "\25B8"; color: var(--faint); flex: none; }

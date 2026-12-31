@@ -13,6 +13,8 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+import logging
+from datetime import datetime
 from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
@@ -29,7 +31,20 @@ from . import projpick as PP
 from . import sessions as S
 from . import shelllink as SL
 from . import spawn as SP
+from . import vmhosts as VM
 from .apphelpers import _cross_origin, _err
+from .config import sala_setting
+from .peer_guard import is_peer
+
+start_log = logging.getLogger("sala_web.start")
+# the VMs (names of SALA_PEERS_FILE, also in SALA_VM_CHAT_HOSTS) the New session form starts in INSTEAD of here
+START_HOSTS_ENV = "SALA_START_HOSTS"
+
+
+def start_hosts() -> list[dict] | None:
+    """[{name, tag}] of the machines the form starts in; None when the setting is empty (the form starts here)."""
+    names = {x.strip() for x in sala_setting(START_HOSTS_ENV).split(",") if x.strip()}
+    return [{"name": p.label, "tag": p.tag or p.label} for p in VM.chat_hosts() if p.label in names] if names else None
 
 
 def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Route]:
@@ -48,13 +63,18 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
             return ""
         return LN.default_of(out) if rc == 0 else ""
 
+    async def choices() -> dict:
+        """This machine's lanes, efforts and models, and what an empty one follows (the form says "use default (<value>)";
+        "" = could not be read)."""
+        lane, claude = await asyncio.gather(lane_default(), run_in_threadpool(SP.claude_defaults, settings.claude_dir))
+        return {"lanes": spawn_lanes(), "efforts": list(SP.EFFORTS), "models": list(SP.MODELS), "defaults": {"lane": lane, **claude}}
+
     async def spawn_options(request: Request) -> Response:
-        # what an empty lane, model or effort follows (the form says "use default (<value>)"); "" = could not be read.
-        # The project list and the three readings are asked together, so the slowest of them is the wait, not their sum
-        projects, lane, claude = await asyncio.gather(st.pages.get(), lane_default(), run_in_threadpool(SP.claude_defaults, settings.claude_dir))
-        defaults = {"lane": lane, **claude}
-        return JSONResponse({"projects": projects, "dirs": settings.page_dirs, "lanes": spawn_lanes(), "efforts": list(SP.EFFORTS),
-                             "models": list(SP.MODELS), "defaults": defaults,
+        # the project list and the readings are asked together, so the slowest of them is the wait, not their sum
+        projects, own = await asyncio.gather(st.pages.get(), choices())
+        hosts = start_hosts()
+        return JSONResponse({**({} if hosts is None else {"startHosts": hosts}),
+                             "projects": projects, "dirs": settings.page_dirs, **own,
                              "nameMax": SP.NAME_MAX, "mandateMax": SP.MANDATE_MAX, "error": st.pages.error},
                             headers={"Cache-Control": "no-store"})
 
@@ -180,6 +200,82 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
                 with contextlib.suppress(OSError):
                     mandate_file.unlink()
             return JSONResponse(payload, status_code=status)
+
+    # A START ASKED BY ANOTHER MACHINE'S PAGE (peer_guard.CHAT forwards this route and no other that makes a session).
+    # This machine checks all of it: the guard the owner, here the name, project and model. One log line per start
+    async def known_project(key: str) -> bool:
+        if any(p["key"] == key for p in await st.pages.get()):
+            return True
+        st.pages.invalidate()   # it may have been made a moment ago
+        return any(p["key"] == key for p in await st.pages.get())
+
+    async def start_post(request: Request) -> Response:
+        if is_peer(request.scope):   # the guard took the request only with an owner's address in this header
+            caller = request.headers.get(VM.USER_HEADER, "").strip().lower()
+        else:
+            caller = await run_in_threadpool(owners.email_of, request) or "-"
+        lanes = spawn_lanes()
+        shown = SP.start_shown({}, settings.page_dirs, lanes)
+
+        def done(response: Response, outcome: str) -> Response:
+            start_log.info("start time=%s caller=%s %s outcome=%s",
+                           datetime.now().astimezone().isoformat(timespec="seconds"), caller,
+                           " ".join(f"{k}={v}" for k, v in shown.items()), outcome)
+            return response
+
+        def no(status: int, error: str, code: str = "refused") -> Response:
+            body = {"ok": False, "code": code, "why": code, "error": error}
+            return done(JSONResponse(body, status_code=status), "refused")
+
+        if _cross_origin(request):
+            return no(403, "cross-origin request refused")
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return no(415, "a start takes application/json")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > SP.START_BODY_MAX:
+                return no(413, "body too large")
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
+            return no(400, "body must be JSON")
+        shown = SP.start_shown(body, settings.page_dirs, lanes)
+        req = SP.validate_start(body, settings.page_dirs, lanes)
+        if isinstance(req, tuple):
+            return no(*req)
+        if not await known_project(req.project):
+            return no(409, st.pages.error or f"no project {req.project} on this machine", "noPage")
+        if st.spawn_lock.locked():
+            return no(409, "a start is already in flight; wait for its answer", "busy")
+        async with st.spawn_lock:
+            words = SP.words_for(req.role, req.name, req.project)
+            argv = SP.argv_for(SP.resolve_cmd(settings.sala_cmd), req, None, words)
+            try:
+                rc, out, err = await SP.run(argv, SP.QUEUE_TIMEOUT)
+            except (OSError, TimeoutError) as e:
+                failed = {"ok": False, "code": "error", "why": "error", "error": f"could not run sala: {e}"}
+                return done(JSONResponse(failed, status_code=502), "error")
+        status, payload = SP.parse_result(rc, out, err, req)
+        if status != 202:
+            return no(status, payload["error"])
+        # 200, not the local form's 202: the forwarding side (front.STATUSES) reads a 202 as an answer it lost
+        return done(JSONResponse({k: payload[k] for k in ("ok", "op", "name", "project", "role")}),
+                    f"queued op={payload['op']}")
+
+    async def start_route(request: Request) -> Response:
+        if "host" in request.query_params:   # meant for another machine and not forwarded: it never starts on this one
+            return _err(404, "unknown host")
+        if request.method == "POST":
+            return await start_post(request)
+        if "op" not in request.query_params:   # what a start here may choose, for the other machine's form
+            return JSONResponse(await choices(), headers={"Cache-Control": "no-store"})
+        op = request.query_params["op"]
+        rec = await run_in_threadpool(SP.op_state, settings.sala_state_dir, op) if SP.OP_ID_RE.fullmatch(op) else None
+        if rec is None or rec.get("verb") != "spawn" or rec.get("from") != SP.FROM:   # only a start the page asked for
+            return _err(404, "no such start")
+        return JSONResponse({"op": op, "state": rec["state"], "result": rec["result"][:200]},
+                            headers={"Cache-Control": "no-store"})
 
     async def wake_post(request: Request) -> Response:
         """Waking a sleeping session from the page: the same queued operation as `sala op wake --only NAME`, asked as the owner's own act (words: he
@@ -309,5 +405,6 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         Route("/api/spawn/project-list", owned(spawn_project_list), methods=["POST"]),
         Route("/api/spawn/project-agent", owned(spawn_project_agent), methods=["POST"]),
         Route("/api/spawn", owned(spawn_post), methods=["POST"]),
+        Route("/api/start", owned(start_route), methods=["GET", "POST"]),
         Route("/api/wake", wake_post, methods=["POST"]),
     ]

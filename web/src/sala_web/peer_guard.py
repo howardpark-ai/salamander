@@ -149,6 +149,10 @@ CHAT: dict[tuple[str, str], Route] = {
     ("POST", "/api/s/{pid:int}/dialog"): Route("json", True),  # answer that question (this can grant a permission)
     ("POST", "/api/s/{pid:int}/stop"): Route("json", True),  # stop the session's running ! command
     ("POST", "/api/s/{pid:int}/send-now"): Route("json", True),  # interrupt the turn so a queued message goes in
+    # start a session with no agent role (name, project, model, lane, effort: checked in routes_spawn.py); GET: that
+    # start's state, or with no ?op= the lanes, models, efforts and defaults a start here may take
+    ("POST", "/api/start"): Route("json", True, since=2),
+    ("GET", "/api/start"): Route("json", False, since=2),
 }
 # This machine's shell session, and the full terminal of one session by its id (vmtty.py). Not in CHAT: they ask more
 # (shell_allowed, terminal_allowed), and no older release on either side knows them, so one that is asked refuses and

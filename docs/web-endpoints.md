@@ -422,6 +422,10 @@ none itself):
                                   a file under state_dir/mandates/; 202 {"op"} when queued, 409 with "code" not-listed (the
                                   REGISTER line and register command), no-page or refused (the queue's reason), 400 for a shape the backend
                                   would refuse too. The one write to sala: the form is the only way this app makes a session
+  POST /api/start                 {"name", "project", "model"?, "lane"?, "effort"?} -> a session with no agent role, nothing else accepted; the one way another
+                                  machine's page starts one here (?host=, web/docs/spec/peers.md); 200 {"op"} when queued, 409 with the reason
+  GET  /api/start                 ?op=<id> -> {"op", "state", "result"} of a start the page queued; 404 for any other operation.
+                                  With no ?op: {"lanes", "efforts", "models", "defaults": {"lane", "model", "effort"}}, this machine's own
   GET  /api/sleeping/<name>/transcript
                                   a sleeping session's conversation from its file on disk, as /api/s/<pid>/transcript gives a live one's
                                   (?n, ?before, ?around, ?after); 404 for a name that is not asleep, no messages and "path": null when its file is not found
