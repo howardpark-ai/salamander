@@ -291,7 +291,7 @@ def test_an_old_or_unread_readings_file_is_one_line_above_the_cards(served, brow
         assert browser.evaluate(LINE)["text"] == "Could not read the machine readings."
 
 
-# ---- why a card has no version or figure, and a machine with no CPU or memory part ------------------------------------
+# ---- why a card has no version or figure, and a machine with no CPU or memory part ------------------------------
 
 UNREACHED = dict.fromkeys(("online", "versions", "cpu", "mem"), "unreachable")
 
@@ -319,7 +319,8 @@ def test_a_card_says_why_it_has_no_version_or_figure():
 def tag(w, *names: str) -> None:
     lines = w.names.read_text().splitlines()
     w.names.write_text(
-        "".join(f"{x}\tactive\tsala-fleet-host,no-figures\n" if x.split("\t")[1:2] in [[n] for n in names] else x + "\n" for x in lines)
+        "".join(f"{x}\tactive\tsala-fleet-host,no-figures\n"
+                if x.split("\t")[1:2] in [[n] for n in names] else x + "\n" for x in lines)
     )
 
 
@@ -342,7 +343,8 @@ KINDS = """[...document.querySelectorAll("#mc-grid .mc-card, #mc-old-grid .mc-ca
   rows: [...c.querySelectorAll(".mc-vr")].map((r) => [...r.children].map((x) => x.textContent)),
   why: Object.fromEntries([...c.querySelectorAll("[data-why]")].map((n) => [n.dataset.why, n.textContent])),
   graphs: c.querySelectorAll("svg.mc-graph").length, block: !!c.querySelector(".mc-hl"),
-  last: (c.querySelector(".mc-last") || {}).textContent || "", readAt: (c.querySelector(".mc-readat") || {}).textContent || "" }))"""
+  last: (c.querySelector(".mc-last") || {}).textContent || "",
+  readAt: (c.querySelector(".mc-readat") || {}).textContent || "" }))"""
 
 
 def test_every_kind_of_card_on_one_page_leaves_no_version_or_figure_blank(served, browser, monkeypatch):
@@ -364,7 +366,8 @@ def test_every_kind_of_card_on_one_page_leaves_no_version_or_figure_blank(served
         open_tab(served, browser, DESKTOP)
         cards = {c["name"]: c for c in browser.evaluate(KINDS)}
         screenshot(browser, "machines-kinds-1280.png")
-    assert set(cards) == {"alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host", "phone-one", "pc-one"}
+    assert set(cards) == {"alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host",
+                          "phone-one", "pc-one"}
     for name, c in cards.items():
         shown = {r[0].replace(" code", "") for r in c["rows"] if r[1]}
         for key in ("claude", "sala"):

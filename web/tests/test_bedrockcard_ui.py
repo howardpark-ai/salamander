@@ -143,7 +143,7 @@ POP = f"{CARD} .aw-h .exp-pop"
 
 
 def test_the_phone_strip_chip_is_the_cards_name_alone(world, page, browser, fake):   # noqa: F811
-    got = drawn(browser, page())
+    drawn(browser, page())
     chips = browser.evaluate("[...document.querySelectorAll('#q-chips .q-chip')].map((n) => n.textContent)")
     assert [c for c in chips if c.startswith("Bedrock key")] == ["Bedrock key"], chips
 

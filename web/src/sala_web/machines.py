@@ -61,8 +61,9 @@ READINGS_FRESH_S) its online or offline beats every other source; an older one c
 the row of the same name (an older entry only fills a row that is missing or has no version), and its points join the
 graph, never one_per_install.
 
-A card's `why` says why it has no `claude` or `sala` version or no `figures` (the entry's own word, else `no_reading`), and `readAt` when its versions are from an
-old entry. A machine the names file tags `no-figures` has `figures` false and no health: its card has no CPU or memory part.
+A card's `why` says why it has no `claude` or `sala` version or no `figures` (the entry's own word, else `no_reading`),
+and `readAt` when its versions are from an old entry.
+A machine the names file tags `no-figures` has `figures` false and no health: its card has no CPU or memory part.
 
 The answer carries facts, not sentences: the page words them in its own language (static/machines.js). It holds no token, key or file
 path, and a failure reason has a NAME=value secret starred (schedules.redact).
@@ -742,7 +743,8 @@ def merged_readings(local: Readings | None, peers: list[dict], now: float) -> Re
     for doc in peers:
         got = parse_readings(doc, now)
         if got:
-            all_.append(replace(got, by_name={n: r for n, r in got.by_name.items() if r.read_at <= now + READINGS_FRESH_S}))
+            believed = {n: r for n, r in got.by_name.items() if r.read_at <= now + READINGS_FRESH_S}
+            all_.append(replace(got, by_name=believed))
     if not all_:
         return None
     by_name: dict[str, Reading] = {}
@@ -901,15 +903,16 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         if entry and claim is not None:
             unseen = None if claim else reading_unseen(names, entry, seen, now)
         seen_health = health(s, ordered, now, entry.points if entry else None)
+        why = missing_why(rows, seen_health is not None, entry)
         card = {"name": e.name, "online": online, "alert": bool(alerts),
                       "unseen": unseen,
                       "rows": rows, "alerts": alerts, "follow": line,
-                      "health": seen_health, "why": missing_why(rows, seen_health is not None, entry)}
+                      "health": seen_health, "why": why}
         if entry and entry.versions and not entry.fresh:
             card["readAt"] = entry.read_at   # an old reading's versions are shown with their time
         if names & unmeasured:   # the list's tag: the card has no CPU or memory part at all
             card.update(health=None, figures=False)
-            card["why"].pop("figures", None)
+            why.pop("figures", None)
         cards.append(card)
     return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards,
             "foldDays": FOLD_DAYS, "new": new_devices(s, status, listed_machines, also, known, now), **said}

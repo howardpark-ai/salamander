@@ -1039,7 +1039,6 @@ function spendOf(lane, answer) {
    colour. Off (the server's answer {on: false}, or no answer): no card at all. States: ok, pending (quiet), not_connected, cant_read. */
 const BK_LANE = "bedrock-key";
 const BK_READ_WORDS = { denied: "ov.bk.read.denied", refused: "ov.bk.read.refused", timeout: "ov.bk.read.timeout", nocli: "ov.bk.read.nocli", failed: "ov.bk.read.failed" };
-const bkTok = (n) => compact.format(n);
 /* THE AWS COUNTS BLOCK (the bedrock lane card and the key card): the tokens AWS itself counted (CloudWatch: bedrockcard.py), cache included, and
    their dollars at list prices. This week has one row for each model (In, Out, Cost); last week, this month and last month are one total each
    (tokens in and out together, and the dollars). In is the input side: input plus cache reads and writes. A model with no price shows "no price",
