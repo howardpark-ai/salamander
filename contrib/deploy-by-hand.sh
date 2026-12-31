@@ -2,10 +2,12 @@
 # contrib/deploy-by-hand.sh <app-user> <commit> <host>...
 #
 # Deploys one commit to hosts, one after another, each with the app's own deploy.sh (~<app-user>/salamander), run as that user
-# over `ssh <host> sudo -n -u <app-user>`. A host is good when deploy.sh exits 0 and GET / on the web app's socket answers 200.
+# over `ssh <host> sudo -n -u <app-user>`. A host is good when deploy.sh exits 0 and GET /sw.js on the web app's socket answers 200
+# (not /: the sign-in guard answers 401 there with no identity, and serves /sw.js without one).
 # At the first host that is not, the rest are left alone, and that host and those already moved are rolled back with
 # `deploy.sh --rollback` to the commit each was on. A host whose connection was lost is never rolled back: it is only reported.
-# Refused unless the `tests` run for the commit's push to main is green; `gh` (run in this checkout) answers that.
+# Refused unless the `tests` run for the commit's push to main is green; `gh` (run in this checkout) answers that. A push to
+# main runs no suites (the `changes` job alone), so that the tests passed rests on the merge queue.
 # One log line per host on stdout. Exit 0 when every host is good, 1 when not, 2 on a usage error.
 set -euo pipefail
 
@@ -49,7 +51,7 @@ flag=""; [ "$mode" != rollback ] || flag=--rollback
 rc=0; DEPLOY_TO="$to" ./deploy.sh $flag </dev/null >"$out" 2>&1 || rc=$?
 code=000
 for ((i = 0; i < ${DEPLOY_BY_HAND_WEB_TRIES:-30}; i++)); do
-    code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' --unix-socket "$sock" http://localhost/)" || code=000
+    code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' --unix-socket "$sock" http://localhost/sw.js)" || code=000
     [ "$code" != 200 ] || break
     sleep 1
 done
@@ -90,7 +92,7 @@ for i in "${!hosts[@]}"; do
             [ "$OLD" = "$LIVE" ] || undo=("$i" ${undo[@]+"${undo[@]}"})
             if [ "$RC" = 0 ] && [ "$CODE" = 200 ]; then result[i]="deployed"
             else
-                result[i]="failed (deploy.sh exit $RC, GET / $CODE)"; failed=1
+                result[i]="failed (deploy.sh exit $RC, GET /sw.js $CODE)"; failed=1
                 [ "$OLD" != "$LIVE" ] || result[i]+=", checkout not moved"
             fi ;;
     esac
@@ -104,7 +106,7 @@ if [ "$failed" = 1 ]; then
         live[i]=$LIVE
         if [ "$STATE" = lost ]; then result[i]="$was; connection lost during the rollback: check this host by hand"
         elif [ "$STATE" = read ] && [ "$RC" = 0 ] && [ "$CODE" = 200 ] && [ "$LIVE" = "${before[i]}" ]; then result[i]="$was; rolled back"
-        else result[i]="$was; rollback failed${CODE:+ (deploy.sh exit $RC, GET / $CODE)}: check this host by hand"
+        else result[i]="$was; rollback failed${CODE:+ (deploy.sh exit $RC, GET /sw.js $CODE)}: check this host by hand"
         fi
     done
 fi

@@ -38,7 +38,10 @@ echo "${FAKE_CI-completed success}"
 FAKE
 cat > "$T/bin/curl" <<'FAKE'
 #!/bin/bash
-if [ -e "$HOME/salamander/WEB_BROKEN" ]; then printf 500; else printf 200; fi
+# sala-web with sign-in required: no identity gets 401 on every path asked here but /sw.js
+if [ -e "$HOME/salamander/WEB_BROKEN" ]; then printf 500
+elif [ "${!#}" = http://localhost/sw.js ]; then printf 200
+else printf 401; fi
 FAKE
 chmod +x "$T/bin/"*
 
@@ -83,7 +86,7 @@ FAKE_GH_FAIL=1 run appuser "$NEW" hosta; [ "$rc" = 1 ] && [[ $out == *"could not
 echo "== a good run"
 fresh; run appuser "$NEW" hosta hostb
 [ "$rc" = 0 ] && at hosta "$NEW" && at hostb "$NEW" && [[ $(line hosta) == *": deployed; live $NEW" ]] && [ "$(grep -c deploy-by-hand <<<"$out")" = 2 ] \
-    && ok "both hosts deployed, one line each" || bad "good: rc=$rc $out"
+    && ok "both hosts deployed, one line each, though GET / answers 401 (sign-in required)" || bad "good: rc=$rc $out"
 
 echo "== the second host fails after it moved"
 fresh; touch "$HOSTS/hostb/fails"; run appuser "$NEW" hosta hostb hostc
@@ -93,7 +96,7 @@ fresh; touch "$HOSTS/hostb/fails"; run appuser "$NEW" hosta hostb hostc
 
 echo "== the web app does not answer 200"
 fresh; run appuser "$BROKEN" hosta hostb
-[ "$rc" = 1 ] && at hosta "$OLD" && [[ $(line hosta) == *"GET / 500); rolled back"* ]] && [ -z "$(calls hostb)" ] && ok "rolled back" || bad "web: rc=$rc $out"
+[ "$rc" = 1 ] && at hosta "$OLD" && [[ $(line hosta) == *"GET /sw.js 500); rolled back"* ]] && [ -z "$(calls hostb)" ] && ok "rolled back" || bad "web: rc=$rc $out"
 
 echo "== a refusal moves nothing"
 fresh; touch "$HOSTS/hostb/refuses"; run appuser "$NEW" hosta hostb
