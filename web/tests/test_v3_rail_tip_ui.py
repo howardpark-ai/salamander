@@ -116,8 +116,10 @@ def test_the_terminal_pages_rail_shows_the_names(served, browser, monkeypatch, s
     browser.send("Emulation.setDeviceMetricsOverride", {"width": DESKTOP[0], "height": DESKTOP[1], "deviceScaleFactor": 1, "mobile": False})
     browser.send("Page.navigate", {"url": served["url"] + "/terminal?arg=demo"})
     assert wait_for(browser, "document.readyState === 'complete' && !!window.SalaRailTip", 30.0), "the terminal page did not load"
-    entries = browser.evaluate("[...document.querySelectorAll('#term-rail a')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getAttribute('aria-label')])")
-    assert [i for i, _ in entries] == ["term-go-search", "term-go-chat", "term-go-jobs", "term-go-machines", "term-go-usage"], entries   # no Agents: an admin has Usage
+    drawn = "[...document.querySelectorAll('#term-rail a')].filter((a) => a.getClientRects().length)"
+    entries = browser.evaluate(drawn + ".map((a) => [a.id, a.getAttribute('aria-label')])")
+    # no Agents entry: an admin has Usage in its place
+    assert [i for i, _ in entries] == [f"term-go-{n}" for n in ("search", "chat", "jobs", "machines", "usage")], entries
     for element_id, name in entries:
         hover(browser, *box(browser, element_id))
         check(browser, element_id, name, "term-rail")

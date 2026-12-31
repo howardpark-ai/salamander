@@ -66,8 +66,13 @@ def settle(browser, expr: str, what: str, ms: int = 15000):
 
 # (name, address, a condition that says the page is drawn, the selector of its content column or None)
 PAGES = [
-    ("usage", "usage", "document.querySelector('#overview-pane').dataset.tab === 'usage' && !!document.querySelector('#us-views button')", "#overview-pane .sp"),
-    ("agents", "agents", "document.querySelectorAll('#sp-table tbody tr').length > 0 && getComputedStyle(document.querySelector('#overview-pane')).display !== 'none'", "#overview-pane .sp"),
+    ("usage", "usage",
+     "document.querySelector('#overview-pane').dataset.tab === 'usage' && !!document.querySelector('#us-views button')",
+     "#overview-pane .sp"),
+    ("agents", "agents",
+     "document.querySelectorAll('#sp-table tbody tr').length > 0"
+     " && getComputedStyle(document.querySelector('#overview-pane')).display !== 'none'",
+     "#overview-pane .sp"),
     ("machines", "machines", "document.querySelector('#overview-pane').dataset.tab === 'machines' && document.querySelector('#mc-reload')", "#overview-pane .sp"),
     ("chat", f"s/{NAME}", "document.querySelectorAll('#chat .msg').length > 0", "#chat"),
     ("search", "search?q=zebra&hours=24", "document.querySelectorAll('#se-hits .se-hit').length > 0", "#search-pane .se-page"),
