@@ -9,7 +9,8 @@ RULE = "─" * 60
 BLOCK = "▔" * 60     # what Claude Code 2.1.358 draws over a command's window
 ESC = "\u00b7 esc to cancel"
 
-AUTO_MODE = (FIX / "capture-window-auto-mode-setup.txt").read_text()
+# its ESC bytes are written \x1b in the file, so that a diff of it can be read
+AUTO_MODE = (FIX / "capture-window-auto-mode-setup.txt").read_text().replace("\\x1b", "\x1b")
 AUTO_TITLE = "Teach auto mode about your environment?"
 # the same window at another width, under a plain rule
 AUTO_MODE_PLAIN = f"""● Done.
