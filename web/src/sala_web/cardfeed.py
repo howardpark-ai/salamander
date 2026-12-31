@@ -100,12 +100,12 @@ def _plain(entry: dict) -> dict:
     return out
 
 
-def _job(row: dict, records: dict) -> dict:
-    last, nxt, lane = row.get("last") or {}, row.get("next") or {}, row.get("lane")
-    theirs = records.get(row.get("name"), [])
+def _job(job: dict, records: dict) -> dict:
+    last, nxt, lane = job.get("last") or {}, job.get("next") or {}, job.get("lane")
+    theirs = records.get(job.get("name"), [])
     result = last.get("result")
-    return {**row, "lane": lane, "schedule": row.get("schedule"), "next": nxt.get("epoch"),
-            "stale": bool(row.get("stale")),
+    return {**job, "lane": lane, "schedule": job.get("schedule"), "next": nxt.get("epoch"),
+            "stale": bool(job.get("stale")),
             "result":(result if result in CF.RESULTS else "unknown") if last else None, "lastRun": last.get("epoch"),
             "view": JR.view_of(theirs), "tab": JR.tab_of(theirs)}
 
@@ -116,8 +116,8 @@ def _jobs(reading, settings, sources, records) -> dict | None:
     if reading.get("pending"):
         return None
     by: dict[str, list[dict]] = {}
-    for r in records.get()[1]:
-        by.setdefault(r["name"], []).append(r)
+    for j in records.get()[1]:
+        by.setdefault(j["name"], []).append(j)
     mine = JB.job_rows(reading, settings.sala_state_dir, JB.machine_name(), epochs=True)
     takes = PG.jobs_on() and bool(PG.owners_named())   # no address may press: then no button is offered
     rows = [_job(r, by) for r in mine]
@@ -265,8 +265,8 @@ class Feed:
     def taker(self, job: str, machine: str | None) -> tuple[str, str] | None:
         """(the peer, its own name for itself) of the fed row `job` on `machine` that takes a press, or None."""
         fed = self.jobs()
-        return next(((r["peer"], r["there"]) for r in (fed[1] if fed else [])
-                     if r.get("peer") and r["name"] == job and r["machine"] == machine), None)
+        return next(((j["peer"], j["there"]) for j in (fed[1] if fed else [])
+                     if j.get("peer") and j["name"] == job and j["machine"] == machine), None)
 
     def jobs(self) -> tuple[list[dict], list[dict], bool] | None:
         """(machines, rows, whether a fetch runs) of the fed jobs, or None when this machine reads its own way. A peer

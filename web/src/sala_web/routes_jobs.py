@@ -146,7 +146,7 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     # ── this machine's own jobs, asked by another one's page (peer_guard.py JOBS let the request in) ──
     def own_row(reading: dict, name: str) -> dict | None:
         rows = JB.job_rows(reading, settings.sala_state_dir, JB.machine_name())
-        return next((r for r in rows if r["name"] == name), None)
+        return next((j for j in rows if j["name"] == name), None)
 
     async def peer_body(request: Request, allowed: set[str]) -> dict | Response:
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
