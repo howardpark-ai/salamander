@@ -1,6 +1,7 @@
-"""The app's unsigned update check through a member VM's Caddy listener (contrib/member/Caddyfile): the board's relay sends them with the proxy
-key and no identity, so they pass its forward_auth, marked as the key door, where sala-web still demands the key. Skipped where no `caddy`
-is installed (SALA_CADDY names another one). All values are invented."""
+"""The app's unsigned update check through a member VM's Caddy listener (contrib/member/Caddyfile).
+The board's relay sends them with the proxy key and no identity, so they pass its forward_auth,
+marked as the key door, where sala-web still demands the key. Skipped where no `caddy` is installed
+(SALA_CADDY names another one). All values are invented."""
 
 from __future__ import annotations
 
@@ -44,20 +45,23 @@ def front(tmp_path, monkeypatch, certificate):
     update = tmp_path / "state" / "app-update"
     update.mkdir(parents=True)
     (update / "app.apk").write_bytes(b"apk")
-    (update / "latest.json").write_text(json.dumps({"versionCode": 1, "versionName": "1", "size": 3, "sha256": hashlib.sha256(b"apk").hexdigest()}))
+    latest = {"versionCode": 1, "versionName": "1", "size": 3, "sha256": hashlib.sha256(b"apk").hexdigest()}
+    (update / "latest.json").write_text(json.dumps(latest))
     (tmp_path / "claude" / "sessions").mkdir(parents=True)
     (tmp_path / "claude" / "projects").mkdir()
     with tempfile.TemporaryDirectory(prefix="sala-ad-") as run:      # a unix socket's path must be short
         lock = os.open(run, os.O_RDONLY)
         fcntl.flock(lock, fcntl.LOCK_SH)
         os.mkdir(f"{run}/sala-web")
-        app = create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=tmp_path / "claude",
-                                  tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"]))
+        app = create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state",
+                                  claude_dir=tmp_path / "claude", tmux_socket_name="salaweb-pytest-unused",
+                                  roles_cmd=["false"]))
         seen: list[tuple[str, str, list[str]]] = []
 
         async def recorded(scope, receive, send):
             if scope["type"] == "http":
-                seen.append((scope["method"], scope["path"], [v.decode() for k, v in scope["headers"] if k == b"x-sala-door"]))
+                doors = [v.decode() for k, v in scope["headers"] if k == b"x-sala-door"]
+                seen.append((scope["method"], scope["path"], doors))
             await app(scope, receive, send)
 
         srv = uvicorn.Server(uvicorn.Config(recorded, uds=f"{run}/sala-web/sala-web.sock", log_level="warning"))
@@ -68,11 +72,14 @@ def front(tmp_path, monkeypatch, certificate):
             text = CADDYFILE.read_text()
             head, rest = text.split("# >>> peer >>>")
             text = head + rest.split("# <<< peer <<<")[1]
-            for k, v in (("PORT", port), ("LISTEN", "127.0.0.1"), ("CERT", certificate[0]), ("TLSKEY", certificate[1]), ("CONF", tmp_path)):
+            subs = (("PORT", port), ("LISTEN", "127.0.0.1"), ("CERT", certificate[0]),
+                    ("TLSKEY", certificate[1]), ("CONF", tmp_path))
+            for k, v in subs:
                 text = text.replace(f"@{k}@", str(v))
             (tmp_path / "Caddyfile").write_text(text)
             env = {**os.environ, "XDG_RUNTIME_DIR": run, "HOME": str(tmp_path),
-                   "SALA_TEST_UPDATE": "latest", "XDG_DATA_HOME": str(tmp_path / "data"), "XDG_CONFIG_HOME": str(tmp_path / "config")}
+                   "SALA_TEST_UPDATE": "latest", "XDG_DATA_HOME": str(tmp_path / "data"),
+                   "XDG_CONFIG_HOME": str(tmp_path / "config")}
             caddy = subprocess.Popen([CADDY, "run", "--config", str(tmp_path / "Caddyfile"), "--adapter", "caddyfile"],
                                      env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for _ in range(200):
@@ -103,7 +110,9 @@ def test_the_update_check_passes_with_the_key_and_no_identity(front):
         assert seen[-1] == ("GET", path, ["key"])
 
 
-@pytest.mark.parametrize("sent", [{}, {"X-Stackshot-Proxy-Key": "wrong"}, {"X-Sala-Door": "app"}], ids=["none", "wrong", "claims-app-door"])
+@pytest.mark.parametrize(
+    "sent", [{}, {"X-Stackshot-Proxy-Key": "wrong"}, {"X-Sala-Door": "app"}], ids=["none", "wrong", "claims-app-door"]
+)
 def test_without_the_key_sala_refuses_it(front, sent):
     c, seen = front
     for path in GETS:
@@ -122,9 +131,10 @@ def test_a_relays_key_mark_on_another_path_still_arrives(front):
 
 def test_nothing_else_is_passed_without_an_identity(front):
     c, seen = front
-    others = [("POST", "/app-update/latest"), ("HEAD", "/app-update/latest"), ("GET", "/APP-UPDATE/latest"), ("GET", "/app-update/Latest"),
-              ("GET", "/app-update/latest/"), ("GET", "//app-update/latest"), ("GET", "/app-update//latest"),
-              ("GET", "/app-update/latest/../../api/sessions"), ("GET", "/api/sessions"), ("POST", "/app-signin/pickup")]
+    others = [("POST", "/app-update/latest"), ("HEAD", "/app-update/latest"), ("GET", "/APP-UPDATE/latest"),
+              ("GET", "/app-update/Latest"), ("GET", "/app-update/latest/"), ("GET", "//app-update/latest"),
+              ("GET", "/app-update//latest"), ("GET", "/app-update/latest/../../api/sessions"),
+              ("GET", "/api/sessions"), ("POST", "/app-signin/pickup")]
     for method, path in others:
         before = len(seen)
         r = c.request(method, httpx2.URL(f"{c.base_url}".rstrip("/") + path), headers=KEY)
@@ -134,15 +144,18 @@ def test_nothing_else_is_passed_without_an_identity(front):
 
 
 def test_a_path_that_only_becomes_an_update_path_is_still_asked(front):
-    """Braces and dots sent percent-encoded: a matcher that expands or cleans the decoded path would pass these unasked."""
+    """Braces and dots sent percent-encoded: a matcher that expands or cleans the decoded path
+    would pass these unasked."""
     c, seen = front
-    paths = ["/app-update/latest%7Bx%7D", "/app-update/apk%7Bx%7D", "/app-update/%7Benv.HOME%7D", "/app-update/%7Benv.SALA_TEST_UPDATE%7D",
-             "/app-update/%2e%2e/app-update/latest", "/app-update/x/%2e%2e/apk"]
+    paths = ["/app-update/latest%7Bx%7D", "/app-update/apk%7Bx%7D", "/app-update/%7Benv.HOME%7D",
+             "/app-update/%7Benv.SALA_TEST_UPDATE%7D", "/app-update/%2e%2e/app-update/latest",
+             "/app-update/x/%2e%2e/apk"]
     tls = ssl.create_default_context()
     tls.check_hostname, tls.verify_mode = False, ssl.CERT_NONE
     for path in paths:
         before = len(seen)
-        head = f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n" + "".join(f"{k}: {v}\r\n" for k, v in KEY.items())
+        head = f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+        head += "".join(f"{k}: {v}\r\n" for k, v in KEY.items())
         # a raw socket: a client would rewrite the path
         with socket.create_connection((c.base_url.host, c.base_url.port), 20) as raw, tls.wrap_socket(raw) as s:
             s.sendall((head + "\r\n").encode())
