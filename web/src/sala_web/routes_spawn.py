@@ -62,15 +62,18 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
             return ""
         return LN.default_of(out) if rc == 0 else ""
 
+    async def choices() -> dict:
+        """This machine's lanes, efforts and models, and what an empty one follows (the form says "use default (<value>)";
+        "" = could not be read)."""
+        lane, claude = await asyncio.gather(lane_default(), run_in_threadpool(SP.claude_defaults, settings.claude_dir))
+        return {"lanes": spawn_lanes(), "efforts": list(SP.EFFORTS), "models": list(SP.MODELS), "defaults": {"lane": lane, **claude}}
+
     async def spawn_options(request: Request) -> Response:
-        # what an empty lane, model or effort follows (the form says "use default (<value>)"); "" = could not be read.
-        # The project list and the three readings are asked together, so the slowest of them is the wait, not their sum
-        projects, lane, claude = await asyncio.gather(st.pages.get(), lane_default(), run_in_threadpool(SP.claude_defaults, settings.claude_dir))
-        defaults = {"lane": lane, **claude}
+        # the project list and the readings are asked together, so the slowest of them is the wait, not their sum
+        projects, own = await asyncio.gather(st.pages.get(), choices())
         hosts = start_hosts()
         return JSONResponse({**({} if hosts is None else {"startHosts": hosts}),
-                             "projects": projects, "dirs": settings.page_dirs, "lanes": spawn_lanes(), "efforts": list(SP.EFFORTS),
-                             "models": list(SP.MODELS), "defaults": defaults,
+                             "projects": projects, "dirs": settings.page_dirs, **own,
                              "nameMax": SP.NAME_MAX, "mandateMax": SP.MANDATE_MAX, "error": st.pages.error},
                             headers={"Cache-Control": "no-store"})
 
@@ -201,12 +204,13 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
             caller = request.headers.get(VM.USER_HEADER, "").strip().lower()
         else:
             caller = await run_in_threadpool(owners.email_of, request) or "-"
-        shown = SP.start_shown({}, settings.page_dirs)
+        lanes = spawn_lanes()
+        shown = SP.start_shown({}, settings.page_dirs, lanes)
 
         def done(response: Response, outcome: str) -> Response:
-            start_log.info("start time=%s caller=%s name=%s project=%s model=%s outcome=%s",
-                           datetime.now().astimezone().isoformat(timespec="seconds"), caller, shown["name"],
-                           shown["project"], shown["model"], outcome)
+            start_log.info("start time=%s caller=%s %s outcome=%s",
+                           datetime.now().astimezone().isoformat(timespec="seconds"), caller,
+                           " ".join(f"{k}={v}" for k, v in shown.items()), outcome)
             return response
 
         def no(status: int, error: str, code: str = "refused") -> Response:
@@ -226,8 +230,8 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
             body = json.loads(raw)
         except (ValueError, RecursionError):
             return no(400, "body must be JSON")
-        shown = SP.start_shown(body, settings.page_dirs)
-        req = SP.validate_start(body, settings.page_dirs)
+        shown = SP.start_shown(body, settings.page_dirs, lanes)
+        req = SP.validate_start(body, settings.page_dirs, lanes)
         if isinstance(req, tuple):
             return no(*req)
         if not await known_project(req.project):
@@ -254,7 +258,9 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
             return _err(404, "unknown host")
         if request.method == "POST":
             return await start_post(request)
-        op = request.query_params.get("op") or ""
+        if "op" not in request.query_params:   # what a start here may choose, for the other machine's form
+            return JSONResponse(await choices(), headers={"Cache-Control": "no-store"})
+        op = request.query_params["op"]
         rec = await run_in_threadpool(SP.op_state, settings.sala_state_dir, op) if SP.OP_ID_RE.fullmatch(op) else None
         if rec is None or rec.get("verb") != "spawn" or rec.get("from") != SP.FROM:   # only a start the page asked for
             return _err(404, "no such start")

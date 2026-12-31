@@ -480,35 +480,39 @@ def _validate_side(s: dict, project: str, name: str, item: str, fork_of: str, ag
 
 # ── a start asked by another machine's page (routes_spawn.py, POST /api/start) ──
 START_BODY_MAX = 1024
-START_FIELDS = ("name", "project", "model")
+START_FIELDS = ("name", "project", "model", "lane", "effort")
 
 
-def start_shown(body: object, dirs: list[str]) -> dict[str, str]:
+def start_shown(body: object, dirs: list[str], lanes: list[str]) -> dict[str, str]:
     """Each START_FIELDS value that has its own shape, else "-": the only words of a request that go into the log."""
     got = body if isinstance(body, dict) else {}
-    name, project, model = (v if isinstance(v := got.get(k), str) else "" for k in START_FIELDS)
+    name, project, model, lane, effort = (v if isinstance(v := got.get(k), str) else "" for k in START_FIELDS)
     return {"name": name if name_ok(name) else "-",
             "project": project if project == project.strip() and page_key_ok(project, dirs) else "-",
-            "model": model if model in MODELS else "-"}
+            "model": model if model in MODELS else "-",
+            "lane": lane if lane in lanes else "-",
+            "effort": effort if effort in EFFORTS else "-"}
 
 
-def validate_start(body: object, dirs: list[str]) -> SpawnRequest | tuple[int, str]:
-    """The fixed verb's three fields, each exactly as sent: a session with no agent role, and nothing else can be asked
-    (no mandate, lane, effort, folder or flag). Whether the project exists is the caller's check."""
+def validate_start(body: object, dirs: list[str], lanes: list[str]) -> SpawnRequest | tuple[int, str]:
+    """The fixed verb's fields, each exactly as sent: a session with no agent role, and nothing else can be asked
+    (no mandate, folder or flag). `lanes` are this machine's own. Whether the project exists is the caller's check."""
     fields = f"a start takes {', '.join(START_FIELDS)} and nothing else, each a string"
     if not isinstance(body, dict) or set(body) - set(START_FIELDS):
         return 400, fields
     if not all(isinstance(v, str) for v in body.values()):
         return 400, fields
-    shown = start_shown(body, dirs)
+    shown = start_shown(body, dirs, lanes)
     if shown["name"] == "-":
         rule = "lowercase letters, digits and dashes, no dash at either end"
         return 400, f"name must be {rule}, at most {NAME_MAX} characters"
     if shown["project"] == "-":
         return 400, "project must be a page key"
-    if body.get("model") and shown["model"] == "-":
-        return 400, f"model must be one of {', '.join(MODELS)}"
-    return SpawnRequest(body["project"], "none", body["name"], model=body.get("model", ""))
+    for field, choices in (("model", MODELS), ("lane", lanes), ("effort", EFFORTS)):
+        if body.get(field) and shown[field] == "-":
+            return 400, f"{field} must be one of {', '.join(choices)}"
+    return SpawnRequest(body["project"], "none", body["name"], lane=body.get("lane", ""), model=body.get("model", ""),
+                        effort=body.get("effort", ""))
 
 
 # ── sala ─────────────────────────────────────────────────────────────────────

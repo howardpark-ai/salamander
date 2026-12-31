@@ -2007,7 +2007,7 @@ const NS_ALL = "all";                                     // the last chip: ever
 const ns = { dups: new Set(), options: null, optionsAt: 0, scopes: [], scope: null, listed: {}, listedAt: {}, hiddenRows: [], hiddenScope: "",
              listError: null, loading: false, listSeq: 0, qTimer: null, picked: null, pickedNew: false, nameEdited: false, suggestSeq: 0,
              pending: false, result: null, track: null, tick: null, open: false, from: null, done: new Set(), refs: new Map(), folded: false,
-             afterCreate: false };   // afterCreate: the name was emptied once the created session showed in the list; reading the project list again does not suggest another
+             afterCreate: false, hostOptions: {} };   // hostOptions: the choices each machine a start goes to sent (nsLoadHost). afterCreate: the name was emptied once the created session showed in the list; reading the project list again does not suggest another
 const nsEl = {
   pane: $("#new-pane"), btn: $("#side-new"), form: $("#ns-form"),
   scopes: $("#ns-scopes"), filter: $("#ns-filter"), list: $("#ns-projects"), picked: $("#ns-picked"), name: $("#ns-name"),
@@ -2019,16 +2019,29 @@ const NS_OTHER = "__other";   // the model choice that opens the id box
 // the machines a start goes to instead of this one (options.startHosts, only where the server names them); null: here
 const nsHosts = () => (ns.options && ns.options.startHosts) || null;
 const nsHost = () => { const h = nsHosts(); return !h ? "" : h.length === 1 ? h[0].name : $("#ns-host").value; };
-// there a start takes name, project and model alone: what else the form offers is hidden, and the role is no agent role
+// there a start takes name, project, lane, model and effort: what else the form offers is hidden, and the role is no
+// agent role
 const nsFillHosts = () => {
   const hosts = nsHosts(), sel = $("#ns-host"), keep = sel.value;
-  for (const x of [$(".ns-role"), nsEl.mandate.closest(".ns-field"), nsEl.lane.closest("label"), nsEl.effort.closest("label")]) x.hidden = !!hosts;
+  for (const x of [$(".ns-role"), nsEl.mandate.closest(".ns-field")]) x.hidden = !!hosts;
   $("#ns-host-field").hidden = !hosts || hosts.length === 1;
   sel.replaceChildren(el("option", { value: "", text: tl(hosts && !hosts.length ? "app.ns.noHost" : "ui.ns.hostPick") }),
     ...(hosts || []).map((h) => el("option", { value: h.name, text: h.tag })));
   sel.value = (hosts || []).some((h) => h.name === keep) ? keep : "";
 };
-$("#ns-host").addEventListener("change", () => nsValidate());
+$("#ns-host").addEventListener("change", () => { nsFillFixed(); nsValidate(); nsLoadHost(); });
+// the picked machine's own lanes, models, efforts and defaults; what was last heard stays until it answers again
+async function nsLoadHost() {
+  const host = nsHost();
+  if (!host) return;
+  try {
+    const r = await apiFetch(SalaHost.on("api/start", host), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    ns.hostOptions[host] = await r.json();
+  } catch { return; }
+  nsFillFixed();
+  nsValidate();
+}
 // the model the form sends: the choice, or the id typed under "other…"; "" = use the default
 const nsModelValue = () => (nsEl.model.value === NS_OTHER ? nsEl.modelOther.value.trim() : nsEl.model.value);
 /* The project list's height: six rows by default, dragged taller from its lower right corner (CSS resize: vertical). The
@@ -2084,16 +2097,19 @@ async function nsLoadOptions(force = false) {
   }
   nsFillFixed();
   nsValidate();
+  nsLoadHost();
   return ns.options;
 }
 // the lanes, models and efforts, from the options; what was picked stays picked when it is still offered. The first choice of
 // each is "use default (<what it is now>)": the value a session with nothing chosen follows (the options' `defaults`: sala's
-// default lane, settings.json's model and effort), and "use default" alone when the server could not read it.
+// default lane, settings.json's model and effort), and "use default" alone when the server could not read it. A start in
+// another machine takes all of these from that machine (nsLoadHost), never from this one.
 function nsDefaultLabel(value, label) {
   return value ? tl("app.ns.useDefaultOf", { value: label ? label(value) : value }) : tl("ui.ns.useDefault");
 }
 function nsFillFixed() {
-  const o = ns.options, d = o.startHosts ? {} : o.defaults || {};   // this machine's defaults say nothing of another's
+  nsFillHosts();   // first: it says which machine's choices these are
+  const o = nsHosts() ? ns.hostOptions[nsHost()] || {} : ns.options, d = o.defaults || {};
   const fill = (sel, values, dflt, label, extra) => {
     const keep = sel.value;
     sel.replaceChildren(el("option", { value: "", text: nsDefaultLabel(dflt, label) }), ...values.map((v) => el("option", { value: v, text: label ? label(v) : v })), ...(extra || []));
@@ -2103,8 +2119,7 @@ function nsFillFixed() {
   fill(nsEl.model, o.models || [], d.model, null, o.startHosts ? null : [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
   fill(nsEl.effort, o.efforts || [], d.effort);
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
-  nsEl.name.maxLength = o.nameMax || 48;
-  nsFillHosts();
+  nsEl.name.maxLength = ns.options.nameMax || 48;
 }
 
 // ── the scope and the project box ───────────────────────────────────────────
@@ -2436,7 +2451,7 @@ async function nsSubmit(e) {
   const host = nsHost();
   const body = host ? { name } : { role, name };
   if (!host && mandate.trim()) body.mandate = mandate;
-  for (const [k, v] of [["lane", host ? "" : nsEl.lane.value.trim()], ["model", nsModelValue()], ["effort", host ? "" : nsEl.effort.value.trim()]]) if (v) body[k] = v;
+  for (const [k, v] of [["lane", nsEl.lane.value.trim()], ["model", nsModelValue()], ["effort", nsEl.effort.value.trim()]]) if (v) body[k] = v;
   ns.pending = true;
   nsEl.pending.hidden = false;
   nsValidate();

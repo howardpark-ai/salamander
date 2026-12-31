@@ -1,18 +1,21 @@
 """Starting a session in a VM from a page whose machine has none (web/docs/spec/peers.md, *Starting a session
-there*): one verb, POST /api/start, forwarded to the VM, which checks the name, the project and the model itself and
-queues the start with a fake `sala` here. All values are invented."""
+there*): one verb, POST /api/start, forwarded to the VM, which checks the name, the project, the model, the lane and the
+effort itself and queues the start with a fake `sala` here; GET /api/start says what the VM offers. All values are
+invented."""
 
 from __future__ import annotations
 
 import json
 import logging
 import sys
+import time
 
 import httpx2
 import pytest
 from starlette.testclient import TestClient
 
-from helpers_new_session import OP, click, open_form, pick, sala, set_value, wait_state  # noqa: F401  (fixtures)
+from helpers_new_session import (  # noqa: F401  (fixtures)
+    OP, ROWS_LOADED, click, open_page, pick, sala, set_scope, set_value, wait_for, wait_state)
 from sala_web import vmhosts as VM
 from test_front import configure, serving
 from test_peers import ADDRESS, KEYED, OTHER, SID, certificate, clean, make_app  # noqa: F401  (fixtures)
@@ -23,7 +26,9 @@ FAKE_SALA = """#!{python}
 import json, sys
 with open({seen!r}, "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
-if sys.argv[1:3] == ["op", "spawn"]:
+if sys.argv[1:] == ["lane", "--json"]:
+    print(json.dumps({{"default": "subscription-2", "lanes": []}}))
+elif sys.argv[1:3] == ["op", "spawn"]:
     if sys.argv[3] == "taken":
         print("sala: 'taken' is running already", file=sys.stderr)
         sys.exit(1)
@@ -48,6 +53,13 @@ def vm_setup(tmp_path, monkeypatch):
     return seen
 
 
+def vm_own_settings(tmp_path):
+    """The VM's defaults and its record of a dormant lane: the page's machine has neither."""
+    (tmp_path / "vm" / "claude" / "settings.json").write_text('{"model": "sonnet", "effortLevel": "low"}')
+    (tmp_path / "vm" / "sala").mkdir(exist_ok=True)
+    (tmp_path / "vm" / "sala" / "lane-state.tsv").write_text("bedrock\tdormant\tno seat\t2026-01-01T00:00:00Z\n")
+
+
 def calls(seen) -> list[list[str]]:
     return [json.loads(x) for x in seen.read_text().splitlines()] if seen.exists() else []
 
@@ -63,6 +75,7 @@ def two(tmp_path, monkeypatch, certificate, vm_setup):
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     there = make_app(tmp_path / "vm", [(SID, "words on a")])
     here = make_app(tmp_path / "here", [])
+    vm_own_settings(tmp_path)
     with serving(there, certificate) as url:
         configure(tmp_path, monkeypatch, certificate, vm_a=url)
         with TestClient(here, base_url="https://testserver", headers={HEADER: ADDRESS}) as client:
@@ -107,7 +120,9 @@ def test_no_model_means_the_vm_s_own_default(two):
     {"name": "-x"}, {"name": "a b"}, {"name": "demo-one\n"}, {"name": "x;id"}, {"name": "a" * 49}, {"name": 5},
     {"project": "projects/nothing"}, {"project": "../demo"}, {"project": "projects/demo\n"},
     {"model": "gpt"}, {"model": "--cwd"}, {"model": "claude-opus-5"},
-    {"mandate": "do this"}, {"cwd": "/"}, {"role": "back"}, {"lane": "x"}, {"effort": "max"},
+    {"mandate": "do this"}, {"cwd": "/"}, {"role": "back"},
+    {"lane": "x"}, {"lane": "--cwd"}, {"lane": "api\n"}, {"lane": "max"}, {"lane": "bedrock"}, {"lane": 5},
+    {"effort": "ultra"}, {"effort": "--cwd"}, {"effort": "max "}, {"effort": None},
 ], ids=repr)
 def test_the_vm_refuses_anything_else_and_starts_nothing(two, caplog, change):
     _, url, seen = two
@@ -119,6 +134,40 @@ def test_the_vm_refuses_anything_else_and_starts_nothing(two, caplog, change):
     assert "outcome=refused" in line
     for free in ("do this", "--cwd", "x;id", "a b", "../demo", "gpt"):
         assert free not in line
+
+
+def test_the_lane_and_effort_reach_sala_as_its_own_options(two, caplog):
+    client, _, seen = two
+    caplog.set_level(logging.INFO)
+    assert post(client, {**OK, "lane": "api", "effort": "max"}).status_code == 200
+    [argv] = spawns(seen)
+    assert argv[:-1] == ["op", "spawn", "demo-one", "--project", "projects/demo", "--role", "none", "--lane", "api",
+                         "--model", "opus", "--effort", "max", "--from", "sala-web", "--words"]
+    [line] = start_lines(caplog)
+    assert "lane=api effort=max " in line
+
+
+def test_no_lane_or_effort_means_the_vm_s_own(two):
+    client, _, seen = two
+    assert post(client, {**OK, "lane": "", "effort": ""}).status_code == 200
+    assert not {"--lane", "--effort"} & set(spawns(seen)[0])
+
+
+def test_the_choices_and_defaults_are_the_vm_s(two, tmp_path):
+    client, url, seen = two
+    (tmp_path / "here" / "claude" / "settings.json").write_text('{"model": "haiku", "effortLevel": "high"}')
+    r = client.get("/api/start?host=vm-a")
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert set(got) == {"lanes", "efforts", "models", "defaults"}
+    assert got["defaults"] == {"lane": "subscription-2", "model": "sonnet", "effort": "low"}
+    assert "subscription-1" in got["lanes"] and "bedrock" not in got["lanes"]
+    assert got["efforts"] == ["low", "medium", "high", "xhigh", "max"]
+    assert got["models"] == ["opus", "sonnet", "haiku", "fable"]
+    assert not spawns(seen)
+    with httpx2.Client(base_url=url, verify=False) as vm:
+        assert vm.get("/api/start", headers={**KEYED, "X-Sala-Peer-User": OTHER}).status_code == 403
+    assert client.get("/api/start?host=vm-a", headers={HEADER: OTHER}).status_code == 403
 
 
 def test_sala_s_refusal_reaches_the_page(two, caplog):
@@ -186,26 +235,44 @@ def test_the_form_starts_in_the_picked_machine(tmp_path, monkeypatch, certificat
     monkeypatch.setenv("SALA_OWNER_EMAILS", ADDRESS)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     there = make_app(tmp_path / "vm", [(SID, "words on a")])
+    vm_own_settings(tmp_path)
+    sala.lane_default("subscription-2")
     with serving(there, certificate) as url:
         configure(tmp_path, monkeypatch, certificate, vm_a=url, vm_b=url)
         monkeypatch.setenv("SALA_START_HOSTS", "vm-a,vm-b")
         browser.send("Network.enable")
         browser.send("Network.setExtraHTTPHeaders", {"headers": {HEADER: ADDRESS}})
-        open_form(browser, served, scope="example")
+        # not open_form: with two machines and none picked there is no lane list to wait for
+        open_page(browser, served, 1280, 800)
+        click(browser, "#side-new")
+        assert wait_for(browser, ROWS_LOADED, 10.0)
+        set_scope(browser, "example")
         shown = ("['.ns-role', '#ns-mandate', '#ns-lane', '#ns-effort', '#ns-host']"
                  ".map((s) => document.querySelector(s).getClientRects().length > 0)")
         browser.evaluate("document.querySelector('#ns-form details').open = true; ''")
-        assert browser.evaluate(shown) == [False, False, False, False, True]
+        assert browser.evaluate(shown) == [False, False, True, True, True]
         pick(browser, "projects/demo")
         set_value(browser, "#ns-name", "demo-one")
         assert browser.evaluate("document.querySelector('#ns-submit').disabled") is True   # two: a person picks
         browser.evaluate("const h = document.querySelector('#ns-host'); h.value = 'vm-b'; "
                          "h.dispatchEvent(new Event('change')); ''")
+        # what "use default" stands for is what the picked machine follows
+        labels = ("['#ns-lane', '#ns-model', '#ns-effort']"
+                  ".map((s) => document.querySelector(s).options[0].textContent).join(' | ')")
+        deadline = time.monotonic() + 10
+        while "sonnet" not in browser.evaluate(labels) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        lane, model, effort = browser.evaluate(labels).split(" | ")
+        assert "sonnet" in model and "low" in effort and lane != effort, (lane, model, effort)
+        assert browser.evaluate("[...document.querySelector('#ns-lane').options].map((o) => o.value)"
+                                ".includes('bedrock')") is False
+        browser.evaluate("document.querySelector('#ns-lane').value = 'subscription-1'; "
+                         "document.querySelector('#ns-effort').value = 'high'; ''")
         click(browser, "#ns-submit")
         wait_state(browser, "demo-one@vm-b: queued")
         [argv] = [r["argv"] for r in sala.spawns()]
         assert argv[:-1] == ["op", "spawn", "demo-one", "--project", "projects/demo", "--role", "none",
-                             "--from", "sala-web", "--words"]
+                             "--lane", "subscription-1", "--effort", "high", "--from", "sala-web", "--words"]
         ops = tmp_path / "vm" / "sala" / "ops"   # the state folder of the machine that runs the start
         ops.mkdir(parents=True)
         (ops / f"{OP}.op").write_text("verb=spawn\nstate=stuck\nresult=no lane\nfrom=sala-web\n")
