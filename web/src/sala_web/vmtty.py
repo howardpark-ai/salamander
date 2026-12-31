@@ -12,6 +12,8 @@ Their two sides:
          /vm-shell/token (a one-use token, which ttyd's page sends as AuthToken) and WS /vm-shell/ws (the relay); for a
          session the same three under /vm-term/{host}/{sid}/. Only for the signed-in admin whose address
          SALA_PEER_ADMIN_EMAIL names here too (shelllink.admin), asked at each of them.
+         Wherever signin_gate.close_terminals ends this server's web terminals it ends these relays too, and no token or
+         socket from before that opens one.
 
 None of these is a route of the app's. Door answers them only while they are switched on and asked by the right caller;
 anything else goes on into the app, which answers it as it answers any address it does not know."""
@@ -52,6 +54,7 @@ from .peer_guard import (
     key_matches,
     linked_terminal,
 )
+from .signin_gate import Relayed, Relays
 
 log = logging.getLogger("sala_web.vmtty")
 
@@ -92,7 +95,8 @@ document.execCommand = (name, ...rest) => {
 
 class Tickets:
     """One-use tokens for a terminal's socket, kept as appgoogle.AppGoogle keeps its nonces: random, in memory, bounded,
-    and gone once taken whether or not it was good. Each is for one signed-in admin and one terminal (`whom`)."""
+    and gone once taken whether or not it was good. Each is for one signed-in admin, one terminal and one count of the
+    sign-ins' ends (`whom`)."""
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -240,9 +244,9 @@ def _asked(scope: Scope, path: str) -> Asked | None:
 class Door:
     """ASGI middleware, the innermost (app.py): every check before it has passed, and it asks its own."""
 
-    def __init__(self, app: ASGIApp, settings, owners, collector, tickets: Tickets):
+    def __init__(self, app: ASGIApp, settings, owners, collector, tickets: Tickets, relays: Relays):
         self.app, self.settings, self.owners = app, settings, owners
-        self.collector, self.tickets = collector, tickets
+        self.collector, self.tickets, self.relays = collector, tickets, relays
         self.sizes = Sizes()
         self._putting: set[asyncio.Task] = set()
 
@@ -256,13 +260,15 @@ class Door:
                 return
             if (asked := _asked(scope, path)) is not None:
                 conn = HTTPConnection(scope)
+                since = self.relays.ended     # read first: a sign-out from here on ends what this request would open
                 who = await run_in_threadpool(self._who, conn, asked.host)
                 if who is not None:
                     peer, user = who
-                    whom = (user, peer.label, asked.sid)
                     if asked.leaf == "ws":
-                        await self._browser(WebSocket(scope, receive, send), peer, user, asked)
+                        with self.relays.held(since) as held:
+                            await self._browser(WebSocket(scope, receive, send), peer, user, asked, held)
                         return
+                    whom = (user, peer.label, asked.sid, since)
                     response = self._token(whom) if asked.leaf == "token" else await self._page(conn)
                     await response(scope, receive, send)
                     return
@@ -301,7 +307,7 @@ class Door:
             return JSONResponse({}, status_code=429, headers={"Cache-Control": "no-store"})
         return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
 
-    async def _browser(self, ws: WebSocket, peer: VM.Peer, user: str, asked: Asked) -> None:
+    async def _browser(self, ws: WebSocket, peer: VM.Peer, user: str, asked: Asked, held: Relayed) -> None:
         """The page's socket: its token first, and only then is the other machine asked."""
         target = SESSION_TTY[1].format(sid=asked.sid) if asked.sid else SHELL[1]
         said = f"host={peer.label} user={user!r}" + (f" session={asked.sid}" if asked.sid else "")
@@ -314,22 +320,25 @@ class Door:
         far = None
         try:
             opened = TY.parse_opening(await asyncio.wait_for(TY.received(ws), OPEN_S))
-            if opened is None or not self.tickets.take(opened[1], (user, peer.label, asked.sid)):
+            if opened is None or not self.tickets.take(opened[1], (user, peer.label, asked.sid, held.since)):
                 log.info("%s refused: time=%s %s: no good token", kind, FT.now(), said)
                 return
-            if not await may():      # a switch or the reader's standing changed since the handshake
+            if not await may() or held.over():      # a switch or the reader's standing changed since the handshake
                 log.info("%s refused: time=%s %s: no longer allowed", kind, FT.now(), said)
                 return
             version = await self.collector.read_version(peer)
             if VM.speak(self.collector.other_version(peer)) is None:
                 raise VM.Failed("version")
             far = await VM.websocket(peer, target, user=user, version=version)
+            if held.over():      # a sign-out while this was connecting: the command is never started
+                log.info("%s refused: time=%s %s: sign-in ended", kind, FT.now(), said)
+                return
             await far.send_bytes(TY.opening(opened[0]))
             log.info("%s opened: time=%s %s", kind, FT.now(), said)
             try:
-                await TY.relay(ws, far, may, TY.from_far)
+                await TY.relay(ws, far, may, TY.from_far, held)
             finally:
-                log.info("%s closed: time=%s %s", kind, FT.now(), said)
+                log.info("%s closed: time=%s %s%s", kind, FT.now(), said, ": sign-in ended" if held.over() else "")
         except VM.Failed as e:
             word = str(e)      # a fixed word, never the other side's text
             log.info("%s refused: time=%s %s: %s", kind, FT.now(), said, word)

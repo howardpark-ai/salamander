@@ -517,6 +517,10 @@ Both switches are off unless set, and they are the drawer's alone. Each goes in 
 asked again before every message that reaches the terminal and every few seconds while it is open. Each open and close is logged with the
 time, the machine and the signed-in address, never a key pressed or the screen.
 
+A linked terminal is closed wherever the page server ends its own web terminals: an owner's **Sign out** or **Switch account** on any
+browser or device, the board server's no, and the end of an emergency session. All of them close, whoever opened them, and a token or a
+connection from before that opens nothing. As with a local terminal, a browser that is still signed in can then open a new one.
+
 The terminal can set the reader's clipboard (tmux's copy) and never read it, and sets it only while it is in front: seen, focused, the
 drawer open. The server replaces the other machine's terminal preferences with its own. One message to the terminal, a paste for one,
 carries at most 1 MiB; a longer one ends the connection. Scrolling back with the wheel or a finger is tmux's: it works where that account's

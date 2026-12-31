@@ -904,6 +904,116 @@ def test_the_page_is_told_only_of_the_hosts_this_server_would_serve(tmp_path, mo
         assert told["vmTerminalHosts"] == ["vm-a"] and "shellHost" not in told, unserved
 
 
+# ---------------------------------------------------------------- a sign-in that ends
+
+
+def sign_out(server, site: str = "same-origin") -> None:
+    """The same owner signs out from another client."""
+    other = TestClient(server.app, base_url="https://testserver", follow_redirects=False, headers={HEADER: ADDRESS})
+    assert other.get("/app-signin/signout", headers={"sec-fetch-site": site}).status_code == 303
+
+
+@pytest.fixture(params=[("linked", "/vm-shell/", "shell"), ("linked_sessions", OURS, "session terminal")],
+                ids=["drawer", "session"])
+def either(request, tmux):
+    """(the page server, the terminal's addresses, what its log lines call it), for each of the two linked terminals."""
+    settings, base, kind = request.param
+    request.getfixturevalue(settings)
+    return request.getfixturevalue("here"), base, kind
+
+
+def open_socket(client, base: str):
+    return client.websocket_connect(base + "ws", headers=dict(ORIGIN), subprotocols=["tty"])
+
+
+def new_token(client, base: str) -> str:
+    return client.get(base + "token").json()["token"]
+
+
+def ended_with(ws) -> int:
+    with pytest.raises(WebSocketDisconnect) as caught:
+        ws.receive_bytes()
+    return caught.value.code
+
+
+@pytest.mark.parametrize("typing", [True, False], ids=["typing", "idle"])
+def test_a_sign_out_elsewhere_closes_an_open_linked_terminal(either, ttyd, caplog, typing):
+    client, base, kind = either
+    token = new_token(client, base)
+    with caplog.at_level("INFO", logger="sala_web"):
+        with open_socket(client, base) as ws:
+            ws.send_bytes(opening(token))
+            for _ in range(3):
+                ws.receive_bytes()
+            ws.send_bytes(b"0before")
+            until(lambda: b"0before" in ttyd.sockets[0]["got"])
+            sign_out(client)
+            if typing:
+                ws.send_bytes(b"0after the sign-out")
+                ws.send_bytes(b"0exit")        # ends a terminal that was left open, so the test fails and does not hang
+            else:
+                until(lambda: lines(caplog, f"vm {kind} closed: time="))
+            assert ended_with(ws) == 1000      # ttyd's page does not open it again by itself
+        until(lambda: all(lines(caplog, f"{side} {kind} closed: time=") for side in ("vm", "peer")))
+    assert ttyd.sockets[0]["got"][1:] == [b"0before"]
+    [line] = lines(caplog, f"vm {kind} closed: time=")
+    assert line.endswith(": sign-in ended")
+    assert token not in caplog.text and "after the sign-out" not in caplog.text
+
+
+def test_a_token_from_before_a_sign_out_opens_nothing(either, ttyd):
+    client, base, _ = either
+    token = new_token(client, base)
+    sign_out(client)
+    with open_socket(client, base) as ws:
+        ws.send_bytes(opening(token))
+        assert ended_with(ws) == 1000
+    assert ttyd.sockets == []
+    with open_socket(client, base) as ws:      # who is still signed in opens a new one
+        ws.send_bytes(opening(new_token(client, base)))
+        assert ws.receive_bytes() == b"1bash (vm)"
+
+
+def test_a_sign_out_before_the_opening_message_leaves_nothing_to_open(either, ttyd):
+    client, base, _ = either
+    token = new_token(client, base)
+    with open_socket(client, base) as ws:
+        sign_out(client)
+        ws.send_bytes(opening(token))
+        assert ended_with(ws) == 1000
+    assert ttyd.sockets == []
+
+
+def test_a_sign_out_while_the_other_machine_is_connecting_starts_no_command(either, ttyd, monkeypatch, caplog):
+    client, base, kind = either
+    real = VM.websocket
+
+    async def signed_out_meanwhile(*args, **kwargs):
+        far = await real(*args, **kwargs)
+        client.app.state.signin_gate.close_terminals("sign-out")
+        return far
+
+    monkeypatch.setattr(VM, "websocket", signed_out_meanwhile)
+    token = new_token(client, base)
+    with caplog.at_level("INFO", logger="sala_web"):
+        with open_socket(client, base) as ws:
+            ws.send_bytes(opening(token))
+            assert ended_with(ws) == 1000
+    assert [s["got"] for s in ttyd.sockets] == [[]]
+    [line] = lines(caplog, f"vm {kind} refused: time=")
+    assert line.endswith(": sign-in ended")
+
+
+def test_another_site_s_link_to_sign_out_leaves_the_linked_terminal_open(server, ttyd):
+    token = token_of(server)
+    with socket_of(server) as ws:
+        ws.send_bytes(opening(token))
+        ws.receive_bytes()
+        sign_out(server, "cross-site")
+        ws.send_bytes(b"0still typed")
+        until(lambda: ttyd.sockets[0]["got"][-1] == b"0still typed")
+
+
 # ---------------------------------------------------------------- the page's scripts, in node
 
 

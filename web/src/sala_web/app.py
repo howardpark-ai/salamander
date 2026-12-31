@@ -1104,7 +1104,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after
     # it (access.py)
     tickets = VT.Tickets()   # the one-use tokens of a linked machine's terminal (vmtty.py)
-    app = _LoggedApp(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir), Middleware(VT.Door, settings=settings, owners=owners, collector=collector, tickets=tickets)])
+    app = _LoggedApp(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PeerGuard, routes=routes), Middleware(RefusedWrites), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress, emergency_session=owners.emergency_session), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners), Middleware(Front, routes=routes, owners=owners, collector=collector, state_dir=settings.sala_state_dir), Middleware(VT.Door, settings=settings, owners=owners, collector=collector, tickets=tickets, relays=signin_gate.relays)])
     app.state.shell_tickets = tickets
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down

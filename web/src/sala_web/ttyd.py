@@ -24,6 +24,7 @@ from wsproto import events as WE
 from . import farterm as FT
 from . import vmhosts as VM
 from .peer_guard import WS_POLICY_CLOSE, send_on
+from .signin_gate import Relayed
 
 log = logging.getLogger("sala_web.ttyd")
 
@@ -160,16 +161,21 @@ async def close(ws: WebSocket, code: int = 1000) -> None:
 
 
 async def relay(ws: WebSocket, far: VM.Socket, may: Callable[[], Awaitable[bool]],
-                shown: Callable[[bytes], bytes] = lambda data: data) -> None:
+                shown: Callable[[bytes], bytes] = lambda data: data, held: Relayed | None = None) -> None:
     """A terminal after its opening message, until either end closes or `may` says no; both are closed. `ws` is who asks
     for it, `far` is nearer the command. `may` is asked before every message that goes to the command, and by a task of
     its own, so that a send nobody reads cannot keep a terminal open. Output is never dropped: each message is sent
-    before the next one is read."""
+    before the next one is read. Once `held` is over nothing goes either way, and both are closed at once."""
 
     far.UNSENT_MAX = UNSENT_MAX
 
+    def over() -> bool:
+        return held is not None and held.over()
+
     async def down() -> int:
         while (data := await far.receive_bytes(OUTPUT_MAX)) is not None:
+            if over():
+                return 1000
             if data := shown(data):
                 await ws.send_bytes(data)
         return 1000 if far.close_code == 1000 else 1011
@@ -179,6 +185,8 @@ async def relay(ws: WebSocket, far: VM.Socket, may: Callable[[], Awaitable[bool]
             data = await received(ws)
             if not await may():
                 return WS_POLICY_CLOSE
+            if over():      # after may(), which waits: nothing is typed once the sign-ins have ended
+                return 1000
             if len(data) > INPUT_MAX:
                 return 1009
             passed = to_ttyd(data, send_on())
@@ -193,7 +201,13 @@ async def relay(ws: WebSocket, far: VM.Socket, may: Callable[[], Awaitable[bool]
             if not await may():
                 return WS_POLICY_CLOSE
 
+    async def ended(one: Relayed) -> int:
+        await one.wait()
+        return 1000
+
     tasks = [asyncio.create_task(t()) for t in (down, up, guard)]
+    if held is not None:
+        tasks.append(asyncio.create_task(ended(held)))
     code = 1011
     try:
         done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -205,4 +219,4 @@ async def relay(ws: WebSocket, far: VM.Socket, may: Callable[[], Awaitable[bool]
     finally:
         far.close()      # first: a cancelled wait below must not leave it open
         await FT.stop(tasks)
-        await close(ws, code)
+        await close(ws, 1000 if over() else code)     # 1000: ttyd's page does not open it again by itself
