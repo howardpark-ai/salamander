@@ -313,7 +313,7 @@ class BedrockCard:
             # the card's head alone; nothing is asked of anyone
             return {"on": True, "label": cfg["label"], "state": "dormant"}
         now = self.now()
-        head = {"on": True, "label": cfg["label"], "line": cfg["line"], "region": cfg["region"], "pricesAsOf": SPD.PRICES_AS_OF,
+        head = {"on": True, "label": cfg["label"], "region": cfg["region"], "pricesAsOf": SPD.PRICES_AS_OF,
                 "today": kst_day(now), "since": SPD.month_start(now).strftime("%Y-%m-%d")}
         profiles = parse_profiles(cfg["profiles"], cfg["account"], cfg["region"])
         if not (cfg["credentials"] and cfg["profile"] and profiles):
