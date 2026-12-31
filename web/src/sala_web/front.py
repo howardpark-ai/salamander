@@ -26,12 +26,15 @@ from starlette.routing import Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from . import chatpage as CP
 from . import farterm as FT
 from . import peers as PR
 from . import schedules as SCH
 from . import search as SRC
+from . import transcript as TR
+from . import slashesc
 from . import vmhosts as VM
-from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, UPLOAD_PART_MAX
+from .appconst import BOX_MAX, IMAGE_HEADERS, IMAGE_TYPES, PAGE_CSP, PEER_FILE_MAX, TEXT_MAX, UPLOAD_PART_MAX
 from .apphelpers import _cross_origin, _err, image_type_of, valid_file_ref
 from .peer_guard import CHAT, CHAT_VIEW, WS_POLICY_CLOSE, attached_refused, is_peer, send_on
 from .request_log import plain_session
@@ -40,6 +43,9 @@ log = logging.getLogger("sala_web.front")
 
 ANSWER_BYTES = 8 << 20
 BODY_BYTES = 256 << 10
+# the routes that carry a message's words, and their body's limit: a character is at most 12 bytes of JSON
+TEXT_ROUTES = {"/api/s/{pid:int}/send", "/api/outbox/{name}", "/api/outbox/{name}/{mid}/edit"}
+TEXT_BODY_BYTES = 12 * TEXT_MAX + BODY_BYTES
 FILE_SECONDS = 120.0
 TTY_BYTES = 1 << 20
 SCREEN_EVERY_S = 0.1
@@ -53,6 +59,18 @@ DOWNLOAD_BYTES, DOWNLOAD_SECONDS = 1 << 30, 900.0
 _IMAGE = re.compile(r"api/(?:image|file-image|md-image|upload-image|upload)/[A-Za-z0-9._/-]+")
 _ID_KEYS = ("id", "renamedTo", "sessionId", "agentId", "session")
 _SSE_EVENT = re.compile(r"(?:event|id): ?[A-Za-z0-9_.:-]{0,128}|retry: ?[0-9]{1,9}")
+CARD_TEXT_MAX = 32000   # of a reply's words read for links, so one reply costs the event loop a bounded time
+CARD_ANSWER_MAX = 96000   # and of one answer's replies together: many shaped replies cannot add up to a long stall
+_CHAT_READS = {"/api/s/{pid:int}/transcript", "/api/s/{pid:int}/stream"}   # carry cards for the chat session alone
+
+
+def _words(raw: bytes) -> str:
+    """The message's words in a body the page sent, or "" when it holds none that can be read."""
+    try:
+        text = json.loads(raw).get("text")
+    except (ValueError, RecursionError, AttributeError):
+        return ""
+    return text if isinstance(text, str) else ""
 
 
 def _image(url: object) -> bool:
@@ -91,8 +109,33 @@ def clean_answer(x: object, label: str, foreign: set[str], dropped: list[str]) -
             v = {a: b for a, b in v.items() if a != "name"}
         out[k] = clean_answer(v, label, foreign, dropped)
     return out
+
+
+def carded(doc: dict, host: str) -> dict:
+    """The chat session's messages with their link cards, made here from their words and this page's address: the
+    other machine's own cards are never taken (clean_answer)."""
+    msgs = doc.get("messages")
+    if not isinstance(msgs, list):
+        return doc
+    out, left = list(msgs), CARD_ANSWER_MAX
+    for i in range(len(msgs) - 1, -1, -1):      # newest first: the budget goes to what is read now
+        m = msgs[i]
+        if not (isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("blocks"), list)):
+            continue
+        words = "\n".join(b["text"] for b in m["blocks"]
+                          if isinstance(b, dict) and b.get("kind") == "text"
+                          and isinstance(b.get("text"), str))[:CARD_TEXT_MAX]
+        # a card comes from a mockup path or a claude.ai address only: other replies cost nothing
+        if ("/mockup/" not in words and "claude.ai" not in words) or len(words) > left:
+            continue
+        left -= len(words)
+        if found := CP.cards(words, host):
+            out[i] = {**m, "cards": found}
+    return {**doc, "messages": out}
+
+
 SEARCH_ROUTE = "/api/search"
-SEARCH_PARAMS = frozenset(("q", "hours", "from", "to", "scope", *SRC.AGENT_CATS, *SRC.KINDS))
+SEARCH_PARAMS = frozenset(("q", "hours", "from", "to", "scope", "archive", *SRC.AGENT_CATS, *SRC.KINDS))
 SEARCH_SECONDS = 30.0   # past search.py's own deadline there
 SEARCH_ROWS = 200
 _WORD = re.compile(r"[A-Za-z0-9_.:-]{0,128}")
@@ -112,7 +155,8 @@ def clean_search(doc: dict, label: str, foreign: set[str], now: float) -> dict:
             return None
         name, kind, role = PR._str(h.get("name"), 80).strip(), h.get("kind"), h.get("role")
         sid, ts = word(h.get("session")), PR._int(h.get("ts"), 0, 4 * 10 ** 12)
-        if not name or "@" in name or "\n" in name or kind not in SRC.KINDS or ts is None or sid in foreign:
+        if (not name or "@" in name or "\n" in name or kind not in SRC.KINDS or ts is None or sid in foreign
+                or TR.hidden(sid)):
             return None
         snip = h.get("snippet")
         parts = snip if isinstance(snip, list) else []
@@ -122,6 +166,7 @@ def clean_search(doc: dict, label: str, foreign: set[str], now: float) -> dict:
                 "tool": word(h.get("tool")), "session": sid, "uuid": word(h.get("uuid")),
                 "target": word(h.get("target")), "pos": PR._int(h.get("pos"), 0, 10 ** 12), "ts": ts,
                 "when": when["when"] if when else "", "at": when["text"] if when else "",
+                **({"retired": True} if h.get("retired") is True else {}),
                 "snippet": [[PR._str(p[0], 500), 1 if p[1] == 1 else 0] for p in parts[:2 * SRC.MAX_MARKS + 3]
                             if isinstance(p, list) and len(p) == 2]}
 
@@ -136,6 +181,7 @@ def clean_search(doc: dict, label: str, foreign: set[str], now: float) -> dict:
 
     return {"matches": count(doc.get("matches")), "capped": doc.get("capped") is True,
             "timedOut": doc.get("timedOut") is True,
+            **{k: True for k in ("archive", "archived") if doc.get(k) is True},
             "counts": {"agents": group("agents", SRC.AGENT_CATS), "content": group("content", SRC.KINDS)},
             "results": results}
 
@@ -276,7 +322,7 @@ class Front:
                 body = bytes(got)
         elif request.method != "GET":
             content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
-            upload, limit = route == "/api/upload", BODY_BYTES
+            upload, limit = route == "/api/upload", TEXT_BODY_BYTES if route in TEXT_ROUTES else BODY_BYTES
             if upload:   # an image as itself; anything else as bytes with its name
                 limit = PEER_FILE_MAX
                 if content_type in IMAGE_TYPES:
@@ -304,6 +350,8 @@ class Front:
                         return _fail(502, NOT_ANSWERING, "unreachable")
                     note("notAsleep")
                     return _fail(409, "that session is not asleep in the other machine's list", "notLive")
+            if route in TEXT_ROUTES:
+                body = await self._as_words(peer, params["pid"] if "pid" in params else params["name"], body)
             if route == "/api/s/{pid:int}/send":
                 body = await self._send_body(peer, params["pid"], body)
                 if body is None:
@@ -339,6 +387,13 @@ class Front:
             return _fail(502, NOT_ANSWERING, "unreachable")
         note(answer.status)
         streaming = False
+        cards_for = None   # this page's host where the answer is the chat session's messages
+        if view is not None:
+            cards_for = request.headers.get("host", "")
+        elif route in _CHAT_READS:
+            home = await run_in_threadpool(PR.chat_home, self.state_dir)
+            if home is not None and home.peer == peer and await self.collector.is_chat(home, params["pid"]):
+                cards_for = request.headers.get("host", "")
         try:
             if (said := answer.headers.get(VM.VERSION_HEADER)) != version:   # it restarted into another release
                 self.collector.heard(peer, said)
@@ -353,7 +408,7 @@ class Front:
                 if kind != "text/event-stream":
                     raise VM.Failed("shape", True)
                 streaming = True
-                return StreamingResponse(self._events(request, answer, peer), media_type="text/event-stream",
+                return StreamingResponse(self._events(request, answer, peer, cards_for), media_type="text/event-stream",
                                          headers={**_HEADERS, "X-Accel-Buffering": "no"})
             if answer.status == 200 and entry.kind == "file":   # whatever it is, a download that runs nothing
                 streaming = True
@@ -412,6 +467,12 @@ class Front:
                         why = "the other machine has no chat session set (SALA_CHAT_SESSION)"
                         return _fail(409, why, "noChat")
                     doc = await self._as_here(request, route, peer, doc)
+                if cards_for is not None:
+                    doc = carded(doc, cards_for)
+                    if route == "/api/chat/thread":
+                        msgs = doc.get("messages")
+                        doc["cards"] = {m["uuid"]: m["cards"] for m in (msgs if isinstance(msgs, list) else [])
+                                        if isinstance(m, dict) and "cards" in m and isinstance(m.get("uuid"), str)}
             return JSONResponse(doc, status_code=answer.status, headers=_HEADERS)
         except (VM.Failed, ValueError, RecursionError):
             if entry.write:
@@ -443,7 +504,9 @@ class Front:
             got = doc.get("sessions")
             far = [r for r in got if isinstance(r, dict) and r.get("chat") is True and isinstance(r.get("name"), str)
                    and "@" not in r["name"]] if isinstance(got, list) else []
-            ours = ("opensIn", "movedTo")   # where a row opens is this machine's to say
+            ours: tuple[str, ...] = ("opensIn", "movedTo")   # where a row opens is this machine's to say
+            if not send_on():   # no count: the page could not mark it read (POST api/read is a write)
+                ours += ("unread_count", "unread")
             rows = [{**{k: v for k, v in r.items() if k not in ours},
                      "host": peer.label, "tag": peer.tag or peer.label, "chatHere": True} for r in far[:1]]
             if "also" in request.query_params:
@@ -538,6 +601,18 @@ class Front:
             except (RuntimeError, WebSocketDisconnect):
                 pass
 
+    async def _as_words(self, peer: VM.Peer, ref: int | str, raw: bytes) -> bytes:
+        """A message for the chat session, its sign lines marked before it leaves (slashesc.py): the other machine's
+        guard takes them as words, and nothing runs whether or not that machine knows the session is the chat. A
+        message for any other session, or with no such line, goes as it is."""
+        words = _words(raw)
+        if (typed := slashesc.escape(words)) == words:
+            return raw
+        home = await run_in_threadpool(PR.chat_home, self.state_dir)
+        if home is None or home.peer != peer or not await self.collector.is_chat(home, ref):
+            return raw
+        return json.dumps({**json.loads(raw), "text": typed}).encode()
+
     async def _send_body(self, peer: VM.Peer, pid: int, raw: bytes) -> bytes | None:
         """The page's send, as the other machine takes it: the words and the session they were written for."""
         session_id = await self.collector.session_at(peer, pid)
@@ -568,7 +643,7 @@ class Front:
         finally:
             answer.close()
 
-    async def _events(self, request: Request, answer: VM.Answer, peer: VM.Peer):
+    async def _events(self, request: Request, answer: VM.Answer, peer: VM.Peer, cards_for: str | None = None):
         """The other machine's stream, rewritten line by line: only event, id, retry, comment and cleaned JSON data."""
         foreign, got = self.collector.foreign(peer), b""
         async for piece in self._pieces(request, answer, SSE_SECONDS, SSE_BYTES):
@@ -594,6 +669,8 @@ class Front:
                         doc = clean_answer(json.loads("\n".join(data)), peer.label, foreign, dropped)
                     except (ValueError, RecursionError):
                         continue
+                    if cards_for is not None and isinstance(doc, dict):
+                        doc = carded(doc, cards_for)
                     lines.append("data: " + json.dumps(doc))
                 self._dropped(peer, dropped)
                 if lines:

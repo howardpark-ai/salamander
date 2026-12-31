@@ -13,10 +13,12 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import sessionref as SR
 from . import sessions as S
+from . import slashesc
 from . import tmuxio as T
 from .apphelpers import _cross_origin, _err, logged
-from .config import SESSION_NAME_RE
+from .config import SESSION_NAME_RE, chat_session
 from .peer_guard import is_peer, typed_refused
 
 # characters of a typed answer: a longer paste may be drawn as a placeholder, which can not be read back
@@ -157,6 +159,8 @@ def routes(st, settings, session, own_pane) -> list[Route]:
             return _err(400, "give a key, picks or text")
         if words is not None:
             words = words.strip()
+            if SR.may_be_chat(s, chat_session()):
+                words = slashesc.escape(words)    # words wherever they land, as sendcore.py types a message
             if refused := answer_refused(words):
                 return _err(400, f"nothing typed: {refused}", code="badText")
         pane = s.pane_id

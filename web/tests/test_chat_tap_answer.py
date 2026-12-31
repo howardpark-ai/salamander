@@ -11,7 +11,10 @@ What is held:
   - what the board is sent is the item as the board names it, the pick (a label or free words, exactly one) and the reference, and nothing else;
   - the answer goes with a pass of sala's key for the board that is asked, never with a machine token; with no pass nothing is sent; a refusal is
     502 `refused` and one log line with the status;
-  - a request that is not the owner's is 403 and nothing reaches the board; a wrong body or key is 400 and nothing reaches the board.
+  - a request that is not the owner's is 403 and nothing reaches the board; a wrong body or key is 400 and nothing
+    reaches the board;
+  - `X-Sala-Signed-In` carries the address the page verified on the tap, to a listed board alone, and is in no log
+    line; with no verified address (no identity, an emergency session) it is not sent.
 
 What a wrong answer costs: a tap that answers a question other than the one drawn, a card that says it was answered when it was not, a secret in a
 reply or a log, a route live for users before the flag is on. All names are invented."""
@@ -27,6 +30,7 @@ from starlette.testclient import TestClient
 
 from fake_stackshot import FakeStackshot
 from sala_web.app import create_app
+from sala_web.owner import Owner
 from sala_web.config import Settings
 
 SAMPLE = json.loads((Path(__file__).parent / "fixtures" / "client-item-sample.json").read_text())
@@ -187,6 +191,78 @@ def test_a_listed_board_is_asked_with_that_boards_own_pass(world):
         assert len(posts(other)) == 1 and other.refused == [] and posts(world["ss"]) == [] and asked(world) == ["form-pass --board demo-b"]
     finally:
         other.close()
+
+
+SIGNED = "x-sala-signed-in"
+
+
+@pytest.fixture
+def listed(world):
+    """A second board in the boards file, `demo-b`, with its own stand-in and its own pass."""
+    on(world)
+    other = FakeStackshot(world["tmp"] / "other-cfg")
+    other.answer_pass = OTHER_PASS
+    other.items["demo-b#7"] = world["ss"].items["7"]
+    boards = world["tmp"] / "boards.toml"
+    web = 'web = "https://b.example.com"'
+    table = ['[boards.demo-b]', f'url = "{other.url}"', web, f'token_file = "{other.token_file}"']
+    boards.write_text("\n".join(table) + "\n")
+    world["mp"].setenv("SALA_WEB_BOARDS", str(boards))
+    try:
+        yield other
+    finally:
+        other.close()
+
+
+def identified(w):
+    w["mp"].setenv("SALA_OWNER_EMAILS", "owner@example.com")
+    w["mp"].setenv("SALA_OWNER_IDENTITY_HEADER", "X-Test-Email")
+    return {"X-Test-Email": "Owner@Example.com"}
+
+
+def test_a_listed_board_is_told_who_tapped(world, listed, caplog):
+    headers = identified(world)
+    with caplog.at_level(logging.DEBUG):
+        r = world["client"].post("/api/v3/item/demo-b%237/answer", json=BODY, headers=headers)
+    assert r.status_code == 200
+    assert [h.get(SIGNED) for h in listed.answer_headers] == ["owner@example.com"]
+    assert "owner@example.com" not in caplog.text.lower() and "owner@example.com" not in r.text
+
+
+def test_the_address_goes_again_with_the_second_try(world, listed, caplog):
+    headers = identified(world)
+    listed.answer_pass = "ssp_after-a-restart"
+    with caplog.at_level(logging.DEBUG):
+        r = world["client"].post("/api/v3/item/demo-b%237/answer", json=BODY, headers=headers)
+    assert r.status_code == 502 and [h.get(SIGNED) for h in listed.answer_headers] == ["owner@example.com"] * 2
+    assert "owner@example.com" not in caplog.text.lower() and "owner@example.com" not in r.text
+
+
+def test_the_home_board_is_not_told_who_tapped(world, listed):
+    r = world["client"].post(URL, json=BODY, headers=identified(world))
+    assert r.status_code == 200 and [SIGNED in h for h in world["ss"].answer_headers] == [False]
+
+
+def test_with_no_identity_no_address_is_sent(world, listed):
+    forged = {SIGNED: "someone@example.com", "X-Test-Email": "someone@example.com"}
+    r = world["client"].post("/api/v3/item/demo-b%237/answer", json=BODY, headers=forged)
+    assert r.status_code == 200 and [SIGNED in h for h in listed.answer_headers] == [False]
+
+
+@pytest.mark.parametrize("emergency,header,named", [
+    (False, "Owner@Example.com", "owner@example.com"),
+    (True, "owner@example.com", ""),            # an emergency session names no one
+    (False, "", ""),
+    (False, "ownér@example.com", ""),           # no header can carry it
+])
+def test_the_address_the_page_can_name(monkeypatch, emergency, header, named):
+    from types import SimpleNamespace
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", "X-Test-Email")
+    monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_FILE", raising=False)
+    no_cookie = SimpleNamespace(email_of=lambda cookie: None)
+    owners = Owner(no_cookie, SimpleNamespace(on=False), emergency=lambda cookie: emergency)
+    request = SimpleNamespace(headers={"X-Test-Email": header} if header else {})
+    assert owners.verified_address(request) == named
 
 
 def test_free_words_are_sent_as_text(world):

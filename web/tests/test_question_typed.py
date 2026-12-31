@@ -204,6 +204,16 @@ def test_words_that_could_be_more_than_an_answer_are_refused(screen, client, wor
     assert untouched(screen)
 
 
+@pytest.mark.parametrize("sign", ["!", "/", "#", "&"])
+@pytest.mark.parametrize("asker", ["client", "vm"])
+def test_the_chat_s_answer_that_starts_with_a_sign_is_typed_as_words(screen, request, monkeypatch, asker, sign):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "ada")
+    asked = request.getfixturevalue(asker)
+    r = asked.post(DIALOG, json={"expect": mark(asked), "text": f"{sign}go"})
+    assert r.status_code == 200, r.text
+    assert screen.pasted == [chr(0x2800) + f"{sign}go"]
+
+
 def test_a_permission_dialog_takes_no_words(screen, client, monkeypatch):
     async def capture(_settings, _pane):
         return PERMISSION

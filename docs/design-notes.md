@@ -98,6 +98,15 @@ The failure modes that shaped sala, and what each design choice answers.
   screen, which would be the switch. A pane in copy mode is taken out of it first. A screen that is not exactly the question
   gets no key. The layout of the question was not seen on a screen (only its title and the "Not now" choice are known), so
   a layout the matcher misses is left for a person, as before. The sdk lane's pane line has no such watch.
+  The CLI also draws "Teach auto mode about your environment?" over an idle session, with the input box left under it, and the
+  relaunch read it as a prompt and refused. The self-worker, `close_pane` and `sleep` call `auto_mode_question_clear` before the
+  feedback step and their prompt check: only for an idle claude with an empty box, it sends "Not now"
+  (`auto_mode_question_key`; the window is told from a quote of it by the frame's rule at column 0, as wide as the box's). It
+  sends one key, never a second, which would be typed into the box, and it does not log "answered" when the box holds text
+  after the key. Claude Code's box for a command auto mode refused can stand between the window and the input box: the reader
+  steps over it, only in its exact shape, and sends it no key, so the command stays unapproved. While the window still shows, `send_feedback_drafts` does not start the drain, whose Enter could pick "Yes".
+  `sleep` still refuses a window that was already up, as `sleep_ready` reads it as a dialog first, and `retire` and `reboot`
+  do not answer it.
   A pane sala did not just resume (a claude slower to register than `SALA_RESUME_WAIT`, or a resume typed by hand) is covered by the stuck
   watch instead: `sq_heal` (`lib/stuck.sh`) answers the "This session is Nh old and N k tokens" menu with the row "Resume full session as-is"
   (Enter when the cursor is on it, else its number) and the "Select model" picker with Esc, only when the screen is exactly that dialog

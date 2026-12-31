@@ -13,7 +13,8 @@ from sala_web import outbox as OB
 from sala_web import sessions as S
 from sala_web import transcript as TR
 from sala_web.app import create_app
-from helpers_outbox_send import NAME, PANE, SID, VIDEO_REF, append, append_at_once, cancel, cleared, env, filler, iso, other_line, queued_before, transcript, until, user_line
+from helpers_outbox_send import (NAME, PANE, SID, VIDEO_REF, append, append_at_once, cancel, cleared, env, filler, iso,
+                                  other_line, queued_before, settled, transcript, until, user_line)
 
 
 def test_the_page_asking_twice_with_one_cid_sends_one_message(env):
@@ -335,3 +336,95 @@ def test_two_posts_with_one_cid_make_one_entry_and_one_store_line(env):
         assert [m["text"] for m in env.msgs()].count(f"same text {n}") == 1
         stored = [ln for ln in CST.lines(root, NAME) if ln["from"] == "user" and ln["src"] == "web" and ln["body"] == f"same text {n}"]
         assert len(stored) == 1
+
+
+# ── a line the pane took and the transcript never shows ───────────────────────────────────────────────────
+def _typed_while_busy(env, monkeypatch, text="water the demo plants") -> dict:
+    """A message typed while the session works, whose line the CLI never writes."""
+    monkeypatch.setattr(AP, "OUTBOX_LOST_AFTER", 0.5, raising=False)
+    env.register(status="busy")
+    transcript(env).touch()      # a working session has one; with none the sender can not say a line is missing
+    m = env.post(text).json()["message"]
+    assert m["state"] == "queued"
+    return m
+
+
+def _state(env) -> str:
+    return env.msgs()[0]["state"]
+
+
+def test_a_line_missing_from_the_transcript_is_failed_with_its_text_once_the_session_is_idle(env, monkeypatch):
+    m = _typed_while_busy(env, monkeypatch)
+    time.sleep(1.0)
+    assert _state(env) == "queued"                       # still working: the CLI may hold it
+    env.register(status="idle")
+    assert until(lambda: _state(env) == "failed")
+    got = env.msgs()[0]
+    assert (got["why"], got["text"]) == ("unsure", m["text"])
+    settled(env)
+    assert env.pane.submitted == [m["text"]]             # sala never types it again by itself
+    assert cancel(env, m["id"]).status_code == 200       # the page's Retry: the old one is withdrawn, then posted anew
+    env.post(m["text"])
+    assert env.pane.submitted == [m["text"], m["text"]]
+
+
+def test_a_line_failed_as_missing_is_delivered_when_it_shows_up_after_all(env, monkeypatch):
+    m = _typed_while_busy(env, monkeypatch)
+    env.register(status="idle")
+    assert until(lambda: _state(env) == "failed")
+    append(transcript(env), [user_line(m["text"], int(time.time() * 1000), "00000000-0000-4000-8000-00000000aaaa")])
+    assert until(lambda: _state(env) == "delivered")
+
+
+def test_a_line_the_transcript_shows_is_never_failed_as_missing(env, monkeypatch):
+    m = _typed_while_busy(env, monkeypatch)
+    append(transcript(env), [user_line(m["text"], int(time.time() * 1000), "00000000-0000-4000-8000-00000000bbbb")])
+    env.register(status="idle")
+    assert until(lambda: _state(env) == "delivered")
+    time.sleep(1.0)
+    assert _state(env) == "delivered" and env.pane.submitted == [m["text"]]
+
+
+def test_a_missing_line_is_found_while_a_background_shell_runs(env, monkeypatch):
+    _typed_while_busy(env, monkeypatch)
+    env.register(status="shell")
+    assert until(lambda: _state(env) == "failed")
+
+
+@pytest.mark.parametrize("text", ["<div>demo</div>", "demo " * 5000], ids=["opens-with-a-tag", "cut-by-the-reader"])
+def test_a_line_that_can_not_be_read_back_is_never_failed_as_missing(env, monkeypatch, text):
+    _typed_while_busy(env, monkeypatch, text)
+    env.register(status="idle")
+    time.sleep(1.0)
+    settled(env)
+    assert _state(env) == "queued"
+
+
+def _queued_beside_a_line_with_no_text(env) -> dict:
+    """A queued message long typed, and an enqueue line after it that carries no text."""
+    m = env.post("water the demo plants").json()["message"]
+    env.app.state.outbox.update(NAME, m["id"], sentAt=int(time.time() * 1000) - 200_000)
+    other_line(env, "enqueue")
+    return m
+
+
+def test_cancel_works_when_a_queue_line_carries_no_text(env):
+    m = _queued_beside_a_line_with_no_text(env)
+    r = cancel(env, m["id"])
+    assert r.status_code == 200 and r.json()["message"]["state"] == "withdrawn"
+    assert env.pane.submitted == [m["text"]]
+
+
+def test_cancel_is_busy_while_a_working_session_may_hold_the_line_with_no_text(env):
+    env.register(status="busy")
+    m = _queued_beside_a_line_with_no_text(env)
+    r = cancel(env, m["id"])
+    assert r.status_code == 409 and r.json()["busy"] is True
+    assert _state(env) == "queued"
+
+
+def test_a_queue_line_with_no_text_is_held_until_something_takes_it():
+    put = {"op": "enqueue", "ts": 5000, "text": None}
+    assert OB.blank_queued([put], 4000)
+    assert not OB.blank_queued([put, {"op": "dequeue", "ts": 6000, "text": None}], 4000)
+    assert not OB.blank_queued([put], 6000)

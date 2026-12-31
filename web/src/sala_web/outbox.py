@@ -14,10 +14,12 @@ folder, 600 for a file). A message is an entry with a state:
 
   held       waiting: `reason` says for what (REASONS); only the oldest held message is tried, the rest wait behind it ("ahead")
   typing     being pasted into the pane right now (a restart in this state leaves it `failed`: it may or may not have gone in)
-  queued     pasted and submitted; the session has it (in its input queue or already taken) and no transcript line shows it yet
+  queued     pasted and submitted; the session has it (in its input queue or already taken) and no transcript line
+             shows it yet. One still not shown after the session has been idle a while is failed (why "unsure")
   delivered  a transcript line shows the session took it
   withdrawn  the owner cancelled or edited it before it was typed
-  failed     it could not be sent (`error` says why); the text stays, so Edit takes it back
+  failed     it could not be sent (`error` says why); the text stays, so Edit takes it back. One of unknown outcome
+             (why "unsure") is kept however old, until the owner answers it (Retry, Edit or Dismiss)
 
 A held entry counts its failed tries (`tries`, up to STUCK_TRIES); from then on the page says why it is not sent. When
 that many tries in a row (`fails`) failed in the message's own send, with the pane ready at the look before each, it is
@@ -54,6 +56,7 @@ from . import chatturns as CT
 from . import clientkind as CK
 from . import slashesc
 from . import transcript as TR
+from .appconst import TEXT_MAX
 
 HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED = "held", "typing", "queued", "delivered", "withdrawn", "failed"
 STATES = (HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED)
@@ -69,11 +72,11 @@ REASONS = ("asleep",           # the session sleeps: its pane has no Claude (the
            "window",           # a window with no numbers is open (`detail`: its title): only esc passes, and closes it
            "draft",            # the terminal's input line holds text that sala could not clear (`detail` is that text)
            "ahead")            # an earlier message waits first
-RETAIN_S = 6 * 3600            # a delivered, withdrawn or failed entry stays this long (the page shows the last states, then it is gone)
+RETAIN_S = 6 * 3600            # how long an ended entry stays (the page shows it, then it goes); not an _unanswered one
 SETTLE_WATCH_S = 3600      # how long after its failure a message of unknown outcome is looked for in the transcript
 STUCK_TRIES = 4             # failed tries before the page says why a message is held (static/waiting.js, same number)
 MAX_ENTRIES = 200
-MAX_TEXT = 200_000
+MAX_TEXT = TEXT_MAX
 MAX_UNREAD = 1000              # chat-store lines of dropped entries that were never delivered, kept per session (not_read)
 SLACK_MS = 3000                # a transcript line may be stamped this much before the entry's own clock
 
@@ -115,6 +118,11 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _unanswered(e: dict) -> bool:
+    """A failure of unknown outcome the owner has not withdrawn: perhaps the only copy of a line that never arrived."""
+    return e["state"] == FAILED and e.get("why") == "unsure"
+
+
 class Outbox:
     """The per-session lists, in memory and on disk. `version(name)` changes with every change, which is what an open stream compares."""
 
@@ -136,7 +144,7 @@ class Outbox:
     def _read(self, path: Path) -> tuple[str, list[dict], list[str]] | None:
         try:
             with open(path, "rb") as f:
-                raw = f.read(32 * 1024 * 1024)
+                raw = f.read()      # all of it: cut short, the list reads as none and is written over
             d = json.loads(raw)
         except (OSError, ValueError):
             return None
@@ -176,7 +184,10 @@ class Outbox:
     def _save(self, name: str) -> None:
         box = self._boxes[name]
         cutoff = self._clock() - RETAIN_S * 1000
-        keep = [e for e in box if e["state"] in (HELD, TYPING, QUEUED) or e.get("updated", 0) >= cutoff][-MAX_ENTRIES:]
+        live = (HELD, TYPING, QUEUED)
+        keep = [e for e in box if e["state"] in live or _unanswered(e) or e.get("updated", 0) >= cutoff]
+        over = {e["id"] for e in [e for e in keep if not _unanswered(e)][:-MAX_ENTRIES]}    # nor does it count
+        keep = [e for e in keep if e["id"] not in over]
         kept = {e["id"] for e in keep}
         unread = self._unread.get(name, []) + [e["line"] for e in box if e["id"] not in kept and e.get("line") and e["state"] != DELIVERED]
         self._unread[name] = unread = unread[-MAX_UNREAD:]
@@ -822,6 +833,12 @@ def queue_items(ops: list[dict]) -> list[str | None]:
             elif q:
                 del q[next((i for i, t in enumerate(q) if not system_item(t)), 0)]
     return q
+
+
+def blank_queued(ops: list[dict], since_ms: int) -> bool:
+    """Whether an enqueue line with no text, stamped `since_ms` or later, has nothing that took it yet: it may be any
+    message's, so while the session is not at rest a message sent then may still wait in the CLI's queue."""
+    return None in queue_items([o for o in ops if o["ts"] >= since_ms])
 
 
 def upload_in_queue(items: list[str | None], e: dict) -> bool:

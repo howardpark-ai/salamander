@@ -479,7 +479,7 @@ function renderJob() {
   const head = el("div", { class: "jb-head" }, back, reload);
   const failed = readFailed(jb.data), fnote = failed ? el("div", { class: "jb-note", role: "status", text: failed }) : null;
   if (!r) {
-    page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
+    page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl(window.SalaMoving?.has("jobs") ? "moving.note" : "jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
     return;
   }
   page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),

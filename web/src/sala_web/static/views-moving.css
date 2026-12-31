@@ -1,0 +1,17 @@
+/* the views being moved (views-moving.js): each shows its sentence in place of its content. Linked only while one is set. */
+.moving-note { margin: 8px 0; font-size: 15px; color: var(--text); overflow-wrap: anywhere; }
+.mv-harness, .mv-schedules { padding: 16px; }
+html[data-moving~="harness"] #hx-page > :not(.moving-note) { display: none !important; }
+html[data-moving~="schedules"] #jobs-pane > :not(.moving-note) { display: none !important; }
+html[data-moving~="lanes"] #ld > :not(.moving-note):not(.sp-head), html[data-moving~="lanes"] #ld-count { display: none !important; }
+html[data-moving~="usage"] #ov-usage:not([data-saved]) > :not(.moving-note), html[data-moving~="usage"] #us-reload { display: none !important; }
+/* a saved count is not counted again: no "counted 3 min ago", and no box that says when it is next read */
+html[data-moving~="usage"] #ov-usage :is(.us-upd, #us-asof .exp-help, #exp-us-asof) { display: none !important; }
+/* the machines with no reading at all have no card to hold the graphs' sentence: it stands under the line that says so */
+#ov-machines .mv-graphs { display: none; }
+#ov-machines #mc-none:not([hidden]) ~ .mv-graphs { display: block; }
+/* sentences alone have no figure for a phone's chip strip: the empty strip goes */
+html:is([data-moving~="quota"], [data-moving~="spend"]) #overview-pane .q-strip:has(.q-chips:empty) { display: none; }
+#overview-pane .mv-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 8px 16px; }
+#overview-pane .mv-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 8px; font-size: 15px; }
+#overview-pane .mv-fig { font-variant-numeric: tabular-nums; }

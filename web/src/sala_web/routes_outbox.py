@@ -33,12 +33,14 @@ from . import moving as MV
 from . import outbox as OB
 from . import sessionref as SR
 from . import sessions as S
+from . import slashesc
 from . import tmuxio as T
 from . import transcript as TR
 from . import tz as TZ
-from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIRMED, TAKE_BACK_UNREAD
-from .peer_guard import attached_refused, is_peer, typed_refused
+from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIRMED, TAKE_BACK_UNREAD, TEXT_MAX
+from .peer_guard import attached_refused, commands_ok, is_peer, typed_refused
 from .apphelpers import _cross_origin, _err, log, logged
+from .config import chat_session
 
 
 def _renamed(body: dict, asked: str, s: S.Session | None) -> dict:
@@ -65,7 +67,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = request.path_params.get("name", "")
         return name if isinstance(name, str) and 0 < len(name) <= 200 else None
 
-    def _text_and_uploads(body: object, peer: bool) -> tuple[str, list[str], list[Path]] | Response:
+    def _text_and_uploads(body: object, peer: bool, commands: bool,
+                          s: S.Session) -> tuple[str, list[str], list[Path]] | Response:
         if not isinstance(body, dict):
             return _err(400, "body must be a JSON object")
         text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
@@ -79,9 +82,15 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(400, "an uploaded file is missing", why="fileMissing")
         if not text.strip() and not paths:
             return _err(400, "nothing to send")
-        if peer and (refused := attached_refused(names) or (typed_refused(text) if text.strip() else None)):
+        chat = SR.may_be_chat(s, chat_session())
+        words = typed_refused(text, TEXT_MAX, commands, chat) if peer and text.strip() else None
+        if peer and (refused := attached_refused(names) or words):
             return _err(400, refused)
-        if text.lstrip().startswith(T.SHELL):
+        if chat:
+            # every line of it is words (sendcore.py marks them as they are typed). An asking machine may have marked
+            # it (front.py): what is held, stored and shown is the text without the marks
+            text = slashesc.unescape(text)
+        elif text.lstrip().startswith(T.SHELL):
             return JSONResponse({"ok": False, "bang": True, "error": "a ! command is never held; it goes to the pane now or not at all (api/s/<pid>/send)"}, status_code=400)
         return text, names, paths
 
@@ -138,7 +147,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
 
     async def outbox_post(request: Request) -> Response:
         """A message from a page. 200 {ok, message, messages}: `message.state` says where it is (held with its reason, queued, delivered or failed);
-        a lone option number or esc that answers a dialog open now is pressed at once and not kept ({ok, dialogAnswer}); a `!` command is refused
+        a lone option number or esc that answers a dialog open now is pressed at once and not kept ({ok, dialogAnswer}); a `!` command (for the chat session it is words) is refused
         here (400, bang: true) and goes through api/s/<pid>/send, which holds nothing. A body with `reply` (the answer to a stored line of an
         older page) is refused: there are no stored lines to answer."""
         if _cross_origin(request):
@@ -154,7 +163,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             body = await request.json()
         except ValueError:
             return _err(400, "body must be JSON")
-        got = _text_and_uploads(body, is_peer(request.scope))
+        got = _text_and_uploads(body, is_peer(request.scope), commands_ok(request.scope, s), s)
         if isinstance(got, Response):
             return got
         text, names, paths = got
@@ -339,9 +348,12 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                 seen = [o for o in ops if o["text"] == OB.norm_text(e["text"]) and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]
                 if any(o["op"] == "enqueue" for o in seen):
                     return _too_late(name, e)
-                joined = [o for o in ops if o["op"] == "enqueue" and OB.norm_text(e["text"]) in o["text"]
-                          and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]      # queued together with another: its line holds this text
-                if joined:
+                after = (e.get("sentAt") or 0) - OB.SLACK_MS
+                want = OB.norm_text(e["text"])
+                joined = [o for o in ops if o["op"] == "enqueue" and o["text"] is not None and want in o["text"]
+                          and o["ts"] >= after]      # queued together with another: its line holds this text
+                # a line with no text may be this message's: a session not at rest may still hold it
+                if joined or (s.raw_status != "idle" and OB.blank_queued(ops, after)):
                     return _busy(name, mid, "the pane's queue does not show the message")
                 return await _not_in_queue(name, s, pane, e)
             if foreign:
@@ -538,7 +550,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             body = await request.json()
         except ValueError:
             return _err(400, "body must be JSON")
-        got = _text_and_uploads(body, is_peer(request.scope))
+        got = _text_and_uploads(body, is_peer(request.scope), commands_ok(request.scope, s), s)
         if isinstance(got, Response):
             return got
         text, names, _paths = got
