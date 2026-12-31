@@ -14,6 +14,10 @@
 #ov-machines .mc-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 #ov-machines .mc-card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; display: grid; align-content: start; gap: 4px; min-width: 0; }
 #ov-machines .mc-card.mc-bad { border-color: var(--error); }
+#ov-machines .mc-grid:empty { display: none; }
+#ov-machines .mc-old summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+#ov-machines .mc-old .mc-grid { margin-top: 8px; }
+#ov-machines .mc-unseen { font-size: 12px; color: var(--faint); }
 #ov-machines .mc-name { font-size: 15px; overflow-wrap: anywhere; }
 #ov-machines .mc-vr { display: grid; grid-template-columns: 82px minmax(0, 200px) auto; gap: 8px; font-size: 12px; align-items: baseline; }
 #ov-machines .mc-pk { color: var(--muted); overflow-wrap: anywhere; }
@@ -33,16 +37,18 @@
 #ov-machines .mc-card.mc-short { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 #ov-machines .mc-short :is(.mc-fl, .mc-hl) { margin: 0; padding: 0; border: 0; }
 
-/* a card's status: a dot for online (green) and offline (faint), "unknown" in words */
-#ov-machines .mc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
-#ov-machines .mc-st { font-size: 12px; color: var(--faint); white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
-#ov-machines .mc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; }
+/* a card's status: a dot directly before the name, green for online and faint for offline or unknown ("unknown" is in words too) */
+#ov-machines .mc-head { display: flex; align-items: baseline; min-width: 0; }
+#ov-machines .mc-who { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+#ov-machines .mc-unknown { font-size: 12px; color: var(--faint); white-space: nowrap; }
+#ov-machines .mc-dot { width: 8px; height: 8px; flex: none; align-self: center; border-radius: 50%; background: var(--faint); }
 #ov-machines .mc-dot-online { background: var(--state-active); }
 
 /* the title row drags its card (machines.js): no text selection or callout under a long press */
 #ov-machines .mc-head { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; border-radius: 4px; }
 #ov-machines .mc-card.mc-dragging { opacity: .7; border-color: var(--accent); }
 #ov-machines .mc-dragging .mc-head { cursor: grabbing; }
+#ov-machines .mc-head.mc-fixed { cursor: default; user-select: auto; -webkit-user-select: auto; }
 
 /* the last 24 hours: use (accent) and waiting (text colour) as lines, overloaded readings shaded */
 #ov-machines .mc-hl { display: grid; gap: 4px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border); min-width: 0; }
