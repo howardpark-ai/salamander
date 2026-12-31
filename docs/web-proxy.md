@@ -414,7 +414,7 @@ request on it only when it carries the trusted-proxy key (`SALA_TRUSTED_PROXY_KE
 `GET /app-update/apk` are answered with no signed-in identity, so the Android app can ask the board's address for updates; the routes stay GET only (another method is a
 405), and every other path on the key door keeps its own sign-in and owner check. The right-most `X-Forwarded-For` entry of a request on this
 door is the relay's own server, so a page visit counts for `sala where` only by the visitor's address the relay forwards, left of it
-(`SALA_KEY_DOOR_HOPS`); a relay that forwards none records nothing.
+(`SALA_KEY_DOOR_HOPS`); a relay that forwards none records nothing. A member VM's listener (`contrib/member/Caddyfile`) marks `GET /app-update/latest` and `GET /app-update/apk` as this door and asks no `/api/tty-auth` of them.
 
 Leave it off on a host whose only sign-in is the proxy while another door bypasses that proxy: turning it on there would shut that door for everyone,
 including you, until the door has a sign-in of its own (the app's Google sign-in, or a gate cookie the source vouches for). Turn it on once every way in
