@@ -266,6 +266,8 @@ def test_the_form_starts_in_the_picked_machine(tmp_path, monkeypatch, certificat
         assert "sonnet" in model and "low" in effort and lane != effort, (lane, model, effort)
         assert browser.evaluate("[...document.querySelector('#ns-lane').options].map((o) => o.value)"
                                 ".includes('bedrock')") is False
+        assert browser.evaluate("[...document.querySelector('#ns-model').options].map((o) => o.value)"
+                                ".includes('__other')") is False
         browser.evaluate("document.querySelector('#ns-lane').value = 'subscription-1'; "
                          "document.querySelector('#ns-effort').value = 'high'; ''")
         click(browser, "#ns-submit")

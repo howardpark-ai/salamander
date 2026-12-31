@@ -2031,7 +2031,7 @@ const nsFillHosts = () => {
 };
 $("#ns-host").addEventListener("change", () => { nsFillFixed(); nsValidate(); nsLoadHost(); });
 // the picked machine's own lanes, models, efforts and defaults; what was last heard stays until it answers again
-async function nsLoadHost() {
+const nsLoadHost = async () => {
   const host = nsHost();
   if (!host) return;
   try {
@@ -2041,7 +2041,7 @@ async function nsLoadHost() {
   } catch { return; }
   nsFillFixed();
   nsValidate();
-}
+};
 // the model the form sends: the choice, or the id typed under "other…"; "" = use the default
 const nsModelValue = () => (nsEl.model.value === NS_OTHER ? nsEl.modelOther.value.trim() : nsEl.model.value);
 /* The project list's height: six rows by default, dragged taller from its lower right corner (CSS resize: vertical). The
@@ -2116,7 +2116,7 @@ function nsFillFixed() {
     sel.value = values.includes(keep) || (extra && keep === NS_OTHER) ? keep : "";
   };
   fill(nsEl.lane, o.lanes || [], d.lane, (v) => laneLabel(v));
-  fill(nsEl.model, o.models || [], d.model, null, o.startHosts ? null : [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
+  fill(nsEl.model, o.models || [], d.model, null, nsHosts() ? null : [el("option", { value: NS_OTHER, text: tl("app.ns.otherModel") })]);
   fill(nsEl.effort, o.efforts || [], d.effort);
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
   nsEl.name.maxLength = ns.options.nameMax || 48;
