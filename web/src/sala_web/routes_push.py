@@ -33,6 +33,7 @@ from . import webpush as WP
 from .owner import proxy_key_matches
 from .apphelpers import _err, log
 from .config import board_origins
+from .activity import mark_typed
 from .notify import mark_viewed
 from .peer_guard import is_events
 
@@ -105,6 +106,8 @@ def routes(notifier, owned, read_json_post, owners=None) -> list[Route]:
         presence.beat(page, body["visible"])
         if body["visible"]:
             mark_viewed(notifier.settings)
+        if body.get("input") is True:   # a tap or a key on the page is recorded (activity.py)
+            mark_typed(notifier.settings)
         return JSONResponse({"ok": True})
 
     async def gone(request: Request) -> Response:

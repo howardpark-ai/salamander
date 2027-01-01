@@ -306,6 +306,12 @@ class Outbox:
         self._scan()
         return [n for n, box in self._boxes.items() if any(e["state"] in (HELD, TYPING, QUEUED) for e in box)]
 
+    def recent(self, window_ms: int) -> list[tuple[str, str]]:
+        """(name, state) of every entry written less than `window_ms` ago."""
+        self._scan()
+        since = self._clock() - window_ms
+        return [(n, e["state"]) for n, box in self._boxes.items() for e in box if (e.get("created") or 0) >= since]
+
     def names_unsent(self) -> set[str]:
         """Sessions with a message that never went in (UNSENT)."""
         self._scan()
