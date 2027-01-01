@@ -139,14 +139,13 @@ function sorted() {
   return rows.map((x) => x.r);
 }
 
-// the model cell: a tinted label in the family's colour, "version unknown" beside it when no version could be read
+// the model cell: a tinted label in the family's colour; a model with no version to read shows the family's name alone
 function modelCell(r) {
   if (!r.model) return span("sp-muted", tl("ov.row.noReply"));
   const m = modelParts(r.model);
   const n = span("sp-model", "", modelTitle(r));
   n.append(span("sp-tag fam-" + m.family, m.label));
   // the space: for a screen reader. A sleeper never says it: its model is the one its wake will start (sala's answer, resolved to a version), and the words would only widen its row
-  if (m.unknown && r.sleeping === undefined && !r.unreachable) n.append(" ", span("sp-warn sp-vu", tl("ov.row.versionUnknown")));
   if (r.modelSource === "default") n.append(" ", span("sp-muted sp-def", tl("ov.row.default")));
   return n;
 }
@@ -216,11 +215,16 @@ function sessionRow(r) {
     td(r.lane ? span("sp-pill lane-" + laneNorm(r.lane), cellText.lane(r), cellText.lane(r)) : span("sp-muted", tl("ov.common.unknown"))),
     td(cellText.board(r) ? span("sp-board", cellText.board(r), cellText.board(r)) : span("sp-muted", tl("ov.common.none"))),
   );
-  if (r.machine) tr.firstElementChild.append(" ", span("hosttag", r.tag || r.machine));
+  // the machine under the name, unless it only repeats the row's board
+  const machineTag = (name, label) => {
+    const board = cellText.board(r).toLowerCase();
+    if (![name, label].some((n) => n.toLowerCase() === board)) tr.firstElementChild.append(" ", span("hosttag", label));
+  };
+  if (r.machine) machineTag(r.machine, r.tag || r.machine);
   if (r.host) {   // the name without the machine the page's id carries, and the machine beside it
     link.textContent = SalaHost.bare(r.name);
     link.title = link.title.replace(r.name, SalaHost.bare(r.name));
-    tr.firstElementChild.append(" ", span("hosttag", SalaHost.tag(r.host)));
+    machineTag(r.host, SalaHost.tag(r.host));
   }
   return tr;
 }

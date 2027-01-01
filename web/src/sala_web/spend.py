@@ -338,6 +338,11 @@ class Facts:
                 return canonical(self.rows[n])
         return canonical(self.default_now)
 
+    def recorded(self, sid: str) -> bool:
+        """Some record names a lane for this session: `current` and `timeline` are then not the default's guess."""
+        return bool(getattr(self.live.get(sid), "lane", None) or sid in self.reg_lane
+                    or any(n in self.rows for n in self.names.get(sid, ())) or self.points(sid))
+
     def points(self, sid: str) -> list[tuple[float, str]]:
         """[(epoch s, lane)] sorted by time: each lanes.log change of the session's names (the lane it set, "(default)"
         read as the default then) and each sighting of a live process (its start time, the lane it ran on)."""

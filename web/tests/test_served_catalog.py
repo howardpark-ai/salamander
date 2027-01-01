@@ -38,3 +38,13 @@ def test_the_table_in_the_binary_comes_before_the_cached_catalog(tmp_path):
     exe.write_bytes(b'\x00aliases:{opus:{default:"claude-opus-5-5"}},latest_per_family:{opus:"claude-opus-5-5"}\x00')
     cached(tmp_path, "account-a-cc.json", 100, "claude-opus-6-1")
     assert S.CatalogCache(served=tmp_path).for_exe(str(exe))["aliases"] == {"opus": "claude-opus-5-5"}
+
+
+def test_the_catalog_is_found_under_a_second_logins_directory_too(tmp_path, monkeypatch):
+    first, second = tmp_path / "first", tmp_path / "second"
+    second.mkdir()
+    cached(second, "account-a-cc.json", 100, "claude-opus-5-5")
+    monkeypatch.setattr(S, "CATALOG_CACHE_DIRS", (first, second))
+    exe = tmp_path / "9.9.9"
+    exe.write_bytes(b"a program that holds no alias table")
+    assert S.CatalogCache().for_exe(str(exe))["aliases"] == {"opus": "claude-opus-5-5"}
