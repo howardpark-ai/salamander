@@ -13,11 +13,14 @@ import pytest
 from conftest import NAME, transcript_file
 from helpers_board_items_ui import wait_for
 from helpers_chat_kept_ui import OWNER, open_real, stamp, write
+from helpers_chat_onit_ui import old_list  # noqa: F401 - the fixture below
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from sala_web import chatactive as CA
 from sala_web import chatstore as CS
 from sala_web import promises as PM
 from test_chatkeep import assistant, human
+
+pytestmark = pytest.mark.usefixtures("old_list")
 
 ROWS = "document.querySelectorAll('#chat-strip-onit-panel .back-row')"
 ASKED = "check the demo build"

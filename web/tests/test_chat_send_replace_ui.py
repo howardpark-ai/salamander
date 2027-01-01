@@ -13,11 +13,14 @@ import pytest
 
 from conftest import NAME, transcript_file
 from helpers_board_items_ui import wait_for
+from helpers_chat_onit_ui import old_list  # noqa: F401 - the fixture below
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import open_at
 from sala_web import chatactive as CA
 from sala_web import chatstore as CS
 from test_chatturns import human
+
+pytestmark = pytest.mark.usefixtures("old_list")
 
 OWNER = "Rowan"
 C_AFRESH = "It is six now that the release goes out."

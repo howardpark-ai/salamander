@@ -394,7 +394,7 @@ def build(chat: Chat, matters: list[tuple[list[Message], list[str]]], items: dic
         keep = ("id", "label", "url", "subject", "state", "who", "next")
         row = {"id": head.id, "state": state, "text": _title(head.body), "message": head.body[:BODY_MAX],
                "sent": head.sent // 1000, "items": [{k: f[k] for k in keep if f.get(k)} for f in shown],
-               "later": [{"id": m.id, "at": m.sent // 1000, "text": _title(m.body)} for m in msgs[1:]]}
+               "later": [{"id": m.id, "at": m.sent // 1000, "text": m.body[:BODY_MAX]} for m in msgs[1:]]}
         if answer:
             row["answer"] = {"id": answer.id, "at": answer.ts // 1000, "head": SP.head_of(answer.body),
                              "interim": answer.interim}

@@ -564,7 +564,7 @@ async function writeList(key, compute, n) {
    On the page all of this (the entry's link, the strip, the label, the kept-back turns, the chat layer) is the CHAT VIEW, the address "#chat" (chat); the session's own address
    "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). (chatViewShown keeps a `v3` false branch, where the session's own address is the chat view; no page takes it, the node tests do.) */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
-const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map(), reqOpen: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them; reqOpen: the merged rows opened into their entries (chatReqKey)
+const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map(), reqOpen: new Set(), matterOpen: new Set(), matterGroups: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); matterOpen: the matters unfolded, and matterGroups the folded groups opened (chatDrawMatters); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them; reqOpen: the merged rows opened into their entries (chatReqKey)
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
 // a tap on another machine's session that meets a restart is kept and asked again (address.js): the status line says so meanwhile
 const openingWords = () => tl("app.st.opening");
@@ -776,7 +776,8 @@ function buildChatStrip() {
   // the help line of this list is not drawn under it: it sits behind a (?) in the band's head and shows only while that is pressed
   const onitNote = el("p", { class: "wait-err", role: "status" });   // a press that could not be taken says so here (pressHeld)
   const openOrig = el("section", { class: "open-orig", hidden: true, "aria-live": "polite" });   // the original messages of a reply when no session is running (pressHeld, drawOriginals): text only
-  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", role: "region", "aria-labelledby": "chat-wait-band-line" }, onitList, onitNote, openOrig);
+  const matterBox = el("div", { class: "matter-box", hidden: true });   // the matters, in place of onitList when the server sends them (chatDrawMatters)
+  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", role: "region", "aria-labelledby": "chat-wait-band-line" }, matterBox, onitList, onitNote, openOrig);
   const tab = (key, panel, ...kids) => {
     // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
     const b = el("button", { type: "button", class: "wait-tab", role: "tab", id: "chat-strip-tab-" + key, "data-list": key, "aria-selected": "false", "aria-expanded": "false", "aria-controls": panel },
@@ -810,7 +811,12 @@ function buildChatStrip() {
   const band = $("#chat-wait-band");
   // the fold: a disclosure button over the whole head text (chevron, the words and the count); it hides the list, never the head. The state is the device's own (CHAT_FOLD_KEY)
   const bandFold = el("button", { type: "button", class: "wait-band-fold", "aria-expanded": "true", "aria-controls": "chat-strip-onit-panel" }, el("span", { class: "chev", "aria-hidden": "true" }), bandLine);
-  bandFold.addEventListener("click", () => { chatView.waitFolded = !chatView.waitFolded; chatSaveFold(chatView.waitFolded); paintChatWait(); });
+  // the matters are closed until opened, the list of promised answers open until folded: each choice has its own key
+  bandFold.addEventListener("click", () => {
+    if (chatMatters()) { chatView.mattersOpen = !chatView.mattersOpen; chatSaveFold(chatView.mattersOpen, CHAT_MATTERS_KEY); }
+    else { chatView.waitFolded = !chatView.waitFolded; chatSaveFold(chatView.waitFolded); }
+    paintChatWait();
+  });
   band.replaceChildren(el("div", { class: "wait-band-head" }, bandFold, bandHelp, bandPop), onit);
   // the switch: shows or hides the kept-back lines of the thread (a class on the body; the server already holds back the turns the owner did not start)
   const sw = el("input", { type: "checkbox", id: "chat-strip-kept" });
@@ -820,7 +826,7 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, band, bandLine, bandFold, bandPop, bandHelp, bandOpen, help, pop, moveTab, moveLine, swText, countEl };
+  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, matterBox, band, bandLine, bandFold, bandPop, bandHelp, bandOpen, help, pop, moveTab, moveLine, swText, countEl };
 }
 // the lines of the bar's (?), each [key] or [key, vars]: the note on the owner's moves (the band's own (?) has its note, chat.onit.note)
 function chatHelpParts(group) {
@@ -860,7 +866,7 @@ function chatPickList(key) {
 // the drawer's rows (v3-rail.js): the owner's-moves row opens its list outright (a press on the one already open leaves it open); the waiting count takes the owner to the chat, to the band above its input
 function chatOpenList(key) {
   if (!chatView.ui) return;
-  if (key === "onit") { chatGoChat(); setTimeout(() => { const b = chatView.ui.band; if (b && !b.hidden) b.scrollIntoView({ block: "nearest" }); }, 0); return; }
+  if (key === "onit") { if (chatMatters()) chatView.mattersOpen = true; chatGoChat(); paintChatWait(); setTimeout(() => { const b = chatView.ui.band; if (b && !b.hidden) b.scrollIntoView({ block: "nearest" }); }, 0); return; }
   chatView.waitOpen = true;
   paintChatWait();
 }
@@ -882,22 +888,25 @@ function paintChatWait() {
   if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, rows: onIt, loose: d.unreadLoose, group });
 }
 // whether the owner folded the band, kept on this device only (one key); a browser that refuses its storage keeps the fold for the page's life
-const CHAT_FOLD_KEY = "sala.chat.wait-folded";
-function chatLoadFold() { try { return localStorage.getItem(CHAT_FOLD_KEY) === "1"; } catch { return false; } }   // a private window has no storage
-function chatSaveFold(on) { try { if (on) localStorage.setItem(CHAT_FOLD_KEY, "1"); else localStorage.removeItem(CHAT_FOLD_KEY); } catch { /* private window */ } }
+const CHAT_FOLD_KEY = "sala.chat.wait-folded", CHAT_MATTERS_KEY = "sala.chat.matters-open";
+function chatLoadFold(key = CHAT_FOLD_KEY) { try { return localStorage.getItem(key) === "1"; } catch { return false; } }   // a private window has no storage
+function chatSaveFold(on, key = CHAT_FOLD_KEY) { try { if (on) localStorage.setItem(key, "1"); else localStorage.removeItem(key); } catch { /* private window */ } }
 // the band above the input: there while the chat view is open and a message waits, so it holds the room of its rows only then
 function paintChatBand(onIt, onCount, group) {
-  const u = chatView.ui, show = (chatSelected() || chatAhead()) && onIt.length > 0;
+  const u = chatView.ui, m = chatMatters(), show = (chatSelected() || chatAhead()) && (!!m || onIt.length > 0);
   if (chatView.waitFolded === undefined) chatView.waitFolded = chatLoadFold();
-  const folded = chatView.waitFolded;
+  if (chatView.mattersOpen === undefined) chatView.mattersOpen = chatLoadFold(CHAT_MATTERS_KEY);
+  const folded = m ? !chatView.mattersOpen : chatView.waitFolded;
   u.band.hidden = !show;
-  u.bandLine.textContent = tl("chat.onit.line", { n: onCount });      // so a folded band still says how many wait
+  u.band.classList.toggle("has-matters", !!m);
+  u.bandLine.textContent = m ? chatMattersLine(m) : tl("chat.onit.line", { n: onCount });      // so a folded band still says how many wait
   u.onit.hidden = folded;
   u.bandFold.setAttribute("aria-expanded", String(!folded));
   u.bandFold.setAttribute("aria-label", tl(folded ? "chat.onit.unfold" : "chat.onit.fold") + " · " + u.bandLine.textContent);
   u.band.classList.toggle("folded", folded);
   u.onit.setAttribute("aria-label", u.bandLine.textContent);
-  const parts = [["chat.onit.note", { group }], ["chat.onit.arrivedNote"]], says = JSON.stringify(parts);   // the band's own (?) note: with the first list's name, and what "Arrived" means
+  // the band's own (?) note, with the first list's name: what the matters list and leave out, or what the lines of promised answers are and what "Arrived" means
+  const parts = m ? [["chat.matters.help", { group }], ["chat.matters.helpReady"]] : [["chat.onit.note", { group }], ["chat.onit.arrivedNote"]], says = JSON.stringify(parts);
   if (u.bandPop.getAttribute("data-says") !== says) { u.bandPop.replaceChildren(...parts.map(([key, vars]) => el("span", tx(key, vars)))); u.bandPop.setAttribute("data-says", says); }
   if (!show) u.bandOpen(false);
 }
@@ -1179,6 +1188,93 @@ function chatWaitRow(w, tagNew = true) {
   if (w.ref) { row.dataset.ref = w.ref; if (w.home) row.dataset.home = "1"; }   // an item of another board: the strip opens it by this reference, never by its number alone
   return row;
 }
+/* THE MATTERS, in the band above the input (api/chat `matters`, chatmatters.py): one row for one message of his with what is still open on it, its state at the
+   right; a press on a row unfolds it in place, and below the open rows the waiting ones and today's finished ones are folded. It is drawn in place of the list of
+   promised answers; an answer with no `matters` (nothing to list, or the server could not read them) draws that list as before. All words are set as text. */
+const chatMatters = () => (chatView.data && chatView.data.matters) || null;
+const MATTER_WORD = { ready: "chat.onit.ready", undelivered: "chat.matters.state.undelivered", preparing: "chat.matters.state.preparing", working: "chat.onit.working",
+  waiting: "chat.matters.state.waiting", done: "chat.matters.state.done" };
+// the closed band's one line: what is being answered and what is being worked on, and, only when there is one, what is ready or did not get through
+const chatMattersLine = (m) => {
+  const n = (state) => (m.open || []).filter((r) => r.state === state).length;
+  const parts = [tl("chat.matters.count.preparing", { n: n("preparing") }), tl("chat.matters.count.working", { n: n("working") })];
+  if (n("ready")) parts.push(tl("chat.matters.count.ready", { n: n("ready") }));
+  if (n("undelivered")) parts.push(tl("chat.matters.count.undelivered", { n: n("undelivered") }));
+  return parts.join(" \u00b7 ");
+};
+const chatItemLink = (it) => (it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener noreferrer", title: it.subject, "data-k": "item " + it.id, text: it.label || it.id })
+  : el("span", { title: it.subject, text: it.label || it.id }));
+// a ready answer opens with one press: the held reply when the server says a press may open it, else the place in the thread
+const chatOpenMatter = (r) => {
+  const o = r.open || {};
+  if (o.answer && o.pressable) pressHeld(o);
+  else chatToPrompt({ state: o.answer_mid ? "arrived" : "", answer_mid: o.answer_mid, mid: o.mid });
+};
+// the state at a row's right end: beside the row's button, not in it, as it may hold a press of its own (the ready pill, the item's link)
+const chatMatterState = (r) => {
+  const o = r.open || {};
+  if (r.state === "ready") {
+    if (o.answer && (o.writing === true || chatView.opening.has(o.answer))) return el("span", { class: "matter-st", text: tl("chat.onit.writing") });
+    return el("button", { type: "button", class: "matter-st ready", "data-k": "ready " + r.id, text: tl("chat.onit.ready"), onclick: () => chatOpenMatter(r) });
+  }
+  const word = tl(MATTER_WORD[r.state] || MATTER_WORD.preparing);
+  if (r.state === "working" && r.item) return el("span", { class: "matter-st" }, chatItemLink(r.item), " " + word);
+  return el("span", { class: "matter-st", text: word });
+};
+// an unfolded row: his whole message, when it was sent and answered, each item with who works on it and its next step, and what he wrote later on the same matter
+const chatMatterMore = (r, now) => {
+  const dl = el("dl");
+  const pair = (term, ...def) => dl.append(el("dt", { text: term }), el("dd", {}, ...def));
+  if (r.sent) pair(tl("chat.matters.sent"), chatExactText(r.sent, now));
+  if (r.answer) pair(tl("chat.matters.answer", { time: chatExactText(r.answer.at, now) }), r.answer.head);
+  for (const it of r.items || []) {
+    pair(tl("chat.matters.item"), chatItemLink(it), it.who ? " \u00b7 " + it.who : "");
+    if (it.next) pair(tl("chat.matters.next"), it.next);
+  }
+  const more = el("div", { class: "matter-more" }, el("p", { class: "matter-msg", text: r.message || r.text }), dl);
+  if (r.later && r.later.length) {
+    more.append(el("div", { class: "matter-later" }, el("p", { text: tl("chat.matters.later") }),
+      ...r.later.map((l) => el("div", { class: "matter-l" }, el("time", { text: chatExactText(l.at, now) }), el("span", { text: l.text })))));
+  }
+  return more;
+};
+const chatToggle = (set, key) => {
+  if (set.has(key)) set.delete(key); else set.add(key);
+  chatDrawMatters();
+};
+const chatMatterCard = (r, now) => {
+  const open = chatView.matterOpen.has(r.id);
+  const head = el("button", { type: "button", class: "matter-row", "data-k": "row " + r.id, "aria-expanded": String(open), onclick: () => chatToggle(chatView.matterOpen, r.id) },
+    el("span", { class: "chev", "aria-hidden": "true" }), el("b", { text: cleanRowText(r.text) || tl("chat.onit.untitled") }));
+  const card = el("li", { class: "matter-card " + r.state }, el("div", { class: "matter-line" }, head, chatMatterState(r)));
+  if (open) card.append(chatMatterMore(r, now));
+  return card;
+};
+const chatMatterList = (rows, now) => el("ul", { class: "matter-list" }, ...rows.map((r) => chatMatterCard(r, now)));
+// the folded groups under the open rows (both closed at every page load)
+const chatMatterGroup = (key, rows, label, now) => {
+  if (!rows.length) return [];
+  const open = chatView.matterGroups.has(key);
+  const head = el("button", { type: "button", class: "matter-fold", "data-k": "group " + key, "aria-expanded": String(open), onclick: () => chatToggle(chatView.matterGroups, key) },
+    el("span", { class: "chev", "aria-hidden": "true" }), el("span", { text: label }));
+  return open ? [head, chatMatterList(rows, now)] : [head];
+};
+// the list again, in place: the box keeps its scroll, and the control that had the focus gets it back
+const chatDrawMatters = () => {
+  const u = chatView.ui, m = chatMatters(), box = u.matterBox, now = Date.now();
+  const had = box.contains(document.activeElement) ? document.activeElement.getAttribute("data-k") : null;
+  u.onitList.hidden = !!m;
+  box.hidden = !m;
+  const kids = [];
+  if (m) {
+    const waiting = m.waiting || [], done = m.done || [];
+    kids.push(chatMatterList(m.open || [], now), ...chatMatterGroup("waiting", waiting, tl("chat.matters.waiting", { n: waiting.length }), now),
+      ...chatMatterGroup("done", done, tl("chat.matters.done", { n: done.length }), now));
+    if (m.partial) kids.push(el("p", { class: "matter-partial", text: tl("chat.matters.partial") }));
+  }
+  box.replaceChildren(...kids);
+  if (had !== null) [...box.querySelectorAll("[data-k]")].find((n) => n.getAttribute("data-k") === had)?.focus();
+};
 function paintChatStrip() {
   const d = chatView.data;
   if (!chatEntryOn()) return;
@@ -1186,7 +1282,7 @@ function paintChatStrip() {
   // the lists are rebuilt only when what they draw from changed (the language and the "new" marks are part of it; chatView.drawn = "" forces a draw): a rebuild
   // puts their scroll back to the top. Everything else below is set at every call, as chatSync hides parts of the strip that only this puts back.
   pruneOpening(d);
-  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.motion, d.notReached, (d.waiting || []).map((w) => chatView.fresh.has(w.id)), [...chatView.opening.keys()]]);
+  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.motion, d.matters, d.notReached, (d.waiting || []).map((w) => chatView.fresh.has(w.id)), [...chatView.opening.keys()]]);
   let scrolls = [];
   if (key !== chatView.drawn) {
     chatView.drawn = key;
@@ -1205,7 +1301,8 @@ function paintChatStrip() {
       u.waitList.append(note);
     }
     const now = Date.now();
-    u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now)));
+    u.onitList.replaceChildren(...(d.matters ? [] : d.motion || []).map((m) => chatBackRow(m, now)));
+    chatDrawMatters();
   }
   paintChatWait();
   for (const [box, top] of scrolls) if (top && !box.hidden && box.scrollTop !== top) box.scrollTop = top;

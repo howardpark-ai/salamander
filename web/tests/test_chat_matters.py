@@ -135,10 +135,12 @@ def test_a_matter_goes_from_preparing_to_working_to_done_and_takes_his_later_mes
     assert row["items"][0]["who"] == "quay-lead" and row["items"][0]["next"] == "quay-lead: wire it"
     assert row["answer"]["head"] == "Filed; the lead has it." and row["answer"]["interim"] is False
 
-    later = ask(root, "Is the lamp wired yet?", T + 4 * MIN)
+    asked = "Is the lamp wired yet?\n" + "and if not, say when. " * 9
+    later = ask(root, asked, T + 4 * MIN)
     reply(root, T + 5 * MIN, "Not yet: quay#12 is being wired.")
     got = read(keeper, root, path=path, board=feed(item(12)))
     assert [r["id"] for r in got["open"]] == [first] and [m["id"] for m in got["open"][0]["later"]] == [later]
+    assert got["open"][0]["later"][0]["text"] == asked.strip()      # the whole message, not its title
 
     done = {"state": "done", "subject": "Lamp 12", "url": f"{WEB}/items/12", "who": "", "done_at": T + 6 * MIN}
     read(keeper, root, path=path, read_item=lambda i: done)      # gone from the feed: read in the background

@@ -305,7 +305,12 @@ def test_the_help_line_is_a_pressed_button_and_a_hidden_box_never_a_line_under_t
     assert 'id: "chat-wait-band-help", role: "note", hidden: true' in build and '"aria-controls": "chat-wait-band-help"' in build
     band = body_of(APP_JS, "function paintChatBand(")
     assert '[["chat.onit.note", { group }], ["chat.onit.arrivedNote"]]' in band and 'el("span", tx(key, vars))' in band, "the band says its note with the first list's name and what Arrived means, worded again on a language change"
-    assert "show = (chatSelected() || chatAhead()) && onIt.length > 0;" in band, "drawn only in the chat view, its thread drawn ahead included, and only while a message waits"
+    matters = '[["chat.matters.help", { group }], ["chat.matters.helpReady"]]'
+    assert matters in band, "with the matters drawn, their note is behind the same (?)"
+    # the server sends no `matters` with no row to list (test_chat_matters.py), so they never leave an empty band
+    show = "show = (chatSelected() || chatAhead()) && (!!m || onIt.length > 0);"
+    assert show in band, "drawn only in the chat view (drawn ahead included), and only with a waiting message or a matter"
+
 
 def test_the_help_box_is_hidden_by_default_wraps_and_stays_inside_the_bar():
     rule = " ".join(b for s, b in rules(STYLE) if s == "#chat-strip-wait .wait-pop")
