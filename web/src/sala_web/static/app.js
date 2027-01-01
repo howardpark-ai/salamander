@@ -5873,8 +5873,10 @@ const touchMode = window.matchMedia("(pointer: coarse) and (hover: none)");
 const placeholderFor = () => tl(window.matchMedia("(max-width: 760px)").matches ? "app.composer.label"
   : touchMode.matches ? "app.composer.phTouch" : "app.composer.phKeys");
 watchForInsertedImages($("#composer-editor"));
-// The attached files are part of a session's draft, kept beside its text (attach.js `keep`; the notes at saveDraft below)
-const filesKey = (name) => "salaweb.draftfiles." + name;
+// The attached files are part of a session's draft, kept beside its text (attach.js `keep`; the notes at saveDraft below).
+// The draft's one key function holds both: the files go under "files:" + name, and a session's name has no ":".
+const draftKey = (name) => "salaweb.draft." + name;
+const filesKey = (name) => draftKey("files:" + name);
 const KEPT_FILES_MS = 7 * 24 * 60 * 60 * 1000;
 // a row (or chip) this old is not brought back to a page or a session opened anew; one on an open page's screen stays
 const oldKept = (r) => !(Date.now() - r.at < KEPT_FILES_MS);
@@ -6365,7 +6367,6 @@ const checkSoon = () => { if (Date.now() - upd.lastCheck > 5000) checkVersion();
 // server name, one still going up by its name alone, and it comes back as interrupted. A phone may close the page without
 // a word while the camera is open.
 const DRAFT_MAX = 20000, DRAFT_MS = 400;
-const draftKey = (name) => "salaweb.draft." + name;
 let draftTimer = null;
 function saveDraft(name = state.selected) {
   clearTimeout(draftTimer); draftTimer = null;

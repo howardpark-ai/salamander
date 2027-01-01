@@ -100,7 +100,7 @@ def test_a_restored_load_has_the_draft_and_every_chip_and_send_takes_them_once(s
     assert browser.evaluate("__sent[0].uploads") == names
     browser.reload(CHAT_READY)
     assert browser.evaluate(CHIPS) == []
-    assert browser.evaluate("localStorage.getItem('salaweb.draftfiles.' + state.selected)") is None
+    assert browser.evaluate("localStorage.getItem('salaweb.draft.files:' + state.selected)") is None
 
 
 def test_a_page_restored_from_the_cache_keeps_the_draft_and_the_chips(served, browser):
@@ -122,7 +122,7 @@ def test_chips_stay_with_their_session_and_a_far_one_keeps_its_host(served, brow
     browser.evaluate(f"selectSession({json.dumps(NAME)}); ''")
     until(browser, UP % 2)
     got = browser.evaluate("""(() => {
-      localStorage.setItem('salaweb.draftfiles.far@vm-made-up',
+      localStorage.setItem('salaweb.draft.files:far@vm-made-up',
         JSON.stringify([{ key: 'k1', at: Date.now(), kind: 'image', name: 'a.png', fileName: 'a.png',
           host: 'vm-made-up' }]));
       window.fetch = () => Promise.resolve(new Response('', { status: 200 }));
@@ -233,9 +233,10 @@ def test_a_handed_picture_goes_to_the_session_the_camera_was_opened_in(served, b
       JSON.stringify({ session: 'another-made-up', at: Date.now() })); ''""")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HAND_OVER})
     browser.reload(CHAT_READY)
-    until(browser, "!!localStorage.getItem('salaweb.draftfiles.another-made-up')")
+    until(browser, "!!localStorage.getItem('salaweb.draft.files:another-made-up')")
     assert browser.evaluate(CHIPS) == []
-    until(browser, "(localStorage.getItem('salaweb.draftfiles.another-made-up') || '').includes('\"uploading\":false')")
+    until(browser, "(localStorage.getItem('salaweb.draft.files:another-made-up') || '')"
+          ".includes('\"uploading\":false')")
 
 
 def test_what_the_app_reads_is_there(served, browser):
@@ -354,7 +355,7 @@ def test_a_discarded_tab_of_another_machines_session_comes_back_with_its_draft_a
 HELD = """(() => { const n = document.querySelector('#pick-held');
   return n && !n.hidden ? [...n.querySelectorAll('button')].map((b) => b.textContent) : []; })()"""
 PICK = "sessionStorage.getItem('salaweb.draftpick')"
-ROWS = f"JSON.parse(localStorage.getItem('salaweb.draftfiles.{NAME}') || '[]')"
+ROWS = f"JSON.parse(localStorage.getItem('salaweb.draft.files:{NAME}') || '[]')"
 HANDED = """(() => { const fi = document.querySelector('#file-input'), dt = new DataTransfer();
   dt.items.add(new File([new Uint8Array(32)], 'handed.png', { type: 'image/png' }));
   fi.files = dt.files; fi.dispatchEvent(new Event('change', { bubbles: true })); })()"""
@@ -409,14 +410,14 @@ def test_a_file_handed_over_once_a_session_is_drawn_lands_where_the_reader_is(se
     assert browser.evaluate("attach.working()")
     browser.evaluate(f"selectSession({json.dumps(NAME)}); ''")
     until(browser, UP % 2)
-    assert browser.evaluate("localStorage.getItem('salaweb.draftfiles.noted-made-up')") is None
+    assert browser.evaluate("localStorage.getItem('salaweb.draft.files:noted-made-up')") is None
 
 
 def test_another_tabs_rows_are_left_alone_and_what_it_sent_goes_here_too(served, browser):
     open_session(served, browser)
     browser.evaluate("attach.add([new File(['1'], 'mine.txt', { type: 'text/plain' })]); ''")
     until(browser, UP % 1)
-    key = f"salaweb.draftfiles.{NAME}"
+    key = f"salaweb.draft.files:{NAME}"
     # the other tab adds a chip (no storage event reaches this page yet), and this one writes
     browser.evaluate(f"""localStorage.setItem('{key}', JSON.stringify({ROWS}.concat(
       [{{ key: 'theirs', at: Date.now(), kind: 'file', name: null, fileName: 'theirs.txt',
@@ -448,7 +449,7 @@ def test_a_failed_chip_stays_failed_across_another_tabs_write_until_that_tab_fin
       attach.add(['half.txt', 'other.txt'].map((n) => new File(['x'], n, { type: 'text/plain' }))); ''""")
     browser.reload(CHAT_READY)
     until(browser, "document.querySelectorAll('#chips .chip.failed').length === 2")
-    key = f"salaweb.draftfiles.{NAME}"
+    key = f"salaweb.draft.files:{NAME}"
     wrote = f"window.dispatchEvent(new StorageEvent('storage', {{ key: '{key}' }})); ''"
     state = "attach.getUploads().map((u) => [u.uploading, !!u.error])"
     # the rows still say uploading: another tab's write changes nothing here
@@ -465,7 +466,7 @@ def test_a_failed_chip_stays_failed_across_another_tabs_write_until_that_tab_fin
     assert not done["failed"] and "interrupted" not in done["text"], done
     assert refused["failed"] and "made up" in refused["text"], refused
     # the server's "no" stands where the store refused it and the row still reads as good
-    key = "salaweb.draftfiles.lost-made-up"
+    key = "salaweb.draft.files:lost-made-up"
     browser.evaluate(f"""localStorage.setItem('{key}', JSON.stringify(
         [{{ key: 'k1', at: Date.now(), kind: 'file', name: 'ab/lost.txt', fileName: 'lost.txt' }}]));
       Storage.prototype.setItem = () => {{ throw new DOMException('full', 'QuotaExceededError'); }};
@@ -483,7 +484,7 @@ def test_a_store_that_refuses_says_so_and_brings_nothing_removed_back(served, br
     until(browser, UP % 2)
     browser.evaluate("""const real = Storage.prototype.setItem;
       Storage.prototype.setItem = function (k, v) {
-        if (String(k).startsWith('salaweb.draftfiles.')) throw new DOMException('full', 'QuotaExceededError');
+        if (String(k).startsWith('salaweb.draft.files:')) throw new DOMException('full', 'QuotaExceededError');
         return real.call(this, k, v); };
       document.querySelector('#chips .chip button[aria-label="Remove one.txt"]').click(); ''""")
     assert "will not survive a reload" in browser.evaluate(STATUS)
@@ -511,16 +512,16 @@ def test_the_sign_in_reload_waits_for_an_upload_and_a_held_file(served, browser)
 
 def test_old_rows_are_dropped_and_signing_out_drops_all(served, browser):
     open_session(served, browser)
-    browser.evaluate("""localStorage.setItem('salaweb.draftfiles.old-made-up', JSON.stringify(
+    browser.evaluate("""localStorage.setItem('salaweb.draft.files:old-made-up', JSON.stringify(
       [{ key: 'o', at: Date.now() - 8 * 86400000, kind: 'file', name: 'ab/o.txt', fileName: 'o.txt' }])); ''""")
     browser.reload(CHAT_READY)
-    assert browser.evaluate("localStorage.getItem('salaweb.draftfiles.old-made-up')") is None
+    assert browser.evaluate("localStorage.getItem('salaweb.draft.files:old-made-up')") is None
     browser.evaluate("attach.add([new File(['1'], 'one.txt', { type: 'text/plain' })]); ''")
     until(browser, UP % 1)
     browser.evaluate("""addEventListener('click', (e) => e.preventDefault(), true);
       document.querySelector('.v3-acc-link').click(); ''""")
     assert browser.evaluate(CHIPS) == []
-    assert browser.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('salaweb.draftfiles.'))") == []
+    assert browser.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('salaweb.draft.files:'))") == []
 
 
 @pytest.mark.parametrize("listed", [False, True])
@@ -555,7 +556,7 @@ def test_a_chip_on_screen_outlives_its_age_and_is_sent(served, browser):
     browser.evaluate("attach.add([new File(['1'], 'one.txt', { type: 'text/plain' })]); ''")
     until(browser, UP % 1)
     names = browser.evaluate(NAMES)
-    key = f"salaweb.draftfiles.{NAME}"
+    key = f"salaweb.draft.files:{NAME}"
     wrote = f"window.dispatchEvent(new StorageEvent('storage', {{ key: '{key}' }})); ''"
     # the page stays open for eight days
     browser.evaluate("window.__now = Date.now; Date.now = () => __now() + 8 * 86400000; " + wrote)
@@ -564,7 +565,7 @@ def test_a_chip_on_screen_outlives_its_age_and_is_sent(served, browser):
     browser.evaluate(f"localStorage.removeItem('{key}'); {wrote}")
     assert browser.evaluate(NAMES) == names
     # a session opened anew here does not bring an old row back
-    browser.evaluate(f"""localStorage.setItem('salaweb.draftfiles.{OTHER}', JSON.stringify(
+    browser.evaluate(f"""localStorage.setItem('salaweb.draft.files:{OTHER}', JSON.stringify(
         [{{ key: 'o', at: __now(), kind: 'file', name: 'ab/o.txt', fileName: 'o.txt' }}]));
       selectSession('{OTHER}'); ''""")
     assert browser.evaluate(CHIPS) == []
