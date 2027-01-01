@@ -13,8 +13,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r boardlinks.sh; export LIB_BOARDLINKS=$LIB_FILE
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
-trap 'rm -rf "$HOME"' EXIT
+sandbox_init
 . "$LIB_BOARDLINKS"
 W=https://board.example.com; I=$W/items
 bl() { printf '%s\n' "$1" | sala_board_links "${2-$W}"; }

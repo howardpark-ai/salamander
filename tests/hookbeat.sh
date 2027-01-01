@@ -17,14 +17,14 @@ set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SUBAGENT_CLEANUP SALA_HEARTBEAT_ON_SUBAGENT_STOP SALA_HEARTBEAT_STATE_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_LOG_DIR="$HOME/.claude"
-SALA="$ROOT/bin/salamander"; LD="$HOME/.claude"
+sandbox_init
+export SALA_LOG_DIR="$HOME/.claude"
+LD="$HOME/.claude"
 MARK="$LD/salamander-heartbeat-after.mark"; LOCK="$LD/salamander-heartbeat-after.lock"; HLOG="$LD/salamander-heartbeat.log"
 CALLS="$HOME/stub.calls"
 mkdir -p "$LD" "$HOME/state" "$HOME/proj/subagents"
-cleanup() { { exec 8>>"$LOCK"; flock -w 30 8; } 2>/dev/null; rm -rf "${HOME:?}" 2>/dev/null; true; }   # a worker still running holds the lock: wait for it, then remove the folder
-trap cleanup EXIT
+# a worker still running holds the lock: wait for it before the folder goes
+on_cleanup() { { exec 8>>"$LOCK"; flock -w 30 8; } 2>/dev/null; }
 # the stand-in for salamander in the worker: one line per call (the epoch second and its arguments), 2 s long while $HOME/stub.slow exists
 cat > "$HOME/stub" <<'EOF'
 #!/usr/bin/env bash

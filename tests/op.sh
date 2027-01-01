@@ -513,7 +513,7 @@ tick; waitfor "[ -f '$DONE/$M7.op' ]" 120
 echo "== the reply when the asking pane is gone (the project-name panes retire): live → as before; dead + a live <name>-main → there, [for Rowan] first, logged; neither → a failure line"
 mk zq-main "$(uuid 9)" -e FAKE_SOCK_LOG="$SOCKLOG"; fake_up sala-test-zq-main || exit 1   # sala-test-zq itself never exists: the retired project-name pane
 OPLOG="$SALA_LOG_DIR/salamander-op.log"; : > "$SOCKLOG"; : > "$OPLOG" 2>/dev/null
-tell() { bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_tell "$2" "$3"; echo "rc=$?"' _ "$ROOT" "$1" "$2" 2>&1; }
+tell() { bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_tell "$2" "$3"; echo "rc=$?"' _ "$ROOT" "$1" "$2" 2>&1; }
 out=$(tell sala-test-h "[sala op 1-1] result one")
 has "$out" "rc=0" && waitfor "grep -q 'result one' '$SOCKLOG'" 20 && [ "$(grep -c 'result one' "$SOCKLOG")" = 1 ] && grep 'result one' "$SOCKLOG" | grep -q "^$(uuid 1) .*\"content\": \"\[sala op 1-1\] result one\"" \
     && ! grep -q 'for Rowan' "$SOCKLOG" && ! grep -q 'reply' "$OPLOG" && ok "a live asking pane: the line goes to it, unchanged, nothing about a fallback in the log" || bad "live: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
@@ -679,7 +679,7 @@ rm -rf "$QSTUB"
 
 echo "== the post of a many-session operation: a count of the sessions through, the failed and skipped ones named with their reason; one session named as before"
 # op_finish called on markers written by hand (nothing is run: the result, the lines and the set are what a run would leave)
-fin() { bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_finish "$2" "$3" "$4"' _ "$ROOT" "$@" >/dev/null 2>&1; }   # <id> done|stuck <result>
+fin() { bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_finish "$2" "$3" "$4"' _ "$ROOT" "$@" >/dev/null 2>&1; }   # <id> done|stuck <result>
 mkfin() {  # <id> <from> <verb> <arg>… — a running marker
     local i="$1" fr="$2" v="$3" a; shift 3
     { printf 'id=%s\ntime=%s\nfrom=%s\nwords=post test\nverb=%s\n' "$i" "${i%%-*}" "$fr" "$v"; for a in "$@"; do printf 'arg=%s\n' "$a"; done; echo state=running; } > "$OPS/$i.op"
@@ -774,7 +774,7 @@ P=$(post "$LG$S8.log"); [ "$(sed -n 1p <<< "$P")" = "🚨 *update on 2 machines 
     && ok "an update over two boxes: the count of machines, the helper's sentence; no words, no board item, no folded-in list" || bad "update post: $P"
 
 echo "== the plain sentence's filter: no path of any depth (/tmp, ~/file, ~/a/b, /etc/hosts), no backtick-enclosed span, the first sentence only; plain slashes in the text stay"
-plain() { bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_plain "$2"' _ "$ROOT" "$1"; }   # <text> → op_plain's one sentence
+plain() { bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_plain "$2"' _ "$ROOT" "$1"; }   # <text> → op_plain's one sentence
 for pc in "it could not write to /tmp and stopped|it could not write to and stopped" \
           "it could not read ~/settings.json and stopped|it could not read and stopped" \
           "the unit file /etc/hosts was changed|the unit file was changed" \
@@ -876,7 +876,7 @@ pgot=$(plain "a \`one span\` here and a lone \` tick"); [ "$pgot" = "a here and 
 # a run of openers, a run of backtick runs), each in a bounded wait, each ending with the path gone and the text before it kept
 longrep() { local o=$1 k=$2; while [ ${#o} -lt "$k" ]; do o=$o$o; done; printf '%s' "${o:0:$k}"; }   # <unit> <chars> → the unit repeated to that many characters
 longtest() {  # <label> <text> <wanted prefix of the answer>
-    local t0 t1 r rc; t0=$SECONDS; r=$(timeout 60 bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; read -r x < "$2"; op_plain "$x"' _ "$ROOT" "$HOME/long.in"); rc=$?; t1=$SECONDS
+    local t0 t1 r rc; t0=$SECONDS; r=$(timeout 60 bash -c '. "$LIB_COMMON"; . "$LIB_OP"; read -r x < "$2"; op_plain "$x"' _ "$ROOT" "$HOME/long.in"); rc=$?; t1=$SECONDS
     [ "$rc" = 0 ] && [ $((t1 - t0)) -lt 40 ] && [ "${r:0:${#3}}" = "$3" ] && ok "plain, $1: done in $((t1 - t0)) s, '${r:0:20}'" || bad "plain, $1: rc=$rc after $((t1 - t0)) s, '${r:0:40}'"
 }
 LA=$(longrep a 200000)
@@ -894,14 +894,14 @@ printf '#!/bin/sh\nexit 127\n' > "$FBA/awk"; printf '#!/bin/sh\nexit 127\n' > "$
 for fc in "the tick filter (op_drop_ticks) failing|op_drop_ticks() { return 1; }" "the path filter (op_drop_paths) failing|op_drop_paths() { return 1; }" \
           "awk missing from the PATH|PATH=$FBA:\$PATH" "sed missing from the PATH|PATH=$FBS:\$PATH"; do
     fl=${fc%%|*}; fcode=${fc#*|}
-    pgot=$(bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; eval "$3"; hash -r; op_plain "$2"' _ "$ROOT" "$SECRET" "$fcode")
+    pgot=$(bash -c '. "$LIB_COMMON"; . "$LIB_OP"; eval "$3"; hash -r; op_plain "$2"' _ "$ROOT" "$SECRET" "$fcode")
     [ "$pgot" = "$FIXED" ] && ok "plain, $fl: the fixed sentence, no path and no command in it" || bad "plain, $fl: '$pgot'"
 done
 rm -rf "$FBA" "$FBS"
 # the path pass itself failing without an error: no program at all (awk "" exits 0 and prints nothing), or a program that prints nothing: the fixed sentence again; a text that is only a path is still an empty sentence
 for fc in "no awk program at all|op_paths_awk() { :; }" "a program that prints nothing|op_paths_awk() { echo '{}'; }"; do
     fl=${fc%%|*}; fcode=${fc#*|}
-    pgot=$(bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; eval "$3"; op_plain "$2"' _ "$ROOT" "$SECRET" "$fcode")
+    pgot=$(bash -c '. "$LIB_COMMON"; . "$LIB_OP"; eval "$3"; op_plain "$2"' _ "$ROOT" "$SECRET" "$fcode")
     [ "$pgot" = "$FIXED" ] && ok "plain, the path pass with $fl: the fixed sentence" || bad "plain, $fl: '$pgot'"
 done
 pgot=$(plain "/tmp/only/a/path"); [ -z "$pgot" ] && ok "plain: a text that is only a path is an empty sentence, not a failed step" || bad "plain, only a path: '$pgot'"
@@ -916,7 +916,7 @@ nesttime() {  # <levels> <shape c|d|g|i> → $NT, the milliseconds op_drop_paths
     case $2 in c) txt="$(longrep '[(' $((n * 2)))/b$(longrep ')]' $((n * 2)))";; d) txt="ok $(longrep '(' "$n")x$(longrep ')' "$n") z"
         ;; g) txt="read /a$(longrep '(' "$n")b$(longrep ')' "$n") z";; i) txt="read \"/a$(longrep '[' "$n")\"$(longrep ']' "$n") z";; esac
     printf '%s\n' "$txt" > "$HOME/nest.in"; t0=${EPOCHREALTIME//[.,]/}
-    PATH="$MB:$PATH" timeout 60 bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; read -r x < "$2"; op_drop_paths "$x" > "$3"' _ "$ROOT" "$HOME/nest.in" "$HOME/nest.out"; NRC=$?; t1=${EPOCHREALTIME//[.,]/}
+    PATH="$MB:$PATH" timeout 60 bash -c '. "$LIB_COMMON"; . "$LIB_OP"; read -r x < "$2"; op_drop_paths "$x" > "$3"' _ "$ROOT" "$HOME/nest.in" "$HOME/nest.out"; NRC=$?; t1=${EPOCHREALTIME//[.,]/}
     NT=$(( (t1 - t0) / 1000 ))
     case $2 in c) { nrep '[(' $((n - 1)); printf '[]'; nrep ')]' $((n - 1)); printf '\n'; };; d) { printf 'ok '; nrep '(' "$n"; printf x; nrep ')' "$n"; printf ' z\n'; };;
         g) printf 'read  z\n';; i) { printf 'read '; nrep ']' "$n"; printf ' z\n'; };; esac > "$HOME/nest.want"
@@ -986,17 +986,17 @@ MB=$(( $(date +%s) + 1200 ))
 KN=1
 KB0="$MB-1"; mkfin "$KB0" sala-test-h retire sala-test-zz; mkdir -p "$HOME/klog"   # the prompt holds the tail of two logs that other work in this suite still writes: an empty log folder keeps three runs of it comparable
 echo "started=$MB" >> "$OPS/$KB0.op"   # a fixed start time: with none, each build of the prompt prints the current minute, and the byte compares below fail when the minute turns
-BU=$(env -u SALA_OWNER_LANG SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BU=${BU%x}
-BE=$(SALA_OWNER_LANG=en SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BE=${BE%x}
-BK=$(SALA_OWNER_LANG=ko SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BK=${BK%x}
+BU=$(env -u SALA_OWNER_LANG SALA_LOG_DIR="$HOME/klog" bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BU=${BU%x}
+BE=$(SALA_OWNER_LANG=en SALA_LOG_DIR="$HOME/klog" bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BE=${BE%x}
+BK=$(SALA_OWNER_LANG=ko SALA_LOG_DIR="$HOME/klog" bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BK=${BK%x}
 KL=$(grep -n 'in Korean' <<< "$BK" | head -1); KLN=${KL%%:*}
 # the ko prompt is the unset prompt plus ONE line (the language line): take that line out and the two are the same bytes
 BKS=$(printf '%s' "$BK" | sed "${KLN}d"; printf x); BKS=${BKS%x}
 [ "$(grep -c 'in Korean' <<< "$BK")" = 1 ] && has "$BK" 'SALA-OP: stuck <why>' && has "$BK" 'End with exactly one line: `SALA-OP: done <what you did, one line>` or `SALA-OP: stuck <why>`' && has "$BK" 'Write the sentence after `SALA-OP: stuck` in Korean' \
     && [ "$BKS" = "$BU" ] && ok "SALA_OWNER_LANG=ko: one added English line asks for the Korean stuck sentence; the contract line is intact and the rest of the prompt is the same bytes" || bad "ko brief: $BK"
 ! has "$BU" "Korean" && [ "$BE" = "$BU" ] && ok "unset and any other value (en): the prompt is byte-identical, no language line" || bad "unset/en brief differs"
-case "$(env -u SALA_OWNER_LANG bash -c '. "$1/lib/common.sh"; printf "[%s]" "$SALA_OWNER_LANG"' _ "$ROOT")" in "[]") ok "the setting is empty when unset";; *) bad "SALA_OWNER_LANG default";; esac
-[ "$(SALA_OWNER_LANG=" KO " bash -c '. "$1/lib/common.sh"; printf "%s" "$SALA_OWNER_LANG"' _ "$ROOT")" = ko ] && ok "the setting is cleaned to lower-case letters (' KO ' reads as ko)" || bad "SALA_OWNER_LANG cleaning"
+case "$(env -u SALA_OWNER_LANG bash -c '. "$LIB_COMMON"; printf "[%s]" "$SALA_OWNER_LANG"' _ "$ROOT")" in "[]") ok "the setting is empty when unset";; *) bad "SALA_OWNER_LANG default";; esac
+[ "$(SALA_OWNER_LANG=" KO " bash -c '. "$LIB_COMMON"; printf "%s" "$SALA_OWNER_LANG"' _ "$ROOT")" = ko ] && ok "the setting is cleaned to lower-case letters (' KO ' reads as ko)" || bad "SALA_OWNER_LANG cleaning"
 # the helper's last line goes to the marker whole, and the post's why-line shows it whole: the helper by the fake claude -p, the post by op_finish, each under the locale given
 for LOC in C.utf8 C; do
     for KT in short long; do
@@ -1004,9 +1004,9 @@ for LOC in C.utf8 C; do
         : > "$POSTS"; rm -f "$HOME/helper-runs.txt"; KN=$((KN + 1)); KID="$MB-$((KN + 1))"
         mkfin "$KID" sala-test-h retire sala-test-zz
         printf 'SALA-OP: stuck %s\n' "$KV" > "$HOME/helper-verdict.txt"
-        LC_ALL=$LOC SALA_OWNER_LANG=ko bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_HELPER_CWD="$HOME" SALA_OP_STUCK_TIME=60 op_helper "$2" "it exited 1" >/dev/null' _ "$ROOT" "$KID"
+        LC_ALL=$LOC SALA_OWNER_LANG=ko bash -c '. "$LIB_COMMON"; . "$LIB_OP"; SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_HELPER_CWD="$HOME" SALA_OP_STUCK_TIME=60 op_helper "$2" "it exited 1" >/dev/null' _ "$ROOT" "$KID"
         [ "$(mval "$KID" stuckwhy)" = "$KV" ] && has "$(<"$HOME/helper-brief.txt")" "in Korean" && ok "[$LOC, $KT] a Korean 'SALA-OP: stuck' last line is stored whole as stuckwhy, and the helper was asked in Korean" || bad "[$LOC, $KT] stuckwhy: $(mval "$KID" stuckwhy)"
-        LC_ALL=$LOC bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_finish "$2" stuck "no tmux session (exit 1)"' _ "$ROOT" "$KID" >/dev/null 2>&1
+        LC_ALL=$LOC bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_finish "$2" stuck "no tmux session (exit 1)"' _ "$ROOT" "$KID" >/dev/null 2>&1
         P=$(post "$LG$KID.log"); W=$(sed -n 2p <<< "$P")
         if [ "$KT" = short ]; then
             [ "$W" = "$KV" ] && ok "[$LOC, short] the post's why-line is the Korean sentence, byte for byte" || bad "[$LOC, short] post: $P"
@@ -1022,7 +1022,7 @@ rm -f "$HOME/helper-verdict.txt"
 # op_clip itself, on a Korean word run with no space inside the cut and under both locales: never a half character
 KNS=$(printf '\xea\xb0\x80%.0s' $(seq 1 400))   # 400 syllables, no space: the cut has no word to fall back on
 for LOC in C.utf8 C; do
-    KC=$(LC_ALL=$LOC bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_clip "$2" 300' _ "$ROOT" "$KNS")
+    KC=$(LC_ALL=$LOC bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_clip "$2" 300' _ "$ROOT" "$KNS")
     printf '%s' "$KC" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 && [[ $KC == *… ]] && ok "[$LOC] op_clip of a space-less Korean run: whole characters only" || bad "[$LOC] op_clip: not valid UTF-8"
 done
 # no Hangul (a syllable, a jamo or a compatibility jamo) in a tracked file under lib/ or bin/ (the bytes are matched, so the check runs in any locale)
@@ -1089,7 +1089,7 @@ for l in open(sys.argv[1]):
 for i in range(0,len(last or []),2): print("%s=%s" % (last[i], last[i+1]))' "$EVD/calls.jsonl"
 }
 evf() { evlast | sed -n "s/^--$1=//p"; }   # <flag> → the last event's value
-finrc() { bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_finish "$2" "$3" "$4"' _ "$ROOT" "$@" >/dev/null 2>&1; echo $?; }   # <id> done|stuck <result> → op_finish's exit status
+finrc() { bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_finish "$2" "$3" "$4"' _ "$ROOT" "$@" >/dev/null 2>&1; echo $?; }   # <id> done|stuck <result> → op_finish's exit status
 OPLOG="$SALA_LOG_DIR/salamander-op.log"; HN=$_SALA_HN; : > "$POSTS"; : > "$SOCKLOG"
 # one session, done: sessions 1, ok, this box
 E1="$FK-91"; n0=$(evn); mkfin "$E1" sala-test-h retire sala-test-z9; fin "$E1" done "retired sala-test-z9"
@@ -1136,7 +1136,7 @@ rm -f "$SALA_SET_DIR/$ES"
 # NO ALARM FOR WHAT SALA STILL HANDLES: a pane on the deferred list at the waiter's deadline, or given up only at that list's limit
 cp "$SALA_DEFERRED" "$HOME/deferred.bak" 2>/dev/null || : > "$HOME/deferred.bak"
 later_row() { printf '%s\t%s\tstill busy\t0\t0\t%s\n' "$1" "$(date +%s)" "$2" >> "$SALA_DEFERRED"; }   # <session> <set id>
-judge() { SALA_OP_STUCK="${3:-on}" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_judge_set "$2" "$3"' _ "$ROOT" "$1" "$2" >/dev/null 2>&1; }   # <op> <set> [helper on|off]
+judge() { SALA_OP_STUCK="${3:-on}" bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_judge_set "$2" "$3"' _ "$ROOT" "$1" "$2" >/dev/null 2>&1; }   # <op> <set> [helper on|off]
 : > "$POSTS"; : > "$SALA_DEFERRED"; rm -f "$HOME/helper-runs.txt"; n0=$(evn); C1=$(sid 312); CS="$(date +%s)-9312"; mkfin "$C1" sala-test-h recycle --force
 printf '%s\n' kind=Recycle label=oplater done=2 total=3 closed=0 reported=1 out=sala-test-q2 "skip=sala-test-q2: busy for 2 h; sala relaunches it once it is free" > "$SALA_SET_DIR/$CS"; echo "set=$CS" >> "$OPS/$C1.op"
 later_row sala-test-q2 "$CS"; SALA_OP_SETTLE_WAIT=0 "$SALA" op --settle "$C1" "$CS" >/dev/null 2>&1
@@ -1145,7 +1145,7 @@ P=$(post "$LG$C1.log"); [ "$(mval "$C1" state)" = done ] && [ "$(runs)" = 0 ] &&
 rm -f "$SALA_SET_DIR/$CS"
 D1=$(sid 313); DS="$(date +%s)-9313"; : > "$SALA_DEFERRED"; mkfin "$D1" sala-test-h recycle --force
 printf '%s\n' kind=Recycle label=oplimit done=2 total=3 closed=0 reported=1 out=sala-test-q3 > "$SALA_SET_DIR/$DS"; echo "set=$DS" >> "$OPS/$D1.op"; later_row sala-test-q3 "$DS"
-bash -c '. "$1/lib/common.sh"; set_giveup_pane sala-test-q3 "held for 3 h, so this recycle stopped waiting for it; sala still relaunches it once it is free"' _ "$ROOT" >/dev/null 2>&1
+bash -c '. "$LIB_COMMON"; set_giveup_pane sala-test-q3 "held for 3 h, so this recycle stopped waiting for it; sala still relaunches it once it is free"' _ "$ROOT" >/dev/null 2>&1
 : > "$POSTS"; judge "$D1" "$DS"
 P=$(post "$LG$D1.log"); grep -qx 'later=sala-test-q3' "$SALA_SET_DIR/$DS" && [ "$(mval "$D1" state)" = done ] && [ "$(runs)" = 0 ] && has "$P" "sala-test-q3" && ! grep -q '🚨' "$POSTS" \
     && ok "a pane given up at the deferred list's limit: done, no alarm, the pane named" || bad "limit give-up: state=$(mval "$D1" state) set: $(slurp "$SALA_SET_DIR/$DS") $(<"$POSTS")"
@@ -1306,7 +1306,7 @@ json.dump(rec(now.strftime("%Y-%m-%dT%H:%M:%SZ")), open(sys.argv[1], "w"))
 json.dump(rec((now - datetime.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")), open(sys.argv[2], "w"))
 PY
 rnenv() { env -u SALA_AGENT_CHECK SALA_PROJECT_RECORD="$1" SALA_PROJECT_RECORD_MAX_AGE=1800 SALA_STACKSHOT_CLIENT="$HOME/nowhere.py" SALA_STACKSHOT_DIR= "${@:2}"; }   # <record file> <command…>
-rkeys() { rnenv "$1" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_shape rename "$2" "$3" >/dev/null 2>&1; echo "$OP_PAR|$OP_KEYS"' _ "$ROOT" "$2" "$3"; }   # <record> <OLD> <NEW> → par|keys
+rkeys() { rnenv "$1" bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_shape rename "$2" "$3" >/dev/null 2>&1; echo "$OP_PAR|$OP_KEYS"' _ "$ROOT" "$2" "$3"; }   # <record> <OLD> <NEW> → par|keys
 KA=$(rkeys "$RNREC" sala-test-k1 demo-k1); KB=$(rkeys "$RNREC" sala-test-k2 demo-k2); KC=$(rkeys "$RNREC" sala-test-k3 demo-k3)
 [ "$KA" = "par|sala-test-k1 demo-k1 proj:projects/demo" ] && [ "$KB" = "par|sala-test-k2 demo-k2 proj:projects/demo" ] && [ "$KC" = "par|sala-test-k3 demo-k3 proj:projects/other" ] \
     && ok "two renames on projects/demo carry the same extra key, the one on projects/other another" || bad "project keys: [$KA] [$KB] [$KC]"

@@ -11,14 +11,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # ok/bad
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 fail=0
-HOME=$(mktemp -d); export HOME SALA_CONFIG=/dev/null
-exec 9< "$HOME"; command -v flock >/dev/null 2>&1 && flock -n 9   # held while the suite runs, so tmpfiles ageing leaves it
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/share/tmux/resurrect"
-export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_LEDGER_CALLER=sharedmachines-test SALA_TZ=Asia/Seoul
-SALA="$ROOT/bin/salamander"; SOCK="sala-shared-$$"
-export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # no server runs on it
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # never the real server
-cleanup() { tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
+sandbox_init --tmux   # the private server is never started
+export SALA_LEDGER_CALLER=sharedmachines-test SALA_TZ=Asia/Seoul
+unset SALA_AGENT_CHECK SALA_AUTO_RECYCLE   # the spawn and rename dry runs below run with both at their defaults
 printf '#!/bin/sh\nexit 0\n' > "$HOME/claude"; chmod +x "$HOME/claude"; export SALA_CLAUDE="$HOME/claude"
 . "$LIB_COMMON"
 

@@ -11,13 +11,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 lib_r sessions.py; export LIB_SESSIONS_PY=$LIB_FILE
 fail=0
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects" "$HOME/.local/share/tmux/resurrect"
-export SALA_AUTO_UPDATE=off SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_LEDGER_CALLER=tagrole-test
-SALA="$ROOT/bin/salamander"; SOCK="sala-tagrole-$$"
-export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # no server runs on it
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   # never the real server
-cleanup() { tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
+sandbox_init --tmux   # the private server is never started
+export SALA_LEDGER_CALLER=tagrole-test
 . "$LIB_COMMON"; REG="$SALA_SESSIONS_FILE"
 cat > "$HOME/regq.py" <<'PY'
 import json, sys

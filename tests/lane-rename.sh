@@ -33,16 +33,12 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 lib_r sessions.py; export LIB_SESSIONS_PY_DIR=$LIB_DIR
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+PIDS=""
+on_cleanup() { kill $PIDS 2>/dev/null; }
+sandbox_init --tmux   # the private server is never started: the table finds no panes
 as_op_unit   # the guarded verbs this suite runs (lane default) stand for the queue's runner
-mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$HOME/.aws"
+mkdir -p "$HOME/.aws"
 printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"
-export PATH="$HOME/.local/bin:$PATH"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
-SALA="$ROOT/bin/salamander"; SOCK="sala-lanerename-$$"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$SOCK"   # never started: the table finds no panes
-cleanup() { kill $PIDS 2>/dev/null; rm -rf "$HOME" 2>/dev/null; true; }; PIDS=""; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: nothing here reaches the fleet's server
 # a lane that can launch, so the typed forms reach their dry runs: a workspace id, the profile's header in a credentials file, a claude on PATH
 export SALA_LANE_AWSPLATFORM_WORKSPACE_ID=wrkspc_01EXAMPLE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE="$HOME/.aws/credentials"
 printf '[example-bedrock]\naws_access_key_id = DUMMYNOTREAL\n' > "$HOME/.aws/credentials"

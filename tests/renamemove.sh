@@ -11,8 +11,7 @@ unset TMUX TMUX_PANE XDG_STATE_HOME SALA_CHAT_SESSION SALA_PSET_TARGET SALA_HELP
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
-export HOME=$(mktemp -d); export SALA_TZ=Etc/UTC
-trap 'rm -rf "$HOME" 2>/dev/null; true' EXIT
+sandbox_init
 export SALA_CONFIG="$HOME/cfg/config"; mkdir -p "$HOME/cfg"
 . "$LIB_COMMON"
 mkdir -p "$SALA_STATE_DIR"

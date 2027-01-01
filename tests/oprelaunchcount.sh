@@ -14,17 +14,13 @@ unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_OP_
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # ok/bad
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
+lib_r op.sh; export LIB_OP=$LIB_FILE
 fail=0
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 7< "$HOME"; flock -n 7 || true   # the temp folder is locked while the suite runs (systemd-tmpfiles ageing honours it)
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/share/tmux/resurrect"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_OP_STUCK=off SALA_NOTIFY_CMD="cat >> $HOME/posts.txt"
-SOCK="sala-oprc-$$"; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # no server runs on it
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
-cleanup() { tmux_socket_rm; rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
+sandbox_init --tmux   # the private server is never started
+export SALA_OP_STUCK=off SALA_NOTIFY_CMD="cat >> $HOME/posts.txt"
 . "$LIB_COMMON"
 OPS="$SALA_STATE_DIR/ops"; DONE="$OPS/done"
-ob() { bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; shift; "$@"' _ "$ROOT" "$@"; }   # call one of op.sh's functions
+ob() { bash -c '. "$LIB_COMMON"; . "$LIB_OP"; shift; "$@"' _ "$ROOT" "$@"; }   # call one of op.sh's functions
 mval() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; awk -F= -v k="$2" '$1==k {print substr($0, length(k)+2); exit}' "$f" 2>/dev/null; }
 has() { case "$1" in *"$2"*) return 0;; esac; return 1; }
 K=$(( $(date +%s) + 900 )); N=0
@@ -34,7 +30,7 @@ mkop() {  # <verb> <arg>… → the id of a running marker, its output file empt
     : > "$(ob op_out "$id")"; echo "$id"
 }
 nos() {  # <id> <targets> <before: the pids before the run> <after: the pid every pane's claude has now> → op_no_set
-    PLR="$4" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_claude_pid() { echo "$PLR"; }; op_no_set "$2" "$3" "$4"' _ "$ROOT" "$1" "$2" "$3" >/dev/null 2>&1
+    PLR="$4" bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_claude_pid() { echo "$PLR"; }; op_no_set "$2" "$3" "$4"' _ "$ROOT" "$1" "$2" "$3" >/dev/null 2>&1
 }
 say() { printf '%s\n' "${@:2}" >> "$(ob op_out "$1")"; }   # <id> <line>… — what the verb printed
 mkset() { local s="$1"; shift; mkdir -p "$SALA_SET_DIR"; printf '%s\n' kind=Revive "label=$s" "$@" > "$SALA_SET_DIR/$s"; }
@@ -67,7 +63,7 @@ nos "$I" "demo-a" "demo-a:100" 100
 echo "== the model after the relaunch against the one asked for"
 note() {  # <asked> <what the running claude's command line says> → op_model_note's text for a one-session batch
     local I; I=$(mkop model "$1" demo-a)
-    RUNM="$2" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_session_ok() { return 0; }; tmux() { echo 100; }; claude_pid_under() { echo 200; }; claude_pid_registered() { echo 200; }; inplace_get() { :; }
+    RUNM="$2" bash -c '. "$LIB_COMMON"; . "$LIB_OP"; op_session_ok() { return 0; }; tmux() { echo 100; }; claude_pid_under() { echo 200; }; claude_pid_registered() { echo 200; }; inplace_get() { :; }
              proc_args() { echo "claude --resume conv-x --model $RUNM"; }; op_model_note "$2"' _ "$ROOT" "$I" 2>/dev/null
 }
 [ "$(note claude-model-b claude-model-a)" = "demo-a runs claude-model-a, not claude-model-b" ] && ok "running another model than asked: named in the note" || bad "differ: '$(note claude-model-b claude-model-a)'"

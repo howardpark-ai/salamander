@@ -172,7 +172,7 @@ fake_up "$OTHER" || bad "the fake claude of $OTHER did not come up"
 S2="SALA_E2E_BOARD2_URL=http://127.0.0.1:$PORT2 SALA_E2E_BOARD2_CONFIG=$INST2/stackshot.toml ${SALA_E2E_SECOND_BOARD_ENV:-}"
 rec=$(project_record_agent "" "$OTHER"); rrc=$?
 [ "$rrc" = 3 ] && ok "d: the first board's project record alone does not list $OTHER (rc 3)" || bad "d: first board's record: rc=$rrc: $rec"
-rec=$(env $S2 bash -c '. "$0/lib/common.sh"; project_record_agent_any "$1"' "$ROOT" "$OTHER" 2>&1); rrc=$?
+rec=$(env $S2 bash -c '. "$LIB_COMMON"; project_record_agent_any "$1"' "$ROOT" "$OTHER" 2>&1); rrc=$?
 [ "$rrc" = 0 ] && ok "d: $OTHER on the second board only: project_record_agent_any rc 0 ($(sed -n 1p <<< "$rec"))" || bad "d: project_record_agent_any rc=$rrc: $rec"
 : > "$POSTS"; env $S2 SALA_UNREGISTERED_GRACE=0 "$SALA" watch --unregistered >/dev/null 2>&1
 ! grep -q "$OTHER" "$POSTS" && ! grep -q "^unreg\.$OTHER=" "$WSTATE" && ok "d: no 'not registered' notice and no key for $OTHER" || bad "d: posts=$(slurp "$POSTS") state=$(grep unreg "$WSTATE")"

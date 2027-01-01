@@ -26,15 +26,14 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 lib_r holders.py; export LIB_HOLDERS_PY=$LIB_FILE
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/tasks" "$HOME/.local/share/tmux/resurrect"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_LOG_DIR="$HOME/.claude"
-SALA="$ROOT/bin/salamander"; PY="$LIB_HOLDERS_PY"; SLOG="$HOME/.claude/salamander-subagent.log"
 PIDS=(); FP=""
 killtree() { local k; _children_r k "$2"; [ -z "$k" ] || kill "$1" $k 2>/dev/null; kill "$1" "$2" 2>/dev/null; true; }   # <signal> <pid> → its children, then it (no pkill)
-cleanup() { local p; for p in ${PIDS[@]+"${PIDS[@]}"}; do killtree -TERM "$p"; done; nap 0.3
-    for p in ${PIDS[@]+"${PIDS[@]}"}; do killtree -KILL "$p"; done; rm -rf "${HOME:?}" 2>/dev/null; true; }
-trap cleanup EXIT
+on_cleanup() { local p; for p in ${PIDS[@]+"${PIDS[@]}"}; do killtree -TERM "$p"; done; nap 0.3
+    for p in ${PIDS[@]+"${PIDS[@]}"}; do killtree -KILL "$p"; done; }
+sandbox_init
+mkdir -p "$HOME/tasks"
+export SALA_LOG_DIR="$HOME/.claude"
+PY="$LIB_HOLDERS_PY"; SLOG="$HOME/.claude/salamander-subagent.log"
 . "$LIB_COMMON"
 U1=$(uuid 1); U2=$(uuid 2); U3=$(uuid 3)
 row() { local now; printf -v now '%(%s)T' -1; printf '{"pid":%s,"sessionId":"%s","name":"t","status":"%s","statusUpdatedAt":%s,"version":"9.9.9"}\n' "$1" "$2" "$3" "$(( (now - 60) * 1000 ))" > "$HOME/.claude/sessions/$1.json"; }

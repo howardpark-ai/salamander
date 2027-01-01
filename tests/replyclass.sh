@@ -13,12 +13,7 @@ set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 9< "$HOME"; flock 9      # the temp folder stays locked while the suite runs (systemd-tmpfiles ageing honors it)
-cleanup() { rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
-mkdir -p "$HOME/.claude/sessions"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off
-SALA="$ROOT/bin/salamander"
+sandbox_init
 STATE="$HOME/.local/state/salamander"; RC="$STATE/replyclass"
 fail=0
 row() {  # row <pid> <uuid> <name> — an idle registry row (a flip stamped at once, so no detached waiter is left behind)

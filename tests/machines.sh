@@ -20,7 +20,7 @@ set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MASTER SALA_FLEET_NAMES SALA_MACHINE_FOLLOW_MACHINES MACHINE_HOLDS_TOML MACHINE_HOLDS_CANDIDATES MACHINE_HOLDS_HUB TNR_CONF
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-lib_r machines.py; export LIB_MACHINES_PY_DIR=$LIB_DIR
+lib_r machines.py; export LIB_MACHINES_PY=$LIB_FILE LIB_MACHINES_PY_DIR=$LIB_DIR
 T=""
 cleanup() { [ -z "$T" ] || { exec 8<&-; rm -rf "$T" 2>/dev/null; }; true; }; trap cleanup EXIT   # set before the folder exists
 T=$(mktemp -d "${TMPDIR:-/tmp}/sc1565-XXXXXX")
@@ -142,7 +142,7 @@ FILES=("$D/fleet-names.tsv" "$D/claude/tailnet-route/candidates.conf" "$D/ssh/fl
 sum() { sha256sum "${FILES[@]}" | awk '{print $1}' | tr '\n' ' '; }
 ML() {   # ML <python expr over `m`, the list machine_list() returns for the paths given in the environment> → its repr
     python3 -I -c 'import json, os, sys
-sys.path.insert(0, sys.argv[1] + "/lib")
+sys.path.insert(0, __import__("os").environ["LIB_MACHINES_PY_DIR"])
 import machines
 m = machines.machine_list(os.environ.get("FN") or None, os.environ.get("FO") or None)
 print(json.dumps(eval(sys.argv[2]), sort_keys=True))' "$ROOT" "$1"
@@ -370,7 +370,7 @@ printf 'host sample-old 192.0.2.50 2001:db8::50\n' > "$RD/claude/tailnet-route/c
 printf 'Host sample-new sample-was\n  HostName sample-new.example.invalid\nHost sample-p sample-q\n  User nobody\n' > "$RD/ssh/fleet.conf"
 RN() {   # RN <expr over `m` (the entries) and `also`> [tailnet status as JSON]
     python3 -I -c 'import json, sys
-sys.path.insert(0, sys.argv[1] + "/lib")
+sys.path.insert(0, __import__("os").environ["LIB_MACHINES_PY_DIR"])
 import machines
 also = {}
 m = machines.machine_list(sys.argv[2], status=json.loads(sys.argv[4]) if sys.argv[4] else None, also=also)
@@ -395,10 +395,10 @@ got=$(printf '%s\t%s\t%s\n' box box k > "$RD/fleet-names.tsv"; : > "$RD/claude/t
 [ "$got" = '["box", "box-1"]' ] && ok "two tailnet nodes that share an OS HostName are two machines" || bad "shared HostName: $got"
 printf '%s\t%s\t%s\t%s\t%s\n' a-os alpha k active -  b-os beta k active sala-fleet-host > "$RD/fleet-names.tsv"
 printf 'Host alpha\n  HostName alpha.example.invalid\nHost beta\n  HostName beta.example.invalid\n' > "$RD/ssh/fleet.conf"
-got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$ROOT/lib/machines.py" fleet-hosts)
+got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$LIB_MACHINES_PY" fleet-hosts)
 [ "$got" = beta ] && ok "a shared board letter leaves the tagged machine as the one reached" || bad "shared letter, fleet-hosts: $got"
 got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 -I -c 'import sys
-sys.path.insert(0, sys.argv[1] + "/lib")
+sys.path.insert(0, __import__("os").environ["LIB_MACHINES_PY_DIR"])
 import where
 print(where.resolve("beta", where.fleet()))' "$ROOT")
 [ "$got" = beta ] && ok "...and its name resolves to itself" || bad "shared letter, where: $got"
@@ -411,7 +411,7 @@ got=$(RN '[x["name"] for x in m]')
 [ "$got" = '["vm1", "vm2"]' ] && ok "one gateway HostName with a port per alias is two machines" || bad "gateway: $got"
 printf '# m = oldbox, retired\n' > "$RD/fleet-names.tsv"
 printf 'Host oldbox newbox\n  HostName box.example.invalid\n' > "$RD/ssh/fleet.conf"
-got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$ROOT/lib/machines.py" retired)
+got=$(SALA_FLEET_NAMES=$RD/fleet-names.tsv SALA_MACHINE_FOLLOW_MACHINES='' python3 "$LIB_MACHINES_PY" retired)
 [ "$got" = oldbox ] && ok "a retired name does not retire the other name of its Host block" || bad "retired: $(echo $got)"
 
 printf 'ProxyCommand ssh gate.example.invalid -W %%n:22\nHost vm1 vm2\n  HostName gate.example.invalid\n' > "$RD/ssh/fleet.conf"

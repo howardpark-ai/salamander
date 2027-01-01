@@ -13,17 +13,12 @@ set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec {HOMELK}< "$HOME" && flock -n "$HOMELK"   # held while the suite runs: tmpfiles ageing leaves the folder alone
+sandbox_init
 NEST="$HOME/nest/claude"
 stop_fakes() { local p; for p in /proc/[0-9]*; do [ "$NEST" -ef "$p/exe" ] && kill -9 "${p#/proc/}" 2>/dev/null; done; }
-cleanup() {
-    stop_fakes
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-mkdir -p "$HOME/.claude/sessions" "$HOME/nest"
+on_cleanup() { stop_fakes; }
+mkdir -p "$HOME/nest"
 cp "$(command -v bash)" "$NEST"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AGENT_CHECK=off
 lib_r common.sh
 # shellcheck source=/dev/null
 . "$LIB_FILE"

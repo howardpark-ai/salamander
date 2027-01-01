@@ -496,9 +496,9 @@ others=$(grep -rlF --exclude=key -- "$SECRET" "$HOME" "$XDG_STATE_HOME/salamande
 if grep -rqF -- "$WEBSECRET" "$T/out" "$SALA_LOG_DIR" "$FAKE_OUT" "$XDG_RUNTIME_DIR" 2>/dev/null; then bad "the web key's private half is in a kept output"; else ok "nor is the web key's private half"; fi
 if grep -rqF -- "$SECRET" "$XDG_RUNTIME_DIR" 2>/dev/null; then bad "the private key is in the pass cache"; else ok "the private key is not in the pass cache"; fi
 python3 - "$ROOT" <<'PY' && ok "the sources never put a key or a pass in an argv, an environment variable of its own, or a print (read as text)" || bad "a source prints or passes a secret"
-import re, sys
-src = open(sys.argv[1] + "/lib/stackshot_key.py").read()
-form = open(sys.argv[1] + "/lib/stackshot_form.py").read()
+import os, re, sys
+src = open(os.environ["LIB_STACKSHOT_KEY_PY"]).read()
+form = open(os.environ["LIB_STACKSHOT_FORM_PY"]).read()
 bad = []
 # the only print of a pass is form-pass's write to stdout; the private key's text is never formatted into a message
 if len(re.findall(r"sys\.stdout\.write\(pw", src)) != 1: bad.append("pass write")

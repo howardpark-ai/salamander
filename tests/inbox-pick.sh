@@ -14,17 +14,13 @@ unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_PSET_WORKER SALA_PSET_TARGET
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec {HOMELK}< "$HOME" && flock -n "$HOMELK"   # held while the suite runs: tmpfiles ageing leaves the folder alone
+sandbox_init
 NEST="$HOME/nest/claude"
-cleanup() {
+on_cleanup() {  # the fake claudes: the processes whose executable is this suite's copy
     local p; for p in /proc/[0-9]*; do [ "$NEST" -ef "$p/exe" ] && kill -9 "${p#/proc/}" 2>/dev/null; done
-    rm -rf "$HOME" 2>/dev/null; true
-}; trap cleanup EXIT
-mkdir -p "$HOME/.claude/sessions" "$HOME/nest"
+}
+mkdir -p "$HOME/nest"
 cp "$(command -v bash)" "$NEST"
-POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AGENT_CHECK=off
 . "$LIB_COMMON"
 nposts() { awk -v RS='%%\n' 'NF {n++} END {print n+0}' "$POSTS" 2>/dev/null; }
 

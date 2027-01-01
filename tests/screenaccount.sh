@@ -8,6 +8,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 lib_r jobwall.py; export LIB_JOBWALL_PY=$LIB_FILE
+lib_r screen-settings.py; export LIB_SCREEN_SETTINGS_PY=$LIB_FILE
 umask 022
 T=$(mktemp -d); trap 'chmod -R u+rwX "$T"; rm -rf "$T"' EXIT
 exec 9<"$T"; flock -n 9 || true   # held while the suite runs, so no age-based sweep takes the folder
@@ -237,9 +238,9 @@ server=$(sed -n '/^    chain server {$/,/^    }$/p' "$NFT"); limits=$(sed -n '/^
 [ "$(grep -n 'ct direction reply oifname != "lo" reject' "$NFT" | cut -d: -f1)" -lt "$(grep -n 'ct direction reply accept' "$NFT" | cut -d: -f1)" ] \
     && ok "a listener of either account answers over loopback alone" || bad "replies: $(cat "$NFT")"
 python3 -I - "$ROOT" "$TOOL" "$NFT" <<'P' && ok "the refused ranges are the job walls' list, the names are lib/screen-settings.py's" || bad "a list has drifted"
-import re, runpy, sys
-root, tool, nft = sys.argv[1:]
-walls, settings = runpy.run_path(root + "/lib/jobwall.py"), runpy.run_path(root + "/lib/screen-settings.py")
+import os, re, runpy, sys
+_, tool, nft = sys.argv[1:]
+walls, settings = runpy.run_path(os.environ["LIB_JOBWALL_PY"]), runpy.run_path(os.environ["LIB_SCREEN_SETTINGS_PY"])
 rules, names = open(nft).read(), re.search(r'^NAMES="([^"]*)"', open(tool).read(), re.M)[1].split()
 assert f"ip daddr {{ {', '.join(walls['NETS4'])} }} reject" in rules and f"ip6 daddr {{ {', '.join(walls['NETS6'])} }} reject" in rules
 assert sorted(names) == sorted(settings["NEED"]), set(names) ^ set(settings["NEED"])

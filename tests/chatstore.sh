@@ -10,12 +10,7 @@ set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_CHAT_STORE
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-exec 9< "$HOME"; flock 9
-cleanup() { rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
-mkdir -p "$HOME/.claude/sessions"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off
-SALA="$ROOT/bin/salamander"
+sandbox_init
 fail=0
 STATE="$HOME/.local/state/salamander"; ST="$STATE/chat-record/store"
 row() { printf '{"pid":%s,"sessionId":"%s","name":"%s","status":"idle","statusUpdatedAt":%s000,"version":"9.9.9"}\n' "$1" "$2" "$3" "$(date +%s)" > "$HOME/.claude/sessions/$1.json"; }

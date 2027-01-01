@@ -19,16 +19,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor
 lib_r common.sh; export LIB_COMMON=$LIB_FILE
 unset SALA_LANE_BEDROCK_REGION SALA_LANE_AWSPLATFORM_REGION   # lib.sh's fixture regions: this suite reads the table's own value, which is empty (no region has a default)
-export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
-mkdir -p "$HOME/.claude" "$HOME/.local/bin"
+sandbox_init --tmux   # the private server is never started: the table finds no panes
 # a stand-in for the CLI at the path spawn checks first ("claude not found" comes before the lane check; a CI runner has none under
 # this HOME): nothing here runs it, the unknown-lane refusal comes before any launch
 printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"
-export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
-SALA="$ROOT/bin/salamander"; SOCK="sala-lanefields-$$"
-unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # never started: the table finds no panes
-cleanup() { rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
-eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux    # literal socket: nothing here reaches the fleet's server
 . "$LIB_COMMON"
 STATE="$SALA_STATE_DIR"; mkdir -p "$STATE"
 
