@@ -5,7 +5,8 @@
 #   web_units_dir                     where the user units live: $XDG_CONFIG_HOME/systemd/user (default ~/.config/...)
 #   web_setting NAME                  NAME from the environment, else its line in sala's config file, ~ and $HOME expanded
 #   web_units_install ROOT            the three units copied from ROOT/web/contrib with ROOT in place of %h/salamander
-#                                     (a path under $HOME written as %h/...), SALA_WEB_SOCKET written as the ListenStream=
+#                                     and in place of it before /bin/ (a path under $HOME written as %h/...), SALA_WEB_SOCKET
+#                                     written as the ListenStream=
 #   web_legacy_name                   the old name of the units, when they are installed here; else nothing (exit 1)
 #   web_legacy_alias_name             the old name once the migration has run (its units are aliases of the new ones); else nothing
 #   web_legacy_cmd_link ROOT          ROOT/web/.venv/bin/<old name> -> sala-web, when the old name is known and that path is free
@@ -62,7 +63,7 @@ web_setting() {
 _web_unit_safe() { case "$1" in *[!A-Za-z0-9._/+@-]*) return 1 ;; esac; }
 
 web_units_install() {
-    local root="$1" units wroot pat="%h/salamander/web" u tmp content sock
+    local root="$1" units wroot pat="%h/salamander/web" bin="%h/salamander/bin/" u tmp content sock
     _web_unit_safe "$root" || { echo "install.sh --web: the checkout's path ($root) has a character a unit's ExecStart cannot carry safely; move it to a plain path" >&2; return 1; }
     sock=$(web_setting SALA_WEB_SOCKET)
     if [ -n "$sock" ]; then
@@ -78,6 +79,7 @@ web_units_install() {
         content=$(cat "$root/web/contrib/$u"; echo x) || { echo "install.sh --web: cannot read $root/web/contrib/$u" >&2; return 1; }
         content=${content%x}
         content=${content//"$pat"/$wroot/web}
+        content=${content//"$bin"/$wroot/bin/}
         if [ -n "$sock" ] && [ "$u" = sala-web.socket ]; then
             content=$(printf '%s' "$content" | sed "s#^ListenStream=.*#ListenStream=$sock#"; echo x); content=${content%x}
         fi

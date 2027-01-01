@@ -2,6 +2,8 @@
 Description=tmux server for sala's sessions
 Documentation=man:tmux(1)
 X-Model-Lane=none
+X-Project=sala/salamander
+OnFailure=sala-job-failed@%n.service
 
 [Service]
 Type=forking
@@ -11,6 +13,7 @@ Type=forking
 ExecStart=/usr/bin/tmux start-server \; set -s exit-empty off
 KillMode=control-group
 RestartSec=2
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 
 [Install]
 WantedBy=default.target

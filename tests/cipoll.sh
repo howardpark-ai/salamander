@@ -338,7 +338,8 @@ hasjobs() { local i; for i in "$@"; do echo '{"total_count":2,"jobs":[{"id":1,"s
 jobreads() { grep -c "actions/runs/${1:-[0-9]*}/jobs" "$FAKE_DIR/calls"; }
 state() { jq_ "$S" 'd["repos"]["o/r"].get("'"$1"'", {}).get("state")'; }
 # the stand-in builder: an inbox socket that writes one line per message, and a process named claude in a pane of the private server
-mkdir -p "$T/fakebin" "$HOME/.claude/sessions"; cp "$(command -v bash)" "$T/fakebin/claude"; : > "$T/inbox"
+# /bin/bash, not the PATH's: a runner may put a wrapper script there, and a copy of a script runs under the name bash, not claude
+mkdir -p "$T/fakebin" "$HOME/.claude/sessions"; cp /bin/bash "$T/fakebin/claude"; : > "$T/inbox"
 python3 - "$T/s.sock" "$T/inbox" "$T/stop" <<'PY' &
 import os, socket, sys, time
 path, out, stop = sys.argv[1:]

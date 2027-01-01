@@ -3,11 +3,15 @@
 #   ln -s ~/salamander/web/contrib/sala-peer-forward.service ~/.config/systemd/user/ && systemctl --user enable --now sala-peer-forward
 [Unit]
 Description=ssh forward to sala's peers
+X-Project=sala/salamander
+OnFailure=sala-job-failed@%n.service
 
 [Service]
 ExecStart=/usr/bin/env python3 %h/salamander/web/contrib/peer-forward.py
 Restart=always
 RestartSec=10
+ExecStopPost=-/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || systemctl --user start --no-block sala-job-failed@%n.service'
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 
 [Install]
 WantedBy=default.target

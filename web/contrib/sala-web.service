@@ -5,6 +5,8 @@ Documentation=file:%h/salamander/web/README.md
 # restart queues requests in the kernel backlog instead of the proxy in front finding the origin down.
 Requires=sala-web.socket
 After=sala-web.socket
+X-Project=sala/salamander
+OnFailure=sala-job-failed@%n.service
 
 [Service]
 Type=simple
@@ -20,6 +22,8 @@ ExecStart=%h/salamander/web/.venv/bin/sala-web
 TimeoutStopSec=15
 Restart=on-failure
 RestartSec=2
+ExecStopPost=-/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || systemctl --user start --no-block sala-job-failed@%n.service'
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 
 [Install]
 WantedBy=default.target
