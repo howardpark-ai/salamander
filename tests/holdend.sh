@@ -201,8 +201,13 @@ waitfor '! compgen -G "$SALA_LOG_DIR/salamander-retry*.pid" >/dev/null' 40; [ "$
 rm -f "$SALA_DEFERRED"
 reset; BP=$(cpid b); setstatus b busy
 SALA_RETRY_WINDOW=600 "$SALA" revive --only sala-test-b --force > "$HOME/sweep.out" 2>&1
-waitfor '[ -e "$SALA_WAITING_DIR/$B" ]' 40; hold_told "$B" "$BP" sala-test-b; setstatus b idle
+waitfor '[ -e "$SALA_WAITING_DIR/$B" ] && [ -e "$CAP/$B" ]' 40 || bad "setup: no worker clock: $(<"$HOME/sweep.out")"; hold_told "$B" "$BP" sala-test-b; setstatus b idle
 waitfor '[ -n "$(cpid b)" ] && [ "$(cpid b)" != "$BP" ] && ! compgen -G "$SALA_LOG_DIR/salamander-retry*.pid" >/dev/null' 80 && [ "$(nhold "$B")" = 0 ] && [ ! -e "$SALA_WAITING_DIR/$B" ] && ok "the worker relaunched it: no note" || bad "worker success: $(htext "$B") $(tail -5 "$SALA_LOG_DIR/salamander-revive.log" 2>/dev/null)"
+clocks() { find "$CAP" -maxdepth 1 -type f ! -name .lock -printf '%f ' 2>/dev/null; }
+ncap() { htext "$1" | grep -c 'the longest sala holds one' || true; }
+[ -z "$(clocks)" ] && ok "the worker relaunched the pane: its clock is gone" || bad "left after a relaunch: $(clocks)"
+sleep 2; SALA_HOLD_MAX=1 watch_tick
+[ "$(nhold "$B")" = 0 ] && ok "and past that hold's cap, watch says nothing to the relaunched session" || bad "after a relaunch: $(htext "$B")"
 unset SALA_RETRY_EVERY SALA_RETRY_WINDOW
 
 echo "== the cap: a hold lasts SALA_HOLD_MAX at most"
@@ -278,16 +283,6 @@ waitfor '! compgen -G "$SALA_LOG_DIR/salamander-retry*.pid" >/dev/null' 80
 [ ! -e "$CAP/$G" ] && [ ! -e "$SALA_WAITING_DIR/$G" ] && ok "the retry worker finds its pane gone: flag and clock go" || bad "pane gone: $(ls "$CAP" "$SALA_WAITING_DIR" 2>&1) $(<"$WKL")"
 
 echo "== the cap: a hold that ended normally never gets the cap message"
-clocks() { find "$CAP" -maxdepth 1 -type f ! -name .lock -printf '%f ' 2>/dev/null; }
-ncap() { htext "$1" | grep -c 'the longest sala holds one' || true; }
-reset; BP=$(cpid b); setstatus b busy
-SALA_RETRY_EVERY=1 SALA_RETRY_WINDOW=600 "$SALA" revive --only sala-test-b --force > "$HOME/sweep.out" 2>&1
-waitfor '[ -e "$SALA_WAITING_DIR/$B" ] && [ -e "$CAP/$B" ]' 40 || bad "setup: no worker clock: $(<"$HOME/sweep.out")"
-hold_told "$B" "$BP" sala-test-b; setstatus b idle
-waitfor '[ -n "$(cpid b)" ] && [ "$(cpid b)" != "$BP" ] && ! compgen -G "$SALA_LOG_DIR/salamander-retry*.pid" >/dev/null' 80 || bad "setup: the worker did not relaunch: $(tail -5 "$SALA_LOG_DIR/salamander-revive.log" 2>/dev/null)"
-[ -z "$(clocks)" ] && ok "the worker relaunched the pane: its clock is gone" || bad "left after a relaunch: $(clocks)"
-sleep 2; SALA_HOLD_MAX=1 watch_tick
-[ "$(nhold "$B")" = 0 ] && ok "and past that hold's cap, watch says nothing to the relaunched session" || bad "after a relaunch: $(htext "$B")"
 reset; told a "$A" 100-1; hold_ended "$A" ended "the test says so"
 sleep 2; SALA_HOLD_MAX=1 watch_tick; out=$(SALA_HOLD_MAX=1 pre "$A")
 [ -z "$out" ] && [ "$(nhold "$A")" = 1 ] && [ "$(ncap "$A")" = 0 ] && [ -z "$(clocks)" ] && ok "ended without a relaunch within the cap: its one note, never the cap's, and no clock" || bad "after an ending: $(htext "$A") clocks: $(clocks)"
