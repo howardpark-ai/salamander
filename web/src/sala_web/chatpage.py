@@ -131,7 +131,8 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
             gone = {i for i, s in states.items() if s == DQ.WITHDRAWN}
             found = PM.answered([r for r in got if r["id"] not in gone], known)
             memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in found.items()}, {i: [d["id"] for d in lines[:-1]] for i, lines in found.items()},
-                                                DQ.topics(states, CST.declared(got, "replaces", "same_topic")))
+                                                DQ.topics(states,
+                                                          CST.declared(got, "replaces", "same_topic", "corrects")))
         if wanted:
             answered, earlier, topics = memo[1], memo[2], memo[3]
     except Exception as ex:      # noqa: BLE001

@@ -1465,6 +1465,19 @@ def _sends(stored, *messages):
     return rung
 
 
+def test_a_correction_rings_with_its_new_words(stored):
+    stored.put("typed", "status?", later=0)
+    assert _sends(stored, ("answer", "Answer A.")) == ["Answer A."]
+    root = stored.settings.sala_state_dir
+    shown = next(r["seq"] for r in CS.lines(root, NAME) if r.get("src") == "send")
+    stored.put("typed", "and now?", later=0.2)
+    rid = CS.write_send(root, NAME, "Answer B.", send="answer", owner="Rowan", ts_ms=int((stored.clock + 0.6) * 1000),
+                        replaces=(shown,))[0]
+    # the message keeps the line
+    assert next(r for r in CS.lines(root, NAME) if r["id"] == rid)["body"].startswith("Correction to the answer of ")
+    assert [m["body"] for m in stored.tick()] == ["Answer B."]
+
+
 def test_an_answer_and_an_urgent_send_ring_and_a_waiting_one_does_not(stored):
     stored.put("typed", "status?", later=0)
     got = _sends(stored, ("answer", "Answer A."), ("answer", "Answer B."), ("urgent", "Urgent C."))

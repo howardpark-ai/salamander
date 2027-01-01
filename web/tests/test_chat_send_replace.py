@@ -1,13 +1,17 @@
-"""A new answer and the unread ones before it: `sala chat send` asks, for each, whether the new one takes its place or stands beside it.
+"""A new answer and the unread ones before it: `sala chat send` asks, for each, whether the new one takes its place or
+stands beside it.
 
-Held here: a send that leaves an unread answer unnamed is refused and stores nothing; what counts as unread; a replaced unread answer is folded (not counted, not listed
-in the panel, drawn only as a line that leads on); one already read is only marked; a declaration counts only while the declaring send is not withdrawn; the promises a
-folded answer kept go to the new one; one panel row per topic. The command runs as a child process on a temporary state folder; names and words are invented and every
-temporary folder is removed as the test ends."""
+Held here: a send that leaves an unread answer unnamed is refused and stores nothing; what counts as unread; a message
+the chat has shown is never altered and the one that replaces it opens with a line saying which it corrects; one not
+shown yet is a draft the new one takes in (not counted, not listed, not drawn); a declaration counts only while the
+declaring send is not withdrawn; the promises a draft kept go to the new one; one panel row per topic. Also what an
+earlier version stored. The command runs as a child process on a temporary state folder; names and words are invented
+and every temporary folder is removed as the test ends."""
 
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -87,7 +91,7 @@ def test_a_send_that_leaves_a_waiting_answer_unnamed_is_refused_and_stores_nothi
     assert [x["body"] for x in sent(box)] == ["First answer.", "Second answer."]
     ok(answer(box, "Third answer.", "--other-topic", str(n)))
     third = sent(box)[2]
-    assert "replaces" not in third and "same_topic" not in third and "folds" not in third
+    assert not {"replaces", "same_topic", "merged", "corrects"} & third.keys()
 
 
 def test_a_shown_answer_is_unread_until_the_read_marker_passes_it(box, tmp_path):
@@ -149,12 +153,21 @@ def test_a_read_number_named_beside_is_left_out_and_the_send_goes_out(box, tmp_p
     assert sent(box)[3]["same_topic"] == [sent(box)[2]["id"]]
 
 
-def test_a_read_message_named_in_replaces_is_marked_as_before(box, tmp_path):
-    ok(answer(box, "First answer."))
-    marker(tmp_path, sent(box)[0]["ts"])
-    r = answer(box, "Second answer.", "--replaces", str(sent(box)[0]["seq"]))
+@pytest.mark.parametrize("read", [False, True], ids=["unread", "read"])
+def test_replacing_a_shown_message_sends_a_new_one_that_says_what_it_corrects(box, tmp_path, read):
+    ok(answer(box, "First answer.\nMore of it."))
+    first = dict(sent(box)[0])
+    if read:
+        marker(tmp_path, first["ts"])
+    r = answer(box, "Second answer.", "--replaces", str(first["seq"]))
     ok(r)
-    assert r.stderr == "" and sent(box)[1]["replaces"] == [sent(box)[0]["id"]]
+    new = sent(box)[1]
+    line_, rest = new["body"].split("\n\n", 1)
+    assert re.fullmatch("Correction to the answer of \\d\\d/\\d\\d \\d\\d:\\d\\d \u201cFirst answer\\.\u201d:",
+                        line_), line_
+    assert rest == "Second answer." and new["corrects"] == [first["id"]]
+    assert "merged" not in new and "replaces" not in new
+    assert sent(box)[0] == first and states(box)[first["id"]] == DQ.SHOWN
 
 
 def test_a_refusal_asks_for_its_unread_numbers_only_and_a_read_one_is_no_earlier_try(
@@ -169,65 +182,114 @@ def test_a_refusal_asks_for_its_unread_numbers_only_and_a_read_one_is_no_earlier
 
 
 # ── what a declaration does ────────────────────────────────────────────────────
-def test_a_replaced_unread_answer_is_folded_everywhere(box, tmp_path, no_age_roll):
+def test_a_shown_message_is_drawn_and_counted_as_it_was_sent(box, tmp_path, no_age_roll):
     asked(box)
     a = write(box, "Answer A.", 2)
-    b = write(box, "Urgent B.", 3, kind="urgent")
-    c = write(box, "Answer C.", 4, replaces=(no(box, b),), other_topic=(no(box, a),), read_ms=at(0))
+    before = line(box, a)
+    b = write(box, "Answer B.", 3, replaces=(no(box, a),), read_ms=at(0))
+    assert line(box, a) == before and states(box) == {a: DQ.SHOWN, b: DQ.WAITING}
+    assert CS.merged_sends(CS.lines(box[0], NAME), {}) == {}
+    assert words(page(box, tmp_path)) == ["What happened?", "Answer A."] and "changed" not in page(box, tmp_path)
+    SUP.add(box[0], [b], at(5), key="released")
+    old, new = words(page(box, tmp_path))[1:]
+    assert old == "Answer A." and new.startswith("Correction to the answer of ")
+    assert new.endswith("\u201cAnswer A.\u201d:\n\nAnswer B.")
+
+
+def test_a_waiting_draft_is_taken_in_and_never_drawn(box, tmp_path, no_age_roll):
+    asked(box)
+    a = write(box, "Answer A.", 2)
+    b = write(box, "Answer B.", 3)
+    c = write(box, "Answer C.", 4, replaces=(no(box, b),), read_ms=at(30))
     assert states(box) == {a: DQ.SHOWN, b: DQ.FOLDED, c: DQ.WAITING}
-    assert line(box, c)["replaces"] == [b] and line(box, c)["folds"] == [b]
-    assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 1 and CU.store_latest(box[0], NAME, "Rowan") == line(box, a)["ts"]
+    assert line(box, c)["merged"] == [b] and "corrects" not in line(box, c) and line(box, c)["body"] == "Answer C."
+    assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 2
     assert [r["answer"] for r in held_rows(box, tmp_path, ASKED)] == [c]
-    doc = page(box, tmp_path)
-    assert doc["changed"] == {b: {"by": c, "at": CV._iso(at(4)), "folded": True, "waiting": True}}
-    assert "Answer C." not in words(doc) and any("Urgent B." in w for w in words(doc))      # it had shown: its line stays, and leads on
+    SUP.add(box[0], [c], at(5), key="released")
+    assert words(page(box, tmp_path)) == ["What happened?", "Answer A.", "Answer C."]
 
 
-def test_a_waiting_answer_replaced_before_it_showed_is_drawn_once_the_new_one_shows(box, tmp_path, no_age_roll):
+def test_a_draft_that_corrected_a_shown_message_hands_that_on(box, no_age_roll):
+    asked(box)
+    a = write(box, "Answer A.", 2)
+    b = write(box, "Answer B.", 3, replaces=(no(box, a),), read_ms=at(30))
+    c = write(box, "Answer C.", 4, replaces=(no(box, b),), read_ms=at(30))
+    assert line(box, c)["merged"] == [b] and line(box, c)["corrects"] == [a]
+    said_ = line(box, c)["body"]
+    assert said_.count("Correction to") == 1 and "Answer A." in said_ and "Answer B." not in said_
+    again = CS.write_send(box[0], NAME, "Answer C.", send="answer", owner="Rowan", ts_ms=at(5),
+                          replaces=(no(box, b),), read_ms=at(30))
+    assert again == (c, False)
+
+
+def test_an_urgent_correction_keeps_the_urgent_line_first_and_quotes_the_message_not_the_mark(box, no_age_roll):
+    asked(box)
+    a = write(box, "Urgent A.", 2, kind="urgent")
+    b = write(box, "Urgent B.", 3, kind="urgent", replaces=(no(box, a),), read_ms=at(0))
+    first, second = line(box, b)["body"].split("\n")[:2]
+    assert first == "[for Rowan] urgent: writes fail" and second.endswith("\u201cUrgent A.\u201d:")
+
+
+def test_the_correction_line_is_in_the_language_of_the_message(box, no_age_roll):
+    asked(box)
+    a = write(box, "Answer A.", 2)
+    korean = "\ub2f5\uc785\ub2c8\ub2e4."
+    b = write(box, korean, 3, replaces=(no(box, a),), read_ms=at(0))
+    first = line(box, b)["body"].split("\n")[0]
+    assert "\ubc14\ub85c\uc7a1" in first and "Correction" not in first
+
+
+def test_a_correction_that_would_not_fit_stores_nothing(box, no_age_roll):
+    asked(box)
+    a = write(box, "Answer A.", 2)
+    with pytest.raises(ValueError, match="shorten it"):
+        write(box, "x" * CS.CT.TEXT_MAX, 3, replaces=(no(box, a),), read_ms=at(0))
+    assert len(sent(box)) == 1
+
+
+def test_a_withdrawn_send_takes_nothing_in(box, no_age_roll):
     asked(box)
     write(box, "Answer A.", 2)
     b = write(box, "Answer B.", 3)
     c = write(box, "Answer C.", 4, replaces=(no(box, b),), read_ms=at(30))
-    assert words(page(box, tmp_path)) == ["What happened?", "Answer A."]
-    SUP.add(box[0], [c], at(5), key="released")
-    assert words(page(box, tmp_path)) == ["What happened?", "Answer A.", "Answer B.", "Answer C."]
+    CS.write_input(box[0], NAME, "Never mind.", "hook-prompt", ts_ms=at(5))
+    assert states(box)[b] == DQ.WITHDRAWN and states(box)[c] == DQ.WITHDRAWN
 
 
-def test_a_replaced_answer_he_has_read_is_only_marked(box, tmp_path, no_age_roll):
+def test_a_chain_of_drafts_leads_to_its_end(box, no_age_roll):
     asked(box)
-    a = write(box, "Answer A.", 2)
-    b = write(box, "Answer B.", 3, replaces=(no(box, a),), read_ms=at(30))
-    assert states(box) == {a: DQ.SHOWN, b: DQ.WAITING}
-    assert line(box, b)["replaces"] == [a] and "folds" not in line(box, b)
-    assert page(box, tmp_path)["changed"] == {a: {"by": b, "at": CV._iso(at(3)), "folded": False, "waiting": True}}
+    write(box, "Answer A.", 2)
+    b = write(box, "Answer B.", 3)
+    c = write(box, "Answer C.", 4, replaces=(no(box, b),), read_ms=at(30))
+    d = write(box, "Answer D.", 5, replaces=(no(box, c),), read_ms=at(30))
+    got = CS.merged_sends(CS.lines(box[0], NAME), {})
+    assert (got[b]["by"], got[c]["by"]) == (d, d)
 
 
-def test_a_withdrawn_send_replaces_nothing(box, no_age_roll):
+def test_what_an_earlier_version_marked_shows_its_own_words_again(box, tmp_path, no_age_roll):
+    """That version stored "replaces" and "folds": a shown answer in "folds" was folded to a marked line,
+    and so was a waiting one once the new one showed."""
     asked(box)
     a = write(box, "Urgent A.", 2, kind="urgent")
-    b = write(box, "Answer B.", 3, replaces=(no(box, a),), read_ms=at(0))
-    CS.write_input(box[0], NAME, "Never mind.", "hook-prompt", ts_ms=at(4))
-    assert states(box) == {a: DQ.SHOWN, b: DQ.WITHDRAWN}
-    assert CS.changed_sends(CS.lines(box[0], NAME), {}) == {}
-
-
-def test_a_chain_of_replacements_leads_to_its_end(box, no_age_roll):
-    asked(box)
-    a = write(box, "Answer A.", 2)
-    b = write(box, "Answer B.", 3, replaces=(no(box, a),), read_ms=at(0))
-    c = write(box, "Answer C.", 4, replaces=(no(box, b),), read_ms=at(0))
-    got = CS.changed_sends(CS.lines(box[0], NAME), {})
-    assert (got[a]["by"], got[b]["by"]) == (c, c)
-    assert states(box) == {a: DQ.FOLDED, b: DQ.FOLDED, c: DQ.WAITING}
+    b = write(box, "Answer B.", 3)
+    c = CS.append(box[0], NAME, frm=NAME, to="user", body="Answer C.", label="answer", src="send", ts_ms=at(4),
+                  extra={"send": "answer", "replaces": [a, b], "folds": [a, b]})
+    assert states(box) == {a: DQ.SHOWN, b: DQ.FOLDED, c: DQ.WAITING}
+    assert words(page(box, tmp_path))[1:] == ["[for Rowan] urgent: writes fail\nUrgent A."]
+    SUP.add(box[0], [c], at(5), key="released")
+    doc = page(box, tmp_path)
+    assert words(doc)[1:] == ["[for Rowan] urgent: writes fail\nUrgent A.", "Answer B.", "Answer C."]
+    assert "changed" not in doc
 
 
 def test_the_new_answer_takes_over_the_promise_a_folded_one_kept(box, no_age_roll):
     asked(box)
-    q = write(box, "On it.", 2, interim=True)
-    a = write(box, "Answer A.", 3, to_id=q)
+    write(box, "Earlier answer.", 2)
+    q = write(box, "On it.", 2, interim=True, other_topic=(no(box, sent(box)[0]["id"]),), read_ms=at(0))
+    a = write(box, "Answer A.", 3, to_id=q, other_topic=(1,), read_ms=at(0))
     declared = {"replaces": (no(box, a),), "read_ms": at(0)}
     b = write(box, "Answer B.", 4, **declared)
-    assert (line(box, b)["kept"], line(box, b)["inherited"], line(box, b)["folds"]) == ([q], [q], [a])
+    assert (line(box, b)["kept"], line(box, b)["inherited"], line(box, b)["merged"]) == ([q], [q], [a])
     assert CS.write_send(box[0], NAME, "Answer B.", send="answer", owner="Rowan", ts_ms=at(5), **declared) == (b, False)      # the same call twice is one line
 
 
@@ -258,6 +320,25 @@ def test_answers_of_separate_topics_have_a_row_each(box, tmp_path, no_age_roll):
     c = write(box, "Answer C.", 4, other_topic=(no(box, b),))
     rows = panel(box, tmp_path)
     assert [r["answer"] for r in rows] == [c, b] and not any("topic" in r for r in rows)
+
+
+def test_a_shown_answer_and_its_correction_are_one_row(box, tmp_path, no_age_roll):
+    asked(box)
+    q = write(box, "On it.", 2, interim=True)
+    a = write(box, "Answer A.", 3, to_id=q)
+    b = write(box, "Answer B.", 4, replaces=(no(box, a),), read_ms=at(0))
+    assert states(box)[a] == DQ.SHOWN and states(box)[b] == DQ.WAITING
+    [row] = panel(box, tmp_path)
+    assert row["topic"] is True and row["n"] == 2
+
+
+def test_a_waiting_corrections_row_shows_its_new_words(box, tmp_path, no_age_roll):
+    asked(box)
+    a = write(box, "Answer A.", 2)
+    b = write(box, "Answer B.", 3, replaces=(no(box, a),), read_ms=at(0))
+    assert line(box, b)["body"].startswith("Correction to the answer of ")
+    [row] = panel(box, tmp_path)
+    assert row["answer"] == b and row["text"] == "Answer B."
 
 
 def test_a_replaced_answer_has_no_row(box, tmp_path, no_age_roll):

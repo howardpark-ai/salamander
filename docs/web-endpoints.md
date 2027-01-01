@@ -58,7 +58,7 @@ none itself):
                                   request names a session. ?replies=1 adds the rest of a reply (the page's layer sends it): sent images, asked questions,
                                   an API error's line and an interrupt. ?entry=<pos>[&session=<claude session id>] (alone) gives the one message at a Search
                                   result's line, kept back or not, from the session's transcript or another of its folder -> {session, messages: [it] or [], entry: true}.
-                                  Read-only. changed: {id: {by, at, folded, waiting}} names the sent messages a later one replaced (deliveryqueue.py)
+                                  Read-only. A sent message the chat has shown is never altered; a correction is a new message
   GET  /manifest.webmanifest      the web app manifest (the page is installable as an app; static/manifest.webmanifest)
   GET  /sw.js                     the service worker, at the root so its scope is the whole site (static/sw.js)
   GET  /mockup/<n>                the old address of a design page (mockup.py): a 302 to the canvas on the board when SALA_CANVAS_FORWARD is on and

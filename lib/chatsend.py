@@ -47,8 +47,9 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>,..] [--i
 
   While an answer, urgent or news message is unread, a send that leaves it unnamed is refused, stores nothing and lists it with its number N. In --same-topic and
   --other-topic name only the unread numbers that refusal lists; no list is carried between sends (a read one named there is dropped). Each listed one goes in one of:
-  --replaces N,..     yours takes its place. First write into yours everything in it that still holds; an unread one then folds behind a link to yours.
-                      Not with --interim. A message already read may be named too: it stays, marked as changed.
+  --replaces N,..     yours corrects or takes over N. A message the chat has shown, read or not, stays as it is: yours is a new message that opens with a
+                      line saying which one it corrects (added for you: do not write it). One not shown yet is a draft that yours takes in and it is never
+                      shown: first write into yours everything in it that still holds. Not with --interim.
   --same-topic N,..   both stay valid, on one topic
   --other-topic N,..  both stay valid, on separate topics
 
@@ -103,13 +104,13 @@ def listed(e, zone, now_ms: int) -> str:
     n = len(unread)
     out = [f"sala chat send: refused, nothing stored: {n} unread {'message is' if n == 1 else 'messages are'} not named. Name each in a flag and send again.",
            "Name only the unread numbers listed here in --same-topic and --other-topic; no list is carried to your next send.",
-           "  --replaces N,..     yours takes its place. First write into yours everything in it that still holds.",
+           "  --replaces N,..     yours corrects it: one waiting is taken into yours (write in all that still holds); one shown stays, and yours says it corrects it.",
            "  --same-topic N,..   both stay valid, one topic.",
            "  --other-topic N,..  both stay valid, separate topics.", ""]
     for r in unread:
         out.append(one(r, ", ".join(w for w in ("new since your last try" if e.again else "", e.states.get(r["id"], "")) if w)))
     if e.related:
-        out += ["", f"Already read, on {e.item} (name one in --replaces if yours changes it; naming is optional):"]
+        out += ["", f"Already read, on {e.item} (name one in --replaces if yours corrects it; naming is optional):"]
         out += [one(r, "read") for r in e.related]
     return "\n".join(out)
 

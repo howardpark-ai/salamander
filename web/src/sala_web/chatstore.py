@@ -71,6 +71,7 @@ The module is stdlib only apart from chatrecord, chatturns and clientkind (also 
 
 from __future__ import annotations
 
+import datetime
 import fcntl
 import gzip
 import hashlib
@@ -969,6 +970,48 @@ def safely(fn, *args, **kw):
         return None
 
 
+CORRECTION_WORDS = 60      # how much of the corrected message the correction line quotes
+_HANGUL = re.compile("[\uac00-\ud7a3]")
+
+
+def _catalog(lang: str, key: str) -> str:
+    """The words of `key` in the page's catalog static/i18n-<lang>.js (one `"key": "words",` line each)."""
+    text = (Path(__file__).parent / "static" / f"i18n-{lang}.js").read_text(encoding="utf-8")
+    found = re.search(rf'^\s*"{re.escape(key)}": ("(?:[^"\\]|\\.)*"),?$', text, re.M)
+    if found is None:
+        raise ValueError(f"the page catalog for {lang} has no {key}")
+    return json.loads(found.group(1))
+
+
+def own_body(r: dict) -> str:
+    """The stored body of `r` without the line that says what it corrects: the sender's own words."""
+    body, added = r.get("body"), r.get("correction")
+    body = body if isinstance(body, str) else ""
+    return body.replace(added + "\n\n", "", 1) if isinstance(added, str) else body
+
+
+def _quoted(r: dict) -> str:
+    """The first words of the sent message `r`, as plain text on one line, for the correction line of a later one."""
+    lines = [x for x in CT.split_label(CT.strip_markers(own_body(r)))[1].splitlines() if x.strip()]
+    if r.get("send") == "urgent" and len(lines) > 1:
+        lines = lines[1:]      # the urgent line is the mark, not the message
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", lines[0] if lines else "")
+    text = " ".join(re.sub(r"^[\s#>-]+|[`*|]", "", text).split())
+    return text if len(text) <= CORRECTION_WORDS else text[:CORRECTION_WORDS].rstrip() + "\u2026"
+
+
+def correction_line(body: str, earlier: list[dict], zone=None) -> str:
+    """The line that opens a message correcting the delivered messages `earlier`, in the language `body` is written in
+    (Korean when it has Hangul)."""
+    lang = "ko" if _HANGUL.search(body) else "en"
+    which = []
+    for r in earlier:
+        at = datetime.datetime.fromtimestamp(r["ts"] / 1000, zone)
+        one = _catalog(lang, "chat.corrects.one").replace("{time}", f"{at:%m/%d %H:%M}")
+        which.append(one.replace("{words}", _quoted(r)))
+    return _catalog(lang, "chat.corrects").replace("{which}", ", ".join(which))
+
+
 # ── the writers ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def _words_of(body) -> str:
@@ -989,7 +1032,8 @@ class NoSuchSend(ValueError):
 
 
 def ids_of(r: dict, key: str) -> tuple:
-    """The line ids the stored line `r` lists under `key` (a send's "replaces", "same_topic", "folds"); () for none."""
+    """The line ids the stored line `r` lists under `key` (a send's "replaces", "same_topic", "merged", "corrects");
+    () for none."""
     v = r.get(key)
     return tuple(i for i in v if isinstance(i, str)) if isinstance(v, list) else ()
 
@@ -1046,10 +1090,14 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     on the line (`summary_of`), whatever turn it goes out on. With none owed the line is an ordinary one. A copy of the
     same words still waiting is replaced by this line, so the owner gets them once.
     UNREAD ANSWERS. A sent answer, urgent or news message the owner has not read (it waits, or it was drawn after `read_ms`, the read marker) must be named by its
-    number in `replaces`, `same_topic` or `other_topic`, else Unread. A replaced one that is unread is folded (deliveryqueue.fold) and the promises it kept go to
-    the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer
-    slips in between. A read number in `same_topic` or `other_topic` says nothing: it is dropped, never refused, and the
+    number in `replaces`, `same_topic` or `other_topic`, else Unread. "Unread" is decided under the store's lock, so
+    no answer slips in between. A read number in `same_topic` or `other_topic` says nothing: it is dropped, never
+    refused, and the
     line counts those in `read_left_out`.
+    REPLACES. A message the chat has shown, read or not, is never touched: naming it puts a first line on the new one
+    that says which message it corrects (correction_line; after an urgent line), and lists it in `corrects`. One not
+    shown yet is a draft: the new line takes it in (`merged`: deliveryqueue.fold, never drawn) with the promises it
+    kept and what it corrected. ValueError, nothing stored, when the added line puts the message over CT.TEXT_MAX.
     TAPPED. `tapped`: the number of a stored draft the owner tapped (`writing`); this message is its fresh writing. It
     shows at once, keeps the open promises the
     drafts of that tap kept, and those drafts are then superseded and folded: never drawn, listed or counted. Only that
@@ -1122,8 +1170,8 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         if (named, r.get("label") == "pre-answer", bool(r.get("soon"))) != (set(to_ids), interim, soon):
             return False
         if send == "urgent":
-            return r.get("send") == "urgent" and _norm(r.get("body")) == _norm(body)
-        return _words_of(r.get("body")) == words
+            return r.get("send") == "urgent" and _norm(own_body(r)) == _norm(body)
+        return _words_of(own_body(r)) == words
 
     def once(stem: str) -> str | None:
         raw = _raw(root, session, stem=stem)
@@ -1147,6 +1195,26 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             if CA.shows(seen):
                 extra["at_once"] = True
         return None
+
+    def correct(rows: list[dict], delivered: list[dict], taken_in: list[dict]) -> None:
+        """Open the message with what it corrects: the delivered messages it names, and those the drafts it takes in
+        corrected."""
+        ids = dict.fromkeys([*(r["id"] for r in delivered), *(i for r in taken_in for i in ids_of(r, "corrects"))])
+        earlier = sorted((r for r in rows if r["id"] in ids), key=lambda r: r["ts"])
+        if not earlier:
+            return
+        own = body
+        for r in taken_in:      # a draft's own correction line, copied into its rewriting, is not said twice
+            if added := r.get("correction"):
+                own = own.replace(added + "\n\n", "", 1)
+        added = correction_line(own, earlier, zone)
+        head, _, rest = own.partition("\n") if send == "urgent" else ("", "", own)
+        full = (head + "\n" if head else "") + added + "\n\n" + rest
+        if len(full) > CT.TEXT_MAX:
+            raise ValueError(f"with the line that says what it corrects the message is over {CT.TEXT_MAX} characters: "
+                             "shorten it, then send it again")
+        # `extra` is laid over the line append builds
+        extra.update(body=full, correction=added, corrects=[r["id"] for r in earlier])
 
     def declare(raw: list[dict], late: str | None) -> None:
         """Refuse a send that leaves an unread answer unnamed, else put what it declares on the line."""
@@ -1174,9 +1242,9 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         if tapped is not None:
             taken_already = pending | {r["id"] for r in group}
             twins = [sends[r["seq"]] for r in _turn_sends(raw, ends=True)
-                     if not r.get("tapped") and _words_of(r.get("body")) == words and r["id"] not in taken_already
+                     if not r.get("tapped") and _words_of(own_body(r)) == words and r["id"] not in taken_already
                      and r.get("seq") in sends and unseen(sends[r["seq"]])]
-            # one that never showed goes as a draft does, never drawn; one on the screen is folded as replaced
+            # one that never showed goes as a draft does, never drawn; one on the screen stays as it is
             hidden = [r for r in twins if states.get(r["id"]) == DQ.WAITING]
             group += hidden
             tap_ids.extend([*tap[0][2], *(r["id"] for r in hidden)])
@@ -1186,7 +1254,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         # the owed scheduled message takes over its own waiting copy; a delivered one is left as it is, as is a tapped draft
         copies = [n for n, r in sends.items()
                   if late and r["id"] not in pending | drafts
-                  and states.get(r["id"]) == DQ.WAITING and _words_of(r.get("body")) == words]
+                  and states.get(r["id"]) == DQ.WAITING and _words_of(own_body(r)) == words]
         replaced = list(dict.fromkeys([*replaces, *copies]))
         named.update(copies)
         for n in replaces:
@@ -1201,18 +1269,20 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             raise Unread(missing, related[-3:][::-1], item, states, bool(named - read))
         if read:
             extra["read_left_out"] = len(read)
-        over = [*replaced, *(r["seq"] for r in twins if r not in group)]
+        delivered = [sends[n] for n in replaced if states.get(sends[n]["id"]) == DQ.SHOWN]
+        drafted = [sends[n] for n in dict.fromkeys(replaced) if sends[n] not in delivered]
         beside = [n for n in same_topic if n not in read and n not in copies]
-        for key, numbers in (("replaces", over), ("same_topic", beside)):
-            if numbers:
-                extra[key] = [sends[n]["id"] for n in dict.fromkeys(numbers)]
-        # the fresh writing stands in its drafts' place: a "Changed" line that led to one of them leads on to it
-        if rewritten := [r["id"] for r in group if r.get("src") == "send"]:
-            extra["replaces"] = list(dict.fromkeys([*extra.get("replaces", ()), *rewritten]))
-        folded = [sends[n] for n in dict.fromkeys(over) if unseen(sends[n])]
-        folded += [r for r in group if r.get("src") == "send"]
+        # the fresh writing stands in its drafts' place
+        rewritten = [r for r in group if r.get("src") == "send"]
+        ties = (("replaces", [r["id"] for r in (*drafted, *rewritten)]),
+                ("same_topic", [sends[n]["id"] for n in beside]))
+        for key, ids in ties:
+            if ids:
+                extra[key] = list(dict.fromkeys(ids))
+        folded = [r for r in drafted if states.get(r["id"]) == DQ.WAITING] + rewritten
         if folded:
-            extra["folds"] = [r["id"] for r in folded]
+            extra["merged"] = list(dict.fromkeys(r["id"] for r in folded))
+        correct(rows, delivered, [*folded, *(r for r in group if r.get("src") != "send")])
         folded += [r for r in group if r.get("src") != "send"]
         if not folded:
             return
@@ -1909,8 +1979,18 @@ def chat_code(r: dict) -> str:
 
 
 def send_states(rows: list[dict], released: dict) -> dict[str, str]:
-    """{id: deliveryqueue.SHOWN, WAITING, WITHDRAWN or FOLDED} of the sends in `rows` (`lines`' rows); empty, and nothing is read, when there is none."""
-    return DQ.fold(_queue_states(rows, released), declared(rows, "folds"))
+    """{id: deliveryqueue.SHOWN, WAITING, WITHDRAWN or FOLDED} of the sends in `rows` (`lines`' rows); empty, and
+    nothing is read, when there is none. FOLDED is a draft a later send took in ("merged"). An earlier version also
+    folded sends the chat had shown ("folds"): those are SHOWN again."""
+    queue = _queue_states(rows, released)
+    return taken_in(queue, declared(rows, "folds"), declared(rows, "merged"))
+
+
+def taken_in(queue: dict, old_folds, merged) -> dict[str, str]:
+    """`queue` (send_states by the queue alone) with the drafts a later send took in as FOLDED. `old_folds`, `merged`:
+    (id, ids) of the lines that list them under "folds" (an earlier version's: only a send the chat never showed) and
+    under "merged"."""
+    return DQ.fold(DQ.fold(queue, old_folds, of=(DQ.WAITING,)), merged)
 
 
 def _queue_states(rows: list[dict], released: dict) -> dict[str, str]:
@@ -1920,17 +2000,19 @@ def _queue_states(rows: list[dict], released: dict) -> dict[str, str]:
     return DQ.send_states(((r["id"], r["ts"] if type(r.get("ts")) is int else 0, chat_code(r)) for r in rows if r.get("kind") == "text"), released)
 
 
-def changed_sends(rows: list[dict], released: dict) -> dict[str, dict]:
-    """{id of a replaced send: {"by": the id of the send in its place (deliveryqueue.successors), "at": that one's time in ms, "folded": replaced while unread,
-    "waiting": the new one waits on its "answer ready" row, "drawn": the chat draws the old one (it showed before, or the new one shows)}}."""
-    if not any(r.get("replaces") for r in rows):
+def merged_sends(rows: list[dict], released: dict) -> dict[str, dict]:
+    """{id of a draft a later send took in: {"by": the id of the send in its place (deliveryqueue.successors),
+    "waiting": that one waits on its "answer ready" row, "draw": the chat draws the old one all the same}}. "draw" is
+    for an earlier version's data alone ("folds"): it drew such a draft, marked, once the new one showed, so its words
+    stay on the screen."""
+    if not any(r.get("merged") or r.get("folds") for r in rows):
         return {}
     queue = _queue_states(rows, released)
-    states = DQ.fold(queue, declared(rows, "folds"))
-    at = {r["id"]: r.get("ts") for r in rows}
-    return {old: {"by": new, "at": at[new], "folded": states[old] == DQ.FOLDED, "waiting": states[new] == DQ.WAITING,
-                  "drawn": DQ.SHOWN in (queue[old], states[new])}
-            for old, new in DQ.successors(queue, declared(rows, "replaces")).items() if old in queue and new in queue}
+    states = send_states(rows, released)
+    old_folds = {i for _, ids in declared(rows, "folds") for i in ids}
+    taken = DQ.successors(queue, declared(rows, "merged", "folds"))
+    return {old: {"by": new, "waiting": states[new] == DQ.WAITING, "draw": old in old_folds and states[new] == DQ.SHOWN}
+            for old, new in taken.items() if states.get(old) == DQ.FOLDED and new in queue}
 
 
 def read(root: Path, session: str, archive: bool = False) -> list[dict]:

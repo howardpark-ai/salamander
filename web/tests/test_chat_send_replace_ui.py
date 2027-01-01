@@ -1,7 +1,7 @@
 """Waiting answers as the chat page shows them, at phone and desktop width, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
 
-A replaced answer is one line that opens it again and leads to the new one, which is written afresh when it still waits, and the panel
-has one row per topic. The store, the server and the page are the real ones; all words are invented."""
+A replaced answer stays as it was sent; the correction is a new message whose first line says what it corrects, and the
+panel has one row per topic. The store, the server and the page are the real ones; all words are invented."""
 
 from __future__ import annotations
 
@@ -64,32 +64,26 @@ def on_screen(words: str) -> str:
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_replaced_answer_is_a_line_that_leads_on_and_each_topic_has_one_row(served, browser, monkeypatch, chat, size):
+def test_a_shown_answer_stays_and_its_correction_is_a_new_message(served, browser, monkeypatch, chat, size):
     monkeypatch.setattr(CA, "shows", lambda seen: False)      # as when he is not in the chat: with its page open a further answer would show at once (chatactive.py)
     a = chat.send(A)
     b = chat.send(B)
-    chat.send(C, replaces=(a,), other_topic=(b,), read_ms=0)
     open_at(browser, served, monkeypatch, "/chat", size, chat=NAME, layer=True)
-    assert wait_for(browser, "!!document.querySelector('#chat .msg.cl-folded .cl-changed-new')", 15.0), browser.evaluate(DRAWN)
-    drawn = browser.evaluate(DRAWN)
-    assert ASKED in drawn and A not in drawn and C not in drawn, drawn
+    assert wait_for(browser, f"{DRAWN}.includes({A!r})", 15.0), browser.evaluate(DRAWN)
+    first = browser.evaluate("document.querySelector('#chat > .msg.assistant').outerHTML")
+    chat.send(C, replaces=(a,), other_topic=(b,), read_ms=0)
     assert wait_for(browser, f"{ROWS}.length === 2", 15.0)
-
-    browser.evaluate("document.querySelector('#chat .msg.cl-folded button.cl-changed-word').click(); ''")      # the old words open again
-    assert A in browser.evaluate(DRAWN)
-    browser.evaluate("document.querySelector('#chat .msg.cl-folded button.cl-changed-word').click(); ''")
-    assert A not in browser.evaluate(DRAWN)
-
-    browser.evaluate("document.querySelector('#chat .cl-changed-new').click(); ''")      # it waits: written afresh
-    writing = f"[...{ROWS}].some((r) => r.innerText.includes('Writing...'))"
-    assert wait_for(browser, writing, 20.0), browser.evaluate(DRAWN)
-    number = next(r["seq"] for r in CS.lines(served["settings"].sala_state_dir, NAME) if r.get("body") == C)
+    assert browser.evaluate("document.querySelector('#chat > .msg.assistant').outerHTML") == first
+    # it waits: written afresh
+    browser.evaluate(f"{ROWS}.find((r) => r.innerText.includes('Correction')).click(); ''")
+    number = next(r["seq"] for r in CS.lines(served["settings"].sala_state_dir, NAME) if r.get("body", "").endswith(C))
+    assert wait_for(browser, f"[...{ROWS}].some((r) => r.innerText.includes('Writing...'))",
+                    20.0), browser.evaluate(DRAWN)
     chat.send(C_AFRESH, tapped=number, other_topic=(b,), transcript=transcript_file(served))
     assert wait_for(browser, on_screen(C_AFRESH), 20.0), browser.evaluate(DRAWN)
-    assert C not in browser.evaluate(DRAWN)
-    browser.evaluate("document.querySelector('#chat .cl-changed-new').click(); ''")      # it leads there now
-    assert wait_for(browser, on_screen(C_AFRESH), 20.0), browser.evaluate(DRAWN)
-    assert wait_for(browser, f"{ROWS}.length === 1", 20.0)
+    drawn = browser.evaluate(DRAWN)
+    assert A in drawn and C not in drawn and "Correction to the answer of" in drawn, drawn
+    assert browser.evaluate("!document.querySelector('#chat .cl-changed, #chat .cl-folded')")
     assert browser.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
     chat.send(D, same_topic=(b,))      # a second word on the notes: the same row
