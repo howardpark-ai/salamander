@@ -110,6 +110,10 @@ f=$(opfiles | head -1)
 id=$(basename "${f:-none}" .op)
 run op --run "$id"
 [ -f "$SALA_SLEEP_DIR/$UF" ] && ! hasclaude front && [ "$(cat "$SALA_SLEEP_DIR.moving/$UF" 2>/dev/null)" = vm-a ] && ok "the runner put the front agent to sleep and marked the move" || bad "run: rc=$RC $OUT"
+printf 'ab01\tsala-test-back\t%s\t%s\t%s\t0\t0\tmy own note\n' "$UB" "$(date +%s)" "$(claudepid back)" > "$SALA_LOG_DIR/salamander-notes.tsv"
+OUT=$(SALA_OP_ID=1760000000-1 SALA_OP_FROM=sala-test-back SALA_SLEEP_ASKER_WAIT=2 "$SALA" sleep sala-test-back --for-move vm-a 2>&1); RC=$?
+[ "$RC" = 76 ] && has "$OUT" "note ab01 waits for it" && hasclaude back && ok "a session moving itself is held by its own note: a move carries none over" || bad "own note, move: rc=$RC $OUT"
+rm -f "$SALA_LOG_DIR/salamander-notes.tsv"
 run sleep sala-test-back
 [ "$RC" = 0 ] && [ -f "$SALA_SLEEP_DIR/$UB" ] && [ ! -e "$SALA_SLEEP_DIR.moving/$UB" ] && ok "an ordinary sleep leaves no move mark" || bad "back: rc=$RC $OUT"
 
