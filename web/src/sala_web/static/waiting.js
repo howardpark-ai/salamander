@@ -213,7 +213,8 @@
     if (ids.has(old)) { ids.set(neu, ids.get(old)); ids.delete(old); }
     for (const p of state.pending) if (p.session === old) p.session = neu;
     if (state.selected !== old) return;
-    state.selected = neu;
+    if (window.SalaComposerRename) window.SalaComposerRename(old, neu);   // app.js; it makes `neu` the selected one
+    else state.selected = neu;
     if (SalaAddress.here() === "#s=" + encodeURIComponent(old)) {
       try { history.replaceState(history.state, "", SalaAddress.url("#s=" + encodeURIComponent(neu))); } catch { /* the page still follows */ }
     }

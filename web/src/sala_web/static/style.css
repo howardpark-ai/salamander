@@ -947,6 +947,12 @@ a.sent-file .sf-name { color: var(--accent); text-decoration: underline; }
 .sv-video { display: block; width: 100%; max-width: 100%; max-height: 60vh; background: #000; border: 1px solid var(--border); border-radius: 8px; }
 .sv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 /* the row the next message replies to: a quote's bar, the line cut to one row, and the button that drops the reference */
+#pick-lost { margin-bottom: 8px; padding: 8px; border-radius: 8px; font-size: 13px; color: var(--error); background: var(--error-bg); }
+#pick-lost .pick-words { display: flex; align-items: flex-start; gap: 8px; }
+#pick-lost-close { flex: none; margin-left: auto; min-width: 32px; min-height: 32px; border: 0; background: none; color: inherit; font-size: 22px; }
+#pick-held { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+#pick-held[hidden] { display: none; }
+#pick-held button { min-height: 44px; padding: 0 12px; border: 1px solid currentColor; border-radius: 8px; background: none; color: inherit; font: inherit; }
 #send-status { font-size: 13px; }
 #send-status:not(:empty) { margin-bottom: 8px; padding: 8px 8px; border-radius: 8px; }
 #send-status.error { color: var(--error); background: var(--error-bg); }

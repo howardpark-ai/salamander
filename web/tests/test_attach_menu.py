@@ -189,6 +189,7 @@ def test_other_platforms_tap_goes_straight_to_the_chooser(served, browser):
         # a pick through the chooser's input attaches as before
         pick_into(browser, "file-input", "shot.png", "image/png", PNG)
         assert browser.evaluate(WAIT_CHIPS % 1)["chips"] == 1, ua
+        browser.evaluate("attach.clear(); ''")   # a chip is kept over a load: the next UA's page starts without it
 
 
 def test_tablet_with_a_desktop_user_agent_and_a_coarse_pointer_gets_the_menu(served, browser):

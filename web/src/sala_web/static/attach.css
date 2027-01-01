@@ -45,6 +45,11 @@
 .chip.file button { top: 50%; right: 6px; transform: translateY(-50%); }
 .chip.file.failed { border-color: var(--error); }
 .chip.file.failed .fc-meta { color: var(--error); }
+/* the reason is read whole, on a phone too */
+.chip.file.failed { height: auto; min-height: 48px; max-width: 100%; }
+.chip.file.failed .fc-meta { white-space: normal; overflow-wrap: anywhere; }
+.chip.file.retry { padding-right: 56px; }
+.chip.file button.fc-retry { right: 30px; }
 @media (prefers-reduced-motion: reduce) { .fc-bar { transition: none; } }
 .attach-send { display: contents; }
 .attach-status { font-size: 13px; }
