@@ -11,6 +11,11 @@
        onChosen,        // (file) for each file the owner chose, pasted or dropped, before it is attached
        onStatus,        // (message | () => message, kind) a notice such as an upload that failed; kind "error". Default: a line under the chips
        onUnauthorized,  // () a file upload came back 401: the page checks its sign-in
+       keep,            // {load(owner) -> rows, save(owner, rows, removing) -> bool}: the chips are kept per owner (the page's session);
+                        // show(owner) switches, sync(owner) takes what another tab wrote. A row is one chip, by its `key`.
+                        // old(row | chip) -> bool, optional: too old to bring back; a chip already here stays
+       pickOwner,       // () -> owner | null: whose a chooser's pick is; null holds the file until the first show(owner) (with `keep`)
+       onChoosing,      // (open, files) a file chooser (or the camera) was opened, or is over with that many files chosen
        t,               // (key, vars) -> text; the keys are DEFAULT_WORDS' (English). A key the page does not know falls back to English
        isBusy,          // () -> true while the page is sending: the attach button is disabled and does nothing
        dropTarget,      // the element drag and drop is watched on (the page's window); none: no drop handling. A drop goes to the nearest composer only
@@ -35,6 +40,9 @@
     "app.up.file": "Attached file {name}",
     "app.up.imgEmpty": "That image came through empty. Try attaching it again.",
     "app.up.imgFailed": "Image upload failed: {msg}",
+    "app.up.notKept": "These attachments will not survive a reload: this browser could not store them.",
+    "app.up.interrupted": "upload was interrupted, attach it again",
+    "app.up.retry": "Try {name} again",
     "app.up.imgTooBig": "This image is {size}, over the {limit} limit, and could not be made small enough to attach.",
     "app.up.lost": "the connection was lost",
     "app.up.noFile": "no file",
@@ -335,6 +343,10 @@
   }
 
   const GESTURE_MS = 1000;
+  // a chooser gives no sure sign that it closed without a pick: after this long it is taken for closed
+  const CHOOSE_MAX_MS = 15 * 60 * 1000;
+  // the page back in front with a chooser still unanswered: the pick's `change` follows at once, so after this long there is none
+  const BACK_MS = 3000;
   // drops a composer of this document has attached: the nearest drop target hears one first, and it is that composer's alone
   const takenDrops = new WeakSet();
 
@@ -375,8 +387,132 @@
     const serverWhy = (status, d) => tr(d && Object.hasOwn(UPLOAD_CODE, d.code) ? UPLOAD_CODE[d.code] : UPLOAD_WHY[status] || "app.why.http",
       { status, limit: exact(d?.limit), size: exact(d?.size), type: d?.type });
 
-    let uploads = [];   // {id, name, url, uploading}
+    let uploads = [];   // the chips on screen, `owner`'s: {id, owner, name, url, uploading, error}
     let uploadSeq = 0;
+    let owner = "";             // whose chips are on screen (show)
+    const shelf = new Map();    // another owner's chips: their uploads go on
+    const early = [];           // files chosen before it was known whose they are
+    const newKey = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const CHECK_MS = 8000;      // a kept upload the server does not answer for in this long is left to the send
+
+    // ---- whose chips, and keeping them (cfg.keep) ----
+    const placeOf = (o) => (o && window.SalaHost
+      ? { host: window.SalaHost.hostOf(o), session: window.SalaHost.bare(o) }
+      : { host: window.SalaHost?.now || "", session: window.SalaHost?.nowName || "" });
+    // a kept chip back. One that was still going up has lost its bytes with its page, and says so; `live`: a tab that is still
+    // open has just written it, so it is still going up
+    function fromRow(o, r, live) {
+      const file = r.kind === "file", going = !!r.uploading && !!live;
+      const error = going ? "" : r.uploading || !(r.name || r.error) ? tr("app.up.interrupted") : r.error || "";
+      return { id: ++uploadSeq, key: r.key || newKey(), at: r.at || Date.now(), stored: true, live: false, owner: o, ...(file ? { kind: "file" } : {}),
+               name: r.name || null, fileName: r.fileName, size: r.size, loaded: 0, host: r.host || "", session: placeOf(o).session,
+               uploading: going, error, url: !file && r.name && !error ? readUrl({ name: r.name, host: r.host }) : "" };
+    }
+    const toRow = (u) => ({ key: u.key, at: u.at, kind: u.kind || "image", name: u.name, fileName: u.fileName, size: u.size, host: u.host || "",
+                            error: u.error || "", uploading: !!u.uploading });
+    // a chip this tab makes
+    const made = (o, props) => ({ id: ++uploadSeq, key: newKey(), at: Date.now(), stored: false, live: true, owner: o, ...props });
+    function gone(u) {
+      u.removed = true;
+      if (u.xhr) u.xhr.abort();
+    }
+    const old = (x) => !!cfg.keep?.old?.(x);
+    // The store is every tab's: it is read fresh, and only the rows of `put` (chips) and `drop` (keys) are changed. A chip that
+    // was written before and is no longer there was sent or removed in another tab, and goes here too.
+    function write(o, put = [], drop = []) {
+      if (!cfg.keep || !o) return true;
+      const rows = cfg.keep.load(o).filter((r) => !drop.includes(r.key)), lost = [];
+      for (const u of put) {
+        const i = rows.findIndex((r) => r.key === u.key);
+        if (i >= 0) rows[i] = toRow(u);
+        else if (!u.stored || old(u)) rows.push(toRow(u));
+        else lost.push(u);
+      }
+      if (lost.length) { lost.forEach(gone); setList(o, listOf(o).filter((u) => !lost.includes(u))); }
+      const ok = cfg.keep.save(o, rows, drop.length > 0) !== false;
+      if (ok) for (const u of put) u.stored = !u.removed;
+      else {   // what is on screen is not in the store: nothing of it is taken for sent elsewhere
+        for (const u of listOf(o)) u.stored = false;
+        status(() => tr("app.up.notKept"), "error");
+      }
+      return ok;
+    }
+    // what other tabs did to an owner's rows: sent or removed ones go, new ones come, theirs are brought up to date
+    function syncList(o) {
+      if (!cfg.keep || !o || (o !== owner && !shelf.has(o))) return;
+      const rows = cfg.keep.load(o), list = listOf(o), had = new Set(list.map((u) => u.key));
+      const next = list.filter((u) => {
+        if (!u.stored || rows.some((r) => r.key === u.key)) return true;
+        // an old row that is gone was cleared by a page opened anew, not sent or removed: the chip on screen stays
+        if (old(u)) { u.stored = false; return true; }
+        gone(u);
+        return false;
+      });
+      for (const r of rows) {
+        const u = next.find((x) => x.key === r.key);
+        if (u && u.live) continue;
+        if (!u && (had.has(r.key) || old(r))) continue;
+        const fresh = fromRow(o, r, true);
+        // a failure found here stands while the row says nothing new (no other name, no error): an upload cut short is not
+        // going up again, and a lost file stays lost. Another tab's finish (a name) or error takes its place
+        const stands = !!u?.error && !fresh.error && u.name === fresh.name;
+        if (u) Object.assign(u, { name: fresh.name, error: stands ? u.error : fresh.error, uploading: !stands && fresh.uploading, url: u.url || fresh.url });
+        else { next.push(fresh); if (fresh.name && !fresh.error) check(fresh); }
+      }
+      setList(o, next);
+      if (o === owner) render();
+    }
+    function check(u) {
+      u.checking = stillThere(u).finally(() => { u.checking = null; });
+    }
+    function readUrl(u) {
+      const url = u.kind === "file" ? "api/upload/" + u.name.split("/").map(encodeURIComponent).join("/")
+                                    : "api/upload-image/" + encodeURIComponent(u.name);
+      return window.SalaHost ? window.SalaHost.on(url, u.host) : url;
+    }
+    // does the server still hold a kept upload? Only its "no" fails the chip: no answer says nothing of the file
+    async function stillThere(u) {
+      const stop = new AbortController(), late = setTimeout(() => stop.abort(), CHECK_MS);
+      try {
+        const r = await doFetch(readUrl(u), { method: u.host ? "GET" : "HEAD", cache: "no-store", signal: stop.signal });
+        if (r.status !== 404 || u.removed) return;
+        // another machine's file is asked through this server, whose 404 for a host it does not know says nothing of the file
+        if (u.host && (await r.json().catch(() => ({}))).error === "unknown host") return;
+        u.error = tr("app.up.server.noUpload"); u.url = "";
+        changed(u.owner, u);
+      } catch { /* offline: the send says it */ } finally { clearTimeout(late); stop.abort(); }
+    }
+    function listOf(o) {
+      if (o === owner) return uploads;
+      let list = shelf.get(o);
+      if (!list) {
+        list = ((cfg.keep && o && cfg.keep.load(o)) || []).filter((r) => !old(r)).map((r) => fromRow(o, r));
+        shelf.set(o, list);
+        for (const u of list) if (u.name && !u.error) check(u);
+      }
+      return list;
+    }
+    function setList(o, list) {
+      if (o === owner) uploads = list; else shelf.set(o, list);
+    }
+    // a chip of an owner's changed: kept, and the owner's chips drawn when they are on screen
+    function changed(o, u) {
+      write(o, u && !u.removed ? [u] : []);
+      if (o === owner) render();
+    }
+    // whose a file pasted or dropped now is: the one on screen, or (none yet) as a chooser's pick
+    const current = () => owner || (cfg.pickOwner ? cfg.pickOwner() : owner);
+    function show(o) {
+      if (o !== owner) {
+        const list = listOf(o);
+        if (uploads.length) shelf.set(owner, uploads); else shelf.delete(owner);
+        shelf.delete(o);
+        owner = o;
+        uploads = list;
+        render();
+      }
+      if (o) for (const f of early.splice(0)) addAttachment(f, o);
+    }
 
     // ---- the page: the button, its menu, the two inputs, the chips ----
     const later = !!document.querySelector("#attach");   // another composer of this document has the ids
@@ -431,19 +567,23 @@
       u.barEl.style.width = (u.uploading ? pct : 0) + "%";
     }
     function fileChip(u) {
+      const name = u.fileName || tr("app.up.attached");
+      // a failed one whose bytes this page still holds can go up again, unless the file itself is what is refused
+      const retry = u.error && u.file && !u.final ? h("button", { type: "button", class: "fc-retry", "aria-label": tr("app.up.retry", { name }),
+        text: "\u21bb", onclick: () => { const { file, owner: o } = u; removeUpload(u.id); addAttachment(file, o); } }) : null;
       u.metaEl = h("span", { class: "fc-meta" });
       u.barEl = h("span", { class: "fc-bar" });
-      const chip = h("div", { class: "chip file" + (u.uploading ? " uploading" : "") + (u.error ? " failed" : ""), role: "group",
-                              "aria-label": tr("app.up.file", { name: u.fileName }), title: u.error ? u.fileName + ": " + u.error : u.fileName },
-        fileIcon(), h("span", { class: "fc-text" }, h("span", { class: "fc-name", text: u.fileName }), u.metaEl), u.barEl,
-        h("button", { type: "button", "aria-label": tr("app.up.remove", { name: u.fileName }), text: "×", onclick: () => removeUpload(u.id) }));
+      const chip = h("div", { class: "chip file" + (u.uploading ? " uploading" : "") + (u.error ? " failed" : "") + (retry ? " retry" : ""), role: "group",
+                              "aria-label": tr("app.up.file", { name }), title: u.error ? name + ": " + u.error : name },
+        fileIcon(), h("span", { class: "fc-text" }, h("span", { class: "fc-name", text: name }), u.metaEl), u.barEl, retry,
+        h("button", { type: "button", "aria-label": tr("app.up.remove", { name }), text: "×", onclick: () => removeUpload(u.id) }));
       queueMicrotask(() => paintFileChip(u));  // the nodes are in the page once render has put them there
       return chip;
     }
     function render() {
       paintLabels();
-      chipsEl.replaceChildren(...uploads.map((u) => u.kind === "file" ? fileChip(u) :
-        h("div", { class: "chip" + (u.uploading ? " uploading" : ""), title: u.error || "" },
+      chipsEl.replaceChildren(...uploads.map((u) => u.kind === "file" || u.error || !u.url ? fileChip(u) :
+        h("div", { class: "chip" + (u.uploading ? " uploading" : "") },
           h("img", { src: u.url, alt: tr("app.up.attached") }),
           h("button", { "aria-label": tr("app.up.removeImage"), text: "×", onclick: () => removeUpload(u.id) }))));
       refresh();
@@ -451,20 +591,24 @@
     }
     function removeUpload(id) {
       const u = uploads.find((x) => x.id === id);
-      if (u && u.xhr) u.xhr.abort();  // a file still going up stops with its chip
-      if (u && u.url) URL.revokeObjectURL(u.url);
+      if (!u) return;
+      gone(u);   // a file still going up stops with its chip
+      if (u.url) URL.revokeObjectURL(u.url);
       uploads = uploads.filter((x) => x.id !== id);
+      write(owner, [], [u.key]);
       render();
     }
 
-    async function addImage(file) {
+    async function addImage(file, to = current()) {
+      if (to == null) { early.push(file); return; }
       if (!file || !/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
         status(() => tr("app.up.notAttached", { what: file ? file.type || tr("app.up.unknownType") : tr("app.up.noFile") }), "error");
         return;
       }
-      const u = { id: ++uploadSeq, url: URL.createObjectURL(file), uploading: true, name: null, host: window.SalaHost?.now || "", session: window.SalaHost?.nowName || "" };
-      uploads.push(u);
-      render();
+      /** @type {Record<string, any>} */
+      const u = made(to, { file, fileName: attachmentName(file), url: URL.createObjectURL(file), uploading: true, name: null, error: "", ...placeOf(to) });
+      listOf(to).push(u);
+      changed(to, u);
       try {
         const buf = await readImageBytes(file);
         if (!buf.byteLength) throw new Error(tr("app.up.imgEmpty"));
@@ -472,35 +616,41 @@
         // those bytes, so the shrink and the upload below start from a whole file
         let send = buf.byteLength === file.size ? file : new File([buf], file.name || "image", { type: file.type });
         const fit = await fitImage(send, limits);
-        if (!fit) throw new Error(tr("app.up.imgTooBig", { size: humanSize(send.size), limit: humanSize(limits.perImageSource) }));
+        if (!fit) { u.final = true; throw new Error(tr("app.up.imgTooBig", { size: humanSize(send.size), limit: humanSize(limits.perImageSource) })); }
         send = fit;
         const r = await doFetch(onHost(u, endpoint), { method: "POST", headers: { "Content-Type": send.type }, body: send })
           .catch(() => { throw new Error(tr("app.up.lost")); });   // no answer: the browser's own words stay out of the line
         const d = await r.json().catch(() => ({}));
-        if (!r.ok || !d.ok) throw new Error(serverWhy(r.status, d));
+        if (!r.ok || !d.ok) { u.final = r.status === 413 || r.status === 415; throw new Error(serverWhy(r.status, d)); }
         u.name = d.name;
       } catch (e) {
-        status(() => tr("app.up.imgFailed", { msg: e.message }), "error");
-        uploads = uploads.filter((x) => x !== u);
+        if (u.removed) return;
+        u.error = e.message;
+        if (u.owner === owner) status(() => tr("app.up.imgFailed", { msg: e.message }), "error");
       }
+      if (u.removed) return;
       u.uploading = false;
-      render();
+      changed(u.owner, u);
     }
 
     // Any file but a png, jpeg, gif or webp goes up as the raw body of <endpoint>?name=<its name>, in an XMLHttpRequest for
     // its progress (fetch has none for an upload). The server streams it to disk and answers with the reference send takes.
-    function addFile(file) {
-      const u = { id: ++uploadSeq, kind: "file", fileName: attachmentName(file), size: file.size, loaded: 0, uploading: true, name: null, error: "", host: window.SalaHost?.now || "", session: window.SalaHost?.nowName || "" };
-      uploads.push(u);
+    function addFile(file, to) {
+      /** @type {Record<string, any>} */
+      const u = made(to, { file, kind: "file", fileName: attachmentName(file), size: file.size, loaded: 0, uploading: true, name: null, error: "", ...placeOf(to) });
+      listOf(to).push(u);
       const fail = (msg) => {
+        if (u.removed) return;
         u.uploading = false; u.error = typeof msg === "function" ? msg() : msg; u.xhr = null;
-        status(() => tr("app.up.failed", { name: u.fileName, msg: typeof msg === "function" ? msg() : msg }), "error");
-        render();
+        if (u.owner === owner) status(() => tr("app.up.failed", { name: u.fileName, msg: typeof msg === "function" ? msg() : msg }), "error");
+        changed(u.owner, u);
       };
-      render();
-      if (file.size > limits.perFile) { fail(() => tr("app.up.tooLarge", { size: humanSize(file.size), max: humanSize(limits.perFile) })); return Promise.resolve(); }
-      const done = (d) => { u.name = d.name; u.uploading = false; u.xhr = null; u.loaded = u.size; render(); };
-      return (file.size > limits.chunkOver ? sendInPieces(u, file) : sendWhole(u, file)).then((d) => { if (d) done(d); }, (e) => { if (e) fail(e.message); });
+      changed(to, u);
+      if (file.size > limits.perFile) { u.final = true; fail(() => tr("app.up.tooLarge", { size: humanSize(file.size), max: humanSize(limits.perFile) })); return Promise.resolve(); }
+      const done = (d) => { u.name = d.name; u.uploading = false; u.xhr = null; u.loaded = u.size; if (!u.removed) changed(u.owner, u); };
+      // null: aborted, by the chip's remove button or by the browser leaving the page
+      return (file.size > limits.chunkOver ? sendInPieces(u, file) : sendWhole(u, file))
+        .then((d) => { if (d) done(d); else fail(() => tr("app.up.interrupted")); }, (e) => { if (e) { u.final = !!e.final; fail(e.message); } });
     }
     // One request of an upload, in an XMLHttpRequest for its progress: resolves { status, d } (d the JSON answer, {} for a proxy's page),
     // rejects with Error(the words for a lost connection), and resolves null when the chip's remove button aborted it.
@@ -524,10 +674,11 @@
     }
     const okAnswer = (r) => r.status >= 200 && r.status < 300 && r.d.ok;
     const whyNot = (r) => serverWhy(r.status, r.d);
+    const refused = (r) => Object.assign(new Error(whyNot(r)), { final: r.status === 413 || r.status === 415 });
     async function sendWhole(u, file) {
       const r = await xhrSend(u, "POST", endpoint + "?name=" + encodeURIComponent(u.fileName), file, (n) => { u.loaded = n; paintFileChip(u); });
       if (!r) return null;
-      if (!okAnswer(r)) throw new Error(whyNot(r));
+      if (!okAnswer(r)) throw refused(r);
       return r.d;
     }
     // A file over limits.chunkOver goes up in pieces of limits.chunkSize (a proxy in front may refuse one request over 100 MB):
@@ -538,12 +689,12 @@
       const base = endpoint + "/chunked";
       const open = await xhrSend(u, "POST", base + "?name=" + encodeURIComponent(u.fileName) + "&size=" + file.size);
       if (!open) return null;
-      if (!okAnswer(open)) throw new Error(whyNot(open));
+      if (!okAnswer(open)) throw refused(open);
       const url = base + "/" + open.d.id;
       let held = 0, lost = 0, aborted = false;
       try {
         while (held < file.size) {
-          if (!uploads.includes(u)) { aborted = true; break; }   // the chip was removed between two pieces
+          if (u.removed) { aborted = true; break; }   // the chip was removed between two pieces
           const end = Math.min(file.size, held + limits.chunkSize);
           let r;
           try {
@@ -556,13 +707,13 @@
           }
           if (!r) { aborted = true; break; }
           if (r.status === 409 && typeof r.d.held === "number" && ++lost <= 2) { held = r.d.held; continue; }
-          if (!okAnswer(r)) throw new Error(whyNot(r));
+          if (!okAnswer(r)) throw refused(r);
           held = r.d.held;
           u.loaded = held; paintFileChip(u);
         }
         const fin = aborted ? null : await xhrSend(u, "POST", url);
         if (!fin) { doFetch(onHost(u, url), { method: "DELETE" }).catch(() => {}); return null; }
-        if (!okAnswer(fin)) throw new Error(whyNot(fin));
+        if (!okAnswer(fin)) throw refused(fin);
         return fin.d;
       } catch (e) {
         doFetch(onHost(u, url), { method: "DELETE" }).catch(() => {});   // nothing partial stays on the server (an abandoned one is swept after a day)
@@ -570,16 +721,18 @@
       }
     }
     // A file of no type that is in fact a png, jpeg, gif or webp (told by its bytes) goes up as an image, thumbnail and all.
-    async function addAttachment(file) {
+    // `to`: whose chip it becomes, taken when the file was chosen (the reader may move on while its bytes are read); null: not known yet
+    async function addAttachment(file, to = current()) {
+      if (to == null) { early.push(file); return; }
       if (cfg.onChosen) cfg.onChosen(file);
-      if (uploads.length >= limits.maxFiles) { status(() => tr("attach.tooMany", { max: limits.maxFiles }), "error"); return; }
-      if (uploads.reduce((n, u) => n + (u.size || 0), file.size) > limits.totalBytes) { status(() => tr("attach.totalTooBig", { max: humanSize(limits.totalBytes) }), "error"); return; }
+      if (listOf(to).length >= limits.maxFiles) { status(() => tr("attach.tooMany", { max: limits.maxFiles }), "error"); return; }
+      if (listOf(to).reduce((n, u) => n + (u.size || 0), file.size) > limits.totalBytes) { status(() => tr("attach.totalTooBig", { max: humanSize(limits.totalBytes) }), "error"); return; }
       if (!file.type && file.size) {
         let type = "";
         try { type = await sniffImageType(file); } catch (e) { /* unreadable: it goes up as it is, and the upload says why it failed */ }
         if (type) file = new File([file], file.name || `pasted-${Date.now()}.${IMAGE_EXT[type]}`, { type });
       }
-      return /^image\/(png|jpeg|gif|webp)$/.test(file.type) ? addImage(file) : addFile(file);
+      return /^image\/(png|jpeg|gif|webp)$/.test(file.type) ? addImage(file, to) : addFile(file, to);
     }
 
     // ---- one gesture, one chip ----
@@ -616,7 +769,8 @@
     const takenEvents = new WeakSet();
     // Attach the pictures of one event (the files are already noted as the gesture's)
     async function attachEvent(files) {
-      (await distinctPictures(files)).forEach(addAttachment);
+      const to = current();
+      for (const f of await distinctPictures(files)) addAttachment(f, to);
     }
     // The two links an editor's handlers call; each returns true when it took the event (the caller then cancels it)
     function handlePaste(e) {
@@ -695,13 +849,40 @@
     // On Android (its user agent) or any touch-first device (coarse pointer) the button opens a two-entry menu instead: "Photos and videos" opens the photo input (accept image
     // and video, which Android Chrome shows as its photo picker), "Files and camera" opens the chooser above (no accept). Every
     // other device keeps the single tap straight to the chooser. The menu closes on a tap outside, Escape, or focus leaving it.
+    let openedAt = 0;     // when the chooser was opened, 0 once it answered
+    let openedFor = "";   // whose chips were on screen then
+    const setChoosing = (open, files = 0) => {
+      openedAt = open ? Date.now() : 0;
+      if (open) openedFor = owner;
+      if (cfg.onChoosing) cfg.onChoosing(open, files);
+    };
     const takePicks = (input) => {
       const files = [...(input.files || [])];
       input.value = "";
-      files.forEach(addAttachment);
+      // this page's own chooser: where it was opened. A file handed to the page by its host: the page says (pickOwner)
+      const to = openedAt ? openedFor : cfg.pickOwner ? cfg.pickOwner() : owner;
+      setChoosing(false, files.length);
+      files.forEach((f) => addAttachment(f, to));
     };
-    fileInput.addEventListener("change", () => takePicks(fileInput));
-    photoInput.addEventListener("change", () => takePicks(photoInput));
+    for (const input of [fileInput, photoInput]) {
+      input.addEventListener("click", () => setChoosing(true));
+      input.addEventListener("cancel", () => setChoosing(false));
+      input.addEventListener("change", () => takePicks(input));
+    }
+    // Not every browser says `cancel`. The page back in front or focused, and still so a little later, with nothing chosen: there
+    // is none. A page that leaves the front again in that time (a phone going on to the camera) is not taken for it
+    let backTimer = 0;
+    const leftFront = () => clearTimeout(backTimer);
+    const backInFront = () => {
+      leftFront();
+      const was = openedAt;
+      if (was && !document.hidden) backTimer = setTimeout(() => { if (openedAt === was && !document.hidden) setChoosing(false); }, BACK_MS);
+    };
+    document.addEventListener("visibilitychange", () => (document.hidden ? leftFront() : backInFront()));
+    window.addEventListener("focus", backInFront);
+    window.addEventListener("blur", leftFront);
+    window.addEventListener("pagehide", leftFront);
+    window.addEventListener("pageshow", (e) => { if (e.persisted) backInFront(); });
     // A touch-first device gets the menu: Android in the user agent, or a coarse primary pointer (a tablet whose Chrome sends a
     // desktop agent; a touchscreen laptop's primary pointer is fine, so it keeps the direct chooser).
     const wantsAttachMenu = () => /\bAndroid\b/.test(navigator.userAgent || "")
@@ -756,21 +937,67 @@
         if (!files.length || takenDrops.has(e)) return;
         e.preventDefault();   // attached or not, the browser never opens the file in place of the page
         if (!takes()) return;
-        takenDrops.add(e); noteGesture(1, files); files.forEach(addAttachment);
+        takenDrops.add(e); noteGesture(1, files); files.forEach((f) => addAttachment(f));
       });
     }
 
     return {
       limits,
       getUploads: () => uploads,
-      clear() { uploads = []; render(); },
-      add(files) { return Promise.all([...files].map(addAttachment)); },
+      clear() {
+        const was = uploads;
+        uploads = [];
+        was.forEach((u) => { u.removed = true; });
+        write(owner, [], was.map((u) => u.key));
+        render();
+      },
+      add(files) { return Promise.all([...files].map((f) => addAttachment(f))); },
       isUploading: () => uploads.some((u) => u.uploading),
-      // already uploaded entries (a message taken back into the composer, a draft kept over a sign-in): {name, url} for an image,
-      // {kind: "file", name, fileName, size} for a file
-      restore(entries) {
-        for (const e of entries) uploads.push({ id: ++uploadSeq, uploading: false, ...e });
-        if (entries.length) render();
+      hasFailed: () => uploads.some((u) => u.error),
+      // any chip of any owner, or a file still held for one
+      any: () => !!(uploads.length || early.length) || [...shelf.values()].some((list) => list.length),
+      choosing: () => !!openedAt && Date.now() - openedAt < CHOOSE_MAX_MS,
+      // a file of this page's still going up, or held for an owner: a reload would lose it
+      working: () => !!early.length || [uploads, ...shelf.values()].some((list) => list.some((u) => u.live && u.uploading)),
+      // kept uploads on screen that the server has not answered for yet; `checked` resolves when it has
+      checking: () => uploads.some((u) => u.checking),
+      checked: () => Promise.all(uploads.map((u) => u.checking)),
+      sync(o) { for (const x of o ? [o] : [owner, ...shelf.keys()]) syncList(x); },
+      // every chip of every owner is let go, the store untouched (the page clears it: a sign-out)
+      forgetAll() {
+        for (const list of [uploads, ...shelf.values()]) list.forEach(gone);
+        uploads = []; shelf.clear(); early.length = 0;
+        render();
+      },
+      show,
+      // every owner's chips written out again; false when one could not be
+      keepAll: () => [owner, ...shelf.keys()].map((o) => write(o, listOf(o).filter((u) => u.live))).every(Boolean),
+      // `from` is now called `to` (a renamed session): its chips go with it
+      move(from, to) {
+        const moved = listOf(from);
+        if (!moved.length) return;
+        const list = listOf(to), keys = moved.map((u) => u.key);
+        setList(from, []);
+        write(from, [], keys);
+        for (const u of moved) Object.assign(u, { owner: to, session: placeOf(to).session, stored: false });
+        setList(to, list.concat(moved));
+        write(to, moved);
+        if (openedFor === from) openedFor = to;
+        if (from === owner || to === owner) render();
+      },
+      // already uploaded entries (a message taken back into the composer, a sign-in reload of an earlier build): {name, url} for
+      // an image, {kind: "file", name, fileName, size} for a file. One the owner holds already is not attached twice
+      restore(entries, to = owner) {
+        const list = listOf(to), held = new Set(list.map((u) => u.name)), added = [];
+        for (const e of entries) {
+          if (held.has(e.name)) continue;
+          held.add(e.name);
+          added.push(made(to, { uploading: false, error: "", ...e }));
+        }
+        if (!added.length) return;
+        list.push(...added);
+        write(to, added);
+        if (to === owner) render();
       },
       render, refresh, bindPaste, pasteFromClipboard, handlePaste, handleBeforeInput, addImage,
       seenInEarlierLink: (link, f, at) => fromEarlierLink(link, f, at),

@@ -674,7 +674,7 @@ function chatMarks(d) {
   const said = chatFollowTo(d, state.selected, V3 && state.chatOpen && here() === "#chat");
   const to = said && chatRowName(said);   // said as "ada", it may be the open "ada@vm-a"
   // checkSoon: api/config again, a rename often comes with the display name (chatName) the thread's author label wears
-  if (to && to !== state.selected) { selectSession(to, { force: true }); checkSoon(); }
+  if (to && to !== state.selected) { const from = state.selected; selectSession(to, { force: true }); carryDraft(from, to); checkSoon(); }
 }
 // the chat session's label as api/chat last gave it ("" when none): it changes when the label comes, is renamed or goes
 const chatLabelKey = () => (chatLabel() ? chatSessionName() + "\n" + chatLabel() : "");
@@ -1346,6 +1346,7 @@ async function followRename(name) {
   if (state.selected !== name || !moved || !state.byName.get(moved)) return;   // the owner moved on, or the list does not hold the new name yet
   navWrite(nav.cur, "#s=" + encodeURIComponent(moved), false);
   selectSession(moved, { force: true });
+  carryDraft(name, moved);
 }
 
 // background agents and Slack agents (the owner talks to a Slack agent in Slack: its payload carries surface "slack") work out of the
@@ -3885,6 +3886,7 @@ async function askRef(value) {
       if (state.selected !== value) return;
     }
     selectSession(d.name, { force: true });   // not route(): outside Advanced the address reads back as the id asked
+    carryDraft(value, d.name);
     return;
   }
   selectSession(value, { force: true });
@@ -5788,8 +5790,9 @@ function toComposer(p) {
   }
   const cur = getText();
   if (state.selected === p.session) setText(p.text + (cur ? "\n" + cur : ""));
-  attach.restore(p.images.map((im) => (im.file ? { kind: "file", name: im.name, fileName: im.file.name, size: im.file.size }
-                                              : { name: im.name, url: im.url })));
+  const host = SalaHost.hostOf(p.session);
+  attach.restore(p.images.map((im) => (im.file ? { kind: "file", name: im.name, fileName: im.file.name, size: im.file.size, host }
+                                              : { name: im.name, url: im.url, host })), p.session);
   focusEnd();
   updateJump();
 }
@@ -5870,6 +5873,82 @@ const touchMode = window.matchMedia("(pointer: coarse) and (hover: none)");
 const placeholderFor = () => tl(window.matchMedia("(max-width: 760px)").matches ? "app.composer.label"
   : touchMode.matches ? "app.composer.phTouch" : "app.composer.phKeys");
 watchForInsertedImages($("#composer-editor"));
+// The attached files are part of a session's draft, kept beside its text (attach.js `keep`; the notes at saveDraft below)
+const filesKey = (name) => "salaweb.draftfiles." + name;
+const KEPT_FILES_MS = 7 * 24 * 60 * 60 * 1000;
+// a row (or chip) this old is not brought back to a page or a session opened anew; one on an open page's screen stays
+const oldKept = (r) => !(Date.now() - r.at < KEPT_FILES_MS);
+const loadKeptFiles = (name) => {
+  try {
+    const rows = JSON.parse(localStorage.getItem(filesKey(name)));
+    return Array.isArray(rows) ? rows.filter(Boolean) : [];
+  } catch { return []; }
+};
+// `removing`: a row has left (sent, removed). A write the store refuses then drops the key first: no old row may come back
+const saveKeptFiles = (name, rows, removing) => {
+  const key = filesKey(name), write = () => (rows.length ? localStorage.setItem(key, JSON.stringify(rows)) : localStorage.removeItem(key));
+  try { write(); return true; } catch {
+    if (removing) try { localStorage.removeItem(key); write(); } catch { /* the key stays gone */ }
+    return false;
+  }
+};
+const keptFileNames = () => {
+  try { return Object.keys(localStorage).filter((k) => k.startsWith(filesKey(""))).map((k) => k.slice(filesKey("").length)); } catch { return []; }
+};
+for (const name of keptFileNames()) {
+  const rows = loadKeptFiles(name), young = rows.filter((r) => !oldKept(r));
+  if (!young.length || young.length < rows.length) saveKeptFiles(name, young, true);
+}
+// A file chooser (or the camera) is noted as it opens: a phone may close the page under it. In a browser the note is the
+// tab's own (sessionStorage, which a tab keeps through a reload or a discard), so another tab says nothing of it. The app
+// has one page and its web view may lose that storage with its process, so there it is in localStorage. {session, at, open:
+// not answered, lost: the words that nothing was attached are due}. A file the app hands to the restored page, before that page has a session on screen, is
+// the noted session's; after that it is the session's on screen. A page that loads on an open note waits a little for that file,
+// then says at the box that nothing was attached, until something is attached or the words are closed. While they stand a
+// send is held: the text goes without a file only by the reader's own "Send without it".
+const PICK_KEY = "salaweb.draftpick", PICK_MS = 15 * 60 * 1000, PICK_WAIT_MS = 4000;
+const pickStore = () => (IN_APP ? localStorage : sessionStorage);
+const readPick = () => {
+  try { const p = JSON.parse(pickStore().getItem(PICK_KEY)); return p && p.session ? p : null; } catch { return null; }
+};
+const freshPick = () => { const p = readPick(); return p && Date.now() - p.at < PICK_MS ? p : null; };
+let sessionDrawn = false;   // a session has been on screen since this load (restoreDraft)
+let pickHeld = false;   // a send was held: the two choices are shown
+const paintPickLost = () => {
+  const p = readPick(), shown = !!(p && p.lost && !p.open && p.session === state.selected);
+  if (!shown) pickHeld = false;
+  $("#pick-lost").hidden = !shown;
+  $("#pick-held").hidden = !pickHeld;
+};
+const writePick = (p) => {
+  try {
+    if (p) pickStore().setItem(PICK_KEY, JSON.stringify(p));
+    else pickStore().removeItem(PICK_KEY);
+  } catch { /* storage unavailable */ }
+  paintPickLost();
+};
+const noteChooser = (open, files) => {
+  const was = readPick();
+  if (!open) {
+    if (was) writePick(!files && was.lost ? { ...was, open: false } : null);
+  } else if (state.selected) {
+    saveDraft();
+    writePick({ session: state.selected, at: Date.now(), open: true, lost: was?.session === state.selected && !!was.lost });
+  }
+};
+const clearPick = (name = state.selected) => { if (readPick()?.session === name) writePick(null); };
+// true when a send is held: the page was closed under a chooser of this session's and no file has come. Before the words
+// are up too (the app's file is still waited for), and nothing typed is touched
+const holdForPick = () => {
+  const p = readPick();
+  if (!p || p.session !== state.selected) return false;
+  if (!p.lost && !(p.open && !attach.choosing() && Date.now() - p.at < PICK_MS)) return false;
+  pickHeld = true;
+  writePick({ ...p, open: false, lost: true });
+  return true;
+};
+// whose a file is that this page's own chooser did not choose (pasted, dropped, handed over by the app); null: the next shown
+const pickOwner = () => state.selected || (sessionDrawn ? null : freshPick()?.session || hashName() || null);
 // The attachment part of the composer (attach.js): its button, chips, uploads, paste de-duplication and drag and drop. The page keeps the send
 // button (put in the row's slot), the notices (#send-status) and the editor's own paste and beforeinput glue (composerImageHandlers, liftImage).
 const attach = SalaAttach.create($(".compose-row"), {
@@ -5881,12 +5960,37 @@ const attach = SalaAttach.create($(".compose-row"), {
   onStatus: setStatus,
   onUnauthorized: () => window.SalaSignin?.check(),
   t: tl,
+  keep: { load: loadKeptFiles, save: saveKeptFiles, old: oldKept },
+  pickOwner,
+  onChoosing: noteChooser,
+  onChosen: () => clearPick(),
   isBusy: () => state.sending,
   dropTarget: window,
   takesDrops: () => $(".compose-row").getClientRects().length > 0,   // not on a page that hides the composer (the board, Search, Jobs, ...)
   renderSend: (slot) => slot.append($("#send")),
 });
 $("#send").addEventListener("click", send);
+$("#pick-lost-close").addEventListener("click", () => clearPick());
+$("#pick-again").addEventListener("click", (e) => { e.stopPropagation(); $(".compose-row .attach-btn").click(); });
+$("#pick-send").addEventListener("click", () => { clearPick(); send(); });
+// another tab wrote its chips: a sent or removed one goes here too
+window.addEventListener("storage", (e) => {
+  if (e.key === null) attach.sync();
+  else if (e.key.startsWith(filesKey(""))) attach.sync(e.key.slice(filesKey("").length));
+});
+window.addEventListener("pageshow", (e) => { if (e.persisted) attach.sync(); });
+// signing out (or switching account) leaves nothing attached behind
+document.addEventListener("click", (e) => {
+  if (!(e.target instanceof Element) || !e.target.closest(".v3-acc-link")) return;
+  attach.forgetAll();
+  for (const name of keptFileNames()) saveKeptFiles(name, [], true);
+  writePick(null);
+}, true);
+const pickAtLoad = readPick();
+if (pickAtLoad?.open) setTimeout(() => {
+  const p = readPick();
+  if (p?.open && p.at === pickAtLoad.at && !attach.choosing()) writePick(Date.now() - p.at < PICK_MS || p.lost ? { ...p, open: false, lost: true } : null);
+}, PICK_WAIT_MS);
 // a press on a button of the composer (Send, attach, voice) never takes the focus: the focus moving would hide or show the phone tab bar and
 // shift the composer under the finger, and the click would miss. The click and the keyboard still work.
 for (const ev of ["pointerdown", "mousedown"]) {
@@ -5971,7 +6075,17 @@ function send() {
   const asleep = state.current ? null : sleeperHere();   // a sleeping session's chat: its first message is held for the wake
   const s = state.current || asleep;
   if (!s) { setStatus(() => tl("app.pickFirst"), "error"); return; }
-  if (state.sending || attach.isUploading()) return;
+  if (state.sending) return;
+  attach.sync(state.selected);   // what another tab sent or removed is not sent again
+  if (attach.checking()) {   // a kept file the server may no longer have: its answer first
+    const from = state.selected;
+    attach.checked().then(() => { if (state.selected === from) send(); });
+    return;
+  }
+  if (holdForPick()) return;
+  // a chip that is still going up or has failed is never left behind without a word
+  if (attach.isUploading()) { setStatus(() => tl("app.up.stillUp"), "error"); return; }
+  if (attach.hasFailed()) { setStatus(() => tl("app.up.failedHold"), "error"); return; }
   // the box's text, byte for byte; but with nothing typed after a quote, the newline the quote added is not sent
   const text = getText() === quotedText ? quotedText.slice(0, -1) : getText();
   const ups = attach.getUploads().filter((u) => u.name);
@@ -6084,6 +6198,7 @@ async function liftImage(img) {
     const type = given || await SalaAttach.sniffImageType(blob) || blob.type;
     const file = new File([blob], `keyboard-${++liftSeq}.${SalaAttach.IMAGE_EXT[type] || "img"}`, { type });
     if (attach.seenInEarlierLink(3, file, at)) return;  // the paste or beforeinput of this gesture attached it already
+    clearPick();
     await attach.addImage(file);
   } catch (e) {
     setStatus(() => tl("app.up.readFailed", { msg: e.message || e }), "error");
@@ -6156,7 +6271,7 @@ function noteVersion(v, styles) {
   maybeAutoReload();
 }
 function safeToAutoReload() {
-  return document.hidden && !getText().trim() && !attach.getUploads().length && !state.sending &&
+  return document.hidden && !getText().trim() && !attach.any() && !attach.choosing() && !freshPick()?.open && !state.sending &&
     !state.pending.some((p) => p.status === "sending" || p.status === "failed");
 }
 function maybeAutoReload() {
@@ -6169,6 +6284,8 @@ function maybeAutoReload() {
 }
 // cause: who asked (auto, banner, menu, overview, late), marked for the timing log before the page goes
 function reloadPage(cause) {
+  // a reload nobody asked for waits while a chooser or the camera is open, or anything is attached
+  if (cause === "late" && (attach.choosing() || freshPick()?.open || attach.any())) return;
   perfMark("reload", { cause: cause || "unknown" });
   if (upd.available) {
     try { sessionStorage.setItem(RELOADED_KEY, JSON.stringify({ from: LOADED_VERSION, to: upd.server })); } catch { /* storage unavailable */ }
@@ -6242,9 +6359,11 @@ const checkSoon = () => { if (Date.now() - upd.lastCheck > 5000) checkVersion();
 
 // The composer's text, per session: unsent text is kept for the session it was typed in and comes back when
 // The owner returns to it (the composer itself is emptied when he leaves, so it is never sent to another session). Kept in
-// localStorage, so it also survives the installed app being closed; text only (attached images are not kept). Saved
-// 400 ms after the last keystroke, on leaving the session, and when the page goes (pagehide, hidden); removed once the
-// text is sent or emptied.
+// localStorage, so it also survives the installed app being closed. The text is saved 400 ms after the last keystroke, on
+// leaving the session, when a chooser opens, and when the page goes (pagehide, hidden); removed once it is sent or emptied.
+// The attached files are kept beside it, per session, at every change of a chip (attach.js `keep`): an uploaded one by its
+// server name, one still going up by its name alone, and it comes back as interrupted. A phone may close the page without
+// a word while the camera is open.
 const DRAFT_MAX = 20000, DRAFT_MS = 400;
 const draftKey = (name) => "salaweb.draft." + name;
 let draftTimer = null;
@@ -6259,11 +6378,38 @@ function saveDraft(name = state.selected) {
 }
 function saveDraftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, DRAFT_MS); }
 function clearDraft(name) {
+  clearPick(name);
   clearTimeout(draftTimer); draftTimer = null;
   try { localStorage.removeItem(draftKey(name)); sessionStorage.removeItem(draftKey(name)); } catch { /* storage unavailable */ }
 }
+// a session under a new name: its draft and chips follow it (called once the page is on the new name)
+const carryDraft = (from, to) => {
+  if (!from || !to || from === to) return;
+  const pick = readPick();
+  if (pick?.session === from) writePick({ ...pick, session: to });
+  try {
+    const t = localStorage.getItem(draftKey(from));
+    if (t != null) {
+      localStorage.removeItem(draftKey(from));
+      const cur = getText();
+      setText(cur && cur !== t ? t + "\n" + cur : t); refreshSendButton(); saveDraft();
+    }
+  } catch { /* storage unavailable */ }
+  attach.move(from, to);
+};
+// a waiting list's answer renamed the open session (waiting.js): the box and the chips move as in any rename, the new name
+// shown first; the reader's scroll stays
+window.SalaComposerRename = (from, to) => {
+  leaveComposer();
+  state.selected = to;
+  restoreDraft(to);
+  carryDraft(from, to);
+};
 function restoreDraft(name) {
   if (!name) return;
+  attach.show(name);
+  sessionDrawn = true;
+  paintPickLost();
   try {
     let t = localStorage.getItem(draftKey(name));
     if (t == null) {   // a draft the first build kept for this tab: carried over once
@@ -6278,18 +6424,20 @@ function leaveComposer() {
   if (!state.selected) return;
   saveDraft();
   if (getText()) { setText(""); refreshSendButton(); }
+  attach.show("");
 }
 
-// What a sign-in reload (signin.js) would lose besides the saved drafts: messages that did not go out (a held one is kept already), the files
-// attached to the composer, and the rest of a draft longer than DRAFT_MAX. After the sign-in the messages are back as not-sent bubbles (Retry,
-// Edit; one that did arrive merges with the transcript's copy) and the files as chips.
+// What a sign-in reload (signin.js) would lose besides the saved drafts: messages that did not go out (a held one is kept already)
+// and the rest of a draft longer than DRAFT_MAX. After the sign-in the messages are back as not-sent bubbles (Retry,
+// Edit; one that did arrive merges with the transcript's copy). The chips are the draft's. It throws, and the page stays, while
+// a chooser is open or when the chips cannot be written.
 function keptForSignIn() {
+  if (attach.choosing() || attach.working() || !attach.keepAll()) throw new Error("not now: choosing or uploading, or the files cannot be kept");
   const unsent = state.pending.filter((p) => !p.hold && !p.mid && (p.status === "failed" || p.status === "sending")).map((p) => ({   // one with a mid is on the server
     session: p.session, text: p.text, at: p.sentAt, ...(p.status === "failed" ? { why: p.why, httpStatus: p.httpStatus } : { why: "noNet" }), ...(p.ob ? { cid: p.cid } : {}),
     images: p.images.map((im) => ({ name: im.name, file: im.file || { name: im.name, size: 0 } })) }));
-  const files = attach.getUploads().filter((u) => u.name).map((u) => ({ name: u.name, fileName: u.fileName || u.name, size: u.size }));
   const text = getText(), long = state.selected && text.length > DRAFT_MAX ? { session: state.selected, text } : null;
-  return unsent.length || files.length || long ? { unsent, files, long } : null;
+  return unsent.length || long ? { unsent, long } : null;
 }
 function restoreFromSignIn(kept) {
   for (const m of kept.unsent) {
@@ -6299,7 +6447,8 @@ function restoreFromSignIn(kept) {
     redrawPending(p);
     if (p.session === state.selected) $("#chat").append(p.node);
   }
-  attach.restore(kept.files.map((f) => ({ kind: "file", name: f.name, fileName: f.fileName, size: f.size })));
+  // kept by an earlier build's sign-in reload: carried over once
+  attach.restore((kept.files || []).map((f) => ({ kind: "file", name: f.name, fileName: f.fileName, size: f.size })));
   const long = kept.long;
   if (long && long.session === state.selected && getText() === long.text.slice(0, DRAFT_MAX)) { setText(long.text); refreshSendButton(); }
 }

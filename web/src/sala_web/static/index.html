@@ -773,6 +773,13 @@
       <div id="sleep-band" class="sleep-band" role="status" hidden></div>
       <!-- the open session is another machine's: in the composer's place (peers.js) -->
       <div id="peer-band" class="peer-band" hidden></div>
+      <!-- the page was closed under a file chooser and no file came (app.js, noteChooser) -->
+      <div id="pick-lost" role="status" hidden>
+        <div class="pick-words"><span data-i18n="app.up.pickLost">The page was closed while you were choosing a file, so nothing was attached. Please attach it again.</span><button type="button" id="pick-lost-close" aria-label="Close" data-i18n-aria-label="common.close">&times;</button></div>
+        <div id="pick-held" hidden><span data-i18n="app.up.pickHeld">Not sent: no file is attached.</span>
+          <button type="button" id="pick-again" data-i18n="app.up.pickAgain">Attach again</button>
+          <button type="button" id="pick-send" data-i18n="app.up.pickAnyway">Send without it</button></div>
+      </div>
       <div id="chips"></div>
       <div id="send-status" role="status"></div>
       <!-- a phone has no Tab key: Indent and Outdent, shown by app.js only on a touch screen while the caret is on a numbered item -->

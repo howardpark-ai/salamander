@@ -144,7 +144,7 @@ def test_an_image_that_cannot_be_made_to_fit_says_so_and_sends_nothing(served, b
     got = browser.evaluate("""(async () => {
       attach.limits.perImageSource = 2000;
       return feed(await makeImage(600, 400, "noise", "image/png", "noise.png")); })()""")
-    assert got["chips"] == 0 and got["names"] == [], got
+    assert got["chips"] == 1 and got["names"] == [None], got   # the chip stays, failed, for the reader to remove
     assert "could not be made small enough to attach" in got["status"] and "limit" in got["status"], got
     assert stored(served) == []
 
@@ -152,7 +152,7 @@ def test_an_image_that_cannot_be_made_to_fit_says_so_and_sends_nothing(served, b
 def test_an_image_with_no_bytes_says_it_came_through_empty(served, browser):
     start(served, browser)
     got = browser.evaluate("""(async () => feed(new File([], "gone.png", { type: "image/png" })))()""")
-    assert got["chips"] == 0, got
+    assert got["chips"] == 1 and got["names"] == [None], got
     assert got["status"] == "Image upload failed: That image came through empty. Try attaching it again.", got
     assert stored(served) == []
 
